@@ -71,6 +71,17 @@ fn commit(dir: &Path, msg: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
+/// A commit that writes each of `files`, their folders made, and its full sha.
+fn commit_files(dir: &Path, msg: &str, files: &[&str]) -> String {
+    for f in files {
+        let p = dir.join(f);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, format!("{msg}\n")).unwrap();
+    }
+    git(dir, &[&["add", "--"][..], files].concat());
+    commit(dir, msg)
+}
+
 fn short(sha: &str) -> String {
     sha[..12].to_string()
 }
@@ -354,17 +365,79 @@ fn the_explain_request_carries_the_landed_list() {
 }
 
 /// A subject's secret was hidden where the collector read it: the part sends
-/// that, never the subject as written.
+/// that, never the subject as written, and Busy counts it as one in what
+/// changed.
 #[test]
-fn a_secret_in_a_commit_subject_is_sent_as_hidden() {
+fn a_secret_in_a_commit_subject_is_sent_hidden_and_counted() {
     let r = Rig::new("secret");
     let sha = commit(&r.repo, "rotate sk-ant-MADEUPFAKEFAKE00 today");
     let mut a = r.app();
     explain(&mut a, '1');
     settle(&mut a);
-    let (_, prompt, _) = a.request_parts().unwrap();
+    assert!(launched(&mut a, &r.claude(KEEPS)), "the call went out without the list");
+    let (counted, busy) = (a.sent_hidden().repo, frame(&a, 120, 20));
+    answer(&mut a);
+    let sent = kept(&r);
     let line = format!("{} rotate [hidden] today\n</changes>", short(&sha));
-    assert!(prompt.contains(&line) && !prompt.contains("MADEUP"), "{prompt}");
+    assert!(sent.contains(&line) && !sent.contains("MADEUP"), "{sent}");
+    assert_eq!(counted, 1, "the list's secret was not counted");
+    assert!(busy.contains(", 1 in what changed"), "{busy}");
+}
+
+/// GitHub's text is counted where the collector hid it too: a PR title and the
+/// CI run's workflow name, two secrets in what changed. A run with no id is
+/// dropped uncited, and so is the secret its name hid: only the title counts.
+#[test]
+fn a_secret_in_a_pr_title_and_a_workflow_name_is_counted() {
+    let pr = r#"[{"number":7,"title":"leak ghp_MADEUPFAKEFAKEFAKEFAKE00 here","updatedAt":"2025-11-14T00:00:00Z"}]"#;
+    let fields = r#""workflowName":"ci sk-ant-MADEUPFAKEFAKE00","status":"completed","conclusion":"success""#;
+    let cited = format!(r#"[{{"databaseId":123456789,{fields}}}]"#);
+    let uncited = format!("[{{{fields}}}]");
+    let (title, ci) = ("PR #7 leak [hidden] here", "CI run 123456789 ci [hidden]: success");
+    for (row, run, want) in [("cited", &cited, 2), ("uncited", &uncited, 1)] {
+        let r = Rig::new(&format!("ghsecret{row}"));
+        std::fs::write(r.bin.join("gh.pr"), pr).unwrap();
+        std::fs::write(r.bin.join("gh.run"), run).unwrap();
+        let mut a = r.app();
+        explain(&mut a, '1');
+        settle(&mut a);
+        assert!(launched(&mut a, &r.claude(KEEPS)), "row {row}: the call went out without the list");
+        let counted = a.sent_hidden().repo;
+        answer(&mut a);
+        let sent = kept(&r);
+        assert!(sent.contains(title) && !sent.contains("MADEUP"), "row {row}: {sent}");
+        assert_eq!(sent.contains(ci), row == "cited", "row {row}: {sent}");
+        assert_eq!(counted, want, "row {row}");
+    }
+}
+
+/// A folder name counts its secret only when the line shows it. A secret folder
+/// alone is shown and counted. In the cut row, A/ to F/ are each touched by two
+/// commits and the secret folder by one, so the most-commits rule sorts it
+/// seventh, past the six the line shows: nothing it hid is sent or counted.
+#[test]
+fn only_shown_folder_names_count_their_secrets() {
+    let six = ["A/1", "B/1", "C/1", "D/1", "E/1", "F/1"];
+    let rows = [("alone", "in: [hidden]/", 1), ("cut", "in: A/, B/, C/, D/, E/, F/ and 1 more", 0)];
+    for (row, folders, want) in rows {
+        let r = Rig::new(&format!("foldersecret{row}"));
+        let twice: Vec<String> = six.iter().map(|f| f.replace("/1", "/2")).collect();
+        let mut files = vec!["sk-ant-MADEUPFAKEFAKE00/k"];
+        if row == "cut" {
+            commit_files(&r.repo, "six", &six);
+            files.extend(twice.iter().map(String::as_str));
+        }
+        commit_files(&r.repo, "more", &files);
+        let mut a = r.app();
+        explain(&mut a, '1');
+        settle(&mut a);
+        assert!(launched(&mut a, &r.claude(KEEPS)), "row {row}: the call went out without the list");
+        let counted = a.sent_hidden().repo;
+        answer(&mut a);
+        let sent = kept(&r);
+        assert!(sent.contains(&format!("{folders}\n</changes>")), "row {row}: {sent}");
+        assert_eq!(counted, want, "row {row}");
+    }
 }
 
 /// A collect that ends with no list sends `not in` at once: its thread dies on
