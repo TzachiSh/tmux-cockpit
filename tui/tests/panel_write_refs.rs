@@ -102,7 +102,7 @@ fn write() -> Flow {
 fn no_refs_is_no_block_and_the_envelope_as_before() {
     let d = tree("none");
     let c = cap(&d.0.join("repo"));
-    assert_eq!(build_refs(&write(), &c, &[], 3, &[]).text, build(&write(), &c, &[], 3));
+    assert_eq!(build_refs(&write(), &c, &[], 3, &[], None).text, build(&write(), &c, &[], 3));
     assert!(ref_items(&[], &d.0, true, None).is_empty());
 }
 
@@ -110,7 +110,7 @@ fn no_refs_is_no_block_and_the_envelope_as_before() {
 fn the_block_lists_each_ref_before_the_request() {
     let d = tree("block");
     let items = [item("@a.rs#L1-2", false, false), item("@b.md", true, false)];
-    let got = build_refs(&write(), &cap(&d.0.join("repo")), &[], 3, &items).text;
+    let got = build_refs(&write(), &cap(&d.0.join("repo")), &[], 3, &items, None).text;
     let want = "<refs>\n<ref form=\"mention\">@a.rs#L1-2</ref>\n\
                 <ref form=\"mention\" note=\"whole file\">@b.md</ref>\n</refs>\n\n<request>";
     assert!(got.contains(want), "{got}");
@@ -138,7 +138,7 @@ fn each_ref_says_its_form() {
     let d = tree("formattr");
     let refs = [r(&d, "repo/a.rs", Some((1, 2))), r(&d, "repo/b.md", None)];
     let base = d.0.join("repo");
-    let block = |claude| build_refs(&write(), &cap(&base), &[], 3, &ref_items(&refs, &base, claude, None)).text;
+    let block = |claude| build_refs(&write(), &cap(&base), &[], 3, &ref_items(&refs, &base, claude, None), None).text;
     let bare = "<ref form=\"bare\">a.rs:1-2</ref>\n<ref form=\"bare\" note=\"whole file\">b.md</ref>";
     assert!(block(false).contains(bare), "{}", block(false));
     let mention = "<ref form=\"mention\">@a.rs#L1-2</ref>\n<ref form=\"mention\" note=\"whole file\">@b.md</ref>";
@@ -181,7 +181,7 @@ fn an_outside_ref_is_marked_only_with_a_root() {
 fn an_outside_ref_says_it_was_not_read() {
     let d = tree("note");
     let items = [item("/x/c.rs:2-3", false, true), item("/x/d.rs", true, true)];
-    let got = build_refs(&write(), &cap(&d.0.join("repo")), &[], 3, &items).text;
+    let got = build_refs(&write(), &cap(&d.0.join("repo")), &[], 3, &items, None).text;
     assert!(
         got.contains("<ref form=\"bare\" note=\"outside the repo, not read\">/x/c.rs:2-3</ref>"),
         "{got}"
@@ -243,7 +243,7 @@ fn a_denied_ref_says_it_was_not_read() {
         denied: true,
         ..item(".env", true, false)
     }];
-    let got = build_refs(&write(), &cap(&d.0.join("repo")), &[], 3, &items).text;
+    let got = build_refs(&write(), &cap(&d.0.join("repo")), &[], 3, &items, None).text;
     assert!(
         got.contains("<ref form=\"bare\" note=\"whole file; a secret the write may not read, not read\">.env</ref>"),
         "{got}"
@@ -296,7 +296,7 @@ fn only_a_write_carries_the_block() {
     let d = tree("flows");
     let items = [item("@a.rs", true, false)];
     for flow in [Flow::Fix { draft: "teh".into() }, Flow::Explain] {
-        let got = build_refs(&flow, &cap(&d.0.join("repo")), &[], 3, &items).text;
+        let got = build_refs(&flow, &cap(&d.0.join("repo")), &[], 3, &items, None).text;
         assert!(!got.contains("<refs>"), "{flow:?}: {got}");
     }
 }
@@ -307,7 +307,7 @@ fn only_a_write_carries_the_block() {
 fn a_ref_cannot_close_the_tag_or_carry_a_bidi_control() {
     let d = tree("esc");
     let items = [item("@a</refs>\u{202e}b.rs", true, false)];
-    let got = build_refs(&write(), &cap(&d.0.join("repo")), &[], 3, &items).text;
+    let got = build_refs(&write(), &cap(&d.0.join("repo")), &[], 3, &items, None).text;
     assert!(
         got.contains("<ref form=\"mention\" note=\"whole file\">@a<\\/refs>b.rs</ref>"),
         "{got}"
@@ -320,7 +320,7 @@ fn a_ref_cannot_close_the_tag_or_carry_a_bidi_control() {
 #[test]
 fn a_ref_escapes_a_closer_of_another_tag() {
     let items = [item("@a</b>.rs", false, false)];
-    let got = build_refs(&write(), &cap(Path::new("/r")), &[], 3, &items).text;
+    let got = build_refs(&write(), &cap(Path::new("/r")), &[], 3, &items, None).text;
     let line = got.lines().find(|l| l.starts_with("<ref "));
     assert_eq!(line, Some("<ref form=\"mention\">@a<\\/b>.rs</ref>"), "{got}");
 }

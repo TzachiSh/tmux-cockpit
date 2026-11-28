@@ -205,7 +205,7 @@ fn a_ref_is_not_redacted() {
         outside: false,
         denied: false,
     };
-    let got = build_refs(&write(), &cap("w", "zsh", "/home/u"), &[], 3, &[r]).text;
+    let got = build_refs(&write(), &cap("w", "zsh", "/home/u"), &[], 3, &[r], None).text;
     assert!(
         got.contains(&format!("<ref form=\"mention\" note=\"whole file\">{text}</ref>")),
         "{got}"

@@ -1772,20 +1772,25 @@ Explain shows it (`panel::look`):
 - **When.** The collect starts when the Explain tile opens the question list, on
   a thread of its own, so the user's pick hides its time. Only a pane whose
   folder is this machine's gets one, by the rule the write's repo block uses: a
-  pane running ssh gets no list. No call waits for it.
-- **Shown, not sent.** The panel draws the list atop the Explain's answer,
+  pane running ssh gets no list. The Explain call waits for it (#1633), at
+  most until the collect's own limit: its git and gh budgets and 1 s more
+  from when it started, 7 s in the panel. Busy shows meanwhile, and the
+  envelope is built once the list is in or the limit is past.
+- **Shown and sent.** The panel draws the list atop the Explain's answer,
   from the collector's own lines, under `what changed since you last looked,
   <time>` (`nothing new listed since ...` when empty, `first look here` with no
   record). A pane outside any repo, or in a repo with no commit yet, gets no
   list: nothing there could be marked seen. A HEAD git took too long to read
   is not that: the list keeps its GitHub items and the timeout note. The
-  request does not carry it yet: #935 task 4 adds it together with the
-  prompt text that tells the model what to do with it. The prompt text does
-  not change.
+  request carries the same heading and lines as a `<changes>` part after
+  `<agent>`, escaped like every section. A collect that gave no list by its
+  limit sends `not in: the list of what changed did not come in time`, and a
+  pane with no list to show sends no part. `explain.txt` names the part as an
+  input and has the model cite an item by its sha or #N, never adding one.
 - **Answer first.** The first answer of an Explain whose list is not yet seen
-  opens at its top. A list that lands after the answer is drawn there when it
-  lands: the panel's loop wakes every 100 ms while a collect is under way, so
-  it appears with no key pressed.
+  opens at its top. A list that lands after the answer, which only a call past
+  the limit allows, is drawn there when it lands: the panel's loop wakes every
+  100 ms while a collect is under way, so it appears with no key pressed.
 - **Seen.** Last-seen is written once a frame has drawn the answer at its top
   with the list on it, never earlier: not under the size-floor card or the
   help overlay, which are drawn in its place. A failed or cancelled Explain leaves it
