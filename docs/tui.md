@@ -241,7 +241,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_board_window` | unset | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
 | `@cockpit_board_return` | `on` | `off` makes `r` and `f` one-way: the board closes and stays closed, as before the return trip. Read by `scripts/cockpit-board` after each action |
 | `@cockpit_accounts` | unset | `name=dir` pairs, the owner's Claude Code accounts (docs/configuration.md, Accounts). Read once, when the board starts: the tile names a pane's account (the `account` field below), and the transcript reader looks under each account's `projects` after its own. One bad entry refuses the list, and the log (`COCKPIT_LOG`) says why |
-| `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/configuration.md, Allowance warnings). Read once per thread, at the first reading the fetch parses. A value that is not a whole number from 0 to 100 gives that window no line, and the log (`COCKPIT_LOG`) says why |
+| `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/configuration.md, Allowance warnings). Read once per thread, at the first reading the fetch parses. A value that is not a whole number from 0 to 100, or a read that fails, gives that window no line, and the log (`COCKPIT_LOG`) says why |
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches: `cockpit-tui-v<ver>`, e.g. `cockpit-tui-v0.1.0`. The pre-#79 `tui-v` form is accepted for comparison only — the fetch URL uses the tag as written, so a stale `tui-v` pin compares as current against a release that does not exist. |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`; an entry a signal or a crash leaves is dropped by the next board's start |
@@ -2885,11 +2885,13 @@ printed, so the countdown moves on screen while the fleet is quiet. `--json` and
 Each window also says whether its share left is at or under its warning line (#1602),
 `@cockpit_warn_5h` or `@cockpit_warn_7d`, 10 and 3 unset. The fetch reads both once per
 thread, at the first reading it parses, and a value that is not a whole number from 0 to
-100 gives that window no line. The weekly window is `ahead` when its used share is 15
-points or more over the share of the week gone since its reset, and never in the first 24
-hours after it: claude-swap's rule (`src/claude_swap/pace.py`). The border draws a window
+100, or a read that fails, gives that window no line. The weekly window is `ahead` when its
+used share is 15 points or more over the share of the week gone since its reset, both as of
+the reading, and never in the first 24 hours after it: claude-swap's rule
+(`src/claude_swap/pace.py`). The border draws a window
 at its line in the error colour and writes `ahead` after an ahead weekly window,
-` 7d 34% 3d ahead `. Nothing projects when an allowance runs out.
+` 7d 34% 3d ahead `. Nothing projects when an allowance runs out. Only the board's fetch sets
+`allow`: `workdir`, info and goto's work dirs read the same row and leave it `None`.
 
 **`account` (#1601):** the name of the account in `@cockpit_accounts` whose dir the pane's claude
 uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' field 22), or `~/.claude` when they recorded
