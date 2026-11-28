@@ -53,7 +53,13 @@ problem goes under "Belongs elsewhere". For the checks that are easy to
 miss by reading the diff alone:
 
 - Check 2: for each renamed or replaced name, option or format,
-  `git grep` the old spelling at `H`.
+  `git grep` the old spelling at `H`. Then grep each holder of it: a
+  variable or tmux option set to the name or to a script's path, or a
+  function that prints it (`SLOT` in scripts/agent-poll and `poll_slot`
+  in scripts/lib/hook.sh hold `@cockpit_poll_pid`, `@cockpit_state_cmd`
+  in cockpit.tmux holds the path of scripts/agent-state). Give the counts
+  apart, for example "3 literal, 7 through `poll_slot` and `SLOT`". A
+  "no match" names the holders checked.
 - Check 3: also read every existing function the diff calls from a new
   place (a new thread, key or refresh) and ask what it does when its own
   input fails. A comment that explains a fallback does not allow it. Only
