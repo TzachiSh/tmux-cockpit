@@ -1,12 +1,12 @@
-//! The Claude Code hooks' verbs (epic #1618). `scripts/agent-state` and `scripts/agent-context`
-//! keep their paths as thin `/bin/sh` entries, and each verb that moves here is called as
-//! `cockpit-tui hook --abi <N> <verb> [args]`. No verb has moved yet (#1620): every verb is
+//! The Claude Code hooks' verbs (epic #1618). Step 2 (#1621) makes `scripts/agent-state` and
+//! `scripts/agent-context` thin `/bin/sh` entries, and each verb that moves here will be called
+//! as `cockpit-tui hook --abi <N> <verb> [args]`. No verb has moved yet (#1620): every verb is
 //! refused, and `--abi` is what the config load asks.
 //!
 //! The exit set is closed: 0, 1 or 3, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
-//! behavior per event"). The entry drops this binary's stdout and exits 0 whatever it gets, and
-//! this side never offers it a 2. Nothing goes to stdout but `--abi`'s number.
+//! behavior per event"). Step 2's entry will drop this binary's stdout and exit 0 whatever it
+//! gets, and this side never offers it a 2. Nothing goes to stdout but `--abi`'s number.
 use std::io::Write;
 
 /// The hook ABI: the number the thin entries and this binary agree on. `HOOK_ABI` in

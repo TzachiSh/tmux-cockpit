@@ -2416,7 +2416,9 @@ panel with the reason in a warn note.
   hook's exit 2 as a block (https://code.claude.com/docs/en/hooks). Nothing goes to stdout but
   `--abi`'s number. No verb has moved yet, so every such call exits 3, and so does another N.
 - The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
-  `TUI_STALE_MSG` when the answer is not `HOOK_ABI`, a binary with no `hook` included.
+  `TUI_STALE_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
+  ABI. A binary on a higher ABI, built from a newer tree, gets the same hint although it is not
+  older. `make tui` from this tree fixes each case.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for pane names (#1408, for #61)

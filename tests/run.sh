@@ -6956,9 +6956,9 @@ unset OH oh_n oh_s oh_c oh_f oh_p oh_arm oh_want oh_min oh_src
 fi
 
 echo "== cockpit-tui hook --abi is the scripts' HOOK_ABI, and a load names a binary without it (#1620) =="
-# The thin hook entries call `cockpit-tui hook --abi <N> <verb>` (epic #1618). The two numbers
-# are one rule held twice, so this pins them. A binary at the version floor with no `hook`, as
-# the 0.5.0 release is, gets the stale hint at load.
+# The thin hook entries of epic #1618 will call `cockpit-tui hook --abi <N> <verb>` (step 2,
+# #1621). The two numbers are one rule held twice, so this pins them. A binary at the version
+# floor with no `hook`, as the 0.5.0 release is, or on another ABI gets the stale hint at load.
 HA=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 case $HA in
     ''|0*|*[!0123456789]*) bad "scripts/lib/tui.sh's HOOK_ABI is a positive whole number" "a number" "[$HA]" ;;
@@ -6976,21 +6976,28 @@ HK="cockpit-hk-$$"; SOCKS="$SOCKS $HK"; HKD=$(mktmpd)
 printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;;\n*) echo "cockpit-tui: unknown screen $1" >&2; exit 2 ;; esac\n' \
     > "$HKD/nohook"
 printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;; hook) echo %s ;; esac\n' "$HA" > "$HKD/abi"
-chmod +x "$HKD/nohook" "$HKD/abi"
+printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;; hook) echo %s ;; esac\n' "$((HA + 1))" \
+    > "$HKD/other"
+chmod +x "$HKD/nohook" "$HKD/abi" "$HKD/other"
 hk_load() {                   # <cockpit-tui>: the plugin loaded with it on a fresh server
     COCKPIT_TUI_BIN=$1 COCKPIT_NO_AUTOSTART=1 \
         fresh_server -L "$HK" -f /dev/null -- -d -s t -x 120 -y 30 -c "$HKD" 'exec sleep 300' &&
-        "$TMUX_REAL" -L "$HK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+        "$TMUX_REAL" -L "$HK" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 }
 hk_hint() { "$TMUX_REAL" -L "$HK" show -gqv @cockpit_load_hint; }
 hk_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
 hk_load "$HKD/nohook"
 is "a load with a 9.9.9 binary that has no hook shows the stale hint" "tmux-cockpit: $hk_stale" \
    "$(hk_hint)"
+hk_load "$HKD/other"
+is "a load with a binary on another hook ABI shows the stale hint" "tmux-cockpit: $hk_stale" \
+   "$(hk_hint)"
 hk_load "$HKD/abi"
-is "a load with a binary on the scripts' hook ABI shows none" "" "$(hk_hint)"
+loaded_on "$HK" "a load with a binary on the scripts' hook ABI shows none" &&
+    is "a load with a binary on the scripts' hook ABI shows none" "" "$(hk_hint)"
 hk_load "$COCKPIT_TUI_BIN"
-is "and neither does one with the binary built from this tree" "" "$(hk_hint)"
+loaded_on "$HK" "and neither does one with the binary built from this tree" &&
+    is "and neither does one with the binary built from this tree" "" "$(hk_hint)"
 "$TMUX_REAL" -L "$HK" kill-server >/dev/null 2>&1
 unset -f hk_load hk_hint
 unset HK HKD hk_stale
