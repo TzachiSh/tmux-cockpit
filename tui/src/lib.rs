@@ -11,6 +11,7 @@ pub mod chrome;
 pub mod data;
 pub mod fleet;
 pub mod highlight;
+pub mod hook;
 pub mod info;
 pub mod mdview;
 pub mod panel;

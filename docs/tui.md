@@ -2515,6 +2515,22 @@ panel with the reason in a warn note.
   at 12 columns, the context floored to thousands and raw under 1000. Nothing
   shows without usage, and a line that does not fit is left out whole.
 
+### Contract changes for hooks (#1620, for #61)
+
+- A new module, `hook`, and a subcommand for scripts, `cockpit-tui hook`. It is not in the
+  usage line, as `git-flags` and `diffstat` are not.
+- `cockpit-tui hook --abi` prints the hook ABI, one number, and exits 0. `HOOK_ABI` in
+  `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two.
+- `cockpit-tui hook --abi <N> <verb> [args]` is the call the thin entries in `scripts/` make
+  once a verb moves here (epic #1618). Its exits are 0, 1 or 3, never 2: Claude Code reads a
+  hook's exit 2 as a block (https://code.claude.com/docs/en/hooks). Nothing goes to stdout but
+  `--abi`'s number. No verb has moved yet, so every such call exits 3, and so does another N.
+- The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
+  `TUI_STALE_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
+  ABI. A binary on a higher ABI, built from a newer tree, gets the same hint although it is not
+  older. `make tui` from this tree fixes each case.
+- `--json` and `--rows` are unchanged.
+
 ### Contract changes for pane names (#1408, for #61)
 
 - `cockpit-tui pane <name>` prints the id of the one pane whose own `@cockpit_role`
@@ -3130,6 +3146,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. No verb has moved here yet |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |

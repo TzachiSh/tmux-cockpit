@@ -23,11 +23,20 @@ tui_check() {
     [ "$(vnum "$v")" -ge "$(vnum "$TUI_MIN")" ] || return 2
 }
 
+# The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
+# holds the same number, and a run.sh row pins the two. A binary with no `hook`, or with another
+# number, refuses every hook verb the scripts move to it.
+HOOK_ABI=1
+# hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI.
+hook_abi_ok() {
+    [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
+}
+
 # A cockpit-tui older than the plugin exits 2 and says "unknown screen <name>"
 # on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
 # is old but the flag is new (tui/src/pick.rs). Exit 2 alone is not enough: pick also exits 2
 # when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here.
-# shellcheck disable=SC2034  # read by tm, tmux-branch and tmux-open-path
+# shellcheck disable=SC2034  # read by cockpit.tmux, tm, tmux-branch and tmux-open-path
 TUI_STALE_MSG="cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line.
 tui_stale() {
