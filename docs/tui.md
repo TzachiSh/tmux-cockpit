@@ -373,10 +373,14 @@ the board's facts the `<agent>` part sends, so the section needs a Claude Code
 window. An Explain case may also give a `--- changes` section, the what-changed
 list (#1613), one item a line as the panel draws it: a commit's 12-digit sha,
 `PR #N`, `issue #N` or `CI run N`, then a title, each cited as the collector's
-own items must be. The App carries the list as if the collector had landed it,
-a first look, so no collect starts, and Explain sends nothing of it yet. An
-empty section is a list that landed with nothing in it. A write case refuses the
-section. Explain sends no repo, refs, earlier rounds or output type, so an
+own items must be. One `in:` line (#1635), such as `in: tui/, docs/, README.md`,
+gives the top-level folders and root files the listed commits touched, as the
+panel's folder line names them: comma-separated, a folder with its `/`. It comes
+at most once, names only top-level entries and needs a commit line, and the
+panel draws it after the commits. The App carries the list as if the collector
+had landed it, a first look, so no collect starts, and Explain sends nothing of
+it yet. An empty section is a list that landed with nothing in it. A write case
+refuses the section. Explain sends no repo, refs, earlier rounds or output type, so an
 Explain case refuses `out`, `out_is`, `explore`, `--- repo`, `--- refs` and
 `--- conversation`, and a write case refuses the keys below. The reply is read
 by Explain's parser, as the panel reads it: a question, or an answer with any
