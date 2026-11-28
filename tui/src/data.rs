@@ -338,7 +338,7 @@ impl Allowance {
             age,
             five,
             week,
-            ahead: week.is_some_and(ahead),
+            ahead: week.is_some_and(|w| ahead(w, age)),
         };
         (a.five.is_some() || a.week.is_some()).then_some(a)
     }
@@ -346,9 +346,10 @@ impl Allowance {
 
 /// #1602, claude-swap's pace rule (`src/claude_swap/pace.py`): a weekly window runs ahead when
 /// its used share is 15 points or more over the share of the week gone since its reset, and
-/// never in the first 24 hours after that reset.
-fn ahead(w: Window) -> bool {
-    let gone = WEEK.saturating_sub(w.left);
+/// never in the first 24 hours after that reset. The week gone is the reading's, `age` seconds
+/// before the fetch, as pace.py measures at its snapshot.
+fn ahead(w: Window, age: u64) -> bool {
+    let gone = WEEK.saturating_sub(w.left.saturating_add(age));
     gone >= 86400 && u64::from(w.used) * WEEK >= 15 * WEEK + 100 * gone
 }
 
@@ -365,10 +366,13 @@ fn warn_line(v: &str, default: u8) -> Result<u8, String> {
     }
 }
 
-/// #1602: the option `name` off the server, as [`warn_line`] reads it. A value it refuses gives the
-/// window no line, and the log says why.
+/// #1602: the option `name` off the server, as [`warn_line`] reads it. A value it refuses, or a
+/// read that fails, gives the window no line, and the log says why.
 fn line_option(name: &str, default: u8) -> Option<u8> {
-    let v = tmux(&["show-option", "-gqv", name]).unwrap_or_default();
+    let Some(v) = tmux(&["show-option", "-gqv", name]) else {
+        log(&format!("{name} could not be read"));
+        return None;
+    };
     warn_line(&v, default).map_err(|e| log(&format!("{name} refused: {e}"))).ok()
 }
 
@@ -382,7 +386,8 @@ thread_local! {
 }
 
 /// #1600: the pane's `@panestate_rl` (field 21) at the fetch, held against the warning lines
-/// (#1602). A pane with no reading reads no line.
+/// (#1602). A pane with no reading reads no line. Only the fetch reads it, the one caller that
+/// draws it.
 fn allowance(v: &str) -> Option<Allowance> {
     if v.is_empty() {
         return None;
@@ -1223,6 +1228,7 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
         p.subs_n = f[14].parse().unwrap_or(0);
         p.topic = topic_of(f[17]);
         p.account = account_of(&f);
+        p.allow = allowance(f[21]);
         if let Some(d) = subagents::dir_of(f[15], &p.sess, &p.path) {
             p.subs = subagents::read(&d, sessions::now());
         }
@@ -1289,7 +1295,6 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         // a pane title, so untrusted: control and bidi characters go
         job: crate::pick::clean(f[16]).trim().to_string(),
         role: role_of(f),
-        allow: allowance(f[21]),
         ..Default::default()
     };
     let by = if by_cmd {
@@ -1745,16 +1750,19 @@ mod tests {
         }
     }
 
-    /// #1602: the pace mark is 15 points or more over the share of the week gone, and not in the
-    /// first 24 hours after the reset.
+    /// #1602: the pace mark is 15 points or more over the share of the week gone when the reading
+    /// was taken, and not in the first 24 hours after the reset.
     #[test]
     fn a_weekly_window_is_ahead_at_15_points_over_after_its_first_day() {
         let w = |used: u8, left: u64| Window { used, left, warn: false };
-        assert!(ahead(w(65, WEEK / 2)), "50% gone, 65% used");
-        assert!(!ahead(w(64, WEEK / 2)), "50% gone, 64% used");
-        assert!(ahead(w(100, WEEK - 86400)), "a day gone");
-        assert!(!ahead(w(100, WEEK - 86399)), "a second short of a day");
-        assert!(!ahead(w(100, WEEK + 3600)), "a reset over a week away");
+        assert!(ahead(w(65, WEEK / 2), 0), "50% gone, 65% used");
+        assert!(!ahead(w(64, WEEK / 2), 0), "50% gone, 64% used");
+        assert!(ahead(w(100, WEEK - 86400), 0), "a day gone");
+        assert!(!ahead(w(100, WEEK - 86399), 0), "a second short of a day");
+        assert!(!ahead(w(100, WEEK + 3600), 0), "a reset over a week away");
+        // the week gone is the reading's: an hour old, it is an hour less than at the fetch
+        assert!(ahead(w(65, WEEK / 2 - 3600), 3600), "50% gone when read");
+        assert!(!ahead(w(65, WEEK / 2 - 3600), 0), "50% and an hour gone when read");
     }
 
     /// The board's doing line for each tool shape must equal the history reader's
