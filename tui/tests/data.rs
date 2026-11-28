@@ -66,8 +66,10 @@ impl Rig {
                 "#!/bin/sh\ncase \"$1\" in\n\
                  list-panes) cat {d}/rows ;;\n\
                  show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts ;; \
-                 *@cockpit_warn_5h*) cat {d}/warn_5h 2>/dev/null ;; \
-                 *@cockpit_warn_7d*) cat {d}/warn_7d 2>/dev/null ;; \
+                 *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
+                 cat {d}/warn_5h 2>/dev/null || : ;; \
+                 *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
+                 cat {d}/warn_7d 2>/dev/null || : ;; \
                  *) printf '|claude|codex|aider|cursor|opencode|gemini|crush|' ;; esac ;;\n\
                  capture-pane) [ -f {d}/cap ] || exit 1; cat {d}/cap ;;\n\
                  esac\n"
@@ -155,10 +157,21 @@ impl Rig {
         std::fs::write(self.dir.join("accounts"), list).unwrap();
     }
 
-    /// #1602: `@cockpit_warn_5h` and `@cockpit_warn_7d`, as the fake's show-option prints them.
+    /// #1602: `@cockpit_warn_5h` and `@cockpit_warn_7d`, as the fake's show-option prints them. A
+    /// file not there is an option not set: the fake prints nothing and exits 0, as tmux does.
     fn lines(&self, five: &str, week: &str) {
         std::fs::write(self.dir.join("warn_5h"), five).unwrap();
         std::fs::write(self.dir.join("warn_7d"), week).unwrap();
+    }
+
+    /// #1602: the fake's show-option of either warning line fails, as a tmux that cannot answer.
+    fn lines_unreadable(&self) {
+        std::fs::write(self.dir.join("warn_fail"), "").unwrap();
+    }
+
+    /// #1602: the warning lines the fake was asked for, `5h` and `7d`, in order.
+    fn lines_read(&self) -> String {
+        std::fs::read_to_string(self.dir.join("warn_reads")).unwrap_or_default()
     }
 
     fn capture(&self, body: &str) {
@@ -2775,6 +2788,49 @@ fn a_bad_warning_line_is_refused_and_logged() {
         said.contains(" @cockpit_warn_5h refused: \"101\" is not a whole number from 0 to 100\n"),
         "{said:?}"
     );
+}
+
+/// #1602: a line the board cannot read is no line, and the log says so: neither window takes the
+/// warning colour at 0% left, where either default would give it.
+#[test]
+fn a_warning_line_the_board_cannot_read_is_no_line_and_is_logged() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnfail");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    r.lines_unreadable();
+    r.transcript("s1", &opus_84k());
+    let rl = rl(30, Some((100, R5)), Some((100, FRESH)));
+    let cells = foot_cells(&r, set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)]), 60);
+    let (text, said) = (text_of(&cells), std::fs::read_to_string(&log).unwrap_or_default());
+    assert_eq!(fg_of(&cells, "5h 0% 2h10m"), vec![th.meta; 11], "{text}");
+    assert_eq!(fg_of(&cells, "7d 0% 6d"), vec![th.meta; 8], "{text}");
+    assert!(said.contains(" @cockpit_warn_5h could not be read\n"), "{said:?}");
+    assert!(said.contains(" @cockpit_warn_7d could not be read\n"), "{said:?}");
+}
+
+/// #1602: only the fetch that draws the tile reads the warning lines. Goto's work dirs read the
+/// same row and read neither, and the board's fetch then reads each once.
+#[test]
+fn only_the_board_fetch_reads_the_warning_lines() {
+    let r = Rig::new("warnreads");
+    r.transcript("s1", &opus_84k());
+    let rl = rl(30, Some((42, R5)), None);
+    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)])]);
+    assert_eq!(cockpit_tui::data::pane_dirs().map(|d| d.len()), Some(1));
+    assert_eq!(r.lines_read(), "", "goto read a warning line");
+    assert_eq!(list_panes().unwrap().len(), 1);
+    assert_eq!(r.lines_read(), "5h\n7d\n", "the board's fetch reads each line once");
+}
+
+/// #1602: the pace mark holds the used share against the week gone when the reading was taken,
+/// as claude-swap measures it at its snapshot: a reading 4 days old, 2 days into the week, at 50%
+/// used, still runs ahead, though the week gone at the fetch is 6 days.
+#[test]
+fn an_old_reading_is_held_against_the_week_at_its_own_time() {
+    let rl = rl(4 * DAY + 30, None, Some((50, DAY + HOUR)));
+    let foot = card_foot_at("paceold", &opus_84k(), &rl, 60);
+    assert!(foot.contains(" 7d 50% 1d ahead · 4d ago · opus · 84k "), "{foot}");
 }
 
 /// #1602: a weekly window 15 points or more over the share of the week gone carries `ahead`,
