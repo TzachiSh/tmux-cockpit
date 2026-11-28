@@ -324,9 +324,8 @@ independent trials; and the cost of the calls, from `claude -p --output-format
 json`. `--compare A.jsonl B.jsonl` reads two `--out` files and makes no calls:
 per case each side's pass count, the cases whose pass rate moved, `pass^k` for
 both sides over the cases both graded in full, and each side's own (unpaired)
-`pass^k` and cost. The case format, with its `expect: ask|write|either`,
-`must`, `must_not`, `out_is` and `holdout` keys, is described at the top of
-the cases file; held-out write cases live in `tui/evals/panel/holdout-blind.txt`
+`pass^k` and cost. Every key and section a case takes is in **The case format**
+below; held-out write cases live in `tui/evals/panel/holdout-blind.txt`
 (the held-out Explain cases in their own file, below)
 and are written after the prompt they run on, so a gain there is not
 overfitting. A `must` pass is a keyword screen (#868): each `;` separated group
@@ -361,6 +360,68 @@ the tune set), goes as a plain text call, with no repo access and no
 `files_read`. Tuning reports list it as a known exception, not a router miss,
 unless it routes like the others.
 
+**The case format**, as `parse_cases` in `tui/examples/panel_eval.rs` reads it. A
+cases file is a run of cases, and the lines before the first one are blank or `#`
+comments. A case opens at a line that is exactly `=== ` and its id, lowercase
+letters, digits and `-`, with trailing spaces allowed (#825). The held-out rules
+below say how another `=== ` line is read. Two cases with one id are an error.
+After the `=== ` line come the case's header lines, then its sections.
+
+- **Header.** One key a line, the key, a colon and its value, up to the first
+  `--- ` line. A line splits at its first colon, and the spaces around the key and
+  the value are dropped. Blank lines and `#` lines are comments. A line with no
+  colon, a key given twice, or one not listed below is an error.
+- **Sections.** A line that is `--- ` and a name opens a section, whose body runs
+  to the next `--- ` line or the next case, so no body line starts with `--- `.
+  Sections come in any order, each at most once, and an unknown name is an error.
+  In a body a `#` line is body text, except for a `#` block after a blank line at
+  the end of the case's last section, which heads the next case and is dropped.
+- **Flows.** A key or a section listed below for one flow is an error in a case
+  of the other.
+
+A case needs `kind`, `window`, `expect` and a `--- request` section. The keys:
+
+- `kind`: any text, the case's class, which `--only` matches whole.
+- `window`: the pane's window as its name, command and path, in that order and
+  split by ` · ` (a space, a middle dot, a space). The command is not empty. The
+  path is the pane's folder, which a case with `explore` or refs swaps for a
+  folder the rig stages.
+- `expect`: `ask`, `write` or `either`, as above.
+- `must` and `must_not`: `;` separated groups of `|` terms, which read as above.
+  A `must_not` term does not count when a negation comes shortly before it in its
+  clause. A case takes a `must` only when it expects `write` or `either`.
+- `ask_any`: `;` separated terms, one of which the question or an option names.
+  The term `@purpose` matches a question that asks what the work is for. A case
+  that expects `write` takes none.
+- `holdout`: `yes` or `no`, the default, with the rules below.
+- `flow`: `write` or `explain`, the Explain cases below.
+- `note`: any text, which nothing reads.
+- Write only. `out` is the output type the Compose box is set to, one of `auto`
+  (the default), `prompt`, `steps`, `command`, `text`, `format` and `hint`.
+  `out_is` is the type a reply that is not a question has to be, one of those
+  but `auto`, and a case that expects `ask` takes none. `explore` is one folder
+  name under `tui/evals/panel/fixtures/`. A temp copy of it is the pane's folder,
+  and the call reads it before it writes (`--no-explore` sends a text call).
+- Explain only. `lead` and `agent_prompt`, below, and a case that expects `ask`
+  takes neither.
+
+The sections:
+
+- `--- request`, the user's words, trimmed, which the rig types into Compose and
+  sends with `^S`. An Explain case's go to Explain, below.
+- `--- screen`, the pane's screen as the capture holds it, kept as written.
+- Write only. `--- repo` is the repo block the panel sends, kept as written, and
+  a window outside a repo has none. `--- conversation` is the panel's earlier
+  rounds, oldest first, one `user: ` or `assistant: ` line a turn; each assistant
+  turn is a question that used one of the panel's rounds. `--- refs` is the
+  prompt basket (#365 child 5), one ref a line as `path`, `path:a` or `path:a-b`,
+  the lines counted from 1 and `a` no larger than `b`. A path is plain names from
+  the pane's folder, or one `../` and plain names for a file outside it. The rig
+  writes each ref's file in the staged folder, and in an `explore` case a ref
+  inside its folder names a file of the fixture. A conversation or a refs
+  section that holds no line is an error.
+- Explain only. `--- agent` and `--- changes`, below.
+
 **Explain cases** (#1405). A case with `flow: explain` runs through the panel's
 own Explain instead of a write: the rig types its request into the box Explain's
 own question opens and presses Enter, so the call carries Explain's prompt, its
@@ -389,8 +450,8 @@ asks. An answer passes when it holds every `must` group and no `must_not`, when
 each `lead:` group has a term in its first paragraph (the text before its first
 blank line, the `<prompt>` left out), as explain.txt asks it to start with the
 answer, and when `agent_prompt: yes` finds a `<prompt>` or `agent_prompt: no`
-finds none; with no `agent_prompt` key either passes. `lead` and `agent_prompt`
-are for write or either cases. An Explain row adds `flow` (`explain`), `ready`
+finds none; with no `agent_prompt` key either passes. An Explain row adds
+`flow` (`explain`), `ready`
 (whether a `<prompt>` came back), `ready_wrong`, `lead_missing` and `mermaid`,
 whether the answer's flow draws (#1570): `none` with no fence tagged `mermaid`,
 `not_drawn` when one fails the flow parser, `dropped` when one's ledger names
@@ -459,9 +520,8 @@ cases with the other held-out cases, apart from the tune cases, and `--check`
 prints each file it read with its case count. `--cases FILE` reads only that
 file. A parse error in the held-out file names the file, the case id, the line
 number and the rule it broke, never the line's text, so held-out text stays out
-of test, build and CI logs. A case starts at a line that is exactly `=== ` and
-an id of lowercase letters, digits and `-`, trailing spaces allowed (#825). In
-the held-out file any other `=== ` line is an error naming the line only. In
+of test, build and CI logs. In the held-out file a `=== ` line that does not
+open a case by the case format's rule is an error naming the line only. In
 the cases file a `=== ` line whose rest is not such an id opens a case too when
 the next line that is neither blank nor a `#` comment has a header key
 (`kind:`, `expect:` and the rest), so a case line with a mistyped id never
@@ -480,8 +540,7 @@ held-out id rule (#835). A case right after a held-out one that has no
 `holdout:` key is quiet the same way and gives its errors without its id: a
 name-shaped `=== ` line in a held-out request opens such a case, and its id and
 lines are held text. Its id that is not a name is refused with "the case above
-is held out, and this === line is not a case line" (#835). In both files a line
-before the first case is a comment or blank. In the held-out file a line that
+is held out, and this === line is not a case line" (#835). In the held-out file a line that
 starts with `=` is also a case's `=== id` line, so a case whose `===` line is
 mistyped is an error and is never dropped unseen or merged into the case before
 it. In the cases file such a line is body text, as a pytest banner on a screen
