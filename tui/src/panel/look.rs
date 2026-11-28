@@ -123,6 +123,13 @@ impl Looks {
         Some((head, c.lines()))
     }
 
+    /// The secrets the collect hid in the lines [`Looks::shown`] gives (#1633);
+    /// none with no list shown.
+    pub fn hidden(&self) -> usize {
+        let got = self.cur.as_ref().and_then(|l| l.got.as_ref());
+        got.filter(|(c, _)| !unmarkable(c)).map_or(0, |(c, _)| c.hidden)
+    }
+
     /// An answer drew the list: the record [`mark_at`] allows is written,
     /// once. `None` when nothing was to be written, or no folder holds it.
     pub fn drawn(&mut self) -> Option<std::io::Result<()>> {

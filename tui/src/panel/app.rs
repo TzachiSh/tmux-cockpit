@@ -1359,8 +1359,9 @@ impl App {
     /// can never be marked seen, which the panel does not draw either.
     fn changes_part(&self, flow: &Flow) -> Option<ChangesPart> {
         let l = self.changes.as_ref().filter(|_| *flow == Flow::Explain)?;
+        let hidden = l.hidden();
         match l.shown() {
-            Some((head, lines)) => Some(ChangesPart::Listed { head, lines }),
+            Some((head, lines)) => Some(ChangesPart::Listed { head, lines, hidden }),
             None => l.unseen().then_some(ChangesPart::NotIn),
         }
     }

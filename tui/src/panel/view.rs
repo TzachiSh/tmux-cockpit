@@ -649,9 +649,15 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                     format!("code {shown} lines, {repo} hidden{talk}")
                 }
                 _ => {
+                    // an Explain's count is its what-changed list's (#1633), a write's its repo block's
+                    let place = if matches!(run.map(|r| &r.flow), Some(Flow::Explain)) {
+                        "what changed"
+                    } else {
+                        "the repo block"
+                    };
                     let block = match repo {
                         0 => String::new(),
-                        n => format!(", {n} in the repo block"),
+                        n => format!(", {n} in {place}"),
                     };
                     format!("screen {} lines, {screen} hidden{talk}{block}", app.screen_lines())
                 }

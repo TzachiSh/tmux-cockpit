@@ -154,6 +154,9 @@ pub struct Changes {
     /// The top-level folders (`tui/`) and root files the listed commits
     /// touched, cleaned, the most commits first, then by name (#1612).
     pub touched: Vec<String>,
+    /// The secrets the cleaning hid in what [`Changes::lines`] sends (#1633):
+    /// the kept items' text and the folder names the folder line shows.
+    pub hidden: usize,
     pub notes: Vec<Note>,
 }
 
@@ -202,10 +205,12 @@ impl Changes {
         }
     }
 
-    /// `item` if it carries its kind's citation; dropped otherwise.
-    fn push(&mut self, item: Item) {
+    /// `item` if it carries its kind's citation, counting the `hidden` secrets
+    /// its text hid; dropped otherwise, and uncounted.
+    fn push(&mut self, item: Item, hidden: usize) {
         if cited(item.kind, &item.cite) {
             self.items.push(item);
+            self.hidden += hidden;
         }
     }
 }
@@ -233,16 +238,18 @@ fn is_sha(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && is_hex(s)
 }
 
-/// Outside text as an item shows it: redacted, then one line, then cut.
-/// Redaction comes first, so a cut never splits a key into a run too short to match.
-fn clean(s: &str) -> String {
-    let (r, _) = redact_clean(s);
+/// Outside text as an item shows it, and the secrets it hid: redacted, then one
+/// line, then cut. Redaction comes first, so a cut never splits a key into a run
+/// too short to match.
+fn clean(s: &str) -> (String, usize) {
+    let (r, hidden) = redact_clean(s);
     let one: String = r.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
     let one = one.trim();
-    match one.char_indices().nth(TEXT_MAX) {
+    let text = match one.char_indices().nth(TEXT_MAX) {
         Some((i, _)) => format!("{}…", &one[..i]),
         None => one.to_string(),
-    }
+    };
+    (text, hidden)
 }
 
 /// FNV-1a, 64 bits, of the canonical top-level path, as 16 hex digits: the
@@ -392,6 +399,8 @@ struct Fetched {
     since: Option<u64>,
     items: Vec<Item>,
     more: Vec<(Kind, More)>,
+    /// What the cleaning hid in `items`, as [`Changes::hidden`] counts it.
+    hidden: usize,
     note: Option<Note>,
 }
 
@@ -471,6 +480,7 @@ impl Collector {
         let f = self.github(&key, &repo, branch.as_deref(), c.seen.as_ref().map(|s| s.at));
         c.items.extend(f.items);
         c.more.extend(f.more);
+        c.hidden += f.hidden;
         c.notes.extend(f.note);
         c
     }
@@ -484,6 +494,7 @@ impl Collector {
             since,
             items: vec![],
             more: vec![],
+            hidden: 0,
             note: None,
         };
         if let Some(old) = self.fetched.get(key) {
@@ -538,7 +549,7 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
                         let text = format!("history rewritten since {}", utc(s.at));
                         let cite = s.head[..12].to_string();
                         let kind = Kind::Rewritten;
-                        return c.push(Item { kind, cite, text });
+                        return c.push(Item { kind, cite, text }, 0);
                     }
                 }
             }
@@ -562,18 +573,18 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
         Ran::TimedOut => return c.notes.push(Note::GitTimedOut),
         Ran::Failed(_) => return,
     };
-    let all: Vec<Item> = log
+    let all: Vec<(Item, usize)> = log
         .split('\0')
         .filter_map(|r| r.trim_start_matches('\n').split_once('\x1f'))
-        .map(|(sha, subject)| Item {
-            kind: Kind::Commit,
-            cite: sha.get(..12).unwrap_or_default().to_string(),
-            text: clean(subject),
+        .map(|(sha, subject)| {
+            let (text, hidden) = clean(subject);
+            let (kind, cite) = (Kind::Commit, sha.get(..12).unwrap_or_default().to_string());
+            (Item { kind, cite, text }, hidden)
         })
         .collect();
     let listed = all.len();
-    for i in all.into_iter().take(CAP) {
-        c.push(i);
+    for (i, hidden) in all.into_iter().take(CAP) {
+        c.push(i, hidden);
     }
     let total = count.ok().and_then(|n| n.trim().parse::<usize>().ok());
     match total {
@@ -582,7 +593,11 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
         _ => {}
     }
     match capture::wait(names, end) {
-        Ran::Ok(s) => c.touched = touched(&s),
+        Ran::Ok(s) => {
+            let (folders, folders_hidden) = touched(&s);
+            c.touched = folders;
+            c.hidden += folders_hidden;
+        }
         Ran::TimedOut => c.notes.push(Note::FoldersTimedOut),
         // a treeless clone, say: the line is left out, as a failed log leaves its commits
         Ran::Failed(_) => {}
@@ -593,8 +608,9 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
 /// empty field opens each commit, as no path is empty, and git puts a newline
 /// before a commit's first path. A folder keeps its `/`, a root file is its
 /// name. Counted once a commit, the most commits first, then by name; each
-/// name is cleaned once, not once a path.
-fn touched(out: &str) -> Vec<String> {
+/// name is cleaned once, not once a path. With them, the secrets the cleaning
+/// hid in the names the folder line shows ([`FOLDERS_SHOWN`]).
+fn touched(out: &str) -> (Vec<String>, usize) {
     let mut raw: HashMap<(&str, bool), usize> = HashMap::new();
     let mut commit: HashSet<(&str, bool)> = HashSet::new();
     let mut first = true;
@@ -613,14 +629,19 @@ fn touched(out: &str) -> Vec<String> {
             None => (f, false),
         });
     }
-    let mut shown: HashMap<String, usize> = HashMap::new();
+    // each shown name: the commits that touched it and the secrets its cleaning hid
+    let mut shown: HashMap<String, (usize, usize)> = HashMap::new();
     for ((name, dir), n) in raw {
         let slash = if dir { "/" } else { "" };
-        *shown.entry(format!("{}{slash}", clean(name))).or_default() += n;
+        let (name, hidden) = clean(name);
+        let e = shown.entry(format!("{name}{slash}")).or_default();
+        (e.0, e.1) = (e.0 + n, e.1 + hidden);
     }
-    let mut all: Vec<(String, usize)> = shown.into_iter().collect();
-    all.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    all.into_iter().map(|(t, _)| t).collect()
+    let mut all: Vec<(String, (usize, usize))> = shown.into_iter().collect();
+    all.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
+    // only the names the folder line shows send what they hid (#1633)
+    let hidden = all.iter().take(FOLDERS_SHOWN).map(|(_, (_, h))| h).sum();
+    (all.into_iter().map(|(t, _)| t).collect(), hidden)
 }
 
 /// The three gh calls, started at once under one deadline; the first failure
@@ -666,14 +687,12 @@ fn refresh(gh: &Gh, f: &mut Fetched, repo: &str, branch: Option<&str>, since: Op
             .and_then(|v| v.as_u64())
             .map(|n| n.to_string())
             .unwrap_or_default();
-        c.push(Item {
-            kind: Kind::Ci,
-            cite,
-            text: clean(&format!("{}: {state}", s("workflowName"))),
-        });
+        let (kind, (text, hidden)) = (Kind::Ci, clean(&format!("{}: {state}", s("workflowName"))));
+        c.push(Item { kind, cite, text }, hidden);
     }
     f.items = c.items;
     f.more = c.more;
+    f.hidden = c.hidden;
     let first = |n: &Note| notes.contains(n).then(|| n.clone());
     f.note = first(&Note::NoGh).or_else(|| notes.first().cloned());
 }
@@ -704,7 +723,7 @@ fn numbered(c: &mut Changes, kind: Kind, v: Option<serde_json::Value>) {
     let Some(serde_json::Value::Array(rows)) = v else {
         return;
     };
-    let mut all: Vec<(String, Item)> = rows
+    let mut all: Vec<(String, Item, usize)> = rows
         .iter()
         .map(|r| {
             let s = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -713,21 +732,15 @@ fn numbered(c: &mut Changes, kind: Kind, v: Option<serde_json::Value>) {
                 .and_then(|v| v.as_u64())
                 .map(|n| format!("#{n}"))
                 .unwrap_or_default();
-            (
-                s("updatedAt"),
-                Item {
-                    kind,
-                    cite,
-                    text: clean(&s("title")),
-                },
-            )
+            let (text, hidden) = clean(&s("title"));
+            (s("updatedAt"), Item { kind, cite, text }, hidden)
         })
-        .filter(|(_, i)| cited(kind, &i.cite))
+        .filter(|(_, i, _)| cited(kind, &i.cite))
         .collect();
     all.sort_by(|a, b| b.0.cmp(&a.0));
     let total = all.len();
-    for (_, i) in all.into_iter().take(CAP) {
-        c.push(i);
+    for (_, i, n) in all.into_iter().take(CAP) {
+        c.push(i, n);
     }
     if rows.len() >= GH_LIMIT {
         c.more.push((kind, More::AtLeast(total.saturating_sub(CAP))));
