@@ -180,7 +180,10 @@ A reviewer checks each PR against this list and names any miss in the verdict:
    needed for it. A rename or refactor is its own PR.
 2. **The old way is gone.** `git grep` for the old name, option or format
    finds only a test that asserts it is gone, or a line that records why it
-   was retired.
+   was retired. The grep also follows each holder of the name: a variable or
+   option set to it, or a function that prints it (`SLOT` and `poll_slot`
+   hold `@cockpit_poll_pid`). Literal and held uses are counted apart, and a
+   "none" names the holders checked.
 3. **No new fallback.** When the first way to get a value fails, the code
    errors or says so. A second path that quietly takes over (an older value,
    a cached copy, another source) is a fallback, even when a comment documents
