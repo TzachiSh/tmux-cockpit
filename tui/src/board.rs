@@ -401,7 +401,7 @@ fn names(g: &Glyphs, s: &str) -> String {
 pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>]) -> String {
     let mut out: String = pvs.iter().map(|p| p.as_deref().unwrap_or("\u{1}")).collect();
     out.extend(ps.iter().filter_map(|p| p.since).map(fmt_dur));
-    out.extend(ps.iter().filter_map(|p| p.allow.as_ref()).map(|a| allow_text(a, "·")));
+    out.extend(ps.iter().filter_map(|p| p.allow.as_ref()).flat_map(allow_parts).map(|(s, _)| s));
     out
 }
 
@@ -526,8 +526,8 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
         block = block.title(Line::from(Span::styled(format!(" {} ", pane_mark(g)), Style::new().fg(th.accent))).right_aligned());
     }
     // #1330 A2, #1600: the bottom border holds nothing else, so nothing above moves for it
-    if let Some(foot) = tile_foot(p, g, (cell.width as usize).saturating_sub(4)) {
-        block = block.title_bottom(Line::from(Span::styled(foot, Style::new().fg(th.meta))).right_aligned());
+    if let Some(foot) = tile_foot(p, th, (cell.width as usize).saturating_sub(4)) {
+        block = block.title_bottom(foot.right_aligned());
     }
     let inner = block.inner(cell);
     f.render_widget(block, cell);
@@ -556,25 +556,35 @@ fn tile(f: &mut Frame, cell: Rect, p: &Pane, num: usize, pv: Option<Option<&str>
 
 /// The card's bottom border: the account and its allowance, then the model and the context,
 /// else the account and its allowance alone, else the context alone, each whole in `w` or not
-/// at all (#1330 A2, #1600, #1601).
-fn tile_foot(p: &Pane, g: &Glyphs, w: usize) -> Option<String> {
-    let acct = acct_text(p, g.dot);
-    let ctx = ctx_text(p, g);
-    let both = acct.as_ref().zip(ctx.as_ref()).map(|(a, c)| format!("{a} {} {c}", g.dot));
-    [both, acct, ctx]
-        .into_iter()
-        .flatten()
-        .map(|s| format!(" {s} "))
-        .find(|s| s.width() <= w)
+/// at all (#1330 A2, #1600, #1601). A window at its warning line is drawn in the warning
+/// colour, and the rest in the meta one (#1602).
+fn tile_foot(p: &Pane, th: &Theme, w: usize) -> Option<Line<'static>> {
+    let g = &th.g;
+    let sep = format!(" {} ", g.dot);
+    let acct = acct_parts(p);
+    let ctx = ctx_text(p, g).map(|c| vec![(c, false)]);
+    let both = acct.clone().zip(ctx.clone()).map(|(a, c)| [a, c].concat());
+    let fits =
+        |ps: &Vec<(String, bool)>| ps.iter().map(|(s, _)| s.width()).sum::<usize>() + sep.width() * ps.len().saturating_sub(1) + 2 <= w;
+    let parts = [both, acct, ctx].into_iter().flatten().find(fits)?;
+    let meta = Style::new().fg(th.meta);
+    let mut spans = vec![Span::styled(" ", meta)];
+    for (i, (s, warn)) in parts.into_iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(sep.clone(), meta));
+        }
+        spans.push(Span::styled(s, if warn { Style::new().fg(th.error) } else { meta }));
+    }
+    spans.push(Span::styled(" ", meta));
+    Some(Line::from(spans))
 }
 
-/// #1601: the pane's account name, then its allowance (#1600); `None` with neither.
-fn acct_text(p: &Pane, dot: &str) -> Option<String> {
-    let parts: Vec<String> = [p.account.clone(), p.allow.as_ref().map(|a| allow_text(a, dot))]
-        .into_iter()
-        .flatten()
-        .collect();
-    (!parts.is_empty()).then(|| parts.join(format!(" {dot} ").as_str()))
+/// #1601: the pane's account name, then its allowance (#1600), each part with whether it is
+/// at its warning line (#1602); `None` with neither.
+fn acct_parts(p: &Pane) -> Option<Vec<(String, bool)>> {
+    let name = p.account.iter().map(|n| (n.clone(), false));
+    let parts: Vec<(String, bool)> = name.chain(p.allow.iter().flat_map(allow_parts)).collect();
+    (!parts.is_empty()).then_some(parts)
 }
 
 /// #1330 A2: `opus · 84k`, the model cut at 12 columns and the context floored to
@@ -593,15 +603,19 @@ fn ctx_text(p: &Pane, g: &Glyphs) -> Option<String> {
 /// answer, so an older reading is a quiet agent's, and its account may have moved since.
 const AGED: u64 = 5 * 60;
 
-/// #1600: `5h 58% 2h10m · 7d 82% 3d`, what is left of each open window and the time to its
-/// reset, and `12m ago` last once the reading is [`AGED`] old.
-fn allow_text(a: &Allowance, dot: &str) -> String {
-    let win = |label: &str, w: Option<Window>| w.map(|w| format!("{label} {}% {}", 100 - w.used, fmt_dur(w.left)));
-    let mut parts: Vec<String> = [win("5h", a.five), win("7d", a.week)].into_iter().flatten().collect();
+/// #1600: `5h 58% 2h10m` and `7d 82% 3d`, what is left of each open window and the time to
+/// its reset, the weekly one with `ahead` when it runs ahead of its pace (#1602), and
+/// `12m ago` last once the reading is [`AGED`] old. Each part says whether it is at its
+/// warning line (#1602).
+fn allow_parts(a: &Allowance) -> Vec<(String, bool)> {
+    let win =
+        |label: &str, w: Option<Window>, mark: &str| w.map(|w| (format!("{label} {}% {}{mark}", 100 - w.used, fmt_dur(w.left)), w.warn));
+    let mark = if a.ahead { " ahead" } else { "" };
+    let mut parts: Vec<(String, bool)> = [win("5h", a.five, ""), win("7d", a.week, mark)].into_iter().flatten().collect();
     if a.age >= AGED {
-        parts.push(format!("{} ago", fmt_dur(a.age)));
+        parts.push((format!("{} ago", fmt_dur(a.age)), false));
     }
-    parts.join(format!(" {dot} ").as_str())
+    parts
 }
 
 fn head_lines(p: &Pane, iw: usize, rows: usize, needs: bool, th: &Theme) -> Vec<Line<'static>> {
