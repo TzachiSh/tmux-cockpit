@@ -1,8 +1,8 @@
 //! Explain's what-changed list (#1000, step 2 of #935). The collect runs on a
 //! thread of its own once the user heads for Explain, and the panel draws the
-//! list atop that Explain's first answer when it lands. No call waits for it,
-//! and the request does not carry it: #935 task 4 adds it with its prompt
-//! text. It is marked seen once a frame showed it.
+//! list atop that Explain's first answer when it lands. The Explain call waits
+//! for it up to [`Looks::waiting`]'s limit and carries it as `<changes>`, or
+//! says it is not in (#1633). It is marked seen once a frame showed it.
 //!
 //! The panel holds one [`Collector`] for its life, so the 60 s floor and the
 //! searches a minute are this process's: a new panel starts with none spent.

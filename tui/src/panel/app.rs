@@ -2,7 +2,7 @@
 //! terminal here, so every transition is a unit test away.
 use super::action::{Hidden, hide_body, sanitize, state_body};
 use super::capture::{Capture, REPO_BUDGET, SSH_LIKE, Session, is_local, session_state, toplevel, window_kind};
-use super::envelope::{Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
+use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn, build_refs, redact_screen, ref_items};
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
 use super::prompts::{self, Ctx};
@@ -361,6 +361,9 @@ pub struct App {
     /// The envelope on its way from the thread [`App::busy`] started, or why it was not
     /// built: a live pane tmux could not read again (#1376).
     building: Option<std::sync::mpsc::Receiver<Result<Envelope, String>>>,
+    /// The pending Explain's envelope waits for its what-changed list (#1633):
+    /// [`App::launch`] builds it once [`Looks::waiting`] is over.
+    list_wait: bool,
 }
 
 /// The secrets a call's envelope hid, by where they were: the screen with its
@@ -430,6 +433,7 @@ impl App {
             changes: None,
             live: false,
             building: None,
+            list_wait: false,
         }
     }
 
@@ -632,12 +636,12 @@ impl App {
     }
 
     /// The event loop wakes every 100 ms rather than wait for a key: a call is
-    /// out or its envelope is being built (#1354), or an Explain's list is still
-    /// being collected, so it is drawn when it lands even while the user reads the
-    /// answer and presses nothing (#1000).
+    /// out or its envelope is being built (#1354) or waits for its list (#1633),
+    /// or an Explain's list is still being collected, so it is drawn when it lands
+    /// even while the user reads the answer and presses nothing (#1000).
     pub fn ticks(&self) -> bool {
         let explain = self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain);
-        let out = self.req.is_some() || self.building.is_some();
+        let out = self.req.is_some() || self.building.is_some() || (self.pending && self.list_wait);
         out || (explain && self.changes.as_ref().is_some_and(Looks::waiting))
     }
 
@@ -1274,6 +1278,16 @@ impl App {
         self.pending = true;
         self.note = None;
         self.building = None;
+        self.list_wait = self.list_out();
+        if self.list_wait {
+            return self.counted(None);
+        }
+        self.build();
+    }
+
+    /// Builds the pending call's envelope: here for a fixture whose repo block is
+    /// known, else on a thread [`App::launch`] takes it from.
+    fn build(&mut self) {
         let Some(r) = self.run.as_ref() else {
             return self.counted(None);
         };
@@ -1288,6 +1302,7 @@ impl App {
         let left = r.max.saturating_sub(r.rounds);
         let (flow, turns, refs) = (r.flow.clone(), r.turns.clone(), self.write_refs(&r.flow));
         let (mut cap, live, pane) = (self.cap.clone(), self.live, self.pane.clone());
+        let changes = self.changes_part(&flow);
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             // a pane tmux cannot read is not sent as it was at open (#1376), named with no
@@ -1295,7 +1310,7 @@ impl App {
             let built = if live && !cap.refresh(&pane) {
                 Err("tmux cannot read the pane: it may be gone, so nothing was sent".to_string())
             } else {
-                Ok(build_refs(&flow, &cap, &turns, left, &refs))
+                Ok(build_refs(&flow, &cap, &turns, left, &refs, changes.as_ref()))
             };
             drop(tx.send(built))
         });
@@ -1321,8 +1336,33 @@ impl App {
     }
 
     fn envelope(&self, r: &Run) -> Envelope {
-        let refs = self.write_refs(&r.flow);
-        build_refs(&r.flow, &self.cap, &r.turns, r.max.saturating_sub(r.rounds), &refs)
+        let (refs, changes) = (self.write_refs(&r.flow), self.changes_part(&r.flow));
+        let left = r.max.saturating_sub(r.rounds);
+        build_refs(&r.flow, &self.cap, &r.turns, left, &refs, changes.as_ref())
+    }
+
+    /// An Explain whose what-changed list is still being collected, inside Looks'
+    /// own limit (#1633): its envelope waits for it. The list is taken here, as
+    /// [`App::poll`] takes it, since the loop launches before it polls.
+    fn list_out(&mut self) -> bool {
+        let explain = self.run.as_ref().is_some_and(|r| r.flow == Flow::Explain);
+        let Some(l) = self.changes.as_mut().filter(|_| explain) else {
+            return false;
+        };
+        l.poll();
+        l.waiting()
+    }
+
+    /// Explain's `<changes>` part (#1633): the list the panel draws, or not in when
+    /// a collect started for this Explain gave none by Looks' limit. None for any
+    /// other flow, with no collect (a pane on another machine), and for a list that
+    /// can never be marked seen, which the panel does not draw either.
+    fn changes_part(&self, flow: &Flow) -> Option<ChangesPart> {
+        let l = self.changes.as_ref().filter(|_| *flow == Flow::Explain)?;
+        match l.shown() {
+            Some((head, lines)) => Some(ChangesPart::Listed { head, lines }),
+            None => l.unseen().then_some(ChangesPart::NotIn),
+        }
     }
 
     /// The basket's refs as a Write names them (#365 child 5): as the pane's
@@ -1418,10 +1458,18 @@ impl App {
 
     /// Forks the pending call, if there is one and its envelope is built: one still
     /// on its thread is asked for again on the loop's next pass, [`App::ticks`]
-    /// waking it.
+    /// waking it. An Explain's envelope is built once its list is in or Looks'
+    /// limit is past (#1633), the loop waking it the same way.
     pub fn launch(&mut self, call: &Call) {
         if !self.pending {
             return;
+        }
+        if self.list_wait {
+            if self.list_out() {
+                return;
+            }
+            self.list_wait = false;
+            self.build();
         }
         let built = match self.building.as_ref().map(|rx| rx.try_recv()) {
             None => None,

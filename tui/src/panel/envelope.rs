@@ -71,7 +71,7 @@ pub struct Turn {
 
 /// The tags the envelope wraps text in: every tag [`build_refs`] opens, so
 /// [`esc`] escapes a spaced closer of each (`tests/panel_closers.rs`).
-pub const SECTIONS: [&str; 15] = [
+pub const SECTIONS: [&str; 16] = [
     "screen",
     "window",
     "repo",
@@ -84,6 +84,7 @@ pub const SECTIONS: [&str; 15] = [
     "truncated",
     "session",
     "agent",
+    "changes",
     "conversation",
     "turn",
     "questions_left",
@@ -186,7 +187,7 @@ impl Envelope {
 
 /// [`build_counted`] with the count split. Only a Write waits for the repo block.
 pub fn build_parts(flow: &Flow, cap: &Capture, turns: &[Turn], questions_left: usize) -> Envelope {
-    build_refs(flow, cap, turns, questions_left, &[])
+    build_refs(flow, cap, turns, questions_left, &[], None)
 }
 
 /// One basket ref as a Write request names it (#365 child 5): `text` in the
@@ -328,8 +329,35 @@ fn agent_part(cap: &Capture) -> Option<(String, usize)> {
     Some((format!("{head}>\n{body}</agent>"), hidden))
 }
 
+/// Explain's what-changed list as its request carries it (#1633): the heading
+/// and lines the panel draws atop the answer, or `NotIn` when a collect started
+/// for this Explain gave no list by Looks' own limit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChangesPart {
+    Listed { head: String, lines: Vec<String> },
+    NotIn,
+}
+
+/// The `<changes>` part. The collector cleaned and redacted each line where it
+/// read it (`changes::clean`), so here they are only escaped: a subject cannot
+/// close the tag.
+fn changes_part(c: &ChangesPart) -> String {
+    match c {
+        ChangesPart::Listed { head, lines } => {
+            let mut body = esc(head);
+            for l in lines {
+                body.push('\n');
+                body.push_str(&esc(l));
+            }
+            format!("<changes>\n{body}\n</changes>")
+        }
+        ChangesPart::NotIn => "<changes>not in: the list of what changed did not come in time</changes>".to_string(),
+    }
+}
+
 /// [`build_parts`], and for a Write with the basket's refs (#365 child 5) a
-/// `<refs>` block before the request. No other flow carries it.
+/// `<refs>` block before the request. No other flow carries it. An Explain
+/// given `changes` sends its `<changes>` part after `<agent>`.
 ///
 /// Every section of outside text is cleaned as a send is ([`sanitize`], #936)
 /// and escaped last. A redacted section is redacted both before and after the
@@ -344,8 +372,16 @@ fn agent_part(cap: &Capture) -> Option<(String, usize)> {
 /// only cleaned too. The name and the path count in `screen_hidden`: they
 /// label the screen. The name counts once though a write writes it twice. Only
 /// a flow that sends the screen counts it: an Ask sends neither it nor the
-/// window (#965), and counts its code in `repo_hidden`.
-pub fn build_refs(flow: &Flow, cap: &Capture, turns: &[Turn], questions_left: usize, refs: &[RefItem]) -> Envelope {
+/// window (#965), and counts its code in `repo_hidden`. Explain's `<changes>`
+/// lines come redacted from the collector and are only escaped here.
+pub fn build_refs(
+    flow: &Flow,
+    cap: &Capture,
+    turns: &[Turn],
+    questions_left: usize,
+    refs: &[RefItem],
+    changes: Option<&ChangesPart>,
+) -> Envelope {
     let (screen, name, on_screen) = redact_screen(cap);
     let (mut screen_hidden, mut repo_hidden, mut turns_hidden) = (0, 0, 0);
     let screen = esc(&screen);
@@ -418,6 +454,9 @@ pub fn build_refs(flow: &Flow, cap: &Capture, turns: &[Turn], questions_left: us
             if let Some((part, n)) = agent_part(cap) {
                 screen_hidden += n;
                 parts.push(part);
+            }
+            if let Some(c) = changes {
+                parts.push(changes_part(c));
             }
         }
     }

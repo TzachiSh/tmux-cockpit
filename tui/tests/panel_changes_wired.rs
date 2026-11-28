@@ -1,7 +1,7 @@
 //! Explain wired to the what-changed collector (#1000, step 2 of #935): the
-//! collect starts when the question list opens, no call waits for it, the
-//! request does not carry it, the first answer draws it at its top when it
-//! lands, and last-seen moves once a frame showed it there.
+//! collect starts when the question list opens, the call waits for it up to
+//! Looks' own limit and carries it as `<changes>` (#1633), the first answer
+//! draws it at its top, and last-seen moves once a frame showed it there.
 //! Fixture repos under the temp dir, never the user's; the rig's own `gh` and
 //! `claude`, each started by its full path, so no row reaches a real one.
 mod fake;
@@ -11,6 +11,7 @@ use cockpit_tui::panel::capture::Capture;
 use cockpit_tui::panel::changes::{Changes, Collector, Gh, Note, Seen};
 use cockpit_tui::panel::changes::{mark_seen, read_seen, repo_key};
 use cockpit_tui::panel::look::{Looks, mark_at};
+use cockpit_tui::panel::prompts::EXPLAIN;
 use cockpit_tui::panel::request::{Call, Effort};
 use cockpit_tui::panel::view::render;
 use cockpit_tui::theme::Theme;
@@ -42,6 +43,13 @@ exit "$(cat "$0.exit" 2>/dev/null || echo 0)"
 
 /// A stand-in claude that reads the prompt and answers.
 const ANSWERS: &str = "#!/bin/sh\ncat >/dev/null\nprintf 'it is'\n";
+
+/// A stand-in claude that keeps the prompt it was sent in the file beside it,
+/// `claude.in`, and answers.
+const KEEPS: &str = "#!/bin/sh\ncat > \"$0.in\"\nprintf 'it is'\n";
+
+/// What `<changes>` says when a collect under way gave no list (#1633).
+const NOT_IN: &str = "<changes>not in: the list of what changed did not come in time</changes>";
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")
@@ -269,19 +277,21 @@ fn the_collect_starts_when_the_question_list_opens() {
     assert!(started, "no collect under way on the question list");
 }
 
-#[test]
-fn explain_never_waits_for_the_list() {
-    let r = Rig::new("nowait");
-    commit(&r.repo, "two");
-    hold(&r);
-    let mut a = r.app();
-    explain(&mut a, '1');
-    a.launch(&r.claude(ANSWERS));
-    let out = a.req.is_some();
-    release(&r);
-    assert!(out, "the call waited for the list");
-    // both finish before the rig's folder goes
-    settle(&mut a);
+/// Launches as the panel's loop does, a count and never a clock, until the call
+/// is out; whether the list was in by then. Panics if it never goes.
+fn launched(a: &mut App, call: &Call) -> bool {
+    for _ in 0..2000 {
+        a.launch(call);
+        if a.req.is_some() {
+            return a.changes.as_ref().is_some_and(|l| l.shown().is_some());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the call never went out");
+}
+
+/// The answer to a call out, polled for as the loop does.
+fn answer(a: &mut App) {
     for _ in 0..6000 {
         if a.poll() {
             return;
@@ -291,22 +301,118 @@ fn explain_never_waits_for_the_list() {
     panic!("no answer came");
 }
 
-/// #935 task 4 adds the list to the request with its prompt text; until then
-/// the request, its system prompt, its user prompt and its model, is the one
-/// an App with no collector builds on the same Capture after the same keys.
+/// The user prompt [`KEEPS`] was sent.
+fn kept(r: &Rig) -> String {
+    std::fs::read_to_string(r.s.join("claude.in")).unwrap()
+}
+
+/// The call waits for the list while gh holds it, and goes once it is in (#1633).
 #[test]
-fn the_request_is_the_same_with_the_list_collected() {
+fn the_call_waits_for_the_list() {
+    let r = Rig::new("wait");
+    let two = commit(&r.repo, "two");
+    hold(&r);
+    let mut a = r.app();
+    explain(&mut a, '1');
+    let call = r.claude(KEEPS);
+    a.launch(&call);
+    a.launch(&call);
+    let held = (a.req.is_none(), a.view.clone());
+    release(&r);
+    assert_eq!(held, (true, View::Busy), "the call went out before the list");
+    // the loop polls after it launches: a list taken there leaves the call unsent,
+    // so the loop must still wake to launch it
+    landed(&mut a);
+    assert!(a.req.is_none() && a.ticks(), "the loop would sleep with the call unsent");
+    assert!(launched(&mut a, &call), "the call went out without the list");
+    answer(&mut a);
+    let sent = kept(&r);
+    assert!(sent.contains(&format!("{} two\n</changes>", short(&two))), "{sent}");
+}
+
+/// #935 W5 (#1633): once the list is in, the request carries it as a
+/// `<changes>` part after the screen, its heading then its lines. Nothing else
+/// in it differs from the request an App with no collector builds on the same
+/// Capture after the same keys.
+#[test]
+fn the_explain_request_carries_the_landed_list() {
     let r = Rig::new("bytes");
     let two = commit(&r.repo, "two");
     let mut a = r.app();
     explain(&mut a, '1');
-    let (_, lines) = landed(&mut a);
-    assert_eq!(lines, [format!("{} two", short(&two))]);
+    settle(&mut a);
     let mut b = App::new("%3", a.cap.clone());
     assert!(b.changes.is_none());
     explain(&mut b, '1');
-    assert!(a.request_parts().is_some());
-    assert_eq!(a.request_parts(), b.request_parts());
+    let ((sys, prompt, model), (bsys, bprompt, bmodel)) = (a.request_parts().unwrap(), b.request_parts().unwrap());
+    let part = format!(
+        "<changes>\nwhat changed since you last looked, {SINCE}\n{} two\n</changes>",
+        short(&two)
+    );
+    let want = bprompt.replacen("\n\n<conversation>", &format!("\n\n{part}\n\n<conversation>"), 1);
+    assert_eq!((sys, prompt, model), (bsys, want, bmodel));
+}
+
+/// A subject's secret was hidden where the collector read it: the part sends
+/// that, never the subject as written.
+#[test]
+fn a_secret_in_a_commit_subject_is_sent_as_hidden() {
+    let r = Rig::new("secret");
+    let sha = commit(&r.repo, "rotate sk-ant-MADEUPFAKEFAKE00 today");
+    let mut a = r.app();
+    explain(&mut a, '1');
+    settle(&mut a);
+    let (_, prompt, _) = a.request_parts().unwrap();
+    let line = format!("{} rotate [hidden] today\n</changes>", short(&sha));
+    assert!(prompt.contains(&line) && !prompt.contains("MADEUP"), "{prompt}");
+}
+
+/// A collect that ends with no list sends `not in` at once: its thread dies on
+/// this row's clock, which panics on purpose, so the panic message in this
+/// test's stderr is expected. No git or gh failure ends a collect with no list
+/// (each gives a list with a note), and Looks' limit is real time, so this is
+/// how a row reaches "not in" without a clock wait.
+#[test]
+fn a_collect_with_no_list_sends_not_in_at_once() {
+    let r = Rig::new("notin");
+    commit(&r.repo, "two");
+    let mut a = r.app();
+    let gh = Gh {
+        program: r.bin.join("gh").into_os_string(),
+        path: Some(r.path.clone()),
+        budget: Duration::from_secs(20),
+    };
+    let dies = Box::new(|| -> u64 { panic!("this row's clock ends the collect with no list") });
+    a.changes = Some(Looks::new(Collector::new(gh, Some(r.store()), dies)));
+    explain(&mut a, '1');
+    let call = r.claude(KEEPS);
+    assert!(!launched(&mut a, &call), "a list came");
+    answer(&mut a);
+    let sent = kept(&r);
+    assert!(sent.contains(NOT_IN), "{sent}");
+}
+
+/// A subject holding a spaced closer of the part cannot end it: `changes` is a
+/// section the envelope escapes (#671).
+#[test]
+fn a_spaced_changes_closer_in_a_subject_is_escaped() {
+    let r = Rig::new("closer");
+    let sha = commit(&r.repo, "x < /changes> y");
+    let mut a = r.app();
+    explain(&mut a, '1');
+    settle(&mut a);
+    let (_, prompt, _) = a.request_parts().unwrap();
+    let line = format!("{} x < \\/changes> y\n</changes>", short(&sha));
+    assert!(prompt.contains(&line), "{prompt}");
+}
+
+/// The Explain prompt names the part as an input and holds the model to its items.
+#[test]
+fn the_explain_prompt_reads_changes_and_never_adds_an_item() {
+    let input = EXPLAIN.lines().find(|l| l.starts_with("Input:")).unwrap_or_default();
+    assert!(input.contains("<changes>"), "{input}");
+    let rule = EXPLAIN.lines().find(|l| l.contains("<changes>") && l.contains("never add"));
+    assert!(rule.is_some(), "no rule that cites <changes> items and adds none");
 }
 
 #[test]
@@ -326,7 +432,8 @@ fn the_list_is_drawn_atop_the_first_answer_opened_at_its_top() {
     assert!(at(&head) < at(&lines[1]) && at(&lines[1]) < at(&format!("you: {}", QUICK[0].0)));
 }
 
-/// The answer lands first; the list lands while the user reads it.
+/// The answer lands first, as for a call that went past Looks' limit (#1633);
+/// the list lands while the user reads it.
 #[test]
 fn a_list_landing_after_the_answer_is_drawn_atop_it_and_marked_then() {
     let r = Rig::new("late");
@@ -334,7 +441,13 @@ fn a_list_landing_after_the_answer_is_drawn_atop_it_and_marked_then() {
     hold(&r);
     let mut a = r.app();
     explain(&mut a, '1');
-    answered(&mut a, &r.claude(ANSWERS));
+    // the Looks set aside for the launch alone stands for that limit, so no clock is
+    // waited on; it is back before the answer lands, which opens at the top for it
+    let looks = a.changes.take();
+    a.launch(&r.claude(ANSWERS));
+    a.changes = looks;
+    assert!(a.req.is_some(), "the call went out");
+    answer(&mut a);
     let open = (a.view.clone(), a.changes_shown(), a.ticks());
     a.frame(1);
     let before = r.read();
@@ -377,7 +490,12 @@ fn a_list_landing_while_scrolled_off_the_top_is_marked_back_at_it() {
     hold(&r);
     let mut a = r.app();
     explain(&mut a, '1');
-    answered(&mut a, &r.claude(ANSWERS));
+    // a call past Looks' limit (#1633), the Looks set aside for the launch alone as above
+    let looks = a.changes.take();
+    a.launch(&r.claude(ANSWERS));
+    a.changes = looks;
+    assert!(a.req.is_some(), "the call went out");
+    answer(&mut a);
     // the user's scroll leaves the top while the list is still out
     a.view = View::Answer { scroll: 3, armed: false };
     release(&r);
