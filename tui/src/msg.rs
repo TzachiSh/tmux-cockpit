@@ -664,6 +664,13 @@ mod tests {
         io::Error::from_raw_os_error(code).to_string()
     }
 
+    /// A FIFO at `p`: an open without O_NONBLOCK would wait there for a writer.
+    fn make_fifo(p: &Path) {
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: mkfifo on a NUL-terminated path this test owns.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    }
+
     /// A stdout that takes nothing.
     struct Shut;
 
@@ -891,9 +898,7 @@ mod tests {
         let dir = Err(format!("the body file {} is not a regular file", t.display()));
         assert_eq!(read_given(&t, "body", 9), dir);
         let fifo = t.join("fifo");
-        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: mkfifo on a NUL-terminated path this test owns.
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        make_fifo(&fifo);
         let fifo_no = Err(format!("the body file {} is not a regular file", fifo.display()));
         assert_eq!(read_given(&fifo, "body", 9), fifo_no, "opened at once, and refused");
     }
@@ -1312,6 +1317,10 @@ mod tests {
         std::fs::create_dir(&env).unwrap();
         assert_eq!(read_b(&t).0, no(&format!("message {ID} is not a regular file")));
         std::fs::remove_dir(&env).unwrap();
+        make_fifo(&env);
+        let fifo = no(&format!("message {ID} is not a regular file"));
+        assert_eq!(read_b(&t), (fifo, String::new()), "a FIFO is opened at once, and refused");
+        std::fs::remove_file(&env).unwrap();
         stored(&t, ENVELOPE, "b\n");
         std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o000)).unwrap();
         // SAFETY: a plain syscall.
@@ -1349,11 +1358,15 @@ mod tests {
         std::fs::remove_file(&body).unwrap();
         std::fs::create_dir(&body).unwrap();
         assert_eq!(read_b(&t).0, no(&format!("the body of message {ID} is not a regular file")));
+        std::fs::remove_dir(&body).unwrap();
+        make_fifo(&body);
+        let fifo = no(&format!("the body of message {ID} is not a regular file"));
+        assert_eq!(read_b(&t), (fifo, String::new()), "a FIFO is opened at once, and refused");
         assert!(
             !t.root().join(format!("msg/{HB}/read")).exists(),
             "no marker for a body not printed"
         );
-        std::fs::remove_dir(&body).unwrap();
+        std::fs::remove_file(&body).unwrap();
         std::fs::write(&body, "b\n").unwrap();
         std::fs::set_permissions(&body, std::fs::Permissions::from_mode(0o000)).unwrap();
         // SAFETY: a plain syscall.
