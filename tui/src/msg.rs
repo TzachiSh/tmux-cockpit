@@ -1313,7 +1313,7 @@ mod tests {
         assert_eq!(read_b(&t).0, no(&format!("message {ID} is not a regular file")));
         std::fs::remove_dir(&env).unwrap();
         stored(&t, ENVELOPE, "b\n");
-        std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o000)).unwrap();
         // SAFETY: a plain syscall.
         if unsafe { libc::geteuid() } == 0 {
             return; // root opens a mode 000 file
@@ -1355,7 +1355,7 @@ mod tests {
         );
         std::fs::remove_dir(&body).unwrap();
         std::fs::write(&body, "b\n").unwrap();
-        std::fs::set_permissions(&body, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::set_permissions(&body, std::fs::Permissions::from_mode(0o000)).unwrap();
         // SAFETY: a plain syscall.
         if unsafe { libc::geteuid() } == 0 {
             return; // root opens a mode 000 file
