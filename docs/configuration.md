@@ -85,6 +85,25 @@ drift apart when the server rotates the refresh token. Between the personal dirs
 `projects/`, `history.jsonl` and `settings.json` to the first one's, so they share sessions, prompt
 history and settings. Leave the work dir unlinked: it keeps its own history.
 
+## Allowance warnings
+
+A tile shows what is left of its agent's 5-hour and weekly allowance. A window takes the warning
+colour, `@thm_error`, when the share left is at or under its line:
+
+```tmux
+set -g @cockpit_warn_5h 10
+set -g @cockpit_warn_7d 3
+```
+
+- A line is a whole number from 0 to 100, in percent. The defaults are 10 and 3. Any other value
+  is refused: that window takes no warning colour, and the board's log (`COCKPIT_LOG`) says why.
+- The board reads both when it starts, so a change shows on the next board.
+- A weekly figure says `ahead`, as in ` 7d 34% 3d ahead `, when its used share is 15 points or
+  more over the share of the week gone since its reset. That is the rule
+  [claude-swap](https://github.com/realiti4/claude-swap) uses. The mark waits 24 hours after a
+  reset, when any use would read as far ahead.
+- Nothing on the board projects when an allowance runs out.
+
 ## Agent names
 
 An entry in `@cockpit_agents` matches the pane's command in any case: `Cursor` marks a
