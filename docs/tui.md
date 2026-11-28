@@ -1865,6 +1865,9 @@ Explain shows it (`panel::look`):
   limit sends `not in: the list of what changed did not come in time`, and a
   pane with no list to show sends no part. `explain.txt` names the part as an
   input and has the model cite an item by its sha or #N, never adding one.
+  The secrets the collector hid in what the part carries (the kept items and
+  the folder names the line shows, not the commit past the cap or the names
+  past six) count in Busy's `sent:` line as `N in what changed`.
 - **Answer first.** The first answer of an Explain whose list is not yet seen
   opens at its top. A list that lands after the answer, which only a call past
   the limit allows, is drawn there when it lands: the panel's loop wakes every

@@ -169,6 +169,7 @@ fn sections_names_every_tag_the_envelope_opens() {
     let listed = ChangesPart::Listed {
         head: "h".into(),
         lines: vec!["l".into()],
+        hidden: 0,
     };
     tags.extend(opened(&build_refs(&Flow::Explain, &claude, &turns, 3, &[], Some(&listed)).text));
     assert_eq!(tags, SECTIONS.iter().map(|s| s.to_string()).collect());

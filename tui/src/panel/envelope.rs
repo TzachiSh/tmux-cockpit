@@ -330,28 +330,32 @@ fn agent_part(cap: &Capture) -> Option<(String, usize)> {
 }
 
 /// Explain's what-changed list as its request carries it (#1633): the heading
-/// and lines the panel draws atop the answer, or `NotIn` when a collect started
-/// for this Explain gave no list by Looks' own limit.
+/// and lines the panel draws atop the answer with the secrets the collector hid
+/// in them, or `NotIn` when a collect started for this Explain gave no list by
+/// Looks' own limit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangesPart {
-    Listed { head: String, lines: Vec<String> },
+    Listed { head: String, lines: Vec<String>, hidden: usize },
     NotIn,
 }
 
-/// The `<changes>` part. The collector cleaned and redacted each line where it
-/// read it (`changes::clean`), so here they are only escaped: a subject cannot
-/// close the tag.
-fn changes_part(c: &ChangesPart) -> String {
+/// The `<changes>` part and the secrets it carries hidden. The collector cleaned
+/// and redacted each line where it read it (`changes::clean`), so here they are
+/// only escaped: a subject cannot close the tag.
+fn changes_part(c: &ChangesPart) -> (String, usize) {
     match c {
-        ChangesPart::Listed { head, lines } => {
+        ChangesPart::Listed { head, lines, hidden } => {
             let mut body = esc(head);
             for l in lines {
                 body.push('\n');
                 body.push_str(&esc(l));
             }
-            format!("<changes>\n{body}\n</changes>")
+            (format!("<changes>\n{body}\n</changes>"), *hidden)
         }
-        ChangesPart::NotIn => "<changes>not in: the list of what changed did not come in time</changes>".to_string(),
+        ChangesPart::NotIn => (
+            "<changes>not in: the list of what changed did not come in time</changes>".to_string(),
+            0,
+        ),
     }
 }
 
@@ -373,7 +377,8 @@ fn changes_part(c: &ChangesPart) -> String {
 /// label the screen. The name counts once though a write writes it twice. Only
 /// a flow that sends the screen counts it: an Ask sends neither it nor the
 /// window (#965), and counts its code in `repo_hidden`. Explain's `<changes>`
-/// lines come redacted from the collector and are only escaped here.
+/// lines come redacted from the collector and are only escaped here; the
+/// secrets it hid in them count in `repo_hidden` too (#1633).
 pub fn build_refs(
     flow: &Flow,
     cap: &Capture,
@@ -456,7 +461,9 @@ pub fn build_refs(
                 parts.push(part);
             }
             if let Some(c) = changes {
-                parts.push(changes_part(c));
+                let (part, n) = changes_part(c);
+                repo_hidden += n;
+                parts.push(part);
             }
         }
     }
