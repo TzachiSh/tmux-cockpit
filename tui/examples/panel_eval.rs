@@ -166,8 +166,8 @@ struct Case {
     /// `--- agent`: the board's facts on an Explain case's Claude Code agent.
     agent: Option<cockpit_tui::data::AgentFacts>,
     /// `--- changes` (#1613): the what-changed list an Explain case's App carries,
-    /// as if the collector had landed it.
-    changes: Option<Vec<Item>>,
+    /// as if the collector had landed it: its items and touched folders (#1635).
+    changes: Option<Changes>,
 }
 
 /// One `--- refs` line: a path from the pane's folder, and its lines.
@@ -449,8 +449,8 @@ fn parse_some(text: &str, quiet: bool) -> Result<Vec<Case>, String> {
                 }
                 "changes" => {
                     dup(c.changes.is_some())?;
-                    let rule = "changes are sha, PR #N, issue #N or CI run N lines with a title";
-                    c.changes = Some(change_items(&text).map_err(|m| say(at, rule, m))?)
+                    let rule = "changes are sha, PR #N, issue #N or CI run N lines with a title, or one in: line";
+                    c.changes = Some(change_list(&text).map_err(|m| say(at, rule, m))?)
                 }
                 x => return Err(say(at, "unknown section", format!("unknown section {x}"))),
             }
@@ -746,12 +746,22 @@ fn agent_facts(text: &str) -> Result<cockpit_tui::data::AgentFacts, String> {
 
 /// `--- changes` lines (#1613), one item each as [`Changes::lines`] draws it: a
 /// commit's 12-digit sha, `PR #N`, `issue #N` or `CI run N`, then its title, each
-/// cited as the collector's own items must be ([`cited`]). No line is a list that
-/// landed with nothing in it.
-fn change_items(text: &str) -> Result<Vec<Item>, String> {
+/// cited as the collector's own items must be ([`cited`]). One `in:` line (#1635)
+/// names the top-level folders and root files the listed commits touched, as the
+/// panel's folder line does ([`folders`]), so it needs a commit line. No line is a
+/// list that landed with nothing in it.
+fn change_list(text: &str) -> Result<Changes, String> {
     let kinds = [("PR ", Kind::Pr), ("issue ", Kind::Issue), ("CI run ", Kind::Ci)];
-    let mut out = vec![];
+    let (mut out, mut touched) = (vec![], None);
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if let Some(names) = line.strip_prefix("in:") {
+            if touched.is_some() {
+                return Err("in given twice".into());
+            }
+            let bad = || format!("an in: line is top-level folders (dir/) and root files, comma-separated (got {line})");
+            touched = Some(folders(names).ok_or_else(bad)?);
+            continue;
+        }
         let bad = || format!("a changes line is a 12-digit sha, PR #N, issue #N or CI run N, then a title (got {line})");
         let pick = kinds.iter().find_map(|(w, k)| Some((*k, line.strip_prefix(w)?)));
         let (kind, rest) = pick.unwrap_or((Kind::Commit, line));
@@ -765,7 +775,25 @@ fn change_items(text: &str) -> Result<Vec<Item>, String> {
             text: title.trim().into(),
         });
     }
-    Ok(out)
+    if touched.is_some() && !out.iter().any(|i| i.kind == Kind::Commit) {
+        return Err("an in: line needs a commit line".into());
+    }
+    Ok(Changes {
+        items: out,
+        touched: touched.unwrap_or_default(),
+        ..Default::default()
+    })
+}
+
+/// An `in:` line's names (#1635), comma-separated, or `None` when one is not a
+/// top-level folder with its `/` (`tui/`) or a root file (`README.md`).
+fn folders(names: &str) -> Option<Vec<String>> {
+    let names: Vec<String> = names.split(',').map(|n| n.trim().to_string()).collect();
+    let top = |n: &String| {
+        let bare = n.strip_suffix('/').unwrap_or(n);
+        !bare.is_empty() && !bare.contains('/')
+    };
+    names.iter().all(top).then_some(names)
 }
 
 /// The comments that head the next case trail the last body: a `#` block that a
@@ -1128,7 +1156,7 @@ fn grade(c: &Case, raw: &str) -> Grade {
         g.ready_wrong = c.agent_prompt.is_some_and(|want| want != ready.is_some());
         g.mermaid = Some(mermaid_draws(answer));
         // the answer as shown, its `<prompt>` included, against the case's list only
-        g.grounding = c.changes.as_deref().map(|l| grounding(&text, l));
+        g.grounding = c.changes.as_ref().map(|l| grounding(&text, &l.items));
     }
     g.wrong_type = c.out_is.and_then(|want| reply_type(&reply).filter(|t| *t != out_name(want)));
     g.forbidden = c.must_not.iter().filter(|m| has_unnegated(&text, m)).cloned().collect();
@@ -2318,16 +2346,16 @@ fn panel_call(c: &Case, path: &str, explore: bool, source: Source) -> (String, S
     )
 }
 
-/// A `--- changes` list as the collector would have landed it (#1613): a first
-/// look, with a repo key and a head only so the panel shows it ([`Looks::shown`]).
-/// Its collector has no store, so no seen mark is written, and starts no collect
+/// A case's `--- changes` list as the collector would have landed it (#1613): a
+/// first look, with a repo key and a head only so the panel shows it
+/// ([`Looks::shown`]), its items and touched folders the case's (#1635). Its
+/// collector has no store, so no seen mark is written, and starts no collect
 /// while the list is unseen.
-fn landed(items: Vec<Item>) -> Looks {
+fn landed(list: Changes) -> Looks {
     let list = Changes {
         key: Some("panel-eval".into()),
         head: Some("panel-eval".into()),
-        items,
-        ..Default::default()
+        ..list
     };
     Looks::landed(Collector::new(Gh::from_env(), None, Box::new(|| 0)), list)
 }
