@@ -291,8 +291,9 @@ pub fn replace_file(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> Result
 /// `bytes` as the new file `path` in `dir`, through `tmp` beside it ([`write_temp`]), then
 /// link(2), which never replaces: `Ok(false)` when a name is there already, a dangling link
 /// too, and that name is left as it is. `tmp` is removed either way. On `Err` a file this call
-/// linked at `path` is unlinked again, so none is left unless that unlink fails too. The error
-/// names the path it failed at (#1575).
+/// linked at `path` is unlinked again. The error names `path` exactly when that unlink failed,
+/// with the unlink's error, as the file may be left there. Every other error names `tmp` or
+/// `dir`, where the call failed, and leaves no new file (#1575).
 pub fn create_file(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> Result<bool, (PathBuf, io::Error)> {
     write_temp(tmp, bytes)?;
     let linked = std::fs::hard_link(tmp, path);
@@ -300,18 +301,20 @@ pub fn create_file(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> Result<
     let made = match linked {
         Ok(()) => true,
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => false,
-        Err(e) => return Err((path.to_path_buf(), e)),
+        Err(e) => return Err((dir.to_path_buf(), e)),
     };
     if let Err(e) = removed {
         // a second name of the new file would outlive the call: take the new one back
-        if made {
-            let _ = std::fs::remove_file(path);
+        if made && let Err(u) = std::fs::remove_file(path) {
+            return Err((path.to_path_buf(), u));
         }
         return Err((tmp.to_path_buf(), e));
     }
     if made && let Err(e) = File::open(dir).and_then(|d| d.sync_all()) {
         // the link may not reach the disk: take the new name back, as above
-        let _ = std::fs::remove_file(path);
+        if let Err(u) = std::fs::remove_file(path) {
+            return Err((path.to_path_buf(), u));
+        }
         return Err((dir.to_path_buf(), e));
     }
     Ok(made)

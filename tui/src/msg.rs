@@ -248,8 +248,9 @@ fn envelope(id: &str, from: &str, to: &str, ts: &str) -> String {
     format!("{v}\n")
 }
 
-/// The summary and the body as refs, then the envelope, so an envelope names only refs in
-/// place. A refusal takes back the files this call linked, and only those.
+/// The summary and the body as refs, then the envelope, so an envelope is linked only once its
+/// refs are in place. A refusal takes back the files this call linked, and only those, and its
+/// line names a file it could not take back.
 fn store(root: &Path, to: &str, id: &str, [txt, md, json]: [&[u8]; 3]) -> Result<(), String> {
     let made = DirBuilder::new().recursive(true).mode(0o700).create(root);
     made.map_err(|e| format!("cannot make {}: {e}", shown(root)))?;
@@ -776,9 +777,10 @@ mod tests {
     #[test]
     fn create_file_names_the_path_it_failed_at() {
         let t = Tmp::new("createno");
-        let (tmp, path) = (t.join(".a.new"), t.join("none/a"));
-        let e = create_file(&t, &tmp, &path, b"x").unwrap_err();
-        assert_eq!((e.0, e.1.raw_os_error()), (path, Some(libc::ENOENT)));
+        // a failed link names the folder: no new file is left at the path
+        let (tmp, dir) = (t.join(".a.new"), t.join("none"));
+        let e = create_file(&dir, &tmp, &dir.join("a"), b"x").unwrap_err();
+        assert_eq!((e.0, e.1.raw_os_error()), (dir, Some(libc::ENOENT)));
         assert!(!tmp.exists());
         let tmp = t.join("none/.a.new");
         let e = create_file(&t, &tmp, &t.join("a"), b"x").unwrap_err();
@@ -903,6 +905,15 @@ mod tests {
         assert_eq!(go(&w, &["send", "--session", HA, "x\ny", &s, &b]).0, unknown, "<to> is not echoed");
         let over = no("the summary is over 200 bytes");
         assert_eq!(send_ab(&world(&t), &t, &"y".repeat(201), "b\n").0, over, "the read takes 202 bytes");
+        let one_more = format!("{}\nx", "y".repeat(200));
+        assert_eq!(send_ab(&world(&t), &t, &one_more, "b\n").0, over, "the 202nd byte decides it");
+        std::fs::write(t.join("sum"), "hi\n").unwrap();
+        let nobody = t.join("nobody").display().to_string();
+        let gone = format!("cannot read the body file {nobody}: {}", os_error(libc::ENOENT));
+        assert_eq!(go(&world(&t), &["send", "--session", HA, HB, &s, &nobody]).0, no(&gone));
+        let td = t.display().to_string();
+        let folder = no(&format!("the summary file {td} is not a regular file"));
+        assert_eq!(go(&world(&t), &["send", "--session", HA, HB, &td, &b]).0, folder);
         let mut w = world(&t);
         w.random = None;
         assert_eq!(send_ab(&w, &t, "hi\n", "b\n").0, no("cannot read 16 random bytes: no entropy"));

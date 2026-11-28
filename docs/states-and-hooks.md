@@ -776,7 +776,11 @@ has; a missing one is made 0700, with any missing parent. Each file is created 0
 beside its name as `.<name>.<pid>.new` and linked into place. A link never replaces a name, so a
 send whose `msg_id` is stored already is refused.
 
-The refs are linked before the envelope, so an envelope names only refs in place. A send refused
-before it writes makes no folder. A send refused while it writes takes back the files it linked,
-and only those, and leaves the folders it made. A send killed while it writes, by a signal or a
-crash, can leave refs that no envelope names and a `.<name>.<pid>.new` temp file.
+The refs are linked before the envelope, so an envelope is linked only once its refs are in place.
+A send refused before it writes makes no folder. A send refused while it writes takes back the
+files it linked, and only those, and leaves the folders it made. A file it cannot take back stays,
+and its line names it: `<path> stays: <error>` for a ref linked before, and
+`cannot write <path>: <error>` for the file it was writing, with the error of the failed unlink.
+A write that fails in another step names its temp file or its folder, never the file. An envelope
+left so can name refs that were taken back. A send killed while it writes, by a signal or a crash,
+can leave refs that no envelope names and a `.<name>.<pid>.new` temp file.
