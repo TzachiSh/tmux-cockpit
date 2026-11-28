@@ -354,7 +354,7 @@ fn ahead(w: Window) -> bool {
 
 /// #1602: a warning line's option as the board reads it: unset is `default`, anything else a
 /// whole number from 0 to 100.
-fn line(v: &str, default: u8) -> Result<u8, String> {
+fn warn_line(v: &str, default: u8) -> Result<u8, String> {
     match v.trim() {
         "" => Ok(default),
         n => Some(n)
@@ -365,11 +365,11 @@ fn line(v: &str, default: u8) -> Result<u8, String> {
     }
 }
 
-/// #1602: the option `name` off the server, as [`line`] reads it. A value it refuses gives the
+/// #1602: the option `name` off the server, as [`warn_line`] reads it. A value it refuses gives the
 /// window no line, and the log says why.
 fn line_option(name: &str, default: u8) -> Option<u8> {
     let v = tmux(&["show-option", "-gqv", name]).unwrap_or_default();
-    line(&v, default).map_err(|e| log(&format!("{name} refused: {e}"))).ok()
+    warn_line(&v, default).map_err(|e| log(&format!("{name} refused: {e}"))).ok()
 }
 
 thread_local! {
@@ -1738,10 +1738,10 @@ mod tests {
     #[test]
     fn a_warning_line_is_a_whole_number_from_0_to_100() {
         for (v, want) in [("", Ok(10)), (" 0 ", Ok(0)), ("100", Ok(100)), ("007", Ok(7))] {
-            assert_eq!(line(v, 10), want, "{v:?}");
+            assert_eq!(warn_line(v, 10), want, "{v:?}");
         }
         for v in ["101", "256", "-1", "+5", "5%", "x", "1 0"] {
-            assert!(line(v, 10).is_err(), "{v:?}");
+            assert!(warn_line(v, 10).is_err(), "{v:?}");
         }
     }
 
