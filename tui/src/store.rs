@@ -290,8 +290,9 @@ pub fn replace_file(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> Result
 
 /// `bytes` as the new file `path` in `dir`, through `tmp` beside it ([`write_temp`]), then
 /// link(2), which never replaces: `Ok(false)` when a name is there already, a dangling link
-/// too, and that name is left as it is. `tmp` is removed either way, and `Err` leaves no new
-/// file at `path`. The error names the path it failed at (#1575).
+/// too, and that name is left as it is. `tmp` is removed either way. On `Err` a file this call
+/// linked at `path` is unlinked again, so none is left unless that unlink fails too. The error
+/// names the path it failed at (#1575).
 pub fn create_file(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> Result<bool, (PathBuf, io::Error)> {
     write_temp(tmp, bytes)?;
     let linked = std::fs::hard_link(tmp, path);
@@ -308,8 +309,10 @@ pub fn create_file(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> Result<
         }
         return Err((tmp.to_path_buf(), e));
     }
-    if made {
-        File::open(dir).and_then(|d| d.sync_all()).map_err(|e| (dir.to_path_buf(), e))?;
+    if made && let Err(e) = File::open(dir).and_then(|d| d.sync_all()) {
+        // the link may not reach the disk: take the new name back, as above
+        let _ = std::fs::remove_file(path);
+        return Err((dir.to_path_buf(), e));
     }
     Ok(made)
 }

@@ -751,10 +751,11 @@ allowed, not empty, at most 200 bytes, with no tab, control or bidi character. T
 body must be regular files. The send prints the new `msg_id` once the message is stored.
 
 Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <reason>`. The line
-names neither the `--session` nor the `<to>` given, and a path in it has its control and bidi
-characters dropped. When tmux fails, that line says tmux failed, never that no session is there.
-A usage error exits 2. A send that cannot print its `msg_id` exits 1 too, and its line names the
-`msg_id` of the message it stored.
+never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it
+passed as a session id. A path in the line has its control and bidi characters dropped. When
+tmux fails, that line says tmux failed, never that no session is there. A usage error exits 2. A
+send that cannot print its `msg_id` exits 1 too, and its line names the `msg_id` of the message
+it stored.
 
 The store is `tmux-cockpit` in the state folder: `$XDG_STATE_HOME/tmux-cockpit`, else
 `$HOME/.local/state/tmux-cockpit`. As in `store::xdg_dir` (#1508), a relative value is ignored,

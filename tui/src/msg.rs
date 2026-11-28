@@ -792,6 +792,29 @@ mod tests {
     }
 
     #[test]
+    fn create_file_takes_back_a_new_file_whose_folder_it_cannot_sync() {
+        // SAFETY: a plain syscall.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root opens a mode 0300 folder
+        }
+        // 0300: link(2) and unlink work in the folder, and opening it to sync it fails
+        let t = Tmp::new("nosync");
+        let d = t.join("d");
+        std::fs::create_dir(&d).unwrap();
+        std::fs::write(d.join("theirs"), "kept").unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o300)).unwrap();
+        let (tmp, path) = (d.join(".a.new"), d.join("a"));
+        let new = create_file(&d, &tmp, &path, b"x").map_err(|(p, e)| (p, e.kind()));
+        let taken = create_file(&d, &d.join(".t.new"), &d.join("theirs"), b"x").map_err(|e| e.1.to_string());
+        let left = (path.exists(), tmp.exists(), d.join(".t.new").exists());
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(new, Err((d.clone(), io::ErrorKind::PermissionDenied)));
+        assert_eq!(taken, Ok(false), "a name already there is neither synced nor taken back");
+        assert_eq!(left, (false, false, false));
+        assert_eq!(text(&d.join("theirs")), "kept");
+    }
+
+    #[test]
     fn send_stores_the_refs_and_the_envelope_and_prints_the_msg_id() {
         let t = Tmp::new("send");
         let w = world(&t);
