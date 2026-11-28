@@ -1334,11 +1334,14 @@ echo "== prefix i, f and w open on the pane they were pressed in, not one an ear
 # live, so nothing complains, but the wrong one. A stub cockpit-tui logs each call.
 if need_tmux "popup source pane"; then :; else
 SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP $SPO"; SPD=$(mktmpd)
-# The board passes no pane to the binary, so for it the stub logs its caller's -p.
+# The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
+# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620).
+sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" = workdir ] && exit 1
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
+[ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
@@ -1392,10 +1395,12 @@ is "popup_sh: a ', a \\, a blank and a #{} reach the script whole under the stan
 # each call (the board's -p is its caller's, as in #494's block). A key's popup must reach it.
 if need_tmux "popups under a plain-words default-shell"; then :; else
 FW="cockpit-fw-$$"; FWO="cockpit-fwo-$$"; SOCKS="$SOCKS $FW $FWO"
+fw_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$FWD/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" = workdir ] && exit 1
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
+[ "\$1" = hook ] && { echo "$fw_abi"; exit 0; }
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
 printf '%s\\n' "\$*" >> "$FWD/log"
 [ "\$1" != branch ]
@@ -6949,6 +6954,48 @@ is "and no hint ran a #( ) from the folder's name" "" "$(find "$OH" -name pwned)
 unset -f oh_box oh_server oh_attach oh_load
 unset OH oh_n oh_s oh_c oh_f oh_p oh_arm oh_want oh_min oh_src
 fi
+
+echo "== cockpit-tui hook --abi is the scripts' HOOK_ABI, and a load names a binary without it (#1620) =="
+# The thin hook entries call `cockpit-tui hook --abi <N> <verb>` (epic #1618). The two numbers
+# are one rule held twice, so this pins them. A binary at the version floor with no `hook`, as
+# the 0.5.0 release is, gets the stale hint at load.
+HA=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
+case $HA in
+    ''|0*|*[!0123456789]*) bad "scripts/lib/tui.sh's HOOK_ABI is a positive whole number" "a number" "[$HA]" ;;
+    *) ok "scripts/lib/tui.sh's HOOK_ABI is a positive whole number" ;;
+esac
+is "cockpit-tui hook --abi answers scripts/lib/tui.sh's HOOK_ABI" "$HA" "$("$COCKPIT_TUI_BIN" hook --abi)"
+is "hook with another ABI: status 3, nothing on stdout" "3:" \
+   "$("$COCKPIT_TUI_BIN" hook --abi "$((HA + 1))" running </dev/null 2>/dev/null; printf '%s:' "$?")"
+if need_tmux "the hook ABI load hint"; then :
+elif ! ( . "$DIR/scripts/lib/vnum.sh"
+         v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
+    skip_ "the hook ABI load hint (tmux below 3.8: the plugin loads nothing there)"
+else
+HK="cockpit-hk-$$"; SOCKS="$SOCKS $HK"; HKD=$(mktmpd)
+printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;;\n*) echo "cockpit-tui: unknown screen $1" >&2; exit 2 ;; esac\n' \
+    > "$HKD/nohook"
+printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;; hook) echo %s ;; esac\n' "$HA" > "$HKD/abi"
+chmod +x "$HKD/nohook" "$HKD/abi"
+hk_load() {                   # <cockpit-tui>: the plugin loaded with it on a fresh server
+    COCKPIT_TUI_BIN=$1 COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$HK" -f /dev/null -- -d -s t -x 120 -y 30 -c "$HKD" 'exec sleep 300' &&
+        "$TMUX_REAL" -L "$HK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+}
+hk_hint() { "$TMUX_REAL" -L "$HK" show -gqv @cockpit_load_hint; }
+hk_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+hk_load "$HKD/nohook"
+is "a load with a 9.9.9 binary that has no hook shows the stale hint" "tmux-cockpit: $hk_stale" \
+   "$(hk_hint)"
+hk_load "$HKD/abi"
+is "a load with a binary on the scripts' hook ABI shows none" "" "$(hk_hint)"
+hk_load "$COCKPIT_TUI_BIN"
+is "and neither does one with the binary built from this tree" "" "$(hk_hint)"
+"$TMUX_REAL" -L "$HK" kill-server >/dev/null 2>&1
+unset -f hk_load hk_hint
+unset HK HKD hk_stale
+fi
+unset HA
 
 echo "== a load hint at a server's first start reaches the first client once (#1216) =="
 # The cockpit-tui hints went through display-message alone. At a server's first start the
@@ -17260,13 +17307,16 @@ case "$(grep 'display-message -l tmux-cockpit: cockpit-tui' "$BD/argv" 2>/dev/nu
 esac
 "$TMUX_REAL" -L "$B" kill-server >/dev/null 2>&1
 
-# The version check: below TUI_MIN names tui-fetch; a current one says nothing.
+# The version check: below TUI_MIN names tui-fetch; a current one says nothing. A current one
+# also answers the scripts' hook ABI, as the binary built from this tree does (#1620).
 # Registered out here: bver runs in a $(…) subshell, which would drop its SOCKS.
 SOCKS="$SOCKS cockpit-bw7-0.0.1-$$ cockpit-bw7-99.0.0-$$"
+bw_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 bver() {                      # <version> -> the load's cockpit-tui message, if any
     local b="cockpit-bw7-$1-$$"
     bshim "$BD/s7" "$b" ""; rm -f "$BD/argv"
-    printf '#!/bin/sh\necho "cockpit-tui %s"\n' "$1" > "$BD/vtui"; chmod +x "$BD/vtui"
+    printf '#!/bin/sh\n[ "$1" = hook ] && { echo %s; exit 0; }\necho "cockpit-tui %s"\n' \
+        "$bw_abi" "$1" > "$BD/vtui"; chmod +x "$BD/vtui"
     COCKPIT_TUI_BIN="$BD/vtui" PATH="$BD/s7:$PATH" "$TMUX_REAL" -L "$b" -f /dev/null new-session \
         -d -s t 'sleep 300' >/dev/null 2>&1
     "$TMUX_REAL" -L "$b" run-shell "$(tq "$BD/p/cockpit.tmux")" >/dev/null 2>&1; bloaded "$b"
@@ -17282,6 +17332,7 @@ case "$bmsg" in
 esac
 is "a current binary loads without a word" "" "$(bver 99.0.0)"
 unset -f bver
+unset bw_abi
 
 # --- off, the parked window, and the opt-in fetch ------------------------------
 # "off" cannot leave w EMPTY: stock tmux binds it to choose-tree, and not
