@@ -12,13 +12,13 @@
 //!   [`Collector::collect`] writes nothing.
 //! - **Citations.** Every [`Item`] cites a 12-digit short sha, `#N` or a run
 //!   id; one that does not is dropped, never shown.
-//! - **Outside text.** Commit subjects, titles and workflow names go through
-//!   [`redact_clean`] before they reach an item.
+//! - **Outside text.** Commit subjects, folder and file names, titles and
+//!   workflow names go through [`redact_clean`] before they reach the list.
 //! - **Quiet.** A failed git or gh call leaves its items out and adds one
 //!   [`Note`]; nothing is printed and nothing panics.
 use super::capture::{self, Ran};
 use super::redact::redact_clean;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::{DirBuilder, OpenOptions};
 use std::io::{Read, Write};
@@ -31,6 +31,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// Items shown per kind, newest first; the rest are counted as "and K more".
 /// The owner may change it.
 pub const CAP: usize = 20;
+/// Names on the folder line; the rest are counted as "and K more" (#1612).
+/// The owner may change it.
+pub const FOLDERS_SHOWN: usize = 6;
 /// The shortest time between two gh refreshes of one repo, in seconds.
 pub const REFRESH_SECS: u64 = 60;
 /// GitHub search calls allowed in any 60 seconds, across repos.
@@ -80,6 +83,9 @@ pub enum More {
 pub enum Note {
     NotARepo,
     GitTimedOut,
+    /// The folder call ran past the git budget: the commits stay, their folder
+    /// line is left out, and the list can still be marked seen.
+    FoldersTimedOut,
     /// origin is not a github.com repo, so gh is never started.
     NoGithubRemote,
     NoGh,
@@ -108,6 +114,7 @@ impl std::fmt::Display for Note {
         match self {
             Note::NotARepo => f.write_str("changes: not in a git work tree"),
             Note::GitTimedOut => f.write_str("git: took too long, commits left out"),
+            Note::FoldersTimedOut => f.write_str("git: took too long, folders left out"),
             Note::NoGithubRemote => gh(f, "origin is not a github.com repo"),
             Note::NoGh => gh(f, "no gh on PATH"),
             Note::NotLoggedIn => gh(f, "gh is not logged in"),
@@ -144,11 +151,18 @@ pub struct Changes {
     pub seen: Option<Seen>,
     pub items: Vec<Item>,
     pub more: Vec<(Kind, More)>,
+    /// The top-level folders (`tui/`) and root files the listed commits
+    /// touched, cleaned, the most commits first, then by name (#1612).
+    pub touched: Vec<String>,
+    /// The secrets the cleaning hid in what [`Changes::lines`] sends (#1633):
+    /// the kept items' text and the folder names the folder line shows.
+    pub hidden: usize,
     pub notes: Vec<Note>,
 }
 
 impl Changes {
-    /// One line per item, each kind's "and K more" after its items, then the notes.
+    /// One line per item, each kind's "and K more" after its items, the folder
+    /// line after the commits', then the notes.
     pub fn lines(&self) -> Vec<String> {
         let mut out = vec![];
         for k in KINDS {
@@ -166,21 +180,43 @@ impl Changes {
                     More::AtLeast(n) => format!("and {n} or more"),
                 });
             }
+            if k == Kind::Commit && !self.touched.is_empty() {
+                out.push(self.folder_line());
+            }
         }
         out.extend(self.notes.iter().map(Note::to_string));
         out
     }
 
-    /// `item` if it carries its kind's citation; dropped otherwise.
-    fn push(&mut self, item: Item) {
+    /// `in: tui/, docs/`, cut past [`FOLDERS_SHOWN`] names with a count. With
+    /// commits cut past [`CAP`] it says the names are the listed commits' only.
+    fn folder_line(&self) -> String {
+        let cut = self.more.iter().any(|(k, _)| *k == Kind::Commit);
+        let head = if cut {
+            format!("in, for the {CAP} listed: ")
+        } else {
+            "in: ".to_string()
+        };
+        let (shown, rest) = self.touched.split_at(self.touched.len().min(FOLDERS_SHOWN));
+        let line = format!("{head}{}", shown.join(", "));
+        match rest.len() {
+            0 => line,
+            k => format!("{line} and {k} more"),
+        }
+    }
+
+    /// `item` if it carries its kind's citation, counting the `hidden` secrets
+    /// its text hid; dropped otherwise, and uncounted.
+    fn push(&mut self, item: Item, hidden: usize) {
         if cited(item.kind, &item.cite) {
             self.items.push(item);
+            self.hidden += hidden;
         }
     }
 }
 
 /// A short sha, `#N` or a run id, as `kind` needs.
-fn cited(kind: Kind, cite: &str) -> bool {
+pub fn cited(kind: Kind, cite: &str) -> bool {
     let all_digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     let digits = |s: &str, max: usize| (1..=max).contains(&s.len()) && all_digits(s);
     match kind {
@@ -202,16 +238,18 @@ fn is_sha(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && is_hex(s)
 }
 
-/// Outside text as an item shows it: redacted, then one line, then cut.
-/// Redaction comes first, so a cut never splits a key into a run too short to match.
-fn clean(s: &str) -> String {
-    let (r, _) = redact_clean(s);
+/// Outside text as an item shows it, and the secrets it hid: redacted, then one
+/// line, then cut. Redaction comes first, so a cut never splits a key into a run
+/// too short to match.
+fn clean(s: &str) -> (String, usize) {
+    let (r, hidden) = redact_clean(s);
     let one: String = r.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).collect();
     let one = one.trim();
-    match one.char_indices().nth(TEXT_MAX) {
+    let text = match one.char_indices().nth(TEXT_MAX) {
         Some((i, _)) => format!("{}…", &one[..i]),
         None => one.to_string(),
-    }
+    };
+    (text, hidden)
 }
 
 /// FNV-1a, 64 bits, of the canonical top-level path, as 16 hex digits: the
@@ -361,6 +399,8 @@ struct Fetched {
     since: Option<u64>,
     items: Vec<Item>,
     more: Vec<(Kind, More)>,
+    /// What the cleaning hid in `items`, as [`Changes::hidden`] counts it.
+    hidden: usize,
     note: Option<Note>,
 }
 
@@ -440,6 +480,7 @@ impl Collector {
         let f = self.github(&key, &repo, branch.as_deref(), c.seen.as_ref().map(|s| s.at));
         c.items.extend(f.items);
         c.more.extend(f.more);
+        c.hidden += f.hidden;
         c.notes.extend(f.note);
         c
     }
@@ -453,6 +494,7 @@ impl Collector {
             since,
             items: vec![],
             more: vec![],
+            hidden: 0,
             note: None,
         };
         if let Some(old) = self.fetched.get(key) {
@@ -507,7 +549,7 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
                         let text = format!("history rewritten since {}", utc(s.at));
                         let cite = s.head[..12].to_string();
                         let kind = Kind::Rewritten;
-                        return c.push(Item { kind, cite, text });
+                        return c.push(Item { kind, cite, text }, 0);
                     }
                 }
             }
@@ -519,24 +561,30 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
     let args = ["log", "-z", "--no-decorate", "--format=%H%x1f%s", &n, &range];
     let log = capture::spawn_git(top, &[], &args);
     let count = capture::spawn_git(top, &[], &["rev-list", "--count", &range]);
+    // The listed commits' files, in a call of its own so its failure costs only
+    // the folder line (#1612). No rename detection: a move touches both folders,
+    // and no blob is read. --root: a repo's log.showRoot cannot hide the root's.
+    let cap = format!("--max-count={CAP}");
+    let files = ["log", "-z", "--no-renames", "--root", "--name-only", "--format=%x00", &cap, &range];
+    let names = capture::spawn_git(top, &[], &files);
     let (log, count) = (capture::wait(log, end), capture::wait(count, end));
     let log = match log {
         Ran::Ok(s) => s,
         Ran::TimedOut => return c.notes.push(Note::GitTimedOut),
         Ran::Failed(_) => return,
     };
-    let all: Vec<Item> = log
+    let all: Vec<(Item, usize)> = log
         .split('\0')
         .filter_map(|r| r.trim_start_matches('\n').split_once('\x1f'))
-        .map(|(sha, subject)| Item {
-            kind: Kind::Commit,
-            cite: sha.get(..12).unwrap_or_default().to_string(),
-            text: clean(subject),
+        .map(|(sha, subject)| {
+            let (text, hidden) = clean(subject);
+            let (kind, cite) = (Kind::Commit, sha.get(..12).unwrap_or_default().to_string());
+            (Item { kind, cite, text }, hidden)
         })
         .collect();
     let listed = all.len();
-    for i in all.into_iter().take(CAP) {
-        c.push(i);
+    for (i, hidden) in all.into_iter().take(CAP) {
+        c.push(i, hidden);
     }
     let total = count.ok().and_then(|n| n.trim().parse::<usize>().ok());
     match total {
@@ -544,6 +592,56 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
         None if listed > CAP => c.more.push((Kind::Commit, More::AtLeast(1))),
         _ => {}
     }
+    match capture::wait(names, end) {
+        Ran::Ok(s) => {
+            let (folders, folders_hidden) = touched(&s);
+            c.touched = folders;
+            c.hidden += folders_hidden;
+        }
+        Ran::TimedOut => c.notes.push(Note::FoldersTimedOut),
+        // a treeless clone, say: the line is left out, as a failed log leaves its commits
+        Ran::Failed(_) => {}
+    }
+}
+
+/// The top-level entries in `log -z --name-only --format=%x00` output: an
+/// empty field opens each commit, as no path is empty, and git puts a newline
+/// before a commit's first path. A folder keeps its `/`, a root file is its
+/// name. Counted once a commit, the most commits first, then by name; each
+/// name is cleaned once, not once a path. With them, the secrets the cleaning
+/// hid in the names the folder line shows ([`FOLDERS_SHOWN`]).
+fn touched(out: &str) -> (Vec<String>, usize) {
+    let mut raw: HashMap<(&str, bool), usize> = HashMap::new();
+    let mut commit: HashSet<(&str, bool)> = HashSet::new();
+    let mut first = true;
+    for f in out.split('\0').chain([""]) {
+        if f.is_empty() {
+            for t in commit.drain() {
+                *raw.entry(t).or_default() += 1;
+            }
+            first = true;
+            continue;
+        }
+        let f = if first { f.strip_prefix('\n').unwrap_or(f) } else { f };
+        first = false;
+        commit.insert(match f.split_once('/') {
+            Some((dir, _)) => (dir, true),
+            None => (f, false),
+        });
+    }
+    // each shown name: the commits that touched it and the secrets its cleaning hid
+    let mut shown: HashMap<String, (usize, usize)> = HashMap::new();
+    for ((name, dir), n) in raw {
+        let slash = if dir { "/" } else { "" };
+        let (name, hidden) = clean(name);
+        let e = shown.entry(format!("{name}{slash}")).or_default();
+        (e.0, e.1) = (e.0 + n, e.1 + hidden);
+    }
+    let mut all: Vec<(String, (usize, usize))> = shown.into_iter().collect();
+    all.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| a.0.cmp(&b.0)));
+    // only the names the folder line shows send what they hid (#1633)
+    let hidden = all.iter().take(FOLDERS_SHOWN).map(|(_, (_, h))| h).sum();
+    (all.into_iter().map(|(t, _)| t).collect(), hidden)
 }
 
 /// The three gh calls, started at once under one deadline; the first failure
@@ -589,14 +687,12 @@ fn refresh(gh: &Gh, f: &mut Fetched, repo: &str, branch: Option<&str>, since: Op
             .and_then(|v| v.as_u64())
             .map(|n| n.to_string())
             .unwrap_or_default();
-        c.push(Item {
-            kind: Kind::Ci,
-            cite,
-            text: clean(&format!("{}: {state}", s("workflowName"))),
-        });
+        let (kind, (text, hidden)) = (Kind::Ci, clean(&format!("{}: {state}", s("workflowName"))));
+        c.push(Item { kind, cite, text }, hidden);
     }
     f.items = c.items;
     f.more = c.more;
+    f.hidden = c.hidden;
     let first = |n: &Note| notes.contains(n).then(|| n.clone());
     f.note = first(&Note::NoGh).or_else(|| notes.first().cloned());
 }
@@ -627,7 +723,7 @@ fn numbered(c: &mut Changes, kind: Kind, v: Option<serde_json::Value>) {
     let Some(serde_json::Value::Array(rows)) = v else {
         return;
     };
-    let mut all: Vec<(String, Item)> = rows
+    let mut all: Vec<(String, Item, usize)> = rows
         .iter()
         .map(|r| {
             let s = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -636,21 +732,15 @@ fn numbered(c: &mut Changes, kind: Kind, v: Option<serde_json::Value>) {
                 .and_then(|v| v.as_u64())
                 .map(|n| format!("#{n}"))
                 .unwrap_or_default();
-            (
-                s("updatedAt"),
-                Item {
-                    kind,
-                    cite,
-                    text: clean(&s("title")),
-                },
-            )
+            let (text, hidden) = clean(&s("title"));
+            (s("updatedAt"), Item { kind, cite, text }, hidden)
         })
-        .filter(|(_, i)| cited(kind, &i.cite))
+        .filter(|(_, i, _)| cited(kind, &i.cite))
         .collect();
     all.sort_by(|a, b| b.0.cmp(&a.0));
     let total = all.len();
-    for (_, i) in all.into_iter().take(CAP) {
-        c.push(i);
+    for (_, i, n) in all.into_iter().take(CAP) {
+        c.push(i, n);
     }
     if rows.len() >= GH_LIMIT {
         c.more.push((kind, More::AtLeast(total.saturating_sub(CAP))));

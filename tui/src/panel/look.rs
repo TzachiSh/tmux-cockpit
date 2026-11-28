@@ -1,8 +1,8 @@
 //! Explain's what-changed list (#1000, step 2 of #935). The collect runs on a
 //! thread of its own once the user heads for Explain, and the panel draws the
-//! list atop that Explain's first answer when it lands. No call waits for it,
-//! and the request does not carry it: #935 task 4 adds it with its prompt
-//! text. It is marked seen once a frame showed it.
+//! list atop that Explain's first answer when it lands. The Explain call waits
+//! for it up to [`Looks::waiting`]'s limit and carries it as `<changes>`, or
+//! says it is not in (#1633). It is marked seen once a frame showed it.
 //!
 //! The panel holds one [`Collector`] for its life, so the 60 s floor and the
 //! searches a minute are this process's: a new panel starts with none spent.
@@ -42,6 +42,21 @@ impl Looks {
             collector: Arc::new(Mutex::new(c)),
             cur: None,
         }
+    }
+
+    /// [`Looks::new`] with its first collect in: `list`, as if the collector had
+    /// landed it at its own time now. The panel eval carries a case's canned list
+    /// this way (#1613). No collect starts until an answer drew it.
+    pub fn landed(c: Collector, list: Changes) -> Looks {
+        let at = c.now();
+        let mut l = Looks::new(c);
+        l.cur = Some(Look {
+            rx: None,
+            until: Instant::now(),
+            got: Some((list, at)),
+            done: false,
+        });
+        l
     }
 
     /// Starts a collect for the repo `dir` is in, unless one is under way or
@@ -106,6 +121,13 @@ impl Looks {
             (None, true) => "first look here: nothing listed".to_string(),
         };
         Some((head, c.lines()))
+    }
+
+    /// The secrets the collect hid in the lines [`Looks::shown`] gives (#1633);
+    /// none with no list shown.
+    pub fn hidden(&self) -> usize {
+        let got = self.cur.as_ref().and_then(|l| l.got.as_ref());
+        got.filter(|(c, _)| !unmarkable(c)).map_or(0, |(c, _)| c.hidden)
     }
 
     /// An answer drew the list: the record [`mark_at`] allows is written,

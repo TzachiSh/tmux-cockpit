@@ -30,7 +30,7 @@ The binary ships as a release asset. `install.sh` fetches it. With
 background: tmux starting, `prefix R`, and tpm's update key `prefix U`, which
 reloads the config after updating. Otherwise run `scripts/tui-fetch` yourself,
 or build it with `make tui`.
-Releases after `cockpit-tui-v0.4.0` carry a Linux x86_64 asset only. On macOS
+Releases carry a Linux x86_64 asset only. On macOS
 and Linux aarch64, tui-fetch finds no asset for the platform and builds from
 source, which needs Rust (below).
 Either way: uname picks the asset, the `.sha256` is fetched first and verified,
@@ -240,6 +240,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone |
 | `@cockpit_board_window` | unset | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
 | `@cockpit_board_return` | `on` | `off` makes `r` and `f` one-way: the board closes and stays closed, as before the return trip. Read by `scripts/cockpit-board` after each action |
+| `@cockpit_accounts` | unset | `name=dir` pairs, the owner's Claude Code accounts (docs/configuration.md, Accounts). Read once, when the board starts: the tile names a pane's account (the `account` field below), and the transcript reader looks under each account's `projects` after its own. One bad entry refuses the list, and the log (`COCKPIT_LOG`) says why |
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches: `cockpit-tui-v<ver>`, e.g. `cockpit-tui-v0.1.0`. The pre-#79 `tui-v` form is accepted for comparison only — the fetch URL uses the tag as written, so a stale `tui-v` pin compares as current against a release that does not exist. |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`; an entry a signal or a crash leaves is dropped by the next board's start |
@@ -264,7 +265,9 @@ already makes, and each board pulls its next tick forward. See "Push wakeups".
 Read-only, and owned by bash: `@cockpit_session`, `@cockpit_dir`, `@panestate`,
 `@panestate_msg`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_title`,
 `@cockpit_role` (a pane's own name, which `scripts/tmux-rename pane` writes),
-`@panestate_rl` (the allowance `scripts/agent-context` writes), `@thm_*`.
+`@panestate_rl` (the allowance `scripts/agent-context` writes),
+`@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that the env
+scrub hid it), `@thm_*`.
 
 ## Environment
 
@@ -324,10 +327,9 @@ independent trials; and the cost of the calls, from `claude -p --output-format
 json`. `--compare A.jsonl B.jsonl` reads two `--out` files and makes no calls:
 per case each side's pass count, the cases whose pass rate moved, `pass^k` for
 both sides over the cases both graded in full, and each side's own (unpaired)
-`pass^k` and cost. The case format, with its `expect: ask|write|either`,
-`must`, `must_not`, `out_is` and `holdout` keys, is described at the top of
-the cases file; held-out write cases live in `tui/evals/panel/holdout-blind.txt`
-(the held-out Explain cases in their own file, below)
+`pass^k` and cost. Every key and section a case takes is in **The case format**
+below; held-out write cases live in `tui/evals/panel/holdout-blind.txt`
+(the held-out Explain cases in their own two files, below)
 and are written after the prompt they run on, so a gain there is not
 overfitting. A `must` pass is a keyword screen (#868): each `;` separated group
 passes when the reply contains one of its `|` terms as a whole word, in any
@@ -361,43 +363,130 @@ the tune set), goes as a plain text call, with no repo access and no
 `files_read`. Tuning reports list it as a known exception, not a router miss,
 unless it routes like the others.
 
+**The case format**, as `parse_cases` in `tui/examples/panel_eval.rs` reads it. A
+cases file is a run of cases, and the lines before the first one are blank or `#`
+comments. A case opens at a line that is exactly `=== ` and its id, lowercase
+letters, digits and `-`, with trailing spaces allowed (#825). The held-out rules
+below say how another `=== ` line is read. Two cases with one id are an error.
+After the `=== ` line come the case's header lines, then its sections.
+
+- **Header.** One key a line, the key, a colon and its value, up to the first
+  `--- ` line. A line splits at its first colon, and the spaces around the key and
+  the value are dropped. Blank lines and `#` lines are comments. A line with no
+  colon, a key given twice, or one not listed below is an error.
+- **Sections.** A line that is `--- ` and a name opens a section, whose body runs
+  to the next `--- ` line or the next case, so no body line starts with `--- `.
+  Sections come in any order, each at most once, and an unknown name is an error.
+  In a body a `#` line is body text, except for a `#` block after a blank line at
+  the end of the case's last section, which heads the next case and is dropped.
+- **Flows.** A key or a section listed below for one flow is an error in a case
+  of the other.
+
+A case needs `kind`, `window`, `expect` and a `--- request` section. The keys:
+
+- `kind`: any text, the case's class, which `--only` matches whole.
+- `window`: the pane's window as its name, command and path, in that order and
+  split by ` · ` (a space, a middle dot, a space). The command is not empty. The
+  path is the pane's folder, which a case with `explore` or refs swaps for a
+  folder the rig stages. Every Explain case runs in a staged empty git repo
+  named as the path's last folder, never the path itself (#1644).
+- `expect`: `ask`, `write` or `either`, as above.
+- `must` and `must_not`: `;` separated groups of `|` terms, which read as above.
+  A `must_not` term does not count when a negation comes shortly before it in its
+  clause. A case takes a `must` only when it expects `write` or `either`.
+- `ask_any`: `;` separated terms, one of which the question or an option names.
+  The term `@purpose` matches a question that asks what the work is for. A case
+  that expects `write` takes none.
+- `holdout`: `yes` or `no`, the default, with the rules below.
+- `flow`: `write` or `explain`, the Explain cases below.
+- `note`: any text, which nothing reads.
+- Write only. `out` is the output type the Compose box is set to, one of `auto`
+  (the default), `prompt`, `steps`, `command`, `text`, `format` and `hint`.
+  `out_is` is the type a reply that is not a question has to be, one of those
+  but `auto`, and a case that expects `ask` takes none. `explore` is one folder
+  name under `tui/evals/panel/fixtures/`. A temp copy of it is the pane's folder,
+  and the call reads it before it writes (`--no-explore` sends a text call).
+- Explain only. `lead` and `agent_prompt`, below, and a case that expects `ask`
+  takes neither.
+
+The sections:
+
+- `--- request`, the user's words, trimmed, which the rig types into Compose and
+  sends with `^S`. An Explain case's go to Explain, below.
+- `--- screen`, the pane's screen as the capture holds it, kept as written.
+- Write only. `--- repo` is the repo block the panel sends, kept as written, and
+  a window outside a repo has none. `--- conversation` is the panel's earlier
+  rounds, oldest first, one `user: ` or `assistant: ` line a turn; each assistant
+  turn is a question that used one of the panel's rounds. `--- refs` is the
+  prompt basket (#365 child 5), one ref a line as `path`, `path:a` or `path:a-b`,
+  the lines counted from 1 and `a` no larger than `b`. A path is plain names from
+  the pane's folder, or one `../` and plain names for a file outside it. The rig
+  writes each ref's file in the staged folder, and in an `explore` case a ref
+  inside its folder names a file of the fixture. A conversation or a refs
+  section that holds no line is an error.
+- Explain only. `--- agent` and `--- changes`, below.
+
 **Explain cases** (#1405). A case with `flow: explain` runs through the panel's
 own Explain instead of a write: the rig types its request into the box Explain's
 own question opens and presses Enter, so the call carries Explain's prompt, its
 envelope with the request as the one user turn and six questions left, and
-Explain's model route (haiku). A case without the key is a write, so every write
+Explain's model route (haiku). The work folder its request names is that staged
+repo, not the window's path. A case without the key is a write, so every write
 case, row and line is as it was. An Explain case may give a `--- agent` section
 of `state:`, `model:`, `doing:` and `asked:` lines, each at most once, the state
 a word the board writes (`needs-input`, `error`, `running` or `done`); they are
 the board's facts the `<agent>` part sends, so the section needs a Claude Code
-window. Explain sends no repo, refs, earlier rounds or output type, so an
-Explain case refuses `out`, `out_is`, `explore`, `--- repo`, `--- refs` and
-`--- conversation`, and a write case refuses the keys below. The reply is read
+window. An Explain case may also give a `--- changes` section, the what-changed
+list (#1613), one item a line as the panel draws it: a commit's 12-digit sha,
+`PR #N`, `issue #N` or `CI run N`, then a title, each cited as the collector's
+own items must be. One `in:` line (#1635), such as `in: tui/, docs/, README.md`,
+gives the top-level folders and root files the listed commits touched, as the
+panel's folder line names them: comma-separated, a folder with its `/`. It comes
+at most once, names only top-level entries and needs a commit line, and the
+panel draws it after the commits. The App carries the list as if the collector
+had landed it, a first look, so no collect starts, and Explain's call carries it
+as its `<changes>` part (#1633). An empty section is a list that landed with
+nothing in it. Explain sends no repo, refs, earlier rounds or output type, which
+is why the case format's flow rule, above, keeps those keys and sections to write
+cases. The reply is read
 by Explain's parser, as the panel reads it: a question, or an answer with any
 `<prompt>` for the agent split out. `expect: write` means it answers rather than
 asks. An answer passes when it holds every `must` group and no `must_not`, when
 each `lead:` group has a term in its first paragraph (the text before its first
 blank line, the `<prompt>` left out), as explain.txt asks it to start with the
 answer, and when `agent_prompt: yes` finds a `<prompt>` or `agent_prompt: no`
-finds none; with no `agent_prompt` key either passes. `lead` and `agent_prompt`
-are for write or either cases. An Explain row adds `flow` (`explain`), `ready`
+finds none; with no `agent_prompt` key either passes. An Explain row adds
+`flow` (`explain`), `ready`
 (whether a `<prompt>` came back), `ready_wrong`, `lead_missing` and `mermaid`,
 whether the answer's flow draws (#1570): `none` with no fence tagged `mermaid`,
 `not_drawn` when one fails the flow parser, `dropped` when one's ledger names
 what its drawing leaves out, else `drawn`. A held-out row keeps all of them but
 `lead_missing`, which it counts in `lead_missing_n`. The summary's `mermaid`
 line gives each value's share of the Explain answers. It is a measure: no case
-passes or fails by it. `--check` adds `; N explain` to
+passes or fails by it. A row whose case gives a `--- changes` section adds
+`grounding` (#1613): `none` when the answer and its `<prompt>` cite no sha and no
+`#N`, `grounded` when each one is in the list, else `ungrounded`. A sha is a word
+of 7 to 40 lowercase hex digits with a digit and a letter in it. One of 7 to 11
+digits is a listed commit's when that commit's sha starts with it, a longer one
+when it starts with that sha, and a `#N` is a listed PR's or issue's alike. A sha
+the list lacks counts as ungrounded even when the screen shows it. A held-out row
+keeps `grounding`, and the summary's `grounding` line gives each value's share of
+those answers. It is a measure too. `--check` adds `; N explain` to
 its count line when there is one. `--judge` and `--router-prompt` refuse a run
 with an Explain case before any call: the judge's rubric grades write replies,
-and the router text replaces the write prompt. The Explain cases are
-`tui/evals/explain/holdout-blind.txt`, all of them held out. A run reads that
-file alone, with `--cases evals/explain/holdout-blind.txt`, and the default run
-does not load it. Its readers are the owner, the orchestrator, the case writer
-and a blindness reviewer. Whoever edits `explain.txt` must not open it, and its
-header says so.
+and the router text replaces the write prompt. The Explain cases are in two
+files, all of them held out: `tui/evals/explain/holdout-blind.txt`, and
+`tui/evals/explain-changes/holdout-blind.txt` (#1638), where every case gives a
+`--- changes` section, so the `grounding` measure has answers to read. The
+second sits in a folder of its own to keep the name `holdout-blind.txt`, which
+the held-out rule goes by. A run reads one file alone, with `--cases
+evals/explain/holdout-blind.txt` or `--cases
+evals/explain-changes/holdout-blind.txt`, and the default run loads neither.
+Their readers are the owner, the orchestrator, the case writer and a
+blindness reviewer. Whoever edits `explain.txt` must not open them, and their
+headers say so.
 
-Held-out write cases (the Explain ones have their own file, above) live in
+Held-out write cases (the Explain ones have their own two files, above) live in
 `tui/evals/panel/holdout-blind.txt`, not in the cases file every tuning session
 reads. Its readers are the owner, the orchestrator,
 the re-verify and blindness reviewers, and the lane that commits cases to it; a
@@ -441,9 +530,8 @@ cases with the other held-out cases, apart from the tune cases, and `--check`
 prints each file it read with its case count. `--cases FILE` reads only that
 file. A parse error in the held-out file names the file, the case id, the line
 number and the rule it broke, never the line's text, so held-out text stays out
-of test, build and CI logs. A case starts at a line that is exactly `=== ` and
-an id of lowercase letters, digits and `-`, trailing spaces allowed (#825). In
-the held-out file any other `=== ` line is an error naming the line only. In
+of test, build and CI logs. In the held-out file a `=== ` line that does not
+open a case by the case format's rule is an error naming the line only. In
 the cases file a `=== ` line whose rest is not such an id opens a case too when
 the next line that is neither blank nor a `#` comment has a header key
 (`kind:`, `expect:` and the rest), so a case line with a mistyped id never
@@ -462,8 +550,7 @@ held-out id rule (#835). A case right after a held-out one that has no
 `holdout:` key is quiet the same way and gives its errors without its id: a
 name-shaped `=== ` line in a held-out request opens such a case, and its id and
 lines are held text. Its id that is not a name is refused with "the case above
-is held out, and this === line is not a case line" (#835). In both files a line
-before the first case is a comment or blank. In the held-out file a line that
+is held out, and this === line is not a case line" (#835). In the held-out file a line that
 starts with `=` is also a case's `=== id` line, so a case whose `===` line is
 mistyped is an error and is never dropped unseen or merged into the case before
 it. In the cases file such a line is body text, as a pytest banner on a screen
@@ -706,8 +793,9 @@ changed line goes to the judge with each `holdout: yes` case's request, from
 `tui/evals/panel/holdout-blind.txt` (`--only` narrows the cases). The cases
 file gives none, since a loud file refuses a held-out case (#861). An
 `explain.txt` edit is checked against the held-out Explain cases with
-`--overlap --cases evals/explain/holdout-blind.txt`, since the check takes its
-cases as a run does. The judge
+`--overlap --cases evals/explain/holdout-blind.txt` and again with `--overlap
+--cases evals/explain-changes/holdout-blind.txt`, since the check takes its
+cases as a run does, one file at a time. The judge
 answers yes when the line paraphrases the request's specific scenario and no
 when it only shares its topic. The judge sees the request only: a line that
 mirrors a held-out case's screen, repo, refs or earlier rounds (an error line,
@@ -1536,7 +1624,8 @@ and `parse::fix` and `parse::explain` read only the first question, as before.
 `panel::flow` draws a Mermaid `sequenceDiagram` as text that fits a width. The
 panel's answers draw their `mermaid` fences with it (#1569). The Explain prompt
 teaches the model a subset that draws as a full ladder from 60 columns with no
-ledger line, and its example flow is a test row (#1539).
+ledger line, and its example flow is a test row (#1539). It asks each done step
+to cite the sha or #N the screen shows, so that step draws ✓ (#1617).
 
 - **In an answer.** In the Answer view, which Explain and Ask share, each fence
   that `highlight::flow_body` names a flow (tagged exactly `mermaid`) is drawn by
@@ -1731,6 +1820,18 @@ Explain draws it (#935, "Explain shows it" below).
   no branch, tag, remote-tracking ref or stash holds any more (a force-push or
   a reset whose old commits nothing else keeps, a deleted branch), or that is
   not in the repo, gives one item instead: `history rewritten since <time>`.
+- **Folders.** One line under the commits names the top-level folders and
+  root files the listed commits touched, `in: tui/, docs/, README.md` (#1612).
+  It comes from `git log --no-renames --root --name-only` over those commits, a
+  git call of its own started beside the log, within the same 1 s. A folder
+  keeps its `/` and a root file shows as its name. The names go most commits
+  first, then by name, and past six (`changes::FOLDERS_SHOWN`) end in
+  `and K more`. A move names the folder it leaves and the one it enters, and a
+  merge names nothing of its own. With commits cut past the cap the line reads
+  `in, for the 20 listed: ...`. A folder call past the time limit leaves the
+  commits as they are, drops the line and adds the note `git: took too long,
+  folders left out`, which does not stop the list being marked seen. One that
+  fails (a treeless partial clone, say) leaves the line out quietly.
 - **GitHub.** With `origin` on github.com: `gh pr list` and `gh issue list`,
   searched for `updated:>=<last seen>`, and `gh run list` for the branch's
   latest run, each with `-R github.com/<owner>/<repo>` and started from `/`, so
@@ -1743,8 +1844,9 @@ Explain draws it (#935, "Explain shows it" below).
 - **Caps.** At most 20 items a kind (`changes::CAP`, which the owner may
   change), newest first, then `and K more`. gh is asked for 100 at most, so 100
   back reads `and K or more`.
-- **Outside text.** Commit subjects, PR and issue titles and workflow names go
-  through `redact::redact_clean`, then become one line, cut at 200 characters.
+- **Outside text.** Commit subjects, folder and file names, PR and issue titles
+  and workflow names go through `redact::redact_clean`, then become one line,
+  cut at 200 characters.
 - **Failing quietly.** No GitHub remote, no `gh` on PATH, gh not logged in
   (its exit 4), a timeout (the whole process group killed), gh printing
   nothing, and gh printing something that is not a JSON array each leave the
@@ -1758,20 +1860,28 @@ Explain shows it (`panel::look`):
 - **When.** The collect starts when the Explain tile opens the question list, on
   a thread of its own, so the user's pick hides its time. Only a pane whose
   folder is this machine's gets one, by the rule the write's repo block uses: a
-  pane running ssh gets no list. No call waits for it.
-- **Shown, not sent.** The panel draws the list atop the Explain's answer,
+  pane running ssh gets no list. The Explain call waits for it (#1633), at
+  most until the collect's own limit: its git and gh budgets and 1 s more
+  from when it started, 7 s in the panel. Busy shows meanwhile, and the
+  envelope is built once the list is in or the limit is past.
+- **Shown and sent.** The panel draws the list atop the Explain's answer,
   from the collector's own lines, under `what changed since you last looked,
   <time>` (`nothing new listed since ...` when empty, `first look here` with no
   record). A pane outside any repo, or in a repo with no commit yet, gets no
   list: nothing there could be marked seen. A HEAD git took too long to read
   is not that: the list keeps its GitHub items and the timeout note. The
-  request does not carry it yet: #935 task 4 adds it together with the
-  prompt text that tells the model what to do with it. The prompt text does
-  not change.
+  request carries the same heading and lines as a `<changes>` part after
+  `<agent>`, escaped like every section. A collect that gave no list by its
+  limit sends `not in: the list of what changed did not come in time`, and a
+  pane with no list to show sends no part. `explain.txt` names the part as an
+  input and has the model cite an item by its sha or #N, never adding one.
+  The secrets the collector hid in what the part carries (the kept items and
+  the folder names the line shows, not the commit past the cap or the names
+  past six) count in Busy's `sent:` line as `N in what changed`.
 - **Answer first.** The first answer of an Explain whose list is not yet seen
-  opens at its top. A list that lands after the answer is drawn there when it
-  lands: the panel's loop wakes every 100 ms while a collect is under way, so
-  it appears with no key pressed.
+  opens at its top. A list that lands after the answer, which only a call past
+  the limit allows, is drawn there when it lands: the panel's loop wakes every
+  100 ms while a collect is under way, so it appears with no key pressed.
 - **Seen.** Last-seen is written once a frame has drawn the answer at its top
   with the list on it, never earlier: not under the size-floor card or the
   help overlay, which are drawn in its place. A failed or cancelled Explain leaves it
@@ -2446,6 +2556,17 @@ panel with the reason in a warn note.
 - The tile's bottom border puts the allowance before ` opus · 84k `. When both do not
   fit, the allowance shows alone, and when it does not fit either, the context alone.
 
+### Contract changes for accounts (#1601)
+
+- FIELDS gains field 22, `@cockpit_cfg`, and field 23, `@cockpit_cfg_unseen`, and `data::Pane` gains
+  `account: Option<String>` (the `account` field below). `--json` and `--rows` are unchanged.
+- The transcript reader looks under the board's own projects dir, then under each account's
+  in `@cockpit_accounts`, in the option's order. Each step runs across the dirs before the next:
+  the option's path, then the cwd's slug, then the glob.
+- The tile's bottom border puts the account name before the allowance,
+  ` p2 · 5h 58% 2h10m · 7d 82% 3d · opus · 84k `. The name and the allowance show together or
+  not at all, and the fit order is as before.
+
 ### The triage overlay
 
 Phase 2, not shipped. It answers a blocked agent in place rather than attaching
@@ -2752,6 +2873,15 @@ minute high. The rows' hash skips the whole allowance, and the redraw gate takes
 printed, so the countdown moves on screen while the fleet is quiet. `--json` and
 `--rows` do not carry it.
 
+**`account` (#1601):** the name of the account in `@cockpit_accounts` whose dir the pane's claude
+uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' field 22), or `~/.claude` when they recorded
+none, and both sides are resolved, symlinks followed, before they are compared. `?` when the
+hooks marked the pane `@cockpit_cfg_unseen` (field 23): they could not record its dir, as Claude
+Code's env scrub hid it or it holds a control character, so the default is not assumed. `None`
+with no account listed, none with that dir, or no `@panestate` on the pane. Only the fetch sets
+it. The tile's bottom border draws it first, and the rows' hash takes it. `--json` and `--rows`
+do not carry it.
+
 **`--json`**: an array of objects with exactly these 16 keys, in this order:
 
 ```
@@ -3026,12 +3156,13 @@ workspace, no crate split.
 | `highlight` | the code lexer (#282) and `split`, the one fence rule the panel's view and its reply parsing share (#283) |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020); unwired, nothing calls it |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
+| `msg` | `cockpit-tui msg send` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. The binary still writes its
 own state: 0600 files (the board's state, agents.json, the accepted copy of the ask
-rules, #1508) and its own tmux options (`@cockpit_board_wake` in `push.rs`, a pane's
-basket in `basket.rs`).
+rules, #1508, the message store, #1575) and its own tmux options (`@cockpit_board_wake`
+in `push.rs`, a pane's basket in `basket.rs`).
 
 ### Push wakeups
 
@@ -3360,7 +3491,7 @@ shared picker (`pick.rs`). `scripts/tmux-branch` runs `cockpit-tui branch -C <di
 The popup runs switch, track, create and the goto to another worktree itself, and
 exits 0 with nothing printed (#228). The script hands goto the pane the popup came
 from and the client that pressed the key in `COCKPIT_BRANCH_PANE` and
-`COCKPIT_BRANCH_CLIENT`, not as flags, which a 0.4.0 binary would refuse.
+`COCKPIT_BRANCH_CLIENT`.
 
 | key | does |
 |---|---|
@@ -3406,18 +3537,16 @@ ref. Before it runs, the line is checked as untrusted text (`branch::parse`): a 
 from `switch track create`, one line, a name `git check-ref-format --branch` accepts,
 and for `switch`/`track` a ref that exists under `refs/heads` or `refs/remotes`. The
 switch runs through `gitsafe::git_write`: the `gitsafe` flags but the protocol pins (a
-switch may lazy-fetch a partial clone's blobs, as `scripts/lib/git.sh` lets it), every
-filter driver the repo names blanked, a repo whose driver name holds `=` refused
+switch may lazy-fetch a partial clone's blobs), every filter driver the repo names
+blanked, a repo whose driver name holds `=` refused
 (#331), no submodule checked out (`-c submodule.recurse=false`: a submodule's own
 config names drivers no blanking reads, #1272), the inherited `GIT_DIR` and its kin
 unset, and no prompt on the popup's terminal. Git's own refusal (a dirty tree) is the
 `✕` note, its first line, with the whole message in the preview until the next key;
 the picker stays. goto checks its path the same way before it acts: a path that `git
 worktree list` names, else `not a worktree of this repository`, and still a directory,
-else `is gone`. A `cockpit-tui` that still prints `switch`, `track`, `create` or
-`goto` lines (0.4.0, the release a default install fetches) gets the script's own
-checks, `git switch` and goto, as before #228, until `TUI_MIN` passes that release;
-any other answer is refused with the stale-binary message.
+else `is gone`. A line the binary prints on stdout is from one older than the plugin:
+the script acts on none, and refuses it with the stale-binary message (#1271).
 
 A branch name cannot contain a space, so the filter text `my branch` is refused with a
 note on `alt-↵`.
@@ -3551,6 +3680,10 @@ pane id, or a second argument, with the usage on stderr only. The shell's one wa
 label is `label_ask` (`scripts/lib/label.sh`), which says `the pane` whenever the binary
 cannot answer: a gone pane, a missing binary, an older one with no `label`, or a hang past
 its bound. The shell builds no label of its own.
+
+**`cockpit-tui msg send`** (#1575) passes a message from one agent session to another:
+[Messages between sessions](states-and-hooks.md#messages-between-sessions) holds its rules,
+the store and the exit codes.
 
 ## The board as the review queue (#253)
 

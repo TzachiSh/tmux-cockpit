@@ -2,7 +2,7 @@
 //! envelope section (#671), and text that closes nothing of ours goes as it was.
 use cockpit_tui::panel::ask::AskCode;
 use cockpit_tui::panel::capture::Capture;
-use cockpit_tui::panel::envelope::{Flow, OutType, RefItem, Role, SECTIONS, Turn, build, build_refs, esc, unesc};
+use cockpit_tui::panel::envelope::{ChangesPart, Flow, OutType, RefItem, Role, SECTIONS, Turn, build, build_refs, esc, unesc};
 use std::collections::BTreeSet;
 
 fn cap(screen: &str, repo: &str) -> Capture {
@@ -66,7 +66,7 @@ fn a_ref_cannot_close_the_refs_block_with_a_blank_before_the_slash() {
         outside: false,
         denied: false,
     };
-    let env = build_refs(&write("x"), &cap("", ""), &[], 3, &[r]).text;
+    let env = build_refs(&write("x"), &cap("", ""), &[], 3, &[r], None).text;
     holds_escaped(&env, "< /refs>", "a < \\/refs> b");
 }
 
@@ -162,10 +162,16 @@ fn sections_names_every_tag_the_envelope_opens() {
         agent: Some(Default::default()),
         ..cap("● Shall I?", "")
     };
-    let mut tags = opened(&build_refs(&write, &cap("$ ls", "commit 1"), &turns, 3, &[r]).text);
+    let mut tags = opened(&build_refs(&write, &cap("$ ls", "commit 1"), &turns, 3, &[r], None).text);
     tags.extend(opened(&build(&fix, &cap("$ ls", ""), &[], 3)));
     tags.extend(opened(&build(&ask_cut_short(), &cap("", ""), &[], 3)));
-    tags.extend(opened(&build(&Flow::Explain, &claude, &turns, 3)));
+    // #1633: an Explain given its what-changed list opens `<changes>`
+    let listed = ChangesPart::Listed {
+        head: "h".into(),
+        lines: vec!["l".into()],
+        hidden: 0,
+    };
+    tags.extend(opened(&build_refs(&Flow::Explain, &claude, &turns, 3, &[], Some(&listed)).text));
     assert_eq!(tags, SECTIONS.iter().map(|s| s.to_string()).collect());
 }
 
