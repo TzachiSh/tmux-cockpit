@@ -186,6 +186,8 @@ fn main() {
         }
         Some("git-flags") => std::process::exit(data::gitsafe::git_flags(&args[1..])),
         Some("diffstat") => std::process::exit(data::gitsafe::diffstat(&args[1..])),
+        // the Claude Code hooks' verbs, for the thin entries in scripts/ (epic #1618)
+        Some("hook") => std::process::exit(cockpit_tui::hook::main(&args[1..])),
         Some("-h") | Some("--help") => {
             println!("{USAGE}");
             None
