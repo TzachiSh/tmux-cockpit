@@ -1,5 +1,5 @@
 "╭ panel ───────────────────────────────╮"
-"│ ⠹ reading the screen · haiku · 31s   │"
+"│ ⠹ reading the folder · haiku · 31s   │"
 "│                                      │"
 "│ sent: screen 4 lines, 0 hidden ·     │"
 "│ explain                              │"

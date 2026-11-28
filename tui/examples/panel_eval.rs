@@ -4386,11 +4386,13 @@ mod tests {
     }
 
     /// The rig sends what the panel's own Explain sends: its prompt, the envelope with
-    /// the question as the one user turn and six questions left, and no tools.
+    /// the question as the one user turn and six questions left, and the read-only
+    /// profile on its folder under the explore caps (#1647).
     #[test]
     fn the_rig_sends_the_panels_own_explain_call() {
         pinned_config();
         use cockpit_tui::data::AgentFacts;
+        use cockpit_tui::panel::app::{EXPLORE_BUDGET_USD, EXPLORE_TIMEOUT};
         use cockpit_tui::panel::envelope::build;
         let c = &parse_cases(EXPLAIN).unwrap()[0];
         let facts = AgentFacts {
@@ -4417,7 +4419,8 @@ mod tests {
             text: c.request.clone(),
         };
         let (system, prompt, profile, ..) = panel_call(c, "/r", false, Source::Session);
-        assert_eq!((system, profile), (prompts::explain(), Profile::TEXT));
+        let want = Profile::read_only("/r".into(), false, EXPLORE_BUDGET_USD, EXPLORE_TIMEOUT);
+        assert_eq!((system, profile), (prompts::explain(), want));
         assert_eq!(prompt, build(&Flow::Explain, &cap, &[turn], 6));
     }
 
@@ -8445,6 +8448,30 @@ esac
             let staged = format!("work folder: {}/panel-eval-fixtures-", std::env::temp_dir().display());
             assert!(line.starts_with(&staged), "not under the rig's stage: {line}");
             assert!(line.ends_with("/case-xp-menu/u (session)"), "{line}");
+        }
+
+        /// A stand-in claude whose json events read `a.rs` in the folder its
+        /// `--add-dir` names (`none` without one), then answer.
+        const READS_ADDED: &str = r#"#!/bin/sh
+[ "$1" = --version ] && { echo 9.9.9; exit 0; }
+cat >/dev/null
+d=none
+while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && d=$2; shift; done
+printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"%s/a.rs"}}]}},{"type":"result","subtype":"success","result":"Tap 2."}]\n' "$d"
+"#;
+
+        /// #1647: an Explain call reads its staged repo, never the case's path, and its
+        /// row records what it read, as an exploring write's does.
+        #[test]
+        fn a_rig_records_what_an_explain_call_read_in_its_staged_repo() {
+            let (code, out, err, rows) = rig_run_with("xp-reads", EXPLAIN, READS_ADDED, &[]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let read = fields(&rows, "files_read");
+            let path = read[0][0].as_str().unwrap_or_else(|| panic!("no files read: {rows}"));
+            let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+            let staged = format!("{}/panel-eval-fixtures-", tmp.display());
+            assert!(path.starts_with(&staged) && path.ends_with("/case-xp-menu/u/a.rs"), "{path}");
+            assert_eq!(fields(&rows, "reads"), [json!([format!("Read {path}")])], "{rows}");
         }
 
         // --- #789: a held-out router row keeps a closed-set label ---
