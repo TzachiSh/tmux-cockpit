@@ -4695,6 +4695,26 @@ mod tests {
         assert!(!d.0.starts_with(env!("CARGO_MANIFEST_DIR")), "outside this repo");
     }
 
+    /// #1644: an Explain case runs in a folder the rig stages, never its window's
+    /// path: an empty git repo named as the path's last folder and its own toplevel,
+    /// so a call that reads the pane's repo could reach nothing else.
+    #[test]
+    fn an_explain_case_reads_a_staged_empty_repo_never_its_path() {
+        let cases = parse_cases(EXPLAIN).unwrap();
+        let d = Gone(stage(&cases).unwrap().expect("an Explain case stages a folder"));
+        let path = pane_path(&cases[0], Some(&d.0));
+        assert!(Path::new(&path).starts_with(&d.0), "not under the stage: {path}");
+        assert_ne!(path, cases[0].path, "the case's own path");
+        assert!(path.ends_with("/case-xp-menu/u"), "{path}");
+        let names: Vec<String> = std::fs::read_dir(&path)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, [".git"], "not an empty repo: {path}");
+        let top = cockpit_tui::panel::capture::toplevel(&path, Duration::from_secs(10)).map(PathBuf::from);
+        assert_eq!(top, std::fs::canonicalize(&path).ok(), "not its own toplevel: {path}");
+    }
+
     #[test]
     fn latency_and_reads_lines_count_only_the_rows_that_have_them() {
         let row = |ms: Option<u64>, files_read: Option<usize>| Row {
@@ -8374,6 +8394,24 @@ esac
                 assert!(reply[0].as_str().is_some_and(|r| r.contains(window)), "{name}: {rows}");
                 assert_eq!(out.contains(line), !extra.is_empty(), "{name}: {out}");
             }
+        }
+
+        /// #1644: a run hands an Explain case's call a folder it staged, never the
+        /// case's path: the work folder its request names, which the stand-in echoes
+        /// into the row, is under the rig's temp dir and named as the path's last folder.
+        #[test]
+        fn a_rig_runs_an_explain_case_in_its_staged_folder() {
+            let (code, out, err, rows) = rig_run_with("xp-staged", EXPLAIN, ECHO_ALL, &[]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let reply = fields(&rows, "reply");
+            let sent = reply[0].as_str().unwrap_or_default();
+            let line = sent
+                .lines()
+                .find(|l| l.starts_with("work folder: "))
+                .unwrap_or_else(|| panic!("no work folder: {rows}"));
+            let staged = format!("work folder: {}/panel-eval-fixtures-", std::env::temp_dir().display());
+            assert!(line.starts_with(&staged), "not under the rig's stage: {line}");
+            assert!(line.ends_with("/case-xp-menu/u (session)"), "{line}");
         }
 
         // --- #789: a held-out router row keeps a closed-set label ---
