@@ -625,6 +625,7 @@ fn body(app: &App, th: &Theme, w: usize, tick: u64, tall: bool) -> Body {
                 Some(Flow::Write { out, .. }) => ("writing", format!("write ({})", out.as_str())),
                 Some(Flow::Fix { .. }) => ("fixing the spelling", "fix spelling".into()),
                 Some(Flow::Ask(a)) => ("reading the code", format!("ask about {}", a.at)),
+                Some(f @ Flow::Explain) if app.explores(f) => ("reading the folder", "explain".into()),
                 _ => ("reading the screen", "explain".into()),
             };
             let spin = frames[(tick as usize) % frames.len()];

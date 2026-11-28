@@ -1449,6 +1449,9 @@ struct Job {
     case: usize,
     run: usize,
     explore: bool,
+    /// Whether the call reads a folder, an exploring write's or an Explain's (#1647):
+    /// only its row records what it read.
+    reads: bool,
     model: String,
     /// The system prompt's hash.
     system: u64,
@@ -1917,6 +1920,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
                 case: ci,
                 run,
                 explore,
+                reads: !profile.read_dirs.is_empty(),
                 model,
                 system: h,
                 prompt: prompt_files,
@@ -1936,8 +1940,8 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
             let class = fail_class(&answer);
             let out = call_output(answer, j.req.raw());
             // a text call has no tools: its rows say null, not "read none"
-            let read = out.as_ref().ok().and_then(|o| files_read(o)).filter(|_| j.explore);
-            let calls = panel_reads(out.as_deref().ok(), j.explore);
+            let read = out.as_ref().ok().and_then(|o| files_read(o)).filter(|_| j.reads);
+            let calls = panel_reads(out.as_deref().ok(), j.reads);
             let (raw, usage, err) = match out {
                 Ok(out) => match unwrap_json(&out) {
                     Ok((raw, u)) => (raw, u, None),
