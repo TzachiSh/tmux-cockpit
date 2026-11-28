@@ -4266,6 +4266,26 @@ mod tests {
         assert_eq!(parse_cases(&write).unwrap_err(), "case crash: changes is for explain cases");
     }
 
+    /// #1635: an `in:` line names the top-level folders and root files the listed
+    /// commits touched, as the panel's folder line does: once, each name top-level,
+    /// and only beside a commit line.
+    #[test]
+    fn refuses_a_bad_folder_line() {
+        let rule = "an in: line is top-level folders (dir/) and root files, comma-separated";
+        for line in ["in:", "in: tui/src/", "in: , docs/", "in: tui//"] {
+            let e = parse_cases(&with_changes(&format!("{CHANGE_LINES}{line}\n"))).expect_err(line);
+            assert_eq!(e, format!("case xp-menu: {rule} (got {line})"), "{line}");
+        }
+        let twice = with_changes(&format!("{CHANGE_LINES}in: tui/\nin: docs/\n"));
+        let e = parse_cases(&twice).expect_err("two in: lines");
+        assert_eq!(e, "case xp-menu: in given twice", "two in: lines");
+        let lone = with_changes("PR #12 zt-retry the upload\nin: tui/\n");
+        let e = parse_cases(&lone).expect_err("no commit line");
+        assert_eq!(e, "case xp-menu: an in: line needs a commit line", "no commit line");
+        let good = with_changes(&format!("{CHANGE_LINES}in: tui/, README.md\n"));
+        assert!(parse_cases(&good).is_ok(), "a folder and a root file");
+    }
+
     /// #1613: a case's `--- changes` list reaches the App as a collect that landed, a
     /// first look with no collect started, and the call is the one without it:
     /// Explain sends nothing of the list yet (#935 W5 adds it).
@@ -4281,6 +4301,18 @@ mod tests {
         assert!(panel_app(plain, "/r", false, Source::Session).changes.is_none());
         let sent = |c: &Case| panel_call(c, "/r", false, Source::Session);
         assert_eq!(sent(listed), sent(plain));
+    }
+
+    /// #1635: an `in:` line reaches the App as the list's touched folders, drawn as
+    /// the panel's folder line right after the commits, whichever line it was given on.
+    #[test]
+    fn a_changes_section_names_the_touched_folders() {
+        pinned_config();
+        let listed = &parse_cases(&with_changes(&format!("{CHANGE_LINES}in: tui/, docs/\n"))).unwrap()[0];
+        let a = panel_app(listed, "/r", false, Source::Session);
+        let mut lines: Vec<String> = CHANGE_LINES.lines().map(String::from).collect();
+        lines.insert(1, "in: tui/, docs/".into());
+        assert_eq!(a.changes_shown(), Some(("first look here: the newest commits".to_string(), lines)));
     }
 
     /// The rig sends what the panel's own Explain sends: its prompt, the envelope with
@@ -5726,7 +5758,7 @@ mod tests {
             ),
             (
                 23,
-                "changes are sha, PR #N, issue #N or CI run N lines with a title",
+                "changes are sha, PR #N, issue #N or CI run N lines with a title, or one in: line",
                 req,
                 "--- changes\nMADE-UP\n--- request\n",
             ),
