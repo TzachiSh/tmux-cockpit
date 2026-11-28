@@ -441,10 +441,9 @@ at most once, names only top-level entries and needs a commit line, and the
 panel draws it after the commits. The App carries the list as if the collector
 had landed it, a first look, so no collect starts, and Explain's call carries it
 as its `<changes>` part (#1633). An empty section is a list that landed with
-nothing in it. A write case
-refuses the section. Explain sends no repo, refs, earlier rounds or output type, so an
-Explain case refuses `out`, `out_is`, `explore`, `--- repo`, `--- refs` and
-`--- conversation`, and a write case refuses the keys below. The reply is read
+nothing in it. Explain sends no repo, refs, earlier rounds or output type, which
+is why the case format's flow rule, above, keeps those keys and sections to write
+cases. The reply is read
 by Explain's parser, as the panel reads it: a question, or an answer with any
 `<prompt>` for the agent split out. `expect: write` means it answers rather than
 asks. An answer passes when it holds every `must` group and no `must_not`, when
