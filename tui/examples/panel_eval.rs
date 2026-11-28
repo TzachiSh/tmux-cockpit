@@ -4315,10 +4315,10 @@ mod tests {
     }
 
     /// #1613: a case's `--- changes` list reaches the App as a collect that landed, a
-    /// first look with no collect started, and the call is the one without it:
-    /// Explain sends nothing of the list yet (#935 W5 adds it).
+    /// first look with no collect started. Explain's call carries the list as its
+    /// `<changes>` part (#1633), and a case without the section sends none.
     #[test]
-    fn a_changes_section_reaches_the_app_and_changes_nothing_sent() {
+    fn a_changes_section_reaches_the_app_and_the_explain_call() {
         pinned_config();
         let listed = &parse_cases(&with_changes(CHANGE_LINES)).unwrap()[0];
         let a = panel_app(listed, "/r", false, Source::Session);
@@ -4328,7 +4328,16 @@ mod tests {
         let plain = &parse_cases(EXPLAIN).unwrap()[0];
         assert!(panel_app(plain, "/r", false, Source::Session).changes.is_none());
         let sent = |c: &Case| panel_call(c, "/r", false, Source::Session);
-        assert_eq!(sent(listed), sent(plain));
+        let (with, without) = (sent(listed), sent(plain));
+        assert_eq!(with.0, without.0, "the list changed the system prompt");
+        assert_eq!(with.2, without.2, "the list changed the profile");
+        assert_eq!(with.3, without.3, "the list changed the prompt hash");
+        assert_eq!(with.4, without.4, "the list changed the flow");
+        assert!(with.1.contains("<changes>"), "no <changes> part with the list: {}", with.1);
+        for line in CHANGE_LINES.lines() {
+            assert!(with.1.contains(line), "the call lacks the list line {line:?}: {}", with.1);
+        }
+        assert!(!without.1.contains("<changes>"), "a <changes> part with no list: {}", without.1);
     }
 
     /// #1635: an `in:` line reaches the App as the list's touched folders, drawn as
