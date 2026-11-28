@@ -73,9 +73,10 @@ summarize the steps it took
 ● Update(app/orders/serializers.py)
   ⎿  Updated 9 lines, removed 14 lines
 
-● Bash(git commit -am "orders: add status column and backfill it")
+● Bash(git add -A && git commit -m "orders: add status column and backfill it")
   ⎿  [feat/orders-status 4be19d0] orders: add status column and backfill it
-      3 files changed, 51 insertions(+), 14 deletions(-)
+      2 files changed, 46 insertions(+), 14 deletions(-)
+      create mode 100644 migrations/versions/3a1f_orders_status_column.py
 
 ● The four steps are in 4be19d0. The earlier index work is in 1d6e83a.
 --- changes
@@ -304,7 +305,7 @@ why is the PR red?
 ● The lint job fails on one unused import in share.ts.
 --- changes
 PR #57 notes: share a note by link
-CI run 9182736451 notes-api checks on PR #57
+CI run 9182736451 ci: failure
 issue #51 share notes with people outside the team
 
 === chx11
@@ -327,7 +328,7 @@ what's left to do?
   recurring event is not handled yet: that is issue #140.
 --- changes
 PR #132 sync: skip events the source deleted
-CI run 9201554870 calendar-sync on main
+CI run 9201554870 ci: success
 issue #140 sync: deleted occurrences of recurring events come back
 
 === chx12
@@ -351,6 +352,5 @@ android  Task :app:lintRelease FAILED
 android  Lint found 1 error: MissingTranslation in values-fr
 $
 --- changes
-CI run 9214470031 nightly on main
-CI run 9208113392 nightly on main
+CI run 9214470031 nightly: failure
 PR #203 app: French strings for the settings screen
