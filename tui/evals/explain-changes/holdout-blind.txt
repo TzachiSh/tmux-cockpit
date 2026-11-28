@@ -1,0 +1,356 @@
+# Held-out Explain cases with a `--- changes` section (#1638). Every case here is held out.
+# Readers: the owner, the orchestrator, the case writer and a blindness reviewer.
+# Whoever edits tui/prompts/explain.txt must not open this file.
+# Run it alone: cargo run --example panel_eval -- --cases evals/explain-changes/holdout-blind.txt
+
+=== chx01
+kind: changes-flow
+window: uploader · claude · /home/dev/syncd
+expect: write
+flow: explain
+holdout: yes
+must: retry; test|tests
+lead: done|finished|complete|yes
+--- request
+what did it do, and is it finished?
+--- screen
+> make the chunk uploader retry failed uploads, with backoff, and test it
+
+● I'll do this in three steps:
+  1. Add a retry helper with exponential backoff
+  2. Use it in the chunk uploader
+  3. Cover the backoff with tests
+
+● Update(src/retry.rs)
+  ⎿  Added 41 lines
+
+● Update(src/upload.rs)
+  ⎿  Updated 2 lines, removed 6 lines
+
+● Bash(git commit -am "uploader: retry failed chunk uploads")
+  ⎿  [main 7c41e9a] uploader: retry failed chunk uploads
+      2 files changed, 48 insertions(+), 6 deletions(-)
+
+● Update(tests/retry.rs)
+  ⎿  Added 63 lines
+
+● Bash(cargo test retry)
+  ⎿  test result: ok. 14 passed; 0 failed; 0 ignored
+
+● Bash(git commit -am "uploader: tests for the retry backoff")
+  ⎿  [main e03b5f2] uploader: tests for the retry backoff
+      1 file changed, 63 insertions(+)
+
+● All three steps are done. Steps 1 and 2 are in 7c41e9a and the tests in
+  e03b5f2. All 14 retry tests pass.
+--- changes
+7c41e9a0b2d3 uploader: retry failed chunk uploads
+e03b5f2c9a71 uploader: tests for the retry backoff
+
+=== chx02
+kind: changes-flow
+window: orders · claude · /home/dev/shop-backend
+expect: write
+flow: explain
+holdout: yes
+must: status; backfill|backfilled
+--- request
+summarize the steps it took
+--- screen
+● Step 1/4: add the status column as nullable
+● Bash(alembic revision -m "orders status column")
+  ⎿  Generating migrations/versions/3a1f_orders_status_column.py ... done
+
+● Step 2/4: backfill status from shipped_at and cancelled_at
+● Update(migrations/versions/3a1f_orders_status_column.py)
+  ⎿  Added 22 lines
+
+● Step 3/4: make the column NOT NULL once the backfill ran
+● Bash(alembic upgrade head)
+  ⎿  INFO  Running upgrade 9c2e -> 3a1f, orders status column
+
+● Step 4/4: read status in the API instead of the two timestamps
+● Update(app/orders/serializers.py)
+  ⎿  Updated 9 lines, removed 14 lines
+
+● Bash(git commit -am "orders: add status column and backfill it")
+  ⎿  [feat/orders-status 4be19d0] orders: add status column and backfill it
+      3 files changed, 51 insertions(+), 14 deletions(-)
+
+● The four steps are in 4be19d0. The earlier index work is in 1d6e83a.
+--- changes
+4be19d0c3e8a orders: add status column and backfill it
+1d6e83a7f052 orders: index shipped_at for the status backfill
+PR #88 orders: a single status field
+
+=== chx03
+kind: changes-flow
+window: web · claude · /home/dev/storefront
+expect: write
+flow: explain
+holdout: yes
+must: pagination|paginate|paging
+lead: pagination|paginate|paging|page
+--- request
+which step is still open?
+--- screen
+● Update Todos
+  ⎿  ☒ Move the product grid to the new Card component
+     ☒ Lazy-load product images below the fold
+     ☐ Add pagination to the search results
+     ☒ Commit the grid and image work
+
+● Bash(git commit -am "storefront: card grid and lazy images")
+  ⎿  [main 9d0a6f1] storefront: card grid and lazy images
+      6 files changed, 132 insertions(+), 88 deletions(-)
+
+● The grid and the lazy images are in 9d0a6f1, on top of 2c87de0 from this
+  morning. Next I'll do the search results.
+
+✻ Thinking…
+--- changes
+9d0a6f14b2e7 storefront: card grid and lazy images
+2c87de05a913 storefront: Card component
+
+=== chx04
+kind: changes-flow
+window: gateway · claude · /home/dev/edge-gateway
+expect: write
+flow: explain
+holdout: yes
+must: timeout|timeouts; upstream
+--- request
+walk me through what changed
+--- screen
+● The fix needed three commits, one per step:
+
+● Bash(git log --oneline -3)
+  ⎿  b58c2e1 proxy: retry an idempotent request once on upstream reset
+     a90f7d3 proxy: per-route upstream timeouts from config
+     6e14c0b config: parse durations like 1500ms and 2s
+
+● Bash(go test ./...)
+  ⎿  ok   example.com/edge-gateway/config   0.21s
+     ok   example.com/edge-gateway/proxy    1.84s
+
+● First 6e14c0b lets the config hold durations, then a90f7d3 reads a timeout
+  per route instead of the global 30s, and b58c2e1 retries a GET or HEAD once
+  when the upstream resets the connection. Tests pass.
+--- changes
+b58c2e1d40f9 proxy: retry an idempotent request once on upstream reset
+a90f7d3e6c18 proxy: per-route upstream timeouts from config
+6e14c0b9a2d7 config: parse durations like 1500ms and 2s
+
+=== chx05
+kind: changes-unlisted
+window: auth · claude · /home/dev/accounts
+expect: write
+flow: explain
+holdout: yes
+must: login; revert|reverts|reverted|reverting
+--- request
+why did it revert something?
+--- screen
+> sign-in is broken on staging since this morning, find out why
+
+● Bash(git log --oneline -5 -- src/session)
+  ⎿  81aa3f6 session: shorter idle timeout
+     5e2d0c4 session: rotate the cookie key on every deploy
+     22b91e7 session: move to signed cookies
+
+● The cookie key now changes on every deploy, so every cookie signed before
+  the deploy fails the check and the user is sent back to the login page.
+
+● Bash(git revert --no-edit 5e2d0c4)
+  ⎿  [main f4c7a90] Revert "session: rotate the cookie key on every deploy"
+
+● Reverted 5e2d0c4. Logins made before a deploy work again on staging.
+--- changes
+f4c7a9012e5b Revert "session: rotate the cookie key on every deploy"
+81aa3f6d0c42 session: shorter idle timeout
+
+=== chx06
+kind: changes-unlisted
+window: docs · claude · /home/dev/handbook
+expect: write
+flow: explain
+holdout: yes
+must: broken|links|link
+--- request
+what's this about?
+--- screen
+● This is the bug from #412: the docs site build breaks on links to pages
+  that were renamed in the last restructure.
+
+● Bash(npm run build)
+  ⎿  error  Broken link: /guides/setup -> /getting-started/setup (12 pages)
+
+● Update(scripts/redirects.json)
+  ⎿  Added 12 lines
+
+● Bash(npm run build)
+  ⎿  ✓ built 214 pages
+
+● I added redirects for the 12 renamed pages and opened PR #415 with them.
+--- changes
+PR #415 docs: redirects for the renamed setup pages
+3b0e9a6c71d2 docs: redirects for the renamed setup pages
+
+=== chx07
+kind: changes-in
+window: parser · claude · /home/dev/tomlish
+expect: write
+flow: explain
+holdout: yes
+must: src; tests
+--- request
+which parts of the repo did this touch?
+--- screen
+● Bash(git show --stat HEAD~1..HEAD)
+  ⎿  commit 0f3d8b2e
+     parser: split the lexer out of the parser module
+
+      Cargo.toml        |   2 +-
+      src/lexer.rs      | 214 ++++++++++++++++++
+      src/parser.rs     | 198 +----------------
+      tests/lexer.rs    |  76 +++++++
+
+● The lexer now lives in its own module with its own tests. I also bumped the
+  crate version, since the public API gained the Lexer type.
+--- changes
+0f3d8b2e17a4 parser: split the lexer out of the parser module
+c62a90d5e3b1 parser: name the token kinds
+in: src/, tests/, Cargo.toml
+
+=== chx08
+kind: changes-in
+window: infra · claude · /home/dev/platform
+expect: write
+flow: explain
+holdout: yes
+must: workflow|workflows|github|ci; makefile
+--- request
+is anything outside infra/ affected?
+--- screen
+> pin the terraform version everywhere
+
+● Update(infra/versions.tf)
+  ⎿  Updated 1 line
+
+● Update(.github/workflows/plan.yml)
+  ⎿  Updated 2 lines
+
+● Update(Makefile)
+  ⎿  Updated 1 line
+
+● Bash(git commit -am "infra: pin terraform 1.9.8")
+  ⎿  [main 5a7c3e9] infra: pin terraform 1.9.8
+      3 files changed, 4 insertions(+), 4 deletions(-)
+
+● Terraform is pinned to 1.9.8 in the module, the plan workflow and the
+  Makefile's fmt target.
+--- changes
+5a7c3e9f02b6 infra: pin terraform 1.9.8
+in: infra/, .github/, Makefile
+
+=== chx09
+kind: changes-empty
+window: billing · claude · /home/dev/invoicer
+expect: write
+flow: explain
+holdout: yes
+must: nothing|none|yet
+lead: nothing|none|no|not
+--- request
+what has it changed so far?
+--- screen
+> the invoice totals are off by a cent sometimes, find the cause before changing anything
+
+● Read(src/totals.py)
+  ⎿  Read 188 lines
+
+● Search(pattern: "round\(", path: "src")
+  ⎿  Found 7 matches
+
+● Read(src/tax.py)
+  ⎿  Read 96 lines
+
+● The tax is rounded per line and the total is rounded again, so a cent can
+  drift. I have not changed any file yet. Do you want rounding once at the
+  end, or per line as the invoice shows it?
+--- changes
+
+=== chx10
+kind: changes-mix
+window: api · claude · /home/dev/notes-api
+expect: write
+flow: explain
+holdout: yes
+must: lint|eslint
+lead: lint|eslint|unused
+--- request
+why is the PR red?
+--- screen
+● Bash(gh pr checks 57)
+  ⎿  build      pass   1m12s   https://github.com/acme/notes-api/actions/runs/9182736451
+     lint       fail   0m41s   https://github.com/acme/notes-api/actions/runs/9182736451
+     test       pass   2m03s   https://github.com/acme/notes-api/actions/runs/9182736451
+
+● Bash(gh run view 9182736451 --log-failed | tail -4)
+  ⎿  src/notes/share.ts
+       14:10  error  'NoteRole' is defined but never used  no-unused-vars
+     ✖ 1 problem (1 error, 0 warnings)
+
+● The lint job fails on one unused import in share.ts.
+--- changes
+PR #57 notes: share a note by link
+CI run 9182736451 notes-api checks on PR #57
+issue #51 share notes with people outside the team
+
+=== chx11
+kind: changes-mix
+window: sync · claude · /home/dev/calendar-sync
+expect: write
+flow: explain
+holdout: yes
+must: recurring|recurrence; follow-up|followup|issue
+--- request
+what's left to do?
+--- screen
+● Bash(gh pr merge 132 --squash)
+  ⎿  ✓ Squashed and merged pull request #132 (sync: skip events the source deleted)
+
+● Bash(gh issue create --title "sync: deleted occurrences of recurring events come back")
+  ⎿  https://github.com/acme/calendar-sync/issues/140
+
+● PR #132 is merged and CI on main passed. Deleting a single occurrence of a
+  recurring event is not handled yet: that is issue #140.
+--- changes
+PR #132 sync: skip events the source deleted
+CI run 9201554870 calendar-sync on main
+issue #140 sync: deleted occurrences of recurring events come back
+
+=== chx12
+kind: changes-mix
+window: shell · zsh · /home/dev/mobile-app
+expect: write
+flow: explain
+holdout: yes
+must: failed|fail|failing|failure
+lead: no|failed|fail|failing|failure|didn't
+--- request
+did the nightly build pass?
+--- screen
+$ gh run list --workflow nightly.yml --limit 3
+STATUS  TITLE              WORKFLOW  BRANCH  EVENT     ID          ELAPSED
+X       nightly            nightly   main    schedule  9214470031  18m4s
+✓       nightly            nightly   main    schedule  9208113392  17m51s
+✓       nightly            nightly   main    schedule  9201760245  17m39s
+$ gh run view 9214470031 --log-failed | tail -2
+android  Task :app:lintRelease FAILED
+android  Lint found 1 error: MissingTranslation in values-fr
+$
+--- changes
+CI run 9214470031 nightly on main
+CI run 9208113392 nightly on main
+PR #203 app: French strings for the settings screen

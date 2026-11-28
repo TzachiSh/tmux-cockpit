@@ -474,7 +474,12 @@ and the router text replaces the write prompt. The Explain cases are
 file alone, with `--cases evals/explain/holdout-blind.txt`, and the default run
 does not load it. Its readers are the owner, the orchestrator, the case writer
 and a blindness reviewer. Whoever edits `explain.txt` must not open it, and its
-header says so.
+header says so. A second held-out Explain file,
+`tui/evals/explain-changes/holdout-blind.txt` (#1638), gives every case a `--- changes`
+section, so the `grounding` measure has answers to read. A run reads it alone, with
+`--cases evals/explain-changes/holdout-blind.txt`, and it has the same readers and the
+same rule. It sits in a folder of its own to keep the name `holdout-blind.txt`, which the
+held-out rule goes by.
 
 Held-out write cases (the Explain ones have their own file, above) live in
 `tui/evals/panel/holdout-blind.txt`, not in the cases file every tuning session
