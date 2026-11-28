@@ -62,6 +62,7 @@
 //! as the panel does, in its cache dir with the user's settings. The summary's
 //! `environment` line says which, with the claude version and the HOME and XDG
 //! variables.
+use cockpit_tui::data::gitsafe::REDIRECT;
 use cockpit_tui::data::workdir::{Source, WorkDir};
 use cockpit_tui::highlight;
 use cockpit_tui::panel::app::{App, InputKind, View};
@@ -2421,11 +2422,13 @@ fn panel_app(c: &Case, path: &str, explore: bool, source: Source) -> App {
 }
 
 /// The fixtures the `explore:` cases name, copied to a fresh temp dir of the
-/// rig's own, so a model reading around finds nothing of this repo's; and the
-/// files of each case's refs (#365 child 5), which the basket needs to exist.
+/// rig's own, so a model reading around finds nothing of this repo's; the files
+/// of each case's refs (#365 child 5), which the basket needs to exist; and each
+/// Explain case's empty repo (#1644).
 fn stage(cases: &[Case]) -> Result<Option<PathBuf>, String> {
     let names: Vec<&str> = cases.iter().filter_map(|c| c.explore.as_deref()).collect();
-    if names.is_empty() && cases.iter().all(|c| c.refs.is_empty()) {
+    let explain = cases.iter().any(|c| c.flow == CaseFlow::Explain);
+    if names.is_empty() && !explain && cases.iter().all(|c| c.refs.is_empty()) {
         return Ok(None);
     }
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -2443,7 +2446,36 @@ fn stage(cases: &[Case]) -> Result<Option<PathBuf>, String> {
     for c in cases.iter().filter(|c| !c.refs.is_empty()) {
         stage_refs(c, Path::new(&pane_path(c, Some(&dir))))?;
     }
+    for c in cases.iter().filter(|c| c.flow == CaseFlow::Explain) {
+        empty_repo(c, Path::new(&pane_path(c, Some(&dir))))?;
+    }
     Ok(kept.0.take())
+}
+
+/// An Explain case's folder (#1644): an empty git repo, its own toplevel, so a
+/// call that reads the pane's repo reaches nothing above it. git runs with no
+/// global or system config and none of the variables that could point it
+/// elsewhere ([`REDIRECT`]). An error names the case, never the folder, whose
+/// name is the case's path.
+fn empty_repo(c: &Case, dir: &Path) -> Result<(), String> {
+    let fail = |why: String| format!("case {}: its folder could not be staged: {why}", c.id);
+    std::fs::create_dir_all(dir).map_err(|e| fail(e.kind().to_string()))?;
+    let mut git = std::process::Command::new("git");
+    for v in REDIRECT {
+        git.env_remove(v);
+    }
+    let out = git
+        .args(["-c", "init.defaultBranch=main", "init", "-q", "--template="])
+        .arg(dir)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| fail(format!("git: {}", e.kind())))?;
+    if !out.status.success() {
+        return Err(fail(format!("git init: {}", out.status)));
+    }
+    Ok(())
 }
 
 /// A refs case's files under `pane`, a few lines each. A fixture is shared by
@@ -2491,13 +2523,14 @@ fn ref_kind(e: &RefError) -> String {
     }
 }
 
-/// The pane's folder for case `c`: its fixture copy when it explores; for a
-/// case with refs, a folder of its own under the stage, named as its window's
-/// path ends, so the refs are files; else the window's path as written.
+/// The pane's folder for case `c`: its fixture copy when it explores; for an
+/// Explain case (#1644) or a case with refs, a folder of its own under the stage,
+/// named as its window's path ends, so the refs are files and an Explain case
+/// reads nothing of the runner's; else the window's path as written.
 fn pane_path(c: &Case, staged: Option<&Path>) -> String {
     match (&c.explore, staged) {
         (Some(f), Some(d)) => d.join(f).display().to_string(),
-        (None, Some(d)) if !c.refs.is_empty() => {
+        (None, Some(d)) if c.flow == CaseFlow::Explain || !c.refs.is_empty() => {
             let name = Path::new(&c.path)
                 .file_name()
                 .map_or("pane".into(), |n| n.to_string_lossy().into_owned());
@@ -4693,6 +4726,26 @@ mod tests {
         let d = Gone(d);
         assert!(d.0.join("invoicer/invoicer/money.py").is_file());
         assert!(!d.0.starts_with(env!("CARGO_MANIFEST_DIR")), "outside this repo");
+    }
+
+    /// #1644: an Explain case runs in a folder the rig stages, never its window's
+    /// path: an empty git repo named as the path's last folder and its own toplevel,
+    /// so a call that reads the pane's repo could reach nothing else.
+    #[test]
+    fn an_explain_case_reads_a_staged_empty_repo_never_its_path() {
+        let cases = parse_cases(EXPLAIN).unwrap();
+        let d = Gone(stage(&cases).unwrap().expect("an Explain case stages a folder"));
+        let path = pane_path(&cases[0], Some(&d.0));
+        assert!(Path::new(&path).starts_with(&d.0), "not under the stage: {path}");
+        assert_ne!(path, cases[0].path, "the case's own path");
+        assert!(path.ends_with("/case-xp-menu/u"), "{path}");
+        let names: Vec<String> = std::fs::read_dir(&path)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, [".git"], "not an empty repo: {path}");
+        let top = cockpit_tui::panel::capture::toplevel(&path, Duration::from_secs(10)).map(PathBuf::from);
+        assert_eq!(top, std::fs::canonicalize(&path).ok(), "not its own toplevel: {path}");
     }
 
     #[test]
@@ -8374,6 +8427,24 @@ esac
                 assert!(reply[0].as_str().is_some_and(|r| r.contains(window)), "{name}: {rows}");
                 assert_eq!(out.contains(line), !extra.is_empty(), "{name}: {out}");
             }
+        }
+
+        /// #1644: a run hands an Explain case's call a folder it staged, never the
+        /// case's path: the work folder its request names, which the stand-in echoes
+        /// into the row, is under the rig's temp dir and named as the path's last folder.
+        #[test]
+        fn a_rig_runs_an_explain_case_in_its_staged_folder() {
+            let (code, out, err, rows) = rig_run_with("xp-staged", EXPLAIN, ECHO_ALL, &[]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let reply = fields(&rows, "reply");
+            let sent = reply[0].as_str().unwrap_or_default();
+            let line = sent
+                .lines()
+                .find(|l| l.starts_with("work folder: "))
+                .unwrap_or_else(|| panic!("no work folder: {rows}"));
+            let staged = format!("work folder: {}/panel-eval-fixtures-", std::env::temp_dir().display());
+            assert!(line.starts_with(&staged), "not under the rig's stage: {line}");
+            assert!(line.ends_with("/case-xp-menu/u (session)"), "{line}");
         }
 
         // --- #789: a held-out router row keeps a closed-set label ---
