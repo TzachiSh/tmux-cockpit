@@ -3,7 +3,7 @@
 //! RLIMIT_FSIZE) runs in a child of this binary, so it cannot touch the others.
 mod fake;
 
-use cockpit_tui::store::{FILE_MAX, Key, LocalStore, PutError, Revision, Store, root_from};
+use cockpit_tui::store::{FILE_MAX, Key, LocalStore, PutError, Revision, Store, own_dir, root_from};
 use serde_json::json;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
@@ -501,4 +501,43 @@ fn the_root_is_absolute_and_under_xdg_state() {
     for (state, home, want) in rows {
         assert_eq!(root_from(state, home), want.map(PathBuf::from), "row {state:?} {home:?}");
     }
+}
+
+// The private-folder rule, moved from msg with its test.
+#[test]
+fn own_dir_refuses_a_link_a_file_and_a_folder_others_can_enter() {
+    let t = scratch("ownno");
+    let (link, f, wide) = (t.join("link"), t.join("f"), t.join("wide"));
+    let me = std::fs::metadata(&*t).unwrap().uid();
+    own_dir(&t.join("real"), me).unwrap();
+    let real = Err(format!(
+        "{} is not a private folder: it belongs to uid {me}",
+        t.join("real").display()
+    ));
+    assert_eq!(own_dir(&t.join("real"), me + 1), real);
+    std::os::unix::fs::symlink(t.join("real"), &link).unwrap();
+    assert_eq!(
+        own_dir(&link, me),
+        Err(format!("{} is not a private folder: it is a symbolic link", link.display()))
+    );
+    std::fs::write(&f, "").unwrap();
+    assert_eq!(
+        own_dir(&f, me),
+        Err(format!("{} is not a private folder: it is not a folder", f.display()))
+    );
+    std::fs::create_dir(&wide).unwrap();
+    std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        own_dir(&wide, me),
+        Err(format!("{} is not a private folder: it has mode 755", wide.display()))
+    );
+    let under = f.join("x");
+    assert_eq!(
+        own_dir(&under, me),
+        Err(format!(
+            "cannot make {}: {}",
+            under.display(),
+            std::io::Error::from_raw_os_error(libc::ENOTDIR)
+        ))
+    );
 }
