@@ -1,0 +1,495 @@
+//! The subagent log (#361) and the in-flight set beside it (#423): what the `sub-*` verbs write
+//! and the board reads ([`crate::data::subagents`]), one format through [`Row`] and [`Set`].
+//!
+//! `<state folder>/tmux-cockpit/subs/<session_id>.log`, one row per event,
+//! `<epoch>\t<event>\t<field>...`:
+//! - `start|stop|idle <agent_id>`: SubagentStart, SubagentStop, TeammateIdle.
+//! - `kill <agent_id>`: a TaskStop of a plain agent (#403).
+//! - `kill-tm <name> <description>`: a TaskStop of a teammate, mapped by the reader.
+//! - `bail <why>`: a Stop whose set it cannot take (#407), one word of [`set`]'s.
+//!
+//! `<session_id>.live` beside it: one line, `<epoch>\t<id>,<id>...\t<description>...`, the newest
+//! Stop's in-flight set, replaced whole by a rename. Only the newest set is ever read, and as
+//! rows in the log a busy lead's sets pushed the older events out of the reader's tail.
+//!
+//! The log is append-only, one write per row, each under PIPE_BUF (4096 bytes), so hooks
+//! writing side by side lose nothing. Not a counter: SubagentStart also fires for a resumed
+//! subagent and for every message an in-process teammate handles (#317), so only each agent's
+//! newest event counts. That event says what the agent did last: a teammate's SubagentStop
+//! ends a turn, not the agent, and no documented hook fires when TaskStop or a shutdown ends
+//! one.
+//!
+//! The payload is read as JSON, member by member ([`Members`]). An id is a plain one
+//! ([`Members::id`]), a description the JSON string's body with its escapes ([`desc`]).
+use serde_json::value::RawValue;
+
+/// The hook's folder in [`crate::store::state_root`]: the log and its `.live` files.
+pub const DIR: &str = "subs";
+
+/// ASCII letters, digits, `-` and `_`, one at least: a name that can only be itself in a path.
+/// [`Members::id`] takes an id by it, and the board finds a session's files by it
+/// ([`crate::data::subagents`]).
+pub fn plain(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// The longest id: 81 bytes, the longest agent id Claude Code 2.1.331 builds. Its `Ab()` makes
+/// `a`, the label cut to 63 of `[\w-]`, `-` and 16 hex digits, and checks
+/// `^a(?:[\w-]{1,63}-)?[0-9a-f]{16}$` (#1473). The same bound takes session ids, a teammate's
+/// name and the `hook-agent-<uuid>` form.
+pub const ID_MAX: usize = 81;
+/// A Stop's `background_tasks` array, its text between the brackets, is read up to 64 KB, and
+/// up to [`ENTRIES_MAX`] entries (#423). The set is a part of the array, so the board reads a
+/// `.live` file up to the same figure (#1472).
+pub const ARRAY_MAX: usize = 64 * 1024;
+/// The most entries a `background_tasks` array is read for.
+pub const ENTRIES_MAX: usize = 256;
+/// A description whole, as Claude Code 2.1.331 sends it: up to 1000 UTF-16 units (#1466).
+pub const DESC_UNITS: usize = 1000;
+/// 1000 units are 3000 bytes at most, but for hundreds of `\uXXXX` escapes, which no
+/// description holds. This bounds the count, and keeps a `kill-tm` row under PIPE_BUF.
+pub const DESC_BYTES: usize = 3000;
+
+/// A row of the log. No field holds a tab or a newline: each is a plain id, one of [`set`]'s
+/// words or a description, the JSON string's body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row<'a> {
+    Start(&'a str),
+    Stop(&'a str),
+    Idle(&'a str),
+    Kill(&'a str),
+    KillTm { name: &'a str, desc: &'a str },
+    Bail(&'a str),
+}
+
+impl<'a> Row<'a> {
+    /// The row as the log holds it at unix second `t`, its newline included.
+    pub fn line(&self, t: u64) -> String {
+        match self {
+            Row::Start(id) => format!("{t}\tstart\t{id}\n"),
+            Row::Stop(id) => format!("{t}\tstop\t{id}\n"),
+            Row::Idle(id) => format!("{t}\tidle\t{id}\n"),
+            Row::Kill(id) => format!("{t}\tkill\t{id}\n"),
+            Row::KillTm { name, desc } => format!("{t}\tkill-tm\t{name}\t{desc}\n"),
+            Row::Bail(why) => format!("{t}\tbail\t{why}\n"),
+        }
+    }
+
+    /// A line of the log read back, without its newline: its epoch and its row. None for a
+    /// line of any other shape, the `live` rows #405's hook wrote among them.
+    pub fn parse(l: &'a str) -> Option<(u64, Row<'a>)> {
+        let f: Vec<&'a str> = l.split('\t').collect();
+        let [t, e, rest @ ..] = f.as_slice() else { return None };
+        let t = t.parse().ok()?;
+        let row = match (*e, rest) {
+            ("start", &[id]) => Row::Start(id),
+            ("stop", &[id]) => Row::Stop(id),
+            ("idle", &[id]) => Row::Idle(id),
+            ("kill", &[id]) => Row::Kill(id),
+            ("kill-tm", &[name, desc]) => Row::KillTm { name, desc },
+            ("bail", &[why]) => Row::Bail(why),
+            _ => return None,
+        };
+        Some((t, row))
+    }
+}
+
+/// A Stop's in-flight set: its subagents by agent id, its teammates by description (a
+/// teammate's id is a task id no file holds).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Set<'a> {
+    pub ids: Vec<&'a str>,
+    pub descs: Vec<&'a str>,
+}
+
+impl<'a> Set<'a> {
+    /// The `.live` file's text at unix second `t`: the ids joined by commas, then a tab before
+    /// each description, and a newline.
+    pub fn line(&self, t: u64) -> String {
+        let mut s = format!("{t}\t{}", self.ids.join(","));
+        for d in &self.descs {
+            s.push('\t');
+            s.push_str(d);
+        }
+        s.push('\n');
+        s
+    }
+
+    /// A `.live` line read back, without its newline: its epoch and its set, the empty ids
+    /// dropped. None for a line with no epoch or no ids field.
+    pub fn parse(l: &'a str) -> Option<(u64, Set<'a>)> {
+        let mut f = l.split('\t');
+        let t = f.next()?.parse().ok()?;
+        let ids = f.next()?.split(',').filter(|i| !i.is_empty()).collect();
+        Some((t, Set { ids, descs: f.collect() }))
+    }
+}
+
+/// A JSON object's members, each value as its raw text, in order, up to the first that does
+/// not parse. A payload the input cut (256 KB) keeps the members before the cut, as the shell's
+/// patterns read the ids before it. A key is matched as written: one with an escape in it
+/// names no member a verb reads.
+#[derive(Debug)]
+pub struct Members<'a> {
+    list: Vec<(&'a str, &'a RawValue)>,
+    /// Where the read stopped short: the key whose value did not parse, if it got that far,
+    /// and whether the text ran out (a cut) rather than broke.
+    stop: Option<(Option<&'a str>, bool)>,
+}
+
+impl<'a> Members<'a> {
+    /// `text`'s members. Text that is no object has none.
+    pub fn of(text: &'a [u8]) -> Members<'a> {
+        let mut list = Vec::new();
+        let stop = walk(text, &mut list).err();
+        Members { list, stop }
+    }
+
+    /// The first member named `key`.
+    pub fn get(&self, key: &str) -> Option<&'a RawValue> {
+        self.list.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+    }
+
+    /// `key`'s value when it is a plain id: a [`plain`] string of [`ID_MAX`] bytes at most.
+    /// None for anything else.
+    pub fn id(&self, key: &str) -> Option<&'a str> {
+        let s = body(self.get(key)?)?;
+        (plain(s) && s.len() <= ID_MAX).then_some(s)
+    }
+}
+
+/// The members of the object in `b` onto `list`, until the object ends or the text stops being
+/// one: then the key whose value did not parse, if any, and whether the text ran out.
+fn walk<'a>(b: &'a [u8], list: &mut Vec<(&'a str, &'a RawValue)>) -> Result<(), (Option<&'a str>, bool)> {
+    let mut i = skip(b, 0);
+    punct(b, &mut i, b'{').map_err(|eof| (None, eof))?;
+    if b.get(skip(b, i)) == Some(&b'}') {
+        return Ok(());
+    }
+    loop {
+        let (k, j) = raw(b, i).map_err(|eof| (None, eof))?;
+        let Some(key) = k.get().strip_prefix('"').and_then(|k| k.strip_suffix('"')) else {
+            return Err((None, false));
+        };
+        i = skip(b, j);
+        punct(b, &mut i, b':').map_err(|eof| (None, eof))?;
+        let (v, j) = raw(b, i).map_err(|eof| (Some(key), eof))?;
+        list.push((key, v));
+        i = skip(b, j);
+        if b.get(i) == Some(&b'}') {
+            return Ok(());
+        }
+        punct(b, &mut i, b',').map_err(|eof| (None, eof))?;
+    }
+}
+
+/// Past JSON whitespace from `i`.
+fn skip(b: &[u8], mut i: usize) -> usize {
+    while matches!(b.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+        i += 1;
+    }
+    i
+}
+
+/// Past `c` at `i`: else whether the text ended there.
+fn punct(b: &[u8], i: &mut usize, c: u8) -> Result<(), bool> {
+    match b.get(*i) {
+        Some(&x) if x == c => {
+            *i += 1;
+            Ok(())
+        }
+        x => Err(x.is_none()),
+    }
+}
+
+/// The JSON value at `i` as raw text, and the offset past it; Err(true) when the text ends
+/// inside it, Err(false) when it does not parse.
+fn raw(b: &[u8], i: usize) -> Result<(&RawValue, usize), bool> {
+    let mut s = serde_json::Deserializer::from_slice(&b[i..]).into_iter::<&RawValue>();
+    match s.next() {
+        Some(Ok(v)) => Ok((v, i + s.byte_offset())),
+        Some(Err(e)) => Err(e.is_eof()),
+        None => Err(true),
+    }
+}
+
+/// A JSON string's body, escapes and all; None for any other value.
+fn body(v: &RawValue) -> Option<&str> {
+    v.get().strip_prefix('"')?.strip_suffix('"')
+}
+
+/// A description: the JSON string's body, escapes and all, so it holds no tab, newline or
+/// quote. None for one with a control byte, or longer than Claude Code sends whole:
+/// [`DESC_UNITS`] UTF-16 units. Claude Code 2.1.331's Stop input holds `_d(description, Qqt)`
+/// with `Qqt=1000`: the text as it is up to 1000 units as `String.length` counts them, and past
+/// that cut to 1000 (999 rather than split a surrogate pair) with `… [+N chars]` after. A cut
+/// one is no description a meta file holds, so a set with it would end a teammate that runs.
+/// Units, not bytes: a byte bound wide enough for 1000 CJK characters lets a cut ASCII one
+/// through (#1466). Each escape is one unit, a 4-byte character two.
+pub fn desc(v: &RawValue) -> Option<&str> {
+    let s = body(v)?;
+    if s.len() > DESC_BYTES || s.bytes().any(|c| c < 0x20 || c == 0x7f) {
+        return None;
+    }
+    let b = s.as_bytes();
+    let (mut i, mut units) = (0, 0);
+    while i < b.len() {
+        if b[i] == b'\\' {
+            let hex = b.get(i + 2..i + 6).is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit));
+            i += if b.get(i + 1) == Some(&b'u') && hex { 6 } else { 2 };
+            units += 1;
+        } else {
+            units += match b[i] {
+                0x80..=0xbf => 0,
+                0xf0..=0xf7 => 2,
+                _ => 1,
+            };
+            i += 1;
+        }
+    }
+    (units <= DESC_UNITS).then_some(s)
+}
+
+/// `v`'s members when it is an object.
+fn object(v: &RawValue) -> Option<Members<'_>> {
+    v.get().starts_with('{').then(|| Members::of(v.get().as_bytes()))
+}
+
+/// The row a TaskStop's PostToolUse writes. A plain agent's `tool_response.task_id` is its
+/// agent id. Any other task's is a task id no file holds, so a teammate's row carries what the
+/// reader maps it by: `tool_input.task_id`, the name the model gave when plain, and
+/// `tool_response.command`, the description. Only a teammate's: a shell's or any other task's
+/// description could name one. A failed TaskStop fires no hook. The payload's `tool_response`
+/// is not documented: a change to it drops the rows.
+pub fn taskstop<'a>(p: &Members<'a>) -> Option<Row<'a>> {
+    if p.get("tool_name")?.get() != r#""TaskStop""# {
+        return None;
+    }
+    let input = object(p.get("tool_input")?)?;
+    let output = object(p.get("tool_response")?)?;
+    match output.get("task_type")?.get() {
+        r#""local_agent""# => Some(Row::Kill(output.id("task_id")?)),
+        r#""in_process_teammate""# => {
+            let name = input.id("task_id").unwrap_or_default();
+            let desc = output.get("command").and_then(desc).unwrap_or_default();
+            (!name.is_empty() || !desc.is_empty()).then_some(Row::KillTm { name, desc })
+        }
+        _ => None,
+    }
+}
+
+/// Whether `t`, JSON text, holds `open` or `close` outside its strings.
+fn holds(t: &str, open: u8, close: u8) -> bool {
+    let (mut quoted, mut escaped) = (false, false);
+    for c in t.bytes() {
+        if quoted {
+            (quoted, escaped) = match (escaped, c) {
+                (true, _) => (true, false),
+                (false, b'\\') => (true, true),
+                (false, b'"') => (false, false),
+                _ => (true, false),
+            };
+        } else if c == b'"' {
+            quoted = true;
+        } else if c == open || c == close {
+            return true;
+        }
+    }
+    false
+}
+
+/// A Stop's `background_tasks`, the set still in flight at the parent's turn end. Only
+/// Stop's: SubagentStop's lists the agent that is stopping as running. A list it cannot read
+/// whole, an entry of a type it does not know, or an array past the bound is no set: a short
+/// set would end live agents, and no set ends none. Then the word that says why:
+/// - `array`: no whole array: no key, a payload cut short, or an array inside an entry
+/// - `nested`: an object inside an entry, an entry that is no object, or bytes between the
+///   entries that are not JSON
+/// - `bound`: past [`ARRAY_MAX`] or [`ENTRIES_MAX`]
+/// - `type`: an entry with no type, or a type it does not know
+/// - `id`: a subagent whose id is not plain
+/// - `desc`: a teammate whose description it cannot take
+///
+/// The type list is closed (#423): a type renamed by a Claude Code update would otherwise drop
+/// its agents from the set, and the set would end them all. The skipped labels are the
+/// non-agent ones code.claude.com/docs/en/hooks (Stop input) lists; a raw discriminant, the
+/// fallback for a type it does not know, is not one of them.
+pub fn set<'a>(p: &Members<'a>) -> Result<Set<'a>, &'static str> {
+    let Some(arr) = p.get("background_tasks") else {
+        return Err(match p.stop {
+            Some((Some("background_tasks"), false)) => "nested",
+            _ => "array",
+        });
+    };
+    let a = arr.get();
+    let Some(inner) = a
+        .strip_prefix('[')
+        .and_then(|a| a.strip_suffix(']'))
+        .filter(|i| !holds(i, b'[', b']'))
+    else {
+        return Err("array");
+    };
+    if inner.len() > ARRAY_MAX {
+        return Err("bound");
+    }
+    let entries: Vec<&'a RawValue> = serde_json::from_str(a).map_err(|_| "array")?;
+    let mut set = Set::default();
+    for (n, e) in entries.into_iter().enumerate() {
+        let t = e.get();
+        if t.strip_prefix('{')
+            .and_then(|t| t.strip_suffix('}'))
+            .is_none_or(|i| holds(i, b'{', b'}'))
+        {
+            return Err("nested");
+        }
+        if n >= ENTRIES_MAX {
+            return Err("bound");
+        }
+        let m = Members::of(t.as_bytes());
+        match m.get("type").map(RawValue::get) {
+            Some(r#""subagent""#) => set.ids.push(m.id("id").ok_or("id")?),
+            Some(r#""teammate""#) => set.descs.push(m.get("description").and_then(desc).ok_or("desc")?),
+            Some(r#""shell""# | r#""monitor""# | r#""workflow""# | r#""cloud session""# | r#""MCP task""#) => {}
+            _ => return Err("type"),
+        }
+    }
+    Ok(set)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn members(s: &str) -> Members<'_> {
+        Members::of(s.as_bytes())
+    }
+
+    fn stop(tasks: &str) -> String {
+        format!(r#"{{"session_id":"s1","hook_event_name":"Stop","background_tasks":[{tasks}],"session_crons":[]}}"#)
+    }
+
+    fn words(tasks: &str) -> Result<String, &'static str> {
+        let p = stop(tasks);
+        set(&members(&p)).map(|s| s.line(0))
+    }
+
+    #[test]
+    fn a_cut_payload_keeps_the_members_before_the_cut() {
+        let p = r#"{"session_id":"s1","agent_id":"near1","m":"xxxx"#;
+        let m = members(p);
+        assert_eq!((m.id("session_id"), m.id("agent_id")), (Some("s1"), Some("near1")));
+        assert_eq!(m.stop, Some((Some("m"), true)));
+        assert_eq!(members("garbage").id("session_id"), None);
+        assert_eq!(members(r#"{"session_id" :  "s1"}"#).id("session_id"), Some("s1"));
+    }
+
+    #[test]
+    fn an_id_is_plain_and_81_bytes_at_most() {
+        let long = format!("a{}-0123456789abcdef", "x".repeat(63));
+        let past = format!("a{}-0123456789abcdef", "x".repeat(64));
+        for (v, want) in [(long.as_str(), true), (&past, false), ("../x", false), ("a b", false), ("", false)] {
+            let p = format!(r#"{{"agent_id":"{v}"}}"#);
+            assert_eq!(members(&p).id("agent_id").is_some(), want, "{v}");
+        }
+        assert_eq!(members(r#"{"agent_id":7}"#).id("agent_id"), None);
+    }
+
+    #[test]
+    fn rows_and_sets_read_back_as_written() {
+        for r in [
+            Row::Start("a1"),
+            Row::Kill("a1"),
+            Row::KillTm {
+                name: "",
+                desc: r#"say \"hi\""#,
+            },
+            Row::Bail("nested"),
+        ] {
+            let l = r.line(5);
+            assert_eq!(Row::parse(l.trim_end_matches('\n')), Some((5, r)));
+        }
+        assert_eq!(Row::parse("5\tlive\ta1"), None);
+        let s = Set {
+            ids: vec!["a1", "a2"],
+            descs: vec!["d one"],
+        };
+        let l = s.line(5);
+        assert_eq!(Set::parse(l.trim_end_matches('\n')), Some((5, s)));
+    }
+
+    #[test]
+    fn a_set_lists_subagents_then_teammates_and_skips_the_rest() {
+        let t = r#"{"id":"a1","type":"subagent"},{"id":"t1","type":"teammate","description":"i1 } named]"},{"id":"b1","type":"shell"}"#;
+        assert_eq!(words(t), Ok("0\ta1\ti1 } named]\n".into()));
+        assert_eq!(words(""), Ok("0\t\n".into()));
+    }
+
+    #[test]
+    fn a_set_it_cannot_take_says_why() {
+        let many = vec![r#"{"type":"shell"}"#; ENTRIES_MAX + 1].join(",");
+        for (tasks, why) in [
+            (r#"{"id":"a1","type":"subagent","tags":[]}"#, "array"),
+            (r#"{"id":"a1","type":"subagent","m":{"k":1}}"#, "nested"),
+            (r#"{"id":"a1","type":"subagent"} x {"id":"a2","type":"subagent"}"#, "nested"),
+            (r#""a1""#, "nested"),
+            (many.as_str(), "bound"),
+            (r#"{"id":"a2","type":"local_agent"}"#, "type"),
+            (r#"{"id":"a2"}"#, "type"),
+            (r#"{"id":"../x","type":"subagent"}"#, "id"),
+            (r#"{"id":"t1","type":"teammate"}"#, "desc"),
+        ] {
+            assert_eq!(words(tasks), Err(why), "{tasks}");
+        }
+        assert_eq!(set(&members(r#"{"session_id":"s1"}"#)), Err("array"));
+        let cut = stop(r#"{"id":"a1","type":"subagent"}"#);
+        assert_eq!(set(&members(&cut[..cut.len() - 30])), Err("array"));
+    }
+
+    #[test]
+    fn a_description_counts_utf16_units() {
+        let raw = |s: &str| serde_json::from_str::<Box<RawValue>>(&format!("\"{s}\"")).unwrap();
+        for (s, want) in [
+            ("x".repeat(1000), true),
+            ("x".repeat(1001), false),
+            ("\u{4e2d}".repeat(1000), true),
+            ("\u{1f600}".repeat(500), true),
+            ("\u{1f600}".repeat(501), false),
+            (format!("{}\\\"\\u001f", "x".repeat(998)), true),
+            (format!("{}\\\\u001f", "x".repeat(998)), false),
+            ("a\u{7f}b".to_string(), false),
+        ] {
+            assert_eq!(desc(&raw(&s)).is_some(), want, "{s}");
+        }
+    }
+
+    #[test]
+    fn a_taskstop_keys_an_agent_by_its_id_and_a_teammate_by_name_and_description() {
+        let ts = |input: &str, id: &str, ty: &str| {
+            format!(
+                r#"{{"session_id":"s1","tool_name":"TaskStop","tool_input":{{{input}}},"tool_response":{{"task_id":"{id}","task_type":"{ty}","command":"i1 named"}}}}"#
+            )
+        };
+        let p = ts(r#""task_id":"x""#, "a1", "local_agent");
+        assert_eq!(taskstop(&members(&p)), Some(Row::Kill("a1")));
+        let p = ts(r#""task_id":"tm1""#, "t0sm6hcnt", "in_process_teammate");
+        assert_eq!(
+            taskstop(&members(&p)),
+            Some(Row::KillTm {
+                name: "tm1",
+                desc: "i1 named"
+            })
+        );
+        let p = ts("", "t0sm6hcnt", "in_process_teammate");
+        assert_eq!(
+            taskstop(&members(&p)),
+            Some(Row::KillTm {
+                name: "",
+                desc: "i1 named"
+            })
+        );
+        let p = ts(r#""task_id":"b1""#, "b1", "local_bash");
+        assert_eq!(taskstop(&members(&p)), None);
+        let p = r#"{"session_id":"s1","tool_name":"TaskStop","tool_input":{"task_id":"a1"},"tool_response":"Error: no task"}"#;
+        assert_eq!(taskstop(&members(p)), None);
+    }
+}

@@ -7,6 +7,7 @@
 //! files above cannot say: a teammate that is idle, an agent TaskStop ended (#403), or one
 //! missing from the in-flight set at the parent's turn end, which the hooks keep apart in
 //! `<session_id>.live` (#423).
+use crate::hook::subs::{Row, Set, plain};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -104,10 +105,10 @@ const TAIL_MAX: u64 = 256 * 1024;
 const DIRS_MAX: usize = 64;
 /// The hook log is read from its last 64 KB: a few hundred events, the newest of each agent.
 const LOG_MAX: u64 = 64 * 1024;
-/// `subs_set`'s array bound in `scripts/lib/subslog.sh`, which owns the figure (#1472). The set
-/// is a part of that array, at least 26 bytes shorter for each entry it lists, and those bytes
-/// hold the `.live` line's epoch, tab and newline. A `.live` file past this is not one.
-const LIVE_MAX: u64 = 64 * 1024;
+/// The hook's array bound, [`crate::hook::subs::ARRAY_MAX`], which owns the figure (#1472). The
+/// set is a part of that array, at least 26 bytes shorter for each entry it lists, and those
+/// bytes hold the `.live` line's epoch, tab and newline. A `.live` file past this is not one.
+const LIVE_MAX: u64 = crate::hook::subs::ARRAY_MAX as u64;
 
 type Stamp = (SystemTime, u64);
 /// A hook file's stamp and inode.
@@ -199,37 +200,35 @@ pub fn reads() -> u64 {
     READS.with(Cell::get)
 }
 
-/// The hooks' log dir, `tmux-cockpit/subs` in the state folder of [`crate::store::xdg_dir`], as
+/// The hooks' log dir, [`crate::hook::subs::DIR`] in [`crate::store::state_root`], as
 /// `scripts/lib/subslog.sh` has it (#1588). None with no state folder.
 pub fn state_dir(xdg: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
-    Some(crate::store::xdg_dir(xdg, home, ".local/state")?.join("tmux-cockpit").join("subs"))
+    Some(crate::store::state_root(xdg, home)?.join(crate::hook::subs::DIR))
 }
 
-/// A description as `scripts/lib/subslog.sh` writes it, the JSON string's body with its
-/// escapes, decoded and with control characters dropped as `text` drops them.
+/// A description as the hook writes it ([`crate::hook::subs::desc`]), the JSON string's body
+/// with its escapes, decoded and with control characters dropped as `text` drops them.
 fn unjson(body: &str) -> Option<String> {
     let s: String = serde_json::from_str(&format!("\"{body}\"")).ok()?;
     Some(s.chars().filter(|c| !c.is_control()).collect())
 }
 
-/// The log's lines folded. Rows, tab-separated after `<epoch>\t<event>`:
+/// The log's lines folded, each read by [`Row::parse`]:
 /// - `start|stop|idle <agent_id>`: each agent's newest event. A `stop` or `idle` counts only
 ///   after a `start` of the same agent: Claude Code's internal agents send a stop with no start.
 /// - `kill <agent_id>`: a TaskStop of a plain agent. Only a later `start` (a resume) undoes it;
 ///   the `stop` a teammate's TaskStop also fires does not.
 /// - `kill-tm <name> <description>`: a TaskStop of a teammate, mapped by the reader.
 ///
-/// Any other line, a `live` row as #405's hook wrote it among them, and a row with a field
-/// that does not decode, is skipped. An id is not checked: only a plain agent id is ever looked
-/// up, and the tail bounds the map.
+/// A `bail` row, any line of another shape, and a row with a field that does not decode, are
+/// skipped. An id is not checked: only a plain agent id is ever looked up, and the tail bounds
+/// the map.
 fn fold_log(lines: &[String]) -> Log {
     let mut log = Log::default();
     for (line, l) in lines.iter().enumerate() {
-        let f: Vec<&str> = l.split('\t').collect();
-        let [t, e, rest @ ..] = f.as_slice() else { continue };
-        let Ok(t) = t.parse::<u64>() else { continue };
-        match (*e, rest) {
-            ("start", [id]) => {
+        let Some((t, row)) = Row::parse(l) else { continue };
+        match row {
+            Row::Start(id) => {
                 let start = Some((t, line));
                 log.ids.insert(
                     id.to_string(),
@@ -241,13 +240,14 @@ fn fold_log(lines: &[String]) -> Log {
                     },
                 );
             }
-            ("stop" | "idle", [id]) => {
-                if let Some(r) = log.ids.get_mut(*id).filter(|r| r.ev != Ev::Kill) {
-                    (r.ev, r.t, r.line) = (if *e == "stop" { Ev::Stop } else { Ev::Idle }, t, line);
+            Row::Stop(id) | Row::Idle(id) => {
+                let ev = if matches!(row, Row::Stop(_)) { Ev::Stop } else { Ev::Idle };
+                if let Some(r) = log.ids.get_mut(id).filter(|r| r.ev != Ev::Kill) {
+                    (r.ev, r.t, r.line) = (ev, t, line);
                 }
             }
-            ("kill", [id]) => {
-                let start = log.ids.get(*id).and_then(|r| r.start);
+            Row::Kill(id) => {
+                let start = log.ids.get(id).and_then(|r| r.start);
                 log.ids.insert(
                     id.to_string(),
                     Rec {
@@ -258,7 +258,7 @@ fn fold_log(lines: &[String]) -> Log {
                     },
                 );
             }
-            ("kill-tm", [name, desc]) => {
+            Row::KillTm { name, desc } => {
                 let Some(desc) = unjson(desc) else { continue };
                 if !name.is_empty() || !desc.is_empty() {
                     log.kills.push(TmKill {
@@ -269,22 +269,20 @@ fn fold_log(lines: &[String]) -> Log {
                     });
                 }
             }
-            _ => {}
+            Row::Bail(_) => {}
         }
     }
     log
 }
 
-/// A `.live` file: one line, `<epoch>\t<id,id,...>\t<description>...`, the in-flight set at the
-/// newest Stop. Anything else, a bad id or a description that does not decode, is no set.
+/// A `.live` file: one line, read by [`Set::parse`], the in-flight set at the newest Stop.
+/// Anything else, a bad id or a description that does not decode, is no set.
 fn fold_live(lines: &[String]) -> Log {
     let live = (|| {
         let [l] = lines else { return None };
-        let f: Vec<&str> = l.split('\t').collect();
-        let [t, ids, descs @ ..] = f.as_slice() else { return None };
-        let t = t.parse::<u64>().ok()?;
-        let ids: HashSet<String> = ids.split(',').filter(|i| !i.is_empty()).map(str::to_string).collect();
-        let descs = descs.iter().map(|d| unjson(d)).collect::<Option<HashSet<String>>>()?;
+        let (t, set) = Set::parse(l)?;
+        let ids: HashSet<String> = set.ids.iter().map(|i| i.to_string()).collect();
+        let descs = set.descs.iter().map(|d| unjson(d)).collect::<Option<HashSet<String>>>()?;
         ids.iter().all(|i| plain(i)).then_some(Live { t, ids, descs })
     })();
     Log { live, ..Log::default() }
@@ -334,11 +332,6 @@ fn open(p: &Path) -> Option<File> {
     let f = File::open(p).ok()?;
     READS.with(|r| r.set(r.get() + 1));
     Some(f)
-}
-
-/// ASCII letters, digits, `-` and `_`: a name that can only be itself in a path.
-fn plain(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// `agent-<id>.meta.json` with a plain id.

@@ -83,7 +83,7 @@ timer.
 | `WorktreeCreate` | `worktree-create` — `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD; an existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine; subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove` — when claude means to remove a tree the hook above made (remove on `ExitWorktree`, verified on 2.1.246; a subagent finishing clean, per the docs), a clean tree on a merged branch goes, tree and branch; a dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind; `git worktree remove` plus `git branch -d` |
 | `SessionEnd` | `off` — also puts `@cockpit_dir` back to the value the session found at its start, and clears `@cockpit_cwd`, unless the reason is `clear` or `resume` (see [Working tree](#working-tree)) (#323) |
-| `SessionEnd` (2nd) | `sub-end` — drops the session's subagent log, and sweeps logs unwritten for 7 days |
+| `SessionEnd` (2nd) | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs and lists unwritten for 7 days |
 
 A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn — nothing hands it
@@ -298,8 +298,9 @@ Badge semantics (owner decision, #336; the board draws them, #313):
 ## Subagent event log
 
 `SubagentStart`, `SubagentStop`, `TeammateIdle` and `SessionEnd` also run
-`agent-state sub-start|sub-stop|sub-idle|sub-end` (#361). They set no pane state and call no
-tmux: each appends one line to
+`agent-state sub-start|sub-stop|sub-idle|sub-end` (#361), which hand the payload to
+`cockpit-tui hook` (#1621). They set no pane state and call no tmux but `hook_run`'s error. Each
+appends one line to
 `$XDG_STATE_HOME/tmux-cockpit/subs/<session_id>.log` (`~/.local/state` if not absolute),
 `<epoch>\t<event>\t<agent_id>`
 with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log and any log
@@ -372,7 +373,9 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
 - **Safe to run anywhere.** Only a plain id (`[A-Za-z0-9_-]`, 1 to 81 bytes, the longest agent
   id Claude Code 2.1.331 builds) is written; a malformed or missing id drops the event. The
   dir is 0700 and the log 0600 whatever the umask, a symlink in the way is never followed,
-  the payload is read for 2 s and 256 KB at most, and the hook always exits 0.
+  the payload is read for 2 s and 256 KB at most, and the hook always exits 0. A
+  `cockpit-tui` that cannot run the verb (missing, or older than the scripts) writes nothing,
+  and the hook says so once on the client.
 - **Install.** The six entries come with `install.sh --hooks`; an update needs it rerun
   (`sub-taskstop` and `sub-reconcile` came with #403), and `install.sh --check` warns
   (`subhooks`, "re-run install.sh --hooks") when any is missing. `--hooks` adds the
