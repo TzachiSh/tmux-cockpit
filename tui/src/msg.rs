@@ -1113,6 +1113,19 @@ mod tests {
         assert!(!t.join("state").exists());
     }
 
+    /// The real World's two reads for the fetch line need no tmux, so they run on Os itself (#1583).
+    #[test]
+    fn os_names_a_file_of_its_own_and_tells_a_file_from_a_folder_and_a_gap() {
+        let t = Tmp::new("os");
+        let f = t.join("f");
+        std::fs::write(&f, "x").unwrap();
+        assert!(Os.is_file(&f));
+        assert!(!Os.is_file(&t));
+        assert!(!Os.is_file(&t.join("gone")));
+        let exe = Os.exe().unwrap();
+        assert!(exe.is_absolute() && exe.is_file(), "{}", exe.display());
+    }
+
     #[test]
     fn msg_id_is_the_16_bytes_as_32_lowercase_hex() {
         assert_eq!(msg_id(RAND), ID);
