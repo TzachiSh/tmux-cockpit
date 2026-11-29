@@ -306,6 +306,14 @@ were read.
   says the message is stored and is not to be sent again (tests "a notice not
   delivered is the tool's error, and says the message is stored" and "a notice
   whose send throws is the tool's error, and says the message is stored").
+- A failure that carries no message reads "the failure named no reason" where
+  the reason would go: a `$.process.run` or `$.session.send` that rejects with
+  no `message`, and a hook failure the `.catch` reads with no `message` (test
+  "a failure that names no reason says so"). The API types give no shape for
+  what a `$` call rejects with: `$.process.run` "Rejects when the command cannot
+  start or is still running then". HookFailure's `message` is optional, "absent
+  for a timeout with nothing rejected". The kit cannot play such a failure, so
+  that test hands the tool's hooks a `$` of its own.
 - Not documented, and not tested: whether a registered tool outlives a `/clear`,
   for which no `session.start` fires; a send to the sender's own session, which
   the board takes; and whether cockpit-msg's run gets the session's `TMUX` and

@@ -6,6 +6,7 @@
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
+import { send as serve } from '../hooks/send.js'
 
 const TOOL = 'mcp__cockpit-events__send'
 const ME = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
@@ -330,3 +331,36 @@ test('a sender id or a receiver count that cannot be read refuses the send, and 
     expect(await w.send()).toEqual({ deny: caught('store.get') })
     expect(w.runs).toEqual([])
   })
+
+// What a $ call rejects with has no shape in the API types, and HookFailure's message is optional
+// (#1583). The kit's calls always reject with a message, so this test hands the tool's hooks a $
+// of its own, whose run and send reject with none, and a failure with none.
+test('a failure that names no reason says so', async () => {
+  type Hook = (...args: unknown[]) => unknown
+  let served: Hook = () => undefined
+  let caught: Hook = () => undefined
+  serve((_event: string, _match: unknown, hook: Hook) => {
+    served = hook
+    return { catch: (handler: Hook) => void (caught = handler) }
+  }, '/cockpit-msg')
+  const bare = (run: () => Promise<unknown>, send: () => Promise<unknown>) => ({
+    plugin: { root: '/mod' },
+    session: { id: async () => ME, send },
+    store: { get: async () => 2 },
+    process: { run },
+  })
+  const e = { tool: TOOL, tool_use_id: 'toolu_bare', to: TO, summary_file: SUM, body_file: BODY }
+  const none = 'the failure named no reason'
+  const queued = async () => ({ isDelivered: true })
+  expect(await served(bare(() => Promise.reject({}), queued), e)).toEqual({
+    deny: `cockpit-msg could not run or did not finish in 10 s: ${none}. ${MAY_BE}`,
+  })
+  expect(await served(bare(async () => STORED, () => Promise.reject(undefined)), e)).toEqual({
+    deny:
+      `Message ${MSG_ID} is stored, but its notice was not delivered: ${none}. Do not send it ` +
+      'again.',
+  })
+  expect(caught({}, e, { error: { kind: 'throw', budget: 0 } })).toEqual({
+    deny: `Not sent: the send tool failed before cockpit-msg ran (throw: ${none}). ${NOT_STORED}`,
+  })
+})

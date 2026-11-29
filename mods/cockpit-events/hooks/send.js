@@ -32,7 +32,10 @@ const describe = program =>
 // A session id of 32 hex digits with its dashes back, the form $.session.id() answers.
 const dashed = h =>
   `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
-const said = err => String(err?.message)
+// A failure's reason: the message of what a $ call rejected with, or of a hook's failure. The API
+// types give a $ call's rejection no shape, and HookFailure's message is optional, so a failure
+// with no message says so (#1583).
+const said = err => (typeof err?.message === 'string' ? err.message : 'the failure named no reason')
 const NOT_STORED = 'The message was not stored.'
 const MAY_BE = 'The message may be stored, and no notice went out.'
 const IF_SAID = 'No notice went out, and the message is stored only if that line says so.'
@@ -62,7 +65,7 @@ export const send = (on, launcher) => {
   ).catch(($, e, next) => ({
     deny:
       `Not sent: the send tool failed before cockpit-msg ran (${next.error.kind}: ` +
-      `${next.error.message}). ${NOT_STORED}`,
+      `${said(next.error)}). ${NOT_STORED}`,
   }))
 }
 
