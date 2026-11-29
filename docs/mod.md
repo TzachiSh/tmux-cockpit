@@ -222,8 +222,9 @@ sessions](states-and-hooks.md#messages-between-sessions)). The mod adds the
 receiver's wake count, read before the send, and the wake.
 
 Each point names what holds it: a test in `tests/send.test.ts`, a block of
-`tests/run.sh`, or the API types and the plugin-authoring reference of Claude
-Code 2.1.332.
+`tests/run.sh`, the API types and the plugin-authoring reference of Claude Code
+2.1.332, or the online mods docs it quotes with their address and the day they
+were read.
 
 - The tool is registered at `session.start`, with the input `to`, `summary_file`
   and `body_file`. Its description names `scripts/cockpit-msg` and the argument
@@ -232,6 +233,13 @@ Code 2.1.332.
   for the registration (test "a session start waits until the send tool is
   registered"). The API types say of `session.start`: "The first is awaited: a
   `$.tool.register` is listed by turn one."
+- A registration that fails fails the start hook after it has queued the count's
+  write and before it calls `next`. So the session starts without the tool, and
+  its count starts at 0 (test "a session start whose tool registration fails
+  still starts, and its count starts at 0"). The online mods docs say of such a
+  hook: "It failed before calling `next`: Claude Code skips it, and the next
+  handler runs in its place" (Handle a hook that fails,
+  https://code.claude.com/docs/en/plugins/mods/events.md, read 2026-11-29).
 - It is served at `tool.run`, which "stands behind PreToolUse and the permission
   check, so ask rules hold" (plugin-authoring reference, Tools and agent types
   the model can call). Whether it asks in default or auto mode is not measured.

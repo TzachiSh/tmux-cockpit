@@ -41,9 +41,10 @@ const STORED: Ran = { exitCode: 0, stdout: `${MSG_ID}\nthe tests pass\n${FETCH}\
 // How the world beneath answers, read at each call, so a test may change it between two sends:
 // the store's values, a session id or a store that cannot be read, cockpit-msg's run or a run
 // that cannot start, and the delivery: queued, not delivered, or a send that throws. `hold` keeps
-// the tool's registration from answering until the test lets it go.
+// the tool's registration from answering until the test lets it go, and `refuse` makes it throw.
 type How = {
   hold: boolean
+  refuse: boolean
   counts: Record<string, unknown>
   id: 'ok' | 'unreadable'
   store: 'ok' | 'unreadable'
@@ -54,7 +55,16 @@ type How = {
 let calls = 0
 function world($: Engine, on: On, more: Partial<How> = {}) {
   const counts = { [KEY_ME]: 0, [KEY_TO]: 2 }
-  const how: How = { hold: false, counts, id: 'ok', store: 'ok', ran: STORED, sent: 'yes', ...more }
+  const how: How = {
+    hold: false,
+    refuse: false,
+    counts,
+    id: 'ok',
+    store: 'ok',
+    ran: STORED,
+    sent: 'yes',
+    ...more,
+  }
   let letGo = () => {}
   let reach = () => {}
   const reached = new Promise<void>(done => (reach = done))
@@ -76,6 +86,7 @@ function world($: Engine, on: On, more: Partial<How> = {}) {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.register', async (_, e) => {
     registered.push(e)
+    if (how.refuse) throw new Error('the tool cannot be registered')
     if (how.hold) {
       reach()
       await new Promise<void>(done => (letGo = done))
@@ -155,6 +166,18 @@ test('input that is not three strings is refused before anything runs', async ($
   expect(w.runs).toEqual([])
   expect(w.sends).toEqual([])
 })
+
+// The start hook queues the count's write before it waits for the registration. A registration
+// that throws then fails the hook before next, which is skipped as a session skips it, and the
+// write already queued lands once the mock clock's settle lets it run.
+test('a session start whose tool registration fails still starts, and its count starts at 0',
+  async ($, on) => {
+    const w = world($, on, { counts: {}, refuse: true })
+    const clock = mock.clock(on)
+    expect(await w.started()).toEqual({ cwd: '/' })
+    await clock.settle()
+    expect(w.how.counts).toEqual({ [KEY_ME]: 0 })
+  })
 
 // The receiver's count, as its own hook judges it (wakes.js). The sender's own count is 0 in
 // each, so a read of the wrong key would let the send through.
