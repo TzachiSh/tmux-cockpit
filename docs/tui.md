@@ -3251,7 +3251,7 @@ workspace, no crate split.
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)) |
-| `resume` | `cockpit-tui resume running` and `resume command` (epic #1691): whether a session runs already, and the command that resumes it, the board's `o` and the layout restore's ([Resume rules](#resume-rules-1691)) |
+| `resume` | `cockpit-tui resume running` and `resume command` (epic #1691): whether a session runs already, and the command that resumes it, the board's `o`'s ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. The binary still writes its
@@ -4008,8 +4008,7 @@ name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the 
 ## Resume rules (#1691)
 
 `cockpit-tui resume running <id>` and `cockpit-tui resume command <id>` are the two rules
-of resuming a Claude Code session in a new pane. The board's `o` calls them, and so will the
-layout restore (the epic's task 3).
+of resuming a Claude Code session in a new pane. The board's `o` calls them.
 
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
   pane that holds the id in `@cockpit_session` and whose command is an agent's by the
@@ -4023,7 +4022,10 @@ layout restore (the epic's task 3).
 
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
 it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
-the id> is running, see <log>`. It asks `command` for the split. The wrapper's own glob test
+the id> is running, see <log>`. It asks `command` for the split, and with none it splits
+nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`. Both need
+a cockpit-tui that has `resume`, the release after 0.7.0; `TUI_MIN` moves to it once it is
+out. The wrapper's own glob test
 and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
 test:
 - An agent-list entry matches literally, as the board matches (#880), where tmux's `m/i`

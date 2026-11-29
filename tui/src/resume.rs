@@ -1,7 +1,7 @@
 //! The two rules of resuming a Claude Code session in a new pane (#1691 task 2): whether the
 //! session runs already, and the command that resumes it. The board's `o` (scripts/cockpit-board
 //! `resume)`) calls them through `cockpit-tui resume`, and keeps its own checks on the pane, the
-//! split and the notes; the layout restore (#1691 task 3) takes the same two rules.
+//! split and the notes.
 use crate::data::{self, SEP};
 use std::io::{self, Write};
 
@@ -57,7 +57,8 @@ pub(crate) fn running(id: &str) -> Result<Option<String>, &'static str> {
 /// claude (the one `o` just opened, too) often has none. The command only, not the process
 /// tree the board reads: a live agent under a foreground editor is not seen here.
 fn running_in(out: &str, id: &str) -> Option<String> {
-    out.lines().find_map(|l| {
+    // split, not lines: lines would take a command's trailing \r off with the newline
+    out.split('\n').find_map(|l| {
         let mut f = l.splitn(3, SEP);
         let (pane, session, cmd) = (f.next()?, f.next()?, f.next()?);
         (session == id && data::agentish(cmd)).then(|| pane.to_string())
@@ -115,5 +116,7 @@ mod tests {
         // a command holding the separator stays one field: the command is last
         assert_eq!(running_in(&row("%5", ID, "2.1.318\u{1f}x"), ID), None);
         assert_eq!(running_in("%6", ID), None, "a row with no session field");
+        // a command's trailing \r stays its own, as the shell's `read -r` kept it
+        assert_eq!(running_in(&format!("{}\r\n", row("%7", ID, "2.1.318")), ID), None);
     }
 }

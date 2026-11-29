@@ -111,26 +111,35 @@ fn running_names_the_pane_that_holds_the_session_and_runs_an_agent() {
     );
 }
 
-/// With the agent list unread a claude would read as no agent, so the check refuses rather
-/// than answer "not running". A stub, matched on `$*`: a flag before the command moves nothing.
+/// With the panes or the agent list unread there is no answer, and a claude would read as no
+/// agent, so the check refuses rather than answer "not running". A stub, matched on `$*`: a
+/// flag before the command moves nothing.
 #[test]
-fn with_the_agent_list_unread_running_refuses() {
+fn with_tmux_or_the_agent_list_unread_running_refuses() {
     let Some(r) = Rig::start("noglob") else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
     };
     r.pane("claude", ID);
-    let stub = r.dir.join("tmux-stub");
     let real = format!("tmux -L {}", r.sock);
-    fake::write_exec(
-        &stub,
-        &format!("#!/bin/sh\ncase \"$*\" in *@cockpit_agents_glob*) exit 1 ;; esac\nexec {real} \"$@\"\n"),
-    );
-    let out = r.resume(&stub.display().to_string(), &["running", ID]);
-    assert_eq!(out.status.code(), Some(1));
-    let why = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
-    assert_eq!(text(&out.stderr), format!("cockpit-tui: resume: {why}\n"));
-    assert_eq!(text(&out.stdout), "");
+    let rows = [
+        (
+            "*@cockpit_agents_glob*",
+            "tmux did not answer the read of the agent list, @cockpit_agents_glob",
+        ),
+        ("*list-panes*", "tmux is not reachable"),
+    ];
+    for (fails, why) in rows {
+        let stub = r.dir.join("tmux-stub");
+        fake::write_exec(
+            &stub,
+            &format!("#!/bin/sh\ncase \"$*\" in {fails}) exit 1 ;; esac\nexec {real} \"$@\"\n"),
+        );
+        let out = r.resume(&stub.display().to_string(), &["running", ID]);
+        assert_eq!(out.status.code(), Some(1), "{fails}");
+        assert_eq!(text(&out.stderr), format!("cockpit-tui: resume: {why}\n"));
+        assert_eq!(text(&out.stdout), "");
+    }
 }
 
 #[test]

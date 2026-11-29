@@ -22631,7 +22631,9 @@ if [ "\$1" = label ]; then
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
-# resume (#1691): the running check and the command are the real binary's
+# resume (#1691): the running check and the command are the real binary's; RS_NOCMD set,
+# the command fails
+[ "\$1 \${2:-} \${RS_NOCMD:-}" != "resume command 1" ] || exit 1
 [ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 printf '%s\n' "\$*" >> "$RSD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$RSD/bargv"
@@ -22825,6 +22827,16 @@ case "$(RS_ENV="COCKPIT_TMUX=$(tq "$RSD/noglob")" rs_run "resume $R" "$SID")" in
     "$rsng") ok "with the agent list unread the resume is refused, and the note says so" ;;
     *) bad "with the agent list unread the resume is refused, and the note says so" \
             "$rsng" "$(cat "$RSD/bargv")" ;;
+esac
+is "and nothing ran for it" "1 " "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
+# #1691: with no command from cockpit-tui nothing is split, never a bare shell for the resume
+R=$(rs_agent "$SID")
+rsnc="✕ cockpit: not resumed: cockpit-tui gave no resume command, see $RSD/tui.log"
+case "$(RS_ENV="RS_NOCMD=1" rs_run "resume $R" "$SID")" in
+    "$rsnc") ok "with no resume command from cockpit-tui nothing is split, and the note says so" ;;
+    *) bad "with no resume command from cockpit-tui nothing is split, and the note says so" \
+            "$rsnc" "$(cat "$RSD/bargv")" ;;
 esac
 is "and nothing ran for it" "1 " "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
@@ -28373,6 +28385,8 @@ if [ "\$1" = label ]; then
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
+# resume (#1691): the running check and the command are the real binary's
+[ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$ACD/note"
 [ ! -e "$ACD/once" ] || exit 0
 : > "$ACD/once"
@@ -29402,7 +29416,7 @@ gs_clauses() {                # <file> -> each agent-glob clause's value on the 
     local c
     while IFS= read -r c; do gs_each "#{?$c,1,0}"; done < <(grep -oE "$GS_RE" "$DIR/$1")
 }
-for gs_f in scripts/agent-state scripts/cockpit-board scripts/lib/review-deliver.sh \
+for gs_f in scripts/agent-state scripts/lib/review-deliver.sh \
             scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
     gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" | wc -l)
     is "$gs_f: every agent-glob clause ($gs_n) says agent on all four" \
@@ -29444,14 +29458,14 @@ gs set -p -t "$GS_RC" @gs_empty '' >/dev/null 2>&1
 gs_empty() {
     local f c
     for f in scripts/agent-poll scripts/lib/workdir.sh scripts/lib/statusbar.conf \
-             scripts/agent-state scripts/cockpit-board scripts/lib/review-deliver.sh \
+             scripts/agent-state scripts/lib/review-deliver.sh \
              scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
         while IFS= read -r c; do
             gs display -p -t "$GS_RC" "#{?${c//pane_current_command/@gs_empty},1,0}"
         done < <(grep -oE "$GS_RE" "$DIR/$f")
     done | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'
 }
-is "an empty name is no agent at any site: every clause, 12 of them, says 0" "0:12 " "$(gs_empty)"
+is "an empty name is no agent at any site: every clause, 11 of them, says 0" "0:11 " "$(gs_empty)"
 gs kill-server >/dev/null 2>&1
 unset -f gs gs_typed gs_each gs_poll gs_wd gs_clauses gs_agree gs_empty
 unset GS GSD GSK GS_RE GS_SH GS_P GS_RC GS_RX GS_AB GS_PL GS_SL GS_NO
