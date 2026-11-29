@@ -751,8 +751,14 @@ runs in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a 
 `cockpit-tui msg send --session <id> <to> <summary-file> <body-file>` sends from the pane
 `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` must be a session
 that a pane of the same server publishes. The summary is one line of UTF-8, a final newline
-allowed, not empty, at most 200 bytes, with no tab, control or bidi character. The summary and the
-body must be regular files. The send prints the new `msg_id` once the message is stored.
+allowed, not empty, at most 200 bytes, with no tab, control or bidi character and no backtick: the
+notice a receiver is woken with keeps backticks for the command it names (#1583). The summary and
+the body must be regular files. Once the message is stored, the send prints three lines: the new
+`msg_id`, the summary as stored, and the command that prints the body for the receiver,
+`'<path>' msg read --session <to> <msg_id>`. `<path>` is the binary's own path in single quotes,
+each `'` in it written `'\''`. A send refuses before it writes anything when it cannot name that
+path: when the path cannot be read, is not UTF-8, holds a tab, control or bidi character or a
+backtick, or names no file now, as when the board was replaced while the send ran. Send again then.
 
 `cockpit-tui msg read --session <id> <msg_id>` prints the body of message `<msg_id>` to `<id>`,
 which must be the session the pane `$TMUX_PANE` publishes. `<msg_id>` must be 16 to 64 lowercase
@@ -791,9 +797,10 @@ Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <r
 never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it
 passed as a session id. A path in the line has its control and bidi characters dropped. When
 tmux fails, that line says tmux failed, never that no session is there. A usage error exits 2. A
-send that cannot print its `msg_id` exits 1 too, and its line names the `msg_id` of the message
-it stored. A read writes its marker only after the body is printed. A read that cannot print the
-body exits 1 and leaves no marker, and one that cannot write the marker exits 1 after the body.
+send that cannot print its three lines exits 1 too, and its line names the `msg_id` of the
+message it stored. A read writes its marker only after the body is printed. A read that cannot
+print the body exits 1 and leaves no marker, and one that cannot write the marker exits 1 after
+the body.
 
 The store is `tmux-cockpit` in the state folder: `$XDG_STATE_HOME/tmux-cockpit`, else
 `$HOME/.local/state/tmux-cockpit`. As in `store::xdg_dir` (#1508), a relative value is ignored,
