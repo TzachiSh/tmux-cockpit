@@ -1461,17 +1461,34 @@ pub struct LayoutPane {
     pub role: String,
 }
 
-/// Every pane but cockpit's own popups (#1248), for a layout save. `None` when list-panes or
-/// the agent list's read failed: without the list, a claude with no @panestate would be
-/// saved as a shell.
-pub fn layout_panes() -> Option<Vec<LayoutPane>> {
-    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
-    agents_listed()?;
-    Some(out.lines().filter_map(|l| layout_pane(&l.split(SEP).collect::<Vec<_>>())).collect())
+/// Every pane but cockpit's own popups (#1248), for a layout save, and how many it left out.
+/// `Err` names the read that failed: without the agent list, a claude with no @panestate would
+/// be saved as a shell.
+pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), &'static str> {
+    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).ok_or("tmux is not reachable")?;
+    agents_listed().ok_or("tmux did not answer the read of the agent list, @cockpit_agents_glob")?;
+    Ok(layout_rows(&out))
+}
+
+/// [`layout_panes`]' parse of list-panes' `out`. A row that opens with a pane id but does not
+/// parse is left out and counted: a `\n` or `\037` that tmux printed raw, as
+/// `#{pane_current_command}` can for an argv0 holding one, split or shifted its fields. The
+/// rest of a row a `\n` split opens with no pane id, and is that row's.
+fn layout_rows(out: &str) -> (Vec<LayoutPane>, usize) {
+    let (mut panes, mut left_out) = (vec![], 0);
+    for row in out.lines().map(|l| l.split(SEP).collect::<Vec<_>>()) {
+        match layout_pane(&row) {
+            Some(p) => panes.push(p),
+            None if crate::panel::is_pane(row[0]) => left_out += 1,
+            None => {}
+        }
+    }
+    (panes, left_out)
 }
 
 fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
-    if f.len() < FIELDS_N || !crate::panel::is_pane(f[0]) {
+    // exactly: a \037 printed raw adds a field and moves every later one
+    if f.len() != FIELDS_N || !crate::panel::is_pane(f[0]) {
         return None;
     }
     // tmux refuses `:` in a session name, so the last one ends it
@@ -2313,9 +2330,28 @@ mod tests {
             assert_eq!(layout_pane(&f).unwrap().runs, Runs::Other, "{other}");
         }
         assert_eq!(layout_pane(&f[..FIELDS_N - 1]), None);
+        let mut more = f.to_vec();
+        more.push("-");
+        assert_eq!(layout_pane(&more), None, "a field more moves every later one");
         f[24] = "x";
         assert_eq!(layout_pane(&f), None, "no pane index");
         (f[24], f[0]) = ("2", "7");
         assert_eq!(layout_pane(&f), None, "no pane id");
+    }
+
+    /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
+    /// row, which opens with no pane id, counts for nothing.
+    #[test]
+    fn layout_rows_count_each_pane_whose_row_does_not_parse_once() {
+        let mut f = ["-"; FIELDS_N];
+        (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
+        (f[24], f[25], f[26]) = ("2", "lay", "0");
+        let good = f.join("\u{1f}");
+        // a command holding a \n splits its row in two, one holding a \037 adds a field
+        let split = good.replacen("%7", "%8", 1).replacen("zsh", "z\nsh", 1);
+        let shifted = good.replacen("%7", "%9", 1).replacen("zsh", "z\u{1f}sh", 1);
+        let (panes, left_out) = layout_rows(&[good.as_str(), &split, &shifted].join("\n"));
+        assert_eq!((panes.len(), left_out), (1, 2));
+        assert_eq!(layout_rows(""), (vec![], 0));
     }
 }

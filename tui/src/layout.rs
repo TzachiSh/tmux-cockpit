@@ -30,8 +30,9 @@ const SERVER_FMT: &str = "#{start_time}\u{1f}#{@cockpit_layout_keep}";
 trait World {
     fn var(&self, name: &str) -> Option<String>;
     fn tmux(&self, args: &[&str]) -> Option<String>;
-    /// Every pane off one list-panes; `None` when tmux failed.
-    fn panes(&self) -> Option<Vec<LayoutPane>>;
+    /// Every pane off one list-panes, and how many rows it left out; `Err` names the read
+    /// that failed.
+    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String>;
     fn now(&self) -> SystemTime;
 }
 
@@ -46,8 +47,8 @@ impl World for Os {
         crate::data::tmux(args)
     }
 
-    fn panes(&self) -> Option<Vec<LayoutPane>> {
-        crate::data::layout_panes()
+    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
+        crate::data::layout_panes().map_err(String::from)
     }
 
     fn now(&self) -> SystemTime {
@@ -251,16 +252,22 @@ fn save(w: &dyn World) -> Result<String, String> {
     }
     own_dir(&dir, euid())?;
     let _held = lock(&dir, libc::LOCK_EX)?;
-    let panes = w.panes().ok_or("tmux is not reachable")?;
+    let (panes, left_out) = w.panes()?;
+    // never left out quietly: each outcome names them
+    let left = match left_out {
+        0 => String::new(),
+        1 => "; left out 1 pane whose row did not parse".to_string(),
+        n => format!("; left out {n} panes whose rows did not parse"),
+    };
     if panes.is_empty() {
-        return Err("tmux has no pane to save".into());
+        return Err(format!("tmux has no pane to save{left}"));
     }
     let (start, keep) = server(w)?;
     let sessions = sessions(&panes);
     let mut note = String::new();
     if let Some(newest) = saves(&dir)?.last() {
         match read_save(&dir.join(newest)) {
-            Ok(v) if v["sessions"] == sessions => return Ok(format!("same as {newest}\n")),
+            Ok(v) if v["sessions"] == sessions => return Ok(format!("same as {newest}{left}\n")),
             Ok(_) => {}
             // never a reason to skip: the new save is the one that can be read
             Err(why) => note = format!(" (the newest save, {newest}, cannot be read: {why})"),
@@ -287,7 +294,7 @@ fn save(w: &dyn World) -> Result<String, String> {
     } else {
         String::new()
     };
-    Ok(format!("saved {name}: {}{pruned}{note}\n", summary(&doc["sessions"])))
+    Ok(format!("saved {name}: {}{pruned}{left}{note}\n", summary(&doc["sessions"])))
 }
 
 /// Removes the oldest saves past the newest `keep`, but never the newest save made before the
@@ -351,6 +358,8 @@ mod tests {
         /// how many times the panes were read
         reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         panes: RefCell<Option<Vec<LayoutPane>>>,
+        /// the rows the read left out
+        left_out: std::cell::Cell<usize>,
         server: RefCell<Option<String>>,
         now: RefCell<SystemTime>,
     }
@@ -362,6 +371,7 @@ mod tests {
                 homeless: std::cell::Cell::new(false),
                 reads: Default::default(),
                 panes: RefCell::new(Some(vec![shell("s", 0, 0, "/a"), claude("s", 1, 0, "/b"), ssh("t", 0, 0, "/c")])),
+                left_out: std::cell::Cell::new(0),
                 server: RefCell::new(Some("1795900000\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
             }
@@ -385,9 +395,10 @@ mod tests {
             assert_eq!(args, ["display-message", "-p", SERVER_FMT]);
             self.server.borrow().clone()
         }
-        fn panes(&self) -> Option<Vec<LayoutPane>> {
+        fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
             self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            self.panes.borrow().clone()
+            let panes = self.panes.borrow().clone().ok_or("tmux is not reachable")?;
+            Ok((panes, self.left_out.get()))
         }
         fn now(&self) -> SystemTime {
             *self.now.borrow()
@@ -515,6 +526,23 @@ mod tests {
 
     /// The account a restore needs: the dir, `""` for the default dir, and `null`, never the
     /// default, when the hooks recorded none; an id that is no session id is `null` too.
+    #[test]
+    fn each_outcome_of_a_save_names_the_panes_whose_rows_did_not_parse() {
+        let t = Tmp::new("left");
+        let w = Fake::new(&t.0);
+        w.left_out.set(2);
+        let line = go(&w, &["save"]).unwrap();
+        assert!(line.ends_with(" ssh); left out 2 panes whose rows did not parse\n"), "{line}");
+        w.left_out.set(1);
+        let line = go(&w, &["save"]).unwrap();
+        assert!(line.ends_with(".json; left out 1 pane whose row did not parse\n"), "{line}");
+        assert!(line.starts_with("same as "), "{line}");
+        *w.panes.borrow_mut() = Some(vec![]);
+        let why = "tmux has no pane to save; left out 1 pane whose row did not parse";
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
+        assert_eq!(names(&w).len(), 1);
+    }
+
     #[test]
     fn a_claude_pane_keeps_its_config_dir_the_default_or_null_when_none_was_recorded() {
         let t = Tmp::new("noid");

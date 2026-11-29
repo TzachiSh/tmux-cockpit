@@ -202,6 +202,7 @@ fn with_the_agent_list_unread_the_save_is_refused() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(text(&out.stderr), "cockpit-tui: layout: tmux is not reachable\n");
+    let why = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
+    assert_eq!(text(&out.stderr), format!("cockpit-tui: layout: {why}\n"));
     assert_eq!(r.saves(), Vec::<PathBuf>::new());
 }

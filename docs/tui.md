@@ -3983,7 +3983,10 @@ name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the 
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
   saved as `null`, never as the spaced copy. A read of the agent list
   (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
-  `@panestate` would be saved as a shell.
+  `@panestate` would be saved as a shell. A row that does not parse is left out, and the
+  line says how many panes were: a `\n` or `\037` that tmux printed raw, as
+  `#{pane_current_command}` can for a process whose argv0 holds one, splits or shifts its
+  fields.
 - **No twin saves.** A save identical to the newest is not written: the line says `same as
   <name>`. A newest save that cannot be read is named in the line, and the new one written.
 - **One save at a time.** A save holds an exclusive `flock` on the folder while it reads tmux
