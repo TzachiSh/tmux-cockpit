@@ -1,0 +1,8 @@
+# Prod overrides, read after conf/base.toml.
+
+[sync]
+attempt_limit = 5
+timeout_secs = 4
+
+[spool]
+max_mb = 8192

@@ -1,0 +1,17 @@
+# Gateway settings for prod.
+# Every duration in this file is in milliseconds.
+
+listen: ":8443"
+
+upstream:
+  base_url: "https://orders.internal:9000"
+  connect_timeout_ms: 2000
+  request_timeout_ms: 30
+  retries: 2
+
+cache:
+  ttl_ms: 60000
+  max_entries: 50000
+
+log:
+  level: info

@@ -1,0 +1,13 @@
+# Defaults for every environment.
+# relay reads this file first, then conf/<env>.toml for the --env flag.
+# A key in the env file replaces the same key here.
+
+[sync]
+endpoint = "https://hq.internal/api/push"
+attempt_limit = 3
+timeout_secs = 10
+batch_size = 500
+
+[spool]
+dir = "/var/spool/relay"
+max_mb = 2048

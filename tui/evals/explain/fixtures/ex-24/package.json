@@ -1,0 +1,11 @@
+{
+  "name": "handbook",
+  "version": "3.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "serve": "node tools/serve.mjs dist",
+    "clean:search": "node tools/clean.mjs .cache/search"
+  }
+}

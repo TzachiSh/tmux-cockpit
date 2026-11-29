@@ -1,0 +1,17 @@
+{
+  "name": "widgets-ui",
+  "version": "2.4.0",
+  "description": "Form widgets for the admin console",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "vitest run",
+    "bump": "scripts/bump.sh"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4"
+  }
+}
