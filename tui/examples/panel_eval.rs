@@ -55,7 +55,8 @@
 //! evals/explain-changes/holdout-blind.txt (#1638), all held out, which a run
 //! reads one at a time with `--cases`. An Explain case's `--- changes` section is the
 //! what-changed list its App carries (#1613), and its row says whether the answer
-//! cites only that list.
+//! cites only that list. Every Explain answer's row names the W8 template's sections
+//! it holds, in reply order, and the summary gives each one's share (#935).
 //!
 //! Each call is hermetic by default (#598): `claude --setting-sources ""`, so
 //! no user, project or local settings load, and with them no CLAUDE.md, no
@@ -92,6 +93,8 @@ mod judge;
 mod overlap;
 #[path = "panel_eval/purpose.rs"]
 mod purpose;
+#[path = "panel_eval/sections.rs"]
+mod sections;
 // the test binaries' own helpers, loaded whole rather than copied, so this one
 // takes the same fixed environment and canary row they do (#1088)
 #[cfg(test)]
@@ -1048,6 +1051,12 @@ struct Grade {
     /// For an Explain answer whose case lists what changed (#1613): whether it
     /// cites only listed items, one of [`GROUNDING`].
     grounding: Option<&'static str>,
+    /// For an Explain answer (#935 W8): the template's sections it holds, in reply
+    /// order ([`sections::found`]).
+    sections: Option<Vec<&'static str>>,
+    /// For an Explain answer with an Options block: whether it has the template's
+    /// shape ([`sections::options_shape`]).
+    options_shape: Option<bool>,
     pass: bool,
 }
 
@@ -1159,6 +1168,8 @@ fn grade(c: &Case, raw: &str) -> Grade {
         g.ready = Some(ready.is_some());
         g.ready_wrong = c.agent_prompt.is_some_and(|want| want != ready.is_some());
         g.mermaid = Some(mermaid_draws(answer));
+        g.sections = Some(sections::found(answer, ready.is_some()));
+        g.options_shape = sections::options_shape(answer);
         // the answer as shown, its `<prompt>` included, against the case's list only
         g.grounding = c.changes.as_ref().map(|l| grounding(&text, &l.items));
     }
@@ -1502,7 +1513,7 @@ fn show_case<T>(held: bool, full: impl FnOnce() -> T, blind: impl FnOnce() -> T)
 /// The `--out` fields a held-out case's row keeps (#792): none holds its
 /// phrases. Every other field, one added later included, is null on that row:
 /// the reply holds a passing case's must phrases, and the reads its searches.
-const HELD_FIELDS: [&str; 32] = [
+const HELD_FIELDS: [&str; 35] = [
     "id",
     "expect",
     "run",
@@ -1540,6 +1551,10 @@ const HELD_FIELDS: [&str; 32] = [
     "mermaid",
     // #1613: one of the three words of [`GROUNDING`], never a sha or #N it cites
     "grounding",
+    // #935 W8: names of [`sections::NAMES`] and booleans, never the reply's text
+    "sections_found",
+    "sections_in_order",
+    "options_shape",
 ];
 
 /// Why a `--show-holdout` run refuses to start, and the fix.
@@ -1735,6 +1750,10 @@ impl Ended<'_> {
             row["ready_wrong"] = g.map(|g| g.ready_wrong).into();
             row["lead_missing"] = g.map(|g| g.lead_missing.clone()).into();
             row["mermaid"] = g.and_then(|g| g.mermaid).into();
+            let found = g.and_then(|g| g.sections.clone());
+            row["sections_in_order"] = found.as_deref().map(sections::in_order).into();
+            row["sections_found"] = found.into();
+            row["options_shape"] = g.and_then(|g| g.options_shape).into();
             // only a case that lists what changed is measured on it: the rest stay as they were (#1613)
             if c.changes.is_some() {
                 row["grounding"] = g.and_then(|g| g.grounding).into();
@@ -3288,6 +3307,39 @@ fn share_line(done: &[(usize, u128, Option<Grade>)], words: &[&str], pick: fn(&G
     Some(words.iter().map(share).collect::<Vec<_>>().join("  "))
 }
 
+/// The summary's `sections` line (#935 W8): each template section's share of the
+/// Explain answers, the share in order, and the share of Options blocks of the
+/// template's shape, then the answers and the asking replies; `None` for a run with
+/// no Explain answer, whose summary is as before.
+fn sections_line(cases: &[Case], done: &[(usize, u128, Option<Grade>)]) -> Option<String> {
+    let graded = || {
+        done.iter()
+            .filter(|(ci, ..)| cases[*ci].flow == CaseFlow::Explain)
+            .filter_map(|(_, _, g)| g.as_ref())
+    };
+    let found: Vec<&[&str]> = graded().filter_map(|g| g.sections.as_deref()).collect();
+    if found.is_empty() {
+        return None;
+    }
+    let n = found.len();
+    let share = |k: usize| pct(Of(k, n));
+    let mut parts: Vec<String> = sections::NAMES
+        .iter()
+        .map(|s| format!("{s} {}", share(found.iter().filter(|f| f.contains(s)).count())))
+        .collect();
+    parts.push(format!(
+        "in order {}",
+        share(found.iter().filter(|f| sections::in_order(f)).count())
+    ));
+    let shapes: Vec<bool> = graded().filter_map(|g| g.options_shape).collect();
+    parts.push(format!(
+        "options shape {}",
+        pct(Of(shapes.iter().filter(|&&s| s).count(), shapes.len()))
+    ));
+    parts.push(format!("({n} answers, {} asked)", graded().filter(|g| g.asked).count()));
+    Some(parts.join("  "))
+}
+
 fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64], o: &Opts) {
     let t = tally(cases, done);
     println!();
@@ -3328,6 +3380,9 @@ fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64]
     }
     if let Some(l) = share_line(done, &GROUNDING, |g| g.grounding) {
         println!("grounding       {l}");
+    }
+    if let Some(l) = sections_line(cases, done) {
+        println!("sections        {l}");
     }
     if t.refused > 0 {
         println!("refused/cut off {}", t.refused);
@@ -9257,6 +9312,146 @@ esac
             let (code, out, err, _) = rig_run_with("xp-grounding", &cases, GROUNDING_CLAUDE, &[]);
             assert_eq!(code, Some(0), "{out}{err}");
             let want = "\ngrounding       none 25% (1/4)  grounded 25% (1/4)  ungrounded 50% (2/4)\n";
+            assert!(out.contains(want), "{out}");
+        }
+
+        // ------------------------------------------- #935 W8: the template's sections
+
+        /// An Explain answer with each of the template's six sections, in its order.
+        const FULL: &str = "Tap 2 to keep it.\n\nStatus:\nThe agent asked to edit kq-file and waits for your pick.\n\n\
+            ```mermaid\nsequenceDiagram\nU->>A: edit kq-file\nNote over U: NEED FROM YOU: tap 2\n```\n\n\
+            What changed:\nabc1234 dropped the old flag.\n\nOptions:\n- Tap 1: allow the edit.\n- Tap 2: keep the file.\n\
+            Pick: 2, since the edit is not needed.\nSwitch if: you want the new flag.\n<prompt>Keep kq-file as it is.</prompt>";
+
+        /// Explain answers and the sections each holds, in reply order.
+        fn section_replies() -> [(&'static str, Vec<&'static str>); 9] {
+            [
+                (FULL, vec!["lead", "status", "flow", "changes", "options", "prompt"]),
+                // markdown marks around a heading, and text after its colon
+                (
+                    "Tap 2.\n**Status:** idle\n## What changed:\nabc1234",
+                    vec!["lead", "status", "changes"],
+                ),
+                // a plain answer: the lead alone, of any length
+                ("36.\nIt is 0.15 times 240.\nNo more.\nDone.", vec!["lead"]),
+                // a heading's word inside a line is no heading
+                ("The Status: line says idle.\nTap 2.", vec!["lead"]),
+                // three lines before the first heading are no lead
+                ("One.\nTwo.\nThree.\nStatus:\nidle", vec!["status"]),
+                // two are, and the blank line before the heading is not a third
+                ("One.\nTwo.\n\nStatus:\nidle", vec!["lead", "status"]),
+                // an answer that opens with a section has no lead
+                ("Status:\nidle", vec!["status"]),
+                // a fence's opening and closing lines are not the lead's, its body is
+                ("```\ngit push\n```\nStatus:\nidle", vec!["lead", "status"]),
+                // a heading's word in a fence that is not a flow is no heading
+                ("Tap 2.\n```sh\nStatus: 200\n```", vec!["lead"]),
+            ]
+        }
+
+        /// #935 W8: an Explain row names the template's sections its answer holds, in
+        /// reply order, and a write row has no such field.
+        #[test]
+        fn an_explain_row_names_the_template_sections_it_holds() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            for (reply, want) in section_replies() {
+                let row = row_of(&ended(&cases, "xp-tune", reply));
+                assert_eq!(row["sections_found"], json!(want), "{reply:?}: {row}");
+            }
+            let write = parse_cases(ONE).unwrap();
+            let row = row_of(&ended(&write, "crash", FULL));
+            for k in ["sections_found", "sections_in_order", "options_shape"] {
+                assert_eq!(row.get(k), None, "{k}: {row}");
+            }
+        }
+
+        /// #935 W8: the sections come in the template's order, each once: lead
+        /// first, the prompt last.
+        #[test]
+        fn an_explain_row_says_whether_its_sections_are_in_order() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            let rows = [
+                (FULL, true),
+                ("Status:\nidle\n<prompt>Go on.</prompt>", true),
+                ("Tap 2.\nOptions:\n- a\n- b\nPick: a\nSwitch if: b\nStatus:\nidle", false),
+                ("Tap 2.\nStatus:\nidle\nStatus:\nbusy", false),
+            ];
+            for (reply, want) in rows {
+                let row = row_of(&ended(&cases, "xp-tune", reply));
+                assert_eq!(row["sections_in_order"], json!(want), "{reply:?}: {row}");
+            }
+        }
+
+        /// #935 W8: an Options block has 2 or 3 "- " lines, then a Pick: line, then a
+        /// Switch if: line; an answer with no Options block has no shape.
+        #[test]
+        fn an_explain_row_says_whether_its_options_have_the_template_shape() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            let opts = |lines: &str| format!("Tap 2.\nOptions:\n{lines}");
+            let rows = [
+                (FULL.to_string(), json!(true)),
+                (opts("- a\n- b\n- c\n**Pick:** b\n**Switch if:** c"), json!(true)),
+                (opts("- a\nPick: a\nSwitch if: b"), json!(false)),
+                (opts("- a\n- b\n- c\n- d\nPick: a\nSwitch if: b"), json!(false)),
+                (opts("- a\n- b\nSwitch if: b"), json!(false)),
+                (opts("- a\n- b\nPick: a"), json!(false)),
+                // the block ends at the next section: a Switch if: past it is not the block's
+                (opts("- a\n- b\nPick: a\nStatus:\nidle\nSwitch if: b"), json!(false)),
+                // blank lines inside the block are skipped
+                (opts("- a\n\n- b\nPick: a\nSwitch if: b"), json!(true)),
+                ("Tap 2.".to_string(), Value::Null),
+            ];
+            for (reply, want) in rows {
+                let row = row_of(&ended(&cases, "xp-tune", &reply));
+                assert_eq!(row["options_shape"], want, "{reply:?}: {row}");
+            }
+        }
+
+        /// #935 W8: a held-out row keeps the three fields, the tune row's: section
+        /// names and booleans hold no case text.
+        #[test]
+        fn a_held_out_explain_row_keeps_its_sections() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            for (reply, _) in section_replies() {
+                let tune = row_of(&ended(&cases, "xp-tune", reply));
+                let held = row_of(&ended(&cases, "xp-held", reply));
+                for k in ["sections_found", "sections_in_order"] {
+                    assert!(!held[k].is_null(), "{k}: {reply:?}: {held}");
+                }
+                for k in ["sections_found", "sections_in_order", "options_shape"] {
+                    assert_eq!(held[k], tune[k], "{k}: {reply:?}: {held}");
+                }
+            }
+        }
+
+        /// #935 W8: a run's summary gives each section's share of the Explain answers,
+        /// the share in order, and the share of Options blocks of the template's shape;
+        /// an asking reply is counted apart.
+        #[test]
+        fn a_run_summary_gives_each_sections_share() {
+            let bad = "Tap 2.\nOptions:\n- a\nPick: a\nSwitch if: b\nStatus:\nidle";
+            let ask = "<question>Which file?</question><option>kq-file</option><option>kq-other</option>";
+            let answers = [("zs-full", FULL), ("zs-plain", "36."), ("zs-bad", bad), ("zs-ask", ask)];
+            let arms: String = answers
+                .iter()
+                .map(|(w, a)| format!("*{w}*) cat <<'ZQEOF'\n{a}\nZQEOF\n;;\n"))
+                .collect();
+            let claude = format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\ncase \"$(cat)\" in\n{arms}esac\n");
+            let cases: String = answers
+                .iter()
+                .enumerate()
+                .map(|(i, (w, _))| {
+                    format!(
+                        "=== xp-se{i}\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\n\
+                         expect: either\nholdout: yes\n--- request\nwhat now {w}\n"
+                    )
+                })
+                .collect();
+            let (code, out, err, _) = rig_run_with("xp-sections", &cases, &claude, &[]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let want = "\nsections        lead 100% (3/3)  status 67% (2/3)  flow 33% (1/3)  changes 33% (1/3)  \
+                        options 67% (2/3)  prompt 33% (1/3)  in order 67% (2/3)  options shape 50% (1/2)  \
+                        (3 answers, 1 asked)\n";
             assert!(out.contains(want), "{out}");
         }
     }

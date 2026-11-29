@@ -497,8 +497,26 @@ digits is a listed commit's when that commit's sha starts with it, a longer one
 when it starts with that sha, and a `#N` is a listed PR's or issue's alike. A sha
 the list lacks counts as ungrounded even when the screen shows it. A held-out row
 keeps `grounding`, and the summary's `grounding` line gives each value's share of
-those answers. It is a measure too. `--check` adds `; N explain` to
-its count line when there is one. `--judge` and `--router-prompt` refuse a run
+those answers. It is a measure too. An Explain answer's row also names the W8
+template's sections it holds (#935), in reply order, in `sections_found`:
+- `lead` is the lines before the first section, a fence's opening and closing
+  lines left out: at most 2 of them when a section follows, any number in a
+  plain answer.
+- `status`, `changes` and `options` start at a line that begins with
+  `Status:`, `What changed:` or `Options:`, outside any fence. `#` or `*` marks
+  may come before the heading and text after its colon.
+- `flow` is a fence the flow rule draws, tagged `mermaid`.
+- `prompt` is a `<prompt>` that came back. The panel shows it apart wherever it
+  was written, so it counts as last.
+
+`sections_in_order` says whether they come in that order, each once.
+`options_shape` says whether the Options block has 2 or 3 `- ` lines, then a
+`Pick:` line, then a `Switch if:` line; it is null with no Options block. A
+held-out row keeps all three. The summary's `sections` line gives each
+section's share of the Explain answers, the share in order and the share of
+Options blocks of that shape, then how many answers and asking replies there
+were. It is a measure too. `--check` adds `; N explain` to its count line when
+the run has Explain cases. `--judge` and `--router-prompt` refuse a run
 with an Explain case before any call: the judge's rubric grades write replies,
 and the router text replaces the write prompt. The Explain cases are in two
 files, all of them held out: `tui/evals/explain/holdout-blind.txt`, and

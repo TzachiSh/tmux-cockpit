@@ -1,0 +1,98 @@
+//! The W8 template's sections in an Explain answer (#935): which ones it holds, in
+//! reply order, whether they come in the template's order, and whether its Options
+//! block has the template's shape. Plain code on the answer the panel shows, run on
+//! every Explain answer; no case passes or fails by it.
+use cockpit_tui::highlight::{self, Part};
+
+/// The template's sections, in the order an answer gives them: the lead (the answer
+/// itself, with no heading), `Status:`, the flow (a mermaid fence), `What changed:`,
+/// `Options:` and the `<prompt>` for the agent.
+pub const NAMES: [&str; 6] = ["lead", "status", "flow", "changes", "options", "prompt"];
+
+/// The headings that open a section, with its name. Headings stay in English.
+const HEADINGS: [(&str, &str); 3] = [("Status:", "status"), ("What changed:", "changes"), ("Options:", "options")];
+
+/// The most lines a lead has when a section follows it.
+const LEAD_LINES: usize = 2;
+
+/// `line` without its indent and the `#` and `*` marks a heading may carry before it.
+fn label(line: &str) -> &str {
+    line.trim_start().trim_start_matches(['#', '*', ' '])
+}
+
+/// The section `line` opens by its heading, which may have text after its colon.
+fn heading(line: &str) -> Option<&'static str> {
+    HEADINGS.iter().find(|(h, _)| label(line).starts_with(h)).map(|&(_, n)| n)
+}
+
+/// Where `lines`' sections start, in order: a heading outside any fence, or a fence
+/// that draws as a flow ([`highlight::flow_body`]); and every fence's opening and
+/// closing lines.
+struct Scan {
+    at: Vec<(usize, &'static str)>,
+    fences: Vec<usize>,
+}
+
+fn scan(lines: &[&str]) -> Scan {
+    let mut s = Scan {
+        at: vec![],
+        fences: vec![],
+    };
+    for p in highlight::split(lines) {
+        match &p {
+            Part::Prose(r) => s.at.extend(r.clone().filter_map(|i| heading(lines[i]).map(|n| (i, n)))),
+            Part::Code(f) => {
+                s.fences.extend(std::iter::once(f.open).chain(f.close));
+                if highlight::flow_body(&p, lines).is_some() {
+                    s.at.push((f.open, "flow"));
+                }
+            }
+        }
+    }
+    s
+}
+
+/// The sections `answer` holds, in reply order, by their [`NAMES`]. The lead is the
+/// lines before the first section, a fence's opening and closing lines left out:
+/// at most [`LEAD_LINES`] of them when a section follows, any number in a plain
+/// answer.
+/// `ready` is whether a `<prompt>` came back. The panel shows it apart wherever it
+/// was written ([`cockpit_tui::panel::parse::explain`]), so it comes last.
+pub fn found(answer: &str, ready: bool) -> Vec<&'static str> {
+    let lines: Vec<&str> = answer.lines().collect();
+    let s = scan(&lines);
+    let first = s.at.first().map_or(lines.len(), |&(i, _)| i);
+    let lead = (0..first)
+        .filter(|&i| !lines[i].trim().is_empty() && !s.fences.contains(&i))
+        .count();
+    let mut out = vec![];
+    if lead > 0 && (s.at.is_empty() || lead <= LEAD_LINES) {
+        out.push("lead");
+    }
+    out.extend(s.at.iter().map(|&(_, n)| n));
+    if ready {
+        out.push("prompt");
+    }
+    out
+}
+
+/// Whether `found` comes in the template's order, each section once.
+pub fn in_order(found: &[&str]) -> bool {
+    let at = |n: &str| NAMES.iter().position(|m| *m == n);
+    found.windows(2).all(|w| at(w[0]) < at(w[1]))
+}
+
+/// Whether `answer`'s Options block has the template's shape: 2 or 3 `- ` lines,
+/// then a `Pick:` line, then a `Switch if:` line before the next section. `None`
+/// for an answer with no Options block.
+pub fn options_shape(answer: &str) -> Option<bool> {
+    let lines: Vec<&str> = answer.lines().collect();
+    let s = scan(&lines);
+    let k = s.at.iter().position(|&(_, n)| n == "options")?;
+    let end = s.at.get(k + 1).map_or(lines.len(), |&(i, _)| i);
+    let body: Vec<&str> = lines[s.at[k].0 + 1..end].iter().copied().filter(|l| !l.trim().is_empty()).collect();
+    let dashes = body.iter().take_while(|l| l.trim_start().starts_with("- ")).count();
+    let pick = body.get(dashes).is_some_and(|l| label(l).starts_with("Pick:"));
+    let switch = body.iter().skip(dashes + 1).any(|l| label(l).starts_with("Switch if:"));
+    Some((2..=3).contains(&dashes) && pick && switch)
+}
