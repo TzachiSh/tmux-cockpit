@@ -6,7 +6,8 @@
 # It finds cockpit-tui by lib/tui.sh's rule. Once that board runs and meets TUI_MIN, it runs
 # `cockpit-tui msg` with its own arguments as given, and the output and the exit are the board's.
 # A board that is missing, will not run or is older than TUI_MIN gets one line on stderr and exit
-# 1, and msg does not run.
+# 1, and msg does not run. The line is lib/tui.sh's TUI_STALE_MSG, or for a board that does not
+# run, its remedy.
 set -u
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 [ -L "$d" ] && d=$(n=0
@@ -14,12 +15,11 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 # shellcheck source=lib/tui.sh
 . "${d%/*}/lib/tui.sh" || exit 1
-v=$(tui_check); rc=$?
+tui_check >/dev/null; rc=$?
 case $rc in
     0) exec "$COCKPIT_TUI_BIN" msg "$@" ;;
-    2) printf 'cockpit-msg: cockpit-tui %s is older than %s: run make tui or scripts/tui-fetch\n' \
-           "$v" "$TUI_MIN" >&2 ;;
-    *) printf 'cockpit-msg: no cockpit-tui runs at %s: run make tui or scripts/tui-fetch\n' \
-           "$COCKPIT_TUI_BIN" >&2 ;;
+    2) printf 'cockpit-msg: %s\n' "$TUI_STALE_MSG" >&2 ;;
+    *) printf 'cockpit-msg: no cockpit-tui runs at %s: %s\n' "$COCKPIT_TUI_BIN" \
+           "${TUI_STALE_MSG#*: }" >&2 ;;
 esac
 exit 1

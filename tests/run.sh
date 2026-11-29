@@ -1795,7 +1795,8 @@ echo "== scripts/cockpit-msg, the send tool's launcher, runs the board's msg at 
 # No tmux. A stub board by full path, in the block's own folder, answers --version with CM_V. Any
 # other run writes each argument it got, in brackets, to $CM/argv, one line on stdout and one on
 # stderr, and exits CM_RC. The launcher runs msg only on a board that runs and meets TUI_MIN
-# (tui_check in lib/tui.sh), and refuses any other with one line on stderr and exit 1.
+# (tui_check in lib/tui.sh), and refuses any other with one line on stderr and exit 1: lib/tui.sh's
+# TUI_STALE_MSG, or its remedy for a board that does not run.
 CM=$(mktmpd)
 cat > "$CM/tui" <<'STUB'
 #!/bin/sh
@@ -1819,14 +1820,14 @@ cm_who='board out|board err|[msg][who]'
 is "cockpit-msg passes the board's stdout, stderr and exit code through" \
     "0|$cm_who 1|$cm_who 2|$cm_who" \
     "$(cm 99.0.0 0 who) $(cm 99.0.0 1 who) $(cm 99.0.0 2 who)"
-cm_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+cm_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
 is "cockpit-msg refuses a board below TUI_MIN with one line and runs no msg" \
-    "1||cockpit-msg: cockpit-tui 0.0.1 is older than $cm_min: run make tui or scripts/tui-fetch|" \
+    "1||cockpit-msg: $cm_stale|" \
     "$(cm 0.0.1 0 who)"
 is "cockpit-msg refuses a missing board with one line and runs no msg" \
-    "1||cockpit-msg: no cockpit-tui runs at $CM/none: run make tui or scripts/tui-fetch|" \
+    "1||cockpit-msg: no cockpit-tui runs at $CM/none: ${cm_stale#*: }|" \
     "$(CM_BIN="$CM/none" cm 99.0.0 0 who)"
-unset -f cm; unset CM cm_min cm_who
+unset -f cm; unset CM cm_stale cm_who
 
 echo "== the shipped config against a real agent pane =="
 tp="$PANE"; [ "$HAVE_TMUX" = 1 ] || tp=""
