@@ -32,8 +32,26 @@ const SCHEMA = {
   required: ['to', 'summary_file', 'body_file'],
   additionalProperties: false,
 }
-const LISTS = new RegExp(
-  'run the program `[^`]*/\\.\\./\\.\\./scripts/cockpit-msg` with the one argument `who`\\.',
+const MAY_BE = 'The message may be stored, and no notice went out.'
+const IF_SAID = 'No notice went out, and the message is stored only if that line says so.'
+// The whole description, cockpit-msg's path aside, which is the plugin's folder in the kit.
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const DESCRIBED = new RegExp(
+  '^' +
+    esc(
+      'Sends a message to another Claude Code session of this tmux server and wakes it with ' +
+        'one line: who sent it, the summary, and the shell command that prints the body. To ' +
+        'list the sessions that can receive, with the branch and folder of each, run the ' +
+        'program ',
+    ) +
+    '`[^`]*/\\.\\./\\.\\./scripts/cockpit-msg`' +
+    esc(
+      ' with the one argument `who`. Give `to` as a session id as that list prints it. Write ' +
+        'the summary, one line, and the body to two files first. The board refuses a summary ' +
+        "it cannot take, and the tool's error names why. A session woken 3 times since its " +
+        'person last typed, or one that keeps no wake count, is not sent to.',
+    ) +
+    '$',
 )
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
@@ -43,7 +61,8 @@ const STORED: Ran = { exitCode: 0, stdout: `${MSG_ID}\nthe tests pass\n${FETCH}\
 // that cannot start, and the delivery: queued, not delivered, or a send that throws. `hold` keeps
 // the tool's registration from answering until the test lets it go, and `refuse` makes it throw.
 // A hook of the test that throws is skipped, and nothing beneath it answers, so the mod's call
-// rejects with the kit's own reason, not the hook's: the failures below match any reason.
+// rejects with the kit's own reason, `no implementation for <event>`, not the hook's. The failure
+// tests below read that reason in each error (#1583).
 type How = {
   hold: boolean
   refuse: boolean
@@ -127,7 +146,7 @@ test('session start registers the send tool, with how to list who can receive', 
   expect(w.registered).toEqual([
     {
       name: 'send',
-      description: expect.stringMatching(LISTS),
+      description: expect.stringMatching(DESCRIBED),
       inputSchema: SCHEMA,
       isDeferred: true,
     },
@@ -231,20 +250,22 @@ test("a non-zero exit is the tool's error with its code and first line, and no n
     const w = world($, on)
     const no = 'cockpit-tui: msg: no pane of this tmux server publishes the session given as <to>'
     w.how.ran = { exitCode: 1, stdout: '', stderr: no + '\n' }
-    expect(await w.send()).toEqual({ deny: `cockpit-msg exited 1: ${no}` })
+    expect(await w.send()).toEqual({ deny: `cockpit-msg exited 1: ${no}. ${IF_SAID}` })
     w.how.ran = { exitCode: 2, stdout: '', stderr: 'usage: cockpit-tui msg send ...\n  msg who\n' }
-    const usage = 'cockpit-msg exited 2: usage: cockpit-tui msg send ...'
+    const usage = `cockpit-msg exited 2: usage: cockpit-tui msg send .... ${IF_SAID}`
     expect(await w.send()).toEqual({ deny: usage })
     expect(w.sends).toEqual([])
   })
 
-test("a non-zero exit with nothing on stderr is the tool's error, which says so", async ($, on) => {
-  const w = world($, on, { ran: { exitCode: 1, stdout: '', stderr: '' } })
-  expect(await w.send()).toEqual({ deny: 'cockpit-msg exited 1 and printed no line' })
-  expect(w.sends).toEqual([])
-})
+test("a non-zero exit with nothing on stderr is the tool's error, and the message may be stored",
+  async ($, on) => {
+    const w = world($, on, { ran: { exitCode: 1, stdout: '', stderr: '' } })
+    expect(await w.send()).toEqual({ deny: `cockpit-msg exited 1 and printed no line. ${MAY_BE}` })
+    expect(w.sends).toEqual([])
+  })
 
-test("an exit 0 without the three lines of a send is the tool's error, and no notice goes out",
+// "Exit 0 is done" (docs/states-and-hooks.md, "Messages between sessions"): the message is stored.
+test("an exit 0 without the three lines of a send is the tool's error, and the message is stored",
   async ($, on) => {
     const w = world($, on)
     const outs = [
@@ -256,21 +277,23 @@ test("an exit 0 without the three lines of a send is the tool's error, and no no
     for (const stdout of outs) {
       w.how.ran = { exitCode: 0, stdout, stderr: '' }
       expect(await w.send()).toEqual({
-        deny: 'cockpit-msg exited 0 without the three lines of a send, so no notice went out.',
+        deny:
+          'cockpit-msg exited 0 without the three lines of a send. Exit 0 is done: the message ' +
+          'is stored, but no notice went out. Do not send it again.',
       })
     }
     expect(w.runs).toHaveLength(outs.length)
     expect(w.sends).toEqual([])
   })
 
-const COULD_NOT = new RegExp(
-  '^cockpit-msg could not run or did not finish in 10 s: .+' +
-    '\\. The message may be stored, and no notice went out\\.$',
-)
 test("a cockpit-msg that could not run or finish is the tool's error, and no notice goes out",
   async ($, on) => {
     const w = world($, on, { ran: 'throw' })
-    expect(await w.send()).toEqual({ deny: expect.stringMatching(COULD_NOT) })
+    expect(await w.send()).toEqual({
+      deny:
+        'cockpit-msg could not run or did not finish in 10 s: no implementation for ' +
+        `process.run. ${MAY_BE}`,
+    })
     expect(w.sends).toEqual([])
   })
 
@@ -284,27 +307,26 @@ test("a notice not delivered is the tool's error, and says the message is stored
     })
   })
 
-const THREW = new RegExp(
-  `^Message ${MSG_ID} is stored, but its notice was not delivered: ` +
-    '.+\\. Do not send it again\\.$',
-)
 test("a notice whose send throws is the tool's error, and says the message is stored",
   async ($, on) => {
     const w = world($, on, { sent: 'throw' })
-    expect(await w.send()).toEqual({ deny: expect.stringMatching(THREW) })
+    expect(await w.send()).toEqual({
+      deny:
+        `Message ${MSG_ID} is stored, but its notice was not delivered: no implementation for ` +
+        'session.send. Do not send it again.',
+    })
   })
 
 // The registration's .catch answers for a hook that threw before cockpit-msg ran.
-const CAUGHT = new RegExp(
-  '^Not sent: the send tool failed before cockpit-msg ran \\(throw: .+\\)\\. ' +
-    'The message was not stored\\.$',
-)
+const caught = (event: string) =>
+  'Not sent: the send tool failed before cockpit-msg ran (throw: no implementation for ' +
+  `${event}). ${NOT_STORED}`
 test('a sender id or a receiver count that cannot be read refuses the send, and nothing runs',
   async ($, on) => {
     const w = world($, on, { id: 'unreadable' })
-    expect(await w.send()).toEqual({ deny: expect.stringMatching(CAUGHT) })
+    expect(await w.send()).toEqual({ deny: caught('session.id') })
     w.how.id = 'ok'
     w.how.store = 'unreadable'
-    expect(await w.send()).toEqual({ deny: expect.stringMatching(CAUGHT) })
+    expect(await w.send()).toEqual({ deny: caught('store.get') })
     expect(w.runs).toEqual([])
   })

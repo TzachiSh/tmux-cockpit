@@ -7,7 +7,8 @@
 // the person types sets it back to 0, and a wake that finds no count is taken.
 import { sessionHex } from './map.js'
 
-const LIMIT = 3
+// send.js names it in the tool's description.
+export const LIMIT = 3
 // The words a taken wake is logged with (session.receive's `consumed`).
 const limitText = n => `woken ${n} times since its person last typed (limit ${LIMIT})`
 const NO_COUNT = 'the session keeps no wake count'

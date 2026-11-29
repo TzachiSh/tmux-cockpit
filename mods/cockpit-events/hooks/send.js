@@ -3,7 +3,7 @@
 // The board stores the message and checks the sender, the receiver and the summary. This module
 // adds the receiver's wake count, read before the send, and the wake.
 import { sessionHex } from './map.js'
-import { judge, wakeKey } from './wakes.js'
+import { LIMIT, judge, wakeKey } from './wakes.js'
 
 const RUN_MS = 10000
 const SCHEMA = {
@@ -18,21 +18,24 @@ const SCHEMA = {
 }
 
 // What the model reads about the tool. `program` is cockpit-msg's path, named as a path: the model
-// writes the command.
+// writes the command. The summary's rule stays the board's, which refuses with a line the tool's
+// error passes on, and the limit is wakes.js's.
 const describe = program =>
   'Sends a message to another Claude Code session of this tmux server and wakes it with one ' +
   'line: who sent it, the summary, and the shell command that prints the body. To list the ' +
   'sessions that can receive, with the branch and folder of each, run the program ' +
   `\`${program}\` with the one argument \`who\`. Give \`to\` as a session id as that list ` +
-  'prints it. Write the summary, one line of at most 200 bytes with no backtick, and the body ' +
-  'to two files first. A session woken 3 times since its person last typed, or one that keeps ' +
-  'no wake count, is not sent to.'
+  'prints it. Write the summary, one line, and the body to two files first. The board refuses ' +
+  "a summary it cannot take, and the tool's error names why. A session woken " +
+  `${LIMIT} times since its person last typed, or one that keeps no wake count, is not sent to.`
 
 // A session id of 32 hex digits with its dashes back, the form $.session.id() answers.
 const dashed = h =>
   `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
-const said = err => String(err?.message ?? err)
+const said = err => String(err?.message)
 const NOT_STORED = 'The message was not stored.'
+const MAY_BE = 'The message may be stored, and no notice went out.'
+const IF_SAID = 'No notice went out, and the message is stored only if that line says so.'
 const undelivered = err => ({ isDelivered: false, reason: said(err) })
 // The three lines a send prints once the message is stored: msg_id, summary, fetch command.
 const SENT = /^([^\n]+)\n([^\n]+)\n([^\n]+)\n$/
@@ -76,18 +79,21 @@ async function run($, e, program) {
   const argv = [program, 'send', '--session', me, to, summary_file, body_file]
   const r = await $.process.run(argv, { timeoutMs: RUN_MS }).catch(err => ({ failed: said(err) }))
   if ('failed' in r)
-    return {
-      deny:
-        `cockpit-msg could not run or did not finish in 10 s: ${r.failed}. The message may be ` +
-        'stored, and no notice went out.',
-    }
+    return { deny: `cockpit-msg could not run or did not finish in 10 s: ${r.failed}. ${MAY_BE}` }
   const line = r.stderr.split('\n')[0]
   const exited = `cockpit-msg exited ${r.exitCode}`
-  if (r.exitCode !== 0 && line === '') return { deny: `${exited} and printed no line` }
-  if (r.exitCode !== 0) return { deny: `${exited}: ${line}` }
+  // The board's exit codes (docs/states-and-hooks.md, "Messages between sessions"): a non-zero
+  // exit stores a message only when its three lines cannot be printed, and its line then says so.
+  // With no line, or no run, nothing says which. "Exit 0 is done": the message is stored.
+  if (r.exitCode !== 0 && line === '') return { deny: `${exited} and printed no line. ${MAY_BE}` }
+  if (r.exitCode !== 0) return { deny: `${exited}: ${line}. ${IF_SAID}` }
   const lines = SENT.exec(r.stdout)
   if (lines === null)
-    return { deny: `${exited} without the three lines of a send, so no notice went out.` }
+    return {
+      deny:
+        `${exited} without the three lines of a send. Exit 0 is done: the message is stored, but ` +
+        'no notice went out. Do not send it again.',
+    }
   const [, id, summary, fetch] = lines
   const text = `Message from ${me}: ${summary}. To read it, run the shell command \`${fetch}\`.`
   const notice = { to: { sessionId: dashed(to) }, text }

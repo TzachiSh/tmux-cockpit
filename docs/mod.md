@@ -228,11 +228,20 @@ were read.
 
 - The tool is registered at `session.start`, with the input `to`, `summary_file`
   and `body_file`. Its description names `scripts/cockpit-msg` and the argument
-  `who`, which lists the sessions that can receive (test "session start
-  registers the send tool, with how to list who can receive"). The start waits
-  for the registration (test "a session start waits until the send tool is
-  registered"). The API types say of `session.start`: "The first is awaited: a
-  `$.tool.register` is listed by turn one."
+  `who`, which lists the sessions that can receive. It says the board refuses a
+  summary it cannot take and the tool's error names why, and that a session woken
+  3 times since its person last typed, or one that keeps no count, is not sent
+  to. The 3 is `LIMIT` of `hooks/wakes.js`, the receiver's own limit (test
+  "session start registers the send tool, with how to list who can receive").
+  The start waits for the registration (test "a session start waits until the
+  send tool is registered"). The API types say of `session.start`: "The first
+  is awaited: a `$.tool.register` is listed by turn one."
+- The description shows cockpit-msg's path raw, the plugin's folder and then
+  `/../../scripts/cockpit-msg` between backticks, so a folder with a space or a
+  quote in it reaches the model as a path it must quote itself. The board quotes
+  its own path by the rule of `shq` in `scripts/lib/fmt.sh`, and a copy of that
+  rule in the mod would be a third. What a model runs from such a path is not
+  tested.
 - A registration that fails fails the start hook after it has queued the count's
   write and before it calls `next`. So the session starts without the tool, and
   its count starts at 0 (test "a session start whose tool registration fails
@@ -276,15 +285,23 @@ were read.
   send that went through wakes the receiver with exactly the line from its three
   lines"). The API types say "Delivered means queued at the recipient" and
   "never read" (SessionSendResult).
-- Any other end is the tool's error, and no notice goes out: a non-zero exit,
-  with its first line on stderr (tests "a non-zero exit is the tool's error with
-  its code and first line, and no notice goes out" and "a non-zero exit with
-  nothing on stderr is the tool's error, which says so"), an exit 0 without
-  exactly three lines (test "an exit 0 without the three lines of a send is the
-  tool's error, and no notice goes out"), and a run that cannot start or
-  outlives its bound, whose error says the message may be stored (test "a
-  cockpit-msg that could not run or finish is the tool's error, and no notice
-  goes out").
+- Any other end is the tool's error, and no notice goes out. The error says
+  whether the message is stored, as far as the board's exit codes tell it:
+  "Exit 0 is done. A refusal exits 1 with one line on stderr", "A usage error
+  exits 2", and "A send that cannot print its three lines exits 1 too, and its
+  line names the `msg_id` of the message it stored" ([Messages between
+  sessions](states-and-hooks.md#messages-between-sessions)).
+  - A non-zero exit gives its code and its first line on stderr, and says the
+    message is stored only if that line says so (test "a non-zero exit is the
+    tool's error with its code and first line, and no notice goes out").
+  - A non-zero exit with nothing on stderr, and a run that cannot start or
+    outlives its bound, say the message may be stored (tests "a non-zero exit
+    with nothing on stderr is the tool's error, and the message may be stored"
+    and "a cockpit-msg that could not run or finish is the tool's error, and no
+    notice goes out").
+  - An exit 0 without exactly three lines says the message is stored and is not
+    to be sent again (test "an exit 0 without the three lines of a send is the
+    tool's error, and the message is stored").
 - A notice that is not delivered, or whose send throws, is the tool's error. It
   says the message is stored and is not to be sent again (tests "a notice not
   delivered is the tool's error, and says the message is stored" and "a notice
