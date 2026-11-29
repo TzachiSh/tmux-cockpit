@@ -25,6 +25,12 @@ fn heading(line: &str) -> Option<&'static str> {
     HEADINGS.iter().find(|(h, _)| label(line).starts_with(h)).map(|&(_, n)| n)
 }
 
+/// The heading that opens section `name`, `None` for a section that has none: the
+/// lead, the flow and the prompt.
+pub fn heading_of(name: &str) -> Option<&'static str> {
+    HEADINGS.iter().find(|(_, n)| *n == name).map(|&(h, _)| h)
+}
+
 /// Where `lines`' sections start, in order: a heading outside any fence, or a fence
 /// that draws as a flow ([`highlight::flow_body`]); and every fence's opening and
 /// closing lines.
@@ -52,21 +58,28 @@ fn scan(lines: &[&str]) -> Scan {
     s
 }
 
-/// The sections `answer` holds, in reply order, by their [`NAMES`]. The lead is the
-/// lines before the first section, a fence's opening and closing lines left out:
-/// at most [`LEAD_LINES`] of them when a section follows, any number in a plain
-/// answer.
-/// `ready` is whether a `<prompt>` came back. The panel shows it apart wherever it
-/// was written ([`cockpit_tui::panel::parse::explain`]), so it comes last.
+/// The lead's lines in `lines`, scanned as `s`: the lines before the first section,
+/// blank ones and a fence's opening and closing lines left out. At most
+/// [`LEAD_LINES`] of them when a section follows, any number in a plain answer;
+/// `None` when the answer has no lead.
+fn lead_lines(lines: &[&str], s: &Scan) -> Option<Vec<usize>> {
+    let first = s.at.first().map_or(lines.len(), |&(i, _)| i);
+    let lead: Vec<usize> = (0..first)
+        .filter(|&i| !lines[i].trim().is_empty() && !s.fences.contains(&i))
+        .collect();
+    let n = lead.len();
+    (n > 0 && (s.at.is_empty() || n <= LEAD_LINES)).then_some(lead)
+}
+
+/// The sections `answer` holds, in reply order, by their [`NAMES`], the lead as
+/// [`lead_lines`] finds it. `ready` is whether a `<prompt>` came back. The panel
+/// shows it apart wherever it was written
+/// ([`cockpit_tui::panel::parse::explain`]), so it comes last.
 pub fn found(answer: &str, ready: bool) -> Vec<&'static str> {
     let lines: Vec<&str> = answer.lines().collect();
     let s = scan(&lines);
-    let first = s.at.first().map_or(lines.len(), |&(i, _)| i);
-    let lead = (0..first)
-        .filter(|&i| !lines[i].trim().is_empty() && !s.fences.contains(&i))
-        .count();
     let mut out = vec![];
-    if lead > 0 && (s.at.is_empty() || lead <= LEAD_LINES) {
+    if lead_lines(&lines, &s).is_some() {
         out.push("lead");
     }
     out.extend(s.at.iter().map(|&(_, n)| n));
@@ -74,6 +87,17 @@ pub fn found(answer: &str, ready: bool) -> Vec<&'static str> {
         out.push("prompt");
     }
     out
+}
+
+/// The lead's own lines of `answer`, as [`found`] reads them, joined by newlines:
+/// empty when the answer has no lead.
+pub fn lead(answer: &str) -> String {
+    let lines: Vec<&str> = answer.lines().collect();
+    let s = scan(&lines);
+    let Some(lead) = lead_lines(&lines, &s) else {
+        return String::new();
+    };
+    lead.iter().map(|&i| lines[i]).collect::<Vec<_>>().join("\n")
 }
 
 /// Whether `found` comes in the template's order, each section once.

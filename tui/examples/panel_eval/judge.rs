@@ -73,9 +73,15 @@ const SECTIONS: [&str; 9] = [
 /// `</question>` is what the panel wrote, and escaping it made the judge fail
 /// correct replies for broken markup (#646).
 fn esc_sections(s: &str) -> String {
+    esc_tags(s, &SECTIONS)
+}
+
+/// [`esc_sections`]'s rule on the closers of any `tags`: the due judge's fields
+/// take it too (#935 W8).
+pub fn esc_tags(s: &str, tags: &[&str]) -> String {
     // a closer the field had escaped already stays as it was
     let to = |c: Closer| if c.ours && c.backslashes == 0 { 1 } else { c.backslashes };
-    shift_closers(s, &SECTIONS, to)
+    shift_closers(s, tags, to)
 }
 
 /// The user prompt of one judge call; the rubric is its system prompt. No
@@ -214,10 +220,11 @@ impl Judged {
     }
 }
 
-/// Whether there were calls and every one of them failed: a run that judged
-/// nothing must not exit as one that did.
-pub fn every_failed(judged: &[Judged]) -> bool {
-    !judged.is_empty() && judged.iter().all(|j| j.verdict.is_err())
+/// Whether there were calls and every one of them failed, given whether each call
+/// gave no verdict: a run that judged nothing must not exit as one that did.
+pub fn every_failed(failed: impl IntoIterator<Item = bool>) -> bool {
+    let mut failed = failed.into_iter().peekable();
+    failed.peek().is_some() && failed.all(|f| f)
 }
 
 /// Adds the judge's fields to a rig row: `judge` (null for a failed call),
@@ -662,7 +669,7 @@ pub fn calibrate(file: &Path, model: &str, split: Split, jobs: usize, out: Optio
         }
     }
     println!("\ncost  ${cost:.4} over {} calls, {errors} failed", judged.len());
-    if every_failed(&judged) {
+    if every_failed(judged.iter().map(|j| j.verdict.is_err())) {
         return Err(format!("every one of the {} judge calls failed", judged.len()));
     }
     Ok(())
@@ -912,9 +919,9 @@ mod tests {
 
     #[test]
     fn every_failed_only_when_there_were_calls_and_none_gave_a_verdict() {
-        assert!(!every_failed(&[]));
-        assert!(every_failed(&[judged(Err("x")), judged(Err("y"))]));
-        assert!(!every_failed(&[judged(Err("x")), judged(Ok(false))]));
+        assert!(!every_failed(std::iter::empty()));
+        assert!(every_failed([true, true]));
+        assert!(!every_failed([true, false]));
     }
 
     #[test]

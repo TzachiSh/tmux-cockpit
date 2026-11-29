@@ -516,9 +516,10 @@ held-out row keeps all three. The summary's `sections` line gives each
 section's share of the Explain answers, the share in order and the share of
 Options blocks of that shape, then how many answers and asking replies there
 were. It is a measure too. `--check` adds `; N explain` to its count line when
-the run has Explain cases. `--judge` and `--router-prompt` refuse a run
-with an Explain case before any call: the judge's rubric grades write replies,
-and the router text replaces the write prompt. The Explain cases are in two
+the run has Explain cases. `--router-prompt` refuses a run with an Explain
+case before any call: the router text replaces the write prompt. `--judge`
+takes one, and sends its Explain answers to the due judge below. The Explain
+cases are in two
 files, all of them held out: `tui/evals/explain/holdout-blind.txt`, and
 `tui/evals/explain-changes/holdout-blind.txt` (#1638), where every case gives a
 `--- changes` section, so the `grounding` measure has answers to read. The
@@ -737,6 +738,35 @@ leaves `judge` null and is counted as an error, and a run whose every judge call
 failed exits with 1. Each call is capped with `--max-budget-usd 0.05`. With
 `--judge` the `--out` rows are written once the judge is done, so a sweep killed
 before then writes none.
+
+**The due judge** (#935 W8). With `--judge`, an Explain answer goes to its own
+question instead of the rubric: which of the W8 template's sections the
+situation calls for. It reads the panel call's user prompt as it was sent and the
+answer's lead lines only, so the sections the answer chose cannot steer it. It is
+asked about `status`, `flow`, `options` and `prompt`, and about `changes` only
+when the case sent a `--- changes` list with items; with none, that section is
+not due, and the lead is due on every answer. Each section's rule is its own
+numbered line of the template in `tui/prompts/explain.txt`, found by how the line
+starts (its heading in quotes, `The flow` or `The <prompt>`), so the judge keeps
+no copy of it. It reads that file as the panel does, so an override in
+`$XDG_CONFIG_HOME/tmux-cockpit/prompts/explain.txt` is the template it reads. A
+template without one of those lines, or with one twice, is an error. The judge
+answers one `name: YES|NO` line per asked section; a missing, repeated or unknown
+name, another value or any other line gives no verdict. An asking reply is not
+judged. The row gains
+`sections_due` (`{name: bool}`, null with no verdict), `sections_due_model`,
+`sections_due_cost_usd` and `sections_due_hash` (the hash of the question with
+its template lines, so a reworded line changes it); a held-out row keeps all
+four. The run then prints, per section, how many answers it was due on, the
+share that held it then and the share that held it when it was not, then
+`sections right`, the share of answers whose sections all match what was due, in
+the template's order. Calls with no verdict are counted on a `sections errors`
+line, and each distinct reason follows once on a `sections error` line with how
+many calls it stopped. No reason quotes the answer or the case. Those calls are
+in no rate. The cost joins the run's judge ledger row, and a run whose every
+judge call, rubric or due, gave no verdict exits with 1. It is a measure: `pass`
+stays the keyword checks'.
+
 `--calibrate FILE.jsonl` runs the judge on owner-labelled replies
 (`tui/evals/panel/owner-labels.jsonl`: one row a reply, with `verdict` pass or
 fail) and prints TPR (judge pass when the owner passed), TNR (judge fail when
