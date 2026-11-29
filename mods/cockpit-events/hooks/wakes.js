@@ -88,7 +88,10 @@ export const wakes = on => {
 // queue's catch takes the write's failure, and the caller does not wait for it: a store that
 // cannot be written leaves the session with no count, so its wakes are taken, and never holds its
 // start.
-export const countAtStart = $ => inTurn(async () => start($, await $.session.id()))
+// A function declaration: past an import the loader follows $ only into one.
+export function countAtStart($) {
+  return inTurn(async () => start($, await $.session.id()))
+}
 
 // Takes the wake judge gives a reason for, and counts it only once it is queued: a delivery a
 // plugin beneath takes, or one held for the person (next rejects), is no wake.

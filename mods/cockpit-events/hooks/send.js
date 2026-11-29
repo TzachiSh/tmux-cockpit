@@ -38,14 +38,16 @@ const undelivered = err => ({ isDelivered: false, reason: said(err) })
 const SENT = /^([^\n]+)\n([^\n]+)\n([^\n]+)\n$/
 
 // The tool's registration. register.js's session.start hook waits for it, so the tool is listed
-// by turn one. `launcher` is cockpit-msg's path from the mod's folder (register.js).
-export const sendTool = ($, launcher) =>
-  $.tool.register({
+// by turn one. `launcher` is cockpit-msg's path from the mod's folder (register.js). A function
+// declaration: past an import the loader follows $ only into one.
+export function sendTool($, launcher) {
+  return $.tool.register({
     name: 'send',
     description: describe($.plugin.root + launcher),
     inputSchema: SCHEMA,
     isDeferred: true,
   })
+}
 
 export const send = (on, launcher) => {
   // The tool as the model calls it, mcp__<plugin>__<name> (API types, $.tool.register), served at
