@@ -282,10 +282,13 @@ test('the end removes the count of the id that ends, not of the id the session g
 // A /clear while a wake waits on its delivery (#1685). The end's delete waits behind that wake,
 // so the wake's write of 2 lands first and no count is left for the session that ended. The new
 // id's start answers at once: one that waited would wait behind the wake too, and the 2000 ms
-// bound fails it. The wake after them reads the old id, which has no count now.
+// bound fails it. The mock clock's settle lets what is under way run before the wake is let go,
+// so a delete or a write outside the queue would land first. The wake after them reads the old
+// id, which has no count now.
 test('a clear while a wake waits: the end waits behind it, and the new start does not',
   { timeoutMs: 2000 }, async ($, on) => {
     const w = world($, on, 1)
+    const clock = mock.clock(on)
     w.answers.push('pend')
     const stuck = w.wake()
     // Handled at once, for the reason the prompt's test below gives, as is the end.
@@ -296,6 +299,7 @@ test('a clear while a wake waits: the end waits behind it, and the new start doe
       end = w.ended('clear')
       void end.catch(() => undefined)
       await w.restarted('clear', CLEARED)
+      await clock.settle()
     } finally {
       w.release()
     }
