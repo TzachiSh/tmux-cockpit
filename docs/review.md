@@ -80,6 +80,21 @@ with `a`. The same step marks the window's tab with `◆` and recounts `◆N` in
 `#{E:@cockpit_fleet}`, which tells you how many finished agents nobody has read
 across every session, attached or not. Nothing polls, and a redraw still runs no shell.
 
+In a checkout two agents share, a pane's `◆` leaves out a file that only the other
+agent wrote (#1658). On `PostToolUse` of `Edit`, `MultiEdit`, `Write` and `NotebookEdit`,
+`agent-state running` appends the file to its session's list,
+`$XDG_STATE_HOME/tmux-cockpit/writes/<session_id>` (`~/.local/state` if not absolute). A
+file is left out of a pane's mark only when the pane's own session has no line for it, and
+another session has a line newer than the file. That other session must also be live: a pane of
+the server holds it in `@cockpit_session` and runs an agent, by the board's resume check: the
+agent glob, or a name shaped like a Claude version. The pane's own line counts whatever its
+time, since its edit may still be in the file. A file no session holds, such as one a Bash
+command or a person wrote, one written again since, or one deleted, flags every pane on the
+tree, as before. A path is matched as the tool was given it, so a file reached through a symlink
+is no session's. `SessionEnd` drops the session's list, and any list unwritten for 7 days.
+Both hooks run under Claude Code's environment, so its env scrub moves the list and its reader
+together.
+
 The review is revdiff on the tree, untracked files included, against the base in
 force (see `b` below). revdiff's own keys apply there, and `?` lists them: you
 comment on a line, a whole hunk (put the word `hunk` in the comment) or a whole
