@@ -29,9 +29,10 @@ const inTurn = step => {
 }
 
 export const wakes = on => {
-  // A peer delivery that carries this mod's claim.
-  const receive = ($, e, next) => (counted(e) ? inTurn(() => wake($, e, next)) : next(e))
-  on('session.receive', { origin: { kind: 'peer', plugin: 'cockpit-events' } }, receive)
+  // A peer delivery that carries this mod's claim. The hook is a function literal, as is each
+  // hook this mod registers.
+  on('session.receive', { origin: { kind: 'peer', plugin: 'cockpit-events' } }, ($, e, next) =>
+    counted(e) ? inTurn(() => wake($, e, next)) : next(e))
     // Reached when the hook fails (#1583). Before next ran, $.session.id or $.store.get failed or
     // the hook ran out of time: the count cannot be read, so the wake is taken, as the limit
     // must hold whenever it cannot be checked. Once next ran, the delivery is queued (or next
