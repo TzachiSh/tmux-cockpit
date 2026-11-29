@@ -749,14 +749,16 @@ fn working(tail: &[&str]) -> bool {
     })
 }
 
+/// A line Claude Code prints when a turn fails: on the `⎿` result bullet, a tool's
+/// `Error: ...` or an `API Error: ...`, which its rate limits are too (`API Error:
+/// Request rejected (429)`). On that bullet only: the user's prompt and the agent's own
+/// text may hold the same words (#1544).
 fn errored(tail: &[&str]) -> bool {
     tail.iter().any(|l| {
-        let low = l.to_lowercase();
-        let bullet = l
-            .trim_start()
-            .strip_prefix('⎿')
-            .is_some_and(|r| r.trim_start().to_lowercase().starts_with("error"));
-        low.contains("api error") || low.contains("request failed") || low.contains("rate limit") || bullet
+        l.trim_start().strip_prefix('⎿').is_some_and(|r| {
+            let low = r.trim_start().to_lowercase();
+            low.starts_with("error") || low.starts_with("api error")
+        })
     })
 }
 
