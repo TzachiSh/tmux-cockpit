@@ -1791,6 +1791,44 @@ is "msg who with no TMUX is refused and lists nothing" \
 unset -f ms ms_pane
 fi
 
+echo "== scripts/cockpit-msg, the send tool's launcher, runs the board's msg at TUI_MIN (#1583) =="
+# No tmux. A stub board by full path, in the block's own folder, answers --version with CM_V. Any
+# other run writes each argument it got, in brackets, to $CM/argv, one line on stdout and one on
+# stderr, and exits CM_RC. The launcher runs msg only on a board that runs and meets TUI_MIN
+# (tui_check in lib/tui.sh), and refuses any other with one line on stderr and exit 1: lib/tui.sh's
+# TUI_STALE_MSG, or its remedy for a board that does not run.
+CM=$(mktmpd)
+cat > "$CM/tui" <<'STUB'
+#!/bin/sh
+[ "$1" = --version ] && { echo "cockpit-tui $CM_V"; exit 0; }
+printf '[%s]' "$@" > "$CM/argv"
+echo "board out"; echo "board err" >&2
+exit "$CM_RC"
+STUB
+chmod +x "$CM/tui"
+cm() {                        # <version> <rc> <args...> -> "<rc>|<stdout>|<stderr>|<argv log>"
+    local o rc
+    rm -f "$CM/argv"
+    o=$(env CM="$CM" CM_V="$1" CM_RC="$2" COCKPIT_TUI_BIN="${CM_BIN:-$CM/tui}" \
+        "$DIR/scripts/cockpit-msg" "${@:3}" 2>"$CM/err" </dev/null); rc=$?
+    printf '%s|%s|%s|%s' "$rc" "$o" "$(cat "$CM/err")" "$(cat "$CM/argv" 2>/dev/null)"
+}
+is "cockpit-msg runs the board's msg with its arguments as given" \
+    "0|board out|board err|[msg][send][--session][a b][it's]" \
+    "$(cm 99.0.0 0 send --session 'a b' "it's")"
+cm_who='board out|board err|[msg][who]'
+is "cockpit-msg passes the board's stdout, stderr and exit code through" \
+    "0|$cm_who 1|$cm_who 2|$cm_who" \
+    "$(cm 99.0.0 0 who) $(cm 99.0.0 1 who) $(cm 99.0.0 2 who)"
+cm_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+is "cockpit-msg refuses a board below TUI_MIN with one line and runs no msg" \
+    "1||cockpit-msg: $cm_stale|" \
+    "$(cm 0.0.1 0 who)"
+is "cockpit-msg refuses a missing board with one line and runs no msg" \
+    "1||cockpit-msg: no cockpit-tui runs at $CM/none: ${cm_stale#*: }|" \
+    "$(CM_BIN="$CM/none" cm 99.0.0 0 who)"
+unset -f cm; unset CM cm_stale cm_who
+
 echo "== the shipped config against a real agent pane =="
 tp="$PANE"; [ "$HAVE_TMUX" = 1 ] || tp=""
 if [ -n "$tp" ]; then
@@ -5618,10 +5656,10 @@ else
             read -r rlk_n _
             case $rlk_n in 0|1|2) echo doctor ;; *) echo "exit $rlk_n" ;; esac; })"
 fi
-# Every site, listed by file: a new one means a line here, never only a new total. 26 sites
-# in 20 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
-# #1330 added cockpit-event. #315 moved agent-state's Stop read, and its site, into
-# lib/hook.sh, which finds bound.sh from its own path.
+# Every site, listed by file: a new one means a line here, never only a new total. 27 sites
+# in 21 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
+# #1330 added cockpit-event, and #1583 cockpit-msg. #315 moved agent-state's Stop read, and its
+# site, into lib/hook.sh, which finds bound.sh from its own path.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
@@ -5630,6 +5668,7 @@ scripts/agent-poll:1
 scripts/agent-state:5
 scripts/cockpit-board:1
 scripts/cockpit-event:1
+scripts/cockpit-msg:1
 scripts/cockpit-panel:1
 scripts/review-gate:1
 scripts/tm:2
@@ -5642,7 +5681,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 26 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 27 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -5896,6 +5935,10 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 2 (#1621).
+dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
@@ -16139,26 +16182,26 @@ esac
 
 # Deleting the binary after a good install must reinstall it, not report a
 # marker left over from the install that worked.
-tf_release cockpit-tui-v0.6.0 0.6.0
-tfout=$(tf "$TFR" --version cockpit-tui-v0.6.0)
-is "a new version installs over the old one" "cockpit-tui 0.6.0" "$(tf_ver)"
+tf_release cockpit-tui-v0.7.0 0.7.0
+tfout=$(tf "$TFR" --version cockpit-tui-v0.7.0)
+is "a new version installs over the old one" "cockpit-tui 0.7.0" "$(tf_ver)"
 rm -f "$TFB"
-tfout=$(tf "$TFR" --version cockpit-tui-v0.6.0)
-is "and deleting the binary refetches it" "cockpit-tui 0.6.0" "$(tf_ver)"
+tfout=$(tf "$TFR" --version cockpit-tui-v0.7.0)
+is "and deleting the binary refetches it" "cockpit-tui 0.7.0" "$(tf_ver)"
 
 # The source fallback. The floor is READ from tui/Cargo.toml, never pinned
 # twice: Debian 13 ships rustc 1.85 against ratatui's 1.88, so this refusal is
 # the common case and it must not turn into a page of compiler errors.
 mkdir -p "$TF/plugin/tui"
 printf 'rust-version = "1.88"\n' > "$TF/plugin/tui/Cargo.toml"
-tf_release cockpit-tui-v0.6.1 - noasset
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.6.1); tfrc=$?
+tf_release cockpit-tui-v0.7.1 - noasset
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.7.1); tfrc=$?
 case "$tfout" in
     *"no binary for this platform"*) ok "a manifest without this platform is a settled answer" ;;
     *) bad "a manifest without this platform is a settled answer" \
             "no binary for this platform" "$tfout" ;;
 esac
-is "and it is remembered, so the next press does not re-ask" "cockpit-tui-v0.6.1" "$(tf_mark)"
+is "and it is remembered, so the next press does not re-ask" "cockpit-tui-v0.7.1" "$(tf_mark)"
 is "a rustc below the floor still exits 0" "0" "$tfrc"
 case "$tfout" in
     *"needs Rust >= 1.88"*"found 1.85.0"*) ok "and names the floor and the rustc it found" ;;
@@ -16169,12 +16212,12 @@ case "$tfout" in
     *CARGO_RAN*) bad "and never reaches the compiler" "no cargo invocation" "$tfout" ;;
     *) ok "and never reaches the compiler" ;;
 esac
-is "and leaves the working binary in place" "cockpit-tui 0.6.0" "$(tf_ver)"
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.6.1)
+is "and leaves the working binary in place" "cockpit-tui 0.7.0" "$(tf_ver)"
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.7.1)
 case "$tfout" in
     *"has no release build for"*) ok "the marker skips the download on the next press" ;;
     *) bad "the marker skips the download on the next press" \
-            "cockpit-tui-v0.6.1 has no release build for" "$tfout" ;;
+            "cockpit-tui-v0.7.1 has no release build for" "$tfout" ;;
 esac
 case "$tfout" in
     *"needs Rust >= 1.88"*) \
@@ -16183,8 +16226,8 @@ case "$tfout" in
             "needs Rust >= 1.88" "$tfout" ;;
 esac
 printf 'rust-version = "1.99"\n' > "$TF/plugin/tui/Cargo.toml"
-tf_release cockpit-tui-v0.7.0 - noasset
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.7.0)
+tf_release cockpit-tui-v0.7.2 - noasset
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.7.2)
 case "$tfout" in
     *"needs Rust >= 1.99"*) ok "the floor comes from Cargo.toml, not a second pin in the script" ;;
     *) bad "the floor comes from Cargo.toml, not a second pin in the script" \
@@ -16192,10 +16235,10 @@ case "$tfout" in
 esac
 # --required is the install path (#199): a binary that runs is success, and
 # none at all is exit 1 naming both ways out, whether settled or offline.
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.7.0); tfrc=$?
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.7.2); tfrc=$?
 is "--required with a working binary left exits 0" "0" "$tfrc"
 mv "$TFB" "$TF/keep"
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.7.0); tfrc=$?
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.7.2); tfrc=$?
 is "--required with no binary and no way to build one exits 1" "1" "$tfrc"
 case "$tfout" in
     *"cockpit-tui is required"*"no Rust >= 1.99"*"gh auth login"*rustup*) \
@@ -16260,7 +16303,7 @@ case "$tfout" in
     *) bad "and falls through to the source build" \
             "does not run here ... needs Rust >= 1.99" "$tfout" ;;
 esac
-is "and leaves the working binary in place" "cockpit-tui 0.6.0" "$(tf_ver)"
+is "and leaves the working binary in place" "cockpit-tui 0.7.0" "$(tf_ver)"
 
 # Releases list the Linux x86_64 asset alone (dist-workspace.toml). A Mac keeps its target,
 # so it is told there is none and goes to the source build, as Linux aarch64 does: never the
@@ -16320,14 +16363,14 @@ case "$tfout" in
             "cockpit-tui 0.9.0 already current" "$tfout" ;;
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
-# Unpinned with no binary, the fetch asks for the floor's release. v0.5.0 has no hook, whose
-# --abi the load asks (#1620), so the floor is v0.6.0.
+# Unpinned with no binary, the fetch asks for the floor's release. v0.6.0 answers hook --abi 1,
+# and the scripts call ABI 2 (#1621), so the floor is v0.7.0.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
-tfl="unpinned with no binary, it asks for v0.6.0, the floor"
+tfl="unpinned with no binary, it asks for v0.7.0, the floor"
 case "$tfout" in
-    *"no release cockpit-tui-v0.6.0 ("*) ok "$tfl" ;;
-    *) bad "$tfl" "skip: no release cockpit-tui-v0.6.0 (...)" "$tfout" ;;
+    *"no release cockpit-tui-v0.7.0 ("*) ok "$tfl" ;;
+    *) bad "$tfl" "skip: no release cockpit-tui-v0.7.0 (...)" "$tfout" ;;
 esac
 mv "$TF/keep9" "$TFB"
 # @cockpit_tui_version below TUI_MIN would reinstall a binary the scripts refuse.
