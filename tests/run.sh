@@ -1701,8 +1701,8 @@ echo "== cockpit-tui msg send between the sessions of a private server (#1575) =
 # The board binary on a private server, from panes that publish a session as the hooks do. Each run
 # names its pane by TMUX_PANE, as an agent's shell does, and keeps its store in the block's own
 # XDG_STATE_HOME. The unit tests in tui/src/msg.rs hold every rule that needs no tmux; these rows
-# hold the caller check through @cockpit_session, the receiver check over list-panes, and a read
-# of a sent message from the receiver's pane and from the sender's.
+# hold the caller check through @cockpit_session, the receiver check over list-panes, a read of a
+# sent message from the receiver's pane and from the sender's, and who's list over list-panes.
 if need_tmux "cockpit-tui msg"; then :; else
 MS=$(cd "$(mktmpd)" && pwd -P); MSS="cockpit-ms-$$"; SOCKS="$SOCKS $MSS"
 fresh_server -L "$MSS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$MS" 'exec sleep 300'
@@ -1765,6 +1765,18 @@ is "msg send from a pane id the server does not hold is refused" \
 is "msg send says tmux failed when TMUX names a socket with no server" \
     "1|cockpit-tui: msg: cannot read pane $MSA: tmux failed" \
     "$(MS_TMUX="$MS/none,0,0" ms "$MSA" send --session "$MSHA" "$MSHB" sum body)"
+# who: B's folder is declared in a repo on who-branch, and A's is the block's folder, in no repo
+# under the ceiling. N publishes no session and U no lower-case one, so neither is listed.
+git init -q "$MS/repo" && git -C "$MS/repo" symbolic-ref HEAD refs/heads/who-branch
+"$TMUX_REAL" -L "$MSS" set -p -t "$MSB" @cockpit_dir "$MS/repo"
+is "msg who lists each session a pane publishes with its branch and work folder" \
+    "$(printf '0||%s\t(no repo)\t%s\n%s\twho-branch\t%s\n.' "$MSHA" "$MS" "$MSHB" "$MS/repo")" \
+    "$(GIT_CEILING_DIRECTORIES=${MS%/*} ms "$MSA" who)|$(cat "$MS/o"; printf .)"
+mswho=$(cd "$MS" && env -u TMUX TMUX_PANE="$MSA" timeout 20 "$COCKPIT_TUI_BIN" msg who \
+    </dev/null 2>&1 >"$MS/o"); msrc=$?
+is "msg who with no TMUX is refused and lists nothing" \
+    "1|cockpit-tui: msg: not in a tmux pane: TMUX must be set and TMUX_PANE must be %N|." \
+    "$msrc|$mswho|$(cat "$MS/o"; printf .)"
 "$TMUX_REAL" -L "$MSS" kill-server >/dev/null 2>&1
 unset -f ms ms_pane
 fi

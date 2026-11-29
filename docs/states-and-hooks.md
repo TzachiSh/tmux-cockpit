@@ -740,11 +740,12 @@ separator, so a directory ending in `;` is passed as `\;`.
 
 ## Messages between sessions
 
-`cockpit-tui msg send` passes a message from one agent session to another, and
-`cockpit-tui msg read` prints it for the receiver. No shared record holds its words (#1575, epic
-#1573). A session id here is the UUID in `@cockpit_session`, in the one form the hooks save
-(lower case, `board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every
-contract id is written. A pane whose value has another form publishes no session. The command
+`cockpit-tui msg send` passes a message from one agent session to another,
+`cockpit-tui msg read` prints it for the receiver, and `cockpit-tui msg who` lists the sessions
+that can receive one. No shared record holds its words (#1575, epic #1573). A session id here is
+the UUID in `@cockpit_session`, in the one form the hooks save (lower case,
+`board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every contract id is
+written. A pane whose value has another form publishes no session. The command
 runs in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a pane id, `%N`.
 
 `cockpit-tui msg send --session <id> <to> <summary-file> <body-file>` sends from the pane
@@ -764,6 +765,22 @@ it. Its `msg_id` must be `<msg_id>`, its `to` must be `<id>`, and its `body_ref`
 `<msg_id>.md`, the one body a send writes for it. So an envelope copied under another name, or
 one that names another message's body, is refused. The body must be a regular file in `refs/`,
 not a symbolic link.
+
+`cockpit-tui msg who` lists the sessions that can receive: one line for each pane that publishes a
+session, `<id>`, its branch and its work folder split by tabs, in the order tmux lists the panes.
+A session two panes publish has a line for each. The panes are the ones the board lists, from one
+`list-panes`, so a cockpit popup is none of them (#1248), while `send` takes a session a popup
+publishes. `$TMUX_PANE` must be in that list. The folder is the pane's work folder by the board's
+rule (`data::workdir::choose`, #1343) on the fields of that one read. For an agent pane with no
+`@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
+reads the server's `@cockpit_agents_glob`. A row that a newline in a field cuts short is no pane,
+here as on the board (#1374). The branch is what `git symbolic-ref --short HEAD` prints in the
+folder, git run in C and without `GIT_DIR` or the other variables that point it at another
+repository (#673). A detached HEAD prints `(no branch)` and a folder in no repository `(no repo)`.
+A folder that is not an absolute path to a directory prints `(no folder)`, and git does not run
+there. A ref name holds no space, so no branch prints as one of the three. Any other git failure is
+a refusal with the first line git wrote. A tab in a field prints as a space, and a newline, control
+or bidi character is dropped. The list is printed once every line is known: a refusal prints none.
 
 Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <reason>`. The line
 never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it

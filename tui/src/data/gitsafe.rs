@@ -82,6 +82,14 @@ fn run(dir: &str, extra: &[String], index: Option<&Path>, args: &[&str]) -> (boo
 
 /// [`run`] with stdout as git wrote it: a path need not be UTF-8.
 fn run_raw<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, args: &[S]) -> (bool, Vec<u8>) {
+    let mut c = command(dir, extra, index, args);
+    c.stderr(Stdio::null());
+    c.output().map(|o| (o.status.success(), o.stdout)).unwrap_or_default()
+}
+
+/// The git of every read here: the [`REDIRECT`] and [`PATHSPEC`] variables gone, [`SAFE`]
+/// before `extra` and `args`, no stdin and no transport. Its stderr is the caller's choice.
+fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, args: &[S]) -> Command {
     let mut c = Command::new("git");
     for v in REDIRECT.iter().chain(&PATHSPEC) {
         c.env_remove(v);
@@ -92,7 +100,6 @@ fn run_raw<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
         .args(extra)
         .args(args)
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
         // a partial clone's missing blob would run the repo's remote.*.uploadpack
         .env("GIT_NO_LAZY_FETCH", "1")
         // and on git < 2.44, which ignores that: no transport at all, a remote helper included
@@ -104,7 +111,29 @@ fn run_raw<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
     // runner's core.excludesFile must not hide a file from one side only
     #[cfg(test)]
     c.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
-    c.output().map(|o| (o.status.success(), o.stdout)).unwrap_or_default()
+    c
+}
+
+/// What a read that says why it failed returns: stdout when git exits 0, else git's exit code
+/// and its stderr, or `None` and the error for a git that did not start or was killed.
+pub(crate) type Said = Result<String, (Option<i32>, String)>;
+
+/// `args` in `dir` as every read here runs them ([`command`]), with git's own words when it
+/// fails (#1575).
+pub(crate) fn git_said(dir: &str, args: &[&str]) -> Said {
+    said(command(dir, &[], None, args))
+}
+
+/// [`git_said`] of a built command: in C over any locale it carries, so a caller may match
+/// git's words.
+fn said(mut c: Command) -> Said {
+    let o = c.env("LC_ALL", "C").output().map_err(|e| (None, e.to_string()))?;
+    let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
+    if o.status.success() {
+        Ok(text(o.stdout))
+    } else {
+        Err((o.status.code(), text(o.stderr)))
+    }
 }
 
 pub(crate) fn git(dir: &str, extra: &[String], index: Option<&Path>, args: &[&str]) -> String {
@@ -732,5 +761,42 @@ mod tests {
         let (add, del, new, _) = r.stat().expect("a stat");
         assert_eq!((add, del, new), r.reference());
         assert_eq!(del, (FILES * (FILES + 1) / 2) as u64, "every file's lines, each once");
+    }
+
+    const BRANCH: [&str; 4] = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+
+    #[test]
+    fn git_said_gives_what_git_prints_and_how_it_failed() {
+        let r = Repo::committed("said", 1);
+        let dir = r.0.display().to_string();
+        // a detached HEAD: exit 1, and nothing said
+        r.git(&["checkout", "-q", "--detach"]);
+        assert_eq!(git_said(&dir, &BRANCH), Err((Some(1), String::new())));
+        r.git(&["symbolic-ref", "HEAD", "refs/heads/who-x"]);
+        assert_eq!(git_said(&dir, &BRANCH), Ok("who-x\n".into()));
+    }
+
+    /// The command of every read in `dir`, told to speak German.
+    fn german(dir: &Path, args: &[&str]) -> Command {
+        let mut c = command(&dir.display().to_string(), &[], None, args);
+        c.env("LC_ALL", "de_DE.UTF-8").env("LANG", "de_DE.UTF-8").env("LANGUAGE", "de");
+        c
+    }
+
+    #[test]
+    fn git_said_runs_git_in_c_over_the_locale_it_was_given() {
+        // the env of the child alone: a write to this binary's env would reach the children of
+        // every other test (#1206)
+        let r = Repo::new("saidc");
+        let lc = ["-c", r#"alias.lc=!printf %s "$LC_ALL""#, "lc"];
+        assert_eq!(said(german(&r.0, &lc)), Ok("C".into()));
+        // a folder in no repository, in git's words: the ceiling keeps the search to the folder
+        let plain = r.0.join("plain");
+        std::fs::create_dir(&plain).unwrap();
+        let mut c = german(&plain, &BRANCH);
+        c.env("GIT_CEILING_DIRECTORIES", &r.0);
+        let (code, err) = said(c).unwrap_err();
+        assert_eq!(code, Some(128));
+        assert!(err.starts_with("fatal: not a git repository"), "{err}");
     }
 }
