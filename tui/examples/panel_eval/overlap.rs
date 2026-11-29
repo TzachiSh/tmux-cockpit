@@ -5,7 +5,7 @@
 //! case's text, so whoever edits the prompt stays blind to the held-out cases.
 //! Verdicts are cached by (line hash, request hash, model, question hash).
 
-use super::{claude_command, fnv, unwrap_json};
+use super::fnv;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -193,37 +193,13 @@ fn ask_all(claude: &str, model: &str, pairs: &[(&str, &str)], todo: &[usize], jo
     out.into_iter().map(|r| r.expect("every pair asked")).collect()
 }
 
-/// One judge call. Its errors name what went wrong and never carry the
-/// judge's answer, which may quote the request.
+/// One judge call ([`super::judge::ask_quiet`]), its answer read as yes or no.
+/// Its errors name what went wrong and never carry the judge's answer, which may
+/// quote the request.
 fn ask(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> Asked {
-    use std::process::Stdio;
-    if let Err(e) = std::fs::create_dir(cwd) {
-        return (Err(format!("{}: {e}", cwd.display())), None);
-    }
-    let mut c = claude_command(claude.as_ref(), super::judge::argv(model, system), true);
-    // stderr is dropped: a claude may echo its input there
-    c.current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    let child = c.spawn().and_then(|mut ch| {
-        // a claude that exits without reading still gets waited for
-        let _ = ch.stdin.take().expect("piped").write_all(input.as_bytes());
-        ch.wait_with_output()
-    });
-    let _ = std::fs::remove_dir_all(cwd);
-    let o = match child {
-        Ok(o) => o,
-        Err(e) => return (Err(format!("{claude}: {e}")), None),
-    };
-    match unwrap_json(&String::from_utf8_lossy(&o.stdout)) {
-        Ok((answer, u)) if o.status.success() => {
-            let v = super::purpose::parse_answer(&answer).map_err(|_| "an answer that is not yes or no".to_string());
-            (v, u.cost_usd)
-        }
-        Ok((_, u)) => (Err(format!("claude {}", o.status)), u.cost_usd),
-        Err(_) => (Err("an error result".into()), None),
-    }
+    let (answer, usd) = super::judge::ask_quiet(claude, model, input, system, cwd);
+    let v = answer.and_then(|a| super::purpose::parse_answer(&a).map_err(|_| "an answer that is not yes or no".to_string()));
+    (v, usd)
 }
 
 #[cfg(test)]
