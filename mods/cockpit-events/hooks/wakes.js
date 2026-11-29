@@ -7,7 +7,8 @@
 // the person types sets it back to 0, and a wake that finds no count is taken.
 import { sessionHex } from './map.js'
 
-const LIMIT = 3
+// send.js names it in the tool's description.
+export const LIMIT = 3
 // The words a taken wake is logged with (session.receive's `consumed`).
 const limitText = n => `woken ${n} times since its person last typed (limit ${LIMIT})`
 const NO_COUNT = 'the session keeps no wake count'
@@ -15,15 +16,16 @@ const NOT_A_COUNT = 'the wake count in the store is not a count'
 const UNREAD = 'the wake count could not be read'
 
 // The session's key: wakes/ and its id as 32 hex digits, the form `cockpit-tui msg who` prints.
-const wakeKey = id => 'wakes/' + sessionHex(id)
+// send.js reads a receiver's count by it.
+export const wakeKey = id => 'wakes/' + sessionHex(id)
 
 // A claimed delivery is a wake when it is for the main conversation (no agentId) and did not
 // come through the agent-team mailbox, whose origin names a teammate.
 const counted = e => e.agentId === undefined && !('teammate' in e.origin)
 
 // Why a wake is taken at the count the store holds, or null when it may pass: no count, a value
-// that is no count, or a count at LIMIT.
-const judge = n => {
+// that is no count, or a count at LIMIT. send.js refuses a send for the same reason.
+export const judge = n => {
   if (n === undefined) return NO_COUNT
   if (!Number.isInteger(n) || n < 0) return NOT_A_COUNT
   if (n >= LIMIT) return limitText(n)
@@ -59,16 +61,6 @@ export const wakes = on => {
     void inTurn(() => reset($)).catch(() => {})
     return next(e)
   })
-  // The session starts: its count starts at 0 (#1583). session.start "Fires once per process for
-  // each loaded plugin, before the first prompt, then once per fresh load of one (never `/clear`)"
-  // (API types), so a reload finds the count there and keeps it. The write joins the queue, so a
-  // wake that comes as the session starts finds the 0. The queue's catch takes the write's failure,
-  // and nothing waits for it: a store that cannot be written leaves the session with no count, so
-  // its wakes are taken, and never holds its start.
-  on('session.start', async ($, e, next) => {
-    void inTurn(async () => start($, await $.session.id()))
-    return next(e)
-  })
   // A /clear, a /resume or a /branch goes on under a new id, and no session.start fires for it: its
   // count starts here, through the queue as the session's does, and nothing waits for it. Where
   // Claude Code's built-in guard loads, this hook never runs, and that session keeps no count
@@ -87,6 +79,19 @@ export const wakes = on => {
     await inTurn(() => $.store.delete(wakeKey(e.sessionId)))
     return next(e)
   })
+}
+
+// The session starts: its count starts at 0 (#1583). register.js's one session.start hook calls
+// this: a second such hook with no matcher is refused at load, "a repeat throws" (API types, On).
+// session.start "Fires once per process for each loaded plugin, before the first prompt, then once
+// per fresh load of one (never `/clear`)" (API types), so a reload finds the count there and keeps
+// it. The write joins the queue, so a wake that comes as the session starts finds the 0. The
+// queue's catch takes the write's failure, and the caller does not wait for it: a store that
+// cannot be written leaves the session with no count, so its wakes are taken, and never holds its
+// start.
+// A function declaration: past an import the loader follows $ only into one.
+export function countAtStart($) {
+  return inTurn(async () => start($, await $.session.id()))
 }
 
 // Takes the wake judge gives a reason for, and counts it only once it is queued: a delivery a

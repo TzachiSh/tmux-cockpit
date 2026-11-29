@@ -1791,6 +1791,44 @@ is "msg who with no TMUX is refused and lists nothing" \
 unset -f ms ms_pane
 fi
 
+echo "== scripts/cockpit-msg, the send tool's launcher, runs the board's msg at TUI_MIN (#1583) =="
+# No tmux. A stub board by full path, in the block's own folder, answers --version with CM_V. Any
+# other run writes each argument it got, in brackets, to $CM/argv, one line on stdout and one on
+# stderr, and exits CM_RC. The launcher runs msg only on a board that runs and meets TUI_MIN
+# (tui_check in lib/tui.sh), and refuses any other with one line on stderr and exit 1: lib/tui.sh's
+# TUI_STALE_MSG, or its remedy for a board that does not run.
+CM=$(mktmpd)
+cat > "$CM/tui" <<'STUB'
+#!/bin/sh
+[ "$1" = --version ] && { echo "cockpit-tui $CM_V"; exit 0; }
+printf '[%s]' "$@" > "$CM/argv"
+echo "board out"; echo "board err" >&2
+exit "$CM_RC"
+STUB
+chmod +x "$CM/tui"
+cm() {                        # <version> <rc> <args...> -> "<rc>|<stdout>|<stderr>|<argv log>"
+    local o rc
+    rm -f "$CM/argv"
+    o=$(env CM="$CM" CM_V="$1" CM_RC="$2" COCKPIT_TUI_BIN="${CM_BIN:-$CM/tui}" \
+        "$DIR/scripts/cockpit-msg" "${@:3}" 2>"$CM/err" </dev/null); rc=$?
+    printf '%s|%s|%s|%s' "$rc" "$o" "$(cat "$CM/err")" "$(cat "$CM/argv" 2>/dev/null)"
+}
+is "cockpit-msg runs the board's msg with its arguments as given" \
+    "0|board out|board err|[msg][send][--session][a b][it's]" \
+    "$(cm 99.0.0 0 send --session 'a b' "it's")"
+cm_who='board out|board err|[msg][who]'
+is "cockpit-msg passes the board's stdout, stderr and exit code through" \
+    "0|$cm_who 1|$cm_who 2|$cm_who" \
+    "$(cm 99.0.0 0 who) $(cm 99.0.0 1 who) $(cm 99.0.0 2 who)"
+cm_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+is "cockpit-msg refuses a board below TUI_MIN with one line and runs no msg" \
+    "1||cockpit-msg: $cm_stale|" \
+    "$(cm 0.0.1 0 who)"
+is "cockpit-msg refuses a missing board with one line and runs no msg" \
+    "1||cockpit-msg: no cockpit-tui runs at $CM/none: ${cm_stale#*: }|" \
+    "$(CM_BIN="$CM/none" cm 99.0.0 0 who)"
+unset -f cm; unset CM cm_stale cm_who
+
 echo "== the shipped config against a real agent pane =="
 tp="$PANE"; [ "$HAVE_TMUX" = 1 ] || tp=""
 if [ -n "$tp" ]; then
@@ -5618,10 +5656,10 @@ else
             read -r rlk_n _
             case $rlk_n in 0|1|2) echo doctor ;; *) echo "exit $rlk_n" ;; esac; })"
 fi
-# Every site, listed by file: a new one means a line here, never only a new total. 26 sites
-# in 20 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
-# #1330 added cockpit-event. #315 moved agent-state's Stop read, and its site, into
-# lib/hook.sh, which finds bound.sh from its own path.
+# Every site, listed by file: a new one means a line here, never only a new total. 27 sites
+# in 21 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
+# #1330 added cockpit-event, and #1583 cockpit-msg. #315 moved agent-state's Stop read, and its
+# site, into lib/hook.sh, which finds bound.sh from its own path.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
@@ -5630,6 +5668,7 @@ scripts/agent-poll:1
 scripts/agent-state:5
 scripts/cockpit-board:1
 scripts/cockpit-event:1
+scripts/cockpit-msg:1
 scripts/cockpit-panel:1
 scripts/review-gate:1
 scripts/tm:2
@@ -5642,7 +5681,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 26 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 27 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
