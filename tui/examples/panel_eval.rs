@@ -35,7 +35,7 @@
 //!
 //! The cases are evals/panel/cases.txt and, beside it, the held-out file
 //! evals/panel/holdout-blind.txt (#783), where every held-out write case lives
-//! since #834 (the Explain cases have their own, below), and which tuning
+//! since #834 (the Explain cases have their own files, below), and which tuning
 //! sessions do not open:
 //! every case in it says `holdout: yes`, none shares an id with cases.txt, and
 //! it may hold none. `--check` prints each file with its count; `--cases FILE`
@@ -44,12 +44,15 @@
 //! A case with `explore: <fixture>` (evals/panel/explore.txt, #416) runs on a
 //! temp copy of `evals/panel/fixtures/<fixture>` as the pane's folder, through
 //! the panel's explore-first call; `--no-explore` runs it as a text call instead.
+//! An Explain case's `explore:` names a folder under `evals/explain/fixtures/`
+//! instead, copied into its staged repo (#1646).
 //!
 //! A case with `flow: explain` (#1405) is the panel's Explain: its request is the
 //! user's question, sent as Explain sends it, and its reply is read by Explain's
 //! parser. `--judge` and `--router-prompt` refuse a run that holds one. The
-//! Explain cases are evals/explain/holdout-blind.txt, all held out, which a run
-//! reads with `--cases`. An Explain case's `--- changes` section is the
+//! Explain cases are evals/explain/holdout-blind.txt and
+//! evals/explain-changes/holdout-blind.txt (#1638), all held out, which a run
+//! reads one at a time with `--cases`. An Explain case's `--- changes` section is the
 //! what-changed list its App carries (#1613), and its row says whether the answer
 //! cites only that list.
 //!
@@ -476,7 +479,6 @@ fn parse_some(text: &str, quiet: bool) -> Result<Vec<Case>, String> {
         let write_only = [
             ("out", given("out")),
             ("out_is", given("out_is")),
-            ("explore", given("explore")),
             ("repo", !c.repo.is_empty()),
             ("refs", !c.refs.is_empty()),
             ("conversation", !c.turns.is_empty()),
@@ -2452,7 +2454,9 @@ fn stage(cases: &[Case]) -> Result<Option<PathBuf>, String> {
 /// The fixtures the `explore:` cases name, copied from `roots` to a fresh temp dir of
 /// the rig's own, so a model reading around finds nothing of this repo's; the files
 /// of each case's refs (#365 child 5), which the basket needs to exist; and each
-/// Explain case's empty repo (#1644). An Explain case whose path has a `..`
+/// Explain case's repo (#1644), with its fixture from `roots.explain` when it names
+/// one (#1646). A write case's fixture is copied once and shared, an Explain case's
+/// into its own repo only. An Explain case whose path has a `..`
 /// folder is refused before anything is made (#1652): its folder repeats the
 /// path's folders, so a `..` would climb out of it. The error names the case,
 /// never the path.
@@ -2461,7 +2465,11 @@ fn stage_from(cases: &[Case], roots: &Roots) -> Result<Option<PathBuf>, String> 
     if let Some(c) = cases.iter().find(climbs) {
         return Err(format!("case {}: its path has a .. folder; refused", c.id));
     }
-    let names: Vec<&str> = cases.iter().filter_map(|c| c.explore.as_deref()).collect();
+    let names: Vec<&str> = cases
+        .iter()
+        .filter(|c| c.flow == CaseFlow::Write)
+        .filter_map(|c| c.explore.as_deref())
+        .collect();
     let explain = cases.iter().any(|c| c.flow == CaseFlow::Explain);
     if names.is_empty() && !explain && cases.iter().all(|c| c.refs.is_empty()) {
         return Ok(None);
@@ -2482,13 +2490,28 @@ fn stage_from(cases: &[Case], roots: &Roots) -> Result<Option<PathBuf>, String> 
         stage_refs(c, Path::new(&pane_path(c, Some(&dir))))?;
     }
     for c in cases.iter().filter(|c| c.flow == CaseFlow::Explain) {
-        empty_repo(c, Path::new(&pane_path(c, Some(&dir))))?;
+        let repo = pane_path(c, Some(&dir));
+        if let Some(f) = &c.explore {
+            stage_fixture(c, &roots.explain.join(f), Path::new(&repo))?;
+        }
+        empty_repo(c, Path::new(&repo))?;
     }
     Ok(kept.0.take())
 }
 
-/// An Explain case's folder (#1644): an empty git repo, its own toplevel, so a
-/// call that reads the pane's repo reaches nothing above it. git runs with no
+/// An Explain case's fixture (#1646): `from` copied as the folder `to`, before its
+/// repo is made there. `from` is one folder name under the Explain fixtures folder,
+/// as the parser allows, and `to` the case's own folder under the stage. An error
+/// names the case, never the fixture or the folder, both case text when it is held out.
+fn stage_fixture(c: &Case, from: &Path, to: &Path) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("case {}: its fixture could not be staged: {}", c.id, e.kind());
+    std::fs::create_dir_all(to.parent().unwrap_or(to)).map_err(fail)?;
+    copy_tree(from, to).map_err(fail)
+}
+
+/// An Explain case's folder (#1644): a git repo with no commit, its own toplevel, so
+/// a call that reads the pane's repo reaches nothing above it. Its fixture's files,
+/// when it has one, stay untracked (#1646). git runs with no
 /// global or system config and none of the variables that could point it
 /// elsewhere ([`REDIRECT`]). An error names the case, never the folder, whose
 /// name is the case's path.
@@ -2558,21 +2581,22 @@ fn ref_kind(e: &RefError) -> String {
     }
 }
 
-/// The pane's folder for case `c`: its fixture copy when it explores; for an
-/// Explain case, a folder of its own under the stage that ends in its window's
-/// path, each of the path's folder names in order (#1652), so the work folder its
-/// request names keeps the path's form and the call reads nothing of the runner's
-/// (#1644); for a case with refs, a folder of its own under the stage, named as
-/// its window's path ends, so the refs are files; else the window's path as written.
+/// The pane's folder for case `c`: for an Explain case, a folder of its own under the
+/// stage that ends in its window's path, each of the path's folder names in order
+/// (#1652), so the work folder its request names keeps the path's form and the call
+/// reads nothing of the runner's (#1644), and its fixture, when it names one, is in
+/// that folder (#1646); a write case's fixture copy when it explores; for a case with
+/// refs, a folder of its own under the stage, named as its window's path ends, so the
+/// refs are files; else the window's path as written.
 fn pane_path(c: &Case, staged: Option<&Path>) -> String {
     match (&c.explore, staged) {
-        (Some(f), Some(d)) => d.join(f).display().to_string(),
-        (None, Some(d)) if c.flow == CaseFlow::Explain => {
+        (_, Some(d)) if c.flow == CaseFlow::Explain => {
             let mut dir = d.join(format!("case-{}", c.id));
             // stage() refused a `..`; the root and a `.` name no folder
             dir.extend(Path::new(&c.path).components().filter(|p| matches!(p, Component::Normal(_))));
             dir.display().to_string()
         }
+        (Some(f), Some(d)) => d.join(f).display().to_string(),
         (None, Some(d)) if !c.refs.is_empty() => {
             let name = Path::new(&c.path)
                 .file_name()
