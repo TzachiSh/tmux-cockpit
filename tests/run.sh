@@ -1767,11 +1767,13 @@ is "msg send says tmux failed when TMUX names a socket with no server" \
     "$(MS_TMUX="$MS/none,0,0" ms "$MSA" send --session "$MSHA" "$MSHB" sum body)"
 # who: B's folder is declared in a repo on who-branch, and A's is the block's folder, in no repo
 # under the ceiling. N publishes no session and U no lower-case one, so neither is listed.
+# GIT_DIR names B's repo: who's git drops it (#475), so A's folder still reads as in no repo.
 git init -q "$MS/repo" && git -C "$MS/repo" symbolic-ref HEAD refs/heads/who-branch
 "$TMUX_REAL" -L "$MSS" set -p -t "$MSB" @cockpit_dir "$MS/repo"
+msls=$(GIT_DIR="$MS/repo/.git" GIT_CEILING_DIRECTORIES=${MS%/*} ms "$MSA" who)
 is "msg who lists each session a pane publishes with its branch and work folder" \
     "$(printf '0||%s\t(no repo)\t%s\n%s\twho-branch\t%s\n.' "$MSHA" "$MS" "$MSHB" "$MS/repo")" \
-    "$(GIT_CEILING_DIRECTORIES=${MS%/*} ms "$MSA" who)|$(cat "$MS/o"; printf .)"
+    "$msls|$(cat "$MS/o"; printf .)"
 mswho=$(cd "$MS" && env -u TMUX TMUX_PANE="$MSA" timeout 20 "$COCKPIT_TUI_BIN" msg who \
     </dev/null 2>&1 >"$MS/o"); msrc=$?
 is "msg who with no TMUX is refused and lists nothing" \

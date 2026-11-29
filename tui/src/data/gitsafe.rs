@@ -5,6 +5,7 @@ use std::fs::{DirBuilder, File};
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Once;
@@ -114,8 +115,10 @@ fn command<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, a
     c
 }
 
-/// What a read that says why it failed returns: stdout when git exits 0, else git's exit code
-/// and its stderr, or `None` and the error for a git that did not start or was killed.
+/// What a read that says why it failed returns. `Ok` is the stdout of a git that exited 0.
+/// `Err((Some(code), stderr))` is a git that exited with `code`. `Err((None, why))` is a git that
+/// did not exit by itself: `why` is the error of one that could not start, or names the signal
+/// that ended it.
 pub(crate) type Said = Result<String, (Option<i32>, String)>;
 
 /// `args` in `dir` as every read here runs them ([`command`]), with git's own words when it
@@ -130,9 +133,11 @@ fn said(mut c: Command) -> Said {
     let o = c.env("LC_ALL", "C").output().map_err(|e| (None, e.to_string()))?;
     let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
     if o.status.success() {
-        Ok(text(o.stdout))
-    } else {
-        Err((o.status.code(), text(o.stderr)))
+        return Ok(text(o.stdout));
+    }
+    match o.status.code() {
+        Some(code) => Err((Some(code), text(o.stderr))),
+        None => Err((None, format!("git was killed by signal {}", o.status.signal().unwrap_or_default()))),
     }
 }
 
@@ -772,6 +777,11 @@ mod tests {
         // a detached HEAD: exit 1, and nothing said
         r.git(&["checkout", "-q", "--detach"]);
         assert_eq!(git_said(&dir, &BRANCH), Err((Some(1), String::new())));
+        // a trace variable writes on stderr, and the exit code still says detached
+        let mut c = command(&dir, &[], None, &BRANCH);
+        c.env("GIT_TRACE", "1");
+        let (code, err) = said(c).unwrap_err();
+        assert!(code == Some(1) && !err.is_empty(), "{code:?} {err}");
         r.git(&["symbolic-ref", "HEAD", "refs/heads/who-x"]);
         assert_eq!(git_said(&dir, &BRANCH), Ok("who-x\n".into()));
     }
@@ -798,5 +808,14 @@ mod tests {
         let (code, err) = said(c).unwrap_err();
         assert_eq!(code, Some(128));
         assert!(err.starts_with("fatal: not a git repository"), "{err}");
+    }
+
+    #[test]
+    fn said_names_the_signal_that_ended_git_and_the_error_of_one_that_cannot_start() {
+        let mut killed = Command::new("sh");
+        killed.args(["-c", "kill -KILL $$"]);
+        assert_eq!(said(killed), Err((None, "git was killed by signal 9".into())));
+        let gone = std::io::Error::from_raw_os_error(libc::ENOENT).to_string();
+        assert_eq!(said(Command::new("/nonexistent/git")), Err((None, gone)));
     }
 }

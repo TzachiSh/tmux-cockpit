@@ -774,13 +774,18 @@ publishes. `$TMUX_PANE` must be in that list. The folder is the pane's work fold
 rule (`data::workdir::choose`, #1343) on the fields of that one read. For an agent pane with no
 `@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
 reads the server's `@cockpit_agents_glob`. A row that a newline in a field cuts short is no pane,
-here as on the board (#1374). The branch is what `git symbolic-ref --short HEAD` prints in the
-folder, git run in C and without `GIT_DIR` or the other variables that point it at another
-repository (#673). A detached HEAD prints `(no branch)` and a folder in no repository `(no repo)`.
-A folder that is not an absolute path to a directory prints `(no folder)`, and git does not run
-there. A ref name holds no space, so no branch prints as one of the three. Any other git failure is
-a refusal with the first line git wrote. A tab in a field prints as a space, and a newline, control
-or bidi character is dropped. The list is printed once every line is known: a refusal prints none.
+here as on the board (#1374). The branch is what `git symbolic-ref --quiet --short HEAD` prints in
+the folder, git run in C and without `GIT_DIR` or the other variables that point it at another
+repository (#475, #683). A detached HEAD, git's exit 1, prints `(no branch)`. A folder in no
+repository, exit 128 with a line that opens with `fatal: not a git repository`, prints `(no repo)`.
+The exit code decides, so a trace variable that writes on stderr changes neither. A folder that is
+not an absolute path to a directory prints `(no folder)`, and git does not run there. A ref name
+holds no space, so no branch prints as one of the three. Any other git failure is a refusal with
+the first line git wrote, or its exit code when that line is empty, or the signal that ended it. A
+tab in a field prints as a space, and a newline, control or bidi character is dropped. The list is
+written once every line is known, so a refusal before that write prints none of it. A write that
+fails partway, on a full disk say, can leave part of the list out, and exits 1 with
+`cannot print the list`.
 
 Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <reason>`. The line
 never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it

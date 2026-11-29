@@ -160,8 +160,8 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
 }
 
 /// The sessions that can receive: a [`who_line`] for each pane that publishes a session, all
-/// off one list of the panes, in its order. The list is printed whole once every line is known,
-/// so a refusal prints none of it.
+/// off one list of the panes, in its order. The list is written once every line is known, so a
+/// refusal before that write prints none of it.
 fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
     let panes = w.panes();
@@ -184,15 +184,23 @@ fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     said.map_err(|e| format!("cannot print the list: {e}"))
 }
 
-/// The branch `dir` is on, from git's answer to [`BRANCH`]: [`DETACHED`] for a HEAD on no
-/// branch, [`NO_REPO`] for a folder in no repository. Any other failure is a refusal with the
-/// first line git wrote.
+/// The branch `dir` is on, from git's answer to [`BRANCH`]. The exit code decides, so a trace
+/// variable that writes on stderr changes no answer. git-symbolic-ref(1) says of --quiet: "Do not
+/// issue an error message if the `<name>` is not a symbolic ref but a detached HEAD; instead exit
+/// with non-zero status silently". That status is 1 (builtin/symbolic-ref.c, and
+/// gitsafe's git_said test on real git), and git's fatal errors exit 128. So exit 1 is
+/// [`DETACHED`], and exit 128 with a line that opens with [`NOT_A_REPO`] is [`NO_REPO`]. Any
+/// other failure is a refusal with git's first line, or with its exit code when that line is empty.
 fn branch_of(dir: &str, said: Said) -> Result<String, String> {
     let why = match said {
         Ok(out) => return Ok(out.strip_suffix('\n').unwrap_or(&out).to_string()),
-        Err((Some(1), err)) if err.is_empty() => return Ok(DETACHED.into()),
-        Err((_, err)) if err.starts_with(NOT_A_REPO) => return Ok(NO_REPO.into()),
-        Err((_, err)) => err.lines().next().unwrap_or_default().to_string(),
+        Err((Some(1), _)) => return Ok(DETACHED.into()),
+        Err((Some(128), err)) if err.lines().any(|l| l.starts_with(NOT_A_REPO)) => return Ok(NO_REPO.into()),
+        Err((Some(code), err)) => {
+            let first = err.lines().next().filter(|l| !l.is_empty());
+            first.map_or_else(|| format!("git exited {code}"), str::to_string)
+        }
+        Err((None, why)) => why,
     };
     let clean = crate::pick::clean;
     Err(format!("cannot read the branch of {}: {}", clean(dir), clean(&why)))
@@ -1661,17 +1669,28 @@ mod tests {
         assert_eq!(of(Ok("main\n".into())), Ok("main".into()));
         assert_eq!(of(Ok("feat/x".into())), Ok("feat/x".into()));
         assert_eq!(of(Err((Some(1), String::new()))), Ok("(no branch)".into()));
+        // a trace variable writes on stderr, and the exit code still decides
+        let trace = "12:00:00.000000 git.c:463               trace: built-in: git symbolic-ref\n";
+        assert_eq!(of(Err((Some(1), trace.into()))), Ok("(no branch)".into()));
         let not_repo = "fatal: not a git repository (or any of the parent directories): .git\n";
         assert_eq!(of(Err((Some(128), not_repo.into()))), Ok("(no repo)".into()));
         let mount = "fatal: not a git repository (or any parent up to mount point /mnt)\nStopping at \
                      filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n";
         assert_eq!(of(Err((Some(128), mount.into()))), Ok("(no repo)".into()));
+        let traced = format!("{trace}{not_repo}");
+        assert_eq!(of(Err((Some(128), traced))), Ok("(no repo)".into()));
         let refused = |why: &str| Err(format!("cannot read the branch of /r: {why}"));
-        let says: Said = Err((Some(1), "error: x\n".into()));
-        assert_eq!(of(says), refused("error: x"), "an exit 1 that says why");
-        assert_eq!(of(Err((Some(128), String::new()))), refused(""));
-        let late: Said = Err((Some(128), "warning: w\nfatal: not a git repository\n".into()));
-        assert_eq!(of(late), refused("warning: w"), "the words open the answer");
+        let first = not_repo.trim_end();
+        assert_eq!(of(Err((Some(2), not_repo.into()))), refused(first), "no fatal error");
+        let other: Said = Err((Some(128), "warning: w\nfatal: detected dubious ownership\n".into()));
+        assert_eq!(of(other), refused("warning: w"), "other words: git's first line");
+        let inside: Said = Err((Some(128), " fatal: not a git repository\n".into()));
+        assert_eq!(of(inside), refused(" fatal: not a git repository"), "the words open a line");
+        // an empty first line names the exit code, and said names a signal
+        assert_eq!(of(Err((Some(128), String::new()))), refused("git exited 128"));
+        assert_eq!(of(Err((Some(128), "\nfatal: x\n".into()))), refused("git exited 128"));
+        let killed = "git was killed by signal 9";
+        assert_eq!(of(Err((None, killed.into()))), refused(killed));
         let spawn = "No such file or directory (os error 2)";
         assert_eq!(of(Err((None, spawn.into()))), refused(spawn));
         // the folder and git's line are cleaned, so the refusal stays one line
