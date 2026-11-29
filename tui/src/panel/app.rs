@@ -6,7 +6,7 @@ use super::envelope::{ChangesPart, Envelope, Flow, OutType, RefItem, Role, Turn,
 use super::look::Looks;
 use super::parse::{self, Opt, Query, Reply, Step};
 use super::prompts::{self, Ctx};
-use super::request::{Call, Fail, Profile, Request, read_dir_ok};
+use super::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
 use super::route::{Route, route};
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
@@ -41,11 +41,27 @@ pub const TAP_GUARD_MS: u64 = 300;
 /// A resumed panel's first view: the close, the paste and the reopen fit inside
 /// a slow double tap, and the reopened Steps put a button under the same finger.
 pub const RESUME_GUARD_MS: u64 = 800;
-/// An explore-first write's caps (#416), and a local Explain's (#1647): the prompt and a few
-/// reads on sonnet fit, and more reading than that is the agent's task, so the call ends
-/// rather than keeps the user.
+/// An explore-first write's caps (#416), and a local Explain's at medium effort (#1647,
+/// #1666): the prompt and a few reads on sonnet fit, and more reading than that is the
+/// agent's task, so the call ends rather than keeps the user.
 pub const EXPLORE_BUDGET_USD: f64 = 0.15;
 pub const EXPLORE_TIMEOUT: Duration = Duration::from_secs(90);
+/// A local Explain's caps at high effort and up (#1666): the owner's caps for one ask (D7),
+/// the largest any panel call that reads has. A higher effort thinks more per read, and
+/// reading more is why it is picked.
+pub const EXPLAIN_DEEP_BUDGET_USD: f64 = 0.50;
+pub const EXPLAIN_DEEP_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// What a local Explain may spend reading the pane's folder at effort `e`, or None for
+/// the text call with the plain prompt (#1666). The effort alone decides: which question
+/// was asked, a quick one or typed words, does not.
+fn explain_caps(e: Effort) -> Option<(f64, Duration)> {
+    match e {
+        Effort::Low => None,
+        Effort::Medium => Some((EXPLORE_BUDGET_USD, EXPLORE_TIMEOUT)),
+        Effort::High | Effort::XHigh | Effort::Max => Some((EXPLAIN_DEEP_BUDGET_USD, EXPLAIN_DEEP_TIMEOUT)),
+    }
+}
 /// The longest panel key the ^Z help names (#1121). tmux 3.8's `key_string` for a
 /// keyboard key with all three modifiers tops out at 13 bytes (`C-M-S-KPEnter`). Mouse
 /// names past 16 bytes get the generic words; `DoubleClick1Pane`, 16, is drawn.
@@ -277,6 +293,9 @@ pub struct App {
     local: bool,
     /// [`App::explore_dir`]'s answer, worked out once: Busy asks it every frame.
     explore_root: std::cell::OnceCell<Result<PathBuf, String>>,
+    /// The panel's effort, as its calls get it ([`Effort::from_env`]): it picks what a
+    /// local Explain reads (#1666).
+    effort: Effort,
     pub run: Option<Run>,
     /// Set by a transition, cleared by [`App::launch`], which owns the fork.
     pub pending: bool,
@@ -394,6 +413,7 @@ impl App {
             explore: false,
             local,
             explore_root: std::cell::OnceCell::new(),
+            effort: Effort::from_env(),
             run: None,
             pending: false,
             req: None,
@@ -1187,30 +1207,40 @@ impl App {
         root.clone()
     }
 
-    /// A call that reads the pane's folder: a write with the toggle on, or an Explain
-    /// (#1647), which needs no toggle, in a window local when the panel opened. Fix never reads.
-    pub fn explores(&self, flow: &Flow) -> bool {
-        let wants = match flow {
-            Flow::Write { .. } => self.explore,
-            Flow::Explain => true,
-            _ => false,
-        };
-        wants && self.explore_dir().is_ok()
+    /// What a call for `flow` may spend reading the pane's folder, or None when it reads
+    /// none: a write with the toggle on, under the explore caps; an Explain, which needs no
+    /// toggle, by the panel's effort (#1647, #1666). Fix never reads.
+    fn read_caps(&self, flow: &Flow) -> Option<(f64, Duration)> {
+        match flow {
+            Flow::Write { .. } => self.explore.then_some((EXPLORE_BUDGET_USD, EXPLORE_TIMEOUT)),
+            Flow::Explain => explain_caps(self.effort),
+            _ => None,
+        }
     }
 
-    /// What the call for `flow` may use: [`Profile::TEXT`], or for an exploring
-    /// write or Explain a read-only one on the pane's folder under the explore caps, per
-    /// call; the viewer's ask reads its repo and the web under the owner's caps (#365 D7).
+    /// A call that reads the pane's folder: one [`App::read_caps`] gives caps to, in a
+    /// window local when the panel opened.
+    pub fn explores(&self, flow: &Flow) -> bool {
+        self.read_caps(flow).is_some() && self.explore_dir().is_ok()
+    }
+
+    /// What the call for `flow` may use: [`Profile::TEXT`], or for a call that explores a
+    /// read-only one on the pane's folder under its [`App::read_caps`], per call; the
+    /// viewer's ask reads its repo and the web under the owner's caps (#365 D7).
     pub fn profile_for(&self, flow: &Flow) -> Profile {
         use super::ask::{BUDGET_USD, TIMEOUT};
-        match (flow, self.explores(flow).then(|| self.explore_dir())) {
+        match (flow, self.read_caps(flow)) {
             (Flow::Ask(a), _) => Profile::read_only(a.repo.clone(), true, BUDGET_USD, TIMEOUT),
-            (_, Some(Ok(d))) => Profile::read_only(d, false, EXPLORE_BUDGET_USD, EXPLORE_TIMEOUT),
+            (_, Some((budget, timeout))) => match self.explore_dir() {
+                Ok(d) => Profile::read_only(d, false, budget, timeout),
+                Err(_) => Profile::TEXT,
+            },
             _ => Profile::TEXT,
         }
     }
 
-    /// [`hint`], but for an exploring call's own caps, which no setting raises: a write's
+    /// [`hint`], but for an exploring call's own caps: a write's are fixed, an Explain's move
+    /// only with the effort (#1666), and `COCKPIT_PANEL_TIMEOUT` raises neither. A write's
     /// esc leads back to the draft from any view a call starts on, and ^R is there; an
     /// Explain has no toggle, so its hint offers r alone.
     fn fail_hint(&self, f: &Fail) -> Option<String> {

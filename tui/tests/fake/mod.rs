@@ -108,11 +108,12 @@ pub const NO_HOME: &str = "/sys/absent-948";
 /// restored. A prompt override under the developer's own config folder and
 /// their HOME changed what a write sends (#948), an exported
 /// COCKPIT_PANEL_MODEL changed the model and the frames that name it (#953),
-/// and other binaries read the same three (#957). Each binary is a process of
-/// its own, so each calls this from the helper its tests reach the product
-/// through. A test that reaches the product without that helper, or reads one
-/// of the three itself, calls this first. Not for a binary whose tests set one
-/// of the three and put the old value back: a guard taken before the first
+/// other binaries read the same three (#957), and an exported
+/// COCKPIT_PANEL_EFFORT changes what a local Explain reads (#1666). Each binary
+/// is a process of its own, so each calls this from the helper its tests reach
+/// the product through. A test that reaches the product without that helper, or
+/// reads one of the four itself, calls this first. Not for a binary whose tests
+/// set one of the four and put the old value back: a guard taken before the first
 /// call would put the developer's value back after it. A crate that loads this
 /// module and takes no fixed environment leaves these unused, hence the allows.
 /// Writes under [`env_lock`]'s lock, which it takes after its check, so a caller
@@ -139,16 +140,17 @@ pub fn fixed_env() {
             set_var(&held, "HOME", NO_HOME);
             set_var(&held, "XDG_CONFIG_HOME", NO_HOME);
             remove_var(&held, "COCKPIT_PANEL_MODEL");
+            remove_var(&held, "COCKPIT_PANEL_EFFORT");
         }
     });
 }
 
-/// What [`assert_fixed_env`] writes to stderr once its three checks held, for
+/// What [`assert_fixed_env`] writes to stderr once its four checks held, for
 /// [`fixed_env_in_a_child`].
 #[allow(dead_code)]
 pub const ENV_CHECKED: &str = "the-fixed-environment-held";
 
-/// The three values [`fixed_env`] leaves, then the [`ENV_CHECKED`] line. A
+/// The four values [`fixed_env`] leaves, then the [`ENV_CHECKED`] line. A
 /// binary's own test calls this right after the helper that calls `fixed_env`.
 #[allow(dead_code)]
 pub fn assert_fixed_env() {
@@ -156,10 +158,11 @@ pub fn assert_fixed_env() {
     assert_eq!(now("HOME").as_deref(), Some(NO_HOME));
     assert_eq!(now("XDG_CONFIG_HOME").as_deref(), Some(NO_HOME));
     assert_eq!(now("COCKPIT_PANEL_MODEL"), None);
+    assert_eq!(now("COCKPIT_PANEL_EFFORT"), None);
     eprintln!("{ENV_CHECKED}");
 }
 
-/// `test` of this binary, alone, in a process started with all three variables
+/// `test` of this binary, alone, in a process started with all four variables
 /// set to other values, with `more` as further arguments of the harness.
 #[allow(dead_code)]
 fn rerun(test: &str, more: &[&str]) -> std::process::Output {
@@ -169,6 +172,7 @@ fn rerun(test: &str, more: &[&str]) -> std::process::Output {
         .args(more)
         .envs(set)
         .env("COCKPIT_PANEL_MODEL", "opus")
+        .env("COCKPIT_PANEL_EFFORT", "low")
         .output()
         .unwrap()
 }
@@ -182,9 +186,9 @@ fn told(test: &str, out: &std::process::Output) -> String {
 }
 
 /// `test`, this binary's test that ends in [`assert_fixed_env`], in a process
-/// started with all three variables set. On a box that sets none of them, CI
-/// included, a COCKPIT_PANEL_MODEL left in place would pass that test: here it
-/// does not (#953). The exit status alone would pass a name that matches no
+/// started with all four variables set. On a box that sets none of them, CI
+/// included, a COCKPIT_PANEL_MODEL or COCKPIT_PANEL_EFFORT left in place would
+/// pass that test: here it does not (#953, #1666). The exit status alone would pass a name that matches no
 /// test, so the marker line is asked for too. A test must not pass its own
 /// name: its child would start a child of its own, without end.
 #[allow(dead_code)]
@@ -195,8 +199,8 @@ pub fn fixed_env_in_a_child(test: &str) {
     assert!(out.status.success() && held, "{}", told(test, &out));
 }
 
-/// `test`, a test of this binary that reads one of the three itself and so
-/// calls [`fixed_env`] before that read, in a process started with all three
+/// `test`, a test of this binary that reads one of the four itself and so
+/// calls [`fixed_env`] before that read, in a process started with all four
 /// set to other values. Run alone there, it compares what it read with what
 /// the product reads after the helper's call, and the two differ once its own
 /// call is gone. It writes no marker, so the line the harness prints for its

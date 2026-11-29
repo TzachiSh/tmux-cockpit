@@ -92,7 +92,7 @@ fn an_app_is_built_under_the_fixed_environment() {
     fake::assert_fixed_env();
 }
 
-/// The test above in a process started with all three variables set. On a box
+/// The test above in a process started with all four variables set. On a box
 /// that sets none of them, CI included, a COCKPIT_PANEL_MODEL left in place
 /// would pass that test: here it does not (#953).
 #[test]

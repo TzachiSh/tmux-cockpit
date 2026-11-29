@@ -86,6 +86,12 @@ impl Effort {
     pub fn read(word: &str) -> Effort {
         Effort::ALL.into_iter().find(|e| e.as_str() == word).unwrap_or_default()
     }
+
+    /// The panel's effort, from `COCKPIT_PANEL_EFFORT` (`@cockpit_panel_effort`): the one
+    /// read of it, for the call's `--effort` and for what a local Explain reads (#1666).
+    pub fn from_env() -> Effort {
+        Effort::read(&std::env::var("COCKPIT_PANEL_EFFORT").unwrap_or_default())
+    }
 }
 
 impl Call {
@@ -103,7 +109,7 @@ impl Call {
                 .unwrap_or_else(|| "claude".into()),
             timeout: Duration::from_secs(secs.unwrap_or(120)),
             dir: cache.map(|c| c.join("tmux-cockpit/panel")),
-            effort: Effort::read(&std::env::var("COCKPIT_PANEL_EFFORT").unwrap_or_default()),
+            effort: Effort::from_env(),
         }
     }
 }
