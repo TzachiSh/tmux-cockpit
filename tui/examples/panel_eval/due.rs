@@ -3,8 +3,8 @@
 //! lead lines only, so the sections the answer chose cannot steer it, and code then
 //! sets that beside the sections the answer holds ([`super::sections::found`]). The
 //! rule for each section is its own line of the template in `explain.txt`, read
-//! from the shipped prompt, so the judge never keeps a second copy of it. A measure:
-//! no case passes or fails by it.
+//! as the panel reads it, an override included, so the judge never keeps a second
+//! copy of it. A measure: no case passes or fails by it.
 use super::{fnv, judge, sections};
 use cockpit_tui::panel::prompts;
 
@@ -64,18 +64,19 @@ pub fn template_lines(template: &str, names: &[&str]) -> Result<Vec<String>, Str
         .collect()
 }
 
-/// The judge's system text: [`INTRO`], each of [`ASKED`] by name with its line of
-/// the shipped explain.txt template, then [`OUTRO`].
-pub fn system() -> Result<String, String> {
-    let lines = template_lines(prompts::EXPLAIN, &ASKED)?;
+/// The judge's system text over `template`, explain.txt's text: [`INTRO`], each of
+/// [`ASKED`] by name with its line of the template, then [`OUTRO`].
+pub fn system_from(template: &str) -> Result<String, String> {
+    let lines = template_lines(template, &ASKED)?;
     let parts: Vec<String> = ASKED.iter().zip(&lines).map(|(n, l)| format!("{n}: {l}")).collect();
     Ok(format!("{INTRO}\n\n{}\n\n{OUTRO}", parts.join("\n")))
 }
 
-/// The hash of [`system`]'s text, on each judged row: a reworded template line or
-/// question changes it. The error is [`system`]'s.
-pub fn hash() -> Result<String, String> {
-    system().map(|t| format!("{:016x}", fnv(&t)))
+/// [`system_from`] over explain.txt as the panel reads it ([`prompts::load`]): an
+/// override in the config folder wins over the shipped text, so the judge reads the
+/// template lines the panel was sent.
+pub fn system() -> Result<String, String> {
+    system_from(&prompts::load("explain", prompts::EXPLAIN).0)
 }
 
 /// What one due call reads: the panel's own input as it was sent, the answer's lead
@@ -149,25 +150,29 @@ pub type Asked = (Result<Vec<Due>, String>, Option<f64>);
 
 /// One quiet call for each of `inputs` ([`judge::ask_quiet`]), `jobs` at a time
 /// ([`judge::each`]), each in a folder of its own under a scratch dir; results in
-/// input order.
-pub fn ask_all(claude: &str, model: &str, inputs: &[Input], jobs: usize) -> Vec<Asked> {
-    let fail = |e: String| inputs.iter().map(|_| (Err(e.clone()), None)).collect();
+/// input order. With them the hash of the [`system`] text the calls read, for each
+/// judged row: a reworded template line or question changes it. With no text, the
+/// hash is `None` and every result is [`system`]'s error.
+pub fn ask_all(claude: &str, model: &str, inputs: &[Input], jobs: usize) -> (Option<String>, Vec<Asked>) {
+    let fail = |e: String| -> Vec<Asked> { inputs.iter().map(|_| (Err(e.clone()), None)).collect() };
     let text = match system() {
         Ok(t) => t,
-        Err(e) => return fail(e),
+        Err(e) => return (None, fail(e)),
     };
+    let hash = Some(format!("{:016x}", fnv(&text)));
     let root = match judge::Scratch::new() {
         Ok(r) => r,
-        Err(e) => return fail(e),
+        Err(e) => return (hash, fail(e)),
     };
     let system = root.0.join("sections-due.txt");
     if let Err(e) = std::fs::write(&system, text) {
-        return fail(format!("{}: {e}", system.display()));
+        return (hash, fail(format!("{}: {e}", system.display())));
     }
-    judge::each(inputs.len(), jobs, |i| {
+    let asked = judge::each(inputs.len(), jobs, |i| {
         let (answer, usd) = judge::ask_quiet(claude, model, &prompt(&inputs[i]), &system, &root.0.join(format!("d{i}")));
         (answer.and_then(|a| parse(&a, &inputs[i].asked)), usd)
-    })
+    });
+    (hash, asked)
 }
 
 #[cfg(test)]
@@ -176,10 +181,11 @@ mod tests {
 
     /// #935 W8: the judge's text takes each asked section's rule from explain.txt's
     /// own template line, found by how the line starts, and a template that lacks
-    /// one, or has it twice, is an error rather than a judge on no rule.
+    /// one, or has it twice, is an error rather than a judge on no rule. It reads
+    /// the shipped text here: [`system`] would read the caller's override.
     #[test]
     fn the_judge_text_takes_each_rule_from_the_template() {
-        let text = system().unwrap();
+        let text = system_from(prompts::EXPLAIN).unwrap();
         let starts: Vec<String> = ASKED.iter().map(|n| line_start(n).unwrap()).collect();
         let shipped: Vec<&str> = prompts::EXPLAIN
             .lines()

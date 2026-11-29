@@ -748,10 +748,12 @@ when the case sent a `--- changes` list with items; with none, that section is
 not due, and the lead is due on every answer. Each section's rule is its own
 numbered line of the template in `tui/prompts/explain.txt`, found by how the line
 starts (its heading in quotes, `The flow` or `The <prompt>`), so the judge keeps
-no copy of it. A template without one of those lines, or with one twice, is an
-error. The judge answers one `name: YES|NO` line per asked section; a missing,
-repeated or unknown name, another value or any other line gives no verdict, and
-no error quotes the answer. An asking reply is not judged. The row gains
+no copy of it. It reads that file as the panel does, so an override in
+`$XDG_CONFIG_HOME/tmux-cockpit/prompts/explain.txt` is the template it reads. A
+template without one of those lines, or with one twice, is an error. The judge
+answers one `name: YES|NO` line per asked section; a missing, repeated or unknown
+name, another value or any other line gives no verdict. An asking reply is not
+judged. The row gains
 `sections_due` (`{name: bool}`, null with no verdict), `sections_due_model`,
 `sections_due_cost_usd` and `sections_due_hash` (the hash of the question with
 its template lines, so a reworded line changes it); a held-out row keeps all
@@ -759,9 +761,12 @@ four. The run then prints, per section, how many answers it was due on, the
 share that held it then and the share that held it when it was not, then
 `sections right`, the share of answers whose sections all match what was due, in
 the template's order. Calls with no verdict are counted on a `sections errors`
-line and are in no rate. The cost joins the run's judge ledger row, and a run
-whose every judge call, rubric or due, gave no verdict exits with 1. It is a
-measure: `pass` stays the keyword checks'.
+line, and each distinct reason follows once on a `sections error` line with how
+many calls it stopped. No reason quotes the answer or the case. Those calls are
+in no rate. The cost joins the run's judge ledger row, and a run whose every
+judge call, rubric or due, gave no verdict exits with 1. It is a measure: `pass`
+stays the keyword checks'.
+
 `--calibrate FILE.jsonl` runs the judge on owner-labelled replies
 (`tui/evals/panel/owner-labels.jsonl`: one row a reply, with `verdict` pass or
 fail) and prints TPR (judge pass when the owner passed), TNR (judge fail when

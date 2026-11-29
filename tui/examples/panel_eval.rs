@@ -2182,30 +2182,36 @@ fn judge_rows(
             _ => None,
         })
         .unzip();
-    let asked = match due_in.is_empty() {
-        true => vec![],
+    let (due_hash, asked) = match due_in.is_empty() {
+        true => (None, vec![]),
         false => due::ask_all(&real, &o.judge_model, &due_in, o.jobs),
     };
-    let due_cost = due_apply(rows, &explains, &asked, &o.judge_model);
+    let due_cost = due_apply(rows, &explains, &asked, due_hash, &o.judge_model);
     if let Some(f) = log.as_mut() {
         for (row, _) in rows.iter() {
             let _ = writeln!(f, "{row}");
         }
     }
-    let failed = judged.iter().filter(|j| j.verdict.is_err()).count() + asked.iter().filter(|a| a.0.is_err()).count();
-    let calls = judged.len() + asked.len();
-    (calls > 0 && failed == calls, cost.iter().flatten().sum::<f64>() + due_cost)
+    let failed = judged.iter().map(|j| j.verdict.is_err()).chain(asked.iter().map(|a| a.0.is_err()));
+    (judge::every_failed(failed), cost.iter().flatten().sum::<f64>() + due_cost)
 }
 
 /// Puts the due judge's `asked[n]` on Explain row `explains[n]` (#935 W8):
 /// `sections_due` ({name: bool}, null for a call that gave no verdict), the judge's
-/// model, the call's cost and the question's hash. Then prints the due lines, the
-/// calls that gave no verdict and the cost; returns the dollars spent.
-fn due_apply(rows: &mut [(serde_json::Value, Judging)], explains: &[usize], asked: &[due::Asked], model: &str) -> f64 {
+/// model, the call's cost and `hash`, the question's ([`due::ask_all`]). Then prints
+/// the due lines, the calls that gave no verdict with each distinct reason once and
+/// how many calls it stopped, and the cost; returns the dollars spent. No reason
+/// quotes an answer or a case ([`due::parse`], [`judge::ask_quiet`]).
+fn due_apply(
+    rows: &mut [(serde_json::Value, Judging)],
+    explains: &[usize],
+    asked: &[due::Asked],
+    hash: Option<String>,
+    model: &str,
+) -> f64 {
     if explains.is_empty() {
         return 0.0;
     }
-    let hash = due::hash().ok();
     for (&i, (verdicts, usd)) in explains.iter().zip(asked) {
         let (row, _) = &mut rows[i];
         row["sections_due"] = match verdicts {
@@ -2222,9 +2228,16 @@ fn due_apply(rows: &mut [(serde_json::Value, Judging)], explains: &[usize], aske
     for l in due_lines(&judged) {
         println!("{l}");
     }
-    let errors = asked.iter().filter(|a| a.0.is_err()).count();
-    if errors > 0 {
-        println!("sections errors {errors} of {} calls gave no verdict", asked.len());
+    let errors: Vec<&str> = asked.iter().filter_map(|a| a.0.as_ref().err().map(String::as_str)).collect();
+    if !errors.is_empty() {
+        println!("sections errors {} of {} calls gave no verdict", errors.len(), asked.len());
+    }
+    let mut distinct = errors.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    for e in distinct {
+        let n = errors.iter().filter(|x| **x == e).count();
+        println!("sections error  {e} ({n} of {} calls)", asked.len());
     }
     let cost: Vec<Option<f64>> = asked.iter().map(|a| a.1).collect();
     if let Some(l) = cost_line(&cost, true) {
