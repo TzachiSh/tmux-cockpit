@@ -12,19 +12,24 @@ const NOT_A_COUNT = 'the wake count in the store is not a count'
 const CLAIM = { kind: 'peer', plugin: 'cockpit-events' } as const
 const LINE = 'Message from a: hi. To read it, run the shell command `x`.'
 
-// How the queue beneath answers one delivery: queued, taken by a plugin beneath, or held for
-// the person, which rejects in next as the engine's hold does.
-type Beneath = 'queue' | 'take' | 'hold'
+// How the queue beneath answers one delivery: queued, taken by a plugin beneath, held for the
+// person, which rejects in next as the engine's hold does, or pending until the test lets it go.
+type Beneath = 'queue' | 'take' | 'hold' | 'pend'
 
 // The world beneath the mod: one session, a store whose answers come a tick later (so two wakes
 // at once interleave), the delivery queue and the prompt. `answers` says how the queue answers
-// the next deliveries, and it queues once they run out.
+// the next deliveries, and it queues once they run out. `sets` lists every write to the store:
+// a wake queues behind a reset, so once a wake has answered, the writes before it are all in.
 function world($: Engine, on: On, start?: unknown) {
   const store = new Map<string, unknown>()
   if (start !== undefined) store.set(KEY, start)
+  const sets: [string, unknown][] = []
   const queued: string[] = []
   const prompts: string[] = []
   const answers: Beneath[] = []
+  let release = () => {}
+  let reach = () => {}
+  const reached = new Promise<void>(done => (reach = done))
   on('session.id', () => ({ value: SID }))
   on('store.get', async (_, e) => {
     await Promise.resolve()
@@ -33,12 +38,22 @@ function world($: Engine, on: On, start?: unknown) {
   on('store.set', async (_, e) => {
     await Promise.resolve()
     store.set(e.key, e.value)
+    sets.push([e.key, e.value])
     return { value: undefined }
   })
   on('session.receive', (_, e) => {
     const how = answers.shift() ?? 'queue'
     if (how === 'hold') throw new Error('held for the person')
     if (how === 'take') return { consumed: 'taken beneath' }
+    if (how === 'pend') {
+      reach()
+      return new Promise<{ text: string }>(done => {
+        release = () => {
+          queued.push(e.text)
+          done({ text: e.text })
+        }
+      })
+    }
     queued.push(e.text)
     return { text: e.text }
   })
@@ -50,7 +65,7 @@ function world($: Engine, on: On, start?: unknown) {
     $.session.receive({ origin: CLAIM, text: LINE, ...more })
   const typed = (origin: PromptOrigin = { kind: 'composer' }) =>
     $.prompt.submit({ text: 'go on', wait: false, origin })
-  return { store, queued, prompts, answers, wake, typed }
+  return { store, sets, queued, prompts, answers, wake, typed, reached, release: () => release() }
 }
 
 test('three wakes pass and the fourth is taken, with the limit in its words', async ($, on) => {
@@ -65,9 +80,11 @@ test('a typed prompt sets the count to 0, and the next wake passes', async ($, o
   const w = world($, on, 3)
   await w.typed()
   expect(w.prompts).toEqual(['go on'])
-  expect(w.store.get(KEY)).toBe(0)
   expect(await w.wake()).toEqual({ text: LINE })
-  expect(w.store.get(KEY)).toBe(1)
+  expect(w.sets).toEqual([
+    [KEY, 0],
+    [KEY, 1],
+  ])
 })
 
 test('a prompt from any other origin leaves the count', async ($, on) => {
@@ -90,7 +107,31 @@ test('a typed prompt writes no count where there is none', async ($, on) => {
   const w = world($, on)
   await w.typed()
   expect(w.prompts).toEqual(['go on'])
-  expect(w.store.size).toBe(0)
+  expect(await w.wake()).toEqual({ text: LINE })
+  expect(w.sets).toEqual([[KEY, 1]])
+})
+
+// A wake whose delivery beneath never answers holds the queue. A prompt that waited for it would
+// never enter: the test's 2000 ms bound fails it instead of hanging. The delivery is let go at
+// the end either way, and the reset then runs behind it.
+test('a typed prompt enters while a wake waits beneath', { timeoutMs: 2000 }, async ($, on) => {
+  const w = world($, on, 1)
+  w.answers.push('pend')
+  const stuck = w.wake()
+  try {
+    await w.reached
+    expect(await w.typed()).toMatchObject({ text: 'go on' })
+    expect(w.prompts).toEqual(['go on'])
+  } finally {
+    w.release()
+  }
+  expect(await stuck).toEqual({ text: LINE })
+  expect(await w.wake()).toEqual({ text: LINE })
+  expect(w.sets).toEqual([
+    [KEY, 2],
+    [KEY, 0],
+    [KEY, 1],
+  ])
 })
 
 // More deliveries than LIMIT of each kind: none is taken, and no count is written.

@@ -98,6 +98,9 @@ Code docs it quotes.
   typed prompt writes no count where there is none (tests). The API types call
   that origin "The user's own gesture at the terminal, as the engine stamped
   it".
+- A typed prompt enters at once. Its reset joins the queue and nothing waits
+  for it, so a wake that holds the queue never holds the person's prompt (test
+  "a typed prompt enters while a wake waits beneath").
 - Two wakes at once at a count of 2 cannot both pass: each read of the count
   and the write after it run in one queue (test "two wakes at once at a count
   of 2: one passes and one is taken"). A reload starts a new queue (not
@@ -108,6 +111,13 @@ Code docs it quotes.
 - When the count cannot be read the wake is taken, with `the wake count could
   not be read`. A failure after the wake was queued leaves it queued and not
   counted. Neither is tested: the test kit skips a hook that rejects.
+- A wake whose delivery beneath never answers holds the queue. Its hook does
+  not run out of time, since its budget is "on the clock that stops while the
+  code waits on `next` or `$`" (API types, Registration). A later wake waits
+  in the queue on its own budget, 10 s (API types, HookBudget), and then the
+  `.catch` takes it with `the wake count could not be read`. So while one
+  delivery is stuck, every later wake is taken, until the module reloads. Not
+  tested.
 
 ## How it runs
 

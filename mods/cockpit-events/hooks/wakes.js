@@ -39,9 +39,11 @@ export const wakes = on => {
     // rejected, for a message held for the person) and next(e) replays that answer, so nothing
     // runs twice: a $.store.set that fails then leaves the wake queued and not counted.
     .catch(($, e, next) => (next.called ? next(e) : { consumed: UNREAD }))
-  // A prompt the person typed.
+  // A prompt the person typed. It enters at once: the reset joins the queue and nothing waits
+  // for it, as turn.complete does not wait for its push, so a wake that holds the queue never
+  // holds the person's prompt.
   on('prompt.submit', { origin: { kind: 'composer' } }, async ($, e, next) => {
-    await inTurn(() => reset($))
+    void inTurn(() => reset($)).catch(() => {})
     return next(e)
   })
 }
