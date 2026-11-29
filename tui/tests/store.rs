@@ -503,7 +503,6 @@ fn the_root_is_absolute_and_under_xdg_state() {
     }
 }
 
-// The private-folder rule, moved from msg with its test.
 #[test]
 fn own_dir_refuses_a_link_a_file_and_a_folder_others_can_enter() {
     let t = scratch("ownno");
