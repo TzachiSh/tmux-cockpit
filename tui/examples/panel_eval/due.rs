@@ -203,4 +203,22 @@ mod tests {
         let want = Err("explain.txt has more than one template line for status".to_string());
         assert_eq!(template_lines(&twice, &["status"]), want);
     }
+
+    /// #935 W8: a verdict line is read in any case and with `#` or `*` marks around
+    /// its name or value, and a blank line is skipped.
+    #[test]
+    fn parse_reads_any_case_and_marks_and_skips_blank_lines() {
+        let asked = ["status", "flow", "options", "prompt"];
+        let want = vec![("status", true), ("flow", false), ("options", false), ("prompt", true)];
+        assert_eq!(parse("**Status**: yes\n\n# Flow: No\nOPTIONS: NO\nprompt: *YES*", &asked), Ok(want));
+    }
+
+    /// #935 W8: a line that is no `name: YES|NO` verdict is an error, though every
+    /// asked section has its verdict beside it.
+    #[test]
+    fn parse_refuses_a_line_that_is_no_verdict() {
+        let asked = ["status", "flow", "options", "prompt"];
+        let got = parse("Here they are.\nstatus: YES\nflow: NO\noptions: NO\nprompt: YES", &asked);
+        assert_eq!(got, Err("a line that is not name: YES or NO".to_string()));
+    }
 }
