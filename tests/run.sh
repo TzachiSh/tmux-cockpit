@@ -1702,7 +1702,8 @@ echo "== cockpit-tui msg send between the sessions of a private server (#1575) =
 # names its pane by TMUX_PANE, as an agent's shell does, and keeps its store in the block's own
 # XDG_STATE_HOME. The unit tests in tui/src/msg.rs hold every rule that needs no tmux; these rows
 # hold the caller check through @cockpit_session, the receiver check over list-panes, a read of a
-# sent message from the receiver's pane and from the sender's, and who's list over list-panes.
+# sent message from the receiver's pane and from the sender's, the fetch command a send prints run
+# by a shell from the receiver's pane (#1583), and who's list over list-panes.
 if need_tmux "cockpit-tui msg"; then :; else
 MS=$(cd "$(mktmpd)" && pwd -P); MSS="cockpit-ms-$$"; SOCKS="$SOCKS $MSS"
 fresh_server -L "$MSS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$MS" 'exec sleep 300'
@@ -1724,12 +1725,20 @@ ms() {                        # <pane> <args...> -> "<rc>|<stderr>", stdout in $
     printf '%s|%s' "$rc" "$e"
 }
 msday0=$(date -u +%F)
-ms1=$(ms "$MSA" send --session "$MSHA" "$MSHB" sum body); msid1=$(cat "$MS/o")
-ms2=$(ms "$MSA" send --session "$MSHA" "$MSHB" sum body); msid2=$(cat "$MS/o")
+ms1=$(ms "$MSA" send --session "$MSHA" "$MSHB" sum body); msid1=$(sed -n 1p "$MS/o")
+msn1=$(wc -l < "$MS/o"); mssum1=$(sed -n 2p "$MS/o"); msfetch1=$(sed -n 3p "$MS/o")
+ms2=$(ms "$MSA" send --session "$MSHA" "$MSHB" sum body); msid2=$(sed -n 1p "$MS/o")
 msday1=$(date -u +%F)
 msnew=$([ "$msid1" != "$msid2" ] && printf '%s' "$msid1$msid2" | grep -cE '^[0-9a-f]{64}$')
 is "msg send from a pane that publishes its session prints a new 32-hex msg_id each time" \
     "0||0||1" "$ms1|$ms2|$msnew"
+# Lines 2 and 3 of a send (#1583): the summary as stored, and the command that prints the body,
+# which a shell takes as it stands when it runs as from B's pane.
+msrun=$(cd "$MS" && env XDG_STATE_HOME="$MS/state" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSB" \
+    timeout 20 sh -c "$msfetch1" </dev/null 2>&1 >"$MS/o"); msrc=$?
+is "msg send prints the msg_id, the summary, and a command that prints the body in B's pane" \
+    "3|hello from A|0||line one"$'\n\t'"line two"$'\n.' \
+    "$msn1|$mssum1|$msrc|$msrun|$(cat "$MS/o"; printf .)"
 # The clock the binary reads: the envelope's day is the UTC day before or after the sends.
 msenv="$MS/state/tmux-cockpit/msg/$MSHB/$msid1.json"
 msts=$(cat "$msenv" 2>/dev/null); msts=${msts#*'"timestamp":"'}; msts=${msts:0:10}

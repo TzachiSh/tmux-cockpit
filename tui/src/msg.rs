@@ -42,6 +42,10 @@ trait World {
     fn git(&self, dir: &str, args: &[&str]) -> Said;
     fn now(&self) -> SystemTime;
     fn random(&self) -> io::Result<[u8; 16]>;
+    /// This program's own path, which a send's fetch line names (#1583).
+    fn exe(&self) -> io::Result<PathBuf>;
+    /// Whether `path` is a file now: the path of a board replaced while it ran is not (#1583).
+    fn is_file(&self, path: &Path) -> bool;
 }
 
 struct Os;
@@ -71,6 +75,14 @@ impl World for Os {
         let mut b = [0; 16];
         File::open("/dev/urandom")?.read_exact(&mut b)?;
         Ok(b)
+    }
+
+    fn exe(&self) -> io::Result<PathBuf> {
+        std::env::current_exe()
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        path.is_file()
     }
 }
 
@@ -146,9 +158,9 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
             body,
         } => {
             let me = caller(w, &session)?;
-            let id = send(w, &me, &to, &summary, &body)?;
-            let said = writeln!(out, "{id}").and_then(|()| out.flush());
-            said.map_err(|e| format!("message {id} is stored, but its msg_id could not be printed: {e}"))?;
+            let (id, lines) = send(w, &me, &to, &summary, &body)?;
+            let said = out.write_all(lines.as_bytes()).and_then(|()| out.flush());
+            said.map_err(|e| format!("message {id} is stored, but its three lines could not be printed: {e}"))?;
         }
         Cmd::Read { session, id } => {
             let me = caller(w, &session)?;
@@ -269,9 +281,10 @@ fn state_root(state: Option<&str>, home: Option<&str>) -> Result<PathBuf, String
         .ok_or_else(|| "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path".to_string())
 }
 
-/// One message from `me` to `to`, its msg_id returned. Every check that needs no folder
-/// runs first, so a send refused by one makes none.
-fn send(w: &dyn World, me: &str, to: &str, summary: &Path, body: &Path) -> Result<String, String> {
+/// One message from `me` to `to`: its msg_id, and the [`sent_lines`] to print. Every check that
+/// needs no folder runs first, so a send refused by one makes none. This program's path is one of
+/// them, so a send that could not print its fetch line stores nothing (#1583).
+fn send(w: &dyn World, me: &str, to: &str, summary: &Path, body: &Path) -> Result<(String, String), String> {
     let list = w.tmux(&["list-panes", "-a", "-F", "#{@cockpit_session}"]);
     let list = list.ok_or_else(|| "cannot list the panes of this tmux server: tmux failed".to_string())?;
     if !publishes(&list, to) {
@@ -279,6 +292,7 @@ fn send(w: &dyn World, me: &str, to: &str, summary: &Path, body: &Path) -> Resul
     }
     let line = summary_line(&read_given(summary, "summary", SUMMARY_READ)?)?;
     let body = read_given(body, "body", u64::MAX)?;
+    let exe = exe_word(w)?;
     let id = msg_id(w.random().map_err(|e| format!("cannot read 16 random bytes: {e}"))?);
     let since = w
         .now()
@@ -293,7 +307,8 @@ fn send(w: &dyn World, me: &str, to: &str, summary: &Path, body: &Path) -> Resul
         &id,
         [txt.as_bytes(), body.as_slice(), envelope(&id, me, to, &ts).as_bytes()],
     )?;
-    Ok(id)
+    let lines = sent_lines(&id, &line, &exe, to);
+    Ok((id, lines))
 }
 
 /// A file the caller names, at most `cap` bytes of it. A link is followed: the file is the
@@ -314,8 +329,8 @@ fn read_given(path: &Path, what: &str, cap: u64) -> Result<Vec<u8>, String> {
 }
 
 /// The summary: one line of UTF-8, a final newline allowed, not empty, at most
-/// [`SUMMARY_MAX`] bytes, and nothing [`crate::pick::clean`] would change: no tab, control
-/// or bidi character.
+/// [`SUMMARY_MAX`] bytes, and nothing [`unfit`] refuses: no tab, control or bidi character, and
+/// no backtick.
 fn summary_line(b: &[u8]) -> Result<String, String> {
     let b = b.strip_suffix(b"\n").unwrap_or(b);
     if b.is_empty() {
@@ -325,10 +340,52 @@ fn summary_line(b: &[u8]) -> Result<String, String> {
         return Err(format!("the summary is over {SUMMARY_MAX} bytes"));
     }
     let s = std::str::from_utf8(b).map_err(|_| "the summary is not UTF-8".to_string())?;
-    if crate::pick::clean(s) != s {
-        return Err("the summary is not one line of plain text".into());
+    if let Some(why) = unfit(s) {
+        return Err(format!("the summary {why}"));
     }
     Ok(s.to_string())
+}
+
+/// Why `s` cannot stand in the notice line a receiver is woken with (#1583), or `None`. A
+/// character [`crate::pick::clean`] would change (a tab, a control or a bidi character) makes it no
+/// one line of plain text, and the notice keeps backticks for the command it names.
+fn unfit(s: &str) -> Option<&'static str> {
+    if crate::pick::clean(s) != s {
+        Some("is not one line of plain text")
+    } else if s.contains('`') {
+        Some("holds a backtick")
+    } else {
+        None
+    }
+}
+
+/// `s` as one word for a POSIX shell: in single quotes, each `'` in it closed, escaped and opened
+/// again as `'\''`. The crate's one shell quote (#1583): a caller that needs one uses this.
+fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+/// This program's path as one shell word, for the fetch line (#1583). It must be UTF-8, pass
+/// [`unfit`] and name a file now: Linux names a binary replaced while it runs `<path> (deleted)`,
+/// a file no fetch could run.
+fn exe_word(w: &dyn World) -> Result<String, String> {
+    let exe = w.exe().map_err(|e| format!("cannot read the path of this program: {e}"))?;
+    let path = exe.to_str().ok_or_else(|| "the path of this program is not UTF-8".to_string())?;
+    if let Some(why) = unfit(path) {
+        return Err(format!("the path of this program {} {why}", shown(&exe)));
+    }
+    if !w.is_file(&exe) {
+        let gone = "is no file now: cockpit-tui was replaced while this send ran, so send again";
+        return Err(format!("the path of this program {} {gone}", shown(&exe)));
+    }
+    Ok(sh_quote(path))
+}
+
+/// What a send prints once the message is stored (#1583): the msg_id, the summary as stored, and
+/// the command that prints the body for the receiver, `exe` being this program's path as one shell
+/// word ([`exe_word`]).
+fn sent_lines(id: &str, summary: &str, exe: &str, to: &str) -> String {
+    format!("{id}\n{summary}\n{exe} msg read --session {to} {id}\n")
 }
 
 /// 16 random bytes as 32 lowercase hex.
@@ -569,6 +626,8 @@ fn mark(dir: &Path, id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::time::Duration;
 
@@ -581,6 +640,8 @@ mod tests {
         0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
     ];
     const ID: &str = "00112233445566778899aabbccddeeff";
+    /// The program's path the Fake answers (#1583).
+    const EXE: &str = "/opt/cockpit/bin/cockpit-tui";
     /// 2026-11-28T08:07:05Z: 20785 days and 29225 seconds after the epoch.
     const NOW: u64 = 20_785 * 86_400 + 8 * 3600 + 7 * 60 + 5;
     const ENVELOPE: &str = concat!(
@@ -634,6 +695,9 @@ mod tests {
         random: Option<[u8; 16]>,
         now: SystemTime,
         calls: RefCell<Vec<String>>,
+        /// current_exe's answer, `None` for an error, and whether that path names no file now (#1583)
+        exe: Option<PathBuf>,
+        exe_gone: bool,
     }
 
     impl World for Fake {
@@ -668,6 +732,14 @@ mod tests {
         fn random(&self) -> io::Result<[u8; 16]> {
             self.random.ok_or_else(|| io::Error::other("no entropy"))
         }
+
+        fn exe(&self) -> io::Result<PathBuf> {
+            self.exe.clone().ok_or_else(|| io::Error::other("no /proc"))
+        }
+
+        fn is_file(&self, _: &Path) -> bool {
+            !self.exe_gone
+        }
     }
 
     /// A run from pane %1, which publishes A, on a server that lists A and B.
@@ -685,6 +757,8 @@ mod tests {
             random: Some(RAND),
             now: UNIX_EPOCH + Duration::from_secs(NOW),
             calls: RefCell::default(),
+            exe: Some(EXE.into()),
+            exe_gone: false,
         }
     }
 
@@ -954,6 +1028,89 @@ mod tests {
         ] {
             assert_eq!(summary_line(bad.as_bytes()), plain, "{bad:?}");
         }
+        let tick = Err("the summary holds a backtick".to_string());
+        assert_eq!(summary_line(b"run `ls` now\n"), tick);
+    }
+
+    #[test]
+    fn unfit_names_what_cannot_stand_in_the_notice_line() {
+        assert_eq!(unfit("a plain line, with 'quotes', \"more\" and $x"), None);
+        let plain = Some("is not one line of plain text");
+        for bad in ["a\tb", "a\nb", "a\x1bb", "a\u{202e}b"] {
+            assert_eq!(unfit(bad), plain, "{bad:?}");
+        }
+        assert_eq!(unfit("run `ls`"), Some("holds a backtick"));
+    }
+
+    #[test]
+    fn sh_quote_is_one_single_quoted_word_with_each_quote_reopened() {
+        assert_eq!(sh_quote("/a/b"), "'/a/b'");
+        assert_eq!(sh_quote("/a b/c"), "'/a b/c'");
+        assert_eq!(sh_quote("it's"), r"'it'\''s'");
+        assert_eq!(sh_quote("''"), r"''\'''\'''");
+        assert_eq!(sh_quote(""), "''");
+        assert_eq!(sh_quote(r#"$x \ "y" ;"#), r#"'$x \ "y" ;'"#);
+    }
+
+    #[test]
+    fn exe_word_is_the_quoted_path_of_a_file_that_is_there() {
+        let mut w = world(Path::new("/nowhere"));
+        assert_eq!(exe_word(&w), Ok(format!("'{EXE}'")));
+        w.exe = Some("/opt/it's here/cockpit-tui".into());
+        assert_eq!(exe_word(&w), Ok(r"'/opt/it'\''s here/cockpit-tui'".into()));
+        w.exe = None;
+        assert_eq!(exe_word(&w), Err("cannot read the path of this program: no /proc".into()));
+        w.exe = Some(PathBuf::from(OsStr::from_bytes(b"/opt/\xff/cockpit-tui")));
+        assert_eq!(exe_word(&w), Err("the path of this program is not UTF-8".into()));
+        w.exe = Some("/opt/a\nb/cockpit-tui".into());
+        let lines = "the path of this program /opt/ab/cockpit-tui is not one line of plain text";
+        assert_eq!(exe_word(&w), Err(lines.into()));
+        w.exe = Some("/opt/a`b/cockpit-tui".into());
+        assert_eq!(
+            exe_word(&w),
+            Err("the path of this program /opt/a`b/cockpit-tui holds a backtick".into())
+        );
+        w.exe = Some(format!("{EXE} (deleted)").into());
+        w.exe_gone = true;
+        let gone = "is no file now: cockpit-tui was replaced while this send ran, so send again";
+        assert_eq!(exe_word(&w), Err(format!("the path of this program {EXE} (deleted) {gone}")));
+    }
+
+    #[test]
+    fn sent_lines_are_the_msg_id_the_summary_and_the_fetch_command() {
+        let want = format!("{ID}\nhello from A\n'/x y/c' msg read --session {HB} {ID}\n");
+        assert_eq!(sent_lines(ID, "hello from A", "'/x y/c'", HB), want);
+    }
+
+    /// A send whose fetch line could not name this program refuses before it makes any folder.
+    #[test]
+    fn a_send_that_cannot_name_its_program_stores_nothing() {
+        let t = Tmp::new("noexe");
+        let gone = format!("the path of this program {EXE} (deleted) is no file now: ");
+        let cases: [(Option<PathBuf>, bool, String); 4] = [
+            (None, false, "cannot read the path of this program: no /proc".into()),
+            (
+                Some(PathBuf::from(OsStr::from_bytes(b"/x/\xff"))),
+                false,
+                "the path of this program is not UTF-8".into(),
+            ),
+            (
+                Some("/x/a`b".into()),
+                false,
+                "the path of this program /x/a`b holds a backtick".into(),
+            ),
+            (
+                Some(format!("{EXE} (deleted)").into()),
+                true,
+                gone + "cockpit-tui was replaced while this send ran, so send again",
+            ),
+        ];
+        for (exe, exe_gone, why) in cases {
+            let mut w = world(&t);
+            (w.exe, w.exe_gone) = (exe, exe_gone);
+            assert_eq!(send_ab(&w, &t, "hi\n", "b\n"), (no(&why), String::new()));
+        }
+        assert!(!t.join("state").exists());
     }
 
     #[test]
@@ -1111,13 +1268,11 @@ mod tests {
     }
 
     #[test]
-    fn send_stores_the_refs_and_the_envelope_and_prints_the_msg_id() {
+    fn send_stores_the_refs_and_the_envelope_and_prints_three_lines() {
         let t = Tmp::new("send");
         let w = world(&t);
-        assert_eq!(
-            send_ab(&w, &t, "hello from A\n", "line one\n\tline two\n"),
-            (Ok(()), format!("{ID}\n"))
-        );
+        let lines = format!("{ID}\nhello from A\n'{EXE}' msg read --session {HB} {ID}\n");
+        assert_eq!(send_ab(&w, &t, "hello from A\n", "line one\n\tline two\n"), (Ok(()), lines));
         let r = t.root();
         let want = [
             "msg".to_string(),
@@ -1284,13 +1439,13 @@ mod tests {
     }
 
     #[test]
-    fn a_msg_id_that_cannot_be_printed_leaves_the_message_stored() {
+    fn three_lines_that_cannot_be_printed_leave_the_message_stored() {
         let t = Tmp::new("noprint");
         std::fs::write(t.join("sum"), "hi\n").unwrap();
         std::fs::write(t.join("body"), "b\n").unwrap();
         let (s, b) = (t.join("sum").display().to_string(), t.join("body").display().to_string());
         let args: Vec<String> = ["send", "--session", HA, HB, &s, &b].iter().map(|a| a.to_string()).collect();
-        let why = format!("message {ID} is stored, but its msg_id could not be printed: closed");
+        let why = format!("message {ID} is stored, but its three lines could not be printed: closed");
         assert_eq!(run(&args, &world(&t), &mut Shut), no(&why));
         assert!(t.root().join(format!("msg/{HB}/{ID}.json")).is_file());
     }
