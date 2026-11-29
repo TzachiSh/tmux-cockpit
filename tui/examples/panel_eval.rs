@@ -3323,13 +3323,17 @@ mod tests {
     /// never restored, so a developer's prompt overrides never reach a test (#1088). Absolute,
     /// so the lookup (`store::xdg_dir`) never falls back to HOME, and HOME is left as it is: rig
     /// children inherit it, and a value that changed with test order would reach them. A test
-    /// that reads a prompt in this process calls this first.
+    /// that reads a prompt in this process calls this first. COCKPIT_PANEL_EFFORT goes too, as
+    /// it picks an Explain's profile (#1666): every row here runs at the default effort.
     fn pinned_config() {
         static SET: std::sync::Once = std::sync::Once::new();
         let held = fake::env_lock();
         // SAFETY: std's getenv and setenv share one lock; every read here is a Rust read,
         // and a child takes its copy at the spawn, under that lock.
-        SET.call_once(|| unsafe { fake::set_var(&held, "XDG_CONFIG_HOME", fake::NO_HOME) });
+        SET.call_once(|| unsafe {
+            fake::set_var(&held, "XDG_CONFIG_HOME", fake::NO_HOME);
+            fake::remove_var(&held, "COCKPIT_PANEL_EFFORT");
+        });
     }
 
     const ONE: &str = "# a comment\n=== crash\nkind: bug\nwindow: bash · bash · /home/u\nexpect: write\n\
@@ -8251,6 +8255,8 @@ esac
             c.env_remove("CLAUDE_CONFIG_DIR");
             // the route's own model in every row, whatever their shell exports (#957)
             c.env_remove("COCKPIT_PANEL_MODEL");
+            // the default effort, and with it an Explain's profile, unless `env` sets one (#1666)
+            c.env_remove("COCKPIT_PANEL_EFFORT");
             c
         }
 
@@ -8674,6 +8680,27 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             let staged = format!("{}/panel-eval-fixtures-", tmp.display());
             assert!(path.starts_with(&staged) && path.ends_with("/case-xp-menu/home/u/a.rs"), "{path}");
             assert_eq!(fields(&rows, "reads"), [json!([format!("Read {path}")])], "{rows}");
+        }
+
+        /// A stand-in claude whose reply is the argv it was called with, one word a line.
+        const ARGV_ECHO: &str = "#!/bin/sh\n[ \"$1\" = --version ] && { echo 9.9.9; exit 0; }\n\
+            cat >/dev/null\nprintf '%s\\n' \"$@\"\n";
+
+        /// #1666: the run's COCKPIT_PANEL_EFFORT picks an Explain case's profile as it picks
+        /// the panel's: low is the text call, high reads its staged repo under the larger caps.
+        #[test]
+        fn a_rig_runs_an_explain_case_at_the_panels_effort() {
+            for (level, reads, budget) in [("low", false, None), ("high", true, Some("0.5"))] {
+                let env = [("COCKPIT_PANEL_EFFORT", OsStr::new(level))];
+                let (code, out, err, rows) = rig_run_env(&format!("xp-effort-{level}"), EXPLAIN, ARGV_ECHO, &[], &env);
+                assert_eq!(code, Some(0), "{level}: {out}{err}");
+                let reply = fields(&rows, "reply");
+                let argv: Vec<&str> = reply[0].as_str().unwrap_or_default().lines().collect();
+                let at = |flag: &str| argv.iter().position(|x| *x == flag).and_then(|i| argv.get(i + 1).copied());
+                let tools = if reads { "Read,Grep,Glob" } else { "" };
+                let got = (at("--effort"), at("--tools"), argv.contains(&"--add-dir"), at("--max-budget-usd"));
+                assert_eq!(got, (Some(level), Some(tools), reads, budget), "{level}: {argv:?}");
+            }
         }
 
         // --- #789: a held-out router row keeps a closed-set label ---

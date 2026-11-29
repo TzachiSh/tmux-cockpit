@@ -726,6 +726,103 @@ fn a_missing_or_unknown_panel_effort_is_medium() {
     }
 }
 
+/// A pane running `cmd` in `dir`, empty for a pane tmux gives no folder.
+fn pane(cmd: &str, dir: &str) -> cockpit_tui::panel::capture::Capture {
+    cockpit_tui::panel::capture::Capture {
+        cmd: cmd.into(),
+        path: dir.into(),
+        work: cockpit_tui::data::workdir::WorkDir {
+            dir: dir.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+/// #1666: a local Explain's tools and caps follow the panel's effort, which the panel and
+/// its call both read from COCKPIT_PANEL_EFFORT. Low is the text call with the plain
+/// prompt, medium reads under the explore caps, high and up under larger ones.
+#[test]
+fn a_local_explains_profile_follows_the_panel_effort() {
+    use cockpit_tui::panel::app::{App, View};
+    let e = Env::new(
+        "effort-explain",
+        &[
+            ("COCKPIT_PANEL_EFFORT", None),
+            ("COCKPIT_PANEL_TIMEOUT", None),
+            ("COCKPIT_CLAUDE", Some("$D/claude".into())),
+            ("XDG_CACHE_HOME", Some("$D/cache".into())),
+        ],
+    );
+    // argv renamed in whole, so a row never reads a file half written
+    e.exec(
+        "claude",
+        "cat >/dev/null\nprintf '%s\\n' \"$@\" > \"$D/argv.tmp\"\nmv \"$D/argv.tmp\" \"$D/argv\"\necho ok",
+    );
+    let repo = e.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let r = repo.display().to_string();
+    let reads = Some("Read,Grep,Glob");
+    // rows: the level, its --tools, --add-dir and --max-budget-usd, and its timeout in seconds
+    let rows = [
+        (Effort::Low, Some(""), None, None, 120),
+        (Effort::Medium, reads, Some(r.as_str()), Some("0.15"), 90),
+        (Effort::High, reads, Some(r.as_str()), Some("0.5"), 300),
+        (Effort::XHigh, reads, Some(r.as_str()), Some("0.5"), 300),
+        (Effort::Max, reads, Some(r.as_str()), Some("0.5"), 300),
+    ];
+    let mut wrong = vec![];
+    for (level, tools, dir, budget, secs) in rows {
+        // SAFETY: under the lock the Env holds for the whole test.
+        unsafe { fake::set_var(&e.held, "COCKPIT_PANEL_EFFORT", level.as_str()) };
+        let _ = std::fs::remove_file(e.dir.join("argv"));
+        let mut a = App::new("%3", pane("bash", &r));
+        a.view = View::ExplainAsk { sel: 0 };
+        a.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Enter));
+        let plain = a.request_parts().expect("an Explain").0 == prompts::explain();
+        let explores = a.explores(&Flow::Explain);
+        let call = Call::from_env();
+        let out = until(|| {
+            a.launch(&call);
+            a.req.is_some()
+        });
+        assert!(out, "{level:?}: the call never went out");
+        assert!(until(|| e.dir.join("argv").exists()), "{level:?}: the stand-in never ran");
+        let argv = std::fs::read_to_string(e.dir.join("argv")).unwrap();
+        a.stop();
+        let args: Vec<&str> = argv.lines().collect();
+        let at = |flag: &str| args.iter().position(|x| *x == flag).and_then(|i| args.get(i + 1).copied());
+        let got = (at("--effort"), at("--tools"), at("--add-dir"), at("--max-budget-usd"));
+        let got = (got, a.timeout.as_secs(), explores, plain);
+        let low = level == Effort::Low;
+        let want = ((Some(level.as_str()), tools, dir, budget), secs, !low, low);
+        if got != want {
+            wrong.push(format!("{level:?}: got {got:?}, want {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// #1666: an ssh pane, whose folder may be another machine's, and a pane tmux gives no
+/// folder keep an Explain on the text call at every effort.
+#[test]
+fn a_remote_or_folderless_explain_reads_nothing_at_any_effort() {
+    use cockpit_tui::panel::app::App;
+    let e = Env::new("effort-remote", &[("COCKPIT_PANEL_EFFORT", None)]);
+    let repo = e.dir.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let r = repo.display().to_string();
+    for level in Effort::ALL {
+        // SAFETY: under the lock the Env holds for the whole test.
+        unsafe { fake::set_var(&e.held, "COCKPIT_PANEL_EFFORT", level.as_str()) };
+        for (cmd, dir) in [("ssh", r.as_str()), ("bash", "")] {
+            let a = App::new("%3", pane(cmd, dir));
+            let got = (a.profile_for(&Flow::Explain), a.explores(&Flow::Explain));
+            assert_eq!(got, (Profile::TEXT, false), "{level:?} {cmd} {dir:?}");
+        }
+    }
+}
+
 /// claude's CLAUDE_CODE_EFFORT_LEVEL beats `--effort`, so the call goes without it.
 #[test]
 fn claudes_own_effort_variable_never_reaches_the_call() {
@@ -840,7 +937,10 @@ fn an_explain_explore_override_replaces_a_local_explains_reading_section() {
     use cockpit_tui::data::workdir::WorkDir;
     use cockpit_tui::panel::app::{App, View};
     use cockpit_tui::panel::capture::Capture;
-    let e = Env::new("explain-explore", &[("XDG_CONFIG_HOME", Some("$D/cfg".into()))]);
+    let e = Env::new(
+        "explain-explore",
+        &[("XDG_CONFIG_HOME", Some("$D/cfg".into())), ("COCKPIT_PANEL_EFFORT", None)],
+    );
     let local = || {
         let path = "/home/u/proj".to_string();
         let work = WorkDir {

@@ -230,7 +230,7 @@ fn an_app_is_built_under_the_fixed_environment() {
     fake::assert_fixed_env();
 }
 
-/// The test above in a process started with all three variables set.
+/// The test above in a process started with all four variables set.
 #[test]
 fn the_fixed_environment_replaces_values_already_set() {
     fake::fixed_env_in_a_child("an_app_is_built_under_the_fixed_environment");
