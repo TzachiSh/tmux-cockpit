@@ -254,20 +254,10 @@ impl LocalStore {
         if !f.metadata().map_err(at(&path))?.is_file() {
             return Err(at(&path)(io::Error::other("the lock is not a regular file")));
         }
-        let end = Instant::now() + self.lock_wait;
-        loop {
-            // SAFETY: flock on an fd this function owns.
-            if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-                return Ok((Held(f), path));
-            }
-            let e = io::Error::last_os_error();
-            if e.raw_os_error() != Some(libc::EWOULDBLOCK) && e.kind() != io::ErrorKind::Interrupted {
-                return Err(at(&path)(e));
-            }
-            if Instant::now() >= end {
-                return Err(PutError::Busy);
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        match hold(f, libc::LOCK_EX, self.lock_wait) {
+            Ok(held) => Ok((held, path)),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err(PutError::Busy),
+            Err(e) => Err(at(&path)(e)),
         }
     }
 
@@ -429,9 +419,30 @@ fn record_written(lock: &File, rev: Revision) -> io::Result<()> {
     lock.sync_data()
 }
 
-/// A key's lock, held. Released by LOCK_UN before the close: a child forked from
-/// another thread keeps the fd until it execs, and the close alone would not (#1028).
-struct Held(File);
+/// A `flock` of `how` (`LOCK_EX` or `LOCK_SH`) on `f`, taken with LOCK_NB and retried every
+/// 5 ms until `wait` runs out: a holder that hangs must not hang every other one. A wait that
+/// ran out is `WouldBlock`. The store's key lock, and #1691's layout saves next.
+pub(crate) fn hold(f: File, how: libc::c_int, wait: Duration) -> io::Result<Held> {
+    let end = Instant::now() + wait;
+    loop {
+        // SAFETY: flock on an fd this function owns.
+        if unsafe { libc::flock(f.as_raw_fd(), how | libc::LOCK_NB) } == 0 {
+            return Ok(Held(f));
+        }
+        let e = io::Error::last_os_error();
+        if e.raw_os_error() != Some(libc::EWOULDBLOCK) && e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+        if Instant::now() >= end {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A lock, held. Released by LOCK_UN before the close: a child forked from another thread
+/// keeps the fd until it execs, and the close alone would not (#1028).
+pub(crate) struct Held(File);
 
 impl Drop for Held {
     fn drop(&mut self) {

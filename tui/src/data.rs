@@ -1060,13 +1060,26 @@ pub fn panes_named(name: &str) -> Option<Vec<String>> {
 }
 
 thread_local! {
-    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy.
-    /// Empty (plugin not loaded) leaves @panestate as the only test.
-    static AGENT_GLOB: String = tmux(&["show-option", "-gqv", "@cockpit_agents_glob"]).unwrap_or_default().trim().to_string();
+    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy, kept once a
+    /// read answered. Empty (plugin not loaded) leaves @panestate as the only test.
+    static AGENT_GLOB: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The agent list, read once per thread; `None` while tmux does not answer the read, which
+/// keeps nothing, so the next call reads again. A read that failed is no empty list: a board
+/// started while tmux did not answer would name no agent by its command for its whole run.
+pub(crate) fn agent_glob() -> Option<String> {
+    AGENT_GLOB.with(|g| {
+        if g.borrow().is_none() {
+            let read = tmux(&["show-option", "-gqv", "@cockpit_agents_glob"])?;
+            *g.borrow_mut() = Some(read.trim().to_string());
+        }
+        g.borrow().clone()
+    })
 }
 
 fn is_agent_cmd(cmd: &str) -> bool {
-    AGENT_GLOB.with(|g| glob_has(g, cmd))
+    agent_glob().is_some_and(|g| glob_has(&g, cmd))
 }
 
 /// Whether `cmd` is an entry of `glob`, a `|a|b|` list, in any case (#508). For a `cmd`
@@ -1298,7 +1311,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         review: unsentinel(f[10]),
         spool: unsentinel(f[11]),
         win: f[12].into(),
-        ended: want_ended && ended(&raw, live, AGENT_GLOB.with(|g| !g.is_empty())),
+        ended: want_ended && ended(&raw, live, agent_glob().is_some_and(|g| !g.is_empty())),
         // a pane title, so untrusted: control and bidi characters go
         job: crate::pick::clean(f[16]).trim().to_string(),
         role: role_of(f),
@@ -1343,13 +1356,13 @@ fn account_of(f: &[&str]) -> Option<String> {
 }
 
 /// Whether the hooks marked the pane @cockpit_cfg_unseen (23): they saw no config dir, so the
-/// default is not assumed (#1601).
+/// default is not assumed (#1601). [`account_of`]'s and the layout save's (#1691).
 fn cfg_unseen(f: &[&str]) -> bool {
     f[23] == "1"
 }
 
 /// A row's agent test with no process tree, so no `ps` per shell pane: @panestate (4) or an
-/// agentish command (3). [`pane_dir`]'s and the layout save's.
+/// agentish command (3). [`pane_dir`]'s and the layout save's (#1691).
 fn row_agent(f: &[&str]) -> bool {
     !unsentinel(f[4]).is_empty() || agentish(f[3])
 }

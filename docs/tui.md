@@ -2382,7 +2382,8 @@ panel with the reason in a warn note.
   view believes `@panestate` only on a pane whose command is an agent.
 - The fleet read evaluates `agentish` for every row now, not only for rows
   with no `@panestate`, so the first fetch on a thread also reads
-  `@cockpit_agents_glob` (one `show-option`, once per thread).
+  `@cockpit_agents_glob` (one `show-option`, once per thread once tmux answers it: a read
+  that fails keeps nothing, and the next row or fetch reads again).
 - A pane with `@panestate` whose command is no agent is looked up in the
   process tree, which is one `ps -axww` for the fetch. Every ended row is such a
   pane, so the verdict is kept per (pane id, `#{pane_pid}`, command) for
