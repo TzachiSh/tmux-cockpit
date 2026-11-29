@@ -16334,6 +16334,65 @@ is "and leaves no marker" "" "$(tf_mark)"
 unset -f tf tf_release tf_ver tf_mark
 fi
 
+echo "== release-notes.sh: a release lists the PRs since the cockpit-tui tag before it =="
+# .github/release-notes.sh in a fixture repo, with a gh stub first on PATH: "release view"
+# prints $RN/body, "api" prints $RN/notes, "release edit" keeps its notes file as $RN/edited.
+# Every argv goes to $RN/ghlog. other-v9 sits between v0.2.0 and v0.3.0: only a cockpit-tui
+# tag starts the range.
+RN="$(mktmpd)/r n"; mkdir -p "$RN/repo" "$RN/bin"
+(
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  cd "$RN/repo" && git init -q -b main . && git commit -q --allow-empty -m root || exit 1
+  for t in cockpit-tui-v0.1.0 cockpit-tui-v0.2.0 other-v9 cockpit-tui-v0.3.0; do
+      git commit -q --allow-empty -m "$t" && git tag -a "$t" -m "$t" || exit 1
+  done
+) >/dev/null 2>&1
+cat > "$RN/bin/gh" <<'RNGH'
+#!/bin/sh
+d="$(cd "$(dirname "$0")/.." && pwd)"
+printf '%s\n' "$*" >> "$d/ghlog"
+case "$1 $2" in
+"release view") cat "$d/body" ;;
+"api -X") cat "$d/notes" ;;
+"release edit")
+    while [ $# -gt 1 ]; do [ "$1" = --notes-file ] && cp "$2" "$d/edited"; shift; done ;;
+esac
+RNGH
+chmod +x "$RN/bin/gh"
+rn() { (cd "$RN/repo" && PATH="$RN/bin:$PATH" "$DIR/.github/release-notes.sh" "$1" 2>&1); }
+printf '## Download cockpit-tui 0.3.0\n' > "$RN/body"
+printf '## Changes\n* a PR\n\n**Full Changelog**: v0.2.0...v0.3.0\n' > "$RN/notes"
+: > "$RN/ghlog"
+rnout=$(rn cockpit-tui-v0.3.0); rnrc=$?
+is "a release with a cockpit-tui tag before it exits 0 and names the range" \
+   "0|release-notes: cockpit-tui-v0.3.0 lists the changes since cockpit-tui-v0.2.0" \
+   "$rnrc|$rnout"
+is "the notes start at that tag, past a tag of another name" \
+   "api -X POST repos/{owner}/{repo}/releases/generate-notes -f tag_name=cockpit-tui-v0.3.0 -f previous_tag_name=cockpit-tui-v0.2.0 --jq .body" \
+   "$(grep '^api ' "$RN/ghlog")"
+is "the notes go above the body dist wrote" \
+   "$(printf '## Changes\n* a PR\n\n**Full Changelog**: v0.2.0...v0.3.0\n\n## Download cockpit-tui 0.3.0')" \
+   "$(cat "$RN/edited" 2>/dev/null)"
+# A rerun finds the notes in the body and writes nothing.
+cp "$RN/edited" "$RN/body"; rm -f "$RN/edited"; : > "$RN/ghlog"
+rnout=$(rn cockpit-tui-v0.3.0); rnrc=$?
+is "a body that already holds notes is left alone" \
+   "0|release-notes: cockpit-tui-v0.3.0 already has notes|absent" \
+   "$rnrc|$rnout|$([ -e "$RN/edited" ] && echo present || echo absent)"
+is "and gh is asked for the body alone" \
+   "release view cockpit-tui-v0.3.0 --json body --jq .body" "$(cat "$RN/ghlog")"
+# The first cockpit-tui tag has none before it: an error, and gh is never asked.
+: > "$RN/ghlog"
+rnout=$(rn cockpit-tui-v0.1.0); rnrc=$?
+case "$rnrc|$rnout" in
+    "1|"*"release-notes: no cockpit-tui tag before cockpit-tui-v0.1.0") \
+        ok "the first cockpit-tui tag exits 1 and says it has none before it" ;;
+    *) bad "the first cockpit-tui tag exits 1 and says it has none before it" \
+            "1|... release-notes: no cockpit-tui tag before cockpit-tui-v0.1.0" "$rnrc|$rnout" ;;
+esac
+is "and gh is never asked" "" "$(cat "$RN/ghlog")"
+unset -f rn
+
 echo "== tui-fetch: an inherited GIT_DIR or GIT_COMMON_DIR never names the repo gh asks (#522) =="
 # The background fetch inherits tmux's environment, where a dotfiles setup's GIT_DIR
 # makes the plugin's `remote get-url origin` read another repo's origin, and gh then

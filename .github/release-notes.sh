@@ -20,11 +20,8 @@ case $body in
     ;;
 esac
 
-# target_commitish only matters when the tag is not on GitHub yet: a draft
-# release, as in a dry run.
 notes=$(gh api -X POST 'repos/{owner}/{repo}/releases/generate-notes' \
-    -f tag_name="$tag" -f previous_tag_name="$prev" \
-    -f target_commitish="$(git rev-parse "$tag^{commit}")" --jq .body)
+    -f tag_name="$tag" -f previous_tag_name="$prev" --jq .body)
 
 f=$(mktemp)
 trap 'rm -f "$f"' EXIT
