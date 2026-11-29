@@ -366,7 +366,7 @@ fn unfit(s: &str) -> Option<&'static str> {
 /// inside '...' as it is, and fish reads `\'` and `\\` there, so neither is left inside. The binary
 /// cannot call a bash function, so this is that rule in Rust (#1583, #1677). The crate's one shell
 /// quote: a caller that needs one uses this.
-fn sh_quote(s: &str) -> String {
+pub(crate) fn sh_quote(s: &str) -> String {
     let mut word = String::from("'");
     for c in s.chars() {
         if c == '\'' || c == '\\' {

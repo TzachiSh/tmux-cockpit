@@ -22631,6 +22631,8 @@ if [ "\$1" = label ]; then
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
+# resume (#1691): the running check and the command are the real binary's
+[ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 printf '%s\n' "\$*" >> "$RSD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$RSD/bargv"
 [ ! -e "$RSD/once" ] || exit 0
@@ -22742,7 +22744,7 @@ unset RX
 # agent (by @cockpit_agents_glob, or a claude renamed to its version) holding
 # the id. The ended panes above held it too and never blocked a resume.
 "$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
-# The version test is lib/cmdname.sh's version_cmd, as the board's agentish reads it (#830): no
+# The test is the board's agentish, which `cockpit-tui resume running` calls (#1691, #830): no
 # digit is needed between separators, and a relative path and leading dashes are cut. tmux
 # shows /x/-2.1.318 as -2.1.318 (it drops dashes first, then a path only after a leading /).
 for argv0 in claude 2.1.246 2..1 2.1.318. 2_1_318_ ./2.1.318 /x/-2.1.318; do
@@ -22760,8 +22762,8 @@ for argv0 in claude 2.1.246 2..1 2.1.318. 2_1_318_ ./2.1.318 /x/-2.1.318; do
     "$TMUX_REAL" -L "$RS" kill-pane -t "$RL"
 done
 # In a UTF-8 locale such as en_US, bash's regex [0-9] also matches ²; agentish counts ASCII
-# digits only, and so does version_cmd (#830). A 1.².1 pane (tmux trims a trailing ²) is no
-# live copy there, so the resume runs; ١ is a second digit of the class (#757).
+# digits only (#830). A 1.².1 pane (tmux trims a trailing ²) is no live copy there, so the
+# resume runs; ١ is a second digit of the class (#757).
 if RSLOC=$(utf8_loc); then
     for rsu in 1.².1 1.١.1; do
         RL=$("$TMUX_REAL" -L "$RS" new-window -d -P -F '#{pane_id}' -t t: \
@@ -22812,6 +22814,20 @@ R=$(rs_agent "$SID")
 rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
 is "an ended pane holding the id does not block the resume" "[$RSD/work][--resume][$SID]" \
     "$(cat "$RSD/ran" 2>/dev/null)"
+# #1691: an agent list cockpit-tui cannot read is no "not running": nothing is resumed, and the
+# note says so. A tmux for the binary alone that answers all but the list's read.
+printf '#!/bin/sh\ncase "$*" in *@cockpit_agents_glob*) exit 1 ;; esac\nexec tmux "$@"\n' \
+    > "$RSD/noglob"
+chmod +x "$RSD/noglob"
+R=$(rs_agent "$SID")
+rsng="✕ cockpit: not resumed: cannot tell whether ${SID:0:8} is running, see $RSD/tui.log"
+case "$(RS_ENV="COCKPIT_TMUX=$(tq "$RSD/noglob")" rs_run "resume $R" "$SID")" in
+    "$rsng") ok "with the agent list unread the resume is refused, and the note says so" ;;
+    *) bad "with the agent list unread the resume is refused, and the note says so" \
+            "$rsng" "$(cat "$RSD/bargv")" ;;
+esac
+is "and nothing ran for it" "1 " "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
 is "no format job ran in the whole block" "absent" \
     "$([ -e "$RSD/pwned" ] && echo present || echo absent)"
 # A default shell that forks the last command of a -c string (#895): dash, /bin/sh on Debian

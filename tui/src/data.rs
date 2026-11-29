@@ -1090,6 +1090,14 @@ fn agents_listed() -> Option<bool> {
     with_agent_glob(|g| g.map(|g| !g.is_empty()))
 }
 
+/// The agent list read, for a caller that must refuse without it: while the list is unread,
+/// [`agentish`] names no command an agent's. The layout save's and `cockpit-tui resume`'s.
+pub(crate) fn agents_read() -> Result<(), &'static str> {
+    agents_listed()
+        .map(drop)
+        .ok_or("tmux did not answer the read of the agent list, @cockpit_agents_glob")
+}
+
 fn is_agent_cmd(cmd: &str) -> bool {
     with_agent_glob(|g| g.is_some_and(|g| glob_has(g, cmd)))
 }
@@ -1111,7 +1119,7 @@ pub fn ended(raw: &str, live: bool, glob_known: bool) -> bool {
     !raw.is_empty() && !live && glob_known
 }
 
-const SEP: char = '\u{1f}';
+pub(crate) const SEP: char = '\u{1f}';
 
 /// Split on `\037`, not tab: a tab in a cwd shifts every later field. tmux never
 /// escapes format output, so free-form fields strip NL, TAB and US in-format;
@@ -1466,7 +1474,7 @@ pub struct LayoutPane {
 /// be saved as a shell.
 pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), &'static str> {
     let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).ok_or("tmux is not reachable")?;
-    agents_listed().ok_or("tmux did not answer the read of the agent list, @cockpit_agents_glob")?;
+    agents_read()?;
     Ok(layout_rows(&out))
 }
 
