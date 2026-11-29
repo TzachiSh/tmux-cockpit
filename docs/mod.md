@@ -4,7 +4,8 @@
 Claude Code. It tells the cockpit what the settings hooks never hear: a turn
 that was interrupted, and an ask the person left with Esc. It is the Claude
 adapter of the agent-event schema (docs/events.md). `install.sh --hooks`
-installs it beside the settings hooks (see Installing it).
+installs it beside the settings hooks (see Installing it). It also holds the
+receiving half of the wake limit (see Wake limit).
 
 Its plugin name and its folder are both `cockpit-events`. Claude Code reserves
 plugin names that start with `claude-` for Anthropic's own plugins.
@@ -62,12 +63,87 @@ What the tests do not cover: the `.catch(() => {})` around the push. The test
 kit skips a hook that rejects, so no test can pin that catch. The test "the
 hook does not wait for the push" does pin that the run is never awaited.
 
+## Wake limit
+
+A cockpit send from another session can wake this one (#1583, epic #1573). The
+mod takes a wake once 3 came since the person last typed here. The limit guards
+against a runaway loop between cooperating sessions of one OS user (D9 of the
+epic). It is not a security boundary: it keys on `origin.plugin`, of which
+Claude Code's API types say "A claim over a same-user channel, exactly as
+trustworthy as the sender's name: name it in a log line, never key a guard on
+it." Nothing on master sends that claim yet: the cockpit tool that does is step
+D of #1583.
+
+Each point names what holds it: a test in `tests/wakes.test.ts`, the API types
+of Claude Code 2.1.332, or the online mods docs it quotes with their address.
+
+- A wake is a delivery to the main conversation whose origin is kind `peer`
+  with the plugin `cockpit-events`. A delivery with no claim or another one, one
+  for an agent of this session, and one through the agent-team mailbox pass
+  untouched and are not counted (tests "a delivery without the claim is neither
+  counted nor taken" and "mailbox and agent deliveries are neither counted nor
+  taken").
+- The count is the `$.store` key `wakes/<id>`, the session's id as 32 hex
+  digits, the form `cockpit-tui msg who` prints. Only a queued wake counts: one
+  a plugin beneath takes, or one held for the person, does not (tests "three
+  wakes pass and the fourth is taken, with the limit in its words" and "a wake
+  taken beneath, or held for the person, is not counted").
+- At 3 the next wake is taken with `woken 3 times since its person last typed
+  (limit 3)`. A stored value that is no count takes the wake too, with `the wake
+  count in the store is not a count` (tests). A hook that answers `{ consumed }`
+  means "nothing is queued, shown or read by the model" (API types,
+  `session.receive`).
+- A prompt the person types, origin kind `composer`, sets the count to 0. A
+  prompt from any other origin, Remote Control's among them, leaves it, and a
+  typed prompt writes no count where there is none (tests). The API types call
+  that origin "The user's own gesture at the terminal, as the engine stamped
+  it".
+- A typed prompt enters at once. Its reset joins the queue and nothing waits
+  for it, so a wake that holds the queue never holds the person's prompt, and
+  the reset waits behind a wake in flight, so it is never written over (test
+  "a typed prompt enters while a wake waits, and its reset waits behind it").
+- A wake that finds no count counts from 0 and writes the key (test "three
+  wakes pass and the fourth is taken, with the limit in its words"). Step D of
+  #1583 changes that rule: the key is made when the session starts, and a wake
+  that finds no key is taken.
+- Two wakes at once at a count of 2 cannot both pass: each read of the count
+  and the write after it run in one queue (test "two wakes at once at a count
+  of 2: one passes and one is taken"). A reload starts a new queue (not
+  tested).
+- Only this session writes its key. The online mods docs say "Local sessions
+  on your machine that run your mod share one `$.store`. A `get` followed by
+  a `set` isn't atomic." and advise "Give each item its own key" (Save from
+  more than one session, https://code.claude.com/docs/en/plugins/mods/interface.md).
+  The API types call `$.store` "This plugin's own key-value store, kept between
+  sessions and hot reloads; values are JSON data."
+- When the count cannot be read the wake is taken, with `the wake count could
+  not be read` (test "a count that cannot be read takes the wake"). A failure
+  after the wake was queued leaves it queued once and not counted (test "a
+  count that cannot be written leaves the queued wake as it was"). Both go
+  through the registration's `.catch`: a failed hook is skipped "unless its
+  registration's `.catch` handler answers in its place" (plugin-authoring
+  reference, Developing one).
+- A wake whose delivery beneath never answers holds the queue. Its hook does
+  not run out of time, since its budget is "on the clock that stops while the
+  code waits on `next` or `$`" (API types, Registration). A later wake waits
+  in the queue on its own budget, 10 s (API types, HookBudget), and then the
+  `.catch` takes it with `the wake count could not be read`. So while one
+  delivery is stuck, every later wake is taken, until the module reloads. Not
+  tested.
+- A wake taken that way still takes its turn in the queue once the stuck
+  delivery answers, and calls `next` on a dispatch the engine has already
+  settled. The docs do not say what such a call does, and no test here can
+  hold it (#1680). Its `next.signal` has aborted by then ("this hook ran out
+  of budget", API types), and the mod does not check it: a check that no test
+  can prove is left out.
+
 ## How it runs
 
-- `register.js` has one hook, on `turn.complete`, and keeps no state between
-  events. It hooks no tool event: Claude Code's API types say a hook on
-  `tool.call` or `tool.run` turns off moving that tool to the background and
-  its live output.
+- `register.js` hooks `turn.complete` and keeps no state between those
+  events. `wakes.js` adds the wake limit's two hooks, on `session.receive` and
+  `prompt.submit`, and keeps its queue in a module variable. Neither hooks a
+  tool event: Claude Code's API types say a hook on `tool.call` or `tool.run`
+  turns off moving that tool to the background and its live output.
 - The pane is read with `$.env.get("TMUX_PANE")` at each `turn.complete`, since
   no `session.start` follows `/clear`. With no pane (Claude Code outside tmux)
   the mod runs nothing.
@@ -135,7 +211,7 @@ reports nothing.
 The settings hooks work the same with or without the mod.
 
 Tested with Claude Code 2.1.330. The floor, 2.1.299, is inferred from the
-CHANGELOG and not tested.
+CHANGELOG and not tested. The wake limit's tests ran on Claude Code 2.1.332.
 
 ## Testing it
 
@@ -146,7 +222,8 @@ claude plugin validate mods/cockpit-events   # what the module hooks, calls and 
 
 `tests/register.test.ts` runs the mod against stub engine hooks and reads the
 lines it hands to a stub `process.run`. `tests/map.test.ts` checks `map.js`
-alone. CI does not run these, since it has no Claude Code. They run by hand,
-and after a Claude Code upgrade.
+alone. `tests/wakes.test.ts` runs the wake limit against a stub store and a
+stub delivery queue. CI does not run these, since it has no Claude Code. They
+run by hand, and after a Claude Code upgrade.
 
 `tsconfig.json` is tracked as Claude Code writes it, so a session leaves git clean (#1423).

@@ -66,7 +66,7 @@ timer.
 | `UserPromptSubmit` (2nd) | `session` — the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt |
 | `CwdChanged` | `session` — saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input` — `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489); for `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see above) |
-| `PostToolUse` | `running`; over an ask with a key, only the asking agent's call of the asked tool (#1403) |
+| `PostToolUse` | `running`; over an ask with a key, only the asking agent's call of the asked tool (#1403). On `Edit`, `MultiEdit`, `Write` and `NotebookEdit` it also adds the file to the session's list, which scopes the `◆` in a shared checkout ([review.md](review.md#review-the-agents-changes), #1658) |
 | `PostToolUse` (matcher `TaskStop`) | `sub-taskstop` — records the stopped agent in the subagent log, since a TaskStop mid-turn fires no `SubagentStop` for a plain agent (see [Subagent event log](#subagent-event-log)); no pane state |
 | `PostToolUseFailure` | `running`, as `PostToolUse`: a tool's failure is not the turn's (#1331). So a routine non-zero Bash exit as a turn's last tool call ends the turn `done`, and an approved command that fails answers its ask (#1341). It runs `agent-state error`, as `StopFailure` does, and the payload's `hook_event_name` tells the two apart. Not when `is_interrupt` is true: a tool stopped with Esc writes nothing (#1330). Only the payload's first 4 KB is read: an `is_interrupt` past it, behind a large `tool_input`, is not seen, and the pane goes `running` (#1334). Over an ask with a key it ends the ask only as `PostToolUse` does (#1403) |
 | `SubagentStart` | `running`, but never over an ask with a key: an Agent call beside the ask fires it while the ask waits (#1403) |
@@ -753,14 +753,18 @@ runs in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a 
 `cockpit-tui msg send --session <id> <to> <summary-file> <body-file>` sends from the pane
 `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` must be a session
 that a pane of the same server publishes. The summary is one line of UTF-8, a final newline
-allowed, not empty, at most 200 bytes, with no tab, control or bidi character and no backtick: the
-notice a receiver is woken with keeps backticks for the command it names (#1583). The summary and
-the body must be regular files. Once the message is stored, the send prints three lines: the new
-`msg_id`, the summary as stored, and the command that prints the body for the receiver,
-`'<path>' msg read --session <to> <msg_id>`. `<path>` is the binary's own path in single quotes,
-each `'` in it written `'\''`. A send refuses before it writes anything when it cannot name that
-path: when the path cannot be read, is not UTF-8, holds a tab, control or bidi character or a
-backtick, or names no file now, as when the board was replaced while the send ran. Send again then.
+allowed, not empty, at most 200 bytes, with no tab, control or bidi character, no line or paragraph
+separator (U+2028, U+2029) and no backtick: the notice a receiver is woken with keeps backticks for
+the command it names (#1583). The summary and the body must be regular files. Once the message is
+stored, the send prints three lines: the new `msg_id`, the summary as stored, and the command that
+prints the body for the receiver, `<path> msg read --session <to> <msg_id>`. `<path>` is the
+binary's own path as `/proc/self/exe` names it, every link resolved, written as one shell word by
+the rule of `shq` in scripts/lib/fmt.sh: in single quotes, each `'` and `\` outside them as `\'` and
+`\\`. A send refuses before it writes anything when it cannot name that path: when the path cannot
+be read, is not UTF-8, holds a character the summary may not hold, is not a file, or cannot be
+looked at, and then the line names the error. A board replaced while the send ran is that last
+case, since its old path names no file then, and a send after the replace goes through. The other
+refusals repeat until the path changes.
 
 `cockpit-tui msg read --session <id> <msg_id>` prints the body of message `<msg_id>` to `<id>`,
 which must be the session the pane `$TMUX_PANE` publishes. `<msg_id>` must be 16 to 64 lowercase
