@@ -238,8 +238,7 @@ impl LocalStore {
         self.root.join(format!("{}~tmp", key.0))
     }
 
-    /// The key's lock, taken with LOCK_NB and retried until the wait runs out:
-    /// a writer that hangs holding it must not hang every other one.
+    /// The key's lock: [`hold`] with LOCK_EX, a wait that ran out being [`PutError::Busy`].
     fn lock(&self, key: &Key) -> Result<(Held, PathBuf), PutError> {
         let path = self.lock_path(key);
         let f = OpenOptions::new()
@@ -442,6 +441,7 @@ pub(crate) fn hold(f: File, how: libc::c_int, wait: Duration) -> io::Result<Held
 
 /// A lock, held. Released by LOCK_UN before the close: a child forked from another thread
 /// keeps the fd until it execs, and the close alone would not (#1028).
+#[must_use = "the lock is released when Held drops"]
 pub(crate) struct Held(File);
 
 impl Drop for Held {
