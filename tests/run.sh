@@ -3927,6 +3927,93 @@ unset -f rg_n rg_wait rg_run rg_rc rg2_run
 "$TMUX_REAL" -L "$RG" kill-server >/dev/null 2>&1
 fi
 
+echo "== review-gate: in a shared checkout, ◆ leaves out files only another session wrote (#1658) =="
+if need_tmux "own writes (#1658)"; then :; else
+OW="cockpit-ow-$$"; SOCKS="$SOCKS $OW"; OWST=$(mktmpd); OWDIR=$(mktmpd)
+# git names the root by its real path, and the lists hold the path the tool was given.
+OWDIR=$(cd -P "$OWDIR" && pwd)
+(
+  cd "$OWDIR" || exit
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  git init -q -b main .; printf 'a\n' > f; printf 'a\n' > g; git add -A; git commit -q -m init
+) >/dev/null 2>&1
+printf '{"type":"user"}\n' > "$OWST/tx.jsonl"
+"$TMUX_REAL" -L "$OW" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$OWDIR" \
+    'exec -a claude bash' >/dev/null 2>&1
+"$TMUX_REAL" -L "$OW" set -g @cockpit_agents_glob \
+    '|claude|codex|aider|cursor|opencode|gemini|crush|' >/dev/null 2>&1
+OWA=$("$TMUX_REAL" -L "$OW" list-panes -t t: -F '#{pane_id}')
+OWB=$("$TMUX_REAL" -L "$OW" split-window -t t -c "$OWDIR" -P -F '#{pane_id}' 'exec -a claude bash')
+OWSP=""; sock_path "$OW" OWSP
+OWU1=11111111-2222-4333-8444-555555555555 OWU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+OWL="$OWST/tmux-cockpit/writes"; OWP=$(mktmpf)
+"$TMUX_REAL" -L "$OW" set-option -p -t "$OWA" @cockpit_session "$OWU1"
+"$TMUX_REAL" -L "$OW" set-option -p -t "$OWB" @cockpit_session "$OWU2"
+ow() {                        # <pane> <script> [arg]: run as that pane's hook, stdin $OWP
+    TMUX="$OWSP,0,0" TMUX_PANE=$1 XDG_STATE_HOME="$OWST" "$2" ${3:+"$3"} < "$OWP" >/dev/null 2>&1
+}
+ow_tool() {                   # <event> <session> <tool> <key> <path> -> $OWP
+    printf '{"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s","hook_event_name":"%s",' \
+        "$2" "$OWST" "$OWDIR" "$1" > "$OWP"
+    printf '"tool_name":"%s","tool_input":{"%s":"%s","old_string":"a","new_string":"b"}}\n' \
+        "$3" "$4" "$5" >> "$OWP"
+}
+ow_stop() {                   # <pane> <session>: its Stop, then the pane's mark
+    printf '{"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s",%s}\n' "$2" "$OWST" \
+        "$OWDIR" '"hook_event_name":"Stop","stop_hook_active":false' > "$OWP"
+    ow "$1" "$DIR/scripts/review-gate"
+    "$TMUX_REAL" -L "$OW" show-option -pqv -t "$1" @cockpit_review
+}
+ow_has() { [ -e "$1" ] && echo yes || echo no; }
+# The record: agent-state running, on PostToolUse of a file tool only.
+ow_tool PreToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
+is "#1658: a PreToolUse Edit puts nothing in the session's list" "no" "$(ow_has "$OWL/$OWU2")"
+ow_tool PostToolUse "$OWU2" Read file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
+is "#1658: nor does a PostToolUse Read" "no" "$(ow_has "$OWL/$OWU2")"
+ow_tool PostToolUse "$OWU1" Write file_path "$OWDIR/a\\\"b"
+ow "$OWA" "$DIR/scripts/agent-state" running
+is "#1658: nor a path with a JSON escape in it" "no" "$(ow_has "$OWL/$OWU1")"
+ow_tool PostToolUse "$OWU1" NotebookEdit notebook_path "$OWDIR/n.ipynb"
+ow "$OWA" "$DIR/scripts/agent-state" running
+is "#1658: a PostToolUse NotebookEdit records its notebook_path" "$OWDIR/n.ipynb" \
+    "$(cut -f2 "$OWL/$OWU1" 2>/dev/null)"
+rm -f -- "$OWL/$OWU1"
+printf 'b\n' > "$OWDIR/f"
+ow_tool PostToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
+is "#1658: a PostToolUse Edit records its file_path" "$OWDIR/f" \
+    "$(cut -f2 "$OWL/$OWU2" 2>/dev/null)"
+# The mark: f is now B's alone.
+is "#1658: a pane's ◆ leaves out a file only another live session wrote" "" \
+    "$(ow_stop "$OWA" "$OWU1")"
+is "#1658: the pane of the session that wrote it gets the ◆" "pending" "$(ow_stop "$OWB" "$OWU2")"
+printf 'b\n' > "$OWDIR/g"
+is "#1658: a changed file in no list flags every pane on the tree" "pending" \
+    "$(ow_stop "$OWA" "$OWU1")"
+printf 'a\n' > "$OWDIR/g"
+is "#1658: and that mark goes once the file is back" "" "$(ow_stop "$OWA" "$OWU1")"
+printf 'c\n' > "$OWDIR/f"
+is "#1658: a file written again after the session's line is nobody's" "pending" \
+    "$(ow_stop "$OWA" "$OWU1")"
+ow_tool PostToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
+is "#1658: a new line from that session takes it back" "" "$(ow_stop "$OWA" "$OWU1")"
+ow_tool PostToolUse "$OWU1" Edit file_path "$OWDIR/f"; ow "$OWA" "$DIR/scripts/agent-state" running
+is "#1658: a file both sessions wrote flags both" "pending" "$(ow_stop "$OWA" "$OWU1")"
+rm -f -- "$OWL/$OWU1"
+"$TMUX_REAL" -L "$OW" set-option -pu -t "$OWB" @cockpit_session
+is "#1658: the list of a session no pane holds counts for nothing" "pending" \
+    "$(ow_stop "$OWA" "$OWU1")"
+"$TMUX_REAL" -L "$OW" set-option -p -t "$OWB" @cockpit_session "$OWU2"
+is "#1658: held again, the file is the other pane's" "" "$(ow_stop "$OWA" "$OWU1")"
+# SessionEnd: the session's list goes, and so does a list nobody wrote for 7 days.
+: > "$OWL/$OWU1"; : > "$OWL/old"; touch -d '8 days ago' "$OWL/old"
+printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"exit"}\n' "$OWU2" > "$OWP"
+ow "$OWB" "$DIR/scripts/agent-state" sub-end
+is "#1658: SessionEnd drops its session's list and the lists past 7 days, and nothing else" \
+    "$OWU1" "$(ls "$OWL")"
+unset -f ow ow_tool ow_stop ow_has
+"$TMUX_REAL" -L "$OW" kill-server >/dev/null 2>&1
+fi
+
 echo "== worktree in the branch label =="
 wtroot=$(mktmpd)
 # Build a throwaway repo instead of borrowing a real one. Pointing this at

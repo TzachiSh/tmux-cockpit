@@ -112,7 +112,7 @@ need() {
     for l; do . "$LIBDIR/$l" || exit 3; done
 }
 case "${1:-}" in
-    --delta)                    need review-diff.sh ;;
+    --delta)                    need review-diff.sh writes.sh ;;
     --loop)                     need review-diff.sh review-revdiff.sh review-deliver.sh ;;
     --compose|--deliver|--done) need review-deliver.sh ;;
     --request)                  need review-deliver.sh review-fleet.sh ;;

@@ -437,7 +437,8 @@ git_entry_above() {           # <dir>
 }
 
 # Exit 0 when PANE's tree differs from its review base -- the Stop hook's
-# question -- 1 when it does not, and 2 when that cannot be told: a tree_diff that fails
+# question -- 1 when it does not, or when every file that differs is only another live
+# session's (lib/writes.sh, #1658), and 2 when that cannot be told: a tree_diff that fails
 # prints nothing too, and is no clean tree (#944), nor is a pane with no work dir (#959),
 # nor a repo git refuses or cannot read (#1286).
 # Reads the mode the pane's own review chose with b, if any.
@@ -458,7 +459,7 @@ delta_mode() {                # <pane>
     export COCKPIT_REVIEW_BASE=${mode:-auto}
     local out
     out=$(tree_diff "$root" --numstat) || return 2
-    [ -n "$out" ]
+    [ -n "$out" ] && ! writes_elsewhere "$pane" "$root" "$out"
 }
 
 # --- approve -------------------------------------------------------------------

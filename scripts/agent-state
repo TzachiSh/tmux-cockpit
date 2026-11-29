@@ -29,7 +29,10 @@ sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
     # shellcheck source=lib/subslog.sh
     . "${d%/*}/lib/subslog.sh" 2>/dev/null || exit 0
     case "$1" in
-    sub-end) subs_end ;;
+    sub-end) subs_end
+        # The session's file list goes with it (#1658).
+        # shellcheck source=lib/writes.sh
+        . "${d%/*}/lib/writes.sh" 2>/dev/null && writes_end ;;
     sub-taskstop) subs_taskstop ;;
     sub-reconcile) subs_reconcile ;;
     *) subs_record "${1#sub-}" ;;
@@ -328,7 +331,12 @@ running)
         # agent_key's subs_id is lib/subslog.sh's (#1487). A load that fails keys no call, as
         # one of hook.sh does.
         # shellcheck source=lib/subslog.sh
-        . "${d%/*}/lib/subslog.sh" 2>/dev/null && call_key
+        if . "${d%/*}/lib/subslog.sh" 2>/dev/null; then
+            call_key
+            # A file tool that succeeded: its file goes in the session's list (#1658).
+            # shellcheck source=lib/writes.sh
+            is_event PostToolUse && . "${d%/*}/lib/writes.sh" 2>/dev/null && writes_record
+        fi
     fi
     ;;
 notify)
