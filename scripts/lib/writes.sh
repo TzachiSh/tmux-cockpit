@@ -14,8 +14,6 @@
 
 # shellcheck source=xdg.sh
 . "${BASH_SOURCE[0]%/*}/xdg.sh" || return 1
-# shellcheck source=cmdname.sh
-. "${BASH_SOURCE[0]%/*}/cmdname.sh" || return 1
 
 writes_dir() {                # -> REPLY; 1 with no state folder (lib/xdg.sh)
     state_home || return 1
@@ -65,7 +63,7 @@ writes_end() {
 # the other pane's to review. 1 when one file is the pane's session's or nobody's. A session is
 # live while a pane of this server holds its id in @cockpit_session and runs an agent, by the
 # board's test: the agent glob, or a claude renamed to its version (cockpit-board's resume
-# check). A file is another session's while that session's newest line for it is newer than
+# check). Its caller has version_cmd, which tmux-review loads at its top. A file is another session's while that session's newest line for it is newer than
 # the file. Whatever cannot be read, a path git quotes, a file stat cannot see, a missing list
 # or tmux, leaves the file nobody's.
 writes_elsewhere() {
