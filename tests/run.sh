@@ -4026,7 +4026,19 @@ printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"exit"}\n' "$
 ow "$OWB" "$DIR/scripts/agent-state" sub-end
 is "#1658: SessionEnd drops its session's list and the lists past 7 days, and nothing else" \
     "$OWU1" "$(ls "$OWL")"
-unset -f ow ow_tool ow_stop ow_has
+# A native install's claude renames itself to its version, which no agent glob names:
+# version_cmd is what tells its pane runs an agent.
+git -C "$OWDIR" checkout -q -- f
+OWC=$("$TMUX_REAL" -L "$OW" split-window -t t -c "$OWDIR" -P -F '#{pane_id}' 'exec -a 2.1.318 bash')
+ow_cmd() { "$TMUX_REAL" -L "$OW" display-message -p -t "$OWC" '#{pane_current_command}'; }
+for _ in $(seq 1 50); do [ "$(ow_cmd)" = 2.1.318 ] && break; sleep 0.1; done
+OWU3=cccccccc-dddd-4eee-8fff-000000000000
+"$TMUX_REAL" -L "$OW" set-option -p -t "$OWC" @cockpit_session "$OWU3"
+printf 'b\n' > "$OWDIR/g"
+ow_tool PostToolUse "$OWU3" Write file_path "$OWDIR/g"; ow "$OWC" "$DIR/scripts/agent-state" running
+is "#1658: the list of a session whose pane is named for its claude version counts" "" \
+    "$(ow_stop "$OWA" "$OWU1")"
+unset -f ow ow_tool ow_stop ow_has ow_cmd
 "$TMUX_REAL" -L "$OW" kill-server >/dev/null 2>&1
 fi
 

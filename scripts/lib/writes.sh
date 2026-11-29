@@ -61,11 +61,11 @@ writes_end() {
 # writes_elsewhere <pane> <root> <numstat>: 0 when every file in the numstat, git diff --numstat
 # at <root>, is another live session's and not the pane's own session's. Then the change is
 # the other pane's to review. 1 when one file is the pane's session's or nobody's. A session is
-# live while a pane of this server holds its id in @cockpit_session and runs an agent, by the
-# board's test: the agent glob, or a claude renamed to its version (cockpit-board's resume
-# check). Its caller has version_cmd, which tmux-review loads at its top. A file is another session's while that session's newest line for it is newer than
-# the file. Whatever cannot be read, a path git quotes, a file stat cannot see, a missing list
-# or tmux, leaves the file nobody's.
+# live while a pane of this server holds its id in @cockpit_session and runs an agent, by
+# cockpit-board's resume check: the agent glob, or a name shaped like a Claude version. Its
+# caller has version_cmd, which tmux-review loads at its top. A file is another session's while
+# that session's newest line for it is newer than the file. Whatever cannot be read, a path git
+# quotes, a file stat cannot see, a missing list or tmux, leaves the file nobody's.
 writes_elsewhere() {
     local pane=$1 root=$2 dir own="" id p t m line g cmd us=$'\037' fmt
     local -A live=() other=() mine=() mtime=()
