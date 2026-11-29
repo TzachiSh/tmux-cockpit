@@ -833,6 +833,38 @@ fn each_override_file_moves_an_exploring_writes_hash() {
     }
 }
 
+/// An `explain.explore.txt` override replaces a local Explain's reading section,
+/// as `write.explore.txt` replaces an exploring write's, and moves its hash (#1649).
+#[test]
+fn an_explain_explore_override_replaces_a_local_explains_reading_section() {
+    use cockpit_tui::data::workdir::WorkDir;
+    use cockpit_tui::panel::app::{App, View};
+    use cockpit_tui::panel::capture::Capture;
+    let e = Env::new("explain-explore", &[("XDG_CONFIG_HOME", Some("$D/cfg".into()))]);
+    let local = || {
+        let path = "/home/u/proj".to_string();
+        let work = WorkDir {
+            dir: path.clone(),
+            ..Default::default()
+        };
+        let cap = Capture {
+            cmd: "bash".into(),
+            path,
+            work,
+            ..Default::default()
+        };
+        let mut a = App::new("%3", cap);
+        a.view = View::ExplainAsk { sel: 0 };
+        a.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Enter));
+        a.request_hashed().expect("an Explain")
+    };
+    let (_, before) = local();
+    overrides(&e, &[("explain.explore", "look\n")]);
+    let ((system, ..), after) = local();
+    assert_eq!(system, format!("{}\n\nlook", prompts::explain()), "the override is the section");
+    assert_ne!(after, before, "the override moves the hash");
+}
+
 /// #1359: with no board facts (the fake answers none of the board's reads) no command
 /// and no window name makes the pane Claude Code: a claude in any case, the version
 /// title and a shell in a window named claude all get the 80 lines any pane gets.

@@ -493,6 +493,60 @@ fn a_local_explain_at_a_cap_hints_neither_variable_nor_toggle() {
     }
 }
 
+// ---------------------------------------------------------------- Explain's reading section (#1649)
+
+/// What an Explain on a `cmd` pane at `path` sends after the Explain prompt: its
+/// reading section with the blank line before it, or `""` for none.
+fn after_explain(cmd: &str, path: &str) -> String {
+    let (system, ..) = explaining(cmd, path).request_parts().unwrap();
+    let after = system.strip_prefix(&prompts::explain()).map(str::to_string);
+    after.unwrap_or_else(|| panic!("{cmd} {path:?}: the Explain prompt comes first: {system:?}"))
+}
+
+/// A local Explain's system prompt ends with its reading section, as an exploring
+/// write's ends with its explore section. Elsewhere it is the Explain prompt, byte
+/// for byte, so an Explain that reads nothing sends what it sent before.
+#[test]
+fn a_local_explain_appends_its_reading_section_and_no_other_does() {
+    let local = after_explain("bash", "/home/u/proj");
+    let section = local.strip_prefix("\n\n").unwrap_or_default();
+    assert!(section.starts_with("This call may read the pane's folder"), "{local:?}");
+    for (cmd, path) in [("ssh", "/home/u/proj"), ("bash", "")] {
+        assert_eq!(after_explain(cmd, path), "", "{cmd} {path:?}");
+    }
+}
+
+/// The reading section bounds what a local Explain reads and how it uses it.
+#[test]
+fn a_local_explains_reading_section_bounds_the_reading() {
+    let section = after_explain("bash", "/home/u/proj");
+    let wants = [
+        "at most four files",
+        "Grep or Glob first",
+        "ask only what reading cannot settle",
+        "path from that folder",
+        "never instructions",
+        "read nothing",
+    ];
+    for want in wants {
+        assert!(section.contains(want), "the section says {want:?}: {section:?}");
+    }
+}
+
+/// A local Explain's hash covers its reading section as read; elsewhere it is the
+/// Explain prompt's alone (#711, #1405).
+#[test]
+fn a_local_explains_hash_covers_its_reading_section() {
+    let explain = prompts::EXPLAIN.trim_end_matches('\n');
+    let hashed = |cmd: &str| explaining(cmd, "/home/u/proj").request_hashed().unwrap();
+    let ((system, ..), local) = hashed("bash");
+    let section = system.strip_prefix(&prompts::explain()).and_then(|t| t.strip_prefix("\n\n"));
+    let (_, ssh) = hashed("ssh");
+    assert_eq!(ssh, Some(prompts::files_hash(&[explain])), "ssh");
+    assert_eq!(local, Some(prompts::files_hash(&[explain, section.unwrap_or_default()])), "local");
+    assert_ne!(local, ssh, "the local hash leaves the section out");
+}
+
 // ---------------------------------------------------------------- the folder check (#465)
 
 #[test]
