@@ -23,18 +23,22 @@ const BRANCHED = '2a2a2a2a-0000-4000-8000-000000000002'
 const BRANCHED_KEY = 'wakes/2a2a2a2a000040008000000000000002'
 const STARTED = '2a2a2a2a-0000-4000-8000-000000000003'
 const COMPACTED = '2a2a2a2a-0000-4000-8000-000000000004'
+// A session that ends while the process goes on under the test session's own id.
+const ENDED = '3b3b3b3b-0000-4000-8000-000000000005'
+const ENDED_KEY = 'wakes/3b3b3b3b000040008000000000000005'
 
 // How the queue beneath answers one delivery: queued, taken by a plugin beneath, held for the
 // person, which rejects in next as the engine's hold does, or pending until the test lets it go.
 type Beneath = 'queue' | 'take' | 'hold' | 'pend'
 
 // The world beneath the mod: one session, a store whose answers come a tick later (so two wakes
-// at once interleave), the session's start and end, the delivery queue and the prompt. `answers`
-// says how the queue answers the next deliveries, and it queues once they run out. `sets` and
-// `deletes` list every write and delete in the store: a wake queues behind the count's other
-// steps, so once a wake has answered, the steps before it are all in. `fail` makes the store's
-// reads or writes throw, as a store that cannot be read or written. `hold.delete` keeps a delete
-// from finishing until the test lets it go.
+// at once interleave), the session's start and end, the delivery queue and the prompt. `ids.now`
+// is the id $.session.id() answers. `answers` says how the queue answers the next deliveries,
+// and it queues once they run out. `sets` and `deletes` list every write and delete in the
+// store: a wake queues behind the count's other steps, so once a wake has answered, the steps
+// before it are all in. `fail` makes the store's reads or writes throw, as a store that cannot
+// be read or written. `hold.delete` keeps a delete, and `hold.set` the next write, from finishing
+// until the test lets it go.
 function world($: Engine, on: On, start?: unknown) {
   const store = new Map<string, unknown>()
   if (start !== undefined) store.set(KEY, start)
@@ -47,11 +51,15 @@ function world($: Engine, on: On, start?: unknown) {
   let release = () => {}
   let reach = () => {}
   const reached = new Promise<void>(done => (reach = done))
-  const hold = { delete: false }
+  const ids = { now: SID }
+  const hold = { delete: false, set: false }
   let letDelete = () => {}
   let reachDelete = () => {}
   const deleteReached = new Promise<void>(done => (reachDelete = done))
-  on('session.id', () => ({ value: SID }))
+  let letSet = () => {}
+  let reachSet = () => {}
+  const setReached = new Promise<void>(done => (reachSet = done))
+  on('session.id', () => ({ value: ids.now }))
   on('store.get', async (_, e) => {
     await Promise.resolve()
     if (fail.get) throw new Error('the store cannot be read')
@@ -60,6 +68,11 @@ function world($: Engine, on: On, start?: unknown) {
   on('store.set', async (_, e) => {
     await Promise.resolve()
     if (fail.set) throw new Error('the store cannot be written')
+    if (hold.set) {
+      hold.set = false
+      reachSet()
+      await new Promise<void>(done => (letSet = done))
+    }
     store.set(e.key, e.value)
     sets.push([e.key, e.value])
     return { value: undefined }
@@ -116,6 +129,7 @@ function world($: Engine, on: On, start?: unknown) {
     prompts,
     answers,
     fail,
+    ids,
     hold,
     wake,
     typed,
@@ -124,8 +138,10 @@ function world($: Engine, on: On, start?: unknown) {
     restarted,
     reached,
     deleteReached,
+    setReached,
     release: letGo,
     letDelete: () => letDelete(),
+    letSet: () => letSet(),
   }
 }
 
@@ -249,6 +265,96 @@ test('the end of a session waits until its count is removed', { timeoutMs: 2000 
     expect(await end).toEqual({ sessionId: SID })
     expect(w.store.has(KEY)).toBe(false)
     expect(w.deletes).toEqual([KEY])
+  })
+
+// After a /clear or a resume "the process goes on under another" id (API types,
+// SessionEndInput.sessionId): the end removes the count of the id that ends, and the count of the
+// id $.session.id() answers stays.
+test('the end removes the count of the id that ends, not of the id the session goes on under',
+  async ($, on) => {
+    const w = world($, on, 0)
+    w.store.set(ENDED_KEY, 2)
+    expect(await w.ended('clear', ENDED)).toEqual({ sessionId: ENDED })
+    expect(w.deletes).toEqual([ENDED_KEY])
+    expect([...w.store]).toEqual([[KEY, 0]])
+  })
+
+// A /clear while a wake waits on its delivery (#1685). The end's delete waits behind that wake,
+// so the wake's write of 2 lands first and no count is left for the session that ended. The new
+// id's start answers at once: one that waited would wait behind the wake too, and the 2000 ms
+// bound fails it. The wake after them reads the old id, which has no count now.
+test('a clear while a wake waits: the end waits behind it, and the new start does not',
+  { timeoutMs: 2000 }, async ($, on) => {
+    const w = world($, on, 1)
+    w.answers.push('pend')
+    const stuck = w.wake()
+    // Handled at once, for the reason the prompt's test below gives, as is the end.
+    void stuck.catch(() => undefined)
+    let end: ReturnType<typeof w.ended> | undefined
+    try {
+      await w.reached
+      end = w.ended('clear')
+      void end.catch(() => undefined)
+      await w.restarted('clear', CLEARED)
+    } finally {
+      w.release()
+    }
+    expect(await stuck).toEqual({ text: LINE })
+    expect(await end).toEqual({ sessionId: SID })
+    expect(await w.wake()).toEqual({ consumed: NO_COUNT })
+    expect(w.sets).toEqual([
+      [KEY, 2],
+      [CLEARED_KEY, 0],
+    ])
+    expect(w.deletes).toEqual([KEY])
+    expect([...w.store]).toEqual([[CLEARED_KEY, 0]])
+  })
+
+// A wake that comes as a session starts waits in the queue for the start's write, and so finds
+// the count of 0. The test holds that write: once the mock clock's settle lets what is under way
+// run, the wake has not read the store, and once the write is let go the wake passes.
+test('a wake that comes as the session starts waits for its count of 0', { timeoutMs: 2000 },
+  async ($, on) => {
+    const w = world($, on)
+    const clock = mock.clock(on)
+    w.hold.set = true
+    await w.started()
+    const woke = w.wake()
+    void woke.catch(() => undefined)
+    try {
+      await w.setReached
+      await clock.settle()
+    } finally {
+      w.letSet()
+    }
+    expect(await woke).toEqual({ text: LINE })
+    expect(w.sets).toEqual([
+      [KEY, 0],
+      [KEY, 1],
+    ])
+  })
+
+// The same for the new id a /clear goes on under, which $.session.id() answers from then on.
+test('a wake that comes as a cleared session goes on waits for its count of 0',
+  { timeoutMs: 2000 }, async ($, on) => {
+    const w = world($, on)
+    const clock = mock.clock(on)
+    w.ids.now = CLEARED
+    w.hold.set = true
+    await w.restarted('clear', CLEARED)
+    const woke = w.wake()
+    void woke.catch(() => undefined)
+    try {
+      await w.setReached
+      await clock.settle()
+    } finally {
+      w.letSet()
+    }
+    expect(await woke).toEqual({ text: LINE })
+    expect(w.sets).toEqual([
+      [CLEARED_KEY, 0],
+      [CLEARED_KEY, 1],
+    ])
   })
 
 test('a typed prompt sets the count to 0, and the next wake passes', async ($, on) => {

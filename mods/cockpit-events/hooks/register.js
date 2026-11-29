@@ -10,7 +10,7 @@ import { wakes } from './wakes.js'
 const CORE = '/../../scripts/cockpit-event'
 
 // turn.complete keeps no state: the line depends only on the event itself. The wake limit's
-// two hooks, and its queue, are wakes.js's.
+// hooks, and its queue, are wakes.js's.
 export const register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) await push($, e).catch(() => {})

@@ -66,9 +66,10 @@ hook does not wait for the push" does pin that the run is never awaited.
 ## Wake limit
 
 A cockpit send from another session can wake this one (#1583, epic #1573). The
-mod takes a wake once 3 came since the person last typed here. The limit guards
-against a runaway loop between cooperating sessions of one OS user (D9 of the
-epic). It is not a security boundary: it keys on `origin.plugin`, of which
+mod takes a wake once 3 came since the person last typed here, and every wake
+while the session keeps no wake count. The limit guards against a runaway loop
+between cooperating sessions of one OS user (D9 of the epic). It is not a
+security boundary: it keys on `origin.plugin`, of which
 Claude Code's API types say "A claim over a same-user channel, exactly as
 trustworthy as the sender's name: name it in a log line, never key a guard on
 it." Nothing on master sends that claim yet: the cockpit tool that does is step
@@ -108,11 +109,13 @@ the day they were read.
   none" and "session start leaves a count that is there"). The API types say
   `session.start` "Fires once per process for each loaded plugin, before the
   first prompt, then once per fresh load of one (never `/clear`)".
-- The start never waits for that write: it joins the queue (test "a session
-  start never waits for its count"). A store that cannot be written leaves the
-  session with no count, and the session starts all the same (test "a session
-  start that cannot write its count still starts, and its wakes are taken").
-- A `/clear`, a resume or a `/branch` goes on under a new session id. The API
+- The start never waits for that write (test "a session start never waits for
+  its count"). The write joins the queue, so a wake that comes as the session
+  starts finds the 0 (test "a wake that comes as the session starts waits for
+  its count of 0"). A store that cannot be written leaves the session with no
+  count, and the session starts all the same (test "a session start that cannot
+  write its count still starts, and its wakes are taken").
+- A `/clear`, a `/resume` or a `/branch` goes on under a new session id. The API
   types say "`clear` is how a hook sees a `/clear`: the conversation ends, the
   process goes on under a new session id, and no `session.start` fires for it."
   The new id's count starts at `classic.SessionStart` with the source `clear`,
@@ -123,13 +126,21 @@ the day they were read.
   example, "Runs again after /clear, /resume, and /branch, which reports fork"
   (Load a saved value again after `/clear`,
   https://code.claude.com/docs/en/plugins/mods/interface.md, read 2026-11-29).
+  That start does not wait for its write either (test "a clear while a wake
+  waits: the end waits behind it, and the new start does not"), and the write
+  joins the queue (test "a wake that comes as a cleared session goes on waits
+  for its count of 0").
 - The count goes when the session ends, for any reason, and the end waits for
   the delete (tests "the end of a session waits until its count is removed" and
-  "a clear ends the old session's count and starts the new one's"). The whole
-  `session.end` chain shares "One short wall-clock bound (1.5 s by default)"
-  (API types, SessionEndInput). A delete held behind a wake whose delivery never
-  answers misses that bound, and the count stays, as it does after a crash. Not
-  tested.
+  "a clear ends the old session's count and starts the new one's"). The delete
+  is of the id that ends, which after a `/clear` or a resume is not the one the
+  process goes on under (test "the end removes the count of the id that ends,
+  not of the id the session goes on under"). It waits in the queue behind a
+  wake in flight, so that wake's write cannot land after it and leave a count
+  for a session that has ended (test "a clear while a wake waits: the end waits
+  behind it, and the new start does not"). The whole `session.end` chain
+  shares "One short wall-clock bound (1.5 s by default)" (API types,
+  SessionEndInput).
 - A wake that finds no count is taken, with `the session keeps no wake count`
   (test "a wake that finds no count is taken").
 - Where Claude Code's built-in guard loads, `classic.SessionStart` never runs
@@ -140,14 +151,22 @@ the day they were read.
   `managed-mcp.json` file" or "The session runs on `/login` credentials for a
   Team or Enterprise plan" (Know what happens by default,
   https://code.claude.com/docs/en/plugins/mods/admin.md, read 2026-11-29). There
-  a session after a `/clear`, a resume or a `/branch` keeps no count, so every
-  wake to it is taken (test "a wake that finds no count is taken") until
-  `session.start` fires again: the next start of Claude Code, or a fresh load of
-  the mod. The mod does nothing more for that case.
+  a session after a `/clear`, a `/resume` or a `/branch` keeps no count, so
+  every wake to it is taken (test "a wake that finds no count is taken"). A
+  taken wake shows the person nothing. What they see is the note the admin page
+  describes: such a hook "never runs, and `/plugin` tells that user so in a
+  note", "The note appears in the plugin's details and in the **Errors** tab of
+  `/plugin`.", and "It names each hook from the table as the mod registered it"
+  (Know which hooks of a user's mod don't run, same page, read 2026-11-29), so
+  it names `classic.SessionStart`. The mod does nothing more for that case. It
+  lasts until `session.start` fires again in that process (the API types name
+  "an enable, a worker respawn, or a reload", a reload for changed modules
+  only), or the session is resumed in a new one.
 - Two wakes at once at a count of 2 cannot both pass: each read of the count
   and the write after it run in one queue (test "two wakes at once at a count
-  of 2: one passes and one is taken"). A reload starts a new queue (not
-  tested).
+  of 2: one passes and one is taken"). A reload starts a new queue: at a
+  reload "`register` runs again in a fresh environment" (plugin-authoring
+  reference, Developing one).
 - Only this session writes its key. The online mods docs say "Local sessions
   on your machine that run your mod share one `$.store`. A `get` followed by
   a `set` isn't atomic." and advise "Give each item its own key" (Save from
@@ -175,6 +194,23 @@ the day they were read.
   such a call does, and no test here can hold it (#1682). Its `next.signal` has
   aborted by then ("this hook ran out of budget", API types), and the mod does
   not check it: a check that no test can prove is left out.
+- A count can outlive its session, or a live session can lose it, in these
+  cases. None is tested.
+  - A session that crashes keeps its count, and nothing removes it.
+  - A delete held behind a wake whose delivery never answers misses the end's
+    bound, and the count stays.
+  - A session that stops running the mod while it lives, the mod disabled or
+    unloaded, keeps its count. Its wakes then pass with no limit, while step
+    D2's sender reads the count as a session that counts its wakes. The API
+    types name no hook a mod runs when it is disabled or unloaded in a running
+    session. The nearest they come is a pane whose plugin unloaded: it "is gone
+    before the hooks hear of it, and its opener's hooks do not run" (API types,
+    PaneCloseOrigin).
+  - A session open in two processes at once, resumed in a second while the
+    first runs, shares one count. The first to end deletes it, and the other
+    then takes every wake.
+  - A session resumed after a crash starts from the count the crash left, since
+    a start keeps any count it finds.
 
 ## How it runs
 

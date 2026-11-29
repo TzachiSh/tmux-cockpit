@@ -61,24 +61,28 @@ export const wakes = on => {
   })
   // The session starts: its count starts at 0 (#1583). session.start "Fires once per process for
   // each loaded plugin, before the first prompt, then once per fresh load of one (never `/clear`)"
-  // (API types), so a reload finds the count there and keeps it. The write joins the queue, whose
-  // catch takes its failure, and nothing waits for it: a store that cannot be written leaves the
-  // session with no count, so its wakes are taken, and never holds its start.
+  // (API types), so a reload finds the count there and keeps it. The write joins the queue, so a
+  // wake that comes as the session starts finds the 0. The queue's catch takes the write's failure,
+  // and nothing waits for it: a store that cannot be written leaves the session with no count, so
+  // its wakes are taken, and never holds its start.
   on('session.start', async ($, e, next) => {
     void inTurn(async () => start($, await $.session.id()))
     return next(e)
   })
-  // A /clear, a resume or a /branch goes on under a new id, and no session.start fires for it: its
-  // count starts here. Where Claude Code's built-in guard loads, this hook never runs, and that
-  // session keeps no count (docs/mod.md, "Wake limit").
+  // A /clear, a /resume or a /branch goes on under a new id, and no session.start fires for it: its
+  // count starts here, through the queue as the session's does, and nothing waits for it. Where
+  // Claude Code's built-in guard loads, this hook never runs, and that session keeps no count
+  // (docs/mod.md, "Wake limit").
   on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
     void inTurn(() => start($, e.session_id))
     return next(e)
   })
-  // The session ends, for any reason, a /clear's old id included: its count goes. The end waits
-  // for the delete, inside the one short bound the whole session.end chain shares (API types,
-  // SessionEndInput), since the process may exit right after. A delete that fails fails the
-  // hook, which Claude Code then leaves out, and the session ends all the same.
+  // The session ends, for any reason, a /clear's old id included: its count goes. The delete
+  // waits in the queue behind a wake in flight, so that wake's write cannot land after it and
+  // leave a count for a session that has ended. The end waits for the delete, inside the one short
+  // bound the whole session.end chain shares (API types, SessionEndInput), since the process may
+  // exit right after. A delete that fails fails the hook, and the session ends all the same: a
+  // registration "without it a failed hook is absent" (API types, Registration).
   on('session.end', async ($, e, next) => {
     await inTurn(() => $.store.delete(wakeKey(e.sessionId)))
     return next(e)
