@@ -16006,7 +16006,7 @@ TF=$(mktmpd); mkdir -p "$TF/plugin/scripts/lib" "$TF/build" "$TF/curlshim" "$TF/
 cp "$DIR/scripts/tui-fetch" "$TF/plugin/scripts/"
 cp "$DIR/scripts/lib/vnum.sh" "$DIR/scripts/lib/tui.sh" "$DIR/scripts/lib/cargo-build.sh" \
     "$DIR/scripts/lib/git-env.sh" "$DIR/scripts/lib/tmpdir.sh" "$DIR/scripts/lib/sha256.sh" \
-    "$TF/plugin/scripts/lib/"
+    "$DIR/scripts/lib/fmt.sh" "$TF/plugin/scripts/lib/"
 TFB="$TF/plugin/bin/cockpit-tui"; TFR=$(file_url "$TF/r el"); TFGONE=$(file_url "$TF/no-such-host")
 # Counting curl, not timing it: "a 404 is retried" is a fork count, never a clock.
 printf '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n' "$TF/curlcount" "$(command -v curl)" \
@@ -16875,8 +16875,8 @@ xs_win "$XSREL" "$(tq "$DIR/scripts/tmux-review") --delta $XSRP"
 is "XDG_STATE_HOME=rel: tmux-review --delta reads the review's base under HOME's .local/state" \
     "1|" "$(cat "$XD/done")|$(xs_cwd)"
 xs_new
-(cd "$XD/cwd" && HOME="$XD/home" XDG_STATE_HOME=rel bash -c \
-    '. "$1/scripts/lib/subslog.sh" && subs_write s1 "start	a1"' _ "$DIR") 2>/dev/null
+(cd "$XD/cwd" && printf '{"session_id":"s1","agent_id":"a1"}\n' |
+    HOME="$XD/home" XDG_STATE_HOME=rel "$DIR/scripts/agent-state" sub-start) >/dev/null 2>&1
 is "XDG_STATE_HOME=rel: the subagent log is under HOME's .local/state, nothing under the cwd" \
     "1|" "$(grep -c start "$XSH/subs/s1.log" 2>/dev/null)|$(xs_cwd)"
 # No state folder: XDG_STATE_HOME unset and HOME relative. A cache under that HOME would land
@@ -16910,8 +16910,8 @@ xs_win "$XSNO TMUX_PANE=$XSP" "$(tq "$DIR/scripts/review-gate") < $(tq "$XD/pay"
 is "no state folder: a rewake Stop exits 0, counts nothing and writes nothing" \
     "0||" "$(cat "$XD/done")|$(cat "$XD/err")|$(xs_cwd)"
 xs_new
-(cd "$XD/cwd" && env -u XDG_STATE_HOME HOME=h bash -c \
-    '. "$1/scripts/lib/subslog.sh" && subs_write s1 "start	a1"' _ "$DIR") 2>/dev/null
+(cd "$XD/cwd" && printf '{"session_id":"s1","agent_id":"a1"}\n' |
+    env -u XDG_STATE_HOME HOME=h "$DIR/scripts/agent-state" sub-start) >/dev/null 2>&1
 is "no state folder: the subagent log is not written" "" "$(xs_cwd)"
 # --concede is the agent's own call: a lib/xdg.sh that cannot load is said, not passed over.
 xs_new; mkdir -p "$XD/nolib"; cp "$DIR/scripts/review-gate" "$XD/nolib/"
@@ -27517,6 +27517,12 @@ rm -rf "$SLD/state"
 sl sub-stop "{\"session_id\":\"$SLS\",\"last_assistant_message\":\"\\\"agent_id\\\":\\\"evil\\\"\",\"agent_id\":\"real1\"}" >/dev/null
 is "an agent_id inside a message that comes before the real one is not taken" "stop real1" \
     "$(awk -F'\t' '{ print $2, $3 }' "$SLDIR/$SLS.log")"
+# JSON as any writer may space it: the shell's patterns took at most one space after a colon
+# and none before it, and dropped the event (#1621).
+rm -rf "$SLD/state"
+sl sub-start "{\"session_id\" : \"$SLS\",\"agent_id\":  \"sp1\"}" >/dev/null
+is "JSON spaced around its colons is read: the start row is written (#1621)" "start sp1" \
+    "$(awk -F'\t' '{ print $2, $3 }' "$SLDIR/$SLS.log" 2>/dev/null)"
 # A symlink where the log goes is never followed.
 rm -rf "$SLD/state"; mkdir -p "$SLDIR"; : > "$SLD/victim"; ln -s "$SLD/victim" "$SLDIR/$SLS.log"
 is "a symlinked log: exit 0" "rc=0" "$(sl sub-start "$(slp $SLS SubagentStart a1)")"
@@ -27576,6 +27582,71 @@ for c in sub-start sub-stop sub-idle sub-end; do
         "$DIR/scripts/agent-state" "$c" >/dev/null 2>&1
 done
 is "none of the four commands calls tmux" "" "$(ls "$SLD/tmux-ran" 2>/dev/null)"
+
+echo "== hook_run: each fault of #1619's table exits 0 with nothing on stdout, and shows one error (#1621) =="
+# The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout and
+# stderr and exits 0 whatever the binary does: Claude Code reads a hook's exit 2 as a block, and
+# a UserPromptSubmit's stdout as context. An exit but 0 is shown once, by one display-message.
+# Each case is hook_run sub-start in a child bash, a start row's payload on its stdin, under a
+# tmux that logs each call.
+HRD=$(mktmpd); mkdir -p "$HRD/bin" "$HRD/fake" "$HRD/empty" "$HRD/real" "$HRD/tt"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$HRLOG"\n' > "$HRD/bin/tmux"
+ln -s "$TMUX_REAL" "$HRD/real/tmux"
+for hr_f in 'out:echo leak' 'one:exit 1' 'two:echo leak; exit 2' 'three:exit 3' \
+        'abort:ulimit -c 0; kill -ABRT $$' 'killed:kill -KILL $$' \
+        'old:echo "cockpit-tui: unknown screen hook" >&2; exit 2' 'noexec:exit 0'; do
+    printf '#!/bin/sh\n%s\n' "${hr_f#*:}" > "$HRD/fake/${hr_f%%:*}"
+done
+chmod +x "$HRD/bin/tmux" "$HRD/fake/"*; chmod -x "$HRD/fake/noexec"
+printf '{"session_id":"s1","agent_id":"a1"}\n' > "$HRD/pay"
+hr() {                        # <cockpit-tui> <stdin> [verb]: its exit, stdout bytes, tmux calls
+    : > "$HRD/tmux.log"
+    env HRLOG="$HRD/tmux.log" PATH="$HRD/bin:$PATH" XDG_STATE_HOME="$HRD/state" \
+        COCKPIT_TUI_BIN="$1" bash -c '. "$1/scripts/lib/tui.sh" && hook_run "$2"' _ "$DIR" \
+        "${3:-sub-start}" < "$2" > "$HRD/out" 2>/dev/null
+    printf '%s %s %s' "$?" "$(wc -c < "$HRD/out" | tr -d ' ')" "$(grep -c . "$HRD/tmux.log")"
+}
+is "the binary built from this tree: exit 0, no stdout, no tmux call, and the row written" \
+    "0 0 0 start a1" \
+   "$(hr "$COCKPIT_TUI_BIN" "$HRD/pay") $(cut -f2,3 "$HRD/state/tmux-cockpit/subs/s1.log" 2>/dev/null |
+       tr '\t' ' ')"
+is "a binary that prints to stdout and exits 0: dropped, no error" "0 0 0" \
+    "$(hr "$HRD/fake/out" "$HRD/pay")"
+# Each case's error names the exit hook_run got from it.
+for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' \
+        'abort:134:aborts (134)' 'killed:137:is killed (137)' 'noexec:126:is not executable (126)' \
+        'missing:127:is missing (127)' 'old:2:is the 0.5.0 board, with no hook (2)'; do
+    hr_r=${hr_c#*:}
+    is "a binary that ${hr_r#*:}: exit 0, no stdout, one error shown" "0 0 1 exited ${hr_r%%:*}" \
+        "$(hr "$HRD/fake/${hr_c%%:*}" "$HRD/pay") $(grep -o 'exited [0-9]*' "$HRD/tmux.log")"
+done
+hr "$HRD/fake/three" "$HRD/pay" >/dev/null
+is "the error names the verb, its exit and the fix, in one display-message" \
+    "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 3; $(
+        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
+: > "$HRD/none.in"; head -c 10485760 /dev/zero | tr '\0' x > "$HRD/big.in"
+printf '\377\376{"session_id":"s2","agent_id":"a1"}\n' > "$HRD/bytes.in"
+is "the binary fed no payload, 10 MB with no newline, or bytes that are not UTF-8: exit 0, no more" \
+    "0 0 0|0 0 0|0 0 0" "$(hr "$COCKPIT_TUI_BIN" "$HRD/none.in")|$(
+        hr "$COCKPIT_TUI_BIN" "$HRD/big.in")|$(hr "$COCKPIT_TUI_BIN" "$HRD/bytes.in")"
+is "a verb the binary does not have: refused, exit 0, one error shown" "0 0 1" \
+    "$(hr "$COCKPIT_TUI_BIN" "$HRD/pay" sub-nope)"
+hr_odd() {                    # <PATH> [env args...]: a failing binary's hook_run: exit, stdout
+    env "${@:2}" PATH="$1" HRLOG="$HRD/tmux.log" COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
+        '. "$1/scripts/lib/tui.sh" && hook_run sub-start' _ "$DIR" < "$HRD/pay" > "$HRD/out" \
+        2>/dev/null
+    printf '%s %s' "$?" "$(wc -c < "$HRD/out" | tr -d ' ')"
+}
+hr_closed() {                 # the same with its stdout closed: its exit
+    env PATH="$HRD/bin:$PATH" HRLOG="$HRD/tmux.log" COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
+        '. "$1/scripts/lib/tui.sh" && hook_run sub-start' _ "$DIR" < "$HRD/pay" >&- 2>/dev/null
+    printf '%s' "$?"
+}
+is "with its stdout closed, no tmux on PATH, or no tmux server: exit 0 each, nothing on stdout" \
+    "0|0 0|0 0" "$(hr_closed)|$(hr_odd "$HRD/empty")|$(
+        hr_odd "$HRD/real:$PATH" -u TMUX -u TMUX_PANE TMUX_TMPDIR="$HRD/tt")"
+unset -f hr hr_odd hr_closed
+unset hr_r
 
 echo "== hook wiring: the subagent hooks, install.sh --hooks, --check and --uninstall --hooks (#361) =="
 if command -v jq >/dev/null 2>&1; then
@@ -27893,6 +27964,12 @@ ts sub-taskstop "$(tsstop tm1 t0sm6hcnt in_process_teammate 'i1 named')" >/dev/n
 ts sub-taskstop "$(tsstop t0sm6hcnt t0sm6hcnt in_process_teammate 'say \"hi\" }]')" >/dev/null
 is "a teammate's stop carries the name the model gave and the description, escapes kept" \
    'kill-tm tm1 i1 named|kill-tm t0sm6hcnt say \"hi\" }]' "$(tsrows)"
+# The name is tool_input's own task_id. With none there, the shell took the next one in the
+# payload, tool_response's task id, which no file holds (#1621).
+rm -rf "$TSD/state"
+ts sub-taskstop "{\"session_id\":\"$TSS\",\"tool_name\":\"TaskStop\",\"tool_input\":{},\"tool_response\":{\"task_id\":\"t0sm6hcnt\",\"task_type\":\"in_process_teammate\",\"command\":\"i1 named\"}}" >/dev/null
+is "a teammate's TaskStop with no tool_input task_id names none, and keeps the description (#1621)" \
+   'kill-tm  i1 named' "$(tsrows)"
 rm -rf "$TSD/state"
 ts sub-taskstop "{\"session_id\":\"$TSS\",\"tool_name\":\"Bash\",\"tool_input\":{\"task_id\":\"x\"},\"tool_response\":{\"task_id\":\"a1\",\"task_type\":\"local_agent\"}}" >/dev/null
 ts sub-taskstop "{\"session_id\":\"$TSS\",\"tool_name\":\"TaskStop\",\"tool_input\":{\"task_id\":\"a1\"},\"tool_response\":\"Error: no task\"}" >/dev/null
@@ -29322,13 +29399,14 @@ unset GS GSD GSK GS_RE GS_SH GS_P GS_RC GS_RX GS_AB GS_PL GS_SL GS_NO
 unset gs_f gs_n
 fi
 
-echo "== the four bounded reads end by their bounds with timeout, or with only gtimeout (#746) =="
-# agent-state's Stop payload (10 s), subslog's payload (2 s), workdir_ask (3 s) and agent-poll's
-# claude agents (5 s) were bounded only where GNU timeout exists. Homebrew's coreutils on macOS
-# installs it as gtimeout, which they now use too. Two PATHs: the suite's own, and one with
-# every command but timeout, and gtimeout (the real timeout under that name). The two stdin
-# reads get a writer that sends neither a newline nor EOF, the two commands a fake that never
-# answers. The eight run at once, each capped from outside: rc 124 is a read with no bound.
+echo "== the three bounded reads end by their bounds with timeout, or with only gtimeout (#746) =="
+# agent-state's Stop payload (10 s), workdir_ask (3 s) and agent-poll's claude agents (5 s) were
+# bounded only where GNU timeout exists. Homebrew's coreutils on macOS installs it as gtimeout,
+# which they now use too. Two PATHs: the suite's own, and one with every command but timeout,
+# and gtimeout (the real timeout under that name). The stdin read gets a writer that sends
+# neither a newline nor EOF, the two commands a fake that never answers. The six run at once,
+# each capped from outside: rc 124 is a read with no bound. The subagent hooks' payload is
+# cockpit-tui's own read, bounded with no timeout (#1621): the sub-* block holds it.
 # With neither, as on stock macOS, the reads stay unbounded: docs/install.md says so.
 if need_tmux "bounds with no timeout on PATH"; then :; else
 NT=$(mktmpd); mkdir -p "$NT/bin" "$NT/fake"
@@ -29354,7 +29432,7 @@ NTK=$("$TMUX_REAL" -L "$NTS" display -p '#{socket_path}')
     set -p -t "$NTP" @cockpit_agentview 1 >/dev/null 2>&1
 nt_w="" nt_r=""
 # never: a fifo no site opens, as a site that fails before reading its stdin leaves (#930).
-for nt_f in stop subs gstop gsubs never; do
+for nt_f in stop gstop never; do
     mkfifo "$NT/$nt_f"; (printf '{"x":1'; exec sleep 20) > "$NT/$nt_f" & nt_w="$nt_w $!"
 done
 nt_run() {                    # <name> <cap> <cmd...>: its exit status in $NT/<name>.rc
@@ -29363,16 +29441,12 @@ nt_run() {                    # <name> <cap> <cmd...>: its exit status in $NT/<n
 }
 nt_run stop 16 env -u CLAUDE_CONFIG_DIR PATH="$PATH" TMUX="$NTK,0,0" TMUX_PANE="$NTP" \
     bash -c 'exec "$1/scripts/agent-state" done < "$2"' _ "$DIR" "$NT/stop"
-nt_run subs 8 env PATH="$PATH" \
-    bash -c '. "$1/scripts/lib/subslog.sh"; subs_payload < "$2"' _ "$DIR" "$NT/subs"
 nt_run workdir 8 env PATH="$PATH" COCKPIT_TUI_BIN="$NT/fake/tui" \
     bash -c '. "$1/scripts/lib/workdir.sh"; workdir_ask %0' _ "$DIR"
 nt_run poll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/fake:$PATH" TMUX="$NTK,0,0" \
     "$DIR/scripts/agent-poll" --once
 nt_run gstop 16 env -u CLAUDE_CONFIG_DIR PATH="$NT/bin" TMUX="$NTK,0,0" TMUX_PANE="$NTP" \
     bash -c 'exec "$1/scripts/agent-state" done < "$2"' _ "$DIR" "$NT/gstop"
-nt_run gsubs 8 env PATH="$NT/bin" \
-    bash -c '. "$1/scripts/lib/subslog.sh"; subs_payload < "$2"' _ "$DIR" "$NT/gsubs"
 nt_run gworkdir 8 env PATH="$NT/bin" COCKPIT_TUI_BIN="$NT/fake/tui" \
     bash -c '. "$1/scripts/lib/workdir.sh"; workdir_ask %0' _ "$DIR"
 nt_run gpoll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/fake:$NT/bin" TMUX="$NTK,0,0" \
@@ -29381,9 +29455,8 @@ nt_run gpoll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/fake:$NT/bin" TMUX="$NTK,0,0"
 wait $nt_r
 is "a PATH with gtimeout and no timeout (the g rows below test nothing otherwise)" "gtimeout" \
    "$(PATH="$NT/bin" command -v timeout gtimeout | sed 's|.*/||')"
-for nt_f in stop subs workdir poll; do
+for nt_f in stop workdir poll; do
     nt_n=$(case $nt_f in stop) echo "agent-state's Stop read ends by its 10 s bound" ;;
-        subs) echo "subslog's payload read ends by its 2 s bound" ;;
         workdir) echo "workdir_ask ends by its 3 s bound" ;;
         poll) echo "agent-poll's claude agents read ends by its 5 s bound" ;; esac)
     is "$nt_n, with timeout" "0" "$(cat "$NT/$nt_f.rc")"
@@ -29391,10 +29464,10 @@ for nt_f in stop subs workdir poll; do
 done
 # Every site fails open, so a 0 alone would pass a gtimeout that ran nothing: each must
 # have run its own command under gtimeout, ended at its bound (124).
-is "gtimeout ran each site's command and ended it at its bound: 124 four times" \
-   "124 10 head -n 1|124 2 head -n 1|124 3 $NT/fake/tui workdir %0|$(
+is "gtimeout ran each site's command and ended it at its bound: 124 three times" \
+   "124 10 head -n 1|124 3 $NT/fake/tui workdir %0|$(
    )124 5 claude agents --json --all" \
-   "$(for nt_c in '10 head -n 1' '2 head -n 1' "3 $NT/fake/tui workdir %0" \
+   "$(for nt_c in '10 head -n 1' "3 $NT/fake/tui workdir %0" \
           '5 claude agents --json --all'; do grep -xF "124 $nt_c" "$NT/g.log"; done | paste -sd'|')"
 # The writers. One whose fifo no site opened is still blocked in open(), named bash, on this
 # shell's stdout (#930), so not by name: each that is still this shell's own child, its parent
@@ -29421,7 +29494,7 @@ until_out '' sh -c 'for p; do kill -0 "$p" 2>/dev/null && echo "$p"; done' _ $nt
 is "no fifo writer outlives the block, the one no site opened included" "" \
    "$(for nt_p in $nt_w; do kill -0 "$nt_p" 2>/dev/null && echo "$nt_p"; done)"
 # Whatever the reap did: let a writer still blocked in open() through, so it ends; then reap.
-for nt_f in stop subs gstop gsubs never; do : 2>/dev/null <> "$NT/$nt_f"; done
+for nt_f in stop gstop never; do : 2>/dev/null <> "$NT/$nt_f"; done
 # shellcheck disable=SC2086  # a list of pids
 wait $nt_w 2>/dev/null
 # A pid in the list that is not this shell's child, as a recycled one would be, is left alone:
@@ -29454,7 +29527,7 @@ if sock_long "$SPB/s"; then
     skip_ "the #746 block under a spaced TMPDIR (TMPDIR too long for the nested socket path)"
 else
 ( cd "$DIR" && TMPDIR="$SPT" TMUX_TMPDIR="$SPB/s" \
-    exec timeout 120 tests/only.sh '^the four bounded reads end' ) </dev/null > "$SPB/log" 2>&1
+    exec timeout 120 tests/only.sh '^the three bounded reads end' ) </dev/null > "$SPB/log" 2>&1
 sp_n=$(sed 's/\x1b\[[0-9;]*m//g' "$SPB/log" | grep -E '[0-9]+ passed, [0-9]+ failed' | tail -1)
 is "the #746 block, under a TMPDIR with two spaces, passes whole" "ok" \
    "$(case $sp_n in "" | *" 0 passed"*) echo "none: $(tail -2 "$SPB/log" | tr '\n' ' ')" ;;

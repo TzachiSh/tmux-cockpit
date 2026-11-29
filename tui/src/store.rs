@@ -169,9 +169,15 @@ pub fn xdg_dir(var: Option<&str>, home: Option<&str>, fallback: &str) -> Option<
     }
 }
 
-/// `$XDG_STATE_HOME/tmux-cockpit/store`, else `$HOME/.local/state/...`, by [`xdg_dir`].
+/// `tmux-cockpit` in the state folder of [`xdg_dir`], the plugin's own state: the store's
+/// folder, and the hook's (`crate::hook`). None with no state folder.
+pub fn state_root(state_home: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+    Some(xdg_dir(state_home, home, ".local/state")?.join("tmux-cockpit"))
+}
+
+/// `$XDG_STATE_HOME/tmux-cockpit/store`, else `$HOME/.local/state/...`, by [`state_root`].
 pub fn root_from(state_home: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
-    Some(xdg_dir(state_home, home, ".local/state")?.join("tmux-cockpit/store"))
+    Some(state_root(state_home, home)?.join("store"))
 }
 
 /// One file per key under a 0700 folder: a version line, `rev <n>`, the value
