@@ -16370,11 +16370,13 @@ is "a release with a cockpit-tui tag before it exits 0 and names the range" \
 is "the notes start at that tag, past a tag of another name" \
    "api -X POST repos/{owner}/{repo}/releases/generate-notes -f tag_name=cockpit-tui-v0.3.0 -f previous_tag_name=cockpit-tui-v0.2.0 --jq .body" \
    "$(grep '^api ' "$RN/ghlog")"
+is "and the edit goes to that release" "release edit cockpit-tui-v0.3.0 --notes-file F" \
+   "$(grep '^release edit ' "$RN/ghlog" | sed 's/--notes-file .*/--notes-file F/')"
 is "the notes go above the body dist wrote" \
    "$(printf '## Changes\n* a PR\n\n**Full Changelog**: v0.2.0...v0.3.0\n\n## Download cockpit-tui 0.3.0')" \
    "$(cat "$RN/edited" 2>/dev/null)"
 # A rerun finds the notes in the body and writes nothing.
-cp "$RN/edited" "$RN/body"; rm -f "$RN/edited"; : > "$RN/ghlog"
+[ -f "$RN/edited" ] && cp "$RN/edited" "$RN/body"; rm -f "$RN/edited"; : > "$RN/ghlog"
 rnout=$(rn cockpit-tui-v0.3.0); rnrc=$?
 is "a body that already holds notes is left alone" \
    "0|release-notes: cockpit-tui-v0.3.0 already has notes|absent" \
