@@ -1746,11 +1746,10 @@ case $msts in "$msday0" | "$msday1") msts=today ;; esac
 is "msg send stores an envelope of mode 600 stamped with today's UTC date" "600|today" \
     "$(stat -c '%a' "$msenv" 2>/dev/null || stat -f '%Lp' "$msenv" 2>/dev/null)|$msts"
 # A read prints the body as stored, every time, and only to the session it was sent to. The
+# fetch row above was the first read of msid1, so the row below is the second (#1677). The
 # final . keeps the body's last newline.
 msbody=$'0||line one\n\tline two\n.'
-is "msg read from the receiver's pane prints the body" "$msbody" \
-    "$(ms "$MSB" read --session "$MSHB" "$msid1")|$(cat "$MS/o"; printf .)"
-is "msg read of the same message a second time prints the body again" "$msbody" \
+is "msg read of a message read once already prints the body again" "$msbody" \
     "$(ms "$MSB" read --session "$MSHB" "$msid1")|$(cat "$MS/o"; printf .)"
 is "msg read from another session's pane finds no message" \
     "1|cockpit-tui: msg: no message $msid1 for session $MSHA|." \

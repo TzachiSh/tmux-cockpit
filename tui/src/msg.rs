@@ -44,8 +44,9 @@ trait World {
     fn random(&self) -> io::Result<[u8; 16]>;
     /// This program's own path, which a send's fetch line names (#1583).
     fn exe(&self) -> io::Result<PathBuf>;
-    /// Whether `path` is a file now: the path of a board replaced while it ran is not (#1583).
-    fn is_file(&self, path: &Path) -> bool;
+    /// Whether `path` is a file, or why it cannot be looked at: the path of a board replaced
+    /// while it ran names no file (#1583, #1677).
+    fn is_file(&self, path: &Path) -> io::Result<bool>;
 }
 
 struct Os;
@@ -81,8 +82,8 @@ impl World for Os {
         std::env::current_exe()
     }
 
-    fn is_file(&self, path: &Path) -> bool {
-        path.is_file()
+    fn is_file(&self, path: &Path) -> io::Result<bool> {
+        std::fs::metadata(path).map(|m| m.is_file())
     }
 }
 
@@ -348,9 +349,10 @@ fn summary_line(b: &[u8]) -> Result<String, String> {
 
 /// Why `s` cannot stand in the notice line a receiver is woken with (#1583), or `None`. A
 /// character [`crate::pick::clean`] would change (a tab, a control or a bidi character) makes it no
-/// one line of plain text, and the notice keeps backticks for the command it names.
+/// one line of plain text, and so does U+2028 or U+2029, the line and paragraph separators, which
+/// clean keeps and text tools split at (#1677). The notice keeps backticks for the command it names.
 fn unfit(s: &str) -> Option<&'static str> {
-    if crate::pick::clean(s) != s {
+    if crate::pick::clean(s) != s || s.contains(['\u{2028}', '\u{2029}']) {
         Some("is not one line of plain text")
     } else if s.contains('`') {
         Some("holds a backtick")
@@ -359,26 +361,41 @@ fn unfit(s: &str) -> Option<&'static str> {
     }
 }
 
-/// `s` as one word for a POSIX shell: in single quotes, each `'` in it closed, escaped and opened
-/// again as `'\''`. The crate's one shell quote (#1583): a caller that needs one uses this.
+/// `s` as one word for a shell, by the rule of `shq` in scripts/lib/fmt.sh (#1189): in single
+/// quotes, each `'` and each `\` outside them as `\'` and `\\`. dash, bash and zsh read every byte
+/// inside '...' as it is, and fish reads `\'` and `\\` there, so neither is left inside. The binary
+/// cannot call a bash function, so this is that rule in Rust (#1583, #1677). The crate's one shell
+/// quote: a caller that needs one uses this.
 fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
+    let mut word = String::from("'");
+    for c in s.chars() {
+        if c == '\'' || c == '\\' {
+            word.push_str("'\\");
+            word.push(c);
+            word.push('\'');
+        } else {
+            word.push(c);
+        }
+    }
+    word.push('\'');
+    word
 }
 
 /// This program's path as one shell word, for the fetch line (#1583). It must be UTF-8, pass
-/// [`unfit`] and name a file now: Linux names a binary replaced while it runs `<path> (deleted)`,
-/// a file no fetch could run.
+/// [`unfit`] and be a file that can be looked at now. Linux names a binary replaced or removed while
+/// it runs `<path> (deleted)`, which names no file, and the refusal names the error (#1677).
 fn exe_word(w: &dyn World) -> Result<String, String> {
     let exe = w.exe().map_err(|e| format!("cannot read the path of this program: {e}"))?;
     let path = exe.to_str().ok_or_else(|| "the path of this program is not UTF-8".to_string())?;
     if let Some(why) = unfit(path) {
         return Err(format!("the path of this program {} {why}", shown(&exe)));
     }
-    if !w.is_file(&exe) {
-        let gone = "is no file now: cockpit-tui was replaced while this send ran, so send again";
-        return Err(format!("the path of this program {} {gone}", shown(&exe)));
+    let replaced = "as when cockpit-tui was replaced while this send ran";
+    match w.is_file(&exe) {
+        Ok(true) => Ok(sh_quote(path)),
+        Ok(false) => Err(format!("the path of this program {} is not a file", shown(&exe))),
+        Err(e) => Err(format!("cannot stat the path of this program {}: {e}, {replaced}", shown(&exe))),
     }
-    Ok(sh_quote(path))
 }
 
 /// What a send prints once the message is stored (#1583): the msg_id, the summary as stored, and
@@ -629,6 +646,7 @@ mod tests {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::process::{Command, Stdio};
     use std::time::Duration;
 
     /// Pane %1 publishes A, pane %2 publishes B.
@@ -695,9 +713,10 @@ mod tests {
         random: Option<[u8; 16]>,
         now: SystemTime,
         calls: RefCell<Vec<String>>,
-        /// current_exe's answer, `None` for an error, and whether that path names no file now (#1583)
+        /// current_exe's answer, `None` for an error, and is_file's for that path, `Err` holding
+        /// the error's words (#1583, #1677)
         exe: Option<PathBuf>,
-        exe_gone: bool,
+        exe_file: Result<bool, &'static str>,
     }
 
     impl World for Fake {
@@ -737,8 +756,8 @@ mod tests {
             self.exe.clone().ok_or_else(|| io::Error::other("no /proc"))
         }
 
-        fn is_file(&self, _: &Path) -> bool {
-            !self.exe_gone
+        fn is_file(&self, _: &Path) -> io::Result<bool> {
+            self.exe_file.map_err(io::Error::other)
         }
     }
 
@@ -758,7 +777,7 @@ mod tests {
             now: UNIX_EPOCH + Duration::from_secs(NOW),
             calls: RefCell::default(),
             exe: Some(EXE.into()),
-            exe_gone: false,
+            exe_file: Ok(true),
         }
     }
 
@@ -1025,6 +1044,8 @@ mod tests {
             "a\u{7f}b",
             "a\u{85}b",
             "a\u{202e}b",
+            "a\u{2028}b",
+            "a\u{2029}b",
         ] {
             assert_eq!(summary_line(bad.as_bytes()), plain, "{bad:?}");
         }
@@ -1036,7 +1057,7 @@ mod tests {
     fn unfit_names_what_cannot_stand_in_the_notice_line() {
         assert_eq!(unfit("a plain line, with 'quotes', \"more\" and $x"), None);
         let plain = Some("is not one line of plain text");
-        for bad in ["a\tb", "a\nb", "a\x1bb", "a\u{202e}b"] {
+        for bad in ["a\tb", "a\nb", "a\x1bb", "a\u{202e}b", "a\u{2028}b", "a\u{2029}b"] {
             assert_eq!(unfit(bad), plain, "{bad:?}");
         }
         assert_eq!(unfit("run `ls`"), Some("holds a backtick"));
@@ -1049,7 +1070,53 @@ mod tests {
         assert_eq!(sh_quote("it's"), r"'it'\''s'");
         assert_eq!(sh_quote("''"), r"''\'''\'''");
         assert_eq!(sh_quote(""), "''");
-        assert_eq!(sh_quote(r#"$x \ "y" ;"#), r#"'$x \ "y" ;'"#);
+        // shq's rule (scripts/lib/fmt.sh): a backslash goes outside the quotes too (#1677)
+        assert_eq!(sh_quote(r"a\b"), r"'a'\\'b'");
+        assert_eq!(sh_quote(r"\'"), r"''\\''\'''");
+        assert_eq!(sh_quote(r#"$x \ "y" ;"#), r#"'$x '\\' "y" ;'"#);
+    }
+
+    /// Each word reads back as its input in a POSIX sh (#1677). The child gets no environment but
+    /// LC_ALL=C and runs `printf %s <word>`, whose bytes must be the input's. Each failure names
+    /// its input.
+    #[test]
+    fn sh_quote_reads_back_the_same_in_sh() {
+        let inputs: [(&str, &str); 22] = [
+            ("a space", "/a b/c"),
+            ("a quote", "it's"),
+            ("two quotes", "''"),
+            ("a newline", "a\nb"),
+            ("backticks", "a`b`"),
+            ("a variable", "$HOME"),
+            ("a command", "$(echo x)"),
+            ("a leading dash", "-n"),
+            ("a star", "*"),
+            ("a glob class", "?[b]"),
+            ("a control byte", "a\u{1}b"),
+            ("a bidi control", "a\u{202e}b"),
+            ("a line separator", "a\u{2028}b"),
+            ("a backslash", r"a\b"),
+            ("a backslash and a quote", r"\'"),
+            ("a bang", "!x"),
+            ("a tilde", "~/x"),
+            ("separators", ";|&"),
+            ("double quotes", "\"x\""),
+            ("a tab", "a\tb"),
+            ("a non-ASCII letter", "caf\u{e9}"),
+            ("the empty word", ""),
+        ];
+        for (name, input) in inputs {
+            let out = Command::new("/bin/sh")
+                .arg("-c")
+                .arg(format!("printf %s {}", sh_quote(input)))
+                .env_clear()
+                .env("LC_ALL", "C")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+            assert_eq!(String::from_utf8_lossy(&out.stdout), input, "{name}");
+        }
     }
 
     #[test]
@@ -1070,10 +1137,16 @@ mod tests {
             exe_word(&w),
             Err("the path of this program /opt/a`b/cockpit-tui holds a backtick".into())
         );
+        w.exe = Some(EXE.into());
+        w.exe_file = Ok(false);
+        assert_eq!(exe_word(&w), Err(format!("the path of this program {EXE} is not a file")));
         w.exe = Some(format!("{EXE} (deleted)").into());
-        w.exe_gone = true;
-        let gone = "is no file now: cockpit-tui was replaced while this send ran, so send again";
-        assert_eq!(exe_word(&w), Err(format!("the path of this program {EXE} (deleted) {gone}")));
+        w.exe_file = Err("gone");
+        let replaced = "gone, as when cockpit-tui was replaced while this send ran";
+        assert_eq!(
+            exe_word(&w),
+            Err(format!("cannot stat the path of this program {EXE} (deleted): {replaced}"))
+        );
     }
 
     #[test]
@@ -1086,30 +1159,35 @@ mod tests {
     #[test]
     fn a_send_that_cannot_name_its_program_stores_nothing() {
         let t = Tmp::new("noexe");
-        let gone = format!("the path of this program {EXE} (deleted) is no file now: ");
-        let cases: [(Option<PathBuf>, bool, String); 4] = [
-            (None, false, "cannot read the path of this program: no /proc".into()),
+        let gone = format!("cannot stat the path of this program {EXE} (deleted): gone, as when ");
+        let cases: [(Option<PathBuf>, Result<bool, &'static str>, String); 4] = [
+            (None, Ok(true), "cannot read the path of this program: no /proc".into()),
             (
                 Some(PathBuf::from(OsStr::from_bytes(b"/x/\xff"))),
-                false,
+                Ok(true),
                 "the path of this program is not UTF-8".into(),
             ),
             (
                 Some("/x/a`b".into()),
-                false,
+                Ok(true),
                 "the path of this program /x/a`b holds a backtick".into(),
             ),
             (
                 Some(format!("{EXE} (deleted)").into()),
-                true,
-                gone + "cockpit-tui was replaced while this send ran, so send again",
+                Err("gone"),
+                gone + "cockpit-tui was replaced while this send ran",
             ),
         ];
-        for (exe, exe_gone, why) in cases {
+        for (exe, exe_file, why) in cases {
             let mut w = world(&t);
-            (w.exe, w.exe_gone) = (exe, exe_gone);
+            (w.exe, w.exe_file) = (exe, exe_file);
             assert_eq!(send_ab(&w, &t, "hi\n", "b\n"), (no(&why), String::new()));
         }
+        // The path is read before the random bytes (#1677): with neither, the path refuses.
+        let mut w = world(&t);
+        (w.exe, w.random) = (None, None);
+        let first = no("cannot read the path of this program: no /proc");
+        assert_eq!(send_ab(&w, &t, "hi\n", "b\n"), (first, String::new()));
         assert!(!t.join("state").exists());
     }
 
@@ -1119,11 +1197,12 @@ mod tests {
         let t = Tmp::new("os");
         let f = t.join("f");
         std::fs::write(&f, "x").unwrap();
-        assert!(Os.is_file(&f));
-        assert!(!Os.is_file(&t));
-        assert!(!Os.is_file(&t.join("gone")));
+        assert_eq!(Os.is_file(&f).ok(), Some(true));
+        assert_eq!(Os.is_file(&t).ok(), Some(false));
+        let gap = Os.is_file(&t.join("gone")).map_err(|e| e.kind());
+        assert_eq!(gap, Err(io::ErrorKind::NotFound), "a gap is an error, not a false");
         let exe = Os.exe().unwrap();
-        assert!(exe.is_absolute() && exe.is_file(), "{}", exe.display());
+        assert!(exe.is_absolute() && Os.is_file(&exe).ok() == Some(true), "{}", exe.display());
     }
 
     #[test]
