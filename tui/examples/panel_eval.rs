@@ -4404,9 +4404,10 @@ mod tests {
         assert_eq!(a.changes_shown(), Some(("first look here: the newest commits".to_string(), lines)));
     }
 
-    /// The rig sends what the panel's own Explain sends: its prompt, the envelope with
-    /// the question as the one user turn and six questions left, and the read-only
-    /// profile on its folder under the explore caps (#1647).
+    /// The rig sends what the panel's own Explain sends: its prompt with the reading
+    /// section a local Explain gets (#1649), the envelope with the question as the one
+    /// user turn and six questions left, and the read-only profile on its folder under
+    /// the explore caps (#1647).
     #[test]
     fn the_rig_sends_the_panels_own_explain_call() {
         pinned_config();
@@ -4439,19 +4440,21 @@ mod tests {
         };
         let (system, prompt, profile, ..) = panel_call(c, "/r", false, Source::Session);
         let want = Profile::read_only("/r".into(), false, EXPLORE_BUDGET_USD, EXPLORE_TIMEOUT);
-        assert_eq!((system, profile), (prompts::explain(), want));
+        assert_eq!((system, profile), (prompts::explain_explore_noted().0, want));
         assert_eq!(prompt, build(&Flow::Explain, &cap, &[turn], 6));
     }
 
-    /// #711 for Explain: the row's prompt hash is the template the call itself read.
+    /// #711 for Explain: the row's prompt hash covers the files the call itself read,
+    /// the template and the reading section a local Explain gets (#1649).
     #[test]
     fn the_explain_rows_prompt_hash_is_the_calls_own() {
         pinned_config();
         let c = &parse_cases(EXPLAIN).unwrap()[0];
         let template = prompts::load("explain", prompts::EXPLAIN).0;
+        let section = prompts::load("explain.explore", prompts::EXPLAIN_EXPLORE).0;
         assert_eq!(
             panel_call(c, "/r", false, Source::Session).3,
-            prompts::files_hash(&[template.as_str()])
+            prompts::files_hash(&[template.as_str(), section.as_str()])
         );
     }
 

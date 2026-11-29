@@ -9,6 +9,9 @@ pub const FIX: &str = include_str!("../../prompts/fix.txt");
 /// Appended to the write prompt only for an explore-first write (#416), so the
 /// shipped write prompt, and an owner's override of it, stay as they are.
 pub const WRITE_EXPLORE: &str = include_str!("../../prompts/write.explore.txt");
+/// Appended to the Explain prompt only for a local Explain, which reads the pane's
+/// folder (#1647, #1649), so an Explain that reads nothing sends the Explain prompt alone.
+pub const EXPLAIN_EXPLORE: &str = include_str!("../../prompts/explain.explore.txt");
 pub const ASK_CODE: &str = include_str!("../../prompts/ask-code.txt");
 
 /// The core examples always go; the rest of the 9 come from `when`, then `fill`.
@@ -24,7 +27,8 @@ pub struct Ctx {
     pub bare_refs: bool,
 }
 
-/// `name` is the file stem: write, write.examples, write.explore, explain or fix. An override
+/// `name` is the file stem: write, write.examples, write.explore, explain, explain.explore or
+/// fix. An override
 /// that exists but cannot be read falls back to `shipped`, and the note says why. With no
 /// config folder ([`crate::store::xdg_dir`]) there is no override (#1597).
 pub fn load(name: &str, shipped: &str) -> (String, Option<String>) {
@@ -78,12 +82,21 @@ fn write_loaded(ctx: &Ctx) -> (String, Option<String>, (String, String)) {
 /// read the repo first. Its own file, `write.explore.txt`, overrides it. The
 /// hash covers the explore text too.
 pub fn write_explore_noted(ctx: &Ctx) -> (String, Option<String>, String) {
-    let (write, n1, (template, pool)) = write_loaded(ctx);
-    let (explore, n2) = load("write.explore", WRITE_EXPLORE);
-    let notes: Vec<String> = n1.into_iter().chain(n2).collect();
+    let (write, note, (template, pool)) = write_loaded(ctx);
+    explored(write, note, &[&template, &pool], "write.explore", WRITE_EXPLORE)
+}
+
+/// `prompt`, which `note` and the files `read` came with, then the explore section in
+/// `name` (shipped as `shipped`): the prompt of a call that reads the pane's folder. The
+/// notes join, and the hash covers `read` and the section as loaded.
+fn explored(prompt: String, note: Option<String>, read: &[&str], name: &str, shipped: &str) -> (String, Option<String>, String) {
+    let (explore, n2) = load(name, shipped);
+    let notes: Vec<String> = note.into_iter().chain(n2).collect();
     let note = (!notes.is_empty()).then(|| notes.join("; "));
-    let hash = files_hash(&[&template, &pool, &explore]);
-    (format!("{write}\n\n{}", render(&explore, None)), note, hash)
+    let mut texts = read.to_vec();
+    texts.push(&explore);
+    let hash = files_hash(&texts);
+    (format!("{prompt}\n\n{}", render(&explore, None)), note, hash)
 }
 
 /// The Explain prompt, a note when its override could not be read, and
@@ -92,6 +105,14 @@ pub fn explain_noted() -> (String, Option<String>, String) {
     let (t, note) = load("explain", EXPLAIN);
     let hash = files_hash(&[&t]);
     (render(&t, None), note, hash)
+}
+
+/// [`explain_noted`], then the reading section: the prompt of a local Explain
+/// (#1647). Its own file, `explain.explore.txt`, overrides it, and the hash covers
+/// it too (#1649).
+pub fn explain_explore_noted() -> (String, Option<String>, String) {
+    let (t, note) = load("explain", EXPLAIN);
+    explored(render(&t, None), note, &[&t], "explain.explore", EXPLAIN_EXPLORE)
 }
 
 pub fn fix_noted() -> (String, Option<String>) {
