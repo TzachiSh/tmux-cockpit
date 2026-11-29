@@ -73,9 +73,15 @@ const SECTIONS: [&str; 9] = [
 /// `</question>` is what the panel wrote, and escaping it made the judge fail
 /// correct replies for broken markup (#646).
 fn esc_sections(s: &str) -> String {
+    esc_tags(s, &SECTIONS)
+}
+
+/// [`esc_sections`]'s rule on the closers of any `tags`: the due judge's fields
+/// take it too (#935 W8).
+pub fn esc_tags(s: &str, tags: &[&str]) -> String {
     // a closer the field had escaped already stays as it was
     let to = |c: Closer| if c.ours && c.backslashes == 0 { 1 } else { c.backslashes };
-    shift_closers(s, &SECTIONS, to)
+    shift_closers(s, tags, to)
 }
 
 /// The user prompt of one judge call; the rubric is its system prompt. No

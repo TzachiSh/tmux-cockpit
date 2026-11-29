@@ -50,7 +50,8 @@
 //!
 //! A case with `flow: explain` (#1405) is the panel's Explain: its request is the
 //! user's question, sent as Explain sends it, and its reply is read by Explain's
-//! parser. `--judge` and `--router-prompt` refuse a run that holds one. The
+//! parser. `--router-prompt` refuses a run that holds one, and `--judge` asks the
+//! W8 due judge which sections its answer was due to hold (#935). The
 //! Explain cases are evals/explain/holdout-blind.txt and
 //! evals/explain-changes/holdout-blind.txt (#1638), all held out, which a run
 //! reads one at a time with `--cases`. An Explain case's `--- changes` section is the
@@ -87,6 +88,8 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[path = "panel_eval/due.rs"]
+mod due;
 #[path = "panel_eval/judge.rs"]
 mod judge;
 #[path = "panel_eval/overlap.rs"]
@@ -1471,6 +1474,9 @@ struct Job {
     system: u64,
     /// The hash of the prompt files the job's call read (`prompts::files_hash`).
     prompt: String,
+    /// The call's user prompt as it was sent: what the due judge reads of an Explain
+    /// case (#935 W8).
+    sent: String,
     req: Request,
     started: Instant,
 }
@@ -1513,7 +1519,7 @@ fn show_case<T>(held: bool, full: impl FnOnce() -> T, blind: impl FnOnce() -> T)
 /// The `--out` fields a held-out case's row keeps (#792): none holds its
 /// phrases. Every other field, one added later included, is null on that row:
 /// the reply holds a passing case's must phrases, and the reads its searches.
-const HELD_FIELDS: [&str; 35] = [
+const HELD_FIELDS: [&str; 39] = [
     "id",
     "expect",
     "run",
@@ -1555,6 +1561,12 @@ const HELD_FIELDS: [&str; 35] = [
     "sections_found",
     "sections_in_order",
     "options_shape",
+    // #935 W8: the due judge's names and booleans, its model, a cost and a hash;
+    // never its answer's text, which may echo the case
+    "sections_due",
+    "sections_due_model",
+    "sections_due_cost_usd",
+    "sections_due_hash",
 ];
 
 /// Why a `--show-holdout` run refuses to start, and the fix.
@@ -1816,14 +1828,12 @@ fn main() {
     run(&o, std::env::current_exe());
 }
 
-/// Why a run with an Explain case cannot start (#1405): the judge's rubric grades
-/// write replies, and `--router-prompt`'s text replaces the write prompt. `None`
-/// when neither flag is given or no case is an Explain.
+/// Why a run with an Explain case cannot start (#1405): `--router-prompt`'s text
+/// replaces the write prompt. `None` when it is not given or no case is an Explain.
+/// `--judge` takes such a run: its Explain answers go to the due judge (#935 W8).
 fn explain_refusal(o: &Opts, cases: &[Case]) -> Option<String> {
-    let flags = [("--judge", o.judge), ("--router-prompt", o.router.is_some())];
-    let (flag, _) = flags.into_iter().find(|(_, on)| *on)?;
-    let explain = cases.iter().any(|c| c.flow == CaseFlow::Explain);
-    explain.then(|| format!("{flag} is for write cases, and this run has explain cases"))
+    let refused = o.router.is_some() && cases.iter().any(|c| c.flow == CaseFlow::Explain);
+    refused.then(|| "--router-prompt is for write cases, and this run has explain cases".to_string())
 }
 
 /// A run of the cases `o` names: each call, its line and row, the summary.
@@ -1914,7 +1924,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
     let mut costs: Vec<Option<f64>> = vec![];
     let mut reads: Vec<usize> = vec![];
     // with --judge: each row, and what the judge reads of it
-    let mut rows: Vec<(serde_json::Value, judge::Input)> = vec![];
+    let mut rows: Vec<(serde_json::Value, Judging)> = vec![];
     // each prompt hash the jobs saw, in order. A plain and an exploring write read
     // different files, so each has its own; more than that means an override changed mid-run.
     let mut prompt_sets: Vec<String> = vec![];
@@ -1952,6 +1962,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
                 model,
                 system: h,
                 prompt: prompt_files,
+                sent: prompt,
                 req,
                 started: Instant::now(),
             });
@@ -2007,7 +2018,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
                     Some(f) if !o.judge => {
                         let _ = writeln!(f, "{row}");
                     }
-                    _ => rows.push((row, judge_input(c, &raw, end.calls.clone()))),
+                    _ => rows.push((row, judging(c, &raw, &j.sent, end.calls.clone()))),
                 }
             }
             done.push((j.case, ms, end.grade));
@@ -2092,12 +2103,37 @@ fn judge_input(c: &Case, raw: &str, reads: Option<Vec<String>>) -> judge::Input 
     }
 }
 
+/// What `--judge` reads of a row: a write reply for the rubric judge, or an Explain
+/// answer for the due judge (#935 W8), `None` for an Explain reply that asked.
+enum Judging {
+    Write(judge::Input),
+    Explain(Option<due::Input>),
+}
+
+/// What `--judge` reads of case `c`'s reply `raw`, its call's user prompt `sent` and
+/// what it read: the rubric judge's input for a write ([`judge_input`]); for an
+/// Explain answer the due judge's, the prompt as the panel got it and the answer's
+/// lead lines.
+fn judging(c: &Case, raw: &str, sent: &str, reads: Option<Vec<String>>) -> Judging {
+    match c.flow {
+        CaseFlow::Write => Judging::Write(judge_input(c, raw, reads)),
+        CaseFlow::Explain => Judging::Explain(match parsed(c, raw).reply {
+            Reply::Answer { text, .. } => Some(due::Input {
+                panel: sent.into(),
+                lead: sections::lead(&text),
+                asked: due::asked(c.changes.as_ref().is_some_and(|l| !l.items.is_empty())),
+            }),
+            _ => None,
+        }),
+    }
+}
+
 /// `--judge`: grades every answered row, prints each verdict and the summary
 /// line, and writes the rows with the judge's fields added. A failed call
 /// (`error` set) is not judged: it has no reply. Returns whether every judge
 /// call failed.
 fn judge_rows(
-    rows: &mut [(serde_json::Value, judge::Input)],
+    rows: &mut [(serde_json::Value, Judging)],
     o: &Opts,
     claude: &str,
     wrapped: bool,
@@ -2109,7 +2145,13 @@ fn judge_rows(
         false => claude.into(),
     };
     let todo: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].0["error"].is_null()).collect();
-    let inputs: Vec<judge::Input> = todo.iter().map(|&i| rows[i].1.clone()).collect();
+    let (writes, inputs): (Vec<usize>, Vec<judge::Input>) = todo
+        .iter()
+        .filter_map(|&i| match &rows[i].1 {
+            Judging::Write(input) => Some((i, input.clone())),
+            Judging::Explain(_) => None,
+        })
+        .unzip();
     let judged = match judge::Scratch::new() {
         Ok(root) => judge::judge_all(&real, &o.judge_model, &inputs, o.jobs, &root.0),
         Err(e) => inputs
@@ -2121,7 +2163,7 @@ fn judge_rows(
             .collect(),
     };
     println!();
-    let errors = judge_apply(rows, &todo, &judged, &o.judge_model);
+    let errors = judge_apply(rows, &writes, &judged, &o.judge_model);
     let pairs: Vec<(Option<bool>, Option<bool>)> = rows.iter().map(|(r, _)| (r["pass"].as_bool(), r["judge"].as_bool())).collect();
     if let Some(l) = judge_line(&pairs) {
         println!("judge           {l}  ({})", o.judge_model);
@@ -2133,18 +2175,110 @@ fn judge_rows(
     if let Some(l) = cost_line(&cost, true) {
         println!("judge cost      {l}");
     }
+    let (explains, due_in): (Vec<usize>, Vec<due::Input>) = todo
+        .iter()
+        .filter_map(|&i| match &rows[i].1 {
+            Judging::Explain(Some(input)) => Some((i, input.clone())),
+            _ => None,
+        })
+        .unzip();
+    let asked = match due_in.is_empty() {
+        true => vec![],
+        false => due::ask_all(&real, &o.judge_model, &due_in, o.jobs),
+    };
+    let due_cost = due_apply(rows, &explains, &asked, &o.judge_model);
     if let Some(f) = log.as_mut() {
         for (row, _) in rows.iter() {
             let _ = writeln!(f, "{row}");
         }
     }
-    (judge::every_failed(&judged), cost.iter().flatten().sum())
+    let failed = judged.iter().filter(|j| j.verdict.is_err()).count() + asked.iter().filter(|a| a.0.is_err()).count();
+    let calls = judged.len() + asked.len();
+    (calls > 0 && failed == calls, cost.iter().flatten().sum::<f64>() + due_cost)
+}
+
+/// Puts the due judge's `asked[n]` on Explain row `explains[n]` (#935 W8):
+/// `sections_due` ({name: bool}, null for a call that gave no verdict), the judge's
+/// model, the call's cost and the question's hash. Then prints the due lines, the
+/// calls that gave no verdict and the cost; returns the dollars spent.
+fn due_apply(rows: &mut [(serde_json::Value, Judging)], explains: &[usize], asked: &[due::Asked], model: &str) -> f64 {
+    if explains.is_empty() {
+        return 0.0;
+    }
+    let hash = due::hash().ok();
+    for (&i, (verdicts, usd)) in explains.iter().zip(asked) {
+        let (row, _) = &mut rows[i];
+        row["sections_due"] = match verdicts {
+            Ok(v) => v.iter().map(|&(n, yes)| (n.to_string(), serde_json::Value::Bool(yes))).collect(),
+            Err(_) => serde_json::Value::Null,
+        };
+        row["sections_due_model"] = model.into();
+        row["sections_due_cost_usd"] = (*usd).into();
+        row["sections_due_hash"] = hash.clone().into();
+        let r = row.take();
+        *row = show_case(held_row(&r), || r.clone(), || blind_row(r.clone()));
+    }
+    let judged: Vec<&serde_json::Value> = explains.iter().map(|&i| &rows[i].0).collect();
+    for l in due_lines(&judged) {
+        println!("{l}");
+    }
+    let errors = asked.iter().filter(|a| a.0.is_err()).count();
+    if errors > 0 {
+        println!("sections errors {errors} of {} calls gave no verdict", asked.len());
+    }
+    let cost: Vec<Option<f64>> = asked.iter().map(|a| a.1).collect();
+    if let Some(l) = cost_line(&cost, true) {
+        println!("sections cost   {l}");
+    }
+    cost.iter().flatten().sum()
+}
+
+/// The due judge's lines (#935 W8) over the rows it gave a verdict for. Per section
+/// of [`sections::NAMES`]: how many answers it was due on, the share that held it
+/// then and the share that held it when it was not; the lead is due on every
+/// answer, and a section the judge was not asked about is not due. Then the share
+/// of answers whose sections all match what was due, in the template's order.
+fn due_lines(rows: &[&serde_json::Value]) -> Vec<String> {
+    let judged: Vec<(Vec<&str>, bool, &serde_json::Value)> = rows
+        .iter()
+        .filter_map(|r| {
+            let found: Vec<&str> = r["sections_found"].as_array()?.iter().filter_map(|v| v.as_str()).collect();
+            let due = &r["sections_due"];
+            due.is_object().then_some((found, r["sections_in_order"].as_bool()?, due))
+        })
+        .collect();
+    if judged.is_empty() {
+        return vec![];
+    }
+    let is_due = |m: &serde_json::Value, n: &str| n == "lead" || m[n] == serde_json::Value::Bool(true);
+    let mut out: Vec<String> = sections::NAMES
+        .iter()
+        .map(|&n| {
+            let (when, not): (Vec<_>, Vec<_>) = judged.iter().partition(|(_, _, m)| is_due(m, n));
+            let held_when = when.iter().filter(|(f, _, _)| f.contains(&n)).count();
+            let held_not = not.iter().filter(|(f, _, _)| f.contains(&n)).count();
+            format!(
+                "section {n:<8}due {}/{}  present when due {}  present when not {}",
+                when.len(),
+                judged.len(),
+                pct(Of(held_when, when.len())),
+                pct(Of(held_not, not.len()))
+            )
+        })
+        .collect();
+    let right = judged
+        .iter()
+        .filter(|(f, in_order, m)| *in_order && sections::NAMES.iter().all(|n| f.contains(n) == is_due(m, n)))
+        .count();
+    out.push(format!("sections right  {}", pct_ci(Of(right, judged.len()))));
+    out
 }
 
 /// Puts `judged[n]` on row `todo[n]` and prints its line; returns the calls
 /// that gave no verdict. Those rows keep `judge` null, and `pass` stays the
-/// keyword checks' on every row.
-fn judge_apply(rows: &mut [(serde_json::Value, judge::Input)], todo: &[usize], judged: &[judge::Judged], model: &str) -> usize {
+/// keyword checks' on every row. It reads only each row, never what the judge was
+/// sent beside it.
+fn judge_apply<T>(rows: &mut [(serde_json::Value, T)], todo: &[usize], judged: &[judge::Judged], model: &str) -> usize {
     let mut errors = 0;
     for (&i, j) in todo.iter().zip(judged) {
         let (row, _) = &mut rows[i];
