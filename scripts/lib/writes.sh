@@ -11,6 +11,9 @@
 # line counts whatever its time, since its edit may still be in the file. A file a Bash command
 # wrote is in no list, and a file in no list flags every pane on the tree, as it did before.
 # Append-only, one short write per line, so hooks writing side by side lose nothing.
+# SessionEnd's agent-state sub-end drops the session's list in cockpit-tui's hook
+# (tui/src/hook/plan.rs, #1621), and every list nobody has written in 7 days: a session that
+# never ended.
 
 # shellcheck source=xdg.sh
 . "${BASH_SOURCE[0]%/*}/xdg.sh" || return 1
@@ -43,18 +46,6 @@ writes_record() {
     [ -d "$dir" ] || mkdir -p -- "$dir" 2>/dev/null || return 0
     [ -L "$dir/$sid" ] && return 0
     printf '%s\t%s\n' "$now" "$f" >> "$dir/$sid" 2>/dev/null
-    return 0
-}
-
-# writes_end: SessionEnd, after subs_end read the payload. Drops the session's list, and the
-# lists nobody has written in 7 days: a session that never ended.
-writes_end() {
-    local dir
-    writes_dir || return 0; dir=$REPLY
-    [ -d "$dir" ] && [ ! -L "$dir" ] || return 0
-    subs_id session_id
-    [ -z "$REPLY" ] || rm -f -- "$dir/$REPLY" 2>/dev/null
-    find "$dir" -maxdepth 1 -type f -mmin +10080 -exec rm -f -- {} + 2>/dev/null
     return 0
 }
 

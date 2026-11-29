@@ -1,0 +1,265 @@
+//! The only file IO of a hook verb: the [`Op`]s of [`super::plan`], each in its folder of the
+//! hook's own. A write that cannot happen is skipped, silently, as a hook's must be: the next
+//! event writes again. A folder is 0700 and each file 0600 whatever the umask, and no link is
+//! followed: a link at a folder or at a log name gets no write, and the rename replaces a link
+//! at the `.live` name rather than write through it.
+use super::plan::{Dir, Op};
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::Path;
+use std::time::{Duration, SystemTime};
+
+/// `ops` in order, each in its folder under `root`, the state folder's `tmux-cockpit/`.
+pub fn apply(root: &Path, ops: &[Op]) {
+    for op in ops {
+        match op {
+            Op::Append { dir, name, line } => {
+                let _ = append(&root.join(dir.name()), name, line);
+            }
+            Op::Replace { dir, name, text } => {
+                let _ = replace(&root.join(dir.name()), name, text);
+            }
+            Op::Remove { dir, names } => {
+                let d = root.join(dir.name());
+                if real_dir(&d) {
+                    for n in names {
+                        let _ = fs::remove_file(d.join(n));
+                    }
+                }
+            }
+            Op::Sweep { dir, before } => {
+                let d = root.join(dir.name());
+                if real_dir(&d) {
+                    sweep(&d, *dir, *before);
+                }
+            }
+        }
+    }
+}
+
+/// `dir` is a directory, not a link to one.
+fn real_dir(dir: &Path) -> bool {
+    fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+}
+
+/// `dir` made, its missing parents too, 0700: true when it is then a directory of its own.
+fn made(dir: &Path) -> bool {
+    match fs::symlink_metadata(dir) {
+        Ok(m) => m.is_dir(),
+        Err(_) => DirBuilder::new().recursive(true).mode(0o700).create(dir).is_ok() && real_dir(dir),
+    }
+}
+
+/// One write: under PIPE_BUF a row lands whole beside another hook's.
+fn append(dir: &Path, name: &str, line: &str) -> io::Result<()> {
+    if !made(dir) {
+        return Ok(());
+    }
+    OpenOptions::new()
+        .append(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(dir.join(name))?
+        .write_all(line.as_bytes())
+}
+
+/// Written to `.<name>.<pid>`, created new, then renamed over `name`: a reader sees the old
+/// text or the new, never half of one. A temp that is not renamed is removed.
+fn replace(dir: &Path, name: &str, text: &str) -> io::Result<()> {
+    if !made(dir) {
+        return Ok(());
+    }
+    let tmp = dir.join(format!(".{name}.{}", std::process::id()));
+    let r = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .and_then(|()| fs::rename(&tmp, dir.join(name)));
+    if r.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    r
+}
+
+/// The files of `d`, the folder of `dir`, that [`Dir::swept`] takes, last written before
+/// `before`. Regular files only: a link is no hook file.
+fn sweep(d: &Path, dir: Dir, before: u64) {
+    let Ok(rd) = fs::read_dir(d) else { return };
+    let cut = SystemTime::UNIX_EPOCH + Duration::from_secs(before);
+    for e in rd.flatten() {
+        if dir.swept(e.file_name().as_bytes())
+            && e.file_type().is_ok_and(|t| t.is_file())
+            && e.metadata().and_then(|m| m.modified()).is_ok_and(|m| m < cut)
+        {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{File, FileTimes};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::PathBuf;
+
+    /// A scratch dir, removed when the test ends.
+    struct Fix(PathBuf);
+
+    impl Drop for Fix {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn fixture(name: &str) -> Fix {
+        let d = std::env::temp_dir().join(format!("cockpit-hook-apply-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        Fix(d)
+    }
+
+    fn mode(p: &Path) -> u32 {
+        fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    fn row(name: &str, line: &str) -> Op {
+        Op::Append {
+            dir: Dir::Subs,
+            name: name.into(),
+            line: line.into(),
+        }
+    }
+
+    /// An empty file at `p`, last written `days` before `now`.
+    fn aged(p: &Path, now: u64, days: u64) {
+        fs::write(p, "").unwrap();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(now - days * 24 * 3600);
+        File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_times(FileTimes::new().set_modified(at))
+            .unwrap();
+    }
+
+    #[test]
+    fn an_append_makes_a_0700_dir_and_a_0600_log() {
+        let f = fixture("modes");
+        let root = f.0.join("state/tmux-cockpit");
+        apply(&root, &[row("s.log", "1\tstart\ta1\n"), row("s.log", "2\tstop\ta1\n")]);
+        let dir = root.join("subs");
+        assert_eq!(fs::read_to_string(dir.join("s.log")).unwrap(), "1\tstart\ta1\n2\tstop\ta1\n");
+        assert_eq!((mode(&root), mode(&dir), mode(&dir.join("s.log"))), (0o700, 0o700, 0o600));
+    }
+
+    #[test]
+    fn no_write_goes_through_a_link() {
+        let f = fixture("links");
+        let victim = f.0.join("victim");
+        fs::write(&victim, "keep").unwrap();
+        fs::create_dir(f.0.join("subs")).unwrap();
+        symlink(&victim, f.0.join("subs/s.log")).unwrap();
+        apply(&f.0, &[row("s.log", "1\tstart\ta1\n")]);
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
+        let linked = f.0.join("linked");
+        fs::create_dir_all(linked.join("target")).unwrap();
+        symlink(linked.join("target"), linked.join("subs")).unwrap();
+        apply(&linked, &[row("t.log", "1\tstart\ta1\n")]);
+        assert!(!linked.join("target/t.log").exists());
+    }
+
+    #[test]
+    fn a_replace_renames_over_a_link_and_leaves_no_temp() {
+        let f = fixture("replace");
+        let target = f.0.join("target");
+        fs::write(&target, "keep").unwrap();
+        let dir = f.0.join("subs");
+        fs::create_dir(&dir).unwrap();
+        symlink(&target, dir.join("s.live")).unwrap();
+        let text = "1\ta1\n".to_string();
+        apply(
+            &f.0,
+            &[Op::Replace {
+                dir: Dir::Subs,
+                name: "s.live".into(),
+                text,
+            }],
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(dir.join("s.live")).unwrap(), "1\ta1\n");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn the_sweep_takes_old_hook_files_in_subs_and_old_lists_in_writes() {
+        let f = fixture("sweep");
+        let now = 1_793_700_000;
+        fs::create_dir_all(f.0.join("subs")).unwrap();
+        fs::create_dir_all(f.0.join("writes")).unwrap();
+        for (name, days) in [("old.log", 9), ("old.live", 9), (".s.live.42", 9), ("old.keep", 9), ("new.log", 5)] {
+            aged(&f.0.join("subs").join(name), now, days);
+        }
+        for (name, days) in [("old", 9), ("s1", 5)] {
+            aged(&f.0.join("writes").join(name), now, days);
+        }
+        let before = now - 7 * 24 * 3600;
+        apply(
+            &f.0,
+            &[Op::Sweep { dir: Dir::Subs, before }, Op::Sweep { dir: Dir::Writes, before }],
+        );
+        let left = |d: &str| {
+            let mut v: Vec<String> = fs::read_dir(f.0.join(d))
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            (left("subs"), left("writes")),
+            (vec!["new.log".to_string(), "old.keep".to_string()], vec!["s1".to_string()])
+        );
+    }
+
+    #[test]
+    fn a_remove_takes_its_files_and_neither_it_nor_the_sweep_follows_a_link_to_the_folder() {
+        let f = fixture("remove");
+        fs::create_dir_all(f.0.join("writes")).unwrap();
+        fs::write(f.0.join("writes/s1"), "").unwrap();
+        fs::write(f.0.join("writes/s2"), "").unwrap();
+        apply(
+            &f.0,
+            &[Op::Remove {
+                dir: Dir::Writes,
+                names: vec!["s1".into()],
+            }],
+        );
+        assert_eq!(fs::read_dir(f.0.join("writes")).unwrap().count(), 1);
+        let linked = f.0.join("linked");
+        fs::create_dir_all(linked.join("target")).unwrap();
+        fs::write(linked.join("target/s2"), "").unwrap();
+        let now = 1_793_700_000;
+        aged(&linked.join("target/old"), now, 9);
+        symlink(linked.join("target"), linked.join("writes")).unwrap();
+        apply(
+            &linked,
+            &[
+                Op::Remove {
+                    dir: Dir::Writes,
+                    names: vec!["s2".into()],
+                },
+                Op::Sweep {
+                    dir: Dir::Writes,
+                    before: now - 7 * 24 * 3600,
+                },
+            ],
+        );
+        assert!(linked.join("target/s2").exists() && linked.join("target/old").exists());
+    }
+}
