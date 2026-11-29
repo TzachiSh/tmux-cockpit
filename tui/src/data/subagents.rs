@@ -7,7 +7,7 @@
 //! files above cannot say: a teammate that is idle, an agent TaskStop ended (#403), or one
 //! missing from the in-flight set at the parent's turn end, which the hooks keep apart in
 //! `<session_id>.live` (#423).
-use crate::hook::subs::{Row, Set};
+use crate::hook::subs::{Row, Set, plain};
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -200,10 +200,10 @@ pub fn reads() -> u64 {
     READS.with(Cell::get)
 }
 
-/// The hooks' log dir, `tmux-cockpit/subs` in the state folder of [`crate::store::xdg_dir`], as
+/// The hooks' log dir, [`crate::hook::subs::DIR`] in [`crate::store::state_root`], as
 /// `scripts/lib/subslog.sh` has it (#1588). None with no state folder.
 pub fn state_dir(xdg: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
-    Some(crate::store::xdg_dir(xdg, home, ".local/state")?.join("tmux-cockpit").join("subs"))
+    Some(crate::store::state_root(xdg, home)?.join(crate::hook::subs::DIR))
 }
 
 /// A description as the hook writes it ([`crate::hook::subs::desc`]), the JSON string's body
@@ -332,11 +332,6 @@ fn open(p: &Path) -> Option<File> {
     let f = File::open(p).ok()?;
     READS.with(|r| r.set(r.get() + 1));
     Some(f)
-}
-
-/// ASCII letters, digits, `-` and `_`: a name that can only be itself in a path.
-fn plain(id: &str) -> bool {
-    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 /// `agent-<id>.meta.json` with a plain id.

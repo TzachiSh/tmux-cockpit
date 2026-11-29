@@ -27532,7 +27532,7 @@ HRD=$(mktmpd); mkdir -p "$HRD/bin" "$HRD/fake" "$HRD/empty" "$HRD/real" "$HRD/tt
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$HRLOG"\n' > "$HRD/bin/tmux"
 ln -s "$TMUX_REAL" "$HRD/real/tmux"
 for hr_f in 'out:echo leak' 'one:exit 1' 'two:echo leak; exit 2' 'three:exit 3' \
-        'abort:ulimit -c 0; kill -ABRT $' 'killed:kill -KILL $$' \
+        'abort:ulimit -c 0; kill -ABRT $$' 'killed:kill -KILL $$' \
         'old:echo "cockpit-tui: unknown screen hook" >&2; exit 2' 'noexec:exit 0'; do
     printf '#!/bin/sh\n%s\n' "${hr_f#*:}" > "$HRD/fake/${hr_f%%:*}"
 done
@@ -27551,11 +27551,13 @@ is "the binary built from this tree: exit 0, no stdout, no tmux call, and the ro
        tr '\t' ' ')"
 is "a binary that prints to stdout and exits 0: dropped, no error" "0 0 0" \
     "$(hr "$HRD/fake/out" "$HRD/pay")"
-for hr_c in 'one:exits 1' 'two:prints and exits 2' 'three:refuses with 3' 'abort:aborts (134)' \
-        'killed:is killed (137)' 'noexec:is not executable (126)' 'missing:is missing (127)' \
-        'old:is the 0.5.0 board, with no hook (2)'; do
-    is "a binary that ${hr_c#*:}: exit 0, no stdout, one error shown" "0 0 1" \
-        "$(hr "$HRD/fake/${hr_c%%:*}" "$HRD/pay")"
+# Each case's error names the exit hook_run got from it.
+for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' \
+        'abort:134:aborts (134)' 'killed:137:is killed (137)' 'noexec:126:is not executable (126)' \
+        'missing:127:is missing (127)' 'old:2:is the 0.5.0 board, with no hook (2)'; do
+    hr_r=${hr_c#*:}
+    is "a binary that ${hr_r#*:}: exit 0, no stdout, one error shown" "0 0 1 exited ${hr_r%%:*}" \
+        "$(hr "$HRD/fake/${hr_c%%:*}" "$HRD/pay") $(grep -o 'exited [0-9]*' "$HRD/tmux.log")"
 done
 hr "$HRD/fake/three" "$HRD/pay" >/dev/null
 is "the error names the verb, its exit and the fix, in one display-message" \
@@ -27583,6 +27585,7 @@ is "with its stdout closed, no tmux on PATH, or no tmux server: exit 0 each, not
     "0|0 0|0 0" "$(hr_closed)|$(hr_odd "$HRD/empty")|$(
         hr_odd "$HRD/real:$PATH" -u TMUX -u TMUX_PANE TMUX_TMPDIR="$HRD/tt")"
 unset -f hr hr_odd hr_closed
+unset hr_r
 
 echo "== hook wiring: the subagent hooks, install.sh --hooks, --check and --uninstall --hooks (#361) =="
 if command -v jq >/dev/null 2>&1; then

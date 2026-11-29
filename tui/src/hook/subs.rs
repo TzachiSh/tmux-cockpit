@@ -23,6 +23,16 @@
 //! ([`Members::id`]), a description the JSON string's body with its escapes ([`desc`]).
 use serde_json::value::RawValue;
 
+/// The hook's folder in [`crate::store::state_root`]: the log and its `.live` files.
+pub const DIR: &str = "subs";
+
+/// ASCII letters, digits, `-` and `_`, one at least: a name that can only be itself in a path.
+/// [`Members::id`] takes an id by it, and the board finds a session's files by it
+/// ([`crate::data::subagents`]).
+pub fn plain(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// The longest id: 81 bytes, the longest agent id Claude Code 2.1.331 builds. Its `Ab()` makes
 /// `a`, the label cut to 63 of `[\w-]`, `-` and 16 hex digits, and checks
 /// `^a(?:[\w-]{1,63}-)?[0-9a-f]{16}$` (#1473). The same bound takes session ids, a teammate's
@@ -140,12 +150,11 @@ impl<'a> Members<'a> {
         self.list.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
     }
 
-    /// `key`'s value when it is a plain id: a string of 1 to [`ID_MAX`] bytes of
-    /// `[A-Za-z0-9_-]`, which can only be itself in a path. None for anything else.
+    /// `key`'s value when it is a plain id: a [`plain`] string of [`ID_MAX`] bytes at most.
+    /// None for anything else.
     pub fn id(&self, key: &str) -> Option<&'a str> {
         let s = body(self.get(key)?)?;
-        let plain = s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_');
-        (plain && (1..=ID_MAX).contains(&s.len())).then_some(s)
+        (plain(s) && s.len() <= ID_MAX).then_some(s)
     }
 }
 

@@ -17,10 +17,10 @@ pub fn read() -> Env {
 }
 
 impl Env {
-    /// The hook's own folder, `tmux-cockpit` in the state folder, by [`crate::store::xdg_dir`],
-    /// the rule the board reads `subs/` by too ([`crate::data::subagents::state_dir`]). None
-    /// with no state folder: neither variable is an absolute path.
+    /// The hook's root, [`crate::store::state_root`], which the board reads `subs/` under too
+    /// ([`crate::data::subagents::state_dir`]). None with no state folder: neither variable is
+    /// an absolute path.
     pub fn root(&self) -> Option<PathBuf> {
-        Some(crate::store::xdg_dir(self.state_home.as_deref(), self.home.as_deref(), ".local/state")?.join("tmux-cockpit"))
+        crate::store::state_root(self.state_home.as_deref(), self.home.as_deref())
     }
 }

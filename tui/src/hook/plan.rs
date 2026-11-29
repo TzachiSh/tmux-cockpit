@@ -21,7 +21,7 @@ impl Dir {
     /// The folder's name in `tmux-cockpit/`.
     pub fn name(self) -> &'static str {
         match self {
-            Dir::Subs => "subs",
+            Dir::Subs => super::subs::DIR,
             Dir::Writes => "writes",
         }
     }

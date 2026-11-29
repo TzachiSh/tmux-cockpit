@@ -299,7 +299,8 @@ Badge semantics (owner decision, #336; the board draws them, #313):
 
 `SubagentStart`, `SubagentStop`, `TeammateIdle` and `SessionEnd` also run
 `agent-state sub-start|sub-stop|sub-idle|sub-end` (#361), which hand the payload to
-`cockpit-tui hook` (#1621). They set no pane state and call no tmux: each appends one line to
+`cockpit-tui hook` (#1621). They set no pane state and call no tmux but `hook_run`'s error. Each
+appends one line to
 `$XDG_STATE_HOME/tmux-cockpit/subs/<session_id>.log` (`~/.local/state` if not absolute),
 `<epoch>\t<event>\t<agent_id>`
 with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log and any log
