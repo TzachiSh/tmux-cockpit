@@ -3,14 +3,13 @@
 //! layout, and each pane's folder, name and what it runs when that is Claude Code (its session
 //! id and account) or ssh (its argv). docs/tui.md, "Layout saves".
 use crate::data::{LayoutPane, Runs};
-use crate::store::{create_file, euid, own_dir, present_dir, shown, xdg_dir};
+use crate::store::{Held, create_file, euid, hold, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::{DirBuilder, File};
 use std::io::{self, Write};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: cockpit-tui layout save
        cockpit-tui layout list";
@@ -22,6 +21,8 @@ const SAVE_MAX: u64 = 4 << 20;
 /// What made a save, in its name and its `trigger`: `cockpit-tui layout save` run by hand. The
 /// saves on events and on a timer come with #1691's task 6.
 const TRIGGER: &str = "manual";
+/// How long a save or the list waits while another save holds the folder.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// The server's start and the kept count, in one display-message.
 const SERVER_FMT: &str = "#{start_time}\u{1f}#{@cockpit_layout_keep}";
 
@@ -230,31 +231,19 @@ fn now_ms(w: &dyn World) -> Result<u64, String> {
     Ok(since.as_millis() as u64)
 }
 
-/// A `flock` on the saves folder, held until the file drops: `LOCK_EX` for a save, which reads
-/// the newest, writes and prunes, so two saves at once (an event's and the timer's) run one
-/// after the other; `LOCK_SH` for the list.
-fn lock(dir: &Path, how: libc::c_int) -> Result<File, String> {
+/// The saves folder's `flock`, by the store's bounded [`hold`]: `LOCK_EX` for a save, which reads
+/// tmux and the newest save, writes and prunes under it, so of two saves at once (an event's and
+/// the timer's) the later one reads the newer layout; `LOCK_SH` for the list.
+fn lock(dir: &Path, how: libc::c_int) -> Result<Held, String> {
     let f = File::open(dir).map_err(|e| format!("cannot open {}: {e}", shown(dir)))?;
-    loop {
-        // SAFETY: `f` is open for the call, and flock takes its fd and no pointer.
-        if unsafe { libc::flock(f.as_raw_fd(), how) } == 0 {
-            return Ok(f);
-        }
-        let e = io::Error::last_os_error();
-        if e.kind() != io::ErrorKind::Interrupted {
-            return Err(format!("cannot lock {}: {e}", shown(dir)));
-        }
-    }
+    hold(f, how, LOCK_WAIT).map_err(|e| match e.kind() {
+        io::ErrorKind::WouldBlock => format!("another save held {} for {} s", shown(dir), LOCK_WAIT.as_secs()),
+        _ => format!("cannot lock {}: {e}", shown(dir)),
+    })
 }
 
 /// One save of the live layout, unless it is the newest save's. Prints one line.
 fn save(w: &dyn World) -> Result<String, String> {
-    let panes = w.panes().ok_or("tmux is not reachable")?;
-    if panes.is_empty() {
-        return Err("tmux has no pane to save".into());
-    }
-    let (start, keep) = server(w)?;
-    let sessions = sessions(&panes);
     let dir = dir(w)?;
     if let Some(parent) = dir.parent() {
         let made = DirBuilder::new().recursive(true).mode(0o700).create(parent);
@@ -262,6 +251,12 @@ fn save(w: &dyn World) -> Result<String, String> {
     }
     own_dir(&dir, euid())?;
     let _held = lock(&dir, libc::LOCK_EX)?;
+    let panes = w.panes().ok_or("tmux is not reachable")?;
+    if panes.is_empty() {
+        return Err("tmux has no pane to save".into());
+    }
+    let (start, keep) = server(w)?;
+    let sessions = sessions(&panes);
     let mut note = String::new();
     if let Some(newest) = saves(&dir)?.last() {
         match read_save(&dir.join(newest)) {
@@ -286,7 +281,7 @@ fn save(w: &dyn World) -> Result<String, String> {
         Ok(false) => return Err(format!("a save named {name} is there already")),
         Err((p, e)) => return Err(format!("cannot write {}: {e}", shown(&p))),
     }
-    let pruned = prune(&dir, keep, start)?;
+    let pruned = prune(&dir, keep, start).map_err(|why| format!("saved {name}, but {why}"))?;
     let pruned = if pruned > 0 {
         format!("; {pruned} older removed")
     } else {
@@ -353,6 +348,8 @@ mod tests {
         home: PathBuf,
         /// no HOME and no XDG_STATE_HOME to read
         homeless: std::cell::Cell<bool>,
+        /// how many times the panes were read
+        reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         panes: RefCell<Option<Vec<LayoutPane>>>,
         server: RefCell<Option<String>>,
         now: RefCell<SystemTime>,
@@ -363,6 +360,7 @@ mod tests {
             Fake {
                 home: home.to_path_buf(),
                 homeless: std::cell::Cell::new(false),
+                reads: Default::default(),
                 panes: RefCell::new(Some(vec![shell("s", 0, 0, "/a"), claude("s", 1, 0, "/b"), ssh("t", 0, 0, "/c")])),
                 server: RefCell::new(Some("1795900000\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
@@ -388,6 +386,7 @@ mod tests {
             self.server.borrow().clone()
         }
         fn panes(&self) -> Option<Vec<LayoutPane>> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.panes.borrow().clone()
         }
         fn now(&self) -> SystemTime {
@@ -601,9 +600,16 @@ mod tests {
     }
 
     #[test]
-    fn refusals_name_their_cause_and_write_nothing() {
+    fn refusals_name_their_cause_and_write_no_save() {
         let t = Tmp::new("refuse");
         let w = Fake::new(&t.0);
+        w.homeless.set(true);
+        let why = "no absolute XDG_STATE_HOME or HOME to keep saves under";
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
+        assert_eq!(go(&w, &["list"]), Err(Fail::Refused(why.into())));
+        assert!(!w.dir().exists());
+        // the folder is made and held before tmux is read, and stays empty
+        w.homeless.set(false);
         *w.panes.borrow_mut() = None;
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused("tmux is not reachable".into())));
         *w.panes.borrow_mut() = Some(vec![]);
@@ -624,13 +630,6 @@ mod tests {
             assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())), "{answer:?}");
         }
         *w.server.borrow_mut() = Some("1795900000\u{1f}\n".into());
-        w.homeless.set(true);
-        let why = "no absolute XDG_STATE_HOME or HOME to keep saves under";
-        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
-        assert_eq!(go(&w, &["list"]), Err(Fail::Refused(why.into())));
-        assert!(!w.dir().exists());
-        // the folder is made before the clock is read, and stays empty
-        w.homeless.set(false);
         *w.now.borrow_mut() = UNIX_EPOCH - Duration::from_secs(1);
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused("the clock is before 1970".into())));
         assert_eq!(names(&w), Vec::<String>::new());
@@ -664,7 +663,8 @@ mod tests {
         let Err(Fail::Refused(why)) = go(&w, &["save"]) else {
             panic!("a folder was removed as a save")
         };
-        assert!(why.starts_with(&format!("cannot remove {}: ", stuck.display())), "{why}");
+        let said = format!("saved 1795951160000-manual.json, but cannot remove {}: ", stuck.display());
+        assert!(why.starts_with(&said), "{why}");
     }
 
     #[test]
@@ -681,21 +681,24 @@ mod tests {
     }
 
     /// Two saves at once run one after the other: a save, and the list, wait while a save
-    /// holds the folder.
+    /// holds the folder, and the waiting save reads tmux only once it holds it.
     #[test]
     fn a_save_and_the_list_wait_for_the_folder_while_a_save_holds_it() {
         let t = Tmp::new("lock");
         let w = Fake::new(&t.0);
         private(&w);
         let held = lock(&w.dir(), libc::LOCK_EX).unwrap();
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let start = |cmd: &'static str| {
-            let home = t.0.clone();
-            std::thread::spawn(move || go(&Fake::new(&home), &[cmd]))
+            let (home, reads) = (t.0.clone(), reads.clone());
+            std::thread::spawn(move || go(&Fake { reads, ..Fake::new(&home) }, &[cmd]))
         };
         let (save, list) = (start("save"), start("list"));
         std::thread::sleep(Duration::from_millis(300));
         assert!(!save.is_finished(), "the save went on while the folder was held");
         assert!(!list.is_finished(), "the list went on while the folder was held");
+        let read = reads.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(read, 0, "tmux was read before the folder was held");
         assert_eq!(names(&w), Vec::<String>::new());
         drop(held);
         assert!(save.join().unwrap().is_ok());
@@ -718,6 +721,18 @@ mod tests {
             "1795951460000-manual.json\tmanual\t2h\t1 sessions, 2 windows, 2 panes (1 claude, 0 ssh)\n\
              1795951160000-manual.json\tmanual\t2h\t2 sessions, 3 windows, 3 panes (1 claude, 1 ssh)\n"
         );
+    }
+
+    /// A save held longer than the wait does not hang the next one: it gives up and says so.
+    #[test]
+    fn a_save_gives_up_on_a_folder_held_past_the_wait() {
+        let t = Tmp::new("held");
+        let w = Fake::new(&t.0);
+        private(&w);
+        let _held = lock(&w.dir(), libc::LOCK_EX).unwrap();
+        let why = format!("another save held {} for 2 s", w.dir().display());
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why)));
+        assert_eq!(names(&w), Vec::<String>::new());
     }
 
     #[test]

@@ -161,8 +161,9 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
     assert_eq!(list.lines().count(), 1);
 }
 
+/// The folder is made and held before tmux is read, so it is there, with no save in it.
 #[test]
-fn with_no_server_the_save_is_refused_and_writes_nothing() {
+fn with_no_server_the_save_is_refused_and_writes_no_save() {
     let Some(r) = Rig::start("none") else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
@@ -176,5 +177,31 @@ fn with_no_server_the_save_is_refused_and_writes_nothing() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(text(&out.stderr), "cockpit-tui: layout: tmux is not reachable\n");
-    assert!(!r.dir.join("state/tmux-cockpit").exists());
+    assert_eq!(r.saves(), Vec::<PathBuf>::new());
+}
+
+/// Without the agent list a claude with no @panestate would be saved as a shell, so a tmux that
+/// lists the panes but fails the list's read refuses the save. A stub, matched on `$*`: a flag
+/// before the command moves nothing.
+#[test]
+fn with_the_agent_list_unread_the_save_is_refused() {
+    let Some(r) = Rig::start("noglob") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let stub = r.dir.join("tmux-stub");
+    fake::write_exec(
+        &stub,
+        "#!/bin/sh\ncase \"$*\" in *list-panes*) echo row ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "save"])
+        .env("COCKPIT_TMUX", &stub)
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stderr), "cockpit-tui: layout: tmux is not reachable\n");
+    assert_eq!(r.saves(), Vec::<PathBuf>::new());
 }

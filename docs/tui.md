@@ -3244,7 +3244,7 @@ workspace, no crate split.
 | `sessions` | the `cockpit-tui sessions` view (#245) on `pick`'s screen; `data::sessions` the one `list-panes -a` read, the order and the freeze |
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files |
 | `highlight` | the code lexer (#282) and `split`, the one fence rule the panel's view and its reply parsing share (#283) |
-| `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; and the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown` (#1691) |
+| `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)) |
@@ -3966,30 +3966,37 @@ name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the 
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
     `@cockpit_cfg`, `""` for Claude Code's default dir, and `null` when the hooks recorded
-    none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`.
-    An unknown account is never saved as the default.
-  - an ssh-like command (`panel::capture::SSH_LIKE`: ssh, mosh, autossh, coder, proot), with
-    the argv of the job in the pane's foreground, read from /proc (`null` where there is no
-    /proc);
+    none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`,
+    as they do for a dir with a control character (docs/states-and-hooks.md). An unknown
+    account is never saved as the default.
+  - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
+    is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
+    epic restores ssh panes by their argv and leaves other programs out, and mosh's
+    `mosh-client` takes its key from `MOSH_KEY`, not its argv;
   - anything else `null`, a shell to a restore.
 
   No pane contents and no environment. Cockpit's own popups are left out (#1248).
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
-  `window_layout` as its fields 24 and 25 for it, and as 26 and 27 whether the folder and the
-  config dir hold a newline, a tab or `\037`. The board's fields turn those into spaces, so
-  such a folder or dir is saved as `null`, never as the spaced copy.
+  `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
+  newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
+  saved as `null`, never as the spaced copy. A read of the agent list
+  (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
+  `@panestate` would be saved as a shell.
 - **No twin saves.** A save identical to the newest is not written: the line says `same as
   <name>`. A newest save that cannot be read is named in the line, and the new one written.
-- **One save at a time.** A save holds an exclusive `flock` on the folder while it reads the
-  newest, writes and prunes; the list holds a shared one.
+- **One save at a time.** A save holds an exclusive `flock` on the folder while it reads tmux
+  and the newest save, writes and prunes, so of two saves at once the later reads the newer
+  layout; the list holds a shared one. Each waits up to 2 s for another save
+  (`store::hold`), then gives up and says so.
 - **What is kept.** `@cockpit_layout_keep` saves, 50 when unset; older ones are removed,
   except the newest save made before the server started (`#{start_time}`). After a crash the
   saves of a half-restored server never push out the last one of the server that crashed.
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
-- **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no state
-  folder, a folder that is no private one, a bad `@cockpit_layout_keep`, a clock before
-  1970, a save name taken, an old save that cannot be removed; 2 usage.
+- **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
+  no state folder, a folder that is no private one, a folder another save held past the wait,
+  a bad `@cockpit_layout_keep`, a clock before 1970, a save name taken, or an old save that
+  cannot be removed, where the line says the new save landed; 2 usage.
 
 ## tui-fetch: pins, tags and `COCKPIT_TUI_BIN` (#223, #243)
 
