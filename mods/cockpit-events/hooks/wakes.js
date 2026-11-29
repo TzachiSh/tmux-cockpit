@@ -15,15 +15,16 @@ const NOT_A_COUNT = 'the wake count in the store is not a count'
 const UNREAD = 'the wake count could not be read'
 
 // The session's key: wakes/ and its id as 32 hex digits, the form `cockpit-tui msg who` prints.
-const wakeKey = id => 'wakes/' + sessionHex(id)
+// send.js reads a receiver's count by it.
+export const wakeKey = id => 'wakes/' + sessionHex(id)
 
 // A claimed delivery is a wake when it is for the main conversation (no agentId) and did not
 // come through the agent-team mailbox, whose origin names a teammate.
 const counted = e => e.agentId === undefined && !('teammate' in e.origin)
 
 // Why a wake is taken at the count the store holds, or null when it may pass: no count, a value
-// that is no count, or a count at LIMIT.
-const judge = n => {
+// that is no count, or a count at LIMIT. send.js refuses a send for the same reason.
+export const judge = n => {
   if (n === undefined) return NO_COUNT
   if (!Number.isInteger(n) || n < 0) return NOT_A_COUNT
   if (n >= LIMIT) return limitText(n)

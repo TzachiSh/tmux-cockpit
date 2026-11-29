@@ -1,0 +1,287 @@
+// The send tool (hooks/send.js, #1583): what it registers at the start, which sends it refuses
+// before scripts/cockpit-msg runs, what it hands cockpit-msg, the wake it sends from the three
+// lines a send prints, and how each failure reads to the model. Each hook a test registers stands
+// for the engine beneath the mod: the session's id, its store, its start, the tool's registration,
+// the process run and the delivery to the receiver.
+import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
+
+const TOOL = 'mcp__cockpit-events__send'
+const ME = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
+const ME_HEX = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
+const TO = '7a1b2c3d4e5f4061827394a5b6c7d8e9'
+const TO_DASHED = '7a1b2c3d-4e5f-4061-8273-94a5b6c7d8e9'
+const KEY_ME = 'wakes/' + ME_HEX
+const KEY_TO = 'wakes/' + TO
+const SUM = '/work/summary.txt'
+const BODY = '/work/body.md'
+const MSG_ID = 'c0ffee00c0ffee00c0ffee00c0ffee00'
+// The board's fetch line names its own path as one shell word (docs/states-and-hooks.md).
+const FETCH = `'/opt/cockpit tui' msg read --session ${TO} ${MSG_ID}`
+const LINE =
+  `Message from ${ME_HEX}: the tests pass. To read it, run the shell command \`${FETCH}\`.`
+const NOT_STORED = 'The message was not stored.'
+const SCHEMA = {
+  type: 'object',
+  properties: {
+    to: { type: 'string', description: "The receiver's session id, as cockpit-msg who lists it." },
+    summary_file: { type: 'string', description: 'The absolute path of the summary file.' },
+    body_file: { type: 'string', description: 'The absolute path of the body file.' },
+  },
+  required: ['to', 'summary_file', 'body_file'],
+  additionalProperties: false,
+}
+const LISTS = new RegExp(
+  'run the program `[^`]*/\\.\\./\\.\\./scripts/cockpit-msg` with the one argument `who`\\.',
+)
+
+type Ran = { exitCode: number; stdout: string; stderr: string }
+const STORED: Ran = { exitCode: 0, stdout: `${MSG_ID}\nthe tests pass\n${FETCH}\n`, stderr: '' }
+// How the world beneath answers, read at each call, so a test may change it between two sends:
+// the store's values, a session id or a store that cannot be read, cockpit-msg's run or a run
+// that cannot start, and the delivery: queued, not delivered, or a send that throws. `hold` keeps
+// the tool's registration from answering until the test lets it go.
+type How = {
+  hold: boolean
+  counts: Record<string, unknown>
+  id: 'ok' | 'unreadable'
+  store: 'ok' | 'unreadable'
+  ran: Ran | 'throw'
+  sent: 'yes' | 'no' | 'throw'
+}
+
+let calls = 0
+function world($: Engine, on: On, more: Partial<How> = {}) {
+  const counts = { [KEY_ME]: 0, [KEY_TO]: 2 }
+  const how: How = { hold: false, counts, id: 'ok', store: 'ok', ran: STORED, sent: 'yes', ...more }
+  let letGo = () => {}
+  let reach = () => {}
+  const reached = new Promise<void>(done => (reach = done))
+  const registered: unknown[] = []
+  const runs: { argv: readonly string[]; timeoutMs: number | undefined }[] = []
+  const sends: { to: string; text: string }[] = []
+  on('session.id', () => {
+    if (how.id === 'unreadable') throw new Error('no session id here')
+    return { value: ME }
+  })
+  on('store.get', (_, e) => {
+    if (how.store === 'unreadable') throw new Error('the store cannot be read')
+    return { value: how.counts[e.key] }
+  })
+  on('store.set', (_, e) => {
+    how.counts[e.key] = e.value
+    return { value: undefined }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('tool.register', async (_, e) => {
+    registered.push(e)
+    if (how.hold) {
+      reach()
+      await new Promise<void>(done => (letGo = done))
+    }
+    return { value: { tool: `mcp__cockpit-events__${e.name}` } }
+  })
+  on('process.run', (_, e) => {
+    runs.push({ argv: e.argv, timeoutMs: e.init?.timeoutMs })
+    if (how.ran === 'throw') throw new Error('cockpit-msg cannot start')
+    return { value: { ...how.ran, isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('session.send', (_, e) => {
+    sends.push({ to: e.to, text: e.text })
+    if (how.sent === 'throw') throw new Error('no socket for that session')
+    if (how.sent === 'no') return { isDelivered: false as const, reason: 'the session is gone' }
+    return { isDelivered: true as const }
+  })
+  // A tool.run the mod does not answer ends here, so a hook on another name reads as this deny.
+  on('tool.run', () => ({ deny: 'beneath' }))
+  const started = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const send = (input: Record<string, unknown> = {}) =>
+    $.tool.run({
+      tool: TOOL,
+      tool_use_id: `toolu_${++calls}`,
+      to: TO,
+      summary_file: SUM,
+      body_file: BODY,
+      ...input,
+    } as never)
+  return { how, registered, runs, sends, started, send, reached, letGo: () => letGo() }
+}
+
+test('session start registers the send tool, with how to list who can receive', async ($, on) => {
+  const w = world($, on)
+  await w.started()
+  expect(w.registered).toEqual([
+    {
+      name: 'send',
+      description: expect.stringMatching(LISTS),
+      inputSchema: SCHEMA,
+      isDeferred: true,
+    },
+  ])
+})
+
+// The registration is held: once the mock clock's settle lets what is under way run, the start
+// has not answered, and once the registration is let go it does.
+test('a session start waits until the send tool is registered', { timeoutMs: 2000 },
+  async ($, on) => {
+    const w = world($, on, { hold: true })
+    const clock = mock.clock(on)
+    let isStarted = false
+    const start = w.started().then(done => {
+      isStarted = true
+      return done
+    })
+    void start.catch(() => undefined)
+    try {
+      await w.reached
+      await clock.settle()
+      expect(isStarted).toBe(false)
+    } finally {
+      w.letGo()
+    }
+    expect(await start).toEqual({ cwd: '/' })
+  })
+
+// The test kit hands a raised tool.run its input as given (#1583), so each field that is no
+// string is refused, with the receiver's count at 2, and nothing runs.
+test('input that is not three strings is refused before anything runs', async ($, on) => {
+  const w = world($, on)
+  for (const input of [{ to: 5 }, { summary_file: 1 }, { body_file: true }]) {
+    expect(await w.send(input)).toEqual({
+      deny: `Not sent: to, summary_file and body_file must each be a string. ${NOT_STORED}`,
+    })
+  }
+  expect(w.runs).toEqual([])
+  expect(w.sends).toEqual([])
+})
+
+// The receiver's count, as its own hook judges it (wakes.js). The sender's own count is 0 in
+// each, so a read of the wrong key would let the send through.
+test('a send to a session that keeps no wake count is refused before cockpit-msg runs',
+  async ($, on) => {
+    const w = world($, on, { counts: { [KEY_ME]: 0 } })
+    expect(await w.send()).toEqual({
+      deny: `Not sent: the session keeps no wake count. ${NOT_STORED}`,
+    })
+    expect(w.runs).toEqual([])
+    expect(w.sends).toEqual([])
+  })
+
+test('a send at the limit, or to a count that is no count, is refused before cockpit-msg runs',
+  async ($, on) => {
+    const w = world($, on, { counts: { [KEY_ME]: 0, [KEY_TO]: 3 } })
+    expect(await w.send()).toEqual({
+      deny: `Not sent: woken 3 times since its person last typed (limit 3). ${NOT_STORED}`,
+    })
+    w.how.counts[KEY_TO] = '2'
+    expect(await w.send()).toEqual({
+      deny: `Not sent: the wake count in the store is not a count. ${NOT_STORED}`,
+    })
+    expect(w.runs).toEqual([])
+    expect(w.sends).toEqual([])
+  })
+
+test('a send below the limit gives cockpit-msg send, the sender, the receiver and the two files',
+  async ($, on) => {
+    const w = world($, on)
+    await w.send()
+    expect(w.runs).toHaveLength(1)
+    expect(w.runs[0]?.argv[0]).toEndWith('/../../scripts/cockpit-msg')
+    expect(w.runs[0]?.argv.slice(1)).toEqual(['send', '--session', ME_HEX, TO, SUM, BODY])
+    expect(w.runs[0]?.timeoutMs).toBe(10000)
+  })
+
+test('a send that went through wakes the receiver with exactly the line from its three lines',
+  async ($, on) => {
+    const w = world($, on)
+    expect(await w.send()).toEqual({
+      result: `Sent ${MSG_ID} to ${TO}. Its notice is queued there.`,
+    })
+    expect(w.sends).toEqual([{ to: TO_DASHED, text: LINE }])
+  })
+
+test("a non-zero exit is the tool's error with its code and first line, and no notice goes out",
+  async ($, on) => {
+    const w = world($, on)
+    const no = 'cockpit-tui: msg: no pane of this tmux server publishes the session given as <to>'
+    w.how.ran = { exitCode: 1, stdout: '', stderr: no + '\n' }
+    expect(await w.send()).toEqual({ deny: `cockpit-msg exited 1: ${no}` })
+    w.how.ran = { exitCode: 2, stdout: '', stderr: 'usage: cockpit-tui msg send ...\n  msg who\n' }
+    const usage = 'cockpit-msg exited 2: usage: cockpit-tui msg send ...'
+    expect(await w.send()).toEqual({ deny: usage })
+    expect(w.sends).toEqual([])
+  })
+
+test("a non-zero exit with nothing on stderr is the tool's error, which says so", async ($, on) => {
+  const w = world($, on, { ran: { exitCode: 1, stdout: '', stderr: '' } })
+  expect(await w.send()).toEqual({ deny: 'cockpit-msg exited 1 and printed no line' })
+  expect(w.sends).toEqual([])
+})
+
+test("an exit 0 without the three lines of a send is the tool's error, and no notice goes out",
+  async ($, on) => {
+    const w = world($, on)
+    const outs = [
+      `${MSG_ID}\n`,
+      STORED.stdout + 'one more\n',
+      `${MSG_ID}\n\n${FETCH}\n`,
+      STORED.stdout.slice(0, -1),
+    ]
+    for (const stdout of outs) {
+      w.how.ran = { exitCode: 0, stdout, stderr: '' }
+      expect(await w.send()).toEqual({
+        deny: 'cockpit-msg exited 0 without the three lines of a send, so no notice went out.',
+      })
+    }
+    expect(w.runs).toHaveLength(outs.length)
+    expect(w.sends).toEqual([])
+  })
+
+const COULD_NOT = new RegExp(
+  '^cockpit-msg could not run or did not finish in 10 s: .*cockpit-msg cannot start.*' +
+    '\\. The message may be stored, and no notice went out\\.$',
+)
+test("a cockpit-msg that could not run or finish is the tool's error, and no notice goes out",
+  async ($, on) => {
+    const w = world($, on, { ran: 'throw' })
+    expect(await w.send()).toEqual({ deny: expect.stringMatching(COULD_NOT) })
+    expect(w.sends).toEqual([])
+  })
+
+test("a notice not delivered is the tool's error, and says the message is stored",
+  async ($, on) => {
+    const w = world($, on, { sent: 'no' })
+    expect(await w.send()).toEqual({
+      deny:
+        `Message ${MSG_ID} is stored, but its notice was not delivered: the session is gone. ` +
+        'Do not send it again.',
+    })
+  })
+
+const THREW = new RegExp(
+  `^Message ${MSG_ID} is stored, but its notice was not delivered: ` +
+    '.*no socket for that session.*\\. Do not send it again\\.$',
+)
+test("a notice whose send throws is the tool's error, and says the message is stored",
+  async ($, on) => {
+    const w = world($, on, { sent: 'throw' })
+    expect(await w.send()).toEqual({ deny: expect.stringMatching(THREW) })
+  })
+
+// The registration's .catch answers for a hook that threw before cockpit-msg ran.
+const caught = (why: string) =>
+  new RegExp(
+    `^Not sent: the send tool failed before cockpit-msg ran \\(throw: .*${why}.*\\)\\. ` +
+      'The message was not stored\\.$',
+  )
+test('a sender id or a receiver count that cannot be read refuses the send, and nothing runs',
+  async ($, on) => {
+    const w = world($, on, { id: 'unreadable' })
+    expect(await w.send()).toEqual({ deny: expect.stringMatching(caught('no session id here')) })
+    w.how.id = 'ok'
+    w.how.store = 'unreadable'
+    const unread = caught('the store cannot be read')
+    expect(await w.send()).toEqual({ deny: expect.stringMatching(unread) })
+    expect(w.runs).toEqual([])
+  })
