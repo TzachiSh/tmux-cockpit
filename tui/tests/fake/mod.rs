@@ -1414,6 +1414,7 @@ fn canary_files(var: &str) -> &'static [&'static str] {
         "XDG_CONFIG_HOME" => &[
             "tmux-cockpit/prompts/ask-code.txt",
             "tmux-cockpit/prompts/explain.txt",
+            "tmux-cockpit/prompts/explain.explore.txt",
             "tmux-cockpit/prompts/fix.txt",
             "tmux-cockpit/prompts/write.txt",
             "tmux-cockpit/prompts/write.examples.txt",

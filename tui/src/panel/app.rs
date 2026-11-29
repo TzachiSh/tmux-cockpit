@@ -1461,7 +1461,11 @@ impl App {
             }
             Flow::Fix { .. } => noted(prompts::fix_noted()),
             Flow::Explain => {
-                let (t, n, h) = prompts::explain_noted();
+                let (t, n, h) = if self.explores(&r.flow) {
+                    prompts::explain_explore_noted()
+                } else {
+                    prompts::explain_noted()
+                };
                 (t, n, Some(h))
             }
             Flow::Ask(_) => noted(prompts::ask_code_noted()),
