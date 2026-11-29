@@ -6,13 +6,16 @@
 #   one line per write: <microseconds since the epoch>\t<the absolute path the tool was given>
 #
 # agent-state running appends the line on PostToolUse, so a denied or failed call names
-# nothing. A line counts while the file is older than it: a later write by anything else, a
-# Bash command or a person, makes the file nobody's. A file a Bash command wrote is in no
-# list, and a file in no list flags every pane on the tree, as it did before. Append-only, one
-# short write per line, so hooks writing side by side lose nothing.
+# nothing. Another session's line counts while the file is older than it: a later write by
+# anything else, a Bash command or a person, makes the file nobody's. A pane's own session's
+# line counts whatever its time, since its edit may still be in the file. A file a Bash command
+# wrote is in no list, and a file in no list flags every pane on the tree, as it did before.
+# Append-only, one short write per line, so hooks writing side by side lose nothing.
 
 # shellcheck source=xdg.sh
 . "${BASH_SOURCE[0]%/*}/xdg.sh" || return 1
+# shellcheck source=cmdname.sh
+. "${BASH_SOURCE[0]%/*}/cmdname.sh" || return 1
 
 writes_dir() {                # -> REPLY; 1 with no state folder (lib/xdg.sh)
     state_home || return 1
@@ -60,19 +63,25 @@ writes_end() {
 # writes_elsewhere <pane> <root> <numstat>: 0 when every file in the numstat, git diff --numstat
 # at <root>, is another live session's and not the pane's own session's. Then the change is
 # the other pane's to review. 1 when one file is the pane's session's or nobody's. A session is
-# live while a pane of this server holds its id in @cockpit_session. A file is a session's
-# while the session's newest line for it is newer than the file. Whatever cannot be read, a
-# path git quotes, a file stat cannot see, a missing list or tmux, leaves the file nobody's.
+# live while a pane of this server holds its id in @cockpit_session and runs an agent, by the
+# board's test: the agent glob, or a claude renamed to its version (cockpit-board's resume
+# check). A file is another session's while that session's newest line for it is newer than
+# the file. Whatever cannot be read, a path git quotes, a file stat cannot see, a missing list
+# or tmux, leaves the file nobody's.
 writes_elsewhere() {
-    local pane=$1 root=$2 dir own="" id p t m line
+    local pane=$1 root=$2 dir own="" id p t m line g cmd us=$'\037' fmt
     local -A live=() other=() mine=() mtime=()
     local -a want=()
+    fmt="#{pane_id}$us#{@cockpit_session}"
+    fmt+="$us#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}"
+    fmt+="$us#{pane_current_command}"
     writes_dir || return 1; dir=$REPLY
     [ -d "$dir" ] || return 1
-    while IFS=' ' read -r p id; do
+    while IFS=$us read -r p id g cmd; do
         case $id in ''|*[!A-Za-z0-9_-]*) continue ;; esac
-        if [ "$p" = "$pane" ]; then own=$id; else live[$id]=1; fi
-    done < <(tmux list-panes -a -F '#{pane_id} #{@cockpit_session}' 2>/dev/null)
+        if [ "$p" = "$pane" ]; then own=$id
+        elif [ "$g" = 1 ] || version_cmd "$cmd"; then live[$id]=1; fi
+    done < <(tmux list-panes -a -F "$fmt" 2>/dev/null)
     [ -z "$own" ] || unset 'live[$own]'
     for id in "${!live[@]}"; do
         [ -f "$dir/$id" ] && [ ! -L "$dir/$id" ] || continue
@@ -84,12 +93,12 @@ writes_elsewhere() {
     [ "${#other[@]}" -gt 0 ] || return 1
     if [ -n "$own" ] && [ -f "$dir/$own" ] && [ ! -L "$dir/$own" ]; then
         while IFS=$'\t' read -r t p; do
-            case $t in ''|*[!0-9]*) continue ;; esac
-            [ -n "$p" ] && [ "${mine[$p]:-0}" -lt "$t" ] && mine[$p]=$t
+            [ -n "$p" ] && mine[$p]=1
         done < "$dir/$own"
     fi
     while IFS=$'\t' read -r _ _ p; do
         p=$root/$p
+        [ -n "${mine[$p]:-}" ] && return 1
         [ -n "${other[$p]:-}" ] || return 1
         want+=("$p")
     done <<< "$3"
@@ -101,7 +110,6 @@ writes_elsewhere() {
         m=${mtime[$p]:-}; m=${m/./}
         case $m in ''|*[!0-9]*) return 1 ;; esac
         [ "${other[$p]}" -gt "$m" ] || return 1
-        [ "${mine[$p]:-0}" -gt "$m" ] && return 1
     done
     return 0
 }

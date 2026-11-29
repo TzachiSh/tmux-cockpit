@@ -3996,14 +3996,30 @@ is "#1658: a file written again after the session's line is nobody's" "pending" 
     "$(ow_stop "$OWA" "$OWU1")"
 ow_tool PostToolUse "$OWU2" Edit file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
 is "#1658: a new line from that session takes it back" "" "$(ow_stop "$OWA" "$OWU1")"
+# A's Edit of the file B wrote: B's edit may still be in it, so B's own line counts whatever
+# its time, and both panes keep the ◆.
+printf 'd\n' > "$OWDIR/f"
 ow_tool PostToolUse "$OWU1" Edit file_path "$OWDIR/f"; ow "$OWA" "$DIR/scripts/agent-state" running
-is "#1658: a file both sessions wrote flags both" "pending" "$(ow_stop "$OWA" "$OWU1")"
+is "#1658: a file both sessions wrote flags both panes, the earlier writer's too" \
+    "pending pending" "$(ow_stop "$OWA" "$OWU1") $(ow_stop "$OWB" "$OWU2")"
 rm -f -- "$OWL/$OWU1"
+printf 'e\n' > "$OWDIR/f"
+ow_tool PostToolUse "$OWU2" Write file_path "$OWDIR/f"; ow "$OWB" "$DIR/scripts/agent-state" running
+is "#1658: a PostToolUse Write records its file_path too" "" "$(ow_stop "$OWA" "$OWU1")"
 "$TMUX_REAL" -L "$OW" set-option -pu -t "$OWB" @cockpit_session
 is "#1658: the list of a session no pane holds counts for nothing" "pending" \
     "$(ow_stop "$OWA" "$OWU1")"
 "$TMUX_REAL" -L "$OW" set-option -p -t "$OWB" @cockpit_session "$OWU2"
 is "#1658: held again, the file is the other pane's" "" "$(ow_stop "$OWA" "$OWU1")"
+# A pane that holds the id but runs no agent: its claude ended with no SessionEnd.
+"$TMUX_REAL" -L "$OW" set -g @cockpit_agents_glob '|codex|' >/dev/null 2>&1
+is "#1658: the list of a session whose pane runs no agent counts for nothing" "pending" \
+    "$(ow_stop "$OWA" "$OWU1")"
+"$TMUX_REAL" -L "$OW" set -g @cockpit_agents_glob \
+    '|claude|codex|aider|cursor|opencode|gemini|crush|' >/dev/null 2>&1
+rm -f -- "$OWDIR/f"
+is "#1658: a file another session holds is nobody's once it is deleted" "pending" \
+    "$(ow_stop "$OWA" "$OWU1")"
 # SessionEnd: the session's list goes, and so does a list nobody wrote for 7 days.
 : > "$OWL/$OWU1"; : > "$OWL/old"; touch -d '8 days ago' "$OWL/old"
 printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"exit"}\n' "$OWU2" > "$OWP"
