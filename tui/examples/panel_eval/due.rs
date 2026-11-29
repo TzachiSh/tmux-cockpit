@@ -32,9 +32,10 @@ const OUTRO: &str = "Answer with one line per section you are asked about, in th
 const TAGS: [&str; 3] = ["panel_input", "answer", "asked"];
 
 /// How section `name`'s template line starts after its number: its heading in
-/// quotes, or the words the flow's and the prompt's lines open with.
+/// quotes, or the words the lead's, the flow's and the prompt's lines open with.
 fn line_start(name: &str) -> Result<String, String> {
     match name {
+        "lead" => Ok("The answer".into()),
         "flow" => Ok("The flow".into()),
         "prompt" => Ok("The <prompt>".into()),
         _ => sections::heading_of(name)
@@ -57,14 +58,27 @@ pub fn template_lines(template: &str, names: &[&str]) -> Result<Vec<String>, Str
         .iter()
         .map(|&name| {
             let start = line_start(name)?;
-            let mut hits = template.lines().filter_map(numbered).filter(|t| t.starts_with(&start));
-            match (hits.next(), hits.next()) {
-                (Some(t), None) => Ok(t.to_string()),
-                (None, _) => Err(format!("explain.txt has no template line for {name}")),
-                (Some(_), Some(_)) => Err(format!("explain.txt has more than one template line for {name}")),
-            }
+            one(template.lines().filter_map(numbered).filter(|t| t.starts_with(&start)), name)
         })
         .collect()
+}
+
+/// The one line of `template`'s rules (its lines before `<examples>`) that is no
+/// numbered line and starts with `start`, or an error that names `what`: the form a
+/// numbered line points to.
+pub fn template_line_starting(template: &str, start: &str, what: &str) -> Result<String, String> {
+    let rules = template.lines().take_while(|l| l.trim() != "<examples>");
+    one(rules.filter(|l| numbered(l).is_none() && l.starts_with(start)), what)
+}
+
+/// The one line of `hits`, or an error that names `what`: a reworded template must
+/// not leave a judge on an old rule.
+fn one<'a>(mut hits: impl Iterator<Item = &'a str>, what: &str) -> Result<String, String> {
+    match (hits.next(), hits.next()) {
+        (Some(t), None) => Ok(t.to_string()),
+        (None, _) => Err(format!("explain.txt has no template line for {what}")),
+        (Some(_), Some(_)) => Err(format!("explain.txt has more than one template line for {what}")),
+    }
 }
 
 /// explain.txt as the panel reads it ([`prompts::load`]): an override in the config
