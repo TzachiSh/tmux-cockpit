@@ -38,8 +38,8 @@ export const wakes = on => {
     // must hold whenever it cannot be checked. Once next ran, the delivery is queued (or next
     // rejected, for a message held for the person) and next(e) replays that answer, so nothing
     // runs twice: a $.store.set that fails then leaves the wake queued and not counted. A wake that
-    // ran out of time in the queue still takes its turn later and calls next. The docs leave open
-    // what that next does (docs/mod.md, "Wake limit", #1680).
+    // ran out of time in the queue still takes its turn later and, below the limit, calls next.
+    // The docs leave open what that next does (docs/mod.md, "Wake limit", #1682).
     .catch(($, e, next) => (next.called ? next(e) : { consumed: UNREAD }))
   // A prompt the person typed. It enters at once: the reset joins the queue and nothing waits
   // for it, as turn.complete does not wait for its push, so a wake that holds the queue never

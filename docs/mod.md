@@ -113,7 +113,8 @@ of Claude Code 2.1.332, or the online mods docs it quotes with their address.
 - Only this session writes its key. The online mods docs say "Local sessions
   on your machine that run your mod share one `$.store`. A `get` followed by
   a `set` isn't atomic." and advise "Give each item its own key" (Save from
-  more than one session, https://code.claude.com/docs/en/plugins/mods/interface.md).
+  more than one session, https://code.claude.com/docs/en/plugins/mods/interface.md,
+  read 2026-11-29).
   The API types call `$.store` "This plugin's own key-value store, kept between
   sessions and hot reloads; values are JSON data."
 - When the count cannot be read the wake is taken, with `the wake count could
@@ -131,11 +132,11 @@ of Claude Code 2.1.332, or the online mods docs it quotes with their address.
   delivery is stuck, every later wake is taken, until the module reloads. Not
   tested.
 - A wake taken that way still takes its turn in the queue once the stuck
-  delivery answers, and calls `next` on a dispatch the engine has already
-  settled. The docs do not say what such a call does, and no test here can
-  hold it (#1680). Its `next.signal` has aborted by then ("this hook ran out
-  of budget", API types), and the mod does not check it: a check that no test
-  can prove is left out.
+  delivery answers, and when the count it reads is below the limit it calls
+  `next` on a dispatch the engine has already settled. The docs do not say what
+  such a call does, and no test here can hold it (#1682). Its `next.signal` has
+  aborted by then ("this hook ran out of budget", API types), and the mod does
+  not check it: a check that no test can prove is left out.
 
 ## How it runs
 
