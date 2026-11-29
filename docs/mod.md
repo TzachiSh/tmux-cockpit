@@ -74,8 +74,8 @@ trustworthy as the sender's name: name it in a log line, never key a guard on
 it." Nothing on master sends that claim yet: the cockpit tool that does is step
 D of #1583.
 
-Each point names what holds it: a test in `tests/wakes.test.ts`, or the Claude
-Code docs it quotes.
+Each point names what holds it: a test in `tests/wakes.test.ts`, the API types
+of Claude Code 2.1.332, or the online mods docs it quotes with their address.
 
 - A wake is a delivery to the main conversation whose origin is kind `peer`
   with the plugin `cockpit-events`. A delivery with no claim or another one, one
@@ -99,18 +99,37 @@ Code docs it quotes.
   that origin "The user's own gesture at the terminal, as the engine stamped
   it".
 - A typed prompt enters at once. Its reset joins the queue and nothing waits
-  for it, so a wake that holds the queue never holds the person's prompt (test
-  "a typed prompt enters while a wake waits beneath").
+  for it, so a wake that holds the queue never holds the person's prompt, and
+  the reset waits behind a wake in flight, so it is never written over (test
+  "a typed prompt enters while a wake waits, and its reset waits behind it").
+- A wake that finds no count counts from 0 and writes the key (test "three
+  wakes pass and the fourth is taken, with the limit in its words"). Step D of
+  #1583 changes that rule: the key is made when the session starts, and a wake
+  that finds no key is taken.
 - Two wakes at once at a count of 2 cannot both pass: each read of the count
   and the write after it run in one queue (test "two wakes at once at a count
   of 2: one passes and one is taken"). A reload starts a new queue (not
   tested).
-- Only this session writes its key. The sessions of a mod share one `$.store`,
-  where "A get followed by a set isn't atomic", and the docs advise "Give each
-  item its own key" (Claude Code docs, Keep state).
+- Only this session writes its key. The online mods docs say "Local sessions
+  on your machine that run your mod share one `$.store`. A `get` followed by
+  a `set` isn't atomic." and advise "Give each item its own key" (Save from
+  more than one session, https://code.claude.com/docs/en/plugins/mods/interface.md).
+  The API types call `$.store` "This plugin's own key-value store, kept between
+  sessions and hot reloads; values are JSON data."
 - When the count cannot be read the wake is taken, with `the wake count could
-  not be read`. A failure after the wake was queued leaves it queued and not
-  counted. Neither is tested: the test kit skips a hook that rejects.
+  not be read` (test "a count that cannot be read takes the wake"). A failure
+  after the wake was queued leaves it queued once and not counted (test "a
+  count that cannot be written leaves the queued wake as it was"). Both go
+  through the registration's `.catch`: a failed hook is skipped "unless its
+  registration's `.catch` handler answers in its place" (plugin-authoring
+  reference, Developing one).
+- A wake that waited in the queue past its hook's budget is answered by the
+  `.catch`, and when its turn comes it does not call `next`: `next.signal`
+  "Aborts when the call this dispatch belongs to is abandoned: the user
+  interrupted, a hook above settled first, or this hook ran out of budget"
+  (API types). The test "a wake that waited past its budget never reaches the
+  queue beneath" waits out the budget in real time, ten seconds, which the
+  test kit's mock clock cannot move.
 - A wake whose delivery beneath never answers holds the queue. Its hook does
   not run out of time, since its budget is "on the clock that stops while the
   code waits on `next` or `$`" (API types, Registration). A later wake waits
@@ -193,7 +212,7 @@ reports nothing.
 The settings hooks work the same with or without the mod.
 
 Tested with Claude Code 2.1.330. The floor, 2.1.299, is inferred from the
-CHANGELOG and not tested.
+CHANGELOG and not tested. The wake limit's tests ran on Claude Code 2.1.332.
 
 ## Testing it
 

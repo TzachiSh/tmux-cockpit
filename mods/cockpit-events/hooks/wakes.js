@@ -55,6 +55,11 @@ async function wake($, e, next) {
   const n = (await $.store.get(key)) ?? 0
   if (!Number.isInteger(n) || n < 0) return { consumed: NOT_A_COUNT }
   if (n >= LIMIT) return { consumed: limitText(n) }
+  // A wake that waited in the queue past its hook's budget was answered by the .catch, and the
+  // engine went on without it. next.signal "Aborts when the call this dispatch belongs to is
+  // abandoned: the user interrupted, a hook above settled first, or this hook ran out of budget"
+  // (API types, Next), so a wake whose signal aborted never calls next (#1680).
+  if (next.signal.aborted) return { consumed: UNREAD }
   const done = await next(e)
   if (done.consumed === undefined) await $.store.set(key, n + 1)
   return done
