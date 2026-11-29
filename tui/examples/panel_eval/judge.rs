@@ -302,6 +302,39 @@ fn judge_one(claude: &str, model: &str, i: &Input, system: &Path, cwd: &Path) ->
     }
 }
 
+/// One judge call of `model` on `input`, with `system` as its system prompt, in
+/// `cwd`, made and removed here: the answer's text and the call's cost. Its errors
+/// name what went wrong and never carry the judge's answer or its stderr, either of
+/// which may quote the input.
+pub fn ask_quiet(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> (Result<String, String>, Option<f64>) {
+    use std::io::Write;
+    use std::process::Stdio;
+    if let Err(e) = std::fs::create_dir(cwd) {
+        return (Err(format!("{}: {e}", cwd.display())), None);
+    }
+    let mut c = claude_command(claude.as_ref(), argv(model, system), true);
+    // stderr is dropped: a claude may echo its input there
+    c.current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let child = c.spawn().and_then(|mut ch| {
+        // a claude that exits without reading still gets waited for
+        let _ = ch.stdin.take().expect("piped").write_all(input.as_bytes());
+        ch.wait_with_output()
+    });
+    let _ = std::fs::remove_dir_all(cwd);
+    let o = match child {
+        Ok(o) => o,
+        Err(e) => return (Err(format!("{claude}: {e}")), None),
+    };
+    match unwrap_json(&String::from_utf8_lossy(&o.stdout)) {
+        Ok((answer, u)) if o.status.success() => (Ok(answer), u.cost_usd),
+        Ok((_, u)) => (Err(format!("claude {}", o.status)), u.cost_usd),
+        Err(_) => (Err("an error result".into()), None),
+    }
+}
+
 /// One owner-labelled reply, from a calibration file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Label {
