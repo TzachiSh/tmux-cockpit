@@ -15,10 +15,11 @@
 //!     cargo run --example panel_eval -- --overlap [--base REV | --from FILE --to FILE]
 //!         [--judge-model M] [--only TEXT] [--jobs J] [--ledger FILE]
 //!
-//! `--check` only reads and validates the cases. To compare a prompt edit, put
-//! it at `$XDG_CONFIG_HOME/tmux-cockpit/prompts/write.txt` (the panel's own
-//! override) and run twice with `--out`, then `--compare` the two files: it
-//! reads them, makes no calls, and pairs the runs by case.
+//! `--check` only reads and validates the cases, and finds each case's `explore:`
+//! folder (#1676). To compare a prompt edit, put it at
+//! `$XDG_CONFIG_HOME/tmux-cockpit/prompts/write.txt` (the panel's own override)
+//! and run twice with `--out`, then `--compare` the two files: it reads them,
+//! makes no calls, and pairs the runs by case.
 //!
 //! `--router-prompt FILE` sends FILE's text as every call's system prompt in
 //! place of the write prompt (#789). Each row's `prompt` and `system` then hash
@@ -1824,6 +1825,12 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
         eprintln!("panel_eval: {e}");
         std::process::exit(2);
     }
+    if o.check
+        && let Err(e) = check_fixtures(&cases, &Roots::shipped())
+    {
+        eprintln!("panel_eval: {e}");
+        std::process::exit(2);
+    }
     println!("{}", check_line(&cases, &from));
     if o.check {
         return;
@@ -2444,11 +2451,33 @@ impl Roots {
             explain: root.join("evals/explain/fixtures"),
         }
     }
+
+    /// The folder case `c`'s `explore:` names: under the Explain cases' folder for an
+    /// Explain case (#1646), else under the write cases'. `None` when it names none.
+    fn fixture(&self, c: &Case) -> Option<PathBuf> {
+        let root = match c.flow {
+            CaseFlow::Write => &self.write,
+            CaseFlow::Explain => &self.explain,
+        };
+        c.explore.as_deref().map(|f| root.join(f))
+    }
 }
 
 /// [`stage_from`] the shipped fixture folders.
 fn stage(cases: &[Case]) -> Result<Option<PathBuf>, String> {
     stage_from(cases, &Roots::shipped())
+}
+
+/// `--check`'s fixture check (#1676): each case's `explore:` folder, found in `roots` as
+/// [`stage_from`] finds it, is a folder. Nothing is staged. The error names the case's
+/// line only: its fixture's name is case text when it is held out, and so is its id
+/// when a held-out request opens a case (#825).
+fn check_fixtures(cases: &[Case], roots: &Roots) -> Result<(), String> {
+    let gone = |c: &&Case| roots.fixture(c).is_some_and(|p| !p.is_dir());
+    match cases.iter().find(gone) {
+        Some(c) => Err(format!("line {}: explore names no folder under fixtures/", c.line)),
+        None => Ok(()),
+    }
 }
 
 /// The fixtures the `explore:` cases name, copied from `roots` to a fresh temp dir of
@@ -2465,10 +2494,10 @@ fn stage_from(cases: &[Case], roots: &Roots) -> Result<Option<PathBuf>, String> 
     if let Some(c) = cases.iter().find(climbs) {
         return Err(format!("case {}: its path has a .. folder; refused", c.id));
     }
-    let names: Vec<&str> = cases
+    let names: Vec<(&str, PathBuf)> = cases
         .iter()
         .filter(|c| c.flow == CaseFlow::Write)
-        .filter_map(|c| c.explore.as_deref())
+        .filter_map(|c| Some((c.explore.as_deref()?, roots.fixture(c)?)))
         .collect();
     let explain = cases.iter().any(|c| c.flow == CaseFlow::Explain);
     if names.is_empty() && !explain && cases.iter().all(|c| c.refs.is_empty()) {
@@ -2477,13 +2506,12 @@ fn stage_from(cases: &[Case], roots: &Roots) -> Result<Option<PathBuf>, String> 
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("panel-eval-fixtures-{}-{n}", std::process::id()));
-    let from = &roots.write;
     std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // removed on an error below, kept once all of it is staged
     let mut kept = Staged(Some(dir.clone()));
-    for n in names {
+    for (n, from) in names {
         if !dir.join(n).exists() {
-            copy_tree(&from.join(n), &dir.join(n)).map_err(|e| format!("fixture {n}: {e}"))?;
+            copy_tree(&from, &dir.join(n)).map_err(|e| format!("fixture {n}: {e}"))?;
         }
     }
     for c in cases.iter().filter(|c| !c.refs.is_empty()) {
@@ -2491,8 +2519,8 @@ fn stage_from(cases: &[Case], roots: &Roots) -> Result<Option<PathBuf>, String> 
     }
     for c in cases.iter().filter(|c| c.flow == CaseFlow::Explain) {
         let repo = pane_path(c, Some(&dir));
-        if let Some(f) = &c.explore {
-            stage_fixture(c, &roots.explain.join(f), Path::new(&repo))?;
+        if let Some(from) = roots.fixture(c) {
+            stage_fixture(c, &from, Path::new(&repo))?;
         }
         empty_repo(c, Path::new(&repo))?;
     }
@@ -4921,6 +4949,80 @@ mod tests {
             (shipped.write, shipped.explain),
             (root.join("evals/panel/fixtures"), root.join("evals/explain/fixtures"))
         );
+    }
+
+    /// `case` with `explore: f`, parsed.
+    fn exploring(case: &str, f: &str) -> Vec<Case> {
+        parse_cases(&with_explore(case, f)).unwrap()
+    }
+
+    /// `case`'s text with `explore: f`.
+    fn with_explore(case: &str, f: &str) -> String {
+        case.replace("expect: write", &format!("expect: write\nexplore: {f}"))
+    }
+
+    /// #1676: `--check`'s fixture check takes a folder, and refuses a name that is
+    /// missing or a file by the case's line, never the name; a case with no `explore:`
+    /// passes.
+    #[test]
+    fn check_refuses_an_explore_folder_that_is_missing_or_a_file() {
+        let d = scratch("check-fx-kind");
+        let roots = Roots {
+            write: d.0.join("write"),
+            explain: d.0.join("explain"),
+        };
+        std::fs::create_dir_all(roots.write.join("zq-dir")).unwrap();
+        std::fs::write(roots.write.join("zq-file"), "zq\n").unwrap();
+        std::fs::create_dir(&roots.explain).unwrap();
+        assert_eq!(check_fixtures(&parse_cases(ONE).unwrap(), &roots), Ok(()));
+        assert_eq!(check_fixtures(&exploring(ONE, "zq-dir"), &roots), Ok(()));
+        let want = Err("line 2: explore names no folder under fixtures/".to_string());
+        assert_eq!(check_fixtures(&exploring(ONE, "zq-file"), &roots), want);
+        assert_eq!(check_fixtures(&exploring(ONE, "zq-gone"), &roots), want);
+        // the case that lacks its folder, at line 14, after one that has it
+        let second = with_explore(ONE, "zq-gone").replace("=== crash", "=== crash2");
+        let two = format!("{}{second}", with_explore(ONE, "zq-dir"));
+        let want = Err("line 14: explore names no folder under fixtures/".to_string());
+        assert_eq!(check_fixtures(&parse_cases(&two).unwrap(), &roots), want);
+    }
+
+    /// #1676: the check finds a case's folder where staging does: a write case's under
+    /// the write cases' folder, an Explain case's under the Explain cases' own (#1646).
+    #[test]
+    fn check_finds_each_explore_folder_under_its_own_flows_root() {
+        let d = scratch("check-fx-roots");
+        let roots = Roots {
+            write: d.0.join("write"),
+            explain: d.0.join("explain"),
+        };
+        std::fs::create_dir_all(roots.write.join("zq-w")).unwrap();
+        std::fs::create_dir_all(roots.explain.join("zq-x")).unwrap();
+        let ok = |case: &str, f: &str| check_fixtures(&exploring(case, f), &roots).is_ok();
+        assert_eq!([ok(ONE, "zq-w"), ok(EXPLAIN, "zq-x")], [true, true]);
+        assert_eq!([ok(ONE, "zq-x"), ok(EXPLAIN, "zq-w")], [false, false]);
+    }
+
+    /// #1676: each shipped cases file passes `--check`'s fixture check, loaded as a run
+    /// loads it: the default pair, explore.txt alone and each held-out Explain file. A
+    /// failure names the file and a line, never a case's text.
+    #[test]
+    fn the_shipped_cases_files_pass_the_fixture_check() {
+        let explore = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("evals/panel/explore.txt");
+        let alone = opts(["--cases".to_string(), explore.display().to_string()]).unwrap();
+        let loaded = |o: Opts| run_cases(&o).unwrap_or_else(|e| panic!("{e}")).cases;
+        let sets = [
+            ("the default pair", loaded(opts(args("--check")).unwrap())),
+            ("evals/panel/explore.txt", loaded(alone)),
+            (EXPLAIN_HELD, shipped_explain_cases(EXPLAIN_HELD).1),
+            (CHANGES_HELD, shipped_explain_cases(CHANGES_HELD).1),
+        ];
+        let shipped = Roots::shipped();
+        for (file, cases) in sets {
+            assert!(!cases.is_empty(), "{file}");
+            if let Err(e) = check_fixtures(&cases, &shipped) {
+                panic!("{file}: {e}");
+            }
+        }
     }
 
     #[test]

@@ -322,9 +322,10 @@ prompt, envelope, model route, `claude -p` call and reply parser. It prints, per
 case and in total, whether the panel asked when a case needs a question, asked
 when it did not, and carried the facts a case requires, plus the latency. It
 calls `claude` once per case, so it is run by hand and never from `make test`;
-`--check` only validates the cases, and `cargo test` runs that check too. To
-compare a prompt edit, put it in the override file above and run again: the
-rig reads the overrides, and its unit tests under `cargo test` do not (#1088). The
+`--check` only validates the cases and finds each `explore:` folder (#1676), and
+`cargo test` runs those checks too. To compare a prompt edit, put it in the
+override file above and run again: the rig reads the overrides, and its unit
+tests under `cargo test` do not (#1088). The
 summary prints a hash of the system prompt it sent, and a pass count per case
 over the runs (3 by default: one run is not enough to judge a change). It also
 prints asking as FPR (asked on a write case) and FNR (no question on an ask
@@ -416,7 +417,8 @@ A case needs `kind`, `window`, `expect` and a `--- request` section. The keys:
   effort either way, #1647, #1666). An Explain case's is under
   `tui/evals/explain/fixtures/`, which has the held-out files' readers since a
   fixture gives its case away, and its files are copied into the case's staged
-  repo (#1646).
+  repo (#1646). `--check` refuses a case whose folder is missing or is not a
+  folder, naming only the case's line, and stages nothing (#1676).
 - Write only. `out` is the output type the Compose box is set to, one of `auto`
   (the default), `prompt`, `steps`, `command`, `text`, `format` and `hint`.
   `out_is` is the type a reply that is not a question has to be, one of those
