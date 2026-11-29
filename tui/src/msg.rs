@@ -1309,6 +1309,10 @@ mod tests {
         let env = t.root().join(format!("msg/{HB}/{ID}.json"));
         assert_eq!(read_b(&t), (no(&format!("no message {ID} for session {HB}")), String::new()));
         stored(&t, ENVELOPE, "b\n");
+        // the inbox is there and holds no envelope of this msg_id (#1655)
+        let other = "ab".repeat(16);
+        let none = no(&format!("no message {other} for session {HB}"));
+        assert_eq!(read_b_id(&t, &other), (none, String::new()));
         std::fs::rename(&env, t.join("elsewhere")).unwrap();
         symlink(t.join("elsewhere"), &env).unwrap();
         let link = format!("message {ID} is a symbolic link; envelopes are read only as files");
