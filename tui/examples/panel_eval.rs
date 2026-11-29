@@ -8149,6 +8149,29 @@ esac
             assert!(out.contains("1 cases (") && !out.contains(SHOW_BANNER), "{out}");
         }
 
+        /// #1676: `--check` on `case`, under two comment lines, with an `explore:` that
+        /// names a folder neither fixtures folder has: refused by the case's `line`, before
+        /// the count line, and neither stream names the folder.
+        fn check_refuses_a_missing_fixture(name: &str, case: &str, line: usize) {
+            let gone = "zq-gone-1676";
+            let case = case.replace("expect: write", &format!("expect: write\nexplore: {gone}"));
+            let (code, out, err, _) = rig_run_on(name, &format!("# zq-1676\n# zq\n{case}"), &["--check"]);
+            assert_eq!(code, Some(2), "{out}{err}");
+            let want = format!("panel_eval: line {line}: explore names no folder under fixtures/");
+            assert!(err.lines().any(|l| l == want), "{err}");
+            assert!(!out.contains(" cases (") && !format!("{out}{err}").contains(gone), "{out}{err}");
+        }
+
+        #[test]
+        fn check_refuses_an_explain_case_whose_explore_folder_is_missing() {
+            check_refuses_a_missing_fixture("check-xp-gone", EXPLAIN, 3);
+        }
+
+        #[test]
+        fn check_refuses_a_write_case_whose_explore_folder_is_missing() {
+            check_refuses_a_missing_fixture("check-wr-gone", ONE, 4);
+        }
+
         #[test]
         fn show_holdout_makes_one_paid_call() {
             let o = |s: &str| opts(args(s));
