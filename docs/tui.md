@@ -1504,7 +1504,8 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   refused: an ssh-like pane, one tmux gives no folder, or a folder
   `read_dir_ok` refuses. While it reads, Busy says `reading the folder`, as the
   folder is the repo or, outside one, the pane's own, and at either cap its hint
-  offers only `r`: no setting raises a cap, and Explain has no toggle.
+  offers only `r`. Only the effort moves its caps: `COCKPIT_PANEL_TIMEOUT` does
+  not raise them, and Explain has no toggle.
 - **The folder is the repo.** It is the git toplevel of the pane's folder
   (`capture::toplevel`: `rev-parse --show-toplevel` under gitsafe's flags, in
   the repo block's 300 ms), so a pane in `repo/src` explores `repo`. Outside a

@@ -481,8 +481,9 @@ fn explain_elsewhere_launches_with_no_tools() {
     }
 }
 
-/// A local Explain's caps are the explore's, which no setting raises, and it has
-/// no toggle: at either cap the hint offers neither.
+/// At the fixed environment's `medium` effort a local Explain's caps are the explore's,
+/// which COCKPIT_PANEL_TIMEOUT does not raise, and it has no toggle: at either cap the
+/// hint offers neither.
 #[test]
 fn a_local_explain_at_a_cap_hints_neither_variable_nor_toggle() {
     for f in [Fail::Timeout, Fail::Budget { limit_usd: 0.15 }] {

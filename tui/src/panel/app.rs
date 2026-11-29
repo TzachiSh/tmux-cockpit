@@ -1239,7 +1239,8 @@ impl App {
         }
     }
 
-    /// [`hint`], but for an exploring call's own caps, which no setting raises: a write's
+    /// [`hint`], but for an exploring call's own caps: a write's are fixed, an Explain's move
+    /// only with the effort (#1666), and `COCKPIT_PANEL_TIMEOUT` raises neither. A write's
     /// esc leads back to the draft from any view a call starts on, and ^R is there; an
     /// Explain has no toggle, so its hint offers r alone.
     fn fail_hint(&self, f: &Fail) -> Option<String> {
