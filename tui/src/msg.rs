@@ -1,14 +1,15 @@
-//! `cockpit-tui msg send` (#1575, epic #1573): one agent session's message to another,
+//! `cockpit-tui msg send|read` (#1575, epic #1573): one agent session's message to another,
 //! kept in a private store under XDG state. docs/states-and-hooks.md, "Messages between sessions".
-use crate::store::{create_file, xdg_dir};
-use serde_json::json;
+use crate::store::{FILE_MAX, create_file, xdg_dir};
+use serde_json::{Value, json};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: cockpit-tui msg send --session <id> <to> <summary-file> <body-file>";
+const USAGE: &str = "usage: cockpit-tui msg send --session <id> <to> <summary-file> <body-file>
+       cockpit-tui msg read --session <id> <msg_id>";
 /// The summary line's bytes, its newline not counted.
 const SUMMARY_MAX: usize = 200;
 /// What a send reads of the summary file: a line at the most, its newline, and one byte more
@@ -68,6 +69,10 @@ enum Cmd {
         summary: PathBuf,
         body: PathBuf,
     },
+    Read {
+        session: String,
+        id: String,
+    },
 }
 
 /// `cockpit-tui msg ...`: exit 0 done, 1 refused with one line on stderr, 2 usage.
@@ -97,21 +102,32 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
             summary: summary.into(),
             body: body.into(),
         }),
+        ["read", "--session", session, id] => Ok(Cmd::Read {
+            session: session.into(),
+            id: id.into(),
+        }),
         _ => Err(Fail::Usage),
     }
 }
 
 fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> {
-    let Cmd::Send {
-        session,
-        to,
-        summary,
-        body,
-    } = parse(args)?;
-    let me = caller(w, &session)?;
-    let id = send(w, &me, &to, &summary, &body)?;
-    let said = writeln!(out, "{id}").and_then(|()| out.flush());
-    said.map_err(|e| format!("message {id} is stored, but its msg_id could not be printed: {e}"))?;
+    match parse(args)? {
+        Cmd::Send {
+            session,
+            to,
+            summary,
+            body,
+        } => {
+            let me = caller(w, &session)?;
+            let id = send(w, &me, &to, &summary, &body)?;
+            let said = writeln!(out, "{id}").and_then(|()| out.flush());
+            said.map_err(|e| format!("message {id} is stored, but its msg_id could not be printed: {e}"))?;
+        }
+        Cmd::Read { session, id } => {
+            let me = caller(w, &session)?;
+            read(w, &me, &id, out)?;
+        }
+    }
     Ok(())
 }
 
@@ -151,6 +167,11 @@ fn session_of(pane: &str, answer: Option<&str>) -> Result<String, String> {
 /// ([`crate::board::is_session_id`], #1589), its dashes dropped. `None` for any other value.
 fn sid_hex(id: &str) -> Option<String> {
     crate::board::is_session_id(id).then(|| id.replace('-', ""))
+}
+
+/// An id as the contracts write one: 16 to 64 lowercase hex (contracts/README.md).
+fn is_id(s: &str) -> bool {
+    (16..=64).contains(&s.len()) && crate::panel::changes::is_hex(s)
 }
 
 /// Whether a pane of `list`, one `@cockpit_session` a line, publishes `to`.
@@ -248,15 +269,15 @@ fn envelope(id: &str, from: &str, to: &str, ts: &str) -> String {
     format!("{v}\n")
 }
 
-/// The summary and the body as refs, then the envelope, so an envelope names only refs in
-/// place. A refusal takes back the files this call linked, and only those.
+/// The summary and the body as refs, then the envelope, so an envelope is linked only once its
+/// refs are in place. A refusal takes back the files this call linked, and only those, and its
+/// line names a file it could not take back.
 fn store(root: &Path, to: &str, id: &str, [txt, md, json]: [&[u8]; 3]) -> Result<(), String> {
     let made = DirBuilder::new().recursive(true).mode(0o700).create(root);
     made.map_err(|e| format!("cannot make {}: {e}", shown(root)))?;
     let (refs, msg) = (root.join("refs"), root.join("msg"));
     let inbox = msg.join(to);
-    // SAFETY: geteuid takes no argument and cannot fail.
-    let me = unsafe { libc::geteuid() };
+    let me = euid();
     for dir in [&refs, &msg, &inbox] {
         own_dir(dir, me)?;
     }
@@ -301,8 +322,13 @@ fn shown(p: &Path) -> String {
     crate::pick::clean(&p.display().to_string())
 }
 
-/// A folder of the store, made 0700 when missing. One already there must be a folder of user
-/// `me`, not a link, with no group or other bits.
+/// The user this runs as, who owns every folder of the store.
+fn euid() -> u32 {
+    // SAFETY: geteuid takes no argument and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// A folder of the store, made 0700 when missing, then held to the rule of [`present_dir`].
 fn own_dir(dir: &Path, me: u32) -> Result<(), String> {
     match DirBuilder::new().mode(0o700).create(dir) {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
@@ -310,10 +336,24 @@ fn own_dir(dir: &Path, me: u32) -> Result<(), String> {
         }
         _ => {}
     }
-    let m = std::fs::symlink_metadata(dir).map_err(|e| format!("cannot read {}: {e}", shown(dir)))?;
+    if present_dir(dir, me)? {
+        Ok(())
+    } else {
+        Err(format!("cannot make {}: it was removed as it was made", shown(dir)))
+    }
+}
+
+/// Whether the folder `dir` of the store is there. One that is there must be a folder of user
+/// `me`, not a link, with no group or other bits, or it is a refusal. A read checks its
+/// folders so and makes none of them.
+fn present_dir(dir: &Path, me: u32) -> Result<bool, String> {
+    let m = match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        m => m.map_err(|e| format!("cannot read {}: {e}", shown(dir)))?,
+    };
     match flaw(m.file_type().is_symlink(), m.is_dir(), m.uid(), m.mode(), me) {
         Some(why) => Err(format!("{} is not a private folder: it {why}", shown(dir))),
-        None => Ok(()),
+        None => Ok(true),
     }
 }
 
@@ -332,10 +372,119 @@ fn flaw(link: bool, dir: bool, uid: u32, mode: u32, me: u32) -> Option<String> {
     }
 }
 
+/// The keys of an agent-message v2 envelope, each one required, and the payload's optional
+/// ones. A key outside them is no v2: the schema closes both lists (contracts/README.md).
+const KEYS: [&str; 8] = [
+    "schema_version",
+    "msg_id",
+    "from",
+    "to",
+    "subject",
+    "timestamp",
+    "correlation_id",
+    "payload",
+];
+const PAYLOAD_KEYS: [&str; 3] = ["intent_id", "body_ref", "summary_ref"];
+
+/// Why a file of the store could not be read.
+enum Bad {
+    Missing,
+    Link,
+    NotFile,
+    Io(io::Error),
+}
+
+/// A file of the store, at most `cap` bytes of it. The writer makes no link, so a link is
+/// none of its files (O_NOFOLLOW), and O_NONBLOCK opens a FIFO at once, to be refused.
+fn read_stored(path: &Path, cap: u64) -> Result<Vec<u8>, Bad> {
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| match e.kind() {
+            io::ErrorKind::NotFound => Bad::Missing,
+            _ if e.raw_os_error() == Some(libc::ELOOP) => Bad::Link,
+            _ => Bad::Io(e),
+        })?;
+    if !f.metadata().map_err(Bad::Io)?.is_file() {
+        return Err(Bad::NotFile);
+    }
+    let mut b = Vec::new();
+    f.take(cap).read_to_end(&mut b).map_err(Bad::Io)?;
+    Ok(b)
+}
+
+/// The body of message `id` to `me` on `out`, every time, then its read marker once it is
+/// printed.
+fn read(w: &dyn World, me: &str, id: &str, out: &mut dyn Write) -> Result<(), String> {
+    if !is_id(id) {
+        return Err("the msg_id given is not 16 to 64 lowercase hex".into());
+    }
+    let root = state_root(w.var("XDG_STATE_HOME").as_deref(), w.var("HOME").as_deref())?;
+    let (msg, refs) = (root.join("msg"), root.join("refs"));
+    let inbox = msg.join(me);
+    let uid = euid();
+    for dir in [&msg, &inbox, &refs] {
+        if !present_dir(dir, uid)? {
+            return Err(format!("no message {id} for session {me}"));
+        }
+    }
+    let text = read_stored(&inbox.join(format!("{id}.json")), FILE_MAX + 1).map_err(|bad| match bad {
+        Bad::Missing => format!("no message {id} for session {me}"),
+        Bad::Link => format!("message {id} is a symbolic link; envelopes are read only as files"),
+        Bad::NotFile => format!("message {id} is not a regular file"),
+        Bad::Io(e) => format!("cannot read message {id}: {e}"),
+    })?;
+    if text.len() as u64 > FILE_MAX {
+        return Err(format!("message {id} is over {FILE_MAX} bytes"));
+    }
+    check_envelope(&text, id, me)?;
+    let body = read_stored(&refs.join(format!("{id}.md")), u64::MAX).map_err(|bad| match bad {
+        Bad::Missing => format!("message {id} has no body in refs/"),
+        Bad::Link => format!("the body of message {id} is a symbolic link; refs are read only as files"),
+        Bad::NotFile => format!("the body of message {id} is not a regular file"),
+        Bad::Io(e) => format!("cannot read the body of message {id}: {e}"),
+    })?;
+    let said = out.write_all(&body).and_then(|()| out.flush());
+    said.map_err(|e| format!("cannot print the body of message {id}: {e}"))?;
+    mark(&inbox.join("read"), id).map_err(|why| format!("cannot mark message {id} read: {why}"))
+}
+
+/// `Ok` when `text`, stored as message `id` for `me`, is that message: an agent-message v2
+/// with the keys [`KEYS`] and [`PAYLOAD_KEYS`] allow, `id` as its msg_id, `me` as its `to`,
+/// and the body send writes for `id`. A key given twice counts once, with its last value, as
+/// serde_json reads it. A value of another type is not the one asked for.
+fn check_envelope(text: &[u8], id: &str, me: &str) -> Result<(), String> {
+    let v: Value = serde_json::from_slice(text).unwrap_or_default();
+    let only = |v: &Value, keys: &[&str]| v.as_object().is_some_and(|o| o.keys().all(|k| keys.contains(&k.as_str())));
+    let v2 = v["schema_version"].as_u64() == Some(2)
+        && v.as_object().is_some_and(|o| o.len() == KEYS.len())
+        && only(&v, &KEYS)
+        && only(&v["payload"], &PAYLOAD_KEYS);
+    if !v2 {
+        return Err(format!("message {id} is no agent-message v2"));
+    }
+    if v["msg_id"].as_str() != Some(id) {
+        return Err(format!("message {id} holds an envelope whose msg_id is not {id}"));
+    }
+    if v["to"].as_str() != Some(me) {
+        return Err(format!("message {id} is not addressed to session {me}"));
+    }
+    if v["payload"]["body_ref"].as_str() != Some(format!("{id}.md").as_str()) {
+        return Err(format!("message {id} names no body of its own"));
+    }
+    Ok(())
+}
+
+/// The empty marker `dir/id`, made once: one there already is an earlier read's.
+fn mark(dir: &Path, id: &str) -> Result<(), String> {
+    own_dir(dir, euid())?;
+    put(dir, id, b"").map(|_| ())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
     use std::cell::RefCell;
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::time::Duration;
@@ -459,6 +608,34 @@ mod tests {
         go(w, &["send", "--session", HA, HB, &s, &b])
     }
 
+    /// The same run from pane %2, which publishes B.
+    fn as_b(mut w: Fake) -> Fake {
+        w.vars[1].1 = "%2".into();
+        w.pane = Some(format!("%2\u{1f}{UB}\n"));
+        w
+    }
+
+    /// B reads message `id`.
+    fn read_b_id(t: &Path, id: &str) -> (Result<(), Fail>, String) {
+        go(&as_b(world(t)), &["read", "--session", HB, id])
+    }
+
+    fn read_b(t: &Path) -> (Result<(), Fail>, String) {
+        read_b_id(t, ID)
+    }
+
+    /// A message to B, written by hand: `envelope` as msg/B/ID.json and `body` as refs/ID.md.
+    fn stored(t: &Tmp, envelope: &str, body: &str) {
+        let (inbox, refs) = (t.root().join("msg").join(HB), t.root().join("refs"));
+        std::fs::create_dir_all(&inbox).unwrap();
+        std::fs::create_dir_all(&refs).unwrap();
+        for d in [inbox.parent().unwrap(), inbox.as_path(), refs.as_path()] {
+            std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        std::fs::write(inbox.join(format!("{ID}.json")), envelope).unwrap();
+        std::fs::write(refs.join(format!("{ID}.md")), body).unwrap();
+    }
+
     /// Every path under `dir`, relative and sorted, so a test compares the whole store.
     fn tree(dir: &Path) -> Vec<String> {
         fn walk(base: &Path, d: &Path, v: &mut Vec<String>) {
@@ -487,6 +664,13 @@ mod tests {
         io::Error::from_raw_os_error(code).to_string()
     }
 
+    /// A FIFO at `p`: an open without O_NONBLOCK would wait there for a writer.
+    fn make_fifo(p: &Path) {
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: mkfifo on a NUL-terminated path this test owns.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    }
+
     /// A stdout that takes nothing.
     struct Shut;
 
@@ -500,7 +684,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_takes_send_in_its_one_shape() {
+    fn parse_takes_send_and_read_each_in_its_one_shape() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let send = Cmd::Send {
             session: "s".into(),
@@ -509,12 +693,21 @@ mod tests {
             body: "b".into(),
         };
         assert_eq!(parse(&args(&["send", "--session", "s", "t", "f", "b"])), Ok(send));
-        let bads: [&[&str]; 6] = [
+        let read = Cmd::Read {
+            session: "s".into(),
+            id: "i".into(),
+        };
+        assert_eq!(parse(&args(&["read", "--session", "s", "i"])), Ok(read));
+        let bads: [&[&str]; 10] = [
             &[],
             &["send"],
             &["send", "--session", "s", "t", "f"],
             &["send", "--session", "s", "t", "f", "b", "x"],
             &["send", "--sess", "s", "t", "f", "b"],
+            &["read", "--session", "s"],
+            &["read", "--session", "s", "i", "x"],
+            &["read", "--sess", "s", "i"],
+            &["read", "s", "i"],
             &["who"],
         ];
         for bad in bads {
@@ -530,7 +723,7 @@ mod tests {
         assert_eq!(exit_code(Err(Fail::Usage), &mut err), 2);
         assert_eq!(
             String::from_utf8(std::mem::take(&mut err)).unwrap(),
-            "usage: cockpit-tui msg send --session <id> <to> <summary-file> <body-file>\n"
+            "usage: cockpit-tui msg send --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n"
         );
         assert_eq!(exit_code(Err(Fail::Refused("why".into())), &mut err), 1);
         assert_eq!(String::from_utf8(err).unwrap(), "cockpit-tui: msg: why\n");
@@ -682,7 +875,11 @@ mod tests {
             .map(|k| k.as_str().unwrap().to_string())
             .collect();
         assert_eq!(keys(&v), required);
-        assert!(keys(&v["payload"]).is_subset(&keys(&schema["properties"]["payload"]["properties"])));
+        let payload = keys(&schema["properties"]["payload"]["properties"]);
+        assert!(keys(&v["payload"]).is_subset(&payload));
+        // the keys read takes are the schema's too
+        let set = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!((set(&KEYS), set(&PAYLOAD_KEYS)), (required, payload));
     }
 
     #[test]
@@ -701,9 +898,7 @@ mod tests {
         let dir = Err(format!("the body file {} is not a regular file", t.display()));
         assert_eq!(read_given(&t, "body", 9), dir);
         let fifo = t.join("fifo");
-        let c = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
-        // SAFETY: mkfifo on a NUL-terminated path this test owns.
-        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        make_fifo(&fifo);
         let fifo_no = Err(format!("the body file {} is not a regular file", fifo.display()));
         assert_eq!(read_given(&fifo, "body", 9), fifo_no, "opened at once, and refused");
     }
@@ -776,9 +971,10 @@ mod tests {
     #[test]
     fn create_file_names_the_path_it_failed_at() {
         let t = Tmp::new("createno");
-        let (tmp, path) = (t.join(".a.new"), t.join("none/a"));
-        let e = create_file(&t, &tmp, &path, b"x").unwrap_err();
-        assert_eq!((e.0, e.1.raw_os_error()), (path, Some(libc::ENOENT)));
+        // a failed link names the folder: no new file is left at the path
+        let (tmp, dir) = (t.join(".a.new"), t.join("none"));
+        let e = create_file(&dir, &tmp, &dir.join("a"), b"x").unwrap_err();
+        assert_eq!((e.0, e.1.raw_os_error()), (dir, Some(libc::ENOENT)));
         assert!(!tmp.exists());
         let tmp = t.join("none/.a.new");
         let e = create_file(&t, &tmp, &t.join("a"), b"x").unwrap_err();
@@ -903,6 +1099,15 @@ mod tests {
         assert_eq!(go(&w, &["send", "--session", HA, "x\ny", &s, &b]).0, unknown, "<to> is not echoed");
         let over = no("the summary is over 200 bytes");
         assert_eq!(send_ab(&world(&t), &t, &"y".repeat(201), "b\n").0, over, "the read takes 202 bytes");
+        let one_more = format!("{}\nx", "y".repeat(200));
+        assert_eq!(send_ab(&world(&t), &t, &one_more, "b\n").0, over, "the 202nd byte decides it");
+        std::fs::write(t.join("sum"), "hi\n").unwrap();
+        let nobody = t.join("nobody").display().to_string();
+        let gone = format!("cannot read the body file {nobody}: {}", os_error(libc::ENOENT));
+        assert_eq!(go(&world(&t), &["send", "--session", HA, HB, &s, &nobody]).0, no(&gone));
+        let td = t.display().to_string();
+        let folder = no(&format!("the summary file {td} is not a regular file"));
+        assert_eq!(go(&world(&t), &["send", "--session", HA, HB, &td, &b]).0, folder);
         let mut w = world(&t);
         w.random = None;
         assert_eq!(send_ab(&w, &t, "hi\n", "b\n").0, no("cannot read 16 random bytes: no entropy"));
@@ -988,5 +1193,259 @@ mod tests {
         let why = format!("message {ID} is stored, but its msg_id could not be printed: closed");
         assert_eq!(run(&args, &world(&t), &mut Shut), no(&why));
         assert!(t.root().join(format!("msg/{HB}/{ID}.json")).is_file());
+    }
+
+    #[test]
+    fn is_id_is_16_to_64_lowercase_hex() {
+        assert!(is_id(&"a".repeat(16)) && is_id(&"0".repeat(64)) && is_id("0123456789abcdef"));
+        for bad in ["a".repeat(15), "a".repeat(65), "0123456789abcdeF".into(), "0123456789abcdeg".into()] {
+            assert!(!is_id(&bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn check_envelope_takes_only_a_v2_envelope_of_this_id_to_this_session() {
+        let check = |e: &str, me: &str| check_envelope(e.as_bytes(), ID, me);
+        let with = |from: &str, to: &str| ENVELOPE.replacen(from, to, 1);
+        assert_eq!(check(ENVELOPE, HB), Ok(()));
+        let v2 = Err(format!("message {ID} is no agent-message v2"));
+        let version = r#""schema_version":2"#;
+        let payload = format!(r#""payload":{{"body_ref":"{ID}.md","summary_ref":"{ID}.txt"}}"#);
+        let nos = [
+            "{".to_string(),
+            "[]".into(),
+            String::new(),
+            "null".into(),
+            with(version, r#""schema_version":1"#),
+            with(version, r#""schema_version":20"#),
+            with(version, r#""schema_version":"2""#),
+            with(version, r#""schema_version":2.5"#),
+            // the keys are the schema's eight: one missing, one more, one renamed
+            with(&format!(r#""from":"{HA}","#), ""),
+            with(version, &format!(r#"{version},"x":1"#)),
+            with(r#""subject""#, r#""subjekt""#),
+            // the payload is an object of its own three keys at most
+            with(r#""payload":{"#, r#""payload":{"x":1,"#),
+            with(&payload, r#""payload":[]"#),
+        ];
+        for bad in nos {
+            assert_eq!(check(&bad, HB), v2, "{bad}");
+        }
+        let other = "ffeeddccbbaa99887766554433221100";
+        let id = format!(r#""msg_id":"{ID}""#);
+        let not_id = Err(format!("message {ID} holds an envelope whose msg_id is not {ID}"));
+        for bad in [format!(r#""msg_id":"{other}""#), r#""msg_id":7"#.into()] {
+            assert_eq!(check(&with(&id, &bad), HB), not_id, "{bad}");
+        }
+        let to = format!(r#""to":"{HB}""#);
+        let not_b = Err(format!("message {ID} is not addressed to session {HB}"));
+        assert_eq!(check(ENVELOPE, HA), Err(format!("message {ID} is not addressed to session {HA}")));
+        for bad in [r#""to":7"#.to_string(), r#""to":null"#.into(), format!(r#""to":["{HB}"]"#)] {
+            assert_eq!(check(&with(&to, &bad), HB), not_b, "{bad}");
+        }
+        // a key given twice counts once, with its last value, as serde_json reads it
+        assert_eq!(check(&with(&to, &format!(r#""to":"{HA}",{to}"#)), HB), Ok(()));
+        assert_eq!(check(&with(&to, &format!(r#"{to},"to":"{HA}""#)), HB), not_b);
+        // the body is the one send writes for this msg_id: another message's is a valid ref too
+        let body = format!(r#""body_ref":"{ID}.md""#);
+        let not_own = Err(format!("message {ID} names no body of its own"));
+        let refs = [
+            format!(r#""body_ref":"{other}.md""#),
+            format!(r#""body_ref":"{ID}.txt""#),
+            format!(r#""body_ref":"../{ID}.md""#),
+            r#""body_ref":7"#.into(),
+        ];
+        for bad in refs {
+            assert_eq!(check(&with(&body, &bad), HB), not_own, "{bad}");
+        }
+        assert_eq!(check(&with(&format!("{body},"), ""), HB), not_own, "no body_ref");
+    }
+
+    #[test]
+    fn read_prints_the_body_every_time_and_leaves_one_marker() {
+        let t = Tmp::new("read");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "line one\n\tline two\n").0, Ok(()));
+        let read = t.root().join(format!("msg/{HB}/read"));
+        let body = (Ok(()), "line one\n\tline two\n".to_string());
+        assert_eq!(read_b(&t), body);
+        assert_eq!(
+            (text(&read.join(ID)), mode(&read.join(ID)), mode(&read)),
+            (String::new(), 0o600, 0o700)
+        );
+        assert_eq!(read_b(&t), body, "a second read prints it again");
+        assert_eq!(tree(&read), [ID]);
+        let none = no(&format!("no message {ID} for session {HA}"));
+        assert_eq!(go(&world(&t), &["read", "--session", HA, ID]), (none, String::new()));
+    }
+
+    #[test]
+    fn a_newer_message_read_first_leaves_an_older_one_unread() {
+        let t = Tmp::new("readtwo");
+        assert_eq!(send_ab(&world(&t), &t, "hi\n", "old\n").0, Ok(()));
+        let mut w = world(&t);
+        w.random = Some([0xab; 16]);
+        assert_eq!(send_ab(&w, &t, "hi\n", "new\n").0, Ok(()));
+        let new = "ab".repeat(16);
+        let read = t.root().join(format!("msg/{HB}/read"));
+        assert_eq!(read_b_id(&t, &new), (Ok(()), "new\n".into()));
+        assert_eq!(tree(&read), [new.clone()]);
+        assert_eq!(read_b(&t), (Ok(()), "old\n".into()));
+        assert_eq!(tree(&read), [ID.to_string(), new]);
+    }
+
+    #[test]
+    fn read_refuses_an_id_that_is_no_msg_id_without_echoing_it() {
+        let t = Tmp::new("readid");
+        for bad in ["../0123456789abcdef", "0123456789ABCDEF", "x\n0123456789abcdef"] {
+            let not = no("the msg_id given is not 16 to 64 lowercase hex");
+            assert_eq!(read_b_id(&t, bad), (not, String::new()), "{bad:?}");
+        }
+        assert!(!t.join("state").exists());
+    }
+
+    #[test]
+    fn read_refuses_an_envelope_that_is_no_file_of_the_store() {
+        let t = Tmp::new("readenv");
+        let env = t.root().join(format!("msg/{HB}/{ID}.json"));
+        assert_eq!(read_b(&t), (no(&format!("no message {ID} for session {HB}")), String::new()));
+        stored(&t, ENVELOPE, "b\n");
+        std::fs::rename(&env, t.join("elsewhere")).unwrap();
+        symlink(t.join("elsewhere"), &env).unwrap();
+        let link = format!("message {ID} is a symbolic link; envelopes are read only as files");
+        assert_eq!(read_b(&t), (no(&link), String::new()));
+        std::fs::remove_file(&env).unwrap();
+        std::fs::create_dir(&env).unwrap();
+        assert_eq!(read_b(&t).0, no(&format!("message {ID} is not a regular file")));
+        std::fs::remove_dir(&env).unwrap();
+        make_fifo(&env);
+        let fifo = no(&format!("message {ID} is not a regular file"));
+        assert_eq!(read_b(&t), (fifo, String::new()), "a FIFO is opened at once, and refused");
+        std::fs::remove_file(&env).unwrap();
+        stored(&t, ENVELOPE, "b\n");
+        std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // SAFETY: a plain syscall.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root opens a mode 000 file
+        }
+        assert_eq!(read_b(&t).0, no(&format!("cannot read message {ID}: {}", os_error(libc::EACCES))));
+    }
+
+    #[test]
+    fn read_takes_an_envelope_of_up_to_64_kib() {
+        let t = Tmp::new("readmax");
+        let max = usize::try_from(FILE_MAX).unwrap();
+        // spaces before the last brace, so a read one byte short of the file is no JSON
+        let open = ENVELOPE.trim_end().strip_suffix('}').unwrap();
+        let padded = |n: usize| format!("{open}{}}}", " ".repeat(n - open.len() - 1));
+        stored(&t, &padded(max), "b\n");
+        assert_eq!(read_b(&t), (Ok(()), "b\n".into()));
+        std::fs::remove_dir_all(t.root()).unwrap();
+        stored(&t, &padded(max + 1), "b\n");
+        assert_eq!(read_b(&t), (no(&format!("message {ID} is over 65536 bytes")), String::new()));
+    }
+
+    #[test]
+    fn read_refuses_a_body_that_is_no_file_of_the_store() {
+        let t = Tmp::new("readref");
+        let body = t.root().join(format!("refs/{ID}.md"));
+        stored(&t, ENVELOPE, "b\n");
+        std::fs::remove_file(&body).unwrap();
+        assert_eq!(read_b(&t), (no(&format!("message {ID} has no body in refs/")), String::new()));
+        std::fs::write(t.join("elsewhere"), "theirs").unwrap();
+        symlink(t.join("elsewhere"), &body).unwrap();
+        let link = format!("the body of message {ID} is a symbolic link; refs are read only as files");
+        assert_eq!(read_b(&t), (no(&link), String::new()));
+        std::fs::remove_file(&body).unwrap();
+        std::fs::create_dir(&body).unwrap();
+        assert_eq!(read_b(&t).0, no(&format!("the body of message {ID} is not a regular file")));
+        std::fs::remove_dir(&body).unwrap();
+        make_fifo(&body);
+        let fifo = no(&format!("the body of message {ID} is not a regular file"));
+        assert_eq!(read_b(&t), (fifo, String::new()), "a FIFO is opened at once, and refused");
+        assert!(
+            !t.root().join(format!("msg/{HB}/read")).exists(),
+            "no marker for a body not printed"
+        );
+        std::fs::remove_file(&body).unwrap();
+        std::fs::write(&body, "b\n").unwrap();
+        std::fs::set_permissions(&body, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // SAFETY: a plain syscall.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root opens a mode 000 file
+        }
+        let why = format!("cannot read the body of message {ID}: {}", os_error(libc::EACCES));
+        assert_eq!(read_b(&t).0, no(&why));
+    }
+
+    #[test]
+    fn read_holds_msg_its_inbox_and_refs_to_the_folder_rule_and_makes_none() {
+        let t = Tmp::new("readdirs");
+        let (r, away) = (t.root(), t.join("away"));
+        for d in ["msg".to_string(), format!("msg/{HB}"), "refs".into()] {
+            stored(&t, ENVELOPE, "b\n");
+            let dir = r.join(&d);
+            let not = |why: &str| (no(&format!("{} is not a private folder: it {why}", dir.display())), String::new());
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
+            assert_eq!(read_b(&t), not("has mode 750"), "{d}");
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            std::fs::rename(&dir, &away).unwrap();
+            symlink(&away, &dir).unwrap();
+            assert_eq!(read_b(&t), not("is a symbolic link"), "{d}");
+            std::fs::remove_file(&dir).unwrap();
+            std::fs::write(&dir, "").unwrap();
+            assert_eq!(read_b(&t), not("is not a folder"), "{d}");
+            std::fs::remove_file(&dir).unwrap();
+            let none = no(&format!("no message {ID} for session {HB}"));
+            assert_eq!(read_b(&t), (none, String::new()), "{d} missing");
+            assert!(std::fs::symlink_metadata(&dir).is_err(), "{d}: a read makes no folder");
+            std::fs::remove_dir_all(&r).unwrap();
+            std::fs::remove_dir_all(&away).unwrap();
+        }
+    }
+
+    #[test]
+    fn read_says_when_it_cannot_look_at_a_folder_of_the_store() {
+        // SAFETY: a plain syscall.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root looks into a mode 0600 folder
+        }
+        let t = Tmp::new("readlook");
+        stored(&t, ENVELOPE, "b\n");
+        // the root keeps the mode it has, and 0600 lets no one look up msg/ in it
+        std::fs::set_permissions(t.root(), std::fs::Permissions::from_mode(0o600)).unwrap();
+        let got = read_b(&t);
+        std::fs::set_permissions(t.root(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let why = format!("cannot read {}: {}", t.root().join("msg").display(), os_error(libc::EACCES));
+        assert_eq!(got, (no(&why), String::new()));
+    }
+
+    #[test]
+    fn read_marks_a_message_only_once_its_body_is_printed() {
+        let t = Tmp::new("readout");
+        stored(&t, ENVELOPE, "b\n");
+        let args: Vec<String> = ["read", "--session", HB, ID].iter().map(|a| a.to_string()).collect();
+        let why = format!("cannot print the body of message {ID}: closed");
+        assert_eq!(run(&args, &as_b(world(&t)), &mut Shut), no(&why));
+        let read = t.root().join(format!("msg/{HB}/read"));
+        assert!(!read.exists(), "no marker for a body not printed");
+        std::fs::write(&read, "").unwrap();
+        let why = format!(
+            "cannot mark message {ID} read: {} is not a private folder: it is not a folder",
+            read.display()
+        );
+        assert_eq!(read_b(&t), (no(&why), "b\n".into()));
+        std::fs::remove_file(&read).unwrap();
+        std::fs::create_dir(&read).unwrap();
+        std::fs::set_permissions(&read, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let tmp = read.join(format!(".{ID}.{}.new", std::process::id()));
+        std::fs::create_dir_all(tmp.join("x")).unwrap();
+        let unlink = if cfg!(target_os = "linux") { libc::EISDIR } else { libc::EPERM };
+        let why = format!(
+            "cannot mark message {ID} read: cannot write {}: {}",
+            tmp.display(),
+            os_error(unlink)
+        );
+        assert_eq!(read_b(&t), (no(&why), "b\n".into()));
+        assert!(!read.join(ID).exists());
     }
 }
