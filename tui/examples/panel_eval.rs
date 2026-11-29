@@ -2228,22 +2228,36 @@ fn due_apply(
     for l in due_lines(&judged) {
         println!("{l}");
     }
-    let errors: Vec<&str> = asked.iter().filter_map(|a| a.0.as_ref().err().map(String::as_str)).collect();
-    if !errors.is_empty() {
-        println!("sections errors {} of {} calls gave no verdict", errors.len(), asked.len());
-    }
-    let mut distinct = errors.clone();
-    distinct.sort_unstable();
-    distinct.dedup();
-    for e in distinct {
-        let n = errors.iter().filter(|x| **x == e).count();
-        println!("sections error  {e} ({n} of {} calls)", asked.len());
+    for l in error_lines("sections", asked) {
+        println!("{l}");
     }
     let cost: Vec<Option<f64>> = asked.iter().map(|a| a.1).collect();
     if let Some(l) = cost_line(&cost, true) {
         println!("sections cost   {l}");
     }
     cost.iter().flatten().sum()
+}
+
+/// The lines that say why section-judge calls gave no verdict (#935 W8), each label
+/// padded to the summary's 16 columns: `<label> errors N of M calls gave no verdict`,
+/// then each distinct reason once, sorted, with how many calls it stopped. None when
+/// every call gave one. No reason quotes an answer or a case ([`due::verdicts`],
+/// [`judge::ask_quiet`]).
+fn error_lines(label: &str, asked: &[due::Asked]) -> Vec<String> {
+    let errors: Vec<&str> = asked.iter().filter_map(|a| a.0.as_ref().err().map(String::as_str)).collect();
+    if errors.is_empty() {
+        return vec![];
+    }
+    let (count, each) = (format!("{label} errors"), format!("{label} error"));
+    let mut out = vec![format!("{count:<16}{} of {} calls gave no verdict", errors.len(), asked.len())];
+    let mut distinct = errors.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    for e in distinct {
+        let n = errors.iter().filter(|x| **x == e).count();
+        out.push(format!("{each:<16}{e} ({n} of {} calls)", asked.len()));
+    }
+    out
 }
 
 /// The due judge's lines (#935 W8) over the rows it gave a verdict for. Per section
