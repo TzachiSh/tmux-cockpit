@@ -6,6 +6,7 @@ mod fake;
 use cockpit_tui::data::gitsafe::{SAFE, no_filters, tree_stat};
 use cockpit_tui::data::{Pane, State, git_facts, list_fleet, list_panes, preview, screen, split_cursor, view};
 use fake::write_exec;
+use ratatui::style::Color;
 use std::fs::{FileTimes, OpenOptions};
 use std::path::{Path, PathBuf};
 
@@ -65,6 +66,10 @@ impl Rig {
                 "#!/bin/sh\ncase \"$1\" in\n\
                  list-panes) cat {d}/rows ;;\n\
                  show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts ;; \
+                 *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
+                 cat {d}/warn_5h 2>/dev/null || : ;; \
+                 *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
+                 cat {d}/warn_7d 2>/dev/null || : ;; \
                  *) printf '|claude|codex|aider|cursor|opencode|gemini|crush|' ;; esac ;;\n\
                  capture-pane) [ -f {d}/cap ] || exit 1; cat {d}/cap ;;\n\
                  esac\n"
@@ -150,6 +155,23 @@ impl Rig {
             std::fs::create_dir_all(self.dir.join(d)).unwrap();
         }
         std::fs::write(self.dir.join("accounts"), list).unwrap();
+    }
+
+    /// #1602: `@cockpit_warn_5h` and `@cockpit_warn_7d`, as the fake's show-option prints them. A
+    /// file not there is an option not set: the fake prints nothing and exits 0, as tmux does.
+    fn lines(&self, five: &str, week: &str) {
+        std::fs::write(self.dir.join("warn_5h"), five).unwrap();
+        std::fs::write(self.dir.join("warn_7d"), week).unwrap();
+    }
+
+    /// #1602: the fake's show-option of either warning line fails, as a tmux that cannot answer.
+    fn lines_unreadable(&self) {
+        std::fs::write(self.dir.join("warn_fail"), "").unwrap();
+    }
+
+    /// #1602: the warning lines the fake was asked for, `5h` and `7d`, in order.
+    fn lines_read(&self) -> String {
+        std::fs::read_to_string(self.dir.join("warn_reads")).unwrap_or_default()
     }
 
     fn capture(&self, body: &str) {
@@ -2425,8 +2447,8 @@ fn set_fields(row: &str, at: &[(usize, &str)]) -> String {
 }
 
 /// The tile of `%1`, the rig's one row `row`, read through the fetch and drawn alone on a
-/// board `w` columns wide: its bottom border row.
-fn foot_of(r: &Rig, row: String, w: u16) -> String {
+/// board `w` columns wide.
+fn drawn(r: &Rig, row: String, w: u16) -> ratatui::Terminal<ratatui::backend::TestBackend> {
     use cockpit_tui::board::{self, View};
     use cockpit_tui::theme::Theme;
     r.rows(&[row]);
@@ -2451,6 +2473,12 @@ fn foot_of(r: &Rig, row: String, w: u16) -> String {
     };
     let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 8)).unwrap();
     t.draw(|f| board::render(f, f.area(), &v)).unwrap();
+    t
+}
+
+/// [`drawn`]'s bottom border row.
+fn foot_of(r: &Rig, row: String, w: u16) -> String {
+    let t = drawn(r, row, w);
     let screen = t.backend().to_string();
     let rows: Vec<&str> = screen.lines().map(|l| l.trim_matches('"')).collect();
     rows.iter()
@@ -2458,6 +2486,17 @@ fn foot_of(r: &Rig, row: String, w: u16) -> String {
         .find(|l| l.starts_with(['└', '┗']))
         .unwrap_or_else(|| panic!("no bottom border:\n{screen}"))
         .to_string()
+}
+
+/// #1602: [`drawn`]'s bottom border row, cell by cell: each cell's symbol and foreground.
+fn foot_cells(r: &Rig, row: String, w: u16) -> Vec<(String, Color)> {
+    let t = drawn(r, row, w);
+    let b = t.backend().buffer();
+    let y = (0..b.area.height)
+        .rev()
+        .find(|&y| matches!(b[(0, y)].symbol(), "└" | "┗"))
+        .unwrap_or_else(|| panic!("no bottom border:\n{}", t.backend()));
+    (0..b.area.width).map(|x| (b[(x, y)].symbol().to_string(), b[(x, y)].fg)).collect()
 }
 
 /// #1330 A2: the newest assistant row's model and context (input + cache_read +
@@ -2655,6 +2694,175 @@ fn every_window_shut_shows_nothing_of_the_allowance() {
         foot.contains(" opus · 84k ") && !foot.contains('%') && !foot.contains("ago"),
         "{foot}"
     );
+}
+
+// ------------------------------------------------ warning lines and the weekly pace (#1602)
+//
+// The board reads @cockpit_warn_5h and @cockpit_warn_7d once per thread, at the first reading it
+// parses, so a test that sets them holds one rig.
+
+/// The weekly window's length, in seconds.
+const WEEK: i64 = 7 * DAY;
+/// Half the week gone: 3d12h left.
+const HALF: i64 = WEEK / 2;
+/// A weekly reset 2 hours past, too fresh for the pace mark: 6d22h left.
+const FRESH: i64 = WEEK - 2 * HOUR;
+
+/// The text of a row of cells.
+fn text_of(cells: &[(String, Color)]) -> String {
+    cells.iter().map(|(s, _)| s.as_str()).collect()
+}
+
+/// The colours of the cells that spell `needle` in `cells`, where it first shows.
+fn fg_of(cells: &[(String, Color)], needle: &str) -> Vec<Color> {
+    let n = needle.chars().count();
+    let at = cells
+        .windows(n)
+        .position(|w| w.iter().map(|(s, _)| s.as_str()).collect::<String>() == needle);
+    let at = at.unwrap_or_else(|| panic!("{needle:?} is not on {:?}", text_of(cells)));
+    cells[at..at + n].iter().map(|(_, c)| *c).collect()
+}
+
+/// The bottom border of a card whose transcript gives `opus · 84k` and whose reading is `rl`,
+/// cell by cell, with `@cockpit_warn_5h` and `@cockpit_warn_7d` `lines` (`None`: unset).
+fn warn_foot(tag: &str, rl: &str, lines: Option<(&str, &str)>) -> Vec<(String, Color)> {
+    let r = Rig::new(tag);
+    if let Some((five, week)) = lines {
+        r.lines(five, week);
+    }
+    r.transcript("s1", &opus_84k());
+    foot_cells(&r, set_fields(&hooked("%1", "done", "s1"), &[(21, rl)]), 60)
+}
+
+/// #1602: a window at its warning line takes the warning colour, the 5-hour one at 10% left and
+/// the weekly one at 3%, and the rest of the border keeps the meta colour.
+#[test]
+fn a_window_at_its_warning_line_takes_the_warning_colour() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let cells = warn_foot("warnat", &rl(30, Some((90, R5)), Some((97, FRESH))), None);
+    let text = text_of(&cells);
+    assert!(text.contains(" 5h 10% 2h10m · 7d 3% 6d · opus · 84k "), "{text}");
+    assert_eq!(fg_of(&cells, "5h 10% 2h10m"), vec![th.error; 12], "{text}");
+    assert_eq!(fg_of(&cells, "7d 3% 6d"), vec![th.error; 8], "{text}");
+    assert_eq!(fg_of(&cells, " · opus · 84k "), vec![th.meta; 14], "{text}");
+}
+
+/// #1602: a window over its line keeps the meta colour: the 5-hour one at 11% left, the weekly
+/// one at 4%.
+#[test]
+fn a_window_over_its_warning_line_keeps_the_meta_colour() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let cells = warn_foot("warnover", &rl(30, Some((89, R5)), Some((96, FRESH))), None);
+    let text = text_of(&cells);
+    assert_eq!(fg_of(&cells, "5h 11% 2h10m"), vec![th.meta; 12], "{text}");
+    assert_eq!(fg_of(&cells, "7d 4% 6d"), vec![th.meta; 8], "{text}");
+}
+
+/// #1602: the lines are `@cockpit_warn_5h` and `@cockpit_warn_7d`, the share left in whole percent:
+/// at 20 the 5-hour window at 20% left warns, and at 0 the weekly one at 1% does not.
+#[test]
+fn the_warning_lines_follow_their_options() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let cells = warn_foot("warnopt", &rl(30, Some((80, R5)), Some((99, FRESH))), Some(("20", "0")));
+    let text = text_of(&cells);
+    assert_eq!(fg_of(&cells, "5h 20% 2h10m"), vec![th.error; 12], "{text}");
+    assert_eq!(fg_of(&cells, "7d 1% 6d"), vec![th.meta; 8], "{text}");
+}
+
+/// #1602: a line that is not a whole number from 0 to 100 is refused, and the log says why. That
+/// window takes no warning colour, even at 0% left, and the other line keeps its default.
+#[test]
+fn a_bad_warning_line_is_refused_and_logged() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnbad");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    r.lines("101", "");
+    r.transcript("s1", &opus_84k());
+    let rl = rl(30, Some((100, R5)), Some((97, FRESH)));
+    let cells = foot_cells(&r, set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)]), 60);
+    let (text, said) = (text_of(&cells), std::fs::read_to_string(&log).unwrap_or_default());
+    assert_eq!(fg_of(&cells, "5h 0% 2h10m"), vec![th.meta; 11], "{text}");
+    assert_eq!(fg_of(&cells, "7d 3% 6d"), vec![th.error; 8], "{text}");
+    assert!(
+        said.contains(" @cockpit_warn_5h refused: \"101\" is not a whole number from 0 to 100\n"),
+        "{said:?}"
+    );
+}
+
+/// #1602: a line the board cannot read is no line, and the log says so: neither window takes the
+/// warning colour at 0% left, where either default would give it.
+#[test]
+fn a_warning_line_the_board_cannot_read_is_no_line_and_is_logged() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnfail");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    r.lines_unreadable();
+    r.transcript("s1", &opus_84k());
+    let rl = rl(30, Some((100, R5)), Some((100, FRESH)));
+    let cells = foot_cells(&r, set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)]), 60);
+    let (text, said) = (text_of(&cells), std::fs::read_to_string(&log).unwrap_or_default());
+    assert_eq!(fg_of(&cells, "5h 0% 2h10m"), vec![th.meta; 11], "{text}");
+    assert_eq!(fg_of(&cells, "7d 0% 6d"), vec![th.meta; 8], "{text}");
+    assert!(said.contains(" @cockpit_warn_5h could not be read\n"), "{said:?}");
+    assert!(said.contains(" @cockpit_warn_7d could not be read\n"), "{said:?}");
+}
+
+/// #1602: only the fetch that draws the tile reads the warning lines. Goto's work dirs read the
+/// same row and read neither, and the board's fetch then reads each once.
+#[test]
+fn only_the_board_fetch_reads_the_warning_lines() {
+    let r = Rig::new("warnreads");
+    r.transcript("s1", &opus_84k());
+    let rl = rl(30, Some((42, R5)), None);
+    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)])]);
+    assert_eq!(cockpit_tui::data::pane_dirs().map(|d| d.len()), Some(1));
+    assert_eq!(r.lines_read(), "", "goto read a warning line");
+    assert_eq!(list_panes().unwrap().len(), 1);
+    assert_eq!(r.lines_read(), "5h\n7d\n", "the board's fetch reads each line once");
+}
+
+/// #1602: the pace mark holds the used share against the week gone when the reading was taken,
+/// as claude-swap measures it at its snapshot: a reading 4 days old, 2 days into the week, at 50%
+/// used, still runs ahead, though the week gone at the fetch is 6 days.
+#[test]
+fn an_old_reading_is_held_against_the_week_at_its_own_time() {
+    let rl = rl(4 * DAY + 30, None, Some((50, DAY + HOUR)));
+    let foot = card_foot_at("paceold", &opus_84k(), &rl, 60);
+    assert!(foot.contains(" 7d 50% 1d ahead · 4d ago · opus · 84k "), "{foot}");
+}
+
+/// #1602: a weekly window 15 points or more over the share of the week gone carries `ahead`,
+/// claude-swap's pace rule: at half the week, 66% used is 16 points over.
+#[test]
+fn a_weekly_window_ahead_of_its_pace_is_marked() {
+    let foot = card_foot_at("paceahead", &opus_84k(), &rl(30, None, Some((66, HALF))), 60);
+    assert!(foot.contains(" 7d 34% 3d ahead · opus · 84k "), "{foot}");
+}
+
+/// #1602: a weekly window under 15 points over carries no mark: at half the week, 64% used is
+/// 14 points over.
+#[test]
+fn a_weekly_window_on_its_pace_is_not_marked() {
+    let foot = card_foot_at("paceon", &opus_84k(), &rl(30, None, Some((64, HALF))), 60);
+    assert!(foot.contains(" 7d 36% 3d · opus · 84k "), "{foot}");
+}
+
+/// #1602: no mark in the first 24 hours after a reset, however much is used, and none on the
+/// 5-hour window.
+#[test]
+fn no_pace_mark_in_the_first_day_after_a_reset() {
+    let rl = rl(30, Some((100, R5)), Some((100, WEEK - 23 * HOUR)));
+    let foot = card_foot_at("paceday", &opus_84k(), &rl, 60);
+    assert!(foot.contains(" 5h 0% 2h10m · 7d 0% 6d · opus · 84k "), "{foot}");
+}
+
+/// #1602: a day after its reset, a weekly window far over its pace carries the mark.
+#[test]
+fn a_pace_mark_shows_a_day_after_a_reset() {
+    let foot = card_foot_at("paceday1", &opus_84k(), &rl(30, None, Some((100, WEEK - 25 * HOUR))), 60);
+    assert!(foot.contains(" 7d 0% 5d ahead · opus · 84k "), "{foot}");
 }
 
 // ------------------------------------------------ the account a pane runs under (#1601)
