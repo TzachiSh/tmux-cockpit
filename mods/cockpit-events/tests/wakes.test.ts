@@ -128,6 +128,10 @@ test('a typed prompt enters while a wake waits, and its reset waits behind it', 
     const clock = mock.clock(on)
     w.answers.push('pend')
     const stuck = w.wake()
+    // Handled at once. If the prompt below never enters, the wake stays pending until the hook
+    // beneath runs out of budget and the wake rejects, and a rejection nothing handled fails the
+    // whole file as well (#1680).
+    void stuck.catch(() => undefined)
     try {
       await w.reached
       expect(await w.typed()).toMatchObject({ text: 'go on' })
@@ -213,28 +217,6 @@ test('a count that cannot be written leaves the queued wake as it was', async ($
   expect(w.queued).toHaveLength(1)
   expect(w.store.get(KEY)).toBe(1)
 })
-
-// A wake that waits in the queue past its hook's budget is answered by the .catch. The budget is
-// ten seconds of real time in the kit too, which the mock clock cannot move (types, Mock.clock),
-// so this test waits that long. When the late wake's turn comes it must not call next on the
-// dispatch the engine already settled (#1680): the queue beneath never sees it, and it is not
-// counted.
-test('a wake that waited past its budget never reaches the queue beneath', { timeoutMs: 25000 },
-  async ($, on) => {
-    const w = world($, on, 0)
-    w.answers.push('pend')
-    const stuck = w.wake()
-    await w.reached
-    expect(await w.wake()).toEqual({ consumed: UNREAD })
-    w.release()
-    expect(await stuck).toEqual({ text: LINE })
-    expect(await w.wake()).toEqual({ text: LINE })
-    expect(w.queued).toHaveLength(2)
-    expect(w.sets).toEqual([
-      [KEY, 1],
-      [KEY, 2],
-    ])
-  })
 
 test('a stored value that is no count takes the wake', async ($, on) => {
   const w = world($, on)

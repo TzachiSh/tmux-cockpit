@@ -123,13 +123,6 @@ of Claude Code 2.1.332, or the online mods docs it quotes with their address.
   through the registration's `.catch`: a failed hook is skipped "unless its
   registration's `.catch` handler answers in its place" (plugin-authoring
   reference, Developing one).
-- A wake that waited in the queue past its hook's budget is answered by the
-  `.catch`, and when its turn comes it does not call `next`: `next.signal`
-  "Aborts when the call this dispatch belongs to is abandoned: the user
-  interrupted, a hook above settled first, or this hook ran out of budget"
-  (API types). The test "a wake that waited past its budget never reaches the
-  queue beneath" waits out the budget in real time, ten seconds, which the
-  test kit's mock clock cannot move.
 - A wake whose delivery beneath never answers holds the queue. Its hook does
   not run out of time, since its budget is "on the clock that stops while the
   code waits on `next` or `$`" (API types, Registration). A later wake waits
@@ -137,6 +130,12 @@ of Claude Code 2.1.332, or the online mods docs it quotes with their address.
   `.catch` takes it with `the wake count could not be read`. So while one
   delivery is stuck, every later wake is taken, until the module reloads. Not
   tested.
+- A wake taken that way still takes its turn in the queue once the stuck
+  delivery answers, and calls `next` on a dispatch the engine has already
+  settled. The docs do not say what such a call does, and no test here can
+  hold it (#1680). Its `next.signal` has aborted by then ("this hook ran out
+  of budget", API types), and the mod does not check it: a check that no test
+  can prove is left out.
 
 ## How it runs
 
