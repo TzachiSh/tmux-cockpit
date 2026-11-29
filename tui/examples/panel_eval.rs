@@ -6988,7 +6988,7 @@ mod tests {
     /// failure names a case by its line, as `load` does (#834).
     #[test]
     fn the_shipped_explain_cases_load_as_held_out_explain_cases() {
-        held_out_explain_file(EXPLAIN_HELD, 20);
+        held_out_explain_file(EXPLAIN_HELD, 29);
     }
 
     /// #1645: the second held-out Explain file loads as the first does, by the same

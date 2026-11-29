@@ -1,0 +1,17 @@
+# Gateway settings for staging.
+# Every duration in this file is in milliseconds.
+
+listen: ":8443"
+
+upstream:
+  base_url: "https://orders.staging.internal:9000"
+  connect_timeout_ms: 2000
+  request_timeout_ms: 10000
+  retries: 2
+
+cache:
+  ttl_ms: 5000
+  max_entries: 5000
+
+log:
+  level: debug
