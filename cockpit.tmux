@@ -404,9 +404,11 @@ $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
 [ -z "$bk" ] || bind_board board "$bk" @cockpit_board_window || bk=""
 [ -z "$rk" ] || bind_board review "$rk" @cockpit_review_window || rk=""
 
-# Required (#199). Offline: one --version, never a fetch, on every load.
+# Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
+# also answers the scripts' hook ABI, one `hook --abi` (#1620).
 tv=$(tui_check)
 case $? in
+    0) hook_abi_ok || lhint "tmux-cockpit: $TUI_STALE_MSG" ;;
     1) lhint "tmux-cockpit: cockpit-tui is missing; run $DIR/install.sh" ;;
     2) lhint "tmux-cockpit: cockpit-tui $tv is older than $TUI_MIN; run $DIR/install.sh" ;;
 esac

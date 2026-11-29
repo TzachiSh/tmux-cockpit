@@ -229,7 +229,8 @@ pub fn cited(kind: Kind, cite: &str) -> bool {
     }
 }
 
-fn is_hex(s: &str) -> bool {
+/// Lowercase hex digits only, as git writes an object name and the contracts an id (#1575).
+pub fn is_hex(s: &str) -> bool {
     s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 

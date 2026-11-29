@@ -242,7 +242,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_board_return` | `on` | `off` makes `r` and `f` one-way: the board closes and stays closed, as before the return trip. Read by `scripts/cockpit-board` after each action |
 | `@cockpit_accounts` | unset | `name=dir` pairs, the owner's Claude Code accounts (docs/configuration.md, Accounts). Read once, when the board starts: the tile names a pane's account (the `account` field below), and the transcript reader looks under each account's `projects` after its own. One bad entry refuses the list, and the log (`COCKPIT_LOG`) says why |
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
-| `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches: `cockpit-tui-v<ver>`, e.g. `cockpit-tui-v0.1.0`. The pre-#79 `tui-v` form is accepted for comparison only — the fetch URL uses the tag as written, so a stale `tui-v` pin compares as current against a release that does not exist. |
+| `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`; an entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
 | `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the popup as `COCKPIT_PANEL_MODE`; any other word shows a message and binds `auto` |
@@ -2526,6 +2526,22 @@ panel with the reason in a warn note.
   at 12 columns, the context floored to thousands and raw under 1000. Nothing
   shows without usage, and a line that does not fit is left out whole.
 
+### Contract changes for hooks (#1620, for #61)
+
+- A new module, `hook`, and a subcommand for scripts, `cockpit-tui hook`. It is not in the
+  usage line, as `git-flags` and `diffstat` are not.
+- `cockpit-tui hook --abi` prints the hook ABI, one number, and exits 0. `HOOK_ABI` in
+  `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two.
+- `cockpit-tui hook --abi <N> <verb> [args]` is the call the thin entries in `scripts/` make
+  once a verb moves here (epic #1618). Its exits are 0, 1 or 3, never 2: Claude Code reads a
+  hook's exit 2 as a block (https://code.claude.com/docs/en/hooks). Nothing goes to stdout but
+  `--abi`'s number. No verb has moved yet, so every such call exits 3, and so does another N.
+- The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
+  `TUI_STALE_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
+  ABI. A binary on a higher ABI, built from a newer tree, gets the same hint although it is not
+  older. `make tui` from this tree fixes each case.
+- `--json` and `--rows` are unchanged.
+
 ### Contract changes for pane names (#1408, for #61)
 
 - `cockpit-tui pane <name>` prints the id of the one pane whose own `@cockpit_role`
@@ -3142,6 +3158,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. No verb has moved here yet |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
@@ -3151,12 +3168,13 @@ workspace, no crate split.
 | `highlight` | the code lexer (#282) and `split`, the one fence rule the panel's view and its reply parsing share (#283) |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020); unwired, nothing calls it |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
+| `msg` | `cockpit-tui msg send` and `msg read` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. The binary still writes its
 own state: 0600 files (the board's state, agents.json, the accepted copy of the ask
-rules, #1508) and its own tmux options (`@cockpit_board_wake` in `push.rs`, a pane's
-basket in `basket.rs`).
+rules, #1508, the message store, #1575) and its own tmux options (`@cockpit_board_wake`
+in `push.rs`, a pane's basket in `basket.rs`).
 
 ### Push wakeups
 
@@ -3674,6 +3692,11 @@ pane id, or a second argument, with the usage on stderr only. The shell's one wa
 label is `label_ask` (`scripts/lib/label.sh`), which says `the pane` whenever the binary
 cannot answer: a gone pane, a missing binary, an older one with no `label`, or a hang past
 its bound. The shell builds no label of its own.
+
+**`cockpit-tui msg send`** (#1575) passes a message from one agent session to another, and
+**`cockpit-tui msg read`** prints it for the receiver:
+[Messages between sessions](states-and-hooks.md#messages-between-sessions) holds their rules,
+the store and the exit codes.
 
 ## The board as the review queue (#253)
 

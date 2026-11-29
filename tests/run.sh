@@ -1334,11 +1334,14 @@ echo "== prefix i, f and w open on the pane they were pressed in, not one an ear
 # live, so nothing complains, but the wrong one. A stub cockpit-tui logs each call.
 if need_tmux "popup source pane"; then :; else
 SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP $SPO"; SPD=$(mktmpd)
-# The board passes no pane to the binary, so for it the stub logs its caller's -p.
+# The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
+# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620).
+sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" = workdir ] && exit 1
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
+[ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
@@ -1392,10 +1395,12 @@ is "popup_sh: a ', a \\, a blank and a #{} reach the script whole under the stan
 # each call (the board's -p is its caller's, as in #494's block). A key's popup must reach it.
 if need_tmux "popups under a plain-words default-shell"; then :; else
 FW="cockpit-fw-$$"; FWO="cockpit-fwo-$$"; SOCKS="$SOCKS $FW $FWO"
+fw_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$FWD/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" = workdir ] && exit 1
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
+[ "\$1" = hook ] && { echo "$fw_abi"; exit 0; }
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
 printf '%s\\n' "\$*" >> "$FWD/log"
 [ "\$1" != branch ]
@@ -1690,6 +1695,78 @@ is "a name typed with quotes in it runs nothing and names nothing" "$nm_before|1
 "$TMUX_REAL" -L "$NMO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$NM" kill-server >/dev/null 2>&1
 unset -f nm_set nm_role nm_said nm_no nm_menu
+fi
+
+echo "== cockpit-tui msg send between the sessions of a private server (#1575) =="
+# The board binary on a private server, from panes that publish a session as the hooks do. Each run
+# names its pane by TMUX_PANE, as an agent's shell does, and keeps its store in the block's own
+# XDG_STATE_HOME. The unit tests in tui/src/msg.rs hold every rule that needs no tmux; these rows
+# hold the caller check through @cockpit_session, the receiver check over list-panes, and a read
+# of a sent message from the receiver's pane and from the sender's.
+if need_tmux "cockpit-tui msg"; then :; else
+MS=$(cd "$(mktmpd)" && pwd -P); MSS="cockpit-ms-$$"; SOCKS="$SOCKS $MSS"
+fresh_server -L "$MSS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$MS" 'exec sleep 300'
+ms_pane() {                   # a new window's pane id, in the block's folder
+    "$TMUX_REAL" -L "$MSS" new-window -d -P -F '#{pane_id}' -t t: -c "$MS" 'exec sleep 300'; }
+MSA=$("$TMUX_REAL" -L "$MSS" list-panes -t t -F '#{pane_id}'); MSB=$(ms_pane); MSN=$(ms_pane)
+MSU=$(ms_pane)
+"$TMUX_REAL" -L "$MSS" set -p -t "$MSA" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d
+"$TMUX_REAL" -L "$MSS" set -p -t "$MSB" @cockpit_session 7a1b2c3d-4e5f-4061-8273-94a5b6c7d8e9
+# upper case is not the form the hooks save (board::is_session_id, #1589): no session
+"$TMUX_REAL" -L "$MSS" set -p -t "$MSU" @cockpit_session 0C4F2E9A-7B1D-4E58-9A6B-1C2D3E4F5A6B
+MSHA=3f2a9c0d1e4b4a678c9d0e1f2a3b4c5d MSHB=7a1b2c3d4e5f4061827394a5b6c7d8e9
+sock_path "$MSS" MSSOCK
+printf 'hello from A\n' > "$MS/sum"; printf 'line one\n\tline two\n' > "$MS/body"
+ms() {                        # <pane> <args...> -> "<rc>|<stderr>", stdout in $MS/o; MS_TMUX: TMUX
+    local e rc
+    e=$(cd "$MS" && env XDG_STATE_HOME="$MS/state" TMUX="${MS_TMUX:-$MSSOCK,0,0}" TMUX_PANE="$1" \
+        timeout 20 "$COCKPIT_TUI_BIN" msg "${@:2}" </dev/null 2>&1 >"$MS/o"); rc=$?
+    printf '%s|%s' "$rc" "$e"
+}
+msday0=$(date -u +%F)
+ms1=$(ms "$MSA" send --session "$MSHA" "$MSHB" sum body); msid1=$(cat "$MS/o")
+ms2=$(ms "$MSA" send --session "$MSHA" "$MSHB" sum body); msid2=$(cat "$MS/o")
+msday1=$(date -u +%F)
+msnew=$([ "$msid1" != "$msid2" ] && printf '%s' "$msid1$msid2" | grep -cE '^[0-9a-f]{64}$')
+is "msg send from a pane that publishes its session prints a new 32-hex msg_id each time" \
+    "0||0||1" "$ms1|$ms2|$msnew"
+# The clock the binary reads: the envelope's day is the UTC day before or after the sends.
+msenv="$MS/state/tmux-cockpit/msg/$MSHB/$msid1.json"
+msts=$(cat "$msenv" 2>/dev/null); msts=${msts#*'"timestamp":"'}; msts=${msts:0:10}
+case $msts in "$msday0" | "$msday1") msts=today ;; esac
+is "msg send stores an envelope of mode 600 stamped with today's UTC date" "600|today" \
+    "$(stat -c '%a' "$msenv" 2>/dev/null || stat -f '%Lp' "$msenv" 2>/dev/null)|$msts"
+# A read prints the body as stored, every time, and only to the session it was sent to. The
+# final . keeps the body's last newline.
+msbody=$'0||line one\n\tline two\n.'
+is "msg read from the receiver's pane prints the body" "$msbody" \
+    "$(ms "$MSB" read --session "$MSHB" "$msid1")|$(cat "$MS/o"; printf .)"
+is "msg read of the same message a second time prints the body again" "$msbody" \
+    "$(ms "$MSB" read --session "$MSHB" "$msid1")|$(cat "$MS/o"; printf .)"
+is "msg read from another session's pane finds no message" \
+    "1|cockpit-tui: msg: no message $msid1 for session $MSHA|." \
+    "$(ms "$MSA" read --session "$MSHA" "$msid1")|$(cat "$MS/o"; printf .)"
+is "msg send refuses a --session that is not its pane's" \
+    "1|cockpit-tui: msg: --session is not the session of pane $MSA" \
+    "$(ms "$MSA" send --session "$MSHB" "$MSHA" sum body)"
+is "msg send refuses a pane that publishes no session" \
+    "1|cockpit-tui: msg: pane $MSN publishes no session in @cockpit_session" \
+    "$(ms "$MSN" send --session "$MSHA" "$MSHB" sum body)"
+is "msg send refuses a pane that publishes an upper-case session id: no session" \
+    "1|cockpit-tui: msg: pane $MSU publishes no session in @cockpit_session" \
+    "$(ms "$MSU" send --session 0c4f2e9a7b1d4e589a6b1c2d3e4f5a6b "$MSHB" sum body)"
+is "msg send refuses a receiver that no pane of the server publishes" \
+    "1|cockpit-tui: msg: no pane of this tmux server publishes the session given as <to>" \
+    "$(ms "$MSA" send --session "$MSHA" 00112233445566778899aabbccddeeff sum body)"
+# tmux answers a pane it does not hold with no pane id, exit 0
+is "msg send from a pane id the server does not hold is refused" \
+    "1|cockpit-tui: msg: pane %999 is not a pane of this tmux server" \
+    "$(ms %999 send --session "$MSHA" "$MSHB" sum body)"
+is "msg send says tmux failed when TMUX names a socket with no server" \
+    "1|cockpit-tui: msg: cannot read pane $MSA: tmux failed" \
+    "$(MS_TMUX="$MS/none,0,0" ms "$MSA" send --session "$MSHA" "$MSHB" sum body)"
+"$TMUX_REAL" -L "$MSS" kill-server >/dev/null 2>&1
+unset -f ms ms_pane
 fi
 
 echo "== the shipped config against a real agent pane =="
@@ -5678,6 +5755,10 @@ dshim cockpit-tui "cockpit-tui 0.4.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
+# 0.5.0 has no hook, whose --abi the load asks (#1620).
+dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
@@ -6954,6 +7035,55 @@ is "and no hint ran a #( ) from the folder's name" "" "$(find "$OH" -name pwned)
 unset -f oh_box oh_server oh_attach oh_load
 unset OH oh_n oh_s oh_c oh_f oh_p oh_arm oh_want oh_min oh_src
 fi
+
+echo "== cockpit-tui hook --abi is the scripts' HOOK_ABI, and a load names a binary without it (#1620) =="
+# The thin hook entries of epic #1618 will call `cockpit-tui hook --abi <N> <verb>` (step 2,
+# #1621). The two numbers are one rule held twice, so this pins them. A binary that meets the
+# version floor but has no `hook`, or is on another ABI, gets the stale hint at load.
+HA=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
+case $HA in
+    ''|0*|*[!0123456789]*) bad "scripts/lib/tui.sh's HOOK_ABI is a positive whole number" "a number" "[$HA]" ;;
+    *) ok "scripts/lib/tui.sh's HOOK_ABI is a positive whole number" ;;
+esac
+is "cockpit-tui hook --abi answers scripts/lib/tui.sh's HOOK_ABI" "$HA" "$("$COCKPIT_TUI_BIN" hook --abi)"
+is "hook with another ABI: status 3, nothing on stdout" "3:" \
+   "$("$COCKPIT_TUI_BIN" hook --abi "$((HA + 1))" running </dev/null 2>/dev/null; printf '%s:' "$?")"
+if need_tmux "the hook ABI load hint"; then :
+elif ! ( . "$DIR/scripts/lib/vnum.sh"
+         v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
+    skip_ "the hook ABI load hint (tmux below 3.8: the plugin loads nothing there)"
+else
+HK="cockpit-hk-$$"; SOCKS="$SOCKS $HK"; HKD=$(mktmpd)
+printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;;\n*) echo "cockpit-tui: unknown screen $1" >&2; exit 2 ;; esac\n' \
+    > "$HKD/nohook"
+printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;; hook) echo %s ;; esac\n' "$HA" > "$HKD/abi"
+printf '#!/bin/sh\ncase "$1" in --version) echo "cockpit-tui 9.9.9" ;; hook) echo %s ;; esac\n' "$((HA + 1))" \
+    > "$HKD/other"
+chmod +x "$HKD/nohook" "$HKD/abi" "$HKD/other"
+hk_load() {                   # <cockpit-tui>: the plugin loaded with it on a fresh server
+    COCKPIT_TUI_BIN=$1 COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$HK" -f /dev/null -- -d -s t -x 120 -y 30 -c "$HKD" 'exec sleep 300' &&
+        "$TMUX_REAL" -L "$HK" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+}
+hk_hint() { "$TMUX_REAL" -L "$HK" show -gqv @cockpit_load_hint; }
+hk_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+hk_load "$HKD/nohook"
+is "a load with a 9.9.9 binary that has no hook shows the stale hint" "tmux-cockpit: $hk_stale" \
+   "$(hk_hint)"
+hk_load "$HKD/other"
+is "a load with a binary on another hook ABI shows the stale hint" "tmux-cockpit: $hk_stale" \
+   "$(hk_hint)"
+hk_load "$HKD/abi"
+loaded_on "$HK" "a load with a binary on the scripts' hook ABI shows none" &&
+    is "a load with a binary on the scripts' hook ABI shows none" "" "$(hk_hint)"
+hk_load "$COCKPIT_TUI_BIN"
+loaded_on "$HK" "and neither does one with the binary built from this tree" &&
+    is "and neither does one with the binary built from this tree" "" "$(hk_hint)"
+"$TMUX_REAL" -L "$HK" kill-server >/dev/null 2>&1
+unset -f hk_load hk_hint
+unset HK HKD hk_stale
+fi
+unset HA
 
 echo "== a load hint at a server's first start reaches the first client once (#1216) =="
 # The cockpit-tui hints went through display-message alone. At a server's first start the
@@ -15872,26 +16002,26 @@ esac
 
 # Deleting the binary after a good install must reinstall it, not report a
 # marker left over from the install that worked.
-tf_release cockpit-tui-v0.5.0 0.5.0
-tfout=$(tf "$TFR" --version cockpit-tui-v0.5.0)
-is "a new version installs over the old one" "cockpit-tui 0.5.0" "$(tf_ver)"
+tf_release cockpit-tui-v0.6.0 0.6.0
+tfout=$(tf "$TFR" --version cockpit-tui-v0.6.0)
+is "a new version installs over the old one" "cockpit-tui 0.6.0" "$(tf_ver)"
 rm -f "$TFB"
-tfout=$(tf "$TFR" --version cockpit-tui-v0.5.0)
-is "and deleting the binary refetches it" "cockpit-tui 0.5.0" "$(tf_ver)"
+tfout=$(tf "$TFR" --version cockpit-tui-v0.6.0)
+is "and deleting the binary refetches it" "cockpit-tui 0.6.0" "$(tf_ver)"
 
 # The source fallback. The floor is READ from tui/Cargo.toml, never pinned
 # twice: Debian 13 ships rustc 1.85 against ratatui's 1.88, so this refusal is
 # the common case and it must not turn into a page of compiler errors.
 mkdir -p "$TF/plugin/tui"
 printf 'rust-version = "1.88"\n' > "$TF/plugin/tui/Cargo.toml"
-tf_release cockpit-tui-v0.6.0 - noasset
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.6.0); tfrc=$?
+tf_release cockpit-tui-v0.6.1 - noasset
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.6.1); tfrc=$?
 case "$tfout" in
     *"no binary for this platform"*) ok "a manifest without this platform is a settled answer" ;;
     *) bad "a manifest without this platform is a settled answer" \
             "no binary for this platform" "$tfout" ;;
 esac
-is "and it is remembered, so the next press does not re-ask" "cockpit-tui-v0.6.0" "$(tf_mark)"
+is "and it is remembered, so the next press does not re-ask" "cockpit-tui-v0.6.1" "$(tf_mark)"
 is "a rustc below the floor still exits 0" "0" "$tfrc"
 case "$tfout" in
     *"needs Rust >= 1.88"*"found 1.85.0"*) ok "and names the floor and the rustc it found" ;;
@@ -15902,12 +16032,12 @@ case "$tfout" in
     *CARGO_RAN*) bad "and never reaches the compiler" "no cargo invocation" "$tfout" ;;
     *) ok "and never reaches the compiler" ;;
 esac
-is "and leaves the working binary in place" "cockpit-tui 0.5.0" "$(tf_ver)"
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.6.0)
+is "and leaves the working binary in place" "cockpit-tui 0.6.0" "$(tf_ver)"
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.6.1)
 case "$tfout" in
     *"has no release build for"*) ok "the marker skips the download on the next press" ;;
     *) bad "the marker skips the download on the next press" \
-            "cockpit-tui-v0.6.0 has no release build for" "$tfout" ;;
+            "cockpit-tui-v0.6.1 has no release build for" "$tfout" ;;
 esac
 case "$tfout" in
     *"needs Rust >= 1.88"*) \
@@ -15993,7 +16123,7 @@ case "$tfout" in
     *) bad "and falls through to the source build" \
             "does not run here ... needs Rust >= 1.99" "$tfout" ;;
 esac
-is "and leaves the working binary in place" "cockpit-tui 0.5.0" "$(tf_ver)"
+is "and leaves the working binary in place" "cockpit-tui 0.6.0" "$(tf_ver)"
 
 # Releases list the Linux x86_64 asset alone (dist-workspace.toml). A Mac keeps its target,
 # so it is told there is none and goes to the source build, as Linux aarch64 does: never the
@@ -16053,14 +16183,14 @@ case "$tfout" in
             "cockpit-tui 0.9.0 already current" "$tfout" ;;
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
-# Unpinned with no binary, the fetch asks for the floor's release. v0.4.0 has none of the
-# screens the scripts call, so the floor is v0.5.0 (#457).
+# Unpinned with no binary, the fetch asks for the floor's release. v0.5.0 has no hook, whose
+# --abi the load asks (#1620), so the floor is v0.6.0.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
-tfl="unpinned with no binary, it asks for v0.5.0, the floor"
+tfl="unpinned with no binary, it asks for v0.6.0, the floor"
 case "$tfout" in
-    *"no release cockpit-tui-v0.5.0 ("*) ok "$tfl" ;;
-    *) bad "$tfl" "skip: no release cockpit-tui-v0.5.0 (...)" "$tfout" ;;
+    *"no release cockpit-tui-v0.6.0 ("*) ok "$tfl" ;;
+    *) bad "$tfl" "skip: no release cockpit-tui-v0.6.0 (...)" "$tfout" ;;
 esac
 mv "$TF/keep9" "$TFB"
 # @cockpit_tui_version below TUI_MIN would reinstall a binary the scripts refuse.
@@ -17271,13 +17401,16 @@ case "$(grep 'display-message -l tmux-cockpit: cockpit-tui' "$BD/argv" 2>/dev/nu
 esac
 "$TMUX_REAL" -L "$B" kill-server >/dev/null 2>&1
 
-# The version check: below TUI_MIN names tui-fetch; a current one says nothing.
+# The version check: below TUI_MIN names tui-fetch; a current one says nothing. A current one
+# also answers the scripts' hook ABI, as the binary built from this tree does (#1620).
 # Registered out here: bver runs in a $(…) subshell, which would drop its SOCKS.
 SOCKS="$SOCKS cockpit-bw7-0.0.1-$$ cockpit-bw7-99.0.0-$$"
+bw_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 bver() {                      # <version> -> the load's cockpit-tui message, if any
     local b="cockpit-bw7-$1-$$"
     bshim "$BD/s7" "$b" ""; rm -f "$BD/argv"
-    printf '#!/bin/sh\necho "cockpit-tui %s"\n' "$1" > "$BD/vtui"; chmod +x "$BD/vtui"
+    printf '#!/bin/sh\n[ "$1" = hook ] && { echo %s; exit 0; }\necho "cockpit-tui %s"\n' \
+        "$bw_abi" "$1" > "$BD/vtui"; chmod +x "$BD/vtui"
     COCKPIT_TUI_BIN="$BD/vtui" PATH="$BD/s7:$PATH" "$TMUX_REAL" -L "$b" -f /dev/null new-session \
         -d -s t 'sleep 300' >/dev/null 2>&1
     "$TMUX_REAL" -L "$b" run-shell "$(tq "$BD/p/cockpit.tmux")" >/dev/null 2>&1; bloaded "$b"
@@ -17293,6 +17426,7 @@ case "$bmsg" in
 esac
 is "a current binary loads without a word" "" "$(bver 99.0.0)"
 unset -f bver
+unset bw_abi
 
 # --- off, the parked window, and the opt-in fetch ------------------------------
 # "off" cannot leave w EMPTY: stock tmux binds it to choose-tree, and not

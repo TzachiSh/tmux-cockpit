@@ -737,3 +737,67 @@ by the 4 KB cap, or by a writer that died), not absolute, holds a control charac
 backslash, or names no directory. `#` is allowed: a directory may be named `x#y`, and
 `set-option -p` stores `#(...)` as written. tmux reads an argument's trailing `;` as a command
 separator, so a directory ending in `;` is passed as `\;`.
+
+## Messages between sessions
+
+`cockpit-tui msg send` passes a message from one agent session to another, and
+`cockpit-tui msg read` prints it for the receiver. No shared record holds its words (#1575, epic
+#1573). A session id here is the UUID in `@cockpit_session`, in the one form the hooks save
+(lower case, `board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every
+contract id is written. A pane whose value has another form publishes no session. The command
+runs in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a pane id, `%N`.
+
+`cockpit-tui msg send --session <id> <to> <summary-file> <body-file>` sends from the pane
+`$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` must be a session
+that a pane of the same server publishes. The summary is one line of UTF-8, a final newline
+allowed, not empty, at most 200 bytes, with no tab, control or bidi character. The summary and the
+body must be regular files. The send prints the new `msg_id` once the message is stored.
+
+`cockpit-tui msg read --session <id> <msg_id>` prints the body of message `<msg_id>` to `<id>`,
+which must be the session the pane `$TMUX_PANE` publishes. `<msg_id>` must be 16 to 64 lowercase
+hex. A read prints the body each time it is asked, and once the body is printed it leaves the
+empty marker `msg/<id>/read/<msg_id>`, which says the message was read at least once. The
+envelope must be a regular file, not a symbolic link, of at most 65536 bytes, and an
+agent-message version 2: the eight keys the schema requires and no other, and a payload with
+none but its own three. A key given twice counts once, with its last value, as serde_json reads
+it. Its `msg_id` must be `<msg_id>`, its `to` must be `<id>`, and its `body_ref` must be
+`<msg_id>.md`, the one body a send writes for it. So an envelope copied under another name, or
+one that names another message's body, is refused. The body must be a regular file in `refs/`,
+not a symbolic link.
+
+Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <reason>`. The line
+never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it
+passed as a session id. A path in the line has its control and bidi characters dropped. When
+tmux fails, that line says tmux failed, never that no session is there. A usage error exits 2. A
+send that cannot print its `msg_id` exits 1 too, and its line names the `msg_id` of the message
+it stored. A read writes its marker only after the body is printed. A read that cannot print the
+body exits 1 and leaves no marker, and one that cannot write the marker exits 1 after the body.
+
+The store is `tmux-cockpit` in the state folder: `$XDG_STATE_HOME/tmux-cockpit`, else
+`$HOME/.local/state/tmux-cockpit`. As in `store::xdg_dir` (#1508), a relative value is ignored,
+and with neither home an absolute path there is no store.
+
+- `refs/<msg_id>.txt` holds the summary line and `refs/<msg_id>.md` the body: refs, in the folder
+  and the shape `contracts/README.md` names.
+- `msg/<to>/<msg_id>.json` is the envelope, one line with the keys
+  `contracts/agent-message.schema.json` version 2 requires: ids and refs only.
+- `msg/<to>/read/<msg_id>` is the empty marker of a message `<to>` has read. Each message has
+  its own, since messages are read by id in any order.
+
+The store's own folders, `refs/`, `msg/`, `msg/<to>/` and `msg/<to>/read/`, are made 0700. One
+already there must be a folder of this user, not a symbolic link, with no group or other bits, or
+the command refuses and names it. A read makes none of them but `read/`, and a missing `msg/`,
+`msg/<to>/` or `refs/` means it finds no message. The root, `tmux-cockpit`, holds other files of
+the plugin too and keeps the mode it has; a missing one is made 0700, with any missing parent.
+Each file is created 0600, written beside its name as `.<name>.<pid>.new` and linked into place.
+A link never replaces a name, so a send whose `msg_id` is stored already is refused.
+
+The refs are linked before the envelope, so an envelope is linked only once its refs are in place.
+A send refused before it writes makes no folder. A send refused while it writes takes back the
+files it linked, and only those, and leaves the folders it made. A file it cannot take back stays,
+and its line names it: `<path> stays: <error>` for a ref linked before, and
+`cannot write <path>: <error>` for the file it was writing, with the error of the failed unlink.
+A write that fails in another step names its temp file or its folder, never the file. An envelope
+left so can name refs that were taken back, and a read of it whose body is gone refuses it: the
+message has no body in refs/. A send killed while it writes, by a signal or a crash, can leave
+refs that no envelope names and a `.<name>.<pid>.new` temp file.

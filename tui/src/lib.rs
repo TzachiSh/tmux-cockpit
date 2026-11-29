@@ -11,6 +11,7 @@ pub mod chrome;
 pub mod data;
 pub mod fleet;
 pub mod highlight;
+pub mod hook;
 pub mod info;
 pub mod mdview;
 pub mod panel;
@@ -29,3 +30,5 @@ pub mod files;
 pub mod store;
 // the open AskUserQuestion read whole (#1504), epic #1500
 pub mod ask;
+// one agent session's message to another (#1575), epic #1573
+pub mod msg;
