@@ -2428,8 +2428,15 @@ fn panel_app(c: &Case, path: &str, explore: bool, source: Source) -> App {
 /// The fixtures the `explore:` cases name, copied to a fresh temp dir of the
 /// rig's own, so a model reading around finds nothing of this repo's; the files
 /// of each case's refs (#365 child 5), which the basket needs to exist; and each
-/// Explain case's empty repo (#1644).
+/// Explain case's empty repo (#1644). An Explain case whose path has a `..`
+/// folder is refused before anything is made (#1652): its folder repeats the
+/// path's folders, so a `..` would climb out of it. The error names the case,
+/// never the path.
 fn stage(cases: &[Case]) -> Result<Option<PathBuf>, String> {
+    let climbs = |c: &&Case| c.flow == CaseFlow::Explain && Path::new(&c.path).components().any(|p| p == Component::ParentDir);
+    if let Some(c) = cases.iter().find(climbs) {
+        return Err(format!("case {}: its path has a .. folder; refused", c.id));
+    }
     let names: Vec<&str> = cases.iter().filter_map(|c| c.explore.as_deref()).collect();
     let explain = cases.iter().any(|c| c.flow == CaseFlow::Explain);
     if names.is_empty() && !explain && cases.iter().all(|c| c.refs.is_empty()) {
@@ -2528,13 +2535,21 @@ fn ref_kind(e: &RefError) -> String {
 }
 
 /// The pane's folder for case `c`: its fixture copy when it explores; for an
-/// Explain case (#1644) or a case with refs, a folder of its own under the stage,
-/// named as its window's path ends, so the refs are files and an Explain case
-/// reads nothing of the runner's; else the window's path as written.
+/// Explain case, a folder of its own under the stage that ends in its window's
+/// path, each of the path's folder names in order (#1652), so the work folder its
+/// request names keeps the path's form and the call reads nothing of the runner's
+/// (#1644); for a case with refs, a folder of its own under the stage, named as
+/// its window's path ends, so the refs are files; else the window's path as written.
 fn pane_path(c: &Case, staged: Option<&Path>) -> String {
     match (&c.explore, staged) {
         (Some(f), Some(d)) => d.join(f).display().to_string(),
-        (None, Some(d)) if c.flow == CaseFlow::Explain || !c.refs.is_empty() => {
+        (None, Some(d)) if c.flow == CaseFlow::Explain => {
+            let mut dir = d.join(format!("case-{}", c.id));
+            // stage() refused a `..`; the root and a `.` name no folder
+            dir.extend(Path::new(&c.path).components().filter(|p| matches!(p, Component::Normal(_))));
+            dir.display().to_string()
+        }
+        (None, Some(d)) if !c.refs.is_empty() => {
             let name = Path::new(&c.path)
                 .file_name()
                 .map_or("pane".into(), |n| n.to_string_lossy().into_owned());
@@ -4736,8 +4751,8 @@ mod tests {
     }
 
     /// #1644: an Explain case runs in a folder the rig stages, never its window's
-    /// path: an empty git repo named as the path's last folder and its own toplevel,
-    /// so a call that reads the pane's repo could reach nothing else.
+    /// path: an empty git repo whose path ends in the window's path (#1652) and its
+    /// own toplevel, so a call that reads the pane's repo could reach nothing else.
     #[test]
     fn an_explain_case_reads_a_staged_empty_repo_never_its_path() {
         let cases = parse_cases(EXPLAIN).unwrap();
@@ -4745,7 +4760,7 @@ mod tests {
         let path = pane_path(&cases[0], Some(&d.0));
         assert!(Path::new(&path).starts_with(&d.0), "not under the stage: {path}");
         assert_ne!(path, cases[0].path, "the case's own path");
-        assert!(path.ends_with("/case-xp-menu/u"), "{path}");
+        assert!(path.ends_with("/case-xp-menu/home/u"), "{path}");
         let names: Vec<String> = std::fs::read_dir(&path)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -4753,6 +4768,42 @@ mod tests {
         assert_eq!(names, [".git"], "not an empty repo: {path}");
         let top = cockpit_tui::panel::capture::toplevel(&path, Duration::from_secs(10)).map(PathBuf::from);
         assert_eq!(top, std::fs::canonicalize(&path).ok(), "not its own toplevel: {path}");
+    }
+
+    /// #1652: the work folder an Explain case's request names ends in its window's
+    /// whole path, home and all, so it keeps that path's form; and the call reads
+    /// only that staged repo, under the stage.
+    #[test]
+    fn an_explain_case_keeps_its_paths_form_and_reads_only_its_stage() {
+        pinned_config();
+        let cases = parse_cases(&EXPLAIN.replace(" · /home/u\n", " · /home/u/src/shop\n")).unwrap();
+        assert_eq!(cases[0].path, "/home/u/src/shop");
+        let d = Gone(stage(&cases).unwrap().expect("an Explain case stages a folder"));
+        let c = &cases[0];
+        let (_, prompt, profile, ..) = panel_call(c, &pane_path(c, Some(&d.0)), false, Source::Session);
+        let line = prompt
+            .lines()
+            .find(|l| l.starts_with("work folder: "))
+            .unwrap_or_else(|| panic!("no work folder: {prompt}"));
+        let at = format!("work folder: {}/case-xp-menu/", d.0.display());
+        assert!(line.starts_with(&at), "not under the stage: {line}");
+        assert!(line.ends_with("/case-xp-menu/home/u/src/shop (session)"), "{line}");
+        let root = std::fs::canonicalize(&d.0).unwrap();
+        assert!(!profile.read_dirs.is_empty(), "the call reads no folder");
+        for r in &profile.read_dirs {
+            assert!(r.starts_with(&root), "read outside the stage: {}", r.display());
+        }
+    }
+
+    /// #1652: an Explain case whose path has a `..` folder is refused before
+    /// anything is staged, as its folder could climb out of the stage; the error
+    /// names the case, never its path, which is case text when held out.
+    #[test]
+    fn an_explain_case_whose_path_climbs_is_refused() {
+        let cases = parse_cases(&EXPLAIN.replace(" · /home/u\n", " · /home/u/../zq-v\n")).unwrap();
+        assert_eq!(cases[0].path, "/home/u/../zq-v");
+        let err = stage(&cases).map(|d| d.map(Gone)).err().expect("a path with .. is refused");
+        assert_eq!(err, "case xp-menu: its path has a .. folder; refused");
     }
 
     #[test]
@@ -8438,7 +8489,7 @@ esac
 
         /// #1644: a run hands an Explain case's call a folder it staged, never the
         /// case's path: the work folder its request names, which the stand-in echoes
-        /// into the row, is under the rig's temp dir and named as the path's last folder.
+        /// into the row, is under the rig's temp dir and ends in the path (#1652).
         #[test]
         fn a_rig_runs_an_explain_case_in_its_staged_folder() {
             let (code, out, err, rows) = rig_run_with("xp-staged", EXPLAIN, ECHO_ALL, &[]);
@@ -8451,7 +8502,7 @@ esac
                 .unwrap_or_else(|| panic!("no work folder: {rows}"));
             let staged = format!("work folder: {}/panel-eval-fixtures-", std::env::temp_dir().display());
             assert!(line.starts_with(&staged), "not under the rig's stage: {line}");
-            assert!(line.ends_with("/case-xp-menu/u (session)"), "{line}");
+            assert!(line.ends_with("/case-xp-menu/home/u (session)"), "{line}");
         }
 
         /// A stand-in claude whose json events read `a.rs` in the folder its
@@ -8474,7 +8525,7 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             let path = read[0][0].as_str().unwrap_or_else(|| panic!("no files read: {rows}"));
             let tmp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
             let staged = format!("{}/panel-eval-fixtures-", tmp.display());
-            assert!(path.starts_with(&staged) && path.ends_with("/case-xp-menu/u/a.rs"), "{path}");
+            assert!(path.starts_with(&staged) && path.ends_with("/case-xp-menu/home/u/a.rs"), "{path}");
             assert_eq!(fields(&rows, "reads"), [json!([format!("Read {path}")])], "{rows}");
         }
 
