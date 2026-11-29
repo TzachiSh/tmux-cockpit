@@ -55,7 +55,8 @@
 //! evals/explain-changes/holdout-blind.txt (#1638), all held out, which a run
 //! reads one at a time with `--cases`. An Explain case's `--- changes` section is the
 //! what-changed list its App carries (#1613), and its row says whether the answer
-//! cites only that list.
+//! cites only that list. Every Explain row names the W8 template's sections its
+//! answer holds, in reply order, and the summary gives each one's share (#935).
 //!
 //! Each call is hermetic by default (#598): `claude --setting-sources ""`, so
 //! no user, project or local settings load, and with them no CLAUDE.md, no
@@ -92,6 +93,8 @@ mod judge;
 mod overlap;
 #[path = "panel_eval/purpose.rs"]
 mod purpose;
+#[path = "panel_eval/sections.rs"]
+mod sections;
 // the test binaries' own helpers, loaded whole rather than copied, so this one
 // takes the same fixed environment and canary row they do (#1088)
 #[cfg(test)]
@@ -1048,6 +1051,12 @@ struct Grade {
     /// For an Explain answer whose case lists what changed (#1613): whether it
     /// cites only listed items, one of [`GROUNDING`].
     grounding: Option<&'static str>,
+    /// For an Explain answer (#935 W8): the template's sections it holds, in reply
+    /// order ([`sections::found`]).
+    sections: Option<Vec<&'static str>>,
+    /// For an Explain answer with an Options block: whether it has the template's
+    /// shape ([`sections::options_shape`]).
+    options_shape: Option<bool>,
     pass: bool,
 }
 
@@ -1159,6 +1168,8 @@ fn grade(c: &Case, raw: &str) -> Grade {
         g.ready = Some(ready.is_some());
         g.ready_wrong = c.agent_prompt.is_some_and(|want| want != ready.is_some());
         g.mermaid = Some(mermaid_draws(answer));
+        g.sections = Some(sections::found(answer, ready.is_some()));
+        g.options_shape = sections::options_shape(answer);
         // the answer as shown, its `<prompt>` included, against the case's list only
         g.grounding = c.changes.as_ref().map(|l| grounding(&text, &l.items));
     }
@@ -1502,7 +1513,7 @@ fn show_case<T>(held: bool, full: impl FnOnce() -> T, blind: impl FnOnce() -> T)
 /// The `--out` fields a held-out case's row keeps (#792): none holds its
 /// phrases. Every other field, one added later included, is null on that row:
 /// the reply holds a passing case's must phrases, and the reads its searches.
-const HELD_FIELDS: [&str; 32] = [
+const HELD_FIELDS: [&str; 35] = [
     "id",
     "expect",
     "run",
@@ -1540,6 +1551,10 @@ const HELD_FIELDS: [&str; 32] = [
     "mermaid",
     // #1613: one of the three words of [`GROUNDING`], never a sha or #N it cites
     "grounding",
+    // #935 W8: names of [`sections::NAMES`] and booleans, never the reply's text
+    "sections_found",
+    "sections_in_order",
+    "options_shape",
 ];
 
 /// Why a `--show-holdout` run refuses to start, and the fix.
@@ -1735,6 +1750,10 @@ impl Ended<'_> {
             row["ready_wrong"] = g.map(|g| g.ready_wrong).into();
             row["lead_missing"] = g.map(|g| g.lead_missing.clone()).into();
             row["mermaid"] = g.and_then(|g| g.mermaid).into();
+            let found = g.and_then(|g| g.sections.clone());
+            row["sections_in_order"] = found.as_deref().map(sections::in_order).into();
+            row["sections_found"] = found.into();
+            row["options_shape"] = g.and_then(|g| g.options_shape).into();
             // only a case that lists what changed is measured on it: the rest stay as they were (#1613)
             if c.changes.is_some() {
                 row["grounding"] = g.and_then(|g| g.grounding).into();
@@ -3288,6 +3307,39 @@ fn share_line(done: &[(usize, u128, Option<Grade>)], words: &[&str], pick: fn(&G
     Some(words.iter().map(share).collect::<Vec<_>>().join("  "))
 }
 
+/// The summary's `sections` line (#935 W8): each template section's share of the
+/// Explain answers, the share in order, and the share of Options blocks of the
+/// template's shape, then the answers and the asking replies; `None` for a run with
+/// no Explain answer, whose summary is as before.
+fn sections_line(cases: &[Case], done: &[(usize, u128, Option<Grade>)]) -> Option<String> {
+    let graded = || {
+        done.iter()
+            .filter(|(ci, ..)| cases[*ci].flow == CaseFlow::Explain)
+            .filter_map(|(_, _, g)| g.as_ref())
+    };
+    let found: Vec<&[&str]> = graded().filter_map(|g| g.sections.as_deref()).collect();
+    if found.is_empty() {
+        return None;
+    }
+    let n = found.len();
+    let share = |k: usize| pct(Of(k, n));
+    let mut parts: Vec<String> = sections::NAMES
+        .iter()
+        .map(|s| format!("{s} {}", share(found.iter().filter(|f| f.contains(s)).count())))
+        .collect();
+    parts.push(format!(
+        "in order {}",
+        share(found.iter().filter(|f| sections::in_order(f)).count())
+    ));
+    let shapes: Vec<bool> = graded().filter_map(|g| g.options_shape).collect();
+    parts.push(format!(
+        "options shape {}",
+        pct(Of(shapes.iter().filter(|&&s| s).count(), shapes.len()))
+    ));
+    parts.push(format!("({n} answers, {} asked)", graded().filter(|g| g.asked).count()));
+    Some(parts.join("  "))
+}
+
 fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64], o: &Opts) {
     let t = tally(cases, done);
     println!();
@@ -3328,6 +3380,9 @@ fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64]
     }
     if let Some(l) = share_line(done, &GROUNDING, |g| g.grounding) {
         println!("grounding       {l}");
+    }
+    if let Some(l) = sections_line(cases, done) {
+        println!("sections        {l}");
     }
     if t.refused > 0 {
         println!("refused/cut off {}", t.refused);
