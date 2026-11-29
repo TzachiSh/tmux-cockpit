@@ -246,25 +246,31 @@ pub fn judge_all(claude: &str, model: &str, inputs: &[Input], jobs: usize, root:
             })
             .collect();
     }
+    each(inputs.len(), jobs, |i| {
+        judge_one(claude, model, &inputs[i], &system, &root.join(format!("j{i}")))
+    })
+}
+
+/// `f(0)` to `f(n - 1)`, `jobs` at a time on scoped threads: the one loop every
+/// judge question runs its calls through. Results in index order.
+pub fn each<T: Send>(n: usize, jobs: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let out = std::sync::Mutex::new(vec![None; inputs.len()]);
+    let out = std::sync::Mutex::new((0..n).map(|_| None).collect::<Vec<Option<T>>>());
     std::thread::scope(|s| {
         for _ in 0..jobs.max(1) {
             s.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(inp) = inputs.get(i) else { break };
-                    let j = judge_one(claude, model, inp, &system, &root.join(format!("j{i}")));
-                    out.lock().unwrap()[i] = Some(j);
+                    if i >= n {
+                        break;
+                    }
+                    let r = f(i);
+                    out.lock().unwrap()[i] = Some(r);
                 }
             });
         }
     });
-    out.into_inner()
-        .unwrap()
-        .into_iter()
-        .map(|j| j.expect("every input judged"))
-        .collect()
+    out.into_inner().unwrap().into_iter().map(|r| r.expect("every index run")).collect()
 }
 
 fn judge_one(claude: &str, model: &str, i: &Input, system: &Path, cwd: &Path) -> Judged {
