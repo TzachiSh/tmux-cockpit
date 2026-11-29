@@ -1451,7 +1451,7 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
 /// when that job's own command is no ssh, as it moved on between the two reads.
 fn fg_argv(pane_pid: &str) -> Option<Vec<String>> {
     let stat = crate::board::read_small(std::path::Path::new(&format!("/proc/{pane_pid}/stat")), 4096).ok()?;
-    let fg = transcript::stat_field(&stat, 5)?;
+    let fg = agents::stat_field(&stat, 5).filter(|t| agents::all_digits(t))?;
     let cmdline = crate::board::read_small(std::path::Path::new(&format!("/proc/{fg}/cmdline")), 1 << 20).ok()?;
     let argv: Vec<String> = cmdline.split_terminator('\0').map(String::from).collect();
     (cmd_base(argv.first()?) == "ssh").then_some(argv)
