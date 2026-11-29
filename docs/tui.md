@@ -389,9 +389,10 @@ A case needs `kind`, `window`, `expect` and a `--- request` section. The keys:
 - `window`: the pane's window as its name, command and path, in that order and
   split by ` · ` (a space, a middle dot, a space). The command is not empty. The
   path is the pane's folder, which a case with `explore` or refs swaps for a
-  folder the rig stages. Every Explain case runs in a staged empty git repo
-  whose path ends in the case's path, never the path itself (#1644, #1652). The
-  run refuses an Explain case whose path has a `..` folder.
+  folder the rig stages. Every Explain case runs in a staged git repo whose path
+  ends in the case's path, never the path itself (#1644, #1652), and which holds
+  its fixture's files, or nothing without one. The run refuses an Explain case
+  whose path has a `..` folder.
 - `expect`: `ask`, `write` or `either`, as above.
 - `must` and `must_not`: `;` separated groups of `|` terms, which read as above.
   A `must_not` term does not count when a negation comes shortly before it in its
@@ -402,14 +403,17 @@ A case needs `kind`, `window`, `expect` and a `--- request` section. The keys:
 - `holdout`: `yes` or `no`, the default, with the rules below.
 - `flow`: `write` or `explain`, the Explain cases below.
 - `note`: any text, which nothing reads.
+- `explore`: one folder name, a fixture the rig copies. A write case's is under
+  `tui/evals/panel/fixtures/`. A temp copy of it is the pane's folder, and the
+  call reads it before it writes (`--no-explore` sends a text call; the flag
+  covers write cases only, and an Explain case reads its staged repo either way,
+  #1647). An Explain case's is under `tui/evals/explain/fixtures/`, which has the
+  held-out files' readers since a fixture gives its case away, and its files are
+  copied into the case's staged repo (#1646).
 - Write only. `out` is the output type the Compose box is set to, one of `auto`
   (the default), `prompt`, `steps`, `command`, `text`, `format` and `hint`.
   `out_is` is the type a reply that is not a question has to be, one of those
-  but `auto`, and a case that expects `ask` takes none. `explore` is one folder
-  name under `tui/evals/panel/fixtures/`. A temp copy of it is the pane's folder,
-  and the call reads it before it writes (`--no-explore` sends a text call; the
-  flag covers write cases only, and an Explain case reads its staged repo either
-  way, #1647).
+  but `auto`, and a case that expects `ask` takes none.
 - Explain only. `lead` and `agent_prompt`, below, and a case that expects `ask`
   takes neither.
 
@@ -438,7 +442,9 @@ Explain's model route (haiku). The work folder its request names is that staged
 repo, not the window's path but one that ends in it, and the call reads that repo as the panel's
 Explain reads the pane's (#1647), so its row keeps `files_read` and `reads` as
 an exploring write's does. A case without the key is a write, so every write
-case, row and line is as it was. An Explain case may give a `--- agent` section
+case, row and line is as it was. An Explain case may name a fixture with
+`explore` (#1646), copied into its staged repo, and without one the repo stays
+empty. An Explain case may give a `--- agent` section
 of `state:`, `model:`, `doing:` and `asked:` lines, each at most once, the state
 a word the board writes (`needs-input`, `error`, `running` or `done`); they are
 the board's facts the `<agent>` part sends, so the section needs a Claude Code
