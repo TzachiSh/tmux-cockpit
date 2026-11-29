@@ -1548,3 +1548,107 @@ fn names_and_labels_at_the_prompts_cap_draw_whole_in_wide_characters_too() {
         assert!(!out.iter().any(|l| l.contains(UNI.ellipsis)), "{row}: {out:?}");
     }
 }
+
+// ------------------------------------------- the Explain prompt's answer template (#935)
+
+/// The headings of the answer template as a reply writes them. The first three stand alone on their
+/// line; `Pick:` and `Switch if:` open theirs.
+const HEADINGS: [&str; 5] = ["Status:", "What changed:", "Options:", "Pick:", "Switch if:"];
+
+/// The prompt's numbered template lines, `1. ` on, in the order they appear.
+fn template_lines() -> Vec<&'static str> {
+    EXPLAIN
+        .lines()
+        .filter(|l| l.as_bytes().first().is_some_and(u8::is_ascii_digit) && l[1..].starts_with(". "))
+        .collect()
+}
+
+/// The template's parts in order, each heading quoted as a reply writes it, and when each part goes in.
+#[test]
+fn the_explain_prompt_teaches_its_answer_template_in_order() {
+    let parts = template_lines();
+    let part = |n: usize| parts.get(n - 1).copied().unwrap_or("");
+    let intro = EXPLAIN.lines().find(|l| l.contains("this template")).unwrap_or("");
+    let quoted = |l: &str, hs: &[&str]| hs.iter().all(|h| l.contains(&format!("\"{h}\"")));
+    let checks = [
+        (
+            "six parts, numbered in order",
+            parts.len() == 6 && parts.iter().enumerate().all(|(i, l)| l.starts_with(&format!("{}. ", i + 1))),
+        ),
+        (
+            "headings in English as shown, alone on a line",
+            intro.contains("in English exactly as shown") && intro.contains("alone on its line"),
+        ),
+        ("a blank line between parts", intro.contains("blank line")),
+        (
+            "1: the answer, always",
+            part(1).contains("exact text to type or key to tap") && part(1).contains("Always"),
+        ),
+        (
+            "2: Status when the question is about the screen",
+            quoted(part(2), &["Status:"]) && part(2).contains("screen or the session"),
+        ),
+        (
+            "3: the flow for a hand-off",
+            part(3).contains("flow") && part(3).contains("hand-off"),
+        ),
+        (
+            "4: What changed from <changes>, adding nothing",
+            quoted(part(4), &["What changed:"]) && part(4).contains("<changes>") && part(4).contains("never add"),
+        ),
+        ("5: Options, Pick and Switch if", quoted(part(5), &HEADINGS[2..])),
+        ("6: the <prompt> last", part(6).contains("<prompt>") && part(6).contains("last")),
+        (
+            "a plain answer has no headings",
+            EXPLAIN.lines().any(|l| l.contains("plain answer") && l.contains("no headings")),
+        ),
+    ];
+    let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
+    assert!(failed.is_empty(), "failed: {failed:?}\n{parts:?}");
+}
+
+/// The reply of the prompt's example whose text holds `marker`.
+fn example_reply(marker: &str) -> &'static str {
+    EXPLAIN
+        .split("<example>")
+        .find(|e| e.contains(marker))
+        .and_then(|e| e.split_once("<reply>"))
+        .and_then(|(_, r)| r.split_once("</reply>"))
+        .map_or("", |(r, _)| r)
+}
+
+/// The template headings a reply holds, in order.
+fn headings(reply: &str) -> Vec<&'static str> {
+    let opens = |l: &str, h: &str| l == h || (matches!(h, "Pick:" | "Switch if:") && l.starts_with(&format!("{h} ")));
+    reply.lines().filter_map(|l| HEADINGS.into_iter().find(|h| opens(l, h))).collect()
+}
+
+/// The examples show the template: a full one, a short one, and a plain answer with no headings.
+#[test]
+fn the_explain_prompts_examples_follow_its_template() {
+    let pytest = example_reply("Ran pytest");
+    let menu = example_reply("make this edit to config.py");
+    let plain = example_reply("how much is 15% of 240");
+    let before = |a: &str, b: &str| matches!((pytest.find(a), pytest.find(b)), (Some(x), Some(y)) if x < y);
+    let checks = [
+        (
+            "the pytest reply: Status, Options, Pick and Switch if, in order",
+            headings(pytest) == ["Status:", "Options:", "Pick:", "Switch if:"],
+        ),
+        (
+            "the pytest reply: a blank line before each part",
+            pytest.contains("\n\nStatus:\n") && pytest.contains("\n\nOptions:\n"),
+        ),
+        (
+            "the pytest reply: the <prompt> last",
+            before("Switch if:", "<prompt>") && pytest.ends_with("</prompt>"),
+        ),
+        (
+            "the menu reply: Status alone",
+            headings(menu) == ["Status:"] && menu.contains("\n\nStatus:\n"),
+        ),
+        ("the plain reply: no headings", !plain.is_empty() && headings(plain).is_empty()),
+    ];
+    let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
+    assert!(failed.is_empty(), "failed: {failed:?}\npytest: {pytest:?}\nmenu: {menu:?}");
+}
