@@ -5873,6 +5873,9 @@ is "merged hooks are an ok row"             "1" "$(dcrow "$dcout" "ok hooks")"
 # failed in CI over a missing client would be ignored everywhere else.
 is "no client means truecolor skips"        "1" "$(dcrow "$dcout" "skip truecolor")"
 is "no server means popup-border skips"     "1" "$(dcrow "$dcout" "skip popup-border")"
+# Both popup-border skips share the mark, so these two read the found column (#1248).
+dcpb() { printf '%s\n' "$1" | grep -cE "^\[ skip \] popup-border +$2"; }
+is "and its found column says no server"    "1" "$(dcpb "$dcout" 'no tmux server')"
 is "the suite's cockpit-tui is an ok row"   "1" "$(dcrow "$dcout" "ok cockpit-tui")"
 dctv=$(tmux -V 2>/dev/null); dctv=${dctv#tmux }
 if ! vnum_ge "$dctv" 3.8; then
@@ -5914,6 +5917,16 @@ for r in next-3.7:fail next-3.8:ok master:ok 3.7:fail v3.7:fail 3.8:ok; do
     dcout=$(dc "$DC/nexttmux:$DBIN:$DSH:$DNO")
     is "tmux $tv: the doctor marks the tmux row ${r#*:}" "1" "$(dcrow "$dcout" "${r#*:} tmux")"
 done
+# tmux master has no popup-border-lines (34cd5da4, #1248): its server answers show -q with
+# nothing and exits 0, where no server fails the call.
+mkdir -p "$DC/nopopup"
+printf '%s\n' '#!/bin/sh' 'case "$*" in' '    -V) echo "tmux next-3.9" ;;' \
+    '    "show -gqv popup-border-lines") ;;' '    *) exit 1 ;;' 'esac' > "$DC/nopopup/tmux"
+chmod +x "$DC/nopopup/tmux"
+dcout=$(dc "$DC/nopopup:$DBIN:$DSH:$DNO")
+is "a server without popup-border-lines skips the row" "1" "$(dcrow "$dcout" "skip popup-border")"
+is "and its found column names the option, not no server" "1" \
+   "$(dcpb "$dcout" 'no popup-border-lines')"
 # tmux loads both files, so the run-shell line in either one wires the box.
 mkdir -p "$DH/.config/tmux"; printf 'set -g @unrelated 1\n' > "$DH/.config/tmux/tmux.conf"
 dcout=$(dc "$DCP")
