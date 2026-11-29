@@ -9259,6 +9259,138 @@ esac
             let want = "\ngrounding       none 25% (1/4)  grounded 25% (1/4)  ungrounded 50% (2/4)\n";
             assert!(out.contains(want), "{out}");
         }
+
+        // ------------------------------------------- #935 W8: the template's sections
+
+        /// An Explain answer with each of the template's six sections, in its order.
+        const FULL: &str = "Tap 2 to keep it.\n\nStatus:\nThe agent asked to edit kq-file and waits for your pick.\n\n\
+            ```mermaid\nsequenceDiagram\nU->>A: edit kq-file\nNote over U: NEED FROM YOU: tap 2\n```\n\n\
+            What changed:\nabc1234 dropped the old flag.\n\nOptions:\n- Tap 1: allow the edit.\n- Tap 2: keep the file.\n\
+            Pick: 2, since the edit is not needed.\nSwitch if: you want the new flag.\n<prompt>Keep kq-file as it is.</prompt>";
+
+        /// Explain answers and the sections each holds, in reply order.
+        fn section_replies() -> [(&'static str, Vec<&'static str>); 7] {
+            [
+                (FULL, vec!["lead", "status", "flow", "changes", "options", "prompt"]),
+                // markdown marks around a heading, and text after its colon
+                (
+                    "Tap 2.\n**Status:** idle\n## What changed:\nabc1234",
+                    vec!["lead", "status", "changes"],
+                ),
+                // a plain answer: the lead alone, of any length
+                ("36.\nIt is 0.15 times 240.\nNo more.\nDone.", vec!["lead"]),
+                // a heading's word inside a line is no heading
+                ("The Status: line says idle.\nTap 2.", vec!["lead"]),
+                // three lines before the first heading are no lead
+                ("One.\nTwo.\nThree.\nStatus:\nidle", vec!["status"]),
+                // a fence's own lines are not the lead's
+                ("```\ngit push\n```\nStatus:\nidle", vec!["lead", "status"]),
+                // a heading's word in a fence that is not a flow is no heading
+                ("Tap 2.\n```sh\nStatus: 200\n```", vec!["lead"]),
+            ]
+        }
+
+        /// #935 W8: an Explain row names the template's sections its answer holds, in
+        /// reply order, and a write row has no such field.
+        #[test]
+        fn an_explain_row_names_the_template_sections_it_holds() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            for (reply, want) in section_replies() {
+                let row = row_of(&ended(&cases, "xp-tune", reply));
+                assert_eq!(row["sections_found"], json!(want), "{reply:?}: {row}");
+            }
+            let write = parse_cases(ONE).unwrap();
+            let row = row_of(&ended(&write, "crash", FULL));
+            for k in ["sections_found", "sections_in_order", "options_shape"] {
+                assert_eq!(row.get(k), None, "{k}: {row}");
+            }
+        }
+
+        /// #935 W8: the sections come in the template's order, each once: lead
+        /// first, the prompt last.
+        #[test]
+        fn an_explain_row_says_whether_its_sections_are_in_order() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            let rows = [
+                (FULL, true),
+                ("Status:\nidle\n<prompt>Go on.</prompt>", true),
+                ("Tap 2.\nOptions:\n- a\n- b\nPick: a\nSwitch if: b\nStatus:\nidle", false),
+                ("Tap 2.\nStatus:\nidle\nStatus:\nbusy", false),
+            ];
+            for (reply, want) in rows {
+                let row = row_of(&ended(&cases, "xp-tune", reply));
+                assert_eq!(row["sections_in_order"], json!(want), "{reply:?}: {row}");
+            }
+        }
+
+        /// #935 W8: an Options block has 2 or 3 "- " lines, then a Pick: line, then a
+        /// Switch if: line; an answer with no Options block has no shape.
+        #[test]
+        fn an_explain_row_says_whether_its_options_have_the_template_shape() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            let opts = |lines: &str| format!("Tap 2.\nOptions:\n{lines}");
+            let rows = [
+                (FULL.to_string(), json!(true)),
+                (opts("- a\n- b\n- c\n**Pick:** b\n**Switch if:** c"), json!(true)),
+                (opts("- a\nPick: a\nSwitch if: b"), json!(false)),
+                (opts("- a\n- b\n- c\n- d\nPick: a\nSwitch if: b"), json!(false)),
+                (opts("- a\n- b\nSwitch if: b"), json!(false)),
+                (opts("- a\n- b\nPick: a"), json!(false)),
+                ("Tap 2.".to_string(), Value::Null),
+            ];
+            for (reply, want) in rows {
+                let row = row_of(&ended(&cases, "xp-tune", &reply));
+                assert_eq!(row["options_shape"], want, "{reply:?}: {row}");
+            }
+        }
+
+        /// #935 W8: a held-out row keeps the three fields, the tune row's: section
+        /// names and booleans hold no case text.
+        #[test]
+        fn a_held_out_explain_row_keeps_its_sections() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            for (reply, _) in section_replies() {
+                let tune = row_of(&ended(&cases, "xp-tune", reply));
+                let held = row_of(&ended(&cases, "xp-held", reply));
+                for k in ["sections_found", "sections_in_order"] {
+                    assert!(!held[k].is_null(), "{k}: {reply:?}: {held}");
+                }
+                for k in ["sections_found", "sections_in_order", "options_shape"] {
+                    assert_eq!(held[k], tune[k], "{k}: {reply:?}: {held}");
+                }
+            }
+        }
+
+        /// #935 W8: a run's summary gives each section's share of the Explain answers,
+        /// the share in order, and the share of Options blocks of the template's shape;
+        /// an asking reply is counted apart.
+        #[test]
+        fn a_run_summary_gives_each_sections_share() {
+            let bad = "Tap 2.\nOptions:\n- a\nPick: a\nSwitch if: b\nStatus:\nidle";
+            let ask = "<question>Which file?</question><option>kq-file</option><option>kq-other</option>";
+            let answers = [("zs-full", FULL), ("zs-plain", "36."), ("zs-bad", bad), ("zs-ask", ask)];
+            let arms: String = answers
+                .iter()
+                .map(|(w, a)| format!("*{w}*) cat <<'ZQEOF'\n{a}\nZQEOF\n;;\n"))
+                .collect();
+            let claude = format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\ncase \"$(cat)\" in\n{arms}esac\n");
+            let cases: String = answers
+                .iter()
+                .enumerate()
+                .map(|(i, (w, _))| {
+                    format!(
+                        "=== xp-se{i}\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\n\
+                         expect: either\nholdout: yes\n--- request\nwhat now {w}\n"
+                    )
+                })
+                .collect();
+            let (code, out, err, _) = rig_run_with("xp-sections", &cases, &claude, &[]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let want = "\nsections        lead 100% (3/3)  status 67% (2/3)  flow 33% (1/3)  changes 33% (1/3)  \
+                        options 67% (2/3)  prompt 33% (1/3)  in order 67% (2/3)  options shape 50% (1/2)  \
+                        (3 answers, 1 asked)\n";
+            assert!(out.contains(want), "{out}");
+        }
     }
 
     #[test]
