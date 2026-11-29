@@ -2425,14 +2425,38 @@ fn panel_app(c: &Case, path: &str, explore: bool, source: Source) -> App {
     a
 }
 
-/// The fixtures the `explore:` cases name, copied to a fresh temp dir of the
-/// rig's own, so a model reading around finds nothing of this repo's; the files
+/// Where the `explore:` fixtures come from: the write cases' folder, and the
+/// Explain cases' own (#1646), which has the Explain held-out files' readers, as a
+/// fixture gives its case away.
+struct Roots {
+    write: PathBuf,
+    explain: PathBuf,
+}
+
+impl Roots {
+    /// The two folders under this crate.
+    fn shipped() -> Roots {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        Roots {
+            write: root.join("evals/panel/fixtures"),
+            explain: root.join("evals/explain/fixtures"),
+        }
+    }
+}
+
+/// [`stage_from`] the shipped fixture folders.
+fn stage(cases: &[Case]) -> Result<Option<PathBuf>, String> {
+    stage_from(cases, &Roots::shipped())
+}
+
+/// The fixtures the `explore:` cases name, copied from `roots` to a fresh temp dir of
+/// the rig's own, so a model reading around finds nothing of this repo's; the files
 /// of each case's refs (#365 child 5), which the basket needs to exist; and each
 /// Explain case's empty repo (#1644). An Explain case whose path has a `..`
 /// folder is refused before anything is made (#1652): its folder repeats the
 /// path's folders, so a `..` would climb out of it. The error names the case,
 /// never the path.
-fn stage(cases: &[Case]) -> Result<Option<PathBuf>, String> {
+fn stage_from(cases: &[Case], roots: &Roots) -> Result<Option<PathBuf>, String> {
     let climbs = |c: &&Case| c.flow == CaseFlow::Explain && Path::new(&c.path).components().any(|p| p == Component::ParentDir);
     if let Some(c) = cases.iter().find(climbs) {
         return Err(format!("case {}: its path has a .. folder; refused", c.id));
@@ -2445,7 +2469,7 @@ fn stage(cases: &[Case]) -> Result<Option<PathBuf>, String> {
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("panel-eval-fixtures-{}-{n}", std::process::id()));
-    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("evals/panel/fixtures");
+    let from = &roots.write;
     std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // removed on an error below, kept once all of it is staged
     let mut kept = Staged(Some(dir.clone()));
@@ -4263,11 +4287,7 @@ mod tests {
     #[test]
     fn refuses_write_keys_on_an_explain_case_and_explain_keys_on_a_write_case() {
         let before = |at: &str, add: &str| EXPLAIN.replacen(at, &format!("{add}\n{at}"), 1);
-        for (key, name) in [
-            ("out: prompt", "out"),
-            ("out_is: prompt", "out_is"),
-            ("explore: invoicer", "explore"),
-        ] {
+        for (key, name) in [("out: prompt", "out"), ("out_is: prompt", "out_is")] {
             let e = parse_cases(&before("expect: write", key)).unwrap_err();
             assert_eq!(e, format!("case xp-menu: {name} is for write cases"));
         }
@@ -4807,6 +4827,72 @@ mod tests {
         assert_eq!(cases[0].path, "/home/u/../zq-v");
         let err = stage(&cases).map(|d| d.map(Gone)).err().expect("a path with .. is refused");
         assert_eq!(err, "case xp-menu: its path has a .. folder; refused");
+    }
+
+    /// #1646: an Explain case may name a fixture with `explore:`. Its files are copied
+    /// from the Explain fixtures folder into the case's own staged repo, which keeps
+    /// the mirror path (#1652) and stays its own toplevel.
+    #[test]
+    fn an_explain_case_stages_its_fixture_in_its_own_repo() {
+        let d = scratch("xp-fixture");
+        let roots = Roots {
+            write: d.0.join("write"),
+            explain: d.0.join("explain"),
+        };
+        std::fs::create_dir(&roots.write).unwrap();
+        std::fs::create_dir_all(roots.explain.join("zq-fix/src")).unwrap();
+        std::fs::write(roots.explain.join("zq-fix/src/e.rs"), "// zq-e\n").unwrap();
+        let cases = parse_cases(&EXPLAIN.replace("expect: write", "expect: write\nexplore: zq-fix")).unwrap();
+        let s = Gone(stage_from(&cases, &roots).unwrap().expect("an Explain case stages a folder"));
+        let path = pane_path(&cases[0], Some(&s.0));
+        assert!(path.ends_with("/case-xp-menu/home/u"), "{path}");
+        assert_eq!(std::fs::read_to_string(Path::new(&path).join("src/e.rs")).unwrap(), "// zq-e\n");
+        let mut names: Vec<String> = std::fs::read_dir(&path)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, [".git", "src"], "{path}");
+        let top = cockpit_tui::panel::capture::toplevel(&path, Duration::from_secs(10)).map(PathBuf::from);
+        assert_eq!(top, std::fs::canonicalize(&path).ok(), "not its own toplevel: {path}");
+    }
+
+    /// #1646: an Explain case's fixture comes from the Explain fixtures folder, never
+    /// the write cases', even when a write case names a fixture of the same name; and
+    /// the shipped folders are those two.
+    #[test]
+    fn an_explain_fixture_comes_from_the_explain_root_never_the_write_root() {
+        let d = scratch("xp-roots");
+        let roots = Roots {
+            write: d.0.join("write"),
+            explain: d.0.join("explain"),
+        };
+        for (root, file) in [(&roots.write, "w.txt"), (&roots.explain, "e.txt")] {
+            std::fs::create_dir_all(root.join("zq-fix")).unwrap();
+            std::fs::write(root.join("zq-fix").join(file), "zq\n").unwrap();
+        }
+        let holds = |dir: &Path, f: &str| dir.join(f).is_file();
+        let xp = EXPLAIN.replace("expect: write", "expect: write\nexplore: zq-fix");
+        // the Explain case alone: no write copy is made
+        let cases = parse_cases(&xp).unwrap();
+        let one = Gone(stage_from(&cases, &roots).unwrap().expect("a stage"));
+        let repo = PathBuf::from(pane_path(&cases[0], Some(&one.0)));
+        assert!(holds(&repo, "e.txt") && !holds(&repo, "w.txt"), "{}", repo.display());
+        assert!(!one.0.join("zq-fix").exists(), "a write copy of an Explain fixture");
+        // beside a write case on the same fixture: each from its own folder
+        let wr = ONE.replace("expect: write", "expect: write\nexplore: zq-fix");
+        let cases = parse_cases(&format!("{wr}{xp}")).unwrap();
+        let two = Gone(stage_from(&cases, &roots).unwrap().expect("a stage"));
+        let (w, x) = (pane_path(&cases[0], Some(&two.0)), pane_path(&cases[1], Some(&two.0)));
+        let (w, x) = (Path::new(&w), Path::new(&x));
+        assert!(holds(w, "w.txt") && !holds(w, "e.txt"), "{}", w.display());
+        assert!(holds(x, "e.txt") && !holds(x, "w.txt"), "{}", x.display());
+        let shipped = Roots::shipped();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert_eq!(
+            (shipped.write, shipped.explain),
+            (root.join("evals/panel/fixtures"), root.join("evals/explain/fixtures"))
+        );
     }
 
     #[test]
@@ -6848,10 +6934,25 @@ mod tests {
         header.join(" ").replace("# ", "").replace('#', "")
     }
 
-    /// The shipped Explain cases file (#1405) and its cases, loaded as `--cases`
-    /// reads it.
-    fn shipped_explain_cases() -> (PathBuf, Vec<Case>) {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("evals/explain/holdout-blind.txt");
+    /// The first held-out Explain file (#1405).
+    const EXPLAIN_HELD: &str = "evals/explain/holdout-blind.txt";
+
+    /// The second held-out Explain file, its cases with a `--- changes` section (#1638).
+    const CHANGES_HELD: &str = "evals/explain-changes/holdout-blind.txt";
+
+    /// What each held-out Explain file's header says of who may read it (#1405, #1645).
+    const EXPLAIN_HEADER_SAYS: [&str; 5] = [
+        "the owner",
+        "the orchestrator",
+        "the case writer",
+        "blindness reviewer",
+        "must not open",
+    ];
+
+    /// A shipped held-out Explain file, `file` under this crate, and its cases, loaded
+    /// as `--cases` reads it.
+    fn shipped_explain_cases(file: &str) -> (PathBuf, Vec<Case>) {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(file);
         let o = opts(["--cases".to_string(), path.display().to_string()]).unwrap();
         let cases = run_cases(&o).unwrap_or_else(|e| panic!("{e}")).cases;
         (path, cases)
@@ -6863,23 +6964,31 @@ mod tests {
     /// failure names a case by its line, as `load` does (#834).
     #[test]
     fn the_shipped_explain_cases_load_as_held_out_explain_cases() {
-        let (path, cases) = shipped_explain_cases();
-        assert_eq!(cases.len(), 20);
+        held_out_explain_file(EXPLAIN_HELD, 20);
+    }
+
+    /// #1645: the second held-out Explain file loads as the first does, by the same
+    /// counts and header check, and never a case's text.
+    #[test]
+    fn the_second_explain_file_loads_as_held_out_explain_cases() {
+        held_out_explain_file(CHANGES_HELD, 12);
+    }
+
+    /// `file` holds `n` cases, all of them held-out Explain cases, and its header says
+    /// each of [`EXPLAIN_HEADER_SAYS`]. A failure names a case by its line, as `load`
+    /// does (#834).
+    fn held_out_explain_file(file: &str, n: usize) {
+        let (path, cases) = shipped_explain_cases(file);
+        assert_eq!(cases.len(), n, "{file}");
         let odd: Vec<usize> = cases
             .iter()
             .filter(|c| c.flow != CaseFlow::Explain || !c.holdout)
             .map(|c| c.line)
             .collect();
-        assert!(odd.is_empty(), "not a held-out Explain case, at lines {odd:?}");
+        assert!(odd.is_empty(), "{file}: not a held-out Explain case, at lines {odd:?}");
         let header = file_header(&path);
-        for who in [
-            "the owner",
-            "the orchestrator",
-            "the case writer",
-            "blindness reviewer",
-            "must not open",
-        ] {
-            assert!(header.contains(who), "the header does not say {who:?}");
+        for who in EXPLAIN_HEADER_SAYS {
+            assert!(header.contains(who), "{file}: the header does not say {who:?}");
         }
     }
 
@@ -6889,7 +6998,18 @@ mod tests {
     /// reply that reports it. A failure names each case by its line only.
     #[test]
     fn the_shipped_explain_cases_forbid_no_word_their_own_screen_shows() {
-        let (_, cases) = shipped_explain_cases();
+        forbids_no_word_its_screen_shows(EXPLAIN_HELD);
+    }
+
+    /// #1645: the same rule for the second held-out Explain file.
+    #[test]
+    fn the_second_explain_files_cases_forbid_no_word_their_own_screen_shows() {
+        forbids_no_word_its_screen_shows(CHANGES_HELD);
+    }
+
+    /// No case of `file` forbids a word its own screen or agent lines show.
+    fn forbids_no_word_its_screen_shows(file: &str) {
+        let (_, cases) = shipped_explain_cases(file);
         let bad: Vec<usize> = cases
             .iter()
             .filter(|c| {
@@ -6901,7 +7021,7 @@ mod tests {
             .collect();
         assert!(
             bad.is_empty(),
-            "a must_not term is in its case's own screen or agent lines, at lines {bad:?}"
+            "{file}: a must_not term is in its case's own screen or agent lines, at lines {bad:?}"
         );
     }
 
