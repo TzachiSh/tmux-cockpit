@@ -5,8 +5,6 @@
 import { sessionHex } from './map.js'
 import { judge, wakeKey } from './wakes.js'
 
-// The tool as the model calls it: mcp__<plugin>__<name> (API types, $.tool.register).
-const TOOL = 'mcp__cockpit-events__send'
 const RUN_MS = 10000
 const SCHEMA = {
   type: 'object',
@@ -35,33 +33,32 @@ const dashed = h =>
   `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
 const said = err => String(err?.message ?? err)
 const NOT_STORED = 'The message was not stored.'
+const undelivered = err => ({ isDelivered: false, reason: said(err) })
 // The three lines a send prints once the message is stored: msg_id, summary, fetch command.
 const SENT = /^([^\n]+)\n([^\n]+)\n([^\n]+)\n$/
 
-// `launcher` is cockpit-msg's path from the mod's folder (register.js).
-export const send = (on, launcher) => {
-  // Registered at the start, and the start waits for it, as the API types' example does, so the
-  // tool is listed by turn one.
-  on('session.start', async ($, e, next) => {
-    const spec = {
-      name: 'send',
-      description: describe($.plugin.root + launcher),
-      inputSchema: SCHEMA,
-      isDeferred: true,
-    }
-    await $.tool.register(spec)
-    return next(e)
+// The tool's registration. register.js's session.start hook waits for it, so the tool is listed
+// by turn one. `launcher` is cockpit-msg's path from the mod's folder (register.js).
+export const sendTool = ($, launcher) =>
+  $.tool.register({
+    name: 'send',
+    description: describe($.plugin.root + launcher),
+    inputSchema: SCHEMA,
+    isDeferred: true,
   })
-  // Served at tool.run, behind the permission check. The hook never calls next, and every throw
-  // after the receiver's count is read is caught in run(). A hook on a tool its own plugin
-  // registered has no budget (API types, HookBudget), so the failure here is a throw.
-  on('tool.run', { tool: TOOL }, ($, e) => run($, e, $.plugin.root + launcher)).catch(
-    ($, e, next) => ({
-      deny:
-        `Not sent: the send tool failed before cockpit-msg ran (${next.error.kind}: ` +
-        `${next.error.message}). ${NOT_STORED}`,
-    }),
-  )
+
+export const send = (on, launcher) => {
+  // The tool as the model calls it, mcp__<plugin>__<name> (API types, $.tool.register), served at
+  // tool.run, behind the permission check. The hook never calls next, and every throw after the
+  // receiver's count is read is caught in run(). A hook on a tool its own plugin registered has no
+  // budget (API types, HookBudget), so the failure here is a throw.
+  on('tool.run', { tool: 'mcp__cockpit-events__send' }, ($, e) =>
+    run($, e, $.plugin.root + launcher),
+  ).catch(($, e, next) => ({
+    deny:
+      `Not sent: the send tool failed before cockpit-msg ran (${next.error.kind}: ` +
+      `${next.error.message}). ${NOT_STORED}`,
+  }))
 }
 
 async function run($, e, program) {
@@ -91,9 +88,8 @@ async function run($, e, program) {
     return { deny: `${exited} without the three lines of a send, so no notice went out.` }
   const [, id, summary, fetch] = lines
   const text = `Message from ${me}: ${summary}. To read it, run the shell command \`${fetch}\`.`
-  const sent = await $.session
-    .send({ to: { sessionId: dashed(to) }, text })
-    .catch(err => ({ isDelivered: false, reason: said(err) }))
+  const notice = { to: { sessionId: dashed(to) }, text }
+  const sent = await $.session.send(notice).catch(undelivered)
   if (!sent.isDelivered)
     return {
       deny:

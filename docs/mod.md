@@ -289,13 +289,16 @@ Code 2.1.332.
 
 ## How it runs
 
-- `register.js` hooks `turn.complete` and keeps no state between those
-  events. `wakes.js` adds the wake limit's hooks, on `session.receive`,
-  `prompt.submit`, `session.start`, `classic.SessionStart` and `session.end`,
-  and keeps its queue in a module variable. `send.js` adds the send tool's
-  hooks, on `session.start` and on `tool.run` matched on that tool's name alone:
-  Claude Code's API types say a hook that may match a tool turns off for that
-  tool the move to the background and its live output.
+- `register.js` hooks `turn.complete`, and keeps no state between those events.
+  It also holds the mod's one `session.start` hook: a second one with no
+  matcher is refused at load, "a repeat throws" (API types, On). That hook
+  starts the wake count through `wakes.js` and registers the send tool through
+  `send.js`. `wakes.js` adds the wake limit's other hooks, on `session.receive`,
+  `prompt.submit`, `classic.SessionStart` and `session.end`, and keeps its queue
+  in a module variable. `send.js` adds the send tool's hook on `tool.run`,
+  matched on that tool's name alone: Claude Code's API types say a hook that may
+  match a tool turns off for that tool the move to the background and its live
+  output.
 - The pane is read with `$.env.get("TMUX_PANE")` at each `turn.complete`, since
   no `session.start` follows `/clear`. With no pane (Claude Code outside tmux)
   the mod runs nothing.

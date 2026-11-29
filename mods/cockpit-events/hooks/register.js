@@ -4,21 +4,31 @@
 // scripts/cockpit-event and never waits for it. It also holds the receiving half of the wake
 // limit (wakes.js, #1583) and the send tool, which wakes another session (send.js, #1583).
 import { toEvent } from './map.js'
-import { send } from './send.js'
-import { wakes } from './wakes.js'
+import { send, sendTool } from './send.js'
+import { countAtStart, wakes } from './wakes.js'
 
 // The repo's scripts, from the mod's folder: mods/cockpit-events -> the checkout's scripts/.
 const SCRIPTS = '/../../scripts/'
+const MSG = SCRIPTS + 'cockpit-msg'
 
 // turn.complete keeps no state: the line depends only on the event itself. The wake limit's
-// hooks, and its queue, are wakes.js's, and the send tool's hooks are send.js's.
+// other hooks, and its queue, are wakes.js's, and the send tool's tool.run hook is send.js's.
 export const register = on => {
   on('turn.complete', async ($, e, next) => {
     if (e.agentId === undefined) await push($, e).catch(() => {})
     return next(e)
   })
+  // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
+  // throws" (API types, On). The session's wake count starts in the queue and nothing waits for it
+  // (wakes.js). The send tool is registered before the start goes on, as the API types'
+  // example does, so it is listed by turn one (send.js).
+  on('session.start', async ($, e, next) => {
+    void countAtStart($)
+    await sendTool($, MSG)
+    return next(e)
+  })
   wakes(on)
-  send(on, SCRIPTS + 'cockpit-msg')
+  send(on, MSG)
 }
 
 // Nothing runs outside tmux. The pane is read per event: no session.start follows /clear.

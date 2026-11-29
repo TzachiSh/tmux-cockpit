@@ -60,16 +60,6 @@ export const wakes = on => {
     void inTurn(() => reset($)).catch(() => {})
     return next(e)
   })
-  // The session starts: its count starts at 0 (#1583). session.start "Fires once per process for
-  // each loaded plugin, before the first prompt, then once per fresh load of one (never `/clear`)"
-  // (API types), so a reload finds the count there and keeps it. The write joins the queue, so a
-  // wake that comes as the session starts finds the 0. The queue's catch takes the write's failure,
-  // and nothing waits for it: a store that cannot be written leaves the session with no count, so
-  // its wakes are taken, and never holds its start.
-  on('session.start', async ($, e, next) => {
-    void inTurn(async () => start($, await $.session.id()))
-    return next(e)
-  })
   // A /clear, a /resume or a /branch goes on under a new id, and no session.start fires for it: its
   // count starts here, through the queue as the session's does, and nothing waits for it. Where
   // Claude Code's built-in guard loads, this hook never runs, and that session keeps no count
@@ -89,6 +79,16 @@ export const wakes = on => {
     return next(e)
   })
 }
+
+// The session starts: its count starts at 0 (#1583). register.js's one session.start hook calls
+// this: a second such hook with no matcher is refused at load, "a repeat throws" (API types, On).
+// session.start "Fires once per process for each loaded plugin, before the first prompt, then once
+// per fresh load of one (never `/clear`)" (API types), so a reload finds the count there and keeps
+// it. The write joins the queue, so a wake that comes as the session starts finds the 0. The
+// queue's catch takes the write's failure, and the caller does not wait for it: a store that
+// cannot be written leaves the session with no count, so its wakes are taken, and never holds its
+// start.
+export const countAtStart = $ => inTurn(async () => start($, await $.session.id()))
 
 // Takes the wake judge gives a reason for, and counts it only once it is queued: a delivery a
 // plugin beneath takes, or one held for the person (next rejects), is no wake.
