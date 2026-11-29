@@ -164,12 +164,11 @@ fn a_write_with_explore_off_is_the_text_call() {
 }
 
 #[test]
-fn fix_and_explain_never_explore() {
+fn fix_never_explores() {
     let mut a = app("bash", "/home/u/proj");
     a.explore = true;
     let fix = Flow::Fix { draft: "teh".into() };
-    assert_eq!(a.profile_for(&fix), Profile::TEXT, "fix");
-    assert_eq!(a.profile_for(&Flow::Explain), Profile::TEXT, "explain");
+    assert_eq!(a.profile_for(&fix), Profile::TEXT);
 }
 
 #[test]
@@ -381,6 +380,117 @@ fn one_write_makes_at_most_five_exploring_calls_on_its_own() {
     }
     assert_eq!(calls, 5);
     assert!(matches!(a.view, View::Error { .. }), "{:?}", a.view);
+}
+
+// ---------------------------------------------------------------- Explain reads the folder (#1647)
+
+/// Home's Explain tile, then Enter: an Explain on a `cmd` pane at `path`, pending.
+fn explaining(cmd: &str, path: &str) -> App {
+    let mut a = app(cmd, path);
+    let i = a.tiles().iter().position(|t| t.0 == Tile::Explain).unwrap();
+    a.key(KeyEvent::from(KeyCode::Char(char::from(b'1' + i as u8))));
+    a.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(a.view, View::Busy, "{cmd} {path:?}");
+    a
+}
+
+/// An Explain on a `cmd` pane at `path`, launched on a stand-in claude in `d`:
+/// the argv it got, and the App, its call still out.
+fn explain_argv(d: &Path, cmd: &str, path: &str) -> (Vec<String>, App) {
+    std::fs::create_dir_all(d).unwrap();
+    let fake = d.join("claude");
+    // argv renamed in whole, the folder from $0, quoted, as launched_in's fake (#1202)
+    let body = "#!/bin/sh\nd=\"${0%/*}\"\nprintf '%s\\n' \"$@\" > \"$d/argv.tmp\"\n\
+                mv \"$d/argv.tmp\" \"$d/argv\"\nexec sleep 1000\n";
+    fake_at(&fake, body);
+    let call = Call {
+        claude: fake.display().to_string(),
+        timeout: Duration::from_secs(60),
+        dir: Some(d.join("cache")),
+        effort: Effort::Medium,
+    };
+    let mut a = explaining(cmd, path);
+    let out = (0..2000).any(|_| {
+        {
+            let _g = forking();
+            a.launch(&call);
+        }
+        if a.req.is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        a.req.is_some()
+    });
+    assert!(out, "{cmd}: the call never went out");
+    let argv = (0..1000)
+        .find_map(|_| {
+            let t = std::fs::read_to_string(d.join("argv")).ok();
+            if t.is_none() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            t
+        })
+        .expect("the fake ran");
+    (argv.lines().map(String::from).collect(), a)
+}
+
+/// The panel as drawn at 80 by 20.
+fn drawn(a: &App) -> String {
+    use cockpit_tui::panel::view::render;
+    use cockpit_tui::theme::Theme;
+    let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+    t.draw(|f| {
+        render(f, f.area(), a, &Theme::fixed(), 0);
+    })
+    .unwrap();
+    t.backend().to_string()
+}
+
+/// A local Explain reads the pane's folder as an exploring write does, with no
+/// toggle: the read-only argv under the explore caps, Read, Grep and Glob only.
+#[test]
+fn explain_in_a_local_pane_launches_with_the_read_argv() {
+    let g = scratch("explain-read");
+    let repo = g.0.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    let (args, mut a) = explain_argv(&g.0, "bash", &repo.display().to_string());
+    assert_eq!(a.timeout, EXPLORE_TIMEOUT, "the error line names the explore's limit");
+    let at = |flag: &str| args.iter().position(|x| x == flag).map(|i| args[i + 1].as_str());
+    assert_eq!(at("--tools"), Some("Read,Grep,Glob"), "{args:?}");
+    assert_eq!(at("--add-dir"), Some(repo.display().to_string().as_str()), "{args:?}");
+    let sp = args.iter().position(|x| x == "--system-prompt-file").expect("a system prompt file");
+    let want = Profile::read_only(repo.clone(), false, EXPLORE_BUDGET_USD, EXPLORE_TIMEOUT);
+    assert_eq!(args[sp + 2..], want.argv(Effort::Medium)[..], "{args:?}");
+    a.stop();
+}
+
+/// Elsewhere Explain stays the text call: in an ssh pane, whose folder is the
+/// client's, and in a pane tmux gives no folder. Its Busy says it reads the screen.
+#[test]
+fn explain_elsewhere_launches_with_no_tools() {
+    let g = scratch("explain-text");
+    let repo = g.0.join("repo");
+    std::fs::create_dir_all(&repo).unwrap();
+    for (cmd, path) in [("ssh", repo.display().to_string()), ("bash", String::new())] {
+        let (args, mut a) = explain_argv(&g.0.join(cmd), cmd, &path);
+        let at = |flag: &str| args.iter().position(|x| x == flag).map(|i| args[i + 1].as_str());
+        assert_eq!(at("--tools"), Some(""), "{cmd}: {args:?}");
+        assert_eq!(at("--add-dir"), None, "{cmd}: {args:?}");
+        let f = drawn(&a);
+        assert!(f.contains("reading the screen") && !f.contains("reading the folder"), "{cmd}: {f}");
+        a.stop();
+    }
+}
+
+/// A local Explain's caps are the explore's, which no setting raises, and it has
+/// no toggle: at either cap the hint offers neither.
+#[test]
+fn a_local_explain_at_a_cap_hints_neither_variable_nor_toggle() {
+    for f in [Fail::Timeout, Fail::Budget { limit_usd: 0.15 }] {
+        let mut a = explaining("bash", "/home/u/proj");
+        a.timeout = EXPLORE_TIMEOUT;
+        a.reply(Err(f.clone()));
+        assert_eq!(error_hint(&a), "reading the folder caps each call: r retries", "{f:?}");
+    }
 }
 
 // ---------------------------------------------------------------- the folder check (#465)

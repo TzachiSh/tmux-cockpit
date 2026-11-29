@@ -1,7 +1,8 @@
 //! One `claude -p` call on a thread of its own, writing nothing to tmux. Its
-//! [`Profile`] says what it may use: [`Profile::TEXT`], the panel's calls, runs
-//! no tools; [`Profile::read_only`] reads the repo (and, for research, the web
-//! and skills) and can never write, run a command or start an agent (#365).
+//! [`Profile`] says what it may use: [`Profile::TEXT`], the panel's other calls,
+//! runs no tools; [`Profile::read_only`], an exploring write's, a local Explain's
+//! (#1647) and an ask's, reads the repo (and, for research, the web and skills)
+//! and can never write, run a command or start an agent (#365).
 use std::fs::{DirBuilder, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Write};

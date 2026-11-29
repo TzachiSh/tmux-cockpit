@@ -41,8 +41,9 @@ pub const TAP_GUARD_MS: u64 = 300;
 /// A resumed panel's first view: the close, the paste and the reopen fit inside
 /// a slow double tap, and the reopened Steps put a button under the same finger.
 pub const RESUME_GUARD_MS: u64 = 800;
-/// An explore-first write's caps (#416): the prompt and a few reads on sonnet fit, and
-/// more reading than that is the agent's task, so the call ends rather than keeps the user.
+/// An explore-first write's caps (#416), and a local Explain's (#1647): the prompt and a few
+/// reads on sonnet fit, and more reading than that is the agent's task, so the call ends
+/// rather than keeps the user.
 pub const EXPLORE_BUDGET_USD: f64 = 0.15;
 pub const EXPLORE_TIMEOUT: Duration = Duration::from_secs(90);
 /// The longest panel key the ^Z help names (#1121). tmux 3.8's `key_string` for a
@@ -1164,7 +1165,7 @@ impl App {
         &self.cap.work.dir
     }
 
-    /// The folder an exploring write may read: the repo of the pane's work folder,
+    /// The folder an exploring write or Explain may read: the repo of the pane's work folder,
     /// or that folder outside one, in a local window and one request.rs would start
     /// a call on; else why not, for the user.
     fn explore_dir(&self) -> Result<PathBuf, String> {
@@ -1186,14 +1187,20 @@ impl App {
         root.clone()
     }
 
-    /// A write with the toggle on, in a window local when the panel opened. Fix and Explain never read.
+    /// A call that reads the pane's folder: a write with the toggle on, or an Explain
+    /// (#1647), which needs no toggle, in a window local when the panel opened. Fix never reads.
     pub fn explores(&self, flow: &Flow) -> bool {
-        self.explore && matches!(flow, Flow::Write { .. }) && self.explore_dir().is_ok()
+        let wants = match flow {
+            Flow::Write { .. } => self.explore,
+            Flow::Explain => true,
+            _ => false,
+        };
+        wants && self.explore_dir().is_ok()
     }
 
     /// What the call for `flow` may use: [`Profile::TEXT`], or for an exploring
-    /// write a read-only one on the pane's folder under the explore caps, per call;
-    /// the viewer's ask reads its repo and the web under the owner's caps (#365 D7).
+    /// write or Explain a read-only one on the pane's folder under the explore caps, per
+    /// call; the viewer's ask reads its repo and the web under the owner's caps (#365 D7).
     pub fn profile_for(&self, flow: &Flow) -> Profile {
         use super::ask::{BUDGET_USD, TIMEOUT};
         match (flow, self.explores(flow).then(|| self.explore_dir())) {
@@ -1203,13 +1210,19 @@ impl App {
         }
     }
 
-    /// [`hint`], but for an exploring call's own caps, which no setting raises: esc
-    /// leads back to the draft from any view a call starts on, and ^R is there.
+    /// [`hint`], but for an exploring call's own caps, which no setting raises: a write's
+    /// esc leads back to the draft from any view a call starts on, and ^R is there; an
+    /// Explain has no toggle, so its hint offers r alone.
     fn fail_hint(&self, f: &Fail) -> Option<String> {
-        let exploring = self.run.as_ref().is_some_and(|r| self.explores(&r.flow));
-        if exploring && matches!(f, Fail::Timeout | Fail::Budget { .. }) {
+        let exploring = self.run.as_ref().map(|r| &r.flow).filter(|flow| self.explores(flow));
+        if let Some(flow) = exploring
+            && matches!(f, Fail::Timeout | Fail::Budget { .. })
+        {
             // the line above names the cap; this says what to do about it
-            return Some("explore caps each call: r retries, or esc back to the draft, where ^R turns it off".into());
+            return Some(match flow {
+                Flow::Explain => "reading the folder caps each call: r retries".into(),
+                _ => "explore caps each call: r retries, or esc back to the draft, where ^R turns it off".into(),
+            });
         }
         hint(f).map(String::from)
     }
@@ -1543,7 +1556,7 @@ impl App {
     }
 
     /// The files a reading call read, relative to the pane's folder (an exploring
-    /// write) or the repo (an ask), on the view its answer opened: after a warning
+    /// write or Explain) or the repo (an ask), on the view its answer opened: after a warning
     /// there, never in its place.
     fn note_reads(&mut self, read: Option<Vec<String>>) {
         let Some(read) = read else { return };
