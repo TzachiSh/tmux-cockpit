@@ -20,6 +20,8 @@ source (Rust ≥ 1.88), and stops with a message when it can do neither.
   `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and the binding
   runs the existing `tmux-jump` / `tmux-review` script. Every action the user
   takes stays shell (the rule under "Modules" says what the binary writes itself).
+  The one place it writes state is `cockpit-tui hook`, the Claude Code hooks'
+  verbs: agent-state calls them through `hook_run`, never a key (#1621).
 - **Not a replacement for `prefix i` or `prefix f`.** The board reaches them; it
   does not reimplement them.
 
@@ -2558,14 +2560,30 @@ panel with the reason in a warn note.
   usage line, as `git-flags` and `diffstat` are not.
 - `cockpit-tui hook --abi` prints the hook ABI, one number, and exits 0. `HOOK_ABI` in
   `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two.
-- `cockpit-tui hook --abi <N> <verb> [args]` is the call the thin entries in `scripts/` make
-  once a verb moves here (epic #1618). Its exits are 0, 1 or 3, never 2: Claude Code reads a
+- `cockpit-tui hook --abi <N> <verb>` is the call the thin entry in `scripts/` makes for each
+  verb that moved here (epic #1618). Its exits are 0, 1 or 3, never 2: Claude Code reads a
   hook's exit 2 as a block (https://code.claude.com/docs/en/hooks). Nothing goes to stdout but
-  `--abi`'s number. No verb has moved yet, so every such call exits 3, and so does another N.
+  `--abi`'s number. Another N, or a verb the binary does not have, exits 3.
 - The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
   `TUI_STALE_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
   ABI. A binary on a higher ABI, built from a newer tree, gets the same hint although it is not
   older. `make tui` from this tree fixes each case.
+- `--json` and `--rows` are unchanged.
+
+### Contract changes for the subagent hooks (#1621, for #61)
+
+- The hook ABI is 2. `cockpit-tui hook --abi 2 <verb>` runs one of agent-state's six subagent
+  verbs, `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile`,
+  on the hook's payload, and writes the subagent log and its `.live` file
+  (docs/states-and-hooks.md, "Subagent event log"). None takes an argument. Each exits 0
+  whatever the payload, and prints nothing.
+- The payload is stdin's first line, 256 KB at most, as much of it as arrives within 2 s. It is
+  read as JSON, member by member, so the members before a cut are read.
+- `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
+  `Row` and `Set`.
+- `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
+  stdout and stderr and returns 0. Any other exit is shown once on the hook's client, with
+  `TUI_STALE_MSG`.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for pane names (#1408, for #61)

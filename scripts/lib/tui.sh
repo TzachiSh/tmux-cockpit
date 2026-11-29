@@ -13,6 +13,8 @@ case ${COCKPIT_TUI_BIN:-} in
 esac
 # shellcheck source=vnum.sh
 . "${BASH_SOURCE[0]%/*}/vnum.sh" || return 1
+# shellcheck source=fmt.sh
+. "${BASH_SOURCE[0]%/*}/fmt.sh" || return 1
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN.
 tui_check() {
@@ -26,10 +28,23 @@ tui_check() {
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and a run.sh row pins the two. A binary with no `hook`, or with another
 # number, refuses every hook verb the scripts move to it.
-HOOK_ABI=1
+HOOK_ABI=2
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI.
 hook_abi_ok() {
     [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
+}
+
+# hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
+# entry: never an exec, and the binary's stdout and stderr dropped, so nothing it prints reaches
+# Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's exit 2 as a block.
+# Any exit but 0 is shown once on the hook's client, with the fix: until it is made the verb
+# writes nothing. No tmux call otherwise.
+hook_run() {
+    local rc
+    "$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" >/dev/null 2>&1 && return 0
+    rc=$?
+    dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 exited $rc; $TUI_STALE_MSG" >/dev/null 2>&1
+    return 0
 }
 
 # A cockpit-tui older than the plugin exits 2 and says "unknown screen <name>"

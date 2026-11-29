@@ -298,8 +298,8 @@ Badge semantics (owner decision, #336; the board draws them, #313):
 ## Subagent event log
 
 `SubagentStart`, `SubagentStop`, `TeammateIdle` and `SessionEnd` also run
-`agent-state sub-start|sub-stop|sub-idle|sub-end` (#361). They set no pane state and call no
-tmux: each appends one line to
+`agent-state sub-start|sub-stop|sub-idle|sub-end` (#361), which hand the payload to
+`cockpit-tui hook` (#1621). They set no pane state and call no tmux: each appends one line to
 `$XDG_STATE_HOME/tmux-cockpit/subs/<session_id>.log` (`~/.local/state` if not absolute),
 `<epoch>\t<event>\t<agent_id>`
 with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log and any log
@@ -372,7 +372,9 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
 - **Safe to run anywhere.** Only a plain id (`[A-Za-z0-9_-]`, 1 to 81 bytes, the longest agent
   id Claude Code 2.1.331 builds) is written; a malformed or missing id drops the event. The
   dir is 0700 and the log 0600 whatever the umask, a symlink in the way is never followed,
-  the payload is read for 2 s and 256 KB at most, and the hook always exits 0.
+  the payload is read for 2 s and 256 KB at most, and the hook always exits 0. A
+  `cockpit-tui` that cannot run the verb (missing, or older than the scripts) writes nothing,
+  and the hook says so once on the client.
 - **Install.** The six entries come with `install.sh --hooks`; an update needs it rerun
   (`sub-taskstop` and `sub-reconcile` came with #403), and `install.sh --check` warns
   (`subhooks`, "re-run install.sh --hooks") when any is missing. `--hooks` adds the
