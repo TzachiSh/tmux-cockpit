@@ -333,6 +333,22 @@ fn the_sweep_names_what_it_removed_on_stderr() {
     assert_eq!(paths, [format!("{old:?}")]);
 }
 
+/// #1575: every read here drops git's stderr. A diffstat on a base the repo does not have fails
+/// in git, and the run exits 1 with nothing on its own stderr.
+#[test]
+fn a_failed_git_read_prints_nothing_on_stderr() {
+    let r = Repo::new("quiet");
+    r.commit("a.txt", "a\n", "first");
+    let tmp = Repo::plain("quiet-tmp");
+    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["diffstat", &r.dir(), "--base", "nosuchrev"])
+        .env("TMPDIR", &tmp.0)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!((o.status.code(), err, o.stdout.len()), (Some(1), String::new(), 0));
+}
+
 /// The index copy is a new file: a symlink raced in at its name in the
 /// scratch dir is refused, never written through.
 #[test]

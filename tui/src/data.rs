@@ -1384,13 +1384,15 @@ pub struct PaneDir {
     /// @panestate, or a command the agent glob or the version shape names
     pub agent: bool,
     pub dir: String,
+    /// @cockpit_session as the pane holds it, empty when unset (#1575)
+    pub session: String,
 }
 
 /// Every pane's work dir off one `list-panes -a`, as `scripts/lib/workdir.sh` gave it to
 /// goto. The agent test leaves out the process tree, a `ps` per shell pane, as the
 /// script did; only an agent with no declared @cockpit_dir has its transcript read (#462),
 /// as [`workdir()`] reads it. Cockpit's own popups are no panes, by the
-/// board's filter (#1248).
+/// board's filter (#1248). Each carries the session its pane publishes (#1575).
 /// `None` when list-panes failed.
 pub fn pane_dirs() -> Option<Vec<PaneDir>> {
     let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
@@ -1429,6 +1431,7 @@ fn pane_dir(f: &[&str]) -> Option<PaneDir> {
         id: f[0].to_string(),
         agent,
         dir,
+        session: unsentinel(f[7]),
     })
 }
 
@@ -2118,5 +2121,25 @@ mod tests {
     fn known_limit_quotes_do_not_group_words_delete_when_quoting_lands() {
         let got = split_tmux_argv(Some("\"/opt/my tmux/tmux\""));
         assert_eq!(got, ["\"/opt/my", "tmux/tmux\""]);
+    }
+
+    /// #1575: a pane's row carries the session it publishes, field 7, empty for the sentinel.
+    #[test]
+    fn pane_dir_carries_the_session_the_pane_publishes() {
+        let dir = std::env::temp_dir().display().to_string();
+        let mut f = ["-"; FIELDS_N];
+        // a hooks' pane whose declared folder holds: no agent test and no transcript read
+        let uuid = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
+        (f[0], f[4], f[7], f[8], f[13], f[19]) = ("%5", "idle", uuid, "/no/cwd", dir.as_str(), "");
+        let want = PaneDir {
+            id: "%5".into(),
+            agent: true,
+            dir: dir.clone(),
+            session: uuid.into(),
+        };
+        assert_eq!(pane_dir(&f), Some(want));
+        f[7] = "-";
+        assert_eq!(pane_dir(&f).map(|p| p.session), Some(String::new()));
+        assert_eq!(pane_dir(&f[..FIELDS_N - 1]), None);
     }
 }

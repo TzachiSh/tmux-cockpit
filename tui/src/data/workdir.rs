@@ -79,7 +79,7 @@ pub struct WorkDir {
 
 /// Only an absolute path naming a directory counts: a relative one would be read
 /// against the reader's own cwd, and a dangling one (the tree was removed) is no tree.
-fn holds(d: &str) -> bool {
+pub(crate) fn holds(d: &str) -> bool {
     let p = Path::new(d);
     p.is_absolute() && p.is_dir()
 }

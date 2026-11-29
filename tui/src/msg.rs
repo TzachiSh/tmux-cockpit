@@ -1,5 +1,8 @@
-//! `cockpit-tui msg send|read` (#1575, epic #1573): one agent session's message to another,
-//! kept in a private store under XDG state. docs/states-and-hooks.md, "Messages between sessions".
+//! `cockpit-tui msg send|read|who` (#1575, epic #1573): one agent session's message to another,
+//! kept in a private store under XDG state, and the sessions that can receive one.
+//! docs/states-and-hooks.md, "Messages between sessions".
+use crate::data::PaneDir;
+use crate::data::gitsafe::Said;
 use crate::store::{FILE_MAX, create_file, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::{DirBuilder, File, OpenOptions};
@@ -9,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: cockpit-tui msg send --session <id> <to> <summary-file> <body-file>
-       cockpit-tui msg read --session <id> <msg_id>";
+       cockpit-tui msg read --session <id> <msg_id>
+       cockpit-tui msg who";
 /// The summary line's bytes, its newline not counted.
 const SUMMARY_MAX: usize = 200;
 /// What a send reads of the summary file: a line at the most, its newline, and one byte more
@@ -18,11 +22,24 @@ const SUMMARY_READ: u64 = 202;
 /// The calling pane's id and session in one display-message: a pane that is not there
 /// answers with no id, or with another one.
 const PANE_FMT: &str = "#{pane_id}\u{1f}#{@cockpit_session}";
+/// The read of a folder's branch: a detached HEAD exits 1 and says nothing.
+const BRANCH: [&str; 4] = ["symbolic-ref", "--quiet", "--short", "HEAD"];
+/// What who prints in place of a branch. A ref name holds no space (git check-ref-format), so
+/// no branch reads as one of these.
+const DETACHED: &str = "(no branch)";
+const NO_REPO: &str = "(no repo)";
+const NO_FOLDER: &str = "(no folder)";
+/// git's words, in C, for a folder in no repository.
+const NOT_A_REPO: &str = "fatal: not a git repository";
 
 /// What a command reads from outside. [`main`] hands it the real ones, a test its own.
 trait World {
     fn var(&self, name: &str) -> Option<String>;
     fn tmux(&self, args: &[&str]) -> Option<String>;
+    /// Every pane's id, session and work folder off one list-panes; `None` when tmux failed.
+    fn panes(&self) -> Option<Vec<PaneDir>>;
+    /// git `args` in `dir`, with git's own words when it fails.
+    fn git(&self, dir: &str, args: &[&str]) -> Said;
     fn now(&self) -> SystemTime;
     fn random(&self) -> io::Result<[u8; 16]>;
 }
@@ -36,6 +53,14 @@ impl World for Os {
 
     fn tmux(&self, args: &[&str]) -> Option<String> {
         crate::data::tmux(args)
+    }
+
+    fn panes(&self) -> Option<Vec<PaneDir>> {
+        crate::data::pane_dirs()
+    }
+
+    fn git(&self, dir: &str, args: &[&str]) -> Said {
+        crate::data::gitsafe::git_said(dir, args)
     }
 
     fn now(&self) -> SystemTime {
@@ -73,6 +98,7 @@ enum Cmd {
         session: String,
         id: String,
     },
+    Who,
 }
 
 /// `cockpit-tui msg ...`: exit 0 done, 1 refused with one line on stderr, 2 usage.
@@ -106,6 +132,7 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
             session: session.into(),
             id: id.into(),
         }),
+        ["who"] => Ok(Cmd::Who),
         _ => Err(Fail::Usage),
     }
 }
@@ -127,8 +154,64 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
             let me = caller(w, &session)?;
             read(w, &me, &id, out)?;
         }
+        Cmd::Who => who(w, out)?,
     }
     Ok(())
+}
+
+/// The sessions that can receive: a [`who_line`] for each pane that publishes a session, all
+/// off one list of the panes, in its order. The list is written once every line is known, so a
+/// refusal before that write prints none of it.
+fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
+    let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
+    let panes = w.panes();
+    let panes = panes.ok_or_else(|| "cannot list the panes of this tmux server: tmux failed".to_string())?;
+    if !panes.iter().any(|p| p.id == pane) {
+        return Err(format!("pane {pane} is not a pane of this tmux server"));
+    }
+    let mut list = String::new();
+    for p in &panes {
+        let Some(sid) = sid_hex(&p.session) else { continue };
+        // git -C runs only in a folder: an empty one would read the cwd's repo
+        let branch = if crate::data::workdir::holds(&p.dir) {
+            branch_of(&p.dir, w.git(&p.dir, &BRANCH))?
+        } else {
+            NO_FOLDER.to_string()
+        };
+        list.push_str(&who_line(&sid, &branch, &p.dir));
+    }
+    let said = out.write_all(list.as_bytes()).and_then(|()| out.flush());
+    said.map_err(|e| format!("cannot print the list: {e}"))
+}
+
+/// The branch `dir` is on, from git's answer to [`BRANCH`]. The exit code decides, so a trace
+/// variable that writes on stderr changes no answer. git-symbolic-ref(1) says of --quiet: "Do not
+/// issue an error message if the `<name>` is not a symbolic ref but a detached HEAD; instead exit
+/// with non-zero status silently". That status is 1 (builtin/symbolic-ref.c, and
+/// gitsafe's git_said test on real git), and git's fatal errors exit 128. So exit 1 is
+/// [`DETACHED`], and exit 128 with a line that opens with [`NOT_A_REPO`] is [`NO_REPO`]. Any
+/// other failure is a refusal with git's first line, or with its exit code when that line is empty.
+fn branch_of(dir: &str, said: Said) -> Result<String, String> {
+    let why = match said {
+        Ok(out) => return Ok(out.strip_suffix('\n').unwrap_or(&out).to_string()),
+        Err((Some(1), _)) => return Ok(DETACHED.into()),
+        Err((Some(128), err)) if err.lines().any(|l| l.starts_with(NOT_A_REPO)) => return Ok(NO_REPO.into()),
+        Err((Some(code), err)) => {
+            let first = err.lines().next().filter(|l| !l.is_empty());
+            first.map_or_else(|| format!("git exited {code}"), str::to_string)
+        }
+        Err((None, why)) => why,
+    };
+    let clean = crate::pick::clean;
+    Err(format!("cannot read the branch of {}: {}", clean(dir), clean(&why)))
+}
+
+/// One line of who, `<session>\t<branch>\t<folder>`. [`crate::pick::clean`] makes a tab in a
+/// field a space and drops a newline, a control or a bidi character, so no field can start
+/// another field or another line.
+fn who_line(sid: &str, branch: &str, dir: &str) -> String {
+    let clean = crate::pick::clean;
+    format!("{}\t{}\t{}\n", clean(sid), clean(branch), clean(dir))
 }
 
 /// The calling session (epic #1573, D9): the session the pane `$TMUX_PANE` publishes, which
@@ -545,6 +628,9 @@ mod tests {
         /// display-message's answer, and list-panes'
         pane: Option<String>,
         list: Option<String>,
+        /// pane_dirs' list, and git's answer for each folder (#1575)
+        panes: Option<Vec<PaneDir>>,
+        git: Vec<(String, Said)>,
         random: Option<[u8; 16]>,
         now: SystemTime,
         calls: RefCell<Vec<String>>,
@@ -562,6 +648,17 @@ mod tests {
                 Some(&"list-panes") => self.list.clone(),
                 _ => None,
             }
+        }
+
+        fn panes(&self) -> Option<Vec<PaneDir>> {
+            self.calls.borrow_mut().push("panes".into());
+            self.panes.clone()
+        }
+
+        fn git(&self, dir: &str, args: &[&str]) -> Said {
+            self.calls.borrow_mut().push(format!("git {dir} {}", args.join(" ")));
+            let answer = self.git.iter().find(|(d, _)| d == dir);
+            answer.map_or_else(|| Err((None, "no answer".into())), |(_, said)| said.clone())
         }
 
         fn now(&self) -> SystemTime {
@@ -583,6 +680,8 @@ mod tests {
             ],
             pane: Some(format!("%1\u{1f}{UA}\n")),
             list: Some(format!("{UA}\n{UB}\n\n")),
+            panes: None,
+            git: Vec::new(),
             random: Some(RAND),
             now: UNIX_EPOCH + Duration::from_secs(NOW),
             calls: RefCell::default(),
@@ -698,6 +797,7 @@ mod tests {
             id: "i".into(),
         };
         assert_eq!(parse(&args(&["read", "--session", "s", "i"])), Ok(read));
+        assert_eq!(parse(&args(&["who"])), Ok(Cmd::Who));
         let bads: [&[&str]; 10] = [
             &[],
             &["send"],
@@ -708,7 +808,7 @@ mod tests {
             &["read", "--session", "s", "i", "x"],
             &["read", "--sess", "s", "i"],
             &["read", "s", "i"],
-            &["who"],
+            &["who", "x"],
         ];
         for bad in bads {
             assert_eq!(parse(&args(bad)), Err(Fail::Usage), "{bad:?}");
@@ -723,7 +823,7 @@ mod tests {
         assert_eq!(exit_code(Err(Fail::Usage), &mut err), 2);
         assert_eq!(
             String::from_utf8(std::mem::take(&mut err)).unwrap(),
-            "usage: cockpit-tui msg send --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n"
+            "usage: cockpit-tui msg send --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg who\n"
         );
         assert_eq!(exit_code(Err(Fail::Refused("why".into())), &mut err), 1);
         assert_eq!(String::from_utf8(err).unwrap(), "cockpit-tui: msg: why\n");
@@ -1309,6 +1409,10 @@ mod tests {
         let env = t.root().join(format!("msg/{HB}/{ID}.json"));
         assert_eq!(read_b(&t), (no(&format!("no message {ID} for session {HB}")), String::new()));
         stored(&t, ENVELOPE, "b\n");
+        // the inbox is there and holds no envelope of this msg_id (#1655)
+        let other = "ab".repeat(16);
+        let none = no(&format!("no message {other} for session {HB}"));
+        assert_eq!(read_b_id(&t, &other), (none, String::new()));
         std::fs::rename(&env, t.join("elsewhere")).unwrap();
         symlink(t.join("elsewhere"), &env).unwrap();
         let link = format!("message {ID} is a symbolic link; envelopes are read only as files");
@@ -1447,5 +1551,156 @@ mod tests {
         );
         assert_eq!(read_b(&t), (no(&why), "b\n".into()));
         assert!(!read.join(ID).exists());
+    }
+
+    /// A pane of pane_dirs' list that publishes `session` and works in `dir`.
+    fn listed(id: &str, session: &str, dir: &str) -> PaneDir {
+        PaneDir {
+            id: id.into(),
+            agent: false,
+            dir: dir.into(),
+            session: session.into(),
+        }
+    }
+
+    fn folder(t: &Tmp, name: &str) -> String {
+        std::fs::create_dir_all(t.join(name)).unwrap();
+        t.join(name).display().to_string()
+    }
+
+    /// A who from pane %1: %1 publishes A in a/, on main; %2 B in b/, on a detached HEAD; %3
+    /// and %4 no session; %5 A again, in c/, in no repository.
+    fn who_world(t: &Tmp) -> Fake {
+        let mut w = world(t);
+        let (a, b, c) = (folder(t, "a"), folder(t, "b"), folder(t, "c"));
+        w.panes = Some(vec![
+            listed("%1", UA, &a),
+            listed("%2", UB, &b),
+            listed("%3", "", &a),
+            listed("%4", &UA.to_uppercase(), &a),
+            listed("%5", UA, &c),
+        ]);
+        let not_repo = "fatal: not a git repository (or any of the parent directories): .git\n";
+        w.git = vec![
+            (a, Ok("main\n".into())),
+            (b, Err((Some(1), String::new()))),
+            (c, Err((Some(128), not_repo.into()))),
+        ];
+        w
+    }
+
+    #[test]
+    fn who_lists_each_pane_that_publishes_a_session_with_its_branch_and_folder() {
+        let t = Tmp::new("who");
+        let w = who_world(&t);
+        let (a, b, c) = (folder(&t, "a"), folder(&t, "b"), folder(&t, "c"));
+        let list = format!("{HA}\tmain\t{a}\n{HB}\t(no branch)\t{b}\n{HA}\t(no repo)\t{c}\n");
+        assert_eq!(go(&w, &["who"]), (Ok(()), list));
+        let git = |d: &str| format!("git {d} symbolic-ref --quiet --short HEAD");
+        assert_eq!(*w.calls.borrow(), ["panes".to_string(), git(&a), git(&b), git(&c)]);
+    }
+
+    #[test]
+    fn who_prints_no_folder_for_a_folder_that_is_none_and_runs_no_git_there() {
+        let t = Tmp::new("whonodir");
+        std::fs::write(t.join("file"), "").unwrap();
+        let mut w = world(&t);
+        // "src" is a folder of the test's cwd, the package root, but no absolute path
+        let gone = t.join("gone (deleted)").display().to_string();
+        let dirs = [String::new(), "src".into(), gone, t.join("file").display().to_string()];
+        let ids = ["%1", "%2", "%3", "%4"];
+        w.panes = Some(ids.iter().zip(&dirs).map(|(id, d)| listed(id, UA, d)).collect());
+        let list: String = dirs.iter().map(|d| format!("{HA}\t(no folder)\t{d}\n")).collect();
+        assert_eq!(go(&w, &["who"]), (Ok(()), list));
+        assert_eq!(*w.calls.borrow(), ["panes"]);
+    }
+
+    #[test]
+    fn who_prints_nothing_when_no_pane_publishes_a_session() {
+        let t = Tmp::new("whonone");
+        let mut w = world(&t);
+        w.panes = Some(vec![listed("%1", "", &folder(&t, "a"))]);
+        assert_eq!(go(&w, &["who"]), (Ok(()), String::new()));
+    }
+
+    #[test]
+    fn who_refuses_a_pane_not_in_the_list_and_a_tmux_that_failed() {
+        let t = Tmp::new("whono");
+        let mut w = who_world(&t);
+        w.vars.remove(0);
+        let no_pane = no("not in a tmux pane: TMUX must be set and TMUX_PANE must be %N");
+        assert_eq!(go(&w, &["who"]), (no_pane, String::new()));
+        assert!(w.calls.borrow().is_empty(), "no tmux call before the pane is known");
+        let mut w = who_world(&t);
+        w.vars[1].1 = "%9".into();
+        let not_listed = no("pane %9 is not a pane of this tmux server");
+        assert_eq!(go(&w, &["who"]), (not_listed, String::new()));
+        assert_eq!(*w.calls.borrow(), ["panes"], "no git before the pane is in the list");
+        let mut w = who_world(&t);
+        w.panes = Some(Vec::new());
+        let empty = no("pane %1 is not a pane of this tmux server");
+        assert_eq!(go(&w, &["who"]), (empty, String::new()), "an empty list is not one of no sessions");
+        w.panes = None;
+        let failed = no("cannot list the panes of this tmux server: tmux failed");
+        assert_eq!(go(&w, &["who"]), (failed, String::new()));
+    }
+
+    #[test]
+    fn who_prints_no_line_when_a_branch_cannot_be_read() {
+        let t = Tmp::new("whogit");
+        let mut w = who_world(&t);
+        let dubious = "fatal: detected dubious ownership in repository at '/r'\nTo add an exception\n";
+        w.git[1].1 = Err((Some(128), dubious.into()));
+        let b = folder(&t, "b");
+        let why = format!("cannot read the branch of {b}: fatal: detected dubious ownership in repository at '/r'");
+        assert_eq!(go(&w, &["who"]), (no(&why), String::new()), "nor the line before it");
+    }
+
+    #[test]
+    fn who_says_when_it_cannot_print_the_list() {
+        let t = Tmp::new("whoout");
+        let args = ["who".to_string()];
+        assert_eq!(run(&args, &who_world(&t), &mut Shut), no("cannot print the list: closed"));
+    }
+
+    #[test]
+    fn branch_of_reads_the_answer_to_symbolic_ref() {
+        let of = |said: Said| branch_of("/r", said);
+        assert_eq!(of(Ok("main\n".into())), Ok("main".into()));
+        assert_eq!(of(Ok("feat/x".into())), Ok("feat/x".into()));
+        assert_eq!(of(Err((Some(1), String::new()))), Ok("(no branch)".into()));
+        // a trace variable writes on stderr, and the exit code still decides
+        let trace = "12:00:00.000000 git.c:463               trace: built-in: git symbolic-ref\n";
+        assert_eq!(of(Err((Some(1), trace.into()))), Ok("(no branch)".into()));
+        let not_repo = "fatal: not a git repository (or any of the parent directories): .git\n";
+        assert_eq!(of(Err((Some(128), not_repo.into()))), Ok("(no repo)".into()));
+        let mount = "fatal: not a git repository (or any parent up to mount point /mnt)\nStopping at \
+                     filesystem boundary (GIT_DISCOVERY_ACROSS_FILESYSTEM not set).\n";
+        assert_eq!(of(Err((Some(128), mount.into()))), Ok("(no repo)".into()));
+        let traced = format!("{trace}{not_repo}");
+        assert_eq!(of(Err((Some(128), traced))), Ok("(no repo)".into()));
+        let refused = |why: &str| Err(format!("cannot read the branch of /r: {why}"));
+        let first = not_repo.trim_end();
+        assert_eq!(of(Err((Some(2), not_repo.into()))), refused(first), "no fatal error");
+        let other: Said = Err((Some(128), "warning: w\nfatal: detected dubious ownership\n".into()));
+        assert_eq!(of(other), refused("warning: w"), "other words: git's first line");
+        let inside: Said = Err((Some(128), " fatal: not a git repository\n".into()));
+        assert_eq!(of(inside), refused(" fatal: not a git repository"), "the words open a line");
+        // an empty first line names the exit code, and said names a signal
+        assert_eq!(of(Err((Some(128), String::new()))), refused("git exited 128"));
+        assert_eq!(of(Err((Some(128), "\nfatal: x\n".into()))), refused("git exited 128"));
+        let killed = "git was killed by signal 9";
+        assert_eq!(of(Err((None, killed.into()))), refused(killed));
+        let spawn = "No such file or directory (os error 2)";
+        assert_eq!(of(Err((None, spawn.into()))), refused(spawn));
+        // the folder and git's line are cleaned, so the refusal stays one line
+        let bad = Err((Some(128), "fatal: \u{1b}[31m\u{202e}bad\nmore".into()));
+        assert_eq!(branch_of("/a\nb", bad), Err("cannot read the branch of /ab: fatal: [31mbad".into()));
+    }
+
+    #[test]
+    fn who_line_is_three_fields_on_tabs_each_cleaned() {
+        assert_eq!(who_line(HA, "main", "/w"), format!("{HA}\tmain\t/w\n"));
+        assert_eq!(who_line("s\tx", "b\u{1b}[1m\u{202e}r", "/a\tb\nc"), "s x\tb[1mr\t/a bc\n");
     }
 }
