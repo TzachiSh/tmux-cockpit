@@ -1,5 +1,5 @@
 //! What a verb writes, from its payload and the time: no IO and no clock. [`super::apply`]
-//! makes the writes in the subagent log's dir.
+//! makes the writes, in the hook's folders of the state folder.
 use super::Verb;
 use super::subs::{self, Members, Row};
 
@@ -7,33 +7,71 @@ use super::subs::{self, Members, Row};
 /// ended (a killed pane), or a temp a killed hook left.
 pub const SWEEP_AFTER: u64 = 7 * 24 * 3600;
 
-/// One write in the subagent log's dir. A name is a plain session id and a suffix, so it names
-/// a file in that dir and nothing else.
+/// A folder of the hook's own, in the state folder's `tmux-cockpit/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Dir {
+    /// `subs/`: the subagent log and its `.live` files ([`super::subs`]).
+    Subs,
+    /// `writes/`: each session's list of the files its Edit and Write calls named (#1658).
+    /// `scripts/lib/writes.sh` appends to it, and `sub-end` drops it.
+    Writes,
+}
+
+impl Dir {
+    /// The folder's name in `tmux-cockpit/`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Dir::Subs => "subs",
+            Dir::Writes => "writes",
+        }
+    }
+
+    /// Whether `sub-end`'s sweep takes a file of this name. In `subs/` only the hook's own,
+    /// `*.log`, `*.live` and a temp's `.*.live.*`. In `writes/` every one: a list is named
+    /// by its session id alone.
+    pub fn swept(self, name: &[u8]) -> bool {
+        match self {
+            Dir::Subs => {
+                name.ends_with(b".log")
+                    || name.ends_with(b".live")
+                    || name.strip_prefix(b".").is_some_and(|r| r.windows(6).any(|w| w == b".live."))
+            }
+            Dir::Writes => true,
+        }
+    }
+}
+
+/// One write in one of the hook's folders. A name is a plain session id, with a suffix in
+/// `subs/`, so it names a file in that folder and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     /// `line`, its newline included, appended to `name` in one write.
-    Append { name: String, line: String },
+    Append { dir: Dir, name: String, line: String },
     /// `name` replaced whole by `text`: written beside it, then renamed into place.
-    Replace { name: String, text: String },
+    Replace { dir: Dir, name: String, text: String },
     /// The files removed.
-    Remove { names: Vec<String> },
-    /// The hook files last written before `before`, a unix second, removed.
-    Sweep { before: u64 },
+    Remove { dir: Dir, names: Vec<String> },
+    /// The files [`Dir::swept`] takes, last written before `before`, a unix second, removed.
+    Sweep { dir: Dir, before: u64 },
 }
 
 /// The writes `verb` makes for `payload` at unix second `now`. Nothing for a payload without
 /// what the verb needs: the hook drops that event. A session id is the one every file is named
-/// by, so with none only `sub-end`'s sweep is left.
+/// by, so with none only `sub-end`'s sweeps are left.
 pub fn plan(verb: Verb, payload: &[u8], now: u64) -> Vec<Op> {
     let p = Members::of(payload);
-    let sweep = Op::Sweep {
-        before: now.saturating_sub(SWEEP_AFTER),
-    };
+    let before = now.saturating_sub(SWEEP_AFTER);
+    let [subs_swept, writes_swept] = [Dir::Subs, Dir::Writes].map(|dir| Op::Sweep { dir, before });
     let Some(sid) = p.id("session_id") else {
-        return if verb == Verb::SubEnd { vec![sweep] } else { vec![] };
+        return if verb == Verb::SubEnd {
+            vec![subs_swept, writes_swept]
+        } else {
+            vec![]
+        };
     };
     let log = format!("{sid}.log");
     let row = |r: Row| Op::Append {
+        dir: Dir::Subs,
         name: log.clone(),
         line: r.line(now),
     };
@@ -45,6 +83,7 @@ pub fn plan(verb: Verb, payload: &[u8], now: u64) -> Vec<Op> {
         Verb::SubTaskstop => subs::taskstop(&p).map(row).into_iter().collect(),
         Verb::SubReconcile => vec![match subs::set(&p) {
             Ok(set) => Op::Replace {
+                dir: Dir::Subs,
                 name: format!("{sid}.live"),
                 text: set.line(now),
             },
@@ -52,9 +91,15 @@ pub fn plan(verb: Verb, payload: &[u8], now: u64) -> Vec<Op> {
         }],
         Verb::SubEnd => vec![
             Op::Remove {
+                dir: Dir::Subs,
                 names: vec![log.clone(), format!("{sid}.live")],
             },
-            sweep,
+            subs_swept,
+            Op::Remove {
+                dir: Dir::Writes,
+                names: vec![sid.to_string()],
+            },
+            writes_swept,
         ],
     }
 }
@@ -71,6 +116,7 @@ mod tests {
 
     fn append(name: &str, line: &str) -> Vec<Op> {
         vec![Op::Append {
+            dir: Dir::Subs,
             name: name.into(),
             line: format!("{T}\t{line}\n"),
         }]
@@ -103,6 +149,7 @@ mod tests {
         assert_eq!(
             one(Verb::SubReconcile, set),
             vec![Op::Replace {
+                dir: Dir::Subs,
                 name: "s1.live".into(),
                 text: format!("{T}\ta1\n")
             }]
@@ -111,18 +158,38 @@ mod tests {
     }
 
     #[test]
-    fn session_end_drops_its_files_and_sweeps_with_or_without_a_session() {
+    fn session_end_drops_its_files_and_list_and_sweeps_with_or_without_a_session() {
         // 7 days as a figure: a change to SWEEP_AFTER fails this test
-        let sweep = Op::Sweep { before: T - 604_800 };
+        let sweep = |dir| Op::Sweep { dir, before: T - 604_800 };
         assert_eq!(
             one(Verb::SubEnd, r#"{"session_id":"s1"}"#),
             vec![
                 Op::Remove {
+                    dir: Dir::Subs,
                     names: vec!["s1.log".into(), "s1.live".into()]
                 },
-                sweep.clone()
+                sweep(Dir::Subs),
+                Op::Remove {
+                    dir: Dir::Writes,
+                    names: vec!["s1".into()]
+                },
+                sweep(Dir::Writes)
             ]
         );
-        assert_eq!(one(Verb::SubEnd, "{}"), vec![sweep]);
+        assert_eq!(one(Verb::SubEnd, "{}"), vec![sweep(Dir::Subs), sweep(Dir::Writes)]);
+    }
+
+    #[test]
+    fn the_sweep_takes_the_hook_files_in_subs_and_every_list_in_writes() {
+        for (name, subs) in [
+            ("s.log", true),
+            ("s.live", true),
+            (".s.live.42", true),
+            ("old.keep", false),
+            ("s1", false),
+        ] {
+            assert_eq!(Dir::Subs.swept(name.as_bytes()), subs, "{name}");
+            assert!(Dir::Writes.swept(name.as_bytes()), "{name}");
+        }
     }
 }

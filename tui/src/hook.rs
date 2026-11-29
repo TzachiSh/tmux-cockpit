@@ -59,7 +59,8 @@ pub enum Verb {
     SubStop,
     /// TeammateIdle: an `idle` row.
     SubIdle,
-    /// SessionEnd: the session's files dropped, and those nobody wrote for 7 days.
+    /// SessionEnd: the session's subagent log, set and list of written files dropped, and those
+    /// nobody wrote for 7 days.
     SubEnd,
     /// PostToolUse on TaskStop: a `kill` or `kill-tm` row.
     SubTaskstop,
@@ -122,14 +123,14 @@ fn refuse(why: &str) -> Exit {
 }
 
 /// A verb at the edge: stdin, the environment and the clock read, the writes planned, then
-/// made in the subagent log's dir. No state folder, or a clock before 1970, writes nothing.
+/// made in the hook's folders. No state folder, or a clock before 1970, writes nothing.
 fn edge(v: Verb) {
     let payload = input::read(std::io::stdin(), input::WAIT, input::MAX);
-    let Some(dir) = env::read().subs_dir() else {
+    let Some(root) = env::read().root() else {
         return;
     };
     let Ok(now) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
         return;
     };
-    apply::apply(&dir, &plan::plan(v, &payload, now.as_secs()));
+    apply::apply(&root, &plan::plan(v, &payload, now.as_secs()));
 }

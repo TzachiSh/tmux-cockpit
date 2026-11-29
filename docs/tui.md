@@ -2577,6 +2577,9 @@ panel with the reason in a warn note.
   on the hook's payload, and writes the subagent log and its `.live` file
   (docs/states-and-hooks.md, "Subagent event log"). None takes an argument. Each exits 0
   whatever the payload, and prints nothing.
+- `sub-end` also drops the session's list of written files, `writes/<session_id>` (#1658,
+  docs/review.md), and every list nobody has written in 7 days. `scripts/lib/writes.sh` keeps
+  the list's record and its reader.
 - The payload is stdin's first line, 256 KB at most, as much of it as arrives within 2 s. It is
   read as JSON, member by member, so the members before a cut are read.
 - `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
