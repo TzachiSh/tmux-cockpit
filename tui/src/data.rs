@@ -1128,6 +1128,10 @@ const FIELDS: &str = concat!(
     // so no reader of 14 to 21 moves.
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg}}}}",
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg_unseen}}}}",
+    // #1691: 24 the pane's index in its window, 25 its window's layout, for a layout save.
+    // Last, so no reader of 14 to 23 moves.
+    "\u{1f}#{pane_index}",
+    "\u{1f}#{window_layout}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1375,6 +1379,82 @@ pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
         model: p.model,
     };
     std::path::Path::new(&w.dir).is_dir().then_some((w, facts))
+}
+
+/// What a pane runs, as a layout save keeps it (#1691): Claude Code by the shared rule
+/// ([`agentid::is_claude`]), ssh with the argv of the job in the pane's foreground, or
+/// anything else, which a restore starts as a shell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Runs {
+    Claude,
+    /// `None` where the argv cannot be read: no /proc, or the foreground job is no ssh.
+    Ssh(Option<Vec<String>>),
+    Other,
+}
+
+/// One pane as a layout save keeps it (#1691), off the board's own list-panes read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutPane {
+    pub session: String,
+    pub window: u32,
+    pub window_name: String,
+    /// `#{window_layout}`, the same on each pane of the window
+    pub layout: String,
+    pub pane: u32,
+    pub cwd: String,
+    pub runs: Runs,
+    /// `@cockpit_session` as the pane holds it, empty when unset
+    pub session_id: String,
+    /// `@cockpit_cfg`, the config dir the hooks saw; empty when they saw none (#1601)
+    pub cfg: String,
+    /// `@cockpit_role`, the pane's own name (#1408)
+    pub role: String,
+}
+
+/// Every pane but cockpit's own popups (#1248), for a layout save. `None` when list-panes
+/// failed.
+pub fn layout_panes() -> Option<Vec<LayoutPane>> {
+    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
+    Some(out.lines().filter_map(|l| layout_pane(&l.split(SEP).collect::<Vec<_>>())).collect())
+}
+
+fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
+    if f.len() < FIELDS_N || !crate::panel::is_pane(f[0]) {
+        return None;
+    }
+    // tmux refuses `:` in a session name, so the last one ends it
+    let (session, window) = f[1].rsplit_once(':')?;
+    let agent = !unsentinel(f[4]).is_empty() || agentish(f[3]);
+    let runs = if agentid::is_claude(f[3], agent) {
+        Runs::Claude
+    } else if cmd_base(f[3]) == "ssh" {
+        Runs::Ssh(fg_argv(f[9]))
+    } else {
+        Runs::Other
+    };
+    Some(LayoutPane {
+        session: session.to_string(),
+        window: window.parse().ok()?,
+        window_name: f[2].to_string(),
+        layout: f[25].to_string(),
+        pane: f[24].parse().ok()?,
+        cwd: f[8].to_string(),
+        runs,
+        session_id: unsentinel(f[7]),
+        cfg: f[22].to_string(),
+        role: f[20].to_string(),
+    })
+}
+
+/// The argv of the job in the foreground of the pane's terminal, the one tmux names the pane
+/// by: the pane process's tpgid, then that group leader's cmdline. `None` without /proc, and
+/// when that job's own command is no ssh, as it moved on between the two reads.
+fn fg_argv(pane_pid: &str) -> Option<Vec<String>> {
+    let stat = crate::board::read_small(std::path::Path::new(&format!("/proc/{pane_pid}/stat")), 4096).ok()?;
+    let fg = transcript::stat_field(&stat, 5)?;
+    let cmdline = crate::board::read_small(std::path::Path::new(&format!("/proc/{fg}/cmdline")), 1 << 20).ok()?;
+    let argv: Vec<String> = cmdline.split_terminator('\0').map(String::from).collect();
+    (cmd_base(argv.first()?) == "ssh").then_some(argv)
 }
 
 /// One pane as the branch popup's goto reads it (#303, #470).

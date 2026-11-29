@@ -199,11 +199,17 @@ fn descends(mut pid: i64, anc: i64) -> bool {
     false
 }
 
+/// Field `n` of a `/proc/<pid>/stat` line, counted past the command name, which may hold
+/// spaces: 0 the state, 1 the parent pid, 5 the tty's foreground process group. The one
+/// copy of the parse: [`ppid`] and the layout save's foreground job read it (#1691).
+pub(crate) fn stat_field(stat: &str, n: usize) -> Option<i64> {
+    stat.rsplit_once(") ")?.1.split_whitespace().nth(n)?.parse().ok()
+}
+
 /// /proc first; `ps` only where there is no /proc at all (macOS).
 fn ppid(pid: i64) -> Option<i64> {
     if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        // past the command name, which may hold spaces: state, then the parent pid
-        return stat.rsplit_once(") ")?.1.split_whitespace().nth(1)?.parse().ok();
+        return stat_field(&stat, 1);
     }
     if Path::new("/proc/self").is_dir() {
         return None;
