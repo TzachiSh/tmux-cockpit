@@ -1,7 +1,7 @@
-//! A read of `@cockpit_agents_glob` that tmux fails keeps no empty list: the next fetch reads
-//! it again, and a claude the list names, with no @panestate and no claude in its process
-//! tree, is an agent's from then on. Its own test binary: the list is a thread-local, the env
-//! process-wide.
+//! A read of `@cockpit_agents_glob` that tmux fails keeps no empty list: once tmux answers, the
+//! next fetch reads it again, and a claude the list names, with no @panestate and no claude in
+//! its process tree, is an agent's from then on. Its own test binary: the list is a
+//! thread-local, the env process-wide.
 mod fake;
 
 use cockpit_tui::data::list_panes;
@@ -18,13 +18,13 @@ fn a_failed_agent_list_read_is_read_again() {
     let d = dir.display().to_string();
     let row = fake::board_row(&["%1", "w:0", "win", "claude", "-", "-", "-", "-", "/w", "100", "-", "-", "@1"]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
-    // the first read of the list fails, as a tmux that does not answer; later ones answer.
+    // every read of the list fails, as a tmux that does not answer, until `up` is there.
     // `$*`, not `$1`: a tmux flag before the command moves nothing here
     write_exec(
         &dir.join("bin/tmux"),
         &format!(
             "#!/bin/sh\ncase \"$*\" in\n\
-             *@cockpit_agents_glob*) echo x >> {d}/reads; [ \"$(wc -l < {d}/reads)\" -gt 1 ] || exit 1; printf '|claude|' ;;\n\
+             *@cockpit_agents_glob*) [ -e {d}/up ] || exit 1; printf '|claude|' ;;\n\
              *list-panes*) cat {d}/rows ;;\n\
              esac\n"
         ),
@@ -49,6 +49,7 @@ fn a_failed_agent_list_read_is_read_again() {
 
     let ids = || list_panes().unwrap().into_iter().map(|p| p.id).collect::<Vec<_>>();
     assert_eq!(ids(), Vec::<String>::new(), "with the list unread, the claude is no agent's");
+    std::fs::write(dir.join("up"), "").unwrap();
     assert_eq!(ids(), ["%1"], "the list read again names it");
     let _ = std::fs::remove_dir_all(&dir);
 }
