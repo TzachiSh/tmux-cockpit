@@ -89,9 +89,9 @@ impl Rig<'_> {
         let d = dir.display().to_string();
         let row = fake::board_row(&["%1", "w:0", "win", "claude", "running", "-", "-", "-", "/w", "100", "-", "-", "@1"]);
         std::fs::write(dir.join("rows"), row + "\n").unwrap();
-        write_exec(
+        fake::stub_tmux(
             &dir.join("bin/tmux"),
-            &format!("#!/bin/sh\ncase \"$1\" in list-panes) cat {d}/rows ;; show-option) printf '|claude|' ;; esac\n"),
+            &format!("case \"$1\" in list-panes) cat {d}/rows ;; show-option) printf '|claude|' ;; esac\n"),
         );
         write_exec(&dir.join("bin/ps"), "#!/bin/sh\nexit 1\n");
         write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");

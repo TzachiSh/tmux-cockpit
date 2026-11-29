@@ -9,8 +9,7 @@
 #![allow(dead_code)]
 use std::path::PathBuf;
 
-const SH: &str = r#"#!/bin/sh
-D=$(dirname "$0")
+const SH: &str = r#"D=$(dirname "$0")
 echo call >> "$D/calls"
 marks=""
 for a; do case $a in *'##') marks="$marks${a%#}
@@ -88,7 +87,7 @@ pub fn stub(tag: &str) -> (Dir, Vec<String>) {
         std::fs::write(dir.join("screens").join(id), s).unwrap();
     }
     let sh = dir.join("tmux");
-    crate::fake::write_exec(&sh, SH);
+    crate::fake::stub_tmux(&sh, SH);
     let argv = vec![sh.display().to_string()];
     (Dir(dir), argv)
 }

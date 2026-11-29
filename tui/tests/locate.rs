@@ -36,10 +36,10 @@ impl Rig {
         let s = d.display();
         // display-message: info's format (it names @cockpit_tui_version) gets the pane's
         // info line, the board's gets its FIELDS row; show-option -t P NAME reads opts/P.NAME
-        exec(
+        fake::stub_tmux(
             &d.join("bin/tmux"),
             &format!(
-                "#!/bin/sh\ncase \"$1\" in\n\
+                "case \"$1\" in\n\
                  list-panes) cat '{s}/rows' ;;\n\
                  display-message) case \"$5\" in *cockpit_tui_version*) cat \"{s}/info$4\" ;;\n\
                    *) grep -a \"^$4$(printf '\\037')\" '{s}/rows' ;; esac ;;\n\
