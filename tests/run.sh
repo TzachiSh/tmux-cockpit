@@ -18310,11 +18310,12 @@ fi
 
 # A tmux for a cockpit-tui under test, at <path>: it logs each call to <calls>, the tmux
 # command word (cmd) or every word from it on (argv), and runs the real tmux. cockpit-tui puts
-# -u before the command (data::split_tmux_argv): the log leaves it out, the real tmux gets it.
+# -u before the command (data::split_tmux_argv): the log leaves it out, the real tmux gets it,
+# and a call without it exits 2 unlogged.
 tui_tmux_log() {              # <path> <calls> cmd|argv
     local words='"$1"'
     [ "$3" = argv ] && words='"$*"'
-    printf '#!/bin/sh\nu=; [ "$1" = -u ] && { u=-u; shift; }\nprintf "%%s\\n" %s >> %s\nexec %s $u "$@"\n' \
+    printf '#!/bin/sh\n[ "$1" = -u ] || exit 2\nshift\nprintf "%%s\\n" %s >> %s\nexec %s -u "$@"\n' \
         "$words" "$(tq "$2")" "$(tq "$TMUX_REAL")" > "$1"
     chmod +x "$1"
 }
