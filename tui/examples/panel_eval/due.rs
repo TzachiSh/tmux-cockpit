@@ -4,7 +4,10 @@
 //! sets that beside the sections the answer holds ([`super::sections::found`]). The
 //! rule for each section is its own line of the template in `explain.txt`, read
 //! as the panel reads it, an override included, so the judge never keeps a second
-//! copy of it. A measure: no case passes or fails by it.
+//! copy of it. A measure: no case passes or fails by it. Its template picker, its
+//! composed text, its strict verdict lines and its quiet calls take the judge's own
+//! words as arguments ([`compose`], [`verdicts`], [`ask_with`]), so another W8
+//! section judge reads the template the same way.
 use super::{fnv, judge, sections};
 use cockpit_tui::panel::prompts;
 
@@ -64,19 +67,30 @@ pub fn template_lines(template: &str, names: &[&str]) -> Result<Vec<String>, Str
         .collect()
 }
 
-/// The judge's system text over `template`, explain.txt's text: [`INTRO`], each of
-/// [`ASKED`] by name with its line of the template, then [`OUTRO`].
-pub fn system_from(template: &str) -> Result<String, String> {
-    let lines = template_lines(template, &ASKED)?;
-    let parts: Vec<String> = ASKED.iter().zip(&lines).map(|(n, l)| format!("{n}: {l}")).collect();
-    Ok(format!("{INTRO}\n\n{}\n\n{OUTRO}", parts.join("\n")))
+/// explain.txt as the panel reads it ([`prompts::load`]): an override in the config
+/// folder wins over the shipped text, so a judge reads the template lines the panel
+/// was sent.
+pub fn template() -> String {
+    prompts::load("explain", prompts::EXPLAIN).0
 }
 
-/// [`system_from`] over explain.txt as the panel reads it ([`prompts::load`]): an
-/// override in the config folder wins over the shipped text, so the judge reads the
-/// template lines the panel was sent.
+/// A judge's system text over `template`, explain.txt's text: `intro`, each of
+/// `names` by name with its line of the template ([`template_lines`]), then `outro`.
+pub fn compose(intro: &str, names: &[&str], outro: &str, template: &str) -> Result<String, String> {
+    let lines = template_lines(template, names)?;
+    let parts: Vec<String> = names.iter().zip(&lines).map(|(n, l)| format!("{n}: {l}")).collect();
+    Ok(format!("{intro}\n\n{}\n\n{outro}", parts.join("\n")))
+}
+
+/// The due judge's system text over `template`: [`compose`] with [`INTRO`], each of
+/// [`ASKED`], then [`OUTRO`].
+pub fn system_from(template: &str) -> Result<String, String> {
+    compose(INTRO, &ASKED, OUTRO, template)
+}
+
+/// [`system_from`] over [`template`], explain.txt as the panel reads it.
 pub fn system() -> Result<String, String> {
-    system_from(&prompts::load("explain", prompts::EXPLAIN).0)
+    system_from(&template())
 }
 
 /// What one due call reads: the panel's own input as it was sent, the answer's lead
@@ -108,54 +122,74 @@ pub fn prompt(i: &Input) -> String {
     )
 }
 
-/// One section's verdict: its name and whether it is due.
+/// One section's verdict: its name, and true for the judge's yes word (due, for
+/// the due judge).
 pub type Due = (&'static str, bool);
 
-/// The verdicts in `answer`, in [`ASKED`]'s order: one `name: YES|NO` line for each
-/// of `asked`, in any order and case, with `#` or `*` marks around it. A missing,
-/// repeated or unknown name, another value, or any other line is an error, and no
-/// error quotes the answer, which may echo what the panel was sent.
-pub fn parse(answer: &str, asked: &[&'static str]) -> Result<Vec<Due>, String> {
+/// The verdicts in `answer`, in the template's order ([`sections::NAMES`]): one
+/// `name: <yes>|<no>` line for each of `asked`, in any order and case, with `#` or
+/// `*` marks around it; `yes` and `no` are written in capitals, and `yes` reads as
+/// true. A missing, repeated or unknown name, another value, or any other line is an
+/// error, and no error quotes the answer, which may echo what the panel was sent.
+pub fn verdicts(answer: &str, asked: &[&'static str], yes: &str, no: &str) -> Result<Vec<Due>, String> {
     let mut out: Vec<Due> = vec![];
     for line in answer.lines().map(|l| l.trim().trim_matches(['#', '*', ' '])) {
         if line.is_empty() {
             continue;
         }
         let Some((n, v)) = line.split_once(':') else {
-            return Err("a line that is not name: YES or NO".into());
+            return Err(format!("a line that is not name: {yes} or {no}"));
         };
         let n = n.trim_end_matches(['#', '*', ' ']).to_ascii_lowercase();
         let Some(&name) = asked.iter().find(|a| **a == n) else {
             return Err("a section it was not asked about".into());
         };
-        let due = match v.trim().trim_matches(['#', '*', ' ']).to_ascii_uppercase().as_str() {
-            "YES" => true,
-            "NO" => false,
-            _ => return Err(format!("{name}: a value that is not YES or NO")),
+        let v = v.trim().trim_matches(['#', '*', ' ']).to_ascii_uppercase();
+        let value = if v == yes {
+            true
+        } else if v == no {
+            false
+        } else {
+            return Err(format!("{name}: a value that is not {yes} or {no}"));
         };
         if out.iter().any(|(m, _)| *m == name) {
             return Err(format!("{name} twice"));
         }
-        out.push((name, due));
+        out.push((name, value));
     }
     if let Some(m) = asked.iter().find(|a| !out.iter().any(|(n, _)| n == *a)) {
         return Err(format!("no verdict for {m}"));
     }
-    out.sort_by_key(|(n, _)| ASKED.iter().position(|a| a == n));
+    out.sort_by_key(|(n, _)| sections::NAMES.iter().position(|a| a == n));
     Ok(out)
+}
+
+/// The due verdicts in `answer` ([`verdicts`]): one `name: YES|NO` line for each of
+/// `asked`, YES for due.
+pub fn parse(answer: &str, asked: &[&'static str]) -> Result<Vec<Due>, String> {
+    verdicts(answer, asked, "YES", "NO")
 }
 
 /// One answer's verdicts or why there are none, and what the call cost.
 pub type Asked = (Result<Vec<Due>, String>, Option<f64>);
 
-/// One quiet call for each of `inputs` ([`judge::ask_quiet`]), `jobs` at a time
-/// ([`judge::each`]), each in a folder of its own under a scratch dir; results in
-/// input order. With them the hash of the [`system`] text the calls read, for each
-/// judged row: a reworded template line or question changes it. With no text, the
-/// hash is `None` and every result is [`system`]'s error.
-pub fn ask_all(claude: &str, model: &str, inputs: &[Input], jobs: usize) -> (Option<String>, Vec<Asked>) {
+/// One quiet call for each user prompt of `inputs` ([`judge::ask_quiet`]), `jobs` at a
+/// time ([`judge::each`]), each in a folder of its own under a scratch dir, with
+/// `system` as the system prompt, written once as `<stem>.txt` there; answer `i` is
+/// read by `parse(i, answer)`. Results in input order, with the hash of `system`
+/// for each judged row: a reworded template line or question changes it. With no
+/// text, the hash is `None` and every result is `system`'s error.
+pub fn ask_with(
+    claude: &str,
+    model: &str,
+    system: Result<String, String>,
+    stem: &str,
+    inputs: &[String],
+    jobs: usize,
+    parse: impl Fn(usize, &str) -> Result<Vec<Due>, String> + Sync,
+) -> (Option<String>, Vec<Asked>) {
     let fail = |e: String| -> Vec<Asked> { inputs.iter().map(|_| (Err(e.clone()), None)).collect() };
-    let text = match system() {
+    let text = match system {
         Ok(t) => t,
         Err(e) => return (None, fail(e)),
     };
@@ -164,15 +198,24 @@ pub fn ask_all(claude: &str, model: &str, inputs: &[Input], jobs: usize) -> (Opt
         Ok(r) => r,
         Err(e) => return (hash, fail(e)),
     };
-    let system = root.0.join("sections-due.txt");
-    if let Err(e) = std::fs::write(&system, text) {
-        return (hash, fail(format!("{}: {e}", system.display())));
+    let file = root.0.join(format!("{stem}.txt"));
+    if let Err(e) = std::fs::write(&file, text) {
+        return (hash, fail(format!("{}: {e}", file.display())));
     }
     let asked = judge::each(inputs.len(), jobs, |i| {
-        let (answer, usd) = judge::ask_quiet(claude, model, &prompt(&inputs[i]), &system, &root.0.join(format!("d{i}")));
-        (answer.and_then(|a| parse(&a, &inputs[i].asked)), usd)
+        let (answer, usd) = judge::ask_quiet(claude, model, &inputs[i], &file, &root.0.join(format!("d{i}")));
+        (answer.and_then(|a| parse(i, a.as_str())), usd)
     });
     (hash, asked)
+}
+
+/// The due calls for `inputs` ([`ask_with`]): [`system`] in `sections-due.txt`, one
+/// [`prompt`] each, read by [`parse`].
+pub fn ask_all(claude: &str, model: &str, inputs: &[Input], jobs: usize) -> (Option<String>, Vec<Asked>) {
+    let asks: Vec<String> = inputs.iter().map(prompt).collect();
+    ask_with(claude, model, system(), "sections-due", &asks, jobs, |i, a| {
+        parse(a, &inputs[i].asked)
+    })
 }
 
 #[cfg(test)]
