@@ -751,14 +751,18 @@ runs in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a 
 `cockpit-tui msg send --session <id> <to> <summary-file> <body-file>` sends from the pane
 `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` must be a session
 that a pane of the same server publishes. The summary is one line of UTF-8, a final newline
-allowed, not empty, at most 200 bytes, with no tab, control or bidi character and no backtick: the
-notice a receiver is woken with keeps backticks for the command it names (#1583). The summary and
-the body must be regular files. Once the message is stored, the send prints three lines: the new
-`msg_id`, the summary as stored, and the command that prints the body for the receiver,
-`'<path>' msg read --session <to> <msg_id>`. `<path>` is the binary's own path in single quotes,
-each `'` in it written `'\''`. A send refuses before it writes anything when it cannot name that
-path: when the path cannot be read, is not UTF-8, holds a tab, control or bidi character or a
-backtick, or names no file now, as when the board was replaced while the send ran. Send again then.
+allowed, not empty, at most 200 bytes, with no tab, control or bidi character, no line or paragraph
+separator (U+2028, U+2029) and no backtick: the notice a receiver is woken with keeps backticks for
+the command it names (#1583). The summary and the body must be regular files. Once the message is
+stored, the send prints three lines: the new `msg_id`, the summary as stored, and the command that
+prints the body for the receiver, `<path> msg read --session <to> <msg_id>`. `<path>` is the
+binary's own path as `/proc/self/exe` names it, every link resolved, written as one shell word by
+the rule of `shq` in scripts/lib/fmt.sh: in single quotes, each `'` and `\` outside them as `\'` and
+`\\`. A send refuses before it writes anything when it cannot name that path: when the path cannot
+be read, is not UTF-8, holds a character the summary may not hold, is not a file, or cannot be
+looked at, and then the line names the error. A board replaced while the send ran is that last
+case, since its old path names no file then, and a send after the replace goes through. The other
+refusals repeat until the path changes.
 
 `cockpit-tui msg read --session <id> <msg_id>` prints the body of message `<msg_id>` to `<id>`,
 which must be the session the pane `$TMUX_PANE` publishes. `<msg_id>` must be 16 to 64 lowercase
