@@ -15,7 +15,7 @@ const HEADINGS: [(&str, &str); 3] = [("Status:", "status"), ("What changed:", "c
 /// The most lines a lead has when a section follows it.
 const LEAD_LINES: usize = 2;
 
-/// `line` without its indent and the markdown marks a heading may carry before it.
+/// `line` without its indent and the `#` and `*` marks a heading may carry before it.
 fn label(line: &str) -> &str {
     line.trim_start().trim_start_matches(['#', '*', ' '])
 }
@@ -26,7 +26,8 @@ fn heading(line: &str) -> Option<&'static str> {
 }
 
 /// Where `lines`' sections start, in order: a heading outside any fence, or a fence
-/// that draws as a flow ([`highlight::flow_body`]); and every fence's own lines.
+/// that draws as a flow ([`highlight::flow_body`]); and every fence's opening and
+/// closing lines.
 struct Scan {
     at: Vec<(usize, &'static str)>,
     fences: Vec<usize>,
@@ -52,8 +53,9 @@ fn scan(lines: &[&str]) -> Scan {
 }
 
 /// The sections `answer` holds, in reply order, by their [`NAMES`]. The lead is the
-/// lines before the first section, a fence's own lines left out: at most
-/// [`LEAD_LINES`] of them when a section follows, any number in a plain answer.
+/// lines before the first section, a fence's opening and closing lines left out:
+/// at most [`LEAD_LINES`] of them when a section follows, any number in a plain
+/// answer.
 /// `ready` is whether a `<prompt>` came back. The panel shows it apart wherever it
 /// was written ([`cockpit_tui::panel::parse::explain`]), so it comes last.
 pub fn found(answer: &str, ready: bool) -> Vec<&'static str> {

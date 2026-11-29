@@ -55,8 +55,8 @@
 //! evals/explain-changes/holdout-blind.txt (#1638), all held out, which a run
 //! reads one at a time with `--cases`. An Explain case's `--- changes` section is the
 //! what-changed list its App carries (#1613), and its row says whether the answer
-//! cites only that list. Every Explain row names the W8 template's sections its
-//! answer holds, in reply order, and the summary gives each one's share (#935).
+//! cites only that list. Every Explain answer's row names the W8 template's sections
+//! it holds, in reply order, and the summary gives each one's share (#935).
 //!
 //! Each call is hermetic by default (#598): `claude --setting-sources ""`, so
 //! no user, project or local settings load, and with them no CLAUDE.md, no
