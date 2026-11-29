@@ -524,8 +524,7 @@ mod tests {
         assert_eq!(names(&w), ["1795951160000-manual.json", "1795951220000-manual.json"]);
     }
 
-    /// The account a restore needs: the dir, `""` for the default dir, and `null`, never the
-    /// default, when the hooks recorded none; an id that is no session id is `null` too.
+    /// A pane whose row did not parse is named in each outcome: the save, a twin, no pane.
     #[test]
     fn each_outcome_of_a_save_names_the_panes_whose_rows_did_not_parse() {
         let t = Tmp::new("left");
@@ -543,6 +542,8 @@ mod tests {
         assert_eq!(names(&w).len(), 1);
     }
 
+    /// The account a restore needs: the dir, `""` for the default dir, and `null`, never the
+    /// default, when the hooks recorded none; an id that is no session id is `null` too.
     #[test]
     fn a_claude_pane_keeps_its_config_dir_the_default_or_null_when_none_was_recorded() {
         let t = Tmp::new("noid");
