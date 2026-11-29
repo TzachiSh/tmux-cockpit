@@ -9324,7 +9324,7 @@ esac
             Pick: 2, since the edit is not needed.\nSwitch if: you want the new flag.\n<prompt>Keep kq-file as it is.</prompt>";
 
         /// Explain answers and the sections each holds, in reply order.
-        fn section_replies() -> [(&'static str, Vec<&'static str>); 7] {
+        fn section_replies() -> [(&'static str, Vec<&'static str>); 9] {
             [
                 (FULL, vec!["lead", "status", "flow", "changes", "options", "prompt"]),
                 // markdown marks around a heading, and text after its colon
@@ -9338,7 +9338,11 @@ esac
                 ("The Status: line says idle.\nTap 2.", vec!["lead"]),
                 // three lines before the first heading are no lead
                 ("One.\nTwo.\nThree.\nStatus:\nidle", vec!["status"]),
-                // a fence's own lines are not the lead's
+                // two are, and the blank line before the heading is not a third
+                ("One.\nTwo.\n\nStatus:\nidle", vec!["lead", "status"]),
+                // an answer that opens with a section has no lead
+                ("Status:\nidle", vec!["status"]),
+                // a fence's opening and closing lines are not the lead's, its body is
                 ("```\ngit push\n```\nStatus:\nidle", vec!["lead", "status"]),
                 // a heading's word in a fence that is not a flow is no heading
                 ("Tap 2.\n```sh\nStatus: 200\n```", vec!["lead"]),
@@ -9391,6 +9395,10 @@ esac
                 (opts("- a\n- b\n- c\n- d\nPick: a\nSwitch if: b"), json!(false)),
                 (opts("- a\n- b\nSwitch if: b"), json!(false)),
                 (opts("- a\n- b\nPick: a"), json!(false)),
+                // the block ends at the next section: a Switch if: past it is not the block's
+                (opts("- a\n- b\nPick: a\nStatus:\nidle\nSwitch if: b"), json!(false)),
+                // blank lines inside the block are skipped
+                (opts("- a\n\n- b\nPick: a\nSwitch if: b"), json!(true)),
                 ("Tap 2.".to_string(), Value::Null),
             ];
             for (reply, want) in rows {
