@@ -1336,13 +1336,13 @@ fn account_of(f: &[&str]) -> Option<String> {
 }
 
 /// Whether the hooks marked the pane @cockpit_cfg_unseen (23): they saw no config dir, so the
-/// default is not assumed (#1601). [`account_of`]'s, and #1691's layout save's next.
+/// default is not assumed (#1601). [`account_of`]'s.
 fn cfg_unseen(f: &[&str]) -> bool {
     f[23] == "1"
 }
 
 /// A row's agent test with no process tree, so no `ps` per shell pane: @panestate (4) or an
-/// agentish command (3). [`pane_dir`]'s, and #1691's layout save's next.
+/// agentish command (3). [`pane_dir`]'s.
 fn row_agent(f: &[&str]) -> bool {
     !unsentinel(f[4]).is_empty() || agentish(f[3])
 }
