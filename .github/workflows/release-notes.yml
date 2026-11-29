@@ -1,0 +1,28 @@
+# The release notes. dist calls this job after its announce job, once the
+# GitHub Release exists (post-announce-jobs in dist-workspace.toml), and
+# .github/release-notes.sh puts GitHub's generated notes above the download
+# table dist wrote.
+name: Release notes
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+jobs:
+  notes:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      # fetch-depth 0: the script finds the previous release tag in history.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: .github/release-notes.sh "$TAG"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ fromJson(inputs.plan).announcement_tag }}

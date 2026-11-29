@@ -46,12 +46,13 @@ tracked() {
     # tests/fixtures, skills/ (install.sh links it), and tests/freeze-rig: the
     # #1173 block reads gate.sh and its helpers. The #1420 block reads the
     # marketplace and the mod's plugin.json, the #1423 block its tsconfig.json.
-    # The msg unit tests read the agent-message schema (#1575).
+    # The msg unit tests read the agent-message schema (#1575). The release-notes
+    # block runs .github/release-notes.sh.
     # The #672 block in run.sh fails on one missing here.
     { for f in cockpit.tmux install.sh bootstrap.sh Makefile docs/tui.md \
                .claude-plugin/marketplace.json mods/cockpit-events/.claude-plugin/plugin.json \
                mods/cockpit-events/tsconfig.json contracts/agent-message.schema.json \
-               scripts/* scripts/lib/* tests/* examples/*; do
+               .github/release-notes.sh scripts/* scripts/lib/* tests/* examples/*; do
           case $f in tests/.*) continue ;; esac
           [ -f "$f" ] && printf '%s\n' "$f"
       done
