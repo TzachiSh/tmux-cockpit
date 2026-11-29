@@ -72,10 +72,11 @@ epic). It is not a security boundary: it keys on `origin.plugin`, of which
 Claude Code's API types say "A claim over a same-user channel, exactly as
 trustworthy as the sender's name: name it in a log line, never key a guard on
 it." Nothing on master sends that claim yet: the cockpit tool that does is step
-D of #1583.
+D2 of #1583.
 
 Each point names what holds it: a test in `tests/wakes.test.ts`, the API types
-of Claude Code 2.1.332, or the online mods docs it quotes with their address.
+of Claude Code 2.1.332, or the online mods docs it quotes with their address and
+the day they were read.
 
 - A wake is a delivery to the main conversation whose origin is kind `peer`
   with the plugin `cockpit-events`. A delivery with no claim or another one, one
@@ -102,10 +103,47 @@ of Claude Code 2.1.332, or the online mods docs it quotes with their address.
   for it, so a wake that holds the queue never holds the person's prompt, and
   the reset waits behind a wake in flight, so it is never written over (test
   "a typed prompt enters while a wake waits, and its reset waits behind it").
-- A wake that finds no count counts from 0 and writes the key (test "three
-  wakes pass and the fourth is taken, with the limit in its words"). Step D of
-  #1583 changes that rule: the key is made when the session starts, and a wake
-  that finds no key is taken.
+- The count starts at 0 when the session starts. A count already there stays,
+  as after a reload (tests "session start makes a count of 0 where there is
+  none" and "session start leaves a count that is there"). The API types say
+  `session.start` "Fires once per process for each loaded plugin, before the
+  first prompt, then once per fresh load of one (never `/clear`)".
+- The start never waits for that write: it joins the queue (test "a session
+  start never waits for its count"). A store that cannot be written leaves the
+  session with no count, and the session starts all the same (test "a session
+  start that cannot write its count still starts, and its wakes are taken").
+- A `/clear`, a resume or a `/branch` goes on under a new session id. The API
+  types say "`clear` is how a hook sees a `/clear`: the conversation ends, the
+  process goes on under a new session id, and no `session.start` fires for it."
+  The new id's count starts at `classic.SessionStart` with the source `clear`,
+  `resume` or `fork`, and the sources `startup` and `compact` make none
+  (tests "a clear ends the old session's count and starts the new one's" and "a
+  resume or a branch starts the new session's count, and a start or compact
+  makes none"). The online mods docs hook those three sources in their own
+  example, "Runs again after /clear, /resume, and /branch, which reports fork"
+  (Load a saved value again after `/clear`,
+  https://code.claude.com/docs/en/plugins/mods/interface.md, read 2026-11-29).
+- The count goes when the session ends, for any reason, and the end waits for
+  the delete (tests "the end of a session waits until its count is removed" and
+  "a clear ends the old session's count and starts the new one's"). The whole
+  `session.end` chain shares "One short wall-clock bound (1.5 s by default)"
+  (API types, SessionEndInput). A delete held behind a wake whose delivery never
+  answers misses that bound, and the count stays, as it does after a crash. Not
+  tested.
+- A wake that finds no count is taken, with `the session keeps no wake count`
+  (test "a wake that finds no count is taken").
+- Where Claude Code's built-in guard loads, `classic.SessionStart` never runs
+  in this mod. The online mods docs say "Where the built-in guard loads, a hook
+  on these events in a mod you install doesn't run." (Handle the settings hook
+  events, https://code.claude.com/docs/en/plugins/mods/events.md, read
+  2026-11-29). The guard loads when "The machine has managed settings or a
+  `managed-mcp.json` file" or "The session runs on `/login` credentials for a
+  Team or Enterprise plan" (Know what happens by default,
+  https://code.claude.com/docs/en/plugins/mods/admin.md, read 2026-11-29). There
+  a session after a `/clear`, a resume or a `/branch` keeps no count, so every
+  wake to it is taken (test "a wake that finds no count is taken") until
+  `session.start` fires again: the next start of Claude Code, or a fresh load of
+  the mod. The mod does nothing more for that case.
 - Two wakes at once at a count of 2 cannot both pass: each read of the count
   and the write after it run in one queue (test "two wakes at once at a count
   of 2: one passes and one is taken"). A reload starts a new queue (not
@@ -141,8 +179,9 @@ of Claude Code 2.1.332, or the online mods docs it quotes with their address.
 ## How it runs
 
 - `register.js` hooks `turn.complete` and keeps no state between those
-  events. `wakes.js` adds the wake limit's two hooks, on `session.receive` and
-  `prompt.submit`, and keeps its queue in a module variable. Neither hooks a
+  events. `wakes.js` adds the wake limit's hooks, on `session.receive`,
+  `prompt.submit`, `session.start`, `classic.SessionStart` and `session.end`,
+  and keeps its queue in a module variable. Neither hooks a
   tool event: Claude Code's API types say a hook on `tool.call` or `tool.run`
   turns off moving that tool to the background and its live output.
 - The pane is read with `$.env.get("TMUX_PANE")` at each `turn.complete`, since
@@ -223,8 +262,9 @@ claude plugin validate mods/cockpit-events   # what the module hooks, calls and 
 
 `tests/register.test.ts` runs the mod against stub engine hooks and reads the
 lines it hands to a stub `process.run`. `tests/map.test.ts` checks `map.js`
-alone. `tests/wakes.test.ts` runs the wake limit against a stub store and a
-stub delivery queue. CI does not run these, since it has no Claude Code. They
-run by hand, and after a Claude Code upgrade.
+alone. `tests/wakes.test.ts` runs the wake limit against a stub store, a stub
+delivery queue and the session's start and end, which each test raises itself.
+CI does not run these, since it has no Claude Code. They run by hand, and after
+a Claude Code upgrade.
 
 `tsconfig.json` is tracked as Claude Code writes it, so a session leaves git clean (#1423).

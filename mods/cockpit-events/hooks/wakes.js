@@ -3,12 +3,14 @@
 //
 // A wake is a delivery to the main conversation whose origin says the cockpit-events mod of
 // another session sent it. The count is one $.store key, wakeKey(the session's id), which only
-// this session writes. A prompt the person types sets it back to 0.
+// this session writes. It is made at 0 when the session starts and removed when it ends. A prompt
+// the person types sets it back to 0, and a wake that finds no count is taken.
 import { sessionHex } from './map.js'
 
 const LIMIT = 3
 // The words a taken wake is logged with (session.receive's `consumed`).
 const limitText = n => `woken ${n} times since its person last typed (limit ${LIMIT})`
+const NO_COUNT = 'the session keeps no wake count'
 const NOT_A_COUNT = 'the wake count in the store is not a count'
 const UNREAD = 'the wake count could not be read'
 
@@ -18,6 +20,15 @@ const wakeKey = id => 'wakes/' + sessionHex(id)
 // A claimed delivery is a wake when it is for the main conversation (no agentId) and did not
 // come through the agent-team mailbox, whose origin names a teammate.
 const counted = e => e.agentId === undefined && !('teammate' in e.origin)
+
+// Why a wake is taken at the count the store holds, or null when it may pass: no count, a value
+// that is no count, or a count at LIMIT.
+const judge = n => {
+  if (n === undefined) return NO_COUNT
+  if (!Number.isInteger(n) || n < 0) return NOT_A_COUNT
+  if (n >= LIMIT) return limitText(n)
+  return null
+}
 
 // One read of the count and the write after it at a time, so two wakes at once cannot both read
 // 2. A module variable: a reload starts a new queue.
@@ -48,15 +59,39 @@ export const wakes = on => {
     void inTurn(() => reset($)).catch(() => {})
     return next(e)
   })
+  // The session starts: its count starts at 0 (#1583). session.start "Fires once per process for
+  // each loaded plugin, before the first prompt, then once per fresh load of one (never `/clear`)"
+  // (API types), so a reload finds the count there and keeps it. The write joins the queue, whose
+  // catch takes its failure, and nothing waits for it: a store that cannot be written leaves the
+  // session with no count, so its wakes are taken, and never holds its start.
+  on('session.start', async ($, e, next) => {
+    void inTurn(async () => start($, await $.session.id()))
+    return next(e)
+  })
+  // A /clear, a resume or a /branch goes on under a new id, and no session.start fires for it: its
+  // count starts here. Where Claude Code's built-in guard loads, this hook never runs, and that
+  // session keeps no count (docs/mod.md, "Wake limit").
+  on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
+    void inTurn(() => start($, e.session_id))
+    return next(e)
+  })
+  // The session ends, for any reason, a /clear's old id included: its count goes. The end waits
+  // for the delete, inside the one short bound the whole session.end chain shares (API types,
+  // SessionEndInput), since the process may exit right after. A delete that fails fails the
+  // hook, which Claude Code then leaves out, and the session ends all the same.
+  on('session.end', async ($, e, next) => {
+    await inTurn(() => $.store.delete(wakeKey(e.sessionId)))
+    return next(e)
+  })
 }
 
-// Takes the wake at LIMIT, and counts it only once it is queued: a delivery a plugin beneath
-// takes, or one held for the person (next rejects), is no wake.
+// Takes the wake judge gives a reason for, and counts it only once it is queued: a delivery a
+// plugin beneath takes, or one held for the person (next rejects), is no wake.
 async function wake($, e, next) {
   const key = wakeKey(await $.session.id())
-  const n = (await $.store.get(key)) ?? 0
-  if (!Number.isInteger(n) || n < 0) return { consumed: NOT_A_COUNT }
-  if (n >= LIMIT) return { consumed: limitText(n) }
+  const n = await $.store.get(key)
+  const why = judge(n)
+  if (why !== null) return { consumed: why }
   const done = await next(e)
   if (done.consumed === undefined) await $.store.set(key, n + 1)
   return done
@@ -67,4 +102,11 @@ async function reset($) {
   const key = wakeKey(await $.session.id())
   const n = await $.store.get(key)
   if (n !== undefined && n !== 0) await $.store.set(key, 0)
+}
+
+// A session's count starts at 0 where it has none. One already there stays, as a reload's
+// session.start finds the count of the wakes before it.
+async function start($, id) {
+  const key = wakeKey(id)
+  if ((await $.store.get(key)) === undefined) await $.store.set(key, 0)
 }

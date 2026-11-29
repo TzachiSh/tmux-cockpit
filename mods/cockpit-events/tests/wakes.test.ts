@@ -1,31 +1,45 @@
 // The wake limit's receiving half (hooks/wakes.js, #1583): which deliveries it counts, which it
-// takes, and the count it keeps in $.store. Each hook a test registers stands for the engine
-// beneath the mod: the session's id, its store, the delivery queue and the prompt.
-import type { On, PromptOrigin, SessionReceiveInput } from 'claude-code'
+// takes, and the count it keeps in $.store from the session's start to its end. Each hook a test
+// registers stands for the engine beneath the mod: the session's id, its store, its start and
+// end, the delivery queue and the prompt.
+import type { On, PromptOrigin, SessionEndReason, SessionReceiveInput } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
 const SID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 const KEY = 'wakes/0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const TAKEN = 'woken 3 times since its person last typed (limit 3)'
+const NO_COUNT = 'the session keeps no wake count'
 const NOT_A_COUNT = 'the wake count in the store is not a count'
 const UNREAD = 'the wake count could not be read'
 const CLAIM = { kind: 'peer', plugin: 'cockpit-events' } as const
 const LINE = 'Message from a: hi. To read it, run the shell command `x`.'
+// The sessions a /clear, a resume, a /branch, a start and a compaction go on under, and their keys.
+const CLEARED = '1f2e3d4c-5b6a-4798-a7b6-c5d4e3f2a1b0'
+const CLEARED_KEY = 'wakes/1f2e3d4c5b6a4798a7b6c5d4e3f2a1b0'
+const RESUMED = '2a2a2a2a-0000-4000-8000-000000000001'
+const RESUMED_KEY = 'wakes/2a2a2a2a000040008000000000000001'
+const BRANCHED = '2a2a2a2a-0000-4000-8000-000000000002'
+const BRANCHED_KEY = 'wakes/2a2a2a2a000040008000000000000002'
+const STARTED = '2a2a2a2a-0000-4000-8000-000000000003'
+const COMPACTED = '2a2a2a2a-0000-4000-8000-000000000004'
 
 // How the queue beneath answers one delivery: queued, taken by a plugin beneath, held for the
 // person, which rejects in next as the engine's hold does, or pending until the test lets it go.
 type Beneath = 'queue' | 'take' | 'hold' | 'pend'
 
 // The world beneath the mod: one session, a store whose answers come a tick later (so two wakes
-// at once interleave), the delivery queue and the prompt. `answers` says how the queue answers
-// the next deliveries, and it queues once they run out. `sets` lists every write to the store:
-// a wake queues behind a reset, so once a wake has answered, the writes before it are all in.
-// `fail` makes the store's reads or writes throw, as a store that cannot be read or written.
+// at once interleave), the session's start and end, the delivery queue and the prompt. `answers`
+// says how the queue answers the next deliveries, and it queues once they run out. `sets` and
+// `deletes` list every write and delete in the store: a wake queues behind the count's other
+// steps, so once a wake has answered, the steps before it are all in. `fail` makes the store's
+// reads or writes throw, as a store that cannot be read or written. `hold.delete` keeps a delete
+// from finishing until the test lets it go.
 function world($: Engine, on: On, start?: unknown) {
   const store = new Map<string, unknown>()
   if (start !== undefined) store.set(KEY, start)
   const sets: [string, unknown][] = []
+  const deletes: string[] = []
   const queued: string[] = []
   const prompts: string[] = []
   const answers: Beneath[] = []
@@ -33,6 +47,10 @@ function world($: Engine, on: On, start?: unknown) {
   let release = () => {}
   let reach = () => {}
   const reached = new Promise<void>(done => (reach = done))
+  const hold = { delete: false }
+  let letDelete = () => {}
+  let reachDelete = () => {}
+  const deleteReached = new Promise<void>(done => (reachDelete = done))
   on('session.id', () => ({ value: SID }))
   on('store.get', async (_, e) => {
     await Promise.resolve()
@@ -46,6 +64,19 @@ function world($: Engine, on: On, start?: unknown) {
     sets.push([e.key, e.value])
     return { value: undefined }
   })
+  on('store.delete', async (_, e) => {
+    await Promise.resolve()
+    if (hold.delete) {
+      reachDelete()
+      await new Promise<void>(done => (letDelete = done))
+    }
+    store.delete(e.key)
+    deletes.push(e.key)
+    return { value: undefined }
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  on('classic.SessionStart', () => ({}))
   on('session.receive', (_, e) => {
     const how = answers.shift() ?? 'queue'
     if (how === 'hold') throw new Error('held for the person')
@@ -71,16 +102,154 @@ function world($: Engine, on: On, start?: unknown) {
   const typed = (origin: PromptOrigin = { kind: 'composer' }) =>
     $.prompt.submit({ text: 'go on', wait: false, origin })
   const letGo = () => release()
-  return { store, sets, queued, prompts, answers, fail, wake, typed, reached, release: letGo }
+  // The kit raises no session.start of its own: a test that needs one raises it here.
+  const started = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ended = (reason: SessionEndReason = 'prompt_input_exit', sessionId = SID) =>
+    $.session.end({ reason, sessionId, resume: { id: sessionId } })
+  const restarted = (source: 'startup' | 'resume' | 'clear' | 'compact' | 'fork', id: string) =>
+    $.classic.SessionStart({ source, session_id: id })
+  return {
+    store,
+    sets,
+    deletes,
+    queued,
+    prompts,
+    answers,
+    fail,
+    hold,
+    wake,
+    typed,
+    started,
+    ended,
+    restarted,
+    reached,
+    deleteReached,
+    release: letGo,
+    letDelete: () => letDelete(),
+  }
 }
 
 test('three wakes pass and the fourth is taken, with the limit in its words', async ($, on) => {
   const w = world($, on)
+  await w.started()
   for (let i = 0; i < 3; i++) expect(await w.wake()).toEqual({ text: LINE })
   expect(await w.wake()).toEqual({ consumed: TAKEN })
   expect(w.queued).toHaveLength(3)
   expect([...w.store]).toEqual([[KEY, 3]])
 })
+
+// The count's life (#1583): made at 0 when the session starts, kept through a reload, made for
+// the new id after a /clear, a resume or a /branch, and removed when the session ends.
+test('session start makes a count of 0 where there is none', async ($, on) => {
+  const w = world($, on)
+  expect(await w.started()).toEqual({ cwd: '/' })
+  expect(await w.wake()).toEqual({ text: LINE })
+  expect(w.sets).toEqual([
+    [KEY, 0],
+    [KEY, 1],
+  ])
+})
+
+// A reload raises session.start again: the count of the wakes before it stays.
+test('session start leaves a count that is there', async ($, on) => {
+  const w = world($, on, 2)
+  await w.started()
+  expect(await w.wake()).toEqual({ text: LINE })
+  expect(w.sets).toEqual([[KEY, 3]])
+})
+
+// The start's write joins the queue behind a wake whose delivery beneath has not answered. A
+// start that waited for it would not answer, and the test's 2000 ms bound fails it instead of
+// hanging.
+test('a session start never waits for its count', { timeoutMs: 2000 }, async ($, on) => {
+  const w = world($, on, 1)
+  w.answers.push('pend')
+  const stuck = w.wake()
+  // Handled at once, for the reason the prompt's test below gives.
+  void stuck.catch(() => undefined)
+  try {
+    await w.reached
+    expect(await w.started()).toEqual({ cwd: '/' })
+  } finally {
+    w.release()
+  }
+  expect(await stuck).toEqual({ text: LINE })
+  expect(await w.wake()).toEqual({ text: LINE })
+  expect(w.sets).toEqual([
+    [KEY, 2],
+    [KEY, 3],
+  ])
+})
+
+// The write fails, and the session starts all the same, with no count.
+test('a session start that cannot write its count still starts, and its wakes are taken',
+  async ($, on) => {
+    const w = world($, on)
+    w.fail.set = true
+    expect(await w.started()).toEqual({ cwd: '/' })
+    expect(await w.wake()).toEqual({ consumed: NO_COUNT })
+    expect(w.queued).toHaveLength(0)
+    expect(w.sets).toEqual([])
+  })
+
+test('a wake that finds no count is taken', async ($, on) => {
+  const w = world($, on)
+  expect(await w.wake()).toEqual({ consumed: NO_COUNT })
+  expect(w.queued).toHaveLength(0)
+  expect(w.sets).toEqual([])
+})
+
+// A /clear ends the old id's session and goes on under a new one, with no session.start: the end
+// removes the old count, and classic.SessionStart makes the new one. The test session's own id
+// then has no count, and its wake is taken once the steps before it are in.
+test("a clear ends the old session's count and starts the new one's", async ($, on) => {
+  const w = world($, on, 2)
+  expect(await w.ended('clear')).toEqual({ sessionId: SID })
+  await w.restarted('clear', CLEARED)
+  expect(await w.wake()).toEqual({ consumed: NO_COUNT })
+  expect([...w.store]).toEqual([[CLEARED_KEY, 0]])
+  expect(w.deletes).toEqual([KEY])
+})
+
+test("a resume or a branch starts the new session's count, and a start or compact makes none",
+  async ($, on) => {
+    const w = world($, on)
+    await w.restarted('resume', RESUMED)
+    await w.restarted('fork', BRANCHED)
+    await w.restarted('startup', STARTED)
+    await w.restarted('compact', COMPACTED)
+    expect(await w.wake()).toEqual({ consumed: NO_COUNT })
+    expect([...w.store]).toEqual([
+      [RESUMED_KEY, 0],
+      [BRANCHED_KEY, 0],
+    ])
+  })
+
+// The process may exit right after its session ends, so the end waits for the delete. The test
+// holds the delete: once the mock clock's settle lets what is under way run, the end has not
+// answered, and once the delete is let go it does.
+test('the end of a session waits until its count is removed', { timeoutMs: 2000 },
+  async ($, on) => {
+    const w = world($, on, 2)
+    const clock = mock.clock(on)
+    w.hold.delete = true
+    let isEnded = false
+    const end = w.ended().then(done => {
+      isEnded = true
+      return done
+    })
+    void end.catch(() => undefined)
+    try {
+      await w.deleteReached
+      await clock.settle()
+      expect(isEnded).toBe(false)
+    } finally {
+      w.letDelete()
+    }
+    expect(await end).toEqual({ sessionId: SID })
+    expect(w.store.has(KEY)).toBe(false)
+    expect(w.deletes).toEqual([KEY])
+  })
 
 test('a typed prompt sets the count to 0, and the next wake passes', async ($, on) => {
   const w = world($, on, 3)
@@ -113,8 +282,8 @@ test('a typed prompt writes no count where there is none', async ($, on) => {
   const w = world($, on)
   await w.typed()
   expect(w.prompts).toEqual(['go on'])
-  expect(await w.wake()).toEqual({ text: LINE })
-  expect(w.sets).toEqual([[KEY, 1]])
+  expect(await w.wake()).toEqual({ consumed: NO_COUNT })
+  expect(w.sets).toEqual([])
 })
 
 // A wake whose delivery beneath never answers holds the queue. A prompt that waited for it would
