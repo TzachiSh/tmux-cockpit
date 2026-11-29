@@ -1128,10 +1128,13 @@ const FIELDS: &str = concat!(
     // so no reader of 14 to 21 moves.
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg}}}}",
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg_unseen}}}}",
-    // #1691: 24 the pane's index in its window, 25 its window's layout, for a layout save.
-    // Last, so no reader of 14 to 23 moves.
+    // #1691: 24 the pane's index in its window, 25 its window's layout, and 26 and 27, 1 when
+    // the folder (8) or the config dir (22) holds a \n, \t or \037, which those fields turn into
+    // spaces, for a layout save. Last, so no reader of 14 to 23 moves.
     "\u{1f}#{pane_index}",
     "\u{1f}#{window_layout}",
+    "\u{1f}#{m/r:[\n\t\u{1f}],#{pane_current_path}}",
+    "\u{1f}#{m/r:[\n\t\u{1f}],#{@cockpit_cfg}}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1335,8 +1338,20 @@ fn account_of(f: &[&str]) -> Option<String> {
     if unsentinel(f[4]).is_empty() {
         None
     } else {
-        accounts::name_of(f[22], f[23] == "1")
+        accounts::name_of(f[22], cfg_unseen(f))
     }
+}
+
+/// Whether the hooks marked the pane @cockpit_cfg_unseen (23): they saw no config dir, so the
+/// default is not assumed (#1601).
+fn cfg_unseen(f: &[&str]) -> bool {
+    f[23] == "1"
+}
+
+/// A row's agent test with no process tree, so no `ps` per shell pane: @panestate (4) or an
+/// agentish command (3). [`pane_dir`]'s and the layout save's.
+fn row_agent(f: &[&str]) -> bool {
+    !unsentinel(f[4]).is_empty() || agentish(f[3])
 }
 
 /// The pane's name off a FIELDS row's @cockpit_role (20), #1409. The setter allows only
@@ -1381,13 +1396,14 @@ pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
     std::path::Path::new(&w.dir).is_dir().then_some((w, facts))
 }
 
-/// What a pane runs, as a layout save keeps it (#1691): Claude Code by the shared rule
-/// ([`agentid::is_claude`]), ssh with the argv of the job in the pane's foreground, or
-/// anything else, which a restore starts as a shell.
+/// What a pane runs, as a layout save keeps it (#1691), by the panel's window kind
+/// ([`crate::panel::capture::window_kind`]): Claude Code by the shared rule, an ssh-like
+/// command ([`crate::panel::capture::SSH_LIKE`]) with the argv of the job in the pane's
+/// foreground, or anything else, which a restore starts as a shell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Runs {
     Claude,
-    /// `None` where the argv cannot be read: no /proc, or the foreground job is no ssh.
+    /// `None` where the argv cannot be read: no /proc, or the foreground job is no ssh-like one.
     Ssh(Option<Vec<String>>),
     Other,
 }
@@ -1401,13 +1417,17 @@ pub struct LayoutPane {
     /// `#{window_layout}`, the same on each pane of the window
     pub layout: String,
     pub pane: u32,
-    pub cwd: String,
+    /// `#{pane_current_path}`; `None` when it holds a \n, \t or \037, which the read cannot
+    /// carry whole
+    pub cwd: Option<String>,
     pub runs: Runs,
     /// `@cockpit_session` as the pane holds it, empty when unset
     pub session_id: String,
-    /// `@cockpit_cfg`, the config dir the hooks saw; empty when they saw none (#1601)
-    pub cfg: String,
-    /// `@cockpit_role`, the pane's own name (#1408)
+    /// `@cockpit_cfg`, the config dir the hooks saw, empty for Claude Code's default (#1601).
+    /// `None` when they recorded none: they never marked the pane (@panestate unset), marked
+    /// it unseen, or the dir holds a \n, \t or \037
+    pub cfg: Option<String>,
+    /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
     pub role: String,
 }
 
@@ -1424,37 +1444,37 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
     }
     // tmux refuses `:` in a session name, so the last one ends it
     let (session, window) = f[1].rsplit_once(':')?;
-    let agent = !unsentinel(f[4]).is_empty() || agentish(f[3]);
-    let runs = if agentid::is_claude(f[3], agent) {
-        Runs::Claude
-    } else if cmd_base(f[3]) == "ssh" {
-        Runs::Ssh(fg_argv(f[9]))
-    } else {
-        Runs::Other
+    let runs = match crate::panel::capture::window_kind(f[3], row_agent(f)) {
+        "claude" => Runs::Claude,
+        "ssh" => Runs::Ssh(fg_argv(f[9])),
+        _ => Runs::Other,
     };
+    // a value whose mark field is not 0 lost a \n, \t or \037 to the read
+    let whole = |value: &str, mark: &str| (mark == "0").then(|| value.to_string());
+    let recorded = !unsentinel(f[4]).is_empty() && !cfg_unseen(f);
     Some(LayoutPane {
         session: session.to_string(),
         window: window.parse().ok()?,
         window_name: f[2].to_string(),
         layout: f[25].to_string(),
         pane: f[24].parse().ok()?,
-        cwd: f[8].to_string(),
+        cwd: whole(f[8], f[26]),
         runs,
         session_id: unsentinel(f[7]),
-        cfg: f[22].to_string(),
-        role: f[20].to_string(),
+        cfg: if recorded { whole(f[22], f[27]) } else { None },
+        role: role_of(f),
     })
 }
 
 /// The argv of the job in the foreground of the pane's terminal, the one tmux names the pane
 /// by: the pane process's tpgid, then that group leader's cmdline. `None` without /proc, and
-/// when that job's own command is no ssh, as it moved on between the two reads.
+/// when that job's own command is no ssh-like one, as it moved on between the two reads.
 fn fg_argv(pane_pid: &str) -> Option<Vec<String>> {
     let stat = crate::board::read_small(std::path::Path::new(&format!("/proc/{pane_pid}/stat")), 4096).ok()?;
     let fg = agents::stat_field(&stat, 5).filter(|t| agents::all_digits(t))?;
     let cmdline = crate::board::read_small(std::path::Path::new(&format!("/proc/{fg}/cmdline")), 1 << 20).ok()?;
     let argv: Vec<String> = cmdline.split_terminator('\0').map(String::from).collect();
-    (cmd_base(argv.first()?) == "ssh").then_some(argv)
+    (crate::panel::capture::window_kind(&cmd_base(argv.first()?), false) == "ssh").then_some(argv)
 }
 
 /// One pane as the branch popup's goto reads it (#303, #470).
@@ -1483,7 +1503,7 @@ fn pane_dir(f: &[&str]) -> Option<PaneDir> {
     if f.len() < FIELDS_N || !crate::panel::is_pane(f[0]) {
         return None;
     }
-    let agent = !unsentinel(f[4]).is_empty() || agentish(f[3]);
+    let agent = row_agent(f);
     let base = Candidates {
         pane_cwd: f[8].to_string(),
         ..row_options(f)
@@ -2221,5 +2241,42 @@ mod tests {
         f[7] = "-";
         assert_eq!(pane_dir(&f).map(|p| p.session), Some(String::new()));
         assert_eq!(pane_dir(&f[..FIELDS_N - 1]), None);
+    }
+
+    /// #1691: a layout save's row. The session and window off field 1, the window's name and
+    /// layout, the pane's index (24), the name as the board cleans it; the folder and the
+    /// config dir only whole (marks 26 and 27), the config dir only as the hooks recorded it
+    /// (@panestate, 4, set and not @cockpit_cfg_unseen, 23); what runs by the window kind.
+    #[test]
+    fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
+        let mut f = ["-"; FIELDS_N];
+        (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
+        (f[20], f[22], f[23], f[24], f[25], f[26], f[27]) = (" lead\u{7} ", "/c", "", "2", "lay", "0", "0");
+        let p = layout_pane(&f).unwrap();
+        let place = (p.session.as_str(), p.window, p.window_name.as_str(), p.pane, p.layout.as_str());
+        assert_eq!(place, ("dev", 3, "api", 2, "lay"));
+        assert_eq!((p.cwd.as_deref(), p.role.as_str(), &p.runs), (Some("/w"), "lead", &Runs::Other));
+        let cfg = |f: &[&str]| layout_pane(f).unwrap().cfg;
+        assert_eq!(cfg(&f), None, "the hooks never marked the pane");
+        f[4] = "idle";
+        assert_eq!(cfg(&f).as_deref(), Some("/c"));
+        f[22] = "";
+        assert_eq!(cfg(&f).as_deref(), Some(""), "the default dir");
+        f[23] = "1";
+        assert_eq!(cfg(&f), None, "marked unseen");
+        (f[22], f[23], f[27]) = ("/c d", "", "1");
+        assert_eq!(cfg(&f), None, "a dir the read spaced");
+        f[26] = "1";
+        assert_eq!(layout_pane(&f).unwrap().cwd, None, "a folder the read spaced");
+        f[3] = "claude";
+        assert_eq!(layout_pane(&f).unwrap().runs, Runs::Claude);
+        // no /proc/999999999: no argv to read
+        f[3] = "ssh";
+        assert_eq!(layout_pane(&f).unwrap().runs, Runs::Ssh(None));
+        assert_eq!(layout_pane(&f[..FIELDS_N - 1]), None);
+        f[24] = "x";
+        assert_eq!(layout_pane(&f), None, "no pane index");
+        (f[24], f[0]) = ("2", "7");
+        assert_eq!(layout_pane(&f), None, "no pane id");
     }
 }

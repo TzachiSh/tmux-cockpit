@@ -3952,30 +3952,43 @@ there, its one glyph of its own being the board's subagent badge.
 
 ## Layout saves (#1691)
 
-`cockpit-tui layout save [--trigger manual|event|timer]` writes the tmux layout to
-`$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-<trigger>.json`, else under
-`~/.local/state`: 0600 in a 0700 folder of the user's own (`store::own_dir`), the name the
-save's time in milliseconds, so names sort by time. `cockpit-tui layout list` prints one
-line per save, newest first: its name, trigger, age and what it holds. Epic #1691 adds the
-restore, `tm` and the menus on top.
+`cockpit-tui layout save` writes the tmux layout to
+`$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-manual.json`, else under `~/.local/state`: 0600 in
+a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
+so names sort by time, and its trigger, `manual`; the saves on events and on a timer come
+with the epic's task 6. `cockpit-tui layout list` prints one line per save, newest first: its
+name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the menus on top.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name and
-  `#{window_layout}`, and each pane's index, folder, `@cockpit_role` and what it runs:
-  Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a session
-  id and its `@cockpit_cfg`; ssh, with the argv of the job in the pane's foreground, read from
-  /proc (`null` where there is no /proc); anything else `null`, a shell to a restore. No pane
-  contents and no environment. Cockpit's own popups are left out (#1248).
+  `#{window_layout}`, and each pane's index, folder, `@cockpit_role` (cleaned as the board
+  shows it) and what it runs, by the panel's window kind (`panel::capture::window_kind`):
+  - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
+    session id, else `null`, and its account as `config`: the config dir the hooks saw in
+    `@cockpit_cfg`, `""` for Claude Code's default dir, and `null` when the hooks recorded
+    none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`.
+    An unknown account is never saved as the default.
+  - an ssh-like command (`panel::capture::SSH_LIKE`: ssh, mosh, autossh, coder, proot), with
+    the argv of the job in the pane's foreground, read from /proc (`null` where there is no
+    /proc);
+  - anything else `null`, a shell to a restore.
+
+  No pane contents and no environment. Cockpit's own popups are left out (#1248).
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
-  `window_layout` as its fields 24 and 25 for it.
+  `window_layout` as its fields 24 and 25 for it, and as 26 and 27 whether the folder and the
+  config dir hold a newline, a tab or `\037`. The board's fields turn those into spaces, so
+  such a folder or dir is saved as `null`, never as the spaced copy.
 - **No twin saves.** A save identical to the newest is not written: the line says `same as
   <name>`. A newest save that cannot be read is named in the line, and the new one written.
+- **One save at a time.** A save holds an exclusive `flock` on the folder while it reads the
+  newest, writes and prunes; the list holds a shared one.
 - **What is kept.** `@cockpit_layout_keep` saves, 50 when unset; older ones are removed,
   except the newest save made before the server started (`#{start_time}`). After a crash the
   saves of a half-restored server never push out the last one of the server that crashed.
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
-- **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, a folder
-  that is no private one, a bad `@cockpit_layout_keep`; 2 usage.
+- **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no state
+  folder, a folder that is no private one, a bad `@cockpit_layout_keep`, a clock before
+  1970, a save name taken, an old save that cannot be removed; 2 usage.
 
 ## tui-fetch: pins, tags and `COCKPIT_TUI_BIN` (#223, #243)
 

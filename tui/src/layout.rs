@@ -5,20 +5,23 @@
 use crate::data::{LayoutPane, Runs};
 use crate::store::{create_file, euid, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
-use std::fs::DirBuilder;
+use std::fs::{DirBuilder, File};
 use std::io::{self, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: cockpit-tui layout save [--trigger manual|event|timer]
+const USAGE: &str = "usage: cockpit-tui layout save
        cockpit-tui layout list";
 const SCHEMA: u64 = 1;
 /// The saves kept when `@cockpit_layout_keep` is unset.
 const KEEP: usize = 50;
 /// The largest save read back. 100 windows come to under 100 KB.
 const SAVE_MAX: u64 = 4 << 20;
-const TRIGGERS: [&str; 3] = ["manual", "event", "timer"];
+/// What made a save, in its name and its `trigger`: `cockpit-tui layout save` run by hand. The
+/// saves on events and on a timer come with #1691's task 6.
+const TRIGGER: &str = "manual";
 /// The server's start and the kept count, in one display-message.
 const SERVER_FMT: &str = "#{start_time}\u{1f}#{@cockpit_layout_keep}";
 
@@ -65,7 +68,7 @@ impl From<String> for Fail {
 
 #[derive(Debug, PartialEq)]
 enum Cmd {
-    Save { trigger: String },
+    Save,
     List,
 }
 
@@ -87,8 +90,7 @@ pub fn main(args: &[String]) -> i32 {
 fn parse(args: &[String]) -> Result<Cmd, Fail> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a[..] {
-        ["save"] => Ok(Cmd::Save { trigger: "manual".into() }),
-        ["save", "--trigger", t] if TRIGGERS.contains(&t) => Ok(Cmd::Save { trigger: t.into() }),
+        ["save"] => Ok(Cmd::Save),
         ["list"] => Ok(Cmd::List),
         _ => Err(Fail::Usage),
     }
@@ -96,7 +98,7 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
 
 fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> {
     let line = match parse(args)? {
-        Cmd::Save { trigger } => save(w, &trigger)?,
+        Cmd::Save => save(w)?,
         Cmd::List => list(w)?,
     };
     out.write_all(line.as_bytes())
@@ -136,7 +138,7 @@ fn server(w: &dyn World) -> Result<(u64, usize), String> {
 fn save_name(name: &str) -> Option<(u64, &str)> {
     let (ms, rest) = name.split_once('-')?;
     let trigger = rest.strip_suffix(".json")?;
-    if ms.len() != 13 || !ms.bytes().all(|b| b.is_ascii_digit()) || !TRIGGERS.contains(&trigger) {
+    if ms.len() != 13 || !ms.bytes().all(|b| b.is_ascii_digit()) || trigger != TRIGGER {
         return None;
     }
     Some((ms.parse().ok()?, trigger))
@@ -188,13 +190,13 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 
 /// What a restore starts in the pane: Claude Code by its session id and account, ssh by its
 /// argv, `null` for a shell. An id that is no session id is kept as `null`: it would end up in
-/// a command line ([`crate::board::is_session_id`]).
+/// a command line ([`crate::board::is_session_id`]). The account is its config dir, `""` for
+/// Claude Code's default and `null` when the hooks recorded none ([`LayoutPane::cfg`]).
 fn run_of(p: &LayoutPane) -> Value {
-    let or_null = |s: &str| if s.is_empty() { Value::Null } else { json!(s) };
     match &p.runs {
         Runs::Claude => {
             let id = crate::board::is_session_id(&p.session_id).then_some(p.session_id.as_str());
-            json!({ "claude": { "session": id, "config": or_null(&p.cfg) } })
+            json!({ "claude": { "session": id, "config": p.cfg } })
         }
         Runs::Ssh(argv) => json!({ "ssh": { "argv": argv } }),
         Runs::Other => Value::Null,
@@ -223,12 +225,30 @@ fn summary(sessions: &Value) -> String {
     format!("{s} sessions, {w} windows, {p} panes ({c} claude, {h} ssh)")
 }
 
-fn now_ms(w: &dyn World) -> u64 {
-    w.now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+fn now_ms(w: &dyn World) -> Result<u64, String> {
+    let since = w.now().duration_since(UNIX_EPOCH).map_err(|_| "the clock is before 1970")?;
+    Ok(since.as_millis() as u64)
+}
+
+/// A `flock` on the saves folder, held until the file drops: `LOCK_EX` for a save, which reads
+/// the newest, writes and prunes, so two saves at once (an event's and the timer's) run one
+/// after the other; `LOCK_SH` for the list.
+fn lock(dir: &Path, how: libc::c_int) -> Result<File, String> {
+    let f = File::open(dir).map_err(|e| format!("cannot open {}: {e}", shown(dir)))?;
+    loop {
+        // SAFETY: `f` is open for the call, and flock takes its fd and no pointer.
+        if unsafe { libc::flock(f.as_raw_fd(), how) } == 0 {
+            return Ok(f);
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(format!("cannot lock {}: {e}", shown(dir)));
+        }
+    }
 }
 
 /// One save of the live layout, unless it is the newest save's. Prints one line.
-fn save(w: &dyn World, trigger: &str) -> Result<String, String> {
+fn save(w: &dyn World) -> Result<String, String> {
     let panes = w.panes().ok_or("tmux is not reachable")?;
     if panes.is_empty() {
         return Err("tmux has no pane to save".into());
@@ -241,6 +261,7 @@ fn save(w: &dyn World, trigger: &str) -> Result<String, String> {
         made.map_err(|e| format!("cannot make {}: {e}", shown(parent)))?;
     }
     own_dir(&dir, euid())?;
+    let _held = lock(&dir, libc::LOCK_EX)?;
     let mut note = String::new();
     if let Some(newest) = saves(&dir)?.last() {
         match read_save(&dir.join(newest)) {
@@ -250,12 +271,12 @@ fn save(w: &dyn World, trigger: &str) -> Result<String, String> {
             Err(why) => note = format!(" (the newest save, {newest}, cannot be read: {why})"),
         }
     }
-    let ms = now_ms(w);
-    let name = format!("{ms:013}-{trigger}.json");
+    let ms = now_ms(w)?;
+    let name = format!("{ms:013}-{TRIGGER}.json");
     let doc = json!({
         "schema_version": SCHEMA,
         "saved_at_ms": ms,
-        "trigger": trigger,
+        "trigger": TRIGGER,
         "server_start": start,
         "sessions": sessions,
     });
@@ -297,7 +318,8 @@ fn list(w: &dyn World) -> Result<String, String> {
     if !present_dir(&dir, euid())? {
         return Ok(String::new());
     }
-    let now = now_ms(w);
+    let _held = lock(&dir, libc::LOCK_SH)?;
+    let now = now_ms(w)?;
     let mut out = String::new();
     for name in saves(&dir)?.iter().rev() {
         let Some((ms, trigger)) = save_name(name) else { continue };
@@ -329,6 +351,8 @@ mod tests {
 
     struct Fake {
         home: PathBuf,
+        /// no HOME and no XDG_STATE_HOME to read
+        homeless: std::cell::Cell<bool>,
         panes: RefCell<Option<Vec<LayoutPane>>>,
         server: RefCell<Option<String>>,
         now: RefCell<SystemTime>,
@@ -338,6 +362,7 @@ mod tests {
         fn new(home: &Path) -> Fake {
             Fake {
                 home: home.to_path_buf(),
+                homeless: std::cell::Cell::new(false),
                 panes: RefCell::new(Some(vec![shell("s", 0, 0, "/a"), claude("s", 1, 0, "/b"), ssh("t", 0, 0, "/c")])),
                 server: RefCell::new(Some("1795900000\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
@@ -356,7 +381,7 @@ mod tests {
 
     impl World for Fake {
         fn var(&self, name: &str) -> Option<String> {
-            (name == "HOME").then(|| self.home.display().to_string())
+            (name == "HOME" && !self.homeless.get()).then(|| self.home.display().to_string())
         }
         fn tmux(&self, args: &[&str]) -> Option<String> {
             assert_eq!(args, ["display-message", "-p", SERVER_FMT]);
@@ -377,10 +402,10 @@ mod tests {
             window_name: format!("w{window}"),
             layout: format!("lay{window}"),
             pane,
-            cwd: cwd.into(),
+            cwd: Some(cwd.into()),
             runs,
             session_id: String::new(),
-            cfg: String::new(),
+            cfg: None,
             role: String::new(),
         }
     }
@@ -391,7 +416,7 @@ mod tests {
     fn claude(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
         LayoutPane {
             session_id: ID.into(),
-            cfg: "/h/.claude-work".into(),
+            cfg: Some("/h/.claude-work".into()),
             role: "api".into(),
             ..pane(s, w, p, cwd, Runs::Claude)
         }
@@ -433,11 +458,10 @@ mod tests {
     }
 
     #[test]
-    fn parse_takes_save_its_triggers_and_list_and_nothing_else() {
+    fn parse_takes_save_and_list_and_nothing_else() {
         let p = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert_eq!(p(&["save"]), Ok(Cmd::Save { trigger: "manual".into() }));
-        assert_eq!(p(&["save", "--trigger", "timer"]), Ok(Cmd::Save { trigger: "timer".into() }));
-        assert_eq!(p(&["save", "--trigger", "boot"]), Err(Fail::Usage));
+        assert_eq!(p(&["save"]), Ok(Cmd::Save));
+        assert_eq!(p(&["save", "--trigger", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["list"]), Ok(Cmd::List));
         assert_eq!(p(&["list", "x"]), Err(Fail::Usage));
         assert_eq!(p(&[]), Err(Fail::Usage));
@@ -483,36 +507,44 @@ mod tests {
         let w = Fake::new(&t.0);
         go(&w, &["save"]).unwrap();
         w.tick(60);
-        assert_eq!(
-            go(&w, &["save", "--trigger", "timer"]).unwrap(),
-            "same as 1795951160000-manual.json\n"
-        );
+        assert_eq!(go(&w, &["save"]).unwrap(), "same as 1795951160000-manual.json\n");
         assert_eq!(names(&w), ["1795951160000-manual.json"]);
-        w.panes.borrow_mut().as_mut().unwrap()[0].cwd = "/moved".into();
-        assert!(
-            go(&w, &["save", "--trigger", "event"])
-                .unwrap()
-                .starts_with("saved 1795951220000-event.json")
-        );
-        assert_eq!(names(&w), ["1795951160000-manual.json", "1795951220000-event.json"]);
+        w.panes.borrow_mut().as_mut().unwrap()[0].cwd = Some("/moved".into());
+        assert!(go(&w, &["save"]).unwrap().starts_with("saved 1795951220000-manual.json"));
+        assert_eq!(names(&w), ["1795951160000-manual.json", "1795951220000-manual.json"]);
     }
 
+    /// The account a restore needs: the dir, `""` for the default dir, and `null`, never the
+    /// default, when the hooks recorded none; an id that is no session id is `null` too.
     #[test]
-    fn a_claude_pane_without_a_session_id_keeps_no_id_and_no_config_when_none_was_seen() {
+    fn a_claude_pane_keeps_its_config_dir_the_default_or_null_when_none_was_recorded() {
         let t = Tmp::new("noid");
         let w = Fake::new(&t.0);
-        {
-            let mut ps = w.panes.borrow_mut();
-            let p = &mut ps.as_mut().unwrap()[1];
-            p.session_id = "not-a-uuid".into();
-            p.cfg = String::new();
-        }
+        let run = |id: &str, cfg: Option<&str>| {
+            {
+                let mut ps = w.panes.borrow_mut();
+                let p = &mut ps.as_mut().unwrap()[1];
+                (p.session_id, p.cfg) = (id.into(), cfg.map(String::from));
+            }
+            w.tick(1);
+            go(&w, &["save"]).unwrap();
+            let v = read_save(&w.dir().join(names(&w).last().unwrap())).unwrap();
+            v["sessions"][0]["windows"][1]["panes"][0]["run"].clone()
+        };
+        assert_eq!(run("not-a-uuid", None), json!({ "claude": { "session": null, "config": null } }));
+        assert_eq!(run(ID, Some("")), json!({ "claude": { "session": ID, "config": "" } }));
+        assert_eq!(run(ID, Some("/h/.c2")), json!({ "claude": { "session": ID, "config": "/h/.c2" } }));
+    }
+
+    /// A folder the read could not carry whole is `null`, never the spaced copy.
+    #[test]
+    fn a_folder_the_read_could_not_carry_whole_is_null() {
+        let t = Tmp::new("lossy");
+        let w = Fake::new(&t.0);
+        w.panes.borrow_mut().as_mut().unwrap()[0].cwd = None;
         go(&w, &["save"]).unwrap();
         let v = read_save(&w.dir().join(&names(&w)[0])).unwrap();
-        assert_eq!(
-            v["sessions"][0]["windows"][1]["panes"][0]["run"],
-            json!({ "claude": { "session": null, "config": null } })
-        );
+        assert_eq!(v["sessions"][0]["windows"][0]["panes"][0]["cwd"], Value::Null);
     }
 
     #[test]
@@ -538,16 +570,16 @@ mod tests {
         // two saves from before the server started at 1795951000, three after: the oldest after
         // falls past the kept three, so a count off by one would keep it
         for ms in ["1795950000000", "1795950900000", "1795951050000", "1795951100000", "1795951120000"] {
-            std::fs::write(w.dir().join(format!("{ms}-timer.json")), "{\"schema_version\":1,\"sessions\":[]}").unwrap();
+            std::fs::write(w.dir().join(format!("{ms}-manual.json")), "{\"schema_version\":1,\"sessions\":[]}").unwrap();
         }
         let line = go(&w, &["save"]).unwrap();
         assert!(line.ends_with("; 2 older removed\n"), "{line}");
         assert_eq!(
             names(&w),
             [
-                "1795950900000-timer.json",
-                "1795951100000-timer.json",
-                "1795951120000-timer.json",
+                "1795950900000-manual.json",
+                "1795951100000-manual.json",
+                "1795951120000-manual.json",
                 "1795951160000-manual.json"
             ]
         );
@@ -559,10 +591,10 @@ mod tests {
         let w = Fake::new(&t.0);
         std::fs::create_dir_all(w.dir()).unwrap();
         std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::write(w.dir().join("1795951100000-timer.json"), "{\"schema_version\": 9}").unwrap();
+        std::fs::write(w.dir().join("1795951100000-manual.json"), "{\"schema_version\": 9}").unwrap();
         let line = go(&w, &["save"]).unwrap();
         assert!(
-            line.ends_with("(the newest save, 1795951100000-timer.json, cannot be read: schema_version 9 is not 1)\n"),
+            line.ends_with("(the newest save, 1795951100000-manual.json, cannot be read: schema_version 9 is not 1)\n"),
             "{line}"
         );
         assert_eq!(names(&w).len(), 2);
@@ -582,7 +614,93 @@ mod tests {
             let why = format!("@cockpit_layout_keep is '{bad}': a whole number of saves, 1 or more");
             assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why)));
         }
+        let server_rows = [
+            (None, "tmux is not reachable"),
+            (Some("1795900000\n"), "tmux answered no server start"),
+            (Some("soon\u{1f}\n"), "tmux answered 'soon' for the server start"),
+        ];
+        for (answer, why) in server_rows {
+            *w.server.borrow_mut() = answer.map(String::from);
+            assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())), "{answer:?}");
+        }
+        *w.server.borrow_mut() = Some("1795900000\u{1f}\n".into());
+        w.homeless.set(true);
+        let why = "no absolute XDG_STATE_HOME or HOME to keep saves under";
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
+        assert_eq!(go(&w, &["list"]), Err(Fail::Refused(why.into())));
         assert!(!w.dir().exists());
+        // the folder is made before the clock is read, and stays empty
+        w.homeless.set(false);
+        *w.now.borrow_mut() = UNIX_EPOCH - Duration::from_secs(1);
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused("the clock is before 1970".into())));
+        assert_eq!(names(&w), Vec::<String>::new());
+    }
+
+    fn private(w: &Fake) {
+        std::fs::create_dir_all(w.dir()).unwrap();
+        std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[test]
+    fn a_save_whose_name_is_taken_is_refused_and_the_other_file_kept() {
+        let t = Tmp::new("taken");
+        let w = Fake::new(&t.0);
+        private(&w);
+        let other = "{\"schema_version\":1,\"sessions\":[]}";
+        std::fs::write(w.dir().join("1795951160000-manual.json"), other).unwrap();
+        let why = "a save named 1795951160000-manual.json is there already";
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
+        assert_eq!(std::fs::read_to_string(w.dir().join("1795951160000-manual.json")).unwrap(), other);
+    }
+
+    #[test]
+    fn a_save_past_the_count_that_cannot_be_removed_is_named() {
+        let t = Tmp::new("stuck");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795900000\u{1f}1\n".into());
+        private(&w);
+        let stuck = w.dir().join("1795951000000-manual.json");
+        std::fs::create_dir(&stuck).unwrap();
+        let Err(Fail::Refused(why)) = go(&w, &["save"]) else {
+            panic!("a folder was removed as a save")
+        };
+        assert!(why.starts_with(&format!("cannot remove {}: ", stuck.display())), "{why}");
+    }
+
+    #[test]
+    fn list_names_a_save_it_cannot_read() {
+        let t = Tmp::new("listbad");
+        let w = Fake::new(&t.0);
+        private(&w);
+        std::fs::write(w.dir().join("1795951100000-manual.json"), "{").unwrap();
+        let out = go(&w, &["list"]).unwrap();
+        assert!(
+            out.starts_with("1795951100000-manual.json\tmanual\t1m\tcannot be read: not JSON: "),
+            "{out}"
+        );
+    }
+
+    /// Two saves at once run one after the other: a save, and the list, wait while a save
+    /// holds the folder.
+    #[test]
+    fn a_save_and_the_list_wait_for_the_folder_while_a_save_holds_it() {
+        let t = Tmp::new("lock");
+        let w = Fake::new(&t.0);
+        private(&w);
+        let held = lock(&w.dir(), libc::LOCK_EX).unwrap();
+        let start = |cmd: &'static str| {
+            let home = t.0.clone();
+            std::thread::spawn(move || go(&Fake::new(&home), &[cmd]))
+        };
+        let (save, list) = (start("save"), start("list"));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!save.is_finished(), "the save went on while the folder was held");
+        assert!(!list.is_finished(), "the list went on while the folder was held");
+        assert_eq!(names(&w), Vec::<String>::new());
+        drop(held);
+        assert!(save.join().unwrap().is_ok());
+        assert!(list.join().unwrap().is_ok());
+        assert_eq!(names(&w), ["1795951160000-manual.json"]);
     }
 
     #[test]
@@ -593,11 +711,11 @@ mod tests {
         go(&w, &["save"]).unwrap();
         w.panes.borrow_mut().as_mut().unwrap().pop();
         w.tick(300);
-        go(&w, &["save", "--trigger", "event"]).unwrap();
+        go(&w, &["save"]).unwrap();
         w.tick(7200);
         assert_eq!(
             go(&w, &["list"]).unwrap(),
-            "1795951460000-event.json\tevent\t2h\t1 sessions, 2 windows, 2 panes (1 claude, 0 ssh)\n\
+            "1795951460000-manual.json\tmanual\t2h\t1 sessions, 2 windows, 2 panes (1 claude, 0 ssh)\n\
              1795951160000-manual.json\tmanual\t2h\t2 sessions, 3 windows, 3 panes (1 claude, 1 ssh)\n"
         );
     }
@@ -614,11 +732,11 @@ mod tests {
     }
 
     #[test]
-    fn save_names_are_13_digit_ms_and_a_known_trigger() {
+    fn save_names_are_13_digit_ms_and_the_trigger() {
         assert_eq!(save_name("1795951160000-manual.json"), Some((1_795_951_160_000, "manual")));
-        assert_eq!(save_name("1795951160000-boot.json"), None);
-        assert_eq!(save_name("179595116000-timer.json"), None);
-        assert_eq!(save_name(".1795951160000-timer.json.42.new"), None);
+        assert_eq!(save_name("1795951160000-timer.json"), None);
+        assert_eq!(save_name("179595116000-manual.json"), None);
+        assert_eq!(save_name(".1795951160000-manual.json.42.new"), None);
         assert_eq!(age(59), "59s");
         assert_eq!(age(3599), "59m");
         assert_eq!(age(86399), "23h");

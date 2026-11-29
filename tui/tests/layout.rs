@@ -23,7 +23,8 @@ impl Rig {
         let sock = format!("cockpit-layout-{tag}-{}", std::process::id());
         let dir = std::env::temp_dir().join(&sock);
         let _ = std::fs::remove_dir_all(&dir);
-        for d in ["a", "c", "s", "state"] {
+        // "n\nl": a folder whose name the board's read cannot carry whole
+        for d in ["a", "c", "s", "state", "n\nl"] {
             std::fs::create_dir_all(dir.join(d)).ok()?;
         }
         let dir = dir.canonicalize().ok()?;
@@ -99,33 +100,49 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
         eprintln!("SKIP: no tmux to start a private server");
         return;
     };
+    // a second pane beside the first, in the folder the read cannot carry whole
+    let n = r.dir.join("n\nl").display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &n, "sleep 300"]);
+    r.tmux(&["rename-window", "-t", "alpha:0", "main"]);
     let (claude, _) = r.pane(&["new-window", "-t", "alpha:"], "claude", "c", &[]);
+    // the hooks' marks: @panestate, so the config dir they saw counts
     for (opt, val) in [
+        ("@panestate", "idle"),
         ("@cockpit_session", ID),
         ("@cockpit_cfg", "/x/.claude-work"),
         ("@cockpit_role", "api"),
     ] {
         r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
     }
+    // hooks that saw no config dir: the account is unknown, never the default
+    let (unseen, _) = r.pane(&["new-window", "-t", "alpha:"], "claude", "c", &[]);
+    for (opt, val) in [("@panestate", "idle"), ("@cockpit_cfg_unseen", "1")] {
+        r.tmux(&["set-option", "-p", "-t", &unseen, opt, val]);
+    }
     let (_, ssh_argv) = r.pane(&["new-session", "-s", "beta"], "ssh", "s", &["-p", "2222", "u@h"]);
 
     let out = r.layout(&["save"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let said = text(&out.stdout);
-    assert!(said.ends_with(": 2 sessions, 3 windows, 3 panes (1 claude, 1 ssh)\n"), "{said}");
+    assert!(said.ends_with(": 2 sessions, 4 windows, 5 panes (2 claude, 1 ssh)\n"), "{said}");
     let saves = r.saves();
     assert_eq!(saves.len(), 1);
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&saves[0]).unwrap()).unwrap();
     let s = &v["sessions"];
     assert_eq!((s[0]["name"].as_str(), s[1]["name"].as_str()), (Some("alpha"), Some("beta")));
     let first = &s[0]["windows"][0];
-    assert_eq!(first["panes"][0]["cwd"], json!(r.dir.join("a")));
-    assert_eq!(first["panes"][0]["run"], Value::Null);
+    assert_eq!((&first["index"], &first["name"]), (&json!(0), &json!("main")));
+    let p = &first["panes"];
+    assert_eq!((&p[0]["index"], &p[1]["index"]), (&json!(0), &json!(1)));
+    assert_eq!((&p[0]["cwd"], &p[1]["cwd"]), (&json!(r.dir.join("a")), &Value::Null));
+    assert_eq!(p[0]["run"], Value::Null);
     assert!(first["layout"].as_str().is_some_and(|l| !l.is_empty()), "{first}");
     let c = &s[0]["windows"][1]["panes"][0];
     assert_eq!(c["cwd"], json!(r.dir.join("c")));
     assert_eq!(c["role"], "api");
     assert_eq!(c["run"], json!({ "claude": { "session": ID, "config": "/x/.claude-work" } }));
+    let u = &s[0]["windows"][2]["panes"][0];
+    assert_eq!(u["run"], json!({ "claude": { "session": null, "config": null } }));
     // the argv is the foreground job's, read from /proc; with no /proc it cannot be read
     let argv = if Path::new("/proc/self").is_dir() {
         json!(ssh_argv)
@@ -135,7 +152,7 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
     assert_eq!(s[1]["windows"][0]["panes"][0]["run"], json!({ "ssh": { "argv": argv } }));
 
     let name = saves[0].file_name().unwrap().to_string_lossy().into_owned();
-    let again = r.layout(&["save", "--trigger", "timer"]);
+    let again = r.layout(&["save"]);
     assert_eq!(text(&again.stdout), format!("same as {name}\n"), "{}", text(&again.stderr));
     assert_eq!(r.saves().len(), 1);
 
