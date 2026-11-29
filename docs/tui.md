@@ -389,7 +389,8 @@ A case needs `kind`, `window`, `expect` and a `--- request` section. The keys:
   split by ` · ` (a space, a middle dot, a space). The command is not empty. The
   path is the pane's folder, which a case with `explore` or refs swaps for a
   folder the rig stages. Every Explain case runs in a staged empty git repo
-  named as the path's last folder, never the path itself (#1644).
+  whose path ends in the case's path, never the path itself (#1644, #1652). The
+  run refuses an Explain case whose path has a `..` folder.
 - `expect`: `ask`, `write` or `either`, as above.
 - `must` and `must_not`: `;` separated groups of `|` terms, which read as above.
   A `must_not` term does not count when a negation comes shortly before it in its
@@ -433,7 +434,7 @@ own Explain instead of a write: the rig types its request into the box Explain's
 own question opens and presses Enter, so the call carries Explain's prompt, its
 envelope with the request as the one user turn and six questions left, and
 Explain's model route (haiku). The work folder its request names is that staged
-repo, not the window's path, and the call reads that repo as the panel's
+repo, not the window's path but one that ends in it, and the call reads that repo as the panel's
 Explain reads the pane's (#1647), so its row keeps `files_read` and `reads` as
 an exploring write's does. A case without the key is a write, so every write
 case, row and line is as it was. An Explain case may give a `--- agent` section

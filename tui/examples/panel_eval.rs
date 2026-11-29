@@ -2428,8 +2428,15 @@ fn panel_app(c: &Case, path: &str, explore: bool, source: Source) -> App {
 /// The fixtures the `explore:` cases name, copied to a fresh temp dir of the
 /// rig's own, so a model reading around finds nothing of this repo's; the files
 /// of each case's refs (#365 child 5), which the basket needs to exist; and each
-/// Explain case's empty repo (#1644).
+/// Explain case's empty repo (#1644). An Explain case whose path has a `..`
+/// folder is refused before anything is made (#1652): its folder repeats the
+/// path's folders, so a `..` would climb out of it. The error names the case,
+/// never the path.
 fn stage(cases: &[Case]) -> Result<Option<PathBuf>, String> {
+    let climbs = |c: &&Case| c.flow == CaseFlow::Explain && Path::new(&c.path).components().any(|p| p == Component::ParentDir);
+    if let Some(c) = cases.iter().find(climbs) {
+        return Err(format!("case {}: its path has a .. folder; refused", c.id));
+    }
     let names: Vec<&str> = cases.iter().filter_map(|c| c.explore.as_deref()).collect();
     let explain = cases.iter().any(|c| c.flow == CaseFlow::Explain);
     if names.is_empty() && !explain && cases.iter().all(|c| c.refs.is_empty()) {
@@ -2528,13 +2535,21 @@ fn ref_kind(e: &RefError) -> String {
 }
 
 /// The pane's folder for case `c`: its fixture copy when it explores; for an
-/// Explain case (#1644) or a case with refs, a folder of its own under the stage,
-/// named as its window's path ends, so the refs are files and an Explain case
-/// reads nothing of the runner's; else the window's path as written.
+/// Explain case, a folder of its own under the stage that ends in its window's
+/// path, each of the path's folder names in order (#1652), so the work folder its
+/// request names keeps the path's form and the call reads nothing of the runner's
+/// (#1644); for a case with refs, a folder of its own under the stage, named as
+/// its window's path ends, so the refs are files; else the window's path as written.
 fn pane_path(c: &Case, staged: Option<&Path>) -> String {
     match (&c.explore, staged) {
         (Some(f), Some(d)) => d.join(f).display().to_string(),
-        (None, Some(d)) if c.flow == CaseFlow::Explain || !c.refs.is_empty() => {
+        (None, Some(d)) if c.flow == CaseFlow::Explain => {
+            let mut dir = d.join(format!("case-{}", c.id));
+            // stage() refused a `..`; the root and a `.` name no folder
+            dir.extend(Path::new(&c.path).components().filter(|p| matches!(p, Component::Normal(_))));
+            dir.display().to_string()
+        }
+        (None, Some(d)) if !c.refs.is_empty() => {
             let name = Path::new(&c.path)
                 .file_name()
                 .map_or("pane".into(), |n| n.to_string_lossy().into_owned());
