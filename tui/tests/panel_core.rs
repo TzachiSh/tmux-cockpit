@@ -501,7 +501,8 @@ fn the_session_is_read_off_its_own_screen() {
     assert_eq!(st("Edit file?\n 1. Yes\n 2. No, tell Claude"), Some(Session::WaitingChoice));
     assert_eq!(st("✻ Thinking… (12s · ↑ 3k tokens)"), Some(Session::Working));
     assert_eq!(st("● Working\nesc to interrupt"), Some(Session::Working));
-    assert_eq!(st("● Ran it\n  ⎿  Error: boom"), Some(Session::Error));
+    let tool_failed = st("● Ran it\n  ⎿  Error: boom");
+    assert_eq!(tool_failed, Some(Session::Ready), "a tool's error does not end the turn (#1693)");
     assert_eq!(st("● Should I rewrite it?\n\n❯ "), Some(Session::Asking));
     assert_eq!(st("● Done.\n❯ "), Some(Session::Ready));
     assert_eq!(window_kind("zsh", false), "shell");
@@ -534,12 +535,13 @@ fn the_agents_answer_quoting_an_api_error_is_not_an_error() {
     assert_eq!(st(ran), Some(Session::Ready));
 }
 
-/// #1544: Claude Code's own API errors sit on the `⎿` result line and start with
-/// "API Error", its rate limits included: a 500 as anthropics/claude-code issue 47459
+/// #1693: a failed turn is the board's hook state, `<agent state=error>`, never the
+/// screen's: Claude Code's own API error lines, its rate limits included, read as
+/// the rules after them give, here ready. A 500 as anthropics/claude-code issue 47459
 /// shows it, and the 429 and 529 lines Claude Code 2.1.332 builds
 /// (code.claude.com/docs/en/errors).
 #[test]
-fn claude_codes_own_error_lines_are_an_error() {
+fn claude_codes_own_error_lines_read_as_ready() {
     let st = |s: &str| session_state(s, "claude", true);
     let lines = [
         "⎿  API Error: 500 {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Internal server error\"}} \
@@ -549,7 +551,7 @@ fn claude_codes_own_error_lines_are_an_error() {
          Try again in a moment.",
     ];
     for l in lines {
-        assert_eq!(st(&format!("❯ continue the refactor\n  {l}\n\n❯ ")), Some(Session::Error), "{l}");
+        assert_eq!(st(&format!("❯ continue the refactor\n  {l}\n\n❯ ")), Some(Session::Ready), "{l}");
     }
 }
 
