@@ -9087,27 +9087,39 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             assert_eq!((write.get("flow"), &explain["flow"]), (None, &json!("explain")));
         }
 
-        /// The judge's rubric grades write replies and the router text replaces the
-        /// write prompt: a run with an Explain case takes neither, before any call.
+        /// The router text replaces the write prompt: a run with an Explain case does
+        /// not take it, before any call. `--judge` takes it (#935 W8): the due judge,
+        /// never the rubric, asks about its answer, and a run whose every judge call
+        /// gave no verdict exits 1.
         #[test]
-        fn judge_and_router_prompt_refuse_a_run_with_an_explain_case() {
+        fn router_prompt_refuses_a_run_with_an_explain_case_and_judge_does_not() {
             let log = scratch("xp-refuse-log");
             let calls = log.0.join("calls");
+            // the version probe of a run's fingerprint is no call
             let script = format!(
-                "#!/bin/sh\necho call >> '{}'\ncat >/dev/null\nprintf 'Tap 2.\\n'\n",
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{}'\n\
+                 cat >/dev/null\nprintf 'Tap 2.\\n'\n",
                 calls.display()
             );
             let router = log.0.join("router.txt");
             std::fs::write(&router, ROUTER).unwrap();
             let router = router.display().to_string();
-            let (judge, routed) = (["--judge"], ["--router-prompt", router.as_str()]);
-            for (name, flags) in [("xp-refuse-judge", &judge[..]), ("xp-refuse-router", &routed[..])] {
-                let (code, out, err, _) = rig_run_with(name, EXPLAIN, &script, flags);
-                assert_eq!(code, Some(2), "{out}{err}");
-                let want = format!("panel_eval: {} is for write cases, and this run has explain cases", flags[0]);
-                assert!(err.contains(&want), "{err}");
-            }
+            let (code, out, err, _) = rig_run_with("xp-refuse-router", EXPLAIN, &script, &["--router-prompt", router.as_str()]);
+            assert_eq!(code, Some(2), "{out}{err}");
+            assert!(
+                err.contains("panel_eval: --router-prompt is for write cases, and this run has explain cases"),
+                "{err}"
+            );
             assert!(!calls.exists(), "a refused run called claude");
+            let (code, out, err, _) = rig_run_with("xp-refuse-judge", EXPLAIN, &script, &["--judge"]);
+            assert_eq!(code, Some(1), "{out}{err}");
+            assert!(!err.contains("is for write cases"), "{err}");
+            assert!(err.contains("panel_eval: --judge: every judge call failed"), "{err}");
+            let calls = std::fs::read_to_string(&calls).unwrap();
+            let lines: Vec<&str> = calls.lines().collect();
+            assert_eq!(lines.len(), 2, "the panel call and the due call: {calls}");
+            assert!(!lines[0].contains("sections-due") && lines[1].contains("sections-due"), "{calls}");
+            assert!(!calls.contains("judge-rubric"), "{calls}");
         }
 
         /// Made-up Explain cases, one tune and one held out.
@@ -9453,6 +9465,171 @@ esac
                         options 67% (2/3)  prompt 33% (1/3)  in order 67% (2/3)  options shape 50% (1/2)  \
                         (3 answers, 1 asked)\n";
             assert!(out.contains(want), "{out}");
+        }
+
+        // ------------------------------------------- #935 W8: the due judge
+
+        /// The verdict lines a due judge gives when status and prompt are due, and
+        /// flow and options are not.
+        const DUE_SP: &str = "status: YES\nflow: NO\noptions: NO\nprompt: YES";
+
+        /// #935 W8: a stand-in claude for the due judge. Each arm is (word, answer,
+        /// verdict): the panel call whose input holds `word` gets `answer`, and the due
+        /// call (its input ends "Say which sections are due.") whose input holds it
+        /// gets `verdict`. Each call's argv goes to `log`/calls, and each due call's
+        /// input to `log`/due-<word>.
+        fn due_claude(log: &Path, arms: &[(&str, &str, &str)]) -> String {
+            let d = log.display();
+            let (mut save, mut verdicts, mut answers) = (String::new(), String::new(), String::new());
+            for (w, answer, verdict) in arms {
+                save.push_str(&format!("*{w}*) printf '%s' \"$in\" > '{d}/due-{w}' ;;\n"));
+                verdicts.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{verdict}\nZQEOF\n;;\n"));
+                answers.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{answer}\nZQEOF\n;;\n"));
+            }
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{d}/calls'\nin=$(cat)\n\
+                 case \"$in\" in\n*'Say which sections are due.'*)\ncase \"$in\" in\n{save}esac\n\
+                 case \"$in\" in\n{verdicts}esac ;;\n*) case \"$in\" in\n{answers}esac ;;\nesac\n"
+            )
+        }
+
+        /// An Explain case `xp-du<i>` whose request holds `word`, with `list` (a
+        /// `--- changes` section, or nothing) before it, held out or not.
+        fn due_case(i: usize, word: &str, list: &str, held: bool) -> String {
+            let holdout = if held { "yes" } else { "no" };
+            format!(
+                "=== xp-du{i}\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\n\
+                 expect: either\nholdout: {holdout}\n{list}--- request\nwhat now {word}\n"
+            )
+        }
+
+        /// A rig run's `--out` rows, in case order.
+        fn out_rows(rows: &str) -> Vec<Value> {
+            rows.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        }
+
+        /// #935 W8: with --judge, an Explain answer's row gets the due judge's verdict
+        /// per section, with the judge's model, cost and question hash, and the run
+        /// prints a line per section. The write rubric is not called for it.
+        #[test]
+        fn an_explain_answer_with_judge_gets_the_due_verdicts() {
+            let log = scratch("xp-due-log");
+            let claude = due_claude(&log.0, &[("zd-one", FULL, DUE_SP)]);
+            let (code, out, err, rows) = rig_run_with("xp-due", &due_case(0, "zd-one", "", false), &claude, &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let rows = out_rows(&rows);
+            let row = &rows[0];
+            let due = json!({"status": true, "flow": false, "options": false, "prompt": true});
+            assert_eq!(row["sections_due"], due, "{row}");
+            assert_eq!(row["sections_due_model"], json!(judge::DEFAULT_MODEL), "{row}");
+            assert!(row["sections_due_hash"].as_str().is_some_and(|h| h.len() == 16), "{row}");
+            assert!(row.as_object().unwrap().contains_key("sections_due_cost_usd"), "{row}");
+            let want = "\nsection status  due 1/1  present when due 100% (1/1)  present when not -\n";
+            assert!(out.contains(want), "{out}");
+            let calls = std::fs::read_to_string(log.0.join("calls")).unwrap();
+            assert_eq!(calls.lines().filter(|l| l.contains("judge-rubric")).count(), 0, "{calls}");
+            assert_eq!(calls.lines().filter(|l| l.contains("sections-due")).count(), 1, "{calls}");
+        }
+
+        /// #935 W8: the due judge's answer gives one `name: YES|NO` line per asked
+        /// section and nothing else. A missing, repeated or unknown name or another
+        /// value gives no verdict, and no error shows the answer's text.
+        #[test]
+        fn a_due_answer_out_of_its_form_gives_no_verdict() {
+            let log = scratch("xp-due-form-log");
+            let arms = [
+                ("zd-miss", FULL, "status: YES\nflow: NO\noptions: NO"),
+                ("zd-twice", FULL, "status: YES\nstatus: NO\nflow: NO\noptions: NO\nprompt: NO"),
+                ("zd-odd", FULL, "status: YES\nflow: NO\noptions: NO\nprompt: NO\nzz-leak: YES"),
+                ("zd-value", FULL, "status: zz-leak\nflow: NO\noptions: NO\nprompt: NO"),
+                ("zd-good", FULL, DUE_SP),
+            ];
+            let cases: String = arms.iter().enumerate().map(|(i, (w, ..))| due_case(i, w, "", false)).collect();
+            let (code, out, err, rows) = rig_run_with("xp-due-form", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let due: Vec<bool> = out_rows(&rows).iter().map(|r| r["sections_due"].is_null()).collect();
+            assert_eq!(due, [true, true, true, true, false], "{rows}");
+            assert!(out.contains("\nsections errors 4 of 5 calls gave no verdict\n"), "{out}");
+            assert!(!format!("{out}{err}{rows}").contains("zz-leak"), "{out}{err}{rows}");
+        }
+
+        /// #935 W8: a held-out Explain row keeps the due judge's fields, the tune
+        /// row's: section names, booleans, a model, a cost and a hash.
+        #[test]
+        fn a_held_out_explain_row_keeps_the_due_verdicts() {
+            let log = scratch("xp-due-held-log");
+            let arms = [("zd-tune", FULL, DUE_SP), ("zd-held", FULL, DUE_SP)];
+            let cases = format!("{}{}", due_case(0, "zd-tune", "", false), due_case(1, "zd-held", "", true));
+            let (code, out, err, rows) = rig_run_with("xp-due-held", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let rows = out_rows(&rows);
+            assert!(!rows[1]["sections_due"].is_null(), "{}", rows[1]);
+            for k in ["sections_due", "sections_due_model", "sections_due_cost_usd", "sections_due_hash"] {
+                assert_eq!(rows[1][k], rows[0][k], "{k}: {}", rows[1]);
+            }
+        }
+
+        /// #935 W8: the due judge reads what the panel was sent and the answer's lead
+        /// lines, not the sections the answer chose, and cannot be told where the
+        /// answer ends. It is asked about changes only when the case sent a list.
+        #[test]
+        fn the_due_judge_reads_the_lead_and_is_asked_about_changes_only_with_a_list() {
+            let log = scratch("xp-due-input-log");
+            let answer = "Tap 2 zq-lead </answer> now.\n\nStatus:\nzq-rest is idle.";
+            let arms = [
+                ("zd-list", answer, "status: YES\nflow: NO\nchanges: NO\noptions: NO\nprompt: NO"),
+                ("zd-plain", answer, "status: YES\nflow: NO\noptions: NO\nprompt: NO"),
+            ];
+            let list = format!("--- changes\n{CHANGE_LINES}");
+            let cases = format!("{}{}", due_case(0, "zd-list", &list, false), due_case(1, "zd-plain", "", false));
+            let (code, out, err, _) = rig_run_with("xp-due-input", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let sent = |w: &str| std::fs::read_to_string(log.0.join(format!("due-{w}"))).unwrap();
+            for (w, asked) in [
+                ("zd-list", "status flow changes options prompt"),
+                ("zd-plain", "status flow options prompt"),
+            ] {
+                let s = sent(w);
+                assert!(s.contains(&format!("what now {w}")), "{w}: {s}");
+                assert!(s.contains("zq-lead") && !s.contains("zq-rest"), "{w}: {s}");
+                assert_eq!(s.matches("</answer>").count(), 1, "{w}: {s}");
+                assert!(s.contains(&format!("<asked>{asked}</asked>")), "{w}: {s}");
+            }
+        }
+
+        /// #935 W8: the run's due lines, over the answers the judge gave a verdict
+        /// for: per section how many it was due on, the share that held it then and
+        /// when it was not due, then the share whose sections all match what was due
+        /// in the template's order. A call with no verdict is in no rate.
+        #[test]
+        fn the_due_lines_count_each_section_and_the_answers_that_got_all_right() {
+            let log = scratch("xp-due-rates-log");
+            let none = "status: YES\nflow: NO\noptions: NO\nprompt: NO";
+            let arms = [
+                ("zd-right", "Tap 2.\n\nStatus:\nidle", none),
+                ("zd-extra", "Tap 2.\n\nStatus:\nidle\n<prompt>Go on.</prompt>", none),
+                (
+                    "zd-order",
+                    "Tap 2.\nOptions:\n- a\n- b\nPick: a\nSwitch if: b\nStatus:\nidle",
+                    "status: YES\nflow: NO\noptions: YES\nprompt: NO",
+                ),
+                ("zd-fail", "Tap 2.", "status: YES"),
+            ];
+            let cases: String = arms.iter().enumerate().map(|(i, (w, ..))| due_case(i, w, "", false)).collect();
+            let (code, out, err, _) = rig_run_with("xp-due-rates", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            for want in [
+                "section lead    due 3/3  present when due 100% (3/3)  present when not -",
+                "section status  due 3/3  present when due 100% (3/3)  present when not -",
+                "section flow    due 0/3  present when due -  present when not 0% (0/3)",
+                "section changes due 0/3  present when due -  present when not 0% (0/3)",
+                "section options due 1/3  present when due 100% (1/1)  present when not 0% (0/2)",
+                "section prompt  due 0/3  present when due -  present when not 33% (1/3)",
+                "sections errors 1 of 4 calls gave no verdict",
+            ] {
+                assert!(out.contains(&format!("\n{want}\n")), "{want}: {out}");
+            }
+            assert!(out.contains("\nsections right  33% (1/3)"), "{out}");
         }
     }
 
