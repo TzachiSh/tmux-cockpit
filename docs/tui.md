@@ -20,9 +20,10 @@ source (Rust ≥ 1.88), and stops with a message when it can do neither.
   `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and the binding
   runs the existing `tmux-jump` / `tmux-review` script. Every action the user
   takes stays shell (the rule under "Modules" says what the binary writes itself).
-  The hooks' state, the subagent log and each session's list of written files, it writes
-  only in `cockpit-tui hook`, the Claude Code hooks' verbs: agent-state calls them through
-  `hook_run`, never a key (#1621).
+  The hooks' state it changes only in `cockpit-tui hook`, the Claude Code hooks' verbs: it
+  writes the subagent log, and drops each session's list of written files, which
+  `scripts/lib/writes.sh` appends to. agent-state calls the verbs through `hook_run`, never a
+  key (#1621).
 - **Not a replacement for `prefix i` or `prefix f`.** The board reaches them; it
   does not reimplement them.
 
