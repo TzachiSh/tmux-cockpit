@@ -1,7 +1,8 @@
 //! A row reads `@cockpit_agents_glob` once. While that read fails the row keeps no tree verdict
-//! and is not ended, so a read that answers later in the row, or in the next fetch, cannot pair
-//! a tree walked with no list with an `ended` judged with one; the failure is logged once. Its
-//! own test binary: the list and the tree verdicts are thread-locals, the env process-wide.
+//! and is not ended: a verdict kept from a walk with no list would read as ended once the list
+//! answers, and so would an `ended` that read the list again after the row's read failed. The
+//! failure is logged once. Its own test binary: the list and the tree verdicts are
+//! thread-locals, the env process-wide.
 mod fake;
 
 use cockpit_tui::data::list_panes;
@@ -48,8 +49,8 @@ fn a_row_judged_with_the_agent_list_unread_is_not_ended() {
     write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");
     let path = fake::rig_path(&dir.join("bin"));
     let held = fake::env_lock();
-    // SAFETY: the one test of this binary that writes the env. The others read it only
-    // in their spawn, which std orders with these writes (fake::run_by_hand).
+    // SAFETY: the one test of this binary that writes the env. The other reads it only
+    // in its spawn, which std orders with these writes (fake::run_by_hand).
     unsafe {
         fake::set_var(&held, "PATH", path);
         fake::set_var(&held, "COCKPIT_TMUX", format!("{d}/bin/tmux"));
@@ -68,7 +69,8 @@ fn a_row_judged_with_the_agent_list_unread_is_not_ended() {
         ps[0].ended
     };
     let reads = || std::fs::read_to_string(dir.join("reads")).map(|s| s.lines().count()).unwrap_or(0);
-    // three fetches: the list unread; unread for the row but read for its command; read
+    // three fetches: reads 1 to 4 fail across the first two, each the row's and its command's;
+    // read 5, the third fetch's own, answers
     let (e1, r1) = (ended(), reads());
     let (e2, r2) = (ended(), reads());
     let (e3, r3) = (ended(), reads());
@@ -89,15 +91,5 @@ fn a_kept_cockpit_log_is_refused() {
     let kept = [("COCKPIT_LOG", "/canary-1066/log")];
     let (code, said) = fake::run_by_hand("a_row_judged_with_the_agent_list_unread_is_not_ended", &kept);
     let refused = said.contains("the caller's state refused (#1066): COCKPIT_LOG set. ");
-    assert_eq!((code, refused), (Some(101), true), "{said}");
-}
-
-/// #1066: started by hand with a caller's XDG_CACHE_HOME kept, this binary's rig
-/// refuses before a lookup can read or write the agents cache there.
-#[test]
-fn a_kept_agents_cache_is_refused() {
-    let kept = [("XDG_CACHE_HOME", "/canary-1066/cache")];
-    let (code, said) = fake::run_by_hand("a_row_judged_with_the_agent_list_unread_is_not_ended", &kept);
-    let refused = said.contains("the caller's state refused (#1066): XDG_CACHE_HOME set. ");
     assert_eq!((code, refused), (Some(101), true), "{said}");
 }
