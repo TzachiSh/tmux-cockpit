@@ -1178,8 +1178,13 @@ fn the_gate_redraws_when_the_printed_countdown_moves() {
         let mut ps = fixture();
         ps[0].allow = Some(Allowance {
             age: 30,
-            five: Some(Window { used: 42, left }),
+            five: Some(Window {
+                used: 42,
+                left,
+                warn: false,
+            }),
             week: None,
+            ahead: false,
         });
         ps
     };
