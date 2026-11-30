@@ -15799,37 +15799,46 @@ cp "$DIR/tests/green.sh" "$GROOT/tests/green.sh"
 for f in cockpit.tmux install.sh bootstrap.sh scripts/foo scripts/lib/bar tests/baz examples/qux; do
     printf 'a\n' > "$GROOT/$f"
 done
-(cd "$GROOT" && bash tests/green.sh check) >/dev/null 2>&1
+# Every manifest runs cargo --version and cargo release --version (#1754), and the real cargo
+# must not start under the suite's HOME, where rustup has no toolchain. So every green.sh call
+# here goes through gs_run, with a stub cargo first on PATH. The stub answers --version from cv
+# and `release --version` from cr, both beside it, and logs each call for the last row.
+mkdir -p "$GROOT/bin"
+cat > "$GROOT/bin/cargo" <<'GSCARGO'
+#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/log"
+case $1 in release) cat "$d/cr" ;; *) cat "$d/cv" ;; esac
+GSCARGO
+chmod +x "$GROOT/bin/cargo"
+printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.7\n' > "$GROOT/bin/cr"
+gs_run() { (cd "$GROOT" && PATH="$GROOT/bin:$PATH" bash tests/green.sh "$1"); }
+gs_run check >/dev/null 2>&1
 is "no stamp yet: check misses" "1" "$?"
-(cd "$GROOT" && bash tests/green.sh stamp) >/dev/null 2>&1
+gs_run stamp >/dev/null 2>&1
 is "stamp records green" "0" "$?"
 case "$(cat "$GROOT/tests/.cache/green" 2>/dev/null)" in
     *"tool "*tmux*) ok "tool versions are recorded in the stamp" ;;
     *) bad "tool versions are recorded in the stamp" "a 'tool ...tmux...' line" \
             "$(cat "$GROOT/tests/.cache/green" 2>/dev/null)" ;;
 esac
-(cd "$GROOT" && bash tests/green.sh check) >/dev/null 2>&1
+gs_run check >/dev/null 2>&1
 is "unchanged content: check hits" "0" "$?"
 printf 'a\nb\n' > "$GROOT/scripts/foo"
-(cd "$GROOT" && bash tests/green.sh check) >/dev/null 2>&1
+gs_run check >/dev/null 2>&1
 is "one changed byte: check misses" "1" "$?"
-is "changed lists exactly the file that moved" "scripts/foo" \
-    "$(cd "$GROOT" && bash tests/green.sh changed)"
-# The make tui-version block runs cargo and cargo-release (#1754). A stub cargo first on PATH
-# answers --version from cv and `release --version` from cr, both beside it.
-mkdir -p "$GROOT/bin"
-printf '#!/bin/sh\nd=$(dirname "$0")\ncase $1 in release) cat "$d/cr" ;; *) cat "$d/cv" ;; esac\n' \
-    > "$GROOT/bin/cargo"
-chmod +x "$GROOT/bin/cargo"
-printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.7\n' > "$GROOT/bin/cr"
-gs_run() { (cd "$GROOT" && PATH="$GROOT/bin:$PATH" bash tests/green.sh "$1") >/dev/null 2>&1; }
-gs_run stamp; gs_run check
+is "changed lists exactly the file that moved" "scripts/foo" "$(gs_run changed)"
+gs_run stamp >/dev/null 2>&1; gs_run check >/dev/null 2>&1
 is "the same cargo and cargo-release: check hits" "0" "$?"
-printf 'cargo 1.97.1\n' > "$GROOT/bin/cv"; gs_run check
+printf 'cargo 1.97.1\n' > "$GROOT/bin/cv"; gs_run check >/dev/null 2>&1
 is "a cargo upgrade: check misses" "1" "$?"
 printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.8\n' > "$GROOT/bin/cr"
-gs_run check
+gs_run check >/dev/null 2>&1
 is "a cargo-release upgrade: check misses" "1" "$?"
+# 8 manifests above, each with one --version and one release --version: the first check has no
+# stamp and builds none. A call that reached the real cargo leaves its two out of the log.
+is "every manifest here asked the stub cargo, never the real one" "8 8" \
+    "$(grep -cx -- --version "$GROOT/bin/log") $(grep -cx -- 'release --version' "$GROOT/bin/log")"
 unset -f gs_run
 
 echo "== tests/changed.sh: each block reading a file runs when it changes (#672) =="

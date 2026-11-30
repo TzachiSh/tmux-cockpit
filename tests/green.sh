@@ -67,7 +67,10 @@ manifest() {
     # A tmux, fzf or git upgrade changes what the suite observes without
     # changing a byte of this repo, so a green stamp must not survive one. So does
     # a cargo or cargo-release upgrade: the make tui-version block runs both, and
-    # cargo 1.97 turned a row red that 1.88 and 1.92 pass (#1754).
+    # cargo 1.97 turned a row red that 1.88 and 1.92 pass (#1754). A missing tool
+    # keys on its error, which is stable: bash's "command not found" line for
+    # cargo, cargo's "no such command" for cargo-release. So a box without
+    # cargo-release hits on later runs, and misses once it is installed.
     printf 'tool %s\n' "$(tmux -V 2>&1)" "$(fzf --version 2>&1)" "$(git --version 2>&1)" \
         "$(cargo --version 2>&1)" "$(cargo release --version 2>&1)"
 }
