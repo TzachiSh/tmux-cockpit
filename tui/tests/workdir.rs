@@ -35,10 +35,10 @@ impl Rig {
         std::fs::create_dir_all(d.join("bin")).unwrap();
         let s = d.display();
         // display-message answers for the -t pane only, as tmux does; nothing for a missing one
-        exec(
+        fake::stub_tmux(
             &d.join("bin/tmux"),
             &format!(
-                "#!/bin/sh\ncase \"$1\" in\n\
+                "case \"$1\" in\n\
                  list-panes) cat '{s}/rows' ;;\n\
                  display-message) grep -a \"^$4$(printf '\\037')\" '{s}/rows' || printf '\\037%.0s' $(seq 15) ;;\n\
                  show-option) printf '|claude|codex|' ;;\n\

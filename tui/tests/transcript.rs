@@ -134,10 +134,10 @@ impl Rig {
         }
         let bin = dir.join(".claude/projects/bin");
         let exec = |name: &str, body: String| fake::write_exec(&bin.join(name), &body);
-        exec(
-            "tmux",
-            format!(
-                "#!/bin/sh\ncase \"$1\" in show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts ;; \
+        fake::stub_tmux(
+            &bin.join("tmux"),
+            &format!(
+                "case \"$1\" in show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts ;; \
                  *) printf '%s\\n' '{sid}' ;; esac ;; display-message) echo {pane_pid} ;; esac\n",
                 d = dir.display()
             ),

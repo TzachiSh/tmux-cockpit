@@ -23,11 +23,11 @@ fn the_basket_never_reaches_a_tmux_it_was_not_given() {
     // a stub named `tmux-stub`: it logs every call, answers %1's id, keeps nothing
     let stub = d.0.join("tmux-stub");
     let body = format!(
-        "#!/bin/sh\necho \"$*\" >> '{}'\n[ \"$1\" = display-message ] && echo %1\nexit 0\n",
+        "echo \"$*\" >> '{}'\n[ \"$1\" = display-message ] && echo %1\nexit 0\n",
         calls.display()
     );
     // written by a cp child and renamed in, so running it never meets ETXTBSY (#542)
-    fake::write_exec(&stub, &body);
+    fake::stub_tmux(&stub, &body);
     let f = d.0.join("a.rs");
     std::fs::write(&f, "x\n").unwrap();
     let r = || Ref::new(&f, None, None).unwrap();
@@ -52,7 +52,7 @@ fn the_basket_never_reaches_a_tmux_it_was_not_given() {
     // name, so with the guard gone the call lands in its log, never on a server.
     let bin = d.0.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    fake::write_exec(&bin.join("tmux"), &body);
+    fake::stub_tmux(&bin.join("tmux"), &body);
     let before = n();
     unsafe { fake::set_var(&fake::env_lock(), "COCKPIT_TMUX", bin.join("tmux").display().to_string()) };
     // on in a debug build whatever the cwd (review-510: cargo reads .cargo from the

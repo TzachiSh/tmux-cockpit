@@ -55,6 +55,14 @@ pub fn write_exec(path: &Path, body: &str) {
     std::fs::remove_file(&src).unwrap();
 }
 
+/// A stub `tmux` at `path` running `body` in sh. cockpit-tui runs tmux with `-u` after the
+/// COCKPIT_TMUX words (`data::split_tmux_argv`); the stub drops it first, so `$1` is the tmux
+/// command each stub reads.
+#[allow(dead_code)]
+pub fn stub_tmux(path: &Path, body: &str) {
+    write_exec(path, &format!("#!/bin/sh\n[ \"$1\" = -u ] && shift\n{body}"));
+}
+
 /// A copy of `from` as an executable at `to`, replacing whatever was there: a `cp`
 /// child writes it beside `to`, and it is renamed in, so this process never opens
 /// the file that runs for writing (#541, #1339).
