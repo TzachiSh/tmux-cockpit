@@ -2485,7 +2485,7 @@ panel with the reason in a warn note.
   `exec claude --resume '<id>'`, which `cockpit-tui resume command` prints since #1691
   (`exec` so a default shell that forks, such as dash, does not stay the pane's
   process, #895), in the target's `@cockpit_resume_dir`, the folder its session
-  started in, where a restore resumes it too (#1691, [Resume rules](#resume-rules-1691)).
+  started in (#1691, [Resume rules](#resume-rules-1691)).
   The directory goes through `fesc`, as `-c`
   expands formats; then the new pane is selected and the board ends. It
   refuses with a `✕` note a pane that is gone, an id that is not
@@ -4120,8 +4120,8 @@ of resuming a Claude Code session in a new pane. The board's `o` calls them.
   `exec`, so a default shell that forks (dash) does not stay the pane's process (#895).
 - Exit 2 for usage, and for an id that is not a session id (`board::is_session_id`).
 
-The split starts in the target's `@cockpit_resume_dir`, the folder its session started in,
-where a restore resumes it too ([Session identity](states-and-hooks.md#session-identity)).
+The split starts in the target's `@cockpit_resume_dir`, the folder its session started in
+([Session identity](states-and-hooks.md#session-identity)).
 The pane's cwd and `@cockpit_dir` are not read for it. A pane with no
 `@cockpit_resume_dir` is refused: `✕ cockpit: not resumed: <label> has no folder its session
 started in`. One whose folder is gone: `✕ cockpit: not resumed: <label> has no directory to

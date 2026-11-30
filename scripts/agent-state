@@ -448,7 +448,7 @@ session)
     # that holds until it cds or the session ends (#323). tmux takes an argument's trailing `;`
     # for a separator; `\;` is a literal one. With a new id the same folder is
     # @cockpit_resume_dir (#1691), the folder the session started in, where the board's `o`
-    # and a restore resume it. Only a new id writes it, so a later cd leaves it; save_session
+    # resumes it. Only a new id writes it, so a later cd leaves it; save_session
     # dropped the old session's, so a new id with no valid dir leaves none.
     if [ -n "$dir" ] && { [ "$dir" != "$seen" ] || [ -n "$new" ]; }; then
         arg=$dir; case "$arg" in *\;) arg="${arg%;}\\;" ;; esac

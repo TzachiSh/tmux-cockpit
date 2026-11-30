@@ -177,7 +177,7 @@ while :; do
             ;;
         # #301: `claude --resume <id>` in a new pane beside an ended agent, in its
         # pane's @cockpit_resume_dir: the folder its session started in, which the
-        # session hook saves with a new id, and where a restore resumes it too (#1691).
+        # session hook saves with a new id (#1691).
         # A pane with none is refused, never resumed in another folder.
         # $f.expect is the session id the row showed; the pane must hold it
         # still, and it must be a session id (lib/fmt.sh), as it goes on a command line.
