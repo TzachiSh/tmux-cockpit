@@ -15865,11 +15865,15 @@ is "a lib edit runs every block that runs its sourcer (sourcer<lib missed) (#734
 # does not name pane.sh, so a pane.sh edit skips the blocks that run cockpit.tmux
 # and no file naming pane.sh (#734).
 chg_set() { chg_pick "$1" | tr , '\n' | sort -u; }
-# A file reaches pane.sh by naming it, or by naming a lib that names it: changed.sh follows
-# sources (#748), and tmux-open-path reaches pane.sh only through workdir.sh (#1345).
-chg_pat=(-e pane.sh)
-while read -r chg_e; do chg_pat+=(-e "${chg_e##*/}"); done \
-    < <(cd "$DIR" && grep -lF pane.sh scripts/lib/* 2>/dev/null)
+# A file reaches pane.sh by naming it, or by naming a lib that reaches it at any depth, as
+# changed.sh follows sources (#748): tmux-open-path only through workdir.sh (#1345), and
+# agent-poll only through cmdname.sh, which sources workdir.sh. The libs grow to a fixed point.
+chg_pat=(-e pane.sh) chg_was=()
+while [ "${chg_pat[*]}" != "${chg_was[*]}" ]; do
+    chg_was=("${chg_pat[@]}") chg_pat=(-e pane.sh)
+    while read -r chg_e; do chg_pat+=(-e "${chg_e##*/}"); done \
+        < <(cd "$DIR" && grep -lF "${chg_was[@]}" scripts/lib/* 2>/dev/null)
+done
 CHG_CKONLY=$(comm -23 <(chg_set cockpit.tmux) <(while read -r chg_e; do chg_set "$chg_e"
     done < <(cd "$DIR" && grep -lF "${chg_pat[@]}" scripts/* cockpit.tmux 2>/dev/null) | sort -u))
 is "some blocks run cockpit.tmux and no file naming pane.sh" yes \
