@@ -6,8 +6,7 @@ version tag. Nothing is tagged or published without the owner's OK.
 ## The version
 
 A release is a patch by default: X.Y.Z is followed by X.Y.(Z+1). A minor or major release is
-made only when the owner names one. When the owner asks for release candidates, rc releases
-come before the final.
+made only when the owner names one.
 
 `make tui-version` sets it. It runs cargo-release's `version` step alone, which writes the
 new `[package]` version into `tui/Cargo.toml` and refreshes `tui/Cargo.lock`, and nothing
@@ -23,7 +22,12 @@ in `tui/Cargo.toml` turns off cargo-release's publish, push and tag steps as wel
 Any other `LEVEL` is refused. Only a `LEVEL` on the make command line counts, never an
 exported one.
 
-An rc goes through the steps below like any release, with a tag such as
+When the owner asks for release candidates, rc releases come before a patch's final. Only a
+patch has them: `LEVEL=rc` on X.Y.Z always makes X.Y.(Z+1)-rc.1, so the target makes no rc of
+a minor or major release. `LEVEL=minor` or `LEVEL=major` on an rc drops the rc, and its patch
+never gets a final.
+
+An rc goes through steps 1 to 4 below, never step 5, with a tag such as
 `cockpit-tui-vX.Y.Z-rc.1`. dist publishes it on GitHub as a pre-release, not as the latest
 release (https://axodotdev.github.io/cargo-dist/book/reference/config.html#force-latest).
 
@@ -49,4 +53,4 @@ changes `CARGO_RELEASE_VERSION` and that sha256 together.
    PRs merged since the previous `cockpit-tui-v*` tag above dist's download table.
 5. A PR moves `TUI_MIN` in `scripts/lib/tui.sh` to the new release (#1736 did it for
    0.8.0). `scripts/tui-fetch` fetches `cockpit-tui-v$TUI_MIN` unless
-   `@cockpit_tui_version` pins another tag.
+   `@cockpit_tui_version` pins another tag. `TUI_MIN` always names a final, never an rc.
