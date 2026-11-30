@@ -86,10 +86,13 @@ Cockpit's own folder is a fail, any other plugin a warn. The fix column gives th
 edits to tracked files.
 Neither script runs it: `bootstrap.sh` only notes each such folder and points here (#188).
 
-The `resurrect` row warns while the server has `@continuum-restore on` or any `@resurrect-*`
-option, and names them. Continuum restores resurrect's save as a server starts, before `tm -r`
-can restore cockpit's own layout save, which then finds those windows already there (#1691).
-With no server it is `skip`. `tm -r` prints the same warning before it restores.
+The `resurrect` row warns `@continuum-restore on` while the server has it: continuum restores
+resurrect's save as a server starts, before `tm -r` can restore cockpit's own layout save,
+which then finds those windows already there (#1691). The fix is `@continuum-restore off`. It
+warns `tmux-resurrect loaded` while any `@resurrect-*` option is set, as tmux-resurrect sets
+some on itself: its own restore and `tm -r` would make the same windows. It does not ask you
+to remove either plugin, since cockpit saves a layout only by hand until #1691's task 6. With
+no server it is `skip`. `tm -r` prints the same warning before it restores.
 
 `bootstrap.sh` fetches the pinned revdiff into `${XDG_BIN_HOME:-~/.local/bin}`
 when none at the pinned version is on `PATH`, sha256 verified, with no sudo.

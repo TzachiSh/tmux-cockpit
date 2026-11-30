@@ -5160,7 +5160,8 @@ rm -rf "$TMS"
 echo "== tm: layout saves, the restore and the empty-server offer (#1691 task 4) =="
 # A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
 # attached client when TM_ATTACHED is set. A new session logs whether CLAUDECODE reached the
-# server it starts. A stub cockpit-tui answers the bare `layout` probe with its usage (CT_OLD:
+# server it starts. show-options -g answers TM_OPTS once a server is up: TM_SERVER, or a new
+# session logged. A stub cockpit-tui answers the bare `layout` probe with its usage (CT_OLD:
 # 0.8.0's, save and list alone), logs its other words and whether COCKPIT_ACTION came, and
 # plays the restore CT_MODE names.
 TMR=$(mktmpd)
@@ -5168,7 +5169,8 @@ cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
-  show-options)   [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
+  show-options)   { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } || exit 1
+                  [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
   display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
   new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG" ;;
   kill-session)   printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
@@ -5291,19 +5293,35 @@ CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
 is "a # in the line after attach is doubled, as dmsg sends it" \
    "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x]" \
    "$(grep '^SET' "$TMR/log")"
-# tmux-resurrect and tmux-continuum on the server: continuum restores its own save first, and
-# the restore then finds those windows already there. tm says so before it restores.
+# tmux-resurrect and tmux-continuum on the server. With continuum's restore on, it restores
+# resurrect's save as a server starts, and this restore then finds those windows already there.
+# With resurrect alone, its own restore would make them again. tm says which before it restores,
+# and reads the server it starts itself once that is up: that start is when continuum restores.
+rs_cont="cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · set @continuum-restore off in your tmux.conf"
+rs_res="cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · restore with one of the two"
 out=$(TM_OPTS='@continuum-restore on\n@resurrect-dir "~/r"\n@other x\n' TM_SERVER=1 tmr -r latest)
 case "$out" in
-    *'cockpit: @continuum-restore @resurrect-dir set: continuum may restore its own save first'*'s:0.0  restored'*)
-        ok "continuum's restore and a @resurrect-* option on the server: tm -r warns first" ;;
-    *) bad "continuum's restore and a @resurrect-* option on the server: tm -r warns first" "the warning" "$out" ;;
+    *"$rs_cont"*'s:0.0  restored'*) ok "continuum's restore on: tm -r says so, and how to turn it off, first" ;;
+    *) bad "continuum's restore on: tm -r says so, and how to turn it off, first" "the warning" "$out" ;;
+esac
+out=$(TM_OPTS='@continuum-restore on\n@resurrect-dir "~/r"\n' tmr -r latest)
+case "$out" in
+    *"$rs_cont"*'s:0.0  restored'*) ok "and on the server tm starts itself, once it is up" ;;
+    *) bad "and on the server tm starts itself, once it is up" "the warning" "$out" ;;
+esac
+out=$(TM_OPTS='@continuum-restore off\n@resurrect-save-script-path /r/save.sh\n@resurrect-dir /r\n' \
+      TM_SERVER=1 tmr -r latest)
+case "$out" in
+    *continuum\ restores*) bad "tmux-resurrect alone: its own restore is named, not continuum's" "the resurrect line" "$out" ;;
+    *"$rs_res"*'s:0.0  restored'*) ok "tmux-resurrect alone: its own restore is named, not continuum's" ;;
+    *) bad "tmux-resurrect alone: its own restore is named, not continuum's" "the resurrect line" "$out" ;;
 esac
 out=$(TM_OPTS='@continuum-restore off\n@other x\n' TM_SERVER=1 tmr -r latest)
 case "$out" in
-    *'continuum may restore'*) bad "with continuum's restore off and no @resurrect-* option, no warning" "none" "$out" ;;
-    *) ok "with continuum's restore off and no @resurrect-* option, no warning" ;;
+    *tmux-resurrect*) bad "with neither, no warning" "none" "$out" ;;
+    *) ok "with neither, no warning" ;;
 esac
+unset rs_cont rs_res
 # tmux skips the rest of a chain whose attach fails, the option's unset with it.
 TM_ATTACH_FAILS=1 TM_SERVER=1 tmr -r latest >/dev/null; rc=$?
 is "an attach that fails leaves no line waiting in the option, and exits non-zero" \
@@ -5986,22 +6004,27 @@ if ! vnum_ge "$dctv" 3.8; then
 else
     is "and the whole run exits 0"          "0" "$dcrc"
 fi
-# A server with continuum's restore on and a @resurrect-* option: the row warns and names
-# them. With the restore off and no @resurrect-* option it is ok (#1691).
+# A server with continuum's restore on: the row warns by that name. With it off and a
+# @resurrect-* option, tmux-resurrect is loaded; with neither the row is ok (#1691).
 DCSP="$DC/tmuxtmp/tmux-$(id -u)/$SUITE_SOCK"; SOCKP="$SOCKP$DCSP"$'\n'
-if TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-session -d -s dc \
+if sock_long "$DC/tmuxtmp"; then
+    skip_ "the resurrect rows on a server (TMPDIR too long for the socket path)"
+elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-session -d -s dc \
        -c "$DC" 'sleep 300' 2>/dev/null; then
     "$TMUX_REAL" -S "$DCSP" set -g @continuum-restore on
     "$TMUX_REAL" -S "$DCSP" set -g @resurrect-dir "$DC/r"
     dcout=$(dc "$DCP")
-    is "continuum's restore on and a @resurrect-* option warn, by name" "1|1" \
+    is "continuum's restore on warns, by that name" "1|1" \
        "$(dcrow "$dcout" "warn resurrect")|$(printf '%s\n' "$dcout" |
-          grep -cE '\] resurrect +@continuum-restore @resurrect-dir ')"
-    "$TMUX_REAL" -S "$DCSP" set -gu @resurrect-dir
+          grep -cE '\] resurrect +@continuum-restore on ')"
     "$TMUX_REAL" -S "$DCSP" set -g @continuum-restore off
     dcout=$(dc "$DCP")
-    is "with the restore off and no @resurrect-* option the row is ok" "1" \
-       "$(dcrow "$dcout" "ok resurrect")"
+    is "with it off, a @resurrect-* option warns that tmux-resurrect is loaded" "1|1" \
+       "$(dcrow "$dcout" "warn resurrect")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] resurrect +tmux-resurrect loaded ')"
+    "$TMUX_REAL" -S "$DCSP" set -gu @resurrect-dir
+    dcout=$(dc "$DCP")
+    is "with neither the row is ok" "1" "$(dcrow "$dcout" "ok resurrect")"
     kill_sock "$DCSP"
 else
     bad "a server for the resurrect row starts" "a server" "none"

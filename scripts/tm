@@ -158,13 +158,15 @@ restore() {  # restore NAME
   enter "$arg" "$line"
 }
 
-# Says so when tmux-resurrect or tmux-continuum is set on the server the restore goes into:
-# continuum restores its own save as a server starts, and this restore then finds those
-# windows already there (#1691).
+# Says so when tmux-continuum's restore or tmux-resurrect is on the server the restore goes
+# into, what it does to this restore, and what to do about it (#1691).
 resurrect_warn() {
-  local ro
-  ro=$(resurrect_opts) && [ -n "$ro" ] || return 0
-  printf 'cockpit: %s set: continuum may restore its own save first, and this restore then finds those windows already there · take tmux-resurrect and tmux-continuum out of your tmux.conf\n' "$ro" >&2
+  local state
+  state=$(resurrect_state) || return 0
+  case $state in
+    continuum) printf '%s\n' "cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · set @continuum-restore off in your tmux.conf" >&2 ;;
+    resurrect) printf '%s\n' "cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · restore with one of the two" >&2 ;;
+  esac
 }
 
 # With no session running, the newest save, offered by name to a person at a terminal (#1691

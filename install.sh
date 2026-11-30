@@ -411,11 +411,14 @@ set*\ @catppuccin_window_current_text\ *)
     fi
 
     # Continuum restores resurrect's save as a server starts, before `tm -r` can restore
-    # cockpit's own, which then finds those windows already there (#1691).
-    if ! ro=$(resurrect_opts); then row skip resurrect 'no tmux server'
-    elif [ -n "$ro" ]; then
-        row warn resurrect "$ro" 'take tmux-resurrect and tmux-continuum out of tmux.conf; tm --save and tm -r keep the layout'
-    else row ok resurrect 'none set'
+    # cockpit's own, which then finds those windows already there. Resurrect's own restore would
+    # make the same windows (#1691).
+    if ! rstate=$(resurrect_state); then row skip resurrect 'no tmux server'
+    elif [ "$rstate" = continuum ]; then
+        row warn resurrect '@continuum-restore on' 'set -g @continuum-restore off: it restores before tm -r can'
+    elif [ "$rstate" = resurrect ]; then
+        row warn resurrect 'tmux-resurrect loaded' 'restore a layout with tm -r or with tmux-resurrect, not both'
+    else row ok resurrect 'not loaded'
     fi
 
     printf '\n'
