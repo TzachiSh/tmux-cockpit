@@ -5939,6 +5939,10 @@ is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail coc
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 3 (#1603).
+dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
@@ -16233,26 +16237,26 @@ esac
 
 # Deleting the binary after a good install must reinstall it, not report a
 # marker left over from the install that worked.
-tf_release cockpit-tui-v0.7.0 0.7.0
-tfout=$(tf "$TFR" --version cockpit-tui-v0.7.0)
-is "a new version installs over the old one" "cockpit-tui 0.7.0" "$(tf_ver)"
+tf_release cockpit-tui-v0.8.0 0.8.0
+tfout=$(tf "$TFR" --version cockpit-tui-v0.8.0)
+is "a new version installs over the old one" "cockpit-tui 0.8.0" "$(tf_ver)"
 rm -f "$TFB"
-tfout=$(tf "$TFR" --version cockpit-tui-v0.7.0)
-is "and deleting the binary refetches it" "cockpit-tui 0.7.0" "$(tf_ver)"
+tfout=$(tf "$TFR" --version cockpit-tui-v0.8.0)
+is "and deleting the binary refetches it" "cockpit-tui 0.8.0" "$(tf_ver)"
 
 # The source fallback. The floor is READ from tui/Cargo.toml, never pinned
 # twice: Debian 13 ships rustc 1.85 against ratatui's 1.88, so this refusal is
 # the common case and it must not turn into a page of compiler errors.
 mkdir -p "$TF/plugin/tui"
 printf 'rust-version = "1.88"\n' > "$TF/plugin/tui/Cargo.toml"
-tf_release cockpit-tui-v0.7.1 - noasset
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.7.1); tfrc=$?
+tf_release cockpit-tui-v0.8.1 - noasset
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.1); tfrc=$?
 case "$tfout" in
     *"no binary for this platform"*) ok "a manifest without this platform is a settled answer" ;;
     *) bad "a manifest without this platform is a settled answer" \
             "no binary for this platform" "$tfout" ;;
 esac
-is "and it is remembered, so the next press does not re-ask" "cockpit-tui-v0.7.1" "$(tf_mark)"
+is "and it is remembered, so the next press does not re-ask" "cockpit-tui-v0.8.1" "$(tf_mark)"
 is "a rustc below the floor still exits 0" "0" "$tfrc"
 case "$tfout" in
     *"needs Rust >= 1.88"*"found 1.85.0"*) ok "and names the floor and the rustc it found" ;;
@@ -16263,12 +16267,12 @@ case "$tfout" in
     *CARGO_RAN*) bad "and never reaches the compiler" "no cargo invocation" "$tfout" ;;
     *) ok "and never reaches the compiler" ;;
 esac
-is "and leaves the working binary in place" "cockpit-tui 0.7.0" "$(tf_ver)"
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.7.1)
+is "and leaves the working binary in place" "cockpit-tui 0.8.0" "$(tf_ver)"
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.1)
 case "$tfout" in
     *"has no release build for"*) ok "the marker skips the download on the next press" ;;
     *) bad "the marker skips the download on the next press" \
-            "cockpit-tui-v0.7.1 has no release build for" "$tfout" ;;
+            "cockpit-tui-v0.8.1 has no release build for" "$tfout" ;;
 esac
 case "$tfout" in
     *"needs Rust >= 1.88"*) \
@@ -16277,8 +16281,8 @@ case "$tfout" in
             "needs Rust >= 1.88" "$tfout" ;;
 esac
 printf 'rust-version = "1.99"\n' > "$TF/plugin/tui/Cargo.toml"
-tf_release cockpit-tui-v0.7.2 - noasset
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.7.2)
+tf_release cockpit-tui-v0.8.2 - noasset
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.2)
 case "$tfout" in
     *"needs Rust >= 1.99"*) ok "the floor comes from Cargo.toml, not a second pin in the script" ;;
     *) bad "the floor comes from Cargo.toml, not a second pin in the script" \
@@ -16286,10 +16290,10 @@ case "$tfout" in
 esac
 # --required is the install path (#199): a binary that runs is success, and
 # none at all is exit 1 naming both ways out, whether settled or offline.
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.7.2); tfrc=$?
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.2); tfrc=$?
 is "--required with a working binary left exits 0" "0" "$tfrc"
 mv "$TFB" "$TF/keep"
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.7.2); tfrc=$?
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.2); tfrc=$?
 is "--required with no binary and no way to build one exits 1" "1" "$tfrc"
 case "$tfout" in
     *"cockpit-tui is required"*"no Rust >= 1.99"*"gh auth login"*rustup*) \
@@ -16346,29 +16350,29 @@ mv "$TF/keep" "$TFB"
 
 # A verified binary that will not execute here is this box's problem, not a
 # broken release: source is the way out, so it must not exit 1 like a refusal.
-tf_release cockpit-tui-v0.8.0 0.8.0 broken
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.0); tfrc=$?
+tf_release cockpit-tui-v0.8.3 0.8.3 broken
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.3); tfrc=$?
 is "a verified binary that cannot run here exits 0" "0" "$tfrc"
 case "$tfout" in
     *"does not run here"*"needs Rust >= 1.99"*) ok "and falls through to the source build" ;;
     *) bad "and falls through to the source build" \
             "does not run here ... needs Rust >= 1.99" "$tfout" ;;
 esac
-is "and leaves the working binary in place" "cockpit-tui 0.7.0" "$(tf_ver)"
+is "and leaves the working binary in place" "cockpit-tui 0.8.0" "$(tf_ver)"
 
 # Releases list the Linux x86_64 asset alone (dist-workspace.toml). A Mac keeps its target,
 # so it is told there is none and goes to the source build, as Linux aarch64 does: never the
 # uname `*)` arm, which only prints a hint and builds nothing.
-mkdir -p "$TF/un" "$TF/r el/cockpit-tui-v0.8.1"
+mkdir -p "$TF/un" "$TF/r el/cockpit-tui-v0.8.4"
 printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exec %s "$@" ;; esac\n' \
     /usr/bin/uname > "$TF/un/uname"
 chmod +x "$TF/un/uname"
 printf '%s  cockpit-tui-x86_64-unknown-linux-musl.tar.gz\n' 0000 \
-    > "$TF/r el/cockpit-tui-v0.8.1/sha256.sum"
-tfout=$(PATH="$TF/un:$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.1)
+    > "$TF/r el/cockpit-tui-v0.8.4/sha256.sum"
+tfout=$(PATH="$TF/un:$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.4)
 is "a Mac against a Linux-only release is told its target has no binary" "1" \
     "$(printf '%s\n' "$tfout" | grep -cxF \
-        'tui-fetch: no binary for this platform in cockpit-tui-v0.8.1 (aarch64-apple-darwin)')"
+        'tui-fetch: no binary for this platform in cockpit-tui-v0.8.4 (aarch64-apple-darwin)')"
 case "$tfout" in
     *"needs Rust >= 1.99"*) ok "and goes on to the source build" ;;
     *) bad "and goes on to the source build" "needs Rust >= 1.99" "$tfout" ;;
@@ -16414,14 +16418,14 @@ case "$tfout" in
             "cockpit-tui 0.9.0 already current" "$tfout" ;;
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
-# Unpinned with no binary, the fetch asks for the floor's release, v0.7.0. It answers hook --abi
-# 2 while the scripts call ABI 3 (#1603): the floor stays v0.7.0 until the 0.8.0 release.
+# Unpinned with no binary, the fetch asks for the floor's release. v0.7.0 answers hook --abi 2,
+# and the scripts call ABI 3 (#1603), so the floor is v0.8.0.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
-tfl="unpinned with no binary, it asks for v0.7.0, the floor"
+tfl="unpinned with no binary, it asks for v0.8.0, the floor"
 case "$tfout" in
-    *"no release cockpit-tui-v0.7.0 ("*) ok "$tfl" ;;
-    *) bad "$tfl" "skip: no release cockpit-tui-v0.7.0 (...)" "$tfout" ;;
+    *"no release cockpit-tui-v0.8.0 ("*) ok "$tfl" ;;
+    *) bad "$tfl" "skip: no release cockpit-tui-v0.8.0 (...)" "$tfout" ;;
 esac
 mv "$TF/keep9" "$TFB"
 # @cockpit_tui_version below TUI_MIN would reinstall a binary the scripts refuse.
@@ -17016,6 +17020,121 @@ is "--concede with no lib/xdg.sh says so and records nothing" \
 rc=1|" "$XSC|$(find "$XD/home" -mindepth 1 | head -n 1)"
 "$TMUX_REAL" -L "$XS" kill-server >/dev/null 2>&1
 unset -f xs_new xs_cwd xs_ran xs_win
+fi
+
+echo "== under the env scrub a hook keeps its state in the tmux server's folder (#1622) =="
+# The scrub takes XDG_STATE_HOME out of a hook's env (#1619's E4a and E4b), so lib/hook.sh's
+# scrub_state takes the server's global one, the folder a board started there reads. Each hook
+# runs as Claude Code runs it under the scrub: the flag on, no XDG_STATE_HOME of its own, and a
+# bare tmux that reaches the block's server (srv), a socket no server answers (none), or the
+# block's server with each call counted (log).
+if need_tmux "the scrub's state folder"; then :; else
+SS="cockpit-ss-$$"; SOCKS="$SOCKS $SS"; SSD=$(mktmpd)
+mkdir -p "$SSD/cwd" "$SSD/srv-bin" "$SSD/none-bin" "$SSD/log-bin"
+"$TMUX_REAL" -L "$SS" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$SSD/cwd" \
+    'exec sleep 3600' >/dev/null 2>&1
+"$TMUX_REAL" -L "$SS" set-environment -g XDG_STATE_HOME "$SSD/srv"
+SSS=""; sock_path "$SS" SSS
+SSP=$("$TMUX_REAL" -L "$SS" list-panes -t t -F '#{pane_id}')
+printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$SSS")" > "$SSD/srv-bin/tmux"
+printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$SSD/no-sock")" \
+    > "$SSD/none-bin/tmux"
+printf '#!/bin/sh\necho x >> %s\nexec %s -S %s "$@"\n' "$(tq "$SSD/calls")" \
+    "$(tq "$TMUX_REAL")" "$(tq "$SSS")" > "$SSD/log-bin/tmux"
+chmod +x "$SSD/srv-bin/tmux" "$SSD/none-bin/tmux" "$SSD/log-bin/tmux"
+ss_new() { rm -rf "${SSD:?}/srv" "${SSD:?}/home" "${SSD:?}/own" "${SSD:?}/calls"
+    mkdir -p "$SSD/home"; }
+ss_all() {                    # every state file the hooks left, a concession's key cut
+    (cd "$SSD" && find srv home own -type f -path '*/tmux-cockpit/*' 2>/dev/null |
+        sed 's,/concede-.*,/concede-K,' | sort | tr '\n' ' ')
+}
+ss_hook() {                   # <srv|none|log> <scrub> <command...>: a hook, its stdin passed on
+    local b=$1 v=$2; shift 2
+    (cd "$SSD/cwd" && env -u XDG_STATE_HOME PATH="$SSD/$b-bin:$PATH" HOME="$SSD/home" \
+        TMUX="$SSS,1,0" TMUX_PANE="$SSP" COCKPIT_NO_AUTOSTART=1 \
+        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="$v" "$@")
+}
+SSSUB='{"session_id":"s1","agent_id":"a1"}'
+ss_new
+printf '%s\n' "$SSSUB" | ss_hook srv 1 "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "the scrub on: the subagent log is in the server's XDG_STATE_HOME, none under HOME" \
+    "srv/tmux-cockpit/subs/s1.log " "$(ss_all)"
+ss_new
+printf '%s\n' "$SSSUB" |
+    ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "the scrub off: the hook's own XDG_STATE_HOME stands" "own/tmux-cockpit/subs/s1.log " "$(ss_all)"
+# None in the server: the hook's HOME, in practice the server's: both run as one user.
+"$TMUX_REAL" -L "$SS" set-environment -gu XDG_STATE_HOME
+ss_new
+printf '%s\n' "$SSSUB" |
+    ss_hook srv 1 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "the scrub on and none in the server: HOME's, over a value the scrub left" \
+    "home/.local/state/tmux-cockpit/subs/s1.log " "$(ss_all)"
+"$TMUX_REAL" -L "$SS" set-environment -g XDG_STATE_HOME "$SSD/srv"
+ss_new
+SSRC=$(printf '%s\n' "$SSSUB" | ss_hook none 1 "$DIR/scripts/agent-state" sub-start 2>&1
+    echo "rc=$?")
+is "the scrub on and no server answering: exit 0, nothing said, no log anywhere" \
+    "rc=0|" "$SSRC|$(ss_all)"
+ss_new
+printf '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write",%s}\n' \
+    '"tool_input":{"file_path":"/x/a"}' |
+    ss_hook srv 1 "$DIR/scripts/agent-state" running >/dev/null 2>&1
+is "the scrub on: a PostToolUse Write lists its file in the server's folder (#1658)" \
+    "srv/tmux-cockpit/writes/s1 " "$(ss_all)"
+ss_new
+SSRC=$(ss_hook srv 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
+is "the scrub on: --concede records in the server's folder" \
+    "rc=0|srv/tmux-cockpit/review/concede-K " "$SSRC|$(ss_all)"
+# A Stop reads its rewake count and a concession in that folder too, and tmux-review inherits it.
+ss_new
+printf '{"session_id":"s","transcript_path":"","hook_event_name":"Stop",%s}\n' \
+    '"stop_hook_active":true' | ss_hook srv 1 "$DIR/scripts/review-gate" >/dev/null 2>&1
+is "the scrub on: a rewake Stop counts in the server's folder" "srv/tmux-cockpit/review/loop-K " \
+    "$(cd "$SSD" && find srv home own -type f -name 'loop-*' 2>/dev/null |
+        sed 's,/loop-.*,/loop-K,' | sort | tr '\n' ' ')"
+ss_new
+SSRC=$(ss_hook none 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
+SSNO="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and no"
+is "the scrub on and no server answering: --concede says so and records nothing" \
+    "review-gate --concede: $SSNO server answered; nothing recorded
+rc=1|" "$SSRC|$(ss_all)"
+ss_new
+SSRC=$(ss_hook log 1 env TMUX_PANE= "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null
+    echo "rc=$?")
+is "the scrub on: --concede from no pane refuses and asks tmux nothing" \
+    "review-gate --concede: not in a tmux pane; nothing recorded
+rc=1|0" "$SSRC|$(cat "$SSD/calls" 2>/dev/null | wc -l | tr -d ' ')"
+# tmux-review takes the server's folder too: the agent's own --request, from its Bash tool, which
+# the scrub reaches, keeps the review where the Stop's --delta reads its base. A repo one commit
+# past main: --delta's own base, the branch, has a diff, and the review's chosen base,
+# uncommitted, in its dir in the server's folder, has none.
+SSR="$SSD/repo"
+(mkdir -p "$SSR" && cd "$SSR" && export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e \
+    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e && git init -q -b main . && : > a &&
+    git add a && git commit -q -m a && git checkout -q -b feat && echo b > a &&
+    git commit -q -am b) >/dev/null 2>&1
+SSRP=$("$TMUX_REAL" -L "$SS" new-window -d -P -F '#{pane_id}' -c "$SSR" -t t: 'exec sleep 3600')
+SSRK=$(printf '%s' "$(git -C "$SSR" rev-parse --show-toplevel)" | cksum | cut -d' ' -f1)
+ss_new; mkdir -p "$SSD/srv/tmux-cockpit/review/${SSRP#%}-$SSRK"
+echo uncommitted > "$SSD/srv/tmux-cockpit/review/${SSRP#%}-$SSRK/comments.md.base"
+SSRC=$(ss_hook srv 1 "$DIR/scripts/tmux-review" --delta "$SSRP" >/dev/null 2>&1; echo "rc=$?")
+is "the scrub on: tmux-review --delta reads the review's base in the server's folder" "rc=1" \
+    "$SSRC"
+ss_new
+SSRC=$(ss_hook none 1 "$DIR/scripts/tmux-review" --delta "$SSRP" 2>&1 >/dev/null; echo "rc=$?")
+is "the scrub on and no server answering: tmux-review --delta says so and exits 4" \
+    "cockpit: $SSNO server answered
+rc=4" "$SSRC"
+# --concede is the agent's own call: a lib/hook.sh that cannot load is said, not passed over.
+ss_new; mkdir -p "$SSD/nohook/lib"
+cp "$DIR/scripts/review-gate" "$SSD/nohook/"; cp "$DIR/scripts/lib/xdg.sh" "$SSD/nohook/lib/"
+SSRC=$(ss_hook srv 0 "$SSD/nohook/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
+is "--concede with no lib/hook.sh says so and records nothing" \
+    "review-gate --concede: lib/hook.sh cannot load; nothing recorded
+rc=1|" "$SSRC|$(ss_all)"
+"$TMUX_REAL" -L "$SS" kill-server >/dev/null 2>&1
+unset -f ss_new ss_all ss_hook
 fi
 
 echo "== the suite sees none of git's names, no BASH_ENV, no other switch (#1099, #1100) =="
@@ -28318,13 +28437,35 @@ is "and the row counts it among the two sessions, with its bail's word" "1" \
 rm -rf "$TSD/state"; mkdir -p "${TSLOG%/*}"; printf '1\tbail\tnested\n' > "$TSLOG"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "--check: a bail with a newer set after it is an ok reconcile row" "ok" "$(tsdoc | tsmark)"
-# Claude Code's env scrub takes XDG_STATE_HOME from its hooks, which then write under HOME.
-rm -rf "$TSD/state"; TSHS="$TSD/h/.local/state/tmux-cockpit/subs"
-mkdir -p "$TSHS"; printf '1\ta1\n' > "$TSHS/$TSS.live"
+# Claude Code's env scrub takes XDG_STATE_HOME from its hooks, which take the tmux server's
+# (#1622): the check reads there when this shell sets the scrub, and with it off its own.
+if need_tmux "the doctor under the scrub"; then :; else
+TSV="cockpit-tsv-$$"; SOCKS="$SOCKS $TSV"
+"$TMUX_REAL" -L "$TSV" -f /dev/null new-session -d -s t -c "$TSD" 'exec sleep 3600' >/dev/null 2>&1
+"$TMUX_REAL" -L "$TSV" set-environment -g XDG_STATE_HOME "$TSD/srv"
+TSVS=""; sock_path "$TSV" TSVS
+mkdir -p "$TSD/tvbin"
+printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$TSVS")" > "$TSD/tvbin/tmux"
+chmod +x "$TSD/tvbin/tmux"
+rm -rf "$TSD/state"; mkdir -p "$TSD/srv/tmux-cockpit/subs"
+printf '1\ta1\n' > "$TSD/srv/tmux-cockpit/subs/$TSS.live"
 printf '%s\n' "$(tsfin '{"id":"a1","type":"local_agent"}')" |
-    env HOME="$TSD/h" "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
-is "--check with the scrub on reads the hooks' dir under HOME, with it off XDG_STATE_HOME" \
-    "warn skip" "$(tsdoc CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 | tsmark) $(tsdoc | tsmark)"
+    env XDG_STATE_HOME="$TSD/srv" "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
+is "--check with the scrub on reads the tmux server's XDG_STATE_HOME, with it off its own" \
+    "warn skip" "$(tsdoc PATH="$TSD/tvbin:$PATH" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 | tsmark) $(
+        tsdoc PATH="$TSD/tvbin:$PATH" | tsmark)"
+# No server answering: the check reads nothing, never its own folder, and says why.
+mkdir -p "$TSD/nonebin" "$TSD/state/tmux-cockpit/subs"
+printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$TSD/no-sock")" \
+    > "$TSD/nonebin/tmux"
+chmod +x "$TSD/nonebin/tmux"
+printf '1\ta1\n' > "$TSD/state/tmux-cockpit/subs/$TSS.live"
+TSNO=$(tsdoc PATH="$TSD/nonebin:$PATH" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1)
+is "--check with the scrub on and no server answering reads nothing, and says why" "skip 1" \
+    "$(printf '%s\n' "$TSNO" | tsmark) $(printf '%s\n' "$TSNO" |
+        grep -c 'the scrub is on and no tmux server answered')"
+"$TMUX_REAL" -L "$TSV" kill-server >/dev/null 2>&1
+fi
 
 echo "== install.sh --hooks: the TaskStop matcher and the Stop reconcile merge in once, beside a user's own Stop hook (#403) =="
 if command -v jq >/dev/null 2>&1; then
@@ -28950,9 +29091,8 @@ pe_err() { "$TMUX_REAL" -L "$PES" show-option -gqv @cockpit_poll_err; }
 PENL=$'\n' PETAB=$'\t'
 # Not recorded, the pane is the default dir's, and the default poller serves it (#685).
 PEMSG="a config dir with a control character is not used: its pane is polled on the default dir"
-PESCRUB="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR and no"
-PESCRUB="$PESCRUB XDG_STATE_HOME so their panes are polled on the default dir and their review"
-PESCRUB="$PESCRUB and subagent state goes to the default state dir"
+PESCRUB="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their"
+PESCRUB="$PESCRUB panes are polled on the default dir"
 pe_unseen() { "$TMUX_REAL" -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg_unseen; }
 pe_slot() {                   # pe_slot <cfg> <poll_err>: each empty is unset
     if [ -n "$1" ]; then "$TMUX_REAL" -L "$PES" set-option -p -t "$PEP" @cockpit_cfg "$1"

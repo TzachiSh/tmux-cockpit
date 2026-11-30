@@ -157,19 +157,41 @@ cfg_arg() {                   # <dir>
 CFG_BAD="a config dir with a control character is not used: its pane is polled on the default dir"
 
 # Claude Code's subprocess env scrub takes CLAUDE_CONFIG_DIR and XDG_STATE_HOME out of its hooks'
-# env (#1429, #1438), so the hook then reads its pane as the default dir's and keeps its state
-# under ~/.local/state. On is what Claude Code 2.1.331 reads as on: 1, true, yes or on, in any
-# case, spaces trimmed. Its own rule also turns the scrub on under GitHub Actions; that clause is
-# left out, as our CI sets GITHUB_ACTIONS for every hook it runs.
+# env (#1429, #1438), so the hook then reads its pane as the default dir's, and scrub_state below
+# takes the state folder from the tmux server. On is what Claude Code 2.1.331 reads as on: 1,
+# true, yes or on, in any case, spaces trimmed. Its own rule also turns the scrub on under GitHub
+# Actions; that clause is left out, as our CI sets GITHUB_ACTIONS for every hook it runs.
 scrub_on() {
     local v=${CLAUDE_CODE_SUBPROCESS_ENV_SCRUB:-}
     v=${v#"${v%%[![:space:]]*}"}; v=${v%"${v##*[![:space:]]}"}
     case $v in 1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]) return 0 ;; esac
     return 1
 }
-SCRUB_MSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR and no"
-SCRUB_MSG="$SCRUB_MSG XDG_STATE_HOME so their panes are polled on the default dir and their review"
-SCRUB_MSG="$SCRUB_MSG and subagent state goes to the default state dir"
+SCRUB_MSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their"
+SCRUB_MSG="$SCRUB_MSG panes are polled on the default dir"
+
+# The state folder under the scrub (#1622): the hook's own XDG_STATE_HOME is gone, so it takes
+# the tmux server's global one, the folder a board started there reads (#1619's E4a). Only the
+# global one: a board may start in any session, so a session's own value names no one folder.
+# None there is HOME's, as for that board: the scrub leaves HOME, and the hook and the server run
+# as one user. 1 when no server answers: the hook keeps no state, and SCRUB_NO_STATE says why.
+# With the scrub off the hook's own value stands. A hook calls it before lib/xdg.sh's
+# state_home, and cockpit-tui's hook inherits what it exports.
+scrub_state() {
+    local out l
+    scrub_on || return 0
+    out=$(tmux show-environment -g 2>/dev/null) || return 1
+    unset XDG_STATE_HOME
+    while IFS= read -r l; do
+        case $l in XDG_STATE_HOME=*) export XDG_STATE_HOME="${l#XDG_STATE_HOME=}"; return 0 ;; esac
+    done <<EOF
+$out
+EOF
+    return 0
+}
+# shellcheck disable=SC2034  # read by review-gate
+SCRUB_NO_STATE="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and"
+SCRUB_NO_STATE="$SCRUB_NO_STATE no server answered"
 
 # What this hook does to @cockpit_poll_err for the scrub: SCRUB_IF, a format that reads 1 when
 # the write is due, and SCRUB_DO, the write, for if-shell -F. The scrub on and no dir seen: the

@@ -39,7 +39,22 @@ pub(crate) fn claude_config_dir() -> Option<std::path::PathBuf> {
 /// Claude Code's default config dir, `~/.claude`: the board's own when [`claude_config_dir`] is
 /// `None`, and that of a pane whose hooks saw no `CLAUDE_CONFIG_DIR` (#1601).
 pub(crate) fn default_config_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{}/.claude", std::env::var("HOME").unwrap_or_default()))
+    config_dir_in(&std::env::var("HOME").unwrap_or_default())
+}
+
+/// Claude Code's default config dir under the home folder `home`: `<home>/.claude`.
+pub(crate) fn config_dir_in(home: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("{home}/.claude"))
+}
+
+/// The config dir of the account a pane's `@cockpit_cfg` names: the value itself, or for an
+/// empty one Claude Code's default under `home`; `None` when that needs a home and there is none.
+pub(crate) fn account_dir(cfg: &str, home: Option<&str>) -> Option<std::path::PathBuf> {
+    if cfg.is_empty() {
+        home.map(config_dir_in)
+    } else {
+        Some(std::path::PathBuf::from(cfg))
+    }
 }
 
 pub fn tmux_argv() -> Vec<String> {
@@ -65,11 +80,27 @@ fn split_tmux_argv(value: Option<&str>) -> Vec<String> {
 /// A blank COCKPIT_TMUX names no program, so it is a spawn failure too, and
 /// so is a call `refuses` turns down.
 pub fn tmux(args: &[&str]) -> Option<String> {
+    tmux_said(args).ok()
+}
+
+/// [`tmux`] with tmux's own words when it fails: its stderr, trimmed, for a call that ran and
+/// exited non-zero; "tmux is not reachable" when nothing ran (a spawn failure, a blank
+/// COCKPIT_TMUX, a call [`refuses`] turns down).
+pub(crate) fn tmux_said(args: &[&str]) -> Result<String, String> {
     let argv = tmux_argv();
     if refuses(&argv) {
-        return None;
+        return Err(UNREACHABLE.into());
     }
     tmux_on(&argv, args)
+}
+
+pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
+
+/// Whether tmux's words say no server runs on the socket: `no server running on <socket>`
+/// when its folder is there, `error connecting to <socket> (No such file or directory)` when
+/// it is not, as after a reboot cleared /tmp (tmux next-3.9). Any other failure is not this.
+pub(crate) fn no_server(said: &str) -> bool {
+    said.starts_with("no server running on ") || (said.starts_with("error connecting to ") && said.ends_with("(No such file or directory)"))
 }
 
 /// Whether a tmux on `argv` is refused here (`reaches_callers_tmux`), for every
@@ -115,9 +146,22 @@ fn reaches_callers_tmux(argv: &[String]) -> bool {
 }
 
 /// `tmux` on a given argv: the program is `c[0]`, so an empty argv spawns nothing.
-fn tmux_on(c: &[String], args: &[&str]) -> Option<String> {
-    let out = Command::new(c.first()?).args(&c[1..]).args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+fn tmux_on(c: &[String], args: &[&str]) -> Result<String, String> {
+    let Some(prog) = c.first() else { return Err(UNREACHABLE.into()) };
+    let out = Command::new(prog)
+        .args(&c[1..])
+        .args(args)
+        .output()
+        .map_err(|_| UNREACHABLE.to_string())?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(match out.status.code() {
+        _ if !said.is_empty() => said,
+        Some(code) => format!("tmux exited {code}"),
+        None => "tmux was killed by a signal".into(),
+    })
 }
 
 pub fn readonly() -> bool {
@@ -1198,6 +1242,12 @@ const FIELDS: &str = concat!(
     "\u{1f}#{pane_index}",
     "\u{1f}#{window_layout}",
     "\u{1f}#{m:*[\n\t\u{1f}]*,#{pane_current_path}}",
+    // #1691: 27, 1 when tmux names the window after its program; 0 for a name set by hand, by
+    // `rename-window` or `new-window -n`, or with `automatic-rename` off, and for one a program
+    // set with `\ek...\e\\` while `allow-rename` is on (tmux's input_exit_rename). A restore
+    // matches a window whose name tmux does not set by its name, one tmux names by its index.
+    // Last, so no reader of 14 to 26 moves.
+    "\u{1f}#{automatic-rename}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1484,6 +1534,10 @@ pub struct LayoutPane {
     pub window_name: String,
     /// `#{window_layout}`, the same on each pane of the window
     pub layout: String,
+    /// Whether tmux names the window after its program (`#{automatic-rename}`); false for a
+    /// name set by hand, by `rename-window` or `new-window -n`, with `automatic-rename` off, or
+    /// by a program's `\ek...\e\\` while `allow-rename` is on
+    pub auto_name: bool,
     pub pane: u32,
     /// `#{pane_current_path}`; `None` when it holds a \n, \t or \037, which the read cannot
     /// carry whole
@@ -1542,6 +1596,12 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
         window: window.parse().ok()?,
         window_name: f[2].to_string(),
         layout: f[25].to_string(),
+        // tmux prints a flag as 1 or 0; anything else is no row of this format
+        auto_name: match f[27] {
+            "1" => true,
+            "0" => false,
+            _ => return None,
+        },
         pane: f[24].parse().ok()?,
         // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
         cwd: (f[26] == "0").then(|| f[8].to_string()),
@@ -2304,8 +2364,8 @@ mod tests {
     /// runs `echo`, not tmux, so it needs no tmux installed and reaches no server.
     #[test]
     fn tmux_on_an_empty_argv_spawns_nothing() {
-        assert_eq!(tmux_on(&[], &["-V"]), None);
-        assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Some("-V\n"));
+        assert_eq!(tmux_on(&[], &["-V"]), Err("tmux is not reachable".into()));
+        assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Ok("-V\n"));
     }
 
     /// Pins the limit docs/tui.md's COCKPIT_TMUX row states (#757 row 20).
@@ -2350,8 +2410,9 @@ mod tests {
     fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
         let mut f = ["-"; FIELDS_N];
         (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
-        (f[20], f[22], f[23], f[24], f[25], f[26]) = (" lead\u{7} ", "/c", "", "2", "lay", "0");
+        (f[20], f[22], f[23], f[24], f[25], f[26], f[27]) = (" lead\u{7} ", "/c", "", "2", "lay", "0", "1");
         let p = layout_pane(&f).unwrap();
+        assert!(p.auto_name, "tmux names the window");
         let place = (p.session.as_str(), p.window, p.window_name.as_str(), p.pane, p.layout.as_str());
         assert_eq!(place, ("dev", 3, "api", 2, "lay"));
         assert_eq!((p.cwd.as_deref(), p.role.as_str(), &p.runs), (Some("/w"), "lead", &Runs::Other));
@@ -2375,6 +2436,11 @@ mod tests {
             f[3] = other;
             assert_eq!(layout_pane(&f).unwrap().runs, Runs::Other, "{other}");
         }
+        f[27] = "0";
+        assert!(!layout_pane(&f).unwrap().auto_name, "a name set by hand");
+        f[27] = "-";
+        assert_eq!(layout_pane(&f), None, "no flag of tmux's");
+        f[27] = "1";
         assert_eq!(layout_pane(&f[..FIELDS_N - 1]), None);
         let mut more = f.to_vec();
         more.push("-");
@@ -2391,7 +2457,7 @@ mod tests {
     fn layout_rows_count_each_pane_whose_row_does_not_parse_once() {
         let mut f = ["-"; FIELDS_N];
         (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
-        (f[24], f[25], f[26]) = ("2", "lay", "0");
+        (f[24], f[25], f[26], f[27]) = ("2", "lay", "0", "1");
         let good = f.join("\u{1f}");
         // a command holding a \n splits its row in two, one holding a \037 adds a field
         let split = good.replacen("%7", "%8", 1).replacen("zsh", "z\nsh", 1);
@@ -2399,5 +2465,34 @@ mod tests {
         let (panes, left_out) = layout_rows(&[good.as_str(), &split, &shifted].join("\n"));
         assert_eq!((panes.len(), left_out), (1, 2));
         assert_eq!(layout_rows(""), (vec![], 0));
+    }
+
+    #[test]
+    fn a_failed_call_keeps_tmuxs_words() {
+        let sh = |script: &str| ["sh".to_string(), "-c".to_string(), script.to_string(), "sh".to_string()];
+        let said = tmux_on(&sh("echo 'no server running on /t/s' >&2; exit 1"), &[]);
+        assert_eq!(said, Err("no server running on /t/s".into()));
+        assert_eq!(tmux_on(&sh("exit 3"), &[]), Err("tmux exited 3".into()));
+        assert_eq!(
+            tmux_on(&["/nonexistent/tmux".to_string()], &[]),
+            Err("tmux is not reachable".into())
+        );
+    }
+
+    #[test]
+    fn no_server_is_tmuxs_two_ways_of_saying_none() {
+        assert!(no_server("no server running on /tmp/tmux-1000/default"));
+        assert!(no_server("error connecting to /tmp/tmux-1000/default (No such file or directory)"));
+        assert!(!no_server("error connecting to /tmp/tmux-1000/default (Permission denied)"));
+        assert!(!no_server("tmux is not reachable"));
+        assert!(!no_server(""));
+    }
+
+    /// An empty `@cockpit_cfg` is the default account, found only under a home.
+    #[test]
+    fn an_account_dir_is_the_value_or_the_default_under_home() {
+        assert_eq!(account_dir("/h/.claude-work", None), Some("/h/.claude-work".into()));
+        assert_eq!(account_dir("", Some("/h")), Some("/h/.claude".into()));
+        assert_eq!(account_dir("", None), None);
     }
 }

@@ -357,10 +357,11 @@ set*\ @catppuccin_window_current_text\ *)
     # The Stop reconcile (#407). A Stop whose background_tasks sub-reconcile cannot take leaves
     # a bail row in the session's log, and the last set stands: a session whose newest bail is
     # newer than its .live set, or has none, has stopped agents that can read end-unknown. Read
-    # in the hooks' dir: Claude Code's env scrub takes XDG_STATE_HOME from them, and the check
-    # sees only the scrub this shell sets.
-    rsd='' rn=0 rk=0 rnew=0 rwhy=''
-    if scrub_on; then XDG_STATE_HOME='' subs_dir; else subs_dir; fi && rsd=$REPLY
+    # in the hooks' dir: under Claude Code's env scrub the tmux server's state folder
+    # (lib/hook.sh's scrub_state, #1622), in a subshell, so the rest of the check keeps its own.
+    # The check sees only the scrub this shell sets.
+    rn=0 rk=0 rnew=0 rwhy=''
+    rsd=$(scrub_state && subs_dir && printf '%s' "$REPLY")
     if [ -n "$rsd" ]; then
         for rf in "$rsd"/*.log "$rsd"/*.live; do
             [ -f "$rf" ] || continue
@@ -380,8 +381,9 @@ set*\ @catppuccin_window_current_text\ *)
         done
     fi
     if [ "$rn" -eq 1 ]; then rs=session; else rs=sessions; fi
-    rfix="read ${rsd:-nothing, HOME is unset}; the check sees CLAUDE_CODE_SUBPROCESS_ENV_SCRUB,"
-    rfix="$rfix which moves the hooks' dir to ~/.local/state, only when this shell sets it"
+    rfix="read ${rsd:-nothing: no state folder, or the scrub is on and no tmux server answered};"
+    rfix="$rfix the check sees CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which moves the hooks' dir to"
+    rfix="$rfix the tmux server's XDG_STATE_HOME, only when this shell sets it"
     rwarn="their newest Stop's background_tasks did not parse, so stopped agents can read"
     rwarn="$rwarn end-unknown; report it with claude --version: tmux-cockpit issue"
     if [ "$rn" -eq 0 ]; then row skip reconcile 'no session logs' "$rfix"

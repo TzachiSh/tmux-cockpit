@@ -12,12 +12,22 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 [ -L "$d" ] && d=$(n=0
     while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
-# The state folder (lib/xdg.sh, #1588). With none, --concede refuses, and a Stop keeps no rewake
+# The state folder (lib/xdg.sh, #1588), the tmux server's under Claude Code's env scrub
+# (lib/hook.sh's scrub_state, #1622). With none, --concede refuses, and a Stop keeps no rewake
 # count and reads no concession; the drain and the mark still run.
 # shellcheck source=lib/xdg.sh
 . "${d%/*}/lib/xdg.sh" 2>/dev/null || { [ "${1:-}" = --concede ] || exit 0
     echo "review-gate --concede: lib/xdg.sh cannot load; nothing recorded" >&2; exit 1; }
-if state_home; then state=$REPLY/tmux-cockpit/review; else state=; fi
+# shellcheck source=lib/hook.sh
+. "${d%/*}/lib/hook.sh" 2>/dev/null || { [ "${1:-}" = --concede ] || exit 0
+    echo "review-gate --concede: lib/hook.sh cannot load; nothing recorded" >&2; exit 1; }
+# The folder in state, or empty with the reason in nostate. Read once the pane is known: under
+# the scrub it asks tmux, and a call from no pane asks nothing.
+gate_state() {
+    state='' nostate=$NO_STATE_HOME
+    if ! scrub_state; then nostate=$SCRUB_NO_STATE
+    elif state_home; then state=$REPLY/tmux-cockpit/review; fi
+}
 # Pane ids are per-server, so the socket joins the key (#88). Prefix-free encoding,
 # no fork.
 srv=${TMUX:-}; srv=${srv%%,*}; srv=${srv//_/__}; key="${srv//\//_.}-${pane#%}"
@@ -30,16 +40,15 @@ if [ "${1:-}" = --concede ]; then
     then echo "review-gate --concede: not in a tmux pane; nothing recorded" >&2; exit 1; fi
     # Checked first: under set -u the write's own ${2} would abort silently inside 2>/dev/null.
     [ -n "${2:-}" ] || { echo "review-gate --concede: needs a line saying what blocks the goal; nothing recorded" >&2; exit 1; }
-    [ -n "$state" ] || { echo "review-gate --concede: $NO_STATE_HOME; nothing recorded" >&2; exit 1; }
+    gate_state
+    [ -n "$state" ] || { echo "review-gate --concede: $nostate; nothing recorded" >&2; exit 1; }
     { mkdir -p -- "$state" && printf '%s' "${2:0:400}" > "$state/concede-$key"; } 2>/dev/null \
         || { echo "review-gate --concede: cannot write $state; nothing recorded" >&2; exit 1; }
     echo "concession recorded; your next turn ends here, with that line as the reason"
     exit 0
 fi
 case "$pane" in %[0-9]*) ;; *) exit 0 ;; esac
-
-# shellcheck source=lib/hook.sh
-. "${d%/*}/lib/hook.sh" 2>/dev/null || exit 0
+gate_state
 
 field() {
     local v
