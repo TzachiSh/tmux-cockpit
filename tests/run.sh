@@ -16747,6 +16747,18 @@ for sv_r in "0.8.2-rc.1 0.8.2 no:an rc is below its release" \
     read -r sv_h sv_w sv_want <<< "${sv_r%%:*}"
     is "semver_ge $sv_h $sv_w: ${sv_r#*:}" "$sv_want" "$(sv_ge "$sv_h" "$sv_w")"
 done
+# Words go in ASCII order in any locale, as semver_ge's local LC_ALL=C makes them: en_US.UTF-8
+# puts RC after beta, ASCII before it. The row also shows that locale's own order.
+if SVLOC=$(utf8_loc); then
+    is "semver_ge 0.8.2-RC.1 0.8.2-beta.1 in en_US.UTF-8: words still go in ASCII order" \
+       "the locale puts RC after beta, semver_ge rc=1" \
+       "$(env LOCPATH="$SVLOC" LC_ALL=en_US.UTF-8 bash -c '. "$1/scripts/lib/vnum.sh" || exit 9
+           [[ RC > beta ]] && printf "the locale puts RC after beta, "
+           semver_ge 0.8.2-RC.1 0.8.2-beta.1; printf "semver_ge rc=%s" "$?"' _ "$DIR")"
+else
+    bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
 # The floor's own rc, against the real TUI_MIN, so a later floor keeps these rows. The board is
 # a stand-in that prints its version; tmux a stub answering @cockpit_tui_version.
 SV=$(mktmpd); mkdir -p "$SV/bin" "$SV/none" "$SV/pin"
@@ -16775,7 +16787,7 @@ sv_board "$SV_MIN"
 is "and a board at the floor itself is already current, in the same rig" \
     "0|tui-fetch: cockpit-tui $SV_MIN already current" "$(sv_fetch none)"
 unset -f sv_ge sv_board sv_fetch
-unset SV SV_MIN sv_r sv_h sv_w sv_want
+unset SV SV_MIN SVLOC sv_r sv_h sv_w sv_want
 
 echo "== tui-fetch: an inherited GIT_DIR or GIT_COMMON_DIR never names the repo gh asks (#522) =="
 # The background fetch inherits tmux's environment, where a dotfiles setup's GIT_DIR
