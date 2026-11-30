@@ -19,11 +19,11 @@ fn a_failed_agent_list_read_is_read_again() {
     let row = fake::board_row(&["%1", "w:0", "win", "claude", "-", "-", "-", "-", "/w", "100", "-", "-", "@1"]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
     // every read of the list fails, as a tmux that does not answer, until `up` is there.
-    // `$*`, not `$1`: a tmux flag before the command moves nothing here
-    write_exec(
+    // `$*`: the option a show-option reads is a later word than the command
+    fake::stub_tmux(
         &dir.join("bin/tmux"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n\
+            "case \"$*\" in\n\
              *@cockpit_agents_glob*) [ -e {d}/up ] || exit 1; printf '|claude|' ;;\n\
              *list-panes*) cat {d}/rows ;;\n\
              esac\n"
