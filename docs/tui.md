@@ -4154,9 +4154,10 @@ on top.
 
 `layout plan` reads the save under the folder's shared lock, asks tmux with `list-sessions`
 whether a server runs, reads every live pane with the save's `list-panes -a`, and asks
-`cockpit-tui resume running` about each conversation it would start. It prints one line per
-saved pane, `<session>:<window>.<pane>` then what a restore does with it, then a line per window
-added elsewhere, made with fewer panes or not made, then the counts:
+`resume::running`, the rule behind `cockpit-tui resume running`, in-process about each
+conversation it would start. It prints one line per saved pane, `<session>:<window>.<pane>` then
+what a restore does with it, then a line per window added elsewhere, made with fewer panes or
+not made, then the counts:
 
 ```
 s:0.0  restore: shell in /a
@@ -4237,14 +4238,14 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
 - **One Claude at a time.** Before each pane that resumes a conversation, a line on stderr,
   `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until that
   pane's SessionStart hook marks it with its session (`@cockpit_session`, `hook.sh`
-  `save_session`), reading it every 250 ms, 120 reads (counted, not timed by the clock, which
-  may step at boot), so the next Claude starts once this one has loaded. One not marked by then
-  (Claude Code's hooks not installed, or a slow start) is a window note, `claude <id8> in %N did
-  not start in 30 s`, and the restore goes on. A pane that closes first ended: it fails, `claude
-  <id8> ended before it started: its pane closed`. tmux answers `display-message -t` for a pane
-  that is not there with an empty line and exit 0, so the read asks for the pane's own
-  `#{pane_id}` with its session. A first pane is alone in its window while it is waited for, so
-  its window (and a new session) closes with it: the window is made again from its next pane,
+  `save_session`): one read, then up to 120 more after 250 ms waits (counted, not timed by the
+  clock, which may step at boot), so the next Claude starts once this one has loaded. One not
+  marked by then (Claude Code's hooks not installed, or a slow start) is a window note, `claude
+  <id8> in %N did not start in 30 s`, and the restore goes on. A pane that closes first ended: it
+  fails, `claude <id8> ended before it started: its pane closed`. tmux answers `display-message
+  -t` for a pane that is not there with an empty line and exit 0, so the read asks for the pane's
+  own `#{pane_id}` with its session. A first pane is alone in its window while it is waited for,
+  so its window (and a new session) closes with it: the window is made again from its next pane,
   and the failure stays on that one pane. A later pane that ends leaves the split chain, which
   goes on from the last pane that is there. A read tmux refuses is a note, `claude <id8> in %N:
   its start could not be read: …`.

@@ -292,6 +292,15 @@ fn starts_claude(p: &PanePlan) -> bool {
     matches!(p.fate, PaneFate::Restore { .. }) && matches!(p.run, Run::Claude { .. })
 }
 
+/// Pane `k` of `win` fails before it is made: a Claude it would have started comes off the
+/// progress total.
+fn unstarted(win: &mut WindowPlan, k: usize, why: String, starts: &mut Starts) {
+    if starts_claude(&win.panes[k]) {
+        starts.of -= 1;
+    }
+    win.panes[k].fate = PaneFate::Fail(why);
+}
+
 /// The progress line before pane `k` of `win` is made, when it starts a Claude.
 fn announce(w: &dyn super::World, win: &WindowPlan, k: usize, starts: &mut Starts) {
     if starts_claude(&win.panes[k]) {
@@ -353,6 +362,8 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                 command[k] = c;
                 made.push(k);
             }
+            // only the claude program is refused here, so every Claude pane fails alike and no
+            // progress line is printed: the total stays as it is
             Err(why) => pane.fate = PaneFate::Fail(why),
         }
     }
@@ -392,8 +403,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         let made_window = match write(w, &args) {
             Ok(out) => out,
             Err(said) => {
-                for &k in &made {
-                    win.panes[k].fate = PaneFate::Fail(said.clone());
+                win.panes[first].fate = PaneFate::Fail(said.clone());
+                for &k in &made[1..] {
+                    unstarted(win, k, said.clone(), starts);
                 }
                 return false;
             }
@@ -401,7 +413,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         let ids: Vec<&str> = made_window.split_whitespace().collect();
         let (Some(&wid), Some(&pid)) = (ids.first(), ids.get(1)) else {
             for &k in &made[1..] {
-                win.panes[k].fate = PaneFate::Fail(format!("tmux named no window to split into: {made_window:?}"));
+                unstarted(win, k, format!("tmux named no window to split into: {made_window:?}"), starts);
             }
             win.notes.push(format!(
                 "made, but tmux named no window: {made_window:?}, so its layout, place and names are not set"
@@ -545,7 +557,13 @@ fn lines(p: &Plan, done: bool) -> String {
             }
             if let Some(by) = held_by {
                 let add = word("add", "added");
-                notes.push_str(&format!("{at}    {add} at {index}: index {} held by {by:?}\n", w.saved_index));
+                let ours = if by.added {
+                    word(", which this restore adds", ", which this restore added")
+                } else {
+                    ""
+                };
+                let (i, name) = (w.saved_index, &by.name);
+                notes.push_str(&format!("{at}    {add} at {index}: index {i} held by {name:?}{ours}\n"));
             }
             if made < w.panes.len() {
                 notes.push_str(&format!("{at}    layout from the save, {made} of {} panes\n", w.panes.len()));
@@ -563,13 +581,21 @@ fn lines(p: &Plan, done: bool) -> String {
 pub(super) enum WindowFate {
     /// A live window is this one; nothing in it changes.
     There { index: u32 },
-    /// Made at `index`; `held_by` names the window at the saved index when that one was taken;
+    /// Made at `index`; `held_by` is the window at the saved index when that one was taken;
     /// `new_session` for the first window of a session that is not live.
     Add {
         index: u32,
-        held_by: Option<String>,
+        held_by: Option<Holder>,
         new_session: bool,
     },
+}
+
+/// The window that holds the index a saved window wants: its name, and whether this restore
+/// adds it (an earlier window of the save) rather than finding it live.
+#[derive(Debug, PartialEq, Clone)]
+pub(super) struct Holder {
+    pub name: String,
+    pub added: bool,
 }
 
 /// Each saved window's fate against the live panes, in the save's order. A session matches by
@@ -586,9 +612,12 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
             .map(|w| saved_window(session, w))
             .collect::<Result<Vec<_>, _>>()?;
         // the session's live windows, index to name; the planned ones join them
-        let mut held: BTreeMap<u32, String> = BTreeMap::new();
+        let mut held: BTreeMap<u32, Holder> = BTreeMap::new();
         for p in live.iter().filter(|p| p.session == session) {
-            held.entry(p.window).or_insert_with(|| p.window_name.clone());
+            held.entry(p.window).or_insert_with(|| Holder {
+                name: p.window_name.clone(),
+                added: false,
+            });
         }
         let session_live = !held.is_empty();
         // an automatic window matches a live index, never one this plan adds
@@ -600,7 +629,7 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
             .map(|w| {
                 let i = held
                     .iter()
-                    .find(|(i, n)| !w.auto_name && **n == w.name && !taken.contains(*i))
+                    .find(|(i, n)| !w.auto_name && n.name == w.name && !taken.contains(*i))
                     .map(|(i, _)| *i)?;
                 taken.insert(i);
                 Some(i)
@@ -686,7 +715,7 @@ fn saved_pane(p: &Value) -> Option<PanePlan> {
 
 /// `w` added at its saved index when no window holds it, else at the first free one above,
 /// naming the window that held it; the index is then held.
-fn add(held: &mut BTreeMap<u32, String>, w: &SavedWindow, new_session: bool) -> Result<WindowFate, String> {
+fn add(held: &mut BTreeMap<u32, Holder>, w: &SavedWindow, new_session: bool) -> Result<WindowFate, String> {
     let (index, held_by) = match held.get(&w.index) {
         None => (w.index, None),
         Some(by) => {
@@ -696,7 +725,13 @@ fn add(held: &mut BTreeMap<u32, String>, w: &SavedWindow, new_session: bool) -> 
             (free, Some(by.clone()))
         }
     };
-    held.insert(index, w.name.clone());
+    held.insert(
+        index,
+        Holder {
+            name: w.name.clone(),
+            added: true,
+        },
+    );
     Ok(WindowFate::Add {
         index,
         held_by,
@@ -736,10 +771,12 @@ mod tests {
             .collect()
     }
 
-    fn add(index: u32, held_by: Option<&str>, new_session: bool) -> WindowFate {
+    /// An added window's fate; `held_by` the holder of its saved index, and whether this
+    /// restore adds that holder.
+    fn add(index: u32, held_by: Option<(&str, bool)>, new_session: bool) -> WindowFate {
         WindowFate::Add {
             index,
-            held_by: held_by.map(String::from),
+            held_by: held_by.map(|(name, added)| Holder { name: name.into(), added }),
             new_session,
         }
     }
@@ -766,7 +803,7 @@ mod tests {
     fn a_hand_named_window_whose_index_is_held_goes_to_the_next_free() {
         let s = save(json!([{ "name": "s", "windows": [win(3, "api", false)] }]));
         let l = [live("s", 3, "build", false), live("s", 4, "x", true)];
-        assert_eq!(fates(&s, &l), [("s".into(), 3, add(5, Some("build"), false))]);
+        assert_eq!(fates(&s, &l), [("s".into(), 3, add(5, Some(("build", false)), false))]);
     }
 
     #[test]
@@ -800,7 +837,7 @@ mod tests {
             fates(&s, &[live("s", 1, "api", false)]),
             [
                 ("s".into(), 0, WindowFate::There { index: 1 }),
-                ("s".into(), 1, add(2, Some("api"), false))
+                ("s".into(), 1, add(2, Some(("api", false)), false))
             ]
         );
     }
@@ -1097,6 +1134,106 @@ mod tests {
         let ws = writes(&w);
         let c = ws[0].iter().position(|x| x == "-c").unwrap();
         assert_eq!(ws[0][c + 1], format!("{r}/a##b"));
+    }
+
+    /// A save of the wrong shape is refused whole: `layout save` never writes one, and
+    /// `read_save` checks only its schema.
+    #[test]
+    fn a_save_of_the_wrong_shape_is_refused() {
+        let pane = |run: Value| json!({ "index": 0, "cwd": "/a", "role": "", "run": run });
+        let window = |panes: Value| json!({ "index": 0, "name": "w", "auto_name": true, "layout": "l", "panes": panes });
+        let not_a_window = Err("a window of session s in the save is not a saved window".to_string());
+        let rows: Vec<(Value, Result<(), String>)> = vec![
+            (
+                json!({ "schema_version": 2, "sessions": 5 }),
+                Err("the save holds no sessions".into()),
+            ),
+            (save(json!([{ "windows": [] }])), Err("a session of the save has no name".into())),
+            (
+                save(json!([{ "name": "s", "windows": 3 }])),
+                Err("session s of the save holds no windows".into()),
+            ),
+            (
+                save(json!([{ "name": "s", "windows": [{ "index": 0, "name": "w" }] }])),
+                not_a_window.clone(),
+            ),
+            // a program the save does not restore is not read as a shell
+            (
+                save(json!([{ "name": "s", "windows": [window(json!([pane(json!({ "mosh": {} }))]))] }])),
+                not_a_window.clone(),
+            ),
+            (
+                save(json!([{ "name": "s", "windows": [window(json!([pane(json!({ "ssh": { "argv": [1] } }))]))] }])),
+                not_a_window,
+            ),
+            (
+                save(json!([{ "name": "s", "windows": [window(json!([pane(Value::Null)]))] }])),
+                Ok(()),
+            ),
+        ];
+        for (v, want) in rows {
+            assert_eq!(windows(&v, &[]).map(drop), want, "{v}");
+        }
+    }
+
+    /// An index held by a window this restore adds itself is said so: no live window holds it.
+    #[test]
+    fn a_window_held_by_one_this_restore_adds_says_so() {
+        let (_t, w, _r) = rig("heldadd", &[]);
+        *w.panes.borrow_mut() = Some(vec![live("s", 3, "build", false)]);
+        put(&w, json!([{ "name": "s", "windows": [win(3, "api", false), win(4, "zsh", true)] }]));
+        let lines = go(&w, &["plan", "latest"]).unwrap();
+        assert!(lines.contains("s:3    add at 4: index 3 held by \"build\"\n"), "{lines}");
+        assert!(
+            lines.contains("s:4    add at 5: index 4 held by \"api\", which this restore adds\n"),
+            "{lines}"
+        );
+    }
+
+    /// The progress total counts the Claude panes the restore starts: one whose window tmux
+    /// refuses before it is reached is taken off it, and the first, started before, stays.
+    #[test]
+    fn the_progress_total_counts_only_the_claudes_started() {
+        let (_t, w, r) = rig("total", &[ID, ID2, ID3]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        *w.panes.borrow_mut() = Some(vec![live("s", 9, "x", true)]);
+        w.fail_on
+            .borrow_mut()
+            .push(("new-window -d -t =s:0".into(), "create window failed: index 0 in use".into()));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [
+                    pane_json(0, Some(&b), "", claude_run(Some(ID3), Some(&acct))),
+                    pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct))) ] },
+                { "index": 1, "name": "w1", "auto_name": true, "layout": LAY2, "panes": [
+                    pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct))) ] } ] }]),
+        );
+        restore(&w, "latest").unwrap();
+        assert_eq!(
+            *w.progress.borrow(),
+            ["starting Claude 1 of 3: s:0.0", "starting Claude 2 of 2: s:1.0"]
+        );
+    }
+
+    /// A Claude pane that cannot be split into a window tmux named no ids for is taken off the
+    /// progress total.
+    #[test]
+    fn a_claude_with_no_window_to_split_into_comes_off_the_total() {
+        let (_t, w, r) = rig("noidstotal", &[ID, ID2]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        w.say_on.borrow_mut().push(("new-session".into(), "\n".into()));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [
+                    pane_json(0, Some(&a), "", Value::Null),
+                    pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct))) ] },
+                { "index": 1, "name": "w1", "auto_name": true, "layout": LAY2, "panes": [
+                    pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct))) ] } ] }]),
+        );
+        restore(&w, "latest").unwrap();
+        assert_eq!(*w.progress.borrow(), ["starting Claude 1 of 1: s:1.0"]);
     }
 
     #[test]
@@ -1549,8 +1686,8 @@ mod tests {
         assert_eq!(
             fates(&s, &[live("s", 3, "build", false)]),
             [
-                ("s".into(), 3, add(4, Some("build"), false)),
-                ("s".into(), 4, add(5, Some("api"), false))
+                ("s".into(), 3, add(4, Some(("build", false)), false)),
+                ("s".into(), 4, add(5, Some(("api", true)), false))
             ]
         );
     }
