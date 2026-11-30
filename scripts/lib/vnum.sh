@@ -32,7 +32,7 @@ vnum_ge() {                   # vnum_ge <have> <floor>
 # pre-release and grades 0.8.2-rc.1 as 0.8.2. The X.Y.Z core decides first. On an equal core a
 # pre-release is below the release, and two pre-releases go by their dot-separated identifiers
 # in turn: numbers by value and below any word, words in ASCII order, and a run that starts the
-# other is below it (https://semver.org/#spec-item-11). Not for tmux, whose versions are no
+# other is below it (https://semver.org/#spec-item-11). Not for tmux, whose versions are not
 # SemVer (3.7c, next-3.9): vnum_ge grades those.
 semver_ge() {                 # semver_ge <have> <want>
     local h=$1 w=$2 hp='' wp='' x y xn yn i LC_ALL=C
