@@ -161,7 +161,12 @@ the day they were read.
   it names `classic.SessionStart`. The mod does nothing more for that case. It
   lasts until `session.start` fires again in that process (the API types name
   "an enable, a worker respawn, or a reload", a reload for changed modules
-  only), or the session is resumed in a new one.
+  only), or the session is resumed in a new one. One real-session run on
+  2026-11-30 with Claude Code 2.1.332 showed this case, with a debug line that
+  opens with
+  "cockpit-events: classic.SessionStart bypassed by cc-plugin-sec-default (tier user)",
+  and the guard's own debug line gave its reason, "this machine has managed settings";
+  `/status` listed "Enterprise managed settings (remote)" among its setting sources.
 - Two wakes at once at a count of 2 cannot both pass: each read of the count
   and the write after it run in one queue (test "two wakes at once at a count
   of 2: one passes and one is taken"). A reload starts a new queue: at a
@@ -251,7 +256,10 @@ were read.
   https://code.claude.com/docs/en/plugins/mods/events.md, read 2026-11-29).
 - It is served at `tool.run`, which "stands behind PreToolUse and the permission
   check, so ask rules hold" (plugin-authoring reference, Tools and agent types
-  the model can call). Whether it asks in default or auto mode is not measured.
+  the model can call). One real-session run on 2026-11-30 with Claude Code
+  2.1.332 and Code Mode on, each call made from Code Mode code, measured whether
+  it asks, and no CI test does. In auto mode it asked for nothing on any of one
+  session's 8 calls. In default mode it asked.
 - The API types do not say whether Claude Code checks a call's input against the
   tool's input schema. So a `to`, `summary_file` or `body_file` that is no
   string is refused before anything runs, with "The message was not stored."
@@ -315,10 +323,14 @@ were read.
   for a timeout with nothing rejected". The kit cannot play such a failure, so
   that test hands the tool's hooks a `$` of its own.
 - Not documented, and not tested: whether a registered tool outlives a `/clear`,
-  for which no `session.start` fires; a send to the sender's own session, which
-  the board takes; and whether cockpit-msg's run gets the session's `TMUX` and
-  `TMUX_PANE`, though the API types call `$.process.run`'s `env` "Variables set
-  over the host process's own environment".
+  for which no `session.start` fires; and a send to the sender's own session,
+  which the board takes.
+- cockpit-msg's run gets the session's `TMUX` and `TMUX_PANE`. The real-session
+  run of 2026-11-30 measured it, and no CI test does. The board refuses a send
+  unless `TMUX` is set and `TMUX_PANE` names the pane that publishes the
+  sender's session ([Messages between
+  sessions](states-and-hooks.md#messages-between-sessions)), and that run's
+  first send, with Claude Code 2.1.332, went through.
 
 ## How it runs
 
