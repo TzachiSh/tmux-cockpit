@@ -997,7 +997,11 @@ mod tests {
             )
         );
         // the second window's steps ran: its "restored" is not the plan's
-        assert!(writes(&w).iter().any(|a| a[..4] == argv(&["new-window", "-d", "-t", "=s:2"])), "{:?}", writes(&w));
+        assert!(
+            writes(&w).iter().any(|a| a[..4] == argv(&["new-window", "-d", "-t", "=s:2"])),
+            "{:?}",
+            writes(&w)
+        );
         assert_eq!(code, 3);
     }
 

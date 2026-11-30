@@ -244,3 +244,142 @@ fn plan_previews_a_save_against_the_live_server() {
     assert_eq!(none.status.code(), Some(1));
     assert_eq!(text(&none.stderr), "cockpit-tui: layout: no tmux server running\n");
 }
+
+/// `<projects>/<slug>`: Claude Code's folder for a session started in `cwd`, every byte outside
+/// `[A-Za-z0-9-]` a `-` (the rule `data::transcript` reads by).
+fn transcript(account: &Path, cwd: &Path) -> PathBuf {
+    let slug: String = cwd
+        .display()
+        .to_string()
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b == b'-' { b as char } else { '-' })
+        .collect();
+    account.join("projects").join(slug).join(format!("{ID}.jsonl"))
+}
+
+/// A save, the server killed, a fresh one: the restore brings back each session, window and
+/// pane, its folder, name and role, and Claude Code resumed under its account. A second restore
+/// finds everything there; a folder gone since the save fails its pane alone.
+#[test]
+fn a_saved_layout_comes_back_into_a_fresh_server() {
+    let Some(mut r) = Rig::start("restore") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, c, acct) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("acct"));
+    let ts = transcript(&acct, &c);
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let (claude, _) = r.pane(&["new-session", "-s", "w", "-n", "api"], "claude", "c", &[]);
+    let acct_s = acct.display().to_string();
+    for (opt, val) in [
+        ("@panestate", "idle"),
+        ("@cockpit_session", ID),
+        ("@cockpit_cfg", &acct_s),
+        ("@cockpit_role", "api"),
+    ] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    let a_s = a.display().to_string();
+    r.tmux(&["new-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
+    r.tmux(&["split-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+
+    // a fresh server; `claude` a stub that says what it ran with, on the PATH of the restore:
+    // a new session's panes get the environment of the client that makes it, as `tm` run from
+    // the user's shell gives them its PATH
+    let bin = r.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let ran = r.dir.join("claude.ran");
+    fake::write_exec(
+        &bin.join("claude"),
+        &format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" > '{}'\nexec sleep 300\n",
+            ran.display()
+        ),
+    );
+    let fresh = |r: &mut Rig| {
+        r.server.stop();
+        assert!(r.server.start(|c| {
+            c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+        }));
+        r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+    };
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let restore = |r: &Rig| {
+        Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .args(["layout", "restore", "latest"])
+            .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+            .env("XDG_STATE_HOME", r.dir.join("state"))
+            .env("PATH", &path)
+            .env_remove("TMUX")
+            .output()
+            .unwrap()
+    };
+    fresh(&mut r);
+    let c_s = c.display().to_string();
+    let out = restore(&r);
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stderr), text(&out.stdout));
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "alpha:0.0  restored: shell in {a_s}\n\
+             w:0.0  restored: claude 0b5e7c1a ({acct_s}) in {c_s}\n\
+             w:1.0  restored: shell in {a_s}\n\
+             w:1.1  restored: shell in {a_s}\n\
+             restored 4 of 4 panes, 0 already there or running, 0 failed\n"
+        )
+    );
+    let windows = r.tmux(&[
+        "list-windows",
+        "-t",
+        "=w:",
+        "-F",
+        "#{window_index} #{window_name} #{automatic-rename}",
+    ]);
+    let windows: Vec<&str> = windows.lines().collect();
+    assert_eq!((windows.len(), windows[0]), (2, "0 api 0"), "{windows:?}");
+    assert!(windows[1].starts_with("1 ") && windows[1].ends_with(" 1"), "{windows:?}");
+    let pane = |t: &str, f: &str| r.tmux(&["display-message", "-p", "-t", t, f]);
+    assert_eq!(pane("=w:0.0", "#{pane_current_path}|#{@cockpit_role}"), format!("{c_s}|api"));
+    assert_eq!(
+        r.tmux(&["list-panes", "-t", "=w:1", "-F", "#{pane_current_path}"]),
+        format!("{a_s}\n{a_s}")
+    );
+    let mut said = String::new();
+    for _ in 0..50 {
+        said = std::fs::read_to_string(&ran).unwrap_or_default();
+        if !said.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(said, format!("{acct_s}|--resume {ID}\n"));
+
+    // the hooks of the resumed claude would mark its pane; then everything is there
+    r.tmux(&["set-option", "-p", "-t", "=w:0.0", "@cockpit_session", ID]);
+    let again = restore(&r);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    assert_eq!(
+        text(&again.stdout),
+        "alpha:0.0  already there\nw:0.0  already there\nw:1.0  already there\nw:1.1  already there\n\
+         restored 0 of 4 panes, 4 already there or running, 0 failed\n"
+    );
+
+    // a folder gone since the save: that pane fails, its window with it, the rest is restored
+    fresh(&mut r);
+    std::fs::remove_dir_all(&c).unwrap();
+    let part = restore(&r);
+    assert_eq!(part.status.code(), Some(3), "{}", text(&part.stderr));
+    let lines = text(&part.stdout);
+    assert!(
+        lines.contains(&format!("w:0.0  failed: folder gone: {c_s} (claude 0b5e7c1a ({acct_s}))\n")),
+        "{lines}"
+    );
+    assert!(lines.contains("w:0    failed: no pane restored\n"), "{lines}");
+    assert!(
+        lines.ends_with("restored 3 of 4 panes, 0 already there or running, 1 failed\n"),
+        "{lines}"
+    );
+}

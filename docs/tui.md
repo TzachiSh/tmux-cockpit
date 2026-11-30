@@ -4183,7 +4183,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   CLAUDE_CONFIG_DIR claude --resume '<id>'` for the default. ssh: `exec` and its saved argv,
   each word quoted. A shell, and a pane standing in for a conversation that runs already:
   nothing, so the default shell. When the program exits, the pane closes, as a pane from the
-  board's `o` does; `restored` means the pane was made with its program started.
+  board's `o` does; `restored` means the pane was made with its program started. tmux gives
+  a new session's panes the environment of the client that makes it, so `claude` and `ssh`
+  are looked up on the PATH of whatever runs the restore, the user's shell for `tm`.
 - **A failed step fails its own pane**, with tmux's words (`tmux: create window failed: index 2
   in use`, `tmux: can't find pane: %4` for a pane whose program ended at once), and the
   restore goes on with the next pane and window. A window made with fewer panes says `layout
