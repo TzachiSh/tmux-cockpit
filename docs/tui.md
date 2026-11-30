@@ -185,7 +185,7 @@ In the tiles (`v`):
 | `i` | info for the selected pane; any key comes back to the board |
 | `a` | answer a `▲` agent, ask any other; the footer says which. Phase 1 jumps on a `▲` and notes it on the rest; phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`); the window's other panes stay. On an ended agent it closes the pane left behind |
-| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, at the pane's cwd (`resume %N`). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
+| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir` (`resume %N`). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -2486,13 +2486,14 @@ panel with the reason in a warn note.
 - `scripts/cockpit-board` gains `resume)`: it splits the target's window with
   `exec claude --resume '<id>'`, which `cockpit-tui resume command` prints since #1691
   (`exec` so a default shell that forks, such as dash, does not stay the pane's
-  process, #895), at the target's
-  `#{pane_current_path}`, never `@cockpit_dir`: Claude Code never moves its
-  process's cwd (#312), so the pane's cwd is the project the session started
-  in, where `--resume` looks it up. The directory goes through `fesc`, as `-c`
+  process, #895), in the target's `@cockpit_resume_dir`, the folder its session
+  started in (#1691, [Resume rules](#resume-rules-1691)).
+  The directory goes through `fesc`, as `-c`
   expands formats; then the new pane is selected and the board ends. It
   refuses with a `✕` note a pane that is gone, an id that is not
-  a lowercase UUID, an id the pane no longer holds, or no directory; and a
+  a lowercase UUID, an id the pane no longer holds, a pane with no
+  `@cockpit_resume_dir` (`✕ cockpit: not resumed: <label> has no folder its session
+  started in`), or a start folder that is gone; and a
   second copy, `✕ cockpit: <first 8 of the id> is already running in <label>`, when
   any pane, the target included, holds the id and runs an agent (its command
   in `@cockpit_agents_glob`, or version-shaped), with or without `@panestate`
@@ -4204,6 +4205,13 @@ moves onto once a release has it, so a pane's `◆` and the `o` key agree on whi
 - **command** prints `exec claude --resume '<id>'`, the id quoted by `msg::sh_quote`.
   `exec`, so a default shell that forks (dash) does not stay the pane's process (#895).
 - Exit 2 for usage, and for an id that is not a session id (`board::is_session_id`).
+
+The split starts in the target's `@cockpit_resume_dir`, the folder its session started in
+([Session identity](states-and-hooks.md#session-identity)).
+The pane's cwd and `@cockpit_dir` are not read for it. A pane with no
+`@cockpit_resume_dir` is refused: `✕ cockpit: not resumed: <label> has no folder its session
+started in`. One whose folder is gone: `✕ cockpit: not resumed: <label> has no directory to
+start in`.
 
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
 it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of

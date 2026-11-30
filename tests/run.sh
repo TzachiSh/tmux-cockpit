@@ -22890,7 +22890,7 @@ echo "== cockpit-board: resume %N runs claude --resume <id> in a new pane at the
 # records its cwd and argv; RSPWN is the file a format job would create.
 if need_tmux "the board's resume verb"; then :; else
 RS="cockpit-rs-$$"; SOCKS="$SOCKS $RS"; RSD=$(mktmpd)
-mkdir -p "$RSD/stub" "$RSD/state" "$RSD/work" "$RSD/wt" "$RSD/d#(touch \$RSPWN)"
+mkdir -p "$RSD/stub" "$RSD/state" "$RSD/work" "$RSD/wt" "$RSD/start" "$RSD/d#(touch \$RSPWN)"
 printf '#!/bin/sh\nprintf "[%%s]" "$PWD" "$@" > %s\nexec sleep 3600\n' "$(tq "$RSD/ran")" \
     > "$RSD/stub/claude"
 chmod +x "$RSD/stub/claude"
@@ -22918,13 +22918,15 @@ SID=0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
 RSPWN="$RSD/pwned" "$TMUX_REAL" -L "$RS" -f /dev/null new-session -d -s t -x 120 -y 40 \
     'exec sleep 3600' >/dev/null 2>&1
 RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
-# <session-id> -> an ended agent's pane, in a window of its own, cwd work
+# <session-id> -> an ended agent's pane, in a window of its own, cwd work, its session
+# started in work too (@cockpit_resume_dir, #1691)
 rs_agent() {
     local p
     p=$("$TMUX_REAL" -L "$RS" new-window -d -P -F '#{pane_id}' -c "$RSD/work" -t t: \
         'exec sleep 3600')
     "$TMUX_REAL" -L "$RS" set -p -t "$p" @panestate needs-input
     "$TMUX_REAL" -L "$RS" set -p -t "$p" @cockpit_session "$1"
+    "$TMUX_REAL" -L "$RS" set -p -t "$p" @cockpit_resume_dir "$RSD/work"
     printf '%s' "$p"
 }
 rs_panes() { "$TMUX_REAL" -L "$RS" display -p -t "$1" '#{window_panes}'; }
@@ -22947,27 +22949,31 @@ rs_run "resume $R" "$SID" >/dev/null
 is "resume %N with the session it holds closes the board: one trip, no return" "1" \
     "$(grep -c '^board' "$RSD/bargv")"
 until_file "$RSD/ran" '?*'
-is "claude --resume <id> runs at the pane's cwd" "[$RSD/work][--resume][$SID]" \
+is "claude --resume <id> runs in the folder its session started in" \
+    "[$RSD/work][--resume][$SID]" \
     "$(cat "$RSD/ran" 2>/dev/null)"
 is "in a new pane beside it, the agent's pane kept" "2 $R" \
    "$(rs_panes "$R") $("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -x -- "$R")"
 
-# Claude Code never moves its cwd (#312): the session lives under the pane's
-# cwd, so @cockpit_dir, a worktree the agent works in, does not move the resume
+# @cockpit_dir, a worktree the agent works in, does not move the resume
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_dir "$RSD/wt"
 rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
-is "@cockpit_dir does not move it: it runs at the pane's cwd" "[$RSD/work][--resume][$SID]" \
-    "$(cat "$RSD/ran" 2>/dev/null)"
+is "@cockpit_dir does not move it: it runs in @cockpit_resume_dir" \
+    "[$RSD/work][--resume][$SID]" "$(cat "$RSD/ran" 2>/dev/null)"
 
-# A cwd named with a tmux format: -c expands formats, so an unescaped name
-# would run the #() job and start in the directory its output makes instead.
-# The test's own -c spells it ##( for the same reason.
-R=$("$TMUX_REAL" -L "$RS" new-window -d -P -F '#{pane_id}' -c "$RSD/d##(touch \$RSPWN)" -t t: \
-    'exec sleep 3600')
-"$TMUX_REAL" -L "$RS" set -p -t "$R" @panestate needs-input
-"$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_session "$SID"
+# #1691: the resume starts in the folder the session started in, where a restore resumes it,
+# not in the pane's cwd
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
 rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
-is "a cwd named with #(...) is the directory, not a format" \
+is "#1691: the resume starts in @cockpit_resume_dir, not in the pane's cwd" \
+    "[$RSD/start][--resume][$SID]" "$(cat "$RSD/ran" 2>/dev/null)"
+
+# A start folder named with a tmux format: -c expands formats, so an unescaped name
+# would run the #() job and start in the directory its output makes instead.
+R=$(rs_agent "$SID")
+"$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/d#(touch \$RSPWN)"
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "a start folder named with #(...) is the directory, not a format" \
     "[$RSD/d#(touch \$RSPWN)][--resume][$SID]" "$(cat "$RSD/ran" 2>/dev/null)"
 
 # A session id that is no UUID never reaches a command line, whatever the pane
@@ -22999,20 +23005,32 @@ case "$(rs_run "resume %99999" "$SID")" in
     *) bad "resume of a pane that is gone says so" "✕ cockpit: the pane is gone, nothing resumed" \
             "$(cat "$RSD/bargv")" ;;
     esac
-# A pane whose cwd was removed has no directory to start in (#1407 names it by its label).
+# A start folder that was removed: no directory to start in (#1407 names the pane by its
+# label). The pane's own cwd is still there.
 RX=$(mktmpd)
-R=$("$TMUX_REAL" -L "$RS" new-window -d -P -F '#{pane_id}' -c "$RX" -t t: 'exec sleep 3600')
-"$TMUX_REAL" -L "$RS" set -p -t "$R" @panestate needs-input
-"$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_session "$SID"
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RX"
 rmdir -- "$RX"
 case "$(rs_run "resume $R" "$SID")" in
     "✕ cockpit: not resumed: lbl${R#%} has no directory to start in") \
-            ok "a pane whose folder is gone is not resumed, named by its label" ;;
-    *) bad "a pane whose folder is gone is not resumed, named by its label" \
+            ok "a pane whose start folder is gone is not resumed, named by its label" ;;
+    *) bad "a pane whose start folder is gone is not resumed, named by its label" \
             "✕ cockpit: not resumed: lbl${R#%} has no directory to start in" \
             "$(cat "$RSD/bargv")" ;;
     esac
 unset RX
+# #1691: a pane with no @cockpit_resume_dir (a session begun before it, or one whose id
+# review-gate saved first) is refused, never resumed in its cwd
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -pu -t "$R" @cockpit_resume_dir
+rsnd="✕ cockpit: not resumed: lbl${R#%} has no folder its session started in"
+case "$(rs_run "resume $R" "$SID")" in
+    "$rsnd") ok "#1691: a pane with no @cockpit_resume_dir is not resumed, and the note says so" ;;
+    *) bad "#1691: a pane with no @cockpit_resume_dir is not resumed, and the note says so" \
+            "$rsnd" "$(cat "$RSD/bargv")" ;;
+esac
+is "#1691: and with no @cockpit_resume_dir nothing is split, nothing ran" "1 " \
+    "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
+unset rsnd
 # A second copy of a live session is refused: a pane whose command is an
 # agent (by @cockpit_agents_glob, or a claude renamed to its version) holding
 # the id. The ended panes above held it too and never blocked a resume.
@@ -25094,9 +25112,9 @@ sc_raw() { ( cd "$SCD" &&
 sc() {                        # <cwd> [session id]  one UserPromptSubmit through the hook
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
         "${2:-$SCU1}" "$1" | sc_raw; }
-scc() {                       # <cwd> <new_cwd>  one CwdChanged
+scc() {                       # <cwd> <new_cwd> [session id]  one CwdChanged
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"CwdChanged","old_cwd":"/","new_cwd":"%s"}\n' \
-        "$SCU1" "$1" "$2" | sc_raw; }
+        "${3:-$SCU1}" "$1" "$2" | sc_raw; }
 sc "$SCD/a"
 is "a cwd that is a directory is saved as @cockpit_dir" "$SCD/a" "$(sc_dir)"
 is "the hook exits 0 and prints nothing" "0:" "$(sc "$SCD/a" 2>&1; echo "$?:")"
@@ -25232,6 +25250,24 @@ rm -rf "$SCKD"
 is "SessionEnd on a gone pane: exit 0, nothing printed" "0:" \
     "$(printf '{"hook_event_name":"SessionEnd","reason":"other"}\n' |
         TMUX_PANE=%999999 "$DIR/scripts/agent-state" off 2>&1; echo "$?:")"
+# #1691: @cockpit_resume_dir, the folder the session started in, where a restore resumes it.
+# Written with a new id only, so a cd later leaves it, and a new id drops the old one first.
+sc_sd() { tmux show-option -pqv -t "$SCP" @cockpit_resume_dir; }
+sc_clear; tmux set-option -pu -t "$SCP" @cockpit_resume_dir
+sc "$SCD/a" "$SCU1"
+is "#1691: a new session id saves its cwd as @cockpit_resume_dir" "$SCD/a" "$(sc_sd)"
+scc "$SCD/a" "$SCD/b"; sc "$SCD/b" "$SCU1"
+is "#1691: a cd and a later prompt of that session leave @cockpit_resume_dir" "$SCD/a" "$(sc_sd)"
+sc "$SCD/gone" "$SCU2"
+is "#1691: a new id with no valid cwd drops the old session's folder" "" "$(sc_sd)"
+sc_clear; sc "$SCD/semi;" "$SCU2"
+is "#1691: a start folder ending in ; keeps its ;" "$SCD/semi;" "$(sc_sd)"
+# The folder is @cockpit_dir's, new_cwd before cwd: a CwdChanged that saves a new id first (a
+# cut read skipped the SessionStart's save) records the folder the agent moved to.
+sc_clear; scc "$SCD/a" "$SCD/b" "$SCU1"
+is "#1691: a CwdChanged that brings a new id saves its new_cwd as @cockpit_resume_dir" \
+    "$SCD/b" "$(sc_sd)"
+unset -f sc_sd
 tmux kill-pane -t "$SCP" >/dev/null 2>&1
 rm -rf "$SCD"
 fi
