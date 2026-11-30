@@ -762,7 +762,8 @@ name, another value or any other line gives no verdict. An asking reply is not
 judged. The row gains
 `sections_due` (`{name: bool}`, null with no verdict), `sections_due_model`,
 `sections_due_cost_usd` and `sections_due_hash` (the hash of the question with
-its template lines, so a reworded line changes it); a held-out row keeps all
+its template lines and of the call's fixed prompt frame, its user prompt with
+empty fields, so a reworded line or frame changes it); a held-out row keeps all
 four. The run then prints, per section, how many answers it was due on, the
 share that held it then and the share that held it when it was not, then
 `sections right`, the share of answers whose sections all match what was due, in
@@ -789,7 +790,8 @@ line, or with it twice, is an error. The judge answers one `name: OK|WEAK` line
 per asked section, read as strictly as the due judge's answer. An asking reply
 is not judged. The row gains `sections_quality` (`{name: "ok"|"weak"}`, null
 with no verdict), `sections_quality_model`, `sections_quality_cost_usd` and
-`sections_quality_hash`; a held-out row keeps all four. The run then prints, per
+`sections_quality_hash`, hashed as the due judge's is, over its question and its
+frame; a held-out row keeps all four. The run then prints, per
 judged section, the share of the answers holding it whose section was ok, then
 `quality all ok`, the share of answers whose every judged section was ok, then
 `quality errors` and one `quality error` line per distinct reason, and the cost,
@@ -4074,8 +4076,8 @@ on top.
   tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
   `rename-window` or `new-window -n`, with `automatic-rename` off, or when a program set the
   name with `\ek...\e\\` while `allow-rename` is on) and `#{window_layout}`, and each
-  pane's index, folder, `@cockpit_role` (cleaned as the board
-  shows it) and what it runs, by the panel's window kind (`panel::capture::window_kind`):
+  pane's index, folder, `@cockpit_role` (cleaned as the board shows it) and what it runs,
+  by the panel's window kind (`panel::capture::window_kind`):
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
     `@cockpit_cfg`, `""` for Claude Code's default dir, and `null` when the hooks recorded
@@ -4093,8 +4095,8 @@ on top.
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
   saved as `null`, never as the spaced copy. Its field 27 is `#{automatic-rename}`, which
-  tmux prints as `1` or `0`; a row with anything else there is left out. A read of the agent list
-  (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
+  tmux prints as `1` or `0`; a row with anything else there is left out. A read of the agent
+  list (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
   `@panestate` would be saved as a shell. A row that does not parse is left out, and the
   line says how many panes were: a `\n` or `\037` that tmux printed raw, as
   `#{pane_current_command}` can for a process whose argv0 holds one, splits or shifts its
