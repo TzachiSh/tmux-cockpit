@@ -483,6 +483,12 @@ mod tests {
         pub(super) polls: RefCell<Vec<(String, usize)>>,
         /// each pane made, and its command
         made: RefCell<Vec<(String, String)>>,
+        /// `$COCKPIT_ACTION`, where a restore names the session to attach to
+        pub(super) action: RefCell<Option<String>>,
+        /// `list-sessions` answers nothing, as when tmux is not reachable
+        pub(super) sessions_unread: std::cell::Cell<bool>,
+        /// each session a `new-session` made, by its `-s`
+        sessions_made: RefCell<Vec<String>>,
     }
 
     impl Fake {
@@ -508,6 +514,9 @@ mod tests {
                 session_of: RefCell::new(Vec::new()),
                 polls: RefCell::new(Vec::new()),
                 made: RefCell::new(Vec::new()),
+                action: RefCell::new(None),
+                sessions_unread: std::cell::Cell::new(false),
+                sessions_made: RefCell::new(Vec::new()),
             }
         }
 
@@ -523,9 +532,33 @@ mod tests {
 
     impl World for Fake {
         fn var(&self, name: &str) -> Option<String> {
-            (name == "HOME" && !self.homeless.get()).then(|| self.home.display().to_string())
+            match name {
+                "HOME" => (!self.homeless.get()).then(|| self.home.display().to_string()),
+                "COCKPIT_ACTION" => self.action.borrow().clone(),
+                _ => None,
+            }
         }
+        /// The server's start, or its sessions: the live panes' first, then each one a
+        /// `new-session` made, numbered `$0` on.
         fn tmux(&self, args: &[&str]) -> Option<String> {
+            if args.first() == Some(&"list-sessions") {
+                assert_eq!(args, ["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"]);
+                if self.sessions_unread.get() {
+                    return None;
+                }
+                let mut names: Vec<String> = Vec::new();
+                let live = self.panes.borrow().clone().unwrap_or_default();
+                for s in live
+                    .into_iter()
+                    .map(|p| p.session)
+                    .chain(self.sessions_made.borrow().iter().cloned())
+                {
+                    if !names.contains(&s) {
+                        names.push(s);
+                    }
+                }
+                return Some(names.iter().enumerate().map(|(i, n)| format!("${i}\u{1f}{n}\n")).collect());
+            }
             assert_eq!(args, ["display-message", "-p", SERVER_FMT]);
             self.server.borrow().clone()
         }
@@ -549,6 +582,12 @@ mod tests {
             let line = args.join(" ");
             if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
                 return Err(said.clone());
+            }
+            if args[0] == "new-session"
+                && let Some(i) = args.iter().position(|a| *a == "-s")
+                && let Some(name) = args.get(i + 1)
+            {
+                self.sessions_made.borrow_mut().push(name.to_string());
             }
             if let Some((_, said)) = self.say_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
                 return Ok(said.clone());

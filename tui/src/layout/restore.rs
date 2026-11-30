@@ -259,10 +259,36 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
         _ => 3,
     };
     let mut report = lines(&p, true);
+    if let Some(file) = w.var("COCKPIT_ACTION").filter(|f| !f.is_empty())
+        && let Err(why) = pass_on(w, &p, &file)
+    {
+        report.push_str(&format!("the session to attach to was not passed on: {why}\n"));
+    }
     if let Err(why) = keep(&dir, &p.save, &report) {
         report.push_str(&format!("the report was not kept: {why}\n"));
     }
     Ok((report, code))
+}
+
+/// `switch $<id>` to `file` (`$COCKPIT_ACTION`), the line the sessions picker writes, for `tm`
+/// to attach to (#1691 task 4): the save's first session, in the save's order, that the server
+/// has after the restore. Nothing when it has none of them.
+fn pass_on(w: &dyn super::World, p: &Plan, file: &str) -> Result<(), String> {
+    let said = w
+        .tmux(&["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"])
+        .ok_or("tmux did not list its sessions")?;
+    let live: Vec<(&str, &str)> = said.lines().filter_map(|l| l.split_once('\u{1f}')).collect();
+    let first = p
+        .windows
+        .iter()
+        .find_map(|win| live.iter().find(|(_, name)| *name == win.session).map(|(id, _)| *id));
+    let Some(id) = first else { return Ok(()) };
+    let act = crate::sessions::Act {
+        line: format!("switch {id}"),
+        text: None,
+        expect: None,
+    };
+    crate::sessions::emit(&act, Some(file)).map_err(|e| format!("cannot write {file}: {e}"))
 }
 
 /// The last restore's report, beside the saves for `tm` and the picker (#1691 tasks 4-5): its
@@ -1199,6 +1225,95 @@ mod tests {
             report.contains("s:4    added at 5: index 4 held by \"api\", a window of this save\n"),
             "{report}"
         );
+    }
+
+    /// A saved session with one shell pane in `cwd`.
+    fn session_json(name: &str, cwd: &str) -> Value {
+        json!({ "name": name, "windows": [
+            { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [pane_json(0, Some(cwd), "", Value::Null)] } ] })
+    }
+
+    /// With `$COCKPIT_ACTION` set, a restore writes `switch $<id>` there, the line `tm` reads
+    /// from the sessions picker: the save's first session, in the save's order, that the server
+    /// has after the restore. A session none of whose panes is made is passed over.
+    #[test]
+    fn a_restore_names_the_saves_first_session_to_attach_to() {
+        let (_t, w, r) = rig("attach", &[]);
+        let act = format!("{r}/act");
+        *w.action.borrow_mut() = Some(act.clone());
+        *w.panes.borrow_mut() = Some(vec![live("x", 0, "w0", true)]);
+        let (a, gone) = (format!("{r}/a"), format!("{r}/gone"));
+        put(&w, json!([session_json("g", &gone), session_json("s", &a), session_json("x", &a)]));
+        restore(&w, "latest").unwrap();
+        assert_eq!(std::fs::read_to_string(&act).unwrap(), "switch $1\n");
+    }
+
+    /// The first session of the save may be one that was there already.
+    #[test]
+    fn a_session_already_there_is_the_one_to_attach_to() {
+        let (_t, w, r) = rig("attachlive", &[]);
+        let act = format!("{r}/act");
+        *w.action.borrow_mut() = Some(act.clone());
+        *w.panes.borrow_mut() = Some(vec![live("x", 0, "w0", true)]);
+        let a = format!("{r}/a");
+        put(&w, json!([session_json("x", &a), session_json("s", &a)]));
+        restore(&w, "latest").unwrap();
+        assert_eq!(std::fs::read_to_string(&act).unwrap(), "switch $0\n");
+    }
+
+    /// A restore that leaves the server none of the save's sessions names none, and `tm` says so.
+    #[test]
+    fn a_restore_with_no_session_of_the_save_names_none() {
+        let (_t, w, r) = rig("attachnone", &[]);
+        let act = format!("{r}/act");
+        *w.action.borrow_mut() = Some(act.clone());
+        *w.panes.borrow_mut() = Some(vec![live("x", 0, "w0", true)]);
+        put(&w, json!([session_json("g", &format!("{r}/gone"))]));
+        let (_, code) = restore(&w, "latest").unwrap();
+        assert_eq!(code, 4);
+        assert!(!std::path::Path::new(&act).exists());
+    }
+
+    /// An empty `$COCKPIT_ACTION` is no file, as for every other reader of it.
+    #[test]
+    fn an_empty_cockpit_action_names_nothing() {
+        let (_t, w, r) = rig("attachempty", &[]);
+        *w.action.borrow_mut() = Some(String::new());
+        *w.panes.borrow_mut() = Some(vec![live("x", 0, "w0", true)]);
+        put(&w, json!([session_json("s", &format!("{r}/a"))]));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            (report.lines().last(), code),
+            (Some("restored 1 of 1 panes, 0 already there or running, 0 failed"), 0)
+        );
+    }
+
+    /// The session not passed on is a line of the report, with why.
+    #[test]
+    fn a_session_that_cannot_be_passed_on_says_why() {
+        let (_t, w, r) = rig("attachfail", &[]);
+        let act = format!("{r}/act");
+        *w.action.borrow_mut() = Some(act.clone());
+        *w.panes.borrow_mut() = Some(vec![live("x", 0, "w0", true)]);
+        let a = format!("{r}/a");
+        put(&w, json!([session_json("s", &a)]));
+        // a file there already: the action is written fresh or not at all
+        std::fs::write(&act, "").unwrap();
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert!(
+            report.ends_with(&format!(
+                "the session to attach to was not passed on: cannot write {act}: File exists (os error 17)\n"
+            )),
+            "{report}"
+        );
+        std::fs::remove_file(&act).unwrap();
+        w.sessions_unread.set(true);
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert!(
+            report.ends_with("the session to attach to was not passed on: tmux did not list its sessions\n"),
+            "{report}"
+        );
+        assert!(!std::path::Path::new(&act).exists());
     }
 
     /// The progress total counts the Claude panes the restore starts: one whose window tmux
