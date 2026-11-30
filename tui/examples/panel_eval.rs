@@ -3408,11 +3408,12 @@ fn overlap_case(c: &Case) -> String {
 /// The copied-span check (#1798), beside the judge: prints a `COPY` record,
 /// the case id and the line, never the case's text, for each changed line
 /// that copies a held-out case ([`overlap::copies`]), and returns how many.
-/// The known text is the prompt files' and the tune cases' sections.
+/// The known text is the prompt files' lines but the changed ones, and the
+/// tune cases' sections.
 fn copy_check(lines: &[String], cases: &[Case], tune: &[Case]) -> Result<usize, String> {
     let text = |c: &Case| overlap_sections(c).map(|(_, t)| t);
     let tune: Vec<String> = tune.iter().flat_map(text).collect();
-    let known = overlap::known(&prompt_texts()?, lines, &tune);
+    let known = overlap::known(&prompt_texts(Path::new(env!("CARGO_MANIFEST_DIR")))?, lines, &tune);
     let held: Vec<overlap::Spans> = cases
         .iter()
         .map(|c| overlap::Spans::of(text(c).iter().map(String::as_str)))
@@ -3430,14 +3431,17 @@ fn copy_check(lines: &[String], cases: &[Case], tune: &[Case]) -> Result<usize, 
     Ok(n)
 }
 
-/// The text of each file in `tui/prompts`, the folder `--overlap`'s diff reads.
-fn prompt_texts() -> Result<Vec<String>, String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("prompts");
-    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+/// The text of each prompt file under the crate's root `root`: each file git
+/// tracks in `tui/prompts` ([`prompt_git`]), so an untracked or ignored file,
+/// an editor's swap file say, is none. A file that cannot be read is an error
+/// that names it.
+fn prompt_texts(root: &Path) -> Result<Vec<String>, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let listed = prompt_git(root, &["ls-files", "-z"])?;
     let mut texts = vec![];
-    for e in std::fs::read_dir(&dir).map_err(|e| at(&dir, e))? {
-        let p = e.map_err(|e| at(&dir, e))?.path();
-        texts.push(std::fs::read_to_string(&p).map_err(|e| at(&p, e))?);
+    for f in listed.split(|b| *b == 0).filter(|f| !f.is_empty()) {
+        let p = root.join(OsStr::from_bytes(f));
+        texts.push(std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?);
     }
     Ok(texts)
 }
@@ -3508,19 +3512,30 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     Ok(i32::from(copied + flagged + failed > 0))
 }
 
-/// What `git diff BASE` changes in `tui/prompts`, the working tree against
-/// `base`, with no context lines.
+/// What `git diff BASE` changes in the prompt files ([`prompt_git`]), the
+/// working tree against `base`, with no context lines.
 fn prompt_diff(base: &str) -> Result<String, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let diff = prompt_git(root, &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", base])?;
+    Ok(String::from_utf8_lossy(&diff).into_owned())
+}
+
+/// git in the crate's root `root`, run with `args` on the prompt files: the
+/// files git tracks in `tui/prompts`, the one place that names the folder.
+/// `--overlap`'s diff and the copied-span check's known text both go through
+/// it, so the two read the same files. A git that fails is an error.
+fn prompt_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let o = std::process::Command::new("git")
         .arg("-C")
-        .arg(env!("CARGO_MANIFEST_DIR"))
-        .args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", base, "--", "prompts"])
+        .arg(root)
+        .args(args)
+        .args(["--", "prompts"])
         .output()
         .map_err(|e| format!("git: {e}"))?;
     if !o.status.success() {
-        return Err(format!("git diff {base}: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        return Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()));
     }
-    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    Ok(o.stdout)
 }
 
 /// Where a run's cost goes: `--ledger`, else `cost.tsv` next to `--out`, else
@@ -8653,7 +8668,7 @@ esac
         // words the stand-in claude acts on stay out of the line
         let acts = ["garble", "errjson", "exitcode", "retries", "bare", "leaky", "together", "sleep"];
         let acted = |w: &[&str]| w.iter().any(|w| acts.iter().any(|a| w.to_lowercase().contains(a)));
-        let texts = prompt_texts().unwrap();
+        let texts = prompt_texts(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
         let run = texts
             .iter()
             .flat_map(|t| t.lines())
@@ -8666,7 +8681,72 @@ esac
         let held = format!("=== held-p\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\nholdout: yes\n--- request\n{run}\n");
         std::fs::write(d.0.join("holdout-blind.txt"), held).unwrap();
         let (code, out, err) = overlap_run(&d.0, &format!("Note: {run}\n"));
-        assert_eq!((code, records(&out, "COPY")), (Some(0), vec![]), "{run}: {out}{err}");
+        assert_eq!((code, records(&out, "COPY")), (Some(0), vec![]), "{out}{err}");
+    }
+
+    /// `git` with `args` in `dir`, as a row sets up a repo: no global or system
+    /// config, and none of the variables that point git elsewhere.
+    fn git_in(dir: &Path, args: &[&str]) {
+        let mut git = std::process::Command::new("git");
+        for v in REDIRECT {
+            git.env_remove(v);
+        }
+        let s = git
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        assert!(s.status().unwrap().success(), "git {args:?}");
+    }
+
+    /// A scratch repo holding `files`, the `tracked` ones added to its index.
+    fn prompt_repo(name: &str, files: &[(&str, &str)], tracked: &[&str]) -> judge::Scratch {
+        let d = scratch(name);
+        git_in(&d.0, &["-c", "init.defaultBranch=main", "init", "-q", "--template="]);
+        for (f, text) in files {
+            let p = d.0.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        git_in(&d.0, &[&["add", "--"][..], tracked].concat());
+        d
+    }
+
+    /// The prompt files are the files git tracks in `prompts`, the ones the
+    /// diff reads: an untracked file there, an ignored swap file, and a tracked
+    /// file outside it are none.
+    #[test]
+    fn the_prompt_files_are_the_tracked_files_in_prompts() {
+        let files = [
+            ("prompts/a.txt", "tracked prompt\n"),
+            ("prompts/new.txt", "untracked prompt\n"),
+            ("prompts/.a.txt.swp", "ignored swap\n"),
+            (".gitignore", "*.swp\n"),
+            ("other.txt", "tracked elsewhere\n"),
+        ];
+        let d = prompt_repo("prompt-files", &files, &["prompts/a.txt", ".gitignore", "other.txt"]);
+        assert_eq!(prompt_texts(&d.0).unwrap(), ["tracked prompt\n"]);
+    }
+
+    /// A tracked prompt file that cannot be read is an error that names it,
+    /// which `--overlap` exits 2 on.
+    #[test]
+    fn an_unreadable_prompt_file_is_an_error_naming_it() {
+        let d = prompt_repo("prompt-gone", &[("prompts/gone.txt", "x\n")], &["prompts/gone.txt"]);
+        std::fs::remove_file(d.0.join("prompts/gone.txt")).unwrap();
+        let e = prompt_texts(&d.0).unwrap_err();
+        assert!(e.contains("prompts/gone.txt"), "{e}");
+    }
+
+    /// A folder git cannot read as a repo is an error, never an empty list of
+    /// prompt files.
+    #[test]
+    fn prompt_files_where_git_fails_are_an_error() {
+        let d = scratch("prompt-badrepo");
+        std::fs::write(d.0.join(".git"), "gitdir: /nonexistent/panel-eval-prompt-badrepo\n").unwrap();
+        let e = prompt_texts(&d.0).unwrap_err();
+        assert!(e.starts_with("git ls-files -z: "), "{e}");
     }
 
     /// A held-out write case and a held-out Explain case, every text section
