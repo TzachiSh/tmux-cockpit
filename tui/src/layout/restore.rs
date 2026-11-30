@@ -259,9 +259,21 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
 /// Whether the window was made.
 fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> bool {
     let WindowFate::Add { index, .. } = win.fate else { return false };
-    let made: Vec<usize> = (0..win.panes.len())
-        .filter(|&k| matches!(win.panes[k].fate, PaneFate::Restore { .. } | PaneFate::Running(_)))
-        .collect();
+    // each pane to make and its command; one whose command cannot be built fails alone
+    let mut made: Vec<usize> = Vec::new();
+    let mut command: Vec<Option<String>> = vec![None; win.panes.len()];
+    for (k, pane) in win.panes.iter_mut().enumerate() {
+        if !matches!(pane.fate, PaneFate::Restore { .. } | PaneFate::Running(_)) {
+            continue;
+        }
+        match command_of(w, pane) {
+            Ok(c) => {
+                command[k] = c;
+                made.push(k);
+            }
+            Err(why) => pane.fate = PaneFate::Fail(why),
+        }
+    }
     let Some(&first) = made.first() else { return false };
     let target = format!("={}:{index}", win.session);
     // tmux reads -s, -n and -c as formats; a target it takes as it is
@@ -290,7 +302,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> 
         "#{window_id} #{pane_id}"
     };
     args.extend(["-P".into(), "-F".into(), format.into()]);
-    args.extend(command_of(w, &win.panes[first]));
+    args.extend(command[first].clone());
     let made_window = match write(w, &args) {
         Ok(out) => out,
         Err(said) => {
@@ -321,7 +333,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> 
         let mut split = ["split-window", "-d", "-t", &last, "-c", &cwd[k], "-P", "-F", "#{pane_id}"]
             .map(String::from)
             .to_vec();
-        split.extend(command_of(w, &win.panes[k]));
+        split.extend(command[k].clone());
         match write(w, &split) {
             Ok(id) if id.trim().starts_with('%') => panes.push((k, id.trim().to_string())),
             Ok(id) => win.panes[k].fate = PaneFate::Fail(format!("tmux named no pane: {id:?}")),
@@ -352,8 +364,8 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
 /// What a pane the restore makes runs: the resume of its conversation under its account, as
 /// `accounts start` runs claude (`""` is Claude Code's default), or its ssh argv, each with
 /// `exec`; nothing for a shell, or one standing in for a conversation that runs already.
-fn command_of(w: &dyn super::World, p: &PanePlan) -> Option<String> {
-    match (&p.fate, &p.run) {
+fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, String> {
+    Ok(match (&p.fate, &p.run) {
         (
             PaneFate::Restore { .. },
             Run::Claude {
@@ -362,14 +374,14 @@ fn command_of(w: &dyn super::World, p: &PanePlan) -> Option<String> {
             },
         ) => {
             let dir = Some(config.as_str()).filter(|c| !c.is_empty());
-            crate::resume::command(id, &crate::data::accounts::run_under(dir, &w.claude()))
+            crate::resume::command(id, &crate::data::accounts::run_under(dir, &w.claude())?)
         }
         (PaneFate::Restore { .. }, Run::Ssh(Some(argv))) => Some(format!(
             "exec {}",
             argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" ")
         )),
         _ => None,
-    }
+    })
 }
 
 /// A window layout's size: `<csum>,<w>x<h>,...` (tmux 3.8 and before), or the `"w"` and `"h"` of
@@ -1132,6 +1144,31 @@ mod tests {
             writes(&w)[0].last().map(String::as_str),
             Some(format!("exec env -u CLAUDE_CONFIG_DIR 'claude' --resume '{ID}'").as_str())
         );
+    }
+
+    /// A claude that `env` cannot run fails its pane alone; the window is made with the rest.
+    #[test]
+    fn a_claude_env_cannot_run_fails_its_pane_alone() {
+        let (_t, w, r) = rig("eqclaude", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        *w.claude.borrow_mut() = "/o=p/claude".into();
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                pane_json(1, Some(&a), "", Value::Null),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(
+            report.starts_with(&format!(
+                "s:0.0  failed: COCKPIT_CLAUDE \"/o=p/claude\" holds =, which env reads as a setting (claude 0b5e7c1a ({acct}))\n\
+                 s:0.1  restored: shell in {a}\n"
+            )),
+            "{report}"
+        );
+        assert_eq!(writes(&w)[0][..2], argv(&["new-session", "-d"]));
+        assert_eq!(code, 3);
     }
 
     /// A saved layout with no size gives a new session tmux's default size, and says so.

@@ -61,15 +61,19 @@ pub(crate) fn parse(s: &str, home: &Path) -> Result<Vec<(String, PathBuf)>, Stri
 /// The words that run `claude`, the program, under the account whose config dir is `dir`:
 /// `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>'`, or for `None`, Claude Code's default, `env -u
 /// CLAUDE_CONFIG_DIR '<claude>'`: set, Claude Code would look for its global config in that dir
-/// and not in home. Each word is quoted, as tmux runs a lone command through the shell. The one
-/// rule for `accounts start` (#1724) and a layout restore (#1691).
-pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> String {
+/// and not in home. Each word is quoted, as tmux runs a lone command through the shell. A program
+/// that holds `=` is refused: `env` reads such a word before its command as a setting and would
+/// run no claude. The one rule for `accounts start` (#1724) and a layout restore (#1691).
+pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> Result<String, String> {
     use crate::msg::sh_quote;
+    if claude.contains('=') {
+        return Err(format!("COCKPIT_CLAUDE {claude:?} holds =, which env reads as a setting"));
+    }
     let cfg = match dir {
         Some(d) => sh_quote(&format!("CLAUDE_CONFIG_DIR={d}")),
         None => "-u CLAUDE_CONFIG_DIR".to_string(),
     };
-    format!("env {cfg} {}", sh_quote(claude))
+    Ok(format!("env {cfg} {}", sh_quote(claude)))
 }
 
 /// The name of the listed account whose dir is `cfg`, a pane's `@cockpit_cfg`, resolved; an empty
@@ -152,10 +156,15 @@ mod tests {
     #[test]
     fn run_under_sets_or_unsets_the_accounts_dir() {
         assert_eq!(
-            run_under(Some("/h/.claude-2's"), "/o p/claude"),
-            r#"env 'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' '/o p/claude'"#
+            run_under(Some("/h/.claude-2's"), "/o p/claude").as_deref(),
+            Ok(r#"env 'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' '/o p/claude'"#)
         );
-        assert_eq!(run_under(None, "claude"), "env -u CLAUDE_CONFIG_DIR 'claude'");
+        assert_eq!(run_under(None, "claude").as_deref(), Ok("env -u CLAUDE_CONFIG_DIR 'claude'"));
+        // env reads a word with `=` before its command as a setting, and would run no claude
+        assert_eq!(
+            run_under(None, "/o=p/claude"),
+            Err("COCKPIT_CLAUDE \"/o=p/claude\" holds =, which env reads as a setting".into())
+        );
     }
     use std::path::{Path, PathBuf};
 

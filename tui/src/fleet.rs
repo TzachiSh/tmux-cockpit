@@ -286,10 +286,6 @@ pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3
 /// in that dir and not in home. A claude path that holds `=` is refused, since `env` reads such a
 /// word before its command as a setting and would run no claude.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
-    let claude = crate::panel::request::claude_path();
-    if claude.contains('=') {
-        return Err(format!("COCKPIT_CLAUDE {claude:?} holds =, which env reads as a setting"));
-    }
     let listed = crate::data::accounts::read()?;
     let (_, dir) = listed
         .iter()
@@ -305,7 +301,7 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
         .filter(|(w, _)| w.starts_with('@'))
         .ok_or_else(|| format!("{pane} is not there"))?;
     let work = crate::data::pane_work(pane, cwd).0;
-    let args = start_args(win, &work.dir, set, &claude);
+    let args = start_args(win, &work.dir, set, &crate::panel::request::claude_path())?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     crate::data::tmux_write(&args)
         .map(drop)
@@ -315,12 +311,12 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 /// #1724: new-window's arguments for an account: after window `win`, in `path` (`#` doubled, as
 /// tmux reads `-c` as a format), running `claude` under `dir`, or Claude Code's default for
 /// `None` ([`run_under`](crate::data::accounts::run_under)).
-pub fn start_args(win: &str, path: &str, dir: Option<&str>, claude: &str) -> Vec<String> {
-    let run = crate::data::accounts::run_under(dir, claude);
+pub fn start_args(win: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<Vec<String>, String> {
+    let run = crate::data::accounts::run_under(dir, claude)?;
     let at = crate::branch::fesc(path);
-    ["new-window", "-a", "-t", win, "-c", at.as_str(), run.as_str()]
+    Ok(["new-window", "-a", "-t", win, "-c", at.as_str(), run.as_str()]
         .map(String::from)
-        .to_vec()
+        .to_vec())
 }
 
 /// #1603: one line per account in `names`: its name, padded to the longest, then `closed 2h10m`
@@ -415,10 +411,10 @@ mod tests {
 
     #[test]
     fn a_window_for_an_account_sets_its_dir_and_runs_claude_in_the_folder() {
-        let args = start_args("@3", "/w/a b's #x", Some("/h/.claude-2's"), "/o p/claude");
+        let args = start_args("@3", "/w/a b's #x", Some("/h/.claude-2's"), "/o p/claude").unwrap();
         let run = "env 'CLAUDE_CONFIG_DIR=/h/.claude-2'\\''s' '/o p/claude'";
         assert_eq!(args, ["new-window", "-a", "-t", "@3", "-c", "/w/a b's ##x", run]);
-        let default = start_args("@3", "/w", None, "claude");
+        let default = start_args("@3", "/w", None, "claude").unwrap();
         assert_eq!(default[6], "env -u CLAUDE_CONFIG_DIR 'claude'", "the default dir runs unset");
     }
 }
