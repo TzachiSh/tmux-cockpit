@@ -4360,9 +4360,9 @@ moves onto once a release has it, so a pane's `◆` and the `o` key agree on whi
 - **live** prints, one per line, each session id that `running` would name a pane for, once,
   in the order of its first pane. It refuses as `running` does.
 - **command** prints `exec claude --resume '<id>'`, the id quoted by `msg::sh_quote`.
-  `exec`, so a default shell that forks (dash) does not stay the pane's process (#895). It
-  passes no flags; a layout restore's line has the saved ones before `--resume`, quoted the
-  same way.
+  `exec`, so a default shell that forks (dash) does not stay the pane's process (#895). This
+  line passes no flags; a layout restore's line has the saved ones before `--resume`, quoted
+  the same way.
 - Exit 2 for usage, and for an id that is not a session id (`board::is_session_id`).
 
 The split starts in the target's `@cockpit_resume_dir`, the folder its session started in
