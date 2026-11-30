@@ -87,12 +87,22 @@ pub fn prompt(i: &Input) -> String {
     )
 }
 
+/// The fixed part of every quality call's user prompt: [`prompt`] with each of
+/// [`JUDGED`] empty, so its section tags and its asked list count too.
+/// [`due::ask_with`] hashes it with the system text.
+pub fn frame() -> String {
+    prompt(&Input {
+        panel: String::new(),
+        sections: JUDGED.iter().map(|&n| (n, String::new())).collect(),
+    })
+}
+
 /// The quality calls for `inputs` ([`due::ask_with`]): [`system`] in
 /// `sections-quality.txt`, one [`prompt`] each, read as `name: OK|WEAK` lines for
 /// its [`asked`] sections ([`due::verdicts`]), OK for true.
 pub fn ask_all(claude: &str, model: &str, inputs: &[Input], jobs: usize) -> (Option<String>, Vec<due::Asked>) {
     let asks: Vec<String> = inputs.iter().map(prompt).collect();
-    due::ask_with(claude, model, system(), "sections-quality", &asks, jobs, |i, a| {
+    due::ask_with(claude, model, system(), "sections-quality", &frame(), &asks, jobs, |i, a| {
         due::verdicts(a, &asked(&inputs[i]), "OK", "WEAK")
     })
 }
@@ -126,6 +136,21 @@ mod tests {
         assert!(
             one.contains("lead: The answer. Always.") && one.contains("<prompt>zq-form</prompt>"),
             "{one}"
+        );
+    }
+
+    /// #935 W8: the quality frame, which each row's hash covers, holds every judged
+    /// section's tag, empty, and the asked list of all of them.
+    #[test]
+    fn the_frame_holds_each_judged_sections_tag() {
+        let f = frame();
+        assert!(f.starts_with("<panel_input>\n\n</panel_input>\n"), "{f}");
+        for n in JUDGED {
+            assert!(f.contains(&format!("<section name=\"{n}\">\n\n</section>\n")), "{n}: {f}");
+        }
+        assert!(
+            f.ends_with("<asked>lead status changes options prompt</asked>\n\nSay how each section does."),
+            "{f}"
         );
     }
 }
