@@ -8,7 +8,7 @@
 //! composed text, its strict verdict lines and its quiet calls take the judge's own
 //! words as arguments ([`compose`], [`verdicts`], [`ask_with`]), so another W8
 //! section judge reads the template the same way.
-use super::{fnv, judge, sections};
+use super::{judge, sections};
 use cockpit_tui::panel::prompts;
 
 /// The sections the judge is asked about on every answer, in the template's order.
@@ -190,9 +190,9 @@ pub type Asked = (Result<Vec<Due>, String>, Option<f64>);
 /// time ([`judge::each`]), each in a folder of its own under a scratch dir, with
 /// `system` as the system prompt, written once as `<stem>.txt` there; answer `i` is
 /// read by `parse(i, answer)`. Results in input order, with the hash of `system` and
-/// of `frame`, the fixed part of every input ([`frame`]), for each judged row: a
-/// reworded template line, question or frame changes it. With no text, the hash is
-/// `None` and every result is `system`'s error.
+/// of `frame`, the fixed part of every input ([`frame`]), for each judged row
+/// ([`prompts::files_hash`]): a reworded template line, question or frame changes
+/// it. With no text, the hash is `None` and every result is `system`'s error.
 #[allow(clippy::too_many_arguments)]
 pub fn ask_with(
     claude: &str,
@@ -209,7 +209,7 @@ pub fn ask_with(
         Ok(t) => t,
         Err(e) => return (None, fail(e)),
     };
-    let hash = Some(format!("{:016x}", fnv(&format!("{text}\0{frame}"))));
+    let hash = Some(prompts::files_hash(&[text.as_str(), frame]));
     let root = match judge::Scratch::new() {
         Ok(r) => r,
         Err(e) => return (hash, fail(e)),

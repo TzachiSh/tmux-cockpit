@@ -759,8 +759,8 @@ judged. The row gains
 `sections_due` (`{name: bool}`, null with no verdict), `sections_due_model`,
 `sections_due_cost_usd` and `sections_due_hash` (the hash of the question with
 its template lines and of the call's fixed prompt frame, its user prompt with
-empty fields, so a reworded line or a change to the frame changes it); a held-out
-row keeps all four. The run then prints, per section, how many answers it was due on, the
+empty fields, so a reworded line or frame changes it); a held-out row keeps all
+four. The run then prints, per section, how many answers it was due on, the
 share that held it then and the share that held it when it was not, then
 `sections right`, the share of answers whose sections all match what was due, in
 the template's order. Calls with no verdict are counted on a `sections errors`

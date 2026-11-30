@@ -9989,7 +9989,7 @@ esac
             let system = std::fs::read_to_string(log.0.join("due-system")).unwrap();
             assert!(system.contains(&format!("status: {status} zq-edited")), "{system}");
             let row = &out_rows(&rows)[0];
-            let hash = format!("{:016x}", fnv(&format!("{system}\0{}", due::frame())));
+            let hash = prompts::files_hash(&[system.as_str(), due::frame().as_str()]);
             assert_eq!(row["sections_due_hash"], json!(hash), "{row}");
         }
 
@@ -10257,7 +10257,7 @@ esac
             assert!(system.contains(&format!("status: {status} zq-edited")), "{system}");
             assert!(system.contains(&format!("{form} zq-form")), "{system}");
             let row = &out_rows(&rows)[0];
-            let hash = format!("{:016x}", fnv(&format!("{system}\0{}", quality::frame())));
+            let hash = prompts::files_hash(&[system.as_str(), quality::frame().as_str()]);
             assert_eq!(row["sections_quality_hash"], json!(hash), "{row}");
         }
 
