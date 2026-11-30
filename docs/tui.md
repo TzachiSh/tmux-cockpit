@@ -284,7 +284,8 @@ Read-only, and owned by bash: `@cockpit_session`, `@cockpit_dir`, `@panestate`,
 `@cockpit_role` (a pane's own name, which `scripts/tmux-rename pane` writes),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that the env
-scrub hid it), `@thm_*`.
+scrub hid it), `@cockpit_resume_dir` (the folder the session started in, which a layout save
+keeps), `@thm_*`.
 
 ## Environment
 
@@ -4137,7 +4138,11 @@ on top.
     `@cockpit_cfg`, `""` for Claude Code's default dir, and `null` when the hooks recorded
     none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`,
     as they do for a dir with a control character (docs/states-and-hooks.md). An unknown
-    account is never saved as the default.
+    account is never saved as the default. Its `run` is
+    `{"claude": {"session", "config", "dir"}}`. `dir` is
+    `@cockpit_resume_dir`, the folder the session started in, which `agent-state session`
+    writes with a new id, and `null` when the pane has none: a restore resumes the session
+    there, not in the pane's folder, which follows the shell and Claude's own `cd`.
   - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
     is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
     epic restores ssh panes by their argv and leaves other programs out, and mosh's
@@ -4149,10 +4154,11 @@ on top.
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
   saved as `null`, never as the spaced copy. Its field 27 is `#{automatic-rename}`, which
-  tmux prints as `1` or `0`; a row with anything else there is left out. A read of the agent
-  list (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
-  `@panestate` would be saved as a shell. A row that does not parse is left out, and the
-  line says how many panes were: a `\n` or `\037` that tmux printed raw, as
+  tmux prints as `1` or `0`; a row with anything else there is left out. Field 28 is
+  `@cockpit_resume_dir`, its newlines, tabs and `\037`s turned into spaces as in field 22.
+  A read of the agent list (`@cockpit_agents_glob`) that fails refuses the save: without it
+  a claude with no `@panestate` would be saved as a shell. A row that does not parse is left
+  out, and the line says how many panes were: a `\n` or `\037` that tmux printed raw, as
   `#{pane_current_command}` can for a process whose argv0 holds one, splits or shifts its
   fields.
 - **No twin saves.** A save identical to the newest is not written: the line says `same as
@@ -4169,9 +4175,9 @@ on top.
   names it to the first client ([docs/tm.md](tm.md#layout-saves)).
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
-- **One schema.** A save holds `schema_version` 2 (1 had no `auto_name`). A save of another
-  schema cannot be read: `layout list` says so on its line, and a save does not take it for
-  the newest one's twin.
+- **One schema.** A save holds `schema_version` 3 (1 had no `auto_name`, 2 no `dir` in a
+  Claude pane's `run`). A save of another schema cannot be read: `layout list` says so on its
+  line, and a save does not take it for the newest one's twin.
 - **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
   no state folder, a folder that is no private one, a folder another layout command (a save,
   a list, a plan or a restore) held past the wait,
@@ -4215,15 +4221,22 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   unless no pane of that window is made: its note is then `fails: no pane to restore`. When the
   holder is a window of the save and not a live one, the note adds `, a window of this save`,
   made or not: the plan takes its index before it checks its panes.
-- **Each pane of an added window** is checked, and the first check that fails names why it is
-  not made: `no folder saved`, `folder gone: <dir>`; for Claude Code `no session id saved`,
-  `account unknown` (the hooks recorded none), `account gone: <dir>` (the saved config dir, or
-  `~/.claude` for the default), `no transcript of <id8> for <dir>` (`claude --resume` finds a
-  session only under the folder it started in); for ssh `no ssh command saved`. Nothing else
-  takes its place.
+- **Where a pane starts** goes by its fate (`PanePlan::start_dir`). A conversation resumes in
+  the folder its session started in, the save's `dir`, where `claude --resume` finds it; its
+  pane's `cwd`, which follows a `cd`, is not read. A shell standing in for a conversation that
+  runs already, and every other pane, starts in its `cwd`, where the pane was.
+- **Each pane of an added window** is checked for what its fate uses, and the first check that
+  fails names why it is not made. Claude Code: `no session id saved`, then whether the
+  conversation runs already, which needs only its id. Every pane: the folder it starts in,
+  `no folder saved` (for a conversation to resume `no folder its session started in`) and
+  `folder gone: <dir>`. A conversation to resume: `account unknown` (the hooks recorded none),
+  `account gone: <dir>` (the saved config dir, or `~/.claude` for the default) and `no
+  transcript of <id8> for <dir>` (`claude --resume` finds a session only under the folder it
+  started in). ssh: `no ssh command saved`. Nothing else takes its place.
 - **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`), or
-  that an earlier pane of the same restore starts, is not started again: that pane is a shell,
-  `already running in <pane>`.
+  that an earlier pane of the same restore starts, is not started again: that pane is a shell in
+  its own folder, `already running in <pane>`. The save's `dir`, account and transcript are not
+  needed for it, so a session with no `@cockpit_resume_dir` still gets its shell.
 - **A pane's name** (`@cockpit_role`) a live pane holds already is left off, so `cockpit-tui
   pane <name>` keeps one owner.
 - **A server must run.** With none, the plan is refused (`no tmux server running`, from
@@ -4248,9 +4261,10 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   `new-window -d -t =<session>:<index>`. Then `split-window` for each further pane, in the
   saved order; `select-layout` with the saved layout; `set -p @cockpit_role` for each pane's
   name. `-n <name>` only for a name set by hand: a window tmux names gets its name from its
-  program again. Every session target is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c`
-  as formats, so the session name, the window name and every folder go through `fesc`: a
-  window named `#Sales` would come back as `ales`, and a `#(…)` in a name would run.
+  program again. `-c` is the folder the pane starts in, as in the plan. Every session target
+  is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c` as formats, so the session name, the
+  window name and every folder go through `fesc`: a window named `#Sales` would come back as
+  `ales`, and a `#(…)` in a name would run.
 - **What a pane runs.** Claude Code: `cockpit-tui resume command`'s line, run under the saved
   account as `accounts start` runs claude (`data::accounts::run_under`, one rule for both):
   `exec env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `exec env -u

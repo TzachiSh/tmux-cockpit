@@ -1254,6 +1254,9 @@ const FIELDS: &str = concat!(
     // matches a window whose name tmux does not set by its name, one tmux names by its index.
     // Last, so no reader of 14 to 26 moves.
     "\u{1f}#{automatic-rename}",
+    // #1691: 28 the folder the session started in, which agent-state session writes with a new
+    // id. Last, so no reader of 14 to 27 moves.
+    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_resume_dir}}}}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1571,6 +1574,8 @@ pub struct LayoutPane {
     pub cfg: Option<String>,
     /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
     pub role: String,
+    /// `@cockpit_resume_dir`, the folder the session started in (field 28); `None` when unset
+    pub resume_dir: Option<String>,
 }
 
 /// Every pane but cockpit's own popups (#1248), for a layout save, and how many it left out.
@@ -1629,6 +1634,7 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
         session_id: unsentinel(f[7]),
         cfg: recorded.then(|| f[22].to_string()),
         role: role_of(f),
+        resume_dir: (!f[28].is_empty()).then(|| f[28].to_string()),
     })
 }
 
@@ -2425,17 +2431,21 @@ mod tests {
     /// #1691: a layout save's row. The session and window off field 1, the window's name and
     /// layout, the pane's index (24), the name as the board cleans it; the folder only whole
     /// (mark 26), the config dir only as the hooks recorded it (@panestate, 4, set and not
-    /// @cockpit_cfg_unseen, 23); what runs by the window kind, ssh alone of its ssh-like ones.
+    /// @cockpit_cfg_unseen, 23); the folder the session started in (28), none when empty; what
+    /// runs by the window kind, ssh alone of its ssh-like ones.
     #[test]
     fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
         let mut f = ["-"; FIELDS_N];
         (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
-        (f[20], f[22], f[23], f[24], f[25], f[26], f[27]) = (" lead\u{7} ", "/c", "", "2", "lay", "0", "1");
+        (f[20], f[22], f[23], f[24], f[25], f[26], f[27], f[28]) = (" lead\u{7} ", "/c", "", "2", "lay", "0", "1", "/s");
         let p = layout_pane(&f).unwrap();
         assert!(p.auto_name, "tmux names the window");
         let place = (p.session.as_str(), p.window, p.window_name.as_str(), p.pane, p.layout.as_str());
         assert_eq!(place, ("dev", 3, "api", 2, "lay"));
         assert_eq!((p.cwd.as_deref(), p.role.as_str(), &p.runs), (Some("/w"), "lead", &Runs::Other));
+        assert_eq!(p.resume_dir.as_deref(), Some("/s"));
+        f[28] = "";
+        assert_eq!(layout_pane(&f).unwrap().resume_dir, None, "no start folder recorded");
         let cfg = |f: &[&str]| layout_pane(f).unwrap().cfg;
         assert_eq!(cfg(&f), None, "the hooks never marked the pane");
         f[4] = "idle";
