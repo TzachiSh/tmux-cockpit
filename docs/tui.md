@@ -4156,9 +4156,10 @@ on top.
 
 `layout plan` reads the save under the folder's shared lock, asks tmux with `list-sessions`
 whether a server runs, reads every live pane with the save's `list-panes -a`, and asks
-`cockpit-tui resume running` about each conversation it would start. It prints one line per
-saved pane, `<session>:<window>.<pane>` then what a restore does with it, then a line per window
-added elsewhere, made with fewer panes or not made, then the counts:
+`resume::running`, the rule behind `cockpit-tui resume running`, in-process about each
+conversation it would start. It prints one line per saved pane, `<session>:<window>.<pane>` then
+what a restore does with it, then a line per window added elsewhere, made with fewer panes or
+not made, then the counts:
 
 ```
 s:0.0  restore: shell in /a
@@ -4168,9 +4169,11 @@ s:4.0  fail: folder gone: /c (ssh -p 2222 u@h)
 u:1.0  already there
 u:1.1  already there, no claude 2d3e4f50 in it
 t:3.0  restore: shell in /a
+t:4.0  restore: shell in /a
 s:4    fails: no pane to restore
 t:3    add at 4: index 3 held by "build"
-restore 3 of 7 panes, 3 already there or running, 1 fail
+t:4    add at 5: index 4 held by "logs", a window of this save
+restore 4 of 8 panes, 3 already there or running, 1 fail
 ```
 
 - **A session** matches by its name. Into a live server a restore only adds: a window that is
@@ -4179,7 +4182,8 @@ restore 3 of 7 panes, 3 already there or running, 1 fail
   outlives its Claude Code, so only a pane that runs one counts.
 - **A window named by hand** (`auto_name` false) matches the live window of that name in its
   session, wherever its index is now; not live, it is added at its saved index, or at the
-  first free one above when another window holds it. **A window tmux names** matches the live
+  first free one above when another window holds it. The note names the holder, and adds `, a
+  window of this save` when it is one this restore adds. **A window tmux names** matches the live
   window at its index, never one this restore adds. A live window matches one saved window at
   most, a name first.
 - **Each pane of an added window** is checked, and the first check that fails names why it is
@@ -4239,14 +4243,14 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
 - **One Claude at a time.** Before each pane that resumes a conversation, a line on stderr,
   `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until that
   pane's SessionStart hook marks it with its session (`@cockpit_session`, `hook.sh`
-  `save_session`), reading it every 250 ms, 120 reads (counted, not timed by the clock, which
-  may step at boot), so the next Claude starts once this one has loaded. One not marked by then
-  (Claude Code's hooks not installed, or a slow start) is a window note, `claude <id8> in %N did
-  not start in 30 s`, and the restore goes on. A pane that closes first ended: it fails, `claude
-  <id8> ended before it started: its pane closed`. tmux answers `display-message -t` for a pane
-  that is not there with an empty line and exit 0, so the read asks for the pane's own
-  `#{pane_id}` with its session. A first pane is alone in its window while it is waited for, so
-  its window (and a new session) closes with it: the window is made again from its next pane,
+  `save_session`): one read, then up to 120 more after 250 ms waits (counted, not timed by the
+  clock, which may step at boot), so the next Claude starts once this one has loaded. One not
+  marked by then (Claude Code's hooks not installed, or a slow start) is a window note, `claude
+  <id8> in %N did not start in 30 s`, and the restore goes on. A pane that closes first ended: it
+  fails, `claude <id8> ended before it started: its pane closed`. tmux answers `display-message
+  -t` for a pane that is not there with an empty line and exit 0, so the read asks for the pane's
+  own `#{pane_id}` with its session. A first pane is alone in its window while it is waited for,
+  so its window (and a new session) closes with it: the window is made again from its next pane,
   and the failure stays on that one pane. A later pane that ends leaves the split chain, which
   goes on from the last pane that is there. A read tmux refuses is a note, `claude <id8> in %N:
   its start could not be read: …`.
