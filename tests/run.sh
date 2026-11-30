@@ -17059,7 +17059,7 @@ ss_new
 printf '%s\n' "$SSSUB" |
     ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
 is "the scrub off: the hook's own XDG_STATE_HOME stands" "own/tmux-cockpit/subs/s1.log " "$(ss_all)"
-# None in the server: the hook's HOME, in use the server's too, both run as one user.
+# None in the server: the hook's HOME, in practice the server's: both run as one user.
 "$TMUX_REAL" -L "$SS" set-environment -gu XDG_STATE_HOME
 ss_new
 printf '%s\n' "$SSSUB" |
@@ -17101,6 +17101,27 @@ SSRC=$(ss_hook log 1 env TMUX_PANE= "$DIR/scripts/review-gate" --concede why 2>&
 is "the scrub on: --concede from no pane refuses and asks tmux nothing" \
     "review-gate --concede: not in a tmux pane; nothing recorded
 rc=1|0" "$SSRC|$(cat "$SSD/calls" 2>/dev/null | wc -l | tr -d ' ')"
+# tmux-review takes the server's folder too: the agent's own --request, from its Bash tool, which
+# the scrub reaches, keeps the review where the Stop's --delta reads its base. A repo one commit
+# past main: --delta's own base, the branch, has a diff, and the review's chosen base,
+# uncommitted, in its dir in the server's folder, has none.
+SSR="$SSD/repo"
+(mkdir -p "$SSR" && cd "$SSR" && export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e \
+    GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e && git init -q -b main . && : > a &&
+    git add a && git commit -q -m a && git checkout -q -b feat && echo b > a &&
+    git commit -q -am b) >/dev/null 2>&1
+SSRP=$("$TMUX_REAL" -L "$SS" new-window -d -P -F '#{pane_id}' -c "$SSR" -t t: 'exec sleep 3600')
+SSRK=$(printf '%s' "$(git -C "$SSR" rev-parse --show-toplevel)" | cksum | cut -d' ' -f1)
+ss_new; mkdir -p "$SSD/srv/tmux-cockpit/review/${SSRP#%}-$SSRK"
+echo uncommitted > "$SSD/srv/tmux-cockpit/review/${SSRP#%}-$SSRK/comments.md.base"
+SSRC=$(ss_hook srv 1 "$DIR/scripts/tmux-review" --delta "$SSRP" >/dev/null 2>&1; echo "rc=$?")
+is "the scrub on: tmux-review --delta reads the review's base in the server's folder" "rc=1" \
+    "$SSRC"
+ss_new
+SSRC=$(ss_hook none 1 "$DIR/scripts/tmux-review" --delta "$SSRP" 2>&1 >/dev/null; echo "rc=$?")
+is "the scrub on and no server answering: tmux-review --delta says so and exits 4" \
+    "cockpit: $SSNO server answered
+rc=4" "$SSRC"
 # --concede is the agent's own call: a lib/hook.sh that cannot load is said, not passed over.
 ss_new; mkdir -p "$SSD/nohook/lib"
 cp "$DIR/scripts/review-gate" "$SSD/nohook/"; cp "$DIR/scripts/lib/xdg.sh" "$SSD/nohook/lib/"
@@ -28393,6 +28414,16 @@ printf '%s\n' "$(tsfin '{"id":"a1","type":"local_agent"}')" |
 is "--check with the scrub on reads the tmux server's XDG_STATE_HOME, with it off its own" \
     "warn skip" "$(tsdoc PATH="$TSD/tvbin:$PATH" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 | tsmark) $(
         tsdoc PATH="$TSD/tvbin:$PATH" | tsmark)"
+# No server answering: the check reads nothing, never its own folder, and says why.
+mkdir -p "$TSD/nonebin" "$TSD/state/tmux-cockpit/subs"
+printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$TSD/no-sock")" \
+    > "$TSD/nonebin/tmux"
+chmod +x "$TSD/nonebin/tmux"
+printf '1\ta1\n' > "$TSD/state/tmux-cockpit/subs/$TSS.live"
+TSNO=$(tsdoc PATH="$TSD/nonebin:$PATH" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1)
+is "--check with the scrub on and no server answering reads nothing, and says why" "skip 1" \
+    "$(printf '%s\n' "$TSNO" | tsmark) $(printf '%s\n' "$TSNO" |
+        grep -c 'the scrub is on and no tmux server answered')"
 "$TMUX_REAL" -L "$TSV" kill-server >/dev/null 2>&1
 fi
 

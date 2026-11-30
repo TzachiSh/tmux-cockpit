@@ -565,9 +565,10 @@ popup started in that server keep theirs. With none there they use `~/.local/sta
 board does: the scrub leaves `HOME`, and the hooks and the server run as one user. A session's
 own `XDG_STATE_HOME` (`set-environment` without `-g`) is not read, since a board may start in
 any session. When no server answers they keep none, and `review-gate --concede` says so.
-A hook that sees the scrub on and
-no dir says so in `@cockpit_poll_err`, but only when that holds nothing else, so it replaces no
-other message.
+`tmux-review` takes the folder the same way, so a review an agent asks for with `--request`
+keeps its base where the Stop's ◆ check reads it, and with no server answering it exits 4.
+A hook that sees the scrub on and no dir says so in `@cockpit_poll_err`, but only when that
+holds nothing else, so it replaces no other message.
 Since that option is global, a later hook in any pane that sees the scrub off, or sees a dir,
 takes the message back. It takes back only that message (#1429). A hook that sees the scrub on
 and no dir also marks its pane, `@cockpit_cfg_unseen 1`, in the same call, and a hook in that
