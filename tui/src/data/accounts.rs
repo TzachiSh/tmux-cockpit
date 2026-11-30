@@ -72,7 +72,9 @@ pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> Result<String, Strin
         return Err(format!("COCKPIT_CLAUDE {claude:?} holds =, which env reads as a setting"));
     }
     if claude.starts_with('-') {
-        return Err(format!("COCKPIT_CLAUDE {claude:?} starts with -, which env reads as an option"));
+        return Err(format!(
+            "COCKPIT_CLAUDE {claude:?} starts with -, which env -u or a script's #! interpreter reads as an option"
+        ));
     }
     let cfg = match dir {
         Some(d) => sh_quote(&format!("CLAUDE_CONFIG_DIR={d}")),
@@ -173,7 +175,7 @@ mod tests {
         // env -u, and a script's interpreter, read one that starts with `-` as an option
         assert_eq!(
             run_under(None, "-zz/claude"),
-            Err("COCKPIT_CLAUDE \"-zz/claude\" starts with -, which env reads as an option".into())
+            Err("COCKPIT_CLAUDE \"-zz/claude\" starts with -, which env -u or a script's #! interpreter reads as an option".into())
         );
     }
     use std::path::{Path, PathBuf};
