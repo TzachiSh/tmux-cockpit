@@ -908,18 +908,25 @@ evals/explain-changes/holdout-blind.txt`, since the check takes its cases as a
 run does, one file at a time. The judge reads every text section the case gives
 the panel, each in its own tag: `screen`, `repo`, `conversation`, `refs`, the
 agent's `doing` and `asked`, `changes` and `request`. The grading keys and the
-agent's state and model describe no scenario and stay out. It answers yes when
-the line restates the case's concrete situation (the same error, command, file,
-value or choice, in other names or words too), and no when the line describes
-another situation of the same kind, shares only the topic, or shares only the
-form of the question. It answers through `--json-schema`, whose one field takes
-`yes` or `no`, and the verdict is read from the result's `structured_output`
-alone, never from the reply's text; a call that gives no such answer leaves its
-pair unchecked. The `@purpose` judge answers through the same schema. A flagged
-pair prints `FLAG<TAB>case id<TAB>line`; the
+agent's state and model describe no scenario and stay out. The case is the
+judge's system prompt, after the question, and the line goes on stdin. The
+system prompt goes in a memfd of the case's own, which only that call's claude
+inherits and reads as `/dev/fd/N`, so a case's text never touches disk, not even
+when the run is killed. A case's calls run one after another, `--jobs` cases at
+a time: a prompt cache entry serves only once the answer that wrote it has
+begun, so each call after a case's first reads the case from the cache. It
+answers yes when the line restates the case's concrete situation (the same
+error, command, file, value or choice, in other names or words too), and no when
+the line describes another situation of the same kind, shares only the topic, or
+shares only the form of the question. It answers through `--json-schema`, whose
+one field takes `yes` or `no`, and the verdict is read from the result's
+`structured_output` alone, never from the reply's text; a call that gives no
+such answer leaves its pair unchecked. The `@purpose` judge answers through the
+same schema. A flagged pair prints `FLAG<TAB>case id<TAB>line`; the
 case's text is never printed or logged, so whoever edits the prompt stays blind.
 Then an `overlap` record gives `flagged`, `pairs`, `lines`, `cases`, `cached`,
-`failed`, `usd`, `model` and `question` (the hash of the question and its
+`failed`, `usd`, `model` and `question` (the hash of the question, the frames
+around the case in the system prompt and around the line on stdin, and the
 schema) as tab-separated `key=value` fields. The run exits 1 when a pair is
 flagged, or unchecked because its call failed (a `claude` that cannot start
 included), so a pre-commit step
@@ -928,10 +935,11 @@ diff), and when there are changed lines but no held-out case to check them
 against, as after a typo in `--only`. A failed call's reason never carries the
 judge's answer, which may quote the case. Verdicts are cached in
 `overlap-cache.tsv` next to the ledger, keyed by the hashes of the line, the
-case's text and the question with its schema and by the model, so a rerun calls
-only for new pairs, and a reworded question, a new schema or a change to any
-section asks again; the cache holds no text. A run that made calls appends an
-`overlap` row to the ledger.
+case's text and the question with its two frames and schema and by the model,
+so a rerun calls only for new pairs, and a reworded question, a new frame around
+the case or the line, a new schema or a change to any section asks again; the
+cache holds no text. A run that made calls appends an `overlap` row to the
+ledger.
 Each call is hermetic and capped like the judge's. The first question saw the
 request alone and was tuned on the #702 leak, the only known positive. On
 Explain cases, whose request is a bare question, it flagged 32 of 738 pairs for

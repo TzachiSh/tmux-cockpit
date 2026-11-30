@@ -3414,7 +3414,7 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     if cases.is_empty() && !lines.is_empty() {
         return Err(format!("{} changed lines and no held-out case to check them against", lines.len()));
     }
-    let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), overlap::QUESTION);
+    let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), &overlap::framed_question());
     let texts: Vec<String> = cases.iter().map(overlap_case).collect();
     let pairs: Vec<(&str, &str)> = lines
         .iter()
@@ -8115,25 +8115,50 @@ mod tests {
         --- request\nSECRET-REQUEST-TEXT keep the staging box\n\
         === tuned-b\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\n--- request\nTUNED-REQUEST-TEXT other\n";
 
-    /// A stand-in claude: refuses a call without the overlap question as its
-    /// system prompt and logs each call and its input (`inputs.log` beside the
-    /// call log). Given the yes or no schema it answers in `structured_output`,
-    /// yes to input holding `leaky` and no to any other, while its reply text
-    /// always says no. To `bare` it says a bare yes, with no structured answer.
-    /// Four answers carry the whole input, the case's text with it, and no
-    /// verdict: for `garble` a reply that is not json, for `errjson` an
-    /// `is_error` result, for `exitcode` a structured yes from a call that
-    /// exits non-zero, for `retries` the subtype of a schema claude could not
-    /// fill.
+    /// A stand-in claude: refuses a call whose system prompt file it cannot
+    /// read or that lacks the overlap question, and logs each call, what it
+    /// read (`inputs.log` beside the call log: the system prompt, then stdin)
+    /// and a `files.log` row: the system prompt file, its inode, the
+    /// `<request>` tags on stdin, the memfds it holds open, the files under
+    /// its `TMPDIR` that hold a case's marker, and the prompt line.
+    /// A line holding `together` waits, up to 5 s, until a second call runs.
+    /// Given the yes or no schema it answers in `structured_output`, yes to a
+    /// line holding `leaky` and no to any other, while its reply text always
+    /// says no. To `bare` it says a bare yes, with no structured answer. Four
+    /// answers carry all it read, the case's text with it, and no verdict: for
+    /// `garble` a reply that is not json, for `errjson` an `is_error` result,
+    /// for `exitcode` a structured yes from a call that exits non-zero, for
+    /// `retries` the subtype of a schema claude could not fill. When the whole
+    /// prompt line is `sleep mid call`, it leaves `asleep` and sleeps: a whole
+    /// line can never match inside a tag or a section's text.
     const OVERLAP_STUB: &str = r#"#!/bin/sh
 s=
 for a; do [ "$p" = --json-schema ] && s=$a; p=$a; done
 while [ "$1" != --system-prompt-file ]; do shift; done
-grep -q 'leaks a case' "$2" || exit 3
+sys=$2
+grep -q 'leaks a case' "$sys" || exit 3
 in=$(cat)
-all=$(printf '%s' "$in" | tr '\n' ' ')
+all=$({ cat "$sys"; printf '%s' "$in"; } | tr '\n' ' ')
+log=${OVERLAP_STUB_LOG%/*}
 echo call >> "$OVERLAP_STUB_LOG"
-printf '%s\n' "$in" >> "${OVERLAP_STUB_LOG%/*}/inputs.log"
+{ cat "$sys"; printf '%s\n' "$in"; } >> "$log/inputs.log"
+line=$(printf '%s\n' "$in" | sed -n 2p)
+case $line in *together*)
+    : > "$log/run.$$"
+    n=0
+    while [ "$(find "$log" -maxdepth 1 -name 'run.*' | wc -l)" -lt 2 ] && [ "$n" -lt 50 ]; do
+        sleep 0.1
+        n=$((n + 1))
+    done ;;
+esac
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sys" "$(stat -L -c %i "$sys")" \
+    "$(printf '%s\n' "$in" | grep -c '<request>')" "$(find "/proc/$$/fd" -lname '*memfd:*' | wc -l)" \
+    "$(grep -rlF -e SECRET-REQUEST -e MARK- "$TMPDIR" | wc -l)" "$line" >> "$log/files.log"
+rm -f "$log/run.$$"
+if [ "$line" = 'sleep mid call' ]; then
+    : > "$log/asleep"
+    exec sleep 5
+fi
 say() {
     case $s in
     *'"enum":["yes","no"]'*) printf '{"type":"result","result":"no","structured_output":{"answer":"%s"},"total_cost_usd":0.001}\n' "$1" ;;
@@ -8141,7 +8166,7 @@ say() {
     esac
 }
 case "$in" in
-*garble*) printf 'Maybe: %s\n' "$in" ;;
+*garble*) printf 'Maybe: %s\n' "$all" ;;
 *errjson*) printf '{"type":"result","is_error":true,"result":"%s"}\n' "$all" ;;
 *exitcode*) printf '{"type":"result","result":"%s","structured_output":{"answer":"yes"}}\n' "$all"; exit 1 ;;
 *retries*) printf '{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"result":"%s"}\n' "$all" ;;
@@ -8167,7 +8192,16 @@ esac
     /// Runs `--overlap` on `to` as the edited prompt, in this test binary
     /// re-entered at [`overlap_child`], so its real stdout and stderr are caught.
     fn overlap_run(d: &Path, to: &str) -> (Option<i32>, String, String) {
+        let o = overlap_command(d, to).output().unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (o.status.code(), text(&o.stdout), text(&o.stderr))
+    }
+
+    /// The child [`overlap_run`] starts, with `tmp` in `d` as its `TMPDIR`, so
+    /// a row can look there for a case's text.
+    fn overlap_command(d: &Path, to: &str) -> std::process::Command {
         std::fs::write(d.join("to.txt"), to).unwrap();
+        std::fs::create_dir_all(d.join("tmp")).unwrap();
         let p = |f: &str| d.join(f).display().to_string();
         let args = [
             "--overlap",
@@ -8184,15 +8218,12 @@ esac
         if d.join("holdout-blind.txt").exists() {
             c.env("PANEL_EVAL_OVERLAP_BLIND", p("holdout-blind.txt"));
         }
-        let o = c
-            .args(["--exact", "tests::overlap_child", "--nocapture", "--test-threads=1"])
+        c.args(["--exact", "tests::overlap_child", "--nocapture", "--test-threads=1"])
             .env("PANEL_EVAL_OVERLAP_ARGS", args)
             .env("COCKPIT_CLAUDE", p("claude"))
             .env("OVERLAP_STUB_LOG", p("calls.log"))
-            .output()
-            .unwrap();
-        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-        (o.status.code(), text(&o.stdout), text(&o.stderr))
+            .env("TMPDIR", p("tmp"));
+        c
     }
 
     /// Not a test of its own: the child [`overlap_run`] starts.
@@ -8362,6 +8393,98 @@ esac
         assert!(out.contains("agreement       1/1 judged, 1 failed calls"), "{out}");
     }
 
+    /// The stand-in's `files.log` rows, each split at its tabs.
+    fn file_rows(d: &Path) -> Vec<Vec<String>> {
+        let t = std::fs::read_to_string(d.join("files.log")).unwrap_or_default();
+        t.lines().map(|l| l.split('\t').map(String::from).collect()).collect()
+    }
+
+    /// The files under `dir`, at any depth, that hold a case's marker.
+    fn held_in(dir: &Path) -> Vec<PathBuf> {
+        let (mut held, mut dirs) = (Vec::new(), vec![dir.to_path_buf()]);
+        while let Some(dir) = dirs.pop() {
+            for p in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if std::fs::read_to_string(&p).is_ok_and(|t| t.contains("SECRET-REQUEST") || t.contains("MARK-")) {
+                    held.push(p);
+                }
+            }
+        }
+        held
+    }
+
+    /// The case reaches the judge as its system prompt, through a memfd only
+    /// this call holds, and no file under `TMPDIR` holds it during the run or
+    /// after, a failed call's included; stdin holds the line alone.
+    #[test]
+    fn overlap_reads_the_case_from_a_memfd_and_the_line_from_stdin() {
+        let d = overlap_dir("ov-memfd");
+        let (code, out, err) = overlap_run(&d.0, "a plain line\nerrjson this\n");
+        assert_eq!((code, field(&out, "failed").as_deref()), (Some(1), Some("1")), "{out}{err}");
+        let rows = file_rows(&d.0);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows.iter().all(|r| r[0].starts_with("/dev/fd/")), "{rows:?}");
+        // each call's <request> tags on stdin, memfds held and files under TMPDIR with a case's
+        // text, then the files with it after the run: one assert, so a red shows both checks
+        let during: Vec<[&str; 3]> = rows.iter().map(|r| [r[2].as_str(), r[3].as_str(), r[4].as_str()]).collect();
+        let after = held_in(&d.0.join("tmp"));
+        assert_eq!(
+            (during, after),
+            (vec![["0", "1", "0"]; 2], vec![]),
+            "during each call, then after the run"
+        );
+        let read = std::fs::read_to_string(d.0.join("inputs.log")).unwrap();
+        assert!(read.contains("SECRET-REQUEST-TEXT"), "the case reached the judge: {read}");
+    }
+
+    /// Each case's calls share one memfd and ask its lines in order; with two
+    /// cases' calls running at once, each call holds only its own case's.
+    #[test]
+    fn overlap_asks_a_cases_lines_in_order_on_one_memfd() {
+        let d = sections_dir("ov-order");
+        let (code, out, err) = overlap_run(&d.0, "together one\ntogether two\ntogether three\n");
+        assert_eq!(code, Some(0), "{out}{err}");
+        let rows = file_rows(&d.0);
+        assert!(rows.iter().all(|r| r[3] == "1"), "one memfd in each call: {rows:?}");
+        let mut by_inode: Vec<(String, Vec<String>)> = Vec::new();
+        for r in rows {
+            match by_inode.iter_mut().find(|(i, _)| *i == r[1]) {
+                Some((_, lines)) => lines.push(r[5].clone()),
+                None => by_inode.push((r[1].clone(), vec![r[5].clone()])),
+            }
+        }
+        let want = ["together one", "together two", "together three"].map(String::from);
+        assert_eq!(by_inode.len(), 2, "one memfd for each held-out case: {by_inode:?}");
+        assert!(by_inode.iter().all(|(_, lines)| *lines == want), "{by_inode:?}");
+    }
+
+    /// A run killed mid-call leaves no case's text under its `TMPDIR`, where
+    /// the judge's scratch dir stays behind: there was none on disk.
+    #[test]
+    fn overlap_a_killed_run_leaves_no_case_text_on_disk() {
+        let d = overlap_dir("ov-kill");
+        let mut c = overlap_command(&d.0, "sleep mid call\n");
+        let mut child = c
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let t0 = std::time::Instant::now();
+        while !d.0.join("asleep").exists() && t0.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // our own child, not yet waited for: its pid is still its own
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let left = std::fs::read_dir(d.0.join("tmp")).map_or(0, |r| r.count());
+        assert!(
+            d.0.join("asleep").exists() && left > 0,
+            "the call was under way and its scratch dir stayed"
+        );
+        assert_eq!(held_in(&d.0.join("tmp")), Vec::<PathBuf>::new());
+    }
+
     #[test]
     fn overlap_with_no_changed_line_calls_nothing() {
         let d = overlap_dir("ov-empty");
@@ -8437,8 +8560,10 @@ esac
         ];
         let missing: Vec<_> = want.iter().filter(|(tag, text)| !in_tag(&input, tag, text)).collect();
         assert!(missing.is_empty(), "sections the judge did not read: {missing:?}");
+        // all the judge got but the rubric, whose own words are no section's
+        let rest = input.replace(overlap::QUESTION, "");
         let kept_out = ["needs-input", "zm-model", "holdout", "expect", "kind:", "ops", "flow"];
-        let shown: Vec<_> = kept_out.iter().filter(|w| input.contains(*w)).collect();
+        let shown: Vec<_> = kept_out.iter().filter(|w| rest.contains(*w)).collect();
         assert!(shown.is_empty(), "not a section, yet the judge read: {shown:?}");
     }
 

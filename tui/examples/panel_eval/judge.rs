@@ -8,6 +8,7 @@
 use super::{claude_command, fnv, unwrap_json, wilson};
 use cockpit_tui::panel::envelope::{Closer, Role, Turn, shift_closers};
 use std::ffi::OsString;
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 pub const RUBRIC: &str = include_str!("../../evals/panel/judge-rubric.txt");
@@ -315,13 +316,33 @@ fn judge_one(claude: &str, model: &str, i: &Input, system: &Path, cwd: &Path) ->
     }
 }
 
-/// One judge call with `args` on `input`, in `cwd`, made and removed here. Its
-/// errors never carry the judge's stderr, which may quote the input.
-fn call_quiet(claude: &str, args: Vec<OsString>, input: &str, cwd: &Path) -> Result<std::process::Output, String> {
+/// One judge call with `args` on `input`, in `cwd`, made and removed here, its
+/// claude given `open` across exec ([`System::Memfd`]). Its errors never carry
+/// the judge's stderr, which may quote the input.
+fn call_quiet(
+    claude: &str,
+    args: Vec<OsString>,
+    input: &str,
+    cwd: &Path,
+    open: Option<BorrowedFd>,
+) -> Result<std::process::Output, String> {
     use std::io::Write;
     use std::process::Stdio;
     std::fs::create_dir(cwd).map_err(|e| format!("{}: {e}", cwd.display()))?;
     let mut c = claude_command(claude.as_ref(), args, true);
+    if let Some(fd) = open {
+        use std::os::unix::process::CommandExt;
+        let raw = fd.as_raw_fd();
+        // SAFETY: runs between fork and exec and calls only fcntl, which is
+        // async-signal-safe, and allocates nothing. Only this child keeps the fd
+        // across exec: it is closed on exec in every other.
+        unsafe {
+            c.pre_exec(move || match libc::fcntl(raw, libc::F_SETFD, 0) {
+                -1 => Err(std::io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+    }
     // stderr is dropped: a claude may echo its input there
     c.current_dir(cwd)
         .stdin(Stdio::piped())
@@ -341,7 +362,7 @@ fn call_quiet(claude: &str, args: Vec<OsString>, input: &str, cwd: &Path) -> Res
 /// name what went wrong and never carry the judge's answer or its stderr, either of
 /// which may quote the input.
 pub fn ask_quiet(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> (Result<String, String>, Option<f64>) {
-    let o = match call_quiet(claude, argv(model, system), input, cwd) {
+    let o = match call_quiet(claude, argv(model, system), input, cwd, None) {
         Ok(o) => o,
         Err(e) => return (Err(e), None),
     };
@@ -374,12 +395,41 @@ pub fn verdict_word(word: &str) -> Option<bool> {
     }
 }
 
+/// Where a yes or no judge call's system prompt comes from: a file, or a
+/// [`memfd`] that only the call's own claude inherits and reads as
+/// `/dev/fd/N`, so its text never touches disk.
+#[derive(Clone, Copy)]
+pub enum System<'a> {
+    File(&'a Path),
+    Memfd(BorrowedFd<'a>),
+}
+
+/// `text` in a new memfd, closed on exec, read from its start.
+pub fn memfd(text: &str) -> std::io::Result<OwnedFd> {
+    use std::io::{Seek, Write};
+    use std::os::fd::FromRawFd;
+    // SAFETY: a static nul-terminated name and a flag
+    let fd = unsafe { libc::memfd_create(c"judge-system".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: fd is a new descriptor that nothing else owns
+    let mut f = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    f.write_all(text.as_bytes())?;
+    f.rewind()?;
+    Ok(f.into())
+}
+
 /// One yes or no judge call, made as [`ask_quiet`]'s with [`YES_NO_SCHEMA`]
 /// added: the verdict and the call's cost.
-pub fn ask_yes_no(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> (Result<bool, String>, Option<f64>) {
-    let mut args = argv(model, system);
+pub fn ask_yes_no(claude: &str, model: &str, input: &str, system: System, cwd: &Path) -> (Result<bool, String>, Option<f64>) {
+    let (path, open) = match system {
+        System::File(p) => (p.to_path_buf(), None),
+        System::Memfd(fd) => (PathBuf::from(format!("/dev/fd/{}", fd.as_raw_fd())), Some(fd)),
+    };
+    let mut args = argv(model, &path);
     args.extend(["--json-schema".into(), YES_NO_SCHEMA.into()]);
-    let o = match call_quiet(claude, args, input, cwd) {
+    let o = match call_quiet(claude, args, input, cwd, open) {
         Ok(o) => o,
         Err(e) => return (Err(e), None),
     };
