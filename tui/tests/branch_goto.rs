@@ -47,10 +47,10 @@ impl Rig {
         );
         std::fs::create_dir_all(t.join("w/sub")).unwrap();
         let s = t.display();
-        fake::write_exec(
+        fake::stub_tmux(
             &t.join("bin/tmux"),
             &format!(
-                "#!/bin/sh\n( IFS=$(printf '\\037'); printf '%s\\n' \"$*\" ) >> '{s}/calls'\n\
+                "( IFS=$(printf '\\037'); printf '%s\\n' \"$*\" ) >> '{s}/calls'\n\
                  case \"$1\" in\n\
                  list-panes) cat '{s}/rows' ;;\n\
                  show-option) printf '|claude|codex|' ;;\n\
