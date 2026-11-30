@@ -8,12 +8,13 @@
 #   tests/green.sh files    list the files the stamp covers
 #
 # The stamp is a MANIFEST -- one sha256 per file the tests run against, plus the
-# versions of the tools the assertions observe. Not a git tree: computing
-# it is 3 ms against 31 ms for `rev-parse HEAD^{tree}` + `diff HEAD | sha256sum`
-# + `ls-files -o`; it needs no git at all; it covers untracked and unstaged
-# files with no extra step; and it hashes the bytes the tests actually read
-# rather than a commit's idea of them. Per-file rather than one digest over the
-# lot, because `changed` then falls out of a plain diff -- no second mechanism.
+# versions of the tools the assertions observe. Not a git tree: it needs no git
+# at all, it covers untracked and unstaged files with no extra step, and it
+# hashes the bytes the tests actually read rather than a commit's idea of them.
+# Per-file rather than one digest over the lot, because `changed` then falls out
+# of a plain diff -- no second mechanism. A check that hits takes about 0.16 s,
+# about 0.1 s of it the two cargo calls: slot-verd3 timed it on the test box for
+# #1777.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR" || exit 1
