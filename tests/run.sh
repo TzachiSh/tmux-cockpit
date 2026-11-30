@@ -15815,6 +15815,22 @@ printf 'a\nb\n' > "$GROOT/scripts/foo"
 is "one changed byte: check misses" "1" "$?"
 is "changed lists exactly the file that moved" "scripts/foo" \
     "$(cd "$GROOT" && bash tests/green.sh changed)"
+# The make tui-version block runs cargo and cargo-release (#1754). A stub cargo first on PATH
+# answers --version from cv and `release --version` from cr, both beside it.
+mkdir -p "$GROOT/bin"
+printf '#!/bin/sh\nd=$(dirname "$0")\ncase $1 in release) cat "$d/cr" ;; *) cat "$d/cv" ;; esac\n' \
+    > "$GROOT/bin/cargo"
+chmod +x "$GROOT/bin/cargo"
+printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.7\n' > "$GROOT/bin/cr"
+gs_run() { (cd "$GROOT" && PATH="$GROOT/bin:$PATH" bash tests/green.sh "$1") >/dev/null 2>&1; }
+gs_run stamp; gs_run check
+is "the same cargo and cargo-release: check hits" "0" "$?"
+printf 'cargo 1.97.1\n' > "$GROOT/bin/cv"; gs_run check
+is "a cargo upgrade: check misses" "1" "$?"
+printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.8\n' > "$GROOT/bin/cr"
+gs_run check
+is "a cargo-release upgrade: check misses" "1" "$?"
+unset -f gs_run
 
 echo "== tests/changed.sh: each block reading a file runs when it changes (#672) =="
 # `make test-changed` runs the blocks changed.sh picks for the files green.sh

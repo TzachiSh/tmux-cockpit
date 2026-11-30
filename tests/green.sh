@@ -8,7 +8,7 @@
 #   tests/green.sh files    list the files the stamp covers
 #
 # The stamp is a MANIFEST -- one sha256 per file the tests run against, plus the
-# versions of the three tools the assertions observe. Not a git tree: computing
+# versions of the tools the assertions observe. Not a git tree: computing
 # it is 3 ms against 31 ms for `rev-parse HEAD^{tree}` + `diff HEAD | sha256sum`
 # + `ls-files -o`; it needs no git at all; it covers untracked and unstaged
 # files with no extra step; and it hashes the bytes the tests actually read
@@ -65,8 +65,11 @@ manifest() {
     # shellcheck disable=SC2046  # deliberate word splitting: one path per line
     sha256sum $(tracked) 2>&1
     # A tmux, fzf or git upgrade changes what the suite observes without
-    # changing a byte of this repo, so a green stamp must not survive one.
-    printf 'tool %s\n' "$(tmux -V 2>&1)" "$(fzf --version 2>&1)" "$(git --version 2>&1)"
+    # changing a byte of this repo, so a green stamp must not survive one. So does
+    # a cargo or cargo-release upgrade: the make tui-version block runs both, and
+    # cargo 1.97 turned a row red that 1.88 and 1.92 pass (#1754).
+    printf 'tool %s\n' "$(tmux -V 2>&1)" "$(fzf --version 2>&1)" "$(git --version 2>&1)" \
+        "$(cargo --version 2>&1)" "$(cargo release --version 2>&1)"
 }
 
 case "${1:-check}" in
