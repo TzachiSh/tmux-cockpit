@@ -418,8 +418,9 @@ fn record_written(lock: &File, rev: Revision) -> io::Result<()> {
     lock.sync_data()
 }
 
-/// A `flock` of `how` on `f`, taken with LOCK_NB and retried every 5 ms until `wait` runs out:
-/// a holder that hangs must not hang every other one. A wait that ran out is `WouldBlock`.
+/// A `flock` of `how` (`LOCK_EX` or `LOCK_SH`) on `f`, taken with LOCK_NB and retried every
+/// 5 ms until `wait` runs out: a holder that hangs must not hang every other one. A wait that
+/// ran out is `WouldBlock`. The store's key lock, and the layout saves' folder lock (#1691).
 pub(crate) fn hold(f: File, how: libc::c_int, wait: Duration) -> io::Result<Held> {
     let end = Instant::now() + wait;
     loop {

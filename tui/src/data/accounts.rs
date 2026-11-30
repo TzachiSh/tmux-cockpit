@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 thread_local! {
-    /// Read once, when the board starts, as `@cockpit_agents_glob` is.
+    /// Read once, when the board starts.
     static LISTED: Vec<(String, PathBuf)> = listed();
 }
 

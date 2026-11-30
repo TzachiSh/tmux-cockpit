@@ -32,3 +32,5 @@ pub mod store;
 pub mod ask;
 // one agent session's message to another (#1575), epic #1573
 pub mod msg;
+// the tmux layout's saves (#1691)
+pub mod layout;
