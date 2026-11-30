@@ -1,7 +1,9 @@
 //! The environment a verb reads, once: the state folder's two variables, by the rule of
 //! lib/xdg.sh's `state_home` (#1588). Under Claude Code's env scrub
-//! (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) a hook has no XDG_STATE_HOME, and the folder is HOME's,
-//! as it was for the shell hooks; #1622 changes that.
+//! (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) a hook has no XDG_STATE_HOME of its own. The sub-*
+//! verbs' entry, scripts/agent-state, sets it from the tmux server's global environment first
+//! (lib/hook.sh's `scrub_state`, #1622), so they read the folder the board reads. acct-note's
+//! entry, scripts/agent-context, does not: under the scrub that verb keeps nothing (plan.rs).
 use std::path::PathBuf;
 
 pub struct Env {
