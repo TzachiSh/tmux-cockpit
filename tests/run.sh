@@ -5158,15 +5158,18 @@ is "and exits 0" "0" "$tmrc"
 rm -rf "$TMS"
 
 echo "== tm: layout saves, the restore and the empty-server offer (#1691 task 4) =="
-# A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha. A stub
-# cockpit-tui logs its words, whether COCKPIT_ACTION came and whether CLAUDECODE leaked
-# through, and plays the restore CT_MODE names.
+# A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
+# attached client when TM_ATTACHED is set. A new session logs whether CLAUDECODE reached the
+# server it starts. A stub cockpit-tui answers the bare `layout` probe with its usage (CT_OLD:
+# 0.8.0's, save and list alone), logs its other words and whether COCKPIT_ACTION came, and
+# plays the restore CT_MODE names.
 TMR=$(mktmpd)
 cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
-  new-session)    printf 'NEW %s\n' "$*" >> "$TM_LOG" ;;
+  display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
+  new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG" ;;
   kill-session)   printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
   set-option)     printf 'SET %s\n' "$*" >> "$TM_LOG" ;;
   attach-session|switch-client) printf 'ATTACH %s\n' "$*" >> "$TM_LOG" ;;
@@ -5175,20 +5178,31 @@ exit 0
 STUB
 cat > "$TMR/ct" <<'STUB'
 #!/usr/bin/env bash
-printf 'TUI %s action=%s claudecode=%s\n' "$*" "${COCKPIT_ACTION:+set}" "${CLAUDECODE-unset}" >> "$TM_LOG"
+if [ "$*" = layout ]; then
+  printf 'usage: cockpit-tui layout save\n       cockpit-tui layout list\n' >&2
+  [ -n "${CT_OLD:-}" ] ||
+    printf '       cockpit-tui layout plan <save>|latest\n       cockpit-tui layout restore <save>|latest\n' >&2
+  exit 2
+fi
+printf 'TUI %s action=%s\n' "$*" "${COCKPIT_ACTION:+set}" >> "$TM_LOG"
 case "$1 $2" in
-  'layout list') printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
+  'layout list') [ -n "${CT_NOSAVES:-}" ] ||
+    printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
   'layout restore')
     case ${CT_MODE:-ok} in
       ok)  printf 's:0.0  restored: shell in /a\nrestored 2 of 3 panes, 0 already there or running, 1 failed\n'
            printf 'the save'"'"'s first session "g" is not there: the session to attach to is "s#1"\n'
            printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 3 ;;
       none) printf 'restored 0 of 1 panes, 0 already there or running, 1 failed\n'; exit 4 ;;
+      unnamed) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'; exit 0 ;;
       refused) printf 'cockpit-tui: layout: no save named x\n' >&2; exit 1 ;;
-      badact) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
-              printf 'switch alpha\n' > "$COCKPIT_ACTION"; exit 0 ;;
+      name) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
+            printf 'switch alpha\n' > "$COCKPIT_ACTION"; exit 0 ;;
+      words) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
+             printf 'switch $7 alpha\n' > "$COCKPIT_ACTION"; exit 0 ;;
       hash) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed #[x]\n'
             printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 0 ;;
+      term) kill -TERM "$PPID"; exit 0 ;;
     esac ;;
 esac
 exit 0
@@ -5199,59 +5213,88 @@ tmr() {  # tmr ARGS... -- tm with both stubs, no client, a fresh log; stdout and
     env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" COCKPIT_TUI_BIN="$TMR/ct" \
         TM_LOG="$TMR/log" CLAUDECODE=1 "$DIR/scripts/tm" "$@" </dev/null 2>&1
 }
+tmlog() { sed 's/_restore[0-9]*/_restore#/' "$TMR/log"; }
 out=$(tmr -r); rc=$?
 is "bare tm -r names no save and is refused" \
    "1|cockpit: tm -r takes one save: latest, or a name from tm --saves|" "$rc|$out|$(cat "$TMR/log")"
 out=$(tmr --saves)
 is "tm --saves is the binary's list" \
-   "1795951160000-manual.json	manual	2h	2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)|TUI layout list action= claudecode=1" \
+   "1795951160000-manual.json	manual	2h	2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)|TUI layout list action=" \
    "$out|$(cat "$TMR/log")"
 tmr --save >/dev/null
-is "tm --save is the binary's save" "TUI layout save action= claudecode=1" "$(cat "$TMR/log")"
+is "tm --save is the binary's save" "TUI layout save action=" "$(cat "$TMR/log")"
 tmr -r --dry-run latest >/dev/null
-is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action= claudecode=1" "$(cat "$TMR/log")"
+is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action=" "$(cat "$TMR/log")"
+# cockpit-tui 0.8.0, the release tui-fetch installs, has no layout plan or restore: its usage
+# would be all tm printed.
+out=$(CT_OLD=1 tmr -r latest); rc=$?
+is "a cockpit-tui without layout restore: tm -r says so and runs nothing" \
+   "1|cockpit: tm -r needs cockpit-tui's layout restore, which this one lacks · run make tui|" \
+   "$rc|$out|$(cat "$TMR/log")"
+out=$(CT_OLD=1 tmr -r --dry-run latest); rc=$?
+is "and tm -r --dry-run without layout plan" \
+   "1|cockpit: tm -r --dry-run needs cockpit-tui's layout plan, which this one lacks · run make tui|" \
+   "$rc|$out|$(cat "$TMR/log")"
 
-# With no server: a placeholder starts one and goes before the attach. The client shows the
-# counts line, not the report's last line, and CLAUDECODE stays out of the panes the restore
-# starts.
+# With no server: a placeholder starts one, without CLAUDECODE, as every pane the restore makes
+# takes the server's environment, and goes before the attach. The client shows the counts line,
+# not the report's last line.
 out=$(tmr -r latest); rc=$?
 is "tm -r with no server: placeholder, restore, placeholder gone, attach with the counts line" \
-   "NEW new-session -d -s _restore# -c $TMR
-TUI layout restore latest action=set claudecode=unset
+   "NEW new-session -d -s _restore# claudecode=unset
+TUI layout restore latest action=set
 KILL =_restore#
 SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
-   "$(sed 's/_restore[0-9]*/_restore#/' "$TMR/log")"
+   "$(tmlog)"
 case "$out" in
     *'s:0.0  restored: shell in /a'*'the session to attach to is "s#1"'*) ok "and the report is printed first" ;;
     *) bad "and the report is printed first" "the report" "$out" ;;
 esac
 out=$(TM_SERVER=1 tmr -r latest)
 is "tm -r into a running server starts no placeholder" \
-   "TUI layout restore latest action=set claudecode=unset
+   "TUI layout restore latest action=set
 SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
    "$(cat "$TMR/log")"
+: > "$TMR/log"
+env -u TMUX_PANE TMUX="$TMR/sock,1,3" TM_SERVER=1 TM_ATTACHED=1 HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
+    COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" "$DIR/scripts/tm" -r latest </dev/null >/dev/null 2>&1
+is "inside tmux the client switches, with the same line" \
+   "ATTACH switch-client -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
+   "$(grep '^ATTACH' "$TMR/log")"
 out=$(CT_MODE=none tmr -r latest); rc=$?
-is "a restore that left no session of the save says so, exits its code and attaches nothing" \
-   "4|✕ the restore left no session of the save to attach to|KILL =_restore#" \
-   "$rc|$(printf '%s\n' "$out" | grep '^✕')|$(grep -v '^NEW\|^TUI' "$TMR/log" | sed 's/_restore[0-9]*/_restore#/')"
+is "a restore that named no session says so, exits its code and attaches nothing" \
+   "4|✕ the restore named no session of the save to attach to|KILL =_restore#" \
+   "$rc|$(printf '%s\n' "$out" | grep -v '^restored')|$(grep -v '^NEW\|^TUI' "$TMR/log" | sed 's/_restore[0-9]*/_restore#/')"
+out=$(CT_MODE=unnamed TM_SERVER=1 tmr -r latest); rc=$?
+is "with every pane restored but no session named, tm still exits 1" \
+   "1|✕ the restore named no session of the save to attach to" \
+   "$rc|$(printf '%s\n' "$out" | grep -v '^restored')"
 out=$(CT_MODE=refused tmr -r x); rc=$?
 is "a refused restore exits 1 with the binary's line, the placeholder gone, no attach" \
    "1|cockpit-tui: layout: no save named x|KILL =_restore#" \
    "$rc|$out|$(grep -v '^NEW\|^TUI' "$TMR/log" | sed 's/_restore[0-9]*/_restore#/')"
-out=$(CT_MODE=badact TM_SERVER=1 tmr -r latest); rc=$?
-case "$rc|$out" in
-    "1|"*"cockpit: the restore wrote an action line tm cannot read"*) ok "an action line that is not switch \$N is refused" ;;
-    *) bad "an action line that is not switch \$N is refused" "1 and the refusal" "$rc|$out" ;;
-esac
-is "and attaches nothing" "" "$(grep '^ATTACH' "$TMR/log")"
+out=$(CT_MODE=name TM_SERVER=1 tmr -r latest); rc=$?
+is "a session named, not an id, is refused" \
+   "1|cockpit: the restore named 'alpha', which is not a session id|" \
+   "$rc|$(printf '%s\n' "$out" | grep -v '^restored')|$(grep '^ATTACH' "$TMR/log")"
+out=$(CT_MODE=words TM_SERVER=1 tmr -r latest); rc=$?
+is "an action line of more words is refused" \
+   "1|cockpit: the restore wrote an action line tm cannot read|" \
+   "$rc|$(printf '%s\n' "$out" | grep -v '^restored')|$(grep '^ATTACH' "$TMR/log")"
 # The line waits in an option for a fixed format to show, each # doubled as dmsg sends it, so
 # the draw shows it as written.
 CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
 is "a # in the line after attach is doubled, as dmsg sends it" \
    "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x]" \
    "$(grep '^SET' "$TMR/log")"
+out=$(CT_MODE=term tmr -r latest); rc=$?
+# tm's trap exits 130 for any of the three signals, as the picker's does.
+is "tm ended during the restore still removes the placeholder" \
+   "130|NEW new-session -d -s _restore# claudecode=unset
+TUI layout restore latest action=set
+KILL =_restore#" "$rc|$(tmlog)"
 
 # The offer: only to a person at a terminal, by the save's name; ↵ restores it, n goes on to
 # the name prompt. Without a terminal there is no offer, and a name piped in still names it.
@@ -5259,7 +5302,7 @@ is "a # in the line after attach is doubled, as dmsg sends it" \
 printf 'piped\n' | env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
     COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" "$DIR/scripts/tm" >/dev/null 2>&1
 is "without a terminal there is no offer, and the piped name makes the session" \
-   "NEW new-session -d -P -F #{session_id} -s piped -c $PWD" "$(sed -n 1p "$TMR/log")"
+   "NEW new-session -d -P -F #{session_id} -s piped -c $PWD claudecode=unset" "$(sed -n 1p "$TMR/log")"
 if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
     tmo() {  # tmo ANSWERS -- plain tm at a terminal, the answers typed
         : > "$TMR/log"
@@ -5273,12 +5316,25 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
             ok "with no session, tm offers the newest save by name" ;;
         *) bad "with no session, tm offers the newest save by name" "the offer" "$out" ;;
     esac
-    is "and ↵ restores it" "TUI layout restore 1795951160000-manual.json action=set claudecode=unset" \
+    is "and ↵ restores it" "TUI layout restore 1795951160000-manual.json action=set" \
        "$(grep '^TUI layout restore' "$TMR/log")"
     tmo 'n\nfresh\n' >/dev/null
-    is "n goes on to the name prompt" "NEW new-session -d -P -F #{session_id} -s fresh -c $PWD" \
+    is "n goes on to the name prompt" "NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
        "$(grep '^NEW' "$TMR/log")"
     is "and restores nothing" "" "$(grep '^TUI layout restore' "$TMR/log")"
+    out=$(CT_NOSAVES=1 tmo '\n')
+    case "$out" in
+        *Restore*) bad "with no save there is no offer" "the name prompt" "$out" ;;
+        *'No tmux sessions running.'*) ok "with no save there is no offer" ;;
+        *) bad "with no save there is no offer" "the name prompt" "$out" ;;
+    esac
+    out=$(CT_OLD=1 tmo '\n')
+    case "$out" in
+        *'[Y/n]'*) bad "a cockpit-tui that cannot restore names the save and offers nothing" "no offer" "$out" ;;
+        *'cockpit: 1795951160000-manual.json is saved, but this cockpit-tui cannot restore it · run make tui'*)
+            ok "a cockpit-tui that cannot restore names the save and offers nothing" ;;
+        *) bad "a cockpit-tui that cannot restore names the save and offers nothing" "the note" "$out" ;;
+    esac
 else
     skip_ "tm's offer at a terminal (no util-linux script)"
 fi

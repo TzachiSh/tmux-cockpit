@@ -83,43 +83,73 @@ clean() {
 
 list() { tmux list-sessions -F '#{session_name}' 2>/dev/null; }
 
-# The restore verbs run the binary; without it they refuse.
-need_tui() {  # need_tui WHAT
-  load_tui || die "cockpit: $1 needs cockpit-tui · run make tui, or scripts/tui-fetch"
+# 0 when the binary knows `layout VERB`: its layout usage names it. cockpit-tui 0.8.0, the
+# release tui-fetch installs, knows only save and list.
+layout_knows() {  # layout_knows VERB
+  local u
+  # Read whole, not piped to grep: the usage exits 2, which pipefail would make the answer.
+  u=$("$COCKPIT_TUI_BIN" layout 2>&1 >/dev/null)
+  [[ $u == *"cockpit-tui layout $1 "* ]]
 }
+
+# The layout verbs run the binary; without it, or with one that lacks the verb, they refuse.
+need_tui() {  # need_tui WHAT [LAYOUT_VERB]
+  load_tui || die "cockpit: $1 needs cockpit-tui · run make tui, or scripts/tui-fetch"
+  [ -z "${2:-}" ] || layout_knows "$2" ||
+    die "cockpit: $1 needs cockpit-tui's layout $2, which this one lacks · run make tui"
+}
+
+# The one action line a picker or a restore wrote to FILE, into the caller's verb and arg; no
+# line leaves verb empty, and a line of more words is refused. WHO names the writer.
+act_line() {  # act_line FILE WHO
+  local rest=''
+  verb='' arg=''
+  # 2>/dev/null first: a missing file is no line, and bash reports it before a later redirect.
+  { read -r verb arg rest; } 2>/dev/null < "$1"
+  [ -z "$rest" ] || die "cockpit: $2 wrote an action line tm cannot read"
+}
+
+# A tmux session id, $N, never a name. [0123456789]: in a UTF-8 locale [0-9] also matches
+# other digits (#842).
+is_sid() { [[ ${1:-} =~ ^\$[0123456789]+$ ]]; }
 
 # A restore's counts line, `restored N of M panes, …`. Not always its last line: a note on the
 # session to attach to, or on the report not kept, can follow it.
 counts() { grep -m1 -E '^restored [0123456789]+ of [0123456789]+ panes, ' "$1"; }
 
 # Restores save NAME with the binary, prints its report, then attaches to the session it names
-# (#1691 task 4). With no server, a placeholder session starts one, and goes once the restore is
-# done. The restore's own panes get this process's environment, so CLAUDECODE, which leaks in
-# from an agent's shell, must not reach the Claude Code it starts.
+# (#1691 task 4). With no server, a placeholder session starts one, and goes once the restore
+# is done, or when tm ends first. That start makes the server's environment, which every pane
+# the restore makes takes, so CLAUDECODE, which leaks in from an agent's shell, stays out of it:
+# the Claude Code a pane resumes would take itself for a nested one.
+PH=''
 restore() {  # restore NAME
-  local name=$1 ph='' rc verb='' arg='' rest='' line
-  need_tui "tm -r"
-  if [ -z "$(list)" ]; then
-    ph="_restore$$"
-    tmux new-session -d -s "$ph" -c "${HOME:-/}" 2>/dev/null ||
-      die "cockpit: could not start a tmux server to restore into"
-  fi
+  local name=$1 rc verb arg line
+  need_tui "tm -r" restore
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the restore (own_tmpdir: $own_tmpdir_why)"
-  trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT
-  env -u CLAUDECODE COCKPIT_ACTION="$PICK_DIR/act" "$COCKPIT_TUI_BIN" layout restore "$name" \
-    > "$PICK_DIR/report"; rc=$?
-  [ -z "$ph" ] || tmux kill-session -t "=$ph" 2>/dev/null
+  trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"; [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null' EXIT
+  trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+  if [ -z "$(list)" ]; then
+    env -u CLAUDECODE tmux new-session -d -s "_restore$$" 2>/dev/null ||
+      die "cockpit: could not start a tmux server to restore into"
+    PH="_restore$$"
+  fi
+  COCKPIT_ACTION="$PICK_DIR/act" "$COCKPIT_TUI_BIN" layout restore "$name" > "$PICK_DIR/report"
+  rc=$?
+  [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null
+  PH=''
   cat "$PICK_DIR/report"
   # 1 refused and 2 usage: the binary said why on stderr. 3 part and 4 none still attach.
   case $rc in 0|3|4) ;; *) exit "$rc" ;; esac
-  read -r verb arg rest < "$PICK_DIR/act" 2>/dev/null
+  act_line "$PICK_DIR/act" "the restore"
   if [ -z "$verb" ]; then
-    refuse "the restore left no session of the save to attach to"
-    exit "$rc"
+    # Some panes may be there, but tm has no session to attach to: never a success.
+    refuse "the restore named no session of the save to attach to"
+    exit $((rc ? rc : 1))
   fi
-  [ "$verb" = switch ] && [ -z "$rest" ] && [[ $arg =~ ^\$[0-9]+$ ]] ||
-    die "cockpit: the restore wrote an action line tm cannot read"
+  [ "$verb" = switch ] || die "cockpit: the restore wrote an action tm does not know: $verb"
+  is_sid "$arg" || die "cockpit: the restore named '$arg', which is not a session id"
   line=$(counts "$PICK_DIR/report")
   rm -rf "$PICK_DIR"  # gone before the attach waits (#1397)
   enter "$arg" "$line"
@@ -127,12 +157,17 @@ restore() {  # restore NAME
 
 # With no session running, the newest save, offered by name to a person at a terminal (#1691
 # task 4): ↵ or y restores it, and any other answer goes on to the name prompt. A refused list
-# says why on stderr and offers nothing.
+# says why on stderr and offers nothing. A binary that cannot restore names the save and says
+# so, rather than offering what it cannot do.
 offer() {
   local name age what yn
   [ -t 0 ] && load_tui || return 0
   IFS=$'\t' read -r name _ age what < <("$COCKPIT_TUI_BIN" layout list) || return 0
   [ -n "$name" ] || return 0
+  if ! layout_knows restore; then
+    printf 'cockpit: %s is saved, but this cockpit-tui cannot restore it · run make tui\n' "$name" >&2
+    return 0
+  fi
   read -r -p "Restore $name ($age ago: $what) [Y/n] " yn || return 0
   case $yn in ''|y|Y) restore "$name"; exit ;; esac
 }
@@ -322,7 +357,7 @@ side() { local l=''; IFS= read -r l < "$1" 2>/dev/null; printf '%s' "$l"; }
 # Runs the picker and acts on the one action line it wrote. It never mutates
 # itself. kill and rename run again afterwards, in the same popup.
 pick() {
-  local verb arg rest rc live new typed glyphs d
+  local verb arg rc live new typed glyphs d
   local -a a
   # Global, not local: the EXIT trap runs after this function has returned. Taken only when
   # it is a fresh dir of the user's own, as the trap removes it (#947).
@@ -344,12 +379,10 @@ pick() {
     [ ! -s "$d/err" ] || cat "$d/err" >&2
     if tui_stale "$rc" "$d/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi
     case $rc in 0) ;; 1) return 0 ;; *) die "cockpit: the sessions picker exited $rc · see the lines above" ;; esac
-    verb='' arg='' rest=''
-    read -r verb arg rest < "$d/act" 2>/dev/null
-    [ -z "$rest" ] || die "cockpit: the picker wrote an action line tm cannot read"
+    act_line "$d/act" "the picker"
     case $verb in
       switch)
-        [[ $arg =~ ^\$[0-9]+$ ]] || die "cockpit: the picker named '$arg', which is not a session id"
+        is_sid "$arg" || die "cockpit: the picker named '$arg', which is not a session id"
         rm -rf "$PICK_DIR"; enter "$arg"; return ;;  # gone before an attach waits (#1397)
       new-session)
         [ "$arg" = - ] || die "cockpit: new-session takes '-', not '$arg'"
@@ -385,7 +418,7 @@ case "${1:-}" in
     if [ "${1:-}" = --dry-run ]; then
       shift
       [ $# -eq 1 ] && [ -n "$1" ] || die "cockpit: tm -r --dry-run takes one save: latest, or a name from tm --saves"
-      need_tui "tm -r --dry-run"
+      need_tui "tm -r --dry-run" plan
       exec "$COCKPIT_TUI_BIN" layout plan "$1"
     fi
     [ $# -eq 1 ] && [ -n "$1" ] || die "cockpit: tm -r takes one save: latest, or a name from tm --saves"
