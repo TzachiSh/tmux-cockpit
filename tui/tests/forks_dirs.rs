@@ -25,9 +25,9 @@ fn one_fetch_is_one_tmux_call_and_cockpit_dir_comes_off_it() {
     let wt = format!("{d}/wt");
     let rows = [row("%1", "/main/one", &wt), row("%2", "/main/two", "/no/such/tree")].join("\n");
     std::fs::write(dir.join("rows"), rows + "\n").unwrap();
-    write_exec(
+    fake::stub_tmux(
         &dir.join("bin/tmux"),
-        &format!("#!/bin/sh\necho \"$1\" >> {d}/tmux\ncase \"$1\" in list-panes) cat {d}/rows ;; esac\n"),
+        &format!("echo \"$1\" >> {d}/tmux\ncase \"$1\" in list-panes) cat {d}/rows ;; esac\n"),
     );
     // records the tree each probe ran in: `git -C <dir> ...`
     write_exec(&dir.join("bin/git"), &format!("#!/bin/sh\necho \"$2\" >> {d}/git\nexit 1\n"));

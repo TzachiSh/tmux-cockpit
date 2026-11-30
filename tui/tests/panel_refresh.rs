@@ -53,11 +53,11 @@ impl Rig {
         }
         // each call logged; the pane is a bash in the scratch dir showing NEW
         let tmux = format!(
-            "#!/bin/sh\necho \"$1\" >> '{q}/calls'\ncase \"$1 $*\" in\n\
+            "echo \"$1\" >> '{q}/calls'\ncase \"$1 $*\" in\n\
              display*window_name*) printf 'w\\tbash\\t%s\\n' '{q}' ;;\n\
              capture-pane*) printf '%s\\n' '{NEW}' ;;\n*) exit 1 ;;\nesac\n"
         );
-        fake::write_exec(&d.join("tmux"), &tmux);
+        fake::stub_tmux(&d.join("tmux"), &tmux);
         Rig { d, old, held }
     }
 
@@ -161,7 +161,7 @@ fn every_call_of_a_live_panel_reads_the_screen_again() {
 fn a_live_panel_whose_pane_is_gone_sends_nothing() {
     let r = Rig::new("gone");
     let q = r.d.display().to_string();
-    fake::write_exec(&r.d.join("tmux"), &format!("#!/bin/sh\necho \"$1\" >> '{q}/calls'\nexit 1\n"));
+    fake::stub_tmux(&r.d.join("tmux"), &format!("echo \"$1\" >> '{q}/calls'\nexit 1\n"));
     let call = r.call();
     let mut a = app(&r.d, true);
     a.key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
