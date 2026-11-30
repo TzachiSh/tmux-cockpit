@@ -15912,8 +15912,9 @@ is "a lib edit runs every block that runs its sourcer (sourcer<lib missed) (#734
 # and no file naming pane.sh (#734).
 chg_set() { chg_pick "$1" | tr , '\n' | sort -u; }
 # A file reaches pane.sh by naming it, or by naming a lib that reaches it at any depth, as
-# changed.sh follows sources (#748): tmux-open-path only through workdir.sh (#1345), and
-# agent-poll only through cmdname.sh, which sources workdir.sh. The libs grow to a fixed point.
+# changed.sh's lib_users follows names (#748): tmux-open-path only through workdir.sh (#1345),
+# and agent-poll only through cmdname.sh, whose comment names workdir.sh. The libs grow to a
+# fixed point.
 chg_pat=(-e pane.sh) chg_was=()
 while [ "${chg_pat[*]}" != "${chg_was[*]}" ]; do
     chg_was=("${chg_pat[@]}") chg_pat=(-e pane.sh)

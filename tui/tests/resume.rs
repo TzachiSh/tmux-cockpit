@@ -159,3 +159,21 @@ fn command_prints_the_resume_of_a_session_id_and_refuses_anything_else() {
         assert_eq!(run(args), (Some(2), String::new(), usage.to_string()), "{args:?}");
     }
 }
+
+/// A stdout that takes no write, `/dev/full`: the line is not printed, so the exit is 1 and
+/// stderr names why. A closed stdout would not do, as Rust's stdout takes EBADF as written.
+#[test]
+fn command_says_when_it_cannot_print() {
+    let Ok(full) = std::fs::OpenOptions::new().write(true).open("/dev/full") else {
+        eprintln!("SKIP: no /dev/full");
+        return;
+    };
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["resume", "command", ID])
+        .stdout(full)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let why = text(&out.stderr);
+    assert!(why.starts_with("cockpit-tui: resume: cannot print: "), "{why}");
+}
