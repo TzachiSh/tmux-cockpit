@@ -2710,8 +2710,9 @@ panel with the reason in a warn note.
 - `cockpit-tui accounts menu %N <client>` shows `accounts`'s lines as a `display-menu` on
   `<client>`, over pane `%N`, each after a space (tmux draws an item that starts with `-` dim
   and runs nothing for it), keyed `1` to `9`. Each row runs `accounts start <name> %N` through
-  `run-shell -b`, with the binary's path from `@cockpit_tui_cmd`, which the plugin sets at load.
-  tmux shows the menu and answers at once.
+  `run-shell -b -E`, with the binary's path from `@cockpit_tui_cmd`, which the plugin sets at
+  load, so a start that fails shows its reason as well as its exit status. tmux shows the menu
+  and answers at once.
 - `cockpit-tui accounts start <name> %N` opens a window after `%N`'s window, in the folder `%N`
   works in by the board's rule (`data::pane_work`, the panel's too), running `claude`, or
   `COCKPIT_CLAUDE` when set, through `env`: with `CLAUDE_CONFIG_DIR` set to the account's dir,

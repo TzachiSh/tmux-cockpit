@@ -389,7 +389,7 @@ fn accounts_menu_shows_each_accounts_line_on_the_client_over_the_pane() {
     let f = fixture("acct-menu");
     let mut env = start_rig(&f);
     assert_eq!(accounts_on(&["menu", "%5", "/dev/pts/9"], &env), (Some(0), String::new()));
-    let row = |n: &str, k: &str, line: &str| format!(" {line}\n{k}\nrun-shell -b \"##{{@cockpit_tui_cmd}} accounts start {n} %5\"\n");
+    let row = |n: &str, k: &str, line: &str| format!(" {line}\n{k}\nrun-shell -b -E \"##{{@cockpit_tui_cmd}} accounts start {n} %5\"\n");
     let want = "display-menu\n-c\n/dev/pts/9\n-t\n%5\n-T\n#[align=centre] start claude as \n-x\nC\n-y\nC\n".to_string()
         + &row("p1", "1", "p1  no reading")
         + &row("p2", "2", "p2  no reading");

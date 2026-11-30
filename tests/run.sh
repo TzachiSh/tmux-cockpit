@@ -19827,6 +19827,24 @@ if loaded_on "$AK" "prefix y opens a menu of the listed accounts, each with its 
                "@cockpit_accounts refused ... returned 1" \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
+    # A row whose start fails says why: p2 leaves the list while the menu is open, so the picked
+    # row's `accounts start p2` finds no such account, and run-shell shows that reason with its
+    # exit 1.
+    "$TMUX_REAL" -L "$AKO" send-keys -t o q
+    "$TMUX_REAL" -L "$AK" set-option -g @cockpit_accounts "p1=$akd/.claude-3 p2=$akd/.claude-2's" \
+        >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*p2*no reading*'
+    "$TMUX_REAL" -L "$AK" set-option -g @cockpit_accounts "p1=$akd/.claude-3" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AKO" send-keys -t o 2
+    until_cap "$AKO" o '*not in @cockpit_accounts*returned 1*'
+    case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
+        *'"p2" is not in @cockpit_accounts'*"returned 1"*)
+            ok "a picked row whose start fails says why (#1724)" ;;
+        *) bad "a picked row whose start fails says why (#1724)" \
+               '"p2" is not in @cockpit_accounts ... returned 1' \
+               "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
+    esac
 fi
 "$TMUX_REAL" -L "$AKO" kill-server >/dev/null 2>&1
 # The key carries its note, a reload that turns it off gives it back, and with no account
