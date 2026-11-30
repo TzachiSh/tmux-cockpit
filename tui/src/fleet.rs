@@ -195,7 +195,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// [`account_lines`] says it. `accounts menu %N <client>` shows those lines as a menu on the
 /// client, and `accounts start <name> %N` opens the account's window (#1724). Exit 1, the reason on
 /// stderr, when the option lists no account, is refused or cannot be read, when there is no state
-/// folder, or when tmux shows no menu or opens no window, and 2 for any other arguments.
+/// folder, when the claude path holds `=`, or when tmux refuses the menu or the window, and 2 for
+/// any other arguments.
 pub fn accounts_main(args: &[String]) -> i32 {
     let ok_client = |c: &str| !c.is_empty() && !c.chars().any(char::is_control);
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
@@ -281,8 +282,13 @@ pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3
 /// the folder the pane works in ([`pane_work`](crate::data::pane_work)). The account whose dir is
 /// Claude Code's default, `~/.claude`, runs with `CLAUDE_CONFIG_DIR` unset, as the board names
 /// that account for a pane whose hooks saw none: set, Claude Code would look for its global config
-/// in that dir and not in home.
+/// in that dir and not in home. A claude path that holds `=` is refused, since `env` reads such a
+/// word before its command as a setting and would run no claude.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
+    let claude = crate::panel::request::claude_path();
+    if claude.contains('=') {
+        return Err(format!("COCKPIT_CLAUDE {claude:?} holds =, which env reads as a setting"));
+    }
     let listed = crate::data::accounts::read()?;
     let (_, dir) = listed
         .iter()
@@ -298,7 +304,7 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
         .filter(|(w, _)| w.starts_with('@'))
         .ok_or_else(|| format!("{pane} is not there"))?;
     let work = crate::data::pane_work(pane, cwd).0;
-    let args = start_args(win, &work.dir, set, &crate::panel::request::claude_path());
+    let args = start_args(win, &work.dir, set, &claude);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     crate::data::tmux_write(&args)
         .map(drop)

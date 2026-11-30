@@ -2717,9 +2717,9 @@ panel with the reason in a warn note.
   `COCKPIT_CLAUDE` when set, through `env`: with `CLAUDE_CONFIG_DIR` set to the account's dir,
   or unset for the account whose dir is Claude Code's default `~/.claude`.
 - Both exit 1, the reason on stderr, when the account list cannot be had, when the name is not
-  listed or the pane is not there, or when tmux refuses the menu or the window, and 2 for
-  arguments that are not one of the three forms. `accounts` with an argument now says the usage
-  instead of "takes no argument".
+  listed, the pane is not there or `COCKPIT_CLAUDE` holds `=`, which `env` would read as a
+  setting, or when tmux refuses the menu or the window, and 2 for arguments that are not one of
+  the three forms. `accounts` with an argument now says the usage instead of "takes no argument".
 - The plugin's `prefix y` runs `accounts menu` with `run-shell -b -E`, so the binary's stderr
   and any exit but 0 reach the user, and an exit 2 also shows the stale message, from
   `@cockpit_tui_stale`.
