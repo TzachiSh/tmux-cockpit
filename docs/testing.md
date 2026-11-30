@@ -552,6 +552,13 @@ which says a missing tmux is a failure and not a skip (the tests read it once
 #471's test-side change lands). The hosted image has no `xterm-ghostty` terminfo,
 so the two phone-pty rows skip there; the suite's final line counts them.
 
+The `make tui-version` block runs the pinned cargo-release (docs/releasing.md) on a copy
+of `tui/`. Both shell-suite workflows put it on PATH through
+`.github/actions/cargo-release`, which also fetches every crate `tui/Cargo.lock` names, so
+the block's cargo runs offline. They name `CARGO_HOME` and `RUSTUP_HOME` too: the suite's
+HOME is its own, and under it rustup finds no toolchain. A run with either home unset, or
+with no cargo-release on PATH, skips the block (one SKIP).
+
 A third workflow, `shell-suite-tmux-master`, runs the same `J=4 make test-par`
 on tmux built from tmux's master branch (next-3.9), on ubuntu-24.04 only. On
 that tmux a popup is a pane and the session's active one (#494), which 3.8
