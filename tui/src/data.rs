@@ -39,7 +39,22 @@ pub(crate) fn claude_config_dir() -> Option<std::path::PathBuf> {
 /// Claude Code's default config dir, `~/.claude`: the board's own when [`claude_config_dir`] is
 /// `None`, and that of a pane whose hooks saw no `CLAUDE_CONFIG_DIR` (#1601).
 pub(crate) fn default_config_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{}/.claude", std::env::var("HOME").unwrap_or_default()))
+    config_dir_in(&std::env::var("HOME").unwrap_or_default())
+}
+
+/// Claude Code's default config dir under the home folder `home`: `<home>/.claude`.
+pub(crate) fn config_dir_in(home: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("{home}/.claude"))
+}
+
+/// The config dir of the account a pane's `@cockpit_cfg` names: the value itself, or for an
+/// empty one Claude Code's default under `home`; `None` when that needs a home and there is none.
+pub(crate) fn account_dir(cfg: &str, home: Option<&str>) -> Option<std::path::PathBuf> {
+    if cfg.is_empty() {
+        home.map(config_dir_in)
+    } else {
+        Some(std::path::PathBuf::from(cfg))
+    }
 }
 
 pub fn tmux_argv() -> Vec<String> {
@@ -65,11 +80,27 @@ fn split_tmux_argv(value: Option<&str>) -> Vec<String> {
 /// A blank COCKPIT_TMUX names no program, so it is a spawn failure too, and
 /// so is a call `refuses` turns down.
 pub fn tmux(args: &[&str]) -> Option<String> {
+    tmux_said(args).ok()
+}
+
+/// [`tmux`] with tmux's own words when it fails: its stderr, trimmed, for a call that ran and
+/// exited non-zero; "tmux is not reachable" when nothing ran (a spawn failure, a blank
+/// COCKPIT_TMUX, a call [`refuses`] turns down).
+pub(crate) fn tmux_said(args: &[&str]) -> Result<String, String> {
     let argv = tmux_argv();
     if refuses(&argv) {
-        return None;
+        return Err(UNREACHABLE.into());
     }
     tmux_on(&argv, args)
+}
+
+pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
+
+/// Whether tmux's words say no server runs on the socket: `no server running on <socket>`
+/// when its folder is there, `error connecting to <socket> (No such file or directory)` when
+/// it is not, as after a reboot cleared /tmp (tmux next-3.9). Any other failure is not this.
+pub(crate) fn no_server(said: &str) -> bool {
+    said.starts_with("no server running on ") || (said.starts_with("error connecting to ") && said.ends_with("(No such file or directory)"))
 }
 
 /// Whether a tmux on `argv` is refused here (`reaches_callers_tmux`), for every
@@ -115,9 +146,22 @@ fn reaches_callers_tmux(argv: &[String]) -> bool {
 }
 
 /// `tmux` on a given argv: the program is `c[0]`, so an empty argv spawns nothing.
-fn tmux_on(c: &[String], args: &[&str]) -> Option<String> {
-    let out = Command::new(c.first()?).args(&c[1..]).args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+fn tmux_on(c: &[String], args: &[&str]) -> Result<String, String> {
+    let Some(prog) = c.first() else { return Err(UNREACHABLE.into()) };
+    let out = Command::new(prog)
+        .args(&c[1..])
+        .args(args)
+        .output()
+        .map_err(|_| UNREACHABLE.to_string())?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(match out.status.code() {
+        _ if !said.is_empty() => said,
+        Some(code) => format!("tmux exited {code}"),
+        None => "tmux was killed by a signal".into(),
+    })
 }
 
 pub fn readonly() -> bool {
@@ -2320,8 +2364,8 @@ mod tests {
     /// runs `echo`, not tmux, so it needs no tmux installed and reaches no server.
     #[test]
     fn tmux_on_an_empty_argv_spawns_nothing() {
-        assert_eq!(tmux_on(&[], &["-V"]), None);
-        assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Some("-V\n"));
+        assert_eq!(tmux_on(&[], &["-V"]), Err("tmux is not reachable".into()));
+        assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Ok("-V\n"));
     }
 
     /// Pins the limit docs/tui.md's COCKPIT_TMUX row states (#757 row 20).
@@ -2421,5 +2465,34 @@ mod tests {
         let (panes, left_out) = layout_rows(&[good.as_str(), &split, &shifted].join("\n"));
         assert_eq!((panes.len(), left_out), (1, 2));
         assert_eq!(layout_rows(""), (vec![], 0));
+    }
+
+    #[test]
+    fn a_failed_call_keeps_tmuxs_words() {
+        let sh = |script: &str| ["sh".to_string(), "-c".to_string(), script.to_string(), "sh".to_string()];
+        let said = tmux_on(&sh("echo 'no server running on /t/s' >&2; exit 1"), &[]);
+        assert_eq!(said, Err("no server running on /t/s".into()));
+        assert_eq!(tmux_on(&sh("exit 3"), &[]), Err("tmux exited 3".into()));
+        assert_eq!(
+            tmux_on(&["/nonexistent/tmux".to_string()], &[]),
+            Err("tmux is not reachable".into())
+        );
+    }
+
+    #[test]
+    fn no_server_is_tmuxs_two_ways_of_saying_none() {
+        assert!(no_server("no server running on /tmp/tmux-1000/default"));
+        assert!(no_server("error connecting to /tmp/tmux-1000/default (No such file or directory)"));
+        assert!(!no_server("error connecting to /tmp/tmux-1000/default (Permission denied)"));
+        assert!(!no_server("tmux is not reachable"));
+        assert!(!no_server(""));
+    }
+
+    /// An empty `@cockpit_cfg` is the default account, found only under a home.
+    #[test]
+    fn an_account_dir_is_the_value_or_the_default_under_home() {
+        assert_eq!(account_dir("/h/.claude-work", None), Some("/h/.claude-work".into()));
+        assert_eq!(account_dir("", Some("/h")), Some("/h/.claude".into()));
+        assert_eq!(account_dir("", None), None);
     }
 }

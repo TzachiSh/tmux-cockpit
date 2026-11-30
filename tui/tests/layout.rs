@@ -1,4 +1,4 @@
-//! `cockpit-tui layout save|list` (#1691) on a real tmux, a private `-L` server, never the
+//! `cockpit-tui layout save|list|plan` (#1691) on a real tmux, a private `-L` server, never the
 //! user's: the binary reads the server through `COCKPIT_TMUX` and writes under its own
 //! `XDG_STATE_HOME`.
 mod fake;
@@ -210,4 +210,37 @@ fn with_the_agent_list_unread_the_save_is_refused() {
     let why = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
     assert_eq!(text(&out.stderr), format!("cockpit-tui: layout: {why}\n"));
     assert_eq!(r.saves(), Vec::<PathBuf>::new());
+}
+
+/// A save's plan against the live server: a window killed since the save is restored, the one
+/// still there is called so; with no server the plan is refused.
+#[test]
+fn plan_previews_a_save_against_the_live_server() {
+    let Some(r) = Rig::start("plan") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a = r.dir.join("a").display().to_string();
+    r.tmux(&["new-window", "-d", "-t", "alpha:1", "-c", &a, "sleep 300"]);
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    r.tmux(&["kill-window", "-t", "alpha:1"]);
+    let out = r.layout(&["plan", "latest"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "alpha:0.0  already there\nalpha:1.0  restore: shell in {a}\n\
+             restore 1 of 2 panes, 1 already there or running, 0 fail\n"
+        )
+    );
+    let none = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "plan", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}-none", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    assert_eq!(none.status.code(), Some(1));
+    assert_eq!(text(&none.stderr), "cockpit-tui: layout: no tmux server running\n");
 }

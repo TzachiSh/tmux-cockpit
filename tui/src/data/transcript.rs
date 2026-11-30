@@ -87,6 +87,12 @@ pub(crate) fn slug_path(sid: &str, cwd: &str) -> Option<PathBuf> {
     slug_in(&projects_dir(), sid, cwd)
 }
 
+/// [`slug_path`] under the config dir `cfg`, an account's: where a restore looks for the
+/// transcript `claude --resume` will read (#1691).
+pub(crate) fn transcript_in(cfg: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
+    slug_in(&projects_of(cfg), sid, cwd)
+}
+
 fn slug_in(dir: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
     // Per byte, not per char: a two-byte glyph in the cwd becomes two dashes.
     let slug: String = cwd
