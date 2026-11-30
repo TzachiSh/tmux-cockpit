@@ -72,7 +72,8 @@ too (#1287).
 `install.sh --check` is the doctor. It writes nothing and fixes nothing: one
 row per thing that can be wrong (tmux, cockpit-tui, jq, revdiff, `$PATH` order, the
 config, CRLF line endings in a plugin checkout, the hooks, the cockpit-events mod, the
-`Stop` reconcile of the subagent log, truecolor, the popup border),
+`Stop` reconcile of the subagent log, truecolor, the popup border, tmux-resurrect and
+tmux-continuum options),
 the fix beside it, and the exit is the worst row, 0 ok or skipped, 1 warnings, 2 something
 is broken. Rows it cannot answer from where you ran it, such as truecolor outside tmux,
 come out `skip` and count as 0. `bootstrap.sh --check` runs the same thing.
@@ -84,6 +85,11 @@ Cockpit's own folder is a fail, any other plugin a warn. The fix column gives th
 <folder> ... checkout-index -f -a` that restores the files from git, and says it overwrites
 edits to tracked files.
 Neither script runs it: `bootstrap.sh` only notes each such folder and points here (#188).
+
+The `resurrect` row warns while the server has `@continuum-restore on` or any `@resurrect-*`
+option, and names them. Continuum restores resurrect's save as a server starts, before `tm -r`
+can restore cockpit's own layout save, which then finds those windows already there (#1691).
+With no server it is `skip`. `tm -r` prints the same warning before it restores.
 
 `bootstrap.sh` fetches the pinned revdiff into `${XDG_BIN_HOME:-~/.local/bin}`
 when none at the pinned version is on `PATH`, sha256 verified, with no sudo.

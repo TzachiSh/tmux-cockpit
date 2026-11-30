@@ -5168,6 +5168,7 @@ cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
+  show-options)   [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
   display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
   new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG" ;;
   kill-session)   printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
@@ -5290,6 +5291,19 @@ CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
 is "a # in the line after attach is doubled, as dmsg sends it" \
    "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x]" \
    "$(grep '^SET' "$TMR/log")"
+# tmux-resurrect and tmux-continuum on the server: continuum restores its own save first, and
+# the restore then finds those windows already there. tm says so before it restores.
+out=$(TM_OPTS='@continuum-restore on\n@resurrect-dir "~/r"\n@other x\n' TM_SERVER=1 tmr -r latest)
+case "$out" in
+    *'cockpit: @continuum-restore @resurrect-dir set: continuum may restore its own save first'*'s:0.0  restored'*)
+        ok "continuum's restore and a @resurrect-* option on the server: tm -r warns first" ;;
+    *) bad "continuum's restore and a @resurrect-* option on the server: tm -r warns first" "the warning" "$out" ;;
+esac
+out=$(TM_OPTS='@continuum-restore off\n@other x\n' TM_SERVER=1 tmr -r latest)
+case "$out" in
+    *'continuum may restore'*) bad "with continuum's restore off and no @resurrect-* option, no warning" "none" "$out" ;;
+    *) ok "with continuum's restore off and no @resurrect-* option, no warning" ;;
+esac
 # tmux skips the rest of a chain whose attach fails, the option's unset with it.
 TM_ATTACH_FAILS=1 TM_SERVER=1 tmr -r latest >/dev/null; rc=$?
 is "an attach that fails leaves no line waiting in the option, and exits non-zero" \
@@ -5964,12 +5978,33 @@ is "merged hooks are an ok row"             "1" "$(dcrow "$dcout" "ok hooks")"
 # failed in CI over a missing client would be ignored everywhere else.
 is "no client means truecolor skips"        "1" "$(dcrow "$dcout" "skip truecolor")"
 is "no server means popup-border skips"     "1" "$(dcrow "$dcout" "skip popup-border")"
+is "no server means resurrect skips"        "1" "$(dcrow "$dcout" "skip resurrect")"
 is "the suite's cockpit-tui is an ok row"   "1" "$(dcrow "$dcout" "ok cockpit-tui")"
 dctv=$(tmux -V 2>/dev/null); dctv=${dctv#tmux }
 if ! vnum_ge "$dctv" 3.8; then
     skip_ "install.sh --check exits 0 on a wired box (this tmux is below 3.8)"
 else
     is "and the whole run exits 0"          "0" "$dcrc"
+fi
+# A server with continuum's restore on and a @resurrect-* option: the row warns and names
+# them. With the restore off and no @resurrect-* option it is ok (#1691).
+DCSP="$DC/tmuxtmp/tmux-$(id -u)/$SUITE_SOCK"; SOCKP="$SOCKP$DCSP"$'\n'
+if TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-session -d -s dc \
+       -c "$DC" 'sleep 300' 2>/dev/null; then
+    "$TMUX_REAL" -S "$DCSP" set -g @continuum-restore on
+    "$TMUX_REAL" -S "$DCSP" set -g @resurrect-dir "$DC/r"
+    dcout=$(dc "$DCP")
+    is "continuum's restore on and a @resurrect-* option warn, by name" "1|1" \
+       "$(dcrow "$dcout" "warn resurrect")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] resurrect +@continuum-restore @resurrect-dir ')"
+    "$TMUX_REAL" -S "$DCSP" set -gu @resurrect-dir
+    "$TMUX_REAL" -S "$DCSP" set -g @continuum-restore off
+    dcout=$(dc "$DCP")
+    is "with the restore off and no @resurrect-* option the row is ok" "1" \
+       "$(dcrow "$dcout" "ok resurrect")"
+    kill_sock "$DCSP"
+else
+    bad "a server for the resurrect row starts" "a server" "none"
 fi
 # Required since #199: missing or below TUI_MIN fails the doctor, not warns.
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP"); dcrc=$?

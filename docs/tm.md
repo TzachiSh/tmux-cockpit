@@ -69,6 +69,10 @@ failed`, until a key. A restore that named no session says so with a `✕`, and 
 the restore's code (4: every pane to restore failed), or 1 when that was 0. A refused restore
 exits 1 with the binary's line.
 
+While the server has `@continuum-restore on` or a `@resurrect-*` option, `tm -r` says so first:
+continuum restores its own save as a server starts, and the restore then finds those windows
+already there. `install.sh --check` has the same as its `resurrect` row.
+
 With no tmux server, `tm` starts one with a placeholder session, `_restore<pid>`, and removes it
 once the restore is done, or when `tm` ends first. That start sets the server's environment,
 which every pane the restore makes takes, so `CLAUDECODE` is left out of it: a shell inside an

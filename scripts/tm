@@ -38,6 +38,8 @@ case $tm_d in */*) tm_d=${tm_d%/*} ;; *) tm_d=. ;; esac
 . "$tm_d/lib/fmt.sh" || die "cockpit: tm could not load lib/fmt.sh"
 # shellcheck source=lib/tmpdir.sh
 . "$tm_d/lib/tmpdir.sh" || die "cockpit: tm could not load lib/tmpdir.sh"
+# shellcheck source=lib/resurrect.sh
+. "$tm_d/lib/resurrect.sh" || die "cockpit: tm could not load lib/resurrect.sh"
 
 # \037 between fields: tab is IFS whitespace and a run of empty fields would
 # collapse.
@@ -135,6 +137,7 @@ restore() {  # restore NAME
       die "cockpit: could not start a tmux server to restore into"
     PH="_restore$$"
   fi
+  resurrect_warn
   COCKPIT_ACTION="$PICK_DIR/act" "$COCKPIT_TUI_BIN" layout restore "$name" > "$PICK_DIR/report"
   rc=$?
   [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null
@@ -153,6 +156,15 @@ restore() {  # restore NAME
   line=$(counts "$PICK_DIR/report")
   rm -rf "$PICK_DIR"  # gone before the attach waits (#1397)
   enter "$arg" "$line"
+}
+
+# Says so when tmux-resurrect or tmux-continuum is set on the server the restore goes into:
+# continuum restores its own save as a server starts, and this restore then finds those
+# windows already there (#1691).
+resurrect_warn() {
+  local ro
+  ro=$(resurrect_opts) && [ -n "$ro" ] || return 0
+  printf 'cockpit: %s set: continuum may restore its own save first, and this restore then finds those windows already there · take tmux-resurrect and tmux-continuum out of your tmux.conf\n' "$ro" >&2
 }
 
 # With no session running, the newest save, offered by name to a person at a terminal (#1691
