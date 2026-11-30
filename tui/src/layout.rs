@@ -3,6 +3,8 @@
 //! layout, and each pane's folder, name and what it runs when that is Claude Code (its session
 //! id and account) or ssh (its argv). docs/tui.md, "Layout saves".
 use crate::data::{LayoutPane, Runs};
+
+mod restore;
 use crate::store::{Held, create_file, euid, hold, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::{DirBuilder, File};
@@ -407,7 +409,7 @@ mod tests {
         }
     }
 
-    fn pane(session: &str, window: u32, pane: u32, cwd: &str, runs: Runs) -> LayoutPane {
+    pub(super) fn pane(session: &str, window: u32, pane: u32, cwd: &str, runs: Runs) -> LayoutPane {
         LayoutPane {
             session: session.into(),
             window,
@@ -422,7 +424,7 @@ mod tests {
             role: String::new(),
         }
     }
-    fn shell(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
+    pub(super) fn shell(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
         pane(s, w, p, cwd, Runs::Other)
     }
     const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
