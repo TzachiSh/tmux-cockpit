@@ -2668,6 +2668,26 @@ panel with the reason in a warn note.
   `TUI_STALE_MSG`.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for each account's reading (#1603, for #61)
+
+- The hook ABI is 3, from 2. `cockpit-tui hook --abi 3 acct-note` reads one line on stdin,
+  `<pane> <reading>`: a pane id and the reading `scripts/agent-context` wrote to that pane's
+  `@panestate_rl`. It keeps the reading whole, and a newline, in `accounts/<name>` under the
+  state folder's `tmux-cockpit/`, for the account the board names for that pane (#1601). A pane
+  id not `%<n>`, a reading the board would not draw, or a pane with no listed account, the
+  scrub's `?` included, keeps nothing. It exits 0 and prints nothing, as the `sub-*` verbs do.
+- `scripts/agent-context` runs it through `hook_run` when the reading it writes differs from
+  the one it found, so at most once a minute per pane, as the reading's stamp moves. Its one tmux
+  call prints the reading it found first.
+- `cockpit-tui accounts` prints one line per account in `@cockpit_accounts`, in its order: the
+  name, padded to the longest, then `closed 2h10m` while the account is closed, then its reading
+  as a tile draws it. An account with no reading says `no reading`, and one whose windows have
+  all reset since says `reset since its reading`. It exits 1, the reason on stderr, when the
+  option lists no account or is refused, and 2 for an argument.
+- An account is closed while a window of its newest reading reads 100% and that window's reset,
+  plus 60 s (`data::accounts::GRACE`), is still ahead.
+- `--json` and `--rows` are unchanged.
+
 ### Contract changes for pane names (#1408, for #61)
 
 - `cockpit-tui pane <name>` prints the id of the one pane whose own `@cockpit_role`
