@@ -315,17 +315,13 @@ fn judge_one(claude: &str, model: &str, i: &Input, system: &Path, cwd: &Path) ->
     }
 }
 
-/// One judge call of `model` on `input`, with `system` as its system prompt, in
-/// `cwd`, made and removed here: the answer's text and the call's cost. Its errors
-/// name what went wrong and never carry the judge's answer or its stderr, either of
-/// which may quote the input.
-pub fn ask_quiet(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> (Result<String, String>, Option<f64>) {
+/// One judge call with `args` on `input`, in `cwd`, made and removed here. Its
+/// errors never carry the judge's stderr, which may quote the input.
+fn call_quiet(claude: &str, args: Vec<OsString>, input: &str, cwd: &Path) -> Result<std::process::Output, String> {
     use std::io::Write;
     use std::process::Stdio;
-    if let Err(e) = std::fs::create_dir(cwd) {
-        return (Err(format!("{}: {e}", cwd.display())), None);
-    }
-    let mut c = claude_command(claude.as_ref(), argv(model, system), true);
+    std::fs::create_dir(cwd).map_err(|e| format!("{}: {e}", cwd.display()))?;
+    let mut c = claude_command(claude.as_ref(), args, true);
     // stderr is dropped: a claude may echo its input there
     c.current_dir(cwd)
         .stdin(Stdio::piped())
@@ -337,15 +333,78 @@ pub fn ask_quiet(claude: &str, model: &str, input: &str, system: &Path, cwd: &Pa
         ch.wait_with_output()
     });
     let _ = std::fs::remove_dir_all(cwd);
-    let o = match child {
+    child.map_err(|e| format!("{claude}: {e}"))
+}
+
+/// One judge call of `model` on `input`, with `system` as its system prompt, in
+/// `cwd`, made and removed here: the answer's text and the call's cost. Its errors
+/// name what went wrong and never carry the judge's answer or its stderr, either of
+/// which may quote the input.
+pub fn ask_quiet(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> (Result<String, String>, Option<f64>) {
+    let o = match call_quiet(claude, argv(model, system), input, cwd) {
         Ok(o) => o,
-        Err(e) => return (Err(format!("{claude}: {e}")), None),
+        Err(e) => return (Err(e), None),
     };
     match unwrap_json(&String::from_utf8_lossy(&o.stdout)) {
         Ok((answer, u)) if o.status.success() => (Ok(answer), u.cost_usd),
         Ok((_, u)) => (Err(format!("claude {}", o.status)), u.cost_usd),
         Err(_) => (Err("an error result".into()), None),
     }
+}
+
+/// The schema a yes or no judge answers through, `--json-schema`: claude checks
+/// the answer against it and asks again on a mismatch, and puts it in the
+/// result's `structured_output`.
+pub const YES_NO_SCHEMA: &str =
+    r#"{"type":"object","properties":{"answer":{"enum":["yes","no"]}},"required":["answer"],"additionalProperties":false}"#;
+
+/// The hash a yes or no judge files its verdicts under: its question and
+/// [`YES_NO_SCHEMA`], so a change to either asks again.
+pub fn yes_no_hash(question: &str) -> String {
+    format!("{:016x}", fnv(&format!("{question}\n{YES_NO_SCHEMA}")))
+}
+
+/// A yes or no judge's verdict as a word, the way its schema's answer and its
+/// cache file spell it.
+pub fn verdict_word(word: &str) -> Option<bool> {
+    match word {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// One yes or no judge call, made as [`ask_quiet`]'s with [`YES_NO_SCHEMA`]
+/// added: the verdict and the call's cost.
+pub fn ask_yes_no(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> (Result<bool, String>, Option<f64>) {
+    let mut args = argv(model, system);
+    args.extend(["--json-schema".into(), YES_NO_SCHEMA.into()]);
+    let o = match call_quiet(claude, args, input, cwd) {
+        Ok(o) => o,
+        Err(e) => return (Err(e), None),
+    };
+    match yes_no(&String::from_utf8_lossy(&o.stdout)) {
+        (Ok(_), usd) if !o.status.success() => (Err(format!("claude {}", o.status)), usd),
+        v => v,
+    }
+}
+
+/// The verdict in a yes or no judge call's json: `structured_output.answer`
+/// alone, `yes` or `no` as the schema spells them. The reply's text is never
+/// read, and no reason quotes it, since it may quote the input.
+pub fn yes_no(out: &str) -> (Result<bool, String>, Option<f64>) {
+    let Some(Some(v)) = super::result_event(out) else {
+        return (Err(super::NOT_CLAUDE_JSON.into()), None);
+    };
+    let usd = super::usage_of(&v).cost_usd;
+    if v["subtype"] == "error_max_structured_output_retries" {
+        return (Err("no answer that fits the schema after its retries".into()), usd);
+    }
+    if v["is_error"] == true {
+        return (Err("an error result".into()), usd);
+    }
+    let answer = v["structured_output"]["answer"].as_str().and_then(verdict_word);
+    (answer.ok_or_else(|| "no structured answer".to_string()), usd)
 }
 
 /// One owner-labelled reply, from a calibration file.
@@ -872,6 +931,43 @@ mod tests {
         assert_eq!(at("--system-prompt-file"), Some("/r/rubric.txt".into()));
         assert_eq!(a[0], "-p");
         assert_eq!(at("--max-budget-usd"), Some(BUDGET_USD.into()));
+    }
+
+    /// The verdict is the schema's answer alone, whatever the reply's text says,
+    /// and each failure has a fixed reason that quotes nothing.
+    #[test]
+    fn a_yes_or_no_verdict_is_the_structured_answer_only() {
+        let rows = [
+            (
+                r#"{"type":"result","result":"no","structured_output":{"answer":"yes"},"total_cost_usd":0.5}"#,
+                Ok(true),
+            ),
+            (r#"{"type":"result","result":"yes","structured_output":{"answer":"no"}}"#, Ok(false)),
+            (
+                r#"{"type":"result","result":"yes","total_cost_usd":0.5}"#,
+                Err("no structured answer"),
+            ),
+            (
+                r#"{"type":"result","result":"","structured_output":{"answer":"Yes"}}"#,
+                Err("no structured answer"),
+            ),
+            (
+                r#"{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"result":"SECRET"}"#,
+                Err("no answer that fits the schema after its retries"),
+            ),
+            (r#"{"type":"result","is_error":true,"result":"SECRET"}"#, Err("an error result")),
+            ("yes", Err("not a claude json result")),
+            (r#"[{"type":"system"}]"#, Err("not a claude json result")),
+            (
+                r#"{"type":"system","structured_output":{"answer":"yes"}}"#,
+                Err("not a claude json result"),
+            ),
+        ];
+        for (out, want) in rows {
+            let (got, _) = yes_no(out);
+            assert_eq!(got, want.map_err(String::from), "{out}");
+        }
+        assert_eq!(yes_no(rows[0].0).1, Some(0.5), "the cost rides along");
     }
 
     fn judged(v: Result<bool, &str>) -> Judged {
