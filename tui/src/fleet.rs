@@ -284,7 +284,7 @@ pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3
 /// Claude Code's default, `~/.claude`, runs with `CLAUDE_CONFIG_DIR` unset, as the board names
 /// that account for a pane whose hooks saw none: set, Claude Code would look for its global config
 /// in that dir and not in home. [`run_under`](crate::data::accounts::run_under) builds the command
-/// and refuses a claude path that would not run.
+/// and says which claude paths it refuses.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
     let listed = crate::data::accounts::read()?;
     let (_, dir) = listed
