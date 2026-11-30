@@ -14,8 +14,8 @@ use std::io::Write;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
-/// The judge's system prompt, its whole rubric. Written in general words, from
-/// no held-out case.
+/// The first part of the judge's system prompt ([`system`]), its whole rubric.
+/// Written in general words, from no held-out case.
 pub const QUESTION: &str = "You check whether an edit to a system prompt leaks a case from a blind test set. \
 You get one line of the prompt, in <prompt_line>, and one case from the blind set, in <case>: what the user \
 saw and asked, each part in its own tag (<screen>, <repo>, <conversation>, <refs>, <agent>, <changes>, \
@@ -27,11 +27,18 @@ situation, even one of the same kind (another failure and its cause, another fin
 only the topic or kind of task, or if all it shares is the form of the question, such as why something \
 stopped or undo that. Answer with one word: yes or no.";
 
-/// The hash of the judge's system prompt with no case in it, [`QUESTION`]
-/// and its frame, and of the schema it is answered through: part of each
-/// cache key.
+/// What a verdict is filed under: the judge's system prompt with no case in
+/// it, [`QUESTION`] and the case's frame, then its stdin with no line in it,
+/// the line's frame. A reworded question or a new frame on either side
+/// changes it, so the verdicts filed before are asked again.
+pub fn framed_question() -> String {
+    format!("{}{}", system(""), input(""))
+}
+
+/// The hash of [`framed_question`] and of the schema the judge answers
+/// through: part of each cache key.
 pub fn question_hash() -> String {
-    super::judge::yes_no_hash(&system(""))
+    super::judge::yes_no_hash(&framed_question())
 }
 
 /// `s` with each `</` escaped, so it cannot close the tag it sits in.
@@ -292,6 +299,34 @@ mod tests {
         let got = Cache::open(&p, QUESTION).get("line", "case", "haiku");
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(got, None);
+    }
+
+    /// What the cache, opened as `--overlap` opens it, gives for a verdict
+    /// filed under `old` and for one filed under [`framed_question`].
+    fn old_and_now(name: &str, old: &str) -> [Option<bool>; 2] {
+        let d = std::env::temp_dir().join(format!("panel-eval-overlap-{name}-{}", std::process::id()));
+        let p = d.join("c.tsv");
+        std::fs::create_dir_all(&d).unwrap();
+        let filed = |line: &str, q: &str| format!("{}\tyes\n", key(line, "case", "haiku", &super::super::judge::yes_no_hash(q)));
+        std::fs::write(&p, filed("old", old) + &filed("now", &framed_question())).unwrap();
+        let c = Cache::open(&p, &framed_question());
+        let got = [c.get("old", "case", "haiku"), c.get("now", "case", "haiku")];
+        std::fs::remove_dir_all(&d).unwrap();
+        got
+    }
+
+    /// A verdict filed under [`QUESTION`] alone, as when the case went on
+    /// stdin with the line, misses: the key holds the frames it is asked in.
+    #[test]
+    fn a_verdict_filed_under_the_bare_question_is_asked_again() {
+        assert_eq!(old_and_now("bare", QUESTION), [None, Some(true)]);
+    }
+
+    /// A verdict filed under the system prompt's frame alone misses: the
+    /// line's frame on stdin is in the key too.
+    #[test]
+    fn a_verdict_filed_without_the_lines_frame_is_asked_again() {
+        assert_eq!(old_and_now("noline", &system("")), [None, Some(true)]);
     }
 
     #[test]

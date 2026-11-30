@@ -3414,8 +3414,7 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     if cases.is_empty() && !lines.is_empty() {
         return Err(format!("{} changed lines and no held-out case to check them against", lines.len()));
     }
-    // filed under the system prompt with no case in it: the question and its frame
-    let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), &overlap::system(""));
+    let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), &overlap::framed_question());
     let texts: Vec<String> = cases.iter().map(overlap_case).collect();
     let pairs: Vec<(&str, &str)> = lines
         .iter()
@@ -8425,12 +8424,16 @@ esac
         assert_eq!((code, field(&out, "failed").as_deref()), (Some(1), Some("1")), "{out}{err}");
         let rows = file_rows(&d.0);
         assert_eq!(rows.len(), 2, "{rows:?}");
-        for r in &rows {
-            assert!(r[0].starts_with("/dev/fd/"), "{r:?}");
-            // <request> tags on stdin, memfds held, files under TMPDIR with a case's text
-            assert_eq!((r[2].as_str(), r[3].as_str(), r[4].as_str()), ("0", "1", "0"), "{r:?}");
-        }
-        assert_eq!(held_in(&d.0.join("tmp")), Vec::<PathBuf>::new(), "after the run");
+        assert!(rows.iter().all(|r| r[0].starts_with("/dev/fd/")), "{rows:?}");
+        // each call's <request> tags on stdin, memfds held and files under TMPDIR with a case's
+        // text, then the files with it after the run: one assert, so a red shows both checks
+        let during: Vec<[&str; 3]> = rows.iter().map(|r| [r[2].as_str(), r[3].as_str(), r[4].as_str()]).collect();
+        let after = held_in(&d.0.join("tmp"));
+        assert_eq!(
+            (during, after),
+            (vec![["0", "1", "0"]; 2], vec![]),
+            "during each call, then after the run"
+        );
         let read = std::fs::read_to_string(d.0.join("inputs.log")).unwrap();
         assert!(read.contains("SECRET-REQUEST-TEXT"), "the case reached the judge: {read}");
     }
@@ -8557,8 +8560,10 @@ esac
         ];
         let missing: Vec<_> = want.iter().filter(|(tag, text)| !in_tag(&input, tag, text)).collect();
         assert!(missing.is_empty(), "sections the judge did not read: {missing:?}");
+        // all the judge got but the rubric, whose own words are no section's
+        let rest = input.replace(overlap::QUESTION, "");
         let kept_out = ["needs-input", "zm-model", "holdout", "expect", "kind:", "ops", "flow"];
-        let shown: Vec<_> = kept_out.iter().filter(|w| input.contains(*w)).collect();
+        let shown: Vec<_> = kept_out.iter().filter(|w| rest.contains(*w)).collect();
         assert!(shown.is_empty(), "not a section, yet the judge read: {shown:?}");
     }
 

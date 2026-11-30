@@ -924,7 +924,8 @@ such answer leaves its pair unchecked. The `@purpose` judge answers through the
 same schema. A flagged pair prints `FLAG<TAB>case id<TAB>line`; the
 case's text is never printed or logged, so whoever edits the prompt stays blind.
 Then an `overlap` record gives `flagged`, `pairs`, `lines`, `cases`, `cached`,
-`failed`, `usd`, `model` and `question` (the hash of the question and its
+`failed`, `usd`, `model` and `question` (the hash of the question, the frames
+around the case in the system prompt and around the line on stdin, and the
 schema) as tab-separated `key=value` fields. The run exits 1 when a pair is
 flagged, or unchecked because its call failed (a `claude` that cannot start
 included), so a pre-commit step
@@ -933,10 +934,11 @@ diff), and when there are changed lines but no held-out case to check them
 against, as after a typo in `--only`. A failed call's reason never carries the
 judge's answer, which may quote the case. Verdicts are cached in
 `overlap-cache.tsv` next to the ledger, keyed by the hashes of the line, the
-case's text and the question with its frame and schema and by the model, so a
-rerun calls only for new pairs, and a reworded question, a new frame or schema
-or a change to any section asks again; the cache holds no text. A run that made
-calls appends an `overlap` row to the ledger.
+case's text and the question with its two frames and schema and by the model,
+so a rerun calls only for new pairs, and a reworded question, a new frame around
+the case or the line, a new schema or a change to any section asks again; the
+cache holds no text. A run that made calls appends an `overlap` row to the
+ledger.
 Each call is hermetic and capped like the judge's. The first question saw the
 request alone and was tuned on the #702 leak, the only known positive. On
 Explain cases, whose request is a bare question, it flagged 32 of 738 pairs for
