@@ -7,7 +7,8 @@
 #          agent-state <sub-taskstop|sub-reconcile>   a TaskStop to the same log, a Stop's
 #                                          in-flight set to its .live file (#403, #423)
 #          agent-state session [pane-id]   save the payload's session_id, transcript_path (#302)
-#                                          and cwd as @cockpit_dir (#312)
+#                                          and cwd as @cockpit_dir (#312), and with a new
+#                                          session_id that cwd as @cockpit_resume_dir (#1691)
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the agent-poll that serves the server (#448)
 #          agent-state poll <running|needs-input|error|done|off> <pane-id> [ask]   (agent-poll)
@@ -450,6 +451,13 @@ session)
         arg=$dir; case "$arg" in *\;) arg="${arg%;}\\;" ;; esac
         tmux set-option -p -t "$pane" @cockpit_dir "$arg" 2>/dev/null
         tmux set-option -p -t "$pane" @cockpit_cwd "$arg" 2>/dev/null
+    fi
+    # @cockpit_resume_dir (#1691): the folder the session started in, where a restore resumes
+    # it. Written with a new id only, so a later cd (CwdChanged) leaves it. save_session dropped
+    # the old session's, so a new id with no valid dir leaves none.
+    if [ -n "$new" ] && [ -n "$dir" ]; then
+        arg=$dir; case "$arg" in *\;) arg="${arg%;}\\;" ;; esac
+        tmux set-option -p -t "$pane" @cockpit_resume_dir "$arg" 2>/dev/null
     fi
     # Only a regular file inside the projects tree, symlinks and `..` resolved. '#' never
     # appears in a real one (claude turns it into '-'), so it is refused outright, in the

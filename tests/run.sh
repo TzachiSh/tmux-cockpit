@@ -25024,6 +25024,19 @@ rm -rf "$SCKD"
 is "SessionEnd on a gone pane: exit 0, nothing printed" "0:" \
     "$(printf '{"hook_event_name":"SessionEnd","reason":"other"}\n' |
         TMUX_PANE=%999999 "$DIR/scripts/agent-state" off 2>&1; echo "$?:")"
+# #1691: @cockpit_resume_dir, the folder the session started in, where a restore resumes it.
+# Written with a new id only, so a cd later leaves it, and a new id drops the old one first.
+sc_sd() { tmux show-option -pqv -t "$SCP" @cockpit_resume_dir; }
+sc_clear; tmux set-option -pu -t "$SCP" @cockpit_resume_dir
+sc "$SCD/a" "$SCU1"
+is "#1691: a new session id saves its cwd as @cockpit_resume_dir" "$SCD/a" "$(sc_sd)"
+scc "$SCD/a" "$SCD/b"; sc "$SCD/b" "$SCU1"
+is "#1691: a cd and a later prompt of that session leave @cockpit_resume_dir" "$SCD/a" "$(sc_sd)"
+sc "$SCD/gone" "$SCU2"
+is "#1691: a new id with no valid cwd drops the old session's folder" "" "$(sc_sd)"
+sc_clear; sc "$SCD/semi;" "$SCU2"
+is "#1691: a start folder ending in ; keeps its ;" "$SCD/semi;" "$(sc_sd)"
+unset -f sc_sd
 tmux kill-pane -t "$SCP" >/dev/null 2>&1
 rm -rf "$SCD"
 fi
