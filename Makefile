@@ -11,7 +11,7 @@
 #   make tui          the same, then print its version
 #   make tui-test     its tests, fmt, clippy and rustdoc -D warnings, on CI's rust-version
 #   make tui-test-clean  tui-test in a private TMPDIR and TMUX_TMPDIR; fails on a leftover
-#   make tui-version  bump cockpit-tui's version: a patch, or LEVEL=minor|major
+#   make tui-version  bump cockpit-tui's version: a patch, or LEVEL=minor|major|rc
 #   make install      symlink the commands into ~/.local/bin
 #   make uninstall    remove only the symlinks pointing back here
 #   make bootstrap    full setup from nothing: packages, plugins, config, hooks
@@ -72,14 +72,16 @@ tui: tui-bin
 # The release bump (docs/releasing.md): cargo-release's version step sets the [package]
 # version in tui/Cargo.toml and refreshes tui/Cargo.lock. tui/Cargo.toml's
 # [package.metadata.release] keeps the tool from publishing, pushing or tagging. A patch
-# unless the owner names minor or major. `LEVEL :=`, not `?=`: an exported LEVEL must not
+# unless the owner names minor or major. LEVEL=rc makes the next patch's first rc, or an
+# rc's next one, and the plain patch then makes that rc's final: cargo-release's patch
+# level drops a pre-release (#1747). `LEVEL :=`, not `?=`: an exported LEVEL must not
 # change a release. Only the pinned cargo-release runs: CI installs this version through
 # .github/actions/cargo-release, and docs/releasing.md says how to get it.
 CARGO_RELEASE_VERSION := 1.1.7
 LEVEL := patch
 tui-version:
-	@case " patch minor major " in *" $(LEVEL) "*) ;; *) \
-	    echo "make tui-version: LEVEL=$(LEVEL) is none of patch, minor, major" >&2; exit 1 ;; esac
+	@case "$(LEVEL)" in patch|minor|major|rc) ;; *) \
+	    echo "make tui-version: LEVEL=$(LEVEL) is none of patch, minor, major, rc" >&2; exit 1 ;; esac
 	@v=$$(cargo release --version 2>/dev/null); [ "$${v##* }" = "$(CARGO_RELEASE_VERSION)" ] || { \
 	    echo "make tui-version: needs cargo-release $(CARGO_RELEASE_VERSION) on PATH, found [$$v]:" \
 	        "see docs/releasing.md" >&2; exit 1; }

@@ -16671,6 +16671,15 @@ tv_run() {                    # <copy> <command>... -> "<exit>|<toml>|<lock>", i
     tv_in "$n" "$@" </dev/null >/dev/null 2>"$TV/$n.err"; rc=$?
     printf '%s|%s' "$rc" "$(tv_ver "$n")"
 }
+# <copy> <command>... -> the same, in that copy once its last bump is committed, as the
+# release PR that made it would be.
+tv_next() {
+    local n=$1 rc
+    shift
+    tv_in "$n" git commit -qam bump >/dev/null 2>&1 || { printf 'no commit'; return; }
+    tv_in "$n" "$@" </dev/null >/dev/null 2>"$TV/$n.err"; rc=$?
+    printf '%s|%s' "$rc" "$(tv_ver "$n")"
+}
 is "0.8.0 becomes 0.8.1 in tui/Cargo.toml and tui/Cargo.lock: a patch by default" \
     "0|0.8.1|0.8.1" "$(tv_run a make tui-version)"
 is "cargo metadata --locked accepts the bumped lock, and reads 0.8.1" "0|0.8.1" \
@@ -16687,8 +16696,21 @@ is "LEVEL=major: 0.8.0 becomes 1.0.0" "0|1.0.0|1.0.0" "$(tv_run c make tui-versi
 is "an exported LEVEL=minor is not the level: still a patch" "0|0.8.1|0.8.1" \
     "$(tv_run d env LEVEL=minor make tui-version)"
 is "LEVEL=alpha is refused, says why, and changes no file" \
-    "2|0.8.0|0.8.0|make tui-version: LEVEL=alpha is none of patch, minor, major" \
+    "2|0.8.0|0.8.0|make tui-version: LEVEL=alpha is none of patch, minor, major, rc" \
     "$(tv_run e make tui-version LEVEL=alpha)|$(head -n 1 "$TV/e.err")"
+is "LEVEL=release is refused too: the plain target makes an rc's final" \
+    "2|0.8.0|0.8.0|make tui-version: LEVEL=release is none of patch, minor, major, rc" \
+    "$(tv_run g make tui-version LEVEL=release)|$(head -n 1 "$TV/g.err")"
+is "a LEVEL of two listed words is refused as one" \
+    "2|0.8.0|0.8.0|make tui-version: LEVEL=minor major is none of patch, minor, major, rc" \
+    "$(tv_run h make tui-version 'LEVEL=minor major')|$(head -n 1 "$TV/h.err")"
+# An rc, the next rc, then the final, each bump committed before the next (#1747).
+is "LEVEL=rc: 0.8.0 becomes 0.8.1-rc.1" "0|0.8.1-rc.1|0.8.1-rc.1" \
+    "$(tv_run i make tui-version LEVEL=rc)"
+is "LEVEL=rc on an rc: 0.8.1-rc.1 becomes 0.8.1-rc.2" "0|0.8.1-rc.2|0.8.1-rc.2" \
+    "$(tv_next i make tui-version LEVEL=rc)"
+is "then the plain target makes the final: 0.8.1-rc.2 becomes 0.8.1" "0|0.8.1|0.8.1" \
+    "$(tv_next i make tui-version)"
 # A stub ahead of the real one, CARGO_HOME/bin after it on PATH: cargo then looks a subcommand
 # up along PATH, and it puts CARGO_HOME/bin first only when PATH lacks it.
 mkdir -p "$TV/stub"
@@ -16705,7 +16727,7 @@ is "cargo-release reads publish, push and tag off from tui/Cargo.toml" \
         grep -E '^(publish|push|tag) = ' | paste -sd,)"
 is "the block leaves the real tui/Cargo.toml and tui/Cargo.lock as they were" "$TV_SUM" \
     "$(cd "$DIR/tui" && sha256sum Cargo.toml Cargo.lock)"
-unset -f tv_ver tv_in tv_copy tv_run
+unset -f tv_ver tv_in tv_copy tv_run tv_next
 unset TV TV_SUM TV_PIN tv_want
 fi
 
