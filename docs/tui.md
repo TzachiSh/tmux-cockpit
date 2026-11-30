@@ -3396,7 +3396,7 @@ workspace, no crate split.
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
-| `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
+| `layout` | `cockpit-tui layout save`, `layout list` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
@@ -4157,6 +4157,9 @@ on top.
 - **What is kept.** `@cockpit_layout_keep` saves, 50 when unset; older ones are removed,
   except the newest save made before the server started (`#{start_time}`). After a crash the
   saves of a half-restored server never push out the last one of the server that crashed.
+  `cockpit-tui layout pinned` prints that save's `layout list` line, or nothing when every
+  save is from the server's start on. On a load with no client on a session, `cockpit.tmux`
+  names it to the first client ([docs/tm.md](tm.md#layout-saves)).
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
 - **One schema.** A save holds `schema_version` 2 (1 had no `auto_name`). A save of another
