@@ -1,21 +1,24 @@
-//! The two rules of resuming a Claude Code session in a new pane (#1691 task 2): whether the
-//! session runs already, and the command that resumes it. The board's `o` (scripts/cockpit-board
-//! `resume)`) calls them through `cockpit-tui resume`, and keeps its own checks on the pane, the
-//! split and the notes.
+//! The rules of resuming a Claude Code session in a new pane (#1691 task 2): whether the session
+//! runs already, which sessions run, and the command that resumes one. The board's `o`
+//! (scripts/cockpit-board `resume)`) calls `running` and `command` through `cockpit-tui resume`,
+//! and keeps its own checks on the pane, the split and the notes. `live` is the list that
+//! `scripts/lib/writes.sh`'s `writes_elsewhere` moves onto once a release has it, so "a session
+//! runs" is one rule (#1719).
 use crate::data::{self, SEP};
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume command <session-id>";
+const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id>";
 /// One row per pane: its id, `@cockpit_session` and command, the command last as the free-form
 /// field.
 const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{pane_current_command}";
 
-/// `cockpit-tui resume running|command <id>`: exit 0 done, 1 refused with one line on stderr,
-/// 2 usage, which an id that is no session id is too.
+/// `cockpit-tui resume running|command <id>` and `resume live`: exit 0 done, 1 refused with one
+/// line on stderr, 2 usage, which an id that is no session id is too.
 pub fn main(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let said = match a[..] {
         ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))),
+        ["live"] => live().map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect())),
         ["command", id] => match command(id) {
             Some(c) => Ok(Some(format!("{c}\n"))),
             None => return usage(),
@@ -43,26 +46,54 @@ fn usage() -> i32 {
     2
 }
 
-/// The pane that runs session `id` now, or `None`. One `list-panes -a`; `Err` when tmux or the
-/// agent list cannot be read, as no answer is no "not running".
+/// The pane that runs session `id` now, or `None`. `Err` when tmux or the agent list cannot be
+/// read, as no answer is no "not running".
 pub(crate) fn running(id: &str) -> Result<Option<String>, &'static str> {
-    let out = data::tmux(&["list-panes", "-a", "-F", PANES]).ok_or("tmux is not reachable")?;
-    data::agents_read()?;
-    Ok(running_in(&out, id))
+    Ok(running_in(&panes()?, id))
 }
 
-/// [`running`]'s pick off list-panes' `out`: the first pane that holds `id` in
-/// `@cockpit_session` and whose command is an agent's by the board's own test,
-/// [`data::agentish`]. Not @panestate: SessionStart and idle run `agent-state off`, so a live
-/// claude (the one `o` just opened, too) often has none. The command only, not the process
-/// tree the board reads: a live agent under a foreground editor is not seen here.
-fn running_in(out: &str, id: &str) -> Option<String> {
+/// Every session that runs now, each id once, in the order of its first pane: the list #1719
+/// moves `writes_elsewhere` onto. `Err` as for [`running`].
+pub(crate) fn live() -> Result<Vec<String>, &'static str> {
+    Ok(live_in(&panes()?))
+}
+
+/// One `list-panes -a`, then the agent list's read: while that is unread, [`data::agentish`]
+/// names no command an agent's.
+fn panes() -> Result<String, &'static str> {
+    let out = data::tmux(&["list-panes", "-a", "-F", PANES]).ok_or("tmux is not reachable")?;
+    data::agents_read()?;
+    Ok(out)
+}
+
+/// The one rule of "a session runs", off list-panes' `out`: each pane that holds a session id
+/// in `@cockpit_session` and whose command is an agent's by the board's own test,
+/// [`data::agentish`], as (pane, id). Not @panestate: SessionStart and idle run `agent-state
+/// off`, so a live claude (the one `o` just opened, too) often has none. The command only, not
+/// the process tree the board reads: a live agent under a foreground editor is not seen here.
+fn live_rows(out: &str) -> impl Iterator<Item = (&str, &str)> {
     // split, not lines: lines would take a command's trailing \r off with the newline
-    out.split('\n').find_map(|l| {
+    out.split('\n').filter_map(|l| {
         let mut f = l.splitn(3, SEP);
         let (pane, session, cmd) = (f.next()?, f.next()?, f.next()?);
-        (session == id && data::agentish(cmd)).then(|| pane.to_string())
+        (crate::board::is_session_id(session) && data::agentish(cmd)).then_some((pane, session))
     })
+}
+
+/// [`running`]'s pick: the first of [`live_rows`] that holds `id`.
+fn running_in(out: &str, id: &str) -> Option<String> {
+    live_rows(out).find(|&(_, s)| s == id).map(|(p, _)| p.to_string())
+}
+
+/// [`live`]'s ids off [`live_rows`]: each once, in the order of its first pane.
+fn live_in(out: &str) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for (_, s) in live_rows(out) {
+        if !ids.iter().any(|i| i == s) {
+            ids.push(s.to_string());
+        }
+    }
+    ids
 }
 
 /// What a new pane runs to resume session `id`; `None` for anything but a session id
@@ -118,5 +149,24 @@ mod tests {
         assert_eq!(running_in("%6", ID), None, "a row with no session field");
         // a command's trailing \r stays its own, as the shell's `read -r` kept it
         assert_eq!(running_in(&format!("{}\r\n", row("%7", ID, "2.1.318")), ID), None);
+    }
+
+    /// `live` reads the same rows: each session id an agent's pane holds, once, in the order of
+    /// its first pane, and no field that is no session id, as writes.sh makes a file name of it.
+    #[test]
+    fn live_is_each_session_id_an_agents_pane_holds_once() {
+        let row = |p: &str, s: &str, c: &str| format!("{p}\u{1f}{s}\u{1f}{c}");
+        let other = "1b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+        let out = [
+            row("%1", ID, "bash"),
+            row("%2", other, "2.1.318"),
+            row("%3", ID, "/x/-2.1.318"),
+            row("%4", other, "2.1.9"),
+            row("%5", "../x", "2.1.318"),
+            row("%6", "", "2.1.318"),
+        ]
+        .join("\n");
+        assert_eq!(live_in(&out), [other, ID]);
+        assert!(live_in("").is_empty());
     }
 }
