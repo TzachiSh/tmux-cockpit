@@ -5162,14 +5162,17 @@ rm -rf "$TMS"
 echo "== tm: layout saves, the restore and the empty-server offer (#1691 task 4) =="
 # A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
 # attached client when TM_ATTACHED is set. A new session logs whether CLAUDECODE reached the
-# server it starts, and prints $9 for go's -P. A stub cockpit-tui answers the bare `layout` probe with its usage (CT_OLD:
-# 0.8.0's, save and list alone), logs its other words and whether COCKPIT_ACTION came, and
-# plays the restore CT_MODE names.
+# server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
+# up: TM_SERVER, or a new session logged. A stub cockpit-tui answers the bare `layout` probe
+# with its usage (CT_OLD: 0.8.0's, save and list alone), logs its other words and whether
+# COCKPIT_ACTION came, and plays the restore CT_MODE names.
 TMR=$(mktmpd)
 cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
+  show-options)   { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } || exit 1
+                  [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
   display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
   new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG"
                   [ "$2 $3" != '-d -P' ] || printf '$9\n' ;;
@@ -5296,6 +5299,35 @@ CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
 is "a # in the line after attach is doubled, as dmsg sends it" \
    "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x]" \
    "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
+# tmux-resurrect and tmux-continuum on the server. With continuum's restore on, it restores
+# resurrect's save as a server starts, and this restore then finds those windows already there.
+# With resurrect alone, its own restore would make them again. tm says which before it restores,
+# and reads the server it starts itself once that is up: that start is when continuum restores.
+rs_cont="cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · set @continuum-restore off in your tmux.conf"
+rs_res="cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · restore with one of the two"
+out=$(TM_OPTS='@continuum-restore on\n@resurrect-dir "~/r"\n@other x\n' TM_SERVER=1 tmr -r latest)
+case "$out" in
+    *"$rs_cont"*'s:0.0  restored'*) ok "continuum's restore on: tm -r says so, and how to turn it off, first" ;;
+    *) bad "continuum's restore on: tm -r says so, and how to turn it off, first" "the warning" "$out" ;;
+esac
+out=$(TM_OPTS='@continuum-restore on\n@resurrect-dir "~/r"\n' tmr -r latest)
+case "$out" in
+    *"$rs_cont"*'s:0.0  restored'*) ok "and on the server tm starts itself, once it is up" ;;
+    *) bad "and on the server tm starts itself, once it is up" "the warning" "$out" ;;
+esac
+out=$(TM_OPTS='@continuum-restore off\n@resurrect-save-script-path /r/save.sh\n@resurrect-dir /r\n' \
+      TM_SERVER=1 tmr -r latest)
+case "$out" in
+    *continuum\ restores*) bad "tmux-resurrect alone: its own restore is named, not continuum's" "the resurrect line" "$out" ;;
+    *"$rs_res"*'s:0.0  restored'*) ok "tmux-resurrect alone: its own restore is named, not continuum's" ;;
+    *) bad "tmux-resurrect alone: its own restore is named, not continuum's" "the resurrect line" "$out" ;;
+esac
+out=$(TM_OPTS='@continuum-restore off\n@other x\n' TM_SERVER=1 tmr -r latest)
+case "$out" in
+    *tmux-resurrect*) bad "with neither, no warning" "none" "$out" ;;
+    *) ok "with neither, no warning" ;;
+esac
+unset rs_cont rs_res
 # tmux skips the rest of a chain whose attach fails, the option's unset with it.
 TM_ATTACH_FAILS=1 TM_SERVER=1 tmr -r latest >/dev/null; rc=$?
 is "an attach that fails leaves no line waiting in the option, and exits non-zero" \
@@ -5976,12 +6008,38 @@ is "merged hooks are an ok row"             "1" "$(dcrow "$dcout" "ok hooks")"
 # failed in CI over a missing client would be ignored everywhere else.
 is "no client means truecolor skips"        "1" "$(dcrow "$dcout" "skip truecolor")"
 is "no server means popup-border skips"     "1" "$(dcrow "$dcout" "skip popup-border")"
+is "no server means resurrect skips"        "1" "$(dcrow "$dcout" "skip resurrect")"
 is "the suite's cockpit-tui is an ok row"   "1" "$(dcrow "$dcout" "ok cockpit-tui")"
 dctv=$(tmux -V 2>/dev/null); dctv=${dctv#tmux }
 if ! vnum_ge "$dctv" 3.8; then
     skip_ "install.sh --check exits 0 on a wired box (this tmux is below 3.8)"
 else
     is "and the whole run exits 0"          "0" "$dcrc"
+fi
+# A server with continuum's restore on: the row warns by that name. With it off and a
+# @resurrect-* option, tmux-resurrect is loaded; with neither the row is ok (#1691).
+DCSP="$DC/tmuxtmp/tmux-$(id -u)/$SUITE_SOCK"; SOCKP="$SOCKP$DCSP"$'\n'
+if sock_long "$DC/tmuxtmp"; then
+    skip_ "the resurrect rows on a server (TMPDIR too long for the socket path)"
+elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-session -d -s dc \
+       -c "$DC" 'sleep 300' 2>/dev/null; then
+    "$TMUX_REAL" -S "$DCSP" set -g @continuum-restore on
+    "$TMUX_REAL" -S "$DCSP" set -g @resurrect-dir "$DC/r"
+    dcout=$(dc "$DCP")
+    is "continuum's restore on warns, by that name" "1|1" \
+       "$(dcrow "$dcout" "warn resurrect")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] resurrect +@continuum-restore on ')"
+    "$TMUX_REAL" -S "$DCSP" set -g @continuum-restore off
+    dcout=$(dc "$DCP")
+    is "with it off, a @resurrect-* option warns that tmux-resurrect is loaded" "1|1" \
+       "$(dcrow "$dcout" "warn resurrect")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] resurrect +tmux-resurrect loaded ')"
+    "$TMUX_REAL" -S "$DCSP" set -gu @resurrect-dir
+    dcout=$(dc "$DCP")
+    is "with neither the row is ok" "1" "$(dcrow "$dcout" "ok resurrect")"
+    kill_sock "$DCSP"
+else
+    bad "a server for the resurrect row starts" "a server" "none"
 fi
 # Required since #199: missing or below TUI_MIN fails the doctor, not warns.
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP"); dcrc=$?
@@ -15941,22 +15999,47 @@ cp "$DIR/tests/green.sh" "$GROOT/tests/green.sh"
 for f in cockpit.tmux install.sh bootstrap.sh scripts/foo scripts/lib/bar tests/baz examples/qux; do
     printf 'a\n' > "$GROOT/$f"
 done
-(cd "$GROOT" && bash tests/green.sh check) >/dev/null 2>&1
+# Every manifest runs cargo --version and cargo release --version (#1754), and the real cargo
+# must not start under the suite's HOME, where rustup has no toolchain. So every green.sh call
+# here goes through gs_run, with a stub cargo first on PATH. The stub answers --version from cv
+# and `release --version` from cr, both beside it, and logs each call for the last row.
+mkdir -p "$GROOT/bin"
+cat > "$GROOT/bin/cargo" <<'GSCARGO'
+#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/log"
+case $1 in release) cat "$d/cr" ;; *) cat "$d/cv" ;; esac
+GSCARGO
+chmod +x "$GROOT/bin/cargo"
+printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.7\n' > "$GROOT/bin/cr"
+gs_run() { (cd "$GROOT" && PATH="$GROOT/bin:$PATH" bash tests/green.sh "$1"); }
+gs_run check >/dev/null 2>&1
 is "no stamp yet: check misses" "1" "$?"
-(cd "$GROOT" && bash tests/green.sh stamp) >/dev/null 2>&1
+gs_run stamp >/dev/null 2>&1
 is "stamp records green" "0" "$?"
 case "$(cat "$GROOT/tests/.cache/green" 2>/dev/null)" in
     *"tool "*tmux*) ok "tool versions are recorded in the stamp" ;;
     *) bad "tool versions are recorded in the stamp" "a 'tool ...tmux...' line" \
             "$(cat "$GROOT/tests/.cache/green" 2>/dev/null)" ;;
 esac
-(cd "$GROOT" && bash tests/green.sh check) >/dev/null 2>&1
+gs_run check >/dev/null 2>&1
 is "unchanged content: check hits" "0" "$?"
 printf 'a\nb\n' > "$GROOT/scripts/foo"
-(cd "$GROOT" && bash tests/green.sh check) >/dev/null 2>&1
+gs_run check >/dev/null 2>&1
 is "one changed byte: check misses" "1" "$?"
-is "changed lists exactly the file that moved" "scripts/foo" \
-    "$(cd "$GROOT" && bash tests/green.sh changed)"
+is "changed lists exactly the file that moved" "scripts/foo" "$(gs_run changed)"
+gs_run stamp >/dev/null 2>&1; gs_run check >/dev/null 2>&1
+is "the same cargo and cargo-release: check hits" "0" "$?"
+printf 'cargo 1.97.1\n' > "$GROOT/bin/cv"; gs_run check >/dev/null 2>&1
+is "a cargo upgrade: check misses" "1" "$?"
+printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.8\n' > "$GROOT/bin/cr"
+gs_run check >/dev/null 2>&1
+is "a cargo-release upgrade: check misses" "1" "$?"
+# 8 manifests above, each with one --version and one release --version: the first check has no
+# stamp and builds none. A call that reached the real cargo leaves its two out of the log.
+is "every manifest here asked the stub cargo, never the real one" "8 8" \
+    "$(grep -cx -- --version "$GROOT/bin/log") $(grep -cx -- 'release --version' "$GROOT/bin/log")"
+unset -f gs_run
 
 echo "== tests/changed.sh: each block reading a file runs when it changes (#672) =="
 # `make test-changed` runs the blocks changed.sh picks for the files green.sh
@@ -16872,6 +16955,27 @@ is "the block leaves the real tui/Cargo.toml and tui/Cargo.lock as they were" "$
 unset -f tv_ver tv_in tv_copy tv_run tv_next
 unset TV TV_SUM TV_PIN tv_want
 fi
+
+echo "== .github/actions/cargo-release: a home with no cargo or no toolchains says so (#1747) =="
+# check-homes.sh, the action's home checks, on homes that exist but hold nothing: only the
+# check's own message says what is wrong. The rest of the action never runs here.
+CRA=$(mktmpd); mkdir -p "$CRA/empty" "$CRA/cargo/bin"
+printf '#!/bin/sh\n' > "$CRA/cargo/bin/cargo"; chmod +x "$CRA/cargo/bin/cargo"
+cra_run() {                   # <CARGO_HOME> <RUSTUP_HOME> -> "<exit>|<what it said>"
+    local out rc
+    out=$(CARGO_HOME=$1 RUSTUP_HOME=$2 bash "$DIR/.github/actions/cargo-release/check-homes.sh" \
+        2>&1); rc=$?
+    printf '%s|%s' "$rc" "$out"
+}
+is "a CARGO_HOME with no bin/cargo: the check exits 1 and says so" \
+    "1|CARGO_HOME=$CRA/empty holds no bin/cargo" "$(cra_run "$CRA/empty" "$CRA/empty")"
+is "a RUSTUP_HOME with no toolchains: the check exits 1 and says so" \
+    "1|RUSTUP_HOME=$CRA/empty holds no toolchains" "$(cra_run "$CRA/cargo" "$CRA/empty")"
+is "the action's first step runs check-homes.sh" "1" \
+    "$(grep -cxF '        bash "$GITHUB_ACTION_PATH/check-homes.sh"' \
+        "$DIR/.github/actions/cargo-release/action.yml")"
+unset -f cra_run
+unset CRA
 
 echo "== cockpit-tui versions: an rc sorts below its release (semver_ge, #1747) =="
 # vnum drops a pre-release, so 0.8.2-rc.1 graded as 0.8.2: an rc board met the floor of the
