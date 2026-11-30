@@ -18353,13 +18353,15 @@ fi
 
 # A tmux for a cockpit-tui under test, at <path>: it logs each call to <calls>, the tmux
 # command word (cmd) or every word from it on (argv), and runs the real tmux. cockpit-tui puts
-# -u before the command (data::split_tmux_argv): the log leaves it out, the real tmux gets it,
-# and a call without it exits 2 unlogged.
+# -u before the command (data::split_tmux_argv): the log leaves it out, the real tmux gets it.
+# A call without it is logged as `no -u: <argv>` and exits 2, so a row that counts the calls
+# sees it: a board path that builds its own argv skips data::refuses too (#1089).
 tui_tmux_log() {              # <path> <calls> cmd|argv
-    local words='"$1"'
+    local words='"$1"' calls
     [ "$3" = argv ] && words='"$*"'
-    printf '#!/bin/sh\n[ "$1" = -u ] || exit 2\nshift\nprintf "%%s\\n" %s >> %s\nexec %s -u "$@"\n' \
-        "$words" "$(tq "$2")" "$(tq "$TMUX_REAL")" > "$1"
+    calls=$(tq "$2")
+    printf '#!/bin/sh\n[ "$1" = -u ] || { printf "no -u: %%s\\n" "$*" >> %s; exit 2; }\nshift\nprintf "%%s\\n" %s >> %s\nexec %s -u "$@"\n' \
+        "$calls" "$words" "$calls" "$(tq "$TMUX_REAL")" > "$1"
     chmod +x "$1"
 }
 
