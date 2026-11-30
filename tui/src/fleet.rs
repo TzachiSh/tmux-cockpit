@@ -413,7 +413,7 @@ mod tests {
                 "-c",
                 "/w/a b's ##x",
                 "-e",
-                "CLAUDE_CONFIG_DIR=/h/.claude 2's",
+                "CLAUDE_CONFIG_DIR=/h/.claude-2's",
                 "'/o p/claude'"
             ]
         );

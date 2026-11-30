@@ -19628,13 +19628,13 @@ loaded_on "$FI" "@cockpit_fullscreen_key off binds nothing" &&
 "$TMUX_REAL" -L "$FI" kill-server >/dev/null 2>&1
 fi
 
-echo "== prefix g starts claude under a listed account (#1724) =="
+echo "== prefix y starts claude under a listed account (#1724) =="
 # The menu is built when the key is pressed, from `cockpit-tui accounts`: a row per account
 # with its line, a closed one too. A choice opens a window in the pane's folder whose claude
 # runs with CLAUDE_CONFIG_DIR set to the account's dir. The folder holds a space and a quote and
 # the dir a quote, so a path that tmux or sh parsed as a command would show. The claude is a
 # stub by full path, through COCKPIT_CLAUDE, and writes the dir and the folder it got.
-if need_tmux "prefix g accounts menu"; then :; else
+if need_tmux "prefix y accounts menu"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd)
 mkdir -p "$akd/a b'c" "$akd/.claude-2's" "$akd/.claude-3" "$akd/state/tmux-cockpit/accounts"
@@ -19649,17 +19649,17 @@ fresh_server -L "$AK" -f /dev/null -- -d -s t -x 120 -y 30 -c "$akd/a b'c"
     set-environment -g AKOUT "$akd/out" \; set-environment -g XDG_STATE_HOME "$akd/state" \; \
     set-option -g @cockpit_accounts "p1=$akd/.claude-3 p2=$akd/.claude-2's" >/dev/null 2>&1
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-if loaded_on "$AK" "prefix g opens a menu of the listed accounts, each with its line (#1724)"; then
+if loaded_on "$AK" "prefix y opens a menu of the listed accounts, each with its line (#1724)"; then
     "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 120 -y 32 -c "$akd" \
         "TERM=xterm-256color exec $TMUX_REAL -L $AK attach -t t" >/dev/null 2>&1
     until_out '?*' "$TMUX_REAL" -L "$AK" list-clients -F '#{client_name}'
-    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b g
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*p2*no reading*'
     akm=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
     case $akm in
         *"p1  closed "*"p2  no reading"*)
-            ok "prefix g opens a menu of the listed accounts, each with its line (#1724)" ;;
-        *) bad "prefix g opens a menu of the listed accounts, each with its line (#1724)" \
+            ok "prefix y opens a menu of the listed accounts, each with its line (#1724)" ;;
+        *) bad "prefix y opens a menu of the listed accounts, each with its line (#1724)" \
                "a p1 row that says closed, then p2  no reading" "$akm" ;;
     esac
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
@@ -19672,12 +19672,12 @@ if loaded_on "$AK" "prefix g opens a menu of the listed accounts, each with its 
         > "$akd/oldtui"
     chmod +x "$akd/oldtui"
     "$TMUX_REAL" -L "$AK" set-option -g @cockpit_tui_cmd "$akd/oldtui" >/dev/null 2>&1
-    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b g
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*older than the plugin*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
         *"tmux-cockpit: cockpit-tui is older than the plugin"*)
-            ok "on a board without the menu prefix g says the board is older (#1724)" ;;
-        *) bad "on a board without the menu prefix g says the board is older (#1724)" \
+            ok "on a board without the menu prefix y says the board is older (#1724)" ;;
+        *) bad "on a board without the menu prefix y says the board is older (#1724)" \
                "tmux-cockpit: cockpit-tui is older than the plugin ..." \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
@@ -19685,20 +19685,20 @@ fi
 "$TMUX_REAL" -L "$AKO" kill-server >/dev/null 2>&1
 # The key carries its note, a reload that turns it off gives it back, and with no account
 # listed there is no key at all.
-akg() { "$TMUX_REAL" -L "$AK" list-keys -T prefix -F '#{key_note}' g 2>/dev/null; }
+akg() { "$TMUX_REAL" -L "$AK" list-keys -T prefix -F '#{key_note}' y 2>/dev/null; }
 fresh_server -L "$AK" -f /dev/null -- -d -s t -c "$akd"
 "$TMUX_REAL" -L "$AK" set -g @cockpit_accounts "p1=$akd/.claude-3" >/dev/null 2>&1
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-if loaded_on "$AK" "prefix g carries the note cockpit: start (#1724)"; then
-    is "prefix g carries the note cockpit: start (#1724)" "cockpit: start" "$(akg)"
+if loaded_on "$AK" "prefix y carries the note cockpit: start (#1724)"; then
+    is "prefix y carries the note cockpit: start (#1724)" "cockpit: start" "$(akg)"
     "$TMUX_REAL" -L "$AK" set -g @cockpit_start_key off >/dev/null 2>&1
     reload_on "$AK" &&
-        is "a reload with @cockpit_start_key off gives prefix g back (#1724)" "" "$(akg)"
+        is "a reload with @cockpit_start_key off gives prefix y back (#1724)" "" "$(akg)"
 fi
 fresh_server -L "$AK" -f /dev/null -- -d -s t -c "$akd"
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-loaded_on "$AK" "with no @cockpit_accounts prefix g binds nothing (#1724)" &&
-    is "with no @cockpit_accounts prefix g binds nothing (#1724)" "" "$(akg)"
+loaded_on "$AK" "with no @cockpit_accounts prefix y binds nothing (#1724)" &&
+    is "with no @cockpit_accounts prefix y binds nothing (#1724)" "" "$(akg)"
 "$TMUX_REAL" -L "$AK" kill-server >/dev/null 2>&1
 rm -rf "$akd"
 fi

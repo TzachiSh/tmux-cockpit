@@ -250,7 +250,8 @@ rk=$(key @cockpit_review_key r)
 rlk=$(key @cockpit_reload_key R)
 mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
-ak=$(key @cockpit_start_key g)
+ak=$(key @cockpit_start_key y)
+# y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
 # The accounts menu has nothing to show without @cockpit_accounts (#1724): no key then.
 [ -n "$(tmux show-option -gqv @cockpit_accounts)" ] || ak=""
 
