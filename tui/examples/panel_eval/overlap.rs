@@ -24,6 +24,12 @@ situation, even one of the same kind (another failure and its cause, another fin
 only the topic or kind of task, or if all it shares is the form of the question, such as why something \
 stopped or undo that. Answer with one word: yes or no.";
 
+/// The overlap judge's default model. On the same pairs and question, haiku
+/// caught 2 and then 3 of 6 mirror lines and the #702 leak in 1 of 2 runs,
+/// sonnet 6 of 6 in both runs and the leak in both (docs/tui.md). The reply
+/// judges keep haiku: this one grades no reply of sonnet's.
+pub const DEFAULT_MODEL: &str = "sonnet";
+
 /// The hash of [`QUESTION`], part of each cache key.
 pub fn question_hash() -> String {
     format!("{:016x}", fnv(QUESTION))

@@ -1225,7 +1225,9 @@ struct Opts {
     /// The work folder's source every call sends: session, or pane-cwd with
     /// `--pane-cwd-source` (#1387).
     work_source: Source,
-    judge_model: String,
+    /// `--judge-model`: the model every judge call uses when given; without it each
+    /// judge runs on its own default ([`Opts::model_for`]).
+    judge_model: Option<String>,
     /// A labelled file: run the judge on it and print its agreement with the owner.
     calibrate: Option<PathBuf>,
     /// A purpose-question fixture: calibrate the `@purpose` judge on it (#702 H2).
@@ -1238,6 +1240,14 @@ struct Opts {
     base: String,
     /// `--overlap`'s lines: those of the second file the first lacks.
     from_to: Option<(PathBuf, PathBuf)>,
+}
+
+impl Opts {
+    /// The model a judge runs on: `--judge-model` when given, else that judge's
+    /// own `default` (haiku for the reply judges, sonnet for the overlap check).
+    fn model_for(&self, default: &'static str) -> &str {
+        self.judge_model.as_deref().unwrap_or(default)
+    }
 }
 
 /// `--router-prompt`'s file and its text, read once at start-up. A file that
@@ -1275,7 +1285,7 @@ fn opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
         show_holdout: false,
         router: None,
         work_source: Source::Session,
-        judge_model: judge::DEFAULT_MODEL.into(),
+        judge_model: None,
         calibrate: None,
         split: judge::Split::All,
         overlap: false,
@@ -1306,7 +1316,7 @@ fn opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
             "--show-holdout" => o.show_holdout = true,
             "--router-prompt" => o.router = Some(router_prompt(val()?.into())?),
             "--pane-cwd-source" => o.work_source = Source::PaneCwd,
-            "--judge-model" => o.judge_model = val()?,
+            "--judge-model" => o.judge_model = Some(val()?),
             "--calibrate" => o.calibrate = Some(val()?.into()),
             "--purpose-calibrate" => o.purpose_calibrate = Some(val()?.into()),
             "--split" => o.split = judge::Split::parse(&val()?)?,
@@ -1824,7 +1834,7 @@ fn main() {
         return;
     }
     if let Some(file) = &o.calibrate {
-        if let Err(e) = judge::calibrate(file, &o.judge_model, o.split, o.jobs, o.out.as_deref()) {
+        if let Err(e) = judge::calibrate(file, o.model_for(judge::DEFAULT_MODEL), o.split, o.jobs, o.out.as_deref()) {
             eprintln!("panel_eval: {e}");
             std::process::exit(2);
         }
@@ -2059,7 +2069,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
             cases.len(),
             o.runs,
             usd,
-            &o.judge_model,
+            o.model_for(judge::DEFAULT_MODEL),
         ));
     }
     for line in lines {
@@ -2157,6 +2167,7 @@ fn judge_rows(
         false => claude.into(),
     };
     let todo: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].0["error"].is_null()).collect();
+    let model = o.model_for(judge::DEFAULT_MODEL);
     let (writes, inputs): (Vec<usize>, Vec<judge::Input>) = todo
         .iter()
         .filter_map(|&i| match &rows[i].1 {
@@ -2165,7 +2176,7 @@ fn judge_rows(
         })
         .unzip();
     let judged = match judge::Scratch::new() {
-        Ok(root) => judge::judge_all(&real, &o.judge_model, &inputs, o.jobs, &root.0),
+        Ok(root) => judge::judge_all(&real, model, &inputs, o.jobs, &root.0),
         Err(e) => inputs
             .iter()
             .map(|_| judge::Judged {
@@ -2175,10 +2186,10 @@ fn judge_rows(
             .collect(),
     };
     println!();
-    let errors = judge_apply(rows, &writes, &judged, &o.judge_model);
+    let errors = judge_apply(rows, &writes, &judged, model);
     let pairs: Vec<(Option<bool>, Option<bool>)> = rows.iter().map(|(r, _)| (r["pass"].as_bool(), r["judge"].as_bool())).collect();
     if let Some(l) = judge_line(&pairs) {
-        println!("judge           {l}  ({})", o.judge_model);
+        println!("judge           {l}  ({model})");
     }
     if errors > 0 {
         println!("judge errors    {errors} of {} calls gave no verdict", judged.len());
@@ -2196,9 +2207,9 @@ fn judge_rows(
         .unzip();
     let (due_hash, asked) = match due_in.is_empty() {
         true => (None, vec![]),
-        false => due::ask_all(&real, &o.judge_model, &due_in, o.jobs),
+        false => due::ask_all(&real, model, &due_in, o.jobs),
     };
-    let due_cost = due_apply(rows, &explains, &asked, due_hash, &o.judge_model);
+    let due_cost = due_apply(rows, &explains, &asked, due_hash, model);
     let (quals, rate_in): (Vec<usize>, Vec<quality::Input>) = todo
         .iter()
         .filter_map(|&i| match &rows[i].1 {
@@ -2208,9 +2219,9 @@ fn judge_rows(
         .unzip();
     let (quality_hash, rated) = match rate_in.is_empty() {
         true => (None, vec![]),
-        false => quality::ask_all(&real, &o.judge_model, &rate_in, o.jobs),
+        false => quality::ask_all(&real, model, &rate_in, o.jobs),
     };
-    let quality_cost = quality_apply(rows, &quals, &rated, quality_hash, &o.judge_model);
+    let quality_cost = quality_apply(rows, &quals, &rated, quality_hash, model);
     if let Some(f) = log.as_mut() {
         for (row, _) in rows.iter() {
             let _ = writeln!(f, "{row}");
@@ -3300,14 +3311,10 @@ fn purpose_calibrate(file: &Path, o: &Opts) -> Result<(), String> {
     let ledger = ledger_path(o)?;
     let mut cache = purpose::Cache::open(&ledger.with_file_name("purpose-cache.tsv"));
     let qs: Vec<String> = rows.iter().map(|(q, _)| q.clone()).collect();
-    let (verdicts, usd) = purpose::judge_all(&claude, &o.judge_model, &qs, o.jobs, &mut cache);
+    let model = o.model_for(judge::DEFAULT_MODEL);
+    let (verdicts, usd) = purpose::judge_all(&claude, model, &qs, o.jobs, &mut cache);
     let c = purpose::tally(&rows, &verdicts);
-    println!(
-        "purpose judge {} on {} rows, rubric {}",
-        o.judge_model,
-        rows.len(),
-        purpose::rubric_hash()
-    );
+    println!("purpose judge {model} on {} rows, rubric {}", rows.len(), purpose::rubric_hash());
     println!("agreement       {}/{} judged, {} failed calls", c.agree, c.judged, c.failed);
     println!("false accepts   {}/{} 0-rows", c.false_accepts.0, c.false_accepts.1);
     println!("misses          {}/{} 1-rows", c.misses.0, c.misses.1);
@@ -3316,7 +3323,7 @@ fn purpose_calibrate(file: &Path, o: &Opts) -> Result<(), String> {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    ledger_append(&ledger, &ledger_row(secs, "purpose-calibrate", rows.len(), 1, usd, &o.judge_model))
+    ledger_append(&ledger, &ledger_row(secs, "purpose-calibrate", rows.len(), 1, usd, model))
         .map_err(|e| format!("ledger {}: {e}", ledger.display()))?;
     for ((q, want), got) in rows.iter().zip(&verdicts) {
         if got.is_some_and(|g| g != *want) {
@@ -3338,8 +3345,9 @@ fn overlap_main(o: &Opts) -> i32 {
 /// The text sections of `c` the overlap judge reads, through [`overlap::case`]:
 /// each rendered from the parsed case, conversation turns as `user:` and
 /// `assistant:` lines, refs as `path`, `path:a` or `path:a-b`, the agent's
-/// doing and asked lines, the changes as the panel lists them. The grading keys
-/// and the agent's state and model describe no scenario and stay out.
+/// doing and asked lines, the changes as the panel lists them. The window key,
+/// the grading keys and the agent's state and model describe no scenario and stay
+/// out.
 fn overlap_case(c: &Case) -> String {
     let turns: Vec<String> = c
         .turns
@@ -3402,7 +3410,8 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
         .iter()
         .flat_map(|l| texts.iter().map(move |t| (l.as_str(), t.as_str())))
         .collect();
-    let r = overlap::judge_all(&claude, &o.judge_model, &pairs, o.jobs, &mut cache);
+    let model = o.model_for(overlap::DEFAULT_MODEL);
+    let r = overlap::judge_all(&claude, model, &pairs, o.jobs, &mut cache);
     let mut flagged = 0;
     for (i, v) in r.verdicts.iter().enumerate() {
         if *v == Some(true) {
@@ -3418,14 +3427,14 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
         cases.len(),
         r.cached,
         r.usd,
-        o.judge_model,
+        model,
         overlap::question_hash()
     );
     if r.cached < pairs.len() {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let row = ledger_row(secs, "overlap", cases.len(), 1, r.usd, &o.judge_model);
+        let row = ledger_row(secs, "overlap", cases.len(), 1, r.usd, model);
         if let Err(e) = ledger_append(&ledger, &row) {
             eprintln!("panel_eval: ledger {}: {e}", ledger.display());
         }
@@ -5461,10 +5470,14 @@ mod tests {
     fn judge_is_off_by_default_and_judge_turns_it_on() {
         let o = opts(args("")).unwrap();
         assert!(!o.judge);
-        assert_eq!(o.judge_model, judge::DEFAULT_MODEL);
+        let defaults = [o.model_for(judge::DEFAULT_MODEL), o.model_for(overlap::DEFAULT_MODEL)];
+        assert_eq!(defaults, ["haiku", "sonnet"]);
         let o = opts(args("--judge --judge-model opus")).unwrap();
         assert!(o.judge);
-        assert_eq!(o.judge_model, "opus");
+        assert_eq!(
+            [o.model_for(judge::DEFAULT_MODEL), o.model_for(overlap::DEFAULT_MODEL)],
+            ["opus"; 2]
+        );
         assert_eq!(opts(args("--judge-model")).unwrap_err(), "--judge-model needs a value");
     }
 
@@ -8096,12 +8109,15 @@ mod tests {
         === tuned-b\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\n--- request\nTUNED-REQUEST-TEXT other\n";
 
     /// A stand-in claude: refuses a call without the overlap question as its
-    /// system prompt, logs each call and its input (`inputs.log` beside the
-    /// call log), and says yes to input holding `leaky`. Three answers carry
+    /// system prompt, logs each call, its input (`inputs.log` beside the call
+    /// log) and its `--model` (`models.log`), and says yes to input holding `leaky`. Three answers carry
     /// the whole input, the case's text with it, and no verdict: for `garble` a
     /// reply that is not yes or no, for `errjson` an `is_error` result, for
     /// `exitcode` a result with a non-zero exit.
     const OVERLAP_STUB: &str = r#"#!/bin/sh
+m= p=
+for a in "$@"; do [ "$p" = --model ] && m=$a; p=$a; done
+echo "$m" >> "${OVERLAP_STUB_LOG%/*}/models.log"
 while [ "$1" != --system-prompt-file ]; do shift; done
 grep -q 'leaks a case' "$2" || exit 3
 in=$(cat)
@@ -8133,6 +8149,11 @@ esac
     /// Runs `--overlap` on `to` as the edited prompt, in this test binary
     /// re-entered at [`overlap_child`], so its real stdout and stderr are caught.
     fn overlap_run(d: &Path, to: &str) -> (Option<i32>, String, String) {
+        overlap_run_with(d, to, &[])
+    }
+
+    /// [`overlap_run`] with `extra` arguments after the others.
+    fn overlap_run_with(d: &Path, to: &str, extra: &[&str]) -> (Option<i32>, String, String) {
         std::fs::write(d.join("to.txt"), to).unwrap();
         let p = |f: &str| d.join(f).display().to_string();
         let args = [
@@ -8144,7 +8165,7 @@ esac
             "--to",
             &p("to.txt"),
         ];
-        let args = [&args[..], &["--ledger", &p("cost.tsv"), "--jobs", "2"]].concat().join("\n");
+        let args = [&args[..], &["--ledger", &p("cost.tsv"), "--jobs", "2"], extra].concat().join("\n");
         let mut c = std::process::Command::new(std::env::current_exe().unwrap());
         // `--cases` drops the held-out file: the child puts back the dir's own
         if d.join("holdout-blind.txt").exists() {
@@ -8270,6 +8291,29 @@ esac
         let ledger = std::fs::read_to_string(d.0.join("cost.tsv")).unwrap();
         let row: Vec<&str> = ledger.lines().last().unwrap().split('\t').collect();
         assert_eq!((row[1], row[4]), ("overlap", "0.0010"));
+    }
+
+    /// The overlap check runs on its own default model, sonnet, unless
+    /// `--judge-model` names another. The call, the `overlap` record and the
+    /// ledger row all name the model the call got.
+    #[test]
+    fn overlap_runs_sonnet_unless_judge_model_names_another() {
+        for (name, extra, want) in [
+            ("ov-m-default", &[][..], "sonnet"),
+            ("ov-m-flag", &["--judge-model", "haiku"][..], "haiku"),
+        ] {
+            let d = overlap_dir(name);
+            let (code, out, err) = overlap_run_with(&d.0, "a plain line\n", extra);
+            assert_eq!(code, Some(0), "{name}: {out}{err}");
+            let called = std::fs::read_to_string(d.0.join("models.log")).unwrap();
+            let ledger = std::fs::read_to_string(d.0.join("cost.tsv")).unwrap();
+            let booked = ledger.lines().last().and_then(|l| l.split('\t').nth(5)).map(String::from);
+            assert_eq!(
+                (called.trim(), field(&out, "model"), booked),
+                (want, Some(want.into()), Some(want.into())),
+                "{name}"
+            );
+        }
     }
 
     /// A held-out write case and a held-out Explain case, every text section
