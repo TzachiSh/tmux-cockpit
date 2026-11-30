@@ -410,10 +410,12 @@ $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
 # The accounts menu (#1724), built when the key is pressed, as each row is an account's newest
 # reading. A row runs `accounts start` with the binary's path from @cockpit_tui_cmd:
 # display-menu expands the row once and run-shell again, after tmux parsed it, so the path is
-# never parsed as a command (#1071). -b: tmux answers the menu only once it is closed.
+# never parsed as a command (#1071). -b: tmux answers the menu only once it is closed. These
+# arguments are always valid, so an exit 2 is a board without the menu, which says so.
 tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")"
-[ -z "$ak" ] || ckey start "$ak" \
-    run-shell -b "#{@cockpit_tui_cmd} accounts menu '#{pane_id}' '#{client_name}'" || ak=""
+[ -z "$ak" ] || ckey start "$ak" run-shell -b "#{@cockpit_tui_cmd} accounts menu '#{pane_id}' \
+'#{client_name}' || [ \$? != 2 ] || tmux display-message -c '#{client_name}' -d 0 \
+$(shq "$(fesc "tmux-cockpit: $TUI_STALE_MSG")")" || ak=""
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
 # also answers the scripts' hook ABI, one `hook --abi` (#1620).

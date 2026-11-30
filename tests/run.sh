@@ -19666,20 +19666,40 @@ if loaded_on "$AK" "prefix g opens a menu of the listed accounts, each with its 
     until_file "$akd/out" '?*'
     is "the row picked runs claude with its account's dir, in the pane's folder (#1724)" \
         "$akd/.claude-2's|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
+    # A board without the menu exits 2, as 0.8.0's `accounts` does for any argument, and the
+    # key says the board is older than the plugin. The key reads the path when it is pressed.
+    printf '#!/bin/sh\necho "cockpit-tui: accounts takes no argument" >&2\nexit 2\n' \
+        > "$akd/oldtui"
+    chmod +x "$akd/oldtui"
+    "$TMUX_REAL" -L "$AK" set-option -g @cockpit_tui_cmd "$akd/oldtui" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b g
+    until_cap "$AKO" o '*older than the plugin*'
+    case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
+        *"tmux-cockpit: cockpit-tui is older than the plugin"*)
+            ok "on a board without the menu prefix g says the board is older (#1724)" ;;
+        *) bad "on a board without the menu prefix g says the board is older (#1724)" \
+               "tmux-cockpit: cockpit-tui is older than the plugin ..." \
+               "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
+    esac
 fi
 "$TMUX_REAL" -L "$AKO" kill-server >/dev/null 2>&1
-# Off binds nothing, and with no account listed there is no key to bind either.
-for akc in "off|p1=$akd/.claude-3" "|"; do
-    fresh_server -L "$AK" -f /dev/null -- -d -s t -c "$akd"
-    "$TMUX_REAL" -L "$AK" set -g @cockpit_start_key "${akc%%|*}" \; \
-        set -g @cockpit_accounts "${akc#*|}" >/dev/null 2>&1
-    "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-    akr="@cockpit_start_key off binds nothing (#1724)"
-    [ -n "${akc#*|}" ] || akr="with no @cockpit_accounts prefix g binds nothing (#1724)"
-    loaded_on "$AK" "$akr" &&
-        is "$akr" "" "$("$TMUX_REAL" -L "$AK" list-keys -T prefix 2>/dev/null | awk '$4=="g"')"
-    "$TMUX_REAL" -L "$AK" kill-server >/dev/null 2>&1
-done
+# The key carries its note, a reload that turns it off gives it back, and with no account
+# listed there is no key at all.
+akg() { "$TMUX_REAL" -L "$AK" list-keys -T prefix -F '#{key_note}' g 2>/dev/null; }
+fresh_server -L "$AK" -f /dev/null -- -d -s t -c "$akd"
+"$TMUX_REAL" -L "$AK" set -g @cockpit_accounts "p1=$akd/.claude-3" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+if loaded_on "$AK" "prefix g carries the note cockpit: start (#1724)"; then
+    is "prefix g carries the note cockpit: start (#1724)" "cockpit: start" "$(akg)"
+    "$TMUX_REAL" -L "$AK" set -g @cockpit_start_key off >/dev/null 2>&1
+    reload_on "$AK" &&
+        is "a reload with @cockpit_start_key off gives prefix g back (#1724)" "" "$(akg)"
+fi
+fresh_server -L "$AK" -f /dev/null -- -d -s t -c "$akd"
+"$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+loaded_on "$AK" "with no @cockpit_accounts prefix g binds nothing (#1724)" &&
+    is "with no @cockpit_accounts prefix g binds nothing (#1724)" "" "$(akg)"
+"$TMUX_REAL" -L "$AK" kill-server >/dev/null 2>&1
 rm -rf "$akd"
 fi
 
