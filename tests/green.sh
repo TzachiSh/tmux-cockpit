@@ -8,12 +8,12 @@
 #   tests/green.sh files    list the files the stamp covers
 #
 # The stamp is a MANIFEST -- one sha256 per file the tests run against, plus the
-# versions of the three tools the assertions observe. Not a git tree: computing
-# it is 3 ms against 31 ms for `rev-parse HEAD^{tree}` + `diff HEAD | sha256sum`
-# + `ls-files -o`; it needs no git at all; it covers untracked and unstaged
-# files with no extra step; and it hashes the bytes the tests actually read
-# rather than a commit's idea of them. Per-file rather than one digest over the
-# lot, because `changed` then falls out of a plain diff -- no second mechanism.
+# versions of the tools the assertions observe. Not a git tree: it needs no git
+# at all, it covers untracked and unstaged files with no extra step, and it
+# hashes the bytes the tests actually read rather than a commit's idea of them.
+# Per-file rather than one digest over the lot, because `changed` then falls out
+# of a plain diff -- no second mechanism. A check that hits takes about 0.16 s,
+# about 0.1 s of it the two cargo calls, timed for #1777.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR" || exit 1
@@ -65,8 +65,14 @@ manifest() {
     # shellcheck disable=SC2046  # deliberate word splitting: one path per line
     sha256sum $(tracked) 2>&1
     # A tmux, fzf or git upgrade changes what the suite observes without
-    # changing a byte of this repo, so a green stamp must not survive one.
-    printf 'tool %s\n' "$(tmux -V 2>&1)" "$(fzf --version 2>&1)" "$(git --version 2>&1)"
+    # changing a byte of this repo, so a green stamp must not survive one. So does
+    # a cargo or cargo-release upgrade: the make tui-version block runs both, and
+    # cargo 1.97 turned a row red that 1.88 and 1.92 pass (#1754). A missing tool
+    # keys on its error, which is stable: bash's "command not found" line for
+    # cargo, cargo's "no such command" for cargo-release. So a box without
+    # cargo-release hits on later runs, and misses once it is installed.
+    printf 'tool %s\n' "$(tmux -V 2>&1)" "$(fzf --version 2>&1)" "$(git --version 2>&1)" \
+        "$(cargo --version 2>&1)" "$(cargo release --version 2>&1)"
 }
 
 case "${1:-check}" in
