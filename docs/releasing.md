@@ -39,7 +39,9 @@ changes `CARGO_RELEASE_VERSION` and that sha256 together.
    and publishes the GitHub release. Its plan job refuses a tag whose version
    `tui/Cargo.toml` does not have.
 4. `.github/workflows/release-notes.yml` then runs `.github/release-notes.sh`, which puts the
-   PRs merged since the previous `cockpit-tui-v*` tag above dist's download table.
+   PRs merged since the previous final `cockpit-tui-v*` tag above dist's download table. An
+   rc's tag never starts that range, so an rc and its final both list every PR since the final
+   before them.
 5. A PR moves `TUI_MIN` in `scripts/lib/tui.sh` to the new release (#1736 did it for
    0.8.0). `scripts/tui-fetch` fetches `cockpit-tui-v$TUI_MIN` unless
    `@cockpit_tui_version` pins another tag.
