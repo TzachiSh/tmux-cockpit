@@ -3,7 +3,7 @@
 //! docs/states-and-hooks.md, "Messages between sessions".
 use crate::data::PaneDir;
 use crate::data::gitsafe::Said;
-use crate::store::{FILE_MAX, create_file, euid, own_dir, present_dir, shown, xdg_dir};
+use crate::store::{FILE_MAX, create_file, euid, own_dir, present_dir, shown};
 use serde_json::{Value, json};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -275,12 +275,10 @@ fn publishes(list: &str, to: &str) -> bool {
     list.split('\n').filter_map(sid_hex).any(|s| s == to)
 }
 
-/// `tmux-cockpit` in the state folder, by the one XDG rule ([`xdg_dir`], #1508). `cockpit-tui
-/// accounts` reads its accounts' readings there (#1603).
+/// `tmux-cockpit` in the state folder, by [`crate::store::state_root`], the one XDG rule (#1508),
+/// or why there is none. `cockpit-tui accounts` reads its accounts' readings there (#1603).
 pub(crate) fn state_root(state: Option<&str>, home: Option<&str>) -> Result<PathBuf, String> {
-    let base = xdg_dir(state, home, ".local/state");
-    base.map(|b| b.join("tmux-cockpit"))
-        .ok_or_else(|| "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path".to_string())
+    crate::store::state_root(state, home).ok_or_else(|| "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path".to_string())
 }
 
 /// One message from `me` to `to`: its msg_id, and the [`sent_lines`] to print. Every check that

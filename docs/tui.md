@@ -2677,8 +2677,8 @@ panel with the reason in a warn note.
   id not `%<n>`, a reading the board would not draw, or a pane with no listed account, the
   scrub's `?` included, keeps nothing. Nor does a reading that gives a window a lower share than
   the kept one under the same reset: it is an older one, from a pane whose last answer came
-  before. A kept file it cannot read is written over. It exits 0 and prints nothing, as the
-  `sub-*` verbs do.
+  before. Nor does any reading while the kept file cannot be read: `accounts` says so. It exits 0
+  and prints nothing, as the `sub-*` verbs do.
 - `scripts/agent-context` runs it through `hook_run` when the reading it writes differs from
   the one it found: its stamp moves once a minute, and its figures when a share or a reset does.
   Its one tmux call prints the reading it found first.

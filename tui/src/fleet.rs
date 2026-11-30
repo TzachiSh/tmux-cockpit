@@ -231,7 +231,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
 /// reading as a tile draws it. `no reading` for an account with none, and `reset since its
 /// reading` for one whose every window has reset since. A file that cannot be read, or whose text
 /// is not a reading, says so with the text.
-pub fn account_lines(names: &[&str], reading: impl Fn(&str) -> Result<Option<String>, String>, now: u64) -> Vec<String> {
+pub fn account_lines(names: &[&str], reading: impl Fn(&str) -> crate::data::accounts::Kept, now: u64) -> Vec<String> {
     use crate::data::{Allowance, Lines, accounts::closed_for, reading_fields};
     let w = names.iter().map(|n| n.len()).max().unwrap_or(0);
     names

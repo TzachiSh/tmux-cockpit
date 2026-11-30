@@ -115,16 +115,24 @@ pub fn plan(verb: Verb, payload: &[u8], now: u64) -> Vec<Op> {
 /// reading the board would not draw at `now`, or a pane with no listed account, the scrub's
 /// unseen one included. `kept` reads the account's file as it is: a reading that gives a window a
 /// lower share than the kept one under the same reset is older, from a pane whose last answer
-/// came before the one that wrote the file, and is not kept either.
-pub fn note(line: &[u8], now: u64, account: &dyn Fn(&str) -> Option<String>, kept: &dyn Fn(&str) -> Option<String>) -> Option<Op> {
+/// came before the one that wrote the file, and is not kept either. Nor is any while that file
+/// cannot be read: `cockpit-tui accounts` says so on that account's line.
+pub fn note(
+    line: &[u8],
+    now: u64,
+    account: &dyn Fn(&str) -> Option<String>,
+    kept: &dyn Fn(&str) -> crate::data::accounts::Kept,
+) -> Option<Op> {
     let (pane, reading) = std::str::from_utf8(line).ok()?.split_once(' ')?;
     if !crate::panel::is_pane(pane) {
         return None;
     }
     crate::data::Allowance::parse(reading, now, crate::data::Lines::NONE)?;
     let name = account(pane).filter(|n| n != crate::data::accounts::UNSEEN)?;
-    if kept(&name).is_some_and(|k| lower(&k, reading)) {
-        return None;
+    match kept(&name) {
+        Err(_) => return None,
+        Ok(Some(k)) if lower(&k, reading) => return None,
+        Ok(_) => {}
     }
     Some(Op::Replace {
         dir: Dir::Accounts,
@@ -156,12 +164,14 @@ mod tests {
 
     /// `note` at T, whatever pane named `account`, with no file kept for it.
     fn noted(line: &str, account: Option<&str>) -> Option<Op> {
-        note(line.as_bytes(), T, &|_: &str| account.map(String::from), &|_: &str| None)
+        note(line.as_bytes(), T, &|_: &str| account.map(String::from), &|_: &str| Ok(None))
     }
 
     /// `note` at T for account p2, whose file holds `kept`.
     fn noted_over(line: &str, kept: &str) -> Option<Op> {
-        note(line.as_bytes(), T, &|_: &str| Some("p2".into()), &|_: &str| Some(kept.to_string()))
+        note(line.as_bytes(), T, &|_: &str| Some("p2".into()), &|_: &str| {
+            Ok(Some(kept.to_string()))
+        })
     }
 
     /// The write that keeps `r` for p2.
@@ -177,6 +187,21 @@ mod tests {
     fn a_lower_share_under_the_same_reset_is_not_kept() {
         let full = format!("{}_100_{}_12_{}", T - 120, T + 3600, T + 86400);
         assert_eq!(noted_over(&format!("%5 {}", reading()), &full), None);
+    }
+
+    #[test]
+    fn a_lower_weekly_share_under_the_same_reset_is_not_kept() {
+        let full = format!("{}_40_{}_100_{}", T - 120, T + 3600, T + 86400);
+        assert_eq!(noted_over(&format!("%5 {}", reading()), &full), None);
+    }
+
+    #[test]
+    fn a_kept_file_it_cannot_read_keeps_it_from_writing() {
+        let line = format!("%5 {}", reading());
+        let gone = note(line.as_bytes(), T, &|_: &str| Some("p2".into()), &|_: &str| {
+            Err("p2: Is a directory".into())
+        });
+        assert_eq!(gone, None);
     }
 
     #[test]

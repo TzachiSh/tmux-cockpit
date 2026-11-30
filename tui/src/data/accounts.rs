@@ -101,9 +101,13 @@ pub const GRACE: u64 = 60;
 /// The most of an account's file [`reading`] reads: a reading is about 40 bytes.
 const READ_MAX: u64 = 256;
 
+/// #1603: an account's kept reading as [`reading`] reads it: `None` with no file, and why for a
+/// file that cannot be read.
+pub(crate) type Kept = Result<Option<String>, String>;
+
 /// #1603: the newest reading kept for `name` under `root`, the state folder's `tmux-cockpit/`,
 /// without its newline: `None` with no file, and why for a file that cannot be read.
-pub fn reading(root: &Path, name: &str) -> Result<Option<String>, String> {
+pub fn reading(root: &Path, name: &str) -> Kept {
     use std::io::Read;
     let path = root.join(DIR).join(name);
     let mut s = String::new();
