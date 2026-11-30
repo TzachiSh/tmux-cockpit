@@ -2724,9 +2724,10 @@ panel with the reason in a warn note.
   `COCKPIT_CLAUDE` when set, through `env`: with `CLAUDE_CONFIG_DIR` set to the account's dir,
   or unset for the account whose dir is Claude Code's default `~/.claude`.
 - Both exit 1, the reason on stderr, when the account list cannot be had, when the name is not
-  listed, the pane is not there or `COCKPIT_CLAUDE` holds `=`, which `env` would read as a
-  setting, or when tmux refuses the menu or the window, and 2 for arguments that are not one of
-  the three forms. `accounts` with an argument now says the usage instead of "takes no argument".
+  listed, the pane is not there, `COCKPIT_CLAUDE` holds `=`, which `env` would read as a
+  setting, or starts with `-`, which `env -u` and a script's interpreter would read as an option,
+  or when tmux refuses the menu or the window, and 2 for arguments that are not one of the three
+  forms. `accounts` with an argument now says the usage instead of "takes no argument".
 - The plugin's `prefix y` runs `accounts menu` with `run-shell -b -E`, so the binary's stderr
   and any exit but 0 reach the user, and an exit 2 also shows the stale message, from
   `@cockpit_tui_stale`.
@@ -4219,8 +4220,8 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   account as `accounts start` runs claude (`data::accounts::run_under`, one rule for both):
   `exec env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `exec env -u
   CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for the default, `<claude>` being
-  `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that holds `=`, which `env` would
-  read as a setting, fails each Claude pane. ssh: `exec` and its saved argv,
+  `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that `run_under` refuses (one
+  that holds `=` or starts with `-`) fails each Claude pane. ssh: `exec` and its saved argv,
   each word quoted. A shell, and a pane standing in for a conversation that runs already:
   nothing, so the default shell. When the program exits, the pane closes, as a pane from the
   board's `o` does; `restored` means the pane was made with its program started. tmux gives

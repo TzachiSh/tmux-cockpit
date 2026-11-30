@@ -63,11 +63,16 @@ pub(crate) fn parse(s: &str, home: &Path) -> Result<Vec<(String, PathBuf)>, Stri
 /// CLAUDE_CONFIG_DIR '<claude>'`: set, Claude Code would look for its global config in that dir
 /// and not in home. Each word is quoted, as tmux runs a lone command through the shell. A program
 /// that holds `=` is refused: `env` reads such a word before its command as a setting and would
-/// run no claude. The one rule for `accounts start` (#1724) and a layout restore (#1691).
+/// run no claude. So is one that starts with `-`, which `env -u` and a script's `#!` interpreter
+/// read as an option (#1761). The one rule for `accounts start` (#1724) and a layout restore
+/// (#1691).
 pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> Result<String, String> {
     use crate::msg::sh_quote;
     if claude.contains('=') {
         return Err(format!("COCKPIT_CLAUDE {claude:?} holds =, which env reads as a setting"));
+    }
+    if claude.starts_with('-') {
+        return Err(format!("COCKPIT_CLAUDE {claude:?} starts with -, which env reads as an option"));
     }
     let cfg = match dir {
         Some(d) => sh_quote(&format!("CLAUDE_CONFIG_DIR={d}")),
@@ -164,6 +169,11 @@ mod tests {
         assert_eq!(
             run_under(None, "/o=p/claude"),
             Err("COCKPIT_CLAUDE \"/o=p/claude\" holds =, which env reads as a setting".into())
+        );
+        // env -u, and a script's interpreter, read one that starts with `-` as an option
+        assert_eq!(
+            run_under(None, "-zz/claude"),
+            Err("COCKPIT_CLAUDE \"-zz/claude\" starts with -, which env reads as an option".into())
         );
     }
     use std::path::{Path, PathBuf};
