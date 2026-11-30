@@ -4182,10 +4182,13 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   outlives its Claude Code, so only a pane that runs one counts.
 - **A window named by hand** (`auto_name` false) matches the live window of that name in its
   session, wherever its index is now; not live, it is added at its saved index, or at the
-  first free one above when another window holds it. The note names the holder, and adds `, a
-  window of this save` when it is one this restore adds. **A window tmux names** matches the live
+  first free one above when another window holds it. **A window tmux names** matches the live
   window at its index, never one this restore adds. A live window matches one saved window at
   most, a name first.
+- **A held index** is named in the added window's note, `add at 4: index 3 held by "build"`,
+  unless no pane of that window is made: its note is then `fails: no pane to restore`. When the
+  holder is a window of the save and not a live one, the note adds `, a window of this save`,
+  made or not: the plan takes its index before it checks its panes.
 - **Each pane of an added window** is checked, and the first check that fails names why it is
   not made: `no folder saved`, `folder gone: <dir>`; for Claude Code `no session id saved`,
   `account unknown` (the hooks recorded none), `account gone: <dir>` (the saved config dir, or
