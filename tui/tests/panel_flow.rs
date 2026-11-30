@@ -1580,10 +1580,7 @@ fn the_explain_prompt_teaches_its_answer_template_in_order() {
             intro.contains("in English exactly as shown") && intro.contains("alone on its line"),
         ),
         ("a blank line between parts", intro.contains("blank line")),
-        (
-            "1: the answer, always",
-            part(1).contains("exact text to type or key to tap") && part(1).contains("Always"),
-        ),
+        ("1: the answer", part(1).contains("exact text to type or key to tap")),
         (
             "2: Status when the question is about the screen",
             quoted(part(2), &["Status:"]) && part(2).contains("screen or the session"),
@@ -1623,25 +1620,27 @@ fn headings(reply: &str) -> Vec<&'static str> {
     reply.lines().filter_map(|l| HEADINGS.into_iter().find(|h| opens(l, h))).collect()
 }
 
-/// The examples show the template: a full one, a short one, and a plain answer with no headings.
+/// The examples show the template: a full one, a short one, and a plain answer with no headings. The
+/// full one is a rejected push; the failing-tests example it replaced is gone (#935 W8, round 2).
 #[test]
 fn the_explain_prompts_examples_follow_its_template() {
-    let pytest = example_reply("Ran pytest");
+    let push = example_reply("[rejected] main -> main");
     let menu = example_reply("make this edit to config.py");
     let plain = example_reply("how much is 15% of 240");
-    let before = |a: &str, b: &str| matches!((pytest.find(a), pytest.find(b)), (Some(x), Some(y)) if x < y);
+    let before = |a: &str, b: &str| matches!((push.find(a), push.find(b)), (Some(x), Some(y)) if x < y);
     let checks = [
+        ("the failing-tests example is gone", !EXPLAIN.contains("Ran pytest")),
         (
-            "the pytest reply: Status, Options, Pick and Switch if, in order",
-            headings(pytest) == ["Status:", "Options:", "Pick:", "Switch if:"],
+            "the push reply: Status, Options, Pick and Switch if, in order",
+            headings(push) == ["Status:", "Options:", "Pick:", "Switch if:"],
         ),
         (
-            "the pytest reply: a blank line before each part",
-            pytest.contains("\n\nStatus:\n") && pytest.contains("\n\nOptions:\n"),
+            "the push reply: a blank line before each part",
+            push.contains("\n\nStatus:\n") && push.contains("\n\nOptions:\n"),
         ),
         (
-            "the pytest reply: the <prompt> last",
-            before("Switch if:", "<prompt>") && pytest.ends_with("</prompt>"),
+            "the push reply: the <prompt> last",
+            before("Switch if:", "<prompt>") && push.ends_with("</prompt>"),
         ),
         (
             "the menu reply: Status alone",
@@ -1650,5 +1649,61 @@ fn the_explain_prompts_examples_follow_its_template() {
         ("the plain reply: no headings", !plain.is_empty() && headings(plain).is_empty()),
     ];
     let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
-    assert!(failed.is_empty(), "failed: {failed:?}\npytest: {pytest:?}\nmenu: {menu:?}");
+    assert!(failed.is_empty(), "failed: {failed:?}\npush: {push:?}\nmenu: {menu:?}");
+}
+
+/// The prompt decides to ask or to answer before its template, and the template is for an answer, so no
+/// line reads as "always answer" over the rules for asking (#935 W8, round 2).
+#[test]
+fn the_explain_prompt_decides_to_ask_or_answer_before_its_template() {
+    let lines: Vec<&str> = EXPLAIN.lines().collect();
+    let decide = lines
+        .iter()
+        .position(|l| l.contains("ask or to answer") && l.contains("rules for asking below"));
+    let intro = lines.iter().position(|l| l.contains("this template"));
+    let part1 = template_lines().first().copied().unwrap_or("");
+    let checks = [
+        ("a line decides to ask or to answer", decide.is_some()),
+        (
+            "it comes before the template",
+            matches!((decide, intro), (Some(d), Some(i)) if d < i),
+        ),
+        (
+            "the template is for an answer, not a reply that asks",
+            intro.is_some_and(|i| lines[i].contains("answer rather than ask")),
+        ),
+        (
+            "part 1 holds in every answer, never always",
+            part1.contains("In every answer") && !part1.contains("Always"),
+        ),
+    ];
+    let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
+    assert!(failed.is_empty(), "failed: {failed:?}\npart 1: {part1:?}");
+}
+
+// ------------------------------------------- the <session> part reads no error (#1693)
+
+/// The `<session>` states the prompt's Input line lists name no error: the screen reading has none, and
+/// only the board's `<agent>` state says a turn failed.
+#[test]
+fn the_explain_prompts_session_states_name_no_error() {
+    let input = EXPLAIN.lines().find(|l| l.starts_with("Input:")).unwrap_or_default();
+    let between = |from: &str, to: &str| {
+        input
+            .split_once(from)
+            .and_then(|(_, rest)| rest.split_once(to))
+            .map_or("", |(part, _)| part)
+    };
+    let session = between("<session app=\"claude-code\" state=\"...\">", "possibly <agent");
+    let agent = between("possibly <agent", "possibly <changes>");
+    let checks = [
+        (
+            "the session list names working, waiting_choice, asking and ready",
+            ["working", "waiting_choice", "asking", "ready"].iter().all(|s| session.contains(s)),
+        ),
+        ("the session list names no error", !session.is_empty() && !session.contains("error")),
+        ("the agent list keeps error", agent.contains("error")),
+    ];
+    let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
+    assert!(failed.is_empty(), "failed: {failed:?}\nsession: {session:?}\nagent: {agent:?}");
 }

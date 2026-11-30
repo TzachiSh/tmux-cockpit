@@ -286,7 +286,7 @@ scrub hid it), `@thm_*`.
 | variable | does |
 |----------|------|
 | `COCKPIT_ACTION` | file the one action line is written to. Unset sends it to stdout |
-| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on |
+| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037` |
 | `COCKPIT_TEST_TMUX_GUARD` | the test guard on tmux, on in any debug build and wherever this is set to anything but `0` (`.cargo/config.toml` sets it for whatever cargo starts, `cargo run` included). The basket then runs tmux only on a `-L`/`-S` server or a stub. Every other tmux call, through `data::tmux` (the agent list, the theme, the pane reads, `tmux_set`), push's `wait-for` and the board's tile previews, runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing folder, as cargo's runner starts a test binary, and reads anything else as tmux giving no value (#1089): a test binary started by hand reads nothing of the caller's server, in whatever test. `COCKPIT_TEST_TMUX_GUARD=0 cargo run` lifts it from inside tmux. The board's footer says so once per run, until a key. A release build run outside cargo, as the plugin runs it, has it off |
 | `COCKPIT_LOG` | append target. The binding sets it to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute) |
 | `COCKPIT_PROC_DIR` | the proc root the pane-tree walk reads (default `/proc`); a test seam. A root without `self/task` or without `children` files sends the lookup to `ps` |
@@ -498,10 +498,29 @@ digits is a listed commit's when that commit's sha starts with it, a longer one
 when it starts with that sha, and a `#N` is a listed PR's or issue's alike. A sha
 the list lacks counts as ungrounded even when the screen shows it. A held-out row
 keeps `grounding`, and the summary's `grounding` line gives each value's share of
-those answers. It is a measure too. `--check` adds `; N explain` to
-its count line when there is one. `--judge` and `--router-prompt` refuse a run
-with an Explain case before any call: the judge's rubric grades write replies,
-and the router text replaces the write prompt. The Explain cases are in two
+those answers. It is a measure too. An Explain answer's row also names the W8
+template's sections it holds (#935), in reply order, in `sections_found`:
+- `lead` is the lines before the first section, a fence's opening and closing
+  lines left out: at most 2 of them when a section follows, any number in a
+  plain answer.
+- `status`, `changes` and `options` start at a line that begins with
+  `Status:`, `What changed:` or `Options:`, outside any fence. `#` or `*` marks
+  may come before the heading and text after its colon.
+- `flow` is a fence the flow rule draws, tagged `mermaid`.
+- `prompt` is a `<prompt>` that came back. The panel shows it apart wherever it
+  was written, so it counts as last.
+
+`sections_in_order` says whether they come in that order, each once.
+`options_shape` says whether the Options block has 2 or 3 `- ` lines, then a
+`Pick:` line, then a `Switch if:` line; it is null with no Options block. A
+held-out row keeps all three. The summary's `sections` line gives each
+section's share of the Explain answers, the share in order and the share of
+Options blocks of that shape, then how many answers and asking replies there
+were. It is a measure too. `--check` adds `; N explain` to its count line when
+the run has Explain cases. `--router-prompt` refuses a run with an Explain
+case before any call: the router text replaces the write prompt. `--judge`
+takes one, and sends its Explain answers to the due judge below. The Explain
+cases are in two
 files, all of them held out: `tui/evals/explain/holdout-blind.txt`, and
 `tui/evals/explain-changes/holdout-blind.txt` (#1638), where every case gives a
 `--- changes` section, so the `grounding` measure has answers to read. The
@@ -720,6 +739,56 @@ leaves `judge` null and is counted as an error, and a run whose every judge call
 failed exits with 1. Each call is capped with `--max-budget-usd 0.05`. With
 `--judge` the `--out` rows are written once the judge is done, so a sweep killed
 before then writes none.
+
+**The due judge** (#935 W8). With `--judge`, an Explain answer goes to its own
+question instead of the rubric: which of the W8 template's sections the
+situation calls for. It reads the panel call's user prompt as it was sent and the
+answer's lead lines only, so the sections the answer chose cannot steer it. It is
+asked about `status`, `flow`, `options` and `prompt`, and about `changes` only
+when the case sent a `--- changes` list with items; with none, that section is
+not due, and the lead is due on every answer. Each section's rule is its own
+numbered line of the template in `tui/prompts/explain.txt`, found by how the line
+starts (its heading in quotes, `The flow` or `The <prompt>`), so the judge keeps
+no copy of it. It reads that file as the panel does, so an override in
+`$XDG_CONFIG_HOME/tmux-cockpit/prompts/explain.txt` is the template it reads. A
+template without one of those lines, or with one twice, is an error. The judge
+answers one `name: YES|NO` line per asked section; a missing, repeated or unknown
+name, another value or any other line gives no verdict. An asking reply is not
+judged. The row gains
+`sections_due` (`{name: bool}`, null with no verdict), `sections_due_model`,
+`sections_due_cost_usd` and `sections_due_hash` (the hash of the question with
+its template lines, so a reworded line changes it); a held-out row keeps all
+four. The run then prints, per section, how many answers it was due on, the
+share that held it then and the share that held it when it was not, then
+`sections right`, the share of answers whose sections all match what was due, in
+the template's order. Calls with no verdict are counted on a `sections errors`
+line, and each distinct reason follows once on a `sections error` line with how
+many calls it stopped. No reason quotes the answer or the case. Those calls are
+in no rate. The cost joins the run's judge ledger row, and a run whose every
+judge call, rubric, due or quality, gave no verdict exits with 1. It is a
+measure: `pass` stays the keyword checks'.
+
+**The quality judge** (#935 W8). With `--judge`, each Explain answer also goes to
+a second question: for each section it holds, whether that section holds what
+its template line asks, `ok` or `weak`. It reads the panel call's user prompt
+and each section's own text, the `<prompt>` from where the panel shows it, and
+is asked about the lead, `status`, `changes`, `options` and `prompt` the answer
+holds. The flow is not judged: its rules are shape rules (steps, parties, widths,
+status lines) that code checks exactly, so a judge could only restate them. Each
+section's rule is its numbered line of the template, read as the due judge reads
+it, and the `prompt`'s also takes its form line: the one line of the template's
+rules, before `<examples>`, that starts with `<prompt>`. A template without that
+line, or with it twice, is an error. The judge answers one `name: OK|WEAK` line
+per asked section, read as strictly as the due judge's answer. An asking reply
+is not judged. The row gains `sections_quality` (`{name: "ok"|"weak"}`, null
+with no verdict), `sections_quality_model`, `sections_quality_cost_usd` and
+`sections_quality_hash`; a held-out row keeps all four. The run then prints, per
+judged section, the share of the answers holding it whose section was ok, then
+`quality all ok`, the share of answers whose every judged section was ok, then
+`quality errors` and one `quality error` line per distinct reason, and the cost,
+which joins the judge ledger row. A run whose due calls gave verdicts exits 0
+even when every quality call failed. It is a measure.
+
 `--calibrate FILE.jsonl` runs the judge on owner-labelled replies
 (`tui/evals/panel/owner-labels.jsonl`: one row a reply, with `verdict` pass or
 fail) and prints TPR (judge pass when the owner passed), TNR (judge fail when

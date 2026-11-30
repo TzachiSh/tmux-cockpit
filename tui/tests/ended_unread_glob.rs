@@ -35,11 +35,12 @@ fn a_row_judged_with_the_agent_list_unread_is_not_ended() {
     ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
     // the list's first 4 reads fail, as a tmux that does not answer, and later ones answer.
-    // `$*`, not `$1`: a tmux flag before the command moves nothing here
-    write_exec(
+    // `$*`, the option's name: the fetch reads @cockpit_accounts with show-option too, which a
+    // match on the command alone would count as a read of the list
+    fake::stub_tmux(
         &dir.join("bin/tmux"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n\
+            "case \"$*\" in\n\
              *@cockpit_agents_glob*) echo x >> {d}/reads; [ \"$(wc -l < {d}/reads)\" -gt 4 ] || exit 1; printf '|claude|' ;;\n\
              *list-panes*) cat {d}/rows ;;\n\
              esac\n"
