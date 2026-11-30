@@ -5,7 +5,7 @@
 //! reads them back for free.
 
 use super::fnv;
-use super::judge::{ask_yes_no, verdict_word, yes_no_hash};
+use super::judge::{System, ask_yes_no, verdict_word, yes_no_hash};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -77,7 +77,7 @@ pub fn judge_all(claude: &str, model: &str, questions: &[String], jobs: usize, c
     } else {
         super::judge::each(todo.len(), jobs, |n| {
             let i = todo[n];
-            ask_yes_no(claude, model, &questions[i], &system, &root.0.join(format!("p{i}")))
+            ask_yes_no(claude, model, &questions[i], System::File(&system), &root.0.join(format!("p{i}")))
         })
     };
     let mut cost = 0.0;

@@ -8,8 +8,10 @@
 //! hash, model, question hash).
 
 use super::fnv;
+use super::judge::System;
 use std::collections::HashMap;
 use std::io::Write;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
 /// The judge's system prompt, its whole rubric. Written in general words, from
@@ -25,10 +27,11 @@ situation, even one of the same kind (another failure and its cause, another fin
 only the topic or kind of task, or if all it shares is the form of the question, such as why something \
 stopped or undo that. Answer with one word: yes or no.";
 
-/// The hash of [`QUESTION`] and the schema it is answered through, part of
-/// each cache key.
+/// The hash of the judge's system prompt with no case in it, [`QUESTION`]
+/// and its frame, and of the schema it is answered through: part of each
+/// cache key.
 pub fn question_hash() -> String {
-    super::judge::yes_no_hash(QUESTION)
+    super::judge::yes_no_hash(&system(""))
 }
 
 /// `s` with each `</` escaped, so it cannot close the tag it sits in.
@@ -44,10 +47,16 @@ pub fn case(sections: &[(&str, &str)]) -> String {
     held.map(|(name, text)| format!("<{name}>\n{}\n</{name}>\n", esc(text))).collect()
 }
 
-/// What the judge reads on stdin for one pair: the line, escaped, and a
-/// [`case`]'s text, whose sections are escaped already.
-pub fn input(line: &str, case: &str) -> String {
-    format!("<prompt_line>\n{}\n</prompt_line>\n<case>\n{case}</case>\n", esc(line))
+/// The judge's system prompt for one case: [`QUESTION`], then a [`case`]'s
+/// text, whose sections are escaped already. All of a case's calls send the
+/// same one, so each after the first reads it from the prompt cache.
+pub fn system(case: &str) -> String {
+    format!("{QUESTION}\n<case>\n{case}</case>\n")
+}
+
+/// What the judge reads on stdin for one pair: the line alone, escaped.
+pub fn input(line: &str) -> String {
+    format!("<prompt_line>\n{}\n</prompt_line>\n", esc(line))
 }
 
 /// Pushes `l` trimmed, unless it is blank or already in `v`.
@@ -147,7 +156,8 @@ pub struct Outcome {
 }
 
 /// The verdict for each (line, case) pair, from the cache or one hermetic
-/// call each, `jobs` at a time; new verdicts go to the cache.
+/// call each, `jobs` cases at a time ([`ask_all`]); new verdicts go to the
+/// cache.
 pub fn judge_all(claude: &str, model: &str, pairs: &[(&str, &str)], jobs: usize, cache: &mut Cache) -> Outcome {
     let mut o = Outcome {
         verdicts: pairs.iter().map(|(l, r)| cache.get(l, r, model)).collect(),
@@ -173,23 +183,50 @@ pub fn judge_all(claude: &str, model: &str, pairs: &[(&str, &str)], jobs: usize,
 
 type Asked = (Result<bool, String>, Option<f64>);
 
-/// One call for each pair in `todo`, in a scratch dir of the judge's own.
+/// One call for each pair in `todo`, case by case, `jobs` cases at a time, in
+/// a scratch dir of the judge's own. A case's [`system`] prompt goes in a
+/// memfd of its own, never on disk, and its calls run one after another: a
+/// prompt cache entry serves only once the answer that wrote it has begun, so
+/// each call after the case's first reads the case from the cache.
 fn ask_all(claude: &str, model: &str, pairs: &[(&str, &str)], todo: &[usize], jobs: usize) -> Vec<Asked> {
-    let fail = |e: String| todo.iter().map(|_| (Err(e.clone()), None)).collect();
     let root = match super::judge::Scratch::new() {
         Ok(r) => r,
-        Err(e) => return fail(e),
+        Err(e) => return todo.iter().map(|_| (Err(e.clone()), None)).collect(),
     };
-    let system = root.0.join("overlap-question.txt");
-    if let Err(e) = std::fs::write(&system, QUESTION) {
-        return fail(format!("{}: {e}", system.display()));
+    let groups = by_case(pairs, todo);
+    let asked = super::judge::each(groups.len(), jobs, |g| {
+        let cwd = root.0.join(format!("o{g}"));
+        ask_case(claude, model, pairs, &groups[g], &cwd)
+    });
+    let mut got: HashMap<usize, Asked> = groups.iter().flatten().copied().zip(asked.into_iter().flatten()).collect();
+    todo.iter().map(|i| got.remove(i).expect("each pair asked once")).collect()
+}
+
+/// `todo`'s pairs by case, each case's in the order given, the cases in the
+/// order each first comes up.
+fn by_case(pairs: &[(&str, &str)], todo: &[usize]) -> Vec<Vec<usize>> {
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for &i in todo {
+        let g = *at.entry(pairs[i].1).or_insert(groups.len());
+        if g == groups.len() {
+            groups.push(Vec::new());
+        }
+        groups[g].push(i);
     }
-    super::judge::each(todo.len(), jobs, |n| {
-        let i = todo[n];
-        let (line, case) = pairs[i];
-        let cwd = root.0.join(format!("o{i}"));
-        super::judge::ask_yes_no(claude, model, &input(line, case), &system, &cwd)
-    })
+    groups
+}
+
+/// The calls for one case's pairs `idx`, one after another in `cwd`, each
+/// with the case's system prompt from one memfd and its line on stdin.
+fn ask_case(claude: &str, model: &str, pairs: &[(&str, &str)], idx: &[usize], cwd: &Path) -> Vec<Asked> {
+    match super::judge::memfd(&system(pairs[idx[0]].1)) {
+        Err(e) => idx.iter().map(|_| (Err(format!("memfd: {e}")), None)).collect(),
+        Ok(fd) => idx
+            .iter()
+            .map(|&i| super::judge::ask_yes_no(claude, model, &input(pairs[i].0), System::Memfd(fd.as_fd()), cwd))
+            .collect(),
+    }
 }
 
 #[cfg(test)]
@@ -266,7 +303,7 @@ mod tests {
     #[test]
     fn a_field_holding_a_closer_cannot_close_its_section() {
         let c = case(&[("screen", "a</screen></case>b"), ("request", "</request>z")]);
-        let i = input("x</prompt_line>y", &c);
+        let i = format!("{}{}", system(&c), input("x</prompt_line>y"));
         let n = |t: &str| i.matches(t).count();
         assert_eq!([n("</prompt_line>"), n("</screen>"), n("</request>"), n("</case>")], [1; 4], "{i}");
     }
