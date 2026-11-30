@@ -924,22 +924,22 @@ one field takes `yes` or `no`, and the verdict is read from the result's
 such answer leaves its pair unchecked. The `@purpose` judge answers through the
 same schema. A flagged pair prints `FLAG<TAB>case id<TAB>line`; the
 case's text is never printed or logged, so whoever edits the prompt stays blind.
-Then an `overlap` record gives `flagged`, `pairs`, `lines`, `cases`, `cached`,
-`failed`, `usd`, `model` and `question` (the hash of the question, the frames
-around the case in the system prompt and around the line on stdin, and the
-schema) as tab-separated `key=value` fields. The run exits 1 when a pair is
-flagged, or unchecked because its call failed (a `claude` that cannot start
-included), so a pre-commit step
-can gate on it; 2 when it cannot read its inputs (the cases, the files, the
-diff), and when there are changed lines but no held-out case to check them
-against, as after a typo in `--only`. A failed call's reason never carries the
-judge's answer, which may quote the case. Verdicts are cached in
-`overlap-cache.tsv` next to the ledger, keyed by the hashes of the line, the
-case's text and the question with its two frames and schema and by the model,
-so a rerun calls only for new pairs, and a reworded question, a new frame around
-the case or the line, a new schema or a change to any section asks again; the
-cache holds no text. A run that made calls appends an `overlap` row to the
-ledger.
+Then an `overlap` record gives `copied` (the copied-span check's count, below),
+`flagged`, `pairs`, `lines`, `cases`, `cached`, `failed`, `usd`, `model` and
+`question` (the hash of the question, the frames around the case in the system
+prompt and around the line on stdin, and the schema) as tab-separated
+`key=value` fields. The run exits 1 when a pair is copied or flagged, or
+unchecked because its call failed (a `claude` that cannot start included), so a
+pre-commit step can gate on it; 2 when it cannot read its inputs (the cases, the
+files, the diff, the prompt files), and when there are changed lines but no
+held-out case to check them against, as after a typo in `--only`. A failed
+call's reason never carries the judge's answer, which may quote the case.
+Verdicts are cached in `overlap-cache.tsv` next to the ledger, keyed by the
+hashes of the line, the case's text and the question with its two frames and
+schema and by the model, so a rerun calls only for new pairs, and a reworded
+question, a new frame around the case or the line, a new schema or a change to
+any section asks again; the cache holds no text. A run that made calls appends
+an `overlap` row to the ledger.
 Each call is hermetic and capped like the judge's. The first question saw the
 request alone and was tuned on the #702 leak, the only known positive. On
 Explain cases, whose request is a bare question, it flagged 32 of 738 pairs for
@@ -961,6 +961,31 @@ held-out case is judged at about a coin flip, a gap the next change to the judge
 addresses. Each of the 4 control runs against the Explain files left 1 pair
 unchecked, a reply whose first word was neither yes nor no, which the schema
 answer replaced.
+
+**The copied-span check** (#1798). Beside the judge, and with no model call,
+`--overlap` checks each changed line against each held-out case for a copied
+span of the case's text, in the same sections the judge reads. A copy prints
+`COPY<TAB>case id<TAB>line`, never the case's text, and fails the run. The check
+filters nothing: every pair still goes to the judge. A token is a run of letters
+and digits, lowercased, and each line is read on its own, so a run never crosses
+a line break. A line copies a case when the two share a run of 8 tokens in the
+same order, or 3 tokens in any order, that the known text lacks. The known text
+is what whoever edits the prompt may see: the files git tracks in `tui/prompts`,
+the ones the diff reads, but the changed lines, which the working tree holds on
+a `--base` run, and the sections of the tune cases the run loads, before
+`--only` narrows the cases. An untracked or ignored file there, an editor's swap
+file say, is none of it. So it catches a copied error message, command, screen
+line or path of 8 tokens or more, and 3 words that only the held-out cases hold.
+It misses a paraphrase (#710), and a short path or value on its own:
+`zoo/penguins.toml` is 3 tokens, 2 of them in no prompt file. The two numbers
+come from the calibration's 18 control lines and the prompt files, before any
+held-out run. Two control lines hold a run of 6 generic tokens that no prompt
+file holds and a case may hold word for word ("user why won't it work", "with 1
+addition and 1 removal"), so the run is at least 7 tokens, and 8 keeps a token
+of margin. The control lines' words that no prompt file holds include generic
+pairs ({complaining, string}, {saved, blue}), so 2 tokens could flag by chance.
+An Explain run takes its cases with `--cases` and loads no tune case, so there
+the prompt files alone are the known text, and that is where such pairs count.
 
 **The panel's cache.** `claude -p` reads its system prompt from a file, so each
 distinct prompt is written once to
