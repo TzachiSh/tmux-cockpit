@@ -4123,8 +4123,8 @@ of resuming a Claude Code session in a new pane. The board's `o` calls them.
 it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
 the id> is running, see <log>`. It asks `command` for the split, and with none it splits
 nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`. Both need
-a cockpit-tui that has `resume`, the release after 0.7.0; `TUI_MIN` moves to it once it is
-out. The wrapper's own glob test
+a cockpit-tui that has `resume`, 0.8.0 or newer, which `TUI_MIN` requires.
+The wrapper's own glob test
 and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
 test:
 - An agent-list entry matches literally, as the board matches (#880), where tmux's `m/i`
