@@ -39,7 +39,12 @@ pub(crate) fn claude_config_dir() -> Option<std::path::PathBuf> {
 /// Claude Code's default config dir, `~/.claude`: the board's own when [`claude_config_dir`] is
 /// `None`, and that of a pane whose hooks saw no `CLAUDE_CONFIG_DIR` (#1601).
 pub(crate) fn default_config_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{}/.claude", std::env::var("HOME").unwrap_or_default()))
+    config_dir_in(&std::env::var("HOME").unwrap_or_default())
+}
+
+/// Claude Code's default config dir under the home folder `home`: `<home>/.claude`.
+pub(crate) fn config_dir_in(home: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("{home}/.claude"))
 }
 
 pub fn tmux_argv() -> Vec<String> {
@@ -85,8 +90,7 @@ const UNREACHABLE: &str = "tmux is not reachable";
 /// when its folder is there, `error connecting to <socket> (No such file or directory)` when
 /// it is not, as after a reboot cleared /tmp (tmux next-3.9). Any other failure is not this.
 pub(crate) fn no_server(said: &str) -> bool {
-    said.starts_with("no server running on ")
-        || (said.starts_with("error connecting to ") && said.ends_with("(No such file or directory)"))
+    said.starts_with("no server running on ") || (said.starts_with("error connecting to ") && said.ends_with("(No such file or directory)"))
 }
 
 /// Whether a tmux on `argv` is refused here (`reaches_callers_tmux`), for every
@@ -134,7 +138,11 @@ fn reaches_callers_tmux(argv: &[String]) -> bool {
 /// `tmux` on a given argv: the program is `c[0]`, so an empty argv spawns nothing.
 fn tmux_on(c: &[String], args: &[&str]) -> Result<String, String> {
     let Some(prog) = c.first() else { return Err(UNREACHABLE.into()) };
-    let out = Command::new(prog).args(&c[1..]).args(args).output().map_err(|_| UNREACHABLE.to_string())?;
+    let out = Command::new(prog)
+        .args(&c[1..])
+        .args(args)
+        .output()
+        .map_err(|_| UNREACHABLE.to_string())?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
@@ -2442,7 +2450,10 @@ mod tests {
         let said = tmux_on(&sh("echo 'no server running on /t/s' >&2; exit 1"), &[]);
         assert_eq!(said, Err("no server running on /t/s".into()));
         assert_eq!(tmux_on(&sh("exit 3"), &[]), Err("tmux exited 3".into()));
-        assert_eq!(tmux_on(&["/nonexistent/tmux".to_string()], &[]), Err("tmux is not reachable".into()));
+        assert_eq!(
+            tmux_on(&["/nonexistent/tmux".to_string()], &[]),
+            Err("tmux is not reachable".into())
+        );
     }
 
     #[test]

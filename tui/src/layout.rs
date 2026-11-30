@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: cockpit-tui layout save
-       cockpit-tui layout list";
+       cockpit-tui layout list
+       cockpit-tui layout plan <save>|latest";
 const SCHEMA: u64 = 2;
 /// The saves kept when `@cockpit_layout_keep` is unset.
 const KEEP: usize = 50;
@@ -36,6 +37,10 @@ trait World {
     /// that failed.
     fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String>;
     fn now(&self) -> SystemTime;
+    /// The pane that runs Claude Code session `id` now ([`crate::resume::running`]).
+    fn running(&self, id: &str) -> Result<Option<String>, String>;
+    /// `Ok` when a tmux server answers; `Err` says no server runs, or what tmux said.
+    fn server_up(&self) -> Result<(), String>;
 }
 
 struct Os;
@@ -56,6 +61,19 @@ impl World for Os {
     fn now(&self) -> SystemTime {
         SystemTime::now()
     }
+
+    fn running(&self, id: &str) -> Result<Option<String>, String> {
+        crate::resume::running(id).map_err(String::from)
+    }
+
+    fn server_up(&self) -> Result<(), String> {
+        match crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]) {
+            Ok(_) => Ok(()),
+            Err(said) if crate::data::no_server(&said) => Err("no tmux server running".into()),
+            Err(said) if said.starts_with("tmux is not reachable") => Err(said),
+            Err(said) => Err(format!("tmux is not reachable: {said}")),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -74,6 +92,7 @@ impl From<String> for Fail {
 enum Cmd {
     Save,
     List,
+    Plan(String),
 }
 
 /// `cockpit-tui layout ...`: exit 0 done, 1 refused with one line on stderr, 2 usage.
@@ -96,6 +115,7 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
     match a[..] {
         ["save"] => Ok(Cmd::Save),
         ["list"] => Ok(Cmd::List),
+        ["plan", save] => Ok(Cmd::Plan(save.to_string())),
         _ => Err(Fail::Usage),
     }
 }
@@ -104,6 +124,7 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
     let line = match parse(args)? {
         Cmd::Save => save(w)?,
         Cmd::List => list(w)?,
+        Cmd::Plan(save) => restore::plan_lines(&restore::plan(w, &save)?),
     };
     out.write_all(line.as_bytes())
         .and_then(|()| out.flush())
@@ -355,21 +376,24 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
-    struct Fake {
-        home: PathBuf,
+    pub(super) struct Fake {
+        pub(super) home: PathBuf,
         /// no HOME and no XDG_STATE_HOME to read
         homeless: std::cell::Cell<bool>,
         /// how many times the panes were read
         reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        panes: RefCell<Option<Vec<LayoutPane>>>,
+        pub(super) panes: RefCell<Option<Vec<LayoutPane>>>,
         /// the rows the read left out
         left_out: std::cell::Cell<usize>,
         server: RefCell<Option<String>>,
         now: RefCell<SystemTime>,
+        /// the sessions [`World::running`] finds, and the pane each runs in
+        pub(super) running: RefCell<Vec<(String, String)>>,
+        pub(super) up: RefCell<Result<(), String>>,
     }
 
     impl Fake {
-        fn new(home: &Path) -> Fake {
+        pub(super) fn new(home: &Path) -> Fake {
             Fake {
                 home: home.to_path_buf(),
                 homeless: std::cell::Cell::new(false),
@@ -378,10 +402,12 @@ mod tests {
                 left_out: std::cell::Cell::new(0),
                 server: RefCell::new(Some("1795900000\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
+                running: RefCell::new(Vec::new()),
+                up: RefCell::new(Ok(())),
             }
         }
 
-        fn dir(&self) -> PathBuf {
+        pub(super) fn dir(&self) -> PathBuf {
             self.home.join(".local/state/tmux-cockpit/layouts")
         }
 
@@ -407,6 +433,12 @@ mod tests {
         fn now(&self) -> SystemTime {
             *self.now.borrow()
         }
+        fn running(&self, id: &str) -> Result<Option<String>, String> {
+            Ok(self.running.borrow().iter().find(|(s, _)| s == id).map(|(_, p)| p.clone()))
+        }
+        fn server_up(&self) -> Result<(), String> {
+            self.up.borrow().clone()
+        }
     }
 
     pub(super) fn pane(session: &str, window: u32, pane: u32, cwd: &str, runs: Runs) -> LayoutPane {
@@ -427,7 +459,7 @@ mod tests {
     pub(super) fn shell(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
         pane(s, w, p, cwd, Runs::Other)
     }
-    const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+    pub(super) const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
     fn claude(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
         LayoutPane {
             session_id: ID.into(),
@@ -449,9 +481,9 @@ mod tests {
     }
 
     // A unit test cannot reach tests/fake's Scratch; each src module's tests hold one of these.
-    struct Tmp(PathBuf);
+    pub(super) struct Tmp(pub(super) PathBuf);
     impl Tmp {
-        fn new(name: &str) -> Tmp {
+        pub(super) fn new(name: &str) -> Tmp {
             let p = std::env::temp_dir().join(format!("cockpit-layout-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&p);
             std::fs::create_dir_all(&p).unwrap();
@@ -464,7 +496,7 @@ mod tests {
         }
     }
 
-    fn go(w: &Fake, args: &[&str]) -> Result<String, Fail> {
+    pub(super) fn go(w: &Fake, args: &[&str]) -> Result<String, Fail> {
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let mut out = Vec::new();
         run(&args, w, &mut out).map(|()| String::from_utf8(out).unwrap())
@@ -475,8 +507,11 @@ mod tests {
     }
 
     #[test]
-    fn parse_takes_save_and_list_and_nothing_else() {
+    fn parse_takes_save_list_and_plan_and_nothing_else() {
         let p = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(p(&["plan", "latest"]), Ok(Cmd::Plan("latest".into())));
+        assert_eq!(p(&["plan"]), Err(Fail::Usage));
+        assert_eq!(p(&["plan", "a", "b"]), Err(Fail::Usage));
         assert_eq!(p(&["save"]), Ok(Cmd::Save));
         assert_eq!(p(&["save", "--trigger", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["list"]), Ok(Cmd::List));
@@ -678,7 +713,7 @@ mod tests {
         assert_eq!(names(&w), Vec::<String>::new());
     }
 
-    fn private(w: &Fake) {
+    pub(super) fn private(w: &Fake) {
         std::fs::create_dir_all(w.dir()).unwrap();
         std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
