@@ -1,7 +1,10 @@
 //! `cockpit-tui hook` (epic #1618): `--abi` and the closed exit set (#1620), and the `sub-*`
 //! verbs read back by the board's reader (#1621). A hook's exit 2 blocks Claude Code on
-//! PreToolUse, UserPromptSubmit and Stop, so no outcome may map to it. The binary rows touch no
-//! tmux, and files only under a fixture dir of their own.
+//! PreToolUse, UserPromptSubmit and Stop, so no outcome may map to it. The `sub-*` rows touch no
+//! tmux. The `acct-note` and `accounts` rows (#1603) run a stub tmux. Each row writes only under a
+//! fixture dir of its own.
+mod fake;
+
 use cockpit_tui::data::subagents::{SubState, read_in, state_dir};
 use cockpit_tui::hook::{self, ABI, Exit};
 use std::io::{self, Write};
@@ -159,8 +162,8 @@ fn abi_on_a_closed_stdout_fails_with_1() {
     assert_eq!(Exit::Failed.code(), 1);
 }
 
-/// #1603: a home with the account dir `.claude-2` and a fake tmux, run by sh so no guard takes it
-/// for the caller's: `display-message` prints pane %5's FIELDS row, marked by the hooks, its
+/// #1603: a home with the account dir `.claude-2` and a stub tmux, not named tmux so no guard takes
+/// it for the caller's: `display-message` prints pane %5's FIELDS row, marked by the hooks, its
 /// `@cockpit_cfg` that dir and its `@cockpit_cfg_unseen` `unseen`, and `show-option` prints
 /// `@cockpit_accounts` as `p2=<that dir>`. The env for the binary: `COCKPIT_TMUX` and `HOME`.
 fn acct_rig(f: &Fix, unseen: &str) -> [(&'static str, String); 2] {
@@ -172,9 +175,9 @@ fn acct_rig(f: &Fix, unseen: &str) -> [(&'static str, String); 2] {
     std::fs::write(f.0.join("row"), row.join("\u{1f}") + "\n").unwrap();
     std::fs::write(f.0.join("accounts"), format!("p2={cfg}\n")).unwrap();
     let d = f.0.display();
-    let script = format!("case \"$1\" in\ndisplay-message) cat '{d}/row' ;;\nshow-option) cat '{d}/accounts' ;;\nesac\n");
-    std::fs::write(f.0.join("fake-tmux"), script).unwrap();
-    [("COCKPIT_TMUX", format!("/bin/sh {d}/fake-tmux")), ("HOME", d.to_string())]
+    let body = format!("case \"$1\" in\ndisplay-message) cat '{d}/row' ;;\nshow-option) cat '{d}/accounts' ;;\nesac\n");
+    fake::stub_tmux(&f.0.join("stub-tmux"), &body);
+    [("COCKPIT_TMUX", format!("{d}/stub-tmux")), ("HOME", d.to_string())]
 }
 
 /// #1603: a reading at `now`, its 5h window 40% used and the weekly 12%, both open.
@@ -219,23 +222,47 @@ fn accounts_says_why_when_it_lists_none() {
     let f = fixture("acct-none");
     let env = acct_rig(&f, "");
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let run = |list: &str| {
-        std::fs::write(f.0.join("accounts"), list).unwrap();
-        let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-            .arg("accounts")
-            .envs(env.iter().copied())
-            .output()
-            .unwrap();
-        (
-            o.status.code(),
-            String::from_utf8_lossy(&o.stdout).into_owned(),
-            String::from_utf8_lossy(&o.stderr).into_owned(),
-        )
+    let listed = std::fs::read_to_string(f.0.join("accounts")).unwrap();
+    let state = f.0.join("state");
+    // `list` in the option, None for a show-option that fails; no `state`: no state folder at all
+    let run = |list: Option<&str>, args: &[&str], state: Option<&Path>| {
+        match list {
+            Some(l) => std::fs::write(f.0.join("accounts"), l).unwrap(),
+            None => std::fs::remove_file(f.0.join("accounts")).unwrap(),
+        }
+        let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+        c.arg("accounts").args(args).envs(env.iter().copied());
+        match state {
+            Some(s) => c.env("XDG_STATE_HOME", s),
+            None => c.env_remove("XDG_STATE_HOME").env("HOME", "rel"),
+        };
+        let o = c.output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned() + &err)
     };
-    let (code, out, err) = run("");
-    assert_eq!((code, out.as_str()), (Some(1), ""));
-    assert!(err.contains("@cockpit_accounts lists no account"), "{err}");
-    let (code, out, err) = run("p2=relative");
-    assert_eq!((code, out.as_str()), (Some(1), ""));
-    assert!(err.contains("@cockpit_accounts refused: \"relative\": a dir is absolute"), "{err}");
+    let said = |list: Option<&str>, args: &[&str], state: Option<&Path>, code: i32, why: &str| {
+        let (c, out) = run(list, args, state);
+        assert!(
+            c == Some(code) && out.starts_with("cockpit-tui: accounts") && out.contains(why),
+            "{c:?} {out}"
+        );
+    };
+    let state = Some(state.as_path());
+    said(Some(""), &[], state, 1, "@cockpit_accounts lists no account");
+    said(
+        Some("p2=relative"),
+        &[],
+        state,
+        1,
+        "@cockpit_accounts refused: \"relative\": a dir is absolute",
+    );
+    said(None, &[], state, 1, "@cockpit_accounts could not be read");
+    said(
+        Some(listed.as_str()),
+        &[],
+        None,
+        1,
+        "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path",
+    );
+    said(Some(listed.as_str()), &["x"], state, 2, "accounts takes no argument");
 }

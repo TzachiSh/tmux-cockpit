@@ -5935,7 +5935,7 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 2 (#1621).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 3 (#1603).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -11001,6 +11001,21 @@ case $cxl in
     "p2  5h 60% "*) ok "cockpit-tui accounts reads it back (#1603)" ;;
     *) bad "cockpit-tui accounts reads it back (#1603)" "p2  5h 60% ..." "$cxl" ;;
 esac
+# A reading that did not move is not kept again: the same payload twice in one minute runs
+# acct-note once. The file goes before each run, so a second note would put it back. A pair that
+# crossed a minute moved, so it runs again, three pairs at most.
+cxk=0
+while
+    cxm0=$(( $(date +%s) / 60 ))
+    for _ in 1 2; do
+        rm -rf "$cxst/tmux-cockpit/accounts"
+        printf '%s' "$cxj" | XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+            "$DIR/scripts/agent-context" >/dev/null
+    done
+    [ "$cxm0" != "$(( $(date +%s) / 60 ))" ] && [ $((cxk += 1)) -lt 3 ]
+do :; done
+is "a reading that did not move is not kept again (#1603)" "" \
+    "$(ls -A "$cxst/tmux-cockpit/accounts" 2>/dev/null)"
 # Under Claude Code's env scrub the hooks see no config dir and mark the pane unseen, so the
 # board names it no account (#1601) and nothing is kept, though the reading moved. The state
 # folder stays set here, so a reading kept by mistake would show.
@@ -16394,8 +16409,8 @@ case "$tfout" in
             "cockpit-tui 0.9.0 already current" "$tfout" ;;
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
-# Unpinned with no binary, the fetch asks for the floor's release. v0.6.0 answers hook --abi 1,
-# and the scripts call ABI 2 (#1621), so the floor is v0.7.0.
+# Unpinned with no binary, the fetch asks for the floor's release, v0.7.0. It answers hook --abi
+# 2 while the scripts call ABI 3 (#1603): the floor stays v0.7.0 until the 0.8.0 release.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
 tfl="unpinned with no binary, it asks for v0.7.0, the floor"
