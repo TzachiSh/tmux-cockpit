@@ -288,8 +288,10 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
-    // a fresh server; `claude-stub`, the restore's COCKPIT_CLAUDE, says what it ran with, then
-    // runs on as a process named claude, as the board's agent test reads a pane; on the PATH of
+    // a fresh server; `claude-stub`, the restore's COCKPIT_CLAUDE, says what it ran with, marks
+    // its pane with its session as the SessionStart hook does (`hook.sh` `save_session`), which
+    // the restore waits for, then runs on as a process named claude, as the board's agent test
+    // reads a pane; on the PATH of
     // the restore: a new session's panes get the environment of the client that makes it, as
     // `tm` run from the user's shell gives them its PATH
     let (bin, real) = (r.dir.join("bin"), r.dir.join("real"));
@@ -300,7 +302,8 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     fake::write_exec(
         &bin.join("claude-stub"),
         &format!(
-            "#!/bin/sh\nprintf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" > '{}'\nexec '{}' -c 'sleep 300; :'\n",
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" > '{}'\n\
+             tmux set-option -p -t \"$TMUX_PANE\" @cockpit_session \"$2\"\nexec '{}' -c 'sleep 300; :'\n",
             ran.display(),
             real.join("claude").display()
         ),
@@ -338,6 +341,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     let c_s = c.display().to_string();
     let out = restore(&r);
     assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stderr), text(&out.stdout));
+    assert_eq!(text(&out.stderr), "starting Claude 1 of 1: w:0.0\n", "one Claude, started and seen");
     assert_eq!(
         text(&out.stdout),
         format!(
@@ -383,8 +387,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     }
     assert_eq!(runs, "claude");
 
-    // the hooks of the resumed claude would mark its pane; then everything is there
-    r.tmux(&["set-option", "-p", "-t", "=w:0.0", "@cockpit_session", ID]);
+    // the resumed claude marked its pane; everything is there
     let again = restore(&r);
     assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
     assert_eq!(

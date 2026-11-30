@@ -5,6 +5,7 @@ use crate::data::{LayoutPane, Runs};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// What a restore does with one saved window.
 #[derive(Debug, PartialEq)]
@@ -56,6 +57,8 @@ pub(super) enum PaneFate {
 /// Every saved window and pane, and what a restore does with each.
 #[derive(Debug, PartialEq)]
 pub(super) struct Plan {
+    /// The save's file name, as `layout list` names it.
+    pub save: String,
     pub windows: Vec<WindowPlan>,
 }
 
@@ -86,7 +89,7 @@ fn missing(save: &str) -> String {
 
 /// The plan, with the folder's lock held by the caller.
 fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, String> {
-    let v = read_named(dir, save)?;
+    let (name, v) = read_named(dir, save)?;
     let (live, left_out) = w.panes()?;
     if left_out > 0 {
         let rows = super::left_out_rows(left_out);
@@ -123,12 +126,12 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
             }
         }
     }
-    Ok(Plan { windows })
+    Ok(Plan { save: name, windows })
 }
 
 /// Save `save` from `dir`: `latest`, the newest, or a name the folder holds. A name is matched
 /// against the folder's saves, so no path reaches a read.
-fn read_named(dir: &Path, save: &str) -> Result<Value, String> {
+fn read_named(dir: &Path, save: &str) -> Result<(String, Value), String> {
     let names = super::saves(dir)?;
     let name = if save == "latest" {
         names.last()
@@ -136,7 +139,8 @@ fn read_named(dir: &Path, save: &str) -> Result<Value, String> {
         names.iter().find(|n| *n == save)
     };
     let name = name.ok_or_else(|| missing(save))?;
-    super::read_save(&dir.join(name)).map_err(|why| format!("save {name} cannot be read: {why}"))
+    let v = super::read_save(&dir.join(name)).map_err(|why| format!("save {name} cannot be read: {why}"))?;
+    Ok((name.clone(), v))
 }
 
 /// The fate of a pane of a window the restore adds: the first check that fails names why it is
@@ -238,9 +242,11 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
         .map(|win| win.session.clone())
         .collect();
     let mut made_sessions = BTreeSet::new();
+    let of = p.windows.iter().flat_map(|win| &win.panes).filter(|pn| starts_claude(pn)).count();
+    let mut starts = Starts { n: 0, of };
     for win in &mut p.windows {
         let new_session = to_make.contains(&win.session) && !made_sessions.contains(&win.session);
-        if add_window(w, win, new_session) && new_session {
+        if add_window(w, win, new_session, &mut starts) && new_session {
             made_sessions.insert(win.session.clone());
         }
     }
@@ -252,12 +258,80 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
         (_, 0) => 4,
         _ => 3,
     };
-    Ok((lines(&p, true), code))
+    let mut report = lines(&p, true);
+    if let Err(why) = keep(&dir, &p.save, &report) {
+        report.push_str(&format!("the report was not kept: {why}\n"));
+    }
+    Ok((report, code))
+}
+
+/// The last restore's report, beside the saves for `tm` and the picker (#1691 tasks 4-5): its
+/// first line names the save. Under the folder's lock, so one restore writes it at a time; a
+/// save's name never matches it ([`super::saves`]).
+const REPORT: &str = "last-restore.txt";
+
+fn keep(dir: &Path, save: &str, report: &str) -> Result<(), String> {
+    let body = format!("restore of {save}\n{report}");
+    let tmp = dir.join(format!(".{REPORT}.new"));
+    crate::store::replace_file(dir, &tmp, &dir.join(REPORT), body.as_bytes())
+        .map_err(|(path, e)| format!("{}: {e}", crate::store::shown(&path)))
+}
+
+/// How long a restore waits for a Claude pane's SessionStart before it starts the next one.
+const START_WAIT: Duration = Duration::from_secs(30);
+const START_POLL: Duration = Duration::from_millis(250);
+
+/// The Claude panes a restore starts, one at a time: `n` started so far of `of`.
+struct Starts {
+    n: usize,
+    of: usize,
+}
+
+/// Whether making `p` starts a Claude Code conversation (not a shell standing in for one).
+fn starts_claude(p: &PanePlan) -> bool {
+    matches!(p.fate, PaneFate::Restore { .. }) && matches!(p.run, Run::Claude { .. })
+}
+
+/// The progress line before pane `k` of `win` is made, when it starts a Claude.
+fn announce(w: &dyn super::World, win: &WindowPlan, k: usize, starts: &mut Starts) {
+    if starts_claude(&win.panes[k]) {
+        starts.n += 1;
+        let at = format!("{}:{}.{}", win.session, win.saved_index, win.panes[k].saved_index);
+        w.progress(&format!("starting Claude {} of {}: {at}", starts.n, starts.of));
+    }
+}
+
+/// After pane `k` of `win` is made as tmux pane `pane`: when it starts a Claude, wait until its
+/// SessionStart hook marks the pane with its id, so the next one starts after it. A pane that
+/// closes first ended, and fails; one not marked in [`START_WAIT`] is a note. Whether the pane
+/// is still there.
+fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str) -> bool {
+    let p = &win.panes[k];
+    let (true, Run::Claude { id: Some(id), .. }) = (starts_claude(p), &p.run) else {
+        return true;
+    };
+    let (id, until) = (id.clone(), w.now() + START_WAIT);
+    loop {
+        match w.pane_session(pane) {
+            Ok(s) if s == id => return true,
+            Ok(_) if w.now() >= until => {
+                let secs = START_WAIT.as_secs();
+                win.notes.push(format!("claude {} in {pane} did not start in {secs} s", short(&id)));
+                return true;
+            }
+            Ok(_) => w.sleep(START_POLL),
+            Err(said) => {
+                let why = format!("claude {} ended before it started: tmux: {said}", short(&id));
+                win.panes[k].fate = PaneFate::Fail(why);
+                return false;
+            }
+        }
+    }
 }
 
 /// The steps of one window the plan adds, each failure on its pane or in the window's notes.
 /// Whether the window was made.
-fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> bool {
+fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, starts: &mut Starts) -> bool {
     let WindowFate::Add { index, .. } = win.fate else { return false };
     // each pane to make and its command; one whose command cannot be built fails alone
     let mut made: Vec<usize> = Vec::new();
@@ -303,6 +377,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> 
     };
     args.extend(["-P".into(), "-F".into(), format.into()]);
     args.extend(command[first].clone());
+    announce(w, win, first, starts);
     let made_window = match write(w, &args) {
         Ok(out) => out,
         Err(said) => {
@@ -328,14 +403,21 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> 
         }
     }
     let mut panes = vec![(first, pid.to_string())];
+    // a first pane that ended takes its window with it when alone; the splits then say so
+    await_start(w, win, first, pid);
     for &k in &made[1..] {
         let last = panes.last().map(|(_, id)| id.clone()).unwrap_or_default();
         let mut split = ["split-window", "-d", "-t", &last, "-c", &cwd[k], "-P", "-F", "#{pane_id}"]
             .map(String::from)
             .to_vec();
         split.extend(command[k].clone());
+        announce(w, win, k, starts);
         match write(w, &split) {
-            Ok(id) if id.trim().starts_with('%') => panes.push((k, id.trim().to_string())),
+            Ok(id) if id.trim().starts_with('%') => {
+                if await_start(w, win, k, id.trim()) {
+                    panes.push((k, id.trim().to_string()));
+                }
+            }
             Ok(id) => win.panes[k].fate = PaneFate::Fail(format!("tmux named no pane: {id:?}")),
             Err(said) => win.panes[k].fate = PaneFate::Fail(said),
         }
@@ -612,6 +694,7 @@ fn add(held: &mut BTreeMap<u32, String>, w: &SavedWindow, new_session: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::super::Fail;
+    use super::super::World;
     use super::super::tests::{Fake, ID, Tmp, go, private, shell};
     use super::*;
     use serde_json::json;
@@ -1169,6 +1252,123 @@ mod tests {
         );
         assert_eq!(writes(&w)[0][..2], argv(&["new-session", "-d"]));
         assert_eq!(code, 3);
+    }
+
+    /// Claude panes start one at a time: each is seen started (its SessionStart mark holds its
+    /// id) before the next is made, and each start prints a progress line.
+    #[test]
+    fn claude_panes_start_one_at_a_time_with_progress() {
+        let (_t, w, r) = rig("oneatatime", &[ID, ID2, ID3]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [
+                    pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                    pane_json(1, Some(&a), "", Value::Null),
+                    pane_json(2, Some(&b), "", claude_run(Some(ID2), Some(&acct))) ] },
+                { "index": 1, "name": "w1", "auto_name": true, "layout": LAY2, "panes": [
+                    pane_json(0, Some(&b), "", claude_run(Some(ID3), Some(&acct))) ] } ] }]),
+        );
+        let (_, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            *w.progress.borrow(),
+            [
+                "starting Claude 1 of 3: s:0.0",
+                "starting Claude 2 of 3: s:0.2",
+                "starting Claude 3 of 3: s:1.0"
+            ]
+        );
+        // %1 after its new-session alone, %3 after its split, %5 after its new-window
+        let polls: Vec<(String, usize)> = w.polls.borrow().clone();
+        assert_eq!(polls, [("%1".into(), 1), ("%3".into(), 3), ("%5".into(), 5)]);
+        assert_eq!(code, 0);
+    }
+
+    /// A Claude that shows no SessionStart in 30 s is a note; the next one starts after it.
+    #[test]
+    fn a_claude_that_does_not_start_in_30_s_is_noted_and_the_next_goes_on() {
+        let (_t, w, r) = rig("nostart", &[ID, ID2]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        w.session_of.borrow_mut().push(("%1".into(), Ok(String::new())));
+        let before = w.now();
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                pane_json(1, Some(&b), "", claude_run(Some(ID2), Some(&acct))),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(
+            report.contains("\ns:0    claude 0b5e7c1a in %1 did not start in 30 s\n"),
+            "{report}"
+        );
+        assert!(
+            report.contains(&format!("s:0.1  restored: claude 1c2d3e4f ({acct}) in {b}\n")),
+            "{report}"
+        );
+        let waited = w.now().duration_since(before).unwrap();
+        assert!(waited >= Duration::from_secs(30) && waited < Duration::from_secs(31), "{waited:?}");
+        assert_eq!(w.progress.borrow().len(), 2);
+        assert_eq!(code, 0);
+    }
+
+    /// A Claude whose pane closes before its SessionStart ended: that pane fails with tmux's
+    /// words, and the next split goes from the last pane that is there.
+    #[test]
+    fn a_claude_that_ends_before_it_starts_fails_its_pane() {
+        let (_t, w, r) = rig("ended", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        w.session_of.borrow_mut().push(("%2".into(), Err("can't find pane: %2".into())));
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&a), "", Value::Null),
+                pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                pane_json(2, Some(&a), "", Value::Null),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        let why = format!("s:0.1  failed: claude 0b5e7c1a ended before it started: tmux: can't find pane: %2 (claude 0b5e7c1a ({acct}))\n");
+        assert!(report.contains(&why), "{report}");
+        let from: Vec<String> = writes(&w).iter().filter(|a| a[0] == "split-window").map(|a| a[3].clone()).collect();
+        assert_eq!(from, ["%1", "%1"]);
+        assert_eq!(code, 3);
+    }
+
+    /// The report is kept beside the saves for `tm` and the picker (tasks 4-5): its first line
+    /// names the save. A restore refused before any step keeps none.
+    #[test]
+    fn the_report_is_kept_beside_the_saves() {
+        let (_t, w, r) = rig("kept", &[]);
+        put(&w, one_window(vec![pane_json(0, Some(&format!("{r}/a")), "", Value::Null)]));
+        let kept = w.dir().join("last-restore.txt");
+        w.readonly.set(true);
+        restore(&w, "latest").unwrap_err();
+        assert!(!kept.exists(), "a refused restore keeps no report");
+        w.readonly.set(false);
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&kept).unwrap(),
+            format!("restore of 1795951160000-manual.json\n{report}")
+        );
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(super::super::saves(&w.dir()).unwrap(), ["1795951160000-manual.json"], "no save");
+    }
+
+    /// A report that cannot be kept says so on its last line; the panes are made all the same.
+    #[test]
+    fn a_report_that_cannot_be_kept_says_so() {
+        let (_t, w, r) = rig("notkept", &[]);
+        put(&w, one_window(vec![pane_json(0, Some(&format!("{r}/a")), "", Value::Null)]));
+        std::fs::create_dir_all(w.dir().join("last-restore.txt/x")).unwrap();
+        let (report, code) = restore(&w, "latest").unwrap();
+        let last = report.lines().last().unwrap_or_default();
+        assert!(last.starts_with("the report was not kept: "), "{report}");
+        assert!(report.contains("restored 1 of 1 panes"), "{report}");
+        assert_eq!(code, 0);
     }
 
     /// A saved layout with no size gives a new session tmux's default size, and says so.

@@ -4219,7 +4219,8 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   account as `accounts start` runs claude (`data::accounts::run_under`, one rule for both):
   `exec env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `exec env -u
   CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for the default, `<claude>` being
-  `COCKPIT_CLAUDE` when set, else `claude`. ssh: `exec` and its saved argv,
+  `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that holds `=`, which `env` would
+  read as a setting, fails each Claude pane. ssh: `exec` and its saved argv,
   each word quoted. A shell, and a pane standing in for a conversation that runs already:
   nothing, so the default shell. When the program exits, the pane closes, as a pane from the
   board's `o` does; `restored` means the pane was made with its program started. tmux gives
@@ -4232,6 +4233,18 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
   so on the window: `left at <index>: tmux: …`, `role "<name>" not set on %N: tmux: …`, and a
   new session whose saved layout gives no size is `made at tmux's default size`.
+- **One Claude at a time.** Before each pane that resumes a conversation, a line on stderr,
+  `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until that
+  pane's SessionStart hook marks it with its session (`@cockpit_session`, `hook.sh`
+  `save_session`), reading it every 250 ms for up to 30 s, so the next Claude starts once this
+  one has loaded. One not marked in 30 s (Claude Code's hooks not installed, or a slow start) is
+  a window note, `claude <id8> in %N did not start in 30 s`, and the restore goes on. A pane
+  that closes first ended: it fails, `claude <id8> ended before it started: tmux: can't find
+  pane: %N`, and the next split goes from the last pane that is there.
+- **The report is kept** in the saves folder as `last-restore.txt` (0600), after a first line
+  `restore of <save>`, for `tm` and the picker (tasks 4-5). A restore refused before any step
+  keeps none. One that cannot keep it says so on its last line, `the report was not kept: <path>:
+  <why>`, and its exit code stays what the panes make it.
 - **No save during a restore.** It holds the saves folder's exclusive lock from its plan to its
   last step, so a save waits for it.
 - **Exit codes.** 0 when no pane failed, nothing to do included; 3 when some panes failed and
