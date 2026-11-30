@@ -22,8 +22,7 @@ make -j2 check-par      # lint beside a 12-way sharded suite, before a commit: ~
 make gate               # check-par, skipped via a content-keyed stamp if nothing changed: ~0.3s green, else ~40s
 ```
 
-The ~0.3s is a `make gate` hit that slot-verd3 timed on the test box for #1777, with
-`make tui-bin` already built.
+The ~0.3s is a `make gate` hit with `make tui-bin` already built, timed for #1777.
 
 `make test` and `make check` are unchanged and stay the merge gate — one
 process, source order. A block marked `# group: serial` runs in its own

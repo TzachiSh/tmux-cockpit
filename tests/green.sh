@@ -13,8 +13,7 @@
 # hashes the bytes the tests actually read rather than a commit's idea of them.
 # Per-file rather than one digest over the lot, because `changed` then falls out
 # of a plain diff -- no second mechanism. A check that hits takes about 0.16 s,
-# about 0.1 s of it the two cargo calls: slot-verd3 timed it on the test box for
-# #1777.
+# about 0.1 s of it the two cargo calls, timed for #1777.
 set -u
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DIR" || exit 1
