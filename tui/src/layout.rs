@@ -292,11 +292,12 @@ fn now_ms(w: &dyn World) -> Result<u64, String> {
 
 /// The saves folder's `flock`, by the store's bounded [`hold`]: `LOCK_EX` for a save, which reads
 /// tmux and the newest save, writes and prunes under it, so of two saves at once (an event's and
-/// the timer's) the later one reads the newer layout; `LOCK_SH` for the list.
+/// the timer's) the later one reads the newer layout, and for a restore, from its plan to its
+/// last step; `LOCK_SH` for the list and a plan.
 fn lock(dir: &Path, how: libc::c_int) -> Result<Held, String> {
     let f = File::open(dir).map_err(|e| format!("cannot open {}: {e}", shown(dir)))?;
     hold(f, how, LOCK_WAIT).map_err(|e| match e.kind() {
-        io::ErrorKind::WouldBlock => format!("another save held {} for {} s", shown(dir), LOCK_WAIT.as_secs()),
+        io::ErrorKind::WouldBlock => format!("another layout command held {} for {} s", shown(dir), LOCK_WAIT.as_secs()),
         _ => format!("cannot lock {}: {e}", shown(dir)),
     })
 }
@@ -426,6 +427,8 @@ mod tests {
         pub(super) writes: RefCell<Vec<Vec<String>>>,
         /// a write whose words start so fails with these words of tmux's
         pub(super) fail_on: RefCell<Vec<(String, String)>>,
+        /// a write whose words start so answers these words in place of the ids
+        pub(super) say_on: RefCell<Vec<(String, String)>>,
         pub(super) readonly: std::cell::Cell<bool>,
         /// the index `new-session` gives the first window
         pub(super) base_index: std::cell::Cell<u32>,
@@ -446,6 +449,7 @@ mod tests {
                 up: RefCell::new(Ok(())),
                 writes: RefCell::new(Vec::new()),
                 fail_on: RefCell::new(Vec::new()),
+                say_on: RefCell::new(Vec::new()),
                 readonly: std::cell::Cell::new(false),
                 base_index: std::cell::Cell::new(0),
                 ids: std::cell::Cell::new(0),
@@ -490,6 +494,9 @@ mod tests {
             let line = args.join(" ");
             if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
                 return Err(said.clone());
+            }
+            if let Some((_, said)) = self.say_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
+                return Ok(said.clone());
             }
             let n = self.ids.get() + 1;
             self.ids.set(n);
@@ -885,7 +892,7 @@ mod tests {
         let w = Fake::new(&t.0);
         private(&w);
         let _held = lock(&w.dir(), libc::LOCK_EX).unwrap();
-        let why = format!("another save held {} for 2 s", w.dir().display());
+        let why = format!("another layout command held {} for 2 s", w.dir().display());
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why)));
         assert_eq!(names(&w), Vec::<String>::new());
     }

@@ -264,23 +264,25 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> 
         .collect();
     let Some(&first) = made.first() else { return false };
     let target = format!("={}:{index}", win.session);
-    // tmux reads -c as a format
-    let cwd: Vec<String> = win
-        .panes
-        .iter()
-        .map(|p| crate::branch::fesc(p.cwd.as_deref().unwrap_or_default()))
-        .collect();
+    // tmux reads -s, -n and -c as formats; a target it takes as it is
+    let fesc = crate::branch::fesc;
+    let cwd: Vec<String> = win.panes.iter().map(|p| fesc(p.cwd.as_deref().unwrap_or_default())).collect();
     let mut args: Vec<String> = if new_session {
-        vec!["new-session".into(), "-d".into(), "-s".into(), win.session.clone()]
+        vec!["new-session".into(), "-d".into(), "-s".into(), fesc(&win.session)]
     } else {
         vec!["new-window".into(), "-d".into(), "-t".into(), target.clone()]
     };
     if !win.auto_name {
-        args.extend(["-n".into(), win.name.clone()]);
+        args.extend(["-n".into(), fesc(&win.name)]);
     }
     args.extend(["-c".into(), cwd[first].clone()]);
-    if let Some((x, y)) = layout_size(&win.layout).filter(|_| new_session) {
-        args.extend(["-x".into(), x.to_string(), "-y".into(), y.to_string()]);
+    match layout_size(&win.layout) {
+        Some((x, y)) if new_session => args.extend(["-x".into(), x.to_string(), "-y".into(), y.to_string()]),
+        None if new_session => {
+            win.notes
+                .push(format!("made at tmux's default size: the saved layout {:?} gives none", win.layout));
+        }
+        _ => {}
     }
     let format = if new_session {
         "#{window_id} #{pane_id} #{window_index}"
@@ -300,7 +302,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> 
     };
     let ids: Vec<&str> = made_window.split_whitespace().collect();
     let (Some(&wid), Some(&pid)) = (ids.first(), ids.get(1)) else {
-        win.notes.push(format!("made, but tmux named no window: {made_window:?}"));
+        for &k in &made[1..] {
+            win.panes[k].fate = PaneFate::Fail(format!("tmux named no window to split into: {made_window:?}"));
+        }
         return true;
     };
     if let Some(at) = ids.get(2).filter(|i| new_session && **i != index.to_string()) {
@@ -721,7 +725,7 @@ mod tests {
     }
 
     fn one_window(panes: Vec<Value>) -> Value {
-        json!([{ "name": "s", "windows": [{ "index": 0, "name": "w0", "auto_name": true, "layout": "lay", "panes": panes }] }])
+        json!([{ "name": "s", "windows": [{ "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": panes }] }])
     }
 
     #[test]
@@ -1009,6 +1013,93 @@ mod tests {
             writes(&w)
         );
         assert_eq!(code, 3);
+    }
+
+    /// tmux reads `-s` and `-n` as formats, as it does `-c`: `#Sales` would come back as `ales`,
+    /// and `#(…)` would run. A target names the session as it is, `#` and all.
+    #[test]
+    fn a_name_tmux_would_read_as_a_format_is_escaped() {
+        let (_t, w, r) = rig("fmtname", &[]);
+        let a = format!("{r}/a");
+        put(
+            &w,
+            json!([{ "name": "s#1", "windows": [
+            { "index": 0, "name": "#Sales", "auto_name": false, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] },
+            { "index": 1, "name": "#(x)", "auto_name": false, "layout": LAY0, "panes": [pane_json(0, Some(&a), "", Value::Null)] } ] }]),
+        );
+        restore(&w, "latest").unwrap();
+        let ws = writes(&w);
+        assert_eq!(ws[0][..6], argv(&["new-session", "-d", "-s", "s##1", "-n", "##Sales"]));
+        assert_eq!(ws[2][..6], argv(&["new-window", "-d", "-t", "=s#1:1", "-n", "##(x)"]));
+    }
+
+    /// A step after its window is made that fails is a note of that window, with tmux's words;
+    /// its panes are made.
+    #[test]
+    fn a_step_after_its_window_is_made_fails_into_a_note() {
+        let (_t, w, r) = rig("notes", &[]);
+        w.base_index.set(1);
+        let a = format!("{r}/a");
+        for step in ["move-window", "select-layout", "set -p"] {
+            w.fail_on.borrow_mut().push((step.into(), format!("{step} refused")));
+        }
+        put(&w, one_window(vec![pane_json(0, Some(&a), "api", Value::Null)]));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            report,
+            format!(
+                "s:0.0  restored: shell in {a}\n\
+                 s:0    left at 1: tmux: move-window refused\n\
+                 s:0    layout not applied: tmux: select-layout refused\n\
+                 s:0    role \"api\" not set on %1: tmux: set -p refused\n\
+                 restored 1 of 1 panes, 0 already there or running, 0 failed\n"
+            )
+        );
+        assert_eq!(code, 0);
+    }
+
+    /// With no ids in tmux's answer the window is made, but no further pane can be split into it.
+    #[test]
+    fn a_window_tmux_names_no_ids_for_fails_the_panes_it_cannot_split() {
+        let (_t, w, r) = rig("noids", &[]);
+        let a = format!("{r}/a");
+        w.say_on.borrow_mut().push(("new-session".into(), "\n".into()));
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&a), "", Value::Null),
+                pane_json(1, Some(&a), "", Value::Null),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            report,
+            format!(
+                "s:0.0  restored: shell in {a}\n\
+                 s:0.1  failed: tmux named no window to split into: \"\\n\" (shell)\n\
+                 s:0    layout from the save, 1 of 2 panes\n\
+                 restored 1 of 2 panes, 0 already there or running, 1 failed\n"
+            )
+        );
+        assert_eq!(code, 3);
+    }
+
+    /// A saved layout with no size gives a new session tmux's default size, and says so.
+    #[test]
+    fn a_new_session_with_no_saved_size_says_so() {
+        let (_t, w, r) = rig("nosize", &[]);
+        let a = format!("{r}/a");
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+            { "index": 0, "name": "w0", "auto_name": true, "layout": "lay", "panes": [pane_json(0, Some(&a), "", Value::Null)] } ] }]),
+        );
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert!(!writes(&w)[0].contains(&"-x".to_string()), "{:?}", writes(&w));
+        assert!(
+            report.contains("\ns:0    made at tmux's default size: the saved layout \"lay\" gives none\n"),
+            "{report}"
+        );
     }
 
     /// A pane whose program exits at once closes; the split that targets it then fails with

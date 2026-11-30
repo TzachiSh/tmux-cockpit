@@ -19,7 +19,8 @@ source (Rust ≥ 1.88), and stops with a message when it can do neither.
 - **Not an actor.** The binary renders and decides. It writes one line,
   `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and the binding
   runs the existing `tmux-jump` / `tmux-review` script. Every action the user
-  takes stays shell (the rule under "Modules" says what the binary writes itself).
+  takes stays shell but one (the rule under "Modules" names it, and says what the binary
+  writes itself).
   One verb acts on tmux itself: `cockpit-tui layout restore` (#1691) makes the sessions,
   windows and panes of a save, step by step through `data::tmux_write_said`, the one write
   path, so `COCKPIT_READONLY` blocks it too. A restore's report needs each step's own outcome,
@@ -3359,7 +3360,10 @@ workspace, no crate split.
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
-the binary prints `<verb> <target>` and a wrapper runs it. The binary still writes its
+the binary prints `<verb> <target>` and a wrapper runs it. The one exception is
+`cockpit-tui layout restore` (#1691), which makes a save's sessions, windows and panes itself,
+through `data::tmux_write_said`, because its report needs each step's outcome
+([The restore](#the-restore)). The binary still writes its
 own state: 0600 files (the board's state, agents.json, the accepted copy of the ask
 rules, #1508, the message store, #1575, the layout saves, #1691) and its own tmux options (`@cockpit_board_wake`
 in `push.rs`, a pane's basket in `basket.rs`).
@@ -4116,7 +4120,8 @@ on top.
   schema cannot be read: `layout list` says so on its line, and a save does not take it for
   the newest one's twin.
 - **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
-  no state folder, a folder that is no private one, a folder another save held past the wait,
+  no state folder, a folder that is no private one, a folder another layout command (a save,
+  a list, a plan or a restore) held past the wait,
   a bad `@cockpit_layout_keep`, a clock before 1970, a save name taken, or an old save that
   cannot be removed, where the line says the new save landed; 2 usage.
 
@@ -4183,8 +4188,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   `new-window -d -t =<session>:<index>`. Then `split-window` for each further pane, in the
   saved order; `select-layout` with the saved layout; `set -p @cockpit_role` for each pane's
   name. `-n <name>` only for a name set by hand: a window tmux names gets its name from its
-  program again. Every session target is exact (`=<name>:`), and every folder goes through
-  `fesc`, as `-c` is read as a format.
+  program again. Every session target is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c`
+  as formats, so the session name, the window name and every folder go through `fesc`: a
+  window named `#Sales` would come back as `ales`, and a `#(…)` in a name would run.
 - **What a pane runs.** Claude Code: `cockpit-tui resume command`'s line under the saved
   account, `exec env CLAUDE_CONFIG_DIR='<dir>' claude --resume '<id>'`, or `exec env -u
   CLAUDE_CONFIG_DIR claude --resume '<id>'` for the default. ssh: `exec` and its saved argv,
@@ -4197,7 +4203,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   in use`, `tmux: can't find pane: %4` for a pane whose program ended at once), and the
   restore goes on with the next pane and window. A window made with fewer panes says `layout
   from the save, 2 of 3 panes`: tmux master fits a JSON layout to fewer panes, and a classic
-  layout tmux refuses is `layout not applied: tmux: …`.
+  layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
+  so on the window: `left at <index>: tmux: …`, `role "<name>" not set on %N: tmux: …`, and a
+  new session whose saved layout gives no size is `made at tmux's default size`.
 - **No save during a restore.** It holds the saves folder's exclusive lock from its plan to its
   last step, so a save waits for it.
 - **Exit codes.** 0 when no pane failed, nothing to do included; 3 when some panes failed and

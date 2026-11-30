@@ -257,9 +257,10 @@ fn transcript(account: &Path, cwd: &Path) -> PathBuf {
     account.join("projects").join(slug).join(format!("{ID}.jsonl"))
 }
 
-/// A save, the server killed, a fresh one: the restore brings back each session, window and
-/// pane, its folder, name and role, and Claude Code resumed under its account. A second restore
-/// finds everything there; a folder gone since the save fails its pane alone.
+/// A save, the server killed, a fresh one: under `COCKPIT_READONLY` the restore makes nothing;
+/// then it brings back each session, window and pane, its folder, name (one tmux would read as
+/// a format) and role, and Claude Code resumed under its account. A second restore finds
+/// everything there; a folder gone since the save fails its pane alone.
 #[test]
 fn a_saved_layout_comes_back_into_a_fresh_server() {
     let Some(mut r) = Rig::start("restore") else {
@@ -270,7 +271,8 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     let ts = transcript(&acct, &c);
     std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
     std::fs::write(&ts, "").unwrap();
-    let (claude, _) = r.pane(&["new-session", "-s", "w", "-n", "api"], "claude", "c", &[]);
+    // tmux reads -n as a format: `##api` names the window `#api`
+    let (claude, _) = r.pane(&["new-session", "-s", "w", "-n", "##api"], "claude", "c", &[]);
     let acct_s = acct.display().to_string();
     for (opt, val) in [
         ("@panestate", "idle"),
@@ -311,17 +313,27 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
         r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
     };
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    let restore = |r: &Rig| {
-        Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-            .args(["layout", "restore", "latest"])
+    let command = |r: &Rig| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+        c.args(["layout", "restore", "latest"])
             .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
             .env("XDG_STATE_HOME", r.dir.join("state"))
             .env("PATH", &path)
             .env_remove("TMUX")
-            .output()
-            .unwrap()
+            .env_remove("COCKPIT_READONLY");
+        c
     };
+    let restore = |r: &Rig| command(r).output().unwrap();
     fresh(&mut r);
+    let ro = command(&r).env("COCKPIT_READONLY", "1").output().unwrap();
+    assert_eq!(
+        (ro.status.code(), text(&ro.stderr)),
+        (
+            Some(1),
+            "cockpit-tui: layout: COCKPIT_READONLY is set: nothing restored\n".to_string()
+        )
+    );
+    assert_eq!(r.tmux(&["list-sessions", "-F", "#{session_name}"]), "keep");
     let c_s = c.display().to_string();
     let out = restore(&r);
     assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stderr), text(&out.stdout));
@@ -343,7 +355,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
         "#{window_index} #{window_name} #{automatic-rename}",
     ]);
     let windows: Vec<&str> = windows.lines().collect();
-    assert_eq!((windows.len(), windows[0]), (2, "0 api 0"), "{windows:?}");
+    assert_eq!((windows.len(), windows[0]), (2, "0 #api 0"), "{windows:?}");
     assert!(windows[1].starts_with("1 ") && windows[1].ends_with(" 1"), "{windows:?}");
     let pane = |t: &str, f: &str| r.tmux(&["display-message", "-p", "-t", t, f]);
     assert_eq!(pane("=w:0.0", "#{pane_current_path}|#{@cockpit_role}"), format!("{c_s}|api"));
