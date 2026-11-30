@@ -310,23 +310,31 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
     let (true, Run::Claude { id: Some(id), .. }) = (starts_claude(p), &p.run) else {
         return true;
     };
-    let (id, until) = (id.clone(), w.now() + START_WAIT);
-    loop {
+    let id = id.clone();
+    // counted reads, not the clock: a restore runs at boot, when the clock may step
+    let reads = START_WAIT.as_millis() / START_POLL.as_millis();
+    for read in 0..=reads {
         match w.pane_session(pane) {
-            Ok(s) if s == id => return true,
-            Ok(_) if w.now() >= until => {
-                let secs = START_WAIT.as_secs();
-                win.notes.push(format!("claude {} in {pane} did not start in {secs} s", short(&id)));
-                return true;
-            }
-            Ok(_) => w.sleep(START_POLL),
-            Err(said) => {
-                let why = format!("claude {} ended before it started: tmux: {said}", short(&id));
+            Ok(Some(s)) if s == id => return true,
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                let why = format!("claude {} ended before it started: its pane closed", short(&id));
                 win.panes[k].fate = PaneFate::Fail(why);
                 return false;
             }
+            Err(said) => {
+                win.notes
+                    .push(format!("claude {} in {pane}: its start could not be read: {said}", short(&id)));
+                return true;
+            }
+        }
+        if read < reads {
+            w.sleep(START_POLL);
         }
     }
+    let secs = START_WAIT.as_secs();
+    win.notes.push(format!("claude {} in {pane} did not start in {secs} s", short(&id)));
+    true
 }
 
 /// The steps of one window the plan adds, each failure on its pane or in the window's notes.
@@ -348,63 +356,68 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             Err(why) => pane.fate = PaneFate::Fail(why),
         }
     }
-    let Some(&first) = made.first() else { return false };
     let target = format!("={}:{index}", win.session);
     // tmux reads -s, -n and -c as formats; a target it takes as it is
     let fesc = crate::branch::fesc;
     let cwd: Vec<String> = win.panes.iter().map(|p| fesc(p.cwd.as_deref().unwrap_or_default())).collect();
-    let mut args: Vec<String> = if new_session {
-        vec!["new-session".into(), "-d".into(), "-s".into(), fesc(&win.session)]
-    } else {
-        vec!["new-window".into(), "-d".into(), "-t".into(), target.clone()]
-    };
-    if !win.auto_name {
-        args.extend(["-n".into(), fesc(&win.name)]);
+    let size = layout_size(&win.layout).filter(|_| new_session);
+    if new_session && size.is_none() && !made.is_empty() {
+        win.notes
+            .push(format!("made at tmux's default size: the saved layout {:?} gives none", win.layout));
     }
-    args.extend(["-c".into(), cwd[first].clone()]);
-    match layout_size(&win.layout) {
-        Some((x, y)) if new_session => args.extend(["-x".into(), x.to_string(), "-y".into(), y.to_string()]),
-        None if new_session => {
-            win.notes
-                .push(format!("made at tmux's default size: the saved layout {:?} gives none", win.layout));
+    // the window from its first pane, alone in it while its Claude is waited for: one that ends
+    // closes the window (and a new session) with it, so the next pane makes it again
+    let (wid, mut panes) = loop {
+        let Some(&first) = made.first() else { return false };
+        let mut args: Vec<String> = if new_session {
+            vec!["new-session".into(), "-d".into(), "-s".into(), fesc(&win.session)]
+        } else {
+            vec!["new-window".into(), "-d".into(), "-t".into(), target.clone()]
+        };
+        if !win.auto_name {
+            args.extend(["-n".into(), fesc(&win.name)]);
         }
-        _ => {}
-    }
-    let format = if new_session {
-        "#{window_id} #{pane_id} #{window_index}"
-    } else {
-        "#{window_id} #{pane_id}"
-    };
-    args.extend(["-P".into(), "-F".into(), format.into()]);
-    args.extend(command[first].clone());
-    announce(w, win, first, starts);
-    let made_window = match write(w, &args) {
-        Ok(out) => out,
-        Err(said) => {
-            for &k in &made {
-                win.panes[k].fate = PaneFate::Fail(said.clone());
+        args.extend(["-c".into(), cwd[first].clone()]);
+        if let Some((x, y)) = size {
+            args.extend(["-x".into(), x.to_string(), "-y".into(), y.to_string()]);
+        }
+        let format = if new_session {
+            "#{window_id} #{pane_id} #{window_index}"
+        } else {
+            "#{window_id} #{pane_id}"
+        };
+        args.extend(["-P".into(), "-F".into(), format.into()]);
+        args.extend(command[first].clone());
+        announce(w, win, first, starts);
+        let made_window = match write(w, &args) {
+            Ok(out) => out,
+            Err(said) => {
+                for &k in &made {
+                    win.panes[k].fate = PaneFate::Fail(said.clone());
+                }
+                return false;
             }
-            return false;
+        };
+        let ids: Vec<&str> = made_window.split_whitespace().collect();
+        let (Some(&wid), Some(&pid)) = (ids.first(), ids.get(1)) else {
+            for &k in &made[1..] {
+                win.panes[k].fate = PaneFate::Fail(format!("tmux named no window to split into: {made_window:?}"));
+            }
+            win.notes.push(format!(
+                "made, but tmux named no window: {made_window:?}, so its layout, place and names are not set"
+            ));
+            return true;
+        };
+        if let Some(at) = ids.get(2).filter(|i| new_session && **i != index.to_string()) {
+            if let Err(said) = write(w, &["move-window", "-s", wid, "-t", &target].map(String::from)) {
+                win.notes.push(format!("left at {at}: {said}"));
+            }
         }
+        if await_start(w, win, first, pid) {
+            break (wid.to_string(), vec![(first, pid.to_string())]);
+        }
+        made.remove(0);
     };
-    let ids: Vec<&str> = made_window.split_whitespace().collect();
-    let (Some(&wid), Some(&pid)) = (ids.first(), ids.get(1)) else {
-        for &k in &made[1..] {
-            win.panes[k].fate = PaneFate::Fail(format!("tmux named no window to split into: {made_window:?}"));
-        }
-        win.notes.push(format!(
-            "made, but tmux named no window: {made_window:?}, so its layout, place and names are not set"
-        ));
-        return true;
-    };
-    if let Some(at) = ids.get(2).filter(|i| new_session && **i != index.to_string()) {
-        if let Err(said) = write(w, &["move-window", "-s", wid, "-t", &target].map(String::from)) {
-            win.notes.push(format!("left at {at}: {said}"));
-        }
-    }
-    let mut panes = vec![(first, pid.to_string())];
-    // a first pane that ended takes its window with it when alone; the splits then say so
-    await_start(w, win, first, pid);
     for &k in &made[1..] {
         let last = panes.last().map(|(_, id)| id.clone()).unwrap_or_default();
         let mut split = ["split-window", "-d", "-t", &last, "-c", &cwd[k], "-P", "-F", "#{pane_id}"]
@@ -422,7 +435,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             Err(said) => win.panes[k].fate = PaneFate::Fail(said),
         }
     }
-    if let Err(said) = write(w, &["select-layout", "-t", wid, &win.layout].map(String::from)) {
+    if let Err(said) = write(w, &["select-layout", "-t", &wid, &win.layout].map(String::from)) {
         win.notes.push(format!("layout not applied: {said}"));
     }
     for (k, id) in panes {
@@ -1290,7 +1303,7 @@ mod tests {
     fn a_claude_that_does_not_start_in_30_s_is_noted_and_the_next_goes_on() {
         let (_t, w, r) = rig("nostart", &[ID, ID2]);
         let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
-        w.session_of.borrow_mut().push(("%1".into(), Ok(String::new())));
+        w.session_of.borrow_mut().push(("%1".into(), Ok(Some(String::new()))));
         let before = w.now();
         put(
             &w,
@@ -1320,7 +1333,7 @@ mod tests {
     fn a_claude_that_ends_before_it_starts_fails_its_pane() {
         let (_t, w, r) = rig("ended", &[ID]);
         let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
-        w.session_of.borrow_mut().push(("%2".into(), Err("can't find pane: %2".into())));
+        w.session_of.borrow_mut().push(("%2".into(), Ok(None)));
         put(
             &w,
             one_window(vec![
@@ -1330,11 +1343,70 @@ mod tests {
             ]),
         );
         let (report, code) = restore(&w, "latest").unwrap();
-        let why = format!("s:0.1  failed: claude 0b5e7c1a ended before it started: tmux: can't find pane: %2 (claude 0b5e7c1a ({acct}))\n");
+        let why = format!("s:0.1  failed: claude 0b5e7c1a ended before it started: its pane closed (claude 0b5e7c1a ({acct}))\n");
         assert!(report.contains(&why), "{report}");
         let from: Vec<String> = writes(&w).iter().filter(|a| a[0] == "split-window").map(|a| a[3].clone()).collect();
         assert_eq!(from, ["%1", "%1"]);
         assert_eq!(code, 3);
+    }
+
+    /// A first pane is alone in its window while it is waited for: when its Claude ends, the
+    /// window (and a new session) closes with it, so the window is made again from the next pane.
+    #[test]
+    fn a_first_claude_that_ends_makes_its_window_again_from_the_next_pane() {
+        let (_t, w, r) = rig("firstended", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        w.session_of.borrow_mut().push(("%1".into(), Ok(None)));
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                pane_json(1, Some(&a), "", Value::Null),
+                pane_json(2, Some(&a), "", Value::Null),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            report,
+            format!(
+                "s:0.0  failed: claude 0b5e7c1a ended before it started: its pane closed (claude 0b5e7c1a ({acct}))\n\
+                 s:0.1  restored: shell in {a}\n\
+                 s:0.2  restored: shell in {a}\n\
+                 s:0    layout from the save, 2 of 3 panes\n\
+                 restored 2 of 3 panes, 0 already there or running, 1 failed\n"
+            )
+        );
+        let ws = writes(&w);
+        let made: Vec<&str> = ws.iter().map(|a| a[0].as_str()).collect();
+        assert_eq!(made, ["new-session", "new-session", "split-window", "select-layout"]);
+        assert_eq!(ws[2][3], "%2", "the split goes from the window made again");
+        assert_eq!(code, 3);
+    }
+
+    /// A read of a pane's start that tmux refuses is a note: the pane may well run its Claude.
+    #[test]
+    fn a_start_tmux_cannot_read_is_a_note() {
+        let (_t, w, r) = rig("unread", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        w.session_of.borrow_mut().push(("%1".into(), Err("tmux exited 1".into())));
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                pane_json(1, Some(&a), "", Value::Null),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(
+            report.contains(&format!("s:0.0  restored: claude 0b5e7c1a ({acct}) in {b}\n")),
+            "{report}"
+        );
+        assert!(
+            report.contains("\ns:0    claude 0b5e7c1a in %1: its start could not be read: tmux exited 1\n"),
+            "{report}"
+        );
+        assert_eq!(writes(&w)[1][3], "%1");
+        assert_eq!(code, 0);
     }
 
     /// The report is kept beside the saves for `tm` and the picker (tasks 4-5): its first line

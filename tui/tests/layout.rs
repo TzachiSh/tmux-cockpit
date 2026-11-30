@@ -291,9 +291,9 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     // a fresh server; `claude-stub`, the restore's COCKPIT_CLAUDE, says what it ran with, marks
     // its pane with its session as the SessionStart hook does (`hook.sh` `save_session`), which
     // the restore waits for, then runs on as a process named claude, as the board's agent test
-    // reads a pane; on the PATH of
-    // the restore: a new session's panes get the environment of the client that makes it, as
-    // `tm` run from the user's shell gives them its PATH
+    // reads a pane. It is found on the PATH of the restore: a new session's panes get the
+    // environment of the client that makes it, as `tm` run from the user's shell gives them its
+    // PATH
     let (bin, real) = (r.dir.join("bin"), r.dir.join("real"));
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&real).unwrap();
@@ -410,5 +410,60 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     assert!(
         lines.ends_with("restored 3 of 4 panes, 0 already there or running, 1 failed\n"),
         "{lines}"
+    );
+}
+
+/// On a real tmux a closed pane answers `display-message` with an empty line and exit 0, not an
+/// error. A Claude that ends at once fails its pane alone, with no 30 s wait, and its window,
+/// closed with that first pane, comes back from the next one.
+#[test]
+fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
+    let Some(mut r) = Rig::start("ended") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, c, acct) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("acct"));
+    let ts = transcript(&acct, &c);
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let (claude, _) = r.pane(&["new-session", "-s", "w"], "claude", "c", &[]);
+    let acct_s = acct.display().to_string();
+    for (opt, val) in [("@panestate", "idle"), ("@cockpit_session", ID), ("@cockpit_cfg", &acct_s)] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    let a_s = a.display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "w:0", "-c", &a_s, "sleep 300"]);
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+
+    // a claude that ends before any SessionStart, as a resume that fails does
+    let bin = r.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    fake::write_exec(&bin.join("claude-stub"), "#!/bin/sh\nexit 1\n");
+    r.server.stop();
+    assert!(r.server.start(|c| {
+        c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .env("COCKPIT_CLAUDE", "claude-stub")
+        .output()
+        .unwrap();
+    let report = text(&out.stdout);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "no 30 s wait: {report}");
+    assert_eq!(out.status.code(), Some(3), "{}{report}", text(&out.stderr));
+    let ended = format!("w:0.0  failed: claude 0b5e7c1a ended before it started: its pane closed (claude 0b5e7c1a ({acct_s}))\n");
+    assert!(report.contains(&ended), "{report}");
+    assert!(report.contains(&format!("w:0.1  restored: shell in {a_s}\n")), "{report}");
+    assert_eq!(
+        r.tmux(&["list-panes", "-t", "=w:0", "-F", "#{pane_current_path}"]),
+        a_s,
+        "the window came back from its shell pane"
     );
 }
