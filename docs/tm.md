@@ -12,6 +12,10 @@ tm            pick a session; a name nothing matches + ↵ creates it
 tm --needs    the picker, only the sessions waiting on you or in error
 tm -k [name]  kill sessions (no name = pick one: ^X twice)
 tm -l         list sessions
+tm -r <save>  restore a layout save (latest: the newest), then attach to its first session
+tm -r --dry-run <save>   what a restore would do, changing nothing
+tm --save     save the layout now
+tm --saves    the saves, newest first
 ```
 
 Each row reads `1 ▲ api-gateway  2 agents  2 wins  ◉  5m12s`: a jump number, the
@@ -49,6 +53,36 @@ A client under 14 lines high has no room for a popup and its border, so `prefix 
 
 Without a terminal, or without `cockpit-tui` (see `make tui`), `tm` lists the
 sessions and reads a name.
+
+## Layout saves
+
+`tm --save`, `tm --saves`, `tm -r --dry-run <save>` and `tm -r <save>` run `cockpit-tui layout
+save`, `list`, `plan` and `restore` (see [Layout saves](tui.md#layout-saves-1691) in tui.md). A
+save is a name from `tm --saves`, or `latest`. Bare `tm -r` is refused: it names no save.
+cockpit-tui 0.8.0, the release `scripts/tui-fetch` installs, has `layout save` and `list` but
+no `plan` or `restore`: `tm -r` and `tm -r --dry-run` then say so and name `make tui`.
+
+`tm -r` prints the restore's report, then attaches to the session the restore names, the save's
+first session that is there (`attach-session` outside tmux, `switch-client` inside). The client
+then shows the report's counts line, `restored 48 of 51 panes, 0 already there or running, 3
+failed`, until a key. A restore that named no session says so with a `✕`, and `tm` exits with
+the restore's code (4: every pane to restore failed), or 1 when that was 0. A refused restore
+exits 1 with the binary's line.
+
+With no tmux server, `tm` starts one with a placeholder session, `_restore<pid>`, and removes it
+once the restore is done, or when `tm` ends first. That start sets the server's environment,
+which every pane the restore makes takes, so `CLAUDECODE` is left out of it: a shell inside an
+agent's pane carries it, and the Claude Code a pane resumes would take itself for a nested one.
+
+**With no session running**, plain `tm` at a terminal offers the newest save by name:
+
+```
+Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)) [Y/n]
+```
+
+`↵` or `y` restores it as `tm -r` does; any other answer goes on to the name prompt. Without
+`cockpit-tui`, a terminal or a save, there is no offer. A `cockpit-tui` that cannot restore
+names the save and `make tui` instead of asking.
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
