@@ -286,17 +286,21 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
-    // a fresh server; `claude` a stub that says what it ran with, on the PATH of the restore:
-    // a new session's panes get the environment of the client that makes it, as `tm` run from
-    // the user's shell gives them its PATH
-    let bin = r.dir.join("bin");
+    // a fresh server; `claude` a stub that says what it ran with, then runs on as a process
+    // named claude, as the board's agent test reads a pane; on the PATH of the restore: a new
+    // session's panes get the environment of the client that makes it, as `tm` run from the
+    // user's shell gives them its PATH
+    let (bin, real) = (r.dir.join("bin"), r.dir.join("real"));
     std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&real).unwrap();
+    fake::copy_exec(Path::new("/bin/bash"), &real.join("claude"));
     let ran = r.dir.join("claude.ran");
     fake::write_exec(
         &bin.join("claude"),
         &format!(
-            "#!/bin/sh\nprintf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" > '{}'\nexec sleep 300\n",
-            ran.display()
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" > '{}'\nexec '{}' -c 'sleep 300; :'\n",
+            ran.display(),
+            real.join("claude").display()
         ),
     );
     let fresh = |r: &mut Rig| {
@@ -356,6 +360,15 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     assert_eq!(said, format!("{acct_s}|--resume {ID}\n"));
+    let mut runs = String::new();
+    for _ in 0..50 {
+        runs = pane("=w:0.0", "#{pane_current_command}");
+        if runs == "claude" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(runs, "claude");
 
     // the hooks of the resumed claude would mark its pane; then everything is there
     r.tmux(&["set-option", "-p", "-t", "=w:0.0", "@cockpit_session", ID]);
