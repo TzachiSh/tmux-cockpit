@@ -352,12 +352,16 @@ impl Allowance {
     }
 }
 
+/// #1603: a reading's fields: the minute it was read, then the 5-hour and the weekly window, each
+/// its used share and its reset, or `None` ([`reading_fields`]).
+pub(crate) type Fields = (u64, [Option<(u8, u64)>; 2]);
+
 /// #1603: the fields of `@panestate_rl` as scripts/agent-context writes them, for
 /// [`Allowance::parse`] and for an account's kept reading: the minute it was read, then each
 /// window's used share and reset in epoch seconds, `None` for `-_-`, the one spelling of a window
 /// the payload lacked. `None` for a value of another shape: another count of fields, a share over
 /// 100, a number not plain digits.
-pub(crate) fn reading_fields(s: &str) -> Option<(u64, [Option<(u8, u64)>; 2])> {
+pub(crate) fn reading_fields(s: &str) -> Option<Fields> {
     let num = |x: &str| if agents::all_digits(x) { x.parse::<u64>().ok() } else { None };
     let window = |u: &str, r: &str| -> Option<Option<(u8, u64)>> {
         if (u, r) == ("-", "-") {
