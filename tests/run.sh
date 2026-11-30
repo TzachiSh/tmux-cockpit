@@ -17008,6 +17008,7 @@ ss_new
 printf '%s\n' "$SSSUB" |
     ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
 is "the scrub off: the hook's own XDG_STATE_HOME stands" "own/tmux-cockpit/subs/s1.log " "$(ss_all)"
+# None in the server: the hook's HOME, in use the server's too, both run as one user.
 "$TMUX_REAL" -L "$SS" set-environment -gu XDG_STATE_HOME
 ss_new
 printf '%s\n' "$SSSUB" |
@@ -17030,6 +17031,13 @@ ss_new
 SSRC=$(ss_hook srv 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
 is "the scrub on: --concede records in the server's folder" \
     "rc=0|srv/tmux-cockpit/review/concede-K " "$SSRC|$(ss_all)"
+# A Stop reads its rewake count and a concession in that folder too, and tmux-review inherits it.
+ss_new
+printf '{"session_id":"s","transcript_path":"","hook_event_name":"Stop",%s}\n' \
+    '"stop_hook_active":true' | ss_hook srv 1 "$DIR/scripts/review-gate" >/dev/null 2>&1
+is "the scrub on: a rewake Stop counts in the server's folder" "srv/tmux-cockpit/review/loop-K " \
+    "$(cd "$SSD" && find srv home own -type f -name 'loop-*' 2>/dev/null |
+        sed 's,/loop-.*,/loop-K,' | sort | tr '\n' ' ')"
 ss_new
 SSRC=$(ss_hook none 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
 SSNO="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and no"

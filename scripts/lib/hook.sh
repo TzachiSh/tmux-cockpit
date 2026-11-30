@@ -170,10 +170,12 @@ SCRUB_MSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONF
 SCRUB_MSG="$SCRUB_MSG panes are polled on the default dir"
 
 # The state folder under the scrub (#1622): the hook's own XDG_STATE_HOME is gone, so it takes
-# the tmux server's global one, the folder a board started there reads (#1619's E4a). None there
-# is HOME's, as for that board. 1 when no server answers: the hook keeps no state, and
-# SCRUB_NO_STATE says why. With the scrub off the hook's own value stands. A hook calls it before
-# lib/xdg.sh's state_home, and cockpit-tui's hook inherits what it exports.
+# the tmux server's global one, the folder a board started there reads (#1619's E4a). Only the
+# global one: a board may start in any session, so a session's own value names no one folder.
+# None there is HOME's, as for that board: the scrub leaves HOME, and the hook and the server run
+# as one user. 1 when no server answers: the hook keeps no state, and SCRUB_NO_STATE says why.
+# With the scrub off the hook's own value stands. A hook calls it before lib/xdg.sh's
+# state_home, and cockpit-tui's hook inherits what it exports.
 scrub_state() {
     local out l
     scrub_on || return 0

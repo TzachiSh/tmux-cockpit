@@ -555,8 +555,11 @@ removes", and the measurement in #1438). The hooks then see no dir. A pane on a 
 read as using the default dir: the default poller polls it, and its transcript path is refused
 (see [Session identity](#session-identity)). The hooks take `XDG_STATE_HOME` from the tmux
 server's global environment instead (#1622), so they keep their state where a board and a review
-popup started in that server keep theirs. When no server answers they keep none, and
-`review-gate --concede` says so. A hook that sees the scrub on and
+popup started in that server keep theirs. With none there they use `~/.local/state`, as that
+board does: the scrub leaves `HOME`, and the hooks and the server run as one user. A session's
+own `XDG_STATE_HOME` (`set-environment` without `-g`) is not read, since a board may start in
+any session. When no server answers they keep none, and `review-gate --concede` says so.
+A hook that sees the scrub on and
 no dir says so in `@cockpit_poll_err`, but only when that holds nothing else, so it replaces no
 other message.
 Since that option is global, a later hook in any pane that sees the scrub off, or sees a dir,
