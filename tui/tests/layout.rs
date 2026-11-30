@@ -1,4 +1,4 @@
-//! `cockpit-tui layout save|list` (#1691) on a real tmux, a private `-L` server, never the
+//! `cockpit-tui layout save|list|plan` (#1691) on a real tmux, a private `-L` server, never the
 //! user's: the binary reads the server through `COCKPIT_TMUX` and writes under its own
 //! `XDG_STATE_HOME`.
 mod fake;

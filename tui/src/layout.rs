@@ -1,10 +1,9 @@
-//! `cockpit-tui layout save|list` (#1691): the tmux layout as one JSON file per save, under
+//! `cockpit-tui layout save|list|plan` (#1691): the tmux layout as one JSON file per save, under
 //! `$XDG_STATE_HOME/tmux-cockpit/layouts`. A save keeps each session's windows and their
 //! layout, and each pane's folder, name and what it runs when that is Claude Code (its session
-//! id and account) or ssh (its argv). docs/tui.md, "Layout saves".
+//! id and account) or ssh (its argv); `plan` previews a restore of one (`restore`).
+//! docs/tui.md, "Layout saves".
 use crate::data::{LayoutPane, Runs};
-
-mod restore;
 use crate::store::{Held, create_file, euid, hold, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::{DirBuilder, File};
@@ -12,6 +11,8 @@ use std::io::{self, Write};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+mod restore;
 
 const USAGE: &str = "usage: cockpit-tui layout save
        cockpit-tui layout list
@@ -67,12 +68,18 @@ impl World for Os {
     }
 
     fn server_up(&self) -> Result<(), String> {
-        match crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]) {
-            Ok(_) => Ok(()),
-            Err(said) if crate::data::no_server(&said) => Err("no tmux server running".into()),
-            Err(said) if said.starts_with("tmux is not reachable") => Err(said),
-            Err(said) => Err(format!("tmux is not reachable: {said}")),
-        }
+        up(crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]))
+    }
+}
+
+/// What a `list-sessions` that answered `said` tells of the server: up, none, or what tmux said.
+fn up(said: Result<String, String>) -> Result<(), String> {
+    use crate::data::UNREACHABLE;
+    match said {
+        Ok(_) => Ok(()),
+        Err(said) if crate::data::no_server(&said) => Err("no tmux server running".into()),
+        Err(said) if said.starts_with(UNREACHABLE) => Err(said),
+        Err(said) => Err(format!("{UNREACHABLE}: {said}")),
     }
 }
 
@@ -138,6 +145,14 @@ fn dir(w: &dyn World) -> Result<PathBuf, String> {
     Ok(base
         .ok_or("no absolute XDG_STATE_HOME or HOME to keep saves under")?
         .join("tmux-cockpit/layouts"))
+}
+
+/// How a save or a plan names the `n` live rows the read left out.
+fn left_out_rows(n: usize) -> String {
+    match n {
+        1 => "left out 1 pane whose row did not parse".into(),
+        n => format!("left out {n} panes whose rows did not parse"),
+    }
 }
 
 /// The server's start in seconds and the count of saves to keep.
@@ -281,8 +296,7 @@ fn save(w: &dyn World) -> Result<String, String> {
     // never left out quietly: each outcome names them
     let left = match left_out {
         0 => String::new(),
-        1 => "; left out 1 pane whose row did not parse".to_string(),
-        n => format!("; left out {n} panes whose rows did not parse"),
+        n => format!("; {}", left_out_rows(n)),
     };
     if panes.is_empty() {
         return Err(format!("tmux has no pane to save{left}"));
@@ -384,7 +398,7 @@ mod tests {
         reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         pub(super) panes: RefCell<Option<Vec<LayoutPane>>>,
         /// the rows the read left out
-        left_out: std::cell::Cell<usize>,
+        pub(super) left_out: std::cell::Cell<usize>,
         server: RefCell<Option<String>>,
         now: RefCell<SystemTime>,
         /// the sessions [`World::running`] finds, and the pane each runs in
@@ -504,6 +518,17 @@ mod tests {
 
     fn names(w: &Fake) -> Vec<String> {
         saves(&w.dir()).unwrap()
+    }
+
+    #[test]
+    fn a_server_is_up_none_or_what_tmux_said() {
+        assert_eq!(up(Ok("$0\n".into())), Ok(()));
+        assert_eq!(
+            up(Err("no server running on /tmp/t/default".into())),
+            Err("no tmux server running".into())
+        );
+        assert_eq!(up(Err("tmux is not reachable".into())), Err("tmux is not reachable".into()));
+        assert_eq!(up(Err("tmux exited 1".into())), Err("tmux is not reachable: tmux exited 1".into()));
     }
 
     #[test]

@@ -70,11 +70,7 @@ pub(crate) fn name_of(cfg: &str, unseen: bool) -> Option<String> {
         if unseen {
             return Some(UNSEEN.to_string());
         }
-        let dir = if cfg.is_empty() {
-            super::default_config_dir()
-        } else {
-            PathBuf::from(cfg)
-        };
+        let dir = super::account_dir(cfg, std::env::var("HOME").ok().as_deref())?;
         let dir = std::fs::canonicalize(dir).ok()?;
         l.iter().find(|(_, d)| *d == dir).map(|(n, _)| n.clone())
     })

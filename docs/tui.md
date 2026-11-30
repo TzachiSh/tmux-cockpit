@@ -4117,10 +4117,11 @@ nothing. Epic #1691 adds the restore itself, `tm` and the menus on top.
 
 ### The plan of a restore
 
-`layout plan` reads the save under the folder's shared lock and the live server through the
-same one `list-panes -a`, and prints one line per saved pane, `<session>:<window>.<pane>` then
-what a restore does with it, then a line per window added elsewhere, made with fewer panes or
-not made, then the counts:
+`layout plan` reads the save under the folder's shared lock, asks tmux with `list-sessions`
+whether a server runs, reads every live pane with the save's `list-panes -a`, and asks
+`cockpit-tui resume running` about each conversation it would start. It prints one line per
+saved pane, `<session>:<window>.<pane>` then what a restore does with it, then a line per window
+added elsewhere, made with fewer panes or not made, then the counts:
 
 ```
 s:0.0  restore: shell in /a
@@ -4136,11 +4137,14 @@ restore 3 of 7 panes, 3 already there or running, 1 fail
 ```
 
 - **A session** matches by its name. Into a live server a restore only adds: a window that is
-  there is not changed, and its panes are `already there`.
+  there is not changed, and its panes are `already there`. A saved conversation that no pane
+  of that window runs now is named, `no claude <id8> in it`: a pane's `@cockpit_session`
+  outlives its Claude Code, so only a pane that runs one counts.
 - **A window named by hand** (`auto_name` false) matches the live window of that name in its
   session, wherever its index is now; not live, it is added at its saved index, or at the
   first free one above when another window holds it. **A window tmux names** matches the live
-  window at its index. A live window matches one saved window at most, a name first.
+  window at its index, never one this restore adds. A live window matches one saved window at
+  most, a name first.
 - **Each pane of an added window** is checked, and the first check that fails names why it is
   not made: `no folder saved`, `folder gone: <dir>`; for Claude Code `no session id saved`,
   `account unknown` (the hooks recorded none), `account gone: <dir>` (the saved config dir, or
@@ -4155,9 +4159,12 @@ restore 3 of 7 panes, 3 already there or running, 1 fail
 - **A server must run.** With none, the plan is refused (`no tmux server running`, from
   tmux's `no server running on` or `error connecting to … (No such file or directory)`):
   starting one loads the user's tmux.conf first, which can make sessions of its own.
+- **Every live pane is read.** A row the read left out (a `\n` or `\037` tmux printed raw
+  split or shifted its fields) could be any window, so what is there cannot be told, and the
+  plan is refused.
 - **Exit codes.** 0 the plan printed, whatever its lines say; 1 refused, with one line on
-  stderr: no server, no such save, a save that cannot be read, tmux or the agent list unread;
-  2 usage.
+  stderr: no server, no such save, a save that cannot be read, a live row left out, tmux or the
+  agent list unread; 2 usage.
 
 ## Resume rules (#1691)
 

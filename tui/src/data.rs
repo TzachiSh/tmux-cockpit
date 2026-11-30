@@ -47,6 +47,16 @@ pub(crate) fn config_dir_in(home: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(format!("{home}/.claude"))
 }
 
+/// The config dir of the account a pane's `@cockpit_cfg` names: the value itself, or for an
+/// empty one Claude Code's default under `home`; `None` when that needs a home and there is none.
+pub(crate) fn account_dir(cfg: &str, home: Option<&str>) -> Option<std::path::PathBuf> {
+    if cfg.is_empty() {
+        home.map(config_dir_in)
+    } else {
+        Some(std::path::PathBuf::from(cfg))
+    }
+}
+
 pub fn tmux_argv() -> Vec<String> {
     split_tmux_argv(std::env::var("COCKPIT_TMUX").ok().as_deref())
 }
@@ -84,7 +94,7 @@ pub(crate) fn tmux_said(args: &[&str]) -> Result<String, String> {
     tmux_on(&argv, args)
 }
 
-const UNREACHABLE: &str = "tmux is not reachable";
+pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
 
 /// Whether tmux's words say no server runs on the socket: `no server running on <socket>`
 /// when its folder is there, `error connecting to <socket> (No such file or directory)` when
@@ -2476,5 +2486,13 @@ mod tests {
         assert!(!no_server("error connecting to /tmp/tmux-1000/default (Permission denied)"));
         assert!(!no_server("tmux is not reachable"));
         assert!(!no_server(""));
+    }
+
+    /// An empty `@cockpit_cfg` is the default account, found only under a home.
+    #[test]
+    fn an_account_dir_is_the_value_or_the_default_under_home() {
+        assert_eq!(account_dir("/h/.claude-work", None), Some("/h/.claude-work".into()));
+        assert_eq!(account_dir("", Some("/h")), Some("/h/.claude".into()));
+        assert_eq!(account_dir("", None), None);
     }
 }
