@@ -19,7 +19,12 @@ source (Rust ≥ 1.88), and stops with a message when it can do neither.
 - **Not an actor.** The binary renders and decides. It writes one line,
   `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and the binding
   runs the existing `tmux-jump` / `tmux-review` script. Every action the user
-  takes stays shell (the rule under "Modules" says what the binary writes itself).
+  takes stays shell but a few (the rule under "Modules" names them, and says what the binary
+  writes itself).
+  Of those, `cockpit-tui layout restore` (#1691) makes the sessions,
+  windows and panes of a save, step by step through `data::tmux_write_said`, the one write
+  path, so `COCKPIT_READONLY` blocks it too. A restore's report needs each step's own outcome,
+  which a line for a script to act on cannot carry ([The restore](#the-restore)).
   The hooks' state it changes only in `cockpit-tui hook`, the Claude Code hooks' verbs: it
   writes the subagent log, drops each session's list of written files, which
   `scripts/lib/writes.sh` appends to, and keeps each account's newest reading in `accounts/`
@@ -3372,11 +3377,17 @@ workspace, no crate split.
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
-| `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>`: what a restore of a save does on the live server, per window and pane ([The plan of a restore](#the-plan-of-a-restore)) |
+| `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
-the binary prints `<verb> <target>` and a wrapper runs it. The binary still writes its
+the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux
+themselves, through the one write path (`data::tmux_write`, or `tmux_write_said` for tmux's
+words): `cockpit-tui branch` goes to a worktree's pane or opens a window there (#303),
+`cockpit-tui accounts menu` shows the accounts menu and `accounts start` opens a window running
+claude under an account (#1724), and `cockpit-tui layout restore` makes a save's
+sessions, windows and panes (#1691), as its report needs each step's outcome
+([The restore](#the-restore)). The binary still writes its
 own state: 0600 files (the board's state, agents.json, the accepted copy of the ask
 rules, #1508, the message store, #1575, the layout saves, #1691) and its own tmux options (`@cockpit_board_wake`
 in `push.rs`, a pane's basket in `basket.rs`).
@@ -4086,7 +4097,8 @@ so names sort by time, and its trigger, `manual`; the saves on events and on a t
 with the epic's task 6. `cockpit-tui layout list` prints one line per save, newest first: its
 name, trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
 of that save (a name `layout list` prints, or `latest`) would do on the live server; it changes
-nothing. Epic #1691 adds the restore itself, `tm` and the menus on top.
+nothing; `cockpit-tui layout restore <save>` carries it out. Epic #1691 adds `tm` and the menus
+on top.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether
   tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
@@ -4132,7 +4144,8 @@ nothing. Epic #1691 adds the restore itself, `tm` and the menus on top.
   schema cannot be read: `layout list` says so on its line, and a save does not take it for
   the newest one's twin.
 - **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
-  no state folder, a folder that is no private one, a folder another save held past the wait,
+  no state folder, a folder that is no private one, a folder another layout command (a save,
+  a list, a plan or a restore) held past the wait,
   a bad `@cockpit_layout_keep`, a clock before 1970, a save name taken, or an old save that
   cannot be removed, where the line says the new save landed; 2 usage.
 
@@ -4186,6 +4199,45 @@ restore 3 of 7 panes, 3 already there or running, 1 fail
 - **Exit codes.** 0 the plan printed, whatever its lines say; 1 refused, with one line on
   stderr: no server, no such save, a save that cannot be read, a live row left out, tmux or the
   agent list unread; 2 usage.
+
+### The restore
+
+`cockpit-tui layout restore <save>` makes that plan's windows and panes, then prints the same
+lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane restored`, and
+`restored 3 of 7 panes, 3 already there or running, 1 failed`.
+
+- **Its steps, per window it adds.** `new-session -d -s <session>` for a session that is not
+  live, sized to the saved layout (`<w>x<h>` of a classic one, `"w"`/`"h"` of a JSON one), and
+  `move-window` to the saved index when `base-index` put the window elsewhere; else
+  `new-window -d -t =<session>:<index>`. Then `split-window` for each further pane, in the
+  saved order; `select-layout` with the saved layout; `set -p @cockpit_role` for each pane's
+  name. `-n <name>` only for a name set by hand: a window tmux names gets its name from its
+  program again. Every session target is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c`
+  as formats, so the session name, the window name and every folder go through `fesc`: a
+  window named `#Sales` would come back as `ales`, and a `#(…)` in a name would run.
+- **What a pane runs.** Claude Code: `cockpit-tui resume command`'s line, run under the saved
+  account as `accounts start` runs claude (`data::accounts::run_under`, one rule for both):
+  `exec env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `exec env -u
+  CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for the default, `<claude>` being
+  `COCKPIT_CLAUDE` when set, else `claude`. ssh: `exec` and its saved argv,
+  each word quoted. A shell, and a pane standing in for a conversation that runs already:
+  nothing, so the default shell. When the program exits, the pane closes, as a pane from the
+  board's `o` does; `restored` means the pane was made with its program started. tmux gives
+  a new session's panes the environment of the client that makes it, so `claude` and `ssh`
+  are looked up on the PATH of whatever runs the restore, the user's shell for `tm`.
+- **A failed step fails its own pane**, with tmux's words (`tmux: create window failed: index 2
+  in use`, `tmux: can't find pane: %4` for a pane whose program ended at once), and the
+  restore goes on with the next pane and window. A window made with fewer panes says `layout
+  from the save, 2 of 3 panes`: tmux master fits a JSON layout to fewer panes, and a classic
+  layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
+  so on the window: `left at <index>: tmux: …`, `role "<name>" not set on %N: tmux: …`, and a
+  new session whose saved layout gives no size is `made at tmux's default size`.
+- **No save during a restore.** It holds the saves folder's exclusive lock from its plan to its
+  last step, so a save waits for it.
+- **Exit codes.** 0 when no pane failed, nothing to do included; 3 when some panes failed and
+  some were restored; 4 when every pane to restore failed; 1 refused before any step, with one
+  line on stderr: `COCKPIT_READONLY is set: nothing restored`, or the plan's refusals; 2
+  usage.
 
 ## Resume rules (#1691)
 

@@ -1,8 +1,8 @@
-//! `cockpit-tui layout save|list|plan` (#1691): the tmux layout as one JSON file per save, under
-//! `$XDG_STATE_HOME/tmux-cockpit/layouts`. A save keeps each session's windows and their
-//! layout, and each pane's folder, name and what it runs when that is Claude Code (its session
-//! id and account) or ssh (its argv); `plan` previews a restore of one (`restore`).
-//! docs/tui.md, "Layout saves".
+//! `cockpit-tui layout save|list|plan|restore` (#1691): the tmux layout as one JSON file per
+//! save, under `$XDG_STATE_HOME/tmux-cockpit/layouts`. A save keeps each session's windows and
+//! their layout, and each pane's folder, name and what it runs when that is Claude Code (its
+//! session id and account) or ssh (its argv); `plan` previews a restore of one, and `restore`
+//! makes what is missing (module `restore`). docs/tui.md, "Layout saves".
 use crate::data::{LayoutPane, Runs};
 use crate::store::{Held, create_file, euid, hold, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
@@ -16,7 +16,8 @@ mod restore;
 
 const USAGE: &str = "usage: cockpit-tui layout save
        cockpit-tui layout list
-       cockpit-tui layout plan <save>|latest";
+       cockpit-tui layout plan <save>|latest
+       cockpit-tui layout restore <save>|latest";
 const SCHEMA: u64 = 2;
 /// The saves kept when `@cockpit_layout_keep` is unset.
 const KEEP: usize = 50;
@@ -42,6 +43,13 @@ trait World {
     fn running(&self, id: &str) -> Result<Option<String>, String>;
     /// `Ok` when a tmux server answers; `Err` says no server runs, or what tmux said.
     fn server_up(&self) -> Result<(), String>;
+    /// A tmux write ([`crate::data::tmux_write_said`]): its output, or tmux's words.
+    fn write(&self, args: &[&str]) -> Result<String, String>;
+    /// `COCKPIT_READONLY` ([`crate::data::readonly`]).
+    fn readonly(&self) -> bool;
+    /// The program that runs Claude Code: `COCKPIT_CLAUDE` when set
+    /// ([`crate::panel::request::claude_path`]).
+    fn claude(&self) -> String;
 }
 
 struct Os;
@@ -69,6 +77,18 @@ impl World for Os {
 
     fn server_up(&self) -> Result<(), String> {
         up(crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]))
+    }
+
+    fn write(&self, args: &[&str]) -> Result<String, String> {
+        crate::data::tmux_write_said(args)
+    }
+
+    fn readonly(&self) -> bool {
+        crate::data::readonly()
+    }
+
+    fn claude(&self) -> String {
+        crate::panel::request::claude_path()
     }
 }
 
@@ -100,12 +120,14 @@ enum Cmd {
     Save,
     List,
     Plan(String),
+    Restore(String),
 }
 
-/// `cockpit-tui layout ...`: exit 0 done, 1 refused with one line on stderr, 2 usage.
+/// `cockpit-tui layout ...`: exit 0 done, 1 refused with one line on stderr, 2 usage; a restore
+/// 3 when some panes failed and 4 when every pane to restore did.
 pub fn main(args: &[String]) -> i32 {
     match run(args, &Os, &mut io::stdout().lock()) {
-        Ok(()) => 0,
+        Ok(code) => code,
         Err(Fail::Usage) => {
             eprintln!("{USAGE}");
             2
@@ -123,20 +145,23 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
         ["save"] => Ok(Cmd::Save),
         ["list"] => Ok(Cmd::List),
         ["plan", save] => Ok(Cmd::Plan(save.to_string())),
+        ["restore", save] => Ok(Cmd::Restore(save.to_string())),
         _ => Err(Fail::Usage),
     }
 }
 
-fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> {
-    let line = match parse(args)? {
-        Cmd::Save => save(w)?,
-        Cmd::List => list(w)?,
-        Cmd::Plan(save) => restore::plan_lines(&restore::plan(w, &save)?),
+/// The exit code: 0, or a restore's 3 (some panes failed) or 4 (every pane to restore did).
+fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<i32, Fail> {
+    let (line, code) = match parse(args)? {
+        Cmd::Save => (save(w)?, 0),
+        Cmd::List => (list(w)?, 0),
+        Cmd::Plan(save) => (restore::plan_lines(&restore::plan(w, &save)?), 0),
+        Cmd::Restore(save) => restore::restore(w, &save)?,
     };
     out.write_all(line.as_bytes())
         .and_then(|()| out.flush())
         .map_err(|e| format!("cannot print: {e}"))?;
-    Ok(())
+    Ok(code)
 }
 
 /// `$XDG_STATE_HOME/tmux-cockpit/layouts`, else under `$HOME/.local/state`, by [`xdg_dir`].
@@ -274,11 +299,12 @@ fn now_ms(w: &dyn World) -> Result<u64, String> {
 
 /// The saves folder's `flock`, by the store's bounded [`hold`]: `LOCK_EX` for a save, which reads
 /// tmux and the newest save, writes and prunes under it, so of two saves at once (an event's and
-/// the timer's) the later one reads the newer layout; `LOCK_SH` for the list.
+/// the timer's) the later one reads the newer layout, and for a restore, from its plan to its
+/// last step; `LOCK_SH` for the list and a plan.
 fn lock(dir: &Path, how: libc::c_int) -> Result<Held, String> {
     let f = File::open(dir).map_err(|e| format!("cannot open {}: {e}", shown(dir)))?;
     hold(f, how, LOCK_WAIT).map_err(|e| match e.kind() {
-        io::ErrorKind::WouldBlock => format!("another save held {} for {} s", shown(dir), LOCK_WAIT.as_secs()),
+        io::ErrorKind::WouldBlock => format!("another layout command held {} for {} s", shown(dir), LOCK_WAIT.as_secs()),
         _ => format!("cannot lock {}: {e}", shown(dir)),
     })
 }
@@ -404,6 +430,18 @@ mod tests {
         /// the sessions [`World::running`] finds, and the pane each runs in
         pub(super) running: RefCell<Vec<(String, String)>>,
         pub(super) up: RefCell<Result<(), String>>,
+        /// every write, in order
+        pub(super) writes: RefCell<Vec<Vec<String>>>,
+        /// a write whose words start so fails with these words of tmux's
+        pub(super) fail_on: RefCell<Vec<(String, String)>>,
+        /// a write whose words start so answers these words in place of the ids
+        pub(super) say_on: RefCell<Vec<(String, String)>>,
+        /// the program [`World::claude`] names
+        pub(super) claude: RefCell<String>,
+        pub(super) readonly: std::cell::Cell<bool>,
+        /// the index `new-session` gives the first window
+        pub(super) base_index: std::cell::Cell<u32>,
+        ids: std::cell::Cell<u32>,
     }
 
     impl Fake {
@@ -418,6 +456,13 @@ mod tests {
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
                 running: RefCell::new(Vec::new()),
                 up: RefCell::new(Ok(())),
+                writes: RefCell::new(Vec::new()),
+                fail_on: RefCell::new(Vec::new()),
+                say_on: RefCell::new(Vec::new()),
+                claude: RefCell::new("claude".into()),
+                readonly: std::cell::Cell::new(false),
+                base_index: std::cell::Cell::new(0),
+                ids: std::cell::Cell::new(0),
             }
         }
 
@@ -452,6 +497,31 @@ mod tests {
         }
         fn server_up(&self) -> Result<(), String> {
             self.up.borrow().clone()
+        }
+        /// New windows and panes get ids `@n` and `%n`, n counting the writes.
+        fn write(&self, args: &[&str]) -> Result<String, String> {
+            self.writes.borrow_mut().push(args.iter().map(|a| a.to_string()).collect());
+            let line = args.join(" ");
+            if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
+                return Err(said.clone());
+            }
+            if let Some((_, said)) = self.say_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
+                return Ok(said.clone());
+            }
+            let n = self.ids.get() + 1;
+            self.ids.set(n);
+            Ok(match args[0] {
+                "new-session" => format!("@{n} %{n} {}\n", self.base_index.get()),
+                "new-window" => format!("@{n} %{n}\n"),
+                "split-window" => format!("%{n}\n"),
+                _ => String::new(),
+            })
+        }
+        fn readonly(&self) -> bool {
+            self.readonly.get()
+        }
+        fn claude(&self) -> String {
+            self.claude.borrow().clone()
         }
     }
 
@@ -513,7 +583,7 @@ mod tests {
     pub(super) fn go(w: &Fake, args: &[&str]) -> Result<String, Fail> {
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let mut out = Vec::new();
-        run(&args, w, &mut out).map(|()| String::from_utf8(out).unwrap())
+        run(&args, w, &mut out).map(|_| String::from_utf8(out).unwrap())
     }
 
     fn names(w: &Fake) -> Vec<String> {
@@ -532,11 +602,13 @@ mod tests {
     }
 
     #[test]
-    fn parse_takes_save_list_and_plan_and_nothing_else() {
+    fn parse_takes_save_list_plan_and_restore_and_nothing_else() {
         let p = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(p(&["plan", "latest"]), Ok(Cmd::Plan("latest".into())));
         assert_eq!(p(&["plan"]), Err(Fail::Usage));
         assert_eq!(p(&["plan", "a", "b"]), Err(Fail::Usage));
+        assert_eq!(p(&["restore", "latest"]), Ok(Cmd::Restore("latest".into())));
+        assert_eq!(p(&["restore"]), Err(Fail::Usage));
         assert_eq!(p(&["save"]), Ok(Cmd::Save));
         assert_eq!(p(&["save", "--trigger", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["list"]), Ok(Cmd::List));
@@ -833,7 +905,7 @@ mod tests {
         let w = Fake::new(&t.0);
         private(&w);
         let _held = lock(&w.dir(), libc::LOCK_EX).unwrap();
-        let why = format!("another save held {} for 2 s", w.dir().display());
+        let why = format!("another layout command held {} for 2 s", w.dir().display());
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why)));
         assert_eq!(names(&w), Vec::<String>::new());
     }
