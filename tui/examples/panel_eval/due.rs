@@ -139,8 +139,7 @@ pub type Due = (&'static str, bool);
 /// `*` marks around it; `yes` and `no` are written in capitals, and `yes` reads as
 /// true. A missing, repeated or unknown name, another value, or any other line is an
 /// error, and no error quotes the answer, which may echo what the panel was sent. A
-/// name outside `asked` is named only when it is one of [`sections::NAMES`], whose
-/// own spelling the error prints; any other is "a name that is not a section".
+/// name outside `asked` gets the reason [`off_list`] gives.
 pub fn verdicts(answer: &str, asked: &[&'static str], yes: &str, no: &str) -> Result<Vec<Due>, String> {
     let mut out: Vec<Due> = vec![];
     for line in answer.lines().map(|l| l.trim().trim_matches(['#', '*', ' '])) {
@@ -152,10 +151,7 @@ pub fn verdicts(answer: &str, asked: &[&'static str], yes: &str, no: &str) -> Re
         };
         let n = n.trim_end_matches(['#', '*', ' ']).to_ascii_lowercase();
         let Some(&name) = asked.iter().find(|a| **a == n) else {
-            return Err(match sections::NAMES.iter().find(|s| **s == n) {
-                Some(s) => format!("{s}: a section it was not asked about"),
-                None => "a name that is not a section".into(),
-            });
+            return Err(off_list(&n));
         };
         let v = v.trim().trim_matches(['#', '*', ' ']).to_ascii_uppercase();
         let value = if v == yes {
@@ -175,6 +171,29 @@ pub fn verdicts(answer: &str, asked: &[&'static str], yes: &str, no: &str) -> Re
     }
     out.sort_by_key(|(n, _)| sections::NAMES.iter().position(|a| a == n));
     Ok(out)
+}
+
+/// Why a verdict line's name `n`, lowercased, is none of the call's: one of
+/// [`sections::NAMES`] the call was not asked about, a section's own template words
+/// written for its name ([`heading_words`]), or no section. The reason prints only
+/// the section's name, in the template's spelling, never `n`, which may echo the case.
+fn off_list(n: &str) -> String {
+    if let Some(s) = sections::NAMES.iter().find(|s| **s == n) {
+        return format!("{s}: a section it was not asked about");
+    }
+    match sections::NAMES.iter().find(|s| heading_words(s).is_some_and(|h| h == n)) {
+        Some(s) => format!("{s}: its heading, not its name"),
+        None => "a name that is not a section".into(),
+    }
+}
+
+/// The words section `name`'s template line opens with ([`line_start`]), lowercased,
+/// without quotes or a closing colon: `what changed` for `changes`, `the flow` for
+/// `flow`.
+fn heading_words(name: &str) -> Option<String> {
+    line_start(name)
+        .ok()
+        .map(|w| w.trim_matches('"').trim_end_matches(':').to_ascii_lowercase())
 }
 
 /// The due verdicts in `answer` ([`verdicts`]): one `name: YES|NO` line for each of
@@ -309,6 +328,18 @@ mod tests {
         assert_eq!(known, Err("changes: a section it was not asked about".to_string()));
         let unknown = parse("status: YES\nzz-leak: NO\nflow: NO\noptions: NO\nprompt: YES", &asked);
         assert_eq!(unknown, Err("a name that is not a section".to_string()));
+    }
+
+    /// #935 W8: a section's own template words written for its name, its heading or
+    /// the words its line opens with, are named as such, by the section's name: the
+    /// template's words, never the answer's.
+    #[test]
+    fn a_heading_written_for_a_name_is_named_by_its_section() {
+        let asked = ["status", "flow", "changes", "options", "prompt"];
+        let heading = parse("status: YES\nflow: NO\n**What Changed**: NO\noptions: NO\nprompt: YES", &asked);
+        assert_eq!(heading, Err("changes: its heading, not its name".to_string()));
+        let opening = parse("status: YES\nThe flow: NO\nchanges: NO\noptions: NO\nprompt: YES", &asked);
+        assert_eq!(opening, Err("flow: its heading, not its name".to_string()));
     }
 
     /// #935 W8: the due frame, which each row's hash covers, is the call's user prompt
