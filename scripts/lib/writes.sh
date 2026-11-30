@@ -52,8 +52,8 @@ writes_record() {
 # writes_elsewhere <pane> <root> <numstat>: 0 when every file in the numstat, git diff --numstat
 # at <root>, is another live session's and not the pane's own session's. Then the change is
 # the other pane's to review. 1 when one file is the pane's session's or nobody's. A session is
-# live while a pane of this server holds its id in @cockpit_session and runs an agent, by
-# cockpit-board's resume check: the agent glob, or a name shaped like a Claude version. Its
+# live while a pane of this server holds its id in @cockpit_session and runs an agent: its
+# command in the agent glob, read by tmux's m/i, or a name shaped like a Claude version. Its
 # caller has version_cmd, which tmux-review loads at its top. A file is another session's while
 # that session's newest line for it is newer than the file. Whatever cannot be read, a path git
 # quotes, a file stat cannot see, a missing list or tmux, leaves the file nobody's.

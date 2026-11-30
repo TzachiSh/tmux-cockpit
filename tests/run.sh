@@ -15911,11 +15911,16 @@ is "a lib edit runs every block that runs its sourcer (sourcer<lib missed) (#734
 # does not name pane.sh, so a pane.sh edit skips the blocks that run cockpit.tmux
 # and no file naming pane.sh (#734).
 chg_set() { chg_pick "$1" | tr , '\n' | sort -u; }
-# A file reaches pane.sh by naming it, or by naming a lib that names it: changed.sh follows
-# sources (#748), and tmux-open-path reaches pane.sh only through workdir.sh (#1345).
-chg_pat=(-e pane.sh)
-while read -r chg_e; do chg_pat+=(-e "${chg_e##*/}"); done \
-    < <(cd "$DIR" && grep -lF pane.sh scripts/lib/* 2>/dev/null)
+# A file reaches pane.sh by naming it, or by naming a lib that reaches it at any depth, as
+# changed.sh's lib_users follows names (#748): tmux-open-path only through workdir.sh (#1345),
+# and agent-poll only through cmdname.sh, whose comment names workdir.sh. The libs grow to a
+# fixed point.
+chg_pat=(-e pane.sh) chg_was=()
+while [ "${chg_pat[*]}" != "${chg_was[*]}" ]; do
+    chg_was=("${chg_pat[@]}") chg_pat=(-e pane.sh)
+    while read -r chg_e; do chg_pat+=(-e "${chg_e##*/}"); done \
+        < <(cd "$DIR" && grep -lF "${chg_was[@]}" scripts/lib/* 2>/dev/null)
+done
 CHG_CKONLY=$(comm -23 <(chg_set cockpit.tmux) <(while read -r chg_e; do chg_set "$chg_e"
     done < <(cd "$DIR" && grep -lF "${chg_pat[@]}" scripts/* cockpit.tmux 2>/dev/null) | sort -u))
 is "some blocks run cockpit.tmux and no file naming pane.sh" yes \
@@ -22681,6 +22686,10 @@ if [ "\$1" = label ]; then
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
+# resume (#1691): the running check and the command are the real binary's; RS_NOCMD set,
+# the command fails
+[ "\$1 \${2:-} \${RS_NOCMD:-}" != "resume command 1" ] || exit 1
+[ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 printf '%s\n' "\$*" >> "$RSD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$RSD/bargv"
 [ ! -e "$RSD/once" ] || exit 0
@@ -22792,7 +22801,7 @@ unset RX
 # agent (by @cockpit_agents_glob, or a claude renamed to its version) holding
 # the id. The ended panes above held it too and never blocked a resume.
 "$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
-# The version test is lib/cmdname.sh's version_cmd, as the board's agentish reads it (#830): no
+# The test is the board's agentish, which `cockpit-tui resume running` calls (#1691, #830): no
 # digit is needed between separators, and a relative path and leading dashes are cut. tmux
 # shows /x/-2.1.318 as -2.1.318 (it drops dashes first, then a path only after a leading /).
 for argv0 in claude 2.1.246 2..1 2.1.318. 2_1_318_ ./2.1.318 /x/-2.1.318; do
@@ -22810,8 +22819,8 @@ for argv0 in claude 2.1.246 2..1 2.1.318. 2_1_318_ ./2.1.318 /x/-2.1.318; do
     "$TMUX_REAL" -L "$RS" kill-pane -t "$RL"
 done
 # In a UTF-8 locale such as en_US, bash's regex [0-9] also matches ²; agentish counts ASCII
-# digits only, and so does version_cmd (#830). A 1.².1 pane (tmux trims a trailing ²) is no
-# live copy there, so the resume runs; ١ is a second digit of the class (#757).
+# digits only (#830). A 1.².1 pane (tmux trims a trailing ²) is no live copy there, so the
+# resume runs; ١ is a second digit of the class (#757).
 if RSLOC=$(utf8_loc); then
     for rsu in 1.².1 1.١.1; do
         RL=$("$TMUX_REAL" -L "$RS" new-window -d -P -F '#{pane_id}' -t t: \
@@ -22862,6 +22871,30 @@ R=$(rs_agent "$SID")
 rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
 is "an ended pane holding the id does not block the resume" "[$RSD/work][--resume][$SID]" \
     "$(cat "$RSD/ran" 2>/dev/null)"
+# #1691: an agent list cockpit-tui cannot read is no "not running": nothing is resumed, and the
+# note says so. A tmux for the binary alone that answers all but the list's read.
+printf '#!/bin/sh\ncase "$*" in *@cockpit_agents_glob*) exit 1 ;; esac\nexec tmux "$@"\n' \
+    > "$RSD/noglob"
+chmod +x "$RSD/noglob"
+R=$(rs_agent "$SID")
+rsng="✕ cockpit: not resumed: cannot tell whether ${SID:0:8} is running, see $RSD/tui.log"
+case "$(RS_ENV="COCKPIT_TMUX=$(tq "$RSD/noglob")" rs_run "resume $R" "$SID")" in
+    "$rsng") ok "with the agent list unread the resume is refused, and the note says so" ;;
+    *) bad "with the agent list unread the resume is refused, and the note says so" \
+            "$rsng" "$(cat "$RSD/bargv")" ;;
+esac
+is "and nothing ran for it" "1 " "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
+# #1691: with no command from cockpit-tui nothing is split, never a bare shell for the resume
+R=$(rs_agent "$SID")
+rsnc="✕ cockpit: not resumed: cockpit-tui gave no resume command, see $RSD/tui.log"
+case "$(RS_ENV="RS_NOCMD=1" rs_run "resume $R" "$SID")" in
+    "$rsnc") ok "with no resume command from cockpit-tui nothing is split, and the note says so" ;;
+    *) bad "with no resume command from cockpit-tui nothing is split, and the note says so" \
+            "$rsnc" "$(cat "$RSD/bargv")" ;;
+esac
+is "and nothing ran for it" "1 " "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
 is "no format job ran in the whole block" "absent" \
     "$([ -e "$RSD/pwned" ] && echo present || echo absent)"
 # A default shell that forks the last command of a -c string (#895): dash, /bin/sh on Debian
@@ -28407,6 +28440,8 @@ if [ "\$1" = label ]; then
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
+# resume (#1691): the running check and the command are the real binary's
+[ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$ACD/note"
 [ ! -e "$ACD/once" ] || exit 0
 : > "$ACD/once"
@@ -29436,7 +29471,7 @@ gs_clauses() {                # <file> -> each agent-glob clause's value on the 
     local c
     while IFS= read -r c; do gs_each "#{?$c,1,0}"; done < <(grep -oE "$GS_RE" "$DIR/$1")
 }
-for gs_f in scripts/agent-state scripts/cockpit-board scripts/lib/review-deliver.sh \
+for gs_f in scripts/agent-state scripts/lib/review-deliver.sh \
             scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
     gs_n=$(grep -oF '#{@cockpit_agents_glob}' "$DIR/$gs_f" | wc -l)
     is "$gs_f: every agent-glob clause ($gs_n) says agent on all four" \
@@ -29478,14 +29513,14 @@ gs set -p -t "$GS_RC" @gs_empty '' >/dev/null 2>&1
 gs_empty() {
     local f c
     for f in scripts/agent-poll scripts/lib/workdir.sh scripts/lib/statusbar.conf \
-             scripts/agent-state scripts/cockpit-board scripts/lib/review-deliver.sh \
+             scripts/agent-state scripts/lib/review-deliver.sh \
              scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
         while IFS= read -r c; do
             gs display -p -t "$GS_RC" "#{?${c//pane_current_command/@gs_empty},1,0}"
         done < <(grep -oE "$GS_RE" "$DIR/$f")
     done | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'
 }
-is "an empty name is no agent at any site: every clause, 12 of them, says 0" "0:12 " "$(gs_empty)"
+is "an empty name is no agent at any site: every clause, 11 of them, says 0" "0:11 " "$(gs_empty)"
 gs kill-server >/dev/null 2>&1
 unset -f gs gs_typed gs_each gs_poll gs_wd gs_clauses gs_agree gs_empty
 unset GS GSD GSK GS_RE GS_SH GS_P GS_RC GS_RX GS_AB GS_PL GS_SL GS_NO
