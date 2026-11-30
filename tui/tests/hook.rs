@@ -402,3 +402,15 @@ fn accounts_menu_shows_each_accounts_line_on_the_client_over_the_pane() {
     let (code, out) = accounts_on(&["menu", "%5", "/dev/pts/9"], &env);
     assert!(code == Some(1) && out.contains("tmux showed no menu"), "{code:?} {out}");
 }
+
+#[test]
+fn accounts_start_refuses_a_claude_path_that_holds_an_equals_sign() {
+    let f = fixture("acct-start-eq");
+    let mut env = start_rig(&f);
+    // env would take the path for a setting and run no claude at all
+    env.retain(|(k, _)| *k != "COCKPIT_CLAUDE");
+    env.push(("COCKPIT_CLAUDE", "/o=p/zz-claude".into()));
+    let (code, out) = accounts_on(&["start", "p2", "%5"], &env);
+    assert!(code == Some(1) && out.contains("\"/o=p/zz-claude\" holds ="), "{code:?} {out}");
+    assert!(!f.0.join("new-window").exists(), "no window opens");
+}
