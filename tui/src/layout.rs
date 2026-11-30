@@ -1,7 +1,8 @@
-//! `cockpit-tui layout save|list` (#1691): the tmux layout as one JSON file per save, under
+//! `cockpit-tui layout save|list|plan` (#1691): the tmux layout as one JSON file per save, under
 //! `$XDG_STATE_HOME/tmux-cockpit/layouts`. A save keeps each session's windows and their
 //! layout, and each pane's folder, name and what it runs when that is Claude Code (its session
-//! id and account) or ssh (its argv). docs/tui.md, "Layout saves".
+//! id and account) or ssh (its argv); `plan` previews a restore of one (`restore`).
+//! docs/tui.md, "Layout saves".
 use crate::data::{LayoutPane, Runs};
 use crate::store::{Held, create_file, euid, hold, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
@@ -11,9 +12,12 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod restore;
+
 const USAGE: &str = "usage: cockpit-tui layout save
-       cockpit-tui layout list";
-const SCHEMA: u64 = 1;
+       cockpit-tui layout list
+       cockpit-tui layout plan <save>|latest";
+const SCHEMA: u64 = 2;
 /// The saves kept when `@cockpit_layout_keep` is unset.
 const KEEP: usize = 50;
 /// The largest save read back. 100 windows come to under 100 KB.
@@ -34,6 +38,10 @@ trait World {
     /// that failed.
     fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String>;
     fn now(&self) -> SystemTime;
+    /// The pane that runs Claude Code session `id` now ([`crate::resume::running`]).
+    fn running(&self, id: &str) -> Result<Option<String>, String>;
+    /// `Ok` when a tmux server answers; `Err` says no server runs, or what tmux said.
+    fn server_up(&self) -> Result<(), String>;
 }
 
 struct Os;
@@ -54,6 +62,25 @@ impl World for Os {
     fn now(&self) -> SystemTime {
         SystemTime::now()
     }
+
+    fn running(&self, id: &str) -> Result<Option<String>, String> {
+        crate::resume::running(id).map_err(String::from)
+    }
+
+    fn server_up(&self) -> Result<(), String> {
+        up(crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]))
+    }
+}
+
+/// What a `list-sessions` that answered `said` tells of the server: up, none, or what tmux said.
+fn up(said: Result<String, String>) -> Result<(), String> {
+    use crate::data::UNREACHABLE;
+    match said {
+        Ok(_) => Ok(()),
+        Err(said) if crate::data::no_server(&said) => Err("no tmux server running".into()),
+        Err(said) if said.starts_with(UNREACHABLE) => Err(said),
+        Err(said) => Err(format!("{UNREACHABLE}: {said}")),
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -72,6 +99,7 @@ impl From<String> for Fail {
 enum Cmd {
     Save,
     List,
+    Plan(String),
 }
 
 /// `cockpit-tui layout ...`: exit 0 done, 1 refused with one line on stderr, 2 usage.
@@ -94,6 +122,7 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
     match a[..] {
         ["save"] => Ok(Cmd::Save),
         ["list"] => Ok(Cmd::List),
+        ["plan", save] => Ok(Cmd::Plan(save.to_string())),
         _ => Err(Fail::Usage),
     }
 }
@@ -102,6 +131,7 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
     let line = match parse(args)? {
         Cmd::Save => save(w)?,
         Cmd::List => list(w)?,
+        Cmd::Plan(save) => restore::plan_lines(&restore::plan(w, &save)?),
     };
     out.write_all(line.as_bytes())
         .and_then(|()| out.flush())
@@ -115,6 +145,14 @@ fn dir(w: &dyn World) -> Result<PathBuf, String> {
     Ok(base
         .ok_or("no absolute XDG_STATE_HOME or HOME to keep saves under")?
         .join("tmux-cockpit/layouts"))
+}
+
+/// How a save or a plan names the `n` live rows the read left out.
+fn left_out_rows(n: usize) -> String {
+    match n {
+        1 => "left out 1 pane whose row did not parse".into(),
+        n => format!("left out {n} panes whose rows did not parse"),
+    }
 }
 
 /// The server's start in seconds and the count of saves to keep.
@@ -181,7 +219,9 @@ fn sessions(panes: &[LayoutPane]) -> Value {
             continue;
         };
         if windows.last().is_none_or(|w| w["index"] != p.window) {
-            windows.push(json!({ "index": p.window, "name": p.window_name, "layout": p.layout, "panes": [] }));
+            windows.push(json!({
+                "index": p.window, "name": p.window_name, "auto_name": p.auto_name, "layout": p.layout, "panes": []
+            }));
         }
         if let Some(panes) = windows.last_mut().and_then(|w| w["panes"].as_array_mut()) {
             panes.push(json!({ "index": p.pane, "cwd": p.cwd, "role": p.role, "run": run_of(p) }));
@@ -256,8 +296,7 @@ fn save(w: &dyn World) -> Result<String, String> {
     // never left out quietly: each outcome names them
     let left = match left_out {
         0 => String::new(),
-        1 => "; left out 1 pane whose row did not parse".to_string(),
-        n => format!("; left out {n} panes whose rows did not parse"),
+        n => format!("; {}", left_out_rows(n)),
     };
     if panes.is_empty() {
         return Err(format!("tmux has no pane to save{left}"));
@@ -351,21 +390,24 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
-    struct Fake {
-        home: PathBuf,
+    pub(super) struct Fake {
+        pub(super) home: PathBuf,
         /// no HOME and no XDG_STATE_HOME to read
         homeless: std::cell::Cell<bool>,
         /// how many times the panes were read
         reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        panes: RefCell<Option<Vec<LayoutPane>>>,
+        pub(super) panes: RefCell<Option<Vec<LayoutPane>>>,
         /// the rows the read left out
-        left_out: std::cell::Cell<usize>,
+        pub(super) left_out: std::cell::Cell<usize>,
         server: RefCell<Option<String>>,
         now: RefCell<SystemTime>,
+        /// the sessions [`World::running`] finds, and the pane each runs in
+        pub(super) running: RefCell<Vec<(String, String)>>,
+        pub(super) up: RefCell<Result<(), String>>,
     }
 
     impl Fake {
-        fn new(home: &Path) -> Fake {
+        pub(super) fn new(home: &Path) -> Fake {
             Fake {
                 home: home.to_path_buf(),
                 homeless: std::cell::Cell::new(false),
@@ -374,10 +416,12 @@ mod tests {
                 left_out: std::cell::Cell::new(0),
                 server: RefCell::new(Some("1795900000\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
+                running: RefCell::new(Vec::new()),
+                up: RefCell::new(Ok(())),
             }
         }
 
-        fn dir(&self) -> PathBuf {
+        pub(super) fn dir(&self) -> PathBuf {
             self.home.join(".local/state/tmux-cockpit/layouts")
         }
 
@@ -403,14 +447,21 @@ mod tests {
         fn now(&self) -> SystemTime {
             *self.now.borrow()
         }
+        fn running(&self, id: &str) -> Result<Option<String>, String> {
+            Ok(self.running.borrow().iter().find(|(s, _)| s == id).map(|(_, p)| p.clone()))
+        }
+        fn server_up(&self) -> Result<(), String> {
+            self.up.borrow().clone()
+        }
     }
 
-    fn pane(session: &str, window: u32, pane: u32, cwd: &str, runs: Runs) -> LayoutPane {
+    pub(super) fn pane(session: &str, window: u32, pane: u32, cwd: &str, runs: Runs) -> LayoutPane {
         LayoutPane {
             session: session.into(),
             window,
             window_name: format!("w{window}"),
             layout: format!("lay{window}"),
+            auto_name: true,
             pane,
             cwd: Some(cwd.into()),
             runs,
@@ -419,15 +470,17 @@ mod tests {
             role: String::new(),
         }
     }
-    fn shell(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
+    pub(super) fn shell(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
         pane(s, w, p, cwd, Runs::Other)
     }
-    const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+    pub(super) const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
     fn claude(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
         LayoutPane {
             session_id: ID.into(),
             cfg: Some("/h/.claude-work".into()),
             role: "api".into(),
+            // its window was named by hand
+            auto_name: false,
             ..pane(s, w, p, cwd, Runs::Claude)
         }
     }
@@ -442,9 +495,9 @@ mod tests {
     }
 
     // A unit test cannot reach tests/fake's Scratch; each src module's tests hold one of these.
-    struct Tmp(PathBuf);
+    pub(super) struct Tmp(pub(super) PathBuf);
     impl Tmp {
-        fn new(name: &str) -> Tmp {
+        pub(super) fn new(name: &str) -> Tmp {
             let p = std::env::temp_dir().join(format!("cockpit-layout-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&p);
             std::fs::create_dir_all(&p).unwrap();
@@ -457,7 +510,7 @@ mod tests {
         }
     }
 
-    fn go(w: &Fake, args: &[&str]) -> Result<String, Fail> {
+    pub(super) fn go(w: &Fake, args: &[&str]) -> Result<String, Fail> {
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         let mut out = Vec::new();
         run(&args, w, &mut out).map(|()| String::from_utf8(out).unwrap())
@@ -468,8 +521,22 @@ mod tests {
     }
 
     #[test]
-    fn parse_takes_save_and_list_and_nothing_else() {
+    fn a_server_is_up_none_or_what_tmux_said() {
+        assert_eq!(up(Ok("$0\n".into())), Ok(()));
+        assert_eq!(
+            up(Err("no server running on /tmp/t/default".into())),
+            Err("no tmux server running".into())
+        );
+        assert_eq!(up(Err("tmux is not reachable".into())), Err("tmux is not reachable".into()));
+        assert_eq!(up(Err("tmux exited 1".into())), Err("tmux is not reachable: tmux exited 1".into()));
+    }
+
+    #[test]
+    fn parse_takes_save_list_and_plan_and_nothing_else() {
         let p = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(p(&["plan", "latest"]), Ok(Cmd::Plan("latest".into())));
+        assert_eq!(p(&["plan"]), Err(Fail::Usage));
+        assert_eq!(p(&["plan", "a", "b"]), Err(Fail::Usage));
         assert_eq!(p(&["save"]), Ok(Cmd::Save));
         assert_eq!(p(&["save", "--trigger", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["list"]), Ok(Cmd::List));
@@ -495,17 +562,18 @@ mod tests {
             ["schema_version", "saved_at_ms", "trigger", "server_start", "sessions"]
         );
         assert_eq!(v["server_start"], 1_795_900_000);
+        assert_eq!(v["schema_version"], 2);
         assert_eq!(
             v["sessions"],
             json!([
                 { "name": "s", "windows": [
-                    { "index": 0, "name": "w0", "layout": "lay0", "panes": [
+                    { "index": 0, "name": "w0", "auto_name": true, "layout": "lay0", "panes": [
                         { "index": 0, "cwd": "/a", "role": "", "run": null } ] },
-                    { "index": 1, "name": "w1", "layout": "lay1", "panes": [
+                    { "index": 1, "name": "w1", "auto_name": false, "layout": "lay1", "panes": [
                         { "index": 0, "cwd": "/b", "role": "api",
                           "run": { "claude": { "session": ID, "config": "/h/.claude-work" } } } ] } ] },
                 { "name": "t", "windows": [
-                    { "index": 0, "name": "w0", "layout": "lay0", "panes": [
+                    { "index": 0, "name": "w0", "auto_name": true, "layout": "lay0", "panes": [
                         { "index": 0, "cwd": "/c", "role": "", "run": { "ssh": { "argv": ["ssh", "-p", "2222", "u@h"] } } } ] } ] }
             ])
         );
@@ -598,7 +666,11 @@ mod tests {
         // two saves from before the server started at 1795951000, three after: the oldest after
         // falls past the kept three, so a count off by one would keep it
         for ms in ["1795950000000", "1795950900000", "1795951050000", "1795951100000", "1795951120000"] {
-            std::fs::write(w.dir().join(format!("{ms}-manual.json")), "{\"schema_version\":1,\"sessions\":[]}").unwrap();
+            std::fs::write(
+                w.dir().join(format!("{ms}-manual.json")),
+                format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}"),
+            )
+            .unwrap();
         }
         let line = go(&w, &["save"]).unwrap();
         assert!(line.ends_with("; 2 older removed\n"), "{line}");
@@ -622,7 +694,9 @@ mod tests {
         std::fs::write(w.dir().join("1795951100000-manual.json"), "{\"schema_version\": 9}").unwrap();
         let line = go(&w, &["save"]).unwrap();
         assert!(
-            line.ends_with("(the newest save, 1795951100000-manual.json, cannot be read: schema_version 9 is not 1)\n"),
+            line.ends_with(&format!(
+                "(the newest save, 1795951100000-manual.json, cannot be read: schema_version 9 is not {SCHEMA})\n"
+            )),
             "{line}"
         );
         assert_eq!(names(&w).len(), 2);
@@ -664,7 +738,7 @@ mod tests {
         assert_eq!(names(&w), Vec::<String>::new());
     }
 
-    fn private(w: &Fake) {
+    pub(super) fn private(w: &Fake) {
         std::fs::create_dir_all(w.dir()).unwrap();
         std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
     }
@@ -674,8 +748,8 @@ mod tests {
         let t = Tmp::new("taken");
         let w = Fake::new(&t.0);
         private(&w);
-        let other = "{\"schema_version\":1,\"sessions\":[]}";
-        std::fs::write(w.dir().join("1795951160000-manual.json"), other).unwrap();
+        let other = format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}");
+        std::fs::write(w.dir().join("1795951160000-manual.json"), &other).unwrap();
         let why = "a save named 1795951160000-manual.json is there already";
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
         assert_eq!(std::fs::read_to_string(w.dir().join("1795951160000-manual.json")).unwrap(), other);

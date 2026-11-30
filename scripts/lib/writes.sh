@@ -24,9 +24,10 @@ writes_dir() {                # -> REPLY; 1 with no state folder (lib/xdg.sh)
 }
 
 # writes_record: the PostToolUse payload's file, from read_capped's first 4 KB, as a line in its
-# session's list. The caller checks the event and has lib/subslog.sh for subs_id. The file
-# tools put file_path or notebook_path first in tool_input. A path with a backslash or a quote
-# is not recorded: its JSON escapes would need a decoder, and in no list it flags every pane.
+# session's list. The caller checks the event and has lib/subslog.sh for subs_id and lib/hook.sh
+# for scrub_state, the state folder under the env scrub (#1622). The file tools put file_path or
+# notebook_path first in tool_input. A path with a backslash or a quote is not recorded: its JSON
+# escapes would need a decoder, and in no list it flags every pane.
 # shellcheck disable=SC2154  # payload: the caller's read_capped
 writes_record() {
     local LC_ALL=C sid f now dir
@@ -39,6 +40,7 @@ writes_record() {
     [ -n "$sid" ] || return 0
     now=${EPOCHREALTIME:-}; now=${now/./}
     case $now in ''|*[!0-9]*) return 0 ;; esac
+    scrub_state || return 0
     writes_dir || return 0; dir=$REPLY
     # 0700 dir, 0600 list, whatever the caller's umask; no link is ever followed.
     umask 077

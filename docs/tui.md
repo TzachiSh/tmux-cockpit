@@ -758,7 +758,8 @@ name, another value or any other line gives no verdict. An asking reply is not
 judged. The row gains
 `sections_due` (`{name: bool}`, null with no verdict), `sections_due_model`,
 `sections_due_cost_usd` and `sections_due_hash` (the hash of the question with
-its template lines, so a reworded line changes it); a held-out row keeps all
+its template lines and of the call's fixed prompt frame, its user prompt with
+empty fields, so a reworded line or frame changes it); a held-out row keeps all
 four. The run then prints, per section, how many answers it was due on, the
 share that held it then and the share that held it when it was not, then
 `sections right`, the share of answers whose sections all match what was due, in
@@ -785,7 +786,8 @@ line, or with it twice, is an error. The judge answers one `name: OK|WEAK` line
 per asked section, read as strictly as the due judge's answer. An asking reply
 is not judged. The row gains `sections_quality` (`{name: "ok"|"weak"}`, null
 with no verdict), `sections_quality_model`, `sections_quality_cost_usd` and
-`sections_quality_hash`; a held-out row keeps all four. The run then prints, per
+`sections_quality_hash`, hashed as the due judge's is, over its question and its
+frame; a held-out row keeps all four. The run then prints, per
 judged section, the share of the answers holding it whose section was ok, then
 `quality all ok`, the share of answers whose every judged section was ok, then
 `quality errors` and one `quality error` line per distinct reason, and the cost,
@@ -3368,7 +3370,7 @@ workspace, no crate split.
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
-| `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)) |
+| `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>`: what a restore of a save does on the live server, per window and pane ([The plan of a restore](#the-plan-of-a-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
@@ -4080,11 +4082,16 @@ there, its one glyph of its own being the board's subagent badge.
 a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
 so names sort by time, and its trigger, `manual`; the saves on events and on a timer come
 with the epic's task 6. `cockpit-tui layout list` prints one line per save, newest first: its
-name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the menus on top.
+name, trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
+of that save (a name `layout list` prints, or `latest`) would do on the live server; it changes
+nothing. Epic #1691 adds the restore itself, `tm` and the menus on top.
 
-- **What a save keeps.** Each session's windows in tmux's order, with their name and
-  `#{window_layout}`, and each pane's index, folder, `@cockpit_role` (cleaned as the board
-  shows it) and what it runs, by the panel's window kind (`panel::capture::window_kind`):
+- **What a save keeps.** Each session's windows in tmux's order, with their name, whether
+  tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
+  `rename-window` or `new-window -n`, with `automatic-rename` off, or when a program set the
+  name with `\ek...\e\\` while `allow-rename` is on) and `#{window_layout}`, and each
+  pane's index, folder, `@cockpit_role` (cleaned as the board shows it) and what it runs,
+  by the panel's window kind (`panel::capture::window_kind`):
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
     `@cockpit_cfg`, `""` for Claude Code's default dir, and `null` when the hooks recorded
@@ -4101,8 +4108,9 @@ name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the 
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
-  saved as `null`, never as the spaced copy. A read of the agent list
-  (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
+  saved as `null`, never as the spaced copy. Its field 27 is `#{automatic-rename}`, which
+  tmux prints as `1` or `0`; a row with anything else there is left out. A read of the agent
+  list (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
   `@panestate` would be saved as a shell. A row that does not parse is left out, and the
   line says how many panes were: a `\n` or `\037` that tmux printed raw, as
   `#{pane_current_command}` can for a process whose argv0 holds one, splits or shifts its
@@ -4118,10 +4126,64 @@ name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the 
   saves of a half-restored server never push out the last one of the server that crashed.
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
+- **One schema.** A save holds `schema_version` 2 (1 had no `auto_name`). A save of another
+  schema cannot be read: `layout list` says so on its line, and a save does not take it for
+  the newest one's twin.
 - **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
   no state folder, a folder that is no private one, a folder another save held past the wait,
   a bad `@cockpit_layout_keep`, a clock before 1970, a save name taken, or an old save that
   cannot be removed, where the line says the new save landed; 2 usage.
+
+### The plan of a restore
+
+`layout plan` reads the save under the folder's shared lock, asks tmux with `list-sessions`
+whether a server runs, reads every live pane with the save's `list-panes -a`, and asks
+`cockpit-tui resume running` about each conversation it would start. It prints one line per
+saved pane, `<session>:<window>.<pane>` then what a restore does with it, then a line per window
+added elsewhere, made with fewer panes or not made, then the counts:
+
+```
+s:0.0  restore: shell in /a
+s:0.1  restore: claude 0b5e7c1a (/h/.claude-work) in /b, role "api" held by t:0.0, left off
+s:2.0  already running in %7: claude 1c2d3e4f, a shell in /b
+s:4.0  fail: folder gone: /c (ssh -p 2222 u@h)
+u:1.0  already there
+u:1.1  already there, no claude 2d3e4f50 in it
+t:3.0  restore: shell in /a
+s:4    fails: no pane to restore
+t:3    add at 4: index 3 held by "build"
+restore 3 of 7 panes, 3 already there or running, 1 fail
+```
+
+- **A session** matches by its name. Into a live server a restore only adds: a window that is
+  there is not changed, and its panes are `already there`. A saved conversation that no pane
+  of that window runs now is named, `no claude <id8> in it`: a pane's `@cockpit_session`
+  outlives its Claude Code, so only a pane that runs one counts.
+- **A window named by hand** (`auto_name` false) matches the live window of that name in its
+  session, wherever its index is now; not live, it is added at its saved index, or at the
+  first free one above when another window holds it. **A window tmux names** matches the live
+  window at its index, never one this restore adds. A live window matches one saved window at
+  most, a name first.
+- **Each pane of an added window** is checked, and the first check that fails names why it is
+  not made: `no folder saved`, `folder gone: <dir>`; for Claude Code `no session id saved`,
+  `account unknown` (the hooks recorded none), `account gone: <dir>` (the saved config dir, or
+  `~/.claude` for the default), `no transcript of <id8> for <dir>` (`claude --resume` finds a
+  session only under the folder it started in); for ssh `no ssh command saved`. Nothing else
+  takes its place.
+- **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`), or
+  that an earlier pane of the same restore starts, is not started again: that pane is a shell,
+  `already running in <pane>`.
+- **A pane's name** (`@cockpit_role`) a live pane holds already is left off, so `cockpit-tui
+  pane <name>` keeps one owner.
+- **A server must run.** With none, the plan is refused (`no tmux server running`, from
+  tmux's `no server running on` or `error connecting to … (No such file or directory)`):
+  starting one loads the user's tmux.conf first, which can make sessions of its own.
+- **Every live pane is read.** A row the read left out (a `\n` or `\037` tmux printed raw
+  split or shifted its fields) could be any window, so what is there cannot be told, and the
+  plan is refused.
+- **Exit codes.** 0 the plan printed, whatever its lines say; 1 refused, with one line on
+  stderr: no server, no such save, a save that cannot be read, a live row left out, tmux or the
+  agent list unread; 2 usage.
 
 ## Resume rules (#1691)
 

@@ -305,16 +305,15 @@ Badge semantics (owner decision, #336; the board draws them, #313):
 
 `SubagentStart`, `SubagentStop`, `TeammateIdle` and `SessionEnd` also run
 `agent-state sub-start|sub-stop|sub-idle|sub-end` (#361), which hand the payload to
-`cockpit-tui hook` (#1621). They set no pane state and call no tmux but `hook_run`'s error. Each
-appends one line to
+`cockpit-tui hook` (#1621). They set no pane state and call no tmux but `hook_run`'s error and,
+under the env scrub, one read of the server's environment. Each appends one line to
 `$XDG_STATE_HOME/tmux-cockpit/subs/<session_id>.log` (`~/.local/state` if not absolute),
 `<epoch>\t<event>\t<agent_id>`
 with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log and any log
 unwritten for 7 days, and the same for the `.live` file below. With
-`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no `XDG_STATE_HOME` and write the log under
-`~/.local/state`. A board whose environment names another `XDG_STATE_HOME` then misses those
-events: a TaskStop kill or an idle teammate shows as running until it goes quiet (see
-[Agent view and background jobs](#agent-view-and-background-jobs), #1438).
+`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no `XDG_STATE_HOME` and take it from the
+tmux server's global environment, the folder a board started in that server reads (#1622). When
+no server answers they write nothing.
 
 Two more rows say how an agent ended (#403), from `PostToolUse` with the matcher `TaskStop`
 (`sub-taskstop`), and a file beside the log from `Stop` (`sub-reconcile`):
@@ -390,8 +389,8 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   `--hooks` adds them beside the old entries and duplicates nothing. The doctor's `reconcile`
   row warns when a session's newest `Stop` bailed: a `bail` row newer than the session's
   `.live` set, or one with no set at all (#407). It reads the dir the hooks write: with
-  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, `~/.local/state`, whatever `XDG_STATE_HOME` says. The
-  check sees the scrub only when the shell that runs `install.sh` sets it.
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the tmux server's `XDG_STATE_HOME`, whatever its own
+  says (#1622). The check sees the scrub only when the shell that runs `install.sh` sets it.
 
 The reader (`data::subagents`) reads the log once per session, from its last 64 KB, and the
 `.live` file, each cached on (mtime, len) like every other file; a missing or malformed `.live`
@@ -560,20 +559,23 @@ folders, `XDG_STATE_HOME` among them, from the environment its hooks get
 ([env-vars](https://code.claude.com/docs/en/env-vars), "What the subprocess environment scrub
 removes", and the measurement in #1438). The hooks then see no dir. A pane on a custom dir is
 read as using the default dir: the default poller polls it, and its transcript path is refused
-(see [Session identity](#session-identity)). The hooks also keep their state under
-`~/.local/state`, while a board and a review popup that run with another `XDG_STATE_HOME` keep
-theirs in that folder. Neither side then sees the other's files: the board's subagent tree
-misses the hooks' events (see [Subagent event log](#subagent-event-log)), and the ◆ check at
-`Stop` misses the review base picked with `b` and uses `auto`. A hook that sees the scrub on and
-no dir says so in `@cockpit_poll_err`, but only when that holds nothing else, so it replaces no
-other message.
+(see [Session identity](#session-identity)). The hooks take `XDG_STATE_HOME` from the tmux
+server's global environment instead (#1622), so they keep their state where a board and a review
+popup started in that server keep theirs. With none there they use `~/.local/state`, as that
+board does: the scrub leaves `HOME`, and the hooks and the server run as one user. A session's
+own `XDG_STATE_HOME` (`set-environment` without `-g`) is not read, since a board may start in
+any session. When no server answers they keep none, and `review-gate --concede` says so.
+`tmux-review` takes the folder the same way, so a review an agent asks for with `--request`
+keeps its base where the Stop's ◆ check reads it, and with no server answering it exits 4.
+A hook that sees the scrub on and no dir says so in `@cockpit_poll_err`, but only when that
+holds nothing else, so it replaces no other message.
 Since that option is global, a later hook in any pane that sees the scrub off, or sees a dir,
 takes the message back. It takes back only that message (#1429). A hook that sees the scrub on
 and no dir also marks its pane, `@cockpit_cfg_unseen 1`, in the same call, and a hook in that
 pane that sees the scrub off or a dir takes the mark back: the board then shows `?` for the
 pane's account, since its dir is not known to be the default (#1601). Claude Code also turns
 the scrub on under GitHub Actions unless it is `0`, `false`, `no` or `off`, and the hook
-says nothing there. To keep a custom dir or state folder, set
+says nothing there. To keep a custom dir, set
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0` or leave it unset.
 
 Each tick is two tmux reads (the interval option and `list-panes -a`) and a sleep, a few

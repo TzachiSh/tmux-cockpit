@@ -1620,27 +1620,55 @@ fn headings(reply: &str) -> Vec<&'static str> {
     reply.lines().filter_map(|l| HEADINGS.into_iter().find(|h| opens(l, h))).collect()
 }
 
+/// The screen of the prompt's example whose text holds `marker`.
+fn example_screen(marker: &str) -> &'static str {
+    EXPLAIN
+        .split("<example>")
+        .find(|e| e.contains(marker))
+        .and_then(|e| e.split_once("<screen>"))
+        .and_then(|(_, s)| s.split_once("</screen>"))
+        .map_or("", |(s, _)| s)
+}
+
+/// Whether a screen shows a command the way Claude Code draws one: a `● Bash(...)` line, then its output
+/// under `  ⎿  `.
+fn draws_a_bash_call(screen: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().collect();
+    lines
+        .windows(2)
+        .any(|w| w[0].starts_with("● Bash(") && w[0].ends_with(')') && w[1].starts_with("  ⎿  "))
+}
+
 /// The examples show the template: a full one, a short one, and a plain answer with no headings. The
-/// full one is a rejected push; the failing-tests example it replaced is gone (#935 W8, round 2).
+/// full one is an install that the Node version stopped, its screen drawn as Claude Code draws a command;
+/// the failing-tests and rejected-push examples before it are gone (#935 W8, round 3).
 #[test]
 fn the_explain_prompts_examples_follow_its_template() {
-    let push = example_reply("[rejected] main -> main");
+    const FULL: &str = "The engine \"node\" is incompatible";
+    let full = example_reply(FULL);
     let menu = example_reply("make this edit to config.py");
     let plain = example_reply("how much is 15% of 240");
-    let before = |a: &str, b: &str| matches!((push.find(a), push.find(b)), (Some(x), Some(y)) if x < y);
+    let before = |a: &str, b: &str| matches!((full.find(a), full.find(b)), (Some(x), Some(y)) if x < y);
     let checks = [
-        ("the failing-tests example is gone", !EXPLAIN.contains("Ran pytest")),
         (
-            "the push reply: Status, Options, Pick and Switch if, in order",
-            headings(push) == ["Status:", "Options:", "Pick:", "Switch if:"],
+            "the failing-tests and push examples are gone",
+            !EXPLAIN.contains("Ran pytest") && !EXPLAIN.contains("[rejected] main -> main"),
         ),
         (
-            "the push reply: a blank line before each part",
-            push.contains("\n\nStatus:\n") && push.contains("\n\nOptions:\n"),
+            "the full reply: Status, Options, Pick and Switch if, in order",
+            headings(full) == ["Status:", "Options:", "Pick:", "Switch if:"],
         ),
         (
-            "the push reply: the <prompt> last",
-            before("Switch if:", "<prompt>") && push.ends_with("</prompt>"),
+            "the full reply: a blank line before each part",
+            full.contains("\n\nStatus:\n") && full.contains("\n\nOptions:\n"),
+        ),
+        (
+            "the full reply: the <prompt> last",
+            before("Switch if:", "<prompt>") && full.ends_with("</prompt>"),
+        ),
+        (
+            "the full screen: a Bash call as Claude Code draws it",
+            draws_a_bash_call(example_screen(FULL)),
         ),
         (
             "the menu reply: Status alone",
@@ -1649,24 +1677,37 @@ fn the_explain_prompts_examples_follow_its_template() {
         ("the plain reply: no headings", !plain.is_empty() && headings(plain).is_empty()),
     ];
     let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
-    assert!(failed.is_empty(), "failed: {failed:?}\npush: {push:?}\nmenu: {menu:?}");
+    assert!(failed.is_empty(), "failed: {failed:?}\nfull: {full:?}\nmenu: {menu:?}");
 }
 
-/// The prompt decides to ask or to answer before its template, and the template is for an answer, so no
-/// line reads as "always answer" over the rules for asking (#935 W8, round 2).
+/// The prompt decides to ask or to answer before its template: its rules for asking come first and ask
+/// rather than guess, an assumption is only for when no question is left, and the template is for an
+/// answer, so no line reads as "always answer" (#935 W8, rounds 2 and 3).
 #[test]
 fn the_explain_prompt_decides_to_ask_or_answer_before_its_template() {
     let lines: Vec<&str> = EXPLAIN.lines().collect();
-    let decide = lines
+    let decide = lines.iter().position(|l| l.contains("decide whether to ask or to answer"));
+    let ask = lines
         .iter()
-        .position(|l| l.contains("ask or to answer") && l.contains("rules for asking below"));
+        .position(|l| l.starts_with("Ask when ") && l.contains("do not pick one and answer on a guess"));
     let intro = lines.iter().position(|l| l.contains("this template"));
     let part1 = template_lines().first().copied().unwrap_or("");
     let checks = [
-        ("a line decides to ask or to answer", decide.is_some()),
         (
-            "it comes before the template",
+            "a line decides to ask or to answer, before the template",
             matches!((decide, intro), (Some(d), Some(i)) if d < i),
+        ),
+        ("a rule says when to ask, and not to guess", ask.is_some()),
+        ("no rule asks only", !lines.iter().any(|l| l.starts_with("Ask only"))),
+        (
+            "the rules for asking come before the template",
+            matches!((ask, intro), (Some(a), Some(i)) if a < i),
+        ),
+        (
+            "an assumption only when no question is left",
+            lines
+                .iter()
+                .any(|l| l.contains("<questions_left> is 0") && l.contains("only time to answer on an assumption")),
         ),
         (
             "the template is for an answer, not a reply that asks",
@@ -1679,6 +1720,63 @@ fn the_explain_prompt_decides_to_ask_or_answer_before_its_template() {
     ];
     let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
     assert!(failed.is_empty(), "failed: {failed:?}\npart 1: {part1:?}");
+}
+
+/// Parts 2 to 6 of the template keep their openings and each say "Only when" they go in, and the line after
+/// the template's intro leaves out a part whose condition does not hold, headings included (#935 W8, round 3).
+#[test]
+fn the_explain_prompts_template_writes_a_part_only_when_its_condition_holds() {
+    let parts = template_lines();
+    let part = |n: usize| parts.get(n - 1).copied().unwrap_or("");
+    let openings = [
+        (2, "2. \"Status:\" then "),
+        (3, "3. The flow below"),
+        (4, "4. \"What changed:\" then "),
+        (5, "5. \"Options:\" then "),
+        (6, "6. The <prompt> below, last"),
+    ];
+    let lines: Vec<&str> = EXPLAIN.lines().collect();
+    let intro = lines.iter().position(|l| l.contains("this template"));
+    let leave_out = lines
+        .iter()
+        .position(|l| l.starts_with("Write a part only when its condition holds") && l.contains("headings included"));
+    let checks = [
+        (
+            "parts 2 to 6 keep their openings",
+            openings.iter().all(|(n, o)| part(*n).starts_with(o)),
+        ),
+        ("parts 2 to 6 each go in only when", (2..=6).all(|n| part(n).contains("Only when"))),
+        ("a line leaves out a part whose condition does not hold", leave_out.is_some()),
+        (
+            "it follows the template's intro",
+            matches!((intro, leave_out), (Some(i), Some(l)) if l == i + 1),
+        ),
+    ];
+    let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
+    assert!(failed.is_empty(), "failed: {failed:?}\n{parts:?}");
+}
+
+/// The examples ask in two kinds of case: the agent asked the user something, and the user's own request
+/// reads two ways while the agent waits for nothing, where the reply asks rather than guessing (#935 W8,
+/// round 3).
+#[test]
+fn the_explain_prompts_examples_ask_when_the_users_request_is_unclear() {
+    let asking: Vec<&str> = EXPLAIN
+        .split("<example>")
+        .skip(1)
+        .filter(|e| e.split_once("<reply>").is_some_and(|(_, r)| r.starts_with("<question>")))
+        .collect();
+    let checks = [
+        ("two examples ask", asking.len() >= 2),
+        (
+            "one asks about the user's request, not the agent's question",
+            asking
+                .iter()
+                .any(|e| e.contains("<session app=\"claude-code\" state=") && !e.contains("state=\"asking\"")),
+        ),
+    ];
+    let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
+    assert!(failed.is_empty(), "failed: {failed:?}\nasking: {asking:?}");
 }
 
 // ------------------------------------------- the <session> part reads no error (#1693)
