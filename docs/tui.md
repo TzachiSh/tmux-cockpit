@@ -4220,7 +4220,8 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   account as `accounts start` runs claude (`data::accounts::run_under`, one rule for both):
   `exec env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `exec env -u
   CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for the default, `<claude>` being
-  `COCKPIT_CLAUDE` when set, else `claude`. ssh: `exec` and its saved argv,
+  `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that `run_under` refuses (one
+  that holds `=` or starts with `-`) fails each Claude pane. ssh: `exec` and its saved argv,
   each word quoted. A shell, and a pane standing in for a conversation that runs already:
   nothing, so the default shell. When the program exits, the pane closes, as a pane from the
   board's `o` does; `restored` means the pane was made with its program started. tmux gives
@@ -4233,8 +4234,27 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
   so on the window: `left at <index>: tmux: …`, `role "<name>" not set on %N: tmux: …`, and a
   new session whose saved layout gives no size is `made at tmux's default size`.
+- **One Claude at a time.** Before each pane that resumes a conversation, a line on stderr,
+  `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until that
+  pane's SessionStart hook marks it with its session (`@cockpit_session`, `hook.sh`
+  `save_session`), reading it every 250 ms, 120 reads (counted, not timed by the clock, which
+  may step at boot), so the next Claude starts once this one has loaded. One not marked by then
+  (Claude Code's hooks not installed, or a slow start) is a window note, `claude <id8> in %N did
+  not start in 30 s`, and the restore goes on. A pane that closes first ended: it fails, `claude
+  <id8> ended before it started: its pane closed`. tmux answers `display-message -t` for a pane
+  that is not there with an empty line and exit 0, so the read asks for the pane's own
+  `#{pane_id}` with its session. A first pane is alone in its window while it is waited for, so
+  its window (and a new session) closes with it: the window is made again from its next pane,
+  and the failure stays on that one pane. A later pane that ends leaves the split chain, which
+  goes on from the last pane that is there. A read tmux refuses is a note, `claude <id8> in %N:
+  its start could not be read: …`.
+- **The report is kept** in the saves folder as `last-restore.txt` (0600), after a first line
+  `restore of <save>`, for `tm` and the picker (tasks 4-5). A restore refused before any step
+  keeps none. One that cannot keep it says so on its last line, `the report was not kept: <path>:
+  <why>`, and its exit code stays what the panes make it.
 - **No save during a restore.** It holds the saves folder's exclusive lock from its plan to its
-  last step, so a save waits for it.
+  last step, up to 30 s per Claude it starts. A save, `layout list` or `layout plan` meanwhile
+  waits 2 s for the folder, then refuses: `another layout command held <dir> for 2 s`.
 - **Exit codes.** 0 when no pane failed, nothing to do included; 3 when some panes failed and
   some were restored; 4 when every pane to restore failed; 1 refused before any step, with one
   line on stderr: `COCKPIT_READONLY is set: nothing restored`, or the plan's refusals; 2

@@ -50,6 +50,13 @@ trait World {
     /// The program that runs Claude Code: `COCKPIT_CLAUDE` when set
     /// ([`crate::panel::request::claude_path`]).
     fn claude(&self) -> String;
+    /// Pane `pane`'s `@cockpit_session`, which Claude Code's SessionStart hook sets
+    /// (`scripts/lib/hook.sh` `save_session`); `None` when the pane is not there ([`pane_answer`]),
+    /// `Err` tmux's words when it answered nothing.
+    fn pane_session(&self, pane: &str) -> Result<Option<String>, String>;
+    fn sleep(&self, d: Duration);
+    /// One progress line, on stderr: stdout is the report.
+    fn progress(&self, line: &str);
 }
 
 struct Os;
@@ -90,6 +97,28 @@ impl World for Os {
     fn claude(&self) -> String {
         crate::panel::request::claude_path()
     }
+
+    fn pane_session(&self, pane: &str) -> Result<Option<String>, String> {
+        let said = crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_id}\u{1f}#{@cockpit_session}"])?;
+        Ok(pane_answer(pane, &said))
+    }
+
+    fn sleep(&self, d: Duration) {
+        std::thread::sleep(d);
+    }
+
+    fn progress(&self, line: &str) {
+        eprintln!("{line}");
+    }
+}
+
+/// The `@cockpit_session` in `said`, `display-message`'s `#{pane_id}\037#{@cockpit_session}` for
+/// pane `pane`, or `None` when another pane or none answered: tmux takes `-t` quietly there, so
+/// a pane that closed answers an empty line and exit 0, not an error (`basket.rs`, the same
+/// check).
+fn pane_answer(pane: &str, said: &str) -> Option<String> {
+    let (id, session) = said.trim_end_matches('\n').split_once('\u{1f}')?;
+    (id == pane).then(|| session.to_string())
 }
 
 /// What a `list-sessions` that answered `said` tells of the server: up, none, or what tmux said.
@@ -416,6 +445,9 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
+    /// What [`World::pane_session`] answers for a pane.
+    type SessionRead = Result<Option<String>, String>;
+
     pub(super) struct Fake {
         pub(super) home: PathBuf,
         /// no HOME and no XDG_STATE_HOME to read
@@ -442,6 +474,15 @@ mod tests {
         /// the index `new-session` gives the first window
         pub(super) base_index: std::cell::Cell<u32>,
         ids: std::cell::Cell<u32>,
+        /// the lines [`World::progress`] printed
+        pub(super) progress: RefCell<Vec<String>>,
+        /// a pane's `@cockpit_session` answers, in place of the id its command resumes; `None`
+        /// for a pane that is not there
+        pub(super) session_of: RefCell<Vec<(String, SessionRead)>>,
+        /// each read of a pane's session: the pane, and how many writes came before it
+        pub(super) polls: RefCell<Vec<(String, usize)>>,
+        /// each pane made, and its command
+        made: RefCell<Vec<(String, String)>>,
     }
 
     impl Fake {
@@ -463,6 +504,10 @@ mod tests {
                 readonly: std::cell::Cell::new(false),
                 base_index: std::cell::Cell::new(0),
                 ids: std::cell::Cell::new(0),
+                progress: RefCell::new(Vec::new()),
+                session_of: RefCell::new(Vec::new()),
+                polls: RefCell::new(Vec::new()),
+                made: RefCell::new(Vec::new()),
             }
         }
 
@@ -510,6 +555,10 @@ mod tests {
             }
             let n = self.ids.get() + 1;
             self.ids.set(n);
+            if ["new-session", "new-window", "split-window"].contains(&args[0]) {
+                let command = args.last().map_or(String::new(), |c| c.to_string());
+                self.made.borrow_mut().push((format!("%{n}"), command));
+            }
             Ok(match args[0] {
                 "new-session" => format!("@{n} %{n} {}\n", self.base_index.get()),
                 "new-window" => format!("@{n} %{n}\n"),
@@ -522,6 +571,25 @@ mod tests {
         }
         fn claude(&self) -> String {
             self.claude.borrow().clone()
+        }
+        /// The scripted answer, else the id the pane's command resumes, as its SessionStart
+        /// hook would set it.
+        fn pane_session(&self, pane: &str) -> Result<Option<String>, String> {
+            self.polls.borrow_mut().push((pane.to_string(), self.writes.borrow().len()));
+            if let Some((_, said)) = self.session_of.borrow().iter().find(|(p, _)| p == pane) {
+                return said.clone();
+            }
+            let made = self.made.borrow();
+            let command = made.iter().find(|(p, _)| p == pane).map_or("", |(_, c)| c.as_str());
+            let id = command.split("--resume '").nth(1).and_then(|r| r.split('\'').next());
+            Ok(Some(id.unwrap_or("").to_string()))
+        }
+        fn sleep(&self, d: Duration) {
+            let t = *self.now.borrow() + d;
+            *self.now.borrow_mut() = t;
+        }
+        fn progress(&self, line: &str) {
+            self.progress.borrow_mut().push(line.to_string());
         }
     }
 
@@ -588,6 +656,16 @@ mod tests {
 
     fn names(w: &Fake) -> Vec<String> {
         saves(&w.dir()).unwrap()
+    }
+
+    /// tmux answers `display-message -t` for a pane that is not there with an empty line and
+    /// exit 0 (its `-t` may fail quietly), so the pane's own id says whether it answered.
+    #[test]
+    fn a_pane_answers_for_itself_or_not_at_all() {
+        assert_eq!(pane_answer("%1", "%1\u{1f}0b5e7c1a\n"), Some("0b5e7c1a".into()));
+        assert_eq!(pane_answer("%1", "%1\u{1f}\n"), Some(String::new()), "there, not marked yet");
+        assert_eq!(pane_answer("%1", "\u{1f}\n"), None, "closed, or never there");
+        assert_eq!(pane_answer("%1", "%10\u{1f}x\n"), None, "another pane answered");
     }
 
     #[test]
