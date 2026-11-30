@@ -1335,13 +1335,15 @@ echo "== prefix i, f and w open on the pane they were pressed in, not one an ear
 if need_tmux "popup source pane"; then :; else
 SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP $SPO"; SPD=$(mktmpd)
 # The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
-# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620).
+# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
+# and the load's `layout pinned` with no save, unlogged: the rows read the log by line.
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" = workdir ] && exit 1
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
+[ "\$1" = layout ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
@@ -7467,8 +7469,8 @@ elif ! ( . "$DIR/scripts/lib/vnum.sh"
          v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
     skip_ "the first-start save line (tmux below 3.8: the plugin loads nothing there)"
 else
-PS=$(mktmpd); PSL="cockpit-ps-$$"; PSO="cockpit-pso-$$"; SOCKS="$SOCKS $PSL $PSO"
-# A cockpit-tui on the scripts' hook ABI whose `layout pinned` plays the mode in $PS/mode.
+PRED=$(mktmpd); PREL="cockpit-pre-$$"; PREO="cockpit-preo-$$"; SOCKS="$SOCKS $PREL $PREO"
+# A cockpit-tui on the scripts' hook ABI whose `layout pinned` plays the mode in $PRED/mode.
 { printf '#!/bin/sh\ncase "$1" in\n  --version) echo "cockpit-tui 9.9.9" ;;\n'
   printf '  hook) echo %s ;;\n' "$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")"
   cat <<'STUB'
@@ -7482,56 +7484,56 @@ PS=$(mktmpd); PSL="cockpit-ps-$$"; PSO="cockpit-pso-$$"; SOCKS="$SOCKS $PSL $PSO
 esac
 exit 0
 STUB
-} > "$PS/ct"
-chmod +x "$PS/ct"
-ps_want="tmux-cockpit: tm -r 1795951160000-manual.json restores the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)"
-ps_load() {                   # <mode>: the plugin loaded on a fresh server with no client
-    printf '%s' "$1" > "$PS/mode"
-    COCKPIT_TUI_BIN="$PS/ct" COCKPIT_NO_AUTOSTART=1 \
-        fresh_server -L "$PSL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PS" 'exec sleep 300' &&
-        "$TMUX_REAL" -L "$PSL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+} > "$PRED/ct"
+chmod +x "$PRED/ct"
+pre_want="tmux-cockpit: tm -r 1795951160000-manual.json restores the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)"
+pre_load() {                  # <mode>: the plugin loaded on a fresh server with no client
+    printf '%s' "$1" > "$PRED/mode"
+    COCKPIT_TUI_BIN="$PRED/ct" COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$PREL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300' &&
+        "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 }
-ps_hint() { "$TMUX_REAL" -L "$PSL" show -gqv @cockpit_load_hint; }
-ps_hook() {                   # 1 while the one-shot is armed, 0 once it is gone
-    "$TMUX_REAL" -L "$PSL" show-hooks -g 2>/dev/null | grep -c '^client-session-changed\[10\]'
+pre_hint() { "$TMUX_REAL" -L "$PREL" show -gqv @cockpit_load_hint; }
+pre_hook() {                  # 1 while the one-shot is armed, 0 once it is gone
+    "$TMUX_REAL" -L "$PREL" show-hooks -g 2>/dev/null | grep -c '^client-session-changed\[10\]'
 }
-ps_log() {                    # how many shown messages carry the line
-    "$TMUX_REAL" -L "$PSL" show-messages 2>/dev/null | grep -v ' command: ' | grep -cF -- " $ps_want"
+pre_log() {                   # how many shown messages carry the line
+    "$TMUX_REAL" -L "$PREL" show-messages 2>/dev/null | grep -v ' command: ' | grep -cF -- " $pre_want"
 }
-ps_attach() {                 # a real client: an outer server's pane attaches to the server
-    fresh_server -L "$PSO" -f /dev/null -- -d -s o -x 300 -y 30 -c "$PS" \
-        "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $PSL attach -t t" &&
-        until_out '?*' "$TMUX_REAL" -L "$PSL" list-clients -F '#{client_name}'
+pre_attach() {                # a real client: an outer server's pane attaches to the server
+    fresh_server -L "$PREO" -f /dev/null -- -d -s o -x 300 -y 30 -c "$PRED" \
+        "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $PREL attach -t t" &&
+        until_out '?*' "$TMUX_REAL" -L "$PREL" list-clients -F '#{client_name}'
 }
-ps_load save
+pre_load save
 is "a load with a save from before the server's start keeps the line naming it and tm -r" \
-   "$ps_want|1" "$(ps_hint)|$(ps_hook)"
-ps_attach
-until_cap "$PSO" o "*tm -r 1795951160000-manual.json restores*"
+   "$pre_want|1" "$(pre_hint)|$(pre_hook)"
+pre_attach
+until_cap "$PREO" o "*tm -r 1795951160000-manual.json restores*"
 is "its first client is shown the line once, and the one-shot is gone" "1|1|0" \
-   "$("$TMUX_REAL" -L "$PSO" capture-pane -p -J -t o | grep -cF -- "$ps_want")|$(ps_log)|$(ps_hook)"
+   "$("$TMUX_REAL" -L "$PREO" capture-pane -p -J -t o | grep -cF -- "$pre_want")|$(pre_log)|$(pre_hook)"
 # A load with a client on a session (a reload) is no server's first start.
-"$TMUX_REAL" -L "$PSL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
-is "a load while a client has a session keeps no such line" "" "$(ps_hint)"
+"$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+is "a load while a client has a session keeps no such line" "" "$(pre_hint)"
 # tm restored, or its offer was declined, before the client came.
-ps_load save
-"$TMUX_REAL" -L "$PSL" set-option -g @cockpit_restore_decided 1
-ps_attach
-until_out 0 ps_hook
+pre_load save
+"$TMUX_REAL" -L "$PREL" set-option -g @cockpit_restore_decided 1
+pre_attach
+until_out 0 pre_hook
 is "with the restore decided first, the client is not shown it, and the one-shot is gone" "0|0" \
-   "$(ps_log)|$(ps_hook)"
-"$TMUX_REAL" -L "$PSO" kill-server >/dev/null 2>&1
-ps_load ''
-is "no save from before the start: no line, nothing armed" "|0" "$(ps_hint)|$(ps_hook)"
-ps_load old
-is "a cockpit-tui without layout pinned: no line, nothing armed" "|0" "$(ps_hint)|$(ps_hook)"
-ps_load refused
+   "$(pre_log)|$(pre_hook)"
+"$TMUX_REAL" -L "$PREO" kill-server >/dev/null 2>&1
+pre_load ''
+is "no save from before the start: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
+pre_load old
+is "a cockpit-tui without layout pinned: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
+pre_load refused
 is "a refused layout pinned: the hint is the binary's line" \
    "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755|1" \
-   "$(ps_hint)|$(ps_hook)"
-"$TMUX_REAL" -L "$PSL" kill-server >/dev/null 2>&1
-unset -f ps_load ps_hint ps_hook ps_log ps_attach
-unset PS PSL PSO ps_want
+   "$(pre_hint)|$(pre_hook)"
+"$TMUX_REAL" -L "$PREL" kill-server >/dev/null 2>&1
+unset -f pre_load pre_hint pre_hook pre_log pre_attach
+unset PRED PREL PREO pre_want
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="
