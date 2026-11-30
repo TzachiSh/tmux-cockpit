@@ -5935,7 +5935,7 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 2 (#1621).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 3 (#1603).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -10984,6 +10984,52 @@ cxj='{"context_window":{"used_percentage":5},"rate_limits":{'
 cxj=$cxj'"five_hour":{"used_percentage":31,"resets_at":1e300}}}'
 printf '%s' "$cxj" | TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context" >/dev/null
 is "a reset printed with an exponent clears the allowance (#1600)" "" "$(cxrl)"
+# #1603: a reading that moved is kept for the pane's account under the state folder, through
+# cockpit-tui's acct-note, and `cockpit-tui accounts` reads it back there. The pane carries a
+# state and a listed account's dir, as the hooks record them.
+cxst=$(mktmpd); cxa=$(mktmpd)
+"$TMUX_REAL" -L "$CX" set-option -p -t "$CXP" @panestate idle \; \
+    set-option -p -t "$CXP" @cockpit_cfg "$cxa" \; set-option -g @cockpit_accounts "p2=$cxa"
+cxj='{"context_window":{"used_percentage":5},"rate_limits":{'
+cxj=$cxj'"five_hour":{"used_percentage":40,"resets_at":'$(( $(date +%s) + 3600 ))'}}}'
+printf '%s' "$cxj" | XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+    "$DIR/scripts/agent-context" >/dev/null
+is "a reading that moved is kept for the pane's account (#1603)" "$(cxrl)" \
+    "$(cat "$cxst/tmux-cockpit/accounts/p2" 2>/dev/null)"
+cxl=$(XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" "$COCKPIT_TUI_BIN" accounts 2>&1)
+case $cxl in
+    "p2  5h 60% "*) ok "cockpit-tui accounts reads it back (#1603)" ;;
+    *) bad "cockpit-tui accounts reads it back (#1603)" "p2  5h 60% ..." "$cxl" ;;
+esac
+# A reading that did not move is not kept again: the same payload twice in one minute runs
+# acct-note once. The file goes before each run, so a second note would put it back. A pair that
+# crossed a minute moved, so it runs again, three pairs at most.
+cxk=0
+while
+    cxm0=$(( $(date +%s) / 60 ))
+    for _ in 1 2; do
+        rm -rf "$cxst/tmux-cockpit/accounts"
+        printf '%s' "$cxj" | XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+            "$DIR/scripts/agent-context" >/dev/null
+    done
+    [ "$cxm0" != "$(( $(date +%s) / 60 ))" ] && [ $((cxk += 1)) -lt 3 ]
+do :; done
+is "a reading that did not move is not kept again (#1603)" "" \
+    "$(ls -A "$cxst/tmux-cockpit/accounts" 2>/dev/null)"
+# Under Claude Code's env scrub the hooks see no config dir and mark the pane unseen, so the
+# board names it no account (#1601) and nothing is kept, though the reading moved. The state
+# folder stays set here, so a reading kept by mistake would show.
+rm -rf "$cxst/tmux-cockpit/accounts"
+"$TMUX_REAL" -L "$CX" set-option -p -t "$CXP" @cockpit_cfg_unseen 1 \; \
+    set-option -pu -t "$CXP" @cockpit_cfg
+cxj='{"context_window":{"used_percentage":5},"rate_limits":{'
+cxj=$cxj'"five_hour":{"used_percentage":41,"resets_at":'$(( $(date +%s) + 3600 ))'}}}'
+printf '%s' "$cxj" | CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" \
+    TMUX_PANE="$CXP" "$DIR/scripts/agent-context" >/dev/null
+is "under the scrub a pane its hooks marked unseen keeps no reading (#1603)" "41|" \
+    "$(cxrl | cut -d_ -f2)|$(ls -A "$cxst/tmux-cockpit/accounts" 2>/dev/null)"
+"$TMUX_REAL" -L "$CX" set-option -pu -t "$CXP" @panestate \; \
+    set-option -pu -t "$CXP" @cockpit_cfg_unseen \; set-option -gu @cockpit_accounts
 # The fallback branch sums cache tokens that can legitimately exceed
 # context_window_size (1900/1000 here) -- the write must still clamp to the
 # promised 0-100, not the raw ratio.
@@ -16363,8 +16409,8 @@ case "$tfout" in
             "cockpit-tui 0.9.0 already current" "$tfout" ;;
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
-# Unpinned with no binary, the fetch asks for the floor's release. v0.6.0 answers hook --abi 1,
-# and the scripts call ABI 2 (#1621), so the floor is v0.7.0.
+# Unpinned with no binary, the fetch asks for the floor's release, v0.7.0. It answers hook --abi
+# 2 while the scripts call ABI 3 (#1603): the floor stays v0.7.0 until the 0.8.0 release.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
 tfl="unpinned with no binary, it asks for v0.7.0, the floor"

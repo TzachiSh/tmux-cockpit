@@ -1,7 +1,10 @@
 //! `cockpit-tui hook` (epic #1618): `--abi` and the closed exit set (#1620), and the `sub-*`
 //! verbs read back by the board's reader (#1621). A hook's exit 2 blocks Claude Code on
-//! PreToolUse, UserPromptSubmit and Stop, so no outcome may map to it. The binary rows touch no
-//! tmux, and files only under a fixture dir of their own.
+//! PreToolUse, UserPromptSubmit and Stop, so no outcome may map to it. The `sub-*` rows touch no
+//! tmux. The `acct-note` and `accounts` rows (#1603) run a stub tmux. Each row writes only under a
+//! fixture dir of its own.
+mod fake;
+
 use cockpit_tui::data::subagents::{SubState, read_in, state_dir};
 use cockpit_tui::hook::{self, ABI, Exit};
 use std::io::{self, Write};
@@ -70,9 +73,15 @@ fn fixture(name: &str) -> Fix {
 /// `cockpit-tui hook --abi <ABI> <verb>` fed `payload` and a newline, its state folder `state`:
 /// its exit status and stdout.
 fn verb(state: &Path, v: &str, payload: &str) -> (Option<i32>, String) {
+    verb_on(state, v, payload, &[])
+}
+
+/// [`verb`], with `env` set for the binary too.
+fn verb_on(state: &Path, v: &str, payload: &str, env: &[(&str, &str)]) -> (Option<i32>, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["hook", "--abi", &ABI.to_string(), v])
         .env("XDG_STATE_HOME", state)
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -151,4 +160,133 @@ impl Write for Closed {
 fn abi_on_a_closed_stdout_fails_with_1() {
     assert_eq!(hook::run(&["--abi".to_string()], &mut Closed), Exit::Failed);
     assert_eq!(Exit::Failed.code(), 1);
+}
+
+/// #1603: a home with the account dir `.claude-2` and a stub tmux, not named tmux so no guard takes
+/// it for the caller's: `display-message` prints pane %5's FIELDS row, marked by the hooks, its
+/// `@cockpit_cfg` that dir and its `@cockpit_cfg_unseen` `unseen`, and `show-option` prints
+/// `@cockpit_accounts` as `p2=<that dir>`. The env for the binary: `COCKPIT_TMUX` and `HOME`.
+fn acct_rig(f: &Fix, unseen: &str) -> [(&'static str, String); 2] {
+    let dir = f.0.join(".claude-2");
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = dir.display().to_string();
+    let mut row = vec![""; cockpit_tui::data::FIELDS_N];
+    (row[0], row[4], row[22], row[23]) = ("%5", "idle", cfg.as_str(), unseen);
+    std::fs::write(f.0.join("row"), row.join("\u{1f}") + "\n").unwrap();
+    std::fs::write(f.0.join("accounts"), format!("p2={cfg}\n")).unwrap();
+    let d = f.0.display();
+    let body = format!("case \"$1\" in\ndisplay-message) cat '{d}/row' ;;\nshow-option) cat '{d}/accounts' ;;\nesac\n");
+    fake::stub_tmux(&f.0.join("stub-tmux"), &body);
+    [("COCKPIT_TMUX", format!("{d}/stub-tmux")), ("HOME", d.to_string())]
+}
+
+/// #1603: a reading at `now`, its 5h window `u5` used and the weekly 12%, the 5h reset an hour
+/// away and the weekly a day.
+fn reading_at(now: u64, u5: u8) -> String {
+    format!("{}_{u5}_{}_12_{}", now / 60 * 60, now + 3600, now + 86400)
+}
+
+/// #1603: a reading now, its 5h window 40% used.
+fn open_reading() -> String {
+    reading_at(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(), 40)
+}
+
+#[test]
+fn acct_note_keeps_a_reading_for_its_panes_account_where_accounts_reads_it() {
+    let f = fixture("acct");
+    let state = f.0.join("state");
+    let env = acct_rig(&f, "");
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let r = open_reading();
+    assert_eq!(verb_on(&state, "acct-note", &format!("%5 {r}"), &env), (Some(0), String::new()));
+    let kept = std::fs::read_to_string(state.join("tmux-cockpit/accounts/p2"));
+    assert_eq!(kept.ok(), Some(format!("{r}\n")));
+    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .arg("accounts")
+        .env("XDG_STATE_HOME", &state)
+        .envs(env.iter().copied())
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.starts_with("p2  5h 60% ") && out.contains(" · 7d 88% "), "{out}");
+}
+
+#[test]
+fn acct_note_keeps_no_older_reading_over_a_fuller_one() {
+    let f = fixture("acct-older");
+    let state = f.0.join("state");
+    let env = acct_rig(&f, "");
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let (full, older) = (reading_at(now, 100), reading_at(now, 40));
+    let kept = state.join("tmux-cockpit/accounts/p2");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, format!("{full}\n")).unwrap();
+    assert_eq!(verb_on(&state, "acct-note", &format!("%5 {older}"), &env), (Some(0), String::new()));
+    assert_eq!(
+        std::fs::read_to_string(&kept).ok(),
+        Some(format!("{full}\n")),
+        "a lower share under the same reset"
+    );
+}
+
+#[test]
+fn acct_note_keeps_nothing_for_a_pane_whose_account_is_not_known() {
+    let f = fixture("acct-unseen");
+    let state = f.0.join("state");
+    let env = acct_rig(&f, "1");
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let line = format!("%5 {}", open_reading());
+    assert_eq!(verb_on(&state, "acct-note", &line, &env), (Some(0), String::new()));
+    assert!(!state.join("tmux-cockpit/accounts").exists(), "the scrub hid the pane's dir");
+}
+
+#[test]
+fn accounts_says_why_when_it_lists_none() {
+    let f = fixture("acct-none");
+    let env = acct_rig(&f, "");
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let listed = std::fs::read_to_string(f.0.join("accounts")).unwrap();
+    let state = f.0.join("state");
+    // `list` in the option, None for a show-option that fails; no `state`: no state folder at all
+    let run = |list: Option<&str>, args: &[&str], state: Option<&Path>| {
+        match list {
+            Some(l) => std::fs::write(f.0.join("accounts"), l).unwrap(),
+            None => std::fs::remove_file(f.0.join("accounts")).unwrap(),
+        }
+        let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+        c.arg("accounts").args(args).envs(env.iter().copied());
+        match state {
+            Some(s) => c.env("XDG_STATE_HOME", s),
+            None => c.env_remove("XDG_STATE_HOME").env("HOME", "rel"),
+        };
+        let o = c.output().unwrap();
+        let err = String::from_utf8_lossy(&o.stderr).into_owned();
+        (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned() + &err)
+    };
+    let said = |list: Option<&str>, args: &[&str], state: Option<&Path>, code: i32, why: &str| {
+        let (c, out) = run(list, args, state);
+        assert!(
+            c == Some(code) && out.starts_with("cockpit-tui: accounts") && out.contains(why),
+            "{c:?} {out}"
+        );
+    };
+    let state = Some(state.as_path());
+    said(Some(""), &[], state, 1, "@cockpit_accounts lists no account");
+    said(
+        Some("p2=relative"),
+        &[],
+        state,
+        1,
+        "@cockpit_accounts refused: \"relative\": a dir is absolute",
+    );
+    said(None, &[], state, 1, "@cockpit_accounts could not be read");
+    said(
+        Some(listed.as_str()),
+        &[],
+        None,
+        1,
+        "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path",
+    );
+    said(Some(listed.as_str()), &["x"], state, 2, "accounts takes no argument");
 }

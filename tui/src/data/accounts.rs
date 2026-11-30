@@ -1,6 +1,8 @@
 //! The owner's Claude Code accounts, `@cockpit_accounts` (#1601): `name=dir` pairs, each dir a
 //! `CLAUDE_CONFIG_DIR`. The board names a pane's account from the dir its hooks recorded, and
-//! reads transcripts under each account's `projects` too (`transcript::roots`).
+//! reads transcripts under each account's `projects` too (`transcript::roots`). Each account's
+//! newest status-line reading is kept in the state folder's [`DIR`], and [`closed_for`] says how
+//! long it keeps the account closed (#1603).
 use std::path::{Path, PathBuf};
 
 thread_local! {
@@ -8,15 +10,21 @@ thread_local! {
     static LISTED: Vec<(String, PathBuf)> = listed();
 }
 
-/// The option off the server, parsed. A value [`parse`] refuses lists no account, and the
-/// log says why.
+/// [`read`], with an option it cannot read or a value it refuses listing no account, and the log
+/// saying why.
 fn listed() -> Vec<(String, PathBuf)> {
-    let v = super::tmux(&["show-option", "-gqv", "@cockpit_accounts"]).unwrap_or_default();
-    let home = std::env::var("HOME").unwrap_or_default();
-    parse(v.trim(), Path::new(&home)).unwrap_or_else(|e| {
-        super::log(&format!("@cockpit_accounts refused: {e}"));
+    read().unwrap_or_else(|e| {
+        super::log(&e);
         vec![]
     })
+}
+
+/// The option off the server, parsed: the accounts, or why not: a tmux that cannot answer, or a
+/// value [`parse`] refuses. `cockpit-tui accounts` says the why itself (#1603).
+pub(crate) fn read() -> Result<Vec<(String, PathBuf)>, String> {
+    let v = super::tmux(&["show-option", "-gqv", "@cockpit_accounts"]).ok_or("@cockpit_accounts could not be read")?;
+    let home = std::env::var("HOME").unwrap_or_default();
+    parse(v.trim(), Path::new(&home)).map_err(|e| format!("@cockpit_accounts refused: {e}"))
 }
 
 /// `p1=~/.claude p2=/srv/c2`, split on whitespace. A name is ASCII letters, digits, `-` and `_`,
@@ -60,7 +68,7 @@ pub(crate) fn name_of(cfg: &str, unseen: bool) -> Option<String> {
             return None;
         }
         if unseen {
-            return Some("?".to_string());
+            return Some(UNSEEN.to_string());
         }
         let dir = if cfg.is_empty() {
             super::default_config_dir()
@@ -77,9 +85,57 @@ pub(crate) fn dirs() -> Vec<PathBuf> {
     LISTED.with(|l| l.iter().map(|(_, d)| d.clone()).collect())
 }
 
+/// The name [`name_of`] gives a pane whose hooks ran under the env scrub. No listed name is
+/// this, so no reading is kept under it (#1603).
+pub(crate) const UNSEEN: &str = "?";
+
+/// #1603: the state folder's `tmux-cockpit/accounts/`. It holds one file per listed account,
+/// named by it: the newest status-line reading of a pane on that account, as `@panestate_rl`
+/// holds it, and a newline. The hook's `acct-note` writes it.
+pub const DIR: &str = "accounts";
+
+/// #1603: how long past a window's reset its account stays closed, 60 s, for a clock that runs
+/// behind the server's.
+pub const GRACE: u64 = 60;
+
+/// The most of an account's file [`reading`] reads: a reading is about 40 bytes.
+const READ_MAX: u64 = 256;
+
+/// #1603: an account's kept reading as [`reading`] reads it: `None` with no file, and why for a
+/// file that cannot be read.
+pub(crate) type Kept = Result<Option<String>, String>;
+
+/// #1603: the newest reading kept for `name` under `root`, the state folder's `tmux-cockpit/`,
+/// without its newline: `None` with no file, and why for a file that cannot be read.
+pub fn reading(root: &Path, name: &str) -> Kept {
+    use std::io::Read;
+    let path = root.join(DIR).join(name);
+    let mut s = String::new();
+    match std::fs::File::open(&path).and_then(|f| f.take(READ_MAX).read_to_string(&mut s)) {
+        Ok(_) => Ok(Some(s.trim_end_matches('\n').to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// #1603: how long the account whose newest reading is `reading` stays closed at `now`, in
+/// seconds: up to the latest reset of a window it read at 100%, plus [`GRACE`]. `None` when no
+/// such window is still ahead. The reading is parsed as the board parses it, at `now` less the
+/// grace, so a window inside its grace is still read. A share is rounded up
+/// (scripts/agent-context), so 100% is anything over 99%.
+pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
+    let a = super::Allowance::parse(reading, now.saturating_sub(GRACE), super::Lines::NONE)?;
+    [a.five, a.week]
+        .into_iter()
+        .flatten()
+        .filter(|w| w.used == 100)
+        .map(|w| w.left)
+        .max()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{DIR, closed_for, parse, reading};
     use std::path::{Path, PathBuf};
 
     /// A home with `.claude`, `.claude-2` and a link `c2` to the second, removed on drop.
@@ -129,5 +185,38 @@ mod tests {
             assert!(e.contains(why), "{s}: {e}");
         }
         assert!(parse("p1=~/.claude", Path::new("")).unwrap_err().contains("no HOME"));
+    }
+
+    const T: u64 = 1_793_700_000;
+
+    /// #1603: a reading stamped a minute before T, its 5h window `u5` used with its reset at
+    /// `r5`, the weekly one 30 used with its reset a day after T.
+    fn at(u5: u8, r5: u64) -> String {
+        format!("{}_{u5}_{r5}_30_{}", T - 60, T + 86400)
+    }
+
+    #[test]
+    fn an_account_is_closed_until_its_full_window_resets_and_the_grace() {
+        assert_eq!(closed_for(&at(100, T + 600), T), Some(660));
+        assert_eq!(closed_for(&at(100, T - 30), T), Some(30), "inside the grace");
+        assert_eq!(closed_for(&at(100, T - 60), T), None, "the grace is over");
+        assert_eq!(closed_for(&at(99, T + 600), T), None, "99% is open");
+    }
+
+    #[test]
+    fn a_reading_is_read_whole_and_a_failed_read_says_why() {
+        let h = home("reading");
+        std::fs::create_dir_all(h.0.join(DIR).join("dir")).unwrap();
+        std::fs::write(h.0.join(DIR).join("p1"), "1_2_3_-_-\n").unwrap();
+        assert_eq!(reading(&h.0, "p1"), Ok(Some("1_2_3_-_-".to_string())));
+        assert_eq!(reading(&h.0, "p2"), Ok(None), "no file");
+        let e = reading(&h.0, "dir").unwrap_err();
+        assert!(e.contains("accounts/dir: "), "{e}");
+    }
+
+    #[test]
+    fn two_full_windows_close_it_until_the_later_reset() {
+        let r = format!("{}_100_{}_100_{}", T - 60, T + 600, T + 86400);
+        assert_eq!(closed_for(&r, T), Some(86460));
     }
 }

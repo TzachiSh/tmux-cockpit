@@ -65,7 +65,7 @@ impl Rig {
             &format!(
                 "case \"$1\" in\n\
                  list-panes) cat {d}/rows ;;\n\
-                 show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts ;; \
+                 show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts 2>/dev/null || : ;; \
                  *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
                  cat {d}/warn_5h 2>/dev/null || : ;; \
                  *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
