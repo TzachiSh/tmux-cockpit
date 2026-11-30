@@ -1232,7 +1232,7 @@ struct Opts {
     purpose_calibrate: Option<PathBuf>,
     split: judge::Split,
     /// Ask the judge whether each changed prompt line paraphrases a held-out
-    /// case's request (#710).
+    /// case (#710).
     overlap: bool,
     /// `--overlap`'s lines: those `git diff BASE -- tui/prompts` adds.
     base: String,
@@ -3335,10 +3335,51 @@ fn overlap_main(o: &Opts) -> i32 {
     })
 }
 
+/// The text sections of `c` the overlap judge reads, through [`overlap::case`]:
+/// each rendered from the parsed case, conversation turns as `user:` and
+/// `assistant:` lines, refs as `path`, `path:a` or `path:a-b`, the agent's
+/// doing and asked lines, the changes as the panel lists them. The grading keys
+/// and the agent's state and model describe no scenario and stay out.
+fn overlap_case(c: &Case) -> String {
+    let turns: Vec<String> = c
+        .turns
+        .iter()
+        .map(|t| match t.role {
+            Role::User => format!("user: {}", t.text),
+            Role::Assistant => format!("assistant: {}", t.text),
+        })
+        .collect();
+    let refs: Vec<String> = c
+        .refs
+        .iter()
+        .map(|(path, lines)| match lines {
+            None => path.clone(),
+            Some((a, b)) if a == b => format!("{path}:{a}"),
+            Some((a, b)) => format!("{path}:{a}-{b}"),
+        })
+        .collect();
+    let agent = c.agent.as_ref().map_or(String::new(), |a| {
+        let facts = [("doing", &a.doing), ("asked", &a.asked)];
+        let held = facts.iter().filter(|(_, v)| !v.is_empty());
+        held.map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("\n")
+    });
+    let changes = c.changes.as_ref().map_or(String::new(), |ch| ch.lines().join("\n"));
+    overlap::case(&[
+        ("screen", &c.screen),
+        ("repo", &c.repo),
+        ("conversation", &turns.join("\n")),
+        ("refs", &refs.join("\n")),
+        ("agent", &agent),
+        ("changes", &changes),
+        ("request", &c.request),
+    ])
+}
+
 /// Asks the judge whether each changed prompt line paraphrases a held-out
-/// case's request. Prints a `FLAG` record per flagged pair, with the case id
-/// and the line, never the case's text, then an `overlap` record of counts.
-/// Returns 1 when a pair is flagged or left unchecked by a failed call.
+/// case, read as [`overlap_case`] gives it. Prints a `FLAG` record per flagged
+/// pair, with the case id and the line, never the case's text, then an
+/// `overlap` record of counts. Returns 1 when a pair is flagged or left
+/// unchecked by a failed call.
 fn overlap_check(o: &Opts) -> Result<i32, String> {
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
     let mut cases = run_cases(o)?.cases;
@@ -3356,9 +3397,10 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
         return Err(format!("{} changed lines and no held-out case to check them against", lines.len()));
     }
     let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), overlap::QUESTION);
+    let texts: Vec<String> = cases.iter().map(overlap_case).collect();
     let pairs: Vec<(&str, &str)> = lines
         .iter()
-        .flat_map(|l| cases.iter().map(move |c| (l.as_str(), c.request.as_str())))
+        .flat_map(|l| texts.iter().map(move |t| (l.as_str(), t.as_str())))
         .collect();
     let r = overlap::judge_all(&claude, &o.judge_model, &pairs, o.jobs, &mut cache);
     let mut flagged = 0;
@@ -8054,20 +8096,22 @@ mod tests {
         === tuned-b\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\n--- request\nTUNED-REQUEST-TEXT other\n";
 
     /// A stand-in claude: refuses a call without the overlap question as its
-    /// system prompt, logs each call, and says yes to input holding `leaky`.
-    /// Three answers carry the request's text and no verdict: for `garble` a
+    /// system prompt, logs each call and its input (`inputs.log` beside the
+    /// call log), and says yes to input holding `leaky`. Three answers carry
+    /// the whole input, the case's text with it, and no verdict: for `garble` a
     /// reply that is not yes or no, for `errjson` an `is_error` result, for
     /// `exitcode` a result with a non-zero exit.
     const OVERLAP_STUB: &str = r#"#!/bin/sh
 while [ "$1" != --system-prompt-file ]; do shift; done
-grep -q paraphrases "$2" || exit 3
+grep -q 'leaks a case' "$2" || exit 3
 in=$(cat)
-req=$(printf '%s\n' "$in" | sed -n '/^<request>$/{n;p;}')
+all=$(printf '%s' "$in" | tr '\n' ' ')
 echo call >> "$OVERLAP_STUB_LOG"
+printf '%s\n' "$in" >> "${OVERLAP_STUB_LOG%/*}/inputs.log"
 case "$in" in
 *garble*) printf 'Maybe: %s\n' "$in" ;;
-*errjson*) printf '{"type":"result","is_error":true,"result":"%s"}\n' "$req" ;;
-*exitcode*) printf '{"type":"result","result":"%s"}\n' "$req"; exit 1 ;;
+*errjson*) printf '{"type":"result","is_error":true,"result":"%s"}\n' "$all" ;;
+*exitcode*) printf '{"type":"result","result":"%s"}\n' "$all"; exit 1 ;;
 *leaky*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
 *) echo '{"type":"result","result":"no","total_cost_usd":0.001}' ;;
 esac
@@ -8226,6 +8270,156 @@ esac
         let ledger = std::fs::read_to_string(d.0.join("cost.tsv")).unwrap();
         let row: Vec<&str> = ledger.lines().last().unwrap().split('\t').collect();
         assert_eq!((row[1], row[4]), ("overlap", "0.0010"));
+    }
+
+    /// A held-out write case and a held-out Explain case, every text section
+    /// of each flow marked, so a row can tell which sections reach the judge.
+    const OVERLAP_SECTIONS: &str = "=== held-w\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\nholdout: yes\n\
+        --- screen\nMARK-SCREEN-W boom\n--- repo\nMARK-REPO branch\n\
+        --- conversation\nassistant: MARK-TURN-A ok?\nuser: MARK-TURN-U yes\n\
+        --- refs\nmark-ref.rs:2-4\nmark-one.rs:7\n--- request\nMARK-REQUEST-W keep it\n\
+        === held-x\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\nexpect: write\nholdout: yes\n\
+        --- screen\nMARK-SCREEN-X menu\n--- agent\nstate: needs-input\nmodel: zm-model\n\
+        doing: MARK-DOING x\nasked: MARK-ASKED y\n\
+        --- changes\n0a1b2c3d4e5f MARK-CHANGE fix\n--- request\nMARK-REQUEST-X what now?\n";
+
+    /// Every marker of [`OVERLAP_SECTIONS`]' text sections.
+    const SECTION_MARKS: [&str; 3] = ["MARK-", "mark-ref", "mark-one"];
+
+    /// [`overlap_dir`] with [`OVERLAP_SECTIONS`] as its held-out file.
+    fn sections_dir(name: &str) -> judge::Scratch {
+        let d = overlap_dir(name);
+        std::fs::write(d.0.join("holdout-blind.txt"), OVERLAP_SECTIONS).unwrap();
+        d
+    }
+
+    /// Whether some `<tag>` block of the judge's `input` holds `text`.
+    fn in_tag(input: &str, tag: &str, text: &str) -> bool {
+        let (open, close) = (format!("<{tag}>\n"), format!("\n</{tag}>"));
+        let mut bodies = input.split(open.as_str()).skip(1).filter_map(|r| r.split(close.as_str()).next());
+        bodies.any(|b| b.contains(text))
+    }
+
+    /// The judge reads each text section in its own tag; the agent's state and
+    /// model and the grading keys describe no scenario and stay out.
+    #[test]
+    fn overlap_judge_reads_every_section_of_the_case() {
+        let d = sections_dir("ov-sections");
+        let (code, out, err) = overlap_run(&d.0, "a plain line\n");
+        assert_eq!((code, calls(&d.0)), (Some(0), 2), "{out}{err}");
+        let input = std::fs::read_to_string(d.0.join("inputs.log")).unwrap();
+        let want = [
+            ("screen", "MARK-SCREEN-W boom"),
+            ("repo", "MARK-REPO branch"),
+            ("conversation", "assistant: MARK-TURN-A ok?\nuser: MARK-TURN-U yes"),
+            ("refs", "mark-ref.rs:2-4\nmark-one.rs:7"),
+            ("request", "MARK-REQUEST-W keep it"),
+            ("screen", "MARK-SCREEN-X menu"),
+            ("agent", "doing: MARK-DOING x\nasked: MARK-ASKED y"),
+            ("changes", "0a1b2c3d4e5f MARK-CHANGE fix"),
+            ("request", "MARK-REQUEST-X what now?"),
+        ];
+        let missing: Vec<_> = want.iter().filter(|(tag, text)| !in_tag(&input, tag, text)).collect();
+        assert!(missing.is_empty(), "sections the judge did not read: {missing:?}");
+        let kept_out = ["needs-input", "zm-model", "holdout", "expect", "kind:", "ops", "flow"];
+        let shown: Vec<_> = kept_out.iter().filter(|w| input.contains(*w)).collect();
+        assert!(shown.is_empty(), "not a section, yet the judge read: {shown:?}");
+    }
+
+    /// Runs `--overlap` on one line against [`OVERLAP_SECTIONS`], then again
+    /// with `from` replaced by `to`: (calls in all, the second run's `cached`).
+    fn rerun_with(name: &str, from: &str, to: &str) -> (usize, Option<String>) {
+        let d = sections_dir(name);
+        overlap_run(&d.0, "a plain line\n");
+        assert_eq!(OVERLAP_SECTIONS.matches(from).count(), 1, "{from} is in one place");
+        std::fs::write(d.0.join("holdout-blind.txt"), OVERLAP_SECTIONS.replace(from, to)).unwrap();
+        let (_, out, _) = overlap_run(&d.0, "a plain line\n");
+        (calls(&d.0), field(&out, "cached"))
+    }
+
+    /// A verdict is filed under the whole case: a change to one section of one
+    /// case asks the judge again for that case only.
+    fn asks_again_for(name: &str, from: &str, to: &str) {
+        assert_eq!(rerun_with(name, from, to), (3, Some("1".into())), "a changed {from} asks again");
+    }
+
+    #[test]
+    fn overlap_a_changed_screen_asks_again() {
+        asks_again_for("ov-k-screen", "MARK-SCREEN-W boom", "MARK-SCREEN-W bang");
+    }
+
+    #[test]
+    fn overlap_a_changed_repo_asks_again() {
+        asks_again_for("ov-k-repo", "MARK-REPO branch", "MARK-REPO trunk");
+    }
+
+    #[test]
+    fn overlap_a_changed_conversation_asks_again() {
+        asks_again_for("ov-k-turns", "user: MARK-TURN-U yes", "user: MARK-TURN-U no");
+    }
+
+    #[test]
+    fn overlap_a_changed_ref_asks_again() {
+        asks_again_for("ov-k-refs", "mark-ref.rs:2-4", "mark-ref.rs:2-5");
+    }
+
+    #[test]
+    fn overlap_a_changed_agent_asks_again() {
+        asks_again_for("ov-k-agent", "asked: MARK-ASKED y", "asked: MARK-ASKED z");
+    }
+
+    #[test]
+    fn overlap_a_changed_changes_list_asks_again() {
+        asks_again_for("ov-k-changes", "MARK-CHANGE fix", "MARK-CHANGE mend");
+    }
+
+    #[test]
+    fn overlap_a_changed_request_asks_again() {
+        asks_again_for("ov-k-request", "MARK-REQUEST-X what now?", "MARK-REQUEST-X and now?");
+    }
+
+    /// The agent's model and a grading key are no part of what the judge reads,
+    /// so a change to them keeps the verdicts.
+    #[test]
+    fn overlap_model_and_kind_keep_the_verdicts() {
+        let d = sections_dir("ov-k-keys");
+        overlap_run(&d.0, "a plain line\n");
+        let text = OVERLAP_SECTIONS
+            .replace("model: zm-model", "model: zq-model")
+            .replace("kind: menu", "kind: picker");
+        std::fs::write(d.0.join("holdout-blind.txt"), text).unwrap();
+        let (_, out, _) = overlap_run(&d.0, "a plain line\n");
+        assert_eq!((calls(&d.0), field(&out, "cached").as_deref()), (2, Some("2")), "{out}");
+    }
+
+    /// No section of a held-out case reaches the rig's output, the cache or
+    /// the ledger: not with a flag, and not with a failed call whose answer
+    /// holds the whole input. The stand-in's own input log shows the sections
+    /// did reach the judge, so their absence elsewhere means something.
+    #[test]
+    fn overlap_never_prints_or_stores_a_section_of_the_case() {
+        let d = sections_dir("ov-k-quiet");
+        let to = "a leaky line\ngarble this\nerrjson this\nexitcode this\na plain line\n";
+        let (code, out, err) = overlap_run(&d.0, to);
+        assert_eq!(
+            (code, field(&out, "flagged").as_deref(), field(&out, "failed").as_deref()),
+            (Some(1), Some("2"), Some("6"))
+        );
+        let input = std::fs::read_to_string(d.0.join("inputs.log")).unwrap();
+        assert!(SECTION_MARKS.iter().all(|m| input.contains(m)), "the judge got every section");
+        let read = |f: &str| std::fs::read_to_string(d.0.join(f)).unwrap();
+        let kept = [
+            ("stdout", out),
+            ("stderr", err),
+            ("cache", read("overlap-cache.tsv")),
+            ("ledger", read("cost.tsv")),
+        ];
+        let leaks: Vec<_> = kept
+            .iter()
+            .filter(|(_, t)| SECTION_MARKS.iter().any(|m| t.contains(m)))
+            .map(|(w, _)| *w)
+            .collect();
+        assert!(leaks.is_empty(), "case text in {leaks:?}");
     }
 
     /// #792: a held-out case's text stays out of every line and row.
