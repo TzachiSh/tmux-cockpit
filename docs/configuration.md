@@ -80,9 +80,12 @@ set -g @cockpit_accounts "p1=~/.claude p2=~/.claude-2 p3=~/.claude-3 work=~/.cla
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the
   state folder (`XDG_STATE_HOME`, else `~/.local/state`), from the status line of any pane on
-  that account. `cockpit-tui accounts` lists each account with it, and with `closed 2h10m` while
-  the account is closed: a window of its newest reading at 100% whose reset, plus 60 s, is still
-  ahead.
+  that account. A pane whose last answer came before another's, and whose reading gives a window
+  a lower share under the same reset, does not replace it. `cockpit-tui accounts` lists each
+  account with it, and with `closed 2h10m` while the account is closed: a window of its newest
+  reading at 100% whose reset, plus 60 s, is still ahead. The status line rounds a share up, so a
+  window 99.01% used reads 100%. A file it cannot read, or that holds no reading, says so on its
+  line.
 
 Log in once per dir, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each pane's
 `claude` with its account's `CLAUDE_CONFIG_DIR`. Keep one login per dir: two dirs on one login

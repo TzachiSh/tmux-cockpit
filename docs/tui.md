@@ -21,9 +21,9 @@ source (Rust ≥ 1.88), and stops with a message when it can do neither.
   runs the existing `tmux-jump` / `tmux-review` script. Every action the user
   takes stays shell (the rule under "Modules" says what the binary writes itself).
   The hooks' state it changes only in `cockpit-tui hook`, the Claude Code hooks' verbs: it
-  writes the subagent log, and drops each session's list of written files, which
-  `scripts/lib/writes.sh` appends to. agent-state calls the verbs through `hook_run`, never a
-  key (#1621).
+  writes the subagent log, drops each session's list of written files, which
+  `scripts/lib/writes.sh` appends to, and keeps each account's newest reading in `accounts/`
+  (#1603). agent-state and agent-context call the verbs through `hook_run`, never a key (#1621).
 - **Not a replacement for `prefix i` or `prefix f`.** The board reaches them; it
   does not reimplement them.
 
@@ -2675,17 +2675,24 @@ panel with the reason in a warn note.
   `@panestate_rl`. It keeps the reading whole, and a newline, in `accounts/<name>` under the
   state folder's `tmux-cockpit/`, for the account the board names for that pane (#1601). A pane
   id not `%<n>`, a reading the board would not draw, or a pane with no listed account, the
-  scrub's `?` included, keeps nothing. It exits 0 and prints nothing, as the `sub-*` verbs do.
+  scrub's `?` included, keeps nothing. Nor does a reading that gives a window a lower share than
+  the kept one under the same reset: it is an older one, from a pane whose last answer came
+  before. A kept file it cannot read is written over. It exits 0 and prints nothing, as the
+  `sub-*` verbs do.
 - `scripts/agent-context` runs it through `hook_run` when the reading it writes differs from
-  the one it found, so at most once a minute per pane, as the reading's stamp moves. Its one tmux
-  call prints the reading it found first.
+  the one it found: its stamp moves once a minute, and its figures when a share or a reset does.
+  Its one tmux call prints the reading it found first.
 - `cockpit-tui accounts` prints one line per account in `@cockpit_accounts`, in its order: the
   name, padded to the longest, then `closed 2h10m` while the account is closed, then its reading
   as a tile draws it. An account with no reading says `no reading`, and one whose windows have
-  all reset since says `reset since its reading`. It exits 1, the reason on stderr, when the
-  option lists no account or is refused, and 2 for an argument.
+  all reset since says `reset since its reading`. A file it cannot read, or whose text is not a
+  reading, says so on its line, with the text. It exits 1, the reason on stderr, when the option
+  lists no account, is refused or cannot be read, or when there is no state folder, and 2 for an
+  argument.
+- `@cockpit_accounts` that tmux cannot read is logged as such, where it read as unset before.
 - An account is closed while a window of its newest reading reads 100% and that window's reset,
-  plus 60 s (`data::accounts::GRACE`), is still ahead.
+  plus 60 s (`data::accounts::GRACE`), is still ahead. The shim rounds a share up, so a window
+  99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for pane names (#1408, for #61)
@@ -3323,7 +3330,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |

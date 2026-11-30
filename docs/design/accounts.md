@@ -39,7 +39,8 @@ The work account is never in the pool. The switch is a key by default
    in the UI.
 4. **PR 4, in three parts since 2026-11-30.**
    - **4a, #1603: a reading per account in a state file, with "closed" derived from it.**
-     Closed means used ≥ 100% and now < `resets_at`, plus a grace of 60 s.
+     Closed means used ≥ 100%, a share the status line rounds up, and now < `resets_at`, plus a
+     grace of 60 s.
    - **4b, #1724: a start key** that opens a new window under any listed account.
    - **4c, #1725: a switch key** with fill-first order (the first account in `@cockpit_pool`
      order that is not closed). It switches only an idle or done pane, restarting and resuming
