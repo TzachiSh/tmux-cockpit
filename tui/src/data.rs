@@ -1198,6 +1198,12 @@ const FIELDS: &str = concat!(
     "\u{1f}#{pane_index}",
     "\u{1f}#{window_layout}",
     "\u{1f}#{m:*[\n\t\u{1f}]*,#{pane_current_path}}",
+    // #1691: 27, 1 when tmux names the window after its program; 0 for a name set by hand, by
+    // `rename-window` or `new-window -n`, or with `automatic-rename` off, and for one a program
+    // set with `\ek...\e\\` while `allow-rename` is on (tmux's input_exit_rename). A restore
+    // matches a window whose name tmux does not set by its name, one tmux names by its index.
+    // Last, so no reader of 14 to 26 moves.
+    "\u{1f}#{automatic-rename}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1484,6 +1490,10 @@ pub struct LayoutPane {
     pub window_name: String,
     /// `#{window_layout}`, the same on each pane of the window
     pub layout: String,
+    /// Whether tmux names the window after its program (`#{automatic-rename}`); false for a
+    /// name set by hand, by `rename-window` or `new-window -n`, with `automatic-rename` off, or
+    /// by a program's `\ek...\e\\` while `allow-rename` is on
+    pub auto_name: bool,
     pub pane: u32,
     /// `#{pane_current_path}`; `None` when it holds a \n, \t or \037, which the read cannot
     /// carry whole
@@ -1542,6 +1552,12 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
         window: window.parse().ok()?,
         window_name: f[2].to_string(),
         layout: f[25].to_string(),
+        // tmux prints a flag as 1 or 0; anything else is no row of this format
+        auto_name: match f[27] {
+            "1" => true,
+            "0" => false,
+            _ => return None,
+        },
         pane: f[24].parse().ok()?,
         // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
         cwd: (f[26] == "0").then(|| f[8].to_string()),
@@ -2350,8 +2366,9 @@ mod tests {
     fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
         let mut f = ["-"; FIELDS_N];
         (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
-        (f[20], f[22], f[23], f[24], f[25], f[26]) = (" lead\u{7} ", "/c", "", "2", "lay", "0");
+        (f[20], f[22], f[23], f[24], f[25], f[26], f[27]) = (" lead\u{7} ", "/c", "", "2", "lay", "0", "1");
         let p = layout_pane(&f).unwrap();
+        assert!(p.auto_name, "tmux names the window");
         let place = (p.session.as_str(), p.window, p.window_name.as_str(), p.pane, p.layout.as_str());
         assert_eq!(place, ("dev", 3, "api", 2, "lay"));
         assert_eq!((p.cwd.as_deref(), p.role.as_str(), &p.runs), (Some("/w"), "lead", &Runs::Other));
@@ -2375,6 +2392,11 @@ mod tests {
             f[3] = other;
             assert_eq!(layout_pane(&f).unwrap().runs, Runs::Other, "{other}");
         }
+        f[27] = "0";
+        assert!(!layout_pane(&f).unwrap().auto_name, "a name set by hand");
+        f[27] = "-";
+        assert_eq!(layout_pane(&f), None, "no flag of tmux's");
+        f[27] = "1";
         assert_eq!(layout_pane(&f[..FIELDS_N - 1]), None);
         let mut more = f.to_vec();
         more.push("-");
@@ -2391,7 +2413,7 @@ mod tests {
     fn layout_rows_count_each_pane_whose_row_does_not_parse_once() {
         let mut f = ["-"; FIELDS_N];
         (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
-        (f[24], f[25], f[26]) = ("2", "lay", "0");
+        (f[24], f[25], f[26], f[27]) = ("2", "lay", "0", "1");
         let good = f.join("\u{1f}");
         // a command holding a \n splits its row in two, one holding a \037 adds a field
         let split = good.replacen("%7", "%8", 1).replacen("zsh", "z\nsh", 1);

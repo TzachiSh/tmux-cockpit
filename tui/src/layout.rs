@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const USAGE: &str = "usage: cockpit-tui layout save
        cockpit-tui layout list";
-const SCHEMA: u64 = 1;
+const SCHEMA: u64 = 2;
 /// The saves kept when `@cockpit_layout_keep` is unset.
 const KEEP: usize = 50;
 /// The largest save read back. 100 windows come to under 100 KB.
@@ -181,7 +181,9 @@ fn sessions(panes: &[LayoutPane]) -> Value {
             continue;
         };
         if windows.last().is_none_or(|w| w["index"] != p.window) {
-            windows.push(json!({ "index": p.window, "name": p.window_name, "layout": p.layout, "panes": [] }));
+            windows.push(json!({
+                "index": p.window, "name": p.window_name, "auto_name": p.auto_name, "layout": p.layout, "panes": []
+            }));
         }
         if let Some(panes) = windows.last_mut().and_then(|w| w["panes"].as_array_mut()) {
             panes.push(json!({ "index": p.pane, "cwd": p.cwd, "role": p.role, "run": run_of(p) }));
@@ -411,6 +413,7 @@ mod tests {
             window,
             window_name: format!("w{window}"),
             layout: format!("lay{window}"),
+            auto_name: true,
             pane,
             cwd: Some(cwd.into()),
             runs,
@@ -428,6 +431,8 @@ mod tests {
             session_id: ID.into(),
             cfg: Some("/h/.claude-work".into()),
             role: "api".into(),
+            // its window was named by hand
+            auto_name: false,
             ..pane(s, w, p, cwd, Runs::Claude)
         }
     }
@@ -495,17 +500,18 @@ mod tests {
             ["schema_version", "saved_at_ms", "trigger", "server_start", "sessions"]
         );
         assert_eq!(v["server_start"], 1_795_900_000);
+        assert_eq!(v["schema_version"], 2);
         assert_eq!(
             v["sessions"],
             json!([
                 { "name": "s", "windows": [
-                    { "index": 0, "name": "w0", "layout": "lay0", "panes": [
+                    { "index": 0, "name": "w0", "auto_name": true, "layout": "lay0", "panes": [
                         { "index": 0, "cwd": "/a", "role": "", "run": null } ] },
-                    { "index": 1, "name": "w1", "layout": "lay1", "panes": [
+                    { "index": 1, "name": "w1", "auto_name": false, "layout": "lay1", "panes": [
                         { "index": 0, "cwd": "/b", "role": "api",
                           "run": { "claude": { "session": ID, "config": "/h/.claude-work" } } } ] } ] },
                 { "name": "t", "windows": [
-                    { "index": 0, "name": "w0", "layout": "lay0", "panes": [
+                    { "index": 0, "name": "w0", "auto_name": true, "layout": "lay0", "panes": [
                         { "index": 0, "cwd": "/c", "role": "", "run": { "ssh": { "argv": ["ssh", "-p", "2222", "u@h"] } } } ] } ] }
             ])
         );
@@ -598,7 +604,11 @@ mod tests {
         // two saves from before the server started at 1795951000, three after: the oldest after
         // falls past the kept three, so a count off by one would keep it
         for ms in ["1795950000000", "1795950900000", "1795951050000", "1795951100000", "1795951120000"] {
-            std::fs::write(w.dir().join(format!("{ms}-manual.json")), "{\"schema_version\":1,\"sessions\":[]}").unwrap();
+            std::fs::write(
+                w.dir().join(format!("{ms}-manual.json")),
+                format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}"),
+            )
+            .unwrap();
         }
         let line = go(&w, &["save"]).unwrap();
         assert!(line.ends_with("; 2 older removed\n"), "{line}");
@@ -622,7 +632,9 @@ mod tests {
         std::fs::write(w.dir().join("1795951100000-manual.json"), "{\"schema_version\": 9}").unwrap();
         let line = go(&w, &["save"]).unwrap();
         assert!(
-            line.ends_with("(the newest save, 1795951100000-manual.json, cannot be read: schema_version 9 is not 1)\n"),
+            line.ends_with(&format!(
+                "(the newest save, 1795951100000-manual.json, cannot be read: schema_version 9 is not {SCHEMA})\n"
+            )),
             "{line}"
         );
         assert_eq!(names(&w).len(), 2);
@@ -674,8 +686,8 @@ mod tests {
         let t = Tmp::new("taken");
         let w = Fake::new(&t.0);
         private(&w);
-        let other = "{\"schema_version\":1,\"sessions\":[]}";
-        std::fs::write(w.dir().join("1795951160000-manual.json"), other).unwrap();
+        let other = format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}");
+        std::fs::write(w.dir().join("1795951160000-manual.json"), &other).unwrap();
         let why = "a save named 1795951160000-manual.json is there already";
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
         assert_eq!(std::fs::read_to_string(w.dir().join("1795951160000-manual.json")).unwrap(), other);
