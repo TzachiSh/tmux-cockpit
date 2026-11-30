@@ -9989,7 +9989,13 @@ esac
             let system = std::fs::read_to_string(log.0.join("due-system")).unwrap();
             assert!(system.contains(&format!("status: {status} zq-edited")), "{system}");
             let row = &out_rows(&rows)[0];
-            assert_eq!(row["sections_due_hash"], json!(format!("{:016x}", fnv(&system))), "{row}");
+            // the call's fixed prompt frame: its user prompt with empty fields
+            let frame = due::prompt(&due::Input {
+                panel: String::new(),
+                lead: String::new(),
+            });
+            let hash = format!("{:016x}", fnv(&format!("{system}\0{frame}")));
+            assert_eq!(row["sections_due_hash"], json!(hash), "{row}");
         }
 
         /// #935 W8: an explain.txt with no line for a section the judge asks about is
@@ -10256,7 +10262,13 @@ esac
             assert!(system.contains(&format!("status: {status} zq-edited")), "{system}");
             assert!(system.contains(&format!("{form} zq-form")), "{system}");
             let row = &out_rows(&rows)[0];
-            assert_eq!(row["sections_quality_hash"], json!(format!("{:016x}", fnv(&system))), "{row}");
+            // the call's fixed prompt frame: its user prompt with every judged section empty
+            let frame = quality::prompt(&quality::Input {
+                panel: String::new(),
+                sections: quality::JUDGED.iter().map(|&n| (n, String::new())).collect(),
+            });
+            let hash = format!("{:016x}", fnv(&format!("{system}\0{frame}")));
+            assert_eq!(row["sections_quality_hash"], json!(hash), "{row}");
         }
 
         /// #935 W8: each section an answer holds, with its own text: the lead's lines,
