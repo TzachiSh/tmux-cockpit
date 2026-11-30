@@ -16967,6 +16967,92 @@ rc=1|" "$XSC|$(find "$XD/home" -mindepth 1 | head -n 1)"
 unset -f xs_new xs_cwd xs_ran xs_win
 fi
 
+echo "== under the env scrub a hook keeps its state in the tmux server's folder (#1622) =="
+# The scrub takes XDG_STATE_HOME out of a hook's env (#1619's E4a and E4b), so lib/hook.sh's
+# scrub_state takes the server's global one, the folder a board started there reads. Each hook
+# runs as Claude Code runs it under the scrub: the flag on, no XDG_STATE_HOME of its own, and a
+# bare tmux that reaches the block's server (srv), a socket no server answers (none), or the
+# block's server with each call counted (log).
+if need_tmux "the scrub's state folder"; then :; else
+SS="cockpit-ss-$$"; SOCKS="$SOCKS $SS"; SSD=$(mktmpd)
+mkdir -p "$SSD/cwd" "$SSD/srv-bin" "$SSD/none-bin" "$SSD/log-bin"
+"$TMUX_REAL" -L "$SS" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$SSD/cwd" \
+    'exec sleep 3600' >/dev/null 2>&1
+"$TMUX_REAL" -L "$SS" set-environment -g XDG_STATE_HOME "$SSD/srv"
+SSS=""; sock_path "$SS" SSS
+SSP=$("$TMUX_REAL" -L "$SS" list-panes -t t -F '#{pane_id}')
+printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$SSS")" > "$SSD/srv-bin/tmux"
+printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$SSD/no-sock")" \
+    > "$SSD/none-bin/tmux"
+printf '#!/bin/sh\necho x >> %s\nexec %s -S %s "$@"\n' "$(tq "$SSD/calls")" \
+    "$(tq "$TMUX_REAL")" "$(tq "$SSS")" > "$SSD/log-bin/tmux"
+chmod +x "$SSD/srv-bin/tmux" "$SSD/none-bin/tmux" "$SSD/log-bin/tmux"
+ss_new() { rm -rf "${SSD:?}/srv" "${SSD:?}/home" "${SSD:?}/own" "${SSD:?}/calls"
+    mkdir -p "$SSD/home"; }
+ss_all() {                    # every state file the hooks left, a concession's key cut
+    (cd "$SSD" && find srv home own -type f -path '*/tmux-cockpit/*' 2>/dev/null |
+        sed 's,/concede-.*,/concede-K,' | sort | tr '\n' ' ')
+}
+ss_hook() {                   # <srv|none|log> <scrub> <command...>: a hook, its stdin passed on
+    local b=$1 v=$2; shift 2
+    (cd "$SSD/cwd" && env -u XDG_STATE_HOME PATH="$SSD/$b-bin:$PATH" HOME="$SSD/home" \
+        TMUX="$SSS,1,0" TMUX_PANE="$SSP" COCKPIT_NO_AUTOSTART=1 \
+        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="$v" "$@")
+}
+SSSUB='{"session_id":"s1","agent_id":"a1"}'
+ss_new
+printf '%s\n' "$SSSUB" | ss_hook srv 1 "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "the scrub on: the subagent log is in the server's XDG_STATE_HOME, none under HOME" \
+    "srv/tmux-cockpit/subs/s1.log " "$(ss_all)"
+ss_new
+printf '%s\n' "$SSSUB" |
+    ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "the scrub off: the hook's own XDG_STATE_HOME stands" "own/tmux-cockpit/subs/s1.log " "$(ss_all)"
+"$TMUX_REAL" -L "$SS" set-environment -gu XDG_STATE_HOME
+ss_new
+printf '%s\n' "$SSSUB" |
+    ss_hook srv 1 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "the scrub on and none in the server: HOME's, over a value the scrub left" \
+    "home/.local/state/tmux-cockpit/subs/s1.log " "$(ss_all)"
+"$TMUX_REAL" -L "$SS" set-environment -g XDG_STATE_HOME "$SSD/srv"
+ss_new
+SSRC=$(printf '%s\n' "$SSSUB" | ss_hook none 1 "$DIR/scripts/agent-state" sub-start 2>&1
+    echo "rc=$?")
+is "the scrub on and no server answering: exit 0, nothing said, no log anywhere" \
+    "rc=0|" "$SSRC|$(ss_all)"
+ss_new
+printf '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write",%s}\n' \
+    '"tool_input":{"file_path":"/x/a"}' |
+    ss_hook srv 1 "$DIR/scripts/agent-state" running >/dev/null 2>&1
+is "the scrub on: a PostToolUse Write lists its file in the server's folder (#1658)" \
+    "srv/tmux-cockpit/writes/s1 " "$(ss_all)"
+ss_new
+SSRC=$(ss_hook srv 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
+is "the scrub on: --concede records in the server's folder" \
+    "rc=0|srv/tmux-cockpit/review/concede-K " "$SSRC|$(ss_all)"
+ss_new
+SSRC=$(ss_hook none 1 "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
+SSNO="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and no"
+is "the scrub on and no server answering: --concede says so and records nothing" \
+    "review-gate --concede: $SSNO server answered; nothing recorded
+rc=1|" "$SSRC|$(ss_all)"
+ss_new
+SSRC=$(ss_hook log 1 env TMUX_PANE= "$DIR/scripts/review-gate" --concede why 2>&1 >/dev/null
+    echo "rc=$?")
+is "the scrub on: --concede from no pane refuses and asks tmux nothing" \
+    "review-gate --concede: not in a tmux pane; nothing recorded
+rc=1|0" "$SSRC|$(cat "$SSD/calls" 2>/dev/null | wc -l | tr -d ' ')"
+# --concede is the agent's own call: a lib/hook.sh that cannot load is said, not passed over.
+ss_new; mkdir -p "$SSD/nohook/lib"
+cp "$DIR/scripts/review-gate" "$SSD/nohook/"; cp "$DIR/scripts/lib/xdg.sh" "$SSD/nohook/lib/"
+SSRC=$(ss_hook srv 0 "$SSD/nohook/review-gate" --concede why 2>&1 >/dev/null; echo "rc=$?")
+is "--concede with no lib/hook.sh says so and records nothing" \
+    "review-gate --concede: lib/hook.sh cannot load; nothing recorded
+rc=1|" "$SSRC|$(ss_all)"
+"$TMUX_REAL" -L "$SS" kill-server >/dev/null 2>&1
+unset -f ss_new ss_all ss_hook
+fi
+
 echo "== the suite sees none of git's names, no BASH_ENV, no other switch (#1099, #1100) =="
 # The names, for this block and the next. A function, not a variable: only.sh and par.sh
 # give every block the file's top-level functions, and a block's variables to that block
@@ -28191,13 +28277,25 @@ is "and the row counts it among the two sessions, with its bail's word" "1" \
 rm -rf "$TSD/state"; mkdir -p "${TSLOG%/*}"; printf '1\tbail\tnested\n' > "$TSLOG"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "--check: a bail with a newer set after it is an ok reconcile row" "ok" "$(tsdoc | tsmark)"
-# Claude Code's env scrub takes XDG_STATE_HOME from its hooks, which then write under HOME.
-rm -rf "$TSD/state"; TSHS="$TSD/h/.local/state/tmux-cockpit/subs"
-mkdir -p "$TSHS"; printf '1\ta1\n' > "$TSHS/$TSS.live"
+# Claude Code's env scrub takes XDG_STATE_HOME from its hooks, which take the tmux server's
+# (#1622): the check reads there when this shell sets the scrub, and with it off its own.
+if need_tmux "the doctor under the scrub"; then :; else
+TSV="cockpit-tsv-$$"; SOCKS="$SOCKS $TSV"
+"$TMUX_REAL" -L "$TSV" -f /dev/null new-session -d -s t -c "$TSD" 'exec sleep 3600' >/dev/null 2>&1
+"$TMUX_REAL" -L "$TSV" set-environment -g XDG_STATE_HOME "$TSD/srv"
+TSVS=""; sock_path "$TSV" TSVS
+mkdir -p "$TSD/tvbin"
+printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$TSVS")" > "$TSD/tvbin/tmux"
+chmod +x "$TSD/tvbin/tmux"
+rm -rf "$TSD/state"; mkdir -p "$TSD/srv/tmux-cockpit/subs"
+printf '1\ta1\n' > "$TSD/srv/tmux-cockpit/subs/$TSS.live"
 printf '%s\n' "$(tsfin '{"id":"a1","type":"local_agent"}')" |
-    env HOME="$TSD/h" "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
-is "--check with the scrub on reads the hooks' dir under HOME, with it off XDG_STATE_HOME" \
-    "warn skip" "$(tsdoc CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 | tsmark) $(tsdoc | tsmark)"
+    env XDG_STATE_HOME="$TSD/srv" "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
+is "--check with the scrub on reads the tmux server's XDG_STATE_HOME, with it off its own" \
+    "warn skip" "$(tsdoc PATH="$TSD/tvbin:$PATH" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 | tsmark) $(
+        tsdoc PATH="$TSD/tvbin:$PATH" | tsmark)"
+"$TMUX_REAL" -L "$TSV" kill-server >/dev/null 2>&1
+fi
 
 echo "== install.sh --hooks: the TaskStop matcher and the Stop reconcile merge in once, beside a user's own Stop hook (#403) =="
 if command -v jq >/dev/null 2>&1; then
@@ -28821,9 +28919,8 @@ pe_err() { "$TMUX_REAL" -L "$PES" show-option -gqv @cockpit_poll_err; }
 PENL=$'\n' PETAB=$'\t'
 # Not recorded, the pane is the default dir's, and the default poller serves it (#685).
 PEMSG="a config dir with a control character is not used: its pane is polled on the default dir"
-PESCRUB="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR and no"
-PESCRUB="$PESCRUB XDG_STATE_HOME so their panes are polled on the default dir and their review"
-PESCRUB="$PESCRUB and subagent state goes to the default state dir"
+PESCRUB="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their"
+PESCRUB="$PESCRUB panes are polled on the default dir"
 pe_unseen() { "$TMUX_REAL" -L "$PES" show-option -pqv -t "$PEP" @cockpit_cfg_unseen; }
 pe_slot() {                   # pe_slot <cfg> <poll_err>: each empty is unset
     if [ -n "$1" ]; then "$TMUX_REAL" -L "$PES" set-option -p -t "$PEP" @cockpit_cfg "$1"

@@ -92,8 +92,8 @@ time, since its edit may still be in the file. A file no session holds, such as 
 command or a person wrote, one written again since, or one deleted, flags every pane on the
 tree, as before. A path is matched as the tool was given it, so a file reached through a symlink
 is no session's. `SessionEnd` drops the session's list, and any list unwritten for 7 days.
-Both hooks run under Claude Code's environment, so its env scrub moves the list and its reader
-together.
+Under Claude Code's env scrub both hooks take the state folder from the tmux server (#1622), so
+the list is where `tmux-review` reads it too.
 
 The review is revdiff on the tree, untracked files included, against the base in
 force (see `b` below). revdiff's own keys apply there, and `?` lists them: you

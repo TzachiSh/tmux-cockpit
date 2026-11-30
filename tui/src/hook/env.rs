@@ -1,7 +1,8 @@
 //! The environment a verb reads, once: the state folder's two variables, by the rule of
 //! lib/xdg.sh's `state_home` (#1588). Under Claude Code's env scrub
-//! (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) a hook has no XDG_STATE_HOME, and the folder is HOME's,
-//! as it was for the shell hooks; #1622 changes that.
+//! (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) a hook has no XDG_STATE_HOME of its own: its entry,
+//! scripts/agent-state, sets it from the tmux server's global environment first (lib/hook.sh's
+//! `scrub_state`, #1622), so this reads the folder the board reads.
 use std::path::PathBuf;
 
 pub struct Env {
