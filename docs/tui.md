@@ -918,9 +918,10 @@ pair unchecked. The `@purpose` judge answers through the same schema. A flagged
 pair prints `FLAG<TAB>case id<TAB>line`; the
 case's text is never printed or logged, so whoever edits the prompt stays blind.
 Then an `overlap` record gives `flagged`, `pairs`, `lines`, `cases`, `cached`,
-`failed`, `usd`, `model` and `question` (the question's hash) as tab-separated
-`key=value` fields. The run exits 1 when a pair is flagged, or unchecked because
-its call failed (a `claude` that cannot start included), so a pre-commit step
+`failed`, `usd`, `model` and `question` (the hash of the question and its
+schema) as tab-separated `key=value` fields. The run exits 1 when a pair is
+flagged, or unchecked because its call failed (a `claude` that cannot start
+included), so a pre-commit step
 can gate on it; 2 when it cannot read its inputs (the cases, the files, the
 diff), and when there are changed lines but no held-out case to check them
 against, as after a typo in `--only`. A failed call's reason never carries the

@@ -3147,13 +3147,18 @@ struct Usage {
     out_tokens: Option<u64>,
 }
 
-/// The result event of `claude -p --output-format json`: the object, or an
-/// array's (`--verbose`) last result. `None` for text that is not json.
-fn result_event(out: &str) -> Option<serde_json::Value> {
+/// Why a call's json is no answer when it holds no result event: the one
+/// reason both readers of [`result_event`] give.
+const NOT_CLAUDE_JSON: &str = "not a claude json result";
+
+/// The result event of `claude -p --output-format json`: an object whose
+/// `type` is `result`, or an array's (`--verbose`) last such. `None` for text
+/// that is not json, `Some(None)` for json that holds no result event.
+fn result_event(out: &str) -> Option<Option<serde_json::Value>> {
     use serde_json::Value;
     match serde_json::from_str::<Value>(out.trim()) {
-        Ok(Value::Array(a)) => Some(a.into_iter().rev().find(|e| e["type"] == "result").unwrap_or_default()),
-        Ok(v @ Value::Object(_)) => Some(v),
+        Ok(Value::Array(a)) => Some(a.into_iter().rev().find(|e| e["type"] == "result")),
+        Ok(v @ Value::Object(_)) => Some((v["type"] == "result").then_some(v)),
         _ => None,
     }
 }
@@ -3174,8 +3179,10 @@ fn usage_of(v: &serde_json::Value) -> Usage {
 /// stand-in claude). Json with no string result, an empty one or one marked
 /// `is_error` is a failed call: grading it would find tags in the json.
 fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
-    let Some(v) = result_event(out) else {
-        return Ok((out.to_string(), Usage::default()));
+    let v = match result_event(out) {
+        None => return Ok((out.to_string(), Usage::default())),
+        Some(None) => return Err(NOT_CLAUDE_JSON.into()),
+        Some(Some(v)) => v,
     };
     let result = v["result"].as_str();
     let subtype = v["subtype"].as_str();
@@ -3185,8 +3192,7 @@ fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
     let text = match result {
         Some(t) if t.trim().is_empty() => return Err("no answer".into()),
         Some(t) => t,
-        None if v["type"] == "result" => return Err(subtype.unwrap_or("not a claude json result").into()),
-        None => return Err("not a claude json result".into()),
+        None => return Err(subtype.unwrap_or(NOT_CLAUDE_JSON).into()),
     };
     Ok((text.to_string(), usage_of(&v)))
 }
@@ -4508,6 +4514,8 @@ mod tests {
         assert_eq!(unwrap_json(turns).unwrap_err(), "error_max_turns");
         let other = r#"{"a":"<prompt>p</prompt>"}"#;
         assert_eq!(unwrap_json(other).unwrap_err(), "not a claude json result");
+        let typed = r#"{"type":"assistant","result":"<prompt>p</prompt>"}"#;
+        assert_eq!(unwrap_json(typed).unwrap_err(), "not a claude json result", "not a result event");
         let number = r#"{"type":"result","result":7}"#;
         assert_eq!(unwrap_json(number).unwrap_err(), "not a claude json result");
     }
@@ -8114,8 +8122,9 @@ mod tests {
     /// always says no. To `bare` it says a bare yes, with no structured answer.
     /// Four answers carry the whole input, the case's text with it, and no
     /// verdict: for `garble` a reply that is not json, for `errjson` an
-    /// `is_error` result, for `exitcode` a result with a non-zero exit, for
-    /// `retries` the subtype of a schema claude could not fill.
+    /// `is_error` result, for `exitcode` a structured yes from a call that
+    /// exits non-zero, for `retries` the subtype of a schema claude could not
+    /// fill.
     const OVERLAP_STUB: &str = r#"#!/bin/sh
 s=
 for a; do [ "$p" = --json-schema ] && s=$a; p=$a; done
@@ -8134,7 +8143,7 @@ say() {
 case "$in" in
 *garble*) printf 'Maybe: %s\n' "$in" ;;
 *errjson*) printf '{"type":"result","is_error":true,"result":"%s"}\n' "$all" ;;
-*exitcode*) printf '{"type":"result","result":"%s"}\n' "$all"; exit 1 ;;
+*exitcode*) printf '{"type":"result","result":"%s","structured_output":{"answer":"yes"}}\n' "$all"; exit 1 ;;
 *retries*) printf '{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"result":"%s"}\n' "$all" ;;
 *bare*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
 *leaky*) say yes ;;

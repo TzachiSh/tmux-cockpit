@@ -393,8 +393,8 @@ pub fn ask_yes_no(claude: &str, model: &str, input: &str, system: &Path, cwd: &P
 /// alone, `yes` or `no` as the schema spells them. The reply's text is never
 /// read, and no reason quotes it, since it may quote the input.
 pub fn yes_no(out: &str) -> (Result<bool, String>, Option<f64>) {
-    let Some(v) = super::result_event(out) else {
-        return (Err("not a claude json result".into()), None);
+    let Some(Some(v)) = super::result_event(out) else {
+        return (Err(super::NOT_CLAUDE_JSON.into()), None);
     };
     let usd = super::usage_of(&v).cost_usd;
     if v["subtype"] == "error_max_structured_output_retries" {
@@ -957,6 +957,11 @@ mod tests {
             ),
             (r#"{"type":"result","is_error":true,"result":"SECRET"}"#, Err("an error result")),
             ("yes", Err("not a claude json result")),
+            (r#"[{"type":"system"}]"#, Err("not a claude json result")),
+            (
+                r#"{"type":"system","structured_output":{"answer":"yes"}}"#,
+                Err("not a claude json result"),
+            ),
         ];
         for (out, want) in rows {
             let (got, _) = yes_no(out);
