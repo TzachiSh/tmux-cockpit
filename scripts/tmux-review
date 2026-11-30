@@ -79,7 +79,8 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         tell (no work dir, a repo git refuses, or the diff
                                         cannot be read),
                                         3 when it cannot load: bash older than 4, or a library,
-                                        4 when there is no state folder (lib/xdg.sh)
+                                        4 when there is no state folder (lib/xdg.sh), or under
+                                        Claude Code's env scrub no tmux server answered
   tmux-review --request <pane>          the agent asks: one popup on <pane>; the batch on stdout, exit 10
   tmux-review --dir <pane>              the tree <pane> works in, as the board shows it
 In revdiff: its own keys (? lists them); q saves the comments, Q discards.
@@ -123,8 +124,12 @@ case "${1:-}" in
 esac
 # A review's dir is in the state folder (lib/xdg.sh, #1588): with none, the modes that keep one
 # refuse. 4, as --delta's 1 is a tree with nothing of this pane's and its 2 a diff it cannot read.
+# Under Claude Code's env scrub it is the tmux server's, as for the hooks (lib/hook.sh's
+# scrub_state, #1622): the agent's own --request, from its Bash tool, keeps the review where the
+# Stop's --delta reads its base.
 case "${1:-}" in --delta|--request|"")
-    need xdg.sh
+    need xdg.sh hook.sh
+    scrub_state || { printf 'cockpit: %s\n' "$SCRUB_NO_STATE" >&2; exit 4; }
     state_home || { printf 'cockpit: %s\n' "$NO_STATE_HOME" >&2; exit 4; }
     STATE=$REPLY ;;
 esac
