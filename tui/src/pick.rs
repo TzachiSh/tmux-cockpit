@@ -311,8 +311,9 @@ impl Pick {
         }
     }
 
-    /// The picker is a text-entry screen: every printable key is a letter of the
-    /// query, so nothing a person types first is a command.
+    /// With `filter` on, the picker is a text-entry screen: every printable key is a letter of
+    /// the query, so nothing a person types first is a command. With it off, letters, ⌫ and ^U
+    /// do nothing here, and the screen on top gives letters their meaning.
     pub fn key(&mut self, k: KeyEvent, area: Rect) -> Outcome {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if (ctrl && k.code == KeyCode::Char('c')) || (k.code == KeyCode::Esc && self.help.is_none()) {
@@ -364,6 +365,19 @@ impl Pick {
         }
         self.clamp(area);
         Outcome::Continue
+    }
+
+    /// A click as a screen on top takes it ([`Pick::mouse`]), and whether it chose: a left click
+    /// on the row already selected does, so a touch screen needs two taps and a stray one never
+    /// chooses.
+    pub fn click_chooses(&mut self, m: MouseEvent, area: Rect) -> bool {
+        let before = self.sel;
+        self.mouse(m, area);
+        let list = geo(area, self).list;
+        matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
+            && list.contains((m.column, m.row).into())
+            && self.top + (m.row - list.y) as usize == before
+            && before < self.shown.len()
     }
 
     /// A click selects, the wheel scrolls the window. Neither chooses.

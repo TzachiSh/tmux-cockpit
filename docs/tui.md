@@ -4340,14 +4340,14 @@ the epic's task 5.
  4 saves
 ▎ 10m manual  9 panes   12 panes fewer  │ 1795964400000-manual.json · 10m ago
    1h manual  21 panes                  │ 2 sessions, 5 windows, 9 panes (3
-   2h manual  cannot be read            │     claude, 1 ssh)
+   2h manual  cannot be read            │   claude, 1 ssh)
    4h manual  21 panes                  │ 12 panes fewer than the save before
                                         │
                                         │ work:0.0  restore: shell in ~/src
                                         │ ops:0.0  fail: folder ~/gone is not
-                                        │     there (shell)
-                                        │ restore 2 of 4 panes, 1 already there
-                                        │     or running, 1 fail
+                                        │   there (shell)
+                                        │ restore 2 of 4 panes, 1 already
+                                        │   there or running, 1 fail
  ↵ restore   s save now   F1 keys   esc cancel
 ```
 
@@ -4355,17 +4355,21 @@ the epic's task 5.
   from the save before it: the panes, else the windows, else the sessions, or `same size`. A
   save that cannot be read says so and has no change.
 - **The preview is what ↵ would do.** It shows the save's name, age, counts and change, then
-  `layout plan`'s lines for it on the live server. A thread reads each save's plan once, since a
-  plan forks tmux and waits for the saves' lock; until then the preview says `reading what a
-  restore would do…`. With no tmux server running, the plan is against none, so every pane is
+  `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
+  turn, since a plan and a save both fork tmux and take the saves' lock: off the key thread, and
+  a save never waits on the screen's own plan. It reads each save's plan once, and of the plans
+  asked for while it was busy only the newest, so scrolling past a row reads none for it. Until
+  a plan is read the preview says `reading what a restore would do…`. With no tmux server running, the plan is against none, so every pane is
   one the restore makes, as it would be after `tm` starts the server. A plan the restore
   refuses shows its reason. When `last-restore.txt` was of this save, its report follows,
-  under `–– last restore, <age> ago ––`. Each line wraps to the preview's width, so a failed
+  under `–– last restore, <age> ago ––`; a report whose time cannot be read is a note in the
+  header. Each line wraps to the preview's width, its continued parts indented, so a failed
   pane's reason is never cut.
-- **Keys.** ↵, or a second click on the selected row, prints `restore <save>` (to
+- **Keys.** ↵, or a second click on the selected row (`Pick::click_chooses`, the sessions
+  picker's rule), prints `restore <save>` (to
   `$COCKPIT_ACTION`, the sessions picker's way, else stdout). `s` saves the layout now
   (`layout save`) and selects that save, its line in the header until the next key. ↑ ↓, `j`
-  `k`, ^N ^P move; esc, `q` and ^C cancel; F1 lists the keys.
+  `k`, ^N ^P, PgUp PgDn, Home End and the wheel move; esc, `q` and ^C cancel; F1 lists the keys.
 - **The warning.** `--resurrect continuum` or `--resurrect resurrect`, what
   `scripts/lib/resurrect.sh`'s `resurrect_state` found, puts a line under the prompt:
   `@continuum-restore is on: continuum restores first · set it off`, or `tmux-resurrect is

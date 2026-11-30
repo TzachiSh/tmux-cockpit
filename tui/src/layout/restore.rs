@@ -361,9 +361,10 @@ pub(super) fn report(dir: &Path) -> Result<Option<Report>, String> {
         .ok_or_else(|| format!("{shown} does not start with \"{REPORT_OF}\""))?;
     let ms = meta
         .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_millis() as u64);
+        .map_err(|e| format!("{shown}: its time cannot be read: {e}"))?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| format!("{shown}: its time is before 1970"))?
+        .as_millis() as u64;
     Ok(Some(Report {
         save: save.to_string(),
         body: body.to_string(),

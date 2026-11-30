@@ -3,12 +3,13 @@
 //! ↵ would do: the restore's plan on the live server, and the last restore's report when it was
 //! of that save. Like the sessions picker it prints one action line and the caller
 //! (`scripts/tm`) acts: `restore <save>`. `s` saves the layout now, in-process.
+use crate::data::plural;
 use crate::layout::{self, Listed, Report};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
 use crate::sessions::{Act, emit};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -18,6 +19,8 @@ use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
 
 const USAGE: &str = "cockpit-tui layouts [--resurrect continuum|resurrect]";
+/// Before each continued part of a wrapped preview line.
+const INDENT: &str = "  ";
 
 /// `--resurrect`: what `scripts/lib/resurrect.sh`'s `resurrect_state` found on the server, which
 /// the launcher passes on. The rule stays there; the screen only says it.
@@ -59,6 +62,8 @@ pub struct View {
     now: u64,
     /// Each save's plan once read: `layout plan`'s lines, or why there is none.
     plans: Vec<(String, Result<String, String>)>,
+    /// The plan asked for last and not answered yet.
+    pending: Option<String>,
     report: Option<Report>,
     warn: Option<String>,
     pub note: Option<String>,
@@ -72,10 +77,6 @@ fn rows(v: &[Listed]) -> Vec<pick::Row> {
             text: s.name.clone(),
         })
         .collect()
-}
-
-fn plural(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
 /// How save `new` differs from the save before it, `old`: its panes, else its windows, else its
@@ -118,6 +119,7 @@ impl View {
             saves,
             now,
             plans: Vec::new(),
+            pending: None,
             report: None,
             warn,
             note: None,
@@ -143,14 +145,23 @@ impl View {
         self.saves.iter().find(|s| s.name.as_bytes() == self.pick.rows[i].key)
     }
 
-    /// The selected save, while its plan has not been read: the caller reads it, off the key
-    /// thread, and hands it to [`View::set_plan`].
-    pub fn wants_plan(&self) -> Option<String> {
+    /// The selected save, once, when its plan is neither read nor being read: the caller reads
+    /// it off the key thread and hands it to [`View::set_plan`]. Only the newest asked is
+    /// pending, so the reader may skip the ones a person scrolled past.
+    pub fn plan_request(&mut self) -> Option<String> {
         let s = self.selected()?;
-        (s.counts.is_ok() && !self.plans.iter().any(|(n, _)| *n == s.name)).then(|| s.name.clone())
+        let read = self.plans.iter().any(|(n, _)| *n == s.name);
+        if s.counts.is_err() || read || self.pending.as_deref() == Some(s.name.as_str()) {
+            return None;
+        }
+        self.pending = Some(s.name.clone());
+        self.pending.clone()
     }
 
     pub fn set_plan(&mut self, name: &str, plan: Result<String, String>) {
+        if self.pending.as_deref() == Some(name) {
+            self.pending = None;
+        }
         self.plans.retain(|(n, _)| n != name);
         self.plans.push((name.to_string(), plan));
     }
@@ -205,14 +216,9 @@ impl View {
         if pick::too_small(area) || self.pick.help.is_some() {
             return Step::Continue;
         }
+        // the header's row decides where the list starts
         self.pick.header = self.header();
-        let before = self.pick.sel;
-        self.pick.mouse(m, area);
-        let list = pick::geo(area, &self.pick).list;
-        let hit = matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
-            && list.contains((m.column, m.row).into())
-            && self.pick.top + (m.row - list.y) as usize == before
-            && before < self.pick.shown.len();
+        let hit = self.pick.click_chooses(m, area);
         match self.selected() {
             Some(s) if hit => Self::restore(s),
             _ => Step::Continue,
@@ -255,12 +261,14 @@ impl View {
             let age = layout::age(self.now.saturating_sub(r.ms) / 1000);
             out.push_str(&format!("\n{d}{d} last restore, {age} ago {d}{d}\n{}", r.body, d = th.g.ndash));
         }
-        let w = width.saturating_sub(3).max(20);
+        // pick draws a preview line in its width less the border and a column of pad; every part
+        // is wrapped short of that by the continuation's indent, so none is cut
+        let w = width.saturating_sub(2 + INDENT.len()).max(20);
         let mut lines = Vec::new();
         for l in out.trim_end().lines() {
             let mut parts = wrap(l, w).into_iter();
             lines.extend(parts.next());
-            lines.extend(parts.map(|p| format!("    {p}")));
+            lines.extend(parts.map(|p| format!("{INDENT}{p}")));
         }
         lines.join("\n")
     }
@@ -281,7 +289,9 @@ impl View {
         vec![
             r("", "move"),
             r(&format!("{}  j k  ^N ^P", g.key_updown), "one row"),
-            r("click", "select a row; click it again to restore it"),
+            r("PgUp PgDn", "one page"),
+            r("Home End", "the newest / the oldest save"),
+            r("click  wheel", "select a row, click it again to restore it / scroll"),
             r("", "act"),
             r(g.key_enter, "restore the save, then go to its first session"),
             r("s", "save the layout now"),
@@ -363,37 +373,54 @@ pub fn main(args: &[String]) -> i32 {
         Ok(t) => t,
         Err(c) => return c,
     };
-    // A plan forks tmux and waits on the saves' lock, so it is read here and never on the key
-    // thread.
-    let (want, wanted) = mpsc::channel::<String>();
-    let (tx, rx) = mpsc::channel();
+    // A plan forks tmux and waits on the saves' lock, and so does a save. One thread does both,
+    // in turn: never the key thread, and a save never waits on the picker's own plan.
+    let (jobs, queued) = mpsc::channel::<Job>();
+    let (tx, rx) = mpsc::channel::<Done>();
     std::thread::spawn(move || {
-        for name in wanted {
-            let plan = layout::plan_text(&name);
-            if tx.send((name, plan)).is_err() {
-                return;
+        while let Ok(first) = queued.recv() {
+            let waiting: Vec<Job> = std::iter::once(first).chain(queued.try_iter()).collect();
+            for job in worth_doing(waiting) {
+                let done = match job {
+                    Job::Plan(name) => {
+                        let plan = layout::plan_text(&name);
+                        Done::Plan(name, plan)
+                    }
+                    Job::Save => Done::Saved(layout::save_now(), layout::listed()),
+                };
+                if tx.send(done).is_err() {
+                    return;
+                }
             }
         }
     });
-    let mut asked: Option<String> = None;
     let mut dirty = true;
     let step = loop {
         let area = pick::screen(&term);
         v.pick.clamp(area);
-        if let Some(name) = v.wants_plan()
-            && asked.as_deref() != Some(name.as_str())
-        {
-            let _ = want.send(name.clone());
-            asked = Some(name);
+        if let Some(name) = v.plan_request() {
+            let _ = jobs.send(Job::Plan(name));
         }
         if dirty && term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
             break Step::Cancel;
         }
         dirty = false;
-        for (name, plan) in rx.try_iter() {
-            v.set_plan(&name, plan);
-            asked = None;
+        for done in rx.try_iter() {
             dirty = true;
+            match done {
+                Done::Plan(name, plan) => v.set_plan(&name, plan),
+                Done::Saved(said, listed) => {
+                    let named = said.as_ref().ok().and_then(|l| saved_name(l));
+                    v.note = Some(match &said {
+                        Ok(line) => line.trim_end().to_string(),
+                        Err(why) => format!("{} {why}", th.g.error),
+                    });
+                    match listed {
+                        Ok((saves, now)) => v.reload(saves, now, area, named.as_deref()),
+                        Err(why) => v.note = Some(format!("{} {why}", th.g.error)),
+                    }
+                }
+            }
         }
         match event::poll(Duration::from_millis(100)) {
             Ok(false) => continue,
@@ -411,21 +438,13 @@ pub fn main(args: &[String]) -> i32 {
         match s {
             Step::Continue => {}
             Step::Save => {
-                let said = layout::save_now();
-                let named = said.as_ref().ok().and_then(|l| saved_name(l));
-                v.note = Some(match &said {
-                    Ok(line) => line.trim_end().to_string(),
-                    Err(why) => format!("{} {why}", th.g.error),
-                });
-                match layout::listed() {
-                    Ok((saves, now)) => v.reload(saves, now, area, named.as_deref()),
-                    Err(why) => v.note = Some(format!("{} {why}", th.g.error)),
-                }
+                v.note = Some("saving…".into());
+                let _ = jobs.send(Job::Save);
             }
             s => break s,
         }
     };
-    drop(want);
+    drop(jobs);
     drop(term);
     pick::restore_tty();
     match step {
@@ -440,6 +459,33 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
+/// What the layout thread does: read a save's plan, or save now.
+#[derive(Debug, PartialEq)]
+enum Job {
+    Plan(String),
+    Save,
+}
+
+/// What it did.
+enum Done {
+    Plan(String, Result<String, String>),
+    /// `layout save`'s line, and the saves after it.
+    Saved(Result<String, String>, Result<(Vec<Listed>, u64), String>),
+}
+
+/// Of the jobs waiting, those worth doing, in order: every save, and only the newest plan asked
+/// for, so scrolling past a row reads no plan for it.
+fn worth_doing(mut jobs: Vec<Job>) -> Vec<Job> {
+    let newest = jobs.iter().rposition(|j| matches!(j, Job::Plan(_)));
+    let mut i = 0;
+    jobs.retain(|j| {
+        let keep = !matches!(j, Job::Plan(_)) || Some(i) == newest;
+        i += 1;
+        keep
+    });
+    jobs
+}
+
 /// The save `layout save`'s line names: `saved <name>: …`, or `same as <name>`, which a note can
 /// follow (`; left out …`). A save's name is digits, letters, `-` and `.`.
 fn saved_name(line: &str) -> Option<String> {
@@ -452,7 +498,17 @@ fn saved_name(line: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::saved_name;
+    use super::{Job, saved_name, worth_doing};
+
+    /// Every save is made, and of the plans waiting only the newest is read.
+    #[test]
+    fn of_the_jobs_waiting_every_save_and_the_newest_plan() {
+        let p = |n: &str| Job::Plan(n.into());
+        assert_eq!(worth_doing(vec![p("a"), p("b"), Job::Save, p("c")]), vec![Job::Save, p("c")]);
+        assert_eq!(worth_doing(vec![p("a"), Job::Save, Job::Save]), vec![p("a"), Job::Save, Job::Save]);
+        assert_eq!(worth_doing(vec![Job::Save]), vec![Job::Save]);
+        assert_eq!(worth_doing(vec![]), vec![]);
+    }
 
     /// `s` selects the save it made, or the one it was the same as.
     #[test]

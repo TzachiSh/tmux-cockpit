@@ -1262,6 +1262,14 @@ mod tests {
         let r = last_report_in(&w).unwrap().unwrap();
         assert_eq!((r.save.as_str(), r.body.as_str()), ("1795951160000-manual.json", lines));
         assert!(r.ms > 0);
+        // a time that cannot be told is refused, not taken for 1970
+        let f = std::fs::File::options()
+            .append(true)
+            .open(w.dir().join("last-restore.txt"))
+            .unwrap();
+        f.set_modified(UNIX_EPOCH - Duration::from_secs(10)).unwrap();
+        let why = last_report_in(&w).unwrap_err();
+        assert!(why.ends_with("last-restore.txt: its time is before 1970"), "{why}");
         std::fs::write(w.dir().join("last-restore.txt"), "a stray line\n").unwrap();
         let why = last_report_in(&w).unwrap_err();
         assert!(why.ends_with("does not start with \"restore of \""), "{why}");

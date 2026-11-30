@@ -132,6 +132,11 @@ fn j_and_k_move_and_other_letters_type_nothing() {
     assert_eq!(selected(&v), NEWEST);
     assert_eq!(press(&mut v, k(KeyCode::Char('x'))), Step::Continue);
     assert_eq!((v.pick.query.as_str(), v.pick.shown.len()), ("", 4));
+    // ⌫ and ^U have no filter to edit: the selection stays where it is
+    press(&mut v, k(KeyCode::Down));
+    press(&mut v, k(KeyCode::Backspace));
+    press(&mut v, ctrl('u'));
+    assert_eq!(selected(&v), SECOND);
 }
 
 #[test]
@@ -168,16 +173,28 @@ fn a_click_selects_and_a_second_click_on_it_restores() {
 
 // --- the preview -----------------------------------------------------------------
 
+/// A plan is asked for once while it is read, and once read it is kept. Only the newest asked
+/// is pending, so an answer for another save leaves it pending.
 #[test]
 fn the_preview_asks_for_each_saves_plan_once() {
     let mut v = view();
-    assert_eq!(v.wants_plan().as_deref(), Some(NEWEST));
-    v.set_plan(NEWEST, Ok(PLAN.into()));
-    assert_eq!(v.wants_plan(), None);
+    assert_eq!(v.plan_request().as_deref(), Some(NEWEST));
+    assert_eq!(v.plan_request(), None);
     press(&mut v, k(KeyCode::Down));
-    assert_eq!(v.wants_plan().as_deref(), Some(SECOND));
+    assert_eq!(v.plan_request().as_deref(), Some(SECOND));
+    assert_eq!(v.plan_request(), None);
+    // NEWEST's answer comes after SECOND was asked: SECOND stays pending
+    v.set_plan(NEWEST, Ok(PLAN.into()));
+    assert_eq!(v.plan_request(), None);
     press(&mut v, k(KeyCode::Up));
-    assert_eq!(v.wants_plan(), None);
+    assert_eq!(v.plan_request(), None);
+    press(&mut v, k(KeyCode::Down));
+    assert_eq!(v.plan_request(), None);
+    v.set_plan(SECOND, Ok(PLAN.into()));
+    assert_eq!(v.plan_request(), None);
+    // an unreadable save has no plan to ask for
+    press(&mut v, k(KeyCode::Down));
+    assert_eq!(v.plan_request(), None);
 }
 
 #[test]
@@ -196,6 +213,19 @@ fn the_preview_is_the_plan_and_the_last_report_when_it_was_of_this_save() {
     assert!(p.ends_with("restored 8 of 9 panes, 0 already there or running, 1 failed"), "{p}");
     v.set_report(Some(report_of(SECOND)));
     assert!(!v.preview(&th, 60).contains("last restore"));
+}
+
+/// No preview line is cut as drawn, whatever its length: each part of a wrapped line, its
+/// indent included, fits the preview.
+#[test]
+fn no_preview_line_is_cut_as_drawn() {
+    for n in 1..90 {
+        let mut v = view();
+        let reason = format!("ops:0.0  fail: folder gone: /home/someone/{} (shell)\n", "x".repeat(n));
+        v.set_plan(NEWEST, Ok(format!("{reason}{reason}")));
+        let screen = draw_at(&mut v, 80, 40);
+        assert!(!screen.contains('…'), "a part of {n} was cut:\n{screen}");
+    }
 }
 
 /// A failed pane's reason is wrapped, never cut, in a narrow preview.
@@ -218,7 +248,7 @@ fn a_plan_that_was_refused_says_why_and_an_unreadable_save_says_so() {
     let mut v = view();
     v.set_plan(NEWEST, Err("the live read left out 1 pane whose row did not parse".into()));
     assert!(
-        v.preview(&th, 60)
+        v.preview(&th, 80)
             .contains("✕ the live read left out 1 pane whose row did not parse")
     );
     press(&mut v, k(KeyCode::Down));
