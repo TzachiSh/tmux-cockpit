@@ -1652,3 +1652,30 @@ fn the_explain_prompts_examples_follow_its_template() {
     let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
     assert!(failed.is_empty(), "failed: {failed:?}\npytest: {pytest:?}\nmenu: {menu:?}");
 }
+
+// ------------------------------------------- the <session> part reads no error (#1693)
+
+/// The `<session>` states the prompt's Input line lists name no error: the screen reading has none, and
+/// only the board's `<agent>` state says a turn failed.
+#[test]
+fn the_explain_prompts_session_states_name_no_error() {
+    let input = EXPLAIN.lines().find(|l| l.starts_with("Input:")).unwrap_or_default();
+    let between = |from: &str, to: &str| {
+        input
+            .split_once(from)
+            .and_then(|(_, rest)| rest.split_once(to))
+            .map_or("", |(part, _)| part)
+    };
+    let session = between("<session app=\"claude-code\" state=\"...\">", "possibly <agent");
+    let agent = between("possibly <agent", "possibly <changes>");
+    let checks = [
+        (
+            "the session list names working, waiting_choice, asking and ready",
+            ["working", "waiting_choice", "asking", "ready"].iter().all(|s| session.contains(s)),
+        ),
+        ("the session list names no error", !session.is_empty() && !session.contains("error")),
+        ("the agent list keeps error", agent.contains("error")),
+    ];
+    let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
+    assert!(failed.is_empty(), "failed: {failed:?}\nsession: {session:?}\nagent: {agent:?}");
+}

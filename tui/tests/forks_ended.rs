@@ -31,9 +31,9 @@ fn two_ticks_on_an_ended_row_fork_ps_once() {
         "@1",
     ]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
-    write_exec(
+    fake::stub_tmux(
         &dir.join("bin/tmux"),
-        &format!("#!/bin/sh\ncase \"$1\" in list-panes) cat {d}/rows ;; show-option) echo '|claude|' ;; esac\n"),
+        &format!("case \"$1\" in list-panes) cat {d}/rows ;; show-option) echo '|claude|' ;; esac\n"),
     );
     write_exec(&dir.join("bin/ps"), &format!("#!/bin/sh\necho 1 >> {d}/ps.n\necho '100 1 sleep'\n"));
     write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");
