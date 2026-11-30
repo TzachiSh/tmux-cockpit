@@ -1,8 +1,8 @@
 //! `cockpit-tui layout save|list|plan|restore` (#1691): the tmux layout as one JSON file per
 //! save, under `$XDG_STATE_HOME/tmux-cockpit/layouts`. A save keeps each session's windows and
 //! their layout, and each pane's folder, name and what it runs when that is Claude Code (its
-//! session id and account) or ssh (its argv); `plan` previews a restore of one, and `restore`
-//! makes what is missing (module `restore`). docs/tui.md, "Layout saves".
+//! session id, account and start folder) or ssh (its argv); `plan` previews a restore of one,
+//! and `restore` makes what is missing (module `restore`). docs/tui.md, "Layout saves".
 use crate::data::{LayoutPane, Runs};
 use crate::store::{Held, create_file, euid, hold, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ const USAGE: &str = "usage: cockpit-tui layout save
        cockpit-tui layout list
        cockpit-tui layout plan <save>|latest
        cockpit-tui layout restore <save>|latest";
-const SCHEMA: u64 = 2;
+const SCHEMA: u64 = 3;
 /// The saves kept when `@cockpit_layout_keep` is unset.
 const KEEP: usize = 50;
 /// The largest save read back. 100 windows come to under 100 KB.
@@ -290,12 +290,13 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 /// What a restore starts in the pane: Claude Code by its session id and account, ssh by its
 /// argv, `null` for a shell. An id that is no session id is kept as `null`: it would end up in
 /// a command line ([`crate::board::is_session_id`]). The account is its config dir, `""` for
-/// Claude Code's default and `null` when the hooks recorded none ([`LayoutPane::cfg`]).
+/// Claude Code's default and `null` when the hooks recorded none ([`LayoutPane::cfg`]). With
+/// them the folder the session started in, `null` when none was recorded.
 fn run_of(p: &LayoutPane) -> Value {
     match &p.runs {
         Runs::Claude => {
             let id = crate::board::is_session_id(&p.session_id).then_some(p.session_id.as_str());
-            json!({ "claude": { "session": id, "config": p.cfg } })
+            json!({ "claude": { "session": id, "config": p.cfg, "dir": p.resume_dir } })
         }
         Runs::Ssh(argv) => json!({ "ssh": { "argv": argv } }),
         Runs::Other => Value::Null,
@@ -669,6 +670,7 @@ mod tests {
             session_id: String::new(),
             cfg: None,
             role: String::new(),
+            resume_dir: None,
         }
     }
     pub(super) fn shell(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
@@ -682,6 +684,7 @@ mod tests {
             role: "api".into(),
             // its window was named by hand
             auto_name: false,
+            resume_dir: Some("/b0".into()),
             ..pane(s, w, p, cwd, Runs::Claude)
         }
     }
@@ -775,7 +778,7 @@ mod tests {
             ["schema_version", "saved_at_ms", "trigger", "server_start", "sessions"]
         );
         assert_eq!(v["server_start"], 1_795_900_000);
-        assert_eq!(v["schema_version"], 2);
+        assert_eq!(v["schema_version"], 3);
         assert_eq!(
             v["sessions"],
             json!([
@@ -784,7 +787,7 @@ mod tests {
                         { "index": 0, "cwd": "/a", "role": "", "run": null } ] },
                     { "index": 1, "name": "w1", "auto_name": false, "layout": "lay1", "panes": [
                         { "index": 0, "cwd": "/b", "role": "api",
-                          "run": { "claude": { "session": ID, "config": "/h/.claude-work" } } } ] } ] },
+                          "run": { "claude": { "session": ID, "config": "/h/.claude-work", "dir": "/b0" } } } ] } ] },
                 { "name": "t", "windows": [
                     { "index": 0, "name": "w0", "auto_name": true, "layout": "lay0", "panes": [
                         { "index": 0, "cwd": "/c", "role": "", "run": { "ssh": { "argv": ["ssh", "-p", "2222", "u@h"] } } } ] } ] }
@@ -840,9 +843,27 @@ mod tests {
             let v = read_save(&w.dir().join(names(&w).last().unwrap())).unwrap();
             v["sessions"][0]["windows"][1]["panes"][0]["run"].clone()
         };
-        assert_eq!(run("not-a-uuid", None), json!({ "claude": { "session": null, "config": null } }));
-        assert_eq!(run(ID, Some("")), json!({ "claude": { "session": ID, "config": "" } }));
-        assert_eq!(run(ID, Some("/h/.c2")), json!({ "claude": { "session": ID, "config": "/h/.c2" } }));
+        let rest = |session: Value, config: Value| json!({ "claude": { "session": session, "config": config, "dir": "/b0" } });
+        assert_eq!(run("not-a-uuid", None), rest(Value::Null, Value::Null));
+        assert_eq!(run(ID, Some("")), rest(json!(ID), json!("")));
+        assert_eq!(run(ID, Some("/h/.c2")), rest(json!(ID), json!("/h/.c2")));
+    }
+
+    /// #1691: a Claude pane keeps the folder its session started in, `null` for one never
+    /// recorded.
+    #[test]
+    fn a_claude_pane_keeps_its_start_folder() {
+        let t = Tmp::new("startfolder");
+        let w = Fake::new(&t.0);
+        let dir = |dir: Option<&str>| {
+            w.panes.borrow_mut().as_mut().unwrap()[1].resume_dir = dir.map(String::from);
+            w.tick(1);
+            go(&w, &["save"]).unwrap();
+            let v = read_save(&w.dir().join(names(&w).last().unwrap())).unwrap();
+            v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"]["dir"].clone()
+        };
+        assert_eq!(dir(Some("/s0")), json!("/s0"));
+        assert_eq!(dir(None), Value::Null);
     }
 
     /// A folder the read could not carry whole is `null`, never the spaced copy.
@@ -904,11 +925,11 @@ mod tests {
         let w = Fake::new(&t.0);
         std::fs::create_dir_all(w.dir()).unwrap();
         std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::write(w.dir().join("1795951100000-manual.json"), "{\"schema_version\": 9}").unwrap();
+        std::fs::write(w.dir().join("1795951100000-manual.json"), "{\"schema_version\": 2}").unwrap();
         let line = go(&w, &["save"]).unwrap();
         assert!(
             line.ends_with(&format!(
-                "(the newest save, 1795951100000-manual.json, cannot be read: schema_version 9 is not {SCHEMA})\n"
+                "(the newest save, 1795951100000-manual.json, cannot be read: schema_version 2 is not {SCHEMA})\n"
             )),
             "{line}"
         );
