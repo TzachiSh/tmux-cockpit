@@ -891,44 +891,46 @@ practice-rooms 16/20 and 20/20, and the tool-lending prompts failed 20/20 and
 judge.
 
 **The overlap check** (#710). A prompt line that paraphrases a held-out case
-leaks it: #702's example line "use the test database, not the live one" did,
-and its case was demoted. N-gram checks miss a paraphrase, so `--overlap` asks
-a judge model instead, haiku unless `--judge-model` says otherwise. It is
-opt-in and never part of the default run. The changed lines are the ones
-`git diff BASE -- tui/prompts` adds, the working tree against `--base`
-(`HEAD` by default), or with `--from OLD --to NEW` the lines of `NEW` that `OLD`
-lacks, which covers the override file; `--base` beside `--from` is refused. Each
-changed line goes to the judge with each `holdout: yes` case's request, from
-`tui/evals/panel/holdout-blind.txt` (`--only` narrows the cases). The cases
-file gives none, since a loud file refuses a held-out case (#861). An
-`explain.txt` edit is checked against the held-out Explain cases with
-`--overlap --cases evals/explain/holdout-blind.txt` and again with `--overlap
---cases evals/explain-changes/holdout-blind.txt`, since the check takes its
-cases as a run does, one file at a time. The judge
-answers yes when the line paraphrases the request's specific scenario and no
-when it only shares its topic. The judge sees the request only: a line that
-mirrors a held-out case's screen, repo, refs or earlier rounds (an error line,
-a path) is not judged. A flagged pair prints
-`FLAG<TAB>case id<TAB>line`; the case's text is never printed or logged, so
-whoever edits the prompt stays blind. Then an `overlap` record gives `flagged`,
-`pairs`, `lines`, `cases`, `cached`, `failed`, `usd`, `model` and `question`
-(the question's hash) as tab-separated `key=value` fields. The run exits 1 when
-a pair is flagged, or unchecked because its call failed (a `claude` that cannot
-start included), so a pre-commit step can gate on it; 2 when it cannot read its
-inputs (the cases, the files, the diff), and when there are changed lines but
-no held-out case to check them against, as after a typo in `--only`. A failed
-call's reason never carries the judge's answer, which may quote the request.
-Verdicts are cached in `overlap-cache.tsv` next to the ledger, keyed by the
-hashes of the line, the request and the question and by the model, so a rerun
-calls only for new pairs and a reworded question asks again; the cache holds no
-text. A run that made calls appends an `overlap` row to the ledger. Each call
-is hermetic and capped like the judge's. The question was worded twice, on that
-one leak against the demoted case's request. A first wording, which also
-answered no for a line fitting the request no better than many others, never
-flagged it in 3 calls. The shipped wording flagged it 3 of 3, flagged a line on
-the same topic 0 of 3 and a neutral line 0 of 1; the 10 haiku calls cost
-$0.0025. The leak is the only known positive and the question was tuned on it,
-so these counts are in-sample: no miss rate or false-flag rate is measured yet.
+leaks it: #702's example line "use the test database, not the live one" did, and
+its case was demoted. N-gram checks miss a paraphrase, so `--overlap` asks a
+judge model instead, haiku unless `--judge-model` says otherwise. It is opt-in
+and never part of the default run. The changed lines are the ones `git diff BASE
+-- tui/prompts` adds, the working tree against `--base` (`HEAD` by default), or
+with `--from OLD --to NEW` the lines of `NEW` that `OLD` lacks, which covers the
+override file; `--base` beside `--from` is refused. Each changed line goes to
+the judge with each `holdout: yes` case, from
+`tui/evals/panel/holdout-blind.txt` (`--only` narrows the cases). The cases file
+gives none, since a loud file refuses a held-out case (#861). An `explain.txt`
+edit is checked against the held-out Explain cases with `--overlap --cases
+evals/explain/holdout-blind.txt` and again with `--overlap --cases
+evals/explain-changes/holdout-blind.txt`, since the check takes its cases as a
+run does, one file at a time. The judge reads every text section the case gives
+the panel, each in its own tag: `screen`, `repo`, `conversation`, `refs`, the
+agent's `doing` and `asked`, `changes` and `request`. The grading keys and the
+agent's state and model describe no scenario and stay out. It answers yes when
+the line restates the case's concrete situation (the same error, command, file,
+value or choice, in other names or words too), and no when the line describes
+another situation of the same kind, shares only the topic, or shares only the
+form of the question. A flagged pair prints `FLAG<TAB>case id<TAB>line`; the
+case's text is never printed or logged, so whoever edits the prompt stays blind.
+Then an `overlap` record gives `flagged`, `pairs`, `lines`, `cases`, `cached`,
+`failed`, `usd`, `model` and `question` (the question's hash) as tab-separated
+`key=value` fields. The run exits 1 when a pair is flagged, or unchecked because
+its call failed (a `claude` that cannot start included), so a pre-commit step
+can gate on it; 2 when it cannot read its inputs (the cases, the files, the
+diff), and when there are changed lines but no held-out case to check them
+against, as after a typo in `--only`. A failed call's reason never carries the
+judge's answer, which may quote the case. Verdicts are cached in
+`overlap-cache.tsv` next to the ledger, keyed by the hashes of the line, the
+case's text and the question and by the model, so a rerun calls only for new
+pairs, and a reworded question or a change to any section asks again; the cache
+holds no text. A run that made calls appends an `overlap` row to the ledger.
+Each call is hermetic and capped like the judge's. The first question saw the
+request alone and was tuned on the #702 leak, the only known positive. On
+Explain cases, whose request is a bare question, it flagged 32 of 738 pairs for
+18 control lines whose made-up scenarios match no held-out case, against 16 of
+the 29 Explain cases and 4 of the 12 explain-changes cases, and it could not
+judge a line that copies a case's screen (#935).
 
 **The panel's cache.** `claude -p` reads its system prompt from a file, so each
 distinct prompt is written once to
