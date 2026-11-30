@@ -744,9 +744,10 @@ before then writes none.
 question instead of the rubric: which of the W8 template's sections the
 situation calls for. It reads the panel call's user prompt as it was sent and the
 answer's lead lines only, so the sections the answer chose cannot steer it. It is
-asked about `status`, `flow`, `options` and `prompt`, and about `changes` only
-when the case sent a `--- changes` list with items; with none, that section is
-not due, and the lead is due on every answer. Each section's rule is its own
+asked about `status`, `flow`, `changes`, `options` and `prompt` on every answer.
+With no `--- changes` list, or an empty one, it is still asked about `changes`:
+that section's template line asks for the list's items, so its own rule says it
+is not due. The lead is due on every answer. Each section's rule is its own
 numbered line of the template in `tui/prompts/explain.txt`, found by how the line
 starts (its heading in quotes, `The flow` or `The <prompt>`), so the judge keeps
 no copy of it. It reads that file as the panel does, so an override in
