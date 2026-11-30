@@ -123,15 +123,142 @@ fn pane_answer(pane: &str, said: &str) -> Option<String> {
     (id == pane).then(|| session.to_string())
 }
 
+/// What [`World::server_up`] says when no tmux server runs.
+const NO_SERVER: &str = "no tmux server running";
+
 /// What a `list-sessions` that answered `said` tells of the server: up, none, or what tmux said.
 fn up(said: Result<String, String>) -> Result<(), String> {
     use crate::data::UNREACHABLE;
     match said {
         Ok(_) => Ok(()),
-        Err(said) if crate::data::no_server(&said) => Err("no tmux server running".into()),
+        Err(said) if crate::data::no_server(&said) => Err(NO_SERVER.into()),
         Err(said) if said.starts_with(UNREACHABLE) => Err(said),
         Err(said) => Err(format!("{UNREACHABLE}: {said}")),
     }
+}
+
+/// A tmux server with nothing on it, for the picker's plan when no server runs (#1691 task 5): no
+/// pane, and no conversation running. A restore then makes every pane, as it does once `tm`
+/// has started the server. The rest is the world it wraps.
+struct Serverless<'a>(&'a dyn World);
+
+impl World for Serverless<'_> {
+    fn var(&self, name: &str) -> Option<String> {
+        self.0.var(name)
+    }
+    fn tmux(&self, args: &[&str]) -> Result<String, String> {
+        self.0.tmux(args)
+    }
+    fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
+        Ok((Vec::new(), 0))
+    }
+    fn now(&self) -> SystemTime {
+        self.0.now()
+    }
+    fn running(&self, _id: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn server_up(&self) -> Result<(), String> {
+        Ok(())
+    }
+    fn write(&self, args: &[&str]) -> Result<String, String> {
+        self.0.write(args)
+    }
+    fn readonly(&self) -> bool {
+        self.0.readonly()
+    }
+    fn claude(&self) -> String {
+        self.0.claude()
+    }
+    fn pane_session(&self, _pane: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn sleep(&self, d: Duration) {
+        self.0.sleep(d);
+    }
+    fn progress(&self, line: &str) {
+        self.0.progress(line);
+    }
+}
+
+/// One save as `layout list` and the picker list it (#1691 task 5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub name: String,
+    pub trigger: String,
+    /// When it was made, in ms since the epoch.
+    pub ms: u64,
+    /// Its sessions, windows, panes, Claude panes and ssh panes; `Err` says why it cannot be
+    /// read.
+    pub counts: Result<[usize; 5], String>,
+}
+
+pub use restore::Report;
+
+/// The saves, newest first, and the time now in ms: what the picker lists.
+pub fn listed() -> Result<(Vec<Listed>, u64), String> {
+    listed_in(&Os)
+}
+
+/// What the picker's preview shows for save `name`: `layout plan`'s lines for it on the live
+/// server, or with no server running, against none.
+pub fn plan_text(name: &str) -> Result<String, String> {
+    plan_text_in(&Os, name)
+}
+
+/// The picker's `s`: `layout save`'s line, `saved …` or `same as …`.
+pub fn save_now() -> Result<String, String> {
+    save(&Os)
+}
+
+/// The last restore's report, `None` when no restore kept one.
+pub fn last_report() -> Result<Option<Report>, String> {
+    last_report_in(&Os)
+}
+
+/// A save's counts as `layout list` says them.
+pub fn summary_of(n: &[usize; 5]) -> String {
+    let [s, w, p, c, h] = n;
+    format!("{s} sessions, {w} windows, {p} panes ({c} claude, {h} ssh)")
+}
+
+/// Every save, newest first, and the time now in ms. Under the folder's shared lock, as a save
+/// writes and prunes under its own.
+fn listed_in(w: &dyn World) -> Result<(Vec<Listed>, u64), String> {
+    let dir = dir(w)?;
+    if !present_dir(&dir, euid())? {
+        return Ok((Vec::new(), now_ms(w)?));
+    }
+    let _held = lock(&dir, libc::LOCK_SH)?;
+    let now = now_ms(w)?;
+    let mut out = Vec::new();
+    for name in saves(&dir)?.iter().rev() {
+        let Some((ms, trigger)) = save_name(name) else { continue };
+        let counts = read_save(&dir.join(name)).map(|v| counts(&v["sessions"]));
+        out.push(Listed {
+            name: name.clone(),
+            trigger: trigger.to_string(),
+            ms,
+            counts,
+        });
+    }
+    Ok((out, now))
+}
+
+fn plan_text_in(w: &dyn World, name: &str) -> Result<String, String> {
+    let plan = match w.server_up() {
+        Err(why) if why == NO_SERVER => restore::plan(&Serverless(w), name)?,
+        _ => restore::plan(w, name)?,
+    };
+    Ok(restore::plan_lines(&plan))
+}
+
+fn last_report_in(w: &dyn World) -> Result<Option<Report>, String> {
+    let dir = dir(w)?;
+    if !present_dir(&dir, euid())? {
+        return Ok(None);
+    }
+    restore::report(&dir)
 }
 
 #[derive(Debug, PartialEq)]
@@ -325,8 +452,7 @@ fn counts(sessions: &Value) -> [usize; 5] {
 }
 
 fn summary(sessions: &Value) -> String {
-    let [s, w, p, c, h] = counts(sessions);
-    format!("{s} sessions, {w} windows, {p} panes ({c} claude, {h} ssh)")
+    summary_of(&counts(sessions))
 }
 
 fn now_ms(w: &dyn World) -> Result<u64, String> {
@@ -428,22 +554,17 @@ fn pinned(names: &[String], start: u64) -> Option<(&str, u64, &str)> {
 /// One line per save, newest first: its name, trigger, age and what it holds. Nothing when
 /// there is no save yet.
 fn list(w: &dyn World) -> Result<String, String> {
-    let dir = dir(w)?;
-    if !present_dir(&dir, euid())? {
-        return Ok(String::new());
-    }
-    let _held = lock(&dir, libc::LOCK_SH)?;
-    let now = now_ms(w)?;
-    let mut out = String::new();
-    for name in saves(&dir)?.iter().rev() {
-        let Some((ms, trigger)) = save_name(name) else { continue };
-        let what = match read_save(&dir.join(name)) {
-            Ok(v) => summary(&v["sessions"]),
-            Err(why) => format!("cannot be read: {why}"),
-        };
-        out.push_str(&list_line(name, ms, trigger, &what, now));
-    }
-    Ok(out)
+    let (saves, now) = listed_in(w)?;
+    Ok(saves
+        .iter()
+        .map(|l| {
+            let what = match &l.counts {
+                Ok(n) => summary_of(n),
+                Err(why) => format!("cannot be read: {why}"),
+            };
+            list_line(&l.name, l.ms, &l.trigger, &what, now)
+        })
+        .collect())
 }
 
 /// `layout pinned`: list's line for the save a prune keeps ([`pinned`]), which tmux-cockpit's
@@ -473,8 +594,8 @@ fn list_line(name: &str, ms: u64, trigger: &str, what: &str, now: u64) -> String
     format!("{name}\t{trigger}\t{}\t{what}\n", age(now.saturating_sub(ms) / 1000))
 }
 
-/// `42s`, `5m`, `3h`, `2d`: the largest unit.
-fn age(secs: u64) -> String {
+/// `42s`, `5m`, `3h`, `2d`: the largest unit. A save's age, in `layout list` and the picker.
+pub fn age(secs: u64) -> String {
     match secs {
         s if s < 60 => format!("{s}s"),
         s if s < 3600 => format!("{}m", s / 60),
@@ -1080,6 +1201,70 @@ mod tests {
         assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused(why)));
         *w.server.borrow_mut() = None;
         assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused("tmux is not reachable".into())));
+    }
+
+    /// The picker's list (#1691 task 5) is the read `layout list` prints: newest first, each
+    /// save's counts, or why it cannot be read.
+    #[test]
+    fn listed_is_each_save_newest_first_with_its_counts_or_why_not() {
+        let t = Tmp::new("listed");
+        let w = Fake::new(&t.0);
+        assert_eq!(listed_in(&w).unwrap().0, Vec::<Listed>::new());
+        go(&w, &["save"]).unwrap();
+        w.tick(300);
+        std::fs::write(w.dir().join("1795951400000-manual.json"), "{").unwrap();
+        let (saves, now) = listed_in(&w).unwrap();
+        assert_eq!(now, 1_795_951_460_000);
+        assert_eq!(saves.len(), 2);
+        assert_eq!(saves[0].name, "1795951400000-manual.json");
+        assert!(saves[0].counts.as_ref().unwrap_err().starts_with("not JSON: "), "{saves:?}");
+        let first = Listed {
+            name: "1795951160000-manual.json".into(),
+            trigger: "manual".into(),
+            ms: 1_795_951_160_000,
+            counts: Ok([2, 3, 3, 1, 1]),
+        };
+        assert_eq!(saves[1], first);
+        assert_eq!(summary_of(&[2, 3, 3, 1, 1]), "2 sessions, 3 windows, 3 panes (1 claude, 1 ssh)");
+    }
+
+    /// The preview is `layout plan`'s lines. With no server running it plans against none, the
+    /// same as an empty server; a tmux that cannot be reached is refused, as the plan is.
+    #[test]
+    fn the_preview_is_the_plan_and_with_no_server_the_plan_against_none() {
+        let t = Tmp::new("serverless");
+        let w = Fake::new(&t.0);
+        go(&w, &["save"]).unwrap();
+        assert_eq!(plan_text_in(&w, "latest").unwrap(), go(&w, &["plan", "latest"]).unwrap());
+        *w.panes.borrow_mut() = Some(Vec::new());
+        let empty = plan_text_in(&w, "latest").unwrap();
+        assert!(empty.contains(", 0 already there or running, "), "{empty}");
+        // with no server nothing runs: a running read that answered would not be believed
+        *w.up.borrow_mut() = Err(NO_SERVER.into());
+        *w.panes.borrow_mut() = None;
+        *w.running.borrow_mut() = vec![(ID.into(), "%9".into())];
+        assert_eq!(plan_text_in(&w, "latest"), Ok(empty));
+        let far = format!("{}: no route", crate::data::UNREACHABLE);
+        *w.up.borrow_mut() = Err(far.clone());
+        assert_eq!(plan_text_in(&w, "latest"), Err(far));
+    }
+
+    /// The last restore's report, as the restore keeps it: the save it was of, and its lines.
+    #[test]
+    fn the_last_report_names_its_save_and_its_lines() {
+        let t = Tmp::new("report");
+        let w = Fake::new(&t.0);
+        assert_eq!(last_report_in(&w), Ok(None));
+        private(&w);
+        assert_eq!(last_report_in(&w), Ok(None));
+        let lines = "s:0.0  restored: shell in /a\nrestored 1 of 1 panes, 0 already there or running, 0 failed\n";
+        restore::keep(&w.dir(), "1795951160000-manual.json", lines).unwrap();
+        let r = last_report_in(&w).unwrap().unwrap();
+        assert_eq!((r.save.as_str(), r.body.as_str()), ("1795951160000-manual.json", lines));
+        assert!(r.ms > 0);
+        std::fs::write(w.dir().join("last-restore.txt"), "a stray line\n").unwrap();
+        let why = last_report_in(&w).unwrap_err();
+        assert!(why.ends_with("does not start with \"restore of \""), "{why}");
     }
 
     #[test]

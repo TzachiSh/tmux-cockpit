@@ -75,6 +75,9 @@ pub struct Pick {
     pub entry: Option<String>,
     /// The list's share of the width when a preview sits beside it.
     pub list_pct: u16,
+    /// Whether printable keys type a filter. A picker whose letters are commands sets it off: its
+    /// prompt row then draws no cursor, and letters, ⌫ and ^U reach no query.
+    pub filter: bool,
 }
 
 /// Characters that reorder what is drawn: the direction marks and the bidi
@@ -253,6 +256,7 @@ impl Pick {
             help_len: help_rows_for(&Glyphs::unicode(), o.copy).len(),
             entry: None,
             list_pct: 40,
+            filter: true,
         }
     }
 
@@ -343,16 +347,16 @@ impl Pick {
             }
             KeyCode::Home => self.sel = 0,
             KeyCode::End => self.sel = last,
-            KeyCode::Backspace => {
+            KeyCode::Backspace if self.filter => {
                 self.query.pop();
                 self.requery(area);
             }
-            KeyCode::Char('u') if ctrl => {
+            KeyCode::Char('u') if ctrl && self.filter => {
                 self.query.clear();
                 self.requery(area);
             }
             // Shift is how a capital arrives; Ctrl and Alt make a chord, not a letter
-            KeyCode::Char(c) if k.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
+            KeyCode::Char(c) if self.filter && k.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
                 self.query.push(c);
                 self.requery(area);
             }
@@ -548,9 +552,14 @@ fn prompt_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
     let [left, right] = Layout::horizontal([Constraint::Min(0), Constraint::Length(count.width() as u16 + 1)]).areas(r);
     let prompt = th.g.trunc(&p.prompt, (left.width as usize / 2).max(1));
     let room = (left.width as usize).saturating_sub(prompt.width() + 4);
-    let mut spans = vec![Span::raw(" "), Span::styled(format!("{prompt}>"), accent), Span::raw(" ")];
-    spans.push(Span::styled(th.g.trunc_left(p.entry.as_deref().unwrap_or(&p.query), room), value));
-    spans.push(Span::styled(th.g.cursor, accent));
+    let mut spans = vec![Span::raw(" ")];
+    if p.filter {
+        spans.extend([Span::styled(format!("{prompt}>"), accent), Span::raw(" ")]);
+        spans.push(Span::styled(th.g.trunc_left(p.entry.as_deref().unwrap_or(&p.query), room), value));
+        spans.push(Span::styled(th.g.cursor, accent));
+    } else {
+        spans.push(Span::styled(prompt, accent));
+    }
     f.render_widget(Paragraph::new(Line::from(spans)), left);
     f.render_widget(Paragraph::new(Span::styled(count, value)), right);
 }

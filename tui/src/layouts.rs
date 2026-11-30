@@ -1,0 +1,472 @@
+//! `cockpit-tui layouts`: the layout saves picker (#1691 task 5). Rows are saves, newest first;
+//! the screen is pick.rs's, with no filter, since its letters are commands. The preview is what
+//! ↵ would do: the restore's plan on the live server, and the last restore's report when it was
+//! of that save. Like the sessions picker it prints one action line and the caller
+//! (`scripts/tm`) acts: `restore <save>`. `s` saves the layout now, in-process.
+use crate::layout::{self, Listed, Report};
+use crate::panel::view::wrap;
+use crate::pick::{self, Look, Pick};
+use crate::sessions::{Act, emit};
+use crate::theme::{Glyphs, Theme};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::Frame;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use std::sync::mpsc;
+use std::time::Duration;
+use unicode_width::UnicodeWidthStr;
+
+const USAGE: &str = "cockpit-tui layouts [--resurrect continuum|resurrect]";
+
+/// `--resurrect`: what `scripts/lib/resurrect.sh`'s `resurrect_state` found on the server, which
+/// the launcher passes on. The rule stays there; the screen only says it.
+pub struct Args {
+    pub resurrect: Option<String>,
+}
+
+pub fn parse_args(args: &[String]) -> Result<Args, String> {
+    let mut a = Args { resurrect: None };
+    let mut it = args.iter();
+    while let Some(x) = it.next() {
+        match x.as_str() {
+            "--resurrect" => {
+                let v = it.next().ok_or("--resurrect needs continuum or resurrect")?;
+                if v != "continuum" && v != "resurrect" {
+                    return Err(format!("--resurrect wants continuum or resurrect, not {v}"));
+                }
+                a.resurrect = Some(v.clone());
+            }
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(a)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Step {
+    Continue,
+    /// `restore <save>`
+    Act(Act),
+    /// `s`: the caller saves, then [`View::reload`]s.
+    Save,
+    Cancel,
+}
+
+pub struct View {
+    pub pick: Pick,
+    pub saves: Vec<Listed>,
+    now: u64,
+    /// Each save's plan once read: `layout plan`'s lines, or why there is none.
+    plans: Vec<(String, Result<String, String>)>,
+    report: Option<Report>,
+    warn: Option<String>,
+    pub note: Option<String>,
+    g: Glyphs,
+}
+
+fn rows(v: &[Listed]) -> Vec<pick::Row> {
+    v.iter()
+        .map(|s| pick::Row {
+            key: s.name.clone().into_bytes(),
+            text: s.name.clone(),
+        })
+        .collect()
+}
+
+fn plural(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
+/// How save `new` differs from the save before it, `old`: its panes, else its windows, else its
+/// sessions, or `same size`. Nothing when either cannot be read, or there is none before it.
+pub fn change(new: &Result<[usize; 5], String>, old: Option<&Result<[usize; 5], String>>) -> String {
+    let (Ok(n), Some(Ok(o))) = (new, old) else { return String::new() };
+    for (i, one) in [(2, "pane"), (1, "window"), (0, "session")] {
+        let (a, b) = (n[i], o[i]);
+        if a != b {
+            let word = if a < b { "fewer" } else { "more" };
+            return format!("{} {word}", plural(a.abs_diff(b), one));
+        }
+    }
+    "same size".into()
+}
+
+impl View {
+    pub fn new(saves: Vec<Listed>, now: u64, a: &Args, g: Glyphs) -> Self {
+        let mut pick = Pick::new(
+            rows(&saves),
+            &pick::Opts {
+                prompt: "layout saves".into(),
+                header: String::new(),
+                preview: None,
+                copy: false,
+            },
+            Some(String::new()),
+        );
+        pick.filter = false;
+        pick.list_pct = 50;
+        let warn = a.resurrect.as_deref().map(|r| {
+            let w = g.warn;
+            match r {
+                "continuum" => format!("{w} @continuum-restore is on: continuum restores first {} set it off", g.dot),
+                _ => format!("{w} tmux-resurrect is loaded: restore with it or with this, not both"),
+            }
+        });
+        Self {
+            pick,
+            saves,
+            now,
+            plans: Vec::new(),
+            report: None,
+            warn,
+            note: None,
+            g,
+        }
+    }
+
+    /// The saves again, after `s`: the save named `select` is selected, else the row that was.
+    pub fn reload(&mut self, saves: Vec<Listed>, now: u64, area: Rect, select: Option<&str>) {
+        self.saves = saves;
+        self.now = now;
+        self.pick.set_rows(rows(&self.saves), area);
+        if let Some(name) = select
+            && let Some(i) = self.pick.shown.iter().position(|&r| self.pick.rows[r].key == name.as_bytes())
+        {
+            self.pick.sel = i;
+        }
+        self.pick.clamp(area);
+    }
+
+    pub fn selected(&self) -> Option<&Listed> {
+        let &i = self.pick.shown.get(self.pick.sel)?;
+        self.saves.iter().find(|s| s.name.as_bytes() == self.pick.rows[i].key)
+    }
+
+    /// The selected save, while its plan has not been read: the caller reads it, off the key
+    /// thread, and hands it to [`View::set_plan`].
+    pub fn wants_plan(&self) -> Option<String> {
+        let s = self.selected()?;
+        (s.counts.is_ok() && !self.plans.iter().any(|(n, _)| *n == s.name)).then(|| s.name.clone())
+    }
+
+    pub fn set_plan(&mut self, name: &str, plan: Result<String, String>) {
+        self.plans.retain(|(n, _)| n != name);
+        self.plans.push((name.to_string(), plan));
+    }
+
+    pub fn set_report(&mut self, r: Option<Report>) {
+        self.report = r;
+    }
+
+    fn before(&self, name: &str) -> Option<&Listed> {
+        let i = self.saves.iter().position(|s| s.name == name)?;
+        self.saves.get(i + 1)
+    }
+
+    fn restore(s: &Listed) -> Step {
+        Step::Act(Act {
+            line: format!("restore {}", s.name),
+            text: None,
+            expect: None,
+        })
+    }
+
+    pub fn key(&mut self, k: KeyEvent, area: Rect) -> Step {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        if ctrl && k.code == KeyCode::Char('c') {
+            return Step::Cancel;
+        }
+        if pick::too_small(area) || self.pick.help.is_some() {
+            return match self.pick.key(k, area) {
+                pick::Outcome::Cancel => Step::Cancel,
+                _ => Step::Continue,
+            };
+        }
+        self.note = None;
+        let plain = k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+        let k = match k.code {
+            KeyCode::Enter => return self.selected().map_or(Step::Continue, Self::restore),
+            KeyCode::Char('s') if plain => return Step::Save,
+            KeyCode::Char('q') if plain => return Step::Cancel,
+            KeyCode::Char('j') if plain => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
+            KeyCode::Char('k') if plain => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
+            _ => k,
+        };
+        match self.pick.key(k, area) {
+            pick::Outcome::Cancel => Step::Cancel,
+            _ => Step::Continue,
+        }
+    }
+
+    /// A click selects; a click on the row already selected restores it, so a stray tap never
+    /// does.
+    pub fn mouse(&mut self, m: MouseEvent, area: Rect) -> Step {
+        if pick::too_small(area) || self.pick.help.is_some() {
+            return Step::Continue;
+        }
+        self.pick.header = self.header();
+        let before = self.pick.sel;
+        self.pick.mouse(m, area);
+        let list = pick::geo(area, &self.pick).list;
+        let hit = matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
+            && list.contains((m.column, m.row).into())
+            && self.pick.top + (m.row - list.y) as usize == before
+            && before < self.pick.shown.len();
+        match self.selected() {
+            Some(s) if hit => Self::restore(s),
+            _ => Step::Continue,
+        }
+    }
+
+    /// The line under the prompt: a note, else the warning, else the count.
+    pub fn header(&self) -> String {
+        self.note
+            .clone()
+            .or_else(|| self.warn.clone())
+            .unwrap_or_else(|| plural(self.saves.len(), "save"))
+    }
+
+    /// What ↵ would do: the save, what it holds and how it differs from the one before, its
+    /// restore's plan, and the last restore's report when it was of this save. Each line is
+    /// wrapped to `width`, so a failed pane's reason is never cut.
+    pub fn preview(&self, th: &Theme, width: usize) -> String {
+        let Some(s) = self.selected() else { return String::new() };
+        let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
+        let mut out = format!("{} {} {age} ago\n", s.name, th.g.dot);
+        out.push_str(&match &s.counts {
+            Ok(n) => layout::summary_of(n),
+            Err(why) => format!("cannot be read: {why}"),
+        });
+        out.push('\n');
+        let ch = change(&s.counts, self.before(&s.name).map(|b| &b.counts));
+        if !ch.is_empty() {
+            out.push_str(&format!("{ch} than the save before\n"));
+        }
+        if s.counts.is_ok() {
+            out.push('\n');
+            match self.plans.iter().find(|(n, _)| *n == s.name).map(|(_, p)| p) {
+                None => out.push_str("reading what a restore would do…\n"),
+                Some(Ok(plan)) => out.push_str(plan),
+                Some(Err(why)) => out.push_str(&format!("{} {why}\n", th.g.error)),
+            }
+        }
+        if let Some(r) = self.report.as_ref().filter(|r| r.save == s.name) {
+            let age = layout::age(self.now.saturating_sub(r.ms) / 1000);
+            out.push_str(&format!("\n{d}{d} last restore, {age} ago {d}{d}\n{}", r.body, d = th.g.ndash));
+        }
+        let w = width.saturating_sub(3).max(20);
+        let mut lines = Vec::new();
+        for l in out.trim_end().lines() {
+            let mut parts = wrap(l, w).into_iter();
+            lines.extend(parts.next());
+            lines.extend(parts.map(|p| format!("    {p}")));
+        }
+        lines.join("\n")
+    }
+
+    fn hints(&self) -> Vec<(String, String)> {
+        let h = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let mut v = Vec::new();
+        if !self.saves.is_empty() {
+            v.push(h(self.g.key_enter, "restore"));
+        }
+        v.extend([h("s", "save now"), h("F1", "keys"), h("esc", "cancel")]);
+        v
+    }
+
+    pub fn help(&self) -> Vec<(String, String)> {
+        let r = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let g = &self.g;
+        vec![
+            r("", "move"),
+            r(&format!("{}  j k  ^N ^P", g.key_updown), "one row"),
+            r("click", "select a row; click it again to restore it"),
+            r("", "act"),
+            r(g.key_enter, "restore the save, then go to its first session"),
+            r("s", "save the layout now"),
+            r("", "leave"),
+            r("esc  q  ^C", "cancel, print nothing"),
+            r("F1", "this help"),
+        ]
+    }
+
+    fn line(&self, r: &pick::Row, sel: bool, w: usize, th: &Theme) -> Line<'static> {
+        let Some(i) = self.saves.iter().position(|s| s.name.as_bytes() == r.key) else {
+            return Line::default();
+        };
+        let s = &self.saves[i];
+        let (value, meta, accent) = (Style::new().fg(th.value), Style::new().fg(th.meta), Style::new().fg(th.accent));
+        let age = layout::age(self.now.saturating_sub(s.ms) / 1000);
+        let lead = format!(" {age:>3} {:<7}", s.trigger);
+        let (what, ch) = match &s.counts {
+            Ok(n) => (plural(n[2], "pane"), change(&s.counts, self.saves.get(i + 1).map(|b| &b.counts))),
+            Err(_) => ("cannot be read".to_string(), String::new()),
+        };
+        let room = w.saturating_sub(1 + lead.width() + 1);
+        let what = th.g.trunc(&what, room.max(1));
+        let ch = th.g.trunc(&ch, room.saturating_sub(what.width() + 2));
+        let pad = room.saturating_sub(what.width() + ch.width());
+        let what_style = if sel { value.add_modifier(Modifier::BOLD) } else { value };
+        Line::from(vec![
+            if sel { Span::styled(th.g.active, accent) } else { Span::raw(" ") },
+            Span::styled(lead, meta),
+            Span::raw(" "),
+            Span::styled(what, what_style),
+            Span::raw(" ".repeat(pad)),
+            Span::styled(ch, meta),
+        ])
+    }
+}
+
+/// Syncs what depends on the selection, then draws.
+pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
+    v.pick.header = v.header();
+    let pw = pick::geo(area, &v.pick).preview.map_or(0, |r| r.width as usize);
+    v.pick.preview = Some(v.preview(th, pw));
+    let row = |r: &pick::Row, sel: bool, w: usize| v.line(r, sel, w, th);
+    let look = Look {
+        title: Some("layouts"),
+        hints: Some(v.hints()),
+        help: Some(v.help()),
+        row: Some(&row),
+        empty: Some(format!("no saves yet {} s saves the layout now", th.g.dot)),
+    };
+    pick::render_with(f, area, &v.pick, th, &look);
+}
+
+/// Exit 0 with an action written, 1 for a cancel (nothing written), 2 for a bad argument, no
+/// terminal or saves that cannot be listed, 3 when the action could not be written.
+pub fn main(args: &[String]) -> i32 {
+    let a = match parse_args(args) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("cockpit-tui: layouts: {e}\n{USAGE}");
+            return 2;
+        }
+    };
+    let file = std::env::var("COCKPIT_ACTION").ok().filter(|f| !f.is_empty());
+    let (saves, now) = match layout::listed() {
+        Ok(l) => l,
+        Err(why) => {
+            eprintln!("cockpit-tui: layouts: {why}");
+            return 2;
+        }
+    };
+    let th = Theme::load();
+    let mut v = View::new(saves, now, &a, th.g);
+    match layout::last_report() {
+        Ok(r) => v.set_report(r),
+        Err(why) => v.note = Some(format!("{} the last report: {why}", th.g.error)),
+    }
+    let mut term = match pick::open_screen("layouts") {
+        Ok(t) => t,
+        Err(c) => return c,
+    };
+    // A plan forks tmux and waits on the saves' lock, so it is read here and never on the key
+    // thread.
+    let (want, wanted) = mpsc::channel::<String>();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for name in wanted {
+            let plan = layout::plan_text(&name);
+            if tx.send((name, plan)).is_err() {
+                return;
+            }
+        }
+    });
+    let mut asked: Option<String> = None;
+    let mut dirty = true;
+    let step = loop {
+        let area = pick::screen(&term);
+        v.pick.clamp(area);
+        if let Some(name) = v.wants_plan()
+            && asked.as_deref() != Some(name.as_str())
+        {
+            let _ = want.send(name.clone());
+            asked = Some(name);
+        }
+        if dirty && term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
+            break Step::Cancel;
+        }
+        dirty = false;
+        for (name, plan) in rx.try_iter() {
+            v.set_plan(&name, plan);
+            asked = None;
+            dirty = true;
+        }
+        match event::poll(Duration::from_millis(100)) {
+            Ok(false) => continue,
+            Err(_) => break Step::Cancel,
+            Ok(true) => {}
+        }
+        dirty = true;
+        let s = match event::read() {
+            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => v.key(k, area),
+            Ok(Event::Mouse(m)) => v.mouse(m, area),
+            Ok(_) => Step::Continue,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Step::Continue,
+            Err(_) => Step::Cancel,
+        };
+        match s {
+            Step::Continue => {}
+            Step::Save => {
+                let said = layout::save_now();
+                let named = said.as_ref().ok().and_then(|l| saved_name(l));
+                v.note = Some(match &said {
+                    Ok(line) => line.trim_end().to_string(),
+                    Err(why) => format!("{} {why}", th.g.error),
+                });
+                match layout::listed() {
+                    Ok((saves, now)) => v.reload(saves, now, area, named.as_deref()),
+                    Err(why) => v.note = Some(format!("{} {why}", th.g.error)),
+                }
+            }
+            s => break s,
+        }
+    };
+    drop(want);
+    drop(term);
+    pick::restore_tty();
+    match step {
+        Step::Act(act) => match emit(&act, file.as_deref()) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("cockpit-tui: layouts: cannot write the action: {e}");
+                3
+            }
+        },
+        _ => 1,
+    }
+}
+
+/// The save `layout save`'s line names: `saved <name>: …`, or `same as <name>`, which a note can
+/// follow (`; left out …`). A save's name is digits, letters, `-` and `.`.
+fn saved_name(line: &str) -> Option<String> {
+    let rest = line.strip_prefix("saved ").or_else(|| line.strip_prefix("same as "))?;
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '.'))
+        .unwrap_or(rest.len());
+    Some(rest[..end].to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::saved_name;
+
+    /// `s` selects the save it made, or the one it was the same as.
+    #[test]
+    fn the_save_a_save_line_names() {
+        let n = "1795964990000-manual.json";
+        assert_eq!(
+            saved_name(&format!("saved {n}: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n")).as_deref(),
+            Some(n)
+        );
+        assert_eq!(saved_name(&format!("same as {n}\n")).as_deref(), Some(n));
+        assert_eq!(
+            saved_name(&format!("same as {n}; left out 1 pane whose row did not parse\n")).as_deref(),
+            Some(n)
+        );
+        assert_eq!(saved_name("tmux has no pane to save"), None);
+    }
+}

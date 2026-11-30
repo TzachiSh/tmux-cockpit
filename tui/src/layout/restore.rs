@@ -324,11 +324,51 @@ fn pass_on(w: &dyn super::World, p: &Plan, file: &str) -> Result<Option<String>,
 /// save's name never matches it ([`super::saves`]).
 const REPORT: &str = "last-restore.txt";
 
-fn keep(dir: &Path, save: &str, report: &str) -> Result<(), String> {
-    let body = format!("restore of {save}\n{report}");
+/// The first line's words, before the save's name.
+const REPORT_OF: &str = "restore of ";
+
+pub(super) fn keep(dir: &Path, save: &str, report: &str) -> Result<(), String> {
+    let body = format!("{REPORT_OF}{save}\n{report}");
     let tmp = dir.join(format!(".{REPORT}.new"));
     crate::store::replace_file(dir, &tmp, &dir.join(REPORT), body.as_bytes())
         .map_err(|(path, e)| format!("{}: {e}", crate::store::shown(&path)))
+}
+
+/// The last restore's report as [`keep`] left it: the save it was of, its lines, and when it was
+/// kept.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Report {
+    pub save: String,
+    pub body: String,
+    /// When it was kept, in ms since the epoch.
+    pub ms: u64,
+}
+
+/// The report in `dir`, `None` when no restore kept one. A report is a small file: read as a
+/// save is ([`crate::board::read_small`]), never through a link.
+pub(super) fn report(dir: &Path) -> Result<Option<Report>, String> {
+    let path = dir.join(REPORT);
+    let shown = crate::store::shown(&path);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{shown}: {e}")),
+        Ok(m) => m,
+    };
+    let text = crate::board::read_small(&path, super::SAVE_MAX).map_err(|why| format!("{shown}: {why}"))?;
+    let (first, body) = text.split_once('\n').unwrap_or((&text, ""));
+    let save = first
+        .strip_prefix(REPORT_OF)
+        .ok_or_else(|| format!("{shown} does not start with \"{REPORT_OF}\""))?;
+    let ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_millis() as u64);
+    Ok(Some(Report {
+        save: save.to_string(),
+        body: body.to_string(),
+        ms,
+    }))
 }
 
 /// How long a restore waits for a Claude pane's SessionStart before it starts the next one.
