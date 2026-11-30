@@ -181,8 +181,7 @@ fn with_no_server_the_save_is_refused_and_writes_no_save() {
 }
 
 /// Without the agent list a claude with no @panestate would be saved as a shell, so a tmux that
-/// lists the panes but fails the list's read refuses the save. A stub, matched on `$*`: a flag
-/// before the command moves nothing.
+/// lists the panes but fails the list's read refuses the save.
 #[test]
 fn with_the_agent_list_unread_the_save_is_refused() {
     let Some(r) = Rig::start("noglob") else {
@@ -190,9 +189,9 @@ fn with_the_agent_list_unread_the_save_is_refused() {
         return;
     };
     let stub = r.dir.join("tmux-stub");
-    fake::write_exec(
+    fake::stub_tmux(
         &stub,
-        "#!/bin/sh\ncase \"$*\" in *list-panes*) echo row ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
+        "case \"$*\" in *list-panes*) echo row ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "save"])
