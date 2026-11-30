@@ -414,3 +414,15 @@ fn accounts_start_refuses_a_claude_path_that_holds_an_equals_sign() {
     assert!(code == Some(1) && out.contains("\"/o=p/zz-claude\" holds ="), "{code:?} {out}");
     assert!(!f.0.join("new-window").exists(), "no window opens");
 }
+
+#[test]
+fn accounts_start_refuses_a_claude_path_that_starts_with_a_dash() {
+    let f = fixture("acct-start-dash");
+    let mut env = start_rig(&f);
+    // env -u, and a script's interpreter, would read it as an option and run no claude
+    env.retain(|(k, _)| *k != "COCKPIT_CLAUDE");
+    env.push(("COCKPIT_CLAUDE", "-zz/claude".into()));
+    let (code, out) = accounts_on(&["start", "p1", "%5"], &env);
+    assert!(code == Some(1) && out.contains("\"-zz/claude\" starts with -"), "{code:?} {out}");
+    assert!(!f.0.join("new-window").exists(), "no window opens");
+}

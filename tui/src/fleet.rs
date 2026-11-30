@@ -195,8 +195,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// [`account_lines`] says it. `accounts menu %N <client>` shows those lines as a menu on the
 /// client, and `accounts start <name> %N` opens the account's window (#1724). Exit 1, the reason on
 /// stderr, when the option lists no account, is refused or cannot be read, when there is no state
-/// folder, when the claude path holds `=`, or when tmux refuses the menu or the window, and 2 for
-/// any other arguments.
+/// folder, when the claude path holds `=` or starts with `-`, or when tmux refuses the menu or the
+/// window, and 2 for any other arguments.
 pub fn accounts_main(args: &[String]) -> i32 {
     let ok_client = |c: &str| !c.is_empty() && !c.chars().any(char::is_control);
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
