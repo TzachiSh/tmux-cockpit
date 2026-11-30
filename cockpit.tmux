@@ -413,10 +413,13 @@ $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
 # display-menu expands the row once and run-shell again, after tmux parsed it, so the path is
 # never parsed as a command (#1071). -b: tmux answers the menu only once it is closed. These
 # arguments are always valid, so an exit 2 is a board without the menu, which says so.
-tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")"
+# The message waits in @cockpit_tui_stale, read as a format as the load hint is: ## keeps
+# run-shell from putting it in the shell's text.
+tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")" \; \
+    set-option -g @cockpit_tui_stale "tmux-cockpit: ${TUI_STALE_MSG//#/##}"
 [ -z "$ak" ] || ckey start "$ak" run-shell -b "#{@cockpit_tui_cmd} accounts menu '#{pane_id}' \
 '#{client_name}' || [ \$? != 2 ] || tmux display-message -c '#{client_name}' -d 0 \
-$(shq "$(fesc "tmux-cockpit: $TUI_STALE_MSG")")" || ak=""
+'##{@cockpit_tui_stale}'" || ak=""
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
 # also answers the scripts' hook ABI, one `hook --abi` (#1620).
