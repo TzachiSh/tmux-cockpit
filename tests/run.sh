@@ -16610,8 +16610,10 @@ unset -f rn
 
 echo "== make tui-version: a cargo-release patch bump by default (#1747) =="
 # The release bump (docs/releasing.md): cargo-release's version step. Each row runs the target
-# on its own copy of the Makefile and tui/ (target/ and evals/ left out), set to 0.8.0 and
-# committed in a repo of its own, since cargo-release reads the repo's state. Its cargo reads
+# on its own copy of the Makefile, .gitignore and tui/ (target/ and evals/ left out), set to
+# 0.8.0 and committed in a repo of its own, since cargo-release reads the repo's state. Its
+# .gitignore keeps tui/target/ out of git's status, as in the real repo: cargo 1.97 and newer
+# write .rustc_info.json and CACHEDIR.TAG there during the bump (#1754's CI). Its cargo reads
 # crates offline, as the suite stays off the network: .github/actions/cargo-release fetched them
 # on CI. The suite's HOME is its own, so cargo runs only with CARGO_HOME and RUSTUP_HOME named:
 # with neither, rustup would look for its toolchains under that HOME.
@@ -16639,7 +16641,7 @@ tv_in() {
 }
 tv_copy() {                   # <copy>: a fresh copy at 0.8.0 in $TV/<copy>, in one commit
     local c="$TV/$1"
-    mkdir -p "$c/tui" && cp "$DIR/Makefile" "$c/" || return 1
+    mkdir -p "$c/tui" && cp "$DIR/Makefile" "$DIR/.gitignore" "$c/" || return 1
     tar -C "$DIR/tui" --exclude=./target --exclude=./evals -cf - . | tar -C "$c/tui" -xf - ||
         return 1
     sed -i '0,/^version = /s/^version = .*/version = "0.8.0"/' "$c/tui/Cargo.toml" || return 1
