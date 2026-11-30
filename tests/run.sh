@@ -16547,16 +16547,18 @@ is "and leaves no marker" "" "$(tf_mark)"
 unset -f tf tf_release tf_ver tf_mark
 fi
 
-echo "== release-notes.sh: a release lists the PRs since the cockpit-tui tag before it =="
+echo "== release-notes.sh: a release lists the PRs since the final cockpit-tui tag before it =="
 # .github/release-notes.sh in a fixture repo, with a gh stub first on PATH: "release view"
 # prints $RN/body, "api" prints $RN/notes, "release edit" keeps its notes file as $RN/edited.
 # Every argv goes to $RN/ghlog. other-v9 sits between v0.2.0 and v0.3.0: only a cockpit-tui
-# tag starts the range.
+# tag starts the range. An rc's tag never does (#1747), so an rc and its final both list every
+# PR since the final before them.
 RN="$(mktmpd)/r n"; mkdir -p "$RN/repo" "$RN/bin"
 (
   export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
   cd "$RN/repo" && git init -q -b main . && git commit -q --allow-empty -m root || exit 1
-  for t in cockpit-tui-v0.1.0 cockpit-tui-v0.2.0 other-v9 cockpit-tui-v0.3.0; do
+  for t in cockpit-tui-v0.1.0-rc.1 cockpit-tui-v0.1.0 cockpit-tui-v0.2.0 other-v9 \
+           cockpit-tui-v0.3.0 cockpit-tui-v0.3.1-rc.1 cockpit-tui-v0.3.1-rc.2 cockpit-tui-v0.3.1; do
       git commit -q --allow-empty -m "$t" && git tag -a "$t" -m "$t" || exit 1
   done
 ) >/dev/null 2>&1
@@ -16596,17 +16598,28 @@ is "a body that already holds notes is left alone" \
    "$rnrc|$rnout|$([ -e "$RN/edited" ] && echo present || echo absent)"
 is "and gh is asked for the body alone" \
    "release view cockpit-tui-v0.3.0 --json body --jq .body" "$(cat "$RN/ghlog")"
-# The first cockpit-tui tag has none before it: an error, and gh is never asked.
+# The first final has only its own rc before it: an error, and gh is never asked.
 : > "$RN/ghlog"
 rnout=$(rn cockpit-tui-v0.1.0); rnrc=$?
 case "$rnrc|$rnout" in
-    "1|"*"release-notes: no cockpit-tui tag before cockpit-tui-v0.1.0") \
-        ok "the first cockpit-tui tag exits 1 and says it has none before it" ;;
-    *) bad "the first cockpit-tui tag exits 1 and says it has none before it" \
-            "1|... release-notes: no cockpit-tui tag before cockpit-tui-v0.1.0" "$rnrc|$rnout" ;;
+    "1|"*"release-notes: no final cockpit-tui tag before cockpit-tui-v0.1.0") \
+        ok "the first final, with only its rc before it, exits 1: no final before it" ;;
+    *) bad "the first final, with only its rc before it, exits 1: no final before it" \
+            "1|... release-notes: no final cockpit-tui tag before cockpit-tui-v0.1.0" \
+            "$rnrc|$rnout" ;;
 esac
 is "and gh is never asked" "" "$(cat "$RN/ghlog")"
+# rc.2 starts at v0.3.0 past rc.1, and the final v0.3.1 past both its rcs.
+for rn_t in cockpit-tui-v0.3.1-rc.2 cockpit-tui-v0.3.1; do
+    printf '## Download\n' > "$RN/body"; : > "$RN/ghlog"
+    rnout=$(rn "$rn_t"); rnrc=$?
+    rn_want="0|release-notes: $rn_t lists the changes since cockpit-tui-v0.3.0"
+    is "$rn_t: the notes start at the final before it, past every rc" \
+       "$rn_want|previous_tag_name=cockpit-tui-v0.3.0" \
+       "$rnrc|$rnout|$(grep -o 'previous_tag_name=[^ ]*' "$RN/ghlog")"
+done
 unset -f rn
+unset rn_t rn_want
 
 echo "== make tui-version: a cargo-release patch bump by default (#1747) =="
 # The release bump (docs/releasing.md): cargo-release's version step. Each row runs the target

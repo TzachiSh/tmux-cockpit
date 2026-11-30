@@ -40,10 +40,10 @@ background: tmux starting, `prefix R`, and tpm's update key `prefix U`, which
 reloads the config after updating. Otherwise run `scripts/tui-fetch` yourself,
 or build it with `make tui`.
 
-Each release lists the PRs merged since the release before it: a job after
-dist's own (`.github/workflows/release-notes.yml`) writes GitHub's generated
-notes above the download table. `.github/release-notes.sh <tag>` does it by
-hand for an older release.
+Each release, an rc too, lists the PRs merged since the final release before
+it: a job after dist's own (`.github/workflows/release-notes.yml`) writes
+GitHub's generated notes above the download table.
+`.github/release-notes.sh <tag>` does it by hand for an older release.
 
 Releases carry a Linux x86_64 asset only. On macOS
 and Linux aarch64, tui-fetch finds no asset for the platform and builds from
