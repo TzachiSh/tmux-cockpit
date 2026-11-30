@@ -771,11 +771,13 @@ share that held it then and the share that held it when it was not, then
 the template's order. Calls with no verdict are counted on a `sections errors`
 line, and each distinct reason follows once on a `sections error` line with how
 many calls it stopped. No reason quotes the answer or the case. When an answer
-names a section the call was not asked about, the reason names that section, and
-any other name reads as `a name that is not a section`. Those calls are in no
-rate. The cost joins the run's judge ledger row, and a run whose every
-judge call, rubric, due or quality, gave no verdict exits with 1. It is a
-measure: `pass` stays the keyword checks'.
+names a section the call was not asked about, the reason names that section. A
+section's own heading written for its name, such as `What changed` for
+`changes`, reads as `changes: its heading, not its name`, and any other name as
+`a name that is not a section`. Those calls are in no rate. The cost joins the
+run's judge ledger row, and a run whose every judge call, rubric, due or
+quality, gave no verdict exits with 1. It is a measure: `pass` stays the keyword
+checks'.
 
 **The quality judge** (#935 W8). With `--judge`, each Explain answer also goes to
 a second question: for each section it holds, whether that section holds what

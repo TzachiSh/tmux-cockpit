@@ -16696,6 +16696,52 @@ unset -f tv_ver tv_in tv_copy tv_run
 unset TV TV_SUM TV_PIN tv_want
 fi
 
+echo "== cockpit-tui versions: an rc sorts below its release (semver_ge, #1747) =="
+# vnum drops a pre-release, so 0.8.2-rc.1 graded as 0.8.2: an rc board met the floor of the
+# release it precedes, and stayed "already current" when that release was due. semver_ge
+# orders cockpit-tui versions by SemVer (https://semver.org/#spec-item-11). tmux keeps vnum_ge.
+sv_ge() { ( . "$DIR/scripts/lib/vnum.sh" && semver_ge "$1" "$2" ) && echo yes || echo no; }
+for sv_r in "0.8.2-rc.1 0.8.2 no:an rc is below its release" \
+            "0.8.2 0.8.2-rc.1 yes:a release meets its own rc" \
+            "0.8.3-rc.1 0.8.2 yes:the core decides first" \
+            "0.8.2-rc.1 0.8.2-rc.1 yes:a version meets itself" \
+            "0.8.2-rc.2 0.8.2-rc.10 no:numbers go by value" \
+            "0.8.2-alpha.1 0.8.2-rc.1 no:words go in ASCII order" \
+            "0.8.2-1 0.8.2-rc no:a number is below a word" \
+            "0.8.2-rc 0.8.2-rc.1 no:a run that starts the other is below it"; do
+    read -r sv_h sv_w sv_want <<< "${sv_r%%:*}"
+    is "semver_ge $sv_h $sv_w: ${sv_r#*:}" "$sv_want" "$(sv_ge "$sv_h" "$sv_w")"
+done
+# The floor's own rc, against the real TUI_MIN, so a later floor keeps these rows. The board is
+# a stand-in that prints its version; tmux a stub answering @cockpit_tui_version.
+SV=$(mktmpd); mkdir -p "$SV/bin" "$SV/none" "$SV/pin"
+SV_MIN=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+sv_board() { printf '#!/bin/sh\necho "cockpit-tui %s"\n' "$1" > "$SV/bin/cockpit-tui"
+             chmod +x "$SV/bin/cockpit-tui"; }
+printf '#!/bin/sh\nexit 0\n' > "$SV/none/tmux"
+printf '#!/bin/sh\necho cockpit-tui-v%s-rc.1\n' "$SV_MIN" > "$SV/pin/tmux"
+chmod +x "$SV/none/tmux" "$SV/pin/tmux"
+sv_fetch() {                  # <tmux stub folder> -> "<exit>|<what tui-fetch said>"
+    local out rc
+    out=$(PATH="$SV/$1:$PATH" COCKPIT_TUI_BIN="$SV/bin/cockpit-tui" COCKPIT_TUI_OFFLINE=1 \
+        "$DIR/scripts/tui-fetch" 2>&1); rc=$?
+    printf '%s|%s' "$rc" "$out"
+}
+sv_board "$SV_MIN-rc.1"
+is "tui_check: a board at the floor's rc is older than TUI_MIN (exit 2)" "$SV_MIN-rc.1 rc=2" \
+    "$(COCKPIT_TUI_BIN="$SV/bin/cockpit-tui" bash -c \
+        '. "$1/scripts/lib/tui.sh" && tui_check; echo "rc=$?"' _ "$DIR" | paste -sd' ')"
+is "tui-fetch, unpinned: a board at the floor's rc is not current, so the release is due" \
+    "0|tui-fetch: skip: COCKPIT_TUI_OFFLINE is set, nothing fetched or built" "$(sv_fetch none)"
+sv_want="1|tui-fetch: @cockpit_tui_version pins cockpit-tui-v$SV_MIN-rc.1, below the required"
+is "tui-fetch: a pin on the floor's rc is below TUI_MIN, and refused" \
+    "$sv_want $SV_MIN: unset it, or pin cockpit-tui-v$SV_MIN or newer" "$(sv_fetch pin)"
+sv_board "$SV_MIN"
+is "and a board at the floor itself is already current, in the same rig" \
+    "0|tui-fetch: cockpit-tui $SV_MIN already current" "$(sv_fetch none)"
+unset -f sv_ge sv_board sv_fetch
+unset SV SV_MIN sv_r sv_h sv_w sv_want
+
 echo "== tui-fetch: an inherited GIT_DIR or GIT_COMMON_DIR never names the repo gh asks (#522) =="
 # The background fetch inherits tmux's environment, where a dotfiles setup's GIT_DIR
 # makes the plugin's `remote get-url origin` read another repo's origin, and gh then
