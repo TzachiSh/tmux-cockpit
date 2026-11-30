@@ -4169,9 +4169,11 @@ s:4.0  fail: folder gone: /c (ssh -p 2222 u@h)
 u:1.0  already there
 u:1.1  already there, no claude 2d3e4f50 in it
 t:3.0  restore: shell in /a
+t:4.0  restore: shell in /a
 s:4    fails: no pane to restore
 t:3    add at 4: index 3 held by "build"
-restore 3 of 7 panes, 3 already there or running, 1 fail
+t:4    add at 5: index 4 held by "logs", a window of this save
+restore 4 of 8 panes, 3 already there or running, 1 fail
 ```
 
 - **A session** matches by its name. Into a live server a restore only adds: a window that is
@@ -4180,7 +4182,8 @@ restore 3 of 7 panes, 3 already there or running, 1 fail
   outlives its Claude Code, so only a pane that runs one counts.
 - **A window named by hand** (`auto_name` false) matches the live window of that name in its
   session, wherever its index is now; not live, it is added at its saved index, or at the
-  first free one above when another window holds it. **A window tmux names** matches the live
+  first free one above when another window holds it. The note names the holder, and adds `, a
+  window of this save` when it is one this restore adds. **A window tmux names** matches the live
   window at its index, never one this restore adds. A live window matches one saved window at
   most, a name first.
 - **Each pane of an added window** is checked, and the first check that fails names why it is

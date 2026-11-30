@@ -557,11 +557,8 @@ fn lines(p: &Plan, done: bool) -> String {
             }
             if let Some(by) = held_by {
                 let add = word("add", "added");
-                let ours = if by.added {
-                    word(", which this restore adds", ", which this restore added")
-                } else {
-                    ""
-                };
+                // whether this restore makes the holder is not known yet when its index is taken
+                let ours = if by.added { ", a window of this save" } else { "" };
                 let (i, name) = (w.saved_index, &by.name);
                 notes.push_str(&format!("{at}    {add} at {index}: index {i} held by {name:?}{ours}\n"));
             }
@@ -1178,15 +1175,27 @@ mod tests {
 
     /// An index held by a window this restore adds itself is said so: no live window holds it.
     #[test]
-    fn a_window_held_by_one_this_restore_adds_says_so() {
-        let (_t, w, _r) = rig("heldadd", &[]);
+    fn a_window_held_by_one_of_this_save_says_so() {
+        let (_t, w, r) = rig("heldadd", &[]);
+        let a = format!("{r}/a");
         *w.panes.borrow_mut() = Some(vec![live("s", 3, "build", false)]);
-        put(&w, json!([{ "name": "s", "windows": [win(3, "api", false), win(4, "zsh", true)] }]));
+        put(
+            &w,
+            json!([{ "name": "s", "windows": [
+                { "index": 3, "name": "api", "auto_name": false, "layout": LAY2, "panes": [pane_json(0, Some(&a), "", Value::Null)] },
+                { "index": 4, "name": "zsh", "auto_name": true, "layout": LAY2, "panes": [pane_json(0, Some(&a), "", Value::Null)] } ] }]),
+        );
         let lines = go(&w, &["plan", "latest"]).unwrap();
         assert!(lines.contains("s:3    add at 4: index 3 held by \"build\"\n"), "{lines}");
         assert!(
-            lines.contains("s:4    add at 5: index 4 held by \"api\", which this restore adds\n"),
+            lines.contains("s:4    add at 5: index 4 held by \"api\", a window of this save\n"),
             "{lines}"
+        );
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert!(report.contains("s:3    added at 4: index 3 held by \"build\"\n"), "{report}");
+        assert!(
+            report.contains("s:4    added at 5: index 4 held by \"api\", a window of this save\n"),
+            "{report}"
         );
     }
 
