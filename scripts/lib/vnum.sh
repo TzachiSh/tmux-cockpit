@@ -44,9 +44,9 @@ semver_ge() {                 # semver_ge <have> <want>
     [ -n "$wp" ] || return 1
     local IFS=.
     # shellcheck disable=SC2206  # the split on the dots is the point
-    local -a H=($hp) V=($wp)
-    for ((i = 0; i < ${#H[@]} && i < ${#V[@]}; i++)); do
-        x=${H[i]} y=${V[i]}
+    local -a hids=($hp) wids=($wp)
+    for ((i = 0; i < ${#hids[@]} && i < ${#wids[@]}; i++)); do
+        x=${hids[i]} y=${wids[i]}
         [ "$x" = "$y" ] && continue
         case $x in *[!0-9]*) xn=0 ;; *) xn=1 ;; esac
         case $y in *[!0-9]*) yn=0 ;; *) yn=1 ;; esac
@@ -54,5 +54,5 @@ semver_ge() {                 # semver_ge <have> <want>
         if [ "$xn" != "$yn" ]; then [ "$yn" = 1 ]; return; fi
         [[ $x > $y ]]; return
     done
-    [ "${#H[@]}" -ge "${#V[@]}" ]
+    [ "${#hids[@]}" -ge "${#wids[@]}" ]
 }
