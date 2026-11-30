@@ -967,6 +967,27 @@ neither, with no pair unchecked. With the case still on stdin, it cost $0.0017
 to $0.0057 a pair, against haiku's $0.0001 to $0.0003, so the overlap judge
 runs on sonnet (#935).
 
+With the schema answer and the case in a memfd system prompt (#1784, #1792), the
+sonnet judge was measured again. The 18 control lines drew 0 flags in 522 pairs
+against the Explain cases, 0 in 216 against the explain-changes cases and 2 in
+810 against the panel's held-out cases (exact 95% interval 0.03% to 0.89%), both
+on control line 15. That is 2 of 1548 pairs in all (0.02% to 0.47%), with no
+pair unchecked. The bar set before the run, at most 1 flag in the panel's 810
+pairs, is missed. An independent reader graded both flagged pairs as topic-only,
+sharing no specific with the case, so both are false positives. The calls cost
+$0.0043 to $0.0045 a pair on the held-out cases, $0.0044 on average, so a
+re-judge of 2050 pairs costs about $9. The 6 made-up mirrors were flagged 6 of 6
+in each of three more runs, with none of the 66 other pairs flagged. A blind
+set, written by a lane that never saw the judge's question (#1799), drew 24 of
+24 flags on lines written to prime a model for their own case (85.8% to 100%), 0
+of 24 on hard negatives against their own case (0% to 14.2%) and 0 of 528
+against the other cases (0% to 0.7%)
+(https://github.com/TzachiSh/tmux-cockpit/issues/1799#issuecomment-7293871948).
+The #702 leak line, one short generic rule, is the exception: across three
+judging paths it was flagged in 1 of 5, 0 of 5 and 0 of 5 runs, against 2 of 2
+in the first sonnet probe. The judge catches that paraphrase about 1 time in 5
+or less, so a run with no flag does not prove that no line leaks.
+
 **The panel's cache.** `claude -p` reads its system prompt from a file, so each
 distinct prompt is written once to
 `${XDG_CACHE_HOME:-$HOME/.cache}/tmux-cockpit/panel/prompts/<hash>.txt`, mode
