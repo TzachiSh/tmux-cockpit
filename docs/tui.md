@@ -2439,9 +2439,9 @@ panel with the reason in a warn note.
 - #301: `data::Pane` gains `ended: bool`, appended last: `@panestate` is set
   but no process in the pane is an agent (`agentish` on the command and the
   process tree, the test the fleet read already made). It is never set while
-  `@cockpit_agents_glob` is empty, as a live `claude` cannot be told from a
-  shell then. `data::ended(raw, live, glob_known)` is new. Nothing is written
-  to tmux for it; `--json` and `--rows` do not carry it.
+  `@cockpit_agents_glob` is empty or unread, as a live `claude` cannot be told
+  from a shell then. `data::ended(raw, live, glob_known)` is new. Nothing is
+  written to tmux for it; `--json` and `--rows` do not carry it.
 - An ended row draws dimmed (name and text in the dim role plus `DIM`, off the
   selection band), `◌` (ascii `~`) for its glyph and `ended` for its text, never
   `▲`. It is out of "needs you", the hot band, a fold's kept rows, `u`, the
@@ -2451,7 +2451,10 @@ panel with the reason in a warn note.
   view believes `@panestate` only on a pane whose command is an agent.
 - The fleet read evaluates `agentish` for every row now, not only for rows
   with no `@panestate`, so the first fetch on a thread also reads
-  `@cockpit_agents_glob` (one `show-option`, once per thread).
+  `@cockpit_agents_glob` (one `show-option`, once per thread once tmux answers
+  it). A read that fails keeps nothing: the log says so once, and the next row
+  or fetch reads again. A row reads the list once, and while it is unread the
+  row keeps no tree verdict and is not ended.
 - A pane with `@panestate` whose command is no agent is looked up in the
   process tree, which is one `ps -axww` for the fetch. Every ended row is such a
   pane, so the verdict is kept per (pane id, `#{pane_pid}`, command) for

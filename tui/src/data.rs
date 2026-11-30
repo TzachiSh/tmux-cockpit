@@ -387,8 +387,8 @@ fn line_option(name: &str, default: u8) -> Option<u8> {
 }
 
 thread_local! {
-    /// #1602: `@cockpit_warn_5h`, 10 unset, and `@cockpit_warn_7d`, 3 unset, read once per thread
-    /// as `@cockpit_agents_glob` is, at the first reading the fetch parses.
+    /// #1602: `@cockpit_warn_5h`, 10 unset, and `@cockpit_warn_7d`, 3 unset, read once per thread,
+    /// at the first reading the fetch parses.
     static LINES: Lines = Lines {
         five: line_option("@cockpit_warn_5h", 10),
         week: line_option("@cockpit_warn_7d", 3),
@@ -1070,13 +1070,38 @@ pub fn panes_named(name: &str) -> Option<Vec<String>> {
 }
 
 thread_local! {
-    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy.
-    /// Empty (plugin not loaded) leaves @panestate as the only test.
-    static AGENT_GLOB: String = tmux(&["show-option", "-gqv", "@cockpit_agents_glob"]).unwrap_or_default().trim().to_string();
+    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy, kept once a
+    /// read answered. Empty (plugin not loaded) leaves @panestate as the only test.
+    static AGENT_GLOB: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// whether a failed read of it was logged: a tmux that stays away logs one line, not one
+    /// per row
+    static GLOB_UNREAD_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The agent list, handed to `look`: read once per thread; `None` while tmux does not answer
+/// the read, which keeps nothing, so the next call reads again. A read that failed is no empty
+/// list: a board started while tmux did not answer would name no agent by its command for its
+/// whole run. The first failure is logged.
+fn with_agent_glob<T>(look: impl FnOnce(Option<&str>) -> T) -> T {
+    AGENT_GLOB.with(|g| {
+        if g.borrow().is_none() {
+            match tmux(&["show-option", "-gqv", "@cockpit_agents_glob"]) {
+                Some(read) => *g.borrow_mut() = Some(read.trim().to_string()),
+                None if !GLOB_UNREAD_LOGGED.replace(true) => log("@cockpit_agents_glob could not be read"),
+                None => {}
+            }
+        }
+        look(g.borrow().as_deref())
+    })
+}
+
+/// Whether the agent list names any command; `None` while its read has not answered.
+fn agents_listed() -> Option<bool> {
+    with_agent_glob(|g| g.map(|g| !g.is_empty()))
 }
 
 fn is_agent_cmd(cmd: &str) -> bool {
-    AGENT_GLOB.with(|g| glob_has(g, cmd))
+    with_agent_glob(|g| g.is_some_and(|g| glob_has(g, cmd)))
 }
 
 /// Whether `cmd` is an entry of `glob`, a `|a|b|` list, in any case (#508). For a `cmd`
@@ -1268,6 +1293,10 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     // A pane carrying @panestate counts whatever it runs: the hooks are the
     // source of truth, and a wrapper hides `claude` behind its own argv0.
     let raw = unsentinel(f[4]);
+    // The list once for the row. While it is unread the row keeps no tree verdict and is not
+    // ended, so a read that answers mid-row cannot pair a tree walked with no list with an
+    // `ended` judged with one.
+    let listed = agents_listed();
     // The name is a fast path that skips the `ps` fork; the tree decides.
     let by_cmd = agentish(f[3]);
     let mut in_tree = || lineage(f[9], procs_t).iter().any(|(_, c)| agentish(c));
@@ -1276,7 +1305,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         && if raw.is_empty() {
             in_tree()
         } else {
-            want_ended && tree_cached((f[0], f[9], f[3]), in_tree)
+            want_ended && listed.is_some() && tree_cached((f[0], f[9], f[3]), in_tree)
         };
     let live = by_cmd || by_tree;
     if raw.is_empty() && !live {
@@ -1301,7 +1330,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         review: unsentinel(f[10]),
         spool: unsentinel(f[11]),
         win: f[12].into(),
-        ended: want_ended && ended(&raw, live, AGENT_GLOB.with(|g| !g.is_empty())),
+        ended: want_ended && ended(&raw, live, listed == Some(true)),
         // a pane title, so untrusted: control and bidi characters go
         job: crate::pick::clean(f[16]).trim().to_string(),
         role: role_of(f),
