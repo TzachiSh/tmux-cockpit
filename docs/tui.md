@@ -262,6 +262,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_panel_bound` | (state) | the key the last load bound the panel to. Every cockpit key keeps one (`@cockpit_<name>_bound`, `<name>` as in its `@cockpit_<name>_key`), so a reload that turns a key off or moves it gives the old one back to stock |
 | `@cockpit_board_client` | (state) | a pane option: the client that pressed the board or review key there in its popup form, so the board's jump moves that client and not the most recently active one. Read and cleared when the board starts; the window forms pass `-c` instead |
 | `@cockpit_branch_client` | (state) | a pane option: the client that pressed `prefix b` there, so the branch popup's jump to another worktree moves that client and not the most recently active one. Read and cleared when `tmux-branch` starts |
+| `@cockpit_layout_keep` | `50` | how many layout saves `cockpit-tui layout save` keeps (#1691, [Layout saves](#layout-saves-1691)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab (#1229): old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
 
 The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
@@ -3314,14 +3315,15 @@ workspace, no crate split.
 | `sessions` | the `cockpit-tui sessions` view (#245) on `pick`'s screen; `data::sessions` the one `list-panes -a` read, the order and the freeze |
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files |
 | `highlight` | the code lexer (#282) and `split`, the one fence rule the panel's view and its reply parsing share (#283) |
-| `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; and the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown` (#1691) |
+| `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
+| `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. The binary still writes its
 own state: 0600 files (the board's state, agents.json, the accepted copy of the ask
-rules, #1508, the message store, #1575) and its own tmux options (`@cockpit_board_wake`
+rules, #1508, the message store, #1575, the layout saves, #1691) and its own tmux options (`@cockpit_board_wake`
 in `push.rs`, a pane's basket in `basket.rs`).
 
 ### Push wakeups
@@ -4019,6 +4021,56 @@ called 'x', not 'y'; nothing changed`), or is the one `tm` runs in. A kill or a
 rename that goes through puts the picker back, in the same popup. `@cockpit_glyphs
 ascii` reaches the picker as `COCKPIT_GLYPHS=ascii`; `nerd` draws the default
 there, its one glyph of its own being the board's subagent badge.
+
+## Layout saves (#1691)
+
+`cockpit-tui layout save` writes the tmux layout to
+`$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-manual.json`, else under `~/.local/state`: 0600 in
+a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
+so names sort by time, and its trigger, `manual`; the saves on events and on a timer come
+with the epic's task 6. `cockpit-tui layout list` prints one line per save, newest first: its
+name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the menus on top.
+
+- **What a save keeps.** Each session's windows in tmux's order, with their name and
+  `#{window_layout}`, and each pane's index, folder, `@cockpit_role` (cleaned as the board
+  shows it) and what it runs, by the panel's window kind (`panel::capture::window_kind`):
+  - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
+    session id, else `null`, and its account as `config`: the config dir the hooks saw in
+    `@cockpit_cfg`, `""` for Claude Code's default dir, and `null` when the hooks recorded
+    none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`,
+    as they do for a dir with a control character (docs/states-and-hooks.md). An unknown
+    account is never saved as the default.
+  - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
+    is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
+    epic restores ssh panes by their argv and leaves other programs out, and mosh's
+    `mosh-client` takes its key from `MOSH_KEY`, not its argv;
+  - anything else `null`, a shell to a restore.
+
+  No pane contents and no environment. Cockpit's own popups are left out (#1248).
+- **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
+  `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
+  newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
+  saved as `null`, never as the spaced copy. A read of the agent list
+  (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
+  `@panestate` would be saved as a shell. A row that does not parse is left out, and the
+  line says how many panes were: a `\n` or `\037` that tmux printed raw, as
+  `#{pane_current_command}` can for a process whose argv0 holds one, splits or shifts its
+  fields.
+- **No twin saves.** A save identical to the newest is not written: the line says `same as
+  <name>`. A newest save that cannot be read is named in the line, and the new one written.
+- **One save at a time.** A save holds an exclusive `flock` on the folder while it reads tmux
+  and the newest save, writes and prunes, so of two saves at once the later reads the newer
+  layout; the list holds a shared one. Each waits up to 2 s for another save
+  (`store::hold`), then gives up and says so.
+- **What is kept.** `@cockpit_layout_keep` saves, 50 when unset; older ones are removed,
+  except the newest save made before the server started (`#{start_time}`). After a crash the
+  saves of a half-restored server never push out the last one of the server that crashed.
+- **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
+  tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
+- **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
+  no state folder, a folder that is no private one, a folder another save held past the wait,
+  a bad `@cockpit_layout_keep`, a clock before 1970, a save name taken, or an old save that
+  cannot be removed, where the line says the new save landed; 2 usage.
 
 ## tui-fetch: pins, tags and `COCKPIT_TUI_BIN` (#223, #243)
 
