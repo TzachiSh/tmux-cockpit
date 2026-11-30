@@ -1,4 +1,4 @@
-//! The only file IO of a hook verb: the [`Op`]s of [`super::plan`], each in its folder of the
+//! The only file writes of a hook verb: the [`Op`]s of [`super::plan`], each in its folder of the
 //! hook's own. A write that cannot happen is skipped, silently, as a hook's must be: the next
 //! event writes again. A folder is 0700 and each file 0600 whatever the umask, and no link is
 //! followed: a link at a folder or at a log name gets no write, and the rename replaces a link
