@@ -46,9 +46,19 @@ pub fn tmux_argv() -> Vec<String> {
     split_tmux_argv(std::env::var("COCKPIT_TMUX").ok().as_deref())
 }
 
-/// The argv a COCKPIT_TMUX value names; `None` (unset or not UTF-8) is plain `tmux`.
+/// The argv a COCKPIT_TMUX value names, `None` (unset or not UTF-8) being plain `tmux`, then
+/// `-u`. A tmux client that is not UTF-8 prints every control character and non-ASCII byte of
+/// its answer as `_`, so the `\u{1f}` between the fields splits nothing and a name loses its
+/// letters. tmux takes a client as UTF-8 when TMUX is set, as in a pane or `run-shell`, or
+/// when the first of LC_ALL, LC_CTYPE and LANG that is set names UTF-8; `-u` makes it so for
+/// a binary run from a login shell, cron or a container in the C locale. A blank value stays
+/// empty: no program.
 fn split_tmux_argv(value: Option<&str>) -> Vec<String> {
-    value.unwrap_or("tmux").split_whitespace().map(String::from).collect()
+    let mut argv: Vec<String> = value.unwrap_or("tmux").split_whitespace().map(String::from).collect();
+    if !argv.is_empty() {
+        argv.push("-u".into());
+    }
+    argv
 }
 
 /// `None` on a spawn failure or non-zero exit: "no tmux" is not "no agents".
@@ -2243,13 +2253,13 @@ mod tests {
     }
 
     #[test]
-    fn split_tmux_argv_unset_is_plain_tmux() {
-        assert_eq!(split_tmux_argv(None), ["tmux"]);
+    fn split_tmux_argv_unset_is_tmux_as_a_utf8_client() {
+        assert_eq!(split_tmux_argv(None), ["tmux", "-u"]);
     }
 
     #[test]
     fn split_tmux_argv_splits_a_socket_flag_into_words() {
-        assert_eq!(split_tmux_argv(Some("tmux -L sock")), ["tmux", "-L", "sock"]);
+        assert_eq!(split_tmux_argv(Some("tmux -L sock")), ["tmux", "-L", "sock", "-u"]);
     }
 
     /// A blank COCKPIT_TMUX names no program, so `tmux()` fails to spawn and
@@ -2274,14 +2284,14 @@ mod tests {
     /// Delete or flip this test when a quoting syntax lands.
     #[test]
     fn known_limit_a_spaced_path_is_split_delete_when_quoting_lands() {
-        assert_eq!(split_tmux_argv(Some("/opt/my tmux/tmux")), ["/opt/my", "tmux/tmux"]);
+        assert_eq!(split_tmux_argv(Some("/opt/my tmux/tmux")), ["/opt/my", "tmux/tmux", "-u"]);
     }
 
     /// The same limit: quotes are not a syntax, so they stay in the words.
     #[test]
     fn known_limit_quotes_do_not_group_words_delete_when_quoting_lands() {
         let got = split_tmux_argv(Some("\"/opt/my tmux/tmux\""));
-        assert_eq!(got, ["\"/opt/my", "tmux/tmux\""]);
+        assert_eq!(got, ["\"/opt/my", "tmux/tmux\"", "-u"]);
     }
 
     /// #1575: a pane's row carries the session it publishes, field 7, empty for the sentinel.

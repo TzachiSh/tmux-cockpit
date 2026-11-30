@@ -34,12 +34,12 @@ fn facts(tag: &str, state: &str, body: &str) -> (String, String) {
     std::fs::write(d.join("rows"), board).unwrap();
     let shim = d.join("tmux");
     let sh = format!(
-        "#!/bin/sh\ncase \"$1\" in\ndisplay-message) case \"$5\" in *cockpit_tui_version*) cat {0}/display ;; \
+        "case \"$1\" in\ndisplay-message) case \"$5\" in *cockpit_tui_version*) cat {0}/display ;; \
          *) cat {0}/rows ;; esac ;;\nshow-option) echo {1} ;;\nesac\n",
         d.display(),
         t.display()
     );
-    fake::write_exec(&shim, &sh);
+    fake::stub_tmux(&shim, &sh);
     // each call adds its bin to PATH and the entry stays, dead, once `d` is removed
     let path = fake::rig_path(&d.join("bin"));
     let held = fake::env_lock();

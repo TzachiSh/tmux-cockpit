@@ -18351,6 +18351,18 @@ fi
 "$TMUX_REAL" -L "$PV" kill-server >/dev/null 2>&1
 fi
 
+# A tmux for a cockpit-tui under test, at <path>: it logs each call to <calls>, the tmux
+# command word (cmd) or every word from it on (argv), and runs the real tmux. cockpit-tui puts
+# -u before the command (data::split_tmux_argv): the log leaves it out, the real tmux gets it,
+# and a call without it exits 2 unlogged.
+tui_tmux_log() {              # <path> <calls> cmd|argv
+    local words='"$1"'
+    [ "$3" = argv ] && words='"$*"'
+    printf '#!/bin/sh\n[ "$1" = -u ] || exit 2\nshift\nprintf "%%s\\n" %s >> %s\nexec %s -u "$@"\n' \
+        "$words" "$(tq "$2")" "$(tq "$TMUX_REAL")" > "$1"
+    chmod +x "$1"
+}
+
 echo "== cockpit-tui board: a guarded board says so and sends its server nothing (#1089) =="
 # Under the test guard (COCKPIT_TEST_TMUX_GUARD, which .cargo/config.toml sets for whatever
 # cargo starts) a plain tmux with TMUX set is refused, so a board in a pane reads nothing of
@@ -18359,9 +18371,7 @@ echo "== cockpit-tui board: a guarded board says so and sends its server nothing
 # sees no call from the guarded board, and does see the same board's with the guard lifted.
 if need_tmux "the guarded board's note"; then :; else
 TG="cockpit-tg-$$"; SOCKS="$SOCKS $TG"; TGD=$(mktmpd); mkdir -p "$TGD/bin"
-printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> %s\nexec %s "$@"\n' "$(tq "$TGD/calls")" \
-    "$(tq "$TMUX_REAL")" > "$TGD/bin/tmux"
-chmod +x "$TGD/bin/tmux"
+tui_tmux_log "$TGD/bin/tmux" "$TGD/calls" cmd
 "$TMUX_REAL" -L "$TG" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$TGD" \
     'exec sleep 3600' >/dev/null 2>&1
 tg_open() {                   # <switch> -> TGW, a board in its own window
@@ -18429,9 +18439,7 @@ PR="cockpit-pr-$$"; SOCKS="$SOCKS $PR"; PRD=$(mktmpd)
 # COCKPIT_TMUX is an argv the board splits at blanks, so no quoting carries a path with one:
 # the stub sits in the run's blank-free folder (#992), which the run removes.
 PRT=$(mktemp -d "$COCKPIT_SUITE_NB/ct.XXXXXX")
-printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> %s\nexec %s "$@"\n' "$(tq "$PRD/calls")" \
-    "$TMUX_REAL" > "$PRT/tmux"
-chmod +x "$PRT/tmux"
+tui_tmux_log "$PRT/tmux" "$PRD/calls" cmd
 "$TMUX_REAL" -L "$PR" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$PRD" \
     'exec sleep 3600' >/dev/null 2>&1
 prp=$("$TMUX_REAL" -L "$PR" new-window -d -P -F '#{pane_id}' -t t: -c "$PRD" \
@@ -18469,9 +18477,7 @@ echo "== cockpit-tui board: a held j recaptures, and fetches only on the tick (#
 if need_tmux "a held j on the board"; then :; else
 PJ="cockpit-pj-$$"; SOCKS="$SOCKS $PJ"; PJD=$(mktmpd)
 PJT=$(mktemp -d "$COCKPIT_SUITE_NB/ct.XXXXXX")    # as above: no blank (#992)
-printf '#!/bin/sh\nprintf "%%s\\n" "$1" >> %s\nexec %s "$@"\n' \
-    "$(tq "$PJD/calls")" "$TMUX_REAL" > "$PJT/tmux"
-chmod +x "$PJT/tmux"
+tui_tmux_log "$PJT/tmux" "$PJD/calls" cmd
 "$TMUX_REAL" -L "$PJ" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$PJD" \
     'exec sleep 3600' >/dev/null 2>&1
 for s in alpha beta; do
@@ -18532,9 +18538,7 @@ echo "== cockpit-tui board: the tiles capture in one tmux call, fetch or capture
 if need_tmux "the tiles' batched capture"; then :; else
 PB6="cockpit-pt-$$"; SOCKS="$SOCKS $PB6"; BTD=$(mktmpd)
 BTT=$(mktemp -d "$COCKPIT_SUITE_NB/ct.XXXXXX")    # as above: no blank (#992)
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> %s\nexec %s "$@"\n' \
-    "$(tq "$BTD/calls")" "$TMUX_REAL" > "$BTT/tmux"
-chmod +x "$BTT/tmux"
+tui_tmux_log "$BTT/tmux" "$BTD/calls" argv
 "$TMUX_REAL" -L "$PB6" -f /dev/null new-session -d -s t -x 120 -y 40 -c "$BTD" \
     'exec sleep 3600' >/dev/null 2>&1
 for s in alpha beta gamma; do

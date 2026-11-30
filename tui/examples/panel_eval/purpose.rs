@@ -82,25 +82,10 @@ pub fn judge_all(claude: &str, model: &str, questions: &[String], jobs: usize, c
     let fresh: Vec<(Result<bool, String>, Option<f64>)> = if std::fs::write(&system, QUESTION).is_err() {
         todo.iter().map(|_| (Err("no rubric file".into()), None)).collect()
     } else {
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let out = std::sync::Mutex::new(vec![None; todo.len()]);
-        std::thread::scope(|s| {
-            for _ in 0..jobs.max(1) {
-                s.spawn(|| {
-                    loop {
-                        let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some(&i) = todo.get(n) else { break };
-                        let r = ask(claude, model, &questions[i], &system, &root.0.join(format!("p{i}")));
-                        out.lock().unwrap()[n] = Some(r);
-                    }
-                });
-            }
-        });
-        out.into_inner()
-            .unwrap()
-            .into_iter()
-            .map(|r| r.expect("every question asked"))
-            .collect()
+        super::judge::each(todo.len(), jobs, |n| {
+            let i = todo[n];
+            ask(claude, model, &questions[i], &system, &root.0.join(format!("p{i}")))
+        })
     };
     let mut cost = 0.0;
     for (&i, (v, c)) in todo.iter().zip(&fresh) {
