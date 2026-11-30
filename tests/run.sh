@@ -18404,13 +18404,16 @@ fi
 
 # A tmux for a cockpit-tui under test, at <path>: it logs each call to <calls>, the tmux
 # command word (cmd) or every word from it on (argv), and runs the real tmux. cockpit-tui puts
-# -u before the command (data::split_tmux_argv): the log leaves it out, the real tmux gets it,
-# and a call without it exits 2 unlogged.
+# -u before the command (data::split_tmux_argv): the log leaves it out, the real tmux gets it.
+# A call without it is logged as `no -u: <argv>` and exits 2, so a row that counts the calls
+# sees it. Such a call comes from a board path that builds its own argv, which can skip
+# data::refuses too (#1089).
 tui_tmux_log() {              # <path> <calls> cmd|argv
-    local words='"$1"'
+    local words='"$1"' calls
     [ "$3" = argv ] && words='"$*"'
-    printf '#!/bin/sh\n[ "$1" = -u ] || exit 2\nshift\nprintf "%%s\\n" %s >> %s\nexec %s -u "$@"\n' \
-        "$words" "$(tq "$2")" "$(tq "$TMUX_REAL")" > "$1"
+    calls=$(tq "$2")
+    printf '#!/bin/sh\n[ "$1" = -u ] || { printf "no -u: %%s\\n" "$*" >> %s; exit 2; }\nshift\nprintf "%%s\\n" %s >> %s\nexec %s -u "$@"\n' \
+        "$calls" "$words" "$calls" "$(tq "$TMUX_REAL")" > "$1"
     chmod +x "$1"
 }
 
@@ -18423,6 +18426,11 @@ echo "== cockpit-tui board: a guarded board says so and sends its server nothing
 if need_tmux "the guarded board's note"; then :; else
 TG="cockpit-tg-$$"; SOCKS="$SOCKS $TG"; TGD=$(mktmpd); mkdir -p "$TGD/bin"
 tui_tmux_log "$TGD/bin/tmux" "$TGD/calls" cmd
+# The zero row below counts a call without -u too, the argv a board path builds itself
+"$TGD/bin/tmux" display -p x >/dev/null 2>&1; tgrc=$?
+is "a call without -u is logged, then refused" "2|no -u: display -p x" \
+    "$tgrc|$(cat "$TGD/calls" 2>/dev/null)"
+: > "$TGD/calls"
 "$TMUX_REAL" -L "$TG" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$TGD" \
     'exec sleep 3600' >/dev/null 2>&1
 tg_open() {                   # <switch> -> TGW, a board in its own window
