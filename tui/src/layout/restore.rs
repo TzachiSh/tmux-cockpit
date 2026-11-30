@@ -587,8 +587,9 @@ pub(super) enum WindowFate {
     },
 }
 
-/// The window that holds the index a saved window wants: its name, and whether this restore
-/// adds it (an earlier window of the save) rather than finding it live.
+/// The window that holds the index a saved window wants: its name, and whether it is a window of
+/// the save (`added`), whose index the plan took before it checked its panes, rather than a live
+/// one.
 #[derive(Debug, PartialEq, Clone)]
 pub(super) struct Holder {
     pub name: String,
@@ -1173,7 +1174,8 @@ mod tests {
         }
     }
 
-    /// An index held by a window this restore adds itself is said so: no live window holds it.
+    /// An index held by a window of the save, not a live one, is said so in the plan and the
+    /// report.
     #[test]
     fn a_window_held_by_one_of_this_save_says_so() {
         let (_t, w, r) = rig("heldadd", &[]);
