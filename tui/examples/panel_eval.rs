@@ -2132,7 +2132,6 @@ fn judging(c: &Case, raw: &str, sent: &str, reads: Option<Vec<String>>) -> Judgi
                 Some(due::Input {
                     panel: sent.into(),
                     lead: sections::lead(&text),
-                    asked: due::asked(c.changes.as_ref().is_some_and(|l| !l.items.is_empty())),
                 }),
                 quality::input(sent, sections::bodies(&text, ready.as_deref())),
             ),
@@ -2355,8 +2354,8 @@ fn error_lines(label: &str, asked: &[due::Asked]) -> Vec<String> {
 /// The due judge's lines (#935 W8) over the rows it gave a verdict for. Per section
 /// of [`sections::NAMES`]: how many answers it was due on, the share that held it
 /// then and the share that held it when it was not; the lead is due on every
-/// answer, and a section the judge was not asked about is not due. Then the share
-/// of answers whose sections all match what was due, in the template's order.
+/// answer. Then the share of answers whose sections all match what was due, in the
+/// template's order.
 fn due_lines(rows: &[&serde_json::Value]) -> Vec<String> {
     let judged: Vec<(Vec<&str>, bool, &serde_json::Value)> = rows
         .iter()
