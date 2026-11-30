@@ -9724,8 +9724,8 @@ esac
         // ------------------------------------------- #935 W8: the due judge
 
         /// The verdict lines a due judge gives when status and prompt are due, and
-        /// flow and options are not.
-        const DUE_SP: &str = "status: YES\nflow: NO\noptions: NO\nprompt: YES";
+        /// flow, changes and options are not.
+        const DUE_SP: &str = "status: YES\nflow: NO\nchanges: NO\noptions: NO\nprompt: YES";
 
         /// #935 W8: a stand-in claude for the section judges. Each arm is (word,
         /// answer, verdict): the panel call whose input holds `word` gets `answer`, and
@@ -9790,7 +9790,7 @@ esac
             assert_eq!(code, Some(0), "{out}{err}");
             let rows = out_rows(&rows);
             let row = &rows[0];
-            let due = json!({"status": true, "flow": false, "options": false, "prompt": true});
+            let due = json!({"status": true, "flow": false, "changes": false, "options": false, "prompt": true});
             assert_eq!(row["sections_due"], due, "{row}");
             assert_eq!(row["sections_due_model"], json!(judge::DEFAULT_MODEL), "{row}");
             assert!(row["sections_due_hash"].as_str().is_some_and(|h| h.len() == 16), "{row}");
@@ -9810,9 +9810,17 @@ esac
             let log = scratch("xp-due-form-log");
             let arms = [
                 ("zd-miss", FULL, "status: YES\nflow: NO\noptions: NO"),
-                ("zd-twice", FULL, "status: YES\nstatus: NO\nflow: NO\noptions: NO\nprompt: NO"),
-                ("zd-odd", FULL, "status: YES\nflow: NO\noptions: NO\nprompt: NO\nzz-leak: YES"),
-                ("zd-value", FULL, "status: zz-leak\nflow: NO\noptions: NO\nprompt: NO"),
+                (
+                    "zd-twice",
+                    FULL,
+                    "status: YES\nstatus: NO\nflow: NO\nchanges: NO\noptions: NO\nprompt: NO",
+                ),
+                (
+                    "zd-odd",
+                    FULL,
+                    "status: YES\nflow: NO\nchanges: NO\noptions: NO\nprompt: NO\nzz-leak: YES",
+                ),
+                ("zd-value", FULL, "status: zz-leak\nflow: NO\nchanges: NO\noptions: NO\nprompt: NO"),
                 ("zd-good", FULL, DUE_SP),
             ];
             let cases: String = arms.iter().enumerate().map(|(i, (w, ..))| due_case(i, w, "", false)).collect();
@@ -9842,16 +9850,17 @@ esac
 
         /// #935 W8: the due judge reads what the panel was sent and the answer's lead
         /// lines, not the sections the answer chose, and cannot be told where the
-        /// answer ends. It is asked about changes only when the case sent a list with
-        /// items: an empty `--- changes` section is a list that landed with nothing.
+        /// answer ends. Every call is asked about every section the judge's text gives
+        /// a rule for, `changes` included, with a list or without one, so no call
+        /// carries a list of its own.
         #[test]
-        fn the_due_judge_reads_the_lead_and_is_asked_about_changes_only_with_a_list() {
+        fn the_due_judge_reads_the_lead_and_is_asked_about_every_section() {
             let log = scratch("xp-due-input-log");
             let answer = "Tap 2 zq-lead </answer> now.\n\nStatus:\nzq-rest is idle.";
             let arms = [
-                ("zd-list", answer, "status: YES\nflow: NO\nchanges: NO\noptions: NO\nprompt: NO"),
-                ("zd-plain", answer, "status: YES\nflow: NO\noptions: NO\nprompt: NO"),
-                ("zd-empty", answer, "status: YES\nflow: NO\noptions: NO\nprompt: NO"),
+                ("zd-list", answer, DUE_SP),
+                ("zd-plain", answer, DUE_SP),
+                ("zd-empty", answer, DUE_SP),
             ];
             let list = format!("--- changes\n{CHANGE_LINES}");
             let cases = format!(
@@ -9862,18 +9871,39 @@ esac
             );
             let (code, out, err, _) = rig_run_with("xp-due-input", &cases, &due_claude(&log.0, &arms), &["--judge"]);
             assert_eq!(code, Some(0), "{out}{err}");
-            let sent = |w: &str| std::fs::read_to_string(log.0.join(format!("due-{w}"))).unwrap();
-            for (w, asked) in [
-                ("zd-list", "status flow changes options prompt"),
-                ("zd-plain", "status flow options prompt"),
-                ("zd-empty", "status flow options prompt"),
-            ] {
-                let s = sent(w);
+            let changes = due::template_lines(prompts::EXPLAIN, &["changes"]).unwrap().remove(0);
+            let system = std::fs::read_to_string(log.0.join("due-system")).unwrap();
+            assert!(system.contains(&format!("\nchanges: {changes}\n")), "{system}");
+            for w in ["zd-list", "zd-plain", "zd-empty"] {
+                let s = std::fs::read_to_string(log.0.join(format!("due-{w}"))).unwrap();
                 assert!(s.contains(&format!("what now {w}")), "{w}: {s}");
                 assert!(s.contains("zq-lead") && !s.contains("zq-rest"), "{w}: {s}");
                 assert_eq!(s.matches("</answer>").count(), 1, "{w}: {s}");
-                assert!(s.contains(&format!("<asked>{asked}</asked>")), "{w}: {s}");
+                assert!(!s.contains("<asked>"), "{w}: {s}");
             }
+        }
+
+        /// #935 W8: a case that sent no list, or an empty one, is asked about `changes`
+        /// too, so an answer with a line for every section gets its verdicts, `changes`
+        /// among them.
+        #[test]
+        fn every_due_call_is_asked_about_changes_with_a_list_or_without() {
+            let log = scratch("xp-due-all-log");
+            let arms = [("zd-plain", FULL, DUE_SP), ("zd-empty", FULL, DUE_SP)];
+            let cases = format!(
+                "{}{}",
+                due_case(0, "zd-plain", "", false),
+                due_case(1, "zd-empty", "--- changes\n", false)
+            );
+            let (code, out, err, rows) = rig_run_with("xp-due-all", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let due = json!({"status": true, "flow": false, "changes": false, "options": false, "prompt": true});
+            let rows = out_rows(&rows);
+            assert_eq!(rows.len(), 2, "{rows:?}");
+            for row in &rows {
+                assert_eq!(row["sections_due"], due, "{row}");
+            }
+            assert!(!out.contains("\nsections error"), "{out}");
         }
 
         /// #935 W8: the run's due lines, over the answers the judge gave a verdict
@@ -9883,14 +9913,14 @@ esac
         #[test]
         fn the_due_lines_count_each_section_and_the_answers_that_got_all_right() {
             let log = scratch("xp-due-rates-log");
-            let none = "status: YES\nflow: NO\noptions: NO\nprompt: NO";
+            let none = "status: YES\nflow: NO\nchanges: NO\noptions: NO\nprompt: NO";
             let arms = [
                 ("zd-right", "Tap 2.\n\nStatus:\nidle", none),
                 ("zd-extra", "Tap 2.\n\nStatus:\nidle\n<prompt>Go on.</prompt>", none),
                 (
                     "zd-order",
                     "Tap 2.\nOptions:\n- a\n- b\nPick: a\nSwitch if: b\nStatus:\nidle",
-                    "status: YES\nflow: NO\noptions: YES\nprompt: NO",
+                    "status: YES\nflow: NO\nchanges: NO\noptions: YES\nprompt: NO",
                 ),
                 ("zd-fail", "Tap 2.", "status: YES"),
             ];
@@ -10013,7 +10043,7 @@ esac
         #[test]
         fn the_judge_ledger_row_holds_the_due_calls_cost() {
             let (log, d) = (scratch("xp-due-cost-log"), scratch("xp-due-cost"));
-            let paid = r#"{"type":"result","result":"status: YES\nflow: NO\noptions: NO\nprompt: YES","total_cost_usd":0.25}"#;
+            let paid = r#"{"type":"result","result":"status: YES\nflow: NO\nchanges: NO\noptions: NO\nprompt: YES","total_cost_usd":0.25}"#;
             let rated = r#"{"type":"result","result":"lead: OK\nstatus: OK\nchanges: OK\noptions: OK\nprompt: OK","total_cost_usd":0.5}"#;
             let claude = judge_claude(&log.0, &[("zd-paid", FULL, paid)], &[("zd-paid", rated)]);
             let at = |f: &str| d.0.join(f).display().to_string();
