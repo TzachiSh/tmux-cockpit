@@ -132,6 +132,12 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
     assert_eq!((s[0]["name"].as_str(), s[1]["name"].as_str()), (Some("alpha"), Some("beta")));
     let first = &s[0]["windows"][0];
     assert_eq!((&first["index"], &first["name"]), (&json!(0), &json!("main")));
+    // renamed by hand above; the others tmux names after their program
+    let auto: Vec<&Value> = [&s[0]["windows"][0], &s[0]["windows"][1], &s[0]["windows"][2], &s[1]["windows"][0]]
+        .iter()
+        .map(|w| &w["auto_name"])
+        .collect();
+    assert_eq!(auto, [&json!(false), &json!(true), &json!(true), &json!(true)]);
     let p = &first["panes"];
     assert_eq!((&p[0]["index"], &p[1]["index"]), (&json!(0), &json!(1)));
     assert_eq!((&p[0]["cwd"], &p[1]["cwd"]), (&json!(r.dir.join("a")), &Value::Null));

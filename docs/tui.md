@@ -758,14 +758,17 @@ name, another value or any other line gives no verdict. An asking reply is not
 judged. The row gains
 `sections_due` (`{name: bool}`, null with no verdict), `sections_due_model`,
 `sections_due_cost_usd` and `sections_due_hash` (the hash of the question with
-its template lines, so a reworded line changes it); a held-out row keeps all
+its template lines and of the call's fixed prompt frame, its user prompt with
+empty fields, so a reworded line or frame changes it); a held-out row keeps all
 four. The run then prints, per section, how many answers it was due on, the
 share that held it then and the share that held it when it was not, then
 `sections right`, the share of answers whose sections all match what was due, in
 the template's order. Calls with no verdict are counted on a `sections errors`
 line, and each distinct reason follows once on a `sections error` line with how
-many calls it stopped. No reason quotes the answer or the case. Those calls are
-in no rate. The cost joins the run's judge ledger row, and a run whose every
+many calls it stopped. No reason quotes the answer or the case. When an answer
+names a section the call was not asked about, the reason names that section, and
+any other name reads as `a name that is not a section`. Those calls are in no
+rate. The cost joins the run's judge ledger row, and a run whose every
 judge call, rubric, due or quality, gave no verdict exits with 1. It is a
 measure: `pass` stays the keyword checks'.
 
@@ -783,7 +786,8 @@ line, or with it twice, is an error. The judge answers one `name: OK|WEAK` line
 per asked section, read as strictly as the due judge's answer. An asking reply
 is not judged. The row gains `sections_quality` (`{name: "ok"|"weak"}`, null
 with no verdict), `sections_quality_model`, `sections_quality_cost_usd` and
-`sections_quality_hash`; a held-out row keeps all four. The run then prints, per
+`sections_quality_hash`, hashed as the due judge's is, over its question and its
+frame; a held-out row keeps all four. The run then prints, per
 judged section, the share of the answers holding it whose section was ok, then
 `quality all ok`, the share of answers whose every judged section was ok, then
 `quality errors` and one `quality error` line per distinct reason, and the cost,
@@ -3348,7 +3352,7 @@ workspace, no crate split.
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)) |
-| `resume` | `cockpit-tui resume running` and `resume command` (epic #1691): whether a session runs already, and the command that resumes it, the board's `o`'s ([Resume rules](#resume-rules-1691)) |
+| `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. The binary still writes its
@@ -4061,8 +4065,11 @@ so names sort by time, and its trigger, `manual`; the saves on events and on a t
 with the epic's task 6. `cockpit-tui layout list` prints one line per save, newest first: its
 name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the menus on top.
 
-- **What a save keeps.** Each session's windows in tmux's order, with their name and
-  `#{window_layout}`, and each pane's index, folder, `@cockpit_role` (cleaned as the board
+- **What a save keeps.** Each session's windows in tmux's order, with their name, whether
+  tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
+  `rename-window` or `new-window -n`, with `automatic-rename` off, or when a program set the
+  name with `\ek...\e\\` while `allow-rename` is on) and `#{window_layout}`, and each
+  pane's index, folder, `@cockpit_role` (cleaned as the board
   shows it) and what it runs, by the panel's window kind (`panel::capture::window_kind`):
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
@@ -4080,7 +4087,8 @@ name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the 
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
-  saved as `null`, never as the spaced copy. A read of the agent list
+  saved as `null`, never as the spaced copy. Its field 27 is `#{automatic-rename}`, which
+  tmux prints as `1` or `0`; a row with anything else there is left out. A read of the agent list
   (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
   `@panestate` would be saved as a shell. A row that does not parse is left out, and the
   line says how many panes were: a `\n` or `\037` that tmux printed raw, as
@@ -4097,6 +4105,9 @@ name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the 
   saves of a half-restored server never push out the last one of the server that crashed.
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
+- **One schema.** A save holds `schema_version` 2 (1 had no `auto_name`). A save of another
+  schema cannot be read: `layout list` says so on its line, and a save does not take it for
+  the newest one's twin.
 - **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
   no state folder, a folder that is no private one, a folder another save held past the wait,
   a bad `@cockpit_layout_keep`, a clock before 1970, a save name taken, or an old save that
@@ -4104,8 +4115,11 @@ name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the 
 
 ## Resume rules (#1691)
 
-`cockpit-tui resume running <id>` and `cockpit-tui resume command <id>` are the two rules
-of resuming a Claude Code session in a new pane. The board's `o` calls them.
+`cockpit-tui resume running <id>`, `cockpit-tui resume live` and `cockpit-tui resume command
+<id>` are the rules of resuming a Claude Code session in a new pane. The board's `o` calls
+`running` and `command`. `live` is the list that `scripts/lib/writes.sh`'s `writes_elsewhere`
+moves onto once a release has it, so a pane's `◆` and the `o` key agree on which sessions run
+(#1719).
 
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
   pane that holds the id in `@cockpit_session` and whose command is an agent's by the
@@ -4113,6 +4127,8 @@ of resuming a Claude Code session in a new pane. The board's `o` calls them.
   version-shaped name. It does not look at `@panestate`, which SessionStart and idle clear,
   or at the process tree. One `list-panes -a`. When tmux or the agent list cannot be read
   it refuses, exit 1 with one line on stderr: no answer is no "not running".
+- **live** prints, one per line, each session id that `running` would name a pane for, once,
+  in the order of its first pane. It refuses as `running` does.
 - **command** prints `exec claude --resume '<id>'`, the id quoted by `msg::sh_quote`.
   `exec`, so a default shell that forks (dash) does not stay the pane's process (#895).
 - Exit 2 for usage, and for an id that is not a session id (`board::is_session_id`).
@@ -4121,8 +4137,8 @@ of resuming a Claude Code session in a new pane. The board's `o` calls them.
 it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
 the id> is running, see <log>`. It asks `command` for the split, and with none it splits
 nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`. Both need
-a cockpit-tui that has `resume`, the release after 0.7.0; `TUI_MIN` moves to it once it is
-out. The wrapper's own glob test
+a cockpit-tui that has `resume`, 0.8.0 or newer, which `TUI_MIN` requires.
+The wrapper's own glob test
 and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
 test:
 - An agent-list entry matches literally, as the board matches (#880), where tmux's `m/i`
