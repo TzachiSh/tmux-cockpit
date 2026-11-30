@@ -174,23 +174,11 @@ fn ask_all(claude: &str, model: &str, pairs: &[(&str, &str)], todo: &[usize], jo
     if let Err(e) = std::fs::write(&system, QUESTION) {
         return fail(format!("{}: {e}", system.display()));
     }
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let out = std::sync::Mutex::new(vec![None; todo.len()]);
-    std::thread::scope(|s| {
-        for _ in 0..jobs.max(1) {
-            s.spawn(|| {
-                loop {
-                    let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(&i) = todo.get(n) else { break };
-                    let (line, request) = pairs[i];
-                    let r = ask(claude, model, &input(line, request), &system, &root.0.join(format!("o{i}")));
-                    out.lock().unwrap()[n] = Some(r);
-                }
-            });
-        }
-    });
-    let out = out.into_inner().unwrap();
-    out.into_iter().map(|r| r.expect("every pair asked")).collect()
+    super::judge::each(todo.len(), jobs, |n| {
+        let i = todo[n];
+        let (line, request) = pairs[i];
+        ask(claude, model, &input(line, request), &system, &root.0.join(format!("o{i}")))
+    })
 }
 
 /// One judge call ([`super::judge::ask_quiet`]), its answer read as yes or no.

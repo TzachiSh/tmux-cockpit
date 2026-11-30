@@ -21,10 +21,7 @@ fn two_ticks_inside_the_ttl_fork_claude_once() {
     let row = fake::board_row(&["%1", "w:0", "win", "claude", "running", "-", "-", "-", "/w", "100", "-", "-", "@1"]);
     std::fs::write(dir.join("rows"), row + "\n").unwrap();
     std::fs::write(dir.join("ps"), "100 1 claude\n").unwrap();
-    write_exec(
-        &dir.join("bin/tmux"),
-        &format!("#!/bin/sh\ncase \"$1\" in list-panes) cat {d}/rows ;; esac\n"),
-    );
+    fake::stub_tmux(&dir.join("bin/tmux"), &format!("case \"$1\" in list-panes) cat {d}/rows ;; esac\n"));
     write_exec(&dir.join("bin/ps"), &format!("#!/bin/sh\ncat {d}/ps\n"));
     write_exec(&dir.join("bin/claude"), &format!("#!/bin/sh\necho 1 >> {d}/forks\nprintf '[]'\n"));
     write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");
