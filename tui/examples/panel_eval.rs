@@ -649,8 +649,8 @@ fn pick(cases: &mut Vec<Case>, o: &Opts) {
     }
 }
 
-/// The cases a run, `--check` and `--overlap` take: the files `o` names,
-/// loaded, then those `--only` names.
+/// The cases a run and `--check` take: the files `o` names, loaded, then those
+/// `--only` names.
 fn run_cases(o: &Opts) -> Result<Loaded, String> {
     let mut l = load(&o.cases, o.blind.as_deref())?;
     pick(&mut l.cases, o);
@@ -1117,6 +1117,11 @@ fn grounding(text: &str, list: &[Item]) -> &'static str {
     }
 }
 
+/// The words of `text`: its runs of letters and digits.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+}
+
 /// The shas and `#N`s `text` cites (#1613). A sha is a word of 7 to 40 lowercase hex
 /// digits with a digit and a letter in it, so a number or a word such as "defaced"
 /// is none. A `#N` is `#` and digits with no letter or digit right after.
@@ -1128,7 +1133,7 @@ fn cites(text: &str) -> Vec<&str> {
             && w.bytes().any(|b| b.is_ascii_digit())
             && w.bytes().any(|b| b.is_ascii_lowercase())
     };
-    let mut out: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(sha).collect();
+    let mut out: Vec<&str> = words(text).filter(sha).collect();
     for (at, _) in text.match_indices('#') {
         let end = at + 1 + text[at + 1..].bytes().take_while(u8::is_ascii_digit).count();
         if end > at + 1 && !text[end..].starts_with(char::is_alphanumeric) {
@@ -3353,12 +3358,12 @@ fn overlap_main(o: &Opts) -> i32 {
     })
 }
 
-/// The text sections of `c` the overlap judge reads, through [`overlap::case`]:
-/// each rendered from the parsed case, conversation turns as `user:` and
-/// `assistant:` lines, refs as `path`, `path:a` or `path:a-b`, the agent's
-/// doing and asked lines, the changes as the panel lists them. The grading keys
-/// and the agent's state and model describe no scenario and stay out.
-fn overlap_case(c: &Case) -> String {
+/// The text sections of `c` the overlap check reads, by name: each rendered
+/// from the parsed case, conversation turns as `user:` and `assistant:` lines,
+/// refs as `path`, `path:a` or `path:a-b`, the agent's doing and asked lines,
+/// the changes as the panel lists them. The grading keys and the agent's state
+/// and model describe no scenario and stay out.
+fn overlap_sections(c: &Case) -> [(&'static str, String); 7] {
     let turns: Vec<String> = c
         .turns
         .iter()
@@ -3382,26 +3387,71 @@ fn overlap_case(c: &Case) -> String {
         held.map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("\n")
     });
     let changes = c.changes.as_ref().map_or(String::new(), |ch| ch.lines().join("\n"));
-    overlap::case(&[
-        ("screen", &c.screen),
-        ("repo", &c.repo),
-        ("conversation", &turns.join("\n")),
-        ("refs", &refs.join("\n")),
-        ("agent", &agent),
-        ("changes", &changes),
-        ("request", &c.request),
-    ])
+    [
+        ("screen", c.screen.clone()),
+        ("repo", c.repo.clone()),
+        ("conversation", turns.join("\n")),
+        ("refs", refs.join("\n")),
+        ("agent", agent),
+        ("changes", changes),
+        ("request", c.request.clone()),
+    ]
 }
 
-/// Asks the judge whether each changed prompt line paraphrases a held-out
-/// case, read as [`overlap_case`] gives it. Prints a `FLAG` record per flagged
-/// pair, with the case id and the line, never the case's text, then an
-/// `overlap` record of counts. Returns 1 when a pair is flagged or left
-/// unchecked by a failed call.
+/// A case as the overlap judge reads it: its [`overlap_sections`], through
+/// [`overlap::case`].
+fn overlap_case(c: &Case) -> String {
+    let sections = overlap_sections(c);
+    overlap::case(&sections.iter().map(|(name, text)| (*name, text.as_str())).collect::<Vec<_>>())
+}
+
+/// The copied-span check (#1798), beside the judge: prints a `COPY` record,
+/// the case id and the line, never the case's text, for each changed line
+/// that copies a held-out case ([`overlap::copies`]), and returns how many.
+/// The known text is the prompt files' and the tune cases' sections.
+fn copy_check(lines: &[String], cases: &[Case], tune: &[Case]) -> Result<usize, String> {
+    let text = |c: &Case| overlap_sections(c).map(|(_, t)| t);
+    let tune: Vec<String> = tune.iter().flat_map(text).collect();
+    let known = overlap::known(&prompt_texts()?, lines, &tune);
+    let held: Vec<overlap::Spans> = cases
+        .iter()
+        .map(|c| overlap::Spans::of(text(c).iter().map(String::as_str)))
+        .collect();
+    let mut n = 0;
+    for l in lines {
+        let line = overlap::Spans::of([l.as_str()]);
+        for (c, case) in cases.iter().zip(&held) {
+            if overlap::copies(&line, case, &known) {
+                n += 1;
+                println!("COPY\t{}\t{l}", c.id);
+            }
+        }
+    }
+    Ok(n)
+}
+
+/// The text of each file in `tui/prompts`, the folder `--overlap`'s diff reads.
+fn prompt_texts() -> Result<Vec<String>, String> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("prompts");
+    let at = |p: &Path, e: std::io::Error| format!("{}: {e}", p.display());
+    let mut texts = vec![];
+    for e in std::fs::read_dir(&dir).map_err(|e| at(&dir, e))? {
+        let p = e.map_err(|e| at(&dir, e))?.path();
+        texts.push(std::fs::read_to_string(&p).map_err(|e| at(&p, e))?);
+    }
+    Ok(texts)
+}
+
+/// Runs the [`copy_check`], then asks the judge whether each changed prompt
+/// line paraphrases a held-out case, read as [`overlap_case`] gives it. Prints
+/// a `FLAG` record per flagged pair, with the case id and the line, never the
+/// case's text, then an `overlap` record of counts. Returns 1 when a pair is
+/// copied, flagged or left unchecked by a failed call.
 fn overlap_check(o: &Opts) -> Result<i32, String> {
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
-    let mut cases = run_cases(o)?.cases;
-    cases.retain(|c| c.holdout);
+    // the tune cases before `--only`: it narrows the cases checked, never the known text
+    let (mut cases, tune): (Vec<Case>, Vec<Case>) = load(&o.cases, o.blind.as_deref())?.cases.into_iter().partition(|c| c.holdout);
+    pick(&mut cases, o);
     let lines = match &o.from_to {
         Some((from, to)) => overlap::new_lines(&read(from)?, &read(to)?),
         None => overlap::added_lines(&prompt_diff(&o.base)?),
@@ -3414,6 +3464,7 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     if cases.is_empty() && !lines.is_empty() {
         return Err(format!("{} changed lines and no held-out case to check them against", lines.len()));
     }
+    let copied = copy_check(&lines, &cases, &tune)?;
     let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), &overlap::framed_question());
     let texts: Vec<String> = cases.iter().map(overlap_case).collect();
     let pairs: Vec<(&str, &str)> = lines
@@ -3430,7 +3481,7 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     }
     let failed = r.failed.len();
     println!(
-        "overlap\tflagged={flagged}\tpairs={}\tlines={}\tcases={}\tcached={}\tfailed={failed}\tusd={:.4}\tmodel={}\tquestion={}",
+        "overlap\tcopied={copied}\tflagged={flagged}\tpairs={}\tlines={}\tcases={}\tcached={}\tfailed={failed}\tusd={:.4}\tmodel={}\tquestion={}",
         pairs.len(),
         lines.len(),
         cases.len(),
@@ -3454,7 +3505,7 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
         why.dedup();
         eprintln!("panel_eval: --overlap: {failed} pairs unchecked: {}", why.join("; "));
     }
-    Ok(i32::from(flagged + failed > 0))
+    Ok(i32::from(copied + flagged + failed > 0))
 }
 
 /// What `git diff BASE` changes in `tui/prompts`, the working tree against
@@ -8192,14 +8243,19 @@ esac
     /// Runs `--overlap` on `to` as the edited prompt, in this test binary
     /// re-entered at [`overlap_child`], so its real stdout and stderr are caught.
     fn overlap_run(d: &Path, to: &str) -> (Option<i32>, String, String) {
-        let o = overlap_command(d, to).output().unwrap();
+        overlap_run_with(d, to, &[])
+    }
+
+    /// [`overlap_run`] with `extra` arguments after the rig's own.
+    fn overlap_run_with(d: &Path, to: &str, extra: &[&str]) -> (Option<i32>, String, String) {
+        let o = overlap_command(d, to, extra).output().unwrap();
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         (o.status.code(), text(&o.stdout), text(&o.stderr))
     }
 
     /// The child [`overlap_run`] starts, with `tmp` in `d` as its `TMPDIR`, so
     /// a row can look there for a case's text.
-    fn overlap_command(d: &Path, to: &str) -> std::process::Command {
+    fn overlap_command(d: &Path, to: &str, extra: &[&str]) -> std::process::Command {
         std::fs::write(d.join("to.txt"), to).unwrap();
         std::fs::create_dir_all(d.join("tmp")).unwrap();
         let p = |f: &str| d.join(f).display().to_string();
@@ -8212,7 +8268,7 @@ esac
             "--to",
             &p("to.txt"),
         ];
-        let args = [&args[..], &["--ledger", &p("cost.tsv"), "--jobs", "2"]].concat().join("\n");
+        let args = [&args[..], &["--ledger", &p("cost.tsv"), "--jobs", "2"], extra].concat().join("\n");
         let mut c = std::process::Command::new(std::env::current_exe().unwrap());
         // `--cases` drops the held-out file: the child puts back the dir's own
         if d.join("holdout-blind.txt").exists() {
@@ -8238,9 +8294,9 @@ esac
         }
     }
 
-    /// The `FLAG` records: (case id, prompt line).
-    fn flags(out: &str) -> Vec<(String, String)> {
-        let rows = out.lines().filter_map(|l| l.strip_prefix("FLAG\t"));
+    /// The records `tag` opens, `FLAG` or `COPY`: (case id, prompt line).
+    fn records(out: &str, tag: &str) -> Vec<(String, String)> {
+        let rows = out.lines().filter_map(|l| l.strip_prefix(tag)?.strip_prefix('\t'));
         rows.filter_map(|r| r.split_once('\t')).map(|(a, b)| (a.into(), b.into())).collect()
     }
 
@@ -8259,7 +8315,7 @@ esac
         let d = overlap_dir("ov-flag");
         let (code, out, err) = overlap_run(&d.0, "an old line\na leaky line\n");
         assert_eq!(code, Some(1), "a flag fails the run: {out}{err}");
-        assert_eq!(flags(&out), [("held-a".to_string(), "a leaky line".to_string())]);
+        assert_eq!(records(&out, "FLAG"), [("held-a".to_string(), "a leaky line".to_string())]);
         assert!(!out.contains("SECRET-REQUEST") && !err.contains("SECRET-REQUEST"), "{out}{err}");
     }
 
@@ -8268,7 +8324,7 @@ esac
         let d = overlap_dir("ov-clean");
         let (code, out, err) = overlap_run(&d.0, "a plain line\n");
         assert_eq!(code, Some(0), "{out}{err}");
-        assert_eq!((flags(&out).len(), field(&out, "flagged").as_deref()), (0, Some("0")));
+        assert_eq!((records(&out, "FLAG").len(), field(&out, "flagged").as_deref()), (0, Some("0")));
         assert_eq!(field(&out, "pairs").as_deref(), Some("1"));
     }
 
@@ -8318,7 +8374,7 @@ esac
         let d = overlap_dir("ov-structured");
         let (code, out, err) = overlap_run(&d.0, "a leaky line\n");
         assert_eq!(code, Some(1), "{out}{err}");
-        assert_eq!(flags(&out), [("held-a".to_string(), "a leaky line".to_string())]);
+        assert_eq!(records(&out, "FLAG"), [("held-a".to_string(), "a leaky line".to_string())]);
         assert_eq!(field(&out, "failed").as_deref(), Some("0"), "{out}{err}");
     }
 
@@ -8327,7 +8383,7 @@ esac
     fn overlap_leaves_a_bare_yes_unchecked() {
         let d = overlap_dir("ov-bare");
         let (code, out, err) = overlap_run(&d.0, "a bare line\n");
-        assert_eq!((code, flags(&out).len()), (Some(1), 0), "{out}{err}");
+        assert_eq!((code, records(&out, "FLAG").len()), (Some(1), 0), "{out}{err}");
         assert_eq!(field(&out, "failed").as_deref(), Some("1"), "{out}{err}");
         assert!(err.contains("1 pairs unchecked: no structured answer"), "{err}");
     }
@@ -8464,7 +8520,7 @@ esac
     #[test]
     fn overlap_a_killed_run_leaves_no_case_text_on_disk() {
         let d = overlap_dir("ov-kill");
-        let mut c = overlap_command(&d.0, "sleep mid call\n");
+        let mut c = overlap_command(&d.0, "sleep mid call\n", &[]);
         let mut child = c
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -8509,6 +8565,108 @@ esac
         let ledger = std::fs::read_to_string(d.0.join("cost.tsv")).unwrap();
         let row: Vec<&str> = ledger.lines().last().unwrap().split('\t').collect();
         assert_eq!((row[1], row[4]), ("overlap", "0.0010"));
+    }
+
+    // --- #1798: the copied-span check beside the judge ---
+
+    /// A held-out case and a tune case for the copied-span check. Every word
+    /// the rows' lines share with the held-out case is in the prompt files and
+    /// in the tune case, but for `zqvorn`, `plimbex`, `trastok`, `vemblor` and
+    /// `quistak`, which neither has, and `durrafen` and the run `reset ... pump`,
+    /// which only the tune case has. No line holds a `mark-held` word.
+    const COPY_CASES: &str = "=== held-c\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\nholdout: yes\n\
+        --- screen\nmark-held-one the build stopped when the test run failed after the deploy\n\
+        server port full under the new file as it starts\n\
+        --- request\nmark-held-two please reset the blue valve before the red pump starts, \
+        then zqvorn plimbex trastok vemblor quistak durrafen\n\
+        === tuned-c\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\n\
+        --- screen\nbuild stopped\nwhen the test\nrun failed\nafter deploy\nserver port\nfull under\nthen\ndurrafen\n\
+        --- request\nreset the blue valve before the red pump\n";
+
+    /// [`overlap_dir`] with [`COPY_CASES`]: the tune case in cases.txt, the
+    /// held-out one in the held-out file.
+    fn copy_dir(name: &str) -> judge::Scratch {
+        let d = overlap_dir(name);
+        let (held, tuned) = COPY_CASES.split_at(COPY_CASES.find("=== tuned-c").unwrap());
+        std::fs::write(d.0.join("cases.txt"), tuned).unwrap();
+        std::fs::write(d.0.join("holdout-blind.txt"), held).unwrap();
+        d
+    }
+
+    /// A run of 8 tokens in order, in other capitals, is a copy. It prints
+    /// the case id and the line, never the case's text, fails the run though
+    /// the judge says no, and the judge still gets the pair.
+    #[test]
+    fn overlap_copy_flags_a_span_of_a_held_out_case() {
+        let d = copy_dir("ov-copy-span");
+        let line = "Say why The Build Stopped When The Test Run Failed, then stop.";
+        let (code, out, err) = overlap_run(&d.0, &format!("{line}\n"));
+        assert_eq!(records(&out, "COPY"), [("held-c".to_string(), line.to_string())], "{out}{err}");
+        let got = (code, field(&out, "copied"), field(&out, "flagged"), calls(&d.0));
+        assert_eq!(got, (Some(1), Some("1".into()), Some("0".into()), 1), "{out}{err}");
+        assert!(!out.contains("mark-held") && !err.contains("mark-held"), "{out}{err}");
+    }
+
+    /// Three tokens that neither the prompt files nor the tune cases hold, in
+    /// another order and with no run between them, are a copy.
+    #[test]
+    fn overlap_copy_flags_a_set_of_rare_tokens() {
+        let d = copy_dir("ov-copy-rare");
+        let (code, out, err) = overlap_run(&d.0, "trastok, then plimbex, and last zqvorn.\n");
+        assert_eq!((code, records(&out, "COPY").len()), (Some(1), 1), "{out}{err}");
+    }
+
+    /// A run of 7, two rare tokens, and a run of 8 across the case's line
+    /// break are each under the check's mark.
+    #[test]
+    fn overlap_copy_leaves_a_shorter_run_fewer_tokens_and_a_run_across_lines() {
+        let d = copy_dir("ov-copy-clean");
+        let to = "the build stopped when the test run broke\nzqvorn and plimbex only\n\
+            failed after the deploy, server port full under\n";
+        let (code, out, err) = overlap_run(&d.0, to);
+        assert_eq!((code, records(&out, "COPY")), (Some(0), vec![]), "{out}{err}");
+    }
+
+    /// The tune case's run and one of its tokens, beside two rare tokens: what
+    /// whoever edits the prompt may see is no copy.
+    const TUNE_LINE: &str = "reset the blue valve before the red pump, vemblor quistak durrafen\n";
+
+    #[test]
+    fn overlap_copy_takes_the_tune_cases_as_known() {
+        let d = copy_dir("ov-copy-tune");
+        let (code, out, err) = overlap_run(&d.0, TUNE_LINE);
+        assert_eq!((code, records(&out, "COPY")), (Some(0), vec![]), "{out}{err}");
+    }
+
+    /// `--only` narrows the held-out cases checked, never the tune cases known.
+    #[test]
+    fn overlap_copy_keeps_the_tune_cases_known_under_only() {
+        let d = copy_dir("ov-copy-only");
+        let (code, out, err) = overlap_run_with(&d.0, TUNE_LINE, &["--only", "held-c"]);
+        assert_eq!((code, records(&out, "COPY")), (Some(0), vec![]), "{out}{err}");
+    }
+
+    /// A run of a prompt file, held by a case and copied by the line, is no
+    /// copy: the prompt files are known.
+    #[test]
+    fn overlap_copy_takes_the_prompt_files_as_known() {
+        // words the stand-in claude acts on stay out of the line
+        let acts = ["garble", "errjson", "exitcode", "retries", "bare", "leaky", "together", "sleep"];
+        let acted = |w: &[&str]| w.iter().any(|w| acts.iter().any(|a| w.to_lowercase().contains(a)));
+        let texts = prompt_texts().unwrap();
+        let run = texts
+            .iter()
+            .flat_map(|t| t.lines())
+            .map(|l| words(l).take(overlap::SPAN).collect::<Vec<_>>())
+            .filter(|w| w.len() == overlap::SPAN && !acted(&w[..]))
+            .map(|w| w.join(" "))
+            .min()
+            .expect("a prompt line of 8 words");
+        let d = copy_dir("ov-copy-prompt");
+        let held = format!("=== held-p\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\nholdout: yes\n--- request\n{run}\n");
+        std::fs::write(d.0.join("holdout-blind.txt"), held).unwrap();
+        let (code, out, err) = overlap_run(&d.0, &format!("Note: {run}\n"));
+        assert_eq!((code, records(&out, "COPY")), (Some(0), vec![]), "{run}: {out}{err}");
     }
 
     /// A held-out write case and a held-out Explain case, every text section
