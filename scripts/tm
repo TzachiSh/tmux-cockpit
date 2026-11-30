@@ -5,6 +5,10 @@
 #   tm --needs       pick among the sessions waiting on you or in error
 #   tm -k [name...]  kill sessions (no name = pick one: ^X twice)
 #   tm -l            list sessions
+#   tm -r <save>     restore a layout save (latest: the newest), then attach to its first session
+#   tm -r --dry-run <save>  what a restore would do, changing nothing
+#   tm --save        save the layout now
+#   tm --saves       the saves, newest first
 #   tm -h            this help
 set -uo pipefail
 
@@ -34,6 +38,8 @@ case $tm_d in */*) tm_d=${tm_d%/*} ;; *) tm_d=. ;; esac
 . "$tm_d/lib/fmt.sh" || die "cockpit: tm could not load lib/fmt.sh"
 # shellcheck source=lib/tmpdir.sh
 . "$tm_d/lib/tmpdir.sh" || die "cockpit: tm could not load lib/tmpdir.sh"
+# shellcheck source=lib/resurrect.sh
+. "$tm_d/lib/resurrect.sh" || die "cockpit: tm could not load lib/resurrect.sh"
 
 # \037 between fields: tab is IFS whitespace and a run of empty fields would
 # collapse.
@@ -58,7 +64,12 @@ tm — tmux session launcher.
   tm --needs       pick among the sessions waiting on you or in error
   tm -k [name...]  kill sessions (no name = pick one: ^X twice)
   tm -l            list sessions
+  tm -r <save>     restore a layout save (latest: the newest), then attach to its first session
+  tm -r --dry-run <save>  what a restore would do, changing nothing
+  tm --save        save the layout now
+  tm --saves       the saves, newest first
   tm -h            this help
+With no tmux session running, tm offers the newest save: ↵ or y restores it.
 In the picker: ↵ switch · alt-↵ creates the typed name even when rows match ·
 ^X twice kills · F2 renames · 1-9 jump while the filter is empty · F1 keys · esc close
 USAGE
@@ -74,44 +85,115 @@ clean() {
 
 list() { tmux list-sessions -F '#{session_name}' 2>/dev/null; }
 
-# Resurrect's own choice: ~/.tmux/resurrect only when it exists, XDG otherwise.
-default_dir() {
-  [ -d ~/.tmux/resurrect ] && { printf '%s' ~/.tmux/resurrect; return; }
-  printf '%s' "${XDG_DATA_HOME:-$HOME/.local/share}/tmux/resurrect"
+# 0 when the binary knows `layout VERB`: its layout usage names it. cockpit-tui 0.8.0, the
+# release tui-fetch installs, knows only save and list.
+layout_knows() {  # layout_knows VERB
+  local u
+  # Read whole, not piped to grep: the usage exits 2, which pipefail would make the answer.
+  u=$("$COCKPIT_TUI_BIN" layout 2>&1 >/dev/null)
+  [[ $u == *"cockpit-tui layout $1 "* ]]
 }
 
-# Needs a live server to read @resurrect-dir, so call it after the placeholder.
-saved() {
-  local dir
-  dir=$(tmux show-option -gqv @resurrect-dir)
-  # The same three substitutions resurrect's sed does.
-  dir=${dir//'$HOME'/"$HOME"}; dir=${dir//'$HOSTNAME'/"${HOSTNAME:-}"}; dir=${dir//\~/"$HOME"}
-  [ -n "$dir" ] || dir=$(default_dir)
-  [ -e "$dir/last" ]
+# The layout verbs run the binary; without it, or with one that lacks the verb, they refuse.
+need_tui() {  # need_tui WHAT [LAYOUT_VERB]
+  load_tui || die "cockpit: $1 needs cockpit-tui · run make tui, or scripts/tui-fetch"
+  [ -z "${2:-}" ] || layout_knows "$2" ||
+    die "cockpit: $1 needs cockpit-tui's layout $2, which this one lacks · run make tui"
 }
 
-# No sessions but a resurrect save or plugin on disk: start a server so
-# continuum can restore (#106) and @resurrect-dir can be read (#110).
-restore_if_empty() {
-  [ -z "$(list)" ] || return 0
-  [ -e "$(default_dir)/last" ] ||
-    [ -d ~/.tmux/plugins/tmux-resurrect ] ||
-    [ -d "${XDG_CONFIG_HOME:-$HOME/.config}/tmux/plugins/tmux-resurrect" ] || return 0
-  # A unique name: resurrect restores into a session it can see, and the kill
-  # below would take those windows too.
-  local placeholder="_restore$$" s=()
-  if tmux new-session -d -s "$placeholder" 2>/dev/null && saved &&
-     [ "$(tmux show-option -gqv @continuum-restore)" = on ]; then
-    printf 'cockpit: Restoring saved sessions...\n' >&2
-    for _ in {1..100}; do
-      mapfile -t s < <(list); [ ${#s[@]} -gt 1 ] && break; sleep 0.1
-    done
-    # continuum has more gates than the option (halt file, server age), so
-    # say so rather than let the prompt below imply the sessions are gone.
-    [ ${#s[@]} -gt 1 ] ||
-      printf 'cockpit: no restore after 10s · prefix+^r restores by hand\n' >&2
+# The one action line a picker or a restore wrote to FILE, into the caller's verb and arg; no
+# line leaves verb empty, and a line of more words is refused. WHO names the writer.
+act_line() {  # act_line FILE WHO
+  local rest=''
+  verb='' arg=''
+  # 2>/dev/null first: a missing file is no line, and bash reports it before a later redirect.
+  { read -r verb arg rest; } 2>/dev/null < "$1"
+  [ -z "$rest" ] || die "cockpit: $2 wrote an action line tm cannot read"
+}
+
+# A tmux session id, $N, never a name. [0123456789]: in a UTF-8 locale [0-9] also matches
+# other digits (#842).
+is_sid() { [[ ${1:-} =~ ^\$[0123456789]+$ ]]; }
+
+# A restore's counts line, `restored N of M panes, …`. Not always its last line: a note on the
+# session to attach to, or on the report not kept, can follow it.
+counts() { grep -m1 -E '^restored [0123456789]+ of [0123456789]+ panes, ' "$1"; }
+
+# The restore decision on this server is made (#1691 task 4): cockpit.tmux's line about a save
+# from before the server's start is not shown to the client tm attaches.
+decided() { tmux set-option -g @cockpit_restore_decided 1; }
+
+# Restores save NAME with the binary, prints its report, then attaches to the session it names
+# (#1691 task 4). With no server, a placeholder session starts one, and goes once the restore
+# is done, or when tm ends first. That start makes the server's environment, which every pane
+# the restore makes takes, so CLAUDECODE, which leaks in from an agent's shell, stays out of it:
+# the Claude Code a pane resumes would take itself for a nested one.
+PH=''
+restore() {  # restore NAME
+  local name=$1 rc verb arg line
+  need_tui "tm -r" restore
+  # Global, not local: the EXIT trap runs after this function has returned (#947).
+  own_tmpdir PICK_DIR || die "cockpit: no temp dir for the restore (own_tmpdir: $own_tmpdir_why)"
+  trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"; [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null' EXIT
+  trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+  if [ -z "$(list)" ]; then
+    env -u CLAUDECODE tmux new-session -d -s "_restore$$" 2>/dev/null ||
+      die "cockpit: could not start a tmux server to restore into"
+    PH="_restore$$"
   fi
-  tmux kill-session -t "=$placeholder" 2>/dev/null
+  resurrect_warn
+  COCKPIT_ACTION="$PICK_DIR/act" "$COCKPIT_TUI_BIN" layout restore "$name" > "$PICK_DIR/report"
+  rc=$?
+  # A restore that ran is the decision, a refusal (1) or a usage error (2) is not. Marked while
+  # the placeholder still keeps the server up.
+  case $rc in 0|3|4) decided ;; esac
+  [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null
+  PH=''
+  cat "$PICK_DIR/report"
+  # 1 refused and 2 usage: the binary said why on stderr. 3 part and 4 none still attach.
+  case $rc in 0|3|4) ;; *) exit "$rc" ;; esac
+  act_line "$PICK_DIR/act" "the restore"
+  if [ -z "$verb" ]; then
+    # Some panes may be there, but tm has no session to attach to: never a success.
+    refuse "the restore named no session of the save to attach to"
+    exit $((rc ? rc : 1))
+  fi
+  [ "$verb" = switch ] || die "cockpit: the restore wrote an action tm does not know: $verb"
+  is_sid "$arg" || die "cockpit: the restore named '$arg', which is not a session id"
+  line=$(counts "$PICK_DIR/report")
+  rm -rf "$PICK_DIR"  # gone before the attach waits (#1397)
+  enter "$arg" "$line"
+}
+
+# Says so when tmux-continuum's restore or tmux-resurrect is on the server the restore goes
+# into, what it does to this restore, and what to do about it (#1691).
+resurrect_warn() {
+  local state
+  state=$(resurrect_state) || return 0
+  case $state in
+    continuum) printf '%s\n' "cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · set @continuum-restore off in your tmux.conf" >&2 ;;
+    resurrect) printf '%s\n' "cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · restore with one of the two" >&2 ;;
+  esac
+}
+
+# With no session running, the newest save, offered by name to a person at a terminal (#1691
+# task 4): ↵ or y restores it, and any other answer goes on to the name prompt. A refused list
+# says why on stderr and offers nothing. A binary that cannot restore names the save and says
+# so, rather than offering what it cannot do. A declined offer is the decision too: DECIDED
+# has go mark the server it starts.
+DECIDED=''
+offer() {
+  local name age what yn
+  [ -t 0 ] && load_tui || return 0
+  IFS=$'\t' read -r name _ age what < <("$COCKPIT_TUI_BIN" layout list) || return 0
+  [ -n "$name" ] || return 0
+  if ! layout_knows restore; then
+    printf 'cockpit: %s is saved, but this cockpit-tui cannot restore it · run make tui\n' "$name" >&2
+    return 0
+  fi
+  read -r -p "Restore $name ($age ago: $what) [Y/n] " yn || return 0
+  case $yn in ''|y|Y) restore "$name"; exit ;; esac
+  DECIDED=1
 }
 
 ask_name() {
@@ -148,14 +230,29 @@ sid_of() {  # sid_of NAME -- that session's id, empty when there is none
   done < <(tmux list-sessions -F '#{session_id} #{session_name}' 2>/dev/null)
 }
 
-enter() {  # enter SESSION_ID
+enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is there
+  local -a say=()
+  # Chained after the attach, so not through dmsg. As the load hint does (#1216), the line
+  # waits in an option with each # doubled, as dmsg sends it, and a fixed format shows it:
+  # no shell variable sits on a display-message line (#1096).
+  if [ -n "${2:-}" ]; then
+    tmux set-option -g @cockpit_attach_line "${2//#/##}"
+    say=(';' display-message)
+    [ -z "${TM_CLIENT:-}" ] || say+=(-c "$TM_CLIENT")
+    say+=(-d 0 '#{@cockpit_attach_line}' ';' set-option -gu @cockpit_attach_line)
+  fi
   if in_client; then
     # -c: the client that pressed prefix+s, not another device on the same session.
-    tmux switch-client ${TM_CLIENT:+-c "$TM_CLIENT"} -t "$1"
+    tmux switch-client ${TM_CLIENT:+-c "$TM_CLIENT"} -t "$1" "${say[@]}"
   else
     # -d: detach stale clients, which a --no-reap host never removes (#145).
-    tmux attach-session -d -t "$1"
-  fi
+    tmux attach-session -d -t "$1" "${say[@]}"
+  fi || {
+    local rc=$?
+    # A failed attach ends the chain there, before its unset.
+    [ ${#say[@]} -eq 0 ] || tmux set-option -gu @cockpit_attach_line 2>/dev/null
+    return "$rc"
+  }
 }
 
 # ~/NAME when it is a git repo (a worktree's .git is a file), else empty. NAME is the
@@ -181,6 +278,7 @@ go() {  # go NAME [DIR] -- that session, created first at DIR (else the pane's f
     fi
     id=$(tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" -c "$(fesc "${dir:-$PWD}")") && [ -n "$id" ] ||
       die "cockpit: could not create session '$name'"
+    [ -z "$DECIDED" ] || decided
   fi
   enter "$id"
 }
@@ -289,7 +387,7 @@ side() { local l=''; IFS= read -r l < "$1" 2>/dev/null; printf '%s' "$l"; }
 # Runs the picker and acts on the one action line it wrote. It never mutates
 # itself. kill and rename run again afterwards, in the same popup.
 pick() {
-  local verb arg rest rc live new typed glyphs d
+  local verb arg rc live new typed glyphs d
   local -a a
   # Global, not local: the EXIT trap runs after this function has returned. Taken only when
   # it is a fresh dir of the user's own, as the trap removes it (#947).
@@ -311,12 +409,10 @@ pick() {
     [ ! -s "$d/err" ] || cat "$d/err" >&2
     if tui_stale "$rc" "$d/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi
     case $rc in 0) ;; 1) return 0 ;; *) die "cockpit: the sessions picker exited $rc · see the lines above" ;; esac
-    verb='' arg='' rest=''
-    read -r verb arg rest < "$d/act" 2>/dev/null
-    [ -z "$rest" ] || die "cockpit: the picker wrote an action line tm cannot read"
+    act_line "$d/act" "the picker"
     case $verb in
       switch)
-        [[ $arg =~ ^\$[0-9]+$ ]] || die "cockpit: the picker named '$arg', which is not a session id"
+        is_sid "$arg" || die "cockpit: the picker named '$arg', which is not a session id"
         rm -rf "$PICK_DIR"; enter "$arg"; return ;;  # gone before an attach waits (#1397)
       new-session)
         [ "$arg" = - ] || die "cockpit: new-session takes '-', not '$arg'"
@@ -347,6 +443,24 @@ case "${1:-}" in
   -l|--list) list; exit 0 ;;
   --popup)   shift; popup "$@"; exit ;;
   --needs)   export TM_NEEDS=1; shift ;;
+  -r|--restore)
+    shift
+    if [ "${1:-}" = --dry-run ]; then
+      shift
+      [ $# -eq 1 ] && [ -n "$1" ] || die "cockpit: tm -r --dry-run takes one save: latest, or a name from tm --saves"
+      need_tui "tm -r --dry-run" plan
+      exec "$COCKPIT_TUI_BIN" layout plan "$1"
+    fi
+    [ $# -eq 1 ] && [ -n "$1" ] || die "cockpit: tm -r takes one save: latest, or a name from tm --saves"
+    restore "$1"; exit ;;
+  --save)
+    [ $# -eq 1 ] || die "cockpit: tm --save takes no argument"
+    need_tui "tm --save"
+    exec "$COCKPIT_TUI_BIN" layout save ;;
+  --saves)
+    [ $# -eq 1 ] || die "cockpit: tm --saves takes no argument"
+    need_tui "tm --saves"
+    exec "$COCKPIT_TUI_BIN" layout list ;;
   -k|--kill)
     shift
     if [ $# -gt 0 ]; then
@@ -369,10 +483,10 @@ if [ $# -gt 0 ] && [ -n "$1" ]; then
   exit
 fi
 
-# A popup always has a session, its own; restoring belongs to a login shell.
-[ -n "${TM_POPUP:-}" ] || restore_if_empty
 sessions=$(list)
+# A popup always has a session, its own: only a login shell gets the offer.
 if [ -z "$sessions" ]; then
+  offer
   printf 'cockpit: No tmux sessions running.\n' >&2
   go "$(ask_name)"
   exit

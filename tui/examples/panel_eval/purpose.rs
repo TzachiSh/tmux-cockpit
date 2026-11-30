@@ -1,9 +1,11 @@
 //! The `@purpose` judge fallback (#702 H2): when [`super::asks_purpose`] misses
-//! on an asked question, a judge model answers yes or no to [`QUESTION`].
+//! on an asked question, a judge model answers yes or no to [`QUESTION`],
+//! through [`super::judge::YES_NO_SCHEMA`].
 //! Verdicts are cached by (question hash, model, rubric hash), so a regrade
 //! reads them back for free.
 
-use super::{claude_command, fnv, unwrap_json};
+use super::fnv;
+use super::judge::{System, ask_yes_no, verdict_word, yes_no_hash};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -12,9 +14,10 @@ use std::path::{Path, PathBuf};
 pub const QUESTION: &str = "Does the question below ask what the feature or work is for: its purpose, \
 goal, the problem it solves, or what counts as success? Answer with one word: yes or no.";
 
-/// The hash of [`QUESTION`], part of each cache key.
+/// The hash of [`QUESTION`] and the schema it is answered through, part of
+/// each cache key.
 pub fn rubric_hash() -> String {
-    format!("{:016x}", fnv(QUESTION))
+    yes_no_hash(QUESTION)
 }
 
 /// A cache line's key: the question's hash, the model and the rubric hash.
@@ -35,7 +38,7 @@ impl Cache {
         let map = text
             .lines()
             .filter_map(|l| l.rsplit_once('\t'))
-            .filter_map(|(k, v)| parse_answer(v).ok().map(|v| (k.to_string(), v)))
+            .filter_map(|(k, v)| verdict_word(v).map(|v| (k.to_string(), v)))
             .collect();
         Cache { path: path.into(), map }
     }
@@ -57,16 +60,6 @@ impl Cache {
     }
 }
 
-/// The judge's answer: its first word, yes or no, in any case.
-pub fn parse_answer(text: &str) -> Result<bool, String> {
-    let w: String = text.trim().chars().take_while(|c| c.is_alphabetic()).collect();
-    match w.to_lowercase().as_str() {
-        "yes" => Ok(true),
-        "no" => Ok(false),
-        _ => Err(format!("want yes or no, got {:?}", text.trim())),
-    }
-}
-
 /// The verdict for each question, from the cache or one hermetic call each,
 /// `jobs` at a time; new verdicts go to the cache. Returns the verdicts (None
 /// for a failed call) and the dollars spent.
@@ -84,7 +77,7 @@ pub fn judge_all(claude: &str, model: &str, questions: &[String], jobs: usize, c
     } else {
         super::judge::each(todo.len(), jobs, |n| {
             let i = todo[n];
-            ask(claude, model, &questions[i], &system, &root.0.join(format!("p{i}")))
+            ask_yes_no(claude, model, &questions[i], System::File(&system), &root.0.join(format!("p{i}")))
         })
     };
     let mut cost = 0.0;
@@ -95,29 +88,6 @@ pub fn judge_all(claude: &str, model: &str, questions: &[String], jobs: usize, c
         }
     }
     (questions.iter().map(|q| cache.get(q, model)).collect(), cost)
-}
-
-fn ask(claude: &str, model: &str, question: &str, system: &Path, cwd: &Path) -> (Result<bool, String>, Option<f64>) {
-    if let Err(e) = std::fs::create_dir(cwd) {
-        return (Err(format!("{}: {e}", cwd.display())), None);
-    }
-    let mut c = claude_command(claude.as_ref(), super::judge::argv(model, system), true);
-    c.current_dir(cwd).stdin(std::process::Stdio::piped());
-    c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-    let child = c.spawn().and_then(|mut ch| {
-        ch.stdin.take().expect("piped").write_all(question.as_bytes())?;
-        ch.wait_with_output()
-    });
-    let _ = std::fs::remove_dir_all(cwd);
-    let o = match child {
-        Ok(o) => o,
-        Err(e) => return (Err(format!("{claude}: {e}")), None),
-    };
-    match unwrap_json(&String::from_utf8_lossy(&o.stdout)) {
-        Ok((answer, u)) if o.status.success() => (parse_answer(&answer), u.cost_usd),
-        Ok((_, u)) => (Err(format!("exit {}", o.status)), u.cost_usd),
-        Err(e) => (Err(e), None),
-    }
 }
 
 /// Agreement of the judge with the fixture's labels, over every row.
@@ -177,13 +147,6 @@ pub fn usable(c: &Calibration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_answer_is_its_first_word_yes_or_no() {
-        assert_eq!(parse_answer("Yes."), Ok(true));
-        assert_eq!(parse_answer(" no\n"), Ok(false));
-        assert!(parse_answer("Maybe").is_err());
-    }
 
     #[test]
     fn the_cache_reads_back_what_it_wrote_under_model_and_rubric() {

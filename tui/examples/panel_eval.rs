@@ -3158,16 +3158,42 @@ struct Usage {
     out_tokens: Option<u64>,
 }
 
-/// The reply text inside `claude -p --output-format json`, and its usage; an
-/// array (`--verbose`) gives its last result. Text that is not json is the reply
-/// as it stands (a stand-in claude). Json with no string result, an empty one or
-/// one marked `is_error` is a failed call: grading it would find tags in the json.
-fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
+/// Why a call's json is no answer when it holds no result event: the one
+/// reason both readers of [`result_event`] give.
+const NOT_CLAUDE_JSON: &str = "not a claude json result";
+
+/// The result event of `claude -p --output-format json`: an object whose
+/// `type` is `result`, or an array's (`--verbose`) last such. `None` for text
+/// that is not json, `Some(None)` for json that holds no result event.
+fn result_event(out: &str) -> Option<Option<serde_json::Value>> {
     use serde_json::Value;
-    let v = match serde_json::from_str::<Value>(out.trim()) {
-        Ok(Value::Array(a)) => a.into_iter().rev().find(|e| e["type"] == "result").unwrap_or_default(),
-        Ok(v @ Value::Object(_)) => v,
-        _ => return Ok((out.to_string(), Usage::default())),
+    match serde_json::from_str::<Value>(out.trim()) {
+        Ok(Value::Array(a)) => Some(a.into_iter().rev().find(|e| e["type"] == "result")),
+        Ok(v @ Value::Object(_)) => Some((v["type"] == "result").then_some(v)),
+        _ => None,
+    }
+}
+
+/// A result event's cost and tokens.
+fn usage_of(v: &serde_json::Value) -> Usage {
+    let u = &v["usage"];
+    let ins = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
+    Usage {
+        cost_usd: v["total_cost_usd"].as_f64(),
+        in_tokens: u["input_tokens"].as_u64().map(|_| ins.iter().filter_map(|k| u[k].as_u64()).sum()),
+        out_tokens: u["output_tokens"].as_u64(),
+    }
+}
+
+/// The reply text inside `claude -p --output-format json`, and its usage
+/// ([`result_event`]). Text that is not json is the reply as it stands (a
+/// stand-in claude). Json with no string result, an empty one or one marked
+/// `is_error` is a failed call: grading it would find tags in the json.
+fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
+    let v = match result_event(out) {
+        None => return Ok((out.to_string(), Usage::default())),
+        Some(None) => return Err(NOT_CLAUDE_JSON.into()),
+        Some(Some(v)) => v,
     };
     let result = v["result"].as_str();
     let subtype = v["subtype"].as_str();
@@ -3177,17 +3203,9 @@ fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
     let text = match result {
         Some(t) if t.trim().is_empty() => return Err("no answer".into()),
         Some(t) => t,
-        None if v["type"] == "result" => return Err(subtype.unwrap_or("not a claude json result").into()),
-        None => return Err("not a claude json result".into()),
+        None => return Err(subtype.unwrap_or(NOT_CLAUDE_JSON).into()),
     };
-    let u = &v["usage"];
-    let ins = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
-    let usage = Usage {
-        cost_usd: v["total_cost_usd"].as_f64(),
-        in_tokens: u["input_tokens"].as_u64().map(|_| ins.iter().filter_map(|k| u[k].as_u64()).sum()),
-        out_tokens: u["output_tokens"].as_u64(),
-    };
-    Ok((text.to_string(), usage))
+    Ok((text.to_string(), usage_of(&v)))
 }
 
 /// Mean and median call time over the rows that recorded one.
@@ -3404,7 +3422,7 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     if cases.is_empty() && !lines.is_empty() {
         return Err(format!("{} changed lines and no held-out case to check them against", lines.len()));
     }
-    let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), overlap::QUESTION);
+    let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), &overlap::framed_question());
     let texts: Vec<String> = cases.iter().map(overlap_case).collect();
     let pairs: Vec<(&str, &str)> = lines
         .iter()
@@ -4505,6 +4523,8 @@ mod tests {
         assert_eq!(unwrap_json(turns).unwrap_err(), "error_max_turns");
         let other = r#"{"a":"<prompt>p</prompt>"}"#;
         assert_eq!(unwrap_json(other).unwrap_err(), "not a claude json result");
+        let typed = r#"{"type":"assistant","result":"<prompt>p</prompt>"}"#;
+        assert_eq!(unwrap_json(typed).unwrap_err(), "not a claude json result", "not a result event");
         let number = r#"{"type":"result","result":7}"#;
         assert_eq!(unwrap_json(number).unwrap_err(), "not a claude json result");
     }
@@ -8108,28 +8128,66 @@ mod tests {
         --- request\nSECRET-REQUEST-TEXT keep the staging box\n\
         === tuned-b\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\n--- request\nTUNED-REQUEST-TEXT other\n";
 
-    /// A stand-in claude: refuses a call without the overlap question as its
-    /// system prompt, logs each call, its input (`inputs.log` beside the call
-    /// log) and its `--model` (`models.log`), and says yes to input holding `leaky`. Three answers carry
-    /// the whole input, the case's text with it, and no verdict: for `garble` a
-    /// reply that is not yes or no, for `errjson` an `is_error` result, for
-    /// `exitcode` a result with a non-zero exit.
+    /// A stand-in claude: refuses a call whose system prompt file it cannot
+    /// read or that lacks the overlap question, and logs each call, its
+    /// `--model` (`models.log`), what it read (`inputs.log` beside the call
+    /// log: the system prompt, then stdin) and a `files.log` row: the system
+    /// prompt file, its inode, the `<request>` tags on stdin, the memfds it
+    /// holds open, the files under its `TMPDIR` that hold a case's marker, and
+    /// the prompt line.
+    /// A line holding `together` waits, up to 5 s, until a second call runs.
+    /// Given the yes or no schema it answers in `structured_output`, yes to a
+    /// line holding `leaky` and no to any other, while its reply text always
+    /// says no. To `bare` it says a bare yes, with no structured answer. Four
+    /// answers carry all it read, the case's text with it, and no verdict: for
+    /// `garble` a reply that is not json, for `errjson` an `is_error` result,
+    /// for `exitcode` a structured yes from a call that exits non-zero, for
+    /// `retries` the subtype of a schema claude could not fill. When the whole
+    /// prompt line is `sleep mid call`, it leaves `asleep` and sleeps: a whole
+    /// line can never match inside a tag or a section's text.
     const OVERLAP_STUB: &str = r#"#!/bin/sh
-m= p=
-for a in "$@"; do [ "$p" = --model ] && m=$a; p=$a; done
-echo "$m" >> "${OVERLAP_STUB_LOG%/*}/models.log"
+s='' m='' p=''
+for a; do [ "$p" = --json-schema ] && s=$a; [ "$p" = --model ] && m=$a; p=$a; done
 while [ "$1" != --system-prompt-file ]; do shift; done
-grep -q 'leaks a case' "$2" || exit 3
+sys=$2
+grep -q 'leaks a case' "$sys" || exit 3
 in=$(cat)
-all=$(printf '%s' "$in" | tr '\n' ' ')
+all=$({ cat "$sys"; printf '%s' "$in"; } | tr '\n' ' ')
+log=${OVERLAP_STUB_LOG%/*}
 echo call >> "$OVERLAP_STUB_LOG"
-printf '%s\n' "$in" >> "${OVERLAP_STUB_LOG%/*}/inputs.log"
+echo "$m" >> "$log/models.log"
+{ cat "$sys"; printf '%s\n' "$in"; } >> "$log/inputs.log"
+line=$(printf '%s\n' "$in" | sed -n 2p)
+case $line in *together*)
+    : > "$log/run.$$"
+    n=0
+    while [ "$(find "$log" -maxdepth 1 -name 'run.*' | wc -l)" -lt 2 ] && [ "$n" -lt 50 ]; do
+        sleep 0.1
+        n=$((n + 1))
+    done ;;
+esac
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sys" "$(stat -L -c %i "$sys")" \
+    "$(printf '%s\n' "$in" | grep -c '<request>')" "$(find "/proc/$$/fd" -lname '*memfd:*' | wc -l)" \
+    "$(grep -rlF -e SECRET-REQUEST -e MARK- "$TMPDIR" | wc -l)" "$line" >> "$log/files.log"
+rm -f "$log/run.$$"
+if [ "$line" = 'sleep mid call' ]; then
+    : > "$log/asleep"
+    exec sleep 5
+fi
+say() {
+    case $s in
+    *'"enum":["yes","no"]'*) printf '{"type":"result","result":"no","structured_output":{"answer":"%s"},"total_cost_usd":0.001}\n' "$1" ;;
+    *) echo '{"type":"result","result":"no","total_cost_usd":0.001}' ;;
+    esac
+}
 case "$in" in
-*garble*) printf 'Maybe: %s\n' "$in" ;;
+*garble*) printf 'Maybe: %s\n' "$all" ;;
 *errjson*) printf '{"type":"result","is_error":true,"result":"%s"}\n' "$all" ;;
-*exitcode*) printf '{"type":"result","result":"%s"}\n' "$all"; exit 1 ;;
-*leaky*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
-*) echo '{"type":"result","result":"no","total_cost_usd":0.001}' ;;
+*exitcode*) printf '{"type":"result","result":"%s","structured_output":{"answer":"yes"}}\n' "$all"; exit 1 ;;
+*retries*) printf '{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"result":"%s"}\n' "$all" ;;
+*bare*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
+*leaky*) say yes ;;
+*) say no ;;
 esac
 "#;
 
@@ -8154,7 +8212,16 @@ esac
 
     /// [`overlap_run`] with `extra` arguments after the others.
     fn overlap_run_with(d: &Path, to: &str, extra: &[&str]) -> (Option<i32>, String, String) {
+        let o = overlap_command(d, to, extra).output().unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (o.status.code(), text(&o.stdout), text(&o.stderr))
+    }
+
+    /// The child [`overlap_run_with`] starts, with `tmp` in `d` as its
+    /// `TMPDIR`, so a row can look there for a case's text.
+    fn overlap_command(d: &Path, to: &str, extra: &[&str]) -> std::process::Command {
         std::fs::write(d.join("to.txt"), to).unwrap();
+        std::fs::create_dir_all(d.join("tmp")).unwrap();
         let p = |f: &str| d.join(f).display().to_string();
         let args = [
             "--overlap",
@@ -8171,15 +8238,12 @@ esac
         if d.join("holdout-blind.txt").exists() {
             c.env("PANEL_EVAL_OVERLAP_BLIND", p("holdout-blind.txt"));
         }
-        let o = c
-            .args(["--exact", "tests::overlap_child", "--nocapture", "--test-threads=1"])
+        c.args(["--exact", "tests::overlap_child", "--nocapture", "--test-threads=1"])
             .env("PANEL_EVAL_OVERLAP_ARGS", args)
             .env("COCKPIT_CLAUDE", p("claude"))
             .env("OVERLAP_STUB_LOG", p("calls.log"))
-            .output()
-            .unwrap();
-        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-        (o.status.code(), text(&o.stdout), text(&o.stderr))
+            .env("TMPDIR", p("tmp"));
+        c
     }
 
     /// Not a test of its own: the child [`overlap_run`] starts.
@@ -8265,6 +8329,180 @@ esac
         let (code, out, err) = overlap_run(&d.0, "garble this\nerrjson this\nexitcode this\n");
         assert_eq!((code, field(&out, "failed").as_deref()), (Some(1), Some("3")), "{out}{err}");
         assert!(!out.contains("SECRET-REQUEST") && !err.contains("SECRET-REQUEST"), "{out}{err}");
+    }
+
+    /// The verdict is the schema's answer: the stand-in's reply text says no to
+    /// `leaky`, and the pair is flagged.
+    #[test]
+    fn overlap_flags_a_structured_yes_whatever_the_reply_text_says() {
+        let d = overlap_dir("ov-structured");
+        let (code, out, err) = overlap_run(&d.0, "a leaky line\n");
+        assert_eq!(code, Some(1), "{out}{err}");
+        assert_eq!(flags(&out), [("held-a".to_string(), "a leaky line".to_string())]);
+        assert_eq!(field(&out, "failed").as_deref(), Some("0"), "{out}{err}");
+    }
+
+    /// A reply that says yes with no structured answer is no verdict.
+    #[test]
+    fn overlap_leaves_a_bare_yes_unchecked() {
+        let d = overlap_dir("ov-bare");
+        let (code, out, err) = overlap_run(&d.0, "a bare line\n");
+        assert_eq!((code, flags(&out).len()), (Some(1), 0), "{out}{err}");
+        assert_eq!(field(&out, "failed").as_deref(), Some("1"), "{out}{err}");
+        assert!(err.contains("1 pairs unchecked: no structured answer"), "{err}");
+    }
+
+    /// A schema claude could not fill leaves the pair unchecked, under a fixed
+    /// reason that quotes nothing.
+    #[test]
+    fn overlap_a_schema_left_unfilled_is_unchecked_with_its_reason() {
+        let d = overlap_dir("ov-retries");
+        let (code, out, err) = overlap_run(&d.0, "retries this\n");
+        assert_eq!((code, field(&out, "failed").as_deref()), (Some(1), Some("1")), "{out}{err}");
+        assert!(err.contains("unchecked: no answer that fits the schema after its retries"), "{err}");
+        assert!(!out.contains("SECRET-REQUEST") && !err.contains("SECRET-REQUEST"), "{out}{err}");
+    }
+
+    /// A stand-in claude for the `@purpose` judge: refuses a call without its
+    /// question as the system prompt. A question holding `bare` gets a bare
+    /// yes with no structured answer; any other, given the yes or no schema, a
+    /// structured yes whose reply text says no.
+    const PURPOSE_STUB: &str = r#"#!/bin/sh
+s=
+for a; do [ "$p" = --json-schema ] && s=$a; p=$a; done
+while [ "$1" != --system-prompt-file ]; do shift; done
+grep -q 'what the feature or work is for' "$2" || exit 3
+case $(cat) in
+*bare*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
+*) case $s in
+    *'"enum":["yes","no"]'*) echo '{"type":"result","result":"no","structured_output":{"answer":"yes"},"total_cost_usd":0.001}' ;;
+    *) echo '{"type":"result","result":"no","total_cost_usd":0.001}' ;;
+    esac ;;
+esac
+"#;
+
+    /// Not a test of its own: the child [`purpose_judge_reads_only_the_structured_answer`]
+    /// starts.
+    #[test]
+    fn purpose_child() {
+        if let Ok(args) = std::env::var("PANEL_EVAL_PURPOSE_ARGS") {
+            // libtest's `test ... ` has no newline yet: records start on their own line
+            println!();
+            let o = opts(args.split('\n').map(String::from)).unwrap();
+            let file = o.purpose_calibrate.clone().unwrap_or_default();
+            std::process::exit(i32::from(purpose_calibrate(&file, &o).is_err()));
+        }
+    }
+
+    /// The `@purpose` judge answers through the same schema: its bare yes is no
+    /// verdict, and its structured yes is one whatever the reply text says.
+    #[test]
+    fn purpose_judge_reads_only_the_structured_answer() {
+        let d = scratch("purpose-structured");
+        std::fs::write(d.0.join("rows.txt"), "What is the bare goal here?\t1\nWhat is this work for?\t1\n").unwrap();
+        stand_in(&d.0.join("claude"), PURPOSE_STUB);
+        let p = |f: &str| d.0.join(f).display().to_string();
+        let args = ["--purpose-calibrate", &p("rows.txt"), "--ledger", &p("cost.tsv"), "--jobs", "1"].join("\n");
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::purpose_child", "--nocapture", "--test-threads=1"])
+            .env("PANEL_EVAL_PURPOSE_ARGS", args)
+            .env("COCKPIT_CLAUDE", p("claude"))
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(out.contains("agreement       1/1 judged, 1 failed calls"), "{out}");
+    }
+
+    /// The stand-in's `files.log` rows, each split at its tabs.
+    fn file_rows(d: &Path) -> Vec<Vec<String>> {
+        let t = std::fs::read_to_string(d.join("files.log")).unwrap_or_default();
+        t.lines().map(|l| l.split('\t').map(String::from).collect()).collect()
+    }
+
+    /// The files under `dir`, at any depth, that hold a case's marker.
+    fn held_in(dir: &Path) -> Vec<PathBuf> {
+        let (mut held, mut dirs) = (Vec::new(), vec![dir.to_path_buf()]);
+        while let Some(dir) = dirs.pop() {
+            for p in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if std::fs::read_to_string(&p).is_ok_and(|t| t.contains("SECRET-REQUEST") || t.contains("MARK-")) {
+                    held.push(p);
+                }
+            }
+        }
+        held
+    }
+
+    /// The case reaches the judge as its system prompt, through a memfd only
+    /// this call holds, and no file under `TMPDIR` holds it during the run or
+    /// after, a failed call's included; stdin holds the line alone.
+    #[test]
+    fn overlap_reads_the_case_from_a_memfd_and_the_line_from_stdin() {
+        let d = overlap_dir("ov-memfd");
+        let (code, out, err) = overlap_run(&d.0, "a plain line\nerrjson this\n");
+        assert_eq!((code, field(&out, "failed").as_deref()), (Some(1), Some("1")), "{out}{err}");
+        let rows = file_rows(&d.0);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows.iter().all(|r| r[0].starts_with("/dev/fd/")), "{rows:?}");
+        // each call's <request> tags on stdin, memfds held and files under TMPDIR with a case's
+        // text, then the files with it after the run: one assert, so a red shows both checks
+        let during: Vec<[&str; 3]> = rows.iter().map(|r| [r[2].as_str(), r[3].as_str(), r[4].as_str()]).collect();
+        let after = held_in(&d.0.join("tmp"));
+        assert_eq!(
+            (during, after),
+            (vec![["0", "1", "0"]; 2], vec![]),
+            "during each call, then after the run"
+        );
+        let read = std::fs::read_to_string(d.0.join("inputs.log")).unwrap();
+        assert!(read.contains("SECRET-REQUEST-TEXT"), "the case reached the judge: {read}");
+    }
+
+    /// Each case's calls share one memfd and ask its lines in order; with two
+    /// cases' calls running at once, each call holds only its own case's.
+    #[test]
+    fn overlap_asks_a_cases_lines_in_order_on_one_memfd() {
+        let d = sections_dir("ov-order");
+        let (code, out, err) = overlap_run(&d.0, "together one\ntogether two\ntogether three\n");
+        assert_eq!(code, Some(0), "{out}{err}");
+        let rows = file_rows(&d.0);
+        assert!(rows.iter().all(|r| r[3] == "1"), "one memfd in each call: {rows:?}");
+        let mut by_inode: Vec<(String, Vec<String>)> = Vec::new();
+        for r in rows {
+            match by_inode.iter_mut().find(|(i, _)| *i == r[1]) {
+                Some((_, lines)) => lines.push(r[5].clone()),
+                None => by_inode.push((r[1].clone(), vec![r[5].clone()])),
+            }
+        }
+        let want = ["together one", "together two", "together three"].map(String::from);
+        assert_eq!(by_inode.len(), 2, "one memfd for each held-out case: {by_inode:?}");
+        assert!(by_inode.iter().all(|(_, lines)| *lines == want), "{by_inode:?}");
+    }
+
+    /// A run killed mid-call leaves no case's text under its `TMPDIR`, where
+    /// the judge's scratch dir stays behind: there was none on disk.
+    #[test]
+    fn overlap_a_killed_run_leaves_no_case_text_on_disk() {
+        let d = overlap_dir("ov-kill");
+        let mut c = overlap_command(&d.0, "sleep mid call\n", &[]);
+        let mut child = c
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let t0 = std::time::Instant::now();
+        while !d.0.join("asleep").exists() && t0.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // our own child, not yet waited for: its pid is still its own
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let left = std::fs::read_dir(d.0.join("tmp")).map_or(0, |r| r.count());
+        assert!(
+            d.0.join("asleep").exists() && left > 0,
+            "the call was under way and its scratch dir stayed"
+        );
+        assert_eq!(held_in(&d.0.join("tmp")), Vec::<PathBuf>::new());
     }
 
     #[test]
@@ -8365,8 +8603,10 @@ esac
         ];
         let missing: Vec<_> = want.iter().filter(|(tag, text)| !in_tag(&input, tag, text)).collect();
         assert!(missing.is_empty(), "sections the judge did not read: {missing:?}");
+        // all the judge got but the rubric, whose own words are no section's
+        let rest = input.replace(overlap::QUESTION, "");
         let kept_out = ["needs-input", "zm-model", "holdout", "expect", "kind:", "ops", "flow"];
-        let shown: Vec<_> = kept_out.iter().filter(|w| input.contains(*w)).collect();
+        let shown: Vec<_> = kept_out.iter().filter(|w| rest.contains(*w)).collect();
         assert!(shown.is_empty(), "not a section, yet the judge read: {shown:?}");
     }
 

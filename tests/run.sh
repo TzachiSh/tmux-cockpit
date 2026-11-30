@@ -1335,13 +1335,15 @@ echo "== prefix i, f and w open on the pane they were pressed in, not one an ear
 if need_tmux "popup source pane"; then :; else
 SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP $SPO"; SPD=$(mktmpd)
 # The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
-# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620).
+# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
+# and the load's `layout pinned` with no save, unlogged: the rows read the log by line.
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" = workdir ] && exit 1
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
+[ "\$1" = layout ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
@@ -5142,8 +5144,7 @@ esac
 exit 0
 STUB
 : > "$TMS/log"
-# HOME is the stub's: the real one may hold a resurrect save, which is the
-# next case, not this one.
+# HOME is the stub's: nothing of the user's home reaches tm.
 printf -- '-weird name\n' | env -u TMUX -u XDG_CONFIG_HOME HOME="$TMS" PATH="$TMS" \
     TM_LOG="$TMS/log" "$DIR/scripts/tm" >/dev/null 2>&1
 is "a leading dash never reaches tmux" \
@@ -5156,143 +5157,238 @@ env -u TMUX -u XDG_CONFIG_HOME HOME="$TMS" PATH="$TMS" TM_LOG="$TMS/log" \
 is "a cancelled name prompt creates nothing" "" "$(cat "$TMS/log")"
 is "and exits 0" "0" "$tmrc"
 
-# After a reboot tm asked for a name although resurrect had a save: continuum
-# restores on server start and tm never started one (#106). The stub brings
-# alpha back only on the SECOND list, so a tm that never waits cannot see it.
-cat > "$TMS/tmux" <<'STUB'
-#!/bin/sh
-# sh, not bash: the cap case forks this a hundred times.
+rm -rf "$TMS"
+
+echo "== tm: layout saves, the restore and the empty-server offer (#1691 task 4) =="
+# A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
+# attached client when TM_ATTACHED is set. A new session logs whether CLAUDECODE reached the
+# server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
+# up: TM_SERVER, or a new session logged. A stub cockpit-tui answers the bare `layout` probe
+# with its usage (CT_OLD: 0.8.0's, save and list alone), logs its other words and whether
+# COCKPIT_ACTION came, and plays the restore CT_MODE names.
+TMR=$(mktmpd)
+cat > "$TMR/tmux" <<'STUB'
+#!/usr/bin/env bash
 case "$1" in
-  list-sessions)
-    grep -q NEW "$TM_LOG" || exit 0
-    n=0; [ -s "$TM_LOG.polls" ] && read -r n < "$TM_LOG.polls"
-    printf '%s\n' "$((n + 1))" > "$TM_LOG.polls"
-    read -r ph < "$TM_LOG"; grep -q KILL "$TM_LOG" || printf '%s\n' "${ph##* -s }"
-    [ -n "${TM_RESTORE:-}" ] && [ "$n" -ge 1 ] && printf 'alpha\n' ;;
-  show-option)
-    if [ "$3" = @resurrect-dir ]; then printf '%s\n' "${TM_RDIR:-}"; else printf 'on\n'; fi ;;
-  new-session)   printf 'NEW %s\n' "$*" >> "$TM_LOG" ;;
-  kill-session)  for a in "$@"; do t=$a; done; printf 'KILL %s\n' "$t" >> "$TM_LOG" ;;
+  list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
+  show-options)   { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } || exit 1
+                  [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
+  display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
+  new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG"
+                  [ "$2 $3" != '-d -P' ] || printf '$9\n' ;;
+  kill-session)   printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
+  set-option)     printf 'SET %s\n' "$*" >> "$TM_LOG" ;;
+  attach-session|switch-client) printf 'ATTACH %s\n' "$*" >> "$TM_LOG"
+                  [ -z "${TM_ATTACH_FAILS:-}" ] || exit 1 ;;
 esac
 exit 0
 STUB
-# Neither a save nor resurrect on disk: starting a server to discover that
-# costs a whole tmux config load, about a second on this box.
-: > "$TMS/log"; rm -f "$TMS/log.polls"
-err=$(env -u TMUX -u XDG_CONFIG_HOME HOME="$TMS" PATH="$TMS" TM_RESTORE=1 \
-      TM_LOG="$TMS/log" "$DIR/scripts/tm" </dev/null 2>&1 >/dev/null)
-is "nothing on disk means no server at all" "" "$(cat "$TMS/log")"
-case "$err" in
-    *'No tmux sessions running.'*) ok "and the name prompt comes straight away" ;;
-    *) bad "and the name prompt comes straight away" "the name prompt" "$err" ;;
+cat > "$TMR/ct" <<'STUB'
+#!/usr/bin/env bash
+if [ "$*" = layout ]; then
+  printf 'usage: cockpit-tui layout save\n       cockpit-tui layout list\n' >&2
+  [ -n "${CT_OLD:-}" ] ||
+    printf '       cockpit-tui layout plan <save>|latest\n       cockpit-tui layout restore <save>|latest\n' >&2
+  exit 2
+fi
+printf 'TUI %s action=%s\n' "$*" "${COCKPIT_ACTION:+set}" >> "$TM_LOG"
+case "$1 $2" in
+  'layout list') [ -n "${CT_NOSAVES:-}" ] ||
+    printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
+  'layout restore')
+    case ${CT_MODE:-ok} in
+      ok)  printf 's:0.0  restored: shell in /a\nrestored 2 of 3 panes, 0 already there or running, 1 failed\n'
+           printf 'the save'"'"'s first session "g" is not there: the session to attach to is "s#1"\n'
+           printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 3 ;;
+      none) printf 'restored 0 of 1 panes, 0 already there or running, 1 failed\n'; exit 4 ;;
+      unnamed) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'; exit 0 ;;
+      refused) printf 'cockpit-tui: layout: no save named x\n' >&2; exit 1 ;;
+      name) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
+            printf 'switch alpha\n' > "$COCKPIT_ACTION"; exit 0 ;;
+      words) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
+             printf 'switch $7 alpha\n' > "$COCKPIT_ACTION"; exit 0 ;;
+      hash) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed #[x]\n'
+            printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 0 ;;
+      term) kill -TERM "$PPID"; exit 0 ;;
+    esac ;;
 esac
+exit 0
+STUB
+chmod +x "$TMR/tmux" "$TMR/ct"
+tmr() {  # tmr ARGS... -- tm with both stubs, no client, a fresh log; stdout and stderr together
+    : > "$TMR/log"
+    env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" COCKPIT_TUI_BIN="$TMR/ct" \
+        TM_LOG="$TMR/log" CLAUDECODE=1 "$DIR/scripts/tm" "$@" </dev/null 2>&1
+}
+tmlog() { sed 's/_restore[0-9][0-9]*/_restore#/' "$TMR/log"; }
+out=$(tmr -r); rc=$?
+is "bare tm -r names no save and is refused" \
+   "1|cockpit: tm -r takes one save: latest, or a name from tm --saves|" "$rc|$out|$(cat "$TMR/log")"
+out=$(tmr --saves)
+is "tm --saves is the binary's list" \
+   "1795951160000-manual.json	manual	2h	2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)|TUI layout list action=" \
+   "$out|$(cat "$TMR/log")"
+tmr --save >/dev/null
+is "tm --save is the binary's save" "TUI layout save action=" "$(cat "$TMR/log")"
+tmr -r --dry-run latest >/dev/null
+is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action=" "$(cat "$TMR/log")"
+# cockpit-tui 0.8.0, the release tui-fetch installs, has no layout plan or restore: its usage
+# would be all tm printed.
+out=$(CT_OLD=1 tmr -r latest); rc=$?
+is "a cockpit-tui without layout restore: tm -r says so and runs nothing" \
+   "1|cockpit: tm -r needs cockpit-tui's layout restore, which this one lacks · run make tui|" \
+   "$rc|$out|$(cat "$TMR/log")"
+out=$(CT_OLD=1 tmr -r --dry-run latest); rc=$?
+is "and tm -r --dry-run without layout plan" \
+   "1|cockpit: tm -r --dry-run needs cockpit-tui's layout plan, which this one lacks · run make tui|" \
+   "$rc|$out|$(cat "$TMR/log")"
 
-mkdir -p "$TMS/.local/share/tmux/resurrect"; : > "$TMS/.local/share/tmux/resurrect/last"
-mkdir -p "$TMS/.tmux/plugins/tmux-resurrect"   # from here on, resurrect is installed
-: > "$TMS/log"
-env -u TMUX HOME="$TMS" PATH="$TMS" TM_RESTORE=1 TM_LOG="$TMS/log" "$DIR/scripts/tm" \
-    </dev/null >/dev/null 2>&1
-# The placeholder carries tm's pid, so the assertion cannot name it literally.
-is "a resurrect save starts the server, then drops the placeholder" \
-   "NEW new-session -d -s _restore#
-KILL =_restore#" "$(sed 's/_restore[0-9]*/_restore#/' "$TMS/log")"
-# Three lists after the placeholder: the poll's first (placeholder only), its
-# second (alpha is back, break), and tm's re-read. No wait reads 1, no break 101.
-is "and it stopped polling as soon as the restore landed" "3" "$(cat "$TMS/log.polls")"
-
-# The restore can simply never come: @continuum-restore being on is not the
-# whole of continuum's gate. Without TM_RESTORE the stub never brings alpha
-# back, and sleep is a no-op so the hundred naps cost the suite nothing.
-: > "$TMS/log"; rm -f "$TMS/log.polls"
-ln -sf "$(type -P true)" "$TMS/sleep"   # -P: command -v would hand back the builtin
-err=$(env -u TMUX HOME="$TMS" PATH="$TMS" TM_LOG="$TMS/log" "$DIR/scripts/tm" \
-    </dev/null 2>&1 >/dev/null)
-case "$err" in
-    *'cockpit: no restore after 10s'*) ok "a restore that never lands says so" ;;
-    *) bad "a restore that never lands says so" "a cockpit: line" "$err" ;;
+# With no server: a placeholder starts one, without CLAUDECODE, as every pane the restore makes
+# takes the server's environment, and goes before the attach. The client shows the counts line,
+# not the report's last line.
+out=$(tmr -r latest); rc=$?
+is "tm -r with no server: placeholder, restore, placeholder gone, attach with the counts line" \
+   "NEW new-session -d -s _restore# claudecode=unset
+TUI layout restore latest action=set
+SET set-option -g @cockpit_restore_decided 1
+KILL =_restore#
+SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
+ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
+   "$(tmlog)"
+case "$out" in
+    *'s:0.0  restored: shell in /a'*'the session to attach to is "s#1"'*) ok "and the report is printed first" ;;
+    *) bad "and the report is printed first" "the report" "$out" ;;
 esac
-
-# The save need not be in either default directory: resurrect reads
-# @resurrect-dir, and tm asks the placeholder server for it (#110). The option
-# is quoted, not expanded, because expanding it is tm's job, like resurrect's.
-mkdir -p "$TMS/elsewhere"; : > "$TMS/elsewhere/last"
-mv "$TMS/.local/share/tmux/resurrect/last" "$TMS/moved-away"
-for rdir in '$HOME/elsewhere' '~/elsewhere'; do
-  : > "$TMS/log"; rm -f "$TMS/log.polls"
-  err=$(env -u TMUX HOME="$TMS" PATH="$TMS" TM_RDIR="$rdir" TM_RESTORE=1 \
-        TM_LOG="$TMS/log" "$DIR/scripts/tm" </dev/null 2>&1 >/dev/null)
-  case "$err" in
-      # The restored session in the picker, which is what the user came for.
-      *'Sessions:'*alpha*) ok "@resurrect-dir $rdir names the save tm waits for" ;;
-      *) bad "@resurrect-dir $rdir names the save tm waits for" \
-             "the restored picker" "$err" ;;
-  esac
-  is "and it waited for it ($rdir)" "3" "$(cat "$TMS/log.polls" 2>/dev/null)"
-done
-# #1273: HOME and HOSTNAME go into the dir as text. Unquoted in the replacement, an & in
-# them stood for the matched text ($HOME, $HOSTNAME, ~) under bash 5.2's patsub_replacement.
-TMAH="$TMS/h&1"; mkdir -p "$TMAH/elsewhere/h&2" "$TMAH/.tmux/plugins/tmux-resurrect"
-: > "$TMAH/elsewhere/last"; : > "$TMAH/elsewhere/h&2/last"
-for TMAR in '$HOME/elsewhere' '~/elsewhere' '$HOME/elsewhere/$HOSTNAME'; do
-  : > "$TMS/log"; rm -f "$TMS/log.polls"
-  err=$(env -u TMUX HOME="$TMAH" HOSTNAME='h&2' PATH="$TMS" TM_RDIR="$TMAR" TM_RESTORE=1 \
-        TM_LOG="$TMS/log" "$DIR/scripts/tm" </dev/null 2>&1 >/dev/null)
-  case "$err" in
-      *'Sessions:'*alpha*) ok "a HOME and HOSTNAME holding & stay text in $TMAR" ;;
-      *) bad "a HOME and HOSTNAME holding & stay text in $TMAR" "the restored picker" "$err" ;;
-  esac
-done
-
-# That option REPLACES the defaults, it does not add to them: continuum will
-# read only it, so a stale save in a default directory promises nothing.
-mkdir -p "$TMS/empty-dir"; mv "$TMS/moved-away" "$TMS/.local/share/tmux/resurrect/last"
-: > "$TMS/log"; rm -f "$TMS/log.polls"
-err=$(env -u TMUX HOME="$TMS" PATH="$TMS" TM_RDIR="$TMS/empty-dir" TM_RESTORE=1 \
-      TM_LOG="$TMS/log" "$DIR/scripts/tm" </dev/null 2>&1 >/dev/null)
-case "$err" in
-    *Restoring*|*'no restore after'*) bad "an empty @resurrect-dir promises nothing" \
-                                  "no restore line" "$err" ;;
-    *'No tmux sessions running.'*) ok "an empty @resurrect-dir promises nothing" ;;
-    *) bad "an empty @resurrect-dir promises nothing" "the name prompt" "$err" ;;
+out=$(TM_SERVER=1 tmr -r latest)
+is "tm -r into a running server starts no placeholder" \
+   "TUI layout restore latest action=set
+SET set-option -g @cockpit_restore_decided 1
+SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
+ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
+   "$(cat "$TMR/log")"
+: > "$TMR/log"
+env -u TMUX_PANE TMUX="$TMR/sock,1,3" TM_SERVER=1 TM_ATTACHED=1 HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
+    COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" "$DIR/scripts/tm" -r latest </dev/null >/dev/null 2>&1
+is "inside tmux the client switches, with the same line" \
+   "ATTACH switch-client -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
+   "$(grep '^ATTACH' "$TMR/log")"
+out=$(CT_MODE=none tmr -r latest); rc=$?
+is "a restore that named no session says so, exits its code and attaches nothing" \
+   "4|✕ the restore named no session of the save to attach to|SET set-option -g @cockpit_restore_decided 1
+KILL =_restore#" \
+   "$rc|$(printf '%s\n' "$out" | grep -v '^restored')|$(grep -v '^NEW\|^TUI' "$TMR/log" | sed 's/_restore[0-9][0-9]*/_restore#/')"
+out=$(CT_MODE=unnamed TM_SERVER=1 tmr -r latest); rc=$?
+is "with every pane restored but no session named, tm still exits 1" \
+   "1|✕ the restore named no session of the save to attach to" \
+   "$rc|$(printf '%s\n' "$out" | grep -v '^restored')"
+out=$(CT_MODE=refused tmr -r x); rc=$?
+is "a refused restore exits 1 with the binary's line, the placeholder gone, no attach" \
+   "1|cockpit-tui: layout: no save named x|KILL =_restore#" \
+   "$rc|$out|$(grep -v '^NEW\|^TUI' "$TMR/log" | sed 's/_restore[0-9][0-9]*/_restore#/')"
+out=$(CT_MODE=name TM_SERVER=1 tmr -r latest); rc=$?
+is "a session named, not an id, is refused" \
+   "1|cockpit: the restore named 'alpha', which is not a session id|" \
+   "$rc|$(printf '%s\n' "$out" | grep -v '^restored')|$(grep '^ATTACH' "$TMR/log")"
+out=$(CT_MODE=words TM_SERVER=1 tmr -r latest); rc=$?
+is "an action line of more words is refused" \
+   "1|cockpit: the restore wrote an action line tm cannot read|" \
+   "$rc|$(printf '%s\n' "$out" | grep -v '^restored')|$(grep '^ATTACH' "$TMR/log")"
+# The line waits in an option for a fixed format to show, each # doubled as dmsg sends it, so
+# the draw shows it as written.
+CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
+is "a # in the line after attach is doubled, as dmsg sends it" \
+   "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x]" \
+   "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
+# tmux-resurrect and tmux-continuum on the server. With continuum's restore on, it restores
+# resurrect's save as a server starts, and this restore then finds those windows already there.
+# With resurrect alone, its own restore would make them again. tm says which before it restores,
+# and reads the server it starts itself once that is up: that start is when continuum restores.
+rs_cont="cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · set @continuum-restore off in your tmux.conf"
+rs_res="cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · restore with one of the two"
+out=$(TM_OPTS='@continuum-restore on\n@resurrect-dir "~/r"\n@other x\n' TM_SERVER=1 tmr -r latest)
+case "$out" in
+    *"$rs_cont"*'s:0.0  restored'*) ok "continuum's restore on: tm -r says so, and how to turn it off, first" ;;
+    *) bad "continuum's restore on: tm -r says so, and how to turn it off, first" "the warning" "$out" ;;
 esac
-# One list after the placeholder, tm's own re-read: the poll never ran.
-is "and it never polled" "1" "$(cat "$TMS/log.polls" 2>/dev/null)"
-
-# resurrect reads ONE default directory, ~/.tmux/resurrect when it exists and
-# the XDG path otherwise, so an empty one hides a save under the other.
-mkdir -p "$TMS/.tmux/resurrect"          # exists and empty: now THE default
-: > "$TMS/log"; rm -f "$TMS/log.polls"
-err=$(env -u TMUX HOME="$TMS" PATH="$TMS" TM_RESTORE=1 TM_LOG="$TMS/log" \
-      "$DIR/scripts/tm" </dev/null 2>&1 >/dev/null)
-case "$err" in
-    *Restoring*|*'no restore after'*) bad "an empty default directory waits for nothing" \
-                                  "no restore line" "$err" ;;
-    *'No tmux sessions running.'*) ok "an empty default directory waits for nothing" ;;
-    *) bad "an empty default directory waits for nothing" "the name prompt" "$err" ;;
+out=$(TM_OPTS='@continuum-restore on\n@resurrect-dir "~/r"\n' tmr -r latest)
+case "$out" in
+    *"$rs_cont"*'s:0.0  restored'*) ok "and on the server tm starts itself, once it is up" ;;
+    *) bad "and on the server tm starts itself, once it is up" "the warning" "$out" ;;
 esac
-
-# TPM under the XDG layout keeps the plugin elsewhere, and that user has a
-# save like anyone else.
-rm -rf "$TMS/.tmux/plugins"; mkdir -p "$TMS/.config/tmux/plugins/tmux-resurrect"
-: > "$TMS/log"; rm -f "$TMS/log.polls"
-env -u TMUX -u XDG_CONFIG_HOME HOME="$TMS" PATH="$TMS" TM_LOG="$TMS/log" \
-    "$DIR/scripts/tm" </dev/null >/dev/null 2>&1
-is "the XDG plugin path counts as installed" "NEW new-session -d -s _restore#
-KILL =_restore#" "$(sed 's/_restore[0-9]*/_restore#/' "$TMS/log")"
-
-# TPM can be pointed anywhere, and that user keeps a save where resurrect
-# looks like everyone else. Not restoring them is #106 with no message.
-rmdir "$TMS/.tmux/resurrect"; rm -rf "$TMS/.config"
-mkdir -p "$TMS/dotfiles/tmux/plugins/tmux-resurrect"   # a TPM path nobody probes
-: > "$TMS/log"; rm -f "$TMS/log.polls"
-err=$(env -u TMUX -u XDG_CONFIG_HOME HOME="$TMS" PATH="$TMS" TM_RESTORE=1 \
-      TM_LOG="$TMS/log" "$DIR/scripts/tm" </dev/null 2>&1 >/dev/null)
-case "$err" in
-    *'Sessions:'*alpha*) ok "a save in the default directory counts as installed" ;;
-    *) bad "a save in the default directory counts as installed" \
-           "the restored picker" "$err" ;;
+out=$(TM_OPTS='@continuum-restore off\n@resurrect-save-script-path /r/save.sh\n@resurrect-dir /r\n' \
+      TM_SERVER=1 tmr -r latest)
+case "$out" in
+    *continuum\ restores*) bad "tmux-resurrect alone: its own restore is named, not continuum's" "the resurrect line" "$out" ;;
+    *"$rs_res"*'s:0.0  restored'*) ok "tmux-resurrect alone: its own restore is named, not continuum's" ;;
+    *) bad "tmux-resurrect alone: its own restore is named, not continuum's" "the resurrect line" "$out" ;;
 esac
-rm -rf "$TMS"
+out=$(TM_OPTS='@continuum-restore off\n@other x\n' TM_SERVER=1 tmr -r latest)
+case "$out" in
+    *tmux-resurrect*) bad "with neither, no warning" "none" "$out" ;;
+    *) ok "with neither, no warning" ;;
+esac
+unset rs_cont rs_res
+# tmux skips the rest of a chain whose attach fails, the option's unset with it.
+TM_ATTACH_FAILS=1 TM_SERVER=1 tmr -r latest >/dev/null; rc=$?
+is "an attach that fails leaves no line waiting in the option, and exits non-zero" \
+   "1|SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
+SET set-option -gu @cockpit_attach_line" "$rc|$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
+out=$(CT_MODE=term tmr -r latest); rc=$?
+# tm's trap exits 130 for any of the three signals, as the picker's does.
+is "tm ended during the restore still removes the placeholder" \
+   "130|NEW new-session -d -s _restore# claudecode=unset
+TUI layout restore latest action=set
+KILL =_restore#" "$rc|$(tmlog)"
+
+# The offer: only to a person at a terminal, by the save's name; ↵ restores it, n goes on to
+# the name prompt. Without a terminal there is no offer, and a name piped in still names it.
+: > "$TMR/log"
+printf 'piped\n' | env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
+    COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" "$DIR/scripts/tm" >/dev/null 2>&1
+is "without a terminal there is no offer, and the piped name makes the session" \
+   "NEW new-session -d -P -F #{session_id} -s piped -c $PWD claudecode=unset" "$(sed -n 1p "$TMR/log")"
+# No decision was made, so the first client is still told of a save from before the start.
+is "and nothing marks the restore decided" "" "$(grep '@cockpit_restore_decided' "$TMR/log")"
+if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
+    tmo() {  # tmo ANSWERS -- plain tm at a terminal, the answers typed
+        : > "$TMR/log"
+        printf '%b' "$1" | env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
+            COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" SHELL=/bin/sh \
+            script -qec "$DIR/scripts/tm" /dev/null 2>&1
+    }
+    out=$(tmo '\n')
+    case "$out" in
+        *'Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)) [Y/n]'*)
+            ok "with no session, tm offers the newest save by name" ;;
+        *) bad "with no session, tm offers the newest save by name" "the offer" "$out" ;;
+    esac
+    is "and ↵ restores it" "TUI layout restore 1795951160000-manual.json action=set" \
+       "$(grep '^TUI layout restore' "$TMR/log")"
+    tmo 'n\nfresh\n' >/dev/null
+    is "n goes on to the name prompt" "NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
+       "$(grep '^NEW' "$TMR/log")"
+    is "and restores nothing" "" "$(grep '^TUI layout restore' "$TMR/log")"
+    # The answer was the decision: the client tm attaches is not told of the save again.
+    is "and the server it starts has the restore decided, before the attach" \
+       "SET set-option -g @cockpit_restore_decided 1
+ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$TMR/log")"
+    out=$(CT_NOSAVES=1 tmo '\n')
+    case "$out" in
+        *Restore*) bad "with no save there is no offer" "the name prompt" "$out" ;;
+        *'No tmux sessions running.'*) ok "with no save there is no offer" ;;
+        *) bad "with no save there is no offer" "the name prompt" "$out" ;;
+    esac
+    out=$(CT_OLD=1 tmo '\n')
+    case "$out" in
+        *'[Y/n]'*) bad "a cockpit-tui that cannot restore names the save and offers nothing" "no offer" "$out" ;;
+        *'cockpit: 1795951160000-manual.json is saved, but this cockpit-tui cannot restore it · run make tui'*)
+            ok "a cockpit-tui that cannot restore names the save and offers nothing" ;;
+        *) bad "a cockpit-tui that cannot restore names the save and offers nothing" "the note" "$out" ;;
+    esac
+else
+    skip_ "tm's offer at a terminal (no util-linux script)"
+fi
+rm -rf "$TMR"
 
 echo "== @cockpit_statusbar off leaves your bar alone and still publishes the options =="
 # The clean break from the #{agent_*} tokens: nothing rewrites a user's options
@@ -5912,12 +6008,38 @@ is "merged hooks are an ok row"             "1" "$(dcrow "$dcout" "ok hooks")"
 # failed in CI over a missing client would be ignored everywhere else.
 is "no client means truecolor skips"        "1" "$(dcrow "$dcout" "skip truecolor")"
 is "no server means popup-border skips"     "1" "$(dcrow "$dcout" "skip popup-border")"
+is "no server means resurrect skips"        "1" "$(dcrow "$dcout" "skip resurrect")"
 is "the suite's cockpit-tui is an ok row"   "1" "$(dcrow "$dcout" "ok cockpit-tui")"
 dctv=$(tmux -V 2>/dev/null); dctv=${dctv#tmux }
 if ! vnum_ge "$dctv" 3.8; then
     skip_ "install.sh --check exits 0 on a wired box (this tmux is below 3.8)"
 else
     is "and the whole run exits 0"          "0" "$dcrc"
+fi
+# A server with continuum's restore on: the row warns by that name. With it off and a
+# @resurrect-* option, tmux-resurrect is loaded; with neither the row is ok (#1691).
+DCSP="$DC/tmuxtmp/tmux-$(id -u)/$SUITE_SOCK"; SOCKP="$SOCKP$DCSP"$'\n'
+if sock_long "$DC/tmuxtmp"; then
+    skip_ "the resurrect rows on a server (TMPDIR too long for the socket path)"
+elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-session -d -s dc \
+       -c "$DC" 'sleep 300' 2>/dev/null; then
+    "$TMUX_REAL" -S "$DCSP" set -g @continuum-restore on
+    "$TMUX_REAL" -S "$DCSP" set -g @resurrect-dir "$DC/r"
+    dcout=$(dc "$DCP")
+    is "continuum's restore on warns, by that name" "1|1" \
+       "$(dcrow "$dcout" "warn resurrect")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] resurrect +@continuum-restore on ')"
+    "$TMUX_REAL" -S "$DCSP" set -g @continuum-restore off
+    dcout=$(dc "$DCP")
+    is "with it off, a @resurrect-* option warns that tmux-resurrect is loaded" "1|1" \
+       "$(dcrow "$dcout" "warn resurrect")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] resurrect +tmux-resurrect loaded ')"
+    "$TMUX_REAL" -S "$DCSP" set -gu @resurrect-dir
+    dcout=$(dc "$DCP")
+    is "with neither the row is ok" "1" "$(dcrow "$dcout" "ok resurrect")"
+    kill_sock "$DCSP"
+else
+    bad "a server for the resurrect row starts" "a server" "none"
 fi
 # Required since #199: missing or below TUI_MIN fails the doctor, not warns.
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP"); dcrc=$?
@@ -7392,6 +7514,84 @@ for fh_n in 1 2 3 4; do
 done
 unset -f fh_box fh_conf fh_outer fh_in fh_cap fh_log fh_reloaded fh_hook
 unset FH fh_n fh_s fh_p fh_want fh_w3 fh_r1 fh_r4
+fi
+
+echo "== a save from before a server's start: its first client is told how to restore it (#1691 task 4) =="
+# tm offers a save only on a server it starts itself. tm <name>, a plain tmux and an attach to
+# a server started detached never reach that offer. So a load with no client on a session puts
+# a line in the load hint that names the save `layout pinned` answers, and tm -r. Its one-shot
+# shows it only while @cockpit_restore_decided is unset. tm sets that once it has restored, or
+# once its offer was declined.
+if need_tmux "the first-start save line"; then :
+elif ! ( . "$DIR/scripts/lib/vnum.sh"
+         v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
+    skip_ "the first-start save line (tmux below 3.8: the plugin loads nothing there)"
+else
+PRED=$(mktmpd); PREL="cockpit-pre-$$"; PREO="cockpit-preo-$$"; SOCKS="$SOCKS $PREL $PREO"
+# A cockpit-tui on the scripts' hook ABI whose `layout pinned` plays the mode in $PRED/mode.
+{ printf '#!/bin/sh\ncase "$1" in\n  --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '  hook) echo %s ;;\n' "$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")"
+  cat <<'STUB'
+  layout)
+    [ "$2" = pinned ] || exit 9
+    case $(cat "${0%/*}/mode") in
+      save) printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
+      old) printf 'usage: cockpit-tui layout save\n       cockpit-tui layout list\n' >&2; exit 2 ;;
+      refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755\n' >&2; exit 1 ;;
+    esac ;;
+esac
+exit 0
+STUB
+} > "$PRED/ct"
+chmod +x "$PRED/ct"
+pre_want="tmux-cockpit: tm -r 1795951160000-manual.json restores the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)"
+pre_load() {                  # <mode>: the plugin loaded on a fresh server with no client
+    printf '%s' "$1" > "$PRED/mode"
+    COCKPIT_TUI_BIN="$PRED/ct" COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$PREL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300' &&
+        "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+}
+pre_hint() { "$TMUX_REAL" -L "$PREL" show -gqv @cockpit_load_hint; }
+pre_hook() {                  # 1 while the one-shot is armed, 0 once it is gone
+    "$TMUX_REAL" -L "$PREL" show-hooks -g 2>/dev/null | grep -c '^client-session-changed\[10\]'
+}
+pre_log() {                   # how many shown messages carry the line
+    "$TMUX_REAL" -L "$PREL" show-messages 2>/dev/null | grep -v ' command: ' | grep -cF -- " $pre_want"
+}
+pre_attach() {                # a real client: an outer server's pane attaches to the server
+    fresh_server -L "$PREO" -f /dev/null -- -d -s o -x 300 -y 30 -c "$PRED" \
+        "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $PREL attach -t t" &&
+        until_out '?*' "$TMUX_REAL" -L "$PREL" list-clients -F '#{client_name}'
+}
+pre_load save
+is "a load with a save from before the server's start keeps the line naming it and tm -r" \
+   "$pre_want|1" "$(pre_hint)|$(pre_hook)"
+pre_attach
+until_cap "$PREO" o "*tm -r 1795951160000-manual.json restores*"
+is "its first client is shown the line once, and the one-shot is gone" "1|1|0" \
+   "$("$TMUX_REAL" -L "$PREO" capture-pane -p -J -t o | grep -cF -- "$pre_want")|$(pre_log)|$(pre_hook)"
+# A load with a client on a session (a reload) is no server's first start.
+"$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+is "a load while a client has a session keeps no such line" "" "$(pre_hint)"
+# tm restored, or its offer was declined, before the client came.
+pre_load save
+"$TMUX_REAL" -L "$PREL" set-option -g @cockpit_restore_decided 1
+pre_attach
+until_out 0 pre_hook
+is "with the restore decided first, the client is not shown it, and the one-shot is gone" "0|0" \
+   "$(pre_log)|$(pre_hook)"
+"$TMUX_REAL" -L "$PREO" kill-server >/dev/null 2>&1
+pre_load ''
+is "no save from before the start: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
+pre_load old
+is "a cockpit-tui without layout pinned: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
+pre_load refused
+is "a refused layout pinned: the hint is the binary's line" \
+   "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755|1" \
+   "$(pre_hint)|$(pre_hook)"
+"$TMUX_REAL" -L "$PREL" kill-server >/dev/null 2>&1
+unset -f pre_load pre_hint pre_hook pre_log pre_attach
+unset PRED PREL PREO pre_want
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="
@@ -15799,22 +15999,47 @@ cp "$DIR/tests/green.sh" "$GROOT/tests/green.sh"
 for f in cockpit.tmux install.sh bootstrap.sh scripts/foo scripts/lib/bar tests/baz examples/qux; do
     printf 'a\n' > "$GROOT/$f"
 done
-(cd "$GROOT" && bash tests/green.sh check) >/dev/null 2>&1
+# Every manifest runs cargo --version and cargo release --version (#1754), and the real cargo
+# must not start under the suite's HOME, where rustup has no toolchain. So every green.sh call
+# here goes through gs_run, with a stub cargo first on PATH. The stub answers --version from cv
+# and `release --version` from cr, both beside it, and logs each call for the last row.
+mkdir -p "$GROOT/bin"
+cat > "$GROOT/bin/cargo" <<'GSCARGO'
+#!/bin/sh
+d=$(dirname "$0")
+echo "$*" >> "$d/log"
+case $1 in release) cat "$d/cr" ;; *) cat "$d/cv" ;; esac
+GSCARGO
+chmod +x "$GROOT/bin/cargo"
+printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.7\n' > "$GROOT/bin/cr"
+gs_run() { (cd "$GROOT" && PATH="$GROOT/bin:$PATH" bash tests/green.sh "$1"); }
+gs_run check >/dev/null 2>&1
 is "no stamp yet: check misses" "1" "$?"
-(cd "$GROOT" && bash tests/green.sh stamp) >/dev/null 2>&1
+gs_run stamp >/dev/null 2>&1
 is "stamp records green" "0" "$?"
 case "$(cat "$GROOT/tests/.cache/green" 2>/dev/null)" in
     *"tool "*tmux*) ok "tool versions are recorded in the stamp" ;;
     *) bad "tool versions are recorded in the stamp" "a 'tool ...tmux...' line" \
             "$(cat "$GROOT/tests/.cache/green" 2>/dev/null)" ;;
 esac
-(cd "$GROOT" && bash tests/green.sh check) >/dev/null 2>&1
+gs_run check >/dev/null 2>&1
 is "unchanged content: check hits" "0" "$?"
 printf 'a\nb\n' > "$GROOT/scripts/foo"
-(cd "$GROOT" && bash tests/green.sh check) >/dev/null 2>&1
+gs_run check >/dev/null 2>&1
 is "one changed byte: check misses" "1" "$?"
-is "changed lists exactly the file that moved" "scripts/foo" \
-    "$(cd "$GROOT" && bash tests/green.sh changed)"
+is "changed lists exactly the file that moved" "scripts/foo" "$(gs_run changed)"
+gs_run stamp >/dev/null 2>&1; gs_run check >/dev/null 2>&1
+is "the same cargo and cargo-release: check hits" "0" "$?"
+printf 'cargo 1.97.1\n' > "$GROOT/bin/cv"; gs_run check >/dev/null 2>&1
+is "a cargo upgrade: check misses" "1" "$?"
+printf 'cargo 1.92.0\n' > "$GROOT/bin/cv"; printf 'cargo-release 1.1.8\n' > "$GROOT/bin/cr"
+gs_run check >/dev/null 2>&1
+is "a cargo-release upgrade: check misses" "1" "$?"
+# 8 manifests above, each with one --version and one release --version: the first check has no
+# stamp and builds none. A call that reached the real cargo leaves its two out of the log.
+is "every manifest here asked the stub cargo, never the real one" "8 8" \
+    "$(grep -cx -- --version "$GROOT/bin/log") $(grep -cx -- 'release --version' "$GROOT/bin/log")"
+unset -f gs_run
 
 echo "== tests/changed.sh: each block reading a file runs when it changes (#672) =="
 # `make test-changed` runs the blocks changed.sh picks for the files green.sh
@@ -16731,6 +16956,27 @@ unset -f tv_ver tv_in tv_copy tv_run tv_next
 unset TV TV_SUM TV_PIN tv_want
 fi
 
+echo "== .github/actions/cargo-release: a home with no cargo or no toolchains says so (#1747) =="
+# check-homes.sh, the action's home checks, on homes that exist but hold nothing: only the
+# check's own message says what is wrong. The rest of the action never runs here.
+CRA=$(mktmpd); mkdir -p "$CRA/empty" "$CRA/cargo/bin"
+printf '#!/bin/sh\n' > "$CRA/cargo/bin/cargo"; chmod +x "$CRA/cargo/bin/cargo"
+cra_run() {                   # <CARGO_HOME> <RUSTUP_HOME> -> "<exit>|<what it said>"
+    local out rc
+    out=$(CARGO_HOME=$1 RUSTUP_HOME=$2 bash "$DIR/.github/actions/cargo-release/check-homes.sh" \
+        2>&1); rc=$?
+    printf '%s|%s' "$rc" "$out"
+}
+is "a CARGO_HOME with no bin/cargo: the check exits 1 and says so" \
+    "1|CARGO_HOME=$CRA/empty holds no bin/cargo" "$(cra_run "$CRA/empty" "$CRA/empty")"
+is "a RUSTUP_HOME with no toolchains: the check exits 1 and says so" \
+    "1|RUSTUP_HOME=$CRA/empty holds no toolchains" "$(cra_run "$CRA/cargo" "$CRA/empty")"
+is "the action's first step runs check-homes.sh" "1" \
+    "$(grep -cxF '        bash "$GITHUB_ACTION_PATH/check-homes.sh"' \
+        "$DIR/.github/actions/cargo-release/action.yml")"
+unset -f cra_run
+unset CRA
+
 echo "== cockpit-tui versions: an rc sorts below its release (semver_ge, #1747) =="
 # vnum drops a pre-release, so 0.8.2-rc.1 graded as 0.8.2: an rc board met the floor of the
 # release it precedes, and stayed "already current" when that release was due. semver_ge
@@ -16747,6 +16993,18 @@ for sv_r in "0.8.2-rc.1 0.8.2 no:an rc is below its release" \
     read -r sv_h sv_w sv_want <<< "${sv_r%%:*}"
     is "semver_ge $sv_h $sv_w: ${sv_r#*:}" "$sv_want" "$(sv_ge "$sv_h" "$sv_w")"
 done
+# Words go in ASCII order in any locale, as semver_ge's local LC_ALL=C makes them: en_US.UTF-8
+# puts RC after beta, ASCII before it. The row also shows that locale's own order.
+if SVLOC=$(utf8_loc); then
+    is "semver_ge 0.8.2-RC.1 0.8.2-beta.1 in en_US.UTF-8: words still go in ASCII order" \
+       "the locale puts RC after beta, semver_ge rc=1" \
+       "$(env LOCPATH="$SVLOC" LC_ALL=en_US.UTF-8 bash -c '. "$1/scripts/lib/vnum.sh" || exit 9
+           [[ RC > beta ]] && printf "the locale puts RC after beta, "
+           semver_ge 0.8.2-RC.1 0.8.2-beta.1; printf "semver_ge rc=%s" "$?"' _ "$DIR")"
+else
+    bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
+        "loaded" "none"
+fi
 # The floor's own rc, against the real TUI_MIN, so a later floor keeps these rows. The board is
 # a stand-in that prints its version; tmux a stub answering @cockpit_tui_version.
 SV=$(mktmpd); mkdir -p "$SV/bin" "$SV/none" "$SV/pin"
@@ -16775,7 +17033,7 @@ sv_board "$SV_MIN"
 is "and a board at the floor itself is already current, in the same rig" \
     "0|tui-fetch: cockpit-tui $SV_MIN already current" "$(sv_fetch none)"
 unset -f sv_ge sv_board sv_fetch
-unset SV SV_MIN sv_r sv_h sv_w sv_want
+unset SV SV_MIN SVLOC sv_r sv_h sv_w sv_want
 
 echo "== tui-fetch: an inherited GIT_DIR or GIT_COMMON_DIR never names the repo gh asks (#522) =="
 # The background fetch inherits tmux's environment, where a dotfiles setup's GIT_DIR
@@ -20697,9 +20955,9 @@ cw_close "${htpid:-}" "${htf:-}" "${htps:-}"
 fi
 
 echo "== every tm notice says which plugin is talking (#124) =="
-# Freeze 1's cockpit: prefix. #107's two tm notices predate it.
-is "tm announces the restore under the prefix" "1" \
-   "$(grep -c "printf 'cockpit: Restoring saved sessions" "$DIR/scripts/tm")"
+# Freeze 1's cockpit: prefix. #107's notices predate it, and the restore verbs (#1691) add more.
+is "every line tm dies with is under the prefix" "0" \
+   "$(grep -E 'die "' "$DIR/scripts/tm" | grep -vc 'die "cockpit: ')"
 is "and says who found no sessions" "1" \
    "$(grep -c "printf 'cockpit: No tmux sessions running" "$DIR/scripts/tm")"
 

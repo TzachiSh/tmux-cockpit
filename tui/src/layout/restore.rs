@@ -26,6 +26,7 @@ pub(super) struct WindowPlan {
 #[derive(Debug, PartialEq)]
 pub(super) struct PanePlan {
     pub saved_index: u32,
+    /// The folder the pane was in; where it starts is [`PanePlan::start_dir`].
     pub cwd: Option<String>,
     pub role: String,
     pub run: Run,
@@ -36,8 +37,25 @@ pub(super) struct PanePlan {
 #[derive(Debug, PartialEq)]
 pub(super) enum Run {
     Shell,
-    Claude { id: Option<String>, config: Option<String> },
+    /// `dir` is the folder its session started in.
+    Claude {
+        id: Option<String>,
+        config: Option<String>,
+        dir: Option<String>,
+    },
     Ssh(Option<Vec<String>>),
+}
+
+impl PanePlan {
+    /// The folder the pane starts in under `fate`, or why it has none. A conversation resumes in
+    /// the folder its session started in, where `claude --resume` finds it. A shell, one standing
+    /// in for a conversation that runs already included, and ssh start where the pane was.
+    fn start_dir(&self, fate: &PaneFate) -> Result<&str, &'static str> {
+        match (fate, &self.run) {
+            (PaneFate::Restore { .. }, Run::Claude { dir, .. }) => dir.as_deref().ok_or("no folder its session started in"),
+            _ => self.cwd.as_deref().ok_or("no folder saved"),
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -144,7 +162,9 @@ fn read_named(dir: &Path, save: &str) -> Result<(String, Value), String> {
 }
 
 /// The fate of a pane of a window the restore adds: the first check that fails names why it is
-/// not made. No fallback: a folder, an account, a transcript or an ssh command that is not
+/// not made. Whether its conversation runs already comes first and needs only its id, so a pane
+/// is checked for what its own fate uses: a shell standing in needs no start folder, account or
+/// transcript. No fallback: a folder, an account, a transcript or an ssh command that is not
 /// there fails the pane.
 fn pane_fate(
     w: &dyn super::World,
@@ -155,21 +175,32 @@ fn pane_fate(
     target: String,
 ) -> Result<PaneFate, String> {
     let fail = |why: String| Ok(PaneFate::Fail(why));
-    let Some(cwd) = &p.cwd else { return fail("no folder saved".into()) };
-    if !Path::new(cwd).is_dir() {
-        return fail(format!("folder gone: {cwd}"));
-    }
-    match &p.run {
-        Run::Shell => {}
-        Run::Ssh(argv) => {
-            if argv.as_ref().is_none_or(Vec::is_empty) {
-                return fail("no ssh command saved".into());
-            }
+    let role_held_by = live
+        .iter()
+        .find(|l| !p.role.is_empty() && l.role == p.role)
+        .map(|l| format!("{}:{}.{}", l.session, l.window, l.pane));
+    let mut fate = PaneFate::Restore { role_held_by };
+    if let Run::Claude { id, .. } = &p.run {
+        let Some(id) = id.as_deref().filter(|id| crate::board::is_session_id(id)) else {
+            return fail("no session id saved".into());
+        };
+        let first = || started.iter().find(|(s, _)| s == id).map(|(_, at)| at.clone());
+        if let Some(at) = w.running(id)?.or_else(first) {
+            fate = PaneFate::Running(at);
         }
-        Run::Claude { id, config } => {
-            let Some(id) = id.as_deref().filter(|id| crate::board::is_session_id(id)) else {
-                return fail("no session id saved".into());
-            };
+    }
+    let folder = match p.start_dir(&fate) {
+        Ok(folder) => folder,
+        Err(why) => return fail(why.into()),
+    };
+    if !Path::new(folder).is_dir() {
+        return fail(format!("folder gone: {folder}"));
+    }
+    match (&fate, &p.run) {
+        (_, Run::Ssh(argv)) if argv.as_ref().is_none_or(Vec::is_empty) => {
+            return fail("no ssh command saved".into());
+        }
+        (PaneFate::Restore { .. }, Run::Claude { id: Some(id), config, .. }) => {
             let Some(config) = config else {
                 return fail("account unknown".into());
             };
@@ -179,23 +210,14 @@ fn pane_fate(
             if !dir.is_dir() {
                 return fail(format!("account gone: {}", dir.display()));
             }
-            if !crate::data::transcript::transcript_in(&dir, id, cwd).is_some_and(|f| f.is_file()) {
-                return fail(format!("no transcript of {} for {cwd}", short(id)));
+            if !crate::data::transcript::transcript_in(&dir, id, folder).is_some_and(|f| f.is_file()) {
+                return fail(format!("no transcript of {} for {folder}", short(id)));
             }
-            if let Some(pane) = w.running(id)? {
-                return Ok(PaneFate::Running(pane));
-            }
-            if let Some((_, first)) = started.iter().find(|(s, _)| s == id) {
-                return Ok(PaneFate::Running(first.clone()));
-            }
-            started.push((id.to_string(), target));
+            started.push((id.clone(), target));
         }
+        _ => {}
     }
-    let role_held_by = live
-        .iter()
-        .find(|l| !p.role.is_empty() && l.role == p.role)
-        .map(|l| format!("{}:{}.{}", l.session, l.window, l.pane));
-    Ok(PaneFate::Restore { role_held_by })
+    Ok(fate)
 }
 
 /// A session id's first 8 characters, as the board shows one.
@@ -211,10 +233,12 @@ fn what(run: &Run) -> String {
         Run::Claude {
             id: Some(id),
             config: None,
+            ..
         } => format!("claude {}", short(id)),
         Run::Claude {
             id: Some(id),
             config: Some(c),
+            ..
         } => {
             format!("claude {} ({})", short(id), if c.is_empty() { "default" } else { c })
         }
@@ -400,7 +424,8 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     let target = format!("={}:{index}", win.session);
     // tmux reads -s, -n and -c as formats; a target it takes as it is
     let fesc = crate::branch::fesc;
-    let cwd: Vec<String> = win.panes.iter().map(|p| fesc(p.cwd.as_deref().unwrap_or_default())).collect();
+    // only a pane to make reads its own, and the plan checked that one
+    let dir: Vec<String> = win.panes.iter().map(|p| fesc(p.start_dir(&p.fate).unwrap_or_default())).collect();
     let size = layout_size(&win.layout).filter(|_| new_session);
     if new_session && size.is_none() && !made.is_empty() {
         win.notes
@@ -418,7 +443,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         if !win.auto_name {
             args.extend(["-n".into(), fesc(&win.name)]);
         }
-        args.extend(["-c".into(), cwd[first].clone()]);
+        args.extend(["-c".into(), dir[first].clone()]);
         if let Some((x, y)) = size {
             args.extend(["-x".into(), x.to_string(), "-y".into(), y.to_string()]);
         }
@@ -462,7 +487,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     };
     for &k in &made[1..] {
         let last = panes.last().map(|(_, id)| id.clone()).unwrap_or_default();
-        let mut split = ["split-window", "-d", "-t", &last, "-c", &cwd[k], "-P", "-F", "#{pane_id}"]
+        let mut split = ["split-window", "-d", "-t", &last, "-c", &dir[k], "-P", "-F", "#{pane_id}"]
             .map(String::from)
             .to_vec();
         split.extend(command[k].clone());
@@ -508,6 +533,7 @@ fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, Stri
             Run::Claude {
                 id: Some(id),
                 config: Some(config),
+                ..
             },
         ) => {
             let dir = Some(config.as_str()).filter(|c| !c.is_empty());
@@ -548,14 +574,14 @@ fn lines(p: &Plan, done: bool) -> String {
         let mut made = 0;
         for pane in &w.panes {
             total += 1;
-            let cwd = pane.cwd.as_deref().unwrap_or_default();
+            let folder = pane.start_dir(&pane.fate).unwrap_or_default();
             let line = match &pane.fate {
                 PaneFate::Restore { role_held_by } => {
                     (restore, made) = (restore + 1, made + 1);
                     let held = role_held_by
                         .as_ref()
                         .map_or(String::new(), |by| format!(", role {:?} held by {by}, left off", pane.role));
-                    format!("{}: {} in {cwd}{held}", word("restore", "restored"), what(&pane.run))
+                    format!("{}: {} in {folder}{held}", word("restore", "restored"), what(&pane.run))
                 }
                 PaneFate::Running(at) => {
                     (there, made) = (there + 1, made + 1);
@@ -563,7 +589,7 @@ fn lines(p: &Plan, done: bool) -> String {
                         Run::Claude { id: Some(id), .. } => short(id),
                         _ => "",
                     };
-                    format!("already running in {at}: claude {id}, a shell in {cwd}")
+                    format!("already running in {at}: claude {id}, a shell in {folder}")
                 }
                 PaneFate::Fail(why) => {
                     fail += 1;
@@ -725,6 +751,7 @@ fn saved_pane(p: &Value) -> Option<PanePlan> {
         r if r.get("claude").is_some() => Run::Claude {
             id: text(&r["claude"]["session"]),
             config: text(&r["claude"]["config"]),
+            dir: text(&r["claude"]["dir"]),
         },
         r if r.get("ssh").is_some() => Run::Ssh(match &r["ssh"]["argv"] {
             Value::Null => None,
@@ -769,9 +796,8 @@ fn add(held: &mut BTreeMap<u32, Holder>, w: &SavedWindow, new_session: bool) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::super::Fail;
-    use super::super::World;
     use super::super::tests::{Fake, ID, Tmp, go, private, shell};
+    use super::super::{Fail, SCHEMA, World};
     use super::*;
     use serde_json::json;
 
@@ -788,7 +814,7 @@ mod tests {
     }
 
     fn save(sessions: Value) -> Value {
-        json!({ "schema_version": 2, "sessions": sessions })
+        json!({ "schema_version": SCHEMA, "sessions": sessions })
     }
 
     fn fates(save: &Value, live: &[LayoutPane]) -> Vec<(String, u32, WindowFate)> {
@@ -900,8 +926,8 @@ mod tests {
         json!({ "index": index, "cwd": cwd, "role": role, "run": run })
     }
 
-    fn claude_run(id: Option<&str>, config: Option<&str>) -> Value {
-        json!({ "claude": { "session": id, "config": config } })
+    fn claude_run(id: Option<&str>, config: Option<&str>, dir: Option<&str>) -> Value {
+        json!({ "claude": { "session": id, "config": config, "dir": dir } })
     }
 
     fn one_window(panes: Vec<Value>) -> Value {
@@ -932,15 +958,15 @@ mod tests {
                 { "name": "s", "windows": [
                     { "index": 0, "name": "w0", "auto_name": true, "layout": "lay", "panes": [
                         pane_json(0, Some(&a), "", Value::Null),
-                        pane_json(1, Some(&b), "api", claude_run(Some(ID), Some(&acct))) ] },
+                        pane_json(1, Some(&b), "api", claude_run(Some(ID), Some(&acct), Some(&b))) ] },
                     { "index": 2, "name": "w2", "auto_name": true, "layout": "lay", "panes": [
-                        pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct))) ] },
+                        pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct), Some(&b))) ] },
                     { "index": 4, "name": "w4", "auto_name": true, "layout": "lay", "panes": [
                         pane_json(0, Some(&format!("{r}/c")), "", json!({ "ssh": { "argv": ["ssh", "-p", "2222", "u@h"] } })) ] } ] },
                 { "name": "u", "windows": [
                     { "index": 1, "name": "w1", "auto_name": true, "layout": "lay", "panes": [
                         pane_json(0, Some(&a), "", Value::Null),
-                        pane_json(1, Some(&b), "", claude_run(Some(ID3), Some(&acct))) ] } ] },
+                        pane_json(1, Some(&b), "", claude_run(Some(ID3), Some(&acct), Some(&b))) ] } ] },
                 { "name": "t", "windows": [
                     { "index": 3, "name": "api", "auto_name": false, "layout": "lay", "panes": [
                         pane_json(0, Some(&a), "", Value::Null) ] } ] }
@@ -973,23 +999,23 @@ mod tests {
                 format!("folder gone: {r}/gone (shell)"),
             ),
             (
-                pane_json(0, Some(&b), "", claude_run(None, Some(&acct))),
+                pane_json(0, Some(&b), "", claude_run(None, Some(&acct), Some(&b))),
                 "no session id saved (claude)".into(),
             ),
             (
-                pane_json(0, Some(&b), "", claude_run(Some(ID), None)),
+                pane_json(0, Some(&b), "", claude_run(Some(ID), None, Some(&b))),
                 "account unknown (claude 0b5e7c1a)".into(),
             ),
             (
-                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&format!("{r}/noacct")))),
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&format!("{r}/noacct")), Some(&b))),
                 format!("account gone: {r}/noacct (claude 0b5e7c1a ({r}/noacct))"),
             ),
             (
-                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""))),
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b))),
                 format!("account gone: {home_acct} (claude 0b5e7c1a (default))"),
             ),
             (
-                pane_json(0, Some(&a), "", claude_run(Some(ID), Some(&acct))),
+                pane_json(0, Some(&a), "", claude_run(Some(ID), Some(&acct), Some(&a))),
                 format!("no transcript of 0b5e7c1a for {a} (claude 0b5e7c1a ({acct}))"),
             ),
             (
@@ -1008,7 +1034,7 @@ mod tests {
     fn one_conversation_on_two_saved_panes_starts_once() {
         let (_t, w, r) = rig("twice", &[ID]);
         let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
-        let c = || pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct)));
+        let c = || pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b)));
         let mut second = c();
         second["index"] = json!(1);
         put(&w, one_window(vec![c(), second]));
@@ -1063,7 +1089,7 @@ mod tests {
             &w,
             json!([{ "name": "s", "windows": [
                 { "index": 0, "name": "api", "auto_name": false, "layout": LAY0, "panes": [
-                    pane_json(0, Some(&b), "api", claude_run(Some(ID), Some(&acct))),
+                    pane_json(0, Some(&b), "api", claude_run(Some(ID), Some(&acct), Some(&b))),
                     pane_json(1, Some(&a), "", Value::Null) ] },
                 { "index": 2, "name": "w2", "auto_name": true, "layout": LAY2, "panes": [
                     pane_json(0, Some(&a), "", ssh_run()) ] } ] }]),
@@ -1173,7 +1199,7 @@ mod tests {
         let not_a_window = Err("a window of session s in the save is not a saved window".to_string());
         let rows: Vec<(Value, Result<(), String>)> = vec![
             (
-                json!({ "schema_version": 2, "sessions": 5 }),
+                json!({ "schema_version": SCHEMA, "sessions": 5 }),
                 Err("the save holds no sessions".into()),
             ),
             (save(json!([{ "windows": [] }])), Err("a session of the save has no name".into())),
@@ -1360,10 +1386,10 @@ mod tests {
             &w,
             json!([{ "name": "s", "windows": [
                 { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [
-                    pane_json(0, Some(&b), "", claude_run(Some(ID3), Some(&acct))),
-                    pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct))) ] },
+                    pane_json(0, Some(&b), "", claude_run(Some(ID3), Some(&acct), Some(&b))),
+                    pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))) ] },
                 { "index": 1, "name": "w1", "auto_name": true, "layout": LAY2, "panes": [
-                    pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct))) ] } ] }]),
+                    pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct), Some(&b))) ] } ] }]),
         );
         restore(&w, "latest").unwrap();
         assert_eq!(
@@ -1384,9 +1410,9 @@ mod tests {
             json!([{ "name": "s", "windows": [
                 { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [
                     pane_json(0, Some(&a), "", Value::Null),
-                    pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct))) ] },
+                    pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))) ] },
                 { "index": 1, "name": "w1", "auto_name": true, "layout": LAY2, "panes": [
-                    pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct))) ] } ] }]),
+                    pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct), Some(&b))) ] } ] }]),
         );
         restore(&w, "latest").unwrap();
         assert_eq!(*w.progress.borrow(), ["starting Claude 1 of 1: s:1.0"]);
@@ -1527,7 +1553,10 @@ mod tests {
         let f = crate::data::transcript::transcript_in(&t.0.join(".claude"), ID, &b).unwrap();
         std::fs::create_dir_all(f.parent().unwrap()).unwrap();
         std::fs::write(f, "").unwrap();
-        put(&w, one_window(vec![pane_json(0, Some(&b), "", claude_run(Some(ID), Some("")))]));
+        put(
+            &w,
+            one_window(vec![pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b)))]),
+        );
         restore(&w, "latest").unwrap();
         assert_eq!(
             writes(&w)[0].last().map(String::as_str),
@@ -1544,7 +1573,7 @@ mod tests {
         put(
             &w,
             one_window(vec![
-                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))),
                 pane_json(1, Some(&a), "", Value::Null),
             ]),
         );
@@ -1570,11 +1599,11 @@ mod tests {
             &w,
             json!([{ "name": "s", "windows": [
                 { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [
-                    pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                    pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))),
                     pane_json(1, Some(&a), "", Value::Null),
-                    pane_json(2, Some(&b), "", claude_run(Some(ID2), Some(&acct))) ] },
+                    pane_json(2, Some(&b), "", claude_run(Some(ID2), Some(&acct), Some(&b))) ] },
                 { "index": 1, "name": "w1", "auto_name": true, "layout": LAY2, "panes": [
-                    pane_json(0, Some(&b), "", claude_run(Some(ID3), Some(&acct))) ] } ] }]),
+                    pane_json(0, Some(&b), "", claude_run(Some(ID3), Some(&acct), Some(&b))) ] } ] }]),
         );
         let (_, code) = restore(&w, "latest").unwrap();
         assert_eq!(
@@ -1601,8 +1630,8 @@ mod tests {
         put(
             &w,
             one_window(vec![
-                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct))),
-                pane_json(1, Some(&b), "", claude_run(Some(ID2), Some(&acct))),
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))),
+                pane_json(1, Some(&b), "", claude_run(Some(ID2), Some(&acct), Some(&b))),
             ]),
         );
         let (report, code) = restore(&w, "latest").unwrap();
@@ -1631,7 +1660,7 @@ mod tests {
             &w,
             one_window(vec![
                 pane_json(0, Some(&a), "", Value::Null),
-                pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                pane_json(1, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))),
                 pane_json(2, Some(&a), "", Value::Null),
             ]),
         );
@@ -1653,7 +1682,7 @@ mod tests {
         put(
             &w,
             one_window(vec![
-                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))),
                 pane_json(1, Some(&a), "", Value::Null),
                 pane_json(2, Some(&a), "", Value::Null),
             ]),
@@ -1685,7 +1714,7 @@ mod tests {
         put(
             &w,
             one_window(vec![
-                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct))),
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b))),
                 pane_json(1, Some(&a), "", Value::Null),
             ]),
         );
@@ -1872,7 +1901,10 @@ mod tests {
             session_id: ID.into(),
             ..live("s", 0, "w0", true)
         }]);
-        put(&w, one_window(vec![pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct)))]));
+        put(
+            &w,
+            one_window(vec![pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b)))]),
+        );
         let lines = go(&w, &["plan", "latest"]).unwrap();
         assert_eq!(
             lines.lines().next(),
@@ -1906,7 +1938,7 @@ mod tests {
         let b = format!("{r}/b");
         let rows: Vec<(Value, &str)> = vec![
             (
-                pane_json(0, Some(&b), "", claude_run(Some("x; rm"), None)),
+                pane_json(0, Some(&b), "", claude_run(Some("x; rm"), None, Some(&b))),
                 "no session id saved (claude x; rm)",
             ),
             (
@@ -1920,10 +1952,134 @@ mod tests {
             assert_eq!(lines.lines().next(), Some(format!("s:0.0  fail: {why}").as_str()), "{lines}");
         }
         // the default account with no HOME to find it under
-        let p = saved_pane(&pane_json(0, Some(&b), "", claude_run(Some(ID), Some("")))).unwrap();
+        let p = saved_pane(&pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b)))).unwrap();
         assert_eq!(
             pane_fate(&w, &p, None, &[], &mut Vec::new(), "s:0.0".into()),
             Ok(PaneFate::Fail("account gone: no HOME for the default account".into()))
         );
+    }
+
+    /// The first line of the plan of a save whose one window holds `pane`.
+    fn first_line(w: &Fake, pane: Value) -> String {
+        put(w, one_window(vec![pane]));
+        let lines = go(w, &["plan", "latest"]).unwrap();
+        lines.lines().next().unwrap_or_default().to_string()
+    }
+
+    /// The folder each window and pane was made in, in order: the command and its `-c`.
+    fn made_in(w: &Fake) -> Vec<(String, String)> {
+        let c = |a: &Vec<String>| a.iter().position(|x| x == "-c").map(|i| (a[0].clone(), a[i + 1].clone()));
+        writes(w).iter().filter_map(c).collect()
+    }
+
+    /// #1691: a conversation resumes in the folder its session started in, the save's `dir`,
+    /// where `claude --resume` finds it: that folder and the transcript in it are checked, never
+    /// the pane's own `cwd`, which may be null.
+    #[test]
+    fn a_conversation_resumes_in_the_folder_its_session_started_in() {
+        let (_t, w, r) = rig("startdir", &[ID]);
+        let (a, b, acct, gone) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"), format!("{r}/gone"));
+        let run = |dir: &str| claude_run(Some(ID), Some(&acct), Some(dir));
+        let restored = format!("s:0.0  restore: claude 0b5e7c1a ({acct}) in {b}");
+        assert_eq!(first_line(&w, pane_json(0, Some(&a), "", run(&b))), restored);
+        assert_eq!(first_line(&w, pane_json(0, None, "", run(&b))), restored);
+        assert_eq!(
+            first_line(&w, pane_json(0, Some(&b), "", run(&gone))),
+            format!("s:0.0  fail: folder gone: {gone} (claude 0b5e7c1a ({acct}))")
+        );
+    }
+
+    /// #1691: a conversation whose start folder the save does not hold is not resumed, whatever
+    /// the pane's own folder: a resume anywhere else does not find it.
+    #[test]
+    fn a_conversation_with_no_start_folder_is_not_resumed() {
+        let (_t, w, r) = rig("nodir", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        assert_eq!(
+            first_line(&w, pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), None))),
+            format!("s:0.0  fail: no folder its session started in (claude 0b5e7c1a ({acct}))")
+        );
+    }
+
+    /// #1691: a shell standing in for a conversation that runs elsewhere starts where the pane
+    /// was. The save's start folder, account and transcript are not needed for it, so one with
+    /// none of them (a session from before `@cockpit_resume_dir`) still gets its shell.
+    #[test]
+    fn a_conversation_that_runs_elsewhere_needs_only_the_panes_own_folder() {
+        let (_t, w, r) = rig("elsewhere", &[]);
+        let (a, b) = (format!("{r}/a"), format!("{r}/b"));
+        *w.running.borrow_mut() = vec![(ID.into(), "%7".into())];
+        let shell = format!("s:0.0  already running in %7: claude 0b5e7c1a, a shell in {a}");
+        for dir in [None, Some(b.as_str())] {
+            let line = first_line(&w, pane_json(0, Some(&a), "", claude_run(Some(ID), None, dir)));
+            assert_eq!(line, shell, "{dir:?}");
+        }
+    }
+
+    /// #1691: a shell standing in has no other folder than the pane's own, not even the start
+    /// folder: with none saved, or one that is gone, the pane fails.
+    #[test]
+    fn a_conversation_that_runs_elsewhere_fails_without_the_panes_own_folder() {
+        let (_t, w, r) = rig("elsewherenone", &[ID]);
+        let (b, acct, gone) = (format!("{r}/b"), format!("{r}/acct"), format!("{r}/gone"));
+        *w.running.borrow_mut() = vec![(ID.into(), "%7".into())];
+        for (cwd, why) in [(None, "no folder saved".to_string()), (Some(&gone), format!("folder gone: {gone}"))] {
+            let pane = pane_json(0, cwd.map(String::as_str), "", claude_run(Some(ID), Some(&acct), Some(&b)));
+            assert_eq!(first_line(&w, pane), format!("s:0.0  fail: {why} (claude 0b5e7c1a ({acct}))"));
+        }
+    }
+
+    /// #1691: by its fate, a pane is made in its start folder (a conversation resumed) or in its
+    /// own (a shell standing in for one this restore started), by each of the three commands
+    /// that make a pane.
+    #[test]
+    fn each_pane_is_made_in_the_folder_its_fate_starts_in() {
+        let (_t, w, r) = rig("madein", &[ID, ID2, ID3]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        let pane = |k: u32, id: &str| pane_json(k, Some(&a), "", claude_run(Some(id), Some(&acct), Some(&b)));
+        let win = |k: u32, panes: Vec<Value>| json!({ "index": k, "name": "w", "auto_name": true, "layout": LAY2, "panes": panes });
+        put(
+            &w,
+            json!([
+                { "name": "s", "windows": [win(0, vec![pane(0, ID), pane(1, ID2), pane(2, ID)])] },
+                { "name": "t", "windows": [
+                    win(0, vec![pane(0, ID)]), win(1, vec![pane(0, ID3)]), win(2, vec![pane(0, ID)]) ] }
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        let want = [
+            ("new-session", &b),
+            ("split-window", &b),
+            ("split-window", &a),
+            ("new-session", &a),
+            ("new-window", &b),
+            ("new-window", &a),
+        ];
+        assert_eq!(made_in(&w), want.map(|(cmd, dir)| (cmd.to_string(), dir.clone())));
+        let restored = format!("s:0.0  restored: claude 0b5e7c1a ({acct}) in {b}\n");
+        assert!(report.starts_with(&restored), "{report}");
+        let stands_in = format!("\ns:0.2  already running in s:0.0: claude 0b5e7c1a, a shell in {a}\n");
+        assert!(report.contains(&stands_in), "{report}");
+        assert_eq!(code, 0);
+    }
+
+    /// #1691: a window made again from its next pane starts in that pane's folder, not in the
+    /// start folder of the Claude that ended.
+    #[test]
+    fn a_window_made_again_starts_in_its_next_panes_folder() {
+        let (_t, w, r) = rig("againdir", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        w.session_of.borrow_mut().push(("%1".into(), Ok(None)));
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&a), "", claude_run(Some(ID), Some(&acct), Some(&b))),
+                pane_json(1, Some(&a), "", Value::Null),
+            ]),
+        );
+        let (_, code) = restore(&w, "latest").unwrap();
+        let want = [("new-session", &b), ("new-session", &a)];
+        assert_eq!(made_in(&w), want.map(|(cmd, dir)| (cmd.to_string(), dir.clone())));
+        assert_eq!(code, 3);
     }
 }

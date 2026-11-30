@@ -66,6 +66,8 @@ esac; done
 . "$DIR/scripts/lib/hook.sh" || exit 1
 # shellcheck source=scripts/lib/subslog.sh
 . "$DIR/scripts/lib/subslog.sh" || exit 1
+# shellcheck source=scripts/lib/resurrect.sh
+. "$DIR/scripts/lib/resurrect.sh" || exit 1
 
 # A builtin, not awk: the fail rows must still be right on an empty PATH.
 fld() {                       # fld <field> <version line>
@@ -406,6 +408,17 @@ set*\ @catppuccin_window_current_text\ *)
     elif [ "$pb" = single ]; then
         row warn popup-border single 'set -g popup-border-lines rounded'
     else row ok popup-border "$pb"
+    fi
+
+    # Continuum restores resurrect's save as a server starts, before `tm -r` can restore
+    # cockpit's own, which then finds those windows already there. Resurrect's own restore would
+    # make the same windows (#1691).
+    if ! rstate=$(resurrect_state); then row skip resurrect 'no tmux server'
+    elif [ "$rstate" = continuum ]; then
+        row warn resurrect '@continuum-restore on' 'set -g @continuum-restore off: it restores before tm -r can'
+    elif [ "$rstate" = resurrect ]; then
+        row warn resurrect 'tmux-resurrect loaded' 'restore a layout with tm -r or with tmux-resurrect, not both'
+    else row ok resurrect 'not loaded'
     fi
 
     printf '\n'

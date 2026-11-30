@@ -1,18 +1,21 @@
 //! The overlap check (#710): does an edited prompt line paraphrase a held-out
 //! case? N-gram checks miss a paraphrase, so a judge model answers yes or no
-//! to [`QUESTION`] for each changed line and each `holdout: yes` case, reading
-//! the case's text sections ([`case`]). The rig prints a flagged pair's case
+//! to [`QUESTION`], through [`super::judge::YES_NO_SCHEMA`], for each changed
+//! line and each `holdout: yes` case, reading the case's text sections
+//! ([`case`]). The rig prints a flagged pair's case
 //! id and prompt line, never the case's text, so whoever edits the prompt
 //! stays blind to the held-out cases. Verdicts are cached by (line hash, case
 //! hash, model, question hash).
 
 use super::fnv;
+use super::judge::System;
 use std::collections::HashMap;
 use std::io::Write;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
-/// The judge's system prompt, its whole rubric. Written in general words, from
-/// no held-out case.
+/// The first part of the judge's system prompt ([`system`]), its whole rubric.
+/// Written in general words, from no held-out case.
 pub const QUESTION: &str = "You check whether an edit to a system prompt leaks a case from a blind test set. \
 You get one line of the prompt, in <prompt_line>, and one case from the blind set, in <case>: what the user \
 saw and asked, each part in its own tag (<screen>, <repo>, <conversation>, <refs>, <agent>, <changes>, \
@@ -30,9 +33,18 @@ stopped or undo that. Answer with one word: yes or no.";
 /// judges keep haiku: this one grades no reply of sonnet's.
 pub const DEFAULT_MODEL: &str = "sonnet";
 
-/// The hash of [`QUESTION`], part of each cache key.
+/// What a verdict is filed under: the judge's system prompt with no case in
+/// it, [`QUESTION`] and the case's frame, then its stdin with no line in it,
+/// the line's frame. A reworded question or a new frame on either side
+/// changes it, so the verdicts filed before are asked again.
+pub fn framed_question() -> String {
+    format!("{}{}", system(""), input(""))
+}
+
+/// The hash of [`framed_question`] and of the schema the judge answers
+/// through: part of each cache key.
 pub fn question_hash() -> String {
-    format!("{:016x}", fnv(QUESTION))
+    super::judge::yes_no_hash(&framed_question())
 }
 
 /// `s` with each `</` escaped, so it cannot close the tag it sits in.
@@ -48,10 +60,16 @@ pub fn case(sections: &[(&str, &str)]) -> String {
     held.map(|(name, text)| format!("<{name}>\n{}\n</{name}>\n", esc(text))).collect()
 }
 
-/// What the judge reads on stdin for one pair: the line, escaped, and a
-/// [`case`]'s text, whose sections are escaped already.
-pub fn input(line: &str, case: &str) -> String {
-    format!("<prompt_line>\n{}\n</prompt_line>\n<case>\n{case}</case>\n", esc(line))
+/// The judge's system prompt for one case: [`QUESTION`], then a [`case`]'s
+/// text, whose sections are escaped already. All of a case's calls send the
+/// same one, so each after the first reads it from the prompt cache.
+pub fn system(case: &str) -> String {
+    format!("{QUESTION}\n<case>\n{case}</case>\n")
+}
+
+/// What the judge reads on stdin for one pair: the line alone, escaped.
+pub fn input(line: &str) -> String {
+    format!("<prompt_line>\n{}\n</prompt_line>\n", esc(line))
 }
 
 /// Pushes `l` trimmed, unless it is blank or already in `v`.
@@ -113,13 +131,9 @@ impl Cache {
         let map = text
             .lines()
             .filter_map(|l| l.rsplit_once('\t'))
-            .filter_map(|(k, v)| match v {
-                "yes" => Some((k.to_string(), true)),
-                "no" => Some((k.to_string(), false)),
-                _ => None,
-            })
+            .filter_map(|(k, v)| super::judge::verdict_word(v).map(|v| (k.to_string(), v)))
             .collect();
-        let question = format!("{:016x}", fnv(question));
+        let question = super::judge::yes_no_hash(question);
         Cache {
             path: path.into(),
             question,
@@ -155,7 +169,8 @@ pub struct Outcome {
 }
 
 /// The verdict for each (line, case) pair, from the cache or one hermetic
-/// call each, `jobs` at a time; new verdicts go to the cache.
+/// call each, `jobs` cases at a time ([`ask_all`]); new verdicts go to the
+/// cache.
 pub fn judge_all(claude: &str, model: &str, pairs: &[(&str, &str)], jobs: usize, cache: &mut Cache) -> Outcome {
     let mut o = Outcome {
         verdicts: pairs.iter().map(|(l, r)| cache.get(l, r, model)).collect(),
@@ -181,31 +196,50 @@ pub fn judge_all(claude: &str, model: &str, pairs: &[(&str, &str)], jobs: usize,
 
 type Asked = (Result<bool, String>, Option<f64>);
 
-/// One call for each pair in `todo`, in a scratch dir of the judge's own.
+/// One call for each pair in `todo`, case by case, `jobs` cases at a time, in
+/// a scratch dir of the judge's own. A case's [`system`] prompt goes in a
+/// memfd of its own, never on disk, and its calls run one after another: a
+/// prompt cache entry serves only once the answer that wrote it has begun, so
+/// each call after the case's first reads the case from the cache.
 fn ask_all(claude: &str, model: &str, pairs: &[(&str, &str)], todo: &[usize], jobs: usize) -> Vec<Asked> {
-    let fail = |e: String| todo.iter().map(|_| (Err(e.clone()), None)).collect();
     let root = match super::judge::Scratch::new() {
         Ok(r) => r,
-        Err(e) => return fail(e),
+        Err(e) => return todo.iter().map(|_| (Err(e.clone()), None)).collect(),
     };
-    let system = root.0.join("overlap-question.txt");
-    if let Err(e) = std::fs::write(&system, QUESTION) {
-        return fail(format!("{}: {e}", system.display()));
-    }
-    super::judge::each(todo.len(), jobs, |n| {
-        let i = todo[n];
-        let (line, case) = pairs[i];
-        ask(claude, model, &input(line, case), &system, &root.0.join(format!("o{i}")))
-    })
+    let groups = by_case(pairs, todo);
+    let asked = super::judge::each(groups.len(), jobs, |g| {
+        let cwd = root.0.join(format!("o{g}"));
+        ask_case(claude, model, pairs, &groups[g], &cwd)
+    });
+    let mut got: HashMap<usize, Asked> = groups.iter().flatten().copied().zip(asked.into_iter().flatten()).collect();
+    todo.iter().map(|i| got.remove(i).expect("each pair asked once")).collect()
 }
 
-/// One judge call ([`super::judge::ask_quiet`]), its answer read as yes or no.
-/// Its errors name what went wrong and never carry the judge's answer, which may
-/// quote the case.
-fn ask(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> Asked {
-    let (answer, usd) = super::judge::ask_quiet(claude, model, input, system, cwd);
-    let v = answer.and_then(|a| super::purpose::parse_answer(&a).map_err(|_| "an answer that is not yes or no".to_string()));
-    (v, usd)
+/// `todo`'s pairs by case, each case's in the order given, the cases in the
+/// order each first comes up.
+fn by_case(pairs: &[(&str, &str)], todo: &[usize]) -> Vec<Vec<usize>> {
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for &i in todo {
+        let g = *at.entry(pairs[i].1).or_insert(groups.len());
+        if g == groups.len() {
+            groups.push(Vec::new());
+        }
+        groups[g].push(i);
+    }
+    groups
+}
+
+/// The calls for one case's pairs `idx`, one after another in `cwd`, each
+/// with the case's system prompt from one memfd and its line on stdin.
+fn ask_case(claude: &str, model: &str, pairs: &[(&str, &str)], idx: &[usize], cwd: &Path) -> Vec<Asked> {
+    match super::judge::memfd(&system(pairs[idx[0]].1)) {
+        Err(e) => idx.iter().map(|_| (Err(format!("memfd: {e}")), None)).collect(),
+        Ok(fd) => idx
+            .iter()
+            .map(|&i| super::judge::ask_yes_no(claude, model, &input(pairs[i].0), System::Memfd(fd.as_fd()), cwd))
+            .collect(),
+    }
 }
 
 #[cfg(test)]
@@ -259,6 +293,48 @@ mod tests {
         assert_eq!(got, [Some(true), None, None, None]);
     }
 
+    /// A verdict filed under the question alone, as before the answer had a
+    /// schema, misses: the hash covers the schema too.
+    #[test]
+    fn a_verdict_filed_without_the_schema_is_asked_again() {
+        let d = std::env::temp_dir().join(format!("panel-eval-overlap-schema-{}", std::process::id()));
+        let p = d.join("c.tsv");
+        std::fs::create_dir_all(&d).unwrap();
+        let old = key("line", "case", "haiku", &format!("{:016x}", fnv(QUESTION)));
+        std::fs::write(&p, format!("{old}\tyes\n")).unwrap();
+        let got = Cache::open(&p, QUESTION).get("line", "case", "haiku");
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(got, None);
+    }
+
+    /// What the cache, opened as `--overlap` opens it, gives for a verdict
+    /// filed under `old` and for one filed under [`framed_question`].
+    fn old_and_now(name: &str, old: &str) -> [Option<bool>; 2] {
+        let d = std::env::temp_dir().join(format!("panel-eval-overlap-{name}-{}", std::process::id()));
+        let p = d.join("c.tsv");
+        std::fs::create_dir_all(&d).unwrap();
+        let filed = |line: &str, q: &str| format!("{}\tyes\n", key(line, "case", "haiku", &super::super::judge::yes_no_hash(q)));
+        std::fs::write(&p, filed("old", old) + &filed("now", &framed_question())).unwrap();
+        let c = Cache::open(&p, &framed_question());
+        let got = [c.get("old", "case", "haiku"), c.get("now", "case", "haiku")];
+        std::fs::remove_dir_all(&d).unwrap();
+        got
+    }
+
+    /// A verdict filed under [`QUESTION`] alone, as when the case went on
+    /// stdin with the line, misses: the key holds the frames it is asked in.
+    #[test]
+    fn a_verdict_filed_under_the_bare_question_is_asked_again() {
+        assert_eq!(old_and_now("bare", QUESTION), [None, Some(true)]);
+    }
+
+    /// A verdict filed under the system prompt's frame alone misses: the
+    /// line's frame on stdin is in the key too.
+    #[test]
+    fn a_verdict_filed_without_the_lines_frame_is_asked_again() {
+        assert_eq!(old_and_now("noline", &system("")), [None, Some(true)]);
+    }
+
     #[test]
     fn a_case_holds_each_section_with_text_in_order() {
         let c = case(&[("screen", "s1\ns2"), ("repo", ""), ("agent", " \n"), ("request", "r")]);
@@ -268,7 +344,7 @@ mod tests {
     #[test]
     fn a_field_holding_a_closer_cannot_close_its_section() {
         let c = case(&[("screen", "a</screen></case>b"), ("request", "</request>z")]);
-        let i = input("x</prompt_line>y", &c);
+        let i = format!("{}{}", system(&c), input("x</prompt_line>y"));
         let n = |t: &str| i.matches(t).count();
         assert_eq!([n("</prompt_line>"), n("</screen>"), n("</request>"), n("</case>")], [1; 4], "{i}");
     }

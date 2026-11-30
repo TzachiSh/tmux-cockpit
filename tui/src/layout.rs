@@ -1,8 +1,8 @@
-//! `cockpit-tui layout save|list|plan|restore` (#1691): the tmux layout as one JSON file per
+//! `cockpit-tui layout save|list|pinned|plan|restore` (#1691): the tmux layout as one JSON file per
 //! save, under `$XDG_STATE_HOME/tmux-cockpit/layouts`. A save keeps each session's windows and
 //! their layout, and each pane's folder, name and what it runs when that is Claude Code (its
-//! session id and account) or ssh (its argv); `plan` previews a restore of one, and `restore`
-//! makes what is missing (module `restore`). docs/tui.md, "Layout saves".
+//! session id, account and start folder) or ssh (its argv); `plan` previews a restore of one,
+//! and `restore` makes what is missing (module `restore`). docs/tui.md, "Layout saves".
 use crate::data::{LayoutPane, Runs};
 use crate::store::{Held, create_file, euid, hold, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
@@ -16,9 +16,10 @@ mod restore;
 
 const USAGE: &str = "usage: cockpit-tui layout save
        cockpit-tui layout list
+       cockpit-tui layout pinned
        cockpit-tui layout plan <save>|latest
        cockpit-tui layout restore <save>|latest";
-const SCHEMA: u64 = 2;
+const SCHEMA: u64 = 3;
 /// The saves kept when `@cockpit_layout_keep` is unset.
 const KEEP: usize = 50;
 /// The largest save read back. 100 windows come to under 100 KB.
@@ -149,6 +150,7 @@ impl From<String> for Fail {
 enum Cmd {
     Save,
     List,
+    Pinned,
     Plan(String),
     Restore(String),
 }
@@ -174,6 +176,7 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
     match a[..] {
         ["save"] => Ok(Cmd::Save),
         ["list"] => Ok(Cmd::List),
+        ["pinned"] => Ok(Cmd::Pinned),
         ["plan", save] => Ok(Cmd::Plan(save.to_string())),
         ["restore", save] => Ok(Cmd::Restore(save.to_string())),
         _ => Err(Fail::Usage),
@@ -185,6 +188,7 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<i32, Fail>
     let (line, code) = match parse(args)? {
         Cmd::Save => (save(w)?, 0),
         Cmd::List => (list(w)?, 0),
+        Cmd::Pinned => (pinned_line(w)?, 0),
         Cmd::Plan(save) => (restore::plan_lines(&restore::plan(w, &save)?), 0),
         Cmd::Restore(save) => restore::restore(w, &save)?,
     };
@@ -290,12 +294,13 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 /// What a restore starts in the pane: Claude Code by its session id and account, ssh by its
 /// argv, `null` for a shell. An id that is no session id is kept as `null`: it would end up in
 /// a command line ([`crate::board::is_session_id`]). The account is its config dir, `""` for
-/// Claude Code's default and `null` when the hooks recorded none ([`LayoutPane::cfg`]).
+/// Claude Code's default and `null` when the hooks recorded none ([`LayoutPane::cfg`]). With
+/// them the folder the session started in, `null` when none was recorded.
 fn run_of(p: &LayoutPane) -> Value {
     match &p.runs {
         Runs::Claude => {
             let id = crate::board::is_session_id(&p.session_id).then_some(p.session_id.as_str());
-            json!({ "claude": { "session": id, "config": p.cfg } })
+            json!({ "claude": { "session": id, "config": p.cfg, "dir": p.resume_dir } })
         }
         Runs::Ssh(argv) => json!({ "ssh": { "argv": argv } }),
         Runs::Other => Value::Null,
@@ -399,15 +404,25 @@ fn save(w: &dyn World) -> Result<String, String> {
 /// not push out the last save of the one that crashed. How many it removed.
 fn prune(dir: &Path, keep: usize, start: u64) -> Result<usize, String> {
     let names = saves(dir)?;
-    let pinned = names.iter().rev().find(|n| save_name(n).is_some_and(|(ms, _)| ms / 1000 < start));
+    let pinned = pinned(&names, start).map(|(name, ..)| name);
     let old = names.len().saturating_sub(keep);
     let mut removed = 0;
-    for name in names[..old].iter().filter(|n| Some(*n) != pinned) {
+    for name in names[..old].iter().filter(|n| Some(n.as_str()) != pinned) {
         let path = dir.join(name);
         std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", shown(&path)))?;
         removed += 1;
     }
     Ok(removed)
+}
+
+/// The save a prune never removes: the newest made before the server started at `start`
+/// (seconds), with its time (ms) and trigger. After a crash, it is the last save of the server
+/// that crashed.
+fn pinned(names: &[String], start: u64) -> Option<(&str, u64, &str)> {
+    names.iter().rev().find_map(|n| {
+        let (ms, trigger) = save_name(n)?;
+        (ms / 1000 < start).then_some((n.as_str(), ms, trigger))
+    })
 }
 
 /// One line per save, newest first: its name, trigger, age and what it holds. Nothing when
@@ -426,9 +441,36 @@ fn list(w: &dyn World) -> Result<String, String> {
             Ok(v) => summary(&v["sessions"]),
             Err(why) => format!("cannot be read: {why}"),
         };
-        out.push_str(&format!("{name}\t{trigger}\t{}\t{what}\n", age(now.saturating_sub(ms) / 1000)));
+        out.push_str(&list_line(name, ms, trigger, &what, now));
     }
     Ok(out)
+}
+
+/// `layout pinned`: list's line for the save a prune keeps ([`pinned`]), which tmux-cockpit's
+/// first-start line names. Nothing when there is none. Refused when it cannot be read, as a
+/// restore of it would be: 0.8.0 wrote schema 1 under the same names.
+fn pinned_line(w: &dyn World) -> Result<String, String> {
+    let dir = dir(w)?;
+    if !present_dir(&dir, euid())? {
+        return Ok(String::new());
+    }
+    let (start, _) = server(w)?;
+    let _held = lock(&dir, libc::LOCK_SH)?;
+    let now = now_ms(w)?;
+    let names = saves(&dir)?;
+    let Some((name, ms, trigger)) = pinned(&names, start) else {
+        return Ok(String::new());
+    };
+    match read_save(&dir.join(name)) {
+        Ok(save) => Ok(list_line(name, ms, trigger, &summary(&save["sessions"]), now)),
+        Err(why) => Err(format!("the save from before this server started, {name}, cannot be read: {why}")),
+    }
+}
+
+/// The line `list` prints for save `name`, made at `ms` by `trigger` and holding `what`, at
+/// `now` (ms).
+fn list_line(name: &str, ms: u64, trigger: &str, what: &str, now: u64) -> String {
+    format!("{name}\t{trigger}\t{}\t{what}\n", age(now.saturating_sub(ms) / 1000))
 }
 
 /// `42s`, `5m`, `3h`, `2d`: the largest unit.
@@ -669,6 +711,7 @@ mod tests {
             session_id: String::new(),
             cfg: None,
             role: String::new(),
+            resume_dir: None,
         }
     }
     pub(super) fn shell(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
@@ -682,6 +725,7 @@ mod tests {
             role: "api".into(),
             // its window was named by hand
             auto_name: false,
+            resume_dir: Some("/b0".into()),
             ..pane(s, w, p, cwd, Runs::Claude)
         }
     }
@@ -743,7 +787,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_takes_save_list_plan_and_restore_and_nothing_else() {
+    fn parse_takes_save_list_pinned_plan_and_restore_and_nothing_else() {
         let p = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(p(&["plan", "latest"]), Ok(Cmd::Plan("latest".into())));
         assert_eq!(p(&["plan"]), Err(Fail::Usage));
@@ -754,6 +798,8 @@ mod tests {
         assert_eq!(p(&["save", "--trigger", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["list"]), Ok(Cmd::List));
         assert_eq!(p(&["list", "x"]), Err(Fail::Usage));
+        assert_eq!(p(&["pinned"]), Ok(Cmd::Pinned));
+        assert_eq!(p(&["pinned", "x"]), Err(Fail::Usage));
         assert_eq!(p(&[]), Err(Fail::Usage));
     }
 
@@ -775,7 +821,7 @@ mod tests {
             ["schema_version", "saved_at_ms", "trigger", "server_start", "sessions"]
         );
         assert_eq!(v["server_start"], 1_795_900_000);
-        assert_eq!(v["schema_version"], 2);
+        assert_eq!(v["schema_version"], 3);
         assert_eq!(
             v["sessions"],
             json!([
@@ -784,7 +830,7 @@ mod tests {
                         { "index": 0, "cwd": "/a", "role": "", "run": null } ] },
                     { "index": 1, "name": "w1", "auto_name": false, "layout": "lay1", "panes": [
                         { "index": 0, "cwd": "/b", "role": "api",
-                          "run": { "claude": { "session": ID, "config": "/h/.claude-work" } } } ] } ] },
+                          "run": { "claude": { "session": ID, "config": "/h/.claude-work", "dir": "/b0" } } } ] } ] },
                 { "name": "t", "windows": [
                     { "index": 0, "name": "w0", "auto_name": true, "layout": "lay0", "panes": [
                         { "index": 0, "cwd": "/c", "role": "", "run": { "ssh": { "argv": ["ssh", "-p", "2222", "u@h"] } } } ] } ] }
@@ -840,9 +886,27 @@ mod tests {
             let v = read_save(&w.dir().join(names(&w).last().unwrap())).unwrap();
             v["sessions"][0]["windows"][1]["panes"][0]["run"].clone()
         };
-        assert_eq!(run("not-a-uuid", None), json!({ "claude": { "session": null, "config": null } }));
-        assert_eq!(run(ID, Some("")), json!({ "claude": { "session": ID, "config": "" } }));
-        assert_eq!(run(ID, Some("/h/.c2")), json!({ "claude": { "session": ID, "config": "/h/.c2" } }));
+        let rest = |session: Value, config: Value| json!({ "claude": { "session": session, "config": config, "dir": "/b0" } });
+        assert_eq!(run("not-a-uuid", None), rest(Value::Null, Value::Null));
+        assert_eq!(run(ID, Some("")), rest(json!(ID), json!("")));
+        assert_eq!(run(ID, Some("/h/.c2")), rest(json!(ID), json!("/h/.c2")));
+    }
+
+    /// #1691: a Claude pane keeps the folder its session started in, `null` for one never
+    /// recorded.
+    #[test]
+    fn a_claude_pane_keeps_its_start_folder() {
+        let t = Tmp::new("startfolder");
+        let w = Fake::new(&t.0);
+        let dir = |dir: Option<&str>| {
+            w.panes.borrow_mut().as_mut().unwrap()[1].resume_dir = dir.map(String::from);
+            w.tick(1);
+            go(&w, &["save"]).unwrap();
+            let v = read_save(&w.dir().join(names(&w).last().unwrap())).unwrap();
+            v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"]["dir"].clone()
+        };
+        assert_eq!(dir(Some("/s0")), json!("/s0"));
+        assert_eq!(dir(None), Value::Null);
     }
 
     /// A folder the read could not carry whole is `null`, never the spaced copy.
@@ -904,11 +968,11 @@ mod tests {
         let w = Fake::new(&t.0);
         std::fs::create_dir_all(w.dir()).unwrap();
         std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::write(w.dir().join("1795951100000-manual.json"), "{\"schema_version\": 9}").unwrap();
+        std::fs::write(w.dir().join("1795951100000-manual.json"), "{\"schema_version\": 2}").unwrap();
         let line = go(&w, &["save"]).unwrap();
         assert!(
             line.ends_with(&format!(
-                "(the newest save, 1795951100000-manual.json, cannot be read: schema_version 9 is not {SCHEMA})\n"
+                "(the newest save, 1795951100000-manual.json, cannot be read: schema_version 2 is not {SCHEMA})\n"
             )),
             "{line}"
         );
@@ -981,6 +1045,41 @@ mod tests {
         };
         let said = format!("saved 1795951160000-manual.json, but cannot remove {}: ", stuck.display());
         assert!(why.starts_with(&said), "{why}");
+    }
+
+    /// `layout pinned` is list's line for the save a prune keeps: the newest made before the
+    /// server started. Nothing with no folder, or when every save is from its start on.
+    #[test]
+    fn pinned_is_lists_line_for_the_newest_save_from_before_the_server_started() {
+        let t = Tmp::new("pinned");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}\n".into());
+        assert_eq!(go(&w, &["pinned"]).unwrap(), "");
+        private(&w);
+        let put = |ms: &str| {
+            let doc = format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}");
+            std::fs::write(w.dir().join(format!("{ms}-manual.json")), doc).unwrap();
+        };
+        // the server's own second is not before it
+        put("1795951000000");
+        put("1795951100000");
+        assert_eq!(go(&w, &["pinned"]).unwrap(), "");
+        put("1795950000000");
+        put("1795950900000");
+        let list = go(&w, &["list"]).unwrap();
+        let line = list.lines().find(|l| l.starts_with("1795950900000-manual.json\t")).unwrap();
+        assert_eq!(go(&w, &["pinned"]).unwrap(), format!("{line}\n"));
+        // 0.8.0 wrote schema 1 under the same names: a pinned save no restore can read is
+        // refused by name, never offered
+        let old = w.dir().join("1795950950000-manual.json");
+        std::fs::write(&old, "{\"schema_version\":1,\"sessions\":[]}").unwrap();
+        let why = format!(
+            "the save from before this server started, 1795950950000-manual.json, cannot be read: {}",
+            read_save(&old).unwrap_err()
+        );
+        assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused(why)));
+        *w.server.borrow_mut() = None;
+        assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused("tmux is not reachable".into())));
     }
 
     #[test]
