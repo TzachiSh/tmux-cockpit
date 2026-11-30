@@ -19,7 +19,7 @@ pub fn main(args: &[String]) -> i32 {
     let said = match a[..] {
         ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))),
         ["live"] => live().map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect())),
-        ["command", id] => match command(id) {
+        ["command", id] => match command(id, None) {
             Some(c) => Ok(Some(format!("{c}\n"))),
             None => return usage(),
         },
@@ -99,10 +99,19 @@ fn live_in(out: &str) -> Vec<String> {
 /// What a new pane runs to resume session `id`; `None` for anything but a session id
 /// ([`crate::board::is_session_id`]), as it goes on a command line. `exec`: tmux runs it as
 /// `<default-shell> -c`, and a shell that forks its last command (dash) would stay the pane's
-/// process, so the pane would read sh, no agent to [`running`] (#895). The id is hex and
-/// dashes, quoted anyway.
-pub(crate) fn command(id: &str) -> Option<String> {
-    crate::board::is_session_id(id).then(|| format!("exec claude --resume {}", crate::msg::sh_quote(id)))
+/// process, so the pane would read sh, no agent to [`running`] (#895); `env` execs claude in
+/// turn. The id is hex and dashes, quoted anyway. `account` is the config dir the session
+/// lives under: `None` the pane's own environment (the board's `o`), `""` Claude Code's
+/// default with a `CLAUDE_CONFIG_DIR` from the server's environment unset, else that dir (a
+/// layout restore, #1691).
+pub(crate) fn command(id: &str, account: Option<&str>) -> Option<String> {
+    let q = crate::msg::sh_quote;
+    let env = match account {
+        None => String::new(),
+        Some("") => "env -u CLAUDE_CONFIG_DIR ".into(),
+        Some(dir) => format!("env CLAUDE_CONFIG_DIR={} ", q(dir)),
+    };
+    crate::board::is_session_id(id).then(|| format!("exec {env}claude --resume {}", q(id)))
 }
 
 #[cfg(test)]
@@ -114,7 +123,7 @@ mod tests {
     #[test]
     fn the_command_resumes_a_session_id_and_nothing_else() {
         assert_eq!(
-            command(ID).as_deref(),
+            command(ID, None).as_deref(),
             Some("exec claude --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
         );
         for bad in [
@@ -123,8 +132,23 @@ mod tests {
             "0B5E7C1A-3F2D-4E8B-9A6C-1D2E3F4A5B6C",
             "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c; rm",
         ] {
-            assert_eq!(command(bad), None, "{bad:?}");
+            assert_eq!(command(bad, None), None, "{bad:?}");
+            assert_eq!(command(bad, Some("/h/.claude")), None, "{bad:?}");
         }
+    }
+
+    /// A restore starts the conversation under the account the save kept: its config dir, or
+    /// Claude Code's default with a `CLAUDE_CONFIG_DIR` in the server's environment unset.
+    #[test]
+    fn the_resume_command_names_its_account() {
+        assert_eq!(
+            command(ID, Some("")).as_deref(),
+            Some("exec env -u CLAUDE_CONFIG_DIR claude --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
+        );
+        assert_eq!(
+            command(ID, Some("/h/.claude work")).as_deref(),
+            Some("exec env CLAUDE_CONFIG_DIR='/h/.claude work' claude --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
+        );
     }
 
     /// The board's test on the command alone: version-shaped counts with no agent list, and a
