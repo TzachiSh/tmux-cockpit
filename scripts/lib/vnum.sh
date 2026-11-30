@@ -27,3 +27,32 @@ vnum_ge() {                   # vnum_ge <have> <floor>
     case "$v" in [0-9]*) ;; *) return 0 ;; esac
     [ "$(vnum "$v")" -ge "$(vnum "$2")" ]
 }
+
+# Does cockpit-tui version <have> meet <want>? SemVer's order (#1747), where vnum alone drops a
+# pre-release and grades 0.8.2-rc.1 as 0.8.2. The X.Y.Z core decides first. On an equal core a
+# pre-release is below the release, and two pre-releases go by their dot-separated identifiers
+# in turn: numbers by value and below any word, words in ASCII order, and a run that starts the
+# other is below it (https://semver.org/#spec-item-11). Not for tmux, whose versions are no
+# SemVer (3.7c, next-3.9): vnum_ge grades those.
+semver_ge() {                 # semver_ge <have> <want>
+    local h=$1 w=$2 hp='' wp='' x y xn yn i LC_ALL=C
+    case $h in *-*) hp=${h#*-} h=${h%%-*} ;; esac
+    case $w in *-*) wp=${w#*-} w=${w%%-*} ;; esac
+    x=$(vnum "$h") y=$(vnum "$w")
+    [ "$x" -eq "$y" ] || { [ "$x" -gt "$y" ]; return; }
+    [ -n "$hp" ] || return 0
+    [ -n "$wp" ] || return 1
+    local IFS=.
+    # shellcheck disable=SC2206  # the split on the dots is the point
+    local -a hids=($hp) wids=($wp)
+    for ((i = 0; i < ${#hids[@]} && i < ${#wids[@]}; i++)); do
+        x=${hids[i]} y=${wids[i]}
+        [ "$x" = "$y" ] && continue
+        case $x in *[!0-9]*) xn=0 ;; *) xn=1 ;; esac
+        case $y in *[!0-9]*) yn=0 ;; *) yn=1 ;; esac
+        if [ "$xn$yn" = 11 ]; then [ "$x" -gt "$y" ]; return; fi
+        if [ "$xn" != "$yn" ]; then [ "$yn" = 1 ]; return; fi
+        [[ $x > $y ]]; return
+    done
+    [ "${#hids[@]}" -ge "${#wids[@]}" ]
+}

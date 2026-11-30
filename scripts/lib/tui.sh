@@ -22,7 +22,7 @@ tui_check() {
     v=$("$COCKPIT_TUI_BIN" --version 2>/dev/null); v=${v##* }; v=${v#v}
     [ -n "$v" ] || return 1
     printf '%s\n' "$v"
-    [ "$(vnum "$v")" -ge "$(vnum "$TUI_MIN")" ] || return 2
+    semver_ge "$v" "$TUI_MIN" || return 2
 }
 
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
