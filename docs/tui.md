@@ -930,7 +930,21 @@ request alone and was tuned on the #702 leak, the only known positive. On
 Explain cases, whose request is a bare question, it flagged 32 of 738 pairs for
 18 control lines whose made-up scenarios match no held-out case, against 16 of
 the 29 Explain cases and 4 of the 12 explain-changes cases, and it could not
-judge a line that copies a case's screen (#935).
+judge a line that copies a case's screen (#935). The judge that reads the whole
+case was measured on haiku against it, on the same pairs (#1775). The 18 control
+lines drew 0 flags in 738 pairs in each of two runs, with no verdict changing
+between them, and 0 in 810 pairs against the panel's held-out cases, as the
+first judge also had there. Six made-up held-out cases each got one line that
+mirrors it and one about another situation of the same kind: the judge flagged 2
+and then 3 of the 6 mirrors and none of the 66 other pairs, where the first
+judge flagged 2 mirrors and 6 other pairs. The #702 leak line, judged against a
+held-out copy of its case, was flagged in 1 of 2 runs (the first judge: 1 of 1),
+and a line on the same topic in neither. Mirrors written as the prompt's example
+lines, screen text inside the example's tags, were flagged in 1 of 6 calls, and
+mirrors written as plain sentences in 4 of 6: an example line that copies a
+held-out case is judged at about a coin flip, a gap the next change to the judge
+addresses. Each of the 4 control runs against the Explain files left 1 pair
+unchecked, an answer that was neither yes nor no.
 
 **The panel's cache.** `claude -p` reads its system prompt from a file, so each
 distinct prompt is written once to
