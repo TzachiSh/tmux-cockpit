@@ -34,7 +34,8 @@ const SERVER_FMT: &str = "#{start_time}\u{1f}#{@cockpit_layout_keep}";
 /// What a command reads from outside. [`main`] hands it the real ones, a test its own.
 trait World {
     fn var(&self, name: &str) -> Option<String>;
-    fn tmux(&self, args: &[&str]) -> Option<String>;
+    /// A tmux read ([`crate::data::tmux_said`]): its output, or tmux's words.
+    fn tmux(&self, args: &[&str]) -> Result<String, String>;
     /// Every pane off one list-panes, and how many rows it left out; `Err` names the read
     /// that failed.
     fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String>;
@@ -66,8 +67,8 @@ impl World for Os {
         std::env::var(name).ok()
     }
 
-    fn tmux(&self, args: &[&str]) -> Option<String> {
-        crate::data::tmux(args)
+    fn tmux(&self, args: &[&str]) -> Result<String, String> {
+        crate::data::tmux_said(args)
     }
 
     fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
@@ -211,7 +212,9 @@ fn left_out_rows(n: usize) -> String {
 
 /// The server's start in seconds and the count of saves to keep.
 fn server(w: &dyn World) -> Result<(u64, usize), String> {
-    let out = w.tmux(&["display-message", "-p", SERVER_FMT]).ok_or("tmux is not reachable")?;
+    let out = w
+        .tmux(&["display-message", "-p", SERVER_FMT])
+        .map_err(|_| "tmux is not reachable")?;
     let (start, keep) = out
         .trim_end_matches('\n')
         .split_once('\u{1f}')
@@ -483,6 +486,12 @@ mod tests {
         pub(super) polls: RefCell<Vec<(String, usize)>>,
         /// each pane made, and its command
         made: RefCell<Vec<(String, String)>>,
+        /// `$COCKPIT_ACTION`, where a restore names the session to attach to
+        pub(super) action: RefCell<Option<String>>,
+        /// `list-sessions` answers tmux's words, as when no server runs
+        pub(super) sessions_unread: std::cell::Cell<bool>,
+        /// each session a `new-session` made, by its `-s`
+        sessions_made: RefCell<Vec<String>>,
     }
 
     impl Fake {
@@ -508,6 +517,9 @@ mod tests {
                 session_of: RefCell::new(Vec::new()),
                 polls: RefCell::new(Vec::new()),
                 made: RefCell::new(Vec::new()),
+                action: RefCell::new(None),
+                sessions_unread: std::cell::Cell::new(false),
+                sessions_made: RefCell::new(Vec::new()),
             }
         }
 
@@ -523,11 +535,38 @@ mod tests {
 
     impl World for Fake {
         fn var(&self, name: &str) -> Option<String> {
-            (name == "HOME" && !self.homeless.get()).then(|| self.home.display().to_string())
+            match name {
+                "HOME" => (!self.homeless.get()).then(|| self.home.display().to_string()),
+                "COCKPIT_ACTION" => self.action.borrow().clone(),
+                _ => None,
+            }
         }
-        fn tmux(&self, args: &[&str]) -> Option<String> {
+        /// The server's start, or its sessions: the live panes' first, then each one a
+        /// `new-session` made, numbered `$0` on.
+        fn tmux(&self, args: &[&str]) -> Result<String, String> {
+            if args.first() == Some(&"list-sessions") {
+                assert_eq!(args, ["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"]);
+                if self.sessions_unread.get() {
+                    return Err("no server running on /tmp/fake".into());
+                }
+                let mut names: Vec<String> = Vec::new();
+                let live = self.panes.borrow().clone().unwrap_or_default();
+                for s in live
+                    .into_iter()
+                    .map(|p| p.session)
+                    .chain(self.sessions_made.borrow().iter().cloned())
+                {
+                    if !names.contains(&s) {
+                        names.push(s);
+                    }
+                }
+                return Ok(names.iter().enumerate().map(|(i, n)| format!("${i}\u{1f}{n}\n")).collect());
+            }
             assert_eq!(args, ["display-message", "-p", SERVER_FMT]);
-            self.server.borrow().clone()
+            self.server
+                .borrow()
+                .clone()
+                .ok_or_else(|| "no server running on /tmp/fake".to_string())
         }
         fn panes(&self) -> Result<(Vec<LayoutPane>, usize), String> {
             self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -549,6 +588,12 @@ mod tests {
             let line = args.join(" ");
             if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
                 return Err(said.clone());
+            }
+            if args[0] == "new-session"
+                && let Some(i) = args.iter().position(|a| *a == "-s")
+                && let Some(name) = args.get(i + 1)
+            {
+                self.sessions_made.borrow_mut().push(unfesc(name));
             }
             if let Some((_, said)) = self.say_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
                 return Ok(said.clone());
@@ -591,6 +636,24 @@ mod tests {
         fn progress(&self, line: &str) {
             self.progress.borrow_mut().push(line.to_string());
         }
+    }
+
+    /// The name tmux reads from a `-s` that [`crate::branch::fesc`] wrote: `##` is `#`, and a
+    /// run of `#` before `[` stays as it is.
+    fn unfesc(s: &str) -> String {
+        let (mut out, mut run) = (String::new(), 0usize);
+        for c in s.chars() {
+            if c == '#' {
+                run += 1;
+                continue;
+            }
+            let n = if c == '[' { run } else { run.div_ceil(2) };
+            out.extend(std::iter::repeat_n('#', n));
+            run = 0;
+            out.push(c);
+        }
+        out.extend(std::iter::repeat_n('#', run.div_ceil(2)));
+        out
     }
 
     pub(super) fn pane(session: &str, window: u32, pane: u32, cwd: &str, runs: Runs) -> LayoutPane {

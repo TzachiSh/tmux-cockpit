@@ -339,8 +339,12 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     );
     assert_eq!(r.tmux(&["list-sessions", "-F", "#{session_name}"]), "keep");
     let c_s = c.display().to_string();
-    let out = restore(&r);
+    let act = r.dir.join("act");
+    let out = command(&r).env("COCKPIT_ACTION", &act).output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stderr), text(&out.stdout));
+    // the save's first session, for `tm` to attach to
+    let alpha = r.tmux(&["display-message", "-p", "-t", "=alpha:", "#{session_id}"]);
+    assert_eq!(std::fs::read_to_string(&act).unwrap(), format!("switch {alpha}\n"));
     assert_eq!(text(&out.stderr), "starting Claude 1 of 1: w:0.0\n", "one Claude, started and seen");
     assert_eq!(
         text(&out.stdout),
