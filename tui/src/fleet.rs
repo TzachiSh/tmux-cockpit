@@ -262,13 +262,14 @@ fn accounts_menu(pane: &str, client: &str) -> Result<(), String> {
 /// #1724: the menu's rows, one per account in `names`: its line after a space (tmux draws an item
 /// whose name starts with `-` dim and runs nothing for it, and a name may start so), `#` doubled
 /// as tmux reads the name as a format; `1` to `9` for the first nine and no key after; and
-/// `accounts start` on the account and `pane`. The command holds the name and the pane id, which
+/// `accounts start` on the account and `pane`, run with `-E` so a start that fails shows its
+/// reason as well as its exit status. The command holds the name and the pane id, which
 /// hold nothing tmux or sh reads, and the binary's path, which waits in `@cockpit_tui_cmd`:
 /// display-menu expands the command once, `##` to `#`, and run-shell expands it again after
 /// tmux parsed it, so no path is parsed as a command (#1071).
 pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3]> {
     let key = |i: usize| if i < 9 { (i + 1).to_string() } else { String::new() };
-    let start = |n: &str| format!("run-shell -b \"##{{@cockpit_tui_cmd}} accounts start {n} {pane}\"");
+    let start = |n: &str| format!("run-shell -b -E \"##{{@cockpit_tui_cmd}} accounts start {n} {pane}\"");
     names
         .iter()
         .zip(lines)
@@ -391,7 +392,7 @@ mod tests {
             [
                 " p1   closed 11m · 5h 0% 10m",
                 "1",
-                "run-shell -b \"##{@cockpit_tui_cmd} accounts start p1 %5\""
+                "run-shell -b -E \"##{@cockpit_tui_cmd} accounts start p1 %5\""
             ]
         );
         assert_eq!(rows[1][..2], [" p2   no reading", "2"]);
