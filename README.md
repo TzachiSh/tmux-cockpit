@@ -231,6 +231,7 @@ Details: [docs/states-and-hooks.md](docs/states-and-hooks.md).
 - [docs/review.md](docs/review.md): the review `r` opens from the board
 - [docs/branch-picker.md](docs/branch-picker.md): the branch popup and the folder browser
 - [docs/testing.md](docs/testing.md): running the tests
+- [docs/releasing.md](docs/releasing.md): releasing cockpit-tui, a patch by default
 
 ## License
 

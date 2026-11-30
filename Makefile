@@ -11,6 +11,7 @@
 #   make tui          the same, then print its version
 #   make tui-test     its tests, fmt, clippy and rustdoc -D warnings, on CI's rust-version
 #   make tui-test-clean  tui-test in a private TMPDIR and TMUX_TMPDIR; fails on a leftover
+#   make tui-version  bump cockpit-tui's version: a patch, or LEVEL=minor|major
 #   make install      symlink the commands into ~/.local/bin
 #   make uninstall    remove only the symlinks pointing back here
 #   make bootstrap    full setup from nothing: packages, plugins, config, hooks
@@ -24,12 +25,12 @@ SHELL := /bin/bash
 # script cannot be added to the repo and quietly skipped by the linter.
 SOURCES := cockpit.tmux install.sh bootstrap.sh .github/release-notes.sh tests/run.sh tests/only.sh tests/par.sh tests/green.sh tests/changed.sh tests/clean-run.sh tests/tui-refusers.sh tests/fixtures/review/mkfix.sh tests/adapters/fake/adapter.sh tui/tests/claude-guard/runner tui/tests/claude-guard/claude $(filter-out scripts/lib,$(wildcard scripts/*)) $(wildcard scripts/lib/*)
 
-.PHONY: all check test test-par check-par gate test-changed lint fmt tui tui-bin tui-test tui-test-clean install uninstall bootstrap help
+.PHONY: all check test test-par check-par gate test-changed lint fmt tui tui-bin tui-test tui-test-clean tui-version install uninstall bootstrap help
 
 all: help
 
 help:
-	@sed -n '2,19p' $(MAKEFILE_LIST) | sed 's/^# \{0,1\}//'
+	@sed -n '2,20p' $(MAKEFILE_LIST) | sed 's/^# \{0,1\}//'
 
 test: tui-bin
 	@tests/run.sh
@@ -67,6 +68,22 @@ tui-bin:
 
 tui: tui-bin
 	@bin/cockpit-tui --version
+
+# The release bump (docs/releasing.md): cargo-release's version step sets the [package]
+# version in tui/Cargo.toml and refreshes tui/Cargo.lock. tui/Cargo.toml's
+# [package.metadata.release] keeps the tool from publishing, pushing or tagging. A patch
+# unless the owner names minor or major. `LEVEL :=`, not `?=`: an exported LEVEL must not
+# change a release. Only the pinned cargo-release runs: CI installs this version through
+# .github/actions/cargo-release, and docs/releasing.md says how to get it.
+CARGO_RELEASE_VERSION := 1.1.7
+LEVEL := patch
+tui-version:
+	@case " patch minor major " in *" $(LEVEL) "*) ;; *) \
+	    echo "make tui-version: LEVEL=$(LEVEL) is none of patch, minor, major" >&2; exit 1 ;; esac
+	@v=$$(cargo release --version 2>/dev/null); [ "$${v##* }" = "$(CARGO_RELEASE_VERSION)" ] || { \
+	    echo "make tui-version: needs cargo-release $(CARGO_RELEASE_VERSION) on PATH, found [$$v]:" \
+	        "see docs/releasing.md" >&2; exit 1; }
+	@cargo release version $(LEVEL) -x --no-confirm --manifest-path tui/Cargo.toml
 
 # The checks run on the toolchain CI installs (tui/Cargo.toml's rust-version,
 # #394): a newer local clippy lints less and lets code through that CI then
