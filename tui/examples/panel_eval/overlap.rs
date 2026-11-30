@@ -1,7 +1,8 @@
 //! The overlap check (#710): does an edited prompt line paraphrase a held-out
 //! case? N-gram checks miss a paraphrase, so a judge model answers yes or no
-//! to [`QUESTION`] for each changed line and each `holdout: yes` case, reading
-//! the case's text sections ([`case`]). The rig prints a flagged pair's case
+//! to [`QUESTION`], through [`super::judge::YES_NO_SCHEMA`], for each changed
+//! line and each `holdout: yes` case, reading the case's text sections
+//! ([`case`]). The rig prints a flagged pair's case
 //! id and prompt line, never the case's text, so whoever edits the prompt
 //! stays blind to the held-out cases. Verdicts are cached by (line hash, case
 //! hash, model, question hash).
@@ -24,9 +25,10 @@ situation, even one of the same kind (another failure and its cause, another fin
 only the topic or kind of task, or if all it shares is the form of the question, such as why something \
 stopped or undo that. Answer with one word: yes or no.";
 
-/// The hash of [`QUESTION`], part of each cache key.
+/// The hash of [`QUESTION`] and the schema it is answered through, part of
+/// each cache key.
 pub fn question_hash() -> String {
-    format!("{:016x}", fnv(QUESTION))
+    super::judge::yes_no_hash(QUESTION)
 }
 
 /// `s` with each `</` escaped, so it cannot close the tag it sits in.
@@ -107,13 +109,9 @@ impl Cache {
         let map = text
             .lines()
             .filter_map(|l| l.rsplit_once('\t'))
-            .filter_map(|(k, v)| match v {
-                "yes" => Some((k.to_string(), true)),
-                "no" => Some((k.to_string(), false)),
-                _ => None,
-            })
+            .filter_map(|(k, v)| super::judge::verdict_word(v).map(|v| (k.to_string(), v)))
             .collect();
-        let question = format!("{:016x}", fnv(question));
+        let question = super::judge::yes_no_hash(question);
         Cache {
             path: path.into(),
             question,
@@ -189,17 +187,9 @@ fn ask_all(claude: &str, model: &str, pairs: &[(&str, &str)], todo: &[usize], jo
     super::judge::each(todo.len(), jobs, |n| {
         let i = todo[n];
         let (line, case) = pairs[i];
-        ask(claude, model, &input(line, case), &system, &root.0.join(format!("o{i}")))
+        let cwd = root.0.join(format!("o{i}"));
+        super::judge::ask_yes_no(claude, model, &input(line, case), &system, &cwd)
     })
-}
-
-/// One judge call ([`super::judge::ask_quiet`]), its answer read as yes or no.
-/// Its errors name what went wrong and never carry the judge's answer, which may
-/// quote the case.
-fn ask(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> Asked {
-    let (answer, usd) = super::judge::ask_quiet(claude, model, input, system, cwd);
-    let v = answer.and_then(|a| super::purpose::parse_answer(&a).map_err(|_| "an answer that is not yes or no".to_string()));
-    (v, usd)
 }
 
 #[cfg(test)]
@@ -251,6 +241,20 @@ mod tests {
         ];
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(got, [Some(true), None, None, None]);
+    }
+
+    /// A verdict filed under the question alone, as before the answer had a
+    /// schema, misses: the hash covers the schema too.
+    #[test]
+    fn a_verdict_filed_without_the_schema_is_asked_again() {
+        let d = std::env::temp_dir().join(format!("panel-eval-overlap-schema-{}", std::process::id()));
+        let p = d.join("c.tsv");
+        std::fs::create_dir_all(&d).unwrap();
+        let old = key("line", "case", "haiku", &format!("{:016x}", fnv(QUESTION)));
+        std::fs::write(&p, format!("{old}\tyes\n")).unwrap();
+        let got = Cache::open(&p, QUESTION).get("line", "case", "haiku");
+        std::fs::remove_dir_all(&d).unwrap();
+        assert_eq!(got, None);
     }
 
     #[test]
