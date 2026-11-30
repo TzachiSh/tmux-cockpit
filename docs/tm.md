@@ -90,6 +90,22 @@ Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 cla
 `cockpit-tui`, a terminal or a save, there is no offer. A `cockpit-tui` that cannot restore
 names the save and `make tui` instead of asking.
 
+**On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain
+`tmux` and an attach to a server started detached never reach the offer. So when the plugin
+loads with no client on a session, and `cockpit-tui layout pinned` names a save from before
+the server started, the first client shows, until a key:
+
+```
+tmux-cockpit: tm -r 1795951160000-manual.json restores the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)
+```
+
+The line names the save, not `latest`: a later save does not hide it, and pruning keeps it.
+`tm` sets `@cockpit_restore_decided` once it has restored or its offer was declined, and the
+client it attaches is then not shown the line. A refused `layout pinned` shows the binary's
+line in its place. So does a save from before the start that cannot be read, such as one 0.8.0
+wrote in schema 1: `tm -r` would refuse it too. A `cockpit-tui` without `layout pinned` (0.8.0,
+or a build from before it) shows none; `tm -r` names `make tui` when it is used.
+
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
 `my.repo` finds `~/my.repo` while the session is called `my_repo`. A name with a

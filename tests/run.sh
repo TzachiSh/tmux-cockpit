@@ -1335,13 +1335,15 @@ echo "== prefix i, f and w open on the pane they were pressed in, not one an ear
 if need_tmux "popup source pane"; then :; else
 SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP $SPO"; SPD=$(mktmpd)
 # The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
-# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620).
+# the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
+# and the load's `layout pinned` with no save, unlogged: the rows read the log by line.
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
 [ "\$1" = workdir ] && exit 1
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
+[ "\$1" = layout ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
@@ -5160,10 +5162,10 @@ rm -rf "$TMS"
 echo "== tm: layout saves, the restore and the empty-server offer (#1691 task 4) =="
 # A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
 # attached client when TM_ATTACHED is set. A new session logs whether CLAUDECODE reached the
-# server it starts. show-options -g answers TM_OPTS once a server is up: TM_SERVER, or a new
-# session logged. A stub cockpit-tui answers the bare `layout` probe with its usage (CT_OLD:
-# 0.8.0's, save and list alone), logs its other words and whether COCKPIT_ACTION came, and
-# plays the restore CT_MODE names.
+# server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
+# up: TM_SERVER, or a new session logged. A stub cockpit-tui answers the bare `layout` probe
+# with its usage (CT_OLD: 0.8.0's, save and list alone), logs its other words and whether
+# COCKPIT_ACTION came, and plays the restore CT_MODE names.
 TMR=$(mktmpd)
 cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
@@ -5172,7 +5174,8 @@ case "$1" in
   show-options)   { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } || exit 1
                   [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
   display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
-  new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG" ;;
+  new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG"
+                  [ "$2 $3" != '-d -P' ] || printf '$9\n' ;;
   kill-session)   printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
   set-option)     printf 'SET %s\n' "$*" >> "$TM_LOG" ;;
   attach-session|switch-client) printf 'ATTACH %s\n' "$*" >> "$TM_LOG"
@@ -5217,7 +5220,7 @@ tmr() {  # tmr ARGS... -- tm with both stubs, no client, a fresh log; stdout and
     env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" COCKPIT_TUI_BIN="$TMR/ct" \
         TM_LOG="$TMR/log" CLAUDECODE=1 "$DIR/scripts/tm" "$@" </dev/null 2>&1
 }
-tmlog() { sed 's/_restore[0-9]*/_restore#/' "$TMR/log"; }
+tmlog() { sed 's/_restore[0-9][0-9]*/_restore#/' "$TMR/log"; }
 out=$(tmr -r); rc=$?
 is "bare tm -r names no save and is refused" \
    "1|cockpit: tm -r takes one save: latest, or a name from tm --saves|" "$rc|$out|$(cat "$TMR/log")"
@@ -5247,6 +5250,7 @@ out=$(tmr -r latest); rc=$?
 is "tm -r with no server: placeholder, restore, placeholder gone, attach with the counts line" \
    "NEW new-session -d -s _restore# claudecode=unset
 TUI layout restore latest action=set
+SET set-option -g @cockpit_restore_decided 1
 KILL =_restore#
 SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
@@ -5258,6 +5262,7 @@ esac
 out=$(TM_SERVER=1 tmr -r latest)
 is "tm -r into a running server starts no placeholder" \
    "TUI layout restore latest action=set
+SET set-option -g @cockpit_restore_decided 1
 SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
    "$(cat "$TMR/log")"
@@ -5269,8 +5274,9 @@ is "inside tmux the client switches, with the same line" \
    "$(grep '^ATTACH' "$TMR/log")"
 out=$(CT_MODE=none tmr -r latest); rc=$?
 is "a restore that named no session says so, exits its code and attaches nothing" \
-   "4|✕ the restore named no session of the save to attach to|KILL =_restore#" \
-   "$rc|$(printf '%s\n' "$out" | grep -v '^restored')|$(grep -v '^NEW\|^TUI' "$TMR/log" | sed 's/_restore[0-9]*/_restore#/')"
+   "4|✕ the restore named no session of the save to attach to|SET set-option -g @cockpit_restore_decided 1
+KILL =_restore#" \
+   "$rc|$(printf '%s\n' "$out" | grep -v '^restored')|$(grep -v '^NEW\|^TUI' "$TMR/log" | sed 's/_restore[0-9][0-9]*/_restore#/')"
 out=$(CT_MODE=unnamed TM_SERVER=1 tmr -r latest); rc=$?
 is "with every pane restored but no session named, tm still exits 1" \
    "1|✕ the restore named no session of the save to attach to" \
@@ -5278,7 +5284,7 @@ is "with every pane restored but no session named, tm still exits 1" \
 out=$(CT_MODE=refused tmr -r x); rc=$?
 is "a refused restore exits 1 with the binary's line, the placeholder gone, no attach" \
    "1|cockpit-tui: layout: no save named x|KILL =_restore#" \
-   "$rc|$out|$(grep -v '^NEW\|^TUI' "$TMR/log" | sed 's/_restore[0-9]*/_restore#/')"
+   "$rc|$out|$(grep -v '^NEW\|^TUI' "$TMR/log" | sed 's/_restore[0-9][0-9]*/_restore#/')"
 out=$(CT_MODE=name TM_SERVER=1 tmr -r latest); rc=$?
 is "a session named, not an id, is refused" \
    "1|cockpit: the restore named 'alpha', which is not a session id|" \
@@ -5292,7 +5298,7 @@ is "an action line of more words is refused" \
 CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
 is "a # in the line after attach is doubled, as dmsg sends it" \
    "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x]" \
-   "$(grep '^SET' "$TMR/log")"
+   "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
 # tmux-resurrect and tmux-continuum on the server. With continuum's restore on, it restores
 # resurrect's save as a server starts, and this restore then finds those windows already there.
 # With resurrect alone, its own restore would make them again. tm says which before it restores,
@@ -5326,7 +5332,7 @@ unset rs_cont rs_res
 TM_ATTACH_FAILS=1 TM_SERVER=1 tmr -r latest >/dev/null; rc=$?
 is "an attach that fails leaves no line waiting in the option, and exits non-zero" \
    "1|SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
-SET set-option -gu @cockpit_attach_line" "$rc|$(grep '^SET' "$TMR/log")"
+SET set-option -gu @cockpit_attach_line" "$rc|$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
 out=$(CT_MODE=term tmr -r latest); rc=$?
 # tm's trap exits 130 for any of the three signals, as the picker's does.
 is "tm ended during the restore still removes the placeholder" \
@@ -5341,6 +5347,8 @@ printf 'piped\n' | env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin
     COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" "$DIR/scripts/tm" >/dev/null 2>&1
 is "without a terminal there is no offer, and the piped name makes the session" \
    "NEW new-session -d -P -F #{session_id} -s piped -c $PWD claudecode=unset" "$(sed -n 1p "$TMR/log")"
+# No decision was made, so the first client is still told of a save from before the start.
+is "and nothing marks the restore decided" "" "$(grep '@cockpit_restore_decided' "$TMR/log")"
 if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
     tmo() {  # tmo ANSWERS -- plain tm at a terminal, the answers typed
         : > "$TMR/log"
@@ -5360,6 +5368,10 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
     is "n goes on to the name prompt" "NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
        "$(grep '^NEW' "$TMR/log")"
     is "and restores nothing" "" "$(grep '^TUI layout restore' "$TMR/log")"
+    # The answer was the decision: the client tm attaches is not told of the save again.
+    is "and the server it starts has the restore decided, before the attach" \
+       "SET set-option -g @cockpit_restore_decided 1
+ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$TMR/log")"
     out=$(CT_NOSAVES=1 tmo '\n')
     case "$out" in
         *Restore*) bad "with no save there is no offer" "the name prompt" "$out" ;;
@@ -7502,6 +7514,84 @@ for fh_n in 1 2 3 4; do
 done
 unset -f fh_box fh_conf fh_outer fh_in fh_cap fh_log fh_reloaded fh_hook
 unset FH fh_n fh_s fh_p fh_want fh_w3 fh_r1 fh_r4
+fi
+
+echo "== a save from before a server's start: its first client is told how to restore it (#1691 task 4) =="
+# tm offers a save only on a server it starts itself. tm <name>, a plain tmux and an attach to
+# a server started detached never reach that offer. So a load with no client on a session puts
+# a line in the load hint that names the save `layout pinned` answers, and tm -r. Its one-shot
+# shows it only while @cockpit_restore_decided is unset. tm sets that once it has restored, or
+# once its offer was declined.
+if need_tmux "the first-start save line"; then :
+elif ! ( . "$DIR/scripts/lib/vnum.sh"
+         v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
+    skip_ "the first-start save line (tmux below 3.8: the plugin loads nothing there)"
+else
+PRED=$(mktmpd); PREL="cockpit-pre-$$"; PREO="cockpit-preo-$$"; SOCKS="$SOCKS $PREL $PREO"
+# A cockpit-tui on the scripts' hook ABI whose `layout pinned` plays the mode in $PRED/mode.
+{ printf '#!/bin/sh\ncase "$1" in\n  --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '  hook) echo %s ;;\n' "$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")"
+  cat <<'STUB'
+  layout)
+    [ "$2" = pinned ] || exit 9
+    case $(cat "${0%/*}/mode") in
+      save) printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
+      old) printf 'usage: cockpit-tui layout save\n       cockpit-tui layout list\n' >&2; exit 2 ;;
+      refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755\n' >&2; exit 1 ;;
+    esac ;;
+esac
+exit 0
+STUB
+} > "$PRED/ct"
+chmod +x "$PRED/ct"
+pre_want="tmux-cockpit: tm -r 1795951160000-manual.json restores the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)"
+pre_load() {                  # <mode>: the plugin loaded on a fresh server with no client
+    printf '%s' "$1" > "$PRED/mode"
+    COCKPIT_TUI_BIN="$PRED/ct" COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$PREL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300' &&
+        "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+}
+pre_hint() { "$TMUX_REAL" -L "$PREL" show -gqv @cockpit_load_hint; }
+pre_hook() {                  # 1 while the one-shot is armed, 0 once it is gone
+    "$TMUX_REAL" -L "$PREL" show-hooks -g 2>/dev/null | grep -c '^client-session-changed\[10\]'
+}
+pre_log() {                   # how many shown messages carry the line
+    "$TMUX_REAL" -L "$PREL" show-messages 2>/dev/null | grep -v ' command: ' | grep -cF -- " $pre_want"
+}
+pre_attach() {                # a real client: an outer server's pane attaches to the server
+    fresh_server -L "$PREO" -f /dev/null -- -d -s o -x 300 -y 30 -c "$PRED" \
+        "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $PREL attach -t t" &&
+        until_out '?*' "$TMUX_REAL" -L "$PREL" list-clients -F '#{client_name}'
+}
+pre_load save
+is "a load with a save from before the server's start keeps the line naming it and tm -r" \
+   "$pre_want|1" "$(pre_hint)|$(pre_hook)"
+pre_attach
+until_cap "$PREO" o "*tm -r 1795951160000-manual.json restores*"
+is "its first client is shown the line once, and the one-shot is gone" "1|1|0" \
+   "$("$TMUX_REAL" -L "$PREO" capture-pane -p -J -t o | grep -cF -- "$pre_want")|$(pre_log)|$(pre_hook)"
+# A load with a client on a session (a reload) is no server's first start.
+"$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+is "a load while a client has a session keeps no such line" "" "$(pre_hint)"
+# tm restored, or its offer was declined, before the client came.
+pre_load save
+"$TMUX_REAL" -L "$PREL" set-option -g @cockpit_restore_decided 1
+pre_attach
+until_out 0 pre_hook
+is "with the restore decided first, the client is not shown it, and the one-shot is gone" "0|0" \
+   "$(pre_log)|$(pre_hook)"
+"$TMUX_REAL" -L "$PREO" kill-server >/dev/null 2>&1
+pre_load ''
+is "no save from before the start: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
+pre_load old
+is "a cockpit-tui without layout pinned: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
+pre_load refused
+is "a refused layout pinned: the hint is the binary's line" \
+   "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755|1" \
+   "$(pre_hint)|$(pre_hook)"
+"$TMUX_REAL" -L "$PREL" kill-server >/dev/null 2>&1
+unset -f pre_load pre_hint pre_hook pre_log pre_attach
+unset PRED PREL PREO pre_want
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="

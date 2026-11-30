@@ -119,6 +119,10 @@ is_sid() { [[ ${1:-} =~ ^\$[0123456789]+$ ]]; }
 # session to attach to, or on the report not kept, can follow it.
 counts() { grep -m1 -E '^restored [0123456789]+ of [0123456789]+ panes, ' "$1"; }
 
+# The restore decision on this server is made (#1691 task 4): cockpit.tmux's line about a save
+# from before the server's start is not shown to the client tm attaches.
+decided() { tmux set-option -g @cockpit_restore_decided 1; }
+
 # Restores save NAME with the binary, prints its report, then attaches to the session it names
 # (#1691 task 4). With no server, a placeholder session starts one, and goes once the restore
 # is done, or when tm ends first. That start makes the server's environment, which every pane
@@ -140,6 +144,9 @@ restore() {  # restore NAME
   resurrect_warn
   COCKPIT_ACTION="$PICK_DIR/act" "$COCKPIT_TUI_BIN" layout restore "$name" > "$PICK_DIR/report"
   rc=$?
+  # A restore that ran is the decision, a refusal (1) or a usage error (2) is not. Marked while
+  # the placeholder still keeps the server up.
+  case $rc in 0|3|4) decided ;; esac
   [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null
   PH=''
   cat "$PICK_DIR/report"
@@ -172,7 +179,9 @@ resurrect_warn() {
 # With no session running, the newest save, offered by name to a person at a terminal (#1691
 # task 4): ↵ or y restores it, and any other answer goes on to the name prompt. A refused list
 # says why on stderr and offers nothing. A binary that cannot restore names the save and says
-# so, rather than offering what it cannot do.
+# so, rather than offering what it cannot do. A declined offer is the decision too: DECIDED
+# has go mark the server it starts.
+DECIDED=''
 offer() {
   local name age what yn
   [ -t 0 ] && load_tui || return 0
@@ -184,6 +193,7 @@ offer() {
   fi
   read -r -p "Restore $name ($age ago: $what) [Y/n] " yn || return 0
   case $yn in ''|y|Y) restore "$name"; exit ;; esac
+  DECIDED=1
 }
 
 ask_name() {
@@ -268,6 +278,7 @@ go() {  # go NAME [DIR] -- that session, created first at DIR (else the pane's f
     fi
     id=$(tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" -c "$(fesc "${dir:-$PWD}")") && [ -n "$id" ] ||
       die "cockpit: could not create session '$name'"
+    [ -z "$DECIDED" ] || decided
   fi
   enter "$id"
 }
