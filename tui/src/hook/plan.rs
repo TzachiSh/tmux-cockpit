@@ -15,6 +15,9 @@ pub enum Dir {
     /// `writes/`: each session's list of the files its Edit and Write calls named (#1658).
     /// `scripts/lib/writes.sh` appends to it, and `sub-end` drops it.
     Writes,
+    /// `accounts/`: each listed account's newest status-line reading (#1603), which `acct-note`
+    /// replaces whole. Nothing sweeps it: it holds one small file per account.
+    Accounts,
 }
 
 impl Dir {
@@ -23,12 +26,13 @@ impl Dir {
         match self {
             Dir::Subs => super::subs::DIR,
             Dir::Writes => "writes",
+            Dir::Accounts => crate::data::accounts::DIR,
         }
     }
 
     /// Whether `sub-end`'s sweep takes a file of this name. In `subs/` only the hook's own,
     /// `*.log`, `*.live` and a temp's `.*.live.*`. In `writes/` every one: a list is named
-    /// by its session id alone.
+    /// by its session id alone. In `accounts/` none.
     pub fn swept(self, name: &[u8]) -> bool {
         match self {
             Dir::Subs => {
@@ -37,6 +41,7 @@ impl Dir {
                     || name.strip_prefix(b".").is_some_and(|r| r.windows(6).any(|w| w == b".live."))
             }
             Dir::Writes => true,
+            Dir::Accounts => false,
         }
     }
 }
@@ -104,11 +109,73 @@ pub fn plan(verb: Verb, payload: &[u8], now: u64) -> Vec<Op> {
     }
 }
 
+/// `acct-note` (#1603): scripts/agent-context's line `<pane> <reading>`, the reading as it wrote
+/// the pane's `@panestate_rl`, kept whole in `accounts/` in the file of the pane's account.
+/// `account` names that account, by the board's rule. Nothing for a pane id not shaped `%<n>`, a
+/// reading the board would not draw at `now`, or a pane with no listed account, the scrub's
+/// unseen one included.
+pub fn note(line: &[u8], now: u64, account: &dyn Fn(&str) -> Option<String>) -> Option<Op> {
+    let (pane, reading) = std::str::from_utf8(line).ok()?.split_once(' ')?;
+    if !crate::panel::is_pane(pane) {
+        return None;
+    }
+    crate::data::Allowance::parse(reading, now, crate::data::Lines::NONE)?;
+    let name = account(pane).filter(|n| n != crate::data::accounts::UNSEEN)?;
+    Some(Op::Replace {
+        dir: Dir::Accounts,
+        name,
+        text: format!("{reading}\n"),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const T: u64 = 1_793_700_000;
+
+    /// #1603: a reading a minute old at T, its 5h window 40% used and the weekly 12%, both open.
+    fn reading() -> String {
+        format!("{}_40_{}_12_{}", T - 60, T + 3600, T + 86400)
+    }
+
+    /// `note` at T, whatever pane named `account`.
+    fn noted(line: &str, account: Option<&str>) -> Option<Op> {
+        note(line.as_bytes(), T, &|_: &str| account.map(String::from))
+    }
+
+    #[test]
+    fn a_reading_is_kept_whole_for_its_panes_account() {
+        let r = reading();
+        let want = Op::Replace {
+            dir: Dir::Accounts,
+            name: "p2".into(),
+            text: format!("{r}\n"),
+        };
+        assert_eq!(noted(&format!("%5 {r}"), Some("p2")), Some(want));
+    }
+
+    #[test]
+    fn a_pane_with_no_listed_account_keeps_nothing() {
+        let line = format!("%5 {}", reading());
+        assert_eq!(noted(&line, None), None, "no account");
+        assert_eq!(noted(&line, Some("?")), None, "the scrub's unseen account");
+    }
+
+    #[test]
+    fn a_line_not_a_pane_and_a_reading_keeps_nothing() {
+        let r = reading();
+        let gone = format!("{}_100_{}_-_-", T - 60, T - 1);
+        for line in [
+            format!("5 {r}"),
+            format!("%x {r}"),
+            "%5".to_string(),
+            format!("%5 {r}x"),
+            format!("%5 {gone}"),
+        ] {
+            assert_eq!(noted(&line, Some("p2")), None, "{line}");
+        }
+    }
 
     fn one(verb: Verb, payload: &str) -> Vec<Op> {
         plan(verb, payload.as_bytes(), T)

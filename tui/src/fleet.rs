@@ -190,3 +190,91 @@ pub fn label_main(args: &[String]) -> i32 {
         None => 1,
     }
 }
+
+/// `cockpit-tui accounts` (#1603): each account in `@cockpit_accounts`, in its order, as
+/// [`account_lines`] says it. Exit 1, the reason on stderr, when the option lists no account or
+/// is refused, and 2 for an argument.
+pub fn accounts_main(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        eprintln!("cockpit-tui: accounts takes no argument");
+        return 2;
+    }
+    let listed = match crate::data::accounts::read() {
+        Ok(l) if !l.is_empty() => l,
+        Ok(_) => {
+            eprintln!("cockpit-tui: accounts: @cockpit_accounts lists no account");
+            return 1;
+        }
+        Err(e) => {
+            eprintln!("cockpit-tui: accounts: @cockpit_accounts refused: {e}");
+            return 1;
+        }
+    };
+    let root = crate::store::state_root(
+        std::env::var("XDG_STATE_HOME").ok().as_deref(),
+        std::env::var("HOME").ok().as_deref(),
+    );
+    let names: Vec<&str> = listed.iter().map(|(n, _)| n.as_str()).collect();
+    let read = |n: &str| root.as_deref().and_then(|r| crate::data::accounts::reading(r, n));
+    for l in account_lines(&names, read, crate::data::sessions::now()) {
+        println!("{l}");
+    }
+    0
+}
+
+/// #1603: one line per account in `names`: its name, padded to the longest, then `closed 2h10m`
+/// while [`closed_for`](crate::data::accounts::closed_for) keeps it closed, then its newest
+/// reading as a tile draws it. `no reading` for an account with none, and `reset since its
+/// reading` for one whose every window has reset since.
+pub fn account_lines(names: &[&str], reading: impl Fn(&str) -> Option<String>, now: u64) -> Vec<String> {
+    use crate::data::{Allowance, Lines, accounts::closed_for};
+    let w = names.iter().map(|n| n.len()).max().unwrap_or(0);
+    names
+        .iter()
+        .map(|&n| {
+            let text = match reading(n) {
+                None => "no reading".to_string(),
+                Some(r) => {
+                    let closed = closed_for(&r, now).map(|s| format!("closed {}", fmt_dur(s)));
+                    let drawn = Allowance::parse(&r, now, Lines::NONE).map(|a| crate::board::allow_parts(&a));
+                    let parts: Vec<String> = closed.into_iter().chain(drawn.into_iter().flatten().map(|(s, _)| s)).collect();
+                    if parts.is_empty() {
+                        "reset since its reading".to_string()
+                    } else {
+                        parts.join(" · ")
+                    }
+                }
+            };
+            format!("{n:<w$}  {text}")
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::account_lines;
+
+    const T: u64 = 1_793_700_000;
+
+    #[test]
+    fn each_account_says_closed_its_reading_or_none() {
+        let open = format!("{}_40_{}_12_{}", T - 60, T + 3600, T + 86400);
+        let full = format!("{}_100_{}_-_-", T - 60, T + 600);
+        let reset = format!("{}_40_{}_-_-", T - 60, T - 600);
+        let read = |n: &str| match n {
+            "p1" => Some(open.clone()),
+            "p22" => Some(full.clone()),
+            "p3" => Some(reset.clone()),
+            _ => None,
+        };
+        assert_eq!(
+            account_lines(&["p1", "p22", "p3", "w"], read, T),
+            [
+                "p1   5h 60% 1h00m · 7d 88% 1d",
+                "p22  closed 11m · 5h 0% 10m",
+                "p3   reset since its reading",
+                "w    no reading",
+            ]
+        );
+    }
+}

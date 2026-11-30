@@ -3,7 +3,7 @@
 pub mod agentid;
 pub mod agents;
 // the owner's accounts, @cockpit_accounts (#1601)
-mod accounts;
+pub mod accounts;
 pub mod fleet;
 // the board's transcript fold (#492)
 mod activein;
@@ -297,6 +297,11 @@ const WEEK: u64 = 7 * 86400;
 pub struct Lines {
     pub five: Option<u8>,
     pub week: Option<u8>,
+}
+
+impl Lines {
+    /// No line on either window: a reading read outside the board (#1603).
+    pub const NONE: Lines = Lines { five: None, week: None };
 }
 
 /// #1600: the allowance Claude Code passed to the status line, at the fetch: how long ago
@@ -1326,7 +1331,7 @@ fn row_options(f: &[&str]) -> Candidates {
 
 /// #1601: the pane's account off a FIELDS row's @cockpit_cfg (22) and @cockpit_cfg_unseen (23);
 /// none for a pane the hooks never marked, @panestate (4) unset, as it has no record of its dir.
-/// Only the fetch reads it, the one caller that draws it.
+/// The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
 fn account_of(f: &[&str]) -> Option<String> {
     if unsentinel(f[4]).is_empty() {
         None
@@ -1456,6 +1461,14 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
     // workdir and is_agent never read `ended`
     let (p, _) = row_pane(&f, &mut None, false)?;
     Some((p, f.iter().map(|s| s.to_string()).collect()))
+}
+
+/// #1603: one pane's account by its id, by the fetch's rule ([`account_of`]) off [`one_row`]'s
+/// read, for the hook that keeps each account's newest reading. `None` for a pane that is not
+/// there or not an agent's, or one the rule names no account for.
+pub fn account_at(pane: &str) -> Option<String> {
+    let (_, f) = one_row(pane)?;
+    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// FIELDS' field 17, the pane's own title: a pane title, so untrusted too.
