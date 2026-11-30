@@ -180,10 +180,15 @@ fn acct_rig(f: &Fix, unseen: &str) -> [(&'static str, String); 2] {
     [("COCKPIT_TMUX", format!("{d}/stub-tmux")), ("HOME", d.to_string())]
 }
 
-/// #1603: a reading at `now`, its 5h window 40% used and the weekly 12%, both open.
+/// #1603: a reading at `now`, its 5h window `u5` used and the weekly 12%, the 5h reset an hour
+/// away and the weekly a day.
+fn reading_at(now: u64, u5: u8) -> String {
+    format!("{}_{u5}_{}_12_{}", now / 60 * 60, now + 3600, now + 86400)
+}
+
+/// #1603: a reading now, its 5h window 40% used.
 fn open_reading() -> String {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
-    format!("{}_40_{}_12_{}", now / 60 * 60, now + 3600, now + 86400)
+    reading_at(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs(), 40)
 }
 
 #[test]
@@ -204,6 +209,25 @@ fn acct_note_keeps_a_reading_for_its_panes_account_where_accounts_reads_it() {
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(out.starts_with("p2  5h 60% ") && out.contains(" · 7d 88% "), "{out}");
+}
+
+#[test]
+fn acct_note_keeps_no_older_reading_over_a_fuller_one() {
+    let f = fixture("acct-older");
+    let state = f.0.join("state");
+    let env = acct_rig(&f, "");
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let (full, older) = (reading_at(now, 100), reading_at(now, 40));
+    let kept = state.join("tmux-cockpit/accounts/p2");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, format!("{full}\n")).unwrap();
+    assert_eq!(verb_on(&state, "acct-note", &format!("%5 {older}"), &env), (Some(0), String::new()));
+    assert_eq!(
+        std::fs::read_to_string(&kept).ok(),
+        Some(format!("{full}\n")),
+        "a lower share under the same reset"
+    );
 }
 
 #[test]
