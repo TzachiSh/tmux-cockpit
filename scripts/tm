@@ -223,7 +223,12 @@ enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is t
   else
     # -d: detach stale clients, which a --no-reap host never removes (#145).
     tmux attach-session -d -t "$1" "${say[@]}"
-  fi
+  fi || {
+    local rc=$?
+    # A failed attach ends the chain there, before its unset.
+    [ ${#say[@]} -eq 0 ] || tmux set-option -gu @cockpit_attach_line 2>/dev/null
+    return "$rc"
+  }
 }
 
 # ~/NAME when it is a git repo (a worktree's .git is a file), else empty. NAME is the

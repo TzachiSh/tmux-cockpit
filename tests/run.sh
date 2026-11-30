@@ -5172,7 +5172,8 @@ case "$1" in
   new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG" ;;
   kill-session)   printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
   set-option)     printf 'SET %s\n' "$*" >> "$TM_LOG" ;;
-  attach-session|switch-client) printf 'ATTACH %s\n' "$*" >> "$TM_LOG" ;;
+  attach-session|switch-client) printf 'ATTACH %s\n' "$*" >> "$TM_LOG"
+                  [ -z "${TM_ATTACH_FAILS:-}" ] || exit 1 ;;
 esac
 exit 0
 STUB
@@ -5289,6 +5290,11 @@ CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
 is "a # in the line after attach is doubled, as dmsg sends it" \
    "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x]" \
    "$(grep '^SET' "$TMR/log")"
+# tmux skips the rest of a chain whose attach fails, the option's unset with it.
+TM_ATTACH_FAILS=1 TM_SERVER=1 tmr -r latest >/dev/null; rc=$?
+is "an attach that fails leaves no line waiting in the option, and exits non-zero" \
+   "1|SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
+SET set-option -gu @cockpit_attach_line" "$rc|$(grep '^SET' "$TMR/log")"
 out=$(CT_MODE=term tmr -r latest); rc=$?
 # tm's trap exits 130 for any of the three signals, as the picker's does.
 is "tm ended during the restore still removes the placeholder" \
