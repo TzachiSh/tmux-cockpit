@@ -19,9 +19,9 @@ source (Rust ≥ 1.88), and stops with a message when it can do neither.
 - **Not an actor.** The binary renders and decides. It writes one line,
   `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and the binding
   runs the existing `tmux-jump` / `tmux-review` script. Every action the user
-  takes stays shell but three (the rule under "Modules" names them, and says what the binary
+  takes stays shell but a few (the rule under "Modules" names them, and says what the binary
   writes itself).
-  Of those three, `cockpit-tui layout restore` (#1691) makes the sessions,
+  Of those, `cockpit-tui layout restore` (#1691) makes the sessions,
   windows and panes of a save, step by step through `data::tmux_write_said`, the one write
   path, so `COCKPIT_READONLY` blocks it too. A restore's report needs each step's own outcome,
   which a line for a script to act on cannot carry ([The restore](#the-restore)).
@@ -3381,11 +3381,11 @@ workspace, no crate split.
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
-the binary prints `<verb> <target>` and a wrapper runs it. Three verbs act on tmux
+the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux
 themselves, through the one write path (`data::tmux_write`, or `tmux_write_said` for tmux's
-words): `cockpit-tui branch` goes to a
-worktree's pane or opens a window there (#303), `cockpit-tui accounts start` opens a window
-running claude under an account (#1724), and `cockpit-tui layout restore` makes a save's
+words): `cockpit-tui branch` goes to a worktree's pane or opens a window there (#303),
+`cockpit-tui accounts menu` shows the accounts menu and `accounts start` opens a window running
+claude under an account (#1724), and `cockpit-tui layout restore` makes a save's
 sessions, windows and panes (#1691), as its report needs each step's outcome
 ([The restore](#the-restore)). The binary still writes its
 own state: 0600 files (the board's state, agents.json, the accepted copy of the ask
