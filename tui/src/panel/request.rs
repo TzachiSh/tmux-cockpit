@@ -94,6 +94,15 @@ impl Effort {
     }
 }
 
+/// The claude to run: `COCKPIT_CLAUDE` when set, else `claude` on PATH. The panel's call and the
+/// accounts menu's window (#1724) both run this one.
+pub(crate) fn claude_path() -> String {
+    std::env::var("COCKPIT_CLAUDE")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "claude".into())
+}
+
 impl Call {
     pub fn from_env() -> Call {
         let secs = std::env::var("COCKPIT_PANEL_TIMEOUT")
@@ -103,10 +112,7 @@ impl Call {
         let var = |k| std::env::var(k).ok();
         let cache = crate::store::xdg_dir(var("XDG_CACHE_HOME").as_deref(), var("HOME").as_deref(), ".cache");
         Call {
-            claude: std::env::var("COCKPIT_CLAUDE")
-                .ok()
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "claude".into()),
+            claude: claude_path(),
             timeout: Duration::from_secs(secs.unwrap_or(120)),
             dir: cache.map(|c| c.join("tmux-cockpit/panel")),
             effort: Effort::from_env(),

@@ -192,38 +192,124 @@ pub fn label_main(args: &[String]) -> i32 {
 }
 
 /// `cockpit-tui accounts` (#1603): each account in `@cockpit_accounts`, in its order, as
-/// [`account_lines`] says it. Exit 1, the reason on stderr, when the option lists no account, is
-/// refused or cannot be read, or when there is no state folder, and 2 for an argument.
+/// [`account_lines`] says it. `accounts menu %N <client>` shows those lines as a menu on the
+/// client, and `accounts start <name> %N` opens the account's window (#1724). Exit 1, the reason on
+/// stderr, when the option lists no account, is refused or cannot be read, when there is no state
+/// folder, or when tmux shows no menu or opens no window, and 2 for any other arguments.
 pub fn accounts_main(args: &[String]) -> i32 {
-    if !args.is_empty() {
-        eprintln!("cockpit-tui: accounts takes no argument");
-        return 2;
-    }
-    let listed = match crate::data::accounts::read() {
-        Ok(l) if !l.is_empty() => l,
-        Ok(_) => {
-            eprintln!("cockpit-tui: accounts: @cockpit_accounts lists no account");
-            return 1;
-        }
-        Err(e) => {
-            eprintln!("cockpit-tui: accounts: {e}");
-            return 1;
+    let ok_client = |c: &str| !c.is_empty() && !c.chars().any(char::is_control);
+    let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        [] => listed_lines().map(|(_, lines)| lines.iter().for_each(|l| println!("{l}"))),
+        ["menu", pane, client] if crate::panel::is_pane(pane) && ok_client(client) => accounts_menu(pane, client),
+        ["start", name, pane] if crate::panel::is_pane(pane) => accounts_start(name, pane),
+        _ => {
+            eprintln!("cockpit-tui: accounts: usage: cockpit-tui accounts [menu %N <client> | start <name> %N]");
+            return 2;
         }
     };
+    match run {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("cockpit-tui: accounts: {e}");
+            1
+        }
+    }
+}
+
+/// The listed accounts' names, with [`account_lines`] for them, or why there are none.
+fn listed_lines() -> Result<(Vec<String>, Vec<String>), String> {
+    let listed = crate::data::accounts::read()?;
+    if listed.is_empty() {
+        return Err("@cockpit_accounts lists no account".into());
+    }
     let var = |k: &str| std::env::var(k).ok();
-    let root = match crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref()) {
-        Ok(r) => r,
-        Err(e) => {
-            eprintln!("cockpit-tui: accounts: {e}");
-            return 1;
-        }
-    };
-    let names: Vec<&str> = listed.iter().map(|(n, _)| n.as_str()).collect();
+    let root = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?;
+    let names: Vec<String> = listed.into_iter().map(|(n, _)| n).collect();
     let read = |n: &str| crate::data::accounts::reading(&root, n);
-    for l in account_lines(&names, read, crate::data::sessions::now()) {
-        println!("{l}");
-    }
-    0
+    let lines = account_lines(
+        &names.iter().map(String::as_str).collect::<Vec<_>>(),
+        read,
+        crate::data::sessions::now(),
+    );
+    Ok((names, lines))
+}
+
+/// #1724: [`menu_rows`] as a menu on `client`, over `pane`. tmux waits for a choice before it
+/// answers, so the key runs this with `run-shell -b`.
+fn accounts_menu(pane: &str, client: &str) -> Result<(), String> {
+    let (names, lines) = listed_lines()?;
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let rows = menu_rows(&names, &lines, pane);
+    let mut args = vec![
+        "display-menu",
+        "-c",
+        client,
+        "-t",
+        pane,
+        "-T",
+        "#[align=centre] start claude as ",
+        "-x",
+        "C",
+        "-y",
+        "C",
+    ];
+    args.extend(rows.iter().flatten().map(String::as_str));
+    crate::data::tmux_write(&args)
+        .map(drop)
+        .ok_or_else(|| "tmux showed no menu".to_string())
+}
+
+/// #1724: the menu's rows, one per account in `names`: its line (`#` doubled, as tmux reads a
+/// menu item's name as a format), `1` to `9` for the first nine and no key after, and `accounts
+/// start` on the account and `pane`. The command holds the name and the pane id, which hold
+/// nothing tmux or sh reads, and the binary's path, which waits in `@cockpit_tui_cmd`:
+/// display-menu expands the command once, `##` to `#`, and run-shell expands it again after
+/// tmux parsed it, so no path is parsed as a command (#1071).
+pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3]> {
+    let key = |i: usize| if i < 9 { (i + 1).to_string() } else { String::new() };
+    let start = |n: &str| format!("run-shell -b \"##{{@cockpit_tui_cmd}} accounts start {n} {pane}\"");
+    names
+        .iter()
+        .zip(lines)
+        .enumerate()
+        .map(|(i, (n, l))| [crate::branch::fesc(l), key(i), start(n)])
+        .collect()
+}
+
+/// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
+/// the pane's folder.
+fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
+    let listed = crate::data::accounts::read()?;
+    let (_, dir) = listed
+        .iter()
+        .find(|(n, _)| n == name)
+        .ok_or_else(|| format!("{name:?} is not in @cockpit_accounts"))?;
+    let dir = dir.to_str().ok_or_else(|| format!("{}: not UTF-8", dir.display()))?;
+    let at = crate::data::tmux(&["display-message", "-p", "-t", pane, "#{window_id}\u{1f}#{pane_current_path}"]).unwrap_or_default();
+    let (win, path) = at
+        .trim_end_matches('\n')
+        .split_once('\u{1f}')
+        .filter(|(w, _)| w.starts_with('@'))
+        .ok_or_else(|| format!("{pane} is not there"))?;
+    let args = start_args(win, path, dir, &crate::panel::request::claude_path());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    crate::data::tmux_write(&args)
+        .map(drop)
+        .ok_or_else(|| format!("tmux opened no window for {name}"))
+}
+
+/// #1724: new-window's arguments for an account: after window `win`, in `path` (`#` doubled, as
+/// tmux reads `-c` as a format), with `CLAUDE_CONFIG_DIR` set to `dir` (tmux keeps an `-e` value
+/// as it is), running `claude` (quoted, as tmux runs a lone command through the shell).
+pub fn start_args(win: &str, path: &str, dir: &str, claude: &str) -> Vec<String> {
+    let (at, env, run) = (
+        crate::branch::fesc(path),
+        format!("CLAUDE_CONFIG_DIR={dir}"),
+        crate::msg::sh_quote(claude),
+    );
+    ["new-window", "-a", "-t", win, "-c", at.as_str(), "-e", env.as_str(), run.as_str()]
+        .map(String::from)
+        .to_vec()
 }
 
 /// #1603: one line per account in `names`: its name, padded to the longest, then `closed 2h10m`
@@ -259,7 +345,7 @@ pub fn account_lines(names: &[&str], reading: impl Fn(&str) -> crate::data::acco
 
 #[cfg(test)]
 mod tests {
-    use super::account_lines;
+    use super::{account_lines, menu_rows, start_args};
 
     const T: u64 = 1_793_700_000;
 
@@ -285,6 +371,50 @@ mod tests {
                 "p4   cannot read its reading: p4: Is a directory",
                 "p5   not a reading: \"40_x\"",
                 "w    no reading",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_menu_row_shows_each_accounts_line_and_starts_it_on_the_pane() {
+        let full = format!("{}_100_{}_-_-", T - 60, T + 600);
+        let read = |n: &str| if n == "p1" { Ok(Some(full.clone())) } else { Ok(None) };
+        let names: Vec<String> = (1..=10).map(|i| format!("p{i}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let rows = menu_rows(&names, &account_lines(&names, read, T), "%5");
+        assert_eq!(
+            rows[0],
+            [
+                "p1   closed 11m · 5h 0% 10m",
+                "1",
+                "run-shell -b \"##{@cockpit_tui_cmd} accounts start p1 %5\""
+            ]
+        );
+        assert_eq!(rows[1][..2], ["p2   no reading", "2"]);
+        assert_eq!(
+            (rows.len(), rows[8][1].as_str(), rows[9][1].as_str()),
+            (10, "9", ""),
+            "a key for the first nine"
+        );
+        let named = menu_rows(&["p1"], &["p1  #(rm -rf ~)".to_string()], "%5");
+        assert_eq!(named[0][0], "p1  ##(rm -rf ~)", "a line is a format");
+    }
+
+    #[test]
+    fn a_window_for_an_account_sets_its_dir_and_runs_claude_in_the_folder() {
+        let args = start_args("@3", "/w/a b's #x", "/h/.claude-2's", "/o p/claude");
+        assert_eq!(
+            args,
+            [
+                "new-window",
+                "-a",
+                "-t",
+                "@3",
+                "-c",
+                "/w/a b's ##x",
+                "-e",
+                "CLAUDE_CONFIG_DIR=/h/.claude 2's",
+                "'/o p/claude'"
             ]
         );
     }

@@ -2700,6 +2700,20 @@ panel with the reason in a warn note.
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for the accounts menu (#1724, for #61)
+
+- `cockpit-tui accounts menu %N <client>` shows `accounts`'s lines as a `display-menu` on
+  `<client>`, over pane `%N`, keyed `1` to `9`. Each row runs `accounts start <name> %N`
+  through `run-shell -b`, with the binary's path from `@cockpit_tui_cmd`, which the plugin
+  sets at load. tmux answers the menu only once it is closed.
+- `cockpit-tui accounts start <name> %N` opens a window after `%N`'s window, in `%N`'s
+  `pane_current_path`, with `CLAUDE_CONFIG_DIR` set to the account's dir, running `claude`,
+  or `COCKPIT_CLAUDE` when set, as the panel does.
+- Both exit 1, the reason on stderr, when the account list cannot be had, when the name is not
+  listed or the pane is not there, or when tmux shows no menu or opens no window, and 2 for
+  arguments that are not one of the three forms. `accounts` with an argument now says the usage
+  instead of "takes no argument".
+
 ### Contract changes for pane names (#1408, for #61)
 
 - `cockpit-tui pane <name>` prints the id of the one pane whose own `@cockpit_role`
