@@ -285,7 +285,7 @@ scrub hid it), `@thm_*`.
 | variable | does |
 |----------|------|
 | `COCKPIT_ACTION` | file the one action line is written to. Unset sends it to stdout |
-| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on |
+| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037` |
 | `COCKPIT_TEST_TMUX_GUARD` | the test guard on tmux, on in any debug build and wherever this is set to anything but `0` (`.cargo/config.toml` sets it for whatever cargo starts, `cargo run` included). The basket then runs tmux only on a `-L`/`-S` server or a stub. Every other tmux call, through `data::tmux` (the agent list, the theme, the pane reads, `tmux_set`), push's `wait-for` and the board's tile previews, runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing folder, as cargo's runner starts a test binary, and reads anything else as tmux giving no value (#1089): a test binary started by hand reads nothing of the caller's server, in whatever test. `COCKPIT_TEST_TMUX_GUARD=0 cargo run` lifts it from inside tmux. The board's footer says so once per run, until a key. A release build run outside cargo, as the plugin runs it, has it off |
 | `COCKPIT_LOG` | append target. The binding sets it to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute) |
 | `COCKPIT_PROC_DIR` | the proc root the pane-tree walk reads (default `/proc`); a test seam. A root without `self/task` or without `children` files sends the lookup to `ps` |
@@ -2438,9 +2438,9 @@ panel with the reason in a warn note.
 - #301: `data::Pane` gains `ended: bool`, appended last: `@panestate` is set
   but no process in the pane is an agent (`agentish` on the command and the
   process tree, the test the fleet read already made). It is never set while
-  `@cockpit_agents_glob` is empty, as a live `claude` cannot be told from a
-  shell then. `data::ended(raw, live, glob_known)` is new. Nothing is written
-  to tmux for it; `--json` and `--rows` do not carry it.
+  `@cockpit_agents_glob` is empty or unread, as a live `claude` cannot be told
+  from a shell then. `data::ended(raw, live, glob_known)` is new. Nothing is
+  written to tmux for it; `--json` and `--rows` do not carry it.
 - An ended row draws dimmed (name and text in the dim role plus `DIM`, off the
   selection band), `◌` (ascii `~`) for its glyph and `ended` for its text, never
   `▲`. It is out of "needs you", the hot band, a fold's kept rows, `u`, the
@@ -2450,7 +2450,10 @@ panel with the reason in a warn note.
   view believes `@panestate` only on a pane whose command is an agent.
 - The fleet read evaluates `agentish` for every row now, not only for rows
   with no `@panestate`, so the first fetch on a thread also reads
-  `@cockpit_agents_glob` (one `show-option`, once per thread).
+  `@cockpit_agents_glob` (one `show-option`, once per thread once tmux answers
+  it). A read that fails keeps nothing: the log says so once, and the next row
+  or fetch reads again. A row reads the list once, and while it is unread the
+  row keeps no tree verdict and is not ended.
 - A pane with `@panestate` whose command is no agent is looked up in the
   process tree, which is one `ps -axww` for the fetch. Every ended row is such a
   pane, so the verdict is kept per (pane id, `#{pane_pid}`, command) for
@@ -3311,7 +3314,7 @@ workspace, no crate split.
 | `sessions` | the `cockpit-tui sessions` view (#245) on `pick`'s screen; `data::sessions` the one `list-panes -a` read, the order and the freeze |
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files |
 | `highlight` | the code lexer (#282) and `split`, the one fence rule the panel's view and its reply parsing share (#283) |
-| `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020); unwired, nothing calls it |
+| `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; and the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 

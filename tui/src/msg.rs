@@ -3,11 +3,11 @@
 //! docs/states-and-hooks.md, "Messages between sessions".
 use crate::data::PaneDir;
 use crate::data::gitsafe::Said;
-use crate::store::{FILE_MAX, create_file, xdg_dir};
+use crate::store::{FILE_MAX, create_file, euid, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -473,62 +473,6 @@ fn take_back(why: String, linked: &[PathBuf]) -> String {
     })
 }
 
-/// A path as a refusal line shows it: [`crate::pick::clean`] drops a newline, a control or a
-/// bidi character, so the line stays one line.
-fn shown(p: &Path) -> String {
-    crate::pick::clean(&p.display().to_string())
-}
-
-/// The user this runs as, who owns every folder of the store.
-fn euid() -> u32 {
-    // SAFETY: geteuid takes no argument and cannot fail.
-    unsafe { libc::geteuid() }
-}
-
-/// A folder of the store, made 0700 when missing, then held to the rule of [`present_dir`].
-fn own_dir(dir: &Path, me: u32) -> Result<(), String> {
-    match DirBuilder::new().mode(0o700).create(dir) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
-            return Err(format!("cannot make {}: {e}", shown(dir)));
-        }
-        _ => {}
-    }
-    if present_dir(dir, me)? {
-        Ok(())
-    } else {
-        Err(format!("cannot make {}: it was removed as it was made", shown(dir)))
-    }
-}
-
-/// Whether the folder `dir` of the store is there. One that is there must be a folder of user
-/// `me`, not a link, with no group or other bits, or it is a refusal. A read checks its
-/// folders so and makes none of them.
-fn present_dir(dir: &Path, me: u32) -> Result<bool, String> {
-    let m = match std::fs::symlink_metadata(dir) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
-        m => m.map_err(|e| format!("cannot read {}: {e}", shown(dir)))?,
-    };
-    match flaw(m.file_type().is_symlink(), m.is_dir(), m.uid(), m.mode(), me) {
-        Some(why) => Err(format!("{} is not a private folder: it {why}", shown(dir))),
-        None => Ok(true),
-    }
-}
-
-/// Why a folder of the store is no private folder of user `me`, or `None`.
-fn flaw(link: bool, dir: bool, uid: u32, mode: u32, me: u32) -> Option<String> {
-    if link {
-        Some("is a symbolic link".into())
-    } else if !dir {
-        Some("is not a folder".into())
-    } else if uid != me {
-        Some(format!("belongs to uid {uid}"))
-    } else if mode & 0o077 != 0 {
-        Some(format!("has mode {:o}", mode & 0o777))
-    } else {
-        None
-    }
-}
-
 /// The keys of an agent-message v2 envelope, each one required, and the payload's optional
 /// ones. A key outside them is no v2: the schema closes both lists (contracts/README.md).
 const KEYS: [&str; 8] = [
@@ -645,7 +589,7 @@ mod tests {
     use std::cell::RefCell;
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
@@ -1250,52 +1194,6 @@ mod tests {
         make_fifo(&fifo);
         let fifo_no = Err(format!("the body file {} is not a regular file", fifo.display()));
         assert_eq!(read_given(&fifo, "body", 9), fifo_no, "opened at once, and refused");
-    }
-
-    #[test]
-    fn flaw_names_why_a_folder_is_not_private() {
-        assert_eq!(flaw(false, true, 7, 0o40700, 7), None);
-        assert_eq!(flaw(true, false, 7, 0o120777, 7).as_deref(), Some("is a symbolic link"));
-        assert_eq!(flaw(false, false, 7, 0o100600, 7).as_deref(), Some("is not a folder"));
-        assert_eq!(flaw(false, true, 8, 0o40700, 7).as_deref(), Some("belongs to uid 8"));
-        assert_eq!(flaw(false, true, 7, 0o40755, 7).as_deref(), Some("has mode 755"));
-        assert_eq!(flaw(false, true, 7, 0o40701, 7).as_deref(), Some("has mode 701"));
-        assert_eq!(flaw(false, true, 7, 0o40710, 7).as_deref(), Some("has mode 710"));
-        assert_eq!(flaw(false, true, 7, 0o40500, 7), None);
-    }
-
-    #[test]
-    fn own_dir_refuses_a_link_a_file_and_a_folder_others_can_enter() {
-        let t = Tmp::new("ownno");
-        let (link, f, wide) = (t.join("link"), t.join("f"), t.join("wide"));
-        let me = std::fs::metadata(&*t).unwrap().uid();
-        own_dir(&t.join("real"), me).unwrap();
-        let real = Err(format!(
-            "{} is not a private folder: it belongs to uid {me}",
-            t.join("real").display()
-        ));
-        assert_eq!(own_dir(&t.join("real"), me + 1), real);
-        symlink(t.join("real"), &link).unwrap();
-        assert_eq!(
-            own_dir(&link, me),
-            Err(format!("{} is not a private folder: it is a symbolic link", link.display()))
-        );
-        std::fs::write(&f, "").unwrap();
-        assert_eq!(
-            own_dir(&f, me),
-            Err(format!("{} is not a private folder: it is not a folder", f.display()))
-        );
-        std::fs::create_dir(&wide).unwrap();
-        std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(
-            own_dir(&wide, me),
-            Err(format!("{} is not a private folder: it has mode 755", wide.display()))
-        );
-        let under = f.join("x");
-        assert_eq!(
-            own_dir(&under, me),
-            Err(format!("cannot make {}: {}", under.display(), os_error(libc::ENOTDIR)))
-        );
     }
 
     #[test]
