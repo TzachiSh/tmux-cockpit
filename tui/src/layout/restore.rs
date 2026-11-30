@@ -290,7 +290,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> 
         "#{window_id} #{pane_id}"
     };
     args.extend(["-P".into(), "-F".into(), format.into()]);
-    args.extend(command_of(&win.panes[first]));
+    args.extend(command_of(w, &win.panes[first]));
     let made_window = match write(w, &args) {
         Ok(out) => out,
         Err(said) => {
@@ -305,6 +305,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> 
         for &k in &made[1..] {
             win.panes[k].fate = PaneFate::Fail(format!("tmux named no window to split into: {made_window:?}"));
         }
+        win.notes.push(format!(
+            "made, but tmux named no window: {made_window:?}, so its layout, place and names are not set"
+        ));
         return true;
     };
     if let Some(at) = ids.get(2).filter(|i| new_session && **i != index.to_string()) {
@@ -318,9 +321,10 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool) -> 
         let mut split = ["split-window", "-d", "-t", &last, "-c", &cwd[k], "-P", "-F", "#{pane_id}"]
             .map(String::from)
             .to_vec();
-        split.extend(command_of(&win.panes[k]));
+        split.extend(command_of(w, &win.panes[k]));
         match write(w, &split) {
-            Ok(id) => panes.push((k, id.trim().to_string())),
+            Ok(id) if id.trim().starts_with('%') => panes.push((k, id.trim().to_string())),
+            Ok(id) => win.panes[k].fate = PaneFate::Fail(format!("tmux named no pane: {id:?}")),
             Err(said) => win.panes[k].fate = PaneFate::Fail(said),
         }
     }
@@ -345,10 +349,10 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
     w.write(&args).map_err(|said| format!("tmux: {said}"))
 }
 
-/// What a pane the restore makes runs: the resume of its conversation under its account, or its
-/// ssh argv, each with `exec`; nothing for a shell, or one standing in for a conversation that
-/// runs already.
-fn command_of(p: &PanePlan) -> Option<String> {
+/// What a pane the restore makes runs: the resume of its conversation under its account, as
+/// `accounts start` runs claude (`""` is Claude Code's default), or its ssh argv, each with
+/// `exec`; nothing for a shell, or one standing in for a conversation that runs already.
+fn command_of(w: &dyn super::World, p: &PanePlan) -> Option<String> {
     match (&p.fate, &p.run) {
         (
             PaneFate::Restore { .. },
@@ -356,7 +360,10 @@ fn command_of(p: &PanePlan) -> Option<String> {
                 id: Some(id),
                 config: Some(config),
             },
-        ) => crate::resume::command(id, Some(config)),
+        ) => {
+            let dir = Some(config.as_str()).filter(|c| !c.is_empty());
+            crate::resume::command(id, &crate::data::accounts::run_under(dir, &w.claude()))
+        }
         (PaneFate::Restore { .. }, Run::Ssh(Some(argv))) => Some(format!(
             "exec {}",
             argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" ")
@@ -888,7 +895,9 @@ mod tests {
                 { "index": 2, "name": "w2", "auto_name": true, "layout": LAY2, "panes": [
                     pane_json(0, Some(&a), "", ssh_run()) ] } ] }]),
         );
-        let resume = format!("exec env CLAUDE_CONFIG_DIR='{acct}' claude --resume '{ID}'");
+        // the program `accounts start` runs too: COCKPIT_CLAUDE when set
+        *w.claude.borrow_mut() = "/o p/claude".into();
+        let resume = format!("exec env 'CLAUDE_CONFIG_DIR={acct}' '/o p/claude' --resume '{ID}'");
         let fmt3 = "#{window_id} #{pane_id} #{window_index}";
         let mut first = vec!["new-session", "-d", "-s", "s", "-n", "api", "-c", &b, "-x", "120", "-y", "40"];
         first.extend(["-P", "-F", fmt3, &resume]);
@@ -1078,10 +1087,51 @@ mod tests {
                 "s:0.0  restored: shell in {a}\n\
                  s:0.1  failed: tmux named no window to split into: \"\\n\" (shell)\n\
                  s:0    layout from the save, 1 of 2 panes\n\
+                 s:0    made, but tmux named no window: \"\\n\", so its layout, place and names are not set\n\
                  restored 1 of 2 panes, 0 already there or running, 1 failed\n"
             )
         );
         assert_eq!(code, 3);
+    }
+
+    /// A split that names no pane fails that pane; the next split goes from the last pane made.
+    #[test]
+    fn a_split_tmux_names_no_pane_for_fails_that_pane_alone() {
+        let (_t, w, r) = rig("nopane", &[]);
+        let (a, b) = (format!("{r}/a"), format!("{r}/b"));
+        w.say_on.borrow_mut().push((format!("split-window -d -t %1 -c {b}"), "\n".into()));
+        put(
+            &w,
+            one_window(vec![
+                pane_json(0, Some(&a), "", Value::Null),
+                pane_json(1, Some(&b), "", Value::Null),
+                pane_json(2, Some(&a), "", Value::Null),
+            ]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(report.contains("s:0.1  failed: tmux named no pane: \"\\n\" (shell)\n"), "{report}");
+        assert!(report.contains(&format!("s:0.2  restored: shell in {a}\n")), "{report}");
+        let from: Vec<String> = writes(&w).iter().filter(|a| a[0] == "split-window").map(|a| a[3].clone()).collect();
+        assert_eq!(from, ["%1", "%1"], "the third pane splits from the first, not from \"\"");
+        assert_eq!(code, 3);
+    }
+
+    /// A conversation of Claude Code's default account (`""`) resumes with `CLAUDE_CONFIG_DIR`
+    /// unset, as `accounts start` starts that account: set, even empty, Claude Code would look
+    /// for its config there.
+    #[test]
+    fn the_default_account_resumes_with_the_variable_unset() {
+        let (t, w, r) = rig("default", &[]);
+        let b = format!("{r}/b");
+        let f = crate::data::transcript::transcript_in(&t.0.join(".claude"), ID, &b).unwrap();
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+        put(&w, one_window(vec![pane_json(0, Some(&b), "", claude_run(Some(ID), Some("")))]));
+        restore(&w, "latest").unwrap();
+        assert_eq!(
+            writes(&w)[0].last().map(String::as_str),
+            Some(format!("exec env -u CLAUDE_CONFIG_DIR 'claude' --resume '{ID}'").as_str())
+        );
     }
 
     /// A saved layout with no size gives a new session tmux's default size, and says so.

@@ -58,6 +58,20 @@ pub(crate) fn parse(s: &str, home: &Path) -> Result<Vec<(String, PathBuf)>, Stri
     Ok(out)
 }
 
+/// The words that run `claude`, the program, under the account whose config dir is `dir`:
+/// `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>'`, or for `None`, Claude Code's default, `env -u
+/// CLAUDE_CONFIG_DIR '<claude>'`: set, Claude Code would look for its global config in that dir
+/// and not in home. Each word is quoted, as tmux runs a lone command through the shell. The one
+/// rule for `accounts start` (#1724) and a layout restore (#1691).
+pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> String {
+    use crate::msg::sh_quote;
+    let cfg = match dir {
+        Some(d) => sh_quote(&format!("CLAUDE_CONFIG_DIR={d}")),
+        None => "-u CLAUDE_CONFIG_DIR".to_string(),
+    };
+    format!("env {cfg} {}", sh_quote(claude))
+}
+
 /// The name of the listed account whose dir is `cfg`, a pane's `@cockpit_cfg`, resolved; an empty
 /// `cfg` is Claude Code's default dir. `?` when `unseen`: the pane's hooks ran under Claude Code's
 /// env scrub and saw no dir, so the default is not assumed. `None` when no account is listed
@@ -131,7 +145,18 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIR, closed_for, parse, reading};
+    use super::{DIR, closed_for, parse, reading, run_under};
+
+    /// One rule for running claude under an account (#1724, #1691): the dir set, or Claude Code's
+    /// default with the variable unset, the program quoted.
+    #[test]
+    fn run_under_sets_or_unsets_the_accounts_dir() {
+        assert_eq!(
+            run_under(Some("/h/.claude-2's"), "/o p/claude"),
+            r#"env 'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' '/o p/claude'"#
+        );
+        assert_eq!(run_under(None, "claude"), "env -u CLAUDE_CONFIG_DIR 'claude'");
+    }
     use std::path::{Path, PathBuf};
 
     /// A home with `.claude`, `.claude-2` and a link `c2` to the second, removed on drop.

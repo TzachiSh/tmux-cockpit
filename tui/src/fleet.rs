@@ -306,16 +306,10 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 }
 
 /// #1724: new-window's arguments for an account: after window `win`, in `path` (`#` doubled, as
-/// tmux reads `-c` as a format), running `claude` through `env` with `CLAUDE_CONFIG_DIR` set to
-/// `dir`, or unset for `None`. tmux runs a lone command through the shell, so each word is
-/// quoted.
+/// tmux reads `-c` as a format), running `claude` under `dir`, or Claude Code's default for
+/// `None` ([`run_under`](crate::data::accounts::run_under)).
 pub fn start_args(win: &str, path: &str, dir: Option<&str>, claude: &str) -> Vec<String> {
-    use crate::msg::sh_quote;
-    let cfg = match dir {
-        Some(d) => sh_quote(&format!("CLAUDE_CONFIG_DIR={d}")),
-        None => "-u CLAUDE_CONFIG_DIR".to_string(),
-    };
-    let run = format!("env {cfg} {}", sh_quote(claude));
+    let run = crate::data::accounts::run_under(dir, claude);
     let at = crate::branch::fesc(path);
     ["new-window", "-a", "-t", win, "-c", at.as_str(), run.as_str()]
         .map(String::from)

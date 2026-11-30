@@ -47,6 +47,9 @@ trait World {
     fn write(&self, args: &[&str]) -> Result<String, String>;
     /// `COCKPIT_READONLY` ([`crate::data::readonly`]).
     fn readonly(&self) -> bool;
+    /// The program that runs Claude Code: `COCKPIT_CLAUDE` when set
+    /// ([`crate::panel::request::claude_path`]).
+    fn claude(&self) -> String;
 }
 
 struct Os;
@@ -82,6 +85,10 @@ impl World for Os {
 
     fn readonly(&self) -> bool {
         crate::data::readonly()
+    }
+
+    fn claude(&self) -> String {
+        crate::panel::request::claude_path()
     }
 }
 
@@ -429,6 +436,8 @@ mod tests {
         pub(super) fail_on: RefCell<Vec<(String, String)>>,
         /// a write whose words start so answers these words in place of the ids
         pub(super) say_on: RefCell<Vec<(String, String)>>,
+        /// the program [`World::claude`] names
+        pub(super) claude: RefCell<String>,
         pub(super) readonly: std::cell::Cell<bool>,
         /// the index `new-session` gives the first window
         pub(super) base_index: std::cell::Cell<u32>,
@@ -450,6 +459,7 @@ mod tests {
                 writes: RefCell::new(Vec::new()),
                 fail_on: RefCell::new(Vec::new()),
                 say_on: RefCell::new(Vec::new()),
+                claude: RefCell::new("claude".into()),
                 readonly: std::cell::Cell::new(false),
                 base_index: std::cell::Cell::new(0),
                 ids: std::cell::Cell::new(0),
@@ -509,6 +519,9 @@ mod tests {
         }
         fn readonly(&self) -> bool {
             self.readonly.get()
+        }
+        fn claude(&self) -> String {
+            self.claude.borrow().clone()
         }
     }
 

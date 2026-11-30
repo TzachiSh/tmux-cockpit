@@ -288,17 +288,17 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
-    // a fresh server; `claude` a stub that says what it ran with, then runs on as a process
-    // named claude, as the board's agent test reads a pane; on the PATH of the restore: a new
-    // session's panes get the environment of the client that makes it, as `tm` run from the
-    // user's shell gives them its PATH
+    // a fresh server; `claude-stub`, the restore's COCKPIT_CLAUDE, says what it ran with, then
+    // runs on as a process named claude, as the board's agent test reads a pane; on the PATH of
+    // the restore: a new session's panes get the environment of the client that makes it, as
+    // `tm` run from the user's shell gives them its PATH
     let (bin, real) = (r.dir.join("bin"), r.dir.join("real"));
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&real).unwrap();
     fake::copy_exec(Path::new("/bin/bash"), &real.join("claude"));
     let ran = r.dir.join("claude.ran");
     fake::write_exec(
-        &bin.join("claude"),
+        &bin.join("claude-stub"),
         &format!(
             "#!/bin/sh\nprintf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" > '{}'\nexec '{}' -c 'sleep 300; :'\n",
             ran.display(),
@@ -320,7 +320,8 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
             .env("XDG_STATE_HOME", r.dir.join("state"))
             .env("PATH", &path)
             .env_remove("TMUX")
-            .env_remove("COCKPIT_READONLY");
+            .env_remove("COCKPIT_READONLY")
+            .env("COCKPIT_CLAUDE", "claude-stub");
         c
     };
     let restore = |r: &Rig| command(r).output().unwrap();
