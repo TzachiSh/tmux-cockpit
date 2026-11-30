@@ -195,8 +195,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// [`account_lines`] says it. `accounts menu %N <client>` shows those lines as a menu on the
 /// client, and `accounts start <name> %N` opens the account's window (#1724). Exit 1, the reason on
 /// stderr, when the option lists no account, is refused or cannot be read, when there is no state
-/// folder, when the claude path holds `=`, or when tmux refuses the menu or the window, and 2 for
-/// any other arguments.
+/// folder, when the claude path holds `=` or starts with `-`, or when tmux refuses the menu or the
+/// window, and 2 for any other arguments.
 pub fn accounts_main(args: &[String]) -> i32 {
     let ok_client = |c: &str| !c.is_empty() && !c.chars().any(char::is_control);
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
@@ -283,13 +283,8 @@ pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3
 /// the folder the pane works in ([`pane_work`](crate::data::pane_work)). The account whose dir is
 /// Claude Code's default, `~/.claude`, runs with `CLAUDE_CONFIG_DIR` unset, as the board names
 /// that account for a pane whose hooks saw none: set, Claude Code would look for its global config
-/// in that dir and not in home. A claude path that holds `=` is refused, since `env` reads such a
-/// word before its command as a setting and would run no claude.
+/// in that dir and not in home.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
-    let claude = crate::panel::request::claude_path();
-    if claude.contains('=') {
-        return Err(format!("COCKPIT_CLAUDE {claude:?} holds =, which env reads as a setting"));
-    }
     let listed = crate::data::accounts::read()?;
     let (_, dir) = listed
         .iter()
@@ -305,7 +300,7 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
         .filter(|(w, _)| w.starts_with('@'))
         .ok_or_else(|| format!("{pane} is not there"))?;
     let work = crate::data::pane_work(pane, cwd).0;
-    let args = start_args(win, &work.dir, set, &claude);
+    let args = start_args(win, &work.dir, set, &crate::panel::request::claude_path())?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     crate::data::tmux_write(&args)
         .map(drop)
@@ -315,18 +310,25 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 /// #1724: new-window's arguments for an account: after window `win`, in `path` (`#` doubled, as
 /// tmux reads `-c` as a format), running `claude` through `env` with `CLAUDE_CONFIG_DIR` set to
 /// `dir`, or unset for `None`. tmux runs a lone command through the shell, so each word is
-/// quoted.
-pub fn start_args(win: &str, path: &str, dir: Option<&str>, claude: &str) -> Vec<String> {
+/// quoted. A claude path that holds `=` is refused, since `env` reads it as a setting, and so is
+/// one that starts with `-`, which `env -u` and a script's interpreter read as an option (#1761).
+pub fn start_args(win: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<Vec<String>, String> {
     use crate::msg::sh_quote;
+    if claude.contains('=') {
+        return Err(format!("COCKPIT_CLAUDE {claude:?} holds =, which env reads as a setting"));
+    }
+    if claude.starts_with('-') {
+        return Err(format!("COCKPIT_CLAUDE {claude:?} starts with -, which env reads as an option"));
+    }
     let cfg = match dir {
         Some(d) => sh_quote(&format!("CLAUDE_CONFIG_DIR={d}")),
         None => "-u CLAUDE_CONFIG_DIR".to_string(),
     };
     let run = format!("env {cfg} {}", sh_quote(claude));
     let at = crate::branch::fesc(path);
-    ["new-window", "-a", "-t", win, "-c", at.as_str(), run.as_str()]
+    Ok(["new-window", "-a", "-t", win, "-c", at.as_str(), run.as_str()]
         .map(String::from)
-        .to_vec()
+        .to_vec())
 }
 
 /// #1603: one line per account in `names`: its name, padded to the longest, then `closed 2h10m`
@@ -421,10 +423,13 @@ mod tests {
 
     #[test]
     fn a_window_for_an_account_sets_its_dir_and_runs_claude_in_the_folder() {
-        let args = start_args("@3", "/w/a b's #x", Some("/h/.claude-2's"), "/o p/claude");
+        let args = start_args("@3", "/w/a b's #x", Some("/h/.claude-2's"), "/o p/claude").unwrap();
         let run = "env 'CLAUDE_CONFIG_DIR=/h/.claude-2'\\''s' '/o p/claude'";
         assert_eq!(args, ["new-window", "-a", "-t", "@3", "-c", "/w/a b's ##x", run]);
-        let default = start_args("@3", "/w", None, "claude");
+        let default = start_args("@3", "/w", None, "claude").unwrap();
         assert_eq!(default[6], "env -u CLAUDE_CONFIG_DIR 'claude'", "the default dir runs unset");
+        for bad in ["/o=p/claude", "-zz/claude"] {
+            assert!(start_args("@3", "/w", None, bad).is_err(), "env runs no claude for {bad}");
+        }
     }
 }
