@@ -3350,7 +3350,7 @@ workspace, no crate split.
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>`: what a restore of a save does on the live server, per window and pane ([The plan of a restore](#the-plan-of-a-restore)) |
-| `resume` | `cockpit-tui resume running` and `resume command` (epic #1691): whether a session runs already, and the command that resumes it, the board's `o`'s ([Resume rules](#resume-rules-1691)) |
+| `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. The binary still writes its
@@ -4066,9 +4066,10 @@ of that save (a name `layout list` prints, or `latest`) would do on the live ser
 nothing. Epic #1691 adds the restore itself, `tm` and the menus on top.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether
-  that name was set by hand (`auto_name`, from `#{automatic-rename}`: `false` after
-  `rename-window` or `new-window -n`, or with `automatic-rename` off) and `#{window_layout}`,
-  and each pane's index, folder, `@cockpit_role` (cleaned as the board
+  tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
+  `rename-window` or `new-window -n`, with `automatic-rename` off, or when a program set the
+  name with `\ek...\e\\` while `allow-rename` is on) and `#{window_layout}`, and each
+  pane's index, folder, `@cockpit_role` (cleaned as the board
   shows it) and what it runs, by the panel's window kind (`panel::capture::window_kind`):
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
@@ -4084,9 +4085,10 @@ nothing. Epic #1691 adds the restore itself, `tm` and the menus on top.
 
   No pane contents and no environment. Cockpit's own popups are left out (#1248).
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
-  `window_layout` as its fields 24 and 25 for it, as 26 whether the folder holds a
-  newline, a tab or `\037`, and as 27 `#{automatic-rename}`. The board's field turns those into spaces, so such a folder is
-  saved as `null`, never as the spaced copy. A read of the agent list
+  `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
+  newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
+  saved as `null`, never as the spaced copy. Its field 27 is `#{automatic-rename}`, which
+  tmux prints as `1` or `0`; a row with anything else there is left out. A read of the agent list
   (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
   `@panestate` would be saved as a shell. A row that does not parse is left out, and the
   line says how many panes were: a `\n` or `\037` that tmux printed raw, as
@@ -4157,8 +4159,11 @@ restore 3 of 7 panes, 3 already there or running, 1 fail
 
 ## Resume rules (#1691)
 
-`cockpit-tui resume running <id>` and `cockpit-tui resume command <id>` are the two rules
-of resuming a Claude Code session in a new pane. The board's `o` calls them.
+`cockpit-tui resume running <id>`, `cockpit-tui resume live` and `cockpit-tui resume command
+<id>` are the rules of resuming a Claude Code session in a new pane. The board's `o` calls
+`running` and `command`. `live` is the list that `scripts/lib/writes.sh`'s `writes_elsewhere`
+moves onto once a release has it, so a pane's `◆` and the `o` key agree on which sessions run
+(#1719).
 
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
   pane that holds the id in `@cockpit_session` and whose command is an agent's by the
@@ -4166,6 +4171,8 @@ of resuming a Claude Code session in a new pane. The board's `o` calls them.
   version-shaped name. It does not look at `@panestate`, which SessionStart and idle clear,
   or at the process tree. One `list-panes -a`. When tmux or the agent list cannot be read
   it refuses, exit 1 with one line on stderr: no answer is no "not running".
+- **live** prints, one per line, each session id that `running` would name a pane for, once,
+  in the order of its first pane. It refuses as `running` does.
 - **command** prints `exec claude --resume '<id>'`, the id quoted by `msg::sh_quote`.
   `exec`, so a default shell that forks (dash) does not stay the pane's process (#895).
 - Exit 2 for usage, and for an id that is not a session id (`board::is_session_id`).
