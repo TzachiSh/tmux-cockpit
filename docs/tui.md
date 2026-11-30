@@ -764,8 +764,10 @@ share that held it then and the share that held it when it was not, then
 `sections right`, the share of answers whose sections all match what was due, in
 the template's order. Calls with no verdict are counted on a `sections errors`
 line, and each distinct reason follows once on a `sections error` line with how
-many calls it stopped. No reason quotes the answer or the case. Those calls are
-in no rate. The cost joins the run's judge ledger row, and a run whose every
+many calls it stopped. No reason quotes the answer or the case. When an answer
+names a section the call was not asked about, the reason names that section, and
+any other name reads as `a name that is not a section`. Those calls are in no
+rate. The cost joins the run's judge ledger row, and a run whose every
 judge call, rubric, due or quality, gave no verdict exits with 1. It is a
 measure: `pass` stays the keyword checks'.
 
