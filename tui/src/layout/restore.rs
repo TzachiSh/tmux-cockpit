@@ -588,8 +588,8 @@ pub(super) enum WindowFate {
 }
 
 /// The window that holds the index a saved window wants: its name, and whether it is a window of
-/// the save (`added`), whose index the plan took before it checked its panes, rather than a live
-/// one.
+/// the save rather than a live one (`added`). The plan takes such a window's index before it
+/// checks its panes.
 #[derive(Debug, PartialEq, Clone)]
 pub(super) struct Holder {
     pub name: String,
@@ -769,8 +769,8 @@ mod tests {
             .collect()
     }
 
-    /// An added window's fate; `held_by` the holder of its saved index, and whether this
-    /// restore adds that holder.
+    /// An added window's fate; `held_by` the holder of its saved index, and whether that holder
+    /// is a window of the save rather than a live one.
     fn add(index: u32, held_by: Option<(&str, bool)>, new_session: bool) -> WindowFate {
         WindowFate::Add {
             index,
