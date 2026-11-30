@@ -51,7 +51,8 @@
 //! A case with `flow: explain` (#1405) is the panel's Explain: its request is the
 //! user's question, sent as Explain sends it, and its reply is read by Explain's
 //! parser. `--router-prompt` refuses a run that holds one, and `--judge` asks the
-//! W8 due judge which sections its answer was due to hold (#935). The
+//! W8 due judge which sections its answer was due to hold, and the W8 quality judge
+//! whether each section it holds does its job (#935). The
 //! Explain cases are evals/explain/holdout-blind.txt and
 //! evals/explain-changes/holdout-blind.txt (#1638), all held out, which a run
 //! reads one at a time with `--cases`. An Explain case's `--- changes` section is the
@@ -96,6 +97,8 @@ mod judge;
 mod overlap;
 #[path = "panel_eval/purpose.rs"]
 mod purpose;
+#[path = "panel_eval/quality.rs"]
+mod quality;
 #[path = "panel_eval/sections.rs"]
 mod sections;
 // the test binaries' own helpers, loaded whole rather than copied, so this one
@@ -1519,7 +1522,7 @@ fn show_case<T>(held: bool, full: impl FnOnce() -> T, blind: impl FnOnce() -> T)
 /// The `--out` fields a held-out case's row keeps (#792): none holds its
 /// phrases. Every other field, one added later included, is null on that row:
 /// the reply holds a passing case's must phrases, and the reads its searches.
-const HELD_FIELDS: [&str; 39] = [
+const HELD_FIELDS: [&str; 43] = [
     "id",
     "expect",
     "run",
@@ -1567,6 +1570,11 @@ const HELD_FIELDS: [&str; 39] = [
     "sections_due_model",
     "sections_due_cost_usd",
     "sections_due_hash",
+    // #935 W8: the quality judge's names and ok or weak, its model, a cost and a hash
+    "sections_quality",
+    "sections_quality_model",
+    "sections_quality_cost_usd",
+    "sections_quality_hash",
 ];
 
 /// Why a `--show-holdout` run refuses to start, and the fix.
@@ -2104,27 +2112,32 @@ fn judge_input(c: &Case, raw: &str, reads: Option<Vec<String>>) -> judge::Input 
 }
 
 /// What `--judge` reads of a row: a write reply for the rubric judge, or an Explain
-/// answer for the due judge (#935 W8), `None` for an Explain reply that asked.
+/// answer for the due judge and the quality judge (#935 W8). An Explain reply that
+/// asked goes to neither, and an answer with no section the quality judge reads gets
+/// no quality call.
 enum Judging {
     Write(judge::Input),
-    Explain(Option<due::Input>),
+    Explain(Option<due::Input>, Option<quality::Input>),
 }
 
 /// What `--judge` reads of case `c`'s reply `raw`, its call's user prompt `sent` and
 /// what it read: the rubric judge's input for a write ([`judge_input`]); for an
-/// Explain answer the due judge's, the prompt as the panel got it and the answer's
-/// lead lines.
+/// Explain answer the due judge's (the prompt as the panel got it and the answer's
+/// lead lines) and the quality judge's (the prompt and each section's own text).
 fn judging(c: &Case, raw: &str, sent: &str, reads: Option<Vec<String>>) -> Judging {
     match c.flow {
         CaseFlow::Write => Judging::Write(judge_input(c, raw, reads)),
-        CaseFlow::Explain => Judging::Explain(match parsed(c, raw).reply {
-            Reply::Answer { text, .. } => Some(due::Input {
-                panel: sent.into(),
-                lead: sections::lead(&text),
-                asked: due::asked(c.changes.as_ref().is_some_and(|l| !l.items.is_empty())),
-            }),
-            _ => None,
-        }),
+        CaseFlow::Explain => match parsed(c, raw).reply {
+            Reply::Answer { text, ready } => Judging::Explain(
+                Some(due::Input {
+                    panel: sent.into(),
+                    lead: sections::lead(&text),
+                    asked: due::asked(c.changes.as_ref().is_some_and(|l| !l.items.is_empty())),
+                }),
+                quality::input(sent, sections::bodies(&text, ready.as_deref())),
+            ),
+            _ => Judging::Explain(None, None),
+        },
     }
 }
 
@@ -2149,7 +2162,7 @@ fn judge_rows(
         .iter()
         .filter_map(|&i| match &rows[i].1 {
             Judging::Write(input) => Some((i, input.clone())),
-            Judging::Explain(_) => None,
+            Judging::Explain(..) => None,
         })
         .unzip();
     let judged = match judge::Scratch::new() {
@@ -2178,7 +2191,7 @@ fn judge_rows(
     let (explains, due_in): (Vec<usize>, Vec<due::Input>) = todo
         .iter()
         .filter_map(|&i| match &rows[i].1 {
-            Judging::Explain(Some(input)) => Some((i, input.clone())),
+            Judging::Explain(Some(input), _) => Some((i, input.clone())),
             _ => None,
         })
         .unzip();
@@ -2187,21 +2200,79 @@ fn judge_rows(
         false => due::ask_all(&real, &o.judge_model, &due_in, o.jobs),
     };
     let due_cost = due_apply(rows, &explains, &asked, due_hash, &o.judge_model);
+    let (quals, rate_in): (Vec<usize>, Vec<quality::Input>) = todo
+        .iter()
+        .filter_map(|&i| match &rows[i].1 {
+            Judging::Explain(_, Some(input)) => Some((i, input.clone())),
+            _ => None,
+        })
+        .unzip();
+    let (quality_hash, rated) = match rate_in.is_empty() {
+        true => (None, vec![]),
+        false => quality::ask_all(&real, &o.judge_model, &rate_in, o.jobs),
+    };
+    let quality_cost = quality_apply(rows, &quals, &rated, quality_hash, &o.judge_model);
     if let Some(f) = log.as_mut() {
         for (row, _) in rows.iter() {
             let _ = writeln!(f, "{row}");
         }
     }
-    let failed = judged.iter().map(|j| j.verdict.is_err()).chain(asked.iter().map(|a| a.0.is_err()));
-    (judge::every_failed(failed), cost.iter().flatten().sum::<f64>() + due_cost)
+    // the run judged nothing only when every call of every judge gave no verdict
+    let failed = judged
+        .iter()
+        .map(|j| j.verdict.is_err())
+        .chain(asked.iter().map(|a| a.0.is_err()))
+        .chain(rated.iter().map(|a| a.0.is_err()));
+    (
+        judge::every_failed(failed),
+        cost.iter().flatten().sum::<f64>() + due_cost + quality_cost,
+    )
+}
+
+/// Puts a section judge's `asked[n]` on Explain row `idx[n]` (#935 W8): `field`, its
+/// verdicts as {name: value(verdict)} or null for a call that gave none, then
+/// `<field>_model`, `<field>_cost_usd` and `<field>_hash`, the question's
+/// ([`due::ask_with`]). A held-out row keeps what [`HELD_FIELDS`] names.
+fn put_verdicts(
+    rows: &mut [(serde_json::Value, Judging)],
+    idx: &[usize],
+    asked: &[due::Asked],
+    hash: Option<String>,
+    model: &str,
+    field: &str,
+    value: impl Fn(bool) -> serde_json::Value,
+) {
+    for (&i, (verdicts, usd)) in idx.iter().zip(asked) {
+        let (row, _) = &mut rows[i];
+        row[field] = match verdicts {
+            Ok(v) => v.iter().map(|&(n, yes)| (n.to_string(), value(yes))).collect(),
+            Err(_) => serde_json::Value::Null,
+        };
+        row[format!("{field}_model")] = model.into();
+        row[format!("{field}_cost_usd")] = (*usd).into();
+        row[format!("{field}_hash")] = hash.clone().into();
+        let r = row.take();
+        *row = show_case(held_row(&r), || r.clone(), || blind_row(r.clone()));
+    }
+}
+
+/// A section judge's last lines (#935 W8): [`error_lines`] under `label`, then its
+/// cost line; returns the dollars spent.
+fn verdict_tail(label: &str, asked: &[due::Asked]) -> f64 {
+    for l in error_lines(label, asked) {
+        println!("{l}");
+    }
+    let cost: Vec<Option<f64>> = asked.iter().map(|a| a.1).collect();
+    let head = format!("{label} cost");
+    if let Some(l) = cost_line(&cost, true) {
+        println!("{head:<16}{l}");
+    }
+    cost.iter().flatten().sum()
 }
 
 /// Puts the due judge's `asked[n]` on Explain row `explains[n]` (#935 W8):
-/// `sections_due` ({name: bool}, null for a call that gave no verdict), the judge's
-/// model, the call's cost and `hash`, the question's ([`due::ask_all`]). Then prints
-/// the due lines, the calls that gave no verdict with each distinct reason once and
-/// how many calls it stopped, and the cost; returns the dollars spent. No reason
-/// quotes an answer or a case ([`due::parse`], [`judge::ask_quiet`]).
+/// `sections_due` ({name: bool}) with its model, cost and `hash` ([`put_verdicts`]).
+/// Then prints the due lines and [`verdict_tail`]'s; returns the dollars spent.
 fn due_apply(
     rows: &mut [(serde_json::Value, Judging)],
     explains: &[usize],
@@ -2212,30 +2283,51 @@ fn due_apply(
     if explains.is_empty() {
         return 0.0;
     }
-    for (&i, (verdicts, usd)) in explains.iter().zip(asked) {
-        let (row, _) = &mut rows[i];
-        row["sections_due"] = match verdicts {
-            Ok(v) => v.iter().map(|&(n, yes)| (n.to_string(), serde_json::Value::Bool(yes))).collect(),
-            Err(_) => serde_json::Value::Null,
-        };
-        row["sections_due_model"] = model.into();
-        row["sections_due_cost_usd"] = (*usd).into();
-        row["sections_due_hash"] = hash.clone().into();
-        let r = row.take();
-        *row = show_case(held_row(&r), || r.clone(), || blind_row(r.clone()));
-    }
+    put_verdicts(rows, explains, asked, hash, model, "sections_due", serde_json::Value::Bool);
     let judged: Vec<&serde_json::Value> = explains.iter().map(|&i| &rows[i].0).collect();
     for l in due_lines(&judged) {
         println!("{l}");
     }
-    for l in error_lines("sections", asked) {
+    verdict_tail("sections", asked)
+}
+
+/// Puts the quality judge's `rated[n]` on Explain row `idx[n]` (#935 W8):
+/// `sections_quality` ({name: "ok" or "weak"}) with its model, cost and `hash`
+/// ([`put_verdicts`]). Then prints the quality lines and [`verdict_tail`]'s; returns
+/// the dollars spent.
+fn quality_apply(rows: &mut [(serde_json::Value, Judging)], idx: &[usize], rated: &[due::Asked], hash: Option<String>, model: &str) -> f64 {
+    if idx.is_empty() {
+        return 0.0;
+    }
+    let value = |ok: bool| serde_json::Value::from(if ok { "ok" } else { "weak" });
+    put_verdicts(rows, idx, rated, hash, model, "sections_quality", value);
+    let judged: Vec<&serde_json::Value> = idx.iter().map(|&i| &rows[i].0).collect();
+    for l in quality_lines(&judged) {
         println!("{l}");
     }
-    let cost: Vec<Option<f64>> = asked.iter().map(|a| a.1).collect();
-    if let Some(l) = cost_line(&cost, true) {
-        println!("sections cost   {l}");
+    verdict_tail("quality", rated)
+}
+
+/// The quality judge's lines (#935 W8) over the rows it gave verdicts for: per
+/// section of [`quality::JUDGED`], the share of the answers holding it whose section
+/// was ok, then the share of answers whose every judged section was ok.
+fn quality_lines(rows: &[&serde_json::Value]) -> Vec<String> {
+    let rated: Vec<&serde_json::Map<String, serde_json::Value>> = rows.iter().filter_map(|r| r["sections_quality"].as_object()).collect();
+    if rated.is_empty() {
+        return vec![];
     }
-    cost.iter().flatten().sum()
+    let ok = |v: &serde_json::Value| v.as_str() == Some("ok");
+    let mut out: Vec<String> = quality::JUDGED
+        .iter()
+        .map(|&n| {
+            let held: Vec<&serde_json::Value> = rated.iter().filter_map(|m| m.get(n)).collect();
+            let good = held.iter().filter(|&&v| ok(v)).count();
+            format!("quality {n:<8}ok {}", pct(Of(good, held.len())))
+        })
+        .collect();
+    let all = rated.iter().filter(|m| m.values().all(ok)).count();
+    out.push(format!("quality all ok  {}", pct_ci(Of(all, rated.len()))));
+    out
 }
 
 /// The lines that say why section-judge calls gave no verdict (#935 W8), each label
@@ -9249,9 +9341,9 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
         }
 
         /// The router text replaces the write prompt: a run with an Explain case does
-        /// not take it, before any call. `--judge` takes it (#935 W8): the due judge,
-        /// never the rubric, asks about its answer, and a run whose every judge call
-        /// gave no verdict exits 1.
+        /// not take it, before any call. `--judge` takes it (#935 W8): the due judge and
+        /// the quality judge, never the rubric, ask about its answer, and a run whose
+        /// every judge call gave no verdict exits 1.
         #[test]
         fn router_prompt_refuses_a_run_with_an_explain_case_and_judge_does_not() {
             let log = scratch("xp-refuse-log");
@@ -9278,8 +9370,9 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             assert!(err.contains("panel_eval: --judge: every judge call failed"), "{err}");
             let calls = std::fs::read_to_string(&calls).unwrap();
             let lines: Vec<&str> = calls.lines().collect();
-            assert_eq!(lines.len(), 2, "the panel call and the due call: {calls}");
-            assert!(!lines[0].contains("sections-due") && lines[1].contains("sections-due"), "{calls}");
+            assert_eq!(lines.len(), 3, "the panel call, the due call and the quality call: {calls}");
+            let judges = (lines[1].contains("sections-due"), lines[2].contains("sections-quality"));
+            assert!(!lines[0].contains("sections-") && judges == (true, true), "{calls}");
             assert!(!calls.contains("judge-rubric"), "{calls}");
         }
 
@@ -9634,12 +9727,15 @@ esac
         /// flow and options are not.
         const DUE_SP: &str = "status: YES\nflow: NO\noptions: NO\nprompt: YES";
 
-        /// #935 W8: a stand-in claude for the due judge. Each arm is (word, answer,
-        /// verdict): the panel call whose input holds `word` gets `answer`, and the due
-        /// call (its input ends "Say which sections are due.") whose input holds it
-        /// gets `verdict`. Each call's argv goes to `log`/calls, each due call's input
-        /// to `log`/due-<word>, and the due call's system prompt to `log`/due-system.
-        fn due_claude(log: &Path, arms: &[(&str, &str, &str)]) -> String {
+        /// #935 W8: a stand-in claude for the section judges. Each arm is (word,
+        /// answer, verdict): the panel call whose input holds `word` gets `answer`, and
+        /// the due call (its input ends "Say which sections are due.") whose input holds
+        /// it gets `verdict`. Each of `quality` is (word, verdict) for the quality call
+        /// (its input ends "Say how each section does."); a quality call with no arm
+        /// gets an empty answer. Each call's argv goes to `log`/calls, each due call's
+        /// input to `log`/due-<word> and each quality call's to `log`/quality-<word>,
+        /// and each judge's system prompt to `log`/due-system or `log`/quality-system.
+        fn judge_claude(log: &Path, arms: &[(&str, &str, &str)], quality: &[(&str, &str)]) -> String {
             let d = log.display();
             let (mut save, mut verdicts, mut answers) = (String::new(), String::new(), String::new());
             for (w, answer, verdict) in arms {
@@ -9647,12 +9743,25 @@ esac
                 verdicts.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{verdict}\nZQEOF\n;;\n"));
                 answers.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{answer}\nZQEOF\n;;\n"));
             }
+            let (mut rate_save, mut rated) = (String::new(), String::new());
+            for (w, verdict) in quality {
+                rate_save.push_str(&format!("*{w}*) printf '%s' \"$in\" > '{d}/quality-{w}' ;;\n"));
+                rated.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{verdict}\nZQEOF\n;;\n"));
+            }
             format!(
                 "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{d}/calls'\n\
                  sys=\nprev=\nfor a; do [ \"$prev\" = --system-prompt-file ] && sys=$a; prev=$a; done\nin=$(cat)\n\
-                 case \"$in\" in\n*'Say which sections are due.'*)\ncat \"$sys\" > '{d}/due-system'\ncase \"$in\" in\n{save}esac\n\
+                 case \"$in\" in\n*'Say how each section does.'*)\ncat \"$sys\" > '{d}/quality-system'\n\
+                 case \"$in\" in\n{rate_save}esac\ncase \"$in\" in\n{rated}esac ;;\n\
+                 *'Say which sections are due.'*)\ncat \"$sys\" > '{d}/due-system'\ncase \"$in\" in\n{save}esac\n\
                  case \"$in\" in\n{verdicts}esac ;;\n*) case \"$in\" in\n{answers}esac ;;\nesac\n"
             )
+        }
+
+        /// [`judge_claude`] with no quality arm: every quality call gets an empty
+        /// answer, which gives no verdict.
+        fn due_claude(log: &Path, arms: &[(&str, &str, &str)]) -> String {
+            judge_claude(log, arms, &[])
         }
 
         /// An Explain case `xp-du<i>` whose request holds `word`, with `list` (a
@@ -9875,38 +9984,266 @@ esac
         }
 
         /// #935 W8: an Explain reply that asks has no answer to judge, so it gets no
-        /// due call and no verdict.
+        /// due call, no quality call and no verdict.
         #[test]
         fn an_asking_explain_reply_is_not_sent_to_the_due_judge() {
             let log = scratch("xp-due-ask-log");
             let ask = "<question>Which file?</question><option>kq-file</option><option>kq-other</option>";
             let arms = [("zd-ask", ask, DUE_SP), ("zd-answer", FULL, DUE_SP)];
+            let quality = [("zd-ask", "lead: OK"), ("zd-answer", RATED_OK)];
             let cases = format!("{}{}", due_case(0, "zd-ask", "", false), due_case(1, "zd-answer", "", false));
-            let (code, out, err, rows) = rig_run_with("xp-due-ask", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            let claude = judge_claude(&log.0, &arms, &quality);
+            let (code, out, err, rows) = rig_run_with("xp-due-ask", &cases, &claude, &["--judge"]);
             assert_eq!(code, Some(0), "{out}{err}");
             let rows = out_rows(&rows);
             assert!(rows[0]["sections_due"].is_null() && !rows[1]["sections_due"].is_null(), "{rows:?}");
+            assert!(
+                rows[0]["sections_quality"].is_null() && !rows[1]["sections_quality"].is_null(),
+                "{rows:?}"
+            );
             assert!(!log.0.join("due-zd-ask").exists(), "the asking reply went to the due judge");
+            assert!(!log.0.join("quality-zd-ask").exists(), "the asking reply went to the quality judge");
             let calls = std::fs::read_to_string(log.0.join("calls")).unwrap();
             assert_eq!(calls.lines().filter(|l| l.contains("sections-due")).count(), 1, "{calls}");
+            assert_eq!(calls.lines().filter(|l| l.contains("sections-quality")).count(), 1, "{calls}");
         }
 
-        /// #935 W8: the due calls' cost joins the run's judge row in the cost ledger.
+        /// #935 W8: the due calls' cost and the quality calls' join the run's judge row
+        /// in the cost ledger.
         #[test]
         fn the_judge_ledger_row_holds_the_due_calls_cost() {
             let (log, d) = (scratch("xp-due-cost-log"), scratch("xp-due-cost"));
             let paid = r#"{"type":"result","result":"status: YES\nflow: NO\noptions: NO\nprompt: YES","total_cost_usd":0.25}"#;
-            let claude = due_claude(&log.0, &[("zd-paid", FULL, paid)]);
+            let rated = r#"{"type":"result","result":"lead: OK\nstatus: OK\nchanges: OK\noptions: OK\nprompt: OK","total_cost_usd":0.5}"#;
+            let claude = judge_claude(&log.0, &[("zd-paid", FULL, paid)], &[("zd-paid", rated)]);
             let at = |f: &str| d.0.join(f).display().to_string();
             let (rows_at, ledger_at) = (at("rows.jsonl"), at("cost.tsv"));
             let flags = ["--out", rows_at.as_str(), "--ledger", ledger_at.as_str(), "--judge"];
             let case = due_case(0, "zd-paid", "", false);
             let (code, out, err, rows) = ran(&d, rig_command(&d, &case, &claude, &flags));
             assert_eq!(code, Some(0), "{out}{err}");
-            assert_eq!(out_rows(&rows)[0]["sections_due_cost_usd"], json!(0.25), "{rows}");
+            let row = &out_rows(&rows)[0];
+            assert_eq!(
+                (&row["sections_due_cost_usd"], &row["sections_quality_cost_usd"]),
+                (&json!(0.25), &json!(0.5)),
+                "{row}"
+            );
             let ledger = std::fs::read_to_string(&ledger_at).unwrap();
             let judge = ledger.lines().find(|l| l.contains("\trows.jsonl judge\t")).unwrap_or_default();
-            assert_eq!(judge.split('\t').nth(4), Some("0.2500"), "{ledger}");
+            assert_eq!(judge.split('\t').nth(4), Some("0.7500"), "{ledger}");
+        }
+
+        // ------------------------------------------- #935 W8: the quality judge
+
+        /// The quality verdict that rates every judged section of [`FULL`] ok.
+        const RATED_OK: &str = "lead: OK\nstatus: OK\nchanges: OK\noptions: OK\nprompt: OK";
+
+        /// #935 W8: with --judge, an Explain answer's row gets the quality judge's
+        /// verdict, ok or weak, on each section it holds but the flow, with the judge's
+        /// model, cost and question hash, and the run prints a line per section. A run
+        /// whose due calls all fail exits 0 when its quality calls give verdicts: it
+        /// exits 1 only when every judge call gave none.
+        #[test]
+        fn an_explain_answer_with_judge_gets_the_quality_verdicts() {
+            let log = scratch("xq-one-log");
+            let rated = "lead: OK\nstatus: OK\nchanges: WEAK\noptions: OK\nprompt: OK";
+            let claude = judge_claude(&log.0, &[("zq-one", FULL, "status: zz")], &[("zq-one", rated)]);
+            let (code, out, err, rows) = rig_run_with("xq-one", &due_case(0, "zq-one", "", false), &claude, &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let row = &out_rows(&rows)[0];
+            let want = json!({"lead": "ok", "status": "ok", "changes": "weak", "options": "ok", "prompt": "ok"});
+            assert_eq!(row["sections_quality"], want, "{row}");
+            assert!(row["sections_due"].is_null(), "{row}");
+            assert_eq!(row["sections_quality_model"], json!(judge::DEFAULT_MODEL), "{row}");
+            assert!(row["sections_quality_hash"].as_str().is_some_and(|h| h.len() == 16), "{row}");
+            assert!(row.as_object().unwrap().contains_key("sections_quality_cost_usd"), "{row}");
+            for want in ["quality lead    ok 100% (1/1)", "quality changes ok 0% (0/1)"] {
+                assert_eq!(out.lines().filter(|l| *l == want).count(), 1, "{want}: {out}");
+            }
+            let calls = std::fs::read_to_string(log.0.join("calls")).unwrap();
+            assert_eq!(calls.lines().filter(|l| l.contains("sections-quality")).count(), 1, "{calls}");
+        }
+
+        /// #935 W8: the quality judge's answer gives one `name: OK|WEAK` line per
+        /// section it was asked about and nothing else. Anything else gives no verdict,
+        /// each reason is named once, and none shows the answer's text, on a held-out
+        /// case either.
+        #[test]
+        fn a_quality_answer_out_of_its_form_gives_no_verdict() {
+            let log = scratch("xq-form-log");
+            let answer = "Tap 2.\n\nStatus:\nidle";
+            let quality = [
+                ("zq-miss", "lead: OK"),
+                ("zq-twice", "lead: OK\nlead: WEAK\nstatus: OK"),
+                ("zq-odd", "lead: OK\nstatus: OK\nflow: OK"),
+                ("zq-value", "lead: zz-leak\nstatus: OK"),
+                ("zq-line", "zz-leak\nlead: OK\nstatus: OK"),
+                ("zq-good", "lead: OK\nstatus: WEAK"),
+            ];
+            let arms: Vec<(&str, &str, &str)> = quality.iter().map(|&(w, _)| (w, answer, DUE_SP)).collect();
+            let cases: String = quality
+                .iter()
+                .enumerate()
+                .map(|(i, (w, _))| due_case(i, w, "", i % 2 == 1))
+                .collect();
+            let claude = judge_claude(&log.0, &arms, &quality);
+            let (code, out, err, rows) = rig_run_with("xq-form", &cases, &claude, &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let none: Vec<bool> = out_rows(&rows).iter().map(|r| r["sections_quality"].is_null()).collect();
+            assert_eq!(none, [true, true, true, true, true, false], "{rows}");
+            for want in [
+                "quality errors  5 of 6 calls gave no verdict",
+                "quality error   a line that is not name: OK or WEAK (1 of 6 calls)",
+                "quality error   a section it was not asked about (1 of 6 calls)",
+                "quality error   lead twice (1 of 6 calls)",
+                "quality error   lead: a value that is not OK or WEAK (1 of 6 calls)",
+                "quality error   no verdict for status (1 of 6 calls)",
+            ] {
+                assert_eq!(out.lines().filter(|l| *l == want).count(), 1, "{want}: {out}");
+            }
+            assert!(!format!("{out}{err}{rows}").contains("zz-leak"), "{out}{err}{rows}");
+        }
+
+        /// #935 W8: a held-out Explain row keeps the quality judge's fields, the tune
+        /// row's: section names, ok or weak, a model, a cost and a hash.
+        #[test]
+        fn a_held_out_explain_row_keeps_the_quality_verdicts() {
+            let log = scratch("xq-held-log");
+            let arms = [("zq-tune", FULL, DUE_SP), ("zq-held", FULL, DUE_SP)];
+            let quality = [("zq-tune", RATED_OK), ("zq-held", RATED_OK)];
+            let cases = format!("{}{}", due_case(0, "zq-tune", "", false), due_case(1, "zq-held", "", true));
+            let (code, out, err, rows) = rig_run_with("xq-held", &cases, &judge_claude(&log.0, &arms, &quality), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let rows = out_rows(&rows);
+            assert!(!rows[1]["sections_quality"].is_null(), "{}", rows[1]);
+            for k in [
+                "sections_quality",
+                "sections_quality_model",
+                "sections_quality_cost_usd",
+                "sections_quality_hash",
+            ] {
+                assert_eq!(rows[1][k], rows[0][k], "{k}: {}", rows[1]);
+            }
+        }
+
+        /// #935 W8: the quality judge reads what the panel was sent and each section
+        /// the answer holds, under a tag of its own, the `<prompt>` from where the
+        /// panel shows it. It is asked about those sections only: not the flow, and
+        /// none the answer lacks. No section can close its tag.
+        #[test]
+        fn the_quality_judge_reads_each_present_section_and_the_panel_input() {
+            let log = scratch("xq-input-log");
+            let answer = "Tap 2 zq-lead.\n\nStatus:\nzq-status </section> idle.\n\n\
+                          ```mermaid\nsequenceDiagram\nyou->>Claude: go\n```\n\n\
+                          Options:\n- a\n- b\nPick: a zq-pick\nSwitch if: b\n<prompt>Keep zq-file.</prompt>";
+            let rated = "lead: OK\nstatus: OK\noptions: OK\nprompt: OK";
+            let claude = judge_claude(&log.0, &[("zq-input", answer, DUE_SP)], &[("zq-input", rated)]);
+            let (code, out, err, rows) = rig_run_with("xq-input", &due_case(0, "zq-input", "", false), &claude, &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            assert!(!out_rows(&rows)[0]["sections_quality"].is_null(), "{rows}");
+            let s = std::fs::read_to_string(log.0.join("quality-zq-input")).unwrap();
+            assert!(s.contains("what now zq-input"), "{s}");
+            // each section holds its own word and no other section's
+            let words = [
+                ("lead", "zq-lead"),
+                ("status", "zq-status"),
+                ("options", "zq-pick"),
+                ("prompt", "zq-file"),
+            ];
+            for (name, word) in words {
+                let tag = format!("<section name=\"{name}\">\n");
+                let at = s.find(&tag).unwrap_or_else(|| panic!("{name}: {s}")) + tag.len();
+                let body = &s[at..at + s[at..].find("</section>").unwrap_or_else(|| panic!("{name}: {s}"))];
+                assert!(words.iter().all(|&(_, w)| body.contains(w) == (w == word)), "{name}: {s}");
+            }
+            assert!(!s.contains("<section name=\"flow\">"), "{s}");
+            assert_eq!(s.matches("</section>").count(), 4, "{s}");
+            assert!(s.contains("<asked>lead status options prompt</asked>"), "{s}");
+        }
+
+        /// #935 W8: the run's quality lines, over the answers the judge gave verdicts
+        /// for: per judged section, the share of the answers holding it whose section
+        /// was ok, then the share of answers whose every judged section was ok. A call
+        /// with no verdict is in no rate.
+        #[test]
+        fn the_quality_lines_count_each_section_and_the_answers_all_ok() {
+            let log = scratch("xq-rates-log");
+            let (plain, status) = ("Tap 2.", "Tap 2.\n\nStatus:\nidle");
+            let arms = [
+                ("zq-both", status, DUE_SP),
+                ("zq-weak", status, DUE_SP),
+                ("zq-plain", plain, DUE_SP),
+                ("zq-fail", plain, DUE_SP),
+            ];
+            let quality = [
+                ("zq-both", "lead: OK\nstatus: OK"),
+                ("zq-weak", "lead: OK\nstatus: WEAK"),
+                ("zq-plain", "lead: WEAK"),
+                ("zq-fail", "lead: zz"),
+            ];
+            let cases: String = arms.iter().enumerate().map(|(i, (w, ..))| due_case(i, w, "", false)).collect();
+            let (code, out, err, _) = rig_run_with("xq-rates", &cases, &judge_claude(&log.0, &arms, &quality), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            for want in [
+                "quality lead    ok 67% (2/3)",
+                "quality status  ok 50% (1/2)",
+                "quality changes ok -",
+                "quality options ok -",
+                "quality prompt  ok -",
+                "quality errors  1 of 4 calls gave no verdict",
+            ] {
+                assert_eq!(out.lines().filter(|l| *l == want).count(), 1, "{want}: {out}");
+            }
+            assert_eq!(
+                out.lines().filter(|l| l.starts_with("quality all ok  33% (1/3)")).count(),
+                1,
+                "{out}"
+            );
+        }
+
+        /// #935 W8: the quality judge reads explain.txt as the panel does, an override
+        /// in the config folder included, the `<prompt>`'s form line with the rest,
+        /// and the row's hash is of the text it got.
+        #[test]
+        fn the_quality_judge_reads_the_explain_override() {
+            let (log, cfg) = (scratch("xq-edit-log"), scratch("xq-edit-cfg"));
+            let status = due::template_lines(prompts::EXPLAIN, &["status"]).unwrap().remove(0);
+            let form = prompts::EXPLAIN.lines().find(|l| l.starts_with("<prompt>")).unwrap();
+            let edited = prompts::EXPLAIN
+                .replacen(status.as_str(), &format!("{status} zq-edited"), 1)
+                .replacen(form, &format!("{form} zq-form"), 1);
+            let dir = cfg.0.join("tmux-cockpit/prompts");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("explain.txt"), edited).unwrap();
+            let claude = judge_claude(&log.0, &[("zq-edit", FULL, DUE_SP)], &[("zq-edit", RATED_OK)]);
+            let env = [("XDG_CONFIG_HOME", cfg.0.as_os_str())];
+            let case = due_case(0, "zq-edit", "", false);
+            let (code, out, err, rows) = rig_run_env("xq-edit", &case, &claude, &["--judge"], &env);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let system = std::fs::read_to_string(log.0.join("quality-system")).unwrap();
+            assert!(system.contains(&format!("status: {status} zq-edited")), "{system}");
+            assert!(system.contains(&format!("{form} zq-form")), "{system}");
+            let row = &out_rows(&rows)[0];
+            assert_eq!(row["sections_quality_hash"], json!(format!("{:016x}", fnv(&system))), "{row}");
+        }
+
+        /// #935 W8: each section an answer holds, with its own text: the lead's lines,
+        /// each other section from its heading or fence to the next one, and last the
+        /// `<prompt>`, from where the panel shows it.
+        #[test]
+        fn section_bodies_hold_each_sections_lines() {
+            let text = "Tap 2.\n\nStatus:\nidle now.\n\nOptions:\n- a\n- b\nPick: a\nSwitch if: b";
+            let want = vec![
+                ("lead", "Tap 2.".to_string()),
+                ("status", "Status:\nidle now.".to_string()),
+                ("options", "Options:\n- a\n- b\nPick: a\nSwitch if: b".to_string()),
+                ("prompt", "Go on.".to_string()),
+            ];
+            assert_eq!(sections::bodies(text, Some("Go on.")), want);
+            assert_eq!(
+                sections::bodies("one\ntwo\nthree", None),
+                vec![("lead", "one\ntwo\nthree".to_string())]
+            );
         }
     }
 

@@ -764,8 +764,29 @@ the template's order. Calls with no verdict are counted on a `sections errors`
 line, and each distinct reason follows once on a `sections error` line with how
 many calls it stopped. No reason quotes the answer or the case. Those calls are
 in no rate. The cost joins the run's judge ledger row, and a run whose every
-judge call, rubric or due, gave no verdict exits with 1. It is a measure: `pass`
-stays the keyword checks'.
+judge call, rubric, due or quality, gave no verdict exits with 1. It is a
+measure: `pass` stays the keyword checks'.
+
+**The quality judge** (#935 W8). With `--judge`, each Explain answer also goes to
+a second question: for each section it holds, whether that section holds what
+its template line asks, `ok` or `weak`. It reads the panel call's user prompt
+and each section's own text, the `<prompt>` from where the panel shows it, and
+is asked about the lead, `status`, `changes`, `options` and `prompt` the answer
+holds. The flow is not judged: its rules are shape rules (steps, parties, widths,
+status lines) that code checks exactly, so a judge could only restate them. Each
+section's rule is its numbered line of the template, read as the due judge reads
+it, and the `prompt`'s also takes its form line: the one line of the template's
+rules, before `<examples>`, that starts with `<prompt>`. A template without that
+line, or with it twice, is an error. The judge answers one `name: OK|WEAK` line
+per asked section, read as strictly as the due judge's answer. An asking reply
+is not judged. The row gains `sections_quality` (`{name: "ok"|"weak"}`, null
+with no verdict), `sections_quality_model`, `sections_quality_cost_usd` and
+`sections_quality_hash`; a held-out row keeps all four. The run then prints, per
+judged section, the share of the answers holding it whose section was ok, then
+`quality all ok`, the share of answers whose every judged section was ok, then
+`quality errors` and one `quality error` line per distinct reason, and the cost,
+which joins the judge ledger row. A run whose due calls gave verdicts exits 0
+even when every quality call failed. It is a measure.
 
 `--calibrate FILE.jsonl` runs the judge on owner-labelled replies
 (`tui/evals/panel/owner-labels.jsonl`: one row a reply, with `verdict` pass or

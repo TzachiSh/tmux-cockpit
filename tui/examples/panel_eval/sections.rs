@@ -71,6 +71,18 @@ fn lead_lines(lines: &[&str], s: &Scan) -> Option<Vec<usize>> {
     (n > 0 && (s.at.is_empty() || n <= LEAD_LINES)).then_some(lead)
 }
 
+/// The lead's lines of `lines`, scanned as `s` ([`lead_lines`]), joined by newlines.
+fn lead_text(lines: &[&str], s: &Scan) -> Option<String> {
+    let lead = lead_lines(lines, s)?;
+    Some(lead.iter().map(|&i| lines[i]).collect::<Vec<_>>().join("\n"))
+}
+
+/// Where section `k` of `s` ends in `lines`: at the next section's start, or at the
+/// end of the answer.
+fn end(lines: &[&str], s: &Scan, k: usize) -> usize {
+    s.at.get(k + 1).map_or(lines.len(), |&(i, _)| i)
+}
+
 /// The sections `answer` holds, in reply order, by their [`NAMES`], the lead as
 /// [`lead_lines`] finds it. `ready` is whether a `<prompt>` came back. The panel
 /// shows it apart wherever it was written
@@ -93,11 +105,22 @@ pub fn found(answer: &str, ready: bool) -> Vec<&'static str> {
 /// empty when the answer has no lead.
 pub fn lead(answer: &str) -> String {
     let lines: Vec<&str> = answer.lines().collect();
+    lead_text(&lines, &scan(&lines)).unwrap_or_default()
+}
+
+/// Each section `answer` holds, in [`found`]'s order, with its own text: the lead's
+/// lines ([`lead`]), each other section from its heading or fence to the next
+/// section, and last the `<prompt>`, which the panel takes out of the answer
+/// (`ready`).
+pub fn bodies(answer: &str, ready: Option<&str>) -> Vec<(&'static str, String)> {
+    let lines: Vec<&str> = answer.lines().collect();
     let s = scan(&lines);
-    let Some(lead) = lead_lines(&lines, &s) else {
-        return String::new();
-    };
-    lead.iter().map(|&i| lines[i]).collect::<Vec<_>>().join("\n")
+    let mut out: Vec<(&'static str, String)> = lead_text(&lines, &s).map(|t| ("lead", t)).into_iter().collect();
+    for (k, &(i, name)) in s.at.iter().enumerate() {
+        out.push((name, lines[i..end(&lines, &s, k)].join("\n").trim_end().to_string()));
+    }
+    out.extend(ready.map(|r| ("prompt", r.to_string())));
+    out
 }
 
 /// Whether `found` comes in the template's order, each section once.
@@ -113,8 +136,11 @@ pub fn options_shape(answer: &str) -> Option<bool> {
     let lines: Vec<&str> = answer.lines().collect();
     let s = scan(&lines);
     let k = s.at.iter().position(|&(_, n)| n == "options")?;
-    let end = s.at.get(k + 1).map_or(lines.len(), |&(i, _)| i);
-    let body: Vec<&str> = lines[s.at[k].0 + 1..end].iter().copied().filter(|l| !l.trim().is_empty()).collect();
+    let body: Vec<&str> = lines[s.at[k].0 + 1..end(&lines, &s, k)]
+        .iter()
+        .copied()
+        .filter(|l| !l.trim().is_empty())
+        .collect();
     let dashes = body.iter().take_while(|l| l.trim_start().starts_with("- ")).count();
     let pick = body.get(dashes).is_some_and(|l| label(l).starts_with("Pick:"));
     let switch = body.iter().skip(dashes + 1).any(|l| label(l).starts_with("Switch if:"));
