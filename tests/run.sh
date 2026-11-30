@@ -5168,6 +5168,7 @@ case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
   new-session)    printf 'NEW %s\n' "$*" >> "$TM_LOG" ;;
   kill-session)   printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
+  set-option)     printf 'SET %s\n' "$*" >> "$TM_LOG" ;;
   attach-session|switch-client) printf 'ATTACH %s\n' "$*" >> "$TM_LOG" ;;
 esac
 exit 0
@@ -5186,6 +5187,8 @@ case "$1 $2" in
       refused) printf 'cockpit-tui: layout: no save named x\n' >&2; exit 1 ;;
       badact) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed\n'
               printf 'switch alpha\n' > "$COCKPIT_ACTION"; exit 0 ;;
+      hash) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed #[x]\n'
+            printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 0 ;;
     esac ;;
 esac
 exit 0
@@ -5216,7 +5219,8 @@ is "tm -r with no server: placeholder, restore, placeholder gone, attach with th
    "NEW new-session -d -s _restore# -c $TMR
 TUI layout restore latest action=set claudecode=unset
 KILL =_restore#
-ATTACH attach-session -d -t \$7 ; display-message -d 0 restored 2 of 3 panes, 0 already there or running, 1 failed" \
+SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
+ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
    "$(sed 's/_restore[0-9]*/_restore#/' "$TMR/log")"
 case "$out" in
     *'s:0.0  restored: shell in /a'*'the session to attach to is "s#1"'*) ok "and the report is printed first" ;;
@@ -5225,7 +5229,8 @@ esac
 out=$(TM_SERVER=1 tmr -r latest)
 is "tm -r into a running server starts no placeholder" \
    "TUI layout restore latest action=set claudecode=unset
-ATTACH attach-session -d -t \$7 ; display-message -d 0 restored 2 of 3 panes, 0 already there or running, 1 failed" \
+SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
+ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
    "$(cat "$TMR/log")"
 out=$(CT_MODE=none tmr -r latest); rc=$?
 is "a restore that left no session of the save says so, exits its code and attaches nothing" \
@@ -5241,6 +5246,12 @@ case "$rc|$out" in
     *) bad "an action line that is not switch \$N is refused" "1 and the refusal" "$rc|$out" ;;
 esac
 is "and attaches nothing" "" "$(grep '^ATTACH' "$TMR/log")"
+# The line waits in an option for a fixed format to show, each # doubled as dmsg sends it, so
+# the draw shows it as written.
+CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
+is "a # in the line after attach is doubled, as dmsg sends it" \
+   "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x]" \
+   "$(grep '^SET' "$TMR/log")"
 
 # The offer: only to a person at a terminal, by the save's name; ↵ restores it, n goes on to
 # the name prompt. Without a terminal there is no offer, and a name piped in still names it.
@@ -5258,7 +5269,7 @@ if script -qec true /dev/null </dev/null >/dev/null 2>&1; then
     }
     out=$(tmo '\n')
     case "$out" in
-        *'Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh))? [Y/n]'*)
+        *'Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)) [Y/n]'*)
             ok "with no session, tm offers the newest save by name" ;;
         *) bad "with no session, tm offers the newest save by name" "the offer" "$out" ;;
     esac

@@ -129,11 +129,11 @@ restore() {  # restore NAME
 # task 4): ↵ or y restores it, and any other answer goes on to the name prompt. A refused list
 # says why on stderr and offers nothing.
 offer() {
-  local name trigger age what yn
+  local name age what yn
   [ -t 0 ] && load_tui || return 0
-  IFS=$'\t' read -r name trigger age what < <("$COCKPIT_TUI_BIN" layout list) || return 0
+  IFS=$'\t' read -r name _ age what < <("$COCKPIT_TUI_BIN" layout list) || return 0
   [ -n "$name" ] || return 0
-  read -r -p "Restore $name ($age ago: $what)? [Y/n] " yn || return 0
+  read -r -p "Restore $name ($age ago: $what) [Y/n] " yn || return 0
   case $yn in ''|y|Y) restore "$name"; exit ;; esac
 }
 
@@ -173,8 +173,15 @@ sid_of() {  # sid_of NAME -- that session's id, empty when there is none
 
 enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is there
   local -a say=()
-  # display-message reads its text as a format: fesc keeps a # as it is.
-  [ -z "${2:-}" ] || say=(';' display-message ${TM_CLIENT:+-c "$TM_CLIENT"} -d 0 "$(fesc "$2")")
+  # Chained after the attach, so not through dmsg. As the load hint does (#1216), the line
+  # waits in an option with each # doubled, as dmsg sends it, and a fixed format shows it:
+  # no shell variable sits on a display-message line (#1096).
+  if [ -n "${2:-}" ]; then
+    tmux set-option -g @cockpit_attach_line "${2//#/##}"
+    say=(';' display-message)
+    [ -z "${TM_CLIENT:-}" ] || say+=(-c "$TM_CLIENT")
+    say+=(-d 0 '#{@cockpit_attach_line}' ';' set-option -gu @cockpit_attach_line)
+  fi
   if in_client; then
     # -c: the client that pressed prefix+s, not another device on the same session.
     tmux switch-client ${TM_CLIENT:+-c "$TM_CLIENT"} -t "$1" "${say[@]}"

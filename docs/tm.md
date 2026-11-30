@@ -71,7 +71,7 @@ with the binary's line. With no tmux server, `tm` starts one with a placeholder 
 **With no session running**, plain `tm` at a terminal offers the newest save by name:
 
 ```
-Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh))? [Y/n]
+Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)) [Y/n]
 ```
 
 `↵` or `y` restores it as `tm -r` does; any other answer goes on to the name prompt. Without
