@@ -102,7 +102,9 @@ tmux-cockpit: tm -r 1795951160000-manual.json restores the layout from before th
 The line names the save, not `latest`: a later save does not hide it, and pruning keeps it.
 `tm` sets `@cockpit_restore_decided` once it has restored or its offer was declined, and the
 client it attaches is then not shown the line. A refused `layout pinned` shows the binary's
-line in its place. A `cockpit-tui` without `layout pinned` (0.8.0) shows none.
+line in its place. So does a save from before the start that cannot be read, such as one 0.8.0
+wrote in schema 1: `tm -r` would refuse it too. A `cockpit-tui` without `layout pinned` (0.8.0,
+or a build from before it) shows none; `tm -r` names `make tui` when it is used.
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so

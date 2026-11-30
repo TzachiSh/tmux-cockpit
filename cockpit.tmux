@@ -440,8 +440,11 @@ lh_clients=$(tmux list-clients 2>/dev/null)
 # offer. So with the binary sound and no client on a session yet, the hint names the save
 # `layout pinned` answers, and tm -r. Its one-shot shows it only while @cockpit_restore_decided
 # is unset: tm sets that once it has restored or its offer was declined, and the client it
-# attaches is not told again. A binary without the verb exits 2, with its usage: 0.8.0, which
-# cannot restore either, so it gets no line.
+# attaches is not told again. On the paths that skip the offer, the first client being shown
+# this line is the restore decision. Nothing reads that before #1691 task 6's saves, so the
+# option is not set there yet. A binary without the verb exits 2, with its usage: 0.8.0, or a
+# build from before the verb. It gets no line, the owner's call on #1785: tm -r says make tui
+# when it is used.
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
     lh_pin=$("$COCKPIT_TUI_BIN" layout pinned 2>&1)
     case $? in

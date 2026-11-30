@@ -1,4 +1,4 @@
-//! `cockpit-tui layout save|list|plan|restore` (#1691): the tmux layout as one JSON file per
+//! `cockpit-tui layout save|list|pinned|plan|restore` (#1691): the tmux layout as one JSON file per
 //! save, under `$XDG_STATE_HOME/tmux-cockpit/layouts`. A save keeps each session's windows and
 //! their layout, and each pane's folder, name and what it runs when that is Claude Code (its
 //! session id and account) or ssh (its argv); `plan` previews a restore of one, and `restore`
@@ -403,10 +403,10 @@ fn save(w: &dyn World) -> Result<String, String> {
 /// not push out the last save of the one that crashed. How many it removed.
 fn prune(dir: &Path, keep: usize, start: u64) -> Result<usize, String> {
     let names = saves(dir)?;
-    let pinned = pinned(&names, start);
+    let pinned = pinned(&names, start).map(|(name, ..)| name);
     let old = names.len().saturating_sub(keep);
     let mut removed = 0;
-    for name in names[..old].iter().filter(|n| Some(*n) != pinned) {
+    for name in names[..old].iter().filter(|n| Some(n.as_str()) != pinned) {
         let path = dir.join(name);
         std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", shown(&path)))?;
         removed += 1;
@@ -415,9 +415,13 @@ fn prune(dir: &Path, keep: usize, start: u64) -> Result<usize, String> {
 }
 
 /// The save a prune never removes: the newest made before the server started at `start`
-/// (seconds). After a crash, it is the last save of the server that crashed.
-fn pinned(names: &[String], start: u64) -> Option<&String> {
-    names.iter().rev().find(|n| save_name(n).is_some_and(|(ms, _)| ms / 1000 < start))
+/// (seconds), with its time (ms) and trigger. After a crash, it is the last save of the server
+/// that crashed.
+fn pinned(names: &[String], start: u64) -> Option<(&str, u64, &str)> {
+    names.iter().rev().find_map(|n| {
+        let (ms, trigger) = save_name(n)?;
+        (ms / 1000 < start).then_some((n.as_str(), ms, trigger))
+    })
 }
 
 /// One line per save, newest first: its name, trigger, age and what it holds. Nothing when
@@ -429,11 +433,21 @@ fn list(w: &dyn World) -> Result<String, String> {
     }
     let _held = lock(&dir, libc::LOCK_SH)?;
     let now = now_ms(w)?;
-    Ok(saves(&dir)?.iter().rev().filter_map(|name| list_line(&dir, name, now)).collect())
+    let mut out = String::new();
+    for name in saves(&dir)?.iter().rev() {
+        let Some((ms, trigger)) = save_name(name) else { continue };
+        let what = match read_save(&dir.join(name)) {
+            Ok(v) => summary(&v["sessions"]),
+            Err(why) => format!("cannot be read: {why}"),
+        };
+        out.push_str(&list_line(name, ms, trigger, &what, now));
+    }
+    Ok(out)
 }
 
 /// `layout pinned`: list's line for the save a prune keeps ([`pinned`]), which tmux-cockpit's
-/// first-start line names. Nothing when there is none.
+/// first-start line names. Nothing when there is none. Refused when it cannot be read, as a
+/// restore of it would be: 0.8.0 wrote schema 1 under the same names.
 fn pinned_line(w: &dyn World) -> Result<String, String> {
     let dir = dir(w)?;
     if !present_dir(&dir, euid())? {
@@ -443,19 +457,19 @@ fn pinned_line(w: &dyn World) -> Result<String, String> {
     let _held = lock(&dir, libc::LOCK_SH)?;
     let now = now_ms(w)?;
     let names = saves(&dir)?;
-    Ok(pinned(&names, start)
-        .and_then(|name| list_line(&dir, name, now))
-        .unwrap_or_default())
+    let Some((name, ms, trigger)) = pinned(&names, start) else {
+        return Ok(String::new());
+    };
+    match read_save(&dir.join(name)) {
+        Ok(save) => Ok(list_line(name, ms, trigger, &summary(&save["sessions"]), now)),
+        Err(why) => Err(format!("the save from before this server started, {name}, cannot be read: {why}")),
+    }
 }
 
-/// The line `list` prints for save `name` at `now` (ms); none for a name that is no save's.
-fn list_line(dir: &Path, name: &str, now: u64) -> Option<String> {
-    let (ms, trigger) = save_name(name)?;
-    let what = match read_save(&dir.join(name)) {
-        Ok(v) => summary(&v["sessions"]),
-        Err(why) => format!("cannot be read: {why}"),
-    };
-    Some(format!("{name}\t{trigger}\t{}\t{what}\n", age(now.saturating_sub(ms) / 1000)))
+/// The line `list` prints for save `name`, made at `ms` by `trigger` and holding `what`, at
+/// `now` (ms).
+fn list_line(name: &str, ms: u64, trigger: &str, what: &str, now: u64) -> String {
+    format!("{name}\t{trigger}\t{}\t{what}\n", age(now.saturating_sub(ms) / 1000))
 }
 
 /// `42s`, `5m`, `3h`, `2d`: the largest unit.
@@ -770,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_takes_save_list_plan_and_restore_and_nothing_else() {
+    fn parse_takes_save_list_pinned_plan_and_restore_and_nothing_else() {
         let p = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(p(&["plan", "latest"]), Ok(Cmd::Plan("latest".into())));
         assert_eq!(p(&["plan"]), Err(Fail::Usage));
@@ -1034,6 +1048,15 @@ mod tests {
         let list = go(&w, &["list"]).unwrap();
         let line = list.lines().find(|l| l.starts_with("1795950900000-manual.json\t")).unwrap();
         assert_eq!(go(&w, &["pinned"]).unwrap(), format!("{line}\n"));
+        // 0.8.0 wrote schema 1 under the same names: a pinned save no restore can read is
+        // refused by name, never offered
+        let old = w.dir().join("1795950950000-manual.json");
+        std::fs::write(&old, "{\"schema_version\":1,\"sessions\":[]}").unwrap();
+        let why = format!(
+            "the save from before this server started, 1795950950000-manual.json, cannot be read: {}",
+            read_save(&old).unwrap_err()
+        );
+        assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused(why)));
         *w.server.borrow_mut() = None;
         assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused("tmux is not reachable".into())));
     }
