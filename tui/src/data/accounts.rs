@@ -10,20 +10,21 @@ thread_local! {
     static LISTED: Vec<(String, PathBuf)> = listed();
 }
 
-/// [`read`], with a value [`parse`] refuses listing no account, and the log saying why.
+/// [`read`], with an option it cannot read or a value it refuses listing no account, and the log
+/// saying why.
 fn listed() -> Vec<(String, PathBuf)> {
     read().unwrap_or_else(|e| {
-        super::log(&format!("@cockpit_accounts refused: {e}"));
+        super::log(&e);
         vec![]
     })
 }
 
-/// The option off the server, parsed: the accounts, or why [`parse`] refused them.
-/// `cockpit-tui accounts` says the why itself (#1603).
+/// The option off the server, parsed: the accounts, or why not: a tmux that cannot answer, or a
+/// value [`parse`] refuses. `cockpit-tui accounts` says the why itself (#1603).
 pub(crate) fn read() -> Result<Vec<(String, PathBuf)>, String> {
-    let v = super::tmux(&["show-option", "-gqv", "@cockpit_accounts"]).unwrap_or_default();
+    let v = super::tmux(&["show-option", "-gqv", "@cockpit_accounts"]).ok_or("@cockpit_accounts could not be read")?;
     let home = std::env::var("HOME").unwrap_or_default();
-    parse(v.trim(), Path::new(&home))
+    parse(v.trim(), Path::new(&home)).map_err(|e| format!("@cockpit_accounts refused: {e}"))
 }
 
 /// `p1=~/.claude p2=/srv/c2`, split on whitespace. A name is ASCII letters, digits, `-` and `_`,
@@ -101,16 +102,16 @@ pub const GRACE: u64 = 60;
 const READ_MAX: u64 = 256;
 
 /// #1603: the newest reading kept for `name` under `root`, the state folder's `tmux-cockpit/`,
-/// without its newline. `None` with no file.
-pub fn reading(root: &Path, name: &str) -> Option<String> {
+/// without its newline: `None` with no file, and why for a file that cannot be read.
+pub fn reading(root: &Path, name: &str) -> Result<Option<String>, String> {
     use std::io::Read;
+    let path = root.join(DIR).join(name);
     let mut s = String::new();
-    std::fs::File::open(root.join(DIR).join(name))
-        .ok()?
-        .take(READ_MAX)
-        .read_to_string(&mut s)
-        .ok()?;
-    Some(s.trim_end_matches('\n').to_string())
+    match std::fs::File::open(&path).and_then(|f| f.take(READ_MAX).read_to_string(&mut s)) {
+        Ok(_) => Ok(Some(s.trim_end_matches('\n').to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
 }
 
 /// #1603: how long the account whose newest reading is `reading` stays closed at `now`, in
@@ -130,7 +131,7 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{closed_for, parse};
+    use super::{DIR, closed_for, parse, reading};
     use std::path::{Path, PathBuf};
 
     /// A home with `.claude`, `.claude-2` and a link `c2` to the second, removed on drop.
@@ -196,6 +197,17 @@ mod tests {
         assert_eq!(closed_for(&at(100, T - 30), T), Some(30), "inside the grace");
         assert_eq!(closed_for(&at(100, T - 60), T), None, "the grace is over");
         assert_eq!(closed_for(&at(99, T + 600), T), None, "99% is open");
+    }
+
+    #[test]
+    fn a_reading_is_read_whole_and_a_failed_read_says_why() {
+        let h = home("reading");
+        std::fs::create_dir_all(h.0.join(DIR).join("dir")).unwrap();
+        std::fs::write(h.0.join(DIR).join("p1"), "1_2_3_-_-\n").unwrap();
+        assert_eq!(reading(&h.0, "p1"), Ok(Some("1_2_3_-_-".to_string())));
+        assert_eq!(reading(&h.0, "p2"), Ok(None), "no file");
+        let e = reading(&h.0, "dir").unwrap_err();
+        assert!(e.contains("accounts/dir: "), "{e}");
     }
 
     #[test]

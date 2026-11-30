@@ -143,7 +143,8 @@ fn refuse(why: &str) -> Exit {
 /// A verb at the edge: stdin, the environment and the clock read, the writes planned, then
 /// made in the hook's folders. No state folder, or a clock before 1970, writes nothing.
 /// `acct-note` also asks tmux for the pane's account, by the board's rule
-/// ([`crate::data::account_at`]).
+/// ([`crate::data::account_at`]), and then reads that account's file: one it cannot read is
+/// written over. The state folder before it is two variables read, no file.
 fn edge(c: Call) {
     let payload = input::read(std::io::stdin(), input::WAIT, input::MAX);
     let Some(root) = env::read().root() else {
@@ -154,7 +155,12 @@ fn edge(c: Call) {
     };
     let ops = match c {
         Call::Sub(v) => plan::plan(v, &payload, now.as_secs()),
-        Call::AcctNote => plan::note(&payload, now.as_secs(), &crate::data::account_at).into_iter().collect(),
+        Call::AcctNote => {
+            let kept = |n: &str| crate::data::accounts::reading(&root, n).ok().flatten();
+            plan::note(&payload, now.as_secs(), &crate::data::account_at, &kept)
+                .into_iter()
+                .collect()
+        }
     };
     apply::apply(&root, &ops);
 }

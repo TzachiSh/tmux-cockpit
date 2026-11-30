@@ -275,8 +275,9 @@ fn publishes(list: &str, to: &str) -> bool {
     list.split('\n').filter_map(sid_hex).any(|s| s == to)
 }
 
-/// `tmux-cockpit` in the state folder, by the one XDG rule ([`xdg_dir`], #1508).
-fn state_root(state: Option<&str>, home: Option<&str>) -> Result<PathBuf, String> {
+/// `tmux-cockpit` in the state folder, by the one XDG rule ([`xdg_dir`], #1508). `cockpit-tui
+/// accounts` reads its accounts' readings there (#1603).
+pub(crate) fn state_root(state: Option<&str>, home: Option<&str>) -> Result<PathBuf, String> {
     let base = xdg_dir(state, home, ".local/state");
     base.map(|b| b.join("tmux-cockpit"))
         .ok_or_else(|| "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path".to_string())
