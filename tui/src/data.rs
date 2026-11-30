@@ -3,7 +3,7 @@
 pub mod agentid;
 pub mod agents;
 // the owner's accounts, @cockpit_accounts (#1601)
-mod accounts;
+pub(crate) mod accounts;
 pub mod fleet;
 // the board's transcript fold (#492)
 mod activein;
@@ -309,6 +309,11 @@ pub struct Lines {
     pub week: Option<u8>,
 }
 
+impl Lines {
+    /// No line on either window: a reading read outside the board (#1603).
+    pub const NONE: Lines = Lines { five: None, week: None };
+}
+
 /// #1600: the allowance Claude Code passed to the status line, at the fetch: how long ago
 /// the shim read it, counted from the minute it stamped, each window still open, and whether
 /// the weekly one runs ahead of its pace (#1602).
@@ -324,26 +329,19 @@ impl Allowance {
     /// `@panestate_rl` as scripts/agent-context writes it,
     /// `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>` in epoch seconds, read at `now`, each
     /// window held against its line in `lines` (#1602).
-    /// `-_-` is the one spelling of a window the payload lacked. Any other window not of
-    /// that shape (a share over 100, a number not plain digits) makes the whole value
-    /// `None`. A window whose reset is past, or more than [`RESET_MAX`] away, is left out,
-    /// and a value with no window left is `None`.
+    /// `None` for a value of another shape ([`reading_fields`]). A window whose reset is past,
+    /// or more than [`RESET_MAX`] away, is left out, and a value with no window left is `None`.
     pub fn parse(s: &str, now: u64, lines: Lines) -> Option<Self> {
-        let num = |x: &str| if agents::all_digits(x) { x.parse::<u64>().ok() } else { None };
-        // Some(None): no such window, or none open now; None: not the shim's shape
-        let window = |u: &str, r: &str, line: Option<u8>| {
-            if (u, r) == ("-", "-") {
-                return Some(None);
-            }
-            let used = u8::try_from(num(u)?).ok().filter(|&n| n <= 100)?;
-            let left = num(r)?.saturating_sub(now);
+        let (at, [w5, w7]) = reading_fields(s)?;
+        // None: no such window, or none open now
+        let window = |w: Option<(u8, u64)>, line: Option<u8>| {
+            let (used, reset) = w?;
+            let left = reset.saturating_sub(now);
             let warn = line.is_some_and(|l| 100 - used <= l);
-            Some((1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn }))
+            (1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn })
         };
-        let f: Vec<&str> = s.split('_').collect();
-        let [at, u5, r5, u7, r7] = f[..] else { return None };
-        let age = now.saturating_sub(num(at)?);
-        let (five, week) = (window(u5, r5, lines.five)?, window(u7, r7, lines.week)?);
+        let age = now.saturating_sub(at);
+        let (five, week) = (window(w5, lines.five), window(w7, lines.week));
         let a = Allowance {
             age,
             five,
@@ -352,6 +350,28 @@ impl Allowance {
         };
         (a.five.is_some() || a.week.is_some()).then_some(a)
     }
+}
+
+/// #1603: a reading's fields: the minute it was read, then the 5-hour and the weekly window, each
+/// its used share and its reset, or `None` ([`reading_fields`]).
+pub(crate) type Fields = (u64, [Option<(u8, u64)>; 2]);
+
+/// #1603: the fields of `@panestate_rl` as scripts/agent-context writes them, for
+/// [`Allowance::parse`] and for an account's kept reading: the minute it was read, then each
+/// window's used share and reset in epoch seconds, `None` for `-_-`, the one spelling of a window
+/// the payload lacked. `None` for a value of another shape: another count of fields, a share over
+/// 100, a number not plain digits.
+pub(crate) fn reading_fields(s: &str) -> Option<Fields> {
+    let num = |x: &str| if agents::all_digits(x) { x.parse::<u64>().ok() } else { None };
+    let window = |u: &str, r: &str| -> Option<Option<(u8, u64)>> {
+        if (u, r) == ("-", "-") {
+            return Some(None);
+        }
+        Some(Some((u8::try_from(num(u)?).ok().filter(|&n| n <= 100)?, num(r)?)))
+    };
+    let f: Vec<&str> = s.split('_').collect();
+    let [at, u5, r5, u7, r7] = f[..] else { return None };
+    Some((num(at)?, [window(u5, r5)?, window(u7, r7)?]))
 }
 
 /// #1602, claude-swap's pace rule (`src/claude_swap/pace.py`): a weekly window runs ahead when
@@ -387,8 +407,8 @@ fn line_option(name: &str, default: u8) -> Option<u8> {
 }
 
 thread_local! {
-    /// #1602: `@cockpit_warn_5h`, 10 unset, and `@cockpit_warn_7d`, 3 unset, read once per thread
-    /// as `@cockpit_agents_glob` is, at the first reading the fetch parses.
+    /// #1602: `@cockpit_warn_5h`, 10 unset, and `@cockpit_warn_7d`, 3 unset, read once per thread,
+    /// at the first reading the fetch parses.
     static LINES: Lines = Lines {
         five: line_option("@cockpit_warn_5h", 10),
         week: line_option("@cockpit_warn_7d", 3),
@@ -1070,13 +1090,46 @@ pub fn panes_named(name: &str) -> Option<Vec<String>> {
 }
 
 thread_local! {
-    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy.
-    /// Empty (plugin not loaded) leaves @panestate as the only test.
-    static AGENT_GLOB: String = tmux(&["show-option", "-gqv", "@cockpit_agents_glob"]).unwrap_or_default().trim().to_string();
+    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy, kept once a
+    /// read answered. Empty (plugin not loaded) leaves @panestate as the only test.
+    static AGENT_GLOB: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// whether a failed read of it was logged: a tmux that stays away logs one line, not one
+    /// per row
+    static GLOB_UNREAD_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The agent list, handed to `look`: read once per thread; `None` while tmux does not answer
+/// the read, which keeps nothing, so the next call reads again. A read that failed is no empty
+/// list: a board started while tmux did not answer would name no agent by its command for its
+/// whole run. The first failure is logged.
+fn with_agent_glob<T>(look: impl FnOnce(Option<&str>) -> T) -> T {
+    AGENT_GLOB.with(|g| {
+        if g.borrow().is_none() {
+            match tmux(&["show-option", "-gqv", "@cockpit_agents_glob"]) {
+                Some(read) => *g.borrow_mut() = Some(read.trim().to_string()),
+                None if !GLOB_UNREAD_LOGGED.replace(true) => log("@cockpit_agents_glob could not be read"),
+                None => {}
+            }
+        }
+        look(g.borrow().as_deref())
+    })
+}
+
+/// Whether the agent list names any command; `None` while its read has not answered.
+fn agents_listed() -> Option<bool> {
+    with_agent_glob(|g| g.map(|g| !g.is_empty()))
+}
+
+/// The agent list read, for a caller that must refuse without it: while the list is unread,
+/// [`agentish`] names no command an agent's. The layout save's and `cockpit-tui resume`'s.
+pub(crate) fn agents_read() -> Result<(), &'static str> {
+    agents_listed()
+        .map(drop)
+        .ok_or("tmux did not answer the read of the agent list, @cockpit_agents_glob")
 }
 
 fn is_agent_cmd(cmd: &str) -> bool {
-    AGENT_GLOB.with(|g| glob_has(g, cmd))
+    with_agent_glob(|g| g.is_some_and(|g| glob_has(g, cmd)))
 }
 
 /// Whether `cmd` is an entry of `glob`, a `|a|b|` list, in any case (#508). For a `cmd`
@@ -1096,7 +1149,7 @@ pub fn ended(raw: &str, live: bool, glob_known: bool) -> bool {
     !raw.is_empty() && !live && glob_known
 }
 
-const SEP: char = '\u{1f}';
+pub(crate) const SEP: char = '\u{1f}';
 
 /// Split on `\037`, not tab: a tab in a cwd shifts every later field. tmux never
 /// escapes format output, so free-form fields strip NL, TAB and US in-format;
@@ -1138,6 +1191,13 @@ const FIELDS: &str = concat!(
     // so no reader of 14 to 21 moves.
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg}}}}",
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg_unseen}}}}",
+    // #1691: 24 the pane's index in its window, 25 its window's layout, and 26, 1 when the
+    // folder (8) holds a \n, \t or \037, which field 8 turns into spaces, for a layout save. A
+    // glob, not `m/r`, which compiles its regex again on every row (cockpit.tmux). Last, so no
+    // reader of 14 to 23 moves.
+    "\u{1f}#{pane_index}",
+    "\u{1f}#{window_layout}",
+    "\u{1f}#{m:*[\n\t\u{1f}]*,#{pane_current_path}}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1268,6 +1328,10 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     // A pane carrying @panestate counts whatever it runs: the hooks are the
     // source of truth, and a wrapper hides `claude` behind its own argv0.
     let raw = unsentinel(f[4]);
+    // The list once for the row. While it is unread the row keeps no tree verdict and is not
+    // ended, so a read that answers mid-row cannot pair a tree walked with no list with an
+    // `ended` judged with one.
+    let listed = agents_listed();
     // The name is a fast path that skips the `ps` fork; the tree decides.
     let by_cmd = agentish(f[3]);
     let mut in_tree = || lineage(f[9], procs_t).iter().any(|(_, c)| agentish(c));
@@ -1276,7 +1340,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         && if raw.is_empty() {
             in_tree()
         } else {
-            want_ended && tree_cached((f[0], f[9], f[3]), in_tree)
+            want_ended && listed.is_some() && tree_cached((f[0], f[9], f[3]), in_tree)
         };
     let live = by_cmd || by_tree;
     if raw.is_empty() && !live {
@@ -1301,7 +1365,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         review: unsentinel(f[10]),
         spool: unsentinel(f[11]),
         win: f[12].into(),
-        ended: want_ended && ended(&raw, live, AGENT_GLOB.with(|g| !g.is_empty())),
+        ended: want_ended && ended(&raw, live, listed == Some(true)),
         // a pane title, so untrusted: control and bidi characters go
         job: crate::pick::clean(f[16]).trim().to_string(),
         role: role_of(f),
@@ -1336,13 +1400,25 @@ fn row_options(f: &[&str]) -> Candidates {
 
 /// #1601: the pane's account off a FIELDS row's @cockpit_cfg (22) and @cockpit_cfg_unseen (23);
 /// none for a pane the hooks never marked, @panestate (4) unset, as it has no record of its dir.
-/// Only the fetch reads it, the one caller that draws it.
+/// The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
 fn account_of(f: &[&str]) -> Option<String> {
     if unsentinel(f[4]).is_empty() {
         None
     } else {
-        accounts::name_of(f[22], f[23] == "1")
+        accounts::name_of(f[22], cfg_unseen(f))
     }
+}
+
+/// Whether the hooks marked the pane @cockpit_cfg_unseen (23): they saw no config dir, so the
+/// default is not assumed (#1601). [`account_of`]'s and the layout save's (#1691).
+fn cfg_unseen(f: &[&str]) -> bool {
+    f[23] == "1"
+}
+
+/// A row's agent test with no process tree, so no `ps` per shell pane: @panestate (4) or an
+/// agentish command (3). [`pane_dir`]'s and the layout save's (#1691).
+fn row_agent(f: &[&str]) -> bool {
+    !unsentinel(f[4]).is_empty() || agentish(f[3])
 }
 
 /// The pane's name off a FIELDS row's @cockpit_role (20), #1409. The setter allows only
@@ -1387,6 +1463,111 @@ pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
     std::path::Path::new(&w.dir).is_dir().then_some((w, facts))
 }
 
+/// What a pane runs, as a layout save keeps it (#1691), by the panel's window kind
+/// ([`crate::panel::capture::window_kind`]): Claude Code by the shared rule, ssh with the
+/// argv of the job in the pane's foreground, or anything else, which a restore starts as a
+/// shell. Of the kind's ssh-like commands only ssh: #1691 restores ssh panes by their argv,
+/// and leaves other programs out; mosh's `mosh-client` takes its key from `MOSH_KEY`, not argv.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Runs {
+    Claude,
+    /// `None` where the argv cannot be read: no /proc, or the foreground job is no ssh.
+    Ssh(Option<Vec<String>>),
+    Other,
+}
+
+/// One pane as a layout save keeps it (#1691), off the board's own list-panes read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutPane {
+    pub session: String,
+    pub window: u32,
+    pub window_name: String,
+    /// `#{window_layout}`, the same on each pane of the window
+    pub layout: String,
+    pub pane: u32,
+    /// `#{pane_current_path}`; `None` when it holds a \n, \t or \037, which the read cannot
+    /// carry whole
+    pub cwd: Option<String>,
+    pub runs: Runs,
+    /// `@cockpit_session` as the pane holds it, empty when unset
+    pub session_id: String,
+    /// `@cockpit_cfg`, the config dir the hooks saw, empty for Claude Code's default (#1601).
+    /// `None` when they recorded none: they never marked the pane (@panestate unset) or marked
+    /// it unseen, as they do for a dir with a control character (docs/states-and-hooks.md)
+    pub cfg: Option<String>,
+    /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
+    pub role: String,
+}
+
+/// Every pane but cockpit's own popups (#1248), for a layout save, and how many it left out.
+/// `Err` names the read that failed: without the agent list, a claude with no @panestate would
+/// be saved as a shell.
+pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), &'static str> {
+    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).ok_or("tmux is not reachable")?;
+    agents_read()?;
+    Ok(layout_rows(&out))
+}
+
+/// [`layout_panes`]' parse of list-panes' `out`. A row that opens with a pane id but does not
+/// parse is left out and counted: a `\n` or `\037` that tmux printed raw, as
+/// `#{pane_current_command}` can for an argv0 holding one, split or shifted its fields. The
+/// rest of a row a `\n` split opens with no pane id, and is that row's.
+fn layout_rows(out: &str) -> (Vec<LayoutPane>, usize) {
+    let (mut panes, mut left_out) = (vec![], 0);
+    for row in out.lines().map(|l| l.split(SEP).collect::<Vec<_>>()) {
+        match layout_pane(&row) {
+            Some(p) => panes.push(p),
+            None if crate::panel::is_pane(row[0]) => left_out += 1,
+            None => {}
+        }
+    }
+    (panes, left_out)
+}
+
+fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
+    // exactly: a \037 printed raw adds a field and moves every later one
+    if f.len() != FIELDS_N || !crate::panel::is_pane(f[0]) {
+        return None;
+    }
+    // tmux refuses `:` in a session name, so the last one ends it
+    let (session, window) = f[1].rsplit_once(':')?;
+    let runs = match crate::panel::capture::window_kind(f[3], row_agent(f)) {
+        "claude" => Runs::Claude,
+        "ssh" if is_ssh(f[3]) => Runs::Ssh(fg_argv(f[9])),
+        _ => Runs::Other,
+    };
+    let recorded = !unsentinel(f[4]).is_empty() && !cfg_unseen(f);
+    Some(LayoutPane {
+        session: session.to_string(),
+        window: window.parse().ok()?,
+        window_name: f[2].to_string(),
+        layout: f[25].to_string(),
+        pane: f[24].parse().ok()?,
+        // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
+        cwd: (f[26] == "0").then(|| f[8].to_string()),
+        runs,
+        session_id: unsentinel(f[7]),
+        cfg: recorded.then(|| f[22].to_string()),
+        role: role_of(f),
+    })
+}
+
+/// ssh, the one remote command a layout save keeps the argv of ([`Runs`]).
+fn is_ssh(cmd: &str) -> bool {
+    cmd_base(cmd) == "ssh"
+}
+
+/// The argv of the job in the foreground of the pane's terminal, the one tmux names the pane
+/// by: the pane process's tpgid, then that group leader's cmdline. `None` without /proc, and
+/// when that job's own command is no ssh, as it moved on between the two reads.
+fn fg_argv(pane_pid: &str) -> Option<Vec<String>> {
+    let stat = crate::board::read_small(std::path::Path::new(&format!("/proc/{pane_pid}/stat")), 4096).ok()?;
+    let fg = agents::stat_field(&stat, 5).filter(|t| agents::all_digits(t))?;
+    let cmdline = crate::board::read_small(std::path::Path::new(&format!("/proc/{fg}/cmdline")), 1 << 20).ok()?;
+    let argv: Vec<String> = cmdline.split_terminator('\0').map(String::from).collect();
+    is_ssh(argv.first()?).then_some(argv)
+}
+
 /// One pane as the branch popup's goto reads it (#303, #470).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneDir {
@@ -1413,7 +1594,7 @@ fn pane_dir(f: &[&str]) -> Option<PaneDir> {
     if f.len() < FIELDS_N || !crate::panel::is_pane(f[0]) {
         return None;
     }
-    let agent = !unsentinel(f[4]).is_empty() || agentish(f[3]);
+    let agent = row_agent(f);
     let base = Candidates {
         pane_cwd: f[8].to_string(),
         ..row_options(f)
@@ -1466,6 +1647,14 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
     // workdir and is_agent never read `ended`
     let (p, _) = row_pane(&f, &mut None, false)?;
     Some((p, f.iter().map(|s| s.to_string()).collect()))
+}
+
+/// #1603: one pane's account by its id, by the fetch's rule ([`account_of`]) off [`one_row`]'s
+/// read, for the hook that keeps each account's newest reading. `None` for a pane that is not
+/// there or not an agent's, or one the rule names no account for.
+pub fn account_at(pane: &str) -> Option<String> {
+    let (_, f) = one_row(pane)?;
+    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// FIELDS' field 17, the pane's own title: a pane title, so untrusted too.
@@ -2151,5 +2340,64 @@ mod tests {
         f[7] = "-";
         assert_eq!(pane_dir(&f).map(|p| p.session), Some(String::new()));
         assert_eq!(pane_dir(&f[..FIELDS_N - 1]), None);
+    }
+
+    /// #1691: a layout save's row. The session and window off field 1, the window's name and
+    /// layout, the pane's index (24), the name as the board cleans it; the folder only whole
+    /// (mark 26), the config dir only as the hooks recorded it (@panestate, 4, set and not
+    /// @cockpit_cfg_unseen, 23); what runs by the window kind, ssh alone of its ssh-like ones.
+    #[test]
+    fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
+        let mut f = ["-"; FIELDS_N];
+        (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
+        (f[20], f[22], f[23], f[24], f[25], f[26]) = (" lead\u{7} ", "/c", "", "2", "lay", "0");
+        let p = layout_pane(&f).unwrap();
+        let place = (p.session.as_str(), p.window, p.window_name.as_str(), p.pane, p.layout.as_str());
+        assert_eq!(place, ("dev", 3, "api", 2, "lay"));
+        assert_eq!((p.cwd.as_deref(), p.role.as_str(), &p.runs), (Some("/w"), "lead", &Runs::Other));
+        let cfg = |f: &[&str]| layout_pane(f).unwrap().cfg;
+        assert_eq!(cfg(&f), None, "the hooks never marked the pane");
+        f[4] = "idle";
+        assert_eq!(cfg(&f).as_deref(), Some("/c"));
+        f[22] = "";
+        assert_eq!(cfg(&f).as_deref(), Some(""), "the default dir");
+        f[23] = "1";
+        assert_eq!(cfg(&f), None, "marked unseen");
+        f[26] = "1";
+        assert_eq!(layout_pane(&f).unwrap().cwd, None, "a folder the read spaced");
+        f[3] = "claude";
+        assert_eq!(layout_pane(&f).unwrap().runs, Runs::Claude);
+        // no /proc/999999999: no argv to read
+        f[3] = "ssh";
+        assert_eq!(layout_pane(&f).unwrap().runs, Runs::Ssh(None));
+        // the panel's other ssh-like commands are no ssh to a save (#1691)
+        for other in ["mosh-client", "autossh", "coder"] {
+            f[3] = other;
+            assert_eq!(layout_pane(&f).unwrap().runs, Runs::Other, "{other}");
+        }
+        assert_eq!(layout_pane(&f[..FIELDS_N - 1]), None);
+        let mut more = f.to_vec();
+        more.push("-");
+        assert_eq!(layout_pane(&more), None, "a field more moves every later one");
+        f[24] = "x";
+        assert_eq!(layout_pane(&f), None, "no pane index");
+        (f[24], f[0]) = ("2", "7");
+        assert_eq!(layout_pane(&f), None, "no pane id");
+    }
+
+    /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
+    /// row, which opens with no pane id, counts for nothing.
+    #[test]
+    fn layout_rows_count_each_pane_whose_row_does_not_parse_once() {
+        let mut f = ["-"; FIELDS_N];
+        (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
+        (f[24], f[25], f[26]) = ("2", "lay", "0");
+        let good = f.join("\u{1f}");
+        // a command holding a \n splits its row in two, one holding a \037 adds a field
+        let split = good.replacen("%7", "%8", 1).replacen("zsh", "z\nsh", 1);
+        let shifted = good.replacen("%7", "%9", 1).replacen("zsh", "z\u{1f}sh", 1);
+        let (panes, left_out) = layout_rows(&[good.as_str(), &split, &shifted].join("\n"));
+        assert_eq!((panes.len(), left_out), (1, 2));
+        assert_eq!(layout_rows(""), (vec![], 0));
     }
 }

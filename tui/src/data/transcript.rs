@@ -202,8 +202,7 @@ fn descends(mut pid: i64, anc: i64) -> bool {
 /// /proc first; `ps` only where there is no /proc at all (macOS).
 fn ppid(pid: i64) -> Option<i64> {
     if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        // past the command name, which may hold spaces: state, then the parent pid
-        return stat.rsplit_once(") ")?.1.split_whitespace().nth(1)?.parse().ok();
+        return super::agents::stat_field(&stat, 1)?.parse().ok();
     }
     if Path::new("/proc/self").is_dir() {
         return None;

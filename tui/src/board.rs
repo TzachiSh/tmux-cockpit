@@ -607,7 +607,7 @@ const AGED: u64 = 5 * 60;
 /// its reset, the weekly one with `ahead` when it runs ahead of its pace (#1602), and
 /// `12m ago` last once the reading is [`AGED`] old. Each part says whether it is at its
 /// warning line (#1602).
-fn allow_parts(a: &Allowance) -> Vec<(String, bool)> {
+pub(crate) fn allow_parts(a: &Allowance) -> Vec<(String, bool)> {
     let win =
         |label: &str, w: Option<Window>, mark: &str| w.map(|w| (format!("{label} {}% {}{mark}", 100 - w.used, fmt_dur(w.left)), w.warn));
     let mark = if a.ahead { " ahead" } else { "" };
@@ -3329,8 +3329,9 @@ pub fn parse_state(body: &str) -> Result<Saved, String> {
 }
 
 /// The panel's state-file rules: no symlink, a small regular file, checked
-/// before the open (a FIFO would block it) and again on the open file.
-fn read_small(path: &std::path::Path, max: u64) -> Result<String, String> {
+/// before the open (a FIFO would block it) and again on the open file. A layout save
+/// reads its saves and its /proc files so too (#1691).
+pub(crate) fn read_small(path: &std::path::Path, max: u64) -> Result<String, String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let small = |m: std::fs::Metadata| m.is_file() && m.len() <= max;

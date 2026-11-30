@@ -11,8 +11,10 @@
 use super::{fnv, judge, sections};
 use cockpit_tui::panel::prompts;
 
-/// The sections the judge is asked about, in the template's order. The lead is
-/// always due: the template asks for it on every answer.
+/// The sections the judge is asked about on every answer, in the template's order.
+/// The lead is always due: the template asks for it on every answer. `changes` is
+/// asked about with no list too: its line asks for the list's items, so with none
+/// its own rule says it is not due.
 pub const ASKED: [&str; 5] = ["status", "flow", "changes", "options", "prompt"];
 
 /// What the judge is, before the template's lines.
@@ -29,7 +31,7 @@ const OUTRO: &str = "Answer with one line per section you are asked about, in th
     or name: NO, and nothing else.";
 
 /// The tags of one call's input, which no field can close.
-const TAGS: [&str; 3] = ["panel_input", "answer", "asked"];
+const TAGS: [&str; 2] = ["panel_input", "answer"];
 
 /// How section `name`'s template line starts after its number: its heading in
 /// quotes, or the words the lead's, the flow's and the prompt's lines open with.
@@ -107,19 +109,12 @@ pub fn system() -> Result<String, String> {
     system_from(&template())
 }
 
-/// What one due call reads: the panel's own input as it was sent, the answer's lead
-/// lines ([`sections::lead`]), and the sections it is asked about.
+/// What one due call reads: the panel's own input as it was sent and the answer's
+/// lead lines ([`sections::lead`]).
 #[derive(Clone, Debug)]
 pub struct Input {
     pub panel: String,
     pub lead: String,
-    pub asked: Vec<&'static str>,
-}
-
-/// The sections a case's answer is asked about: [`ASKED`], with `changes` only when
-/// the case sent a list with items. With none, that section is not due.
-pub fn asked(changes_items: bool) -> Vec<&'static str> {
-    ASKED.into_iter().filter(|&n| n != "changes" || changes_items).collect()
 }
 
 /// The user prompt of one due call; [`system`] is its system prompt. No field can
@@ -130,9 +125,8 @@ pub fn prompt(i: &Input) -> String {
         l => judge::esc_tags(l, &TAGS),
     };
     format!(
-        "<panel_input>\n{}\n</panel_input>\n<answer>\n{lead}\n</answer>\n<asked>{}</asked>\n\nSay which sections are due.",
-        judge::esc_tags(i.panel.trim_end(), &TAGS),
-        i.asked.join(" ")
+        "<panel_input>\n{}\n</panel_input>\n<answer>\n{lead}\n</answer>\n\nSay which sections are due.",
+        judge::esc_tags(i.panel.trim_end(), &TAGS)
     )
 }
 
@@ -224,12 +218,11 @@ pub fn ask_with(
 }
 
 /// The due calls for `inputs` ([`ask_with`]): [`system`] in `sections-due.txt`, one
-/// [`prompt`] each, read by [`parse`].
+/// [`prompt`] each, read by [`parse`] for each of [`ASKED`], the sections [`system`]
+/// gives a rule for.
 pub fn ask_all(claude: &str, model: &str, inputs: &[Input], jobs: usize) -> (Option<String>, Vec<Asked>) {
     let asks: Vec<String> = inputs.iter().map(prompt).collect();
-    ask_with(claude, model, system(), "sections-due", &asks, jobs, |i, a| {
-        parse(a, &inputs[i].asked)
-    })
+    ask_with(claude, model, system(), "sections-due", &asks, jobs, |_, a| parse(a, &ASKED))
 }
 
 #[cfg(test)]

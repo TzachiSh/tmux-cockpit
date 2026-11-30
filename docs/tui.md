@@ -21,9 +21,9 @@ source (Rust ≥ 1.88), and stops with a message when it can do neither.
   runs the existing `tmux-jump` / `tmux-review` script. Every action the user
   takes stays shell (the rule under "Modules" says what the binary writes itself).
   The hooks' state it changes only in `cockpit-tui hook`, the Claude Code hooks' verbs: it
-  writes the subagent log, and drops each session's list of written files, which
-  `scripts/lib/writes.sh` appends to. agent-state calls the verbs through `hook_run`, never a
-  key (#1621).
+  writes the subagent log, drops each session's list of written files, which
+  `scripts/lib/writes.sh` appends to, and keeps each account's newest reading in `accounts/`
+  (#1603). agent-state and agent-context call the verbs through `hook_run`, never a key (#1621).
 - **Not a replacement for `prefix i` or `prefix f`.** The board reaches them; it
   does not reimplement them.
 
@@ -262,6 +262,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_panel_bound` | (state) | the key the last load bound the panel to. Every cockpit key keeps one (`@cockpit_<name>_bound`, `<name>` as in its `@cockpit_<name>_key`), so a reload that turns a key off or moves it gives the old one back to stock |
 | `@cockpit_board_client` | (state) | a pane option: the client that pressed the board or review key there in its popup form, so the board's jump moves that client and not the most recently active one. Read and cleared when the board starts; the window forms pass `-c` instead |
 | `@cockpit_branch_client` | (state) | a pane option: the client that pressed `prefix b` there, so the branch popup's jump to another worktree moves that client and not the most recently active one. Read and cleared when `tmux-branch` starts |
+| `@cockpit_layout_keep` | `50` | how many layout saves `cockpit-tui layout save` keeps (#1691, [Layout saves](#layout-saves-1691)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab (#1229): old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
 
 The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
@@ -743,9 +744,10 @@ before then writes none.
 question instead of the rubric: which of the W8 template's sections the
 situation calls for. It reads the panel call's user prompt as it was sent and the
 answer's lead lines only, so the sections the answer chose cannot steer it. It is
-asked about `status`, `flow`, `options` and `prompt`, and about `changes` only
-when the case sent a `--- changes` list with items; with none, that section is
-not due, and the lead is due on every answer. Each section's rule is its own
+asked about `status`, `flow`, `changes`, `options` and `prompt` on every answer.
+With no `--- changes` list, or an empty one, it is still asked about `changes`:
+that section's template line asks for the list's items, so its own rule says it
+is not due. The lead is due on every answer. Each section's rule is its own
 numbered line of the template in `tui/prompts/explain.txt`, found by how the line
 starts (its heading in quotes, `The flow` or `The <prompt>`), so the judge keeps
 no copy of it. It reads that file as the panel does, so an override in
@@ -2438,9 +2440,9 @@ panel with the reason in a warn note.
 - #301: `data::Pane` gains `ended: bool`, appended last: `@panestate` is set
   but no process in the pane is an agent (`agentish` on the command and the
   process tree, the test the fleet read already made). It is never set while
-  `@cockpit_agents_glob` is empty, as a live `claude` cannot be told from a
-  shell then. `data::ended(raw, live, glob_known)` is new. Nothing is written
-  to tmux for it; `--json` and `--rows` do not carry it.
+  `@cockpit_agents_glob` is empty or unread, as a live `claude` cannot be told
+  from a shell then. `data::ended(raw, live, glob_known)` is new. Nothing is
+  written to tmux for it; `--json` and `--rows` do not carry it.
 - An ended row draws dimmed (name and text in the dim role plus `DIM`, off the
   selection band), `◌` (ascii `~`) for its glyph and `ended` for its text, never
   `▲`. It is out of "needs you", the hot band, a fold's kept rows, `u`, the
@@ -2450,7 +2452,10 @@ panel with the reason in a warn note.
   view believes `@panestate` only on a pane whose command is an agent.
 - The fleet read evaluates `agentish` for every row now, not only for rows
   with no `@panestate`, so the first fetch on a thread also reads
-  `@cockpit_agents_glob` (one `show-option`, once per thread).
+  `@cockpit_agents_glob` (one `show-option`, once per thread once tmux answers
+  it). A read that fails keeps nothing: the log says so once, and the next row
+  or fetch reads again. A row reads the list once, and while it is unread the
+  row keeps no tree verdict and is not ended.
 - A pane with `@panestate` whose command is no agent is looked up in the
   process tree, which is one `ps -axww` for the fetch. Every ended row is such a
   pane, so the verdict is kept per (pane id, `#{pane_pid}`, command) for
@@ -2475,8 +2480,9 @@ panel with the reason in a warn note.
   `Extra` gains `offered` and `not_here`; `board::hints_on` lists the extras
   one agent is offered, and `board::hints` is it on a live agent.
 - `scripts/cockpit-board` gains `resume)`: it splits the target's window with
-  `exec claude --resume '<id>'` (quoted with `shq`; `exec` so a default shell
-  that forks, such as dash, does not stay the pane's process, #895) at the target's
+  `exec claude --resume '<id>'`, which `cockpit-tui resume command` prints since #1691
+  (`exec` so a default shell that forks, such as dash, does not stay the pane's
+  process, #895), at the target's
   `#{pane_current_path}`, never `@cockpit_dir`: Claude Code never moves its
   process's cwd (#312), so the pane's cwd is the project the session started
   in, where `--resume` looks it up. The directory goes through `fesc`, as `-c`
@@ -2486,8 +2492,8 @@ panel with the reason in a warn note.
   second copy, `✕ cockpit: <first 8 of the id> is already running in <label>`, when
   any pane, the target included, holds the id and runs an agent (its command
   in `@cockpit_agents_glob`, or version-shaped), with or without `@panestate`
-  (SessionStart and idle clear it), read with one `list-panes -a` at the key
-  so a stale board cannot skip it. An ended
+  (SessionStart and idle clear it), read by `cockpit-tui resume running` at the key
+  so a stale board cannot skip it ([Resume rules](#resume-rules-1691)). An ended
   pane holding it does not block. The wrapper reads the command only, not the
   process tree the board reads: a live agent under a foreground editor is not
   seen there.
@@ -2666,6 +2672,33 @@ panel with the reason in a warn note.
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
   stdout and stderr and returns 0. Any other exit is shown once on the hook's client, with
   `TUI_STALE_MSG`.
+- `--json` and `--rows` are unchanged.
+
+### Contract changes for each account's reading (#1603, for #61)
+
+- The hook ABI is 3, from 2. `cockpit-tui hook --abi 3 acct-note` reads one line on stdin,
+  `<pane> <reading>`: a pane id and the reading `scripts/agent-context` wrote to that pane's
+  `@panestate_rl`. It keeps the reading whole, and a newline, in `accounts/<name>` under the
+  state folder's `tmux-cockpit/`, for the account the board names for that pane (#1601). A pane
+  id not `%<n>`, a reading the board would not draw, or a pane with no listed account, the
+  scrub's `?` included, keeps nothing. Nor does a reading that gives a window a lower share than
+  the kept one under the same reset: it is an older one, from a pane whose last answer came
+  before. Nor does any reading while the kept file cannot be read: `accounts` says so. It exits 0
+  and prints nothing, as the `sub-*` verbs do.
+- `scripts/agent-context` runs it through `hook_run` when the reading it writes differs from
+  the one it found: its stamp moves once a minute, and its figures when a share or a reset does.
+  Its one tmux call prints the reading it found first.
+- `cockpit-tui accounts` prints one line per account in `@cockpit_accounts`, in its order: the
+  name, padded to the longest, then `closed 2h10m` while the account is closed, then its reading
+  as a tile draws it. An account with no reading says `no reading`, and one whose windows have
+  all reset since says `reset since its reading`. A file it cannot read, or whose text is not a
+  reading, says so on its line, with the text. It exits 1, the reason on stderr, when the option
+  lists no account, is refused or cannot be read, or when there is no state folder, and 2 for an
+  argument.
+- `@cockpit_accounts` that tmux cannot read is logged as such, where it read as unset before.
+- An account is closed while a window of its newest reading reads 100% and that window's reset,
+  plus 60 s (`data::accounts::GRACE`), is still ahead. The shim rounds a share up, so a window
+  99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for pane names (#1408, for #61)
@@ -3303,7 +3336,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
@@ -3311,14 +3344,16 @@ workspace, no crate split.
 | `sessions` | the `cockpit-tui sessions` view (#245) on `pick`'s screen; `data::sessions` the one `list-panes -a` read, the order and the freeze |
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files |
 | `highlight` | the code lexer (#282) and `split`, the one fence rule the panel's view and its reply parsing share (#283) |
-| `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020); unwired, nothing calls it |
+| `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
+| `layout` | `cockpit-tui layout save` and `layout list` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)) |
+| `resume` | `cockpit-tui resume running` and `resume command` (epic #1691): whether a session runs already, and the command that resumes it, the board's `o`'s ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. The binary still writes its
 own state: 0600 files (the board's state, agents.json, the accepted copy of the ask
-rules, #1508, the message store, #1575) and its own tmux options (`@cockpit_board_wake`
+rules, #1508, the message store, #1575, the layout saves, #1691) and its own tmux options (`@cockpit_board_wake`
 in `push.rs`, a pane's basket in `basket.rs`).
 
 ### Push wakeups
@@ -4016,6 +4051,83 @@ called 'x', not 'y'; nothing changed`), or is the one `tm` runs in. A kill or a
 rename that goes through puts the picker back, in the same popup. `@cockpit_glyphs
 ascii` reaches the picker as `COCKPIT_GLYPHS=ascii`; `nerd` draws the default
 there, its one glyph of its own being the board's subagent badge.
+
+## Layout saves (#1691)
+
+`cockpit-tui layout save` writes the tmux layout to
+`$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-manual.json`, else under `~/.local/state`: 0600 in
+a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
+so names sort by time, and its trigger, `manual`; the saves on events and on a timer come
+with the epic's task 6. `cockpit-tui layout list` prints one line per save, newest first: its
+name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the menus on top.
+
+- **What a save keeps.** Each session's windows in tmux's order, with their name and
+  `#{window_layout}`, and each pane's index, folder, `@cockpit_role` (cleaned as the board
+  shows it) and what it runs, by the panel's window kind (`panel::capture::window_kind`):
+  - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
+    session id, else `null`, and its account as `config`: the config dir the hooks saw in
+    `@cockpit_cfg`, `""` for Claude Code's default dir, and `null` when the hooks recorded
+    none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`,
+    as they do for a dir with a control character (docs/states-and-hooks.md). An unknown
+    account is never saved as the default.
+  - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
+    is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
+    epic restores ssh panes by their argv and leaves other programs out, and mosh's
+    `mosh-client` takes its key from `MOSH_KEY`, not its argv;
+  - anything else `null`, a shell to a restore.
+
+  No pane contents and no environment. Cockpit's own popups are left out (#1248).
+- **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
+  `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
+  newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
+  saved as `null`, never as the spaced copy. A read of the agent list
+  (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
+  `@panestate` would be saved as a shell. A row that does not parse is left out, and the
+  line says how many panes were: a `\n` or `\037` that tmux printed raw, as
+  `#{pane_current_command}` can for a process whose argv0 holds one, splits or shifts its
+  fields.
+- **No twin saves.** A save identical to the newest is not written: the line says `same as
+  <name>`. A newest save that cannot be read is named in the line, and the new one written.
+- **One save at a time.** A save holds an exclusive `flock` on the folder while it reads tmux
+  and the newest save, writes and prunes, so of two saves at once the later reads the newer
+  layout; the list holds a shared one. Each waits up to 2 s for another save
+  (`store::hold`), then gives up and says so.
+- **What is kept.** `@cockpit_layout_keep` saves, 50 when unset; older ones are removed,
+  except the newest save made before the server started (`#{start_time}`). After a crash the
+  saves of a half-restored server never push out the last one of the server that crashed.
+- **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
+  tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
+- **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
+  no state folder, a folder that is no private one, a folder another save held past the wait,
+  a bad `@cockpit_layout_keep`, a clock before 1970, a save name taken, or an old save that
+  cannot be removed, where the line says the new save landed; 2 usage.
+
+## Resume rules (#1691)
+
+`cockpit-tui resume running <id>` and `cockpit-tui resume command <id>` are the two rules
+of resuming a Claude Code session in a new pane. The board's `o` calls them.
+
+- **running** prints the pane that runs session `<id>` now, or nothing. That is the first
+  pane that holds the id in `@cockpit_session` and whose command is an agent's by the
+  board's own test, `data::agentish`: an entry of `@cockpit_agents_glob`, or a
+  version-shaped name. It does not look at `@panestate`, which SessionStart and idle clear,
+  or at the process tree. One `list-panes -a`. When tmux or the agent list cannot be read
+  it refuses, exit 1 with one line on stderr: no answer is no "not running".
+- **command** prints `exec claude --resume '<id>'`, the id quoted by `msg::sh_quote`.
+  `exec`, so a default shell that forks (dash) does not stay the pane's process (#895).
+- Exit 2 for usage, and for an id that is not a session id (`board::is_session_id`).
+
+`scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
+it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
+the id> is running, see <log>`. It asks `command` for the split, and with none it splits
+nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`. Both need
+a cockpit-tui that has `resume`, the release after 0.7.0; `TUI_MIN` moves to it once it is
+out. The wrapper's own glob test
+and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
+test:
+- An agent-list entry matches literally, as the board matches (#880), where tmux's `m/i`
+  read a `*` in a command as a pattern.
+- A leading dash is cut off a command's name before the list is read, as the board cuts it.
 
 ## tui-fetch: pins, tags and `COCKPIT_TUI_BIN` (#223, #243)
 
