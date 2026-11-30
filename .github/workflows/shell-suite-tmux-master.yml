@@ -41,6 +41,11 @@ jobs:
     continue-on-error: true
     env:
       COCKPIT_REQUIRE_TMUX: '1'
+      # The suite's HOME is its own, so cargo needs its homes named (docs/testing.md). The
+      # image installs rustup under the runner's HOME and exports neither (runner-images'
+      # images/ubuntu/scripts/build/install-rust.sh).
+      CARGO_HOME: /home/runner/.cargo
+      RUSTUP_HOME: /home/runner/.rustup
     steps:
       # Full history, as in shell-suite: the #290 key-notes block needs it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,6 +124,8 @@ jobs:
           tmux -V
 
       - run: make tui-bin
+      # The pinned cargo-release, for the make tui-version rows (docs/releasing.md).
+      - uses: ./.github/actions/cargo-release
       # A private, short tmux socket dir (#803). With none, SOCKDIR is /tmp/tmux-<uid>, the
       # same path a test could hardcode, so such a test stayed green here (#784). Short for
       # the 108-byte socket path limit (#766).

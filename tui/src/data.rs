@@ -171,10 +171,16 @@ pub fn readonly() -> bool {
 /// The only tmux write path, so `COCKPIT_READONLY` needs a single guard. `None` under
 /// it, as for a failed call: a caller that needs the write to land says so itself.
 pub fn tmux_write(args: &[&str]) -> Option<String> {
+    tmux_write_said(args).ok()
+}
+
+/// [`tmux_write`] with tmux's own words when it fails ([`tmux_said`]), and
+/// `COCKPIT_READONLY is set` under that guard.
+pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, String> {
     if readonly() {
-        return None;
+        return Err("COCKPIT_READONLY is set".into());
     }
-    tmux(args)
+    tmux_said(args)
 }
 
 /// [`tmux_write`], its answer dropped.
