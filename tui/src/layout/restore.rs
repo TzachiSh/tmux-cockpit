@@ -1069,6 +1069,28 @@ mod tests {
         assert_eq!(writes(&w), Vec::<Vec<String>>::new());
     }
 
+    /// A restore holds the folder alone from its plan to its last step: while a plan or a list
+    /// holds it shared, the restore waits, with nothing made.
+    #[test]
+    fn a_restore_waits_for_the_folder_and_then_holds_it_alone() {
+        let (t, w, r) = rig("restorelock", &[]);
+        put(&w, one_window(vec![pane_json(0, Some(&format!("{r}/a")), "", Value::Null)]));
+        let shared = super::super::lock(&w.dir(), libc::LOCK_SH).unwrap();
+        let home = t.0.clone();
+        let run = std::thread::spawn(move || {
+            let w = Fake::new(&home);
+            *w.panes.borrow_mut() = Some(Vec::new());
+            let out = restore(&w, "latest");
+            (out, writes(&w).len())
+        });
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!run.is_finished(), "the restore went on while a plan held the folder");
+        drop(shared);
+        let (out, made) = run.join().unwrap();
+        assert_eq!(out.map(|(_, code)| code), Ok(0));
+        assert_eq!(made, 2, "new-session and select-layout");
+    }
+
     /// The saved `api` goes to 4, its index held by `build`; the saved automatic window at 4 is
     /// then no window that is there: 4 is the plan's, so it goes to the next free index.
     #[test]
