@@ -4262,10 +4262,12 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   keeps none. One that cannot keep it says so on its last line, `the report was not kept: <path>:
   <why>`, and its exit code stays what the panes make it.
 - **The session to attach to.** With `$COCKPIT_ACTION` set, the restore writes `switch $N` there,
-  the sessions picker's line under the same contract: the save's first session, in the save's
-  order, that the server has after the restore, for `tm` to attach to (task 4). With none of them
-  there it writes nothing. One it cannot pass on is a line of the report, `the session to attach
-  to was not passed on: <why>`, and the exit code stays what the panes make it. With
+  the sessions picker's line, created new with `O_NOFOLLOW`, mode 0600: the save's first session,
+  in the save's order, that the server has after the restore, for `tm` to attach to (task 4).
+  When that is not the save's first session, the report says so, `the save's first session "g"
+  is not there: the session to attach to is "s"`. With none of them there it writes nothing. One
+  it cannot pass on is a line of the report, `the session to attach to was not passed on: <why>`,
+  with tmux's words for a read it refused, and the exit code stays what the panes make it. With
   `COCKPIT_ACTION` unset it writes nothing: stdout is the report.
 - **No save during a restore.** It holds the saves folder's exclusive lock from its plan to its
   last step, up to 30 s per Claude it starts. A save, `layout list` or `layout plan` meanwhile
