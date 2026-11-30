@@ -1,8 +1,9 @@
 //! `cockpit-tui layout save|list|pinned|plan|restore` (#1691): the tmux layout as one JSON file per
 //! save, under `$XDG_STATE_HOME/tmux-cockpit/layouts`. A save keeps each session's windows and
 //! their layout, and each pane's folder, name and what it runs when that is Claude Code (its
-//! session id, account and start folder) or ssh (its argv); `plan` previews a restore of one,
-//! and `restore` makes what is missing (module `restore`). docs/tui.md, "Layout saves".
+//! session id, account, start folder and the flags to pass again) or ssh (its argv); `plan`
+//! previews a restore of one, and `restore` makes what is missing (module `restore`).
+//! docs/tui.md, "Layout saves".
 use crate::data::{LayoutPane, Runs};
 use crate::store::{Held, create_file, euid, hold, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
@@ -19,7 +20,7 @@ const USAGE: &str = "usage: cockpit-tui layout save
        cockpit-tui layout pinned
        cockpit-tui layout plan <save>|latest
        cockpit-tui layout restore <save>|latest";
-const SCHEMA: u64 = 3;
+const SCHEMA: u64 = 4;
 /// The saves kept when `@cockpit_layout_keep` is unset.
 const KEEP: usize = 50;
 /// The largest save read back. 100 windows come to under 100 KB.
@@ -295,16 +296,102 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 /// argv, `null` for a shell. An id that is no session id is kept as `null`: it would end up in
 /// a command line ([`crate::board::is_session_id`]). The account is its config dir, `""` for
 /// Claude Code's default and `null` when the hooks recorded none ([`LayoutPane::cfg`]). With
-/// them the folder the session started in, `null` when none was recorded.
+/// them the folder the session started in, `null` when none was recorded, and the flags to pass
+/// again ([`pass_again`]), `null` when the argv could not be read, and the notes on what they
+/// leave out.
 fn run_of(p: &LayoutPane) -> Value {
     match &p.runs {
-        Runs::Claude => {
+        Runs::Claude(argv) => {
             let id = crate::board::is_session_id(&p.session_id).then_some(p.session_id.as_str());
-            json!({ "claude": { "session": id, "config": p.cfg, "dir": p.resume_dir } })
+            let (args, left_out) = argv.as_deref().map(pass_again).unzip();
+            json!({ "claude": {
+                "session": id,
+                "config": p.cfg,
+                "dir": p.resume_dir,
+                "args": args,
+                "left_out": left_out.unwrap_or_default(),
+            } })
         }
         Runs::Ssh(argv) => json!({ "ssh": { "argv": argv } }),
         Runs::Other => Value::Null,
     }
+}
+
+/// The flags that take each following token up to one that starts with `-`.
+const PASS_MANY: [&str; 7] = [
+    "--mcp-config",
+    "--add-dir",
+    "--tools",
+    "--allowedTools",
+    "--allowed-tools",
+    "--disallowedTools",
+    "--disallowed-tools",
+];
+/// The flags that take exactly one value.
+const PASS_ONE: [&str; 3] = ["--plugin-dir", "--settings", "--fallback-model"];
+/// The note for a launch that bypassed permissions, which a resume does not restore.
+const BYPASS: &str = "bypassPermissions";
+
+/// The tokens of a Claude pane's `argv` that a restore passes again, and notes on what it left
+/// out that would have changed the session. Only the flags Claude Code's sessions doc says
+/// `--resume` does not restore ("Flags to pass again when you resume",
+/// https://code.claude.com/docs/en/sessions.md): its `PASS_MANY` with their values up to the
+/// next `-` token, its `PASS_ONE` with one value, a `--flag=value` as its one token. An inline
+/// JSON value of `--settings` or `--mcp-config` is left out with a note, and a flag left with
+/// no value is dropped. Never the model or the permission mode, which Claude restores itself,
+/// so a launch value would undo a `/model` or Shift+Tab change, and never a bypass of the
+/// permissions, only its one note. No prompt, `-p`, `-c`, `--resume`, `--session-id` or
+/// `--fork-session`: a live argv can hold a whole prompt. argv[0] is the program, and a bare
+/// `--` ends the flags (#1691).
+fn pass_again(argv: &[String]) -> (Vec<String>, Vec<String>) {
+    let (mut kept, mut notes, mut bypassed) = (Vec::new(), Vec::new(), false);
+    let mut it = argv.iter().skip(1).peekable();
+    while let Some(tok) = it.next() {
+        if tok == "--" {
+            break;
+        }
+        let (flag, inline) = match tok.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f, Some(v)),
+            _ => (tok.as_str(), None),
+        };
+        let bypass = match flag {
+            "--dangerously-skip-permissions" => true,
+            "--permission-mode" => inline.or(it.peek().map(|v| v.as_str())) == Some(BYPASS),
+            _ => false,
+        };
+        if bypass && !bypassed {
+            bypassed = true;
+            notes.push(BYPASS.to_string());
+        }
+        if !PASS_ONE.contains(&flag) && !PASS_MANY.contains(&flag) {
+            continue;
+        }
+        let values: Vec<&str> = match inline {
+            Some(v) => vec![v],
+            None if PASS_ONE.contains(&flag) => it.next_if(|v| *v != "--").map(|v| v.as_str()).into_iter().collect(),
+            None => std::iter::from_fn(|| it.next_if(|v| !v.starts_with('-')))
+                .map(|v| v.as_str())
+                .collect(),
+        };
+        let mut pass = Vec::new();
+        for v in values {
+            if matches!(flag, "--settings" | "--mcp-config") && v.trim_start().starts_with('{') {
+                notes.push(format!("{flag}: inline JSON"));
+            } else {
+                pass.push(v.to_string());
+            }
+        }
+        if pass.is_empty() {
+            continue;
+        }
+        if inline.is_some() {
+            kept.push(tok.clone());
+        } else {
+            kept.push(flag.to_string());
+            kept.extend(pass);
+        }
+    }
+    (kept, notes)
 }
 
 /// Sessions, windows, panes, Claude panes and ssh panes in a save's `sessions`.
@@ -719,6 +806,7 @@ mod tests {
     }
     pub(super) const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
     fn claude(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
+        let argv = ["claude", "--add-dir", "/d"].map(String::from).to_vec();
         LayoutPane {
             session_id: ID.into(),
             cfg: Some("/h/.claude-work".into()),
@@ -726,7 +814,7 @@ mod tests {
             // its window was named by hand
             auto_name: false,
             resume_dir: Some("/b0".into()),
-            ..pane(s, w, p, cwd, Runs::Claude)
+            ..pane(s, w, p, cwd, Runs::Claude(Some(argv)))
         }
     }
     fn ssh(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
@@ -821,7 +909,7 @@ mod tests {
             ["schema_version", "saved_at_ms", "trigger", "server_start", "sessions"]
         );
         assert_eq!(v["server_start"], 1_795_900_000);
-        assert_eq!(v["schema_version"], 3);
+        assert_eq!(v["schema_version"], 4);
         assert_eq!(
             v["sessions"],
             json!([
@@ -830,7 +918,8 @@ mod tests {
                         { "index": 0, "cwd": "/a", "role": "", "run": null } ] },
                     { "index": 1, "name": "w1", "auto_name": false, "layout": "lay1", "panes": [
                         { "index": 0, "cwd": "/b", "role": "api",
-                          "run": { "claude": { "session": ID, "config": "/h/.claude-work", "dir": "/b0" } } } ] } ] },
+                          "run": { "claude": { "session": ID, "config": "/h/.claude-work", "dir": "/b0",
+                                               "args": ["--add-dir", "/d"], "left_out": [] } } } ] } ] },
                 { "name": "t", "windows": [
                     { "index": 0, "name": "w0", "auto_name": true, "layout": "lay0", "panes": [
                         { "index": 0, "cwd": "/c", "role": "", "run": { "ssh": { "argv": ["ssh", "-p", "2222", "u@h"] } } } ] } ] }
@@ -886,27 +975,99 @@ mod tests {
             let v = read_save(&w.dir().join(names(&w).last().unwrap())).unwrap();
             v["sessions"][0]["windows"][1]["panes"][0]["run"].clone()
         };
-        let rest = |session: Value, config: Value| json!({ "claude": { "session": session, "config": config, "dir": "/b0" } });
+        let rest = |session: Value, config: Value| {
+            json!({ "claude": {
+                "session": session, "config": config, "dir": "/b0", "args": ["--add-dir", "/d"], "left_out": []
+            } })
+        };
         assert_eq!(run("not-a-uuid", None), rest(Value::Null, Value::Null));
         assert_eq!(run(ID, Some("")), rest(json!(ID), json!("")));
         assert_eq!(run(ID, Some("/h/.c2")), rest(json!(ID), json!("/h/.c2")));
     }
 
-    /// #1691: a Claude pane keeps the folder its session started in, `null` for one never
-    /// recorded.
+    /// #1691: a Claude pane keeps the folder its session started in, and the flags to pass again
+    /// with the notes on what they leave out; `null` for a start folder never recorded, and
+    /// `null` args, never `[]`, for an argv that could not be read.
     #[test]
-    fn a_claude_pane_keeps_its_start_folder() {
-        let t = Tmp::new("startfolder");
+    fn a_claude_pane_keeps_its_start_folder_and_the_flags_to_pass_again() {
+        let t = Tmp::new("args");
         let w = Fake::new(&t.0);
-        let dir = |dir: Option<&str>| {
-            w.panes.borrow_mut().as_mut().unwrap()[1].resume_dir = dir.map(String::from);
+        let run = |runs: Runs, dir: Option<&str>| {
+            {
+                let mut ps = w.panes.borrow_mut();
+                let p = &mut ps.as_mut().unwrap()[1];
+                (p.runs, p.resume_dir) = (runs, dir.map(String::from));
+            }
             w.tick(1);
             go(&w, &["save"]).unwrap();
             let v = read_save(&w.dir().join(names(&w).last().unwrap())).unwrap();
-            v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"]["dir"].clone()
+            let c = &v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"];
+            (c["dir"].clone(), c["args"].clone(), c["left_out"].clone())
         };
-        assert_eq!(dir(Some("/s0")), json!("/s0"));
-        assert_eq!(dir(None), Value::Null);
+        let argv = ["claude", "--add-dir", "/d", "--settings", "{}", "--dangerously-skip-permissions"];
+        let notes = json!(["--settings: inline JSON", "bypassPermissions"]);
+        assert_eq!(
+            run(Runs::Claude(Some(argv.map(String::from).to_vec())), Some("/s0")),
+            (json!("/s0"), json!(["--add-dir", "/d"]), notes)
+        );
+        assert_eq!(run(Runs::Claude(None), None), (Value::Null, Value::Null, json!([])));
+    }
+
+    /// #1691: one row per rule of the flags a restore passes again, Claude Code's "Flags to pass
+    /// again when you resume": the argv, the tokens kept, the notes. Tokens split on spaces.
+    #[test]
+    fn pass_again_keeps_only_the_flags_a_resume_does_not_restore() {
+        let toks = |s: &str| s.split(' ').filter(|t| !t.is_empty()).map(String::from).collect::<Vec<_>>();
+        let pass = |argv: String| pass_again(&toks(&argv));
+        // the docs' list: each list flag takes each token up to one that starts with -, each
+        // one-value flag exactly one
+        let many = [
+            "--mcp-config",
+            "--add-dir",
+            "--tools",
+            "--allowedTools",
+            "--allowed-tools",
+            "--disallowedTools",
+            "--disallowed-tools",
+        ];
+        for flag in many {
+            assert_eq!(
+                pass(format!("claude {flag} a b -x c")),
+                (toks(&format!("{flag} a b")), vec![]),
+                "{flag}"
+            );
+        }
+        for flag in ["--plugin-dir", "--settings", "--fallback-model"] {
+            assert_eq!(pass(format!("claude {flag} a b")), (toks(&format!("{flag} a")), vec![]), "{flag}");
+        }
+        const S: &str = "--settings: inline JSON";
+        const M: &str = "--mcp-config: inline JSON";
+        const B: &str = "bypassPermissions";
+        let rows: [(&str, &str, &[&str]); 11] = [
+            ("--add-dir /a", "", &[]),
+            ("claude --add-dir=/a /b --settings=s.json", "--add-dir=/a --settings=s.json", &[]),
+            ("claude --add-dir /a -- --add-dir /b", "--add-dir /a", &[]),
+            ("claude --add-dir --fallback-model", "", &[]),
+            ("claude --settings \t{} --settings={}", "", &[S, S]),
+            ("claude --mcp-config {} m.json {\"x\":1}", "--mcp-config m.json", &[M, M]),
+            ("claude --dangerously-skip-permissions", "", &[B]),
+            ("claude --permission-mode bypassPermissions", "", &[B]),
+            ("claude --permission-mode=bypassPermissions", "", &[B]),
+            (
+                "claude --dangerously-skip-permissions --permission-mode bypassPermissions --permission-mode=bypassPermissions",
+                "",
+                &[B],
+            ),
+            (
+                "claude --model opus --permission-mode plan -p -c --resume x --session-id x --fork-session fix",
+                "",
+                &[],
+            ),
+        ];
+        for (argv, kept, notes) in rows {
+            let notes: Vec<String> = notes.iter().map(|n| n.to_string()).collect();
+            assert_eq!(pass(argv.into()), (toks(kept), notes), "{argv}");
+        }
     }
 
     /// A folder the read could not carry whole is `null`, never the spaced copy.
@@ -968,11 +1129,11 @@ mod tests {
         let w = Fake::new(&t.0);
         std::fs::create_dir_all(w.dir()).unwrap();
         std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::write(w.dir().join("1795951100000-manual.json"), "{\"schema_version\": 2}").unwrap();
+        std::fs::write(w.dir().join("1795951100000-manual.json"), "{\"schema_version\": 3}").unwrap();
         let line = go(&w, &["save"]).unwrap();
         assert!(
             line.ends_with(&format!(
-                "(the newest save, 1795951100000-manual.json, cannot be read: schema_version 2 is not {SCHEMA})\n"
+                "(the newest save, 1795951100000-manual.json, cannot be read: schema_version 3 is not {SCHEMA})\n"
             )),
             "{line}"
         );

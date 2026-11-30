@@ -1537,13 +1537,15 @@ pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
 }
 
 /// What a pane runs, as a layout save keeps it (#1691), by the panel's window kind
-/// ([`crate::panel::capture::window_kind`]): Claude Code by the shared rule, ssh with the
-/// argv of the job in the pane's foreground, or anything else, which a restore starts as a
+/// ([`crate::panel::capture::window_kind`]): Claude Code by the shared rule and ssh, each with
+/// the argv of the job in the pane's foreground, or anything else, which a restore starts as a
 /// shell. Of the kind's ssh-like commands only ssh: #1691 restores ssh panes by their argv,
 /// and leaves other programs out; mosh's `mosh-client` takes its key from `MOSH_KEY`, not argv.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Runs {
-    Claude,
+    /// The argv of the job in the pane's foreground. `None` where it cannot be read: no /proc,
+    /// or that job is no agent, as when a claude ended and its shell is back.
+    Claude(Option<Vec<String>>),
     /// `None` where the argv cannot be read: no /proc, or the foreground job is no ssh.
     Ssh(Option<Vec<String>>),
     Other,
@@ -1611,8 +1613,8 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
     // tmux refuses `:` in a session name, so the last one ends it
     let (session, window) = f[1].rsplit_once(':')?;
     let runs = match crate::panel::capture::window_kind(f[3], row_agent(f)) {
-        "claude" => Runs::Claude,
-        "ssh" if is_ssh(f[3]) => Runs::Ssh(fg_argv(f[9])),
+        "claude" => Runs::Claude(agent_argv(f[9])),
+        "ssh" if is_ssh(f[3]) => Runs::Ssh(ssh_argv(f[9])),
         _ => Runs::Other,
     };
     let recorded = !unsentinel(f[4]).is_empty() && !cfg_unseen(f);
@@ -1643,15 +1645,29 @@ fn is_ssh(cmd: &str) -> bool {
     cmd_base(cmd) == "ssh"
 }
 
-/// The argv of the job in the foreground of the pane's terminal, the one tmux names the pane
-/// by: the pane process's tpgid, then that group leader's cmdline. `None` without /proc, and
-/// when that job's own command is no ssh, as it moved on between the two reads.
-fn fg_argv(pane_pid: &str) -> Option<Vec<String>> {
+/// The job in the foreground of the pane's terminal, the one tmux names the pane by: the pane
+/// process's tpgid, that group leader's pid, and its argv off its cmdline. `None` without
+/// /proc. The job can move on after tmux's read, so each caller checks it is the kind it wants.
+fn fg_job(pane_pid: &str) -> Option<(String, Vec<String>)> {
     let stat = crate::board::read_small(std::path::Path::new(&format!("/proc/{pane_pid}/stat")), 4096).ok()?;
     let fg = agents::stat_field(&stat, 5).filter(|t| agents::all_digits(t))?;
     let cmdline = crate::board::read_small(std::path::Path::new(&format!("/proc/{fg}/cmdline")), 1 << 20).ok()?;
     let argv: Vec<String> = cmdline.split_terminator('\0').map(String::from).collect();
+    Some((fg.to_string(), argv))
+}
+
+/// The foreground job's argv when its own command is ssh ([`fg_job`]).
+fn ssh_argv(pane_pid: &str) -> Option<Vec<String>> {
+    let (_, argv) = fg_job(pane_pid)?;
     is_ssh(argv.first()?).then_some(argv)
+}
+
+/// #1691: the foreground job's argv when its `/proc/<pid>/comm` is an agent's by [`agentish`]
+/// ([`fg_job`]). `None` when it is no agent, as when a claude ended and its shell is back.
+fn agent_argv(pane_pid: &str) -> Option<Vec<String>> {
+    let (fg, argv) = fg_job(pane_pid)?;
+    let comm = crate::board::read_small(std::path::Path::new(&format!("/proc/{fg}/comm")), 4096).ok()?;
+    agentish(&comm_norm(&comm)).then_some(argv)
 }
 
 /// One pane as the branch popup's goto reads it (#303, #470).
@@ -2456,9 +2472,9 @@ mod tests {
         assert_eq!(cfg(&f), None, "marked unseen");
         f[26] = "1";
         assert_eq!(layout_pane(&f).unwrap().cwd, None, "a folder the read spaced");
-        f[3] = "claude";
-        assert_eq!(layout_pane(&f).unwrap().runs, Runs::Claude);
         // no /proc/999999999: no argv to read
+        f[3] = "claude";
+        assert_eq!(layout_pane(&f).unwrap().runs, Runs::Claude(None));
         f[3] = "ssh";
         assert_eq!(layout_pane(&f).unwrap().runs, Runs::Ssh(None));
         // the panel's other ssh-like commands are no ssh to a save (#1691)

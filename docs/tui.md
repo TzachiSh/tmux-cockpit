@@ -4139,10 +4139,14 @@ on top.
     none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`,
     as they do for a dir with a control character (docs/states-and-hooks.md). An unknown
     account is never saved as the default. Its `run` is
-    `{"claude": {"session", "config", "dir"}}`. `dir` is
+    `{"claude": {"session", "config", "dir", "args", "left_out"}}`. `dir` is
     `@cockpit_resume_dir`, the folder the session started in, which `agent-state session`
     writes with a new id, and `null` when the pane has none: a restore resumes the session
-    there, not in the pane's folder, which follows the shell and Claude's own `cd`.
+    there, not in the pane's folder, which follows the shell and Claude's own `cd`. `args` and
+    `left_out` are read off the argv of the job in the pane's foreground, from /proc as for
+    ssh, and only when that job's command is an agent's (`data::agentish`). `args` is `null`
+    where there is no /proc or the job is no agent, as when a claude ended and its shell is
+    back, and `left_out` is then `[]`.
   - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
     is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
     epic restores ssh panes by their argv and leaves other programs out, and mosh's
@@ -4150,6 +4154,22 @@ on top.
   - anything else `null`, a shell to a restore.
 
   No pane contents and no environment. Cockpit's own popups are left out (#1248).
+- **The flags a resume needs again.** A resume by id restores the conversation, the model and
+  the permission mode, but not every launch flag. `args` keeps only the flags Claude Code
+  lists under "Flags to pass again when you resume"
+  (<https://code.claude.com/docs/en/sessions.md>), by `layout::pass_again`: `--mcp-config`,
+  `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`, `--disallowedTools` and
+  `--disallowed-tools` with each token after them up to one that starts with `-`, and
+  `--plugin-dir`, `--settings` and `--fallback-model` with one value. A `--flag=value` is
+  kept as its one token, a flag left with no value is dropped, and a bare `--` ends the
+  flags. Never kept: `--model` and `--permission-mode`, which Claude restores itself, so a
+  launch value would undo a `/model` or Shift+Tab change, and `-p`, `-c`, `--resume`,
+  `--session-id`, `--fork-session` and any prompt, which a live argv can hold whole.
+  `left_out` names what was dropped that changes the session: `--settings: inline JSON` or
+  `--mcp-config: inline JSON` for each inline JSON value, which is not kept, and
+  `bypassPermissions`, once, for `--dangerously-skip-permissions` or for
+  `--permission-mode bypassPermissions`, which a resume does not restore and a save never
+  passes again.
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
@@ -4175,9 +4195,9 @@ on top.
   names it to the first client ([docs/tm.md](tm.md#layout-saves)).
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
-- **One schema.** A save holds `schema_version` 3 (1 had no `auto_name`, 2 no `dir` in a
-  Claude pane's `run`). A save of another schema cannot be read: `layout list` says so on its
-  line, and a save does not take it for the newest one's twin.
+- **One schema.** A save holds `schema_version` 4 (1 had no `auto_name`, 2 no `dir`, 3 no
+  `args` or `left_out` in a Claude pane's `run`). A save of another schema cannot be read:
+  `layout list` says so on its line, and a save does not take it for the newest one's twin.
 - **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
   no state folder, a folder that is no private one, a folder another layout command (a save,
   a list, a plan or a restore) held past the wait,
@@ -4195,7 +4215,7 @@ not made, then the counts:
 
 ```
 s:0.0  restore: shell in /a
-s:0.1  restore: claude 0b5e7c1a (/h/.claude-work) in /b, role "api" held by t:0.0, left off
+s:0.1  restore: claude 0b5e7c1a (/h/.claude-work) --add-dir /d in /b, without bypassPermissions, role "api" held by t:0.0, left off
 s:2.0  already running in %7: claude 1c2d3e4f, a shell in /b
 s:4.0  fail: folder gone: /c (ssh -p 2222 u@h)
 u:1.0  already there
@@ -4225,6 +4245,10 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   the folder its session started in, the save's `dir`, where `claude --resume` finds it; its
   pane's `cwd`, which follows a `cd`, is not read. A shell standing in for a conversation that
   runs already, and every other pane, starts in its `cwd`, where the pane was.
+- **A Claude pane's flags.** Its line names the ones the restore passes again, the save's
+  `args`, after the account. When it is to be resumed, the line also says `flags not read` for
+  `args` `null`, when the restore passes none, and `without <note> and <note>` for what the
+  save left out of the launch, its `left_out`.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
   fails names why it is not made. Claude Code: `no session id saved`, then whether the
   conversation runs already, which needs only its id. Every pane: the folder it starts in,
@@ -4270,12 +4294,14 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   `exec env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `exec env -u
   CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for the default, `<claude>` being
   `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that `run_under` refuses (one
-  that holds `=` or starts with `-`) fails each Claude pane. ssh: `exec` and its saved argv,
-  each word quoted. A shell, and a pane standing in for a conversation that runs already:
-  nothing, so the default shell. When the program exits, the pane closes, as a pane from the
-  board's `o` does; `restored` means the pane was made with its program started. tmux gives
-  a new session's panes the environment of the client that makes it, so `claude` and `ssh`
-  are looked up on the PATH of whatever runs the restore, the user's shell for `tm`.
+  that holds `=` or starts with `-`) fails each Claude pane. The save's `args` go before
+  `--resume`, each one quoted word (`resume::command`); with `args` `null` none do, and the
+  line says `flags not read`. ssh: `exec` and its saved argv, each word quoted. A shell, and a
+  pane standing in for a conversation that runs already: nothing, so the default shell. When
+  the program exits, the pane closes, as a pane from the board's `o` does; `restored` means
+  the pane was made with its program started. tmux gives a new session's panes the
+  environment of the client that makes it, so `claude` and `ssh` are looked up on the PATH of
+  whatever runs the restore, the user's shell for `tm`.
 - **A failed step fails its own pane**, with tmux's words (`tmux: create window failed: index 2
   in use`, `tmux: can't find pane: %4` for a pane whose program ended at once), and the
   restore goes on with the next pane and window. A window made with fewer panes says `layout
@@ -4334,7 +4360,9 @@ moves onto once a release has it, so a pane's `◆` and the `o` key agree on whi
 - **live** prints, one per line, each session id that `running` would name a pane for, once,
   in the order of its first pane. It refuses as `running` does.
 - **command** prints `exec claude --resume '<id>'`, the id quoted by `msg::sh_quote`.
-  `exec`, so a default shell that forks (dash) does not stay the pane's process (#895).
+  `exec`, so a default shell that forks (dash) does not stay the pane's process (#895). It
+  passes no flags; a layout restore's line has the saved ones before `--resume`, quoted the
+  same way.
 - Exit 2 for usage, and for an id that is not a session id (`board::is_session_id`).
 
 The split starts in the target's `@cockpit_resume_dir`, the folder its session started in
