@@ -3,7 +3,7 @@
 use crate::data::agentid::is_claude;
 use crate::data::gitsafe::{FILTER_CONFIG, PATHSPEC, REDIRECT, SAFE, filter_flags};
 use crate::data::tmux;
-use crate::data::workdir::{Candidates, WorkDir, choose};
+use crate::data::workdir::WorkDir;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -56,13 +56,7 @@ pub fn capture_within(pane: &str, budget: Duration) -> Option<Capture> {
         f.next().unwrap_or_default(),
     );
     // The board's facts come first: the depth asks the shared rule, which needs them (#1359).
-    let (work, agent) = crate::data::workdir_agent(pane).unzip();
-    let work = work.unwrap_or_else(|| {
-        choose(&Candidates {
-            pane_cwd: path.clone(),
-            ..Default::default()
-        })
-    });
+    let (work, agent) = crate::data::pane_work(pane, &path);
     // A session's last answer and plan sit further back than a shell's last command.
     let depth = if is_claude(&cmd, agent.is_some()) { "-200" } else { "-80" };
     let out = tmux(&["capture-pane", "-p", "-J", "-t", pane, "-S", depth])?;

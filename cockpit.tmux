@@ -250,6 +250,10 @@ rk=$(key @cockpit_review_key r)
 rlk=$(key @cockpit_reload_key R)
 mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
+ak=$(key @cockpit_start_key y)
+# y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
+# The accounts menu has nothing to show without @cockpit_accounts (#1724): no key then.
+[ -n "$(tmux show-option -gqv @cockpit_accounts)" ] || ak=""
 
 # A reload that turns a key off or moves it gives the old key back, unless it is
 # no longer ours: the user bound it since. A key another cockpit key takes this
@@ -259,7 +263,7 @@ fsk=$(key @cockpit_fullscreen_key e)
 # a value's stray word ('q info:i') as a name's own key and kept the old key bound,
 # and tmux binds a key holding a space (' ', 'M- '), whose record then split (#1229).
 now=(menu "$menuk" sessions "$sk" jump "$jk" info "$ik" panel "$pk" board "$bk"
-     review "$rk" reload "$rlk" move "$mk" fullscreen "$fsk")
+     review "$rk" reload "$rlk" move "$mk" fullscreen "$fsk" start "$ak")
 takes() {                     # <name> <key> -> 0 when <name> binds <key> this load
     local i
     for ((i = 0; i < ${#now[@]}; i += 2)); do
@@ -403,6 +407,20 @@ $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
 # Bound even without the binary, so the wrapper can say "not installed".
 [ -z "$bk" ] || bind_board board "$bk" @cockpit_board_window || bk=""
 [ -z "$rk" ] || bind_board review "$rk" @cockpit_review_window || rk=""
+
+# The accounts menu (#1724), built when the key is pressed, as each row is an account's newest
+# reading. A row runs `accounts start` with the binary's path from @cockpit_tui_cmd:
+# display-menu expands the row once and run-shell again, after tmux parsed it, so the path is
+# never parsed as a command (#1071). -E shows the binary's stderr, which run-shell drops without
+# it, and the exit status goes back to run-shell, which shows any that is not 0. The arguments
+# are always valid, so an exit 2 is a board without the menu, which also gets the stale message.
+# It waits in @cockpit_tui_stale, read as a format as the load hint is: ## keeps run-shell from
+# putting it in the shell's text.
+tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")" \; \
+    set-option -g @cockpit_tui_stale "tmux-cockpit: $TUI_STALE_MSG"
+[ -z "$ak" ] || ckey start "$ak" run-shell -b -E "#{@cockpit_tui_cmd} accounts menu \
+'#{pane_id}' '#{client_name}' || { r=\$?; [ \$r != 2 ] || tmux display-message \
+-c '#{client_name}' -d 0 '##{@cockpit_tui_stale}'; exit \$r; }" || ak=""
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
 # also answers the scripts' hook ABI, one `hook --abi` (#1620).

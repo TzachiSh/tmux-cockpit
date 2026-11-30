@@ -15,6 +15,7 @@
 | `prefix + w` | the board: every agent pane as a live tile, blocked first, each previewing the pane itself; needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup; after `r`, `f` or `i` the board comes back on the same pane with the outcome as a note, and `@cockpit_board_return off` makes them one-way |
 | `prefix + R` | reload the tmux config — the file tmux actually loaded, XDG included — `@cockpit_reload_key` rebinds, `off` disables |
 | `prefix + M` | move this window to another session, or a new one, picked from a menu; the client follows it, and moving your last window out will not detach you (replaces stock `select-pane -M`) — `@cockpit_move_key` rebinds, `off` restores stock; also `prefix + a M` |
+| `prefix + y` | a menu of the accounts in `@cockpit_accounts`, each with its line from `cockpit-tui accounts`, a closed one too; a choice opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's dir; bound only while `@cockpit_accounts` is set — `@cockpit_start_key` rebinds, `off` disables; see [Accounts](#accounts) |
 
 A `;` key is written `';'` or `'\;'` in tmux.conf; a bare `;` ends the `set`
 command there, and tmux refuses it.
@@ -35,6 +36,7 @@ set -g @cockpit_jump_key       u
 set -g @cockpit_sessions_key   s       # off keeps stock choose-tree
 set -g @cockpit_move_key       M       # off restores stock select-pane -M
 set -g @cockpit_menu_key       a       # the menu; n if you never use next-window
+set -g @cockpit_start_key      y       # the accounts menu, with @cockpit_accounts set; off disables
 set -g @cockpit_popup_width    70%
 set -g @cockpit_popup_height   70%
 ```
@@ -88,10 +90,18 @@ set -g @cockpit_accounts "p1=~/.claude p2=~/.claude-2 p3=~/.claude-3 work=~/.cla
   line.
 
 Log in once per dir, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each pane's
-`claude` with its account's `CLAUDE_CONFIG_DIR`. Keep one login per dir: two dirs on one login
-drift apart when the server rotates the refresh token. Between the personal dirs, link
-`projects/`, `history.jsonl` and `settings.json` to the first one's, so they share sessions, prompt
-history and settings. Leave the work dir unlinked: it keeps its own history.
+`claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you: it lists each
+account with its `cockpit-tui accounts` line, and the one you pick opens a new window in the
+folder this pane works in, the one the board shows, running `claude` (`COCKPIT_CLAUDE` when set)
+under that account. The account whose dir is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset,
+as you logged it in, since with it set Claude Code would look for its global config in that dir
+and not in home. A closed account can be picked too, and its line says for how long it stays
+closed. When the list cannot be read, the key shows why.
+
+Keep one login per dir: two dirs on one login drift apart when the server rotates the refresh
+token. Between the personal dirs, link `projects/`, `history.jsonl` and `settings.json` to the
+first one's, so they share sessions, prompt history and settings. Leave the work dir unlinked: it
+keeps its own history.
 
 ## Allowance warnings
 
