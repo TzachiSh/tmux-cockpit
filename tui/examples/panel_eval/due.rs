@@ -189,14 +189,17 @@ pub type Asked = (Result<Vec<Due>, String>, Option<f64>);
 /// One quiet call for each user prompt of `inputs` ([`judge::ask_quiet`]), `jobs` at a
 /// time ([`judge::each`]), each in a folder of its own under a scratch dir, with
 /// `system` as the system prompt, written once as `<stem>.txt` there; answer `i` is
-/// read by `parse(i, answer)`. Results in input order, with the hash of `system`
-/// for each judged row: a reworded template line or question changes it. With no
-/// text, the hash is `None` and every result is `system`'s error.
+/// read by `parse(i, answer)`. Results in input order, with the hash of `system` and
+/// of `frame`, the fixed part of every input ([`frame`]), for each judged row: a
+/// reworded template line, question or frame changes it. With no text, the hash is
+/// `None` and every result is `system`'s error.
+#[allow(clippy::too_many_arguments)]
 pub fn ask_with(
     claude: &str,
     model: &str,
     system: Result<String, String>,
     stem: &str,
+    frame: &str,
     inputs: &[String],
     jobs: usize,
     parse: impl Fn(usize, &str) -> Result<Vec<Due>, String> + Sync,
@@ -206,7 +209,7 @@ pub fn ask_with(
         Ok(t) => t,
         Err(e) => return (None, fail(e)),
     };
-    let hash = Some(format!("{:016x}", fnv(&text)));
+    let hash = Some(format!("{:016x}", fnv(&format!("{text}\0{frame}"))));
     let root = match judge::Scratch::new() {
         Ok(r) => r,
         Err(e) => return (hash, fail(e)),
@@ -222,12 +225,25 @@ pub fn ask_with(
     (hash, asked)
 }
 
+/// The fixed part of every due call's user prompt: [`prompt`] with empty fields, its
+/// tags, the empty lead's `(none)` and its closing question. [`ask_with`] hashes it
+/// with the system text, so rows from before and after a change to it never share a
+/// hash.
+pub fn frame() -> String {
+    prompt(&Input {
+        panel: String::new(),
+        lead: String::new(),
+    })
+}
+
 /// The due calls for `inputs` ([`ask_with`]): [`system`] in `sections-due.txt`, one
 /// [`prompt`] each, read by [`parse`] for each of [`ASKED`], the sections [`system`]
 /// gives a rule for.
 pub fn ask_all(claude: &str, model: &str, inputs: &[Input], jobs: usize) -> (Option<String>, Vec<Asked>) {
     let asks: Vec<String> = inputs.iter().map(prompt).collect();
-    ask_with(claude, model, system(), "sections-due", &asks, jobs, |_, a| parse(a, &ASKED))
+    ask_with(claude, model, system(), "sections-due", &frame(), &asks, jobs, |_, a| {
+        parse(a, &ASKED)
+    })
 }
 
 #[cfg(test)]
@@ -293,5 +309,13 @@ mod tests {
         assert_eq!(known, Err("changes: a section it was not asked about".to_string()));
         let unknown = parse("status: YES\nzz-leak: NO\nflow: NO\noptions: NO\nprompt: YES", &asked);
         assert_eq!(unknown, Err("a name that is not a section".to_string()));
+    }
+
+    /// #935 W8: the due frame, which each row's hash covers, is the call's user prompt
+    /// with empty fields, word for word.
+    #[test]
+    fn the_frame_is_the_prompt_with_empty_fields() {
+        let want = "<panel_input>\n\n</panel_input>\n<answer>\n(none)\n</answer>\n\nSay which sections are due.";
+        assert_eq!(frame(), want);
     }
 }
