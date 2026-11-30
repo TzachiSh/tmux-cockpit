@@ -9803,7 +9803,8 @@ esac
 
         /// #935 W8: the due judge's answer gives one `name: YES|NO` line per asked
         /// section and nothing else. A missing, repeated or unknown name or another
-        /// value gives no verdict, and no error shows the answer's text.
+        /// value gives no verdict, and no error shows the answer's text: an unknown
+        /// name's reason is "a name that is not a section".
         #[test]
         fn a_due_answer_out_of_its_form_gives_no_verdict() {
             let log = scratch("xp-due-form-log");
@@ -9828,6 +9829,8 @@ esac
             let due: Vec<bool> = out_rows(&rows).iter().map(|r| r["sections_due"].is_null()).collect();
             assert_eq!(due, [true, true, true, true, false], "{rows}");
             assert!(out.contains("\nsections errors 4 of 5 calls gave no verdict\n"), "{out}");
+            let unknown = "sections error  a name that is not a section (1 of 5 calls)";
+            assert_eq!(out.lines().filter(|l| *l == unknown).count(), 1, "{out}");
             assert!(!format!("{out}{err}{rows}").contains("zz-leak"), "{out}{err}{rows}");
         }
 
@@ -10123,7 +10126,7 @@ esac
             for want in [
                 "quality errors  5 of 6 calls gave no verdict",
                 "quality error   a line that is not name: OK or WEAK (1 of 6 calls)",
-                "quality error   a section it was not asked about (1 of 6 calls)",
+                "quality error   flow: a section it was not asked about (1 of 6 calls)",
                 "quality error   lead twice (1 of 6 calls)",
                 "quality error   lead: a value that is not OK or WEAK (1 of 6 calls)",
                 "quality error   no verdict for status (1 of 6 calls)",

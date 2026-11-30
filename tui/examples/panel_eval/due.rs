@@ -277,4 +277,16 @@ mod tests {
         let got = parse("Here they are.\nstatus: YES\nflow: NO\noptions: NO\nprompt: YES", &asked);
         assert_eq!(got, Err("a line that is not name: YES or NO".to_string()));
     }
+
+    /// #935 W8: a section of the template the call was not asked about is named in
+    /// the error, in the template's own spelling. Any other name is not: a word that
+    /// is not a section could echo the case, so the error never prints it.
+    #[test]
+    fn a_known_section_out_of_the_list_is_named_and_an_unknown_name_is_not() {
+        let asked = ["status", "flow", "options", "prompt"];
+        let known = parse("status: YES\nflow: NO\n**CHANGES**: NO\noptions: NO\nprompt: YES", &asked);
+        assert_eq!(known, Err("changes: a section it was not asked about".to_string()));
+        let unknown = parse("status: YES\nzz-leak: NO\nflow: NO\noptions: NO\nprompt: YES", &asked);
+        assert_eq!(unknown, Err("a name that is not a section".to_string()));
+    }
 }
