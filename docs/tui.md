@@ -2706,16 +2706,21 @@ panel with the reason in a warn note.
 ### Contract changes for the accounts menu (#1724, for #61)
 
 - `cockpit-tui accounts menu %N <client>` shows `accounts`'s lines as a `display-menu` on
-  `<client>`, over pane `%N`, keyed `1` to `9`. Each row runs `accounts start <name> %N`
-  through `run-shell -b`, with the binary's path from `@cockpit_tui_cmd`, which the plugin
-  sets at load. tmux answers the menu only once it is closed.
-- `cockpit-tui accounts start <name> %N` opens a window after `%N`'s window, in `%N`'s
-  `pane_current_path`, with `CLAUDE_CONFIG_DIR` set to the account's dir, running `claude`,
-  or `COCKPIT_CLAUDE` when set, as the panel does.
+  `<client>`, over pane `%N`, each after a space (tmux draws an item that starts with `-` dim
+  and runs nothing for it), keyed `1` to `9`. Each row runs `accounts start <name> %N` through
+  `run-shell -b`, with the binary's path from `@cockpit_tui_cmd`, which the plugin sets at load.
+  tmux shows the menu and answers at once.
+- `cockpit-tui accounts start <name> %N` opens a window after `%N`'s window, in the folder `%N`
+  works in by the board's rule (`data::pane_work`, the panel's too), running `claude`, or
+  `COCKPIT_CLAUDE` when set, through `env`: with `CLAUDE_CONFIG_DIR` set to the account's dir,
+  or unset for the account whose dir is Claude Code's default `~/.claude`.
 - Both exit 1, the reason on stderr, when the account list cannot be had, when the name is not
-  listed or the pane is not there, or when tmux shows no menu or opens no window, and 2 for
+  listed or the pane is not there, or when tmux refuses the menu or the window, and 2 for
   arguments that are not one of the three forms. `accounts` with an argument now says the usage
   instead of "takes no argument".
+- The plugin's `prefix y` runs `accounts menu` with `run-shell -b -E`, so the binary's stderr
+  and any exit but 0 reach the user, and an exit 2 also shows the stale message, from
+  `@cockpit_tui_stale`.
 
 ### Contract changes for pane names (#1408, for #61)
 

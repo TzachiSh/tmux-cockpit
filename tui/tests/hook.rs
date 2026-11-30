@@ -297,21 +297,34 @@ fn accounts_says_why_when_it_lists_none() {
     );
 }
 
-/// #1724: a stub tmux that answers a pane's window and folder, lists `p2`, and records each
-/// display-menu and new-window it gets, one argument a line, in a file named for it.
-fn start_rig(f: &Fix) -> [(&'static str, String); 3] {
-    let dir = f.0.join(".claude-2");
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(&dir).unwrap();
-    std::fs::write(f.0.join("accounts"), format!("p2={}\n", dir.display())).unwrap();
+/// #1724: a stub tmux. It answers `%5`'s window and folder, and `%7` with nothing, as tmux does
+/// for a pane that is gone; the board's FIELDS read with `row` when that file is there; and the
+/// option with `p1`, the default `~/.claude`, and `p2`. Each display-menu and new-window it gets
+/// goes to a file named for it, one argument a line, and fails under `STUB_FAIL`.
+fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
+    let (p1, p2) = (f.0.join(".claude"), f.0.join(".claude-2"));
+    for d in [&p1, &p2] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let canon = |d: &Path| std::fs::canonicalize(d).unwrap().display().to_string();
+    std::fs::write(f.0.join("accounts"), format!("p1={} p2={}\n", canon(&p1), canon(&p2))).unwrap();
     let d = f.0.display();
     let body = format!(
-        "case \"$1\" in\ndisplay-message) printf '@3\\037/w/a b\\047c\\n' ;;\nshow-option) cat '{d}/accounts' ;;\ndisplay-menu|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\" ;;\nesac\n"
+        "case \"$1\" in\n\
+         display-message) case \"$*\" in\n\
+           *'-t %7 '*) printf '\\n' ;;\n\
+           *' #{{window_id}}'*) printf '@3\\037/w/a b\\047c\\n' ;;\n\
+           *) cat '{d}/row' 2>/dev/null ;;\n\
+         esac ;;\n\
+         show-option) cat '{d}/accounts' ;;\n\
+         display-menu|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
+         esac\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
-    [
+    vec![
         ("COCKPIT_TMUX", format!("{d}/stub-tmux")),
         ("HOME", d.to_string()),
+        ("XDG_STATE_HOME", format!("{d}/state")),
         ("COCKPIT_CLAUDE", "/o p/zz-claude".into()),
     ]
 }
@@ -334,27 +347,58 @@ fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
 #[test]
 fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     let f = fixture("acct-start");
-    let env = start_rig(&f);
-    let dir = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    let mut env = start_rig(&f);
+    let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    let nw = f.0.join("new-window");
+    let opened = || std::fs::read_to_string(&nw).ok();
     assert_eq!(accounts_on(&["start", "p2", "%5"], &env), (Some(0), String::new()));
-    let want = format!(
-        "new-window\n-a\n-t\n@3\n-c\n/w/a b'c\n-e\nCLAUDE_CONFIG_DIR={}\n'/o p/zz-claude'\n",
-        dir.display()
-    );
-    assert_eq!(std::fs::read_to_string(f.0.join("new-window")).ok(), Some(want));
-    let (code, out) = accounts_on(&["start", "p9", "%5"], &env);
-    assert!(
-        code == Some(1) && out.contains("\"p9\" is not in @cockpit_accounts"),
-        "{code:?} {out}"
-    );
+    let set = format!("env 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", p2.display());
+    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n/w/a b'c\n{set}\n")));
+    // the default dir runs with the variable unset, as the board names it for a pane with none
+    assert_eq!(accounts_on(&["start", "p1", "%5"], &env), (Some(0), String::new()));
+    let unset = "env -u CLAUDE_CONFIG_DIR '/o p/zz-claude'";
+    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n/w/a b'c\n{unset}\n")));
+    let said = |a: &[&str], env: &[(&str, String)], why: &str| {
+        let (code, out) = accounts_on(a, env);
+        assert!(code == Some(1) && out.contains(why), "{a:?}: {code:?} {out}");
+    };
+    said(&["start", "p9", "%5"], &env, "\"p9\" is not in @cockpit_accounts");
+    said(&["start", "p2", "%7"], &env, "%7 is not there");
+    env.push(("STUB_FAIL", "1".into()));
+    said(&["start", "p2", "%5"], &env, "tmux opened no window for p2");
+}
+
+#[test]
+fn accounts_start_takes_the_folder_the_board_shows_for_an_agents_pane() {
+    let f = fixture("acct-start-dir");
+    let env = start_rig(&f);
+    let tree = f.0.join("tree b");
+    std::fs::create_dir_all(&tree).unwrap();
+    let tree = std::fs::canonicalize(&tree).unwrap().display().to_string();
+    // an idle agent whose @cockpit_dir (13) names another tree than tmux's folder
+    let mut row = vec![""; cockpit_tui::data::FIELDS_N];
+    (row[0], row[4], row[13]) = ("%5", "idle", tree.as_str());
+    std::fs::write(f.0.join("row"), row.join("\u{1f}") + "\n").unwrap();
+    assert_eq!(accounts_on(&["start", "p2", "%5"], &env), (Some(0), String::new()));
+    let got = std::fs::read_to_string(f.0.join("new-window")).unwrap_or_default();
+    assert_eq!(got.lines().nth(5), Some(tree.as_str()), "{got}");
 }
 
 #[test]
 fn accounts_menu_shows_each_accounts_line_on_the_client_over_the_pane() {
     let f = fixture("acct-menu");
-    let env = start_rig(&f);
+    let mut env = start_rig(&f);
     assert_eq!(accounts_on(&["menu", "%5", "/dev/pts/9"], &env), (Some(0), String::new()));
-    let want = "display-menu\n-c\n/dev/pts/9\n-t\n%5\n-T\n#[align=centre] start claude as \n-x\nC\n-y\nC\np2  no reading\n1\nrun-shell -b \"##{@cockpit_tui_cmd} accounts start p2 %5\"\n";
-    assert_eq!(std::fs::read_to_string(f.0.join("display-menu")).ok().as_deref(), Some(want));
+    let row = |n: &str, k: &str, line: &str| format!(" {line}\n{k}\nrun-shell -b \"##{{@cockpit_tui_cmd}} accounts start {n} %5\"\n");
+    let want = "display-menu\n-c\n/dev/pts/9\n-t\n%5\n-T\n#[align=centre] start claude as \n-x\nC\n-y\nC\n".to_string()
+        + &row("p1", "1", "p1  no reading")
+        + &row("p2", "2", "p2  no reading");
+    assert_eq!(std::fs::read_to_string(f.0.join("display-menu")).ok(), Some(want));
+    for client in ["", "a\u{7}b"] {
+        assert_eq!(accounts_on(&["menu", "%5", client], &env).0, Some(2), "client {client:?}");
+    }
     assert_eq!(accounts_on(&["menu", "5", "/dev/pts/9"], &env).0, Some(2), "not a pane");
+    env.push(("STUB_FAIL", "1".into()));
+    let (code, out) = accounts_on(&["menu", "%5", "/dev/pts/9"], &env);
+    assert!(code == Some(1) && out.contains("tmux showed no menu"), "{code:?} {out}");
 }

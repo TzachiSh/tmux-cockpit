@@ -1447,6 +1447,20 @@ pub struct AgentFacts {
     pub model: String,
 }
 
+/// The folder a pane works in: [`workdir_agent`]'s for an agent's pane, else `cwd`, the pane's
+/// `pane_current_path`, through the same rule. The panel's capture and the accounts menu's
+/// window (#1724) both take it so.
+pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
+    let (work, agent) = workdir_agent(pane).unzip();
+    let work = work.unwrap_or_else(|| {
+        workdir::choose(&Candidates {
+            pane_cwd: cwd.to_string(),
+            ..Default::default()
+        })
+    });
+    (work, agent)
+}
+
 /// [`workdir()`], and the facts the same read gave on the pane's agent (#1353).
 pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
     let (mut p, f) = one_row(pane)?;

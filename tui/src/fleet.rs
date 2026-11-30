@@ -234,8 +234,8 @@ fn listed_lines() -> Result<(Vec<String>, Vec<String>), String> {
     Ok((names, lines))
 }
 
-/// #1724: [`menu_rows`] as a menu on `client`, over `pane`. tmux waits for a choice before it
-/// answers, so the key runs this with `run-shell -b`.
+/// #1724: [`menu_rows`] as a menu on `client`, over `pane`. tmux shows it and answers at once, so
+/// an exit 1 here is tmux refusing the menu's arguments or target, not the user's choice.
 fn accounts_menu(pane: &str, client: &str) -> Result<(), String> {
     let (names, lines) = listed_lines()?;
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
@@ -259,10 +259,11 @@ fn accounts_menu(pane: &str, client: &str) -> Result<(), String> {
         .ok_or_else(|| "tmux showed no menu".to_string())
 }
 
-/// #1724: the menu's rows, one per account in `names`: its line (`#` doubled, as tmux reads a
-/// menu item's name as a format), `1` to `9` for the first nine and no key after, and `accounts
-/// start` on the account and `pane`. The command holds the name and the pane id, which hold
-/// nothing tmux or sh reads, and the binary's path, which waits in `@cockpit_tui_cmd`:
+/// #1724: the menu's rows, one per account in `names`: its line after a space (tmux draws an item
+/// whose name starts with `-` dim and runs nothing for it, and a name may start so), `#` doubled
+/// as tmux reads the name as a format; `1` to `9` for the first nine and no key after; and
+/// `accounts start` on the account and `pane`. The command holds the name and the pane id, which
+/// hold nothing tmux or sh reads, and the binary's path, which waits in `@cockpit_tui_cmd`:
 /// display-menu expands the command once, `##` to `#`, and run-shell expands it again after
 /// tmux parsed it, so no path is parsed as a command (#1071).
 pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3]> {
@@ -272,26 +273,32 @@ pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3
         .iter()
         .zip(lines)
         .enumerate()
-        .map(|(i, (n, l))| [crate::branch::fesc(l), key(i), start(n)])
+        .map(|(i, (n, l))| [format!(" {}", crate::branch::fesc(l)), key(i), start(n)])
         .collect()
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
-/// the pane's folder.
+/// the folder the pane works in ([`pane_work`](crate::data::pane_work)). The account whose dir is
+/// Claude Code's default, `~/.claude`, runs with `CLAUDE_CONFIG_DIR` unset, as the board names
+/// that account for a pane whose hooks saw none: set, Claude Code would look for its global config
+/// in that dir and not in home.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
     let listed = crate::data::accounts::read()?;
     let (_, dir) = listed
         .iter()
         .find(|(n, _)| n == name)
         .ok_or_else(|| format!("{name:?} is not in @cockpit_accounts"))?;
-    let dir = dir.to_str().ok_or_else(|| format!("{}: not UTF-8", dir.display()))?;
+    let text = dir.to_str().ok_or_else(|| format!("{}: not UTF-8", dir.display()))?;
+    let default = std::fs::canonicalize(crate::data::default_config_dir()).ok();
+    let set = (default.as_ref() != Some(dir)).then_some(text);
     let at = crate::data::tmux(&["display-message", "-p", "-t", pane, "#{window_id}\u{1f}#{pane_current_path}"]).unwrap_or_default();
-    let (win, path) = at
+    let (win, cwd) = at
         .trim_end_matches('\n')
         .split_once('\u{1f}')
         .filter(|(w, _)| w.starts_with('@'))
         .ok_or_else(|| format!("{pane} is not there"))?;
-    let args = start_args(win, path, dir, &crate::panel::request::claude_path());
+    let work = crate::data::pane_work(pane, cwd).0;
+    let args = start_args(win, &work.dir, set, &crate::panel::request::claude_path());
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     crate::data::tmux_write(&args)
         .map(drop)
@@ -299,15 +306,18 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 }
 
 /// #1724: new-window's arguments for an account: after window `win`, in `path` (`#` doubled, as
-/// tmux reads `-c` as a format), with `CLAUDE_CONFIG_DIR` set to `dir` (tmux keeps an `-e` value
-/// as it is), running `claude` (quoted, as tmux runs a lone command through the shell).
-pub fn start_args(win: &str, path: &str, dir: &str, claude: &str) -> Vec<String> {
-    let (at, env, run) = (
-        crate::branch::fesc(path),
-        format!("CLAUDE_CONFIG_DIR={dir}"),
-        crate::msg::sh_quote(claude),
-    );
-    ["new-window", "-a", "-t", win, "-c", at.as_str(), "-e", env.as_str(), run.as_str()]
+/// tmux reads `-c` as a format), running `claude` through `env` with `CLAUDE_CONFIG_DIR` set to
+/// `dir`, or unset for `None`. tmux runs a lone command through the shell, so each word is
+/// quoted.
+pub fn start_args(win: &str, path: &str, dir: Option<&str>, claude: &str) -> Vec<String> {
+    use crate::msg::sh_quote;
+    let cfg = match dir {
+        Some(d) => sh_quote(&format!("CLAUDE_CONFIG_DIR={d}")),
+        None => "-u CLAUDE_CONFIG_DIR".to_string(),
+    };
+    let run = format!("env {cfg} {}", sh_quote(claude));
+    let at = crate::branch::fesc(path);
+    ["new-window", "-a", "-t", win, "-c", at.as_str(), run.as_str()]
         .map(String::from)
         .to_vec()
 }
@@ -385,37 +395,29 @@ mod tests {
         assert_eq!(
             rows[0],
             [
-                "p1   closed 11m · 5h 0% 10m",
+                " p1   closed 11m · 5h 0% 10m",
                 "1",
                 "run-shell -b \"##{@cockpit_tui_cmd} accounts start p1 %5\""
             ]
         );
-        assert_eq!(rows[1][..2], ["p2   no reading", "2"]);
+        assert_eq!(rows[1][..2], [" p2   no reading", "2"]);
         assert_eq!(
             (rows.len(), rows[8][1].as_str(), rows[9][1].as_str()),
             (10, "9", ""),
             "a key for the first nine"
         );
         let named = menu_rows(&["p1"], &["p1  #(rm -rf ~)".to_string()], "%5");
-        assert_eq!(named[0][0], "p1  ##(rm -rf ~)", "a line is a format");
+        assert_eq!(named[0][0], " p1  ##(rm -rf ~)", "a line is a format");
+        let dash = menu_rows(&["-w"], &["-w  no reading".to_string()], "%5");
+        assert_eq!(dash[0][0], " -w  no reading", "a name may start with -, which tmux draws dim");
     }
 
     #[test]
     fn a_window_for_an_account_sets_its_dir_and_runs_claude_in_the_folder() {
-        let args = start_args("@3", "/w/a b's #x", "/h/.claude-2's", "/o p/claude");
-        assert_eq!(
-            args,
-            [
-                "new-window",
-                "-a",
-                "-t",
-                "@3",
-                "-c",
-                "/w/a b's ##x",
-                "-e",
-                "CLAUDE_CONFIG_DIR=/h/.claude-2's",
-                "'/o p/claude'"
-            ]
-        );
+        let args = start_args("@3", "/w/a b's #x", Some("/h/.claude-2's"), "/o p/claude");
+        let run = "env 'CLAUDE_CONFIG_DIR=/h/.claude-2'\\''s' '/o p/claude'";
+        assert_eq!(args, ["new-window", "-a", "-t", "@3", "-c", "/w/a b's ##x", run]);
+        let default = start_args("@3", "/w", None, "claude");
+        assert_eq!(default[6], "env -u CLAUDE_CONFIG_DIR 'claude'", "the default dir runs unset");
     }
 }

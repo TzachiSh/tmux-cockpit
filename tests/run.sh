@@ -19684,7 +19684,7 @@ if loaded_on "$AK" "prefix y opens a menu of the listed accounts, each with its 
     printf '#!/bin/sh\necho "cockpit-tui: accounts takes no argument" >&2\nexit 2\n' \
         > "$akd/oldtui"
     chmod +x "$akd/oldtui"
-    "$TMUX_REAL" -L "$AK" set-option -g @cockpit_tui_cmd "$akd/oldtui" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AK" set-option -g @cockpit_tui_cmd "'$akd/oldtui'" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*older than the plugin*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
@@ -19692,6 +19692,20 @@ if loaded_on "$AK" "prefix y opens a menu of the listed accounts, each with its 
             ok "on a board without the menu prefix y says the board is older (#1724)" ;;
         *) bad "on a board without the menu prefix y says the board is older (#1724)" \
                "tmux-cockpit: cockpit-tui is older than the plugin ..." \
+               "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
+    esac
+    # A list the binary refuses, here a dir removed since the load, reaches the user: its reason
+    # and its exit 1, which run-shell shows. q first leaves the view the stale run left.
+    "$TMUX_REAL" -L "$AKO" send-keys -t o q
+    "$TMUX_REAL" -L "$AK" set-option -g @cockpit_tui_cmd "'$COCKPIT_TUI_BIN'" \; \
+        set-option -g @cockpit_accounts "p1=$akd/gone" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*refused*returned 1*'
+    case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
+        *"@cockpit_accounts refused"*"returned 1"*)
+            ok "with a list it refuses prefix y says why (#1724)" ;;
+        *) bad "with a list it refuses prefix y says why (#1724)" \
+               "@cockpit_accounts refused ... returned 1" \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
 fi
