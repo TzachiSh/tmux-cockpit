@@ -15826,6 +15826,7 @@ chg_ord() {                                      # the ordinal of the block titl
     awk -v t="$1" '/^echo "== /{ n++ } index($0, t) == 10 { print n }' "$DIR/tests/run.sh"; }
 CHG_DOCS=$(chg_ord 'cockpit-tui: docs name only real options ==')
 CHG_MAKE=$(chg_ord 'cockpit-tui builds install the executable cargo built, not a guessed path (#591) ==')
+CHG_TV=$(chg_ord 'make tui-version: a cargo-release patch bump by default (#1747) ==')
 is "a docs/tui.md edit alone runs the syntax block and the docs-options block" \
     "1,$CHG_DOCS" "$(bash "$DIR/tests/changed.sh" docs/tui.md)"
 CHG_TRACKED=$(git -C "$DIR" ls-files 2>/dev/null)
@@ -15871,8 +15872,8 @@ is "changed.sh --each prints one line per file asked for (fewer: the 60 s timeou
     "$(grep -c . <<< "$CHG_FILES")" "$(grep -c . <<< "$CHG_EACH")"
 chg_pick() { awk -F'\t' -v f="$1" '$1 == f { print $2 }' <<< "$CHG_EACH"; }
 chg_has() { case ",$(chg_pick "$1")," in *",$2,"*|*",ALL,"*) echo yes ;; *) echo no ;; esac; }
-is "a Makefile edit runs the 'builds install the executable cargo built' block that copies it" \
-    "$CHG_MAKE" "$(chg_pick Makefile)"
+is "a Makefile edit runs the two blocks that copy it: make tui-version's and make tui-bin's" \
+    "$CHG_TV,$CHG_MAKE" "$(chg_pick Makefile)"
 is "a file no block names selects nothing beyond the syntax block" "" "$(chg_pick LICENSE)"
 is "a lib edit runs the tree_diff block, which reads \$DIR/scripts/lib (#688)" \
     yes "$(chg_has scripts/lib/review-diff.sh "$CHG_TD")"
@@ -16606,6 +16607,94 @@ case "$rnrc|$rnout" in
 esac
 is "and gh is never asked" "" "$(cat "$RN/ghlog")"
 unset -f rn
+
+echo "== make tui-version: a cargo-release patch bump by default (#1747) =="
+# The release bump (docs/releasing.md): cargo-release's version step. Each row runs the target
+# on its own copy of the Makefile, .gitignore and tui/ (target/ and evals/ left out), set to
+# 0.8.0 and committed in a repo of its own, since cargo-release reads the repo's state. Its
+# .gitignore keeps tui/target/ out of git's status, as in the real repo: cargo 1.97 and newer
+# write .rustc_info.json and CACHEDIR.TAG there during the bump (#1754's CI). Its cargo reads
+# crates offline, as the suite stays off the network: .github/actions/cargo-release fetched them
+# on CI. The suite's HOME is its own, so cargo runs only with CARGO_HOME and RUSTUP_HOME named:
+# with neither, rustup would look for its toolchains under that HOME.
+if [ -z "${CARGO_HOME:-}" ] || [ -z "${RUSTUP_HOME:-}" ]; then
+    skip_ "make tui-version (CARGO_HOME or RUSTUP_HOME unset: the suite's HOME has no toolchain)"
+elif ! command -v make >/dev/null 2>&1 || ! cargo release --version >/dev/null 2>&1; then
+    skip_ "make tui-version (no make, cargo or cargo-release on PATH)"
+else
+TV=$(mktmpd)
+TV_SUM=$(cd "$DIR/tui" && sha256sum Cargo.toml Cargo.lock)
+TV_PIN=$(sed -n 's/^CARGO_RELEASE_VERSION := //p' "$DIR/Makefile")
+tv_ver() {                    # <copy> -> "<the [package] version>|<the lock's cockpit-tui>"
+    printf '%s|%s' \
+        "$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "$TV/$1/tui/Cargo.toml" | head -n 1)" \
+        "$(awk 'p && /^version = / { gsub(/"/, "", $3); print $3; exit }
+                { p = ($0 == "name = \"cockpit-tui\"") }' "$TV/$1/tui/Cargo.lock")"
+}
+# <copy> <command>...: run it in the copy, offline, as a git user of the copy's own: whatever
+# commits there, the setup or a cargo-release step, commits under the suite's empty HOME.
+tv_in() {
+    local c="$TV/$1"
+    shift
+    ( export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+      cd "$c" && CARGO_NET_OFFLINE=true "$@" )
+}
+tv_copy() {                   # <copy>: a fresh copy at 0.8.0 in $TV/<copy>, in one commit
+    local c="$TV/$1"
+    mkdir -p "$c/tui" && cp "$DIR/Makefile" "$DIR/.gitignore" "$c/" || return 1
+    tar -C "$DIR/tui" --exclude=./target --exclude=./evals -cf - . | tar -C "$c/tui" -xf - ||
+        return 1
+    sed -i '0,/^version = /s/^version = .*/version = "0.8.0"/' "$c/tui/Cargo.toml" || return 1
+    awk 'p && /^version = / { $0 = "version = \"0.8.0\"" }
+         { p = ($0 == "name = \"cockpit-tui\""); print }' "$c/tui/Cargo.lock" > "$c/lock" &&
+        mv "$c/lock" "$c/tui/Cargo.lock" || return 1
+    tv_in "$1" sh -c 'git init -q -b main . && git add -A && git commit -q -m base' \
+        >/dev/null 2>&1
+}
+tv_run() {                    # <copy> <command>... -> "<exit>|<toml>|<lock>", in a new copy
+    local n=$1 rc
+    shift
+    tv_copy "$n" || { printf 'no copy'; return; }
+    tv_in "$n" "$@" </dev/null >/dev/null 2>"$TV/$n.err"; rc=$?
+    printf '%s|%s' "$rc" "$(tv_ver "$n")"
+}
+is "0.8.0 becomes 0.8.1 in tui/Cargo.toml and tui/Cargo.lock: a patch by default" \
+    "0|0.8.1|0.8.1" "$(tv_run a make tui-version)"
+is "cargo metadata --locked accepts the bumped lock, and reads 0.8.1" "0|0.8.1" \
+    "$(tv_in a cargo metadata --locked --format-version 1 --manifest-path tui/Cargo.toml \
+        2>/dev/null >"$TV/a.json"; printf '%s|' "$?"
+       grep -o '"name":"cockpit-tui","version":"[^"]*"' "$TV/a.json" | head -n 1 |
+           sed 's/.*"version":"//; s/"$//')"
+is "the bump does nothing else: two files changed, no commit, no tag" \
+    " M tui/Cargo.lock, M tui/Cargo.toml|1|" \
+    "$(git -C "$TV/a" status --porcelain | paste -sd,)|$(git -C "$TV/a" rev-list --count HEAD)|$(
+        git -C "$TV/a" tag)"
+is "LEVEL=minor: 0.8.0 becomes 0.9.0" "0|0.9.0|0.9.0" "$(tv_run b make tui-version LEVEL=minor)"
+is "LEVEL=major: 0.8.0 becomes 1.0.0" "0|1.0.0|1.0.0" "$(tv_run c make tui-version LEVEL=major)"
+is "an exported LEVEL=minor is not the level: still a patch" "0|0.8.1|0.8.1" \
+    "$(tv_run d env LEVEL=minor make tui-version)"
+is "LEVEL=alpha is refused, says why, and changes no file" \
+    "2|0.8.0|0.8.0|make tui-version: LEVEL=alpha is none of patch, minor, major" \
+    "$(tv_run e make tui-version LEVEL=alpha)|$(head -n 1 "$TV/e.err")"
+# A stub ahead of the real one, CARGO_HOME/bin after it on PATH: cargo then looks a subcommand
+# up along PATH, and it puts CARGO_HOME/bin first only when PATH lacks it.
+mkdir -p "$TV/stub"
+printf '#!/bin/sh\necho "cargo-release 1.0.0"\n' > "$TV/stub/cargo-release"
+chmod +x "$TV/stub/cargo-release"
+tv_want="make tui-version: needs cargo-release $TV_PIN on PATH, found [cargo-release 1.0.0]:"
+is "a cargo-release other than the pin is refused, names the fix, and changes no file" \
+    "2|0.8.0|0.8.0|$tv_want see docs/releasing.md" \
+    "$(tv_run f env PATH="$TV/stub:$CARGO_HOME/bin:$PATH" make tui-version)|$(
+        head -n 1 "$TV/f.err")"
+is "cargo-release reads publish, push and tag off from tui/Cargo.toml" \
+    "publish = false,push = false,tag = false" \
+    "$(tv_in a cargo release config --manifest-path tui/Cargo.toml 2>/dev/null |
+        grep -E '^(publish|push|tag) = ' | paste -sd,)"
+is "the block leaves the real tui/Cargo.toml and tui/Cargo.lock as they were" "$TV_SUM" \
+    "$(cd "$DIR/tui" && sha256sum Cargo.toml Cargo.lock)"
+unset -f tv_ver tv_in tv_copy tv_run
+unset TV TV_SUM TV_PIN tv_want
+fi
 
 echo "== tui-fetch: an inherited GIT_DIR or GIT_COMMON_DIR never names the repo gh asks (#522) =="
 # The background fetch inherits tmux's environment, where a dotfiles setup's GIT_DIR

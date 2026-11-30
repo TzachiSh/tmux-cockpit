@@ -9,6 +9,14 @@ rust-version = "1.88"
 # ("Github CI support requires you to specify the URL of your repository").
 repository = "https://github.com/TzachiSh/tmux-cockpit"
 
+# `make tui-version` runs cargo-release's version step (docs/releasing.md). These keep any
+# cargo-release run from publishing, pushing or tagging: the release tag is pushed by hand
+# after the release PR is merged, on the owner's OK.
+[package.metadata.release]
+publish = false
+push = false
+tag = false
+
 [dependencies]
 ansi-to-tui = "8.0.1"
 # Pinned exactly, never a caret: crossterm #1104 (open, 2026-08) wedges the
