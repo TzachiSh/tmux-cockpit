@@ -1198,6 +1198,11 @@ const FIELDS: &str = concat!(
     "\u{1f}#{pane_index}",
     "\u{1f}#{window_layout}",
     "\u{1f}#{m:*[\n\t\u{1f}]*,#{pane_current_path}}",
+    // #1691: 27, 1 when tmux names the window after its program; 0 for a name set by hand, by
+    // `rename-window` or `new-window -n`, or with `automatic-rename` off. A restore matches a
+    // window named by hand by its name, one named by tmux by its index. Last, so no reader of 14
+    // to 26 moves.
+    "\u{1f}#{automatic-rename}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1484,6 +1489,9 @@ pub struct LayoutPane {
     pub window_name: String,
     /// `#{window_layout}`, the same on each pane of the window
     pub layout: String,
+    /// Whether tmux names the window after its program (`#{automatic-rename}`); false for a
+    /// name set by hand, by `rename-window` or `new-window -n`, or with `automatic-rename` off
+    pub auto_name: bool,
     pub pane: u32,
     /// `#{pane_current_path}`; `None` when it holds a \n, \t or \037, which the read cannot
     /// carry whole
@@ -1542,6 +1550,7 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
         window: window.parse().ok()?,
         window_name: f[2].to_string(),
         layout: f[25].to_string(),
+        auto_name: f[27] == "1",
         pane: f[24].parse().ok()?,
         // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
         cwd: (f[26] == "0").then(|| f[8].to_string()),

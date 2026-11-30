@@ -4063,8 +4063,10 @@ so names sort by time, and its trigger, `manual`; the saves on events and on a t
 with the epic's task 6. `cockpit-tui layout list` prints one line per save, newest first: its
 name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the menus on top.
 
-- **What a save keeps.** Each session's windows in tmux's order, with their name and
-  `#{window_layout}`, and each pane's index, folder, `@cockpit_role` (cleaned as the board
+- **What a save keeps.** Each session's windows in tmux's order, with their name, whether
+  that name was set by hand (`auto_name`, from `#{automatic-rename}`: `false` after
+  `rename-window` or `new-window -n`, or with `automatic-rename` off) and `#{window_layout}`,
+  and each pane's index, folder, `@cockpit_role` (cleaned as the board
   shows it) and what it runs, by the panel's window kind (`panel::capture::window_kind`):
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
@@ -4080,8 +4082,8 @@ name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the 
 
   No pane contents and no environment. Cockpit's own popups are left out (#1248).
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
-  `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
-  newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
+  `window_layout` as its fields 24 and 25 for it, as 26 whether the folder holds a
+  newline, a tab or `\037`, and as 27 `#{automatic-rename}`. The board's field turns those into spaces, so such a folder is
   saved as `null`, never as the spaced copy. A read of the agent list
   (`@cockpit_agents_glob`) that fails refuses the save: without it a claude with no
   `@panestate` would be saved as a shell. A row that does not parse is left out, and the
@@ -4099,6 +4101,9 @@ name, trigger, age and what it holds. Epic #1691 adds the restore, `tm` and the 
   saves of a half-restored server never push out the last one of the server that crashed.
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
+- **One schema.** A save holds `schema_version` 2 (1 had no `auto_name`). A save of another
+  schema cannot be read: `layout list` says so on its line, and a save does not take it for
+  the newest one's twin.
 - **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
   no state folder, a folder that is no private one, a folder another save held past the wait,
   a bad `@cockpit_layout_keep`, a clock before 1970, a save name taken, or an old save that
