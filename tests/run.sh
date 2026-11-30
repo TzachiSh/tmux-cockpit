@@ -16731,6 +16731,27 @@ unset -f tv_ver tv_in tv_copy tv_run tv_next
 unset TV TV_SUM TV_PIN tv_want
 fi
 
+echo "== .github/actions/cargo-release: a home with no cargo or no toolchains says so (#1747) =="
+# check-homes.sh, the action's home checks, on homes that exist but hold nothing: only the
+# check's own message says what is wrong. The rest of the action never runs here.
+CRA=$(mktmpd); mkdir -p "$CRA/empty" "$CRA/cargo/bin"
+printf '#!/bin/sh\n' > "$CRA/cargo/bin/cargo"; chmod +x "$CRA/cargo/bin/cargo"
+cra_run() {                   # <CARGO_HOME> <RUSTUP_HOME> -> "<exit>|<what it said>"
+    local out rc
+    out=$(CARGO_HOME=$1 RUSTUP_HOME=$2 bash "$DIR/.github/actions/cargo-release/check-homes.sh" \
+        2>&1); rc=$?
+    printf '%s|%s' "$rc" "$out"
+}
+is "a CARGO_HOME with no bin/cargo: the check exits 1 and says so" \
+    "1|CARGO_HOME=$CRA/empty holds no bin/cargo" "$(cra_run "$CRA/empty" "$CRA/empty")"
+is "a RUSTUP_HOME with no toolchains: the check exits 1 and says so" \
+    "1|RUSTUP_HOME=$CRA/empty holds no toolchains" "$(cra_run "$CRA/cargo" "$CRA/empty")"
+is "the action's first step runs check-homes.sh" "1" \
+    "$(grep -cxF '        bash "$GITHUB_ACTION_PATH/check-homes.sh"' \
+        "$DIR/.github/actions/cargo-release/action.yml")"
+unset -f cra_run
+unset CRA
+
 echo "== cockpit-tui versions: an rc sorts below its release (semver_ge, #1747) =="
 # vnum drops a pre-release, so 0.8.2-rc.1 graded as 0.8.2: an rc board met the floor of the
 # release it precedes, and stayed "already current" when that release was due. semver_ge

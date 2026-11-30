@@ -48,11 +48,14 @@ tracked() {
     # marketplace and the mod's plugin.json, the #1423 block its tsconfig.json.
     # The msg unit tests read the agent-message schema (#1575). The release-notes
     # block runs .github/release-notes.sh, and the make tui-version block copies .gitignore.
+    # The cargo-release action's block runs its check-homes.sh and reads its action.yml.
     # The #672 block in run.sh fails on one missing here.
     { for f in cockpit.tmux install.sh bootstrap.sh Makefile .gitignore docs/tui.md \
                .claude-plugin/marketplace.json mods/cockpit-events/.claude-plugin/plugin.json \
                mods/cockpit-events/tsconfig.json contracts/agent-message.schema.json \
-               .github/release-notes.sh scripts/* scripts/lib/* tests/* examples/*; do
+               .github/release-notes.sh .github/actions/cargo-release/check-homes.sh \
+               .github/actions/cargo-release/action.yml scripts/* scripts/lib/* tests/* \
+               examples/*; do
           case $f in tests/.*) continue ;; esac
           [ -f "$f" ] && printf '%s\n' "$f"
       done

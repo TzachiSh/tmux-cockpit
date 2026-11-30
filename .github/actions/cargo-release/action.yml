@@ -23,9 +23,7 @@ runs:
         SHA256: ${{ inputs.sha256 }}
       run: |
         set -euo pipefail
-        # The workflow names both homes: under the suite's own HOME rustup finds no toolchain.
-        [ -x "${CARGO_HOME:?the workflow must set CARGO_HOME}/bin/cargo" ]
-        [ -d "${RUSTUP_HOME:?the workflow must set RUSTUP_HOME}/toolchains" ]
+        bash "$GITHUB_ACTION_PATH/check-homes.sh"
         v=$(sed -n 's/^CARGO_RELEASE_VERSION := //p' Makefile)
         [ -n "$v" ] || { echo "no CARGO_RELEASE_VERSION in the Makefile" >&2; exit 1; }
         d="$RUNNER_TEMP/cargo-release"; mkdir -p "$d/bin"
