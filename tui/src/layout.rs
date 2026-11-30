@@ -335,13 +335,13 @@ const BYPASS: &str = "bypassPermissions";
 /// The tokens of a Claude pane's `argv` that a restore passes again, and notes on what it left
 /// out that would have changed the session. Only the flags Claude Code's sessions doc says
 /// `--resume` does not restore ("Flags to pass again when you resume",
-/// https://code.claude.com/docs/en/sessions.md): its `PASS_MANY` with their values up to the
+/// <https://code.claude.com/docs/en/sessions.md>): its `PASS_MANY` with their values up to the
 /// next `-` token, its `PASS_ONE` with one value, a `--flag=value` as its one token. An inline
 /// JSON value of `--settings` or `--mcp-config` is left out with a note, and a flag left with
 /// no value is dropped. Never the model or the permission mode, which Claude restores itself,
 /// so a launch value would undo a `/model` or Shift+Tab change, and never a bypass of the
 /// permissions, only its one note. No prompt, `-p`, `-c`, `--resume`, `--session-id` or
-/// `--fork-session`: a live argv can hold a whole prompt. argv[0] is the program, and a bare
+/// `--fork-session`: a live argv can hold a whole prompt. `argv[0]` is the program, and a bare
 /// `--` ends the flags (#1691).
 fn pass_again(argv: &[String]) -> (Vec<String>, Vec<String>) {
     let (mut kept, mut notes, mut bypassed) = (Vec::new(), Vec::new(), false);
