@@ -112,8 +112,8 @@ fn running_names_the_pane_that_holds_the_session_and_runs_an_agent() {
 }
 
 /// With the panes or the agent list unread there is no answer, and a claude would read as no
-/// agent, so the check refuses rather than answer "not running". A stub, matched on `$*`: a
-/// flag before the command moves nothing.
+/// agent, so the check refuses rather than answer "not running". The stub hands the rest on
+/// to the rig's server, with the `-u` [`fake::stub_tmux`] took off.
 #[test]
 fn with_tmux_or_the_agent_list_unread_running_refuses() {
     let Some(r) = Rig::start("noglob") else {
@@ -131,10 +131,7 @@ fn with_tmux_or_the_agent_list_unread_running_refuses() {
     ];
     for (fails, why) in rows {
         let stub = r.dir.join("tmux-stub");
-        fake::write_exec(
-            &stub,
-            &format!("#!/bin/sh\ncase \"$*\" in {fails}) exit 1 ;; esac\nexec {real} \"$@\"\n"),
-        );
+        fake::stub_tmux(&stub, &format!("case \"$*\" in {fails}) exit 1 ;; esac\nexec {real} -u \"$@\"\n"));
         let out = r.resume(&stub.display().to_string(), &["running", ID]);
         assert_eq!(out.status.code(), Some(1), "{fails}");
         assert_eq!(text(&out.stderr), format!("cockpit-tui: resume: {why}\n"));
