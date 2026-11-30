@@ -1,5 +1,5 @@
-//! `cockpit-tui resume running|command` (#1691 task 2) on a real tmux, a private `-L` server,
-//! never the user's: the binary reads the server through `COCKPIT_TMUX`.
+//! `cockpit-tui resume running|live|command` (#1691 task 2, #1719) on a real tmux, a private
+//! `-L` server, never the user's: the binary reads the server through `COCKPIT_TMUX`.
 mod fake;
 
 use std::path::{Path, PathBuf};
@@ -111,11 +111,40 @@ fn running_names_the_pane_that_holds_the_session_and_runs_an_agent() {
     );
 }
 
-/// With the panes or the agent list unread there is no answer, and a claude would read as no
-/// agent, so the check refuses rather than answer "not running". The stub hands the rest on
-/// to the rig's server, with the `-u` [`fake::stub_tmux`] took off.
+/// `live` names each session an agent's pane holds now, once, in the order of its first pane,
+/// and none a shell holds: the list #1719 moves `scripts/lib/writes.sh` onto.
 #[test]
-fn with_tmux_or_the_agent_list_unread_running_refuses() {
+fn live_names_each_session_an_agents_pane_holds_once() {
+    let Some(r) = Rig::start("live") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let other = "1b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+    r.pane("bash", ID);
+    let out = r.resume(&r.own(), &["live"]);
+    assert_eq!(
+        (out.status.code(), text(&out.stdout)),
+        (Some(0), String::new()),
+        "{}",
+        text(&out.stderr)
+    );
+    r.pane("claude", other);
+    r.pane("claude", ID);
+    r.pane("claude", other);
+    let out = r.resume(&r.own(), &["live"]);
+    assert_eq!(
+        (out.status.code(), text(&out.stdout)),
+        (Some(0), format!("{other}\n{ID}\n")),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+/// With the panes or the agent list unread there is no answer, and a claude would read as no
+/// agent, so `running` and `live` refuse rather than answer "not running". The stub hands the
+/// rest on to the rig's server, with the `-u` [`fake::stub_tmux`] took off.
+#[test]
+fn with_tmux_or_the_agent_list_unread_running_and_live_refuse() {
     let Some(r) = Rig::start("noglob") else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
@@ -132,10 +161,12 @@ fn with_tmux_or_the_agent_list_unread_running_refuses() {
     for (fails, why) in rows {
         let stub = r.dir.join("tmux-stub");
         fake::stub_tmux(&stub, &format!("case \"$*\" in {fails}) exit 1 ;; esac\nexec {real} -u \"$@\"\n"));
-        let out = r.resume(&stub.display().to_string(), &["running", ID]);
-        assert_eq!(out.status.code(), Some(1), "{fails}");
-        assert_eq!(text(&out.stderr), format!("cockpit-tui: resume: {why}\n"));
-        assert_eq!(text(&out.stdout), "");
+        for args in [&["running", ID][..], &["live"]] {
+            let out = r.resume(&stub.display().to_string(), args);
+            assert_eq!(out.status.code(), Some(1), "{fails} {args:?}");
+            assert_eq!(text(&out.stderr), format!("cockpit-tui: resume: {why}\n"));
+            assert_eq!(text(&out.stdout), "");
+        }
     }
 }
 
@@ -154,8 +185,14 @@ fn command_prints_the_resume_of_a_session_id_and_refuses_anything_else() {
         (code, said.as_str()),
         (Some(0), "exec claude --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'\n")
     );
-    let usage = "usage: cockpit-tui resume running <session-id> | resume command <session-id>\n";
-    for args in [&["command", "x; rm"][..], &["running", "x"], &["command"], &["stop", ID]] {
+    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id>\n";
+    for args in [
+        &["command", "x; rm"][..],
+        &["running", "x"],
+        &["command"],
+        &["stop", ID],
+        &["live", ID],
+    ] {
         assert_eq!(run(args), (Some(2), String::new(), usage.to_string()), "{args:?}");
     }
 }
