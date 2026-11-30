@@ -138,7 +138,9 @@ pub type Due = (&'static str, bool);
 /// `name: <yes>|<no>` line for each of `asked`, in any order and case, with `#` or
 /// `*` marks around it; `yes` and `no` are written in capitals, and `yes` reads as
 /// true. A missing, repeated or unknown name, another value, or any other line is an
-/// error, and no error quotes the answer, which may echo what the panel was sent.
+/// error, and no error quotes the answer, which may echo what the panel was sent. A
+/// name outside `asked` is named only when it is one of [`sections::NAMES`], whose
+/// own spelling the error prints; any other is "a name that is not a section".
 pub fn verdicts(answer: &str, asked: &[&'static str], yes: &str, no: &str) -> Result<Vec<Due>, String> {
     let mut out: Vec<Due> = vec![];
     for line in answer.lines().map(|l| l.trim().trim_matches(['#', '*', ' '])) {
@@ -150,7 +152,10 @@ pub fn verdicts(answer: &str, asked: &[&'static str], yes: &str, no: &str) -> Re
         };
         let n = n.trim_end_matches(['#', '*', ' ']).to_ascii_lowercase();
         let Some(&name) = asked.iter().find(|a| **a == n) else {
-            return Err("a section it was not asked about".into());
+            return Err(match sections::NAMES.iter().find(|s| **s == n) {
+                Some(s) => format!("{s}: a section it was not asked about"),
+                None => "a name that is not a section".into(),
+            });
         };
         let v = v.trim().trim_matches(['#', '*', ' ']).to_ascii_uppercase();
         let value = if v == yes {
@@ -276,5 +281,17 @@ mod tests {
         let asked = ["status", "flow", "options", "prompt"];
         let got = parse("Here they are.\nstatus: YES\nflow: NO\noptions: NO\nprompt: YES", &asked);
         assert_eq!(got, Err("a line that is not name: YES or NO".to_string()));
+    }
+
+    /// #935 W8: a section of the template the call was not asked about is named in
+    /// the error, in the template's own spelling. Any other name is not: a word that
+    /// is not a section could echo the case, so the error never prints it.
+    #[test]
+    fn a_known_section_out_of_the_list_is_named_and_an_unknown_name_is_not() {
+        let asked = ["status", "flow", "options", "prompt"];
+        let known = parse("status: YES\nflow: NO\n**CHANGES**: NO\noptions: NO\nprompt: YES", &asked);
+        assert_eq!(known, Err("changes: a section it was not asked about".to_string()));
+        let unknown = parse("status: YES\nzz-leak: NO\nflow: NO\noptions: NO\nprompt: YES", &asked);
+        assert_eq!(unknown, Err("a name that is not a section".to_string()));
     }
 }
