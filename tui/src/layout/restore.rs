@@ -1913,7 +1913,7 @@ mod tests {
         );
         *w.panes.borrow_mut() = Some(vec![LayoutPane {
             session_id: ID.into(),
-            runs: Runs::Claude(None),
+            runs: Runs::Claude,
             ..live("s", 0, "w0", true)
         }]);
         let lines = go(&w, &["plan", "latest"]).unwrap();
