@@ -895,22 +895,22 @@ judge.
 leaks it: #702's example line "use the test database, not the live one" did, and
 its case was demoted. N-gram checks miss a paraphrase, so `--overlap` asks a
 judge model instead, sonnet unless `--judge-model` names another (the reply
-judges keep haiku). It is opt-in and never part of the default run. The changed
-lines are the ones `git diff BASE -- tui/prompts` adds, the working tree against
-`--base` (`HEAD` by default), or with `--from OLD --to NEW` the lines of `NEW`
-that `OLD` lacks, which covers the override file; `--base` beside `--from` is
-refused. Each changed line goes to the judge with each `holdout: yes` case, from
-`tui/evals/panel/holdout-blind.txt` (`--only` narrows the cases). The cases file
-gives none, since a loud file refuses a held-out case (#861). An `explain.txt`
-edit is checked against the held-out Explain cases with `--overlap --cases
-evals/explain/holdout-blind.txt` and again with `--overlap --cases
-evals/explain-changes/holdout-blind.txt`, since the check takes its cases as a
-run does, one file at a time. The judge reads every text section the case gives
-the panel, each in its own tag: `screen`, `repo`, `conversation`, `refs`,
-`agent` (its doing and asked lines), `changes` and `request`. The window key,
-the grading keys and the agent's state and model describe no scenario and stay
-out. The case is the judge's system prompt, after the question, and the line
-goes on stdin. The
+judges keep haiku). It is opt-in and never part of the default run. The
+changed lines are the ones `git diff BASE -- tui/prompts` adds, the working
+tree against `--base` (`HEAD` by default), or with `--from OLD --to NEW` the
+lines of `NEW` that `OLD` lacks, which covers the override file; `--base`
+beside `--from` is refused. Each changed line goes to the judge with each
+`holdout: yes` case, from `tui/evals/panel/holdout-blind.txt` (`--only`
+narrows the cases). The cases file gives none, since a loud file refuses a
+held-out case (#861). An `explain.txt` edit is checked against the held-out
+Explain cases with `--overlap --cases evals/explain/holdout-blind.txt` and
+again with `--overlap --cases evals/explain-changes/holdout-blind.txt`,
+since the check takes its cases as a run does, one file at a time. The
+judge reads every text section the case gives the panel, each in its own
+tag: `screen`, `repo`, `conversation`, `refs`, `agent` (its doing and asked
+lines), `changes` and `request`. The window key, the grading keys and the
+agent's state and model describe no scenario and stay out. The case is the
+judge's system prompt, after the question, and the line goes on stdin. The
 system prompt goes in a memfd of the case's own, which only that call's claude
 inherits and reads as `/dev/fd/N`, so a case's text never touches disk, not even
 when the run is killed. A case's calls run one after another, `--jobs` cases at
@@ -957,15 +957,14 @@ judge flagged 2 mirrors and 6 other pairs. The #702 leak line, judged against a
 held-out copy of its case, was flagged in 1 of 2 runs (the first judge: 1 of 1),
 and a line on the same topic in neither. Mirrors written as the prompt's example
 lines, screen text inside the example's tags, were flagged in 1 of 6 calls, and
-mirrors written as plain sentences in 4 of 6. Each of the 4 control runs
-against the Explain files left 1 pair
-unchecked, a reply whose first word was neither yes nor no, which the schema
-answer replaced. On the same synthetic and leak pairs, sonnet flagged all 6
-mirrors, the 3 written as example lines included, and none of the 66 other pairs
-in each of two runs, the leak line in both runs and the same-topic line in
-neither, with no pair unchecked. With the case still on stdin, it cost $0.0017
-to $0.0057 a pair, against haiku's $0.0001 to $0.0003, so the overlap judge
-runs on sonnet (#935).
+mirrors written as plain sentences in 4 of 6. Each of the 4 control runs against
+the Explain files left 1 pair unchecked, a reply whose first word was neither
+yes nor no, which the schema answer replaced. On the same synthetic and leak
+pairs, sonnet flagged all 6 mirrors, the 3 written as example lines included,
+and none of the 66 other pairs in each of two runs, the leak line in both runs
+and the same-topic line in neither, with no pair unchecked. With the case still
+on stdin, it cost $0.0017 to $0.0057 a pair, against haiku's $0.0001 to $0.0003,
+so the overlap judge runs on sonnet (#935).
 
 With the schema answer and the case in a memfd system prompt (#1784, #1792), the
 sonnet judge was measured again. The 18 control lines drew 0 flags in 522 pairs

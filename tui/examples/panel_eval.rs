@@ -1244,9 +1244,22 @@ struct Opts {
 
 impl Opts {
     /// The model a judge runs on: `--judge-model` when given, else that judge's
-    /// own `default` (haiku for the reply judges, sonnet for the overlap check).
+    /// own `default`. Each judge call takes its model from [`Opts::reply_model`]
+    /// or [`Opts::overlap_model`].
     fn model_for(&self, default: &'static str) -> &str {
         self.judge_model.as_deref().unwrap_or(default)
+    }
+
+    /// The model of every judge but the overlap check: the reply judges of
+    /// `--judge` and `--calibrate`, and the `@purpose` judge. [`judge::DEFAULT_MODEL`]
+    /// by default.
+    fn reply_model(&self) -> &str {
+        self.model_for(judge::DEFAULT_MODEL)
+    }
+
+    /// The `--overlap` check's model, [`overlap::DEFAULT_MODEL`] by default.
+    fn overlap_model(&self) -> &str {
+        self.model_for(overlap::DEFAULT_MODEL)
     }
 }
 
@@ -1834,7 +1847,7 @@ fn main() {
         return;
     }
     if let Some(file) = &o.calibrate {
-        if let Err(e) = judge::calibrate(file, o.model_for(judge::DEFAULT_MODEL), o.split, o.jobs, o.out.as_deref()) {
+        if let Err(e) = calibrate(file, &o) {
             eprintln!("panel_eval: {e}");
             std::process::exit(2);
         }
@@ -2069,7 +2082,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
             cases.len(),
             o.runs,
             usd,
-            o.model_for(judge::DEFAULT_MODEL),
+            o.reply_model(),
         ));
     }
     for line in lines {
@@ -2167,7 +2180,7 @@ fn judge_rows(
         false => claude.into(),
     };
     let todo: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].0["error"].is_null()).collect();
-    let model = o.model_for(judge::DEFAULT_MODEL);
+    let model = o.reply_model();
     let (writes, inputs): (Vec<usize>, Vec<judge::Input>) = todo
         .iter()
         .filter_map(|&i| match &rows[i].1 {
@@ -3316,6 +3329,11 @@ fn mixed_error(sides: &[(&PathBuf, &Vec<Row>)]) -> Option<String> {
     (!mixed.is_empty()).then(|| format!("rows with two prompt hashes for one case: {all}; {why}"))
 }
 
+/// `--calibrate`: the reply judge on a labelled file, on [`Opts::reply_model`].
+fn calibrate(file: &Path, o: &Opts) -> Result<(), String> {
+    judge::calibrate(file, o.reply_model(), o.split, o.jobs, o.out.as_deref())
+}
+
 /// Calibrates the `@purpose` judge on a fixture: each row's verdict from the
 /// cache next to the ledger or one call, then agreement, false accepts and
 /// misses, and whether the fallback may be used. The spend goes to the ledger.
@@ -3329,7 +3347,7 @@ fn purpose_calibrate(file: &Path, o: &Opts) -> Result<(), String> {
     let ledger = ledger_path(o)?;
     let mut cache = purpose::Cache::open(&ledger.with_file_name("purpose-cache.tsv"));
     let qs: Vec<String> = rows.iter().map(|(q, _)| q.clone()).collect();
-    let model = o.model_for(judge::DEFAULT_MODEL);
+    let model = o.reply_model();
     let (verdicts, usd) = purpose::judge_all(&claude, model, &qs, o.jobs, &mut cache);
     let c = purpose::tally(&rows, &verdicts);
     println!("purpose judge {model} on {} rows, rubric {}", rows.len(), purpose::rubric_hash());
@@ -3428,7 +3446,7 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
         .iter()
         .flat_map(|l| texts.iter().map(move |t| (l.as_str(), t.as_str())))
         .collect();
-    let model = o.model_for(overlap::DEFAULT_MODEL);
+    let model = o.overlap_model();
     let r = overlap::judge_all(&claude, model, &pairs, o.jobs, &mut cache);
     let mut flagged = 0;
     for (i, v) in r.verdicts.iter().enumerate() {
@@ -5490,14 +5508,10 @@ mod tests {
     fn judge_is_off_by_default_and_judge_turns_it_on() {
         let o = opts(args("")).unwrap();
         assert!(!o.judge);
-        let defaults = [o.model_for(judge::DEFAULT_MODEL), o.model_for(overlap::DEFAULT_MODEL)];
-        assert_eq!(defaults, ["haiku", "sonnet"]);
+        assert_eq!([o.reply_model(), o.overlap_model()], ["haiku", "sonnet"]);
         let o = opts(args("--judge --judge-model opus")).unwrap();
         assert!(o.judge);
-        assert_eq!(
-            [o.model_for(judge::DEFAULT_MODEL), o.model_for(overlap::DEFAULT_MODEL)],
-            ["opus"; 2]
-        );
+        assert_eq!([o.reply_model(), o.overlap_model()], ["opus"; 2]);
         assert_eq!(opts(args("--judge-model")).unwrap_err(), "--judge-model needs a value");
     }
 
@@ -5509,6 +5523,36 @@ mod tests {
         assert_eq!(opts(args("--calibrate l.jsonl")).unwrap().split, judge::Split::All);
         assert_eq!(opts(args("--calibrate")).unwrap_err(), "--calibrate needs a value");
         assert!(opts(args("--split half")).unwrap_err().contains("want all, tune or holdout"));
+    }
+
+    /// Not a test of its own: the child [`calibrate_runs_the_reply_judge_on_haiku`]
+    /// starts.
+    #[test]
+    fn calibrate_child() {
+        if let Ok(args) = std::env::var("PANEL_EVAL_CALIBRATE_ARGS") {
+            let o = opts(args.split('\n').map(String::from)).unwrap();
+            let file = o.calibrate.clone().unwrap_or_default();
+            std::process::exit(i32::from(calibrate(&file, &o).is_err()));
+        }
+    }
+
+    /// `--calibrate` runs the reply judge on haiku, as `--judge` does.
+    #[test]
+    fn calibrate_runs_the_reply_judge_on_haiku() {
+        let d = scratch("calibrate-model");
+        let label = r#"{"key":"a.r0","round":"r2","verdict":"fail","note":"n","request":"q","reply":"<text>x</text>"}"#;
+        std::fs::write(d.0.join("labels.jsonl"), format!("{label}\n")).unwrap();
+        stand_in(&d.0.join("claude"), "#!/bin/sh\nexit 1\n");
+        let p = |f: &str| d.0.join(f).display().to_string();
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::calibrate_child", "--nocapture", "--test-threads=1"])
+            .env("PANEL_EVAL_CALIBRATE_ARGS", ["--calibrate", &p("labels.jsonl")].join("\n"))
+            .env("COCKPIT_CLAUDE", p("claude"))
+            .output()
+            .unwrap();
+        let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let want = format!("judge haiku on 1 rows of {}", p("labels.jsonl"));
+        assert!(out.contains(&want), "{out}{err}");
     }
 
     #[test]
@@ -8395,7 +8439,8 @@ esac
     }
 
     /// The `@purpose` judge answers through the same schema: its bare yes is no
-    /// verdict, and its structured yes is one whatever the reply text says.
+    /// verdict, and its structured yes is one whatever the reply text says. It runs
+    /// on haiku, the reply judges' model.
     #[test]
     fn purpose_judge_reads_only_the_structured_answer() {
         let d = scratch("purpose-structured");
@@ -8410,6 +8455,7 @@ esac
             .output()
             .unwrap();
         let out = String::from_utf8_lossy(&o.stdout);
+        assert!(out.contains("purpose judge haiku on 2 rows,"), "{out}");
         assert!(out.contains("agreement       1/1 judged, 1 failed calls"), "{out}");
     }
 
@@ -10520,7 +10566,7 @@ esac
         }
 
         /// #935 W8: the due calls' cost and the quality calls' join the run's judge row
-        /// in the cost ledger.
+        /// in the cost ledger, which names the reply judges' model, haiku.
         #[test]
         fn the_judge_ledger_row_holds_the_due_calls_cost() {
             let (log, d) = (scratch("xp-due-cost-log"), scratch("xp-due-cost"));
@@ -10541,7 +10587,7 @@ esac
             );
             let ledger = std::fs::read_to_string(&ledger_at).unwrap();
             let judge = ledger.lines().find(|l| l.contains("\trows.jsonl judge\t")).unwrap_or_default();
-            assert_eq!(judge.split('\t').nth(4), Some("0.7500"), "{ledger}");
+            assert_eq!(judge.split('\t').skip(4).collect::<Vec<_>>(), ["0.7500", "haiku"], "{ledger}");
         }
 
         // ------------------------------------------- #935 W8: the quality judge
