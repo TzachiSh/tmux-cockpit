@@ -607,7 +607,7 @@ const AGED: u64 = 5 * 60;
 /// its reset, the weekly one with `ahead` when it runs ahead of its pace (#1602), and
 /// `12m ago` last once the reading is [`AGED`] old. Each part says whether it is at its
 /// warning line (#1602).
-fn allow_parts(a: &Allowance) -> Vec<(String, bool)> {
+pub(crate) fn allow_parts(a: &Allowance) -> Vec<(String, bool)> {
     let win =
         |label: &str, w: Option<Window>, mark: &str| w.map(|w| (format!("{label} {}% {}{mark}", 100 - w.used, fmt_dur(w.left)), w.warn));
     let mark = if a.ahead { " ahead" } else { "" };

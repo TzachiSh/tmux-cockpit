@@ -118,6 +118,12 @@ Claude Code sends `rate_limits` to subscribers only, after the session's first
 answer, and a payload without it unsets the option. The minute is part of the
 value, so figures that stay the same are written once a minute at most.
 
+A reading that moved is also kept for the pane's account (#1603), in
+`tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
+The account is the one the board names for the pane, from `@cockpit_cfg` and
+`@cockpit_accounts` (docs/configuration.md, "Accounts"). A pane with no listed account keeps
+nothing there.
+
 A `statusLine` fully replaces any other one you have configured, so it is not
 wired by default — see the commented `_statusline_comment` stanza in
 `examples/claude-hooks.json` for the setting to add. Once wired,
