@@ -1341,8 +1341,20 @@ fn account_of(f: &[&str]) -> Option<String> {
     if unsentinel(f[4]).is_empty() {
         None
     } else {
-        accounts::name_of(f[22], f[23] == "1")
+        accounts::name_of(f[22], cfg_unseen(f))
     }
+}
+
+/// Whether the hooks marked the pane @cockpit_cfg_unseen (23): they saw no config dir, so the
+/// default is not assumed (#1601). [`account_of`]'s.
+fn cfg_unseen(f: &[&str]) -> bool {
+    f[23] == "1"
+}
+
+/// A row's agent test with no process tree, so no `ps` per shell pane: @panestate (4) or an
+/// agentish command (3). [`pane_dir`]'s.
+fn row_agent(f: &[&str]) -> bool {
+    !unsentinel(f[4]).is_empty() || agentish(f[3])
 }
 
 /// The pane's name off a FIELDS row's @cockpit_role (20), #1409. The setter allows only
@@ -1413,7 +1425,7 @@ fn pane_dir(f: &[&str]) -> Option<PaneDir> {
     if f.len() < FIELDS_N || !crate::panel::is_pane(f[0]) {
         return None;
     }
-    let agent = !unsentinel(f[4]).is_empty() || agentish(f[3]);
+    let agent = row_agent(f);
     let base = Candidates {
         pane_cwd: f[8].to_string(),
         ..row_options(f)
