@@ -288,5 +288,11 @@ fn accounts_says_why_when_it_lists_none() {
         1,
         "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path",
     );
-    said(Some(listed.as_str()), &["x"], state, 2, "accounts takes no argument");
+    said(
+        Some(listed.as_str()),
+        &["x"],
+        state,
+        2,
+        "usage: cockpit-tui accounts [menu %N <client> | start <name> %N]",
+    );
 }
