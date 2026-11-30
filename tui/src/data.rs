@@ -3,7 +3,7 @@
 pub mod agentid;
 pub mod agents;
 // the owner's accounts, @cockpit_accounts (#1601)
-mod accounts;
+pub(crate) mod accounts;
 pub mod fleet;
 // the board's transcript fold (#492)
 mod activein;
@@ -309,6 +309,11 @@ pub struct Lines {
     pub week: Option<u8>,
 }
 
+impl Lines {
+    /// No line on either window: a reading read outside the board (#1603).
+    pub const NONE: Lines = Lines { five: None, week: None };
+}
+
 /// #1600: the allowance Claude Code passed to the status line, at the fetch: how long ago
 /// the shim read it, counted from the minute it stamped, each window still open, and whether
 /// the weekly one runs ahead of its pace (#1602).
@@ -324,26 +329,19 @@ impl Allowance {
     /// `@panestate_rl` as scripts/agent-context writes it,
     /// `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>` in epoch seconds, read at `now`, each
     /// window held against its line in `lines` (#1602).
-    /// `-_-` is the one spelling of a window the payload lacked. Any other window not of
-    /// that shape (a share over 100, a number not plain digits) makes the whole value
-    /// `None`. A window whose reset is past, or more than [`RESET_MAX`] away, is left out,
-    /// and a value with no window left is `None`.
+    /// `None` for a value of another shape ([`reading_fields`]). A window whose reset is past,
+    /// or more than [`RESET_MAX`] away, is left out, and a value with no window left is `None`.
     pub fn parse(s: &str, now: u64, lines: Lines) -> Option<Self> {
-        let num = |x: &str| if agents::all_digits(x) { x.parse::<u64>().ok() } else { None };
-        // Some(None): no such window, or none open now; None: not the shim's shape
-        let window = |u: &str, r: &str, line: Option<u8>| {
-            if (u, r) == ("-", "-") {
-                return Some(None);
-            }
-            let used = u8::try_from(num(u)?).ok().filter(|&n| n <= 100)?;
-            let left = num(r)?.saturating_sub(now);
+        let (at, [w5, w7]) = reading_fields(s)?;
+        // None: no such window, or none open now
+        let window = |w: Option<(u8, u64)>, line: Option<u8>| {
+            let (used, reset) = w?;
+            let left = reset.saturating_sub(now);
             let warn = line.is_some_and(|l| 100 - used <= l);
-            Some((1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn }))
+            (1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn })
         };
-        let f: Vec<&str> = s.split('_').collect();
-        let [at, u5, r5, u7, r7] = f[..] else { return None };
-        let age = now.saturating_sub(num(at)?);
-        let (five, week) = (window(u5, r5, lines.five)?, window(u7, r7, lines.week)?);
+        let age = now.saturating_sub(at);
+        let (five, week) = (window(w5, lines.five), window(w7, lines.week));
         let a = Allowance {
             age,
             five,
@@ -352,6 +350,28 @@ impl Allowance {
         };
         (a.five.is_some() || a.week.is_some()).then_some(a)
     }
+}
+
+/// #1603: a reading's fields: the minute it was read, then the 5-hour and the weekly window, each
+/// its used share and its reset, or `None` ([`reading_fields`]).
+pub(crate) type Fields = (u64, [Option<(u8, u64)>; 2]);
+
+/// #1603: the fields of `@panestate_rl` as scripts/agent-context writes them, for
+/// [`Allowance::parse`] and for an account's kept reading: the minute it was read, then each
+/// window's used share and reset in epoch seconds, `None` for `-_-`, the one spelling of a window
+/// the payload lacked. `None` for a value of another shape: another count of fields, a share over
+/// 100, a number not plain digits.
+pub(crate) fn reading_fields(s: &str) -> Option<Fields> {
+    let num = |x: &str| if agents::all_digits(x) { x.parse::<u64>().ok() } else { None };
+    let window = |u: &str, r: &str| -> Option<Option<(u8, u64)>> {
+        if (u, r) == ("-", "-") {
+            return Some(None);
+        }
+        Some(Some((u8::try_from(num(u)?).ok().filter(|&n| n <= 100)?, num(r)?)))
+    };
+    let f: Vec<&str> = s.split('_').collect();
+    let [at, u5, r5, u7, r7] = f[..] else { return None };
+    Some((num(at)?, [window(u5, r5)?, window(u7, r7)?]))
 }
 
 /// #1602, claude-swap's pace rule (`src/claude_swap/pace.py`): a weekly window runs ahead when
@@ -1380,7 +1400,7 @@ fn row_options(f: &[&str]) -> Candidates {
 
 /// #1601: the pane's account off a FIELDS row's @cockpit_cfg (22) and @cockpit_cfg_unseen (23);
 /// none for a pane the hooks never marked, @panestate (4) unset, as it has no record of its dir.
-/// Only the fetch reads it, the one caller that draws it.
+/// The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
 fn account_of(f: &[&str]) -> Option<String> {
     if unsentinel(f[4]).is_empty() {
         None
@@ -1627,6 +1647,14 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
     // workdir and is_agent never read `ended`
     let (p, _) = row_pane(&f, &mut None, false)?;
     Some((p, f.iter().map(|s| s.to_string()).collect()))
+}
+
+/// #1603: one pane's account by its id, by the fetch's rule ([`account_of`]) off [`one_row`]'s
+/// read, for the hook that keeps each account's newest reading. `None` for a pane that is not
+/// there or not an agent's, or one the rule names no account for.
+pub fn account_at(pane: &str) -> Option<String> {
+    let (_, f) = one_row(pane)?;
+    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// FIELDS' field 17, the pane's own title: a pane title, so untrusted too.
