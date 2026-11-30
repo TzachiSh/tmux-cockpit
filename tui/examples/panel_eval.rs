@@ -8129,8 +8129,9 @@ mod tests {
     /// answers carry all it read, the case's text with it, and no verdict: for
     /// `garble` a reply that is not json, for `errjson` an `is_error` result,
     /// for `exitcode` a structured yes from a call that exits non-zero, for
-    /// `retries` the subtype of a schema claude could not fill. For `hang` it
-    /// leaves `hang.ready` and sleeps.
+    /// `retries` the subtype of a schema claude could not fill. When the whole
+    /// prompt line is `sleep mid call`, it leaves `asleep` and sleeps: a whole
+    /// line can never match inside a tag or a section's text.
     const OVERLAP_STUB: &str = r#"#!/bin/sh
 s=
 for a; do [ "$p" = --json-schema ] && s=$a; p=$a; done
@@ -8155,6 +8156,10 @@ printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sys" "$(stat -L -c %i "$sys")" \
     "$(printf '%s\n' "$in" | grep -c '<request>')" "$(find "/proc/$$/fd" -lname '*memfd:*' | wc -l)" \
     "$(grep -rlF -e SECRET-REQUEST -e MARK- "$TMPDIR" | wc -l)" "$line" >> "$log/files.log"
 rm -f "$log/run.$$"
+if [ "$line" = 'sleep mid call' ]; then
+    : > "$log/asleep"
+    exec sleep 5
+fi
 say() {
     case $s in
     *'"enum":["yes","no"]'*) printf '{"type":"result","result":"no","structured_output":{"answer":"%s"},"total_cost_usd":0.001}\n' "$1" ;;
@@ -8167,7 +8172,6 @@ case "$in" in
 *exitcode*) printf '{"type":"result","result":"%s","structured_output":{"answer":"yes"}}\n' "$all"; exit 1 ;;
 *retries*) printf '{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"result":"%s"}\n' "$all" ;;
 *bare*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
-*hang*) : > "$log/hang.ready"; exec sleep 5 ;;
 *leaky*) say yes ;;
 *) say no ;;
 esac
@@ -8457,14 +8461,14 @@ esac
     #[test]
     fn overlap_a_killed_run_leaves_no_case_text_on_disk() {
         let d = overlap_dir("ov-kill");
-        let mut c = overlap_command(&d.0, "hang this\n");
+        let mut c = overlap_command(&d.0, "sleep mid call\n");
         let mut child = c
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
         let t0 = std::time::Instant::now();
-        while !d.0.join("hang.ready").exists() && t0.elapsed() < std::time::Duration::from_secs(20) {
+        while !d.0.join("asleep").exists() && t0.elapsed() < std::time::Duration::from_secs(20) {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         // our own child, not yet waited for: its pid is still its own
@@ -8472,7 +8476,7 @@ esac
         child.wait().unwrap();
         let left = std::fs::read_dir(d.0.join("tmp")).map_or(0, |r| r.count());
         assert!(
-            d.0.join("hang.ready").exists() && left > 0,
+            d.0.join("asleep").exists() && left > 0,
             "the call was under way and its scratch dir stayed"
         );
         assert_eq!(held_in(&d.0.join("tmp")), Vec::<PathBuf>::new());
