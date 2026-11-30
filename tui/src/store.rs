@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -294,6 +294,63 @@ pub fn replace_file(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> Result
     File::open(dir).and_then(|d| d.sync_all()).map_err(|e| (dir.to_path_buf(), e))
 }
 
+/// A path as a refusal line shows it: [`crate::pick::clean`] drops a newline, a control or a
+/// bidi character, so the line stays one line.
+pub fn shown(p: &Path) -> String {
+    crate::pick::clean(&p.display().to_string())
+}
+
+/// The user this runs as, who owns every private folder ([`own_dir`]).
+pub fn euid() -> u32 {
+    // SAFETY: geteuid takes no argument and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
+/// A private folder, made 0700 when missing, then held to the rule of [`present_dir`]. The
+/// message store's folders are such folders (#1575).
+pub fn own_dir(dir: &Path, me: u32) -> Result<(), String> {
+    match DirBuilder::new().mode(0o700).create(dir) {
+        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => {
+            return Err(format!("cannot make {}: {e}", shown(dir)));
+        }
+        _ => {}
+    }
+    if present_dir(dir, me)? {
+        Ok(())
+    } else {
+        Err(format!("cannot make {}: it was removed as it was made", shown(dir)))
+    }
+}
+
+/// Whether the private folder `dir` is there. One that is there must be a folder of user `me`,
+/// not a link, with no group or other bits, or it is a refusal. A read checks its folders so
+/// and makes none of them.
+pub fn present_dir(dir: &Path, me: u32) -> Result<bool, String> {
+    let m = match std::fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        m => m.map_err(|e| format!("cannot read {}: {e}", shown(dir)))?,
+    };
+    match flaw(m.file_type().is_symlink(), m.is_dir(), m.uid(), m.mode(), me) {
+        Some(why) => Err(format!("{} is not a private folder: it {why}", shown(dir))),
+        None => Ok(true),
+    }
+}
+
+/// Why a folder is no private folder of user `me`, or `None`.
+fn flaw(link: bool, dir: bool, uid: u32, mode: u32, me: u32) -> Option<String> {
+    if link {
+        Some("is a symbolic link".into())
+    } else if !dir {
+        Some("is not a folder".into())
+    } else if uid != me {
+        Some(format!("belongs to uid {uid}"))
+    } else if mode & 0o077 != 0 {
+        Some(format!("has mode {:o}", mode & 0o777))
+    } else {
+        None
+    }
+}
+
 /// `bytes` as the new file `path` in `dir`, through `tmp` beside it ([`write_temp`]), then
 /// link(2), which never replaces: `Ok(false)` when a name is there already, a dangling link
 /// too, and that name is left as it is. `tmp` is removed either way. On `Err` a file this call
@@ -493,5 +550,22 @@ impl Store for LocalStore {
             }
         });
         Watch::new(rx, stop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flaw;
+
+    #[test]
+    fn flaw_names_why_a_folder_is_not_private() {
+        assert_eq!(flaw(false, true, 7, 0o40700, 7), None);
+        assert_eq!(flaw(true, false, 7, 0o120777, 7).as_deref(), Some("is a symbolic link"));
+        assert_eq!(flaw(false, false, 7, 0o100600, 7).as_deref(), Some("is not a folder"));
+        assert_eq!(flaw(false, true, 8, 0o40700, 7).as_deref(), Some("belongs to uid 8"));
+        assert_eq!(flaw(false, true, 7, 0o40755, 7).as_deref(), Some("has mode 755"));
+        assert_eq!(flaw(false, true, 7, 0o40701, 7).as_deref(), Some("has mode 701"));
+        assert_eq!(flaw(false, true, 7, 0o40710, 7).as_deref(), Some("has mode 710"));
+        assert_eq!(flaw(false, true, 7, 0o40500, 7), None);
     }
 }
