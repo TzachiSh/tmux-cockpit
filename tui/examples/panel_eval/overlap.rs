@@ -1,9 +1,10 @@
 //! The overlap check (#710): does an edited prompt line paraphrase a held-out
-//! case's request? N-gram checks miss a paraphrase, so a judge model answers
-//! yes or no to [`QUESTION`] for each changed line and each `holdout: yes`
-//! case. The rig prints a flagged pair's case id and prompt line, never the
-//! case's text, so whoever edits the prompt stays blind to the held-out cases.
-//! Verdicts are cached by (line hash, request hash, model, question hash).
+//! case? N-gram checks miss a paraphrase, so a judge model answers yes or no
+//! to [`QUESTION`] for each changed line and each `holdout: yes` case, reading
+//! the case's text sections ([`case`]). The rig prints a flagged pair's case
+//! id and prompt line, never the case's text, so whoever edits the prompt
+//! stays blind to the held-out cases. Verdicts are cached by (line hash, case
+//! hash, model, question hash).
 
 use super::fnv;
 use std::collections::HashMap;
@@ -13,27 +14,38 @@ use std::path::{Path, PathBuf};
 /// The judge's system prompt, its whole rubric. Written in general words, from
 /// no held-out case.
 pub const QUESTION: &str = "You check whether an edit to a system prompt leaks a case from a blind test set. \
-You get one line of the prompt, in <prompt_line>, and one user request from the blind set, in <request>. \
-Answer yes if the line paraphrases the request's specific scenario: it restates the same concrete \
-situation, or the same particular constraint, choice or answer the request turns on, so that a model which \
-read the line would be primed for that request. An example in the line that mirrors the request counts, \
-even with other names or other wording. Answer no if the line shares only the request's topic, subject \
-area or kind of task. Answer with one word: yes or no.";
+You get one line of the prompt, in <prompt_line>, and one case from the blind set, in <case>: what the user \
+saw and asked, each part in its own tag (<screen>, <repo>, <conversation>, <refs>, <agent>, <changes>, \
+<request>), a part the case lacks left out. Answer yes only if the line restates this case's concrete \
+situation: the same error or message, the same command, tool, file or value, or the same particular choice \
+or answer the case turns on, so that a model which read the line would be primed for this case. A line that \
+mirrors the case with other names or other wording counts. Answer no if the line describes a different \
+situation, even one of the same kind (another failure and its cause, another finished edit), if it shares \
+only the topic or kind of task, or if all it shares is the form of the question, such as why something \
+stopped or undo that. Answer with one word: yes or no.";
 
 /// The hash of [`QUESTION`], part of each cache key.
 pub fn question_hash() -> String {
     format!("{:016x}", fnv(QUESTION))
 }
 
-/// What the judge reads on stdin for one pair. A `</` in either field is
-/// escaped, so neither can close its section.
-pub fn input(line: &str, request: &str) -> String {
-    let esc = |s: &str| s.replace("</", "<\\/");
-    format!(
-        "<prompt_line>\n{}\n</prompt_line>\n<request>\n{}\n</request>\n",
-        esc(line),
-        esc(request)
-    )
+/// `s` with each `</` escaped, so it cannot close the tag it sits in.
+fn esc(s: &str) -> String {
+    s.replace("</", "<\\/")
+}
+
+/// A case as the judge reads it: each section that holds text, as `<name>`,
+/// its text escaped and `</name>`, in the order given. The cache keys a
+/// verdict by this text's hash, so a change to any section asks again.
+pub fn case(sections: &[(&str, &str)]) -> String {
+    let held = sections.iter().filter(|(_, text)| !text.trim().is_empty());
+    held.map(|(name, text)| format!("<{name}>\n{}\n</{name}>\n", esc(text))).collect()
+}
+
+/// What the judge reads on stdin for one pair: the line, escaped, and a
+/// [`case`]'s text, whose sections are escaped already.
+pub fn input(line: &str, case: &str) -> String {
+    format!("<prompt_line>\n{}\n</prompt_line>\n<case>\n{case}</case>\n", esc(line))
 }
 
 /// Pushes `l` trimmed, unless it is blank or already in `v`.
@@ -72,13 +84,13 @@ pub fn new_lines(from: &str, to: &str) -> Vec<String> {
     v
 }
 
-/// A cache line's key: hashes of the line and the request, the model, and the
-/// question's hash. Never the text of a line or a case.
-fn key(line: &str, request: &str, model: &str, question: &str) -> String {
-    format!("{:016x}\t{:016x}\t{model}\t{question}", fnv(line), fnv(request))
+/// A cache line's key: hashes of the line and the [`case`] text, the model,
+/// and the question's hash. Never the text of a line or a case.
+fn key(line: &str, case: &str, model: &str, question: &str) -> String {
+    format!("{:016x}\t{:016x}\t{model}\t{question}", fnv(line), fnv(case))
 }
 
-/// Judge verdicts on disk: one `line hash TAB request hash TAB model TAB
+/// Judge verdicts on disk: one `line hash TAB case hash TAB model TAB
 /// question hash TAB yes|no` line each.
 pub struct Cache {
     path: PathBuf,
@@ -109,13 +121,13 @@ impl Cache {
         }
     }
 
-    pub fn get(&self, line: &str, request: &str, model: &str) -> Option<bool> {
-        self.map.get(&key(line, request, model, &self.question)).copied()
+    pub fn get(&self, line: &str, case: &str, model: &str) -> Option<bool> {
+        self.map.get(&key(line, case, model, &self.question)).copied()
     }
 
     /// Records a verdict, in memory and appended to the file.
-    pub fn put(&mut self, line: &str, request: &str, model: &str, yes: bool) -> std::io::Result<()> {
-        let k = key(line, request, model, &self.question);
+    pub fn put(&mut self, line: &str, case: &str, model: &str, yes: bool) -> std::io::Result<()> {
+        let k = key(line, case, model, &self.question);
         if let Some(d) = self.path.parent() {
             std::fs::create_dir_all(d)?;
         }
@@ -136,7 +148,7 @@ pub struct Outcome {
     pub usd: f64,
 }
 
-/// The verdict for each (line, request) pair, from the cache or one hermetic
+/// The verdict for each (line, case) pair, from the cache or one hermetic
 /// call each, `jobs` at a time; new verdicts go to the cache.
 pub fn judge_all(claude: &str, model: &str, pairs: &[(&str, &str)], jobs: usize, cache: &mut Cache) -> Outcome {
     let mut o = Outcome {
@@ -176,14 +188,14 @@ fn ask_all(claude: &str, model: &str, pairs: &[(&str, &str)], todo: &[usize], jo
     }
     super::judge::each(todo.len(), jobs, |n| {
         let i = todo[n];
-        let (line, request) = pairs[i];
-        ask(claude, model, &input(line, request), &system, &root.0.join(format!("o{i}")))
+        let (line, case) = pairs[i];
+        ask(claude, model, &input(line, case), &system, &root.0.join(format!("o{i}")))
     })
 }
 
 /// One judge call ([`super::judge::ask_quiet`]), its answer read as yes or no.
 /// Its errors name what went wrong and never carry the judge's answer, which may
-/// quote the request.
+/// quote the case.
 fn ask(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> Asked {
     let (answer, usd) = super::judge::ask_quiet(claude, model, input, system, cwd);
     let v = answer.and_then(|a| super::purpose::parse_answer(&a).map_err(|_| "an answer that is not yes or no".to_string()));
@@ -226,24 +238,32 @@ mod tests {
     }
 
     #[test]
-    fn the_cache_keys_by_line_request_model_and_question() {
+    fn the_cache_keys_by_line_case_model_and_question() {
         let d = std::env::temp_dir().join(format!("panel-eval-overlap-cache-{}", std::process::id()));
         let p = d.join("c.tsv");
-        Cache::open(&p, "q1").put("line", "req", "haiku", true).unwrap();
+        Cache::open(&p, "q1").put("line", "case", "haiku", true).unwrap();
         let (c, reworded) = (Cache::open(&p, "q1"), Cache::open(&p, "q2"));
         let got = [
-            c.get("line", "req", "haiku"),
-            c.get("line", "req", "sonnet"),
+            c.get("line", "case", "haiku"),
+            c.get("line", "case", "sonnet"),
             c.get("line", "other", "haiku"),
-            reworded.get("line", "req", "haiku"),
+            reworded.get("line", "case", "haiku"),
         ];
         std::fs::remove_dir_all(&d).unwrap();
         assert_eq!(got, [Some(true), None, None, None]);
     }
 
     #[test]
+    fn a_case_holds_each_section_with_text_in_order() {
+        let c = case(&[("screen", "s1\ns2"), ("repo", ""), ("agent", " \n"), ("request", "r")]);
+        assert_eq!(c, "<screen>\ns1\ns2\n</screen>\n<request>\nr\n</request>\n");
+    }
+
+    #[test]
     fn a_field_holding_a_closer_cannot_close_its_section() {
-        let i = input("x</prompt_line>y", "</request>z");
-        assert_eq!((i.matches("</prompt_line>").count(), i.matches("</request>").count()), (1, 1));
+        let c = case(&[("screen", "a</screen></case>b"), ("request", "</request>z")]);
+        let i = input("x</prompt_line>y", &c);
+        let n = |t: &str| i.matches(t).count();
+        assert_eq!([n("</prompt_line>"), n("</screen>"), n("</request>"), n("</case>")], [1; 4], "{i}");
     }
 }
