@@ -296,3 +296,65 @@ fn accounts_says_why_when_it_lists_none() {
         "usage: cockpit-tui accounts [menu %N <client> | start <name> %N]",
     );
 }
+
+/// #1724: a stub tmux that answers a pane's window and folder, lists `p2`, and records each
+/// display-menu and new-window it gets, one argument a line, in a file named for it.
+fn start_rig(f: &Fix) -> [(&'static str, String); 3] {
+    let dir = f.0.join(".claude-2");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = std::fs::canonicalize(&dir).unwrap();
+    std::fs::write(f.0.join("accounts"), format!("p2={}\n", dir.display())).unwrap();
+    let d = f.0.display();
+    let body = format!(
+        "case \"$1\" in\ndisplay-message) printf '@3\\037/w/a b\\047c\\n' ;;\nshow-option) cat '{d}/accounts' ;;\ndisplay-menu|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\" ;;\nesac\n"
+    );
+    fake::stub_tmux(&f.0.join("stub-tmux"), &body);
+    [
+        ("COCKPIT_TMUX", format!("{d}/stub-tmux")),
+        ("HOME", d.to_string()),
+        ("COCKPIT_CLAUDE", "/o p/zz-claude".into()),
+    ]
+}
+
+/// `cockpit-tui accounts <a>` on `env`: its exit status, and stdout then stderr.
+fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .arg("accounts")
+        .args(a)
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr),
+    )
+}
+
+#[test]
+fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
+    let f = fixture("acct-start");
+    let env = start_rig(&f);
+    let dir = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    assert_eq!(accounts_on(&["start", "p2", "%5"], &env), (Some(0), String::new()));
+    let want = format!(
+        "new-window\n-a\n-t\n@3\n-c\n/w/a b'c\n-e\nCLAUDE_CONFIG_DIR={}\n'/o p/zz-claude'\n",
+        dir.display()
+    );
+    assert_eq!(std::fs::read_to_string(f.0.join("new-window")).ok(), Some(want));
+    let (code, out) = accounts_on(&["start", "p9", "%5"], &env);
+    assert!(
+        code == Some(1) && out.contains("\"p9\" is not in @cockpit_accounts"),
+        "{code:?} {out}"
+    );
+}
+
+#[test]
+fn accounts_menu_shows_each_accounts_line_on_the_client_over_the_pane() {
+    let f = fixture("acct-menu");
+    let env = start_rig(&f);
+    assert_eq!(accounts_on(&["menu", "%5", "/dev/pts/9"], &env), (Some(0), String::new()));
+    let want = "display-menu\n-c\n/dev/pts/9\n-t\n%5\n-T\n#[align=centre] start claude as \n-x\nC\n-y\nC\np2  no reading\n1\nrun-shell -b \"##{@cockpit_tui_cmd} accounts start p2 %5\"\n";
+    assert_eq!(std::fs::read_to_string(f.0.join("display-menu")).ok().as_deref(), Some(want));
+    assert_eq!(accounts_on(&["menu", "5", "/dev/pts/9"], &env).0, Some(2), "not a pane");
+}
