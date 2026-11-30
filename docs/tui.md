@@ -911,7 +911,11 @@ agent's state and model describe no scenario and stay out. It answers yes when
 the line restates the case's concrete situation (the same error, command, file,
 value or choice, in other names or words too), and no when the line describes
 another situation of the same kind, shares only the topic, or shares only the
-form of the question. A flagged pair prints `FLAG<TAB>case id<TAB>line`; the
+form of the question. It answers through `--json-schema`, whose one field takes
+`yes` or `no`, and the verdict is read from the result's `structured_output`
+alone, never from the reply's text; a call that gives no such answer leaves its
+pair unchecked. The `@purpose` judge answers through the same schema. A flagged
+pair prints `FLAG<TAB>case id<TAB>line`; the
 case's text is never printed or logged, so whoever edits the prompt stays blind.
 Then an `overlap` record gives `flagged`, `pairs`, `lines`, `cases`, `cached`,
 `failed`, `usd`, `model` and `question` (the question's hash) as tab-separated
@@ -922,9 +926,10 @@ diff), and when there are changed lines but no held-out case to check them
 against, as after a typo in `--only`. A failed call's reason never carries the
 judge's answer, which may quote the case. Verdicts are cached in
 `overlap-cache.tsv` next to the ledger, keyed by the hashes of the line, the
-case's text and the question and by the model, so a rerun calls only for new
-pairs, and a reworded question or a change to any section asks again; the cache
-holds no text. A run that made calls appends an `overlap` row to the ledger.
+case's text and the question with its schema and by the model, so a rerun calls
+only for new pairs, and a reworded question, a new schema or a change to any
+section asks again; the cache holds no text. A run that made calls appends an
+`overlap` row to the ledger.
 Each call is hermetic and capped like the judge's. The first question saw the
 request alone and was tuned on the #702 leak, the only known positive. On
 Explain cases, whose request is a bare question, it flagged 32 of 738 pairs for
@@ -944,7 +949,8 @@ lines, screen text inside the example's tags, were flagged in 1 of 6 calls, and
 mirrors written as plain sentences in 4 of 6: an example line that copies a
 held-out case is judged at about a coin flip, a gap the next change to the judge
 addresses. Each of the 4 control runs against the Explain files left 1 pair
-unchecked, an answer that was neither yes nor no.
+unchecked, a reply whose first word was neither yes nor no, which the schema
+answer replaced.
 
 **The panel's cache.** `claude -p` reads its system prompt from a file, so each
 distinct prompt is written once to

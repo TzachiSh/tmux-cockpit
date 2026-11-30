@@ -3147,16 +3147,35 @@ struct Usage {
     out_tokens: Option<u64>,
 }
 
-/// The reply text inside `claude -p --output-format json`, and its usage; an
-/// array (`--verbose`) gives its last result. Text that is not json is the reply
-/// as it stands (a stand-in claude). Json with no string result, an empty one or
-/// one marked `is_error` is a failed call: grading it would find tags in the json.
-fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
+/// The result event of `claude -p --output-format json`: the object, or an
+/// array's (`--verbose`) last result. `None` for text that is not json.
+fn result_event(out: &str) -> Option<serde_json::Value> {
     use serde_json::Value;
-    let v = match serde_json::from_str::<Value>(out.trim()) {
-        Ok(Value::Array(a)) => a.into_iter().rev().find(|e| e["type"] == "result").unwrap_or_default(),
-        Ok(v @ Value::Object(_)) => v,
-        _ => return Ok((out.to_string(), Usage::default())),
+    match serde_json::from_str::<Value>(out.trim()) {
+        Ok(Value::Array(a)) => Some(a.into_iter().rev().find(|e| e["type"] == "result").unwrap_or_default()),
+        Ok(v @ Value::Object(_)) => Some(v),
+        _ => None,
+    }
+}
+
+/// A result event's cost and tokens.
+fn usage_of(v: &serde_json::Value) -> Usage {
+    let u = &v["usage"];
+    let ins = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
+    Usage {
+        cost_usd: v["total_cost_usd"].as_f64(),
+        in_tokens: u["input_tokens"].as_u64().map(|_| ins.iter().filter_map(|k| u[k].as_u64()).sum()),
+        out_tokens: u["output_tokens"].as_u64(),
+    }
+}
+
+/// The reply text inside `claude -p --output-format json`, and its usage
+/// ([`result_event`]). Text that is not json is the reply as it stands (a
+/// stand-in claude). Json with no string result, an empty one or one marked
+/// `is_error` is a failed call: grading it would find tags in the json.
+fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
+    let Some(v) = result_event(out) else {
+        return Ok((out.to_string(), Usage::default()));
     };
     let result = v["result"].as_str();
     let subtype = v["subtype"].as_str();
@@ -3169,14 +3188,7 @@ fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
         None if v["type"] == "result" => return Err(subtype.unwrap_or("not a claude json result").into()),
         None => return Err("not a claude json result".into()),
     };
-    let u = &v["usage"];
-    let ins = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
-    let usage = Usage {
-        cost_usd: v["total_cost_usd"].as_f64(),
-        in_tokens: u["input_tokens"].as_u64().map(|_| ins.iter().filter_map(|k| u[k].as_u64()).sum()),
-        out_tokens: u["output_tokens"].as_u64(),
-    };
-    Ok((text.to_string(), usage))
+    Ok((text.to_string(), usage_of(&v)))
 }
 
 /// Mean and median call time over the rows that recorded one.
@@ -8096,24 +8108,37 @@ mod tests {
         === tuned-b\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\n--- request\nTUNED-REQUEST-TEXT other\n";
 
     /// A stand-in claude: refuses a call without the overlap question as its
-    /// system prompt, logs each call and its input (`inputs.log` beside the
-    /// call log), and says yes to input holding `leaky`. Three answers carry
-    /// the whole input, the case's text with it, and no verdict: for `garble` a
-    /// reply that is not yes or no, for `errjson` an `is_error` result, for
-    /// `exitcode` a result with a non-zero exit.
+    /// system prompt and logs each call and its input (`inputs.log` beside the
+    /// call log). Given the yes or no schema it answers in `structured_output`,
+    /// yes to input holding `leaky` and no to any other, while its reply text
+    /// always says no. To `bare` it says a bare yes, with no structured answer.
+    /// Four answers carry the whole input, the case's text with it, and no
+    /// verdict: for `garble` a reply that is not json, for `errjson` an
+    /// `is_error` result, for `exitcode` a result with a non-zero exit, for
+    /// `retries` the subtype of a schema claude could not fill.
     const OVERLAP_STUB: &str = r#"#!/bin/sh
+s=
+for a; do [ "$p" = --json-schema ] && s=$a; p=$a; done
 while [ "$1" != --system-prompt-file ]; do shift; done
 grep -q 'leaks a case' "$2" || exit 3
 in=$(cat)
 all=$(printf '%s' "$in" | tr '\n' ' ')
 echo call >> "$OVERLAP_STUB_LOG"
 printf '%s\n' "$in" >> "${OVERLAP_STUB_LOG%/*}/inputs.log"
+say() {
+    case $s in
+    *'"enum":["yes","no"]'*) printf '{"type":"result","result":"no","structured_output":{"answer":"%s"},"total_cost_usd":0.001}\n' "$1" ;;
+    *) echo '{"type":"result","result":"no","total_cost_usd":0.001}' ;;
+    esac
+}
 case "$in" in
 *garble*) printf 'Maybe: %s\n' "$in" ;;
 *errjson*) printf '{"type":"result","is_error":true,"result":"%s"}\n' "$all" ;;
 *exitcode*) printf '{"type":"result","result":"%s"}\n' "$all"; exit 1 ;;
-*leaky*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
-*) echo '{"type":"result","result":"no","total_cost_usd":0.001}' ;;
+*retries*) printf '{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"result":"%s"}\n' "$all" ;;
+*bare*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
+*leaky*) say yes ;;
+*) say no ;;
 esac
 "#;
 
@@ -8244,6 +8269,88 @@ esac
         let (code, out, err) = overlap_run(&d.0, "garble this\nerrjson this\nexitcode this\n");
         assert_eq!((code, field(&out, "failed").as_deref()), (Some(1), Some("3")), "{out}{err}");
         assert!(!out.contains("SECRET-REQUEST") && !err.contains("SECRET-REQUEST"), "{out}{err}");
+    }
+
+    /// The verdict is the schema's answer: the stand-in's reply text says no to
+    /// `leaky`, and the pair is flagged.
+    #[test]
+    fn overlap_flags_a_structured_yes_whatever_the_reply_text_says() {
+        let d = overlap_dir("ov-structured");
+        let (code, out, err) = overlap_run(&d.0, "a leaky line\n");
+        assert_eq!(code, Some(1), "{out}{err}");
+        assert_eq!(flags(&out), [("held-a".to_string(), "a leaky line".to_string())]);
+        assert_eq!(field(&out, "failed").as_deref(), Some("0"), "{out}{err}");
+    }
+
+    /// A reply that says yes with no structured answer is no verdict.
+    #[test]
+    fn overlap_leaves_a_bare_yes_unchecked() {
+        let d = overlap_dir("ov-bare");
+        let (code, out, err) = overlap_run(&d.0, "a bare line\n");
+        assert_eq!((code, flags(&out).len()), (Some(1), 0), "{out}{err}");
+        assert_eq!(field(&out, "failed").as_deref(), Some("1"), "{out}{err}");
+        assert!(err.contains("1 pairs unchecked: no structured answer"), "{err}");
+    }
+
+    /// A schema claude could not fill leaves the pair unchecked, under a fixed
+    /// reason that quotes nothing.
+    #[test]
+    fn overlap_a_schema_left_unfilled_is_unchecked_with_its_reason() {
+        let d = overlap_dir("ov-retries");
+        let (code, out, err) = overlap_run(&d.0, "retries this\n");
+        assert_eq!((code, field(&out, "failed").as_deref()), (Some(1), Some("1")), "{out}{err}");
+        assert!(err.contains("unchecked: no answer that fits the schema after its retries"), "{err}");
+        assert!(!out.contains("SECRET-REQUEST") && !err.contains("SECRET-REQUEST"), "{out}{err}");
+    }
+
+    /// A stand-in claude for the `@purpose` judge: refuses a call without its
+    /// question as the system prompt. A question holding `bare` gets a bare
+    /// yes with no structured answer; any other, given the yes or no schema, a
+    /// structured yes whose reply text says no.
+    const PURPOSE_STUB: &str = r#"#!/bin/sh
+s=
+for a; do [ "$p" = --json-schema ] && s=$a; p=$a; done
+while [ "$1" != --system-prompt-file ]; do shift; done
+grep -q 'what the feature or work is for' "$2" || exit 3
+case $(cat) in
+*bare*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
+*) case $s in
+    *'"enum":["yes","no"]'*) echo '{"type":"result","result":"no","structured_output":{"answer":"yes"},"total_cost_usd":0.001}' ;;
+    *) echo '{"type":"result","result":"no","total_cost_usd":0.001}' ;;
+    esac ;;
+esac
+"#;
+
+    /// Not a test of its own: the child [`purpose_judge_reads_only_the_structured_answer`]
+    /// starts.
+    #[test]
+    fn purpose_child() {
+        if let Ok(args) = std::env::var("PANEL_EVAL_PURPOSE_ARGS") {
+            // libtest's `test ... ` has no newline yet: records start on their own line
+            println!();
+            let o = opts(args.split('\n').map(String::from)).unwrap();
+            let file = o.purpose_calibrate.clone().unwrap_or_default();
+            std::process::exit(i32::from(purpose_calibrate(&file, &o).is_err()));
+        }
+    }
+
+    /// The `@purpose` judge answers through the same schema: its bare yes is no
+    /// verdict, and its structured yes is one whatever the reply text says.
+    #[test]
+    fn purpose_judge_reads_only_the_structured_answer() {
+        let d = scratch("purpose-structured");
+        std::fs::write(d.0.join("rows.txt"), "What is the bare goal here?\t1\nWhat is this work for?\t1\n").unwrap();
+        stand_in(&d.0.join("claude"), PURPOSE_STUB);
+        let p = |f: &str| d.0.join(f).display().to_string();
+        let args = ["--purpose-calibrate", &p("rows.txt"), "--ledger", &p("cost.tsv"), "--jobs", "1"].join("\n");
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::purpose_child", "--nocapture", "--test-threads=1"])
+            .env("PANEL_EVAL_PURPOSE_ARGS", args)
+            .env("COCKPIT_CLAUDE", p("claude"))
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(out.contains("agreement       1/1 judged, 1 failed calls"), "{out}");
     }
 
     #[test]
