@@ -92,6 +92,6 @@ fn without_readonly_the_write_reaches_tmux() {
 
     assert_eq!(
         std::fs::read_to_string(&log).unwrap().trim(),
-        "set-option -g @cockpit_board_wake 1234"
+        "-u set-option -g @cockpit_board_wake 1234"
     );
 }

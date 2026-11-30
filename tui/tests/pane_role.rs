@@ -55,8 +55,13 @@ impl Rig {
 
     /// `cockpit-tui pane <args...>` against the server on `sock`: its exit code, stdout and stderr.
     fn run_on(&self, sock: &str, args: &[&str]) -> (Option<i32>, String, String) {
+        self.run_in(Command::new(env!("CARGO_BIN_EXE_cockpit-tui")), sock, args)
+    }
+
+    /// [`Rig::run_on`] for a command `c` that carries its own environment.
+    fn run_in(&self, mut c: Command, sock: &str, args: &[&str]) -> (Option<i32>, String, String) {
         let s = self.dir.display();
-        let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        let o = c
             .arg("pane")
             .args(args)
             .env("COCKPIT_TMUX", format!("tmux -L {sock}"))
@@ -166,6 +171,24 @@ fn a_value_over_two_lines_matches_no_line() {
     for n in ["x", "y"] {
         assert_eq!(r.code_out(n), (Some(1), String::new()), "{n}");
     }
+}
+
+/// tmux prints a client's answer with each control character and non-ASCII byte as `_` unless
+/// TMUX is set or the first of LC_ALL, LC_CTYPE and LANG names UTF-8. The binary run from a
+/// login shell, cron or a container in the C locale still reads the `\037` between the fields
+/// and a name's letters as one in a UTF-8 locale does.
+#[test]
+fn a_binary_in_the_c_locale_reads_the_fields_and_the_letters_of_a_name() {
+    let Some(r) = Rig::new("clocale") else {
+        eprintln!("SKIP: no tmux");
+        return;
+    };
+    let id = r.pane();
+    r.tmux(&["set-option", "-p", "-t", &id, "@cockpit_role", "équipe/λ"]);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+    c.env("LC_ALL", "C").env_remove("LC_CTYPE").env_remove("LANG").env_remove("TMUX");
+    let (code, out, err) = r.run_in(c, &r.sock, &["équipe/λ"]);
+    assert_eq!((code, out), (Some(0), format!("{id}\n")), "{err}");
 }
 
 #[test]

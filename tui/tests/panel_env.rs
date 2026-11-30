@@ -54,8 +54,18 @@ impl Env {
 
     fn exec(&self, name: &str, body: &str) -> String {
         let p = self.dir.join(name);
-        fake::write_exec(&p, &format!("#!/bin/sh\n{}\n", body.replace("$D", &self.dir.display().to_string())));
+        fake::write_exec(&p, &format!("#!/bin/sh\n{}", self.body(body)));
         p.display().to_string()
+    }
+
+    /// The stub `tmux`: [`fake::stub_tmux`] with `body` as [`Env::exec`] takes it.
+    fn tmux(&self, body: &str) {
+        fake::stub_tmux(&self.dir.join("tmux"), &self.body(body));
+    }
+
+    /// `body` with `$D` as this dir, ended by a newline.
+    fn body(&self, body: &str) -> String {
+        format!("{}\n", body.replace("$D", &self.dir.display().to_string()))
     }
 }
 
@@ -289,7 +299,7 @@ fn fake_tmux(e: &Env, display: &str) {
          capture-pane) echo \"$@\" > \"$D/args\"; printf 'line1\\n\\nline2\\n  \\n\\n' ;;\n\
          *) exit 1 ;;\nesac"
     );
-    e.exec("tmux", &body);
+    e.tmux(&body);
 }
 
 /// The vars for a row with a fake tmux: COCKPIT_TMUX is the bare name, the

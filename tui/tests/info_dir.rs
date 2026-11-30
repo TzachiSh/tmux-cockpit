@@ -58,13 +58,13 @@ fn rig(t: &Tmp, cwd: &str, opt: &str, said: &str) -> Vec<(&'static str, String)>
     ]);
     std::fs::write(d.join("rows"), board + "\n").unwrap();
     let sh = format!(
-        "#!/bin/sh\ncase \"$1\" in\nlist-panes) cat '{0}/rows' ;;\n\
+        "case \"$1\" in\nlist-panes) cat '{0}/rows' ;;\n\
          display-message) case \"$5\" in *cockpit_tui_version*) cat '{0}/display' ;; *) cat '{0}/rows' ;; esac ;;\n\
          show-option) case \"$*\" in *@cockpit_transcript*) echo '{1}' ;; *) echo '|claude|' ;; esac ;;\nesac\n",
         d.display(),
         tr.display()
     );
-    fake::write_exec(&d.join("tmux"), &sh);
+    fake::stub_tmux(&d.join("tmux"), &sh);
     vec![
         ("COCKPIT_TMUX", d.join("tmux").display().to_string()),
         // `set` never puts PATH back, so each rig adds an entry that outlives its folder
@@ -384,13 +384,13 @@ fn a_bound_viewer_reads_its_jobs_transcript_by_the_job_session() {
     set_fields(&t, "rows", &[(7, "-"), (18, "sjob")]);
     let d = t.0.display();
     let sh = format!(
-        "#!/bin/sh\ncase \"$1\" in\nlist-panes) cat '{d}/rows' ;;\n\
+        "case \"$1\" in\nlist-panes) cat '{d}/rows' ;;\n\
          display-message) case \"$5\" in *cockpit_tui_version*) cat '{d}/display' ;; \
          *) cat '{d}/rows' ;; esac ;;\n\
          show-option) case \"$*\" in *@cockpit_job_session*) echo sjob ;; \
          *@cockpit_agents_glob*) echo '|claude|' ;; esac ;;\nesac\n"
     );
-    fake::write_exec(&t.0.join("tmux"), &sh);
+    fake::stub_tmux(&t.0.join("tmux"), &sh);
     set(&g, &t, &env);
     let x = gather("%1").unwrap();
     assert_eq!((x.work.as_str(), x.source), (wt.as_str(), Source::Session));
@@ -401,14 +401,14 @@ fn a_bound_viewer_reads_its_jobs_transcript_by_the_job_session() {
 fn session_shim(t: &Tmp, own: &str, job: &str) {
     let d = t.0.display();
     let sh = format!(
-        "#!/bin/sh\ncase \"$1\" in\nlist-panes) cat '{d}/rows' ;;\n\
+        "case \"$1\" in\nlist-panes) cat '{d}/rows' ;;\n\
          display-message) case \"$5\" in *cockpit_tui_version*) cat '{d}/display' ;; \
          *) cat '{d}/rows' ;; esac ;;\n\
          show-option) case \"$*\" in *@cockpit_job_session*) echo '{job}' ;; \
          *@cockpit_session*) echo '{own}' ;; \
          *@cockpit_agents_glob*) echo '|claude|' ;; esac ;;\nesac\n"
     );
-    fake::write_exec(&t.0.join("tmux"), &sh);
+    fake::stub_tmux(&t.0.join("tmux"), &sh);
 }
 
 /// #1267: a pane sent to the background keeps its own @cockpit_session and gains

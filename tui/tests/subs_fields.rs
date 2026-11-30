@@ -65,10 +65,7 @@ fn field_14_is_the_count_and_the_subagents_dir_follows_the_transcript_then_the_s
     ]
     .join("\n");
     std::fs::write(dir.join("rows"), rows + "\n").unwrap();
-    write_exec(
-        &dir.join("bin/tmux"),
-        &format!("#!/bin/sh\ncase \"$1\" in list-panes) cat {d}/rows ;; esac\n"),
-    );
+    fake::stub_tmux(&dir.join("bin/tmux"), &format!("case \"$1\" in list-panes) cat {d}/rows ;; esac\n"));
     write_exec(&dir.join("bin/git"), "#!/bin/sh\nexit 1\n");
     write_exec(&dir.join("bin/ps"), "#!/bin/sh\n");
     let path = fake::rig_path(&dir.join("bin"));
