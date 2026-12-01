@@ -299,7 +299,7 @@ fn short(id: &str) -> &str {
 /// that reorders text is escaped, as [`quoted`] escapes it, so the line stays one.
 /// [`crate::pick::clean`] would drop them. Nothing else is escaped: `s` can hold text that is
 /// [`quoted`] already.
-pub(super) fn escaped(s: &str) -> String {
+pub(crate) fn escaped(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
         if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || crate::pick::is_bidi(c) {

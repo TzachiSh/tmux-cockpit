@@ -593,10 +593,11 @@ fn accounts_start_refuses_a_claude_path_that_starts_with_a_dash() {
 /// `TMUX_COCKPIT_DIR` is a plugin folder whose install.sh writes its arguments and
 /// CLAUDE_CONFIG_DIR to `install.log`, and fails under `INSTALL_FAIL`. Its `COCKPIT_CLAUDE` is a
 /// stub by full path, `zz-claude`, that adds to `claude.log` a line of its arguments, its
-/// CLAUDE_CONFIG_DIR and each of [`LOGIN_VARS`] it was given, then exits `STUB_AUTH`, 0 when that
-/// is unset; `kill` ends it by a signal. `STUB_SWAP` names a folder of the fixture's that it first
-/// moves to `moved`, putting a link to it in its place: never a folder it was told by
-/// CLAUDE_CONFIG_DIR, which a mutant could leave as the caller's own.
+/// CLAUDE_CONFIG_DIR and each of [`LOGIN_VARS`] it was given, then prints `STUB_OUT`, nothing when
+/// that is unset, and exits `STUB_AUTH`, 0 when that is unset; `kill` ends it by a signal.
+/// `STUB_SWAP` names a folder of the fixture's that it first moves to `moved`, putting a link to it
+/// in its place: never a folder it was told by CLAUDE_CONFIG_DIR, which a mutant could leave as the
+/// caller's own.
 fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
     let mut env = start_rig(f);
     let d = f.0.display();
@@ -629,6 +630,7 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
          printf '%s|%s|%s\\n' \"$*\" \"$CLAUDE_CONFIG_DIR\" \"{given}\" >> '{d}/claude.log'\n\
          case $STUB_SWAP in '{d}/'*) mv \"$STUB_SWAP\" '{d}/moved' && ln -s '{d}/moved' \"$STUB_SWAP\" ;; esac\n\
          [ \"$STUB_AUTH\" != kill ] || kill -9 $$\n\
+         printf '%s' \"${{STUB_OUT-}}\"\n\
          exit \"${{STUB_AUTH:-0}}\"\n"
     );
     fake::write_exec(&f.0.join("zz-claude"), &claude);
@@ -648,6 +650,10 @@ const LOGIN_VARS: [&str; 7] = [
     "CLAUDE_CODE_USE_FOUNDRY",
     "ANTHROPIC_PROFILE",
 ];
+
+/// #1862: what `claude auth status` prints for a folder that is not logged in, as the docs give
+/// it (<https://code.claude.com/docs/en/cli-reference>): JSON whose `authMethod` is `none`.
+const NOT_LOGGED_IN: &str = r#"{"authMethod":"none"}"#;
 
 /// #1815: the folder `d`'s mark as `accounts add` hands it on: its own entry's device and inode.
 fn mark_of(d: &Path) -> String {
@@ -871,6 +877,7 @@ fn accounts_added_removes_the_folder_a_login_did_not_finish_and_only_that() {
     let f = fixture("acct-added-none");
     let mut env = add_rig(&f);
     env.push(("STUB_AUTH", "1".into()));
+    env.push(("STUB_OUT", NOT_LOGGED_IN.into()));
     let four = f.0.join(".claude-4");
     std::fs::create_dir_all(&four).unwrap();
     std::fs::write(four.join(".claude.json"), "{}").unwrap();
@@ -905,6 +912,7 @@ fn accounts_added_removes_only_a_folder_this_add_made() {
     let f = fixture("acct-added-mark");
     let mut env = add_rig(&f);
     env.push(("STUB_AUTH", "1".into()));
+    env.push(("STUB_OUT", NOT_LOGGED_IN.into()));
     let seven = f.0.join(".claude-7");
     std::fs::create_dir_all(seven.join("projects")).unwrap();
     std::fs::write(seven.join("history.jsonl"), "{}\n").unwrap();
@@ -926,10 +934,11 @@ fn accounts_added_removes_only_a_folder_this_add_made() {
     assert_eq!(lines_of(&f.0.join("claude.log")).len(), 3, "claude was asked each time");
 }
 
-/// #1815: when `claude auth status` ends with no answer, neither exit 0 nor 1, `accounts added`
-/// cannot tell whether the login finished: it says what happened, removes nothing, even with the
-/// mark of the add that made the folder, runs no step and exits 1. Here another exit, a signal, and
-/// no claude to run.
+/// #1815: when `claude auth status` ends with no answer, neither exit 0 nor exit 1 with JSON whose
+/// `authMethod` is `none`, `accounts added` cannot tell whether the login finished: it says what
+/// happened, removes nothing, even with the mark of the add that made the folder, runs no step and
+/// exits 1. Here exit 1 with no output, as a crash of claude ends (#1862), another exit, a signal,
+/// and no claude to run.
 #[test]
 fn accounts_added_removes_nothing_when_claude_gives_no_answer() {
     let f = fixture("acct-added-noword");
@@ -941,6 +950,11 @@ fn accounts_added_removes_nothing_when_claude_gives_no_answer() {
     let claude = format!("{}/zz-claude", f.0.display());
     let none = format!("{}/none/zz-claude", f.0.display());
     let cases = [
+        (
+            &["added", dir.as_str(), mark.as_str()][..],
+            ("STUB_AUTH", "1"),
+            format!("as {claude} auth status exited 1 with no output,"),
+        ),
         (
             &["added", dir.as_str()][..],
             ("STUB_AUTH", "2"),

@@ -13,7 +13,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-mod restore;
+pub(crate) mod restore;
 
 const USAGE: &str = "usage: cockpit-tui layout save [--auto event]
        cockpit-tui layout list

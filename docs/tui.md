@@ -2830,15 +2830,19 @@ panel with the reason in a warn note.
 - `cockpit-tui accounts added <dir> [<dev>:<ino>]` takes only a folder `accounts add` makes:
   `$HOME/.claude-<N>` as it spells one, `N` from 2 to 999, a folder and not a link
   (`data::accounts::made_number`). It leaves any other path as it is. Whether the login finished
-  is the exit of `<claude> auth status` (`data::accounts::auth_status`), the claude the window
+  is what `<claude> auth status` says (`data::accounts::auth_status`), the claude the window
   ran, with `CLAUDE_CONFIG_DIR` set to the folder and without `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`,
   `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY` and `ANTHROPIC_PROFILE`, waited for up to 30
-  seconds. Exit 1 is not logged in: it removes the folder when the mark given is the folder's
-  mark now, and with no mark or another it says the login is not finished and leaves the folder.
-  Any end but 0 or 1 (no claude to run, another exit, a signal, no exit in time) removes nothing:
-  it says what happened and runs no step. Exit 0 is logged in, whatever the kind of login. It
-  then runs `$TMUX_COCKPIT_DIR/install.sh --hooks` with `CLAUDE_CONFIG_DIR` set to the folder.
+  seconds. Exit 1 with JSON on stdout whose `authMethod` is `none` is not logged in (#1862); only
+  that field is read. It removes the folder when the mark given is the folder's mark now, and
+  with no mark or another it says the login is not finished and leaves the folder. Any other end
+  removes nothing: no claude to run, exit 1 with anything else (no output, as a crash of claude
+  ends, output that is not JSON, JSON with no `authMethod` string or another one), another exit,
+  a signal, no exit in time. It says what happened, with output that is not JSON or another
+  `authMethod` escaped onto one line and cut to 120 characters, and runs no step. Exit 0 is
+  logged in, whatever it printed and whatever the kind of login. It then runs
+  `$TMUX_COCKPIT_DIR/install.sh --hooks` with `CLAUDE_CONFIG_DIR` set to the folder.
   Then it copies main's trust values (`data::accounts::trust::copy_trust`) once the board can tell
   that no pane whose agent runs is on the account (`data::agents_on`): each
   `projects["<path>"].hasTrustDialogAccepted` that is `true` in `~/.claude.json`, under its exact
