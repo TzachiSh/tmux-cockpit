@@ -9428,12 +9428,28 @@ esac
             assert_eq!(leaked(&rows), Vec::<&str>::new(), "{rows}");
         }
 
+        /// Sets `fmt` to `stream` when the call's argv asks for stream-json, as a reading
+        /// call's does (#1881): first in a stand-in that answers both kinds of call.
+        const FMT_SH: &str = "fmt=\ncase \" $* \" in *' stream-json '*) fmt=stream ;; esac\n";
+
+        /// A stand-in's answer `text`, as sh after [`FMT_SH`]: claude's result event for a
+        /// reading call, whose answer comes from that line alone, else the text as it is.
+        fn answer_sh(text: &str) -> String {
+            let event = fake::result_event(text);
+            format!("case $fmt in stream) cat <<'ZQEOF'\n{event}\nZQEOF\n;; *) cat <<'ZQEOF'\n{text}\nZQEOF\n;; esac\n")
+        }
+
         /// A stand-in claude for a whole run: its version, a judge's verdict
         /// quoting phrases, and a reply holding phrases of every case.
-        const RIG_CLAUDE: &str = "#!/bin/sh\n[ \"$1\" = --version ] && { echo 9.9.9; exit 0; }\n\
-            case \"$(cat)\" in *'Grade the reply.'*)\n\
-            printf 'VERDICT: FAIL\\nCRITIQUE: vi-nail, ze-trap\\n' ;;\n\
-            *) printf '<prompt>Use ze-trap, vi-nail, al-beacon and qz-lamp.</prompt>\\n' ;; esac\n";
+        fn rig_claude() -> String {
+            let reply = answer_sh("<prompt>Use ze-trap, vi-nail, al-beacon and qz-lamp.</prompt>");
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\n{FMT_SH}\
+                 case \"$(cat)\" in *'Grade the reply.'*)\n\
+                 printf 'VERDICT: FAIL\\nCRITIQUE: vi-nail, ze-trap\\n' ;;\n\
+                 *) {reply};; esac\n"
+            )
+        }
 
         /// A child run: its exit code, stdout, stderr and `--out` rows.
         type Ran = (Option<i32>, String, String, String);
@@ -9446,7 +9462,7 @@ esac
 
         /// [`rig_run`] on the cases `cases`.
         fn rig_run_on(name: &str, cases: &str, extra: &[&str]) -> Ran {
-            rig_run_with(name, cases, RIG_CLAUDE, extra)
+            rig_run_with(name, cases, &rig_claude(), extra)
         }
 
         /// [`rig_run_on`] with `script` as the stand-in claude.
@@ -9539,7 +9555,7 @@ esac
             std::fs::write(prompts.join("write.txt"), "planted").unwrap();
             let ledger = d.0.join("cost.tsv").display().to_string();
             let set = [("XDG_CONFIG_HOME", "rel")];
-            let (code, out, err, _) = rig_run_homeless("xp-nocfg", ONE, RIG_CLAUDE, &["--ledger", &ledger], &cwd.0, &set);
+            let (code, out, err, _) = rig_run_homeless("xp-nocfg", ONE, &rig_claude(), &["--ledger", &ledger], &cwd.0, &set);
             assert_eq!(code, Some(0), "{out}{err}");
             let line = out.lines().find(|l| l.starts_with("system prompt ")).unwrap_or_default();
             assert!(line.ends_with(" (shipped)"), "{out}");
@@ -9756,10 +9772,12 @@ esac
 
         /// A stand-in claude that copies each call's system prompt file into `cap`.
         fn router_claude(cap: &Path) -> String {
-            let head = "#!/bin/sh\n[ \"$1\" = --version ] && { echo 9.9.9; exit 0; }\n\
-                while [ $# -gt 1 ] && [ \"$1\" != --system-prompt-file ]; do shift; done\n\
-                [ \"$1\" = --system-prompt-file ] || exit 3\n";
-            let tail = "cat >/dev/null\nprintf '<prompt>al-beacon</prompt>\\n'\n";
+            let head = format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\n{FMT_SH}\
+                 while [ $# -gt 1 ] && [ \"$1\" != --system-prompt-file ]; do shift; done\n\
+                 [ \"$1\" = --system-prompt-file ] || exit 3\n"
+            );
+            let tail = format!("cat >/dev/null\n{}", answer_sh("<prompt>al-beacon</prompt>"));
             format!("{head}cp \"$2\" \"$(mktemp '{}/sys.XXXXXX')\"\n{tail}", cap.display())
         }
 
@@ -9883,35 +9901,42 @@ esac
         }
 
         /// #1644: a run hands an Explain case's call a folder it staged, never the
-        /// case's path: the work folder its request names, which the stand-in echoes
-        /// into the row, is under the rig's temp dir and ends in the path (#1652).
+        /// case's path: the work folder its request names, which the stand-in keeps in
+        /// its log, is under the rig's temp dir and ends in the path (#1652).
         #[test]
         fn a_rig_runs_an_explain_case_in_its_staged_folder() {
-            let (code, out, err, rows) = rig_run_with("xp-staged", EXPLAIN, ECHO_ALL, &[]);
+            let log = scratch("xp-staged-log");
+            let claude = format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\n{FMT_SH}cat > '{}/in'\n{}",
+                log.0.display(),
+                answer_sh("Tap 2.")
+            );
+            let (code, out, err, _) = rig_run_with("xp-staged", EXPLAIN, &claude, &[]);
             assert_eq!(code, Some(0), "{out}{err}");
-            let reply = fields(&rows, "reply");
-            let sent = reply[0].as_str().unwrap_or_default();
+            let sent = std::fs::read_to_string(log.0.join("in")).unwrap_or_default();
             let line = sent
                 .lines()
                 .find(|l| l.starts_with("work folder: "))
-                .unwrap_or_else(|| panic!("no work folder: {rows}"));
+                .unwrap_or_else(|| panic!("no work folder: {sent}"));
             let staged = format!("work folder: {}/panel-eval-fixtures-", std::env::temp_dir().display());
             assert!(line.starts_with(&staged), "not under the rig's stage: {line}");
             assert!(line.ends_with("/case-xp-menu/home/u (session)"), "{line}");
         }
 
-        /// A stand-in claude whose json events read `a.rs` in the folder its
-        /// `--add-dir` names (`none` without one), then answer.
+        /// A stand-in claude whose stream-json events read `a.rs` in the folder its
+        /// `--add-dir` names (`none` without one), then answer with what it spent.
         const READS_ADDED: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo 9.9.9; exit 0; }
 cat >/dev/null
 d=none
 while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && d=$2; shift; done
-printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"%s/a.rs"}}]}},{"type":"result","subtype":"success","result":"Tap 2."}]\n' "$d"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"%s/a.rs"}}]}}\n' "$d"
+printf '%s\n' '{"type":"result","subtype":"success","result":"Tap 2.","total_cost_usd":0.03,"usage":{"input_tokens":5,"cache_read_input_tokens":6,"output_tokens":7}}'
 "#;
 
         /// #1647: an Explain call reads its staged repo, never the case's path, and its
-        /// row records what it read, as an exploring write's does.
+        /// row records what it read, as an exploring write's does, and what it spent,
+        /// through the panel's own reader (#1881).
         #[test]
         fn a_rig_records_what_an_explain_call_read_in_its_staged_repo() {
             let (code, out, err, rows) = rig_run_with("xp-reads", EXPLAIN, READS_ADDED, &[]);
@@ -9922,22 +9947,34 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             let staged = format!("{}/panel-eval-fixtures-", tmp.display());
             assert!(path.starts_with(&staged) && path.ends_with("/case-xp-menu/home/u/a.rs"), "{path}");
             assert_eq!(fields(&rows, "reads"), [json!([format!("Read {path}")])], "{rows}");
+            let spent = ["cost_usd", "in_tokens", "out_tokens"].map(|f| fields(&rows, f));
+            assert_eq!(spent, [[json!(0.03)], [json!(11)], [json!(7)]], "{rows}");
         }
 
-        /// A stand-in claude whose reply is the argv it was called with, one word a line.
-        const ARGV_ECHO: &str = "#!/bin/sh\n[ \"$1\" = --version ] && { echo 9.9.9; exit 0; }\n\
-            cat >/dev/null\nprintf '%s\\n' \"$@\"\n";
+        /// A stand-in claude that keeps the argv it was called with in `log`/argv, one word
+        /// a line, and answers.
+        fn argv_logged(log: &Path) -> String {
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\n{FMT_SH}\
+                 cat >/dev/null\nprintf '%s\\n' \"$@\" > '{}/argv'\n{}",
+                log.display(),
+                answer_sh("Tap 2.")
+            )
+        }
 
         /// #1666: the run's COCKPIT_PANEL_EFFORT picks an Explain case's profile as it picks
         /// the panel's: low is the text call, high reads its staged repo under the larger caps.
         #[test]
         fn a_rig_runs_an_explain_case_at_the_panels_effort() {
+            let log = scratch("xp-effort-log");
             for (level, reads, budget) in [("low", false, None), ("high", true, Some("0.5"))] {
                 let env = [("COCKPIT_PANEL_EFFORT", OsStr::new(level))];
-                let (code, out, err, rows) = rig_run_env(&format!("xp-effort-{level}"), EXPLAIN, ARGV_ECHO, &[], &env);
+                let _ = std::fs::remove_file(log.0.join("argv"));
+                let claude = argv_logged(&log.0);
+                let (code, out, err, _) = rig_run_env(&format!("xp-effort-{level}"), EXPLAIN, &claude, &[], &env);
                 assert_eq!(code, Some(0), "{level}: {out}{err}");
-                let reply = fields(&rows, "reply");
-                let argv: Vec<&str> = reply[0].as_str().unwrap_or_default().lines().collect();
+                let sent = std::fs::read_to_string(log.0.join("argv")).unwrap_or_default();
+                let argv: Vec<&str> = sent.lines().collect();
                 let at = |flag: &str| argv.iter().position(|x| *x == flag).and_then(|i| argv.get(i + 1).copied());
                 let tools = if reads { "Read,Grep,Glob" } else { "" };
                 let got = (at("--effort"), at("--tools"), argv.contains(&"--add-dir"), at("--max-budget-usd"));
@@ -10159,9 +10196,10 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             let calls = log.0.join("calls");
             // the version probe of a run's fingerprint is no call
             let script = format!(
-                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{}'\n\
-                 cat >/dev/null\nprintf 'Tap 2.\\n'\n",
-                calls.display()
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{}'\n{FMT_SH}\
+                 cat >/dev/null\n{}",
+                calls.display(),
+                answer_sh("Tap 2.")
             );
             let router = log.0.join("router.txt");
             std::fs::write(&router, ROUTER).unwrap();
@@ -10262,14 +10300,17 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             }
         }
 
-        /// A stand-in claude whose Explain answer turns on its request's word.
+        /// A stand-in claude whose Explain answer turns on its request's word, in
+        /// claude's result event: an Explain case reads its folder (#1881). `ans` puts its
+        /// text in the event as it is, its `\n` json's own escape.
         const MERMAID_CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo 9.9.9; exit 0; }
+ans() { printf '{"type":"result","is_error":false,"result":"%s"}\n' "$1"; }
 case "$(cat)" in
-*zq-bad*) printf 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\nfrobnicate A\n```\n' ;;
-*zq-drop*) printf 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\nactivate B\n```\n' ;;
-*zq-drawn*) printf 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\n```\n' ;;
-*) printf 'It waits.\n' ;;
+*zq-bad*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\nfrobnicate A\n```\n' ;;
+*zq-drop*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\nactivate B\n```\n' ;;
+*zq-drawn*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\n```\n' ;;
+*) ans 'It waits.\n' ;;
 esac
 "#;
 
@@ -10356,13 +10397,15 @@ esac
             }
         }
 
-        /// A stand-in claude whose Explain answer turns on its request's word.
+        /// A stand-in claude whose Explain answer turns on its request's word, in
+        /// claude's result event, as [`MERMAID_CLAUDE`]'s.
         const GROUNDING_CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo 9.9.9; exit 0; }
+ans() { printf '{"type":"result","is_error":false,"result":"%s"}\n' "$1"; }
 case "$(cat)" in
-*zg-cite*) printf 'Fixed in 0a1b2c3 by PR #12.\n' ;;
-*zg-made*) printf 'Fixed in 0a1b2c4 by PR #13.\n' ;;
-*) printf 'It waits.\n' ;;
+*zg-cite*) ans 'Fixed in 0a1b2c3 by PR #12.\n' ;;
+*zg-made*) ans 'Fixed in 0a1b2c4 by PR #13.\n' ;;
+*) ans 'It waits.\n' ;;
 esac
 "#;
 
@@ -10509,7 +10552,7 @@ esac
             let answers = [("zs-full", FULL), ("zs-plain", "36."), ("zs-bad", bad), ("zs-ask", ask)];
             let arms: String = answers
                 .iter()
-                .map(|(w, a)| format!("*{w}*) cat <<'ZQEOF'\n{a}\nZQEOF\n;;\n"))
+                .map(|(w, a)| format!("*{w}*) cat <<'ZQEOF'\n{}\nZQEOF\n;;\n", fake::result_event(a)))
                 .collect();
             let claude = format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\ncase \"$(cat)\" in\n{arms}esac\n");
             let cases: String = answers
@@ -10550,7 +10593,7 @@ esac
             for (w, answer, verdict) in arms {
                 save.push_str(&format!("*{w}*) printf '%s' \"$in\" > '{d}/due-{w}' ;;\n"));
                 verdicts.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{verdict}\nZQEOF\n;;\n"));
-                answers.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{answer}\nZQEOF\n;;\n"));
+                answers.push_str(&format!("*{w}*) {};;\n", answer_sh(answer)));
             }
             let (mut rate_save, mut rated) = (String::new(), String::new());
             for (w, verdict) in quality {
@@ -10558,7 +10601,7 @@ esac
                 rated.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{verdict}\nZQEOF\n;;\n"));
             }
             format!(
-                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{d}/calls'\n\
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{d}/calls'\n{FMT_SH}\
                  sys=\nprev=\nfor a; do [ \"$prev\" = --system-prompt-file ] && sys=$a; prev=$a; done\nin=$(cat)\n\
                  case \"$in\" in\n*'Say how each section does.'*)\ncat \"$sys\" > '{d}/quality-system'\n\
                  case \"$in\" in\n{rate_save}esac\ncase \"$in\" in\n{rated}esac ;;\n\

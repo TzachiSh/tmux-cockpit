@@ -764,10 +764,15 @@ fn a_local_explains_profile_follows_the_panel_effort() {
             ("XDG_CACHE_HOME", Some("$D/cache".into())),
         ],
     );
-    // argv renamed in whole, so a row never reads a file half written
+    // argv renamed in whole, so a row never reads a file half written; a reading row's
+    // answer is claude's result event (#1881), a text row's its stdout
+    let ok = fake::result_event("ok");
     e.exec(
         "claude",
-        "cat >/dev/null\nprintf '%s\\n' \"$@\" > \"$D/argv.tmp\"\nmv \"$D/argv.tmp\" \"$D/argv\"\necho ok",
+        &format!(
+            "cat >/dev/null\nprintf '%s\\n' \"$@\" > \"$D/argv.tmp\"\nmv \"$D/argv.tmp\" \"$D/argv\"\n\
+             case \" $* \" in *' stream-json '*) cat <<'EV'\n{ok}\nEV\n;; *) echo ok ;; esac"
+        ),
     );
     let repo = e.dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();

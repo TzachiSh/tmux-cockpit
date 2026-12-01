@@ -323,6 +323,13 @@ const CAP: Duration = Duration::from_secs(300);
 
 const ECHO_ARGV: &str = "printf '%s\\n' \"$@\" > \"$D/argv\"\npwd > \"$D/cwd\"\necho ok";
 
+/// [`ECHO_ARGV`] for a reading call: the same argv and cwd, and `ok` in claude's
+/// result event, the one line a reading call's answer comes from (#1881).
+fn echo_argv_stream() -> String {
+    let ok = fake::result_event("ok\n");
+    format!("printf '%s\\n' \"$@\" > \"$D/argv\"\npwd > \"$D/cwd\"\ncat <<'EV'\n{ok}\nEV")
+}
+
 /// The argv after `-p` and the system prompt file, one per line.
 fn argv_after_prompt(rig: &Rig) -> Vec<String> {
     let argv = rig.read("argv");
@@ -360,7 +367,7 @@ fn the_text_profile_is_todays_argv() {
 /// off, and the cwd the profile's.
 #[test]
 fn the_read_only_profile_reads_and_never_writes() {
-    let rig = Rig::new("ro", ECHO_ARGV);
+    let rig = Rig::new("ro", &echo_argv_stream());
     let repo = rig.dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let mut req = spawn_with(&rig.call(30), &Profile::read_only(repo.clone(), false, 0.5, CAP), "p");
@@ -405,7 +412,7 @@ fn the_read_only_profile_reads_and_never_writes() {
 /// Research adds the web and skills, approved, and so drops `--disable-slash-commands`.
 #[test]
 fn the_research_profile_adds_the_web_and_skills() {
-    let rig = Rig::new("research", ECHO_ARGV);
+    let rig = Rig::new("research", &echo_argv_stream());
     let p = Profile::read_only(rig.dir.clone(), true, 0.5, CAP);
     let mut req = spawn_with(&rig.call(30), &p, "p");
     assert_eq!(answer(&mut req), Ok("ok\n".into()));
@@ -483,7 +490,7 @@ fn a_text_budget_stop_is_typed() {
 #[test]
 fn no_read_only_argv_offers_bash_and_every_one_denies_it() {
     for research in [false, true] {
-        let rig = Rig::new(&format!("nobash{research}"), ECHO_ARGV);
+        let rig = Rig::new(&format!("nobash{research}"), &echo_argv_stream());
         let mut req = spawn_with(&rig.call(30), &Profile::read_only(rig.dir.clone(), research, 0.5, CAP), "p");
         assert_eq!(answer(&mut req), Ok("ok\n".into()));
         let args = argv_after_prompt(&rig);
@@ -511,7 +518,7 @@ fn read_only_turns_the_hooks_off_and_text_keeps_them() {
     }
     let text = Profile::TEXT;
     assert!(text.hooks, "the panel's own calls keep their hooks");
-    let rig = Rig::new("hooks", ECHO_ARGV);
+    let rig = Rig::new("hooks", &echo_argv_stream());
     let mut req = spawn_with(&rig.call(30), &Profile::read_only(rig.dir.clone(), true, 0.5, CAP), "p");
     assert_eq!(answer(&mut req), Ok("ok\n".into()));
     let args = argv_after_prompt(&rig);
@@ -523,7 +530,7 @@ fn read_only_turns_the_hooks_off_and_text_keeps_them() {
 /// read-only call starts in the panel's cache dir with the repo added.
 #[test]
 fn a_read_only_call_starts_outside_the_repo() {
-    let rig = Rig::new("outside", ECHO_ARGV);
+    let rig = Rig::new("outside", &echo_argv_stream());
     let repo = rig.dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let p = Profile::read_only(repo.clone(), true, 0.5, CAP);
@@ -595,7 +602,7 @@ fn read_only_carries_its_budget_and_timeout() {
 /// repo is and that the file tools take absolute paths. Text calls send theirs as is.
 #[test]
 fn a_read_only_call_is_told_where_the_repo_is() {
-    let rig = Rig::new("where", ECHO_ARGV);
+    let rig = Rig::new("where", &echo_argv_stream());
     let repo = rig.dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let mut req = Request::spawn_with(
@@ -730,7 +737,7 @@ fn a_refused_read_dir_starts_no_claude() {
 /// space, a quote or a parenthesis in its name runs as named.
 #[test]
 fn a_read_dir_with_rule_characters_runs_as_named() {
-    let rig = Rig::new("oddname", ECHO_ARGV);
+    let rig = Rig::new("oddname", &echo_argv_stream());
     for name in ["my repo, (copy)", "it's (v2)"] {
         let d = rig.dir.join(name);
         let mut req = spawn_with(&rig.call(30), &Profile::read_only(d.clone(), false, 0.5, CAP), "p");

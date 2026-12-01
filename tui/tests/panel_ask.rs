@@ -388,7 +388,11 @@ fn launch_sends_the_read_only_call() {
     let bin = d.0.join("claude");
     fake::write_exec(
         &bin,
-        &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}/argv\necho ok\n", d.0.display()),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}/argv\ncat <<'EV'\n{}\nEV\n",
+            d.0.display(),
+            fake::result_event("ok")
+        ),
     );
     typ(&mut a, "q");
     key(&mut a, KeyCode::Enter);
@@ -606,11 +610,10 @@ fn an_answer_notes_the_files_read_from_the_repo() {
     use cockpit_tui::panel::request::{Call, Effort};
     let (d, mut a) = opened("reads");
     let file = d.0.join("src/x.rs").display().to_string();
-    let events = format!(
-        r#"[{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"Read","input":{{"file_path":"{file}"}}}}]}}}},{{"type":"result","subtype":"success","is_error":false,"result":"it is"}}]"#
-    );
+    let read = fake::tool_use("t1", "Read", serde_json::json!({"file_path": file}));
+    let events = format!("{read}\n{}", fake::result_event("it is"));
     let bin = d.0.join("claude");
-    fake::write_exec(&bin, &format!("#!/bin/sh\ncat >/dev/null\necho '{events}'\n"));
+    fake::write_exec(&bin, &format!("#!/bin/sh\ncat >/dev/null\ncat <<'EV'\n{events}\nEV\n"));
     typ(&mut a, "q");
     key(&mut a, KeyCode::Enter);
     let dir = d.0.join("cache");
