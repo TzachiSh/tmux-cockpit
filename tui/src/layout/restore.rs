@@ -1,6 +1,7 @@
 //! `cockpit-tui layout plan|restore <save>` (#1691): what a restore of a save would do on the
 //! live server, per window and per pane, adding only what is missing, and the restore that does
 //! it. docs/tui.md, "Layout saves".
+use crate::data::accounts::MAIN;
 use crate::data::{LayoutPane, Runs};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -217,7 +218,7 @@ fn pane_fate(
                 return fail("account unknown".into());
             };
             let Some(dir) = crate::data::account_dir(config, home) else {
-                return fail("account gone: no HOME for the default account".into());
+                return fail(format!("account gone: no HOME for the {MAIN} account"));
             };
             if !dir.is_dir() {
                 return fail(format!("account gone: {}", dir.display()));
@@ -319,9 +320,10 @@ fn quoted(s: &str) -> String {
     format!("\"{}\"", s.escape_debug().to_string().replace("\\'", "'"))
 }
 
-/// One word on a line: one of a Claude pane's flags or of an ssh argv, or a session name, folder,
-/// account or session id. It is [`quoted`], without the quotes when it is not empty, holds no
-/// space and nothing in it is escaped, so it is always one word there.
+/// One word on a line: one of a Claude pane's flags or of an ssh argv, a session name, folder,
+/// account or session id, or the save name the user typed. It is [`quoted`], without the quotes
+/// when it is not empty, holds no space and nothing in it is escaped, so it is always one word
+/// there.
 fn flag_word(s: &str) -> String {
     let shown = quoted(s);
     if s.is_empty() || s.contains(' ') || shown[1..shown.len() - 1] != *s {
@@ -336,9 +338,20 @@ fn place(session: &str, window: u32, pane: u32) -> String {
     format!("{}:{window}.{pane}", flag_word(session))
 }
 
+/// An account on a line, by its saved config dir: [`MAIN`] for an empty one, Claude Code's
+/// default, as the accounts list names it, else a [`flag_word`]. A dir that reads [`MAIN`] is
+/// [`quoted`], so [`MAIN`] without quotes is always the default.
+fn account(config: &str) -> String {
+    match config {
+        "" => MAIN.into(),
+        MAIN => quoted(MAIN),
+        dir => flag_word(dir),
+    }
+}
+
 /// What a pane runs, for its line: `shell`, `claude <id8> (<account>)` then the flags it passes
-/// again, or the ssh argv. The id, the account, each flag and each word of the argv is a
-/// [`flag_word`].
+/// again, or the ssh argv. The id, each flag and each word of the argv is a [`flag_word`], and
+/// the account is as [`account`] shows it.
 fn what(run: &Run) -> String {
     match run {
         Run::Shell => "shell".into(),
@@ -346,10 +359,7 @@ fn what(run: &Run) -> String {
             let mut s = match (id, config) {
                 (None, _) => "claude".to_string(),
                 (Some(id), None) => format!("claude {}", flag_word(short(id))),
-                (Some(id), Some(c)) => {
-                    let account = if c.is_empty() { "default".into() } else { flag_word(c) };
-                    format!("claude {} ({account})", flag_word(short(id)))
-                }
+                (Some(id), Some(c)) => format!("claude {} ({})", flag_word(short(id)), account(c)),
             };
             for a in flags.iter().flatten() {
                 s.push(' ');
@@ -743,7 +753,9 @@ pub(super) fn plan_lines(p: &Plan) -> String {
 }
 
 /// The plan's lines, or a restore's once `done`, in the past tense with its notes. Whatever the
-/// save holds, each stays one line: a name is a [`flag_word`], a reason or a note is [`escaped`].
+/// save holds, each stays one line: a session name, folder or session id is a [`flag_word`], an
+/// account is as [`account`] shows it, a role or a window's name is [`quoted`], and a reason or a
+/// note is [`escaped`].
 fn lines(p: &Plan, done: bool) -> String {
     let word = |plan: &'static str, past: &'static str| if done { past } else { plan };
     let (mut out, mut notes) = (String::new(), String::new());
@@ -1220,7 +1232,16 @@ mod tests {
             ),
             (
                 pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b))),
-                format!("account gone: {home_acct} (claude 0b5e7c1a (default))"),
+                format!("account gone: {home_acct} (claude 0b5e7c1a (main))"),
+            ),
+            // #1842: a config dir named `default` or `main` does not look like the empty one
+            (
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some("default"), Some(&b))),
+                "account gone: default (claude 0b5e7c1a (default))".into(),
+            ),
+            (
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some("main"), Some(&b))),
+                "account gone: main (claude 0b5e7c1a (\"main\"))".into(),
             ),
             (
                 pane_json(0, Some(&a), "", claude_run(Some(ID), Some(&acct), Some(&a))),
@@ -2212,11 +2233,11 @@ mod tests {
             let lines = go(&w, &["plan", "latest"]).unwrap();
             assert_eq!(lines.lines().next(), Some(format!("s:0.0  fail: {why}").as_str()), "{lines}");
         }
-        // the default account with no HOME to find it under
+        // the main account with no HOME to find it under
         let p = saved_pane(&pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b)))).unwrap();
         assert_eq!(
             pane_fate(&w, &p, None, &[], &mut Vec::new(), "s:0.0".into()),
-            Ok(PaneFate::Fail("account gone: no HOME for the default account".into()))
+            Ok(PaneFate::Fail("account gone: no HOME for the main account".into()))
         );
     }
 
@@ -2704,8 +2725,9 @@ mod tests {
         assert_eq!(*w.progress.borrow(), [format!("starting Claude 1 of 1: {s}:0.0")]);
     }
 
-    /// #1840: a combining mark (a separate accent, a Hebrew point, a Thai vowel sign) shows as it
-    /// is, unless it starts its word. What breaks or reorders a line is still escaped.
+    /// #1840: a combining mark that Unicode lists as Grapheme_Extend (a separate accent, a Hebrew
+    /// point, a Thai vowel sign) shows as it is, unless it starts its word. Any other mark, such as
+    /// U+093E, shows as it is there too. What breaks or reorders a line is still escaped.
     #[test]
     fn a_combining_mark_shows_as_it_is() {
         let (_t, w, r) = rig("marks", &[]);
@@ -2727,6 +2749,7 @@ mod tests {
             ("e\u{301}\u{2028}", "\"e\u{301}\\u{2028}\""),
             ("e\u{301}\u{2029}", "\"e\u{301}\\u{2029}\""),
             ("\u{301}e", r#""\u{301}e""#),
+            ("\u{93e}e", "\u{93e}e"),
             ("it's", "it's"),
             (r#"\'""#, r#""\\'\"""#),
         ];
