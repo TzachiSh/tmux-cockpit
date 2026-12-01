@@ -705,9 +705,9 @@ A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir`
 pane never points at the previous session's file or folder. It then saves the id, and only then
 writes the folder the session started in as `@cockpit_resume_dir`, when the hook has a valid
 one, so the new folder never sits beside the old id. A new `session_id` also runs
-`@cockpit_layout_bump`, the bump the window and pane hooks run, so the new session is in a
-layout save a second later (docs/tui.md "Layout saves"); a prompt or a cd in the same session
-runs none. The bump is in `lib/hook.sh`'s `save_session`, the one place that decides an id is
+`@cockpit_layout_bump`, the event bump the `window-linked` and `after-split-window` hooks run,
+so the new session is in a layout save a second later (docs/tui.md "Layout saves"); a prompt or
+a cd in the same session runs none. The bump is in `lib/hook.sh`'s `save_session`, the one place that decides an id is
 new, and is its last write. It comes after `@cockpit_resume_dir`, so the save keeps that folder
 even when the hook stalls past that second. `review-gate`'s save at `Stop` (below) runs the
 bump too. A missing or refused field leaves the option as it was. A session whose id was saved

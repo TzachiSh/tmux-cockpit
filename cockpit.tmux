@@ -616,26 +616,40 @@ if [ -n "$lh_none" ] || [ -n "$lh_clients" ]; then
 fi
 
 # The automatic saves on window and pane changes and on a new Claude session (#1691 task 6).
-# One bump serves them all, kept in @cockpit_layout_bump: the five [10] hooks run it with
-# `run-shell -C`, and so does lib/hook.sh's save_session with a new session id (agent-state
-# session, review-gate's Stop). Only the bump is the sweep's: it adds one to
-# @cockpit_layout_seq, no fork. The save waits 1 s in the server, and
-# runs `layout save --auto event` only when no later bump moved the seq since, so a burst makes
-# one save, of the layout it left. tmux puts an option's value into a format as it is,
-# unexpanded, so the levels are the ones the bump had inline: the delayed run-shell's command is
-# expanded as the bump runs, which puts in the seq it set, and ## keeps the rest for after the
-# second. -b, so no client's command waits on it. The last run-shell alone expands
-# @cockpit_tui_cmd, the binary's path shq'd, as the accounts menu's row does. A binary without
-# --auto event would print its usage and exit 2 in a client on every event, so then the load
-# unsets the option, and the hooks' `run-shell -C ''` runs nothing.
-ls_if="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
-'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto event\\\"'"
-ls_bump="set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
-run-shell -b -d 1 -C \"$ls_if\""
-if tui_usage_has layout '--auto event'; then tmux set-option -g @cockpit_layout_bump "$ls_bump"
-else tmux set-option -gu @cockpit_layout_bump; fi
-for h in window-linked window-unlinked after-split-window pane-exited after-kill-pane; do
+# Two bumps, ls_bump's, alike but for their save's trigger. @cockpit_layout_bump_exit is for a
+# pane or window that went away: the [10] hooks on pane-exited, after-kill-pane and
+# window-unlinked run it with `run-shell -C`. @cockpit_layout_bump is for the rest: the
+# window-linked and after-split-window hooks run it, and so does lib/hook.sh's save_session
+# with a new session id (agent-state session, review-gate's Stop). A bump is no fork: it adds
+# one to @cockpit_layout_seq, which both share. The save waits 1 s in the server, and runs
+# `layout save --auto <trigger>` only when no later bump moved the seq since, so a burst makes
+# one save, of the layout it left, by the trigger of its last bump: a closing session's run of
+# exits saves as exit, and a window moved (unlinked, then linked) as event. tmux puts an
+# option's value into a format as it is, unexpanded, so the levels are the ones the bump had
+# inline: the delayed run-shell's command is expanded as the bump runs, which puts in the seq it
+# set, and ## keeps the rest for after the second. -b, so no client's command waits on it. The
+# last run-shell alone expands @cockpit_tui_cmd, the binary's path shq'd, as the accounts menu's
+# row does. A binary without --auto exit would print its usage and exit 2 in a client on every
+# exit, so then the load unsets both options, and the hooks' `run-shell -C ''` runs nothing. A
+# binary with --auto exit has --auto event too.
+ls_bump() {                   # <trigger> -> the bump whose save is `layout save --auto <trigger>`
+    local i="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
+'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto $1\\\"'"
+    printf '%s' "set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
+run-shell -b -d 1 -C \"$i\""
+}
+if tui_usage_has layout '--auto exit'; then
+    tmux set-option -g @cockpit_layout_bump "$(ls_bump event)"
+    tmux set-option -g @cockpit_layout_bump_exit "$(ls_bump exit)"
+else
+    tmux set-option -gu @cockpit_layout_bump
+    tmux set-option -gu @cockpit_layout_bump_exit
+fi
+for h in window-linked after-split-window; do
     tmux set-hook -g "${h}[10]" "run-shell -C '#{@cockpit_layout_bump}'"
+done
+for h in pane-exited after-kill-pane window-unlinked; do
+    tmux set-hook -g "${h}[10]" "run-shell -C '#{@cockpit_layout_bump_exit}'"
 done
 
 # Taps act on release: a menu opened on the press is closed by its own release.
