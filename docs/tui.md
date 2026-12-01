@@ -4292,9 +4292,11 @@ on top.
   exit code stay as they are, and a save by hand says on stderr in one line that the record
   was not kept, with tmux's words, escaped as a refusal's are. `cockpit-tui layout last` prints
   the record as one line, `<age> ago (<trigger>): <outcome>`, the age as `layout list` gives it,
-  and nothing while the option is unset. It refuses a value that is not three tab-split fields
-  with the time in digits, naming the value, and a tmux it cannot read: `no tmux server running`
-  when none runs. The doctor's `layout-save` row prints that line (docs/install.md).
+  and nothing while the option is unset. The option can be set by hand, so the trigger and the
+  outcome are escaped as tmux's words in a refusal are. It refuses a value that is not three
+  tab-split fields with the time in digits, naming the value, and a tmux it cannot read: `no tmux
+  server running` when none runs. The doctor's `layout-save` row prints that line
+  (docs/install.md).
 
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
   runs from its `[10]` hooks on `window-linked`, `window-unlinked`, `after-split-window`,
@@ -4536,8 +4538,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   is escaped as Rust's `str::escape_debug` does, but for `'`. It is quoted when it is empty, or
   holds a space or a character that is escaped: `"/a b"` is one word, and `--tools ""` can be
   seen. A refusal that names a session of the save shows it so too. An empty account, Claude
-  Code's default `~/.claude`, shows as `main`, its name in the accounts list. A saved config dir
-  that reads `main` is quoted, so it cannot look like that account. A role, a window's name, a
+  Code's default `~/.claude`, shows as `main`, its name in the accounts list. In the brackets
+  after the session id, a saved config dir that reads `main` is quoted, so it cannot look like that
+  account there. A reason shows it bare, as in `account gone: main`. A role, a window's name, a
   saved layout, a settings file's mode, tmux's answer when it names no window or pane, and the
   names in the line on the session to attach to are escaped the same way and always quoted. A
   combining mark that Unicode lists as Grapheme_Extend, such as a separate accent or a Hebrew
@@ -4551,7 +4554,7 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   conversation runs already, which needs only its id. Every pane: the folder it starts in,
   `no folder saved` (for a conversation to resume `no folder its session started in`) and
   `folder gone: <dir>`. A conversation to resume: `account unknown` (the hooks recorded none),
-  `account gone: <dir>` (the saved config dir, or `~/.claude` for `main`) and `no
+  `account gone: <dir>` (the saved config dir, or `~/.claude` for an empty one) and `no
   transcript of <id8> for <dir>` (`claude --resume` finds a session only under the folder it
   started in), then its flags, as the next line says. ssh: `no ssh command saved`. Nothing else
   takes its place.
@@ -4615,7 +4618,7 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
 - **What a pane runs.** Claude Code: `cockpit-tui resume command`'s line, run under the saved
   account as `accounts start` runs claude (`data::accounts::run_under`, one rule for both):
   `exec env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `exec env -u
-  CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for the default, `<claude>` being
+  CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for an empty one, `<claude>` being
   `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that `run_under` refuses (one
   that holds `=` or starts with `-`) fails each Claude pane. The save's `args` go before
   `--resume`, each one quoted word (`resume::command`), an empty one too. ssh: `exec` and its
