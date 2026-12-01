@@ -22,8 +22,11 @@ const USAGE: &str = "usage: cockpit-tui layout save [--auto event]
        cockpit-tui layout plan <save>|latest
        cockpit-tui layout restore <save>|latest";
 const SCHEMA: u64 = 4;
-/// The saves kept when `@cockpit_layout_keep` is unset.
+/// The newest saves kept when `@cockpit_layout_keep` is unset.
 const KEEP: usize = 50;
+/// An hour and a day in ms: the clock hours and the days a prune keeps one save of.
+const HOUR_MS: u64 = 3_600_000;
+const DAY_MS: u64 = 86_400_000;
 /// The largest save read back. 100 windows come to under 100 KB.
 const SAVE_MAX: u64 = 4 << 20;
 /// What made a save, in its name, its `trigger` and its record ([`LAST`]) (#1691 task 6).
@@ -941,20 +944,41 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
     Ok((format!("saved {name}"), rest))
 }
 
-/// Removes the oldest saves past the newest `keep`, but never the newest save made before the
-/// server started at `start` (seconds): after a crash, the saves of a half-restored server must
-/// not push out the last save of the one that crashed. How many it removed.
+/// Removes the saves [`thinned_out`] names, never the newest save made before the server started
+/// at `start` (seconds): after a crash, the saves of a half-restored server must not push out the
+/// last save of the one that crashed. How many it removed.
 fn prune(dir: &Path, keep: usize, start: u64) -> Result<usize, String> {
     let names = saves(dir)?;
-    let pinned = pinned(&names, start).map(|(name, ..)| name);
-    let old = names.len().saturating_sub(keep);
-    let mut removed = 0;
-    for name in names[..old].iter().filter(|n| Some(n.as_str()) != pinned) {
+    let gone = thinned_out(&names, keep, pinned(&names, start).map(|(name, ..)| name));
+    for name in &gone {
         let path = dir.join(name);
         std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", shown(&path)))?;
-        removed += 1;
     }
-    Ok(removed)
+    Ok(gone.len())
+}
+
+/// The saves of `names` (oldest first) a prune removes. It keeps the newest `keep`, the newest in
+/// each UTC clock hour less than 24 h older than the newest save, the newest in each UTC day less
+/// than 7 days older, and `pinned`. The rules add up, as borg's and restic's keep rules do. Ages
+/// count from the newest save, the one just written, so the names alone decide (#1691).
+fn thinned_out<'a>(names: &'a [String], keep: usize, pinned: Option<&str>) -> Vec<&'a str> {
+    let saves: Vec<(&str, u64)> = names.iter().filter_map(|n| Some((n.as_str(), save_name(n)?.0))).collect();
+    let Some(&(_, newest)) = saves.last() else {
+        return Vec::new();
+    };
+    let old = saves.len().saturating_sub(keep);
+    saves
+        .iter()
+        .zip(&saves[1..])
+        .take(old)
+        .filter(|&(&(name, ms), &(_, next))| {
+            // the newest in its hour or day when the next save is in another
+            let hourly = newest - ms < DAY_MS && ms / HOUR_MS != next / HOUR_MS;
+            let daily = newest - ms < 7 * DAY_MS && ms / DAY_MS != next / DAY_MS;
+            Some(name) != pinned && !hourly && !daily
+        })
+        .map(|(&(name, _), _)| name)
+        .collect()
 }
 
 /// The save a prune never removes: the newest made before the server started at `start`
@@ -2106,6 +2130,101 @@ mod tests {
                 "1795951160000-manual.json"
             ]
         );
+    }
+
+    /// The Fake's clock, 11:19:20 UTC, its day's midnight, and a minute, an hour and a day in
+    /// ms. The thinning's tests count in these, never in the constants they test.
+    const NOW: u64 = 1_795_951_160_000;
+    const TODAY: u64 = 1_795_910_400_000;
+    const MIN: u64 = 60_000;
+    const H: u64 = 3_600_000;
+    const D: u64 = 86_400_000;
+
+    /// The name of a save by hand at `ms`.
+    fn at(ms: u64) -> String {
+        format!("{ms:013}-manual.json")
+    }
+
+    /// The saves at `ms` (oldest first) that a prune keeping the newest `keep` removes.
+    fn thinned(ms: &[u64], keep: usize, pinned: Option<u64>) -> Vec<String> {
+        let names: Vec<String> = ms.iter().map(|&m| at(m)).collect();
+        let pinned = pinned.map(at);
+        thinned_out(&names, keep, pinned.as_deref()).into_iter().map(String::from).collect()
+    }
+
+    /// #1691: past the kept count, a save less than 24 h older than the newest stays when it is
+    /// the newest in its UTC clock hour, and the older ones in that hour go. Red if the hour is
+    /// 2 h (08:30 and 09:50 share one) or a minute (09:05 and 09:50 split), or if the oldest in
+    /// an hour stays in place of the newest.
+    #[test]
+    fn within_a_day_the_newest_save_in_each_clock_hour_stays() {
+        assert_eq!(TODAY % D, 0);
+        let (h0830, h0905, h0950) = (TODAY + 8 * H + 30 * MIN, TODAY + 9 * H + 5 * MIN, TODAY + 9 * H + 50 * MIN);
+        assert_eq!(thinned(&[h0830, h0905, h0950, NOW], 1, None), [at(h0905)]);
+    }
+
+    /// #1691: the hourly rule holds for a save less than 24 h older than the newest. Yesterday at
+    /// 15:00 is its day's newest, so the daily rule keeps nothing before it there: a save 1 ms
+    /// under 24 h stays by its hour, and one at 24 h goes. Alone in its day, a save at 24 h stays
+    /// by the daily rule. Red if the hourly window takes `<=` 24 h.
+    #[test]
+    fn a_save_under_24_hours_old_stays_by_its_hour_and_one_at_24_hours_by_its_day() {
+        let y15 = TODAY - D + 15 * H;
+        assert_eq!(thinned(&[NOW - D + 1, y15, NOW], 1, None), Vec::<String>::new());
+        assert_eq!(thinned(&[NOW - D, y15, NOW], 1, None), [at(NOW - D)]);
+        assert_eq!(thinned(&[NOW - D, NOW], 1, None), Vec::<String>::new());
+    }
+
+    /// #1691: a save 24 h or more older than the newest stays when it is the newest in its UTC
+    /// day and less than 7 days older, and the older ones in that day go. A save at 7 days goes.
+    /// Red if the daily window is 8 days or takes `<=` 7 days, or if the oldest in a day stays.
+    #[test]
+    fn under_7_days_the_newest_save_in_each_day_stays_and_at_7_days_it_goes() {
+        let (d3_08, d3_20) = (TODAY - 3 * D + 8 * H, TODAY - 3 * D + 20 * H);
+        assert_eq!(thinned(&[NOW - 7 * D + 1, d3_08, d3_20, NOW], 1, None), [at(d3_08)]);
+        assert_eq!(thinned(&[NOW - 7 * D, d3_20, NOW], 1, None), [at(NOW - 7 * D)]);
+    }
+
+    /// #1691: the save from before the server started stays at any age. Red if the thinning
+    /// removes the pinned save.
+    #[test]
+    fn the_pinned_save_stays_at_30_days() {
+        let old = NOW - 30 * D;
+        assert_eq!(thinned(&[old, NOW], 1, Some(old)), Vec::<String>::new());
+        assert_eq!(thinned(&[old, NOW], 1, None), [at(old)]);
+    }
+
+    /// #1691: the rules add up, as borg's and restic's keep rules do: an hour or a day whose
+    /// newest save is one of the newest `keep` keeps no other. Red if the hourly and daily rules
+    /// pick among the saves past the kept count alone.
+    #[test]
+    fn an_hour_or_a_day_whose_newest_save_is_kept_by_count_keeps_no_other() {
+        let (h1005, h1020) = (TODAY + 10 * H + 5 * MIN, TODAY + 10 * H + 20 * MIN);
+        assert_eq!(thinned(&[h1005, h1020, NOW], 2, None), [at(h1005)]);
+        let (d3_08, d3_20) = (TODAY - 3 * D + 8 * H, TODAY - 3 * D + 20 * H);
+        assert_eq!(thinned(&[d3_08, d3_20, NOW], 2, None), [at(d3_08)]);
+    }
+
+    /// #1691: a save's line counts the saves the thinning removed, and the folder holds the rest:
+    /// the pinned save from 30 days back, a day's newest, an hour's newest and the newest 2. Red
+    /// if the prune removes or counts by the kept count alone (6 older removed).
+    #[test]
+    fn a_save_thins_the_older_saves_and_its_line_counts_them() {
+        let t = Tmp::new("thin");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795000000\u{1f}1\u{1f}2\n".into());
+        private(&w);
+        let doc = format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}");
+        let pinned = NOW - 30 * D;
+        let (d3_08, d3_20) = (TODAY - 3 * D + 8 * H, TODAY - 3 * D + 20 * H);
+        let (h0905, h0950) = (TODAY + 9 * H + 5 * MIN, TODAY + 9 * H + 50 * MIN);
+        let (h1101, h1105) = (TODAY + 11 * H + MIN, TODAY + 11 * H + 5 * MIN);
+        for ms in [pinned, NOW - 8 * D, d3_08, d3_20, h0905, h0950, h1101, h1105] {
+            std::fs::write(w.dir().join(at(ms)), &doc).unwrap();
+        }
+        let line = go(&w, &["save"]).unwrap();
+        assert!(line.ends_with("; 4 older removed\n"), "{line}");
+        assert_eq!(names(&w), [pinned, d3_20, h0950, h1105, NOW].map(at));
     }
 
     #[test]

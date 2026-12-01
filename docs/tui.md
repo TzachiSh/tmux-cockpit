@@ -268,7 +268,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_panel_bound` | (state) | the key the last load bound the panel to. Every cockpit key keeps one (`@cockpit_<name>_bound`, `<name>` as in its `@cockpit_<name>_key`), so a reload that turns a key off or moves it gives the old one back to stock |
 | `@cockpit_board_client` | (state) | a pane option: the client that pressed the board or review key there in its popup form, so the board's jump moves that client and not the most recently active one. Read and cleared when the board starts; the window forms pass `-c` instead |
 | `@cockpit_branch_client` | (state) | a pane option: the client that pressed `prefix b` there, so the branch popup's jump to another worktree moves that client and not the most recently active one. Read and cleared when `tmux-branch` starts |
-| `@cockpit_layout_keep` | `50` | how many layout saves `cockpit-tui layout save` keeps (#1691, [Layout saves](#layout-saves-1691)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
+| `@cockpit_layout_keep` | `50` | how many of the newest layout saves `cockpit-tui layout save` keeps. Of the older ones it keeps one an hour for 24 h and one a day for 7 days (#1691, [Layout saves](#layout-saves-1691)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab (#1229): old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
 
 The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
@@ -4465,9 +4465,14 @@ on top.
   and the newest save, writes and prunes, so of two saves at once the later reads the newer
   layout; the list holds a shared one. Each waits up to 2 s for another save
   (`store::hold`), then gives up and says so.
-- **What is kept.** `@cockpit_layout_keep` saves, 50 when unset; older ones are removed,
-  except the newest save made before the server started (`#{start_time}`). After a crash the
-  saves of a half-restored server never push out the last one of the server that crashed.
+- **What is kept.** The newest `@cockpit_layout_keep` saves, 50 when unset. Of the older ones,
+  a save keeps the newest in each clock hour for 24 h and the newest in each day for 7 days,
+  and removes the rest. Ages count from the newest save, the one just written. Hours and days
+  are UTC's, so a day ends at midnight UTC, not at local midnight. The rules add up, as borg's
+  and restic's keep rules do: an hour or a day whose newest save is one of the newest
+  `@cockpit_layout_keep` keeps no other. The newest save made before the server started
+  (`#{start_time}`) is never removed. After a crash the saves of a half-restored server never
+  push out the last one of the server that crashed.
   `cockpit-tui layout pinned` prints that save's `layout list` line, or nothing when every
   save is from the server's start on. On a load with no client on a session, `cockpit.tmux`
   names it to the first client ([docs/tm.md](tm.md#layout-saves)).
