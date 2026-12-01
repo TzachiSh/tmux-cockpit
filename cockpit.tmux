@@ -438,39 +438,6 @@ esac
 # server started detached. A reload has its client.
 lh_clients=$(tmux list-clients 2>/dev/null)
 
-# A save from before this server started (#1691 task 4). tm offers one only on a server it starts
-# itself, and tm <name>, a plain tmux or an attach to a server started detached never reach that
-# offer. So with the binary sound and no client on a session yet, the hint names the save
-# `layout pinned` answers, and tm -r. Its one-shot shows it only while @cockpit_restore_decided
-# is unset: tm sets that once it has restored or its offer was declined, and the client it
-# attaches is not told again. On the paths that skip the offer, the first client being shown
-# this line is the restore decision. Nothing reads that before #1691 task 6's saves, so the
-# option is not set there yet. A binary without the verb exits 2, with its usage: 0.8.0, or a
-# build from before the verb. It gets no line, the owner's call on #1785: tm -r says make tui
-# when it is used.
-if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
-    lh_pin=$("$COCKPIT_TUI_BIN" layout pinned 2>&1)
-    case $? in
-        0) if [ -n "$lh_pin" ]; then
-               IFS=$'\t' read -r lh_save _ _ lh_what <<<"$lh_pin"
-               lhint "tmux-cockpit: tm -r $lh_save restores the layout from before this server started: $lh_what"
-               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\""
-           fi ;;
-        2) ;;
-        *) lhint "tmux-cockpit: $lh_pin" ;;
-    esac
-fi
-
-# Armed only when no client has a session: on a reload, the hook armed again would show the
-# hint once more to the next client. client-session-changed fires for new-session and for an
-# attach after new-session -d alike.
-if [ -n "$load_hint" ]; then
-    tmux set-option -g @cockpit_load_hint "$load_hint"
-    if [ -z "$lh_clients" ]; then
-        tmux set-hook -g "$lh_hook" "$lh_show ; set-hook -gu $lh_hook"
-    fi
-fi
-
 # Opt-in: this runs on every config reload, which must not wait on curl.
 if [ "$(tmux show-option -gqv @cockpit_tui_fetch)" = on ]; then
     tmux run-shell -b "$(fesc "$(shq "$DIR/scripts/tui-fetch")")"
@@ -590,6 +557,40 @@ rows+=('Kill session' Q "confirm-before -p 'kill session ##S? (y/n)' kill-sessio
 tmux bind-key -T cockpit m display-menu -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
 if [ -n "$menuk" ]; then
     ckey menu "$menuk" display-menu -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
+fi
+
+# A save from before this server started (#1691 task 4). tm offers one only on a server it starts
+# itself, and tm <name>, a plain tmux or an attach to a server started detached never reach that
+# offer. So with the binary sound and no client on a session yet, the hint names the save
+# `layout pinned` answers, and the menu key whose l row is the saves picker (#1691 task 5). It
+# comes after the menu is bound: the key is the one this load bound, read from its binding, and
+# none bound drops it. Its one-shot shows it only while @cockpit_restore_decided is unset: tm
+# sets that once it has restored or its offer was declined, and the client it attaches is not
+# told again. On the paths that skip the offer, the first client being shown this line is the
+# restore decision. Nothing reads that before #1691 task 6's saves, so the option is not set
+# there yet. A binary without the verb exits 2, with its usage: 0.8.0, or a build from before
+# the verb. It gets no line, the owner's call on #1785: opening the saves picker says make tui.
+if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
+    lh_pin=$("$COCKPIT_TUI_BIN" layout pinned 2>&1)
+    case $? in
+        0) if [ -n "$lh_pin" ]; then
+               IFS=$'\t' read -r lh_save _ _ lh_what <<<"$lh_pin"
+               lhint "tmux-cockpit: $lh_save holds the layout from before this server started: $lh_what$(cockpit_saves_key)"
+               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\""
+           fi ;;
+        2) ;;
+        *) lhint "tmux-cockpit: $lh_pin" ;;
+    esac
+fi
+
+# Armed only when no client has a session: on a reload, the hook armed again would show the
+# hint once more to the next client. client-session-changed fires for new-session and for an
+# attach after new-session -d alike.
+if [ -n "$load_hint" ]; then
+    tmux set-option -g @cockpit_load_hint "$load_hint"
+    if [ -z "$lh_clients" ]; then
+        tmux set-hook -g "$lh_hook" "$lh_show ; set-hook -gu $lh_hook"
+    fi
 fi
 
 # Taps act on release: a menu opened on the press is closed by its own release.

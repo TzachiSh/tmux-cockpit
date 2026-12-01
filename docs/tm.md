@@ -79,10 +79,20 @@ popup.
 
 `tm -r` prints the restore's report, then attaches to the session the restore names, the save's
 first session that is there (`attach-session` outside tmux, `switch-client` inside). The client
-then shows the report's counts line, `restored 48 of 51 panes, 0 already there or running, 3
-failed`, until a key. A restore that named no session says so with a `✕`, and `tm` exits with
-the restore's code (4: every pane to restore failed), or 1 when that was 0. A refused restore
-exits 1 with the binary's line.
+then shows the report's counts line until a key, and the key to the saves picker, where the
+restored save's preview shows that report:
+
+```
+restored 48 of 51 panes, 0 already there or running, 3 failed · prefix a l
+```
+
+`prefix a l` is the ≡ menu's `Layouts…` row, behind the key bound as the menu
+(`@cockpit_menu_key`). With no menu key bound, `off` or one tmux refused, the line ends at its
+counts.
+
+A restore that named no session says so with a `✕`, and `tm` exits with the restore's code (4:
+every pane to restore failed), or 1 when that was 0. A refused restore exits 1 with the binary's
+line.
 
 While the server has `@continuum-restore on`, `tm -r` says so first: continuum restores
 tmux-resurrect's save as a server starts, and the restore then finds those windows already
@@ -111,15 +121,17 @@ loads with no client on a session, and `cockpit-tui layout pinned` names a save 
 the server started, the first client shows, until a key:
 
 ```
-tmux-cockpit: tm -r 1795951160000-manual.json restores the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)
+tmux-cockpit: 1795951160000-manual.json holds the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh) · prefix a l
 ```
 
-The line names the save, not `latest`: a later save does not hide it, and pruning keeps it.
+The line names the save, not `latest`: a later save does not hide it, and pruning keeps it. It
+ends with the menu key as the line after a restore does, and with none bound it names the save
+alone.
 `tm` sets `@cockpit_restore_decided` once it has restored or its offer was declined, and the
 client it attaches is then not shown the line. A refused `layout pinned` shows the binary's
 line in its place. So does a save from before the start that cannot be read, such as one 0.8.0
 wrote in schema 1: `tm -r` would refuse it too. A `cockpit-tui` without `layout pinned` (0.8.0,
-or a build from before it) shows none; `tm -r` names `make tui` when it is used.
+or a build from before it) shows none; opening the saves picker names `make tui`.
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
