@@ -24035,8 +24035,8 @@ is "a value with spaces reaches the binary as one word" "[ascii touch $GD/ran]" 
 fi
 
 echo "== cockpit-panel: @cockpit_glyphs reaches the binary as COCKPIT_GLYPHS (#293) =="
-# The panel's env line carries the glyphs word beside COCKPIT_PANEL_DROPPED
-# (#272); the stub records both, so neither can fall out of the merged line.
+# The panel's subshell exports the glyphs beside COCKPIT_PANEL_DROPPED (#272).
+# The stub records both, so neither can fall out.
 if need_tmux "the panel's glyphs"; then :; else
 GP="cockpit-gp-$$"; SOCKS="$SOCKS $GP"; GPD=$(mktmpd)
 { printf '#!/bin/sh\n[ "$1" = workdir ] && exit 1\n'
