@@ -1676,7 +1676,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   `Profile::read_only(<folder>, false, <budget>, <timeout>)`. That is Read, Grep
   and Glob only, the folder by `--add-dir` and the cwd the cache dir, reads
   stopped at the folder (`dontAsk`, #465), no hooks, `--strict-mcp-config`,
-  and json output. Fix never reads.
+  and stream-json output (**The events**, below). Fix never reads.
 - **Explain needs no toggle (#1647); the effort sets its reading (#1666).**
   `app::explain_caps` maps the panel's effort (`COCKPIT_PANEL_EFFORT`) to its
   caps: `low` reads nothing and sends the plain prompt; `medium` reads under a
