@@ -127,11 +127,19 @@ tmux-cockpit: 1795951160000-manual.json holds the layout from before this server
 The line names the save, not `latest`: a later save does not hide it, and pruning keeps it. It
 ends with the menu key as the line after a restore does, and with none bound it names the save
 alone.
-`tm` sets `@cockpit_restore_decided` once it has restored or its offer was declined, and the
-client it attaches is then not shown the line. A refused `layout pinned` shows the binary's
-line in its place. So does a save from before the start that cannot be read, such as one 0.8.0
-wrote in schema 1: `tm -r` would refuse it too. A `cockpit-tui` without `layout pinned` (0.8.0,
-or a build from before it) shows none; opening the saves picker names `make tui`.
+
+**The restore decision** is the server option `@cockpit_restore_decided`. `tm` sets it once it
+has restored or its offer was declined, and the client it attaches is then not shown the line.
+On the paths `tm` does not see, the line's one-shot sets it once the first client has been
+shown the line. A load sets it at once when `layout pinned` names no save from before the
+start, or when a client is on a session already (the plugin added to, or reloaded into, a
+running server). A `cockpit-tui` that cannot say (missing, stale, without `layout pinned`, or
+refusing it) leaves the decision to a later load.
+
+A refused `layout pinned` shows the binary's line in its place. So does a save from before the
+start that cannot be read, such as one 0.8.0 wrote in schema 1: `tm -r` would refuse it too. A
+`cockpit-tui` without `layout pinned` (0.8.0, or a build from before it) shows none; opening the
+saves picker names `make tui`.
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so

@@ -28,7 +28,7 @@ runs:
         [ -n "$v" ] || { echo "no CARGO_RELEASE_VERSION in the Makefile" >&2; exit 1; }
         d="$RUNNER_TEMP/cargo-release"; mkdir -p "$d/bin"
         f="cargo-release-v$v-x86_64-unknown-linux-musl.tar.gz"
-        curl -fsSL --retry 3 -o "$d/$f" \
+        bash "$GITHUB_WORKSPACE/.github/download.sh" "$d/$f" \
           "https://github.com/crate-ci/cargo-release/releases/download/v$v/$f"
         echo "$SHA256  $d/$f" | sha256sum -c -
         tar -xzf "$d/$f" -C "$d/bin" ./cargo-release
