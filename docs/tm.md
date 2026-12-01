@@ -110,7 +110,7 @@ Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
 `my.repo` finds `~/my.repo` while the session is called `my_repo`. A name with a
 `/`, `..`, a leading `-` or a control character never matches. Otherwise the
-session starts in the pane's folder as before (#304).
+session starts in the pane's work folder, the one the board shows for it (#1805).
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
 screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"

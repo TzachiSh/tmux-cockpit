@@ -4556,6 +4556,22 @@ tcpa=$("$TMUX_REAL" -L "$TC" display-message -p -t here:0 '#{pane_id}')
     "$DIR/scripts/tm" fromkey </dev/null >/dev/null 2>&1 )
 is "with TM_PANE the new session starts in that pane's folder, not the active pane's" "$TCD/a" \
    "$("$TMUX_REAL" -L "$TC" display-message -p -t fromkey: '#{session_path}' 2>/dev/null)"
+# The folder is the pane's work folder, as on the board (#1805): an agent's declared
+# @cockpit_dir wins over its pane_current_path, for the key's pane and for the active one.
+tcpb=$("$TMUX_REAL" -L "$TC" display-message -p -t here: '#{pane_id}')
+mkdir "$TCD/wa" "$TCD/wb"
+for o in "$tcpa $TCD/wa" "$tcpb $TCD/wb"; do
+    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @panestate idle
+    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @cockpit_dir "${o#* }"
+done
+( cd "$TCD/b" && env -u TMUX_PANE TM_PANE="$tcpa" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
+    "$DIR/scripts/tm" keywork </dev/null >/dev/null 2>&1 )
+is "with TM_PANE the new session starts in that agent's work folder (#1805)" "$TCD/wa" \
+   "$("$TMUX_REAL" -L "$TC" display-message -p -t keywork: '#{session_path}' 2>/dev/null)"
+( cd "$TCD/a" && env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
+    "$DIR/scripts/tm" ownwork </dev/null >/dev/null 2>&1 )
+is "and without TM_PANE in the active pane's work folder (#1805)" "$TCD/wb" \
+   "$("$TMUX_REAL" -L "$TC" display-message -p -t ownwork: '#{session_path}' 2>/dev/null)"
 # With a real client on "here", popup-shaped tm must switch THAT client, not
 # attach a second one inside the popup (#45): in_client() wanted $TMUX_PANE,
 # which a popup never has.
@@ -25142,7 +25158,7 @@ HR=$(mktmpd)
 mkdir -p "$HR/home/foo/.git" "$HR/home/plain" "$HR/home/a/b/.git" "$HR/home/#(id)/.git" \
     "$HR/home/my.repo/.git" "$HR/pane" "$HR/.git" "$HR/cwd"
 printf 'x' > "$HR/wt" ; mkdir -p "$HR/home/wt"; cp "$HR/wt" "$HR/home/wt/.git"
-printf '#!/bin/sh\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) echo "$HR_PANE" ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
+printf '#!/bin/sh\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\0370\\037\\037sh\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
 printf '#!/bin/sh\nprintf "new-session -\\n" > "$COCKPIT_ACTION"\nprintf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n' > "$HR/ct"
 chmod +x "$HR/tmux" "$HR/ct"
 HR_TENV=(-u TMUX)
