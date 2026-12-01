@@ -44,6 +44,23 @@ tui_usage_has() {
     [[ $u == *"$2"* ]]
 }
 
+# layout_every <value>: the seconds between agent-poll's timed layout saves (#1691 task 6) for
+# a @cockpit_layout_interval of <value>, in REPLY, or off. The value is minutes, 15 when unset,
+# from 1 to 999999 (six digits at most, so bash's arithmetic never overflows), leading zeros
+# allowed; off turns the timer off. 1 for any other value, with REPLY the words that say so:
+# agent-poll then runs no timed save, and the doctor's layout-save row warns with those words.
+layout_every() {
+    local m=${1#"${1%%[!0]*}"}
+    case $1 in
+        off) REPLY=off; return 0 ;;
+        '') REPLY=900; return 0 ;;
+        *[!0-9]*) ;;
+        *) if [ -n "$m" ] && [ ${#m} -le 6 ]; then REPLY=$((m * 60)); return 0; fi ;;
+    esac
+    REPLY="@cockpit_layout_interval is '$1': minutes from 1 to 999999, or off"
+    return 1
+}
+
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
 # entry: never an exec, and the binary's stdout and stderr dropped, so nothing it prints reaches
 # Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's exit 2 as a block.
