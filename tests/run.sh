@@ -29764,7 +29764,7 @@ ep_hook() {
 # <slot option> -> <config dir>|<poll key>|<parent> of the live agent-poll that holds it, each
 # variable <unset> when absent, and the parent "server" when it is the server. 1 when none does.
 ep_poller() {
-    local p l s a cfg='<unset>' key='<unset>'
+    local p l s ep_f cfg='<unset>' key='<unset>'
     p=$(ep_tm show-option -gqv "$1")
     [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = agent-poll ] || return 1
     while IFS= read -r -d '' l; do
@@ -29773,9 +29773,9 @@ ep_poller() {
             COCKPIT_POLL_KEY=*) key=${l#*=} ;;
         esac
     done < "/proc/$p/environ"
-    read -r s < "/proc/$p/stat"; s=${s##*) }; read -ra a <<<"$s"
-    [ "${a[1]}" = "$EPSP" ] && a[1]=server
-    printf '%s|%s|%s' "$cfg" "$key" "${a[1]}"
+    read -r s < "/proc/$p/stat"; s=${s##*) }; read -ra ep_f <<<"$s"
+    [ "${ep_f[1]}" = "$EPSP" ] && ep_f[1]=server
+    printf '%s|%s|%s' "$cfg" "$key" "${ep_f[1]}"
 }
 ep_hook
 av_wait 'ep_poller @cockpit_poll_pid >/dev/null'
