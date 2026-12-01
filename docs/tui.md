@@ -4241,12 +4241,16 @@ on top.
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
   runs from its `[10]` hooks on `window-linked`, `window-unlinked`, `after-split-window`,
   `pane-exited` and `after-kill-pane` (`after-kill-pane` too, as the menu's Kill pane fires no
-  `pane-exited`). Each event bumps the server option `@cockpit_layout_seq`, and a delayed
-  `run-shell -b -d 1` runs the save only when no later event bumped it again, so a burst of
-  changes makes one save, a second after the last. The load sets the five hooks only when the
-  binary's `layout` usage has `--auto event`, and removes them otherwise: an older binary would
-  print its usage and exit 2 in a client on every event. An automatic save writes no save in
-  two cases, and records `skipped: <why>`:
+  `pane-exited`), and `agent-state session` when it saves a new session id, so a new Claude
+  session is in a save a second later (docs/states-and-hooks.md "Session identity"). Each of
+  them runs the one bump, the server option `@cockpit_layout_bump`, with
+  `run-shell -C '#{@cockpit_layout_bump}'`. The bump adds one to the server option
+  `@cockpit_layout_seq`, and a delayed `run-shell -b -d 1` runs the save only when no later
+  bump moved it again, so a burst of changes makes one save, a second after the last. The load
+  sets `@cockpit_layout_bump` only when the binary's `layout` usage has `--auto event`, and
+  unsets it otherwise: an older binary would print its usage and exit 2 in a client on every
+  event. The hooks stay set either way; with the option unset they run nothing. An automatic
+  save writes no save in two cases, and records `skipped: <why>`:
   - before the restore decision (`@cockpit_restore_decided`, docs/tm.md "The restore
     decision"): `skipped: the restore is not decided yet`. A save of a server that is still
     empty must not become the newest one. It reads the option in the same `display-message`
