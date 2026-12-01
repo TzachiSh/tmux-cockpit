@@ -134,7 +134,10 @@ On the paths `tm` does not see, the line's one-shot sets it once the first clien
 shown the line. A load sets it at once when `layout pinned` names no save from before the
 start, or when a client is on a session already (the plugin added to, or reloaded into, a
 running server). A `cockpit-tui` that cannot say (missing, stale, without `layout pinned`, or
-refusing it) leaves the decision to a later load.
+refusing it) leaves the decision to a later load: a reload decides at once, since a client is
+on a session then, and otherwise it is the next server's start. The automatic saves wait for
+the decision: until it is made, each one writes no save and records `skipped: the restore is
+not decided yet` ([Layout saves](tui.md#layout-saves-1691) in tui.md).
 
 A refused `layout pinned` shows the binary's line in its place. So does a save from before the
 start that cannot be read, such as one 0.8.0 wrote in schema 1: `tm -r` would refuse it too. A

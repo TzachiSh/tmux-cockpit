@@ -256,10 +256,11 @@ fn with_the_agent_list_unread_the_save_is_refused() {
         return;
     };
     let stub = r.dir.join("tmux-stub");
-    // the save's record takes: its outcome names the option too
+    // the save's record takes: its outcome names the option too. The server's start, its
+    // restore decision and its kept count are read first, before the panes (#1691 task 6).
     fake::stub_tmux(
         &stub,
-        "case \"$*\" in set-option*) ;; *list-panes*) echo row ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
+        "case \"$*\" in set-option*) ;; *list-panes*) echo row ;; *start_time*) printf '1\\0371\\037\\n' ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "save"])

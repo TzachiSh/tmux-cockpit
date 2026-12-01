@@ -3498,7 +3498,7 @@ workspace, no crate split.
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
-| `layout` | `cockpit-tui layout save`, `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
+| `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
@@ -4213,27 +4213,50 @@ there, its one glyph of its own being the board's subagent badge.
 ## Layout saves (#1691)
 
 `cockpit-tui layout save` writes the tmux layout to
-`$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-manual.json`, else under `~/.local/state`: 0600 in
+`$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-<trigger>.json`, else under `~/.local/state`: 0600 in
 a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
-so names sort by time, and its trigger, `manual`; the saves on events and on a timer come
-with the epic's task 6. `cockpit-tui layout list` prints one line per save, newest first: its
-name, trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
+so names sort by time, and its trigger: `manual` for a save by hand, `event` for the automatic
+saves below. `cockpit-tui layout list` prints one line per save, newest first: its name,
+trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
 of that save (a name `layout list` prints, or `latest`) would do on the live server; it changes
 nothing; `cockpit-tui layout restore <save>` carries it out. Epic #1691 adds `tm` and the menus
 on top.
 
-- **The last save's record.** Each save, `layout save` and the saves picker's `s`, leaves what
-  came of it in the server option `@cockpit_layout_last`, whether it saved, found the newest
-  save the same, or failed: `<seconds since 1970>\t<trigger>\t<outcome>`, the outcome `saved
-  <name>`, `same as <name>` or `failed: <why>`, the first line of the save's refusal. The time
-  is the record's own, taken after the save. It is written through `data::tmux_write_said`, the
-  one write path, so under `COCKPIT_READONLY` it is not kept. When tmux does not take it, the
-  save's line, refusal and exit code stay as they are, and one line on stderr says the record
+- **The last save's record.** Each save, `layout save`, `layout save --auto` and the saves
+  picker's `s`, leaves what came of it in the server option `@cockpit_layout_last`, whether it
+  saved, found the newest save the same, skipped or failed:
+  `<seconds since 1970>\t<trigger>\t<outcome>`, the outcome `saved <name>`, `same as <name>`,
+  `skipped: <why>` (an automatic save alone, below) or `failed: <why>`, the first line of the
+  save's refusal. The time is the record's own, taken after the save. It is written while the
+  save still holds the saves folder's lock, so of two saves at once the later record is the
+  later save's. It is written through `data::tmux_write_said`, the one write path, so under
+  `COCKPIT_READONLY` it is not kept. When tmux does not take it, the save's line, refusal and
+  exit code stay as they are, and a save by hand says on stderr in one line that the record
   was not kept, with tmux's words. `cockpit-tui layout last` prints the record as one line,
   `<age> ago (<trigger>): <outcome>`, the age as `layout list` gives it, and nothing while the
   option is unset. It refuses a value that is not three tab-split fields with the time in
   digits, naming the value, and a tmux it cannot read: `no tmux server running` when none
   runs. The doctor's `layout-save` row prints that line (docs/install.md).
+
+- **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
+  runs from its `[10]` hooks on `window-linked`, `window-unlinked`, `after-split-window`,
+  `pane-exited` and `after-kill-pane` (`after-kill-pane` too, as the menu's Kill pane fires no
+  `pane-exited`). Each event bumps the server option `@cockpit_layout_seq`, and a delayed
+  `run-shell -b -d 1` runs the save only when no later event bumped it again, so a burst of
+  changes makes one save, a second after the last. The load sets the five hooks only when the
+  binary's `layout` usage has `--auto event`, and removes them otherwise: an older binary would
+  print its usage and exit 2 in a client on every event. An automatic save writes no save in
+  two cases, and records `skipped: <why>`:
+  - before the restore decision (`@cockpit_restore_decided`, docs/tm.md "The restore
+    decision"): `skipped: the restore is not decided yet`. A save of a server that is still
+    empty must not become the newest one. It reads the option in the same `display-message`
+    as the server's start;
+  - while another layout command holds the saves folder past the wait, as a restore does from
+    its plan to its last step: `skipped: another layout command held <folder> for 2 s`.
+
+  It runs from `run-shell -b`, which shows a client whatever it prints and any exit but 0, so
+  it prints nothing on stdout or stderr and exits 0 whatever came of it, a record tmux did not
+  take included. Only the record tells. A usage error still exits 2.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether
   tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
