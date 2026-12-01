@@ -4446,10 +4446,15 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   pane's flags and of an ssh pane's argv, and each session name, folder, account and session id,
   is escaped as Rust's `str::escape_debug` does, but for `'`. It is quoted when it is empty, or
   holds a space or a character that is escaped: `"/a b"` is one word, and `--tools ""` can be
-  seen. A combining mark, such as a separate accent or a Hebrew point, stays as it is, unless it
-  starts the word. In the notes and the reasons, tmux's words included, a control character or
-  one that reorders text is escaped the same way, with no quotes. The save holds all of them as
-  they are.
+  seen. A refusal that names a session of the save shows it so too. A role, a window's name, a
+  saved layout, a settings file's mode, tmux's answer when it names no window or pane, and the
+  names in the line on the session to attach to are escaped the same way and always quoted. A
+  combining mark that Unicode lists as Grapheme_Extend, such as a separate accent or a Hebrew
+  point, is escaped only where it starts the text. Any other mark, such as U+093E, stays as it is.
+  In the notes and the reasons, tmux's words included, and in tmux's words when it did not list
+  its sessions, a control character, a line or paragraph separator (U+2028, U+2029) or a
+  character that reorders text is escaped the same way, with no quotes. The save holds all of
+  them as they are.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
   fails names why it is not made. Claude Code: `no session id saved`, then whether the
   conversation runs already, which needs only its id. Every pane: the folder it starts in,
