@@ -12,6 +12,7 @@ tm            pick a session; a name nothing matches + ↵ creates it
 tm --needs    the picker, only the sessions waiting on you or in error
 tm -k [name]  kill sessions (no name = pick one: ^X twice)
 tm -l         list sessions
+tm -r         pick a layout save to restore: ↵ restores it, s saves now
 tm -r <save>  restore a layout save (latest: the newest), then attach to its first session
 tm -r --dry-run <save>   what a restore would do, changing nothing
 tm --save     save the layout now
@@ -58,9 +59,20 @@ sessions and reads a name.
 
 `tm --save`, `tm --saves`, `tm -r --dry-run <save>` and `tm -r <save>` run `cockpit-tui layout
 save`, `list`, `plan` and `restore` (see [Layout saves](tui.md#layout-saves-1691) in tui.md). A
-save is a name from `tm --saves`, or `latest`. Bare `tm -r` is refused: it names no save.
-cockpit-tui 0.8.0, the release `scripts/tui-fetch` installs, has `layout save` and `list` but
-no `plan` or `restore`: `tm -r` and `tm -r --dry-run` then say so and name `make tui`.
+save is a name from `tm --saves`, or `latest`. cockpit-tui 0.8.0, the release `scripts/tui-fetch`
+installs, has `layout save` and `list` but no `plan` or `restore`: `tm -r` and `tm -r --dry-run`
+then say so and name `make tui`.
+
+**Bare `tm -r`** opens the saves picker, `cockpit-tui layouts` (see [The saves
+picker](tui.md#the-saves-picker) in tui.md). `↵` on a save restores it as `tm -r <save>` does,
+and esc leaves it. The picker needs a terminal: without one, `tm -r` names `tm -r latest` and
+`tm --saves` instead. A `cockpit-tui` that cannot restore, such as 0.8.0, is refused before the
+picker opens, with `make tui`, as `tm -r <save>` is. One that can restore but has no picker is
+named as older than the plugin. `tm` tells the picker what of tmux-resurrect's the server has,
+and the picker warns as `tm -r` does. With no server there is nothing to tell it yet, and the
+restore says so once it has started one. The menu's `Layouts…` row (`prefix + a l`) opens the
+same picker in a popup. There a refusal waits for a key, so its line is not lost as the popup
+closes. A stale binary's line goes to the client's status line, as in the sessions popup.
 
 `tm -r` prints the restore's report, then attaches to the session the restore names, the save's
 first session that is there (`attach-session` outside tmux, `switch-client` inside). The client

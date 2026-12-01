@@ -5,6 +5,7 @@
 #   tm --needs       pick among the sessions waiting on you or in error
 #   tm -k [name...]  kill sessions (no name = pick one: ^X twice)
 #   tm -l            list sessions
+#   tm -r            pick a layout save to restore: ↵ restores it, s saves now
 #   tm -r <save>     restore a layout save (latest: the newest), then attach to its first session
 #   tm -r --dry-run <save>  what a restore would do, changing nothing
 #   tm --save        save the layout now
@@ -23,7 +24,10 @@ fi
 # SELF empty and the popup it opens running nothing.
 SELF="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
-die() { printf '%s\n' "$*" >&2; exit 1; }
+# A popup closes as tm exits, and takes its lines with it: there, a failure waits for a key, as
+# tmux-branch's does.
+popup_pause() { [ -z "${TM_POPUP:-}" ] || { printf '\n[any key]' >&2; read -rsn1; }; }
+die() { printf '%s\n' "$*" >&2; popup_pause; exit 1; }
 command -v tmux >/dev/null || die "cockpit: tmux is not installed · install tmux, then rerun"
 
 # fesc, the format escaper: lib/ sits beside the real script, not the install
@@ -64,6 +68,7 @@ tm — tmux session launcher.
   tm --needs       pick among the sessions waiting on you or in error
   tm -k [name...]  kill sessions (no name = pick one: ^X twice)
   tm -l            list sessions
+  tm -r            pick a layout save to restore: ↵ restores it, s saves now
   tm -r <save>     restore a layout save (latest: the newest), then attach to its first session
   tm -r --dry-run <save>  what a restore would do, changing nothing
   tm --save        save the layout now
@@ -151,7 +156,7 @@ restore() {  # restore NAME
   PH=''
   cat "$PICK_DIR/report"
   # 1 refused and 2 usage: the binary said why on stderr. 3 part and 4 none still attach.
-  case $rc in 0|3|4) ;; *) exit "$rc" ;; esac
+  case $rc in 0|3|4) ;; *) popup_pause; exit "$rc" ;; esac
   act_line "$PICK_DIR/act" "the restore"
   if [ -z "$verb" ]; then
     # Some panes may be there, but tm has no session to attach to: never a success.
@@ -174,6 +179,40 @@ resurrect_warn() {
     continuum) printf '%s\n' "cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · set @continuum-restore off in your tmux.conf" >&2 ;;
     resurrect) printf '%s\n' "cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · restore with one of the two" >&2 ;;
   esac
+}
+
+# The saves picker (#1691 task 5): `cockpit-tui layouts`, told what of tmux-resurrect's the server
+# has, so it can warn. ↵ on a save writes `restore <save>`, which goes through restore(), as
+# `tm -r <save>` does, so a binary that cannot restore is refused first, as there. With no server
+# there is nothing to warn of yet: restore() says so once its placeholder has started one.
+layouts() {
+  local rc state='' glyphs
+  [ -t 0 ] || die "cockpit: tm -r with no save opens the saves picker, which needs a terminal · tm -r latest, or a save from tm --saves"
+  need_tui "tm -r" restore
+  # Global, not local: the EXIT trap runs after this function has returned (#947).
+  own_tmpdir PICK_DIR || die "cockpit: no temp dir for the saves picker (own_tmpdir: $own_tmpdir_why)"
+  trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT
+  trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+  if [ -n "$(list)" ]; then
+    state=$(resurrect_state) ||
+      die "cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded"
+  fi
+  glyphs=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null)
+  # env, not a bare prefix: an expanded word is no assignment, and would run as the command. Quoted,
+  # so a value with spaces stays one word, as the board's (#293).
+  env COCKPIT_ACTION="$PICK_DIR/act" ${glyphs:+"COCKPIT_GLYPHS=$glyphs"} \
+    "$COCKPIT_TUI_BIN" layouts ${state:+--resurrect "$state"} 2>"$PICK_DIR/err"; rc=$?
+  [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
+  if tui_stale "$rc" "$PICK_DIR/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi
+  case $rc in 0) ;; 1) exit 0 ;; *) die "cockpit: the saves picker exited $rc · see the lines above" ;; esac
+  act_line "$PICK_DIR/act" "the saves picker"
+  case $verb in
+    restore) ;;
+    '') die "cockpit: the saves picker exited 0 and wrote no action" ;;
+    *) die "cockpit: the saves picker wrote an action tm does not know: $verb" ;;
+  esac
+  rm -rf "$PICK_DIR"  # restore() takes its own
+  restore "$arg"
 }
 
 # With no session running, the newest save, offered by name to a person at a terminal (#1691
@@ -303,19 +342,23 @@ own() {
   export TM_SID=${TM_SID:-}
 }
 
-# prefix+s runs this, as display-popup takes a size, not a format. The client
+# prefix+s runs this, and with --layouts the menu's Layouts… row (the cockpit table's l), as
+# display-popup takes a size, not a format. The client
 # and its session come from the binding: the popup itself knows neither. Nor the
 # pane: on tmux master the popup is the session's active pane (#494).
-popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs]
-  local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} needs=${6:-} st='#{W:#{@cockpit_win_state} }'
+popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts]
+  local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
   local n nneed touch pw ph t=0 rows w h hmax
   num "$cw" && num "$ch" || die "cockpit: tm --popup needs the client's width and height"
+  case $mode in ''|--needs|--layouts) ;; *) die "cockpit: tm --popup takes --needs or --layouts, not '$mode'" ;; esac
   [ -z "$pane" ] || [[ $pane =~ ^%[0-9]+$ ]] || die "cockpit: tm --popup takes a pane id, not '$pane'"
   IFS=$US read -r n nneed touch pw ph < <(tmux display-message -p \
     "#{server_sessions}$US#{n:#{S:#{?#{m:*needs-input*,$st},x,#{?#{m:*error*,$st},x,}}}}$US#{@cockpit_touch}$US#{@cockpit_popup_width}$US#{@cockpit_popup_height}")
   num "$n" && num "$nneed" || die "cockpit: tm --popup could not count the sessions"
   case ${touch:-auto} in on) t=1 ;; off) ;; *) [ "$cw" -lt 100 ] && t=1 ;; esac
-  rows=$n; [ -n "$needs" ] && [ "$nneed" -gt 0 ] && rows=$nneed
+  rows=$n; [ "$mode" = --needs ] && [ "$nneed" -gt 0 ] && rows=$nneed
+  # The saves picker's preview is a save's plan, a line per pane: it takes all the height it may.
+  [ "$mode" != --layouts ] || rows=$ch
   # 5 = the prompt, the header line, the footer and the popup's border (2); the
   # list takes the rows. 14 is the floor: the border takes 2 and the screen needs
   # 12 inside it, or it draws its "too short" card.
@@ -333,14 +376,18 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs]
   # it is, and no shell reads it (tmux 3.8 cmd-new-window.c:144-148, cmd-display-menu.c:647-654).
   local -a words=("$SELF") tenv=(-e TM_POPUP=1 -e "TM_SID=$sid" -e "TM_CLIENT=$client"
     -e "TM_PANE=$pane")
-  [ -z "$needs" ] || words+=(--needs)
+  local name=sessions title=' sessions '
+  case $mode in
+    --needs) words+=(--needs) ;;
+    --layouts) words+=(-r) name=layouts title=' layout saves ' ;;
+  esac
   # A client under 14 lines has no room for a popup and its border: a window of
   # the client's session has it all.
   if [ "$ch" -lt 14 ]; then
-    tmux new-window -t "$sid:" -n sessions "${tenv[@]}" "$(shq_words "${words[@]}")"
+    tmux new-window -t "$sid:" -n "$name" "${tenv[@]}" "$(shq_words "${words[@]}")"
     return
   fi
-  tmux display-popup -c "$client" -t "$sid" -w "$w" -h "$h" -T ' sessions ' "${tenv[@]}" \
+  tmux display-popup -c "$client" -t "$sid" -w "$w" -h "$h" -T "$title" "${tenv[@]}" \
     -E "$(popup_cmd "${words[@]}")"
 }
 
@@ -451,6 +498,7 @@ case "${1:-}" in
       need_tui "tm -r --dry-run" plan
       exec "$COCKPIT_TUI_BIN" layout plan "$1"
     fi
+    [ $# -gt 0 ] || { layouts; exit; }
     [ $# -eq 1 ] && [ -n "$1" ] || die "cockpit: tm -r takes one save: latest, or a name from tm --saves"
     restore "$1"; exit ;;
   --save)

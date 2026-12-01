@@ -4382,8 +4382,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
 ### The saves picker
 
 `cockpit-tui layouts [--resurrect continuum|resurrect]` lists the saves, newest first, on
-`pick`'s screen, with no filter. `tm`, the ≡ menu and the board key open it in the later PRs of
-the epic's task 5.
+`pick`'s screen, with no filter. Bare `tm -r` opens it at a terminal, and the ≡ menu's
+`Layouts…` row (`prefix + a l`) in a popup (see [Layout saves](tm.md#layout-saves) in tm.md). The
+board key comes in a later PR of the epic's task 5.
 
 ```
  layout saves                                                               1/4
