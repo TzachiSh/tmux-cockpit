@@ -216,7 +216,9 @@ gives `accept` a real diff, which a hash could not.
   `pick::clean` drops save a newline: a control character other than a newline or tab, a
   bidi control (#1543), or a line or paragraph separator (U+2028, U+2029, #1850). The diff
   on the consent screen then shows exactly the bytes that `accept` copies. Every name
-  printed from the file goes through `pick::clean`.
+  printed from the file goes through `pick::clean`. `accept` reads the copy for its diff, so
+  a copy refused here makes it fail, even once the file is put right. Remove that copy by
+  hand, then run `accept` again.
 - Every rule is off while the file's bytes differ from the copy's, and while there is no copy.
   So any edit turns every rule off until the owner accepts it.
 - The cockpit never writes the rules file. A promotion (D5) is the owner's own edit of that

@@ -379,8 +379,9 @@ fn refused(dir: &std::path::Path, body: &str) -> Option<String> {
     action::read_hidden(&p, "%3", 0).err()
 }
 
-/// `ask::load_in` refuses such a name, so only a forged or corrupt state file
-/// holds one: the restored Ask is refused whole, never sent.
+/// `ask::load_in` refuses such a path, so a state file that holds one is forged or
+/// corrupt, or from a build before #1850 whose `load_in` took U+2028 and U+2029:
+/// the restored Ask is refused whole, never sent.
 #[test]
 fn a_restored_ask_with_a_direction_control_or_a_separator_in_its_path_is_refused() {
     let (r, f) = Repo::new("statepath", "let a = 1;\n");
@@ -393,7 +394,8 @@ fn a_restored_ask_with_a_direction_control_or_a_separator_in_its_path_is_refused
     for c in ['\u{202E}', '\u{2028}', '\u{2029}'] {
         let forged = good.replace(path, &format!("\\\"path\\\":\\\"src/{c}x.rs\\\""));
         let why = refused(&r.0, &forged).unwrap_or_else(|| "accepted".into());
-        assert!(why.contains("the ask's path"), "{c:?}: {why}");
+        let says = "a control, bidi, line separator or paragraph separator character in the ask's path";
+        assert!(why.contains(says), "{c:?}: {why}");
     }
 }
 

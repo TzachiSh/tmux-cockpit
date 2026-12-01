@@ -56,10 +56,6 @@ fn home() -> Option<PathBuf> {
     Some(std::fs::canonicalize(&h).unwrap_or(h))
 }
 
-/// The file's name with a control, bidi, line separator or paragraph separator character, or not
-/// UTF-8.
-const BAD_NAME: &str = "a control, bidi, line separator or paragraph separator character, or no UTF-8, in the file's name; refused";
-
 /// Opens a key's armour, and its body lines until the END line close it.
 fn pem_edge(l: &str, word: &str) -> bool {
     l.contains(&format!("-----{word} ")) && l.contains("PRIVATE KEY-----")
@@ -77,10 +73,7 @@ pub fn load(file: &Path, a: u32, b: u32) -> Result<AskCode, String> {
 pub fn load_in(file: &Path, a: u32, b: u32, home: Option<&Path>) -> Result<AskCode, String> {
     let r = Ref::new(file, Some((a, b)), None).map_err(|e| e.to_string())?;
     // the path goes out as the model's to Read: a cleaned one would name no file
-    match r.path().to_str() {
-        Some(p) if crate::pick::clean(p) == p => {}
-        _ => return Err(BAD_NAME.into()),
-    }
+    r.text_ok().map_err(|why| format!("{why}; refused"))?;
     let text = crate::mdview::load(r.path(), crate::mdview::MAX_FILE)?;
     let all: Vec<&str> = text.lines().collect();
     let name = r.path().file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());

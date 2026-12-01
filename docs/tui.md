@@ -1590,7 +1590,7 @@ is.
   too: where the cleaning drops characters right after the marker the first
   pass left, the key characters behind them go too. Text right after a
   marker, with nothing dropped between, stays. A key that direction controls
-  both join to the word before it and split inside is missed. A file name with
+  both join to the word before it and split inside is missed. A file path with
   a control, bidi, line separator or paragraph separator character is refused.
 - **The call.** `request::Profile::read_only(repo, research = true)`: Read,
   Grep, Glob, WebSearch, WebFetch and skills, with no hooks and the secret
@@ -3814,9 +3814,12 @@ prompt basket of the pane the file came from, and the viewer stays: its note
 says `added src/x.rs:40-72 (3 in the basket)`, or that the ref was there
 already. `y` sends the reference itself (`src/x.rs:40-72`, from the pane's
 folder) to the clipboard by OSC 52, which tmux passes on only under
-`set-clipboard on`, so the note says so. `tmux-open-path` names the pane as
-`COCKPIT_BASKET_PANE=<pane>` on the viewer's command alone; without it `a` is a
-note and `a add` is not on the footer.
+`set-clipboard on`, so the note says so. A file whose whole path, folders
+included, holds a control, bidi, line separator or paragraph separator
+character, or is not UTF-8, is not copied, as the text would name another file
+or none, and the note says why. `?` refuses the same paths. `tmux-open-path`
+names the pane as `COCKPIT_BASKET_PANE=<pane>` on the viewer's command alone;
+without it `a` is a note and `a add` is not on the footer.
 
 The basket is the pane option `@cockpit_basket`, so it goes with the pane: one
 `refs::render` line per ref, each an absolute path that `refs::parse` reads

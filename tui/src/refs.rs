@@ -84,6 +84,15 @@ impl Ref {
     pub fn symbol(&self) -> Option<&str> {
         self.symbol.as_deref()
     }
+
+    /// Whether text can name this file, or why not: [`clean`] would change its path, and the
+    /// cleaned one names another file or none, or the path is not UTF-8.
+    pub fn text_ok(&self) -> Result<(), &'static str> {
+        match self.path.to_str() {
+            Some(p) if clean(p) == p => Ok(()),
+            _ => Err("a control, bidi, line separator or paragraph separator character, or no UTF-8, in the file's path"),
+        }
+    }
 }
 
 fn symbol_text(s: &str) -> String {
