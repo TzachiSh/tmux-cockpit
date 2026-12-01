@@ -30,6 +30,14 @@ situation, even one of the same kind (another failure and its cause, another fin
 only the topic or kind of task, or if all it shares is the form of the question, such as why something \
 stopped or undo that. Answer with one word: yes or no.";
 
+/// The overlap judge's default model. With the case on stdin, haiku caught 2
+/// and then 3 of 6 mirror lines on the same pairs, sonnet 6 of 6 in both runs.
+/// With the case in a memfd system prompt, sonnet flagged the 6 mirrors in each
+/// of three more runs, but the #702 leak line in about 1 run in 5 or fewer
+/// (docs/tui.md). The reply judges keep haiku: this one grades no reply of
+/// sonnet's.
+pub const DEFAULT_MODEL: &str = "sonnet";
+
 /// What a verdict is filed under: the judge's system prompt with no case in
 /// it, [`QUESTION`] and the case's frame, then its stdin with no line in it,
 /// the line's frame. A reworded question or a new frame on either side

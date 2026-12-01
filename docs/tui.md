@@ -894,20 +894,21 @@ judge.
 **The overlap check** (#710). A prompt line that paraphrases a held-out case
 leaks it: #702's example line "use the test database, not the live one" did, and
 its case was demoted. N-gram checks miss a paraphrase, so `--overlap` asks a
-judge model instead, haiku unless `--judge-model` says otherwise. It is opt-in
-and never part of the default run. The changed lines are the ones `git diff BASE
--- tui/prompts` adds, the working tree against `--base` (`HEAD` by default), or
-with `--from OLD --to NEW` the lines of `NEW` that `OLD` lacks, which covers the
-override file; `--base` beside `--from` is refused. Each changed line goes to
-the judge with each `holdout: yes` case, from
-`tui/evals/panel/holdout-blind.txt` (`--only` narrows the cases). The cases file
-gives none, since a loud file refuses a held-out case (#861). An `explain.txt`
-edit is checked against the held-out Explain cases with `--overlap --cases
-evals/explain/holdout-blind.txt` and again with `--overlap --cases
-evals/explain-changes/holdout-blind.txt`, since the check takes its cases as a
-run does, one file at a time. The judge reads every text section the case gives
-the panel, each in its own tag: `screen`, `repo`, `conversation`, `refs`, the
-agent's `doing` and `asked`, `changes` and `request`. The grading keys and the
+judge model instead, sonnet unless `--judge-model` names another (the reply
+judges keep haiku). It is opt-in and never part of the default run. The
+changed lines are the ones `git diff BASE -- tui/prompts` adds, the working
+tree against `--base` (`HEAD` by default), or with `--from OLD --to NEW` the
+lines of `NEW` that `OLD` lacks, which covers the override file; `--base`
+beside `--from` is refused. Each changed line goes to the judge with each
+`holdout: yes` case, from `tui/evals/panel/holdout-blind.txt` (`--only`
+narrows the cases). The cases file gives none, since a loud file refuses a
+held-out case (#861). An `explain.txt` edit is checked against the held-out
+Explain cases with `--overlap --cases evals/explain/holdout-blind.txt` and
+again with `--overlap --cases evals/explain-changes/holdout-blind.txt`,
+since the check takes its cases as a run does, one file at a time. The
+judge reads every text section the case gives the panel, each in its own
+tag: `screen`, `repo`, `conversation`, `refs`, `agent` (its doing and asked
+lines), `changes` and `request`. The window key, the grading keys and the
 agent's state and model describe no scenario and stay out. The case is the
 judge's system prompt, after the question, and the line goes on stdin. The
 system prompt goes in a memfd of the case's own, which only that call's claude
@@ -956,11 +957,35 @@ judge flagged 2 mirrors and 6 other pairs. The #702 leak line, judged against a
 held-out copy of its case, was flagged in 1 of 2 runs (the first judge: 1 of 1),
 and a line on the same topic in neither. Mirrors written as the prompt's example
 lines, screen text inside the example's tags, were flagged in 1 of 6 calls, and
-mirrors written as plain sentences in 4 of 6: an example line that copies a
-held-out case is judged at about a coin flip, a gap the next change to the judge
-addresses. Each of the 4 control runs against the Explain files left 1 pair
-unchecked, a reply whose first word was neither yes nor no, which the schema
-answer replaced.
+mirrors written as plain sentences in 4 of 6. Each of the 4 control runs against
+the Explain files left 1 pair unchecked, a reply whose first word was neither
+yes nor no, which the schema answer replaced. On the same synthetic and leak
+pairs, sonnet flagged all 6 mirrors, the 3 written as example lines included,
+and none of the 66 other pairs in each of two runs, the leak line in both runs
+and the same-topic line in neither, with no pair unchecked. With the case still
+on stdin, it cost $0.0017 to $0.0057 a pair, against haiku's $0.0001 to $0.0003,
+so the overlap judge runs on sonnet (#935).
+
+With the schema answer and the case in a memfd system prompt (#1784, #1792), the
+sonnet judge was measured again. The 18 control lines drew 0 flags in 522 pairs
+against the Explain cases, 0 in 216 against the explain-changes cases and 2 in
+810 against the panel's held-out cases (exact 95% interval 0.03% to 0.89%), both
+on control line 15. That is 2 of 1548 pairs in all (0.02% to 0.47%), with no
+pair unchecked. The bar set before the run, at most 1 flag in the panel's 810
+pairs, is missed. An independent reader graded both flagged pairs as topic-only,
+sharing no specific with the case, so both are false positives. The calls cost
+$0.0043 to $0.0045 a pair on the held-out cases, $0.0044 on average, so a
+re-judge of 2050 pairs costs about $9. The 6 made-up mirrors were flagged 6 of 6
+in each of three more runs, with none of the 66 other pairs flagged. A blind
+set, written by a lane that never saw the judge's question (#1799), drew 24 of
+24 flags on lines written to prime a model for their own case (85.8% to 100%), 0
+of 24 on hard negatives against their own case (0% to 14.2%) and 0 of 528
+against the other cases (0% to 0.7%)
+(https://github.com/TzachiSh/tmux-cockpit/issues/1799#issuecomment-7293871948).
+The #702 leak line, one short generic rule, is the exception: across three
+judging paths it was flagged in 1 of 5, 0 of 5 and 0 of 5 runs, against 2 of 2
+in the first sonnet probe. The judge catches that paraphrase about 1 time in 5
+or less, so a run with no flag does not prove that no line leaks.
 
 **The copied-span check** (#1798). Beside the judge, and with no model call,
 `--overlap` checks each changed line against each held-out case for a copied
