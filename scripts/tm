@@ -49,8 +49,8 @@ case $tm_d in */*) tm_d=${tm_d%/*} ;; *) tm_d=. ;; esac
 # collapse.
 US=$'\037'
 
-# lib/ sits beside the real script, not the install symlink. Loaded when the
-# picker opens: `tm <name>` and `tm -l` never need it.
+# lib/ sits beside the real script, not the install symlink. Loaded when the picker opens.
+# `tm -l` never needs it, and a new session's folder loads it through lib/workdir.sh.
 load_tui() {
   local d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
   [ -L "$d" ] && d=$(n=0
@@ -303,17 +303,23 @@ home_repo() {
   return 0
 }
 
-go() {  # go NAME [DIR] -- that session, created first at DIR (else the pane's folder) when missing
-  local name=$1 dir=${2:-} id
+go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work folder) if missing
+  local name=$1 dir=${2:-} id pane=''
   [ -n "$name" ] || exit 0    # a cancelled prompt, or a name clean() emptied
   id=$(sid_of "$name")
   if [ -z "$id" ]; then
     # In a popup $PWD is the session's start dir, not the active pane's (#41). The
     # key passes its pane as TM_PANE: on tmux master the popup is the active pane (#494).
+    # The pane's folder is pane_workdir's, the one the board shows for it (#1805).
     if [ -z "$dir" ] && [[ ${TM_PANE:-} =~ ^%[0-9]+$ ]]; then
-      dir=$(tmux display-message -p -t "$TM_PANE" '#{pane_current_path}' 2>/dev/null)
+      pane=$TM_PANE
     elif [ -z "$dir" ] && [ -n "${TMUX:-}" ]; then
-      dir=$(tmux display-message -p -t "\$${TMUX##*,}" '#{pane_current_path}' 2>/dev/null)
+      pane=$(tmux display-message -p -t "\$${TMUX##*,}" '#{pane_id}' 2>/dev/null)
+    fi
+    if [ -n "$pane" ]; then
+      # shellcheck source=lib/workdir.sh
+      . "$tm_d/lib/workdir.sh" || die "cockpit: tm could not load lib/workdir.sh"
+      dir=$(pane_workdir "$pane")
     fi
     id=$(tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" -c "$(fesc "${dir:-$PWD}")") && [ -n "$id" ] ||
       die "cockpit: could not create session '$name'"

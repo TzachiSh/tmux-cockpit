@@ -4155,7 +4155,7 @@ against `^[$][0-9]+$` by the caller, never a name) or `-`:
 | line | side files | caller does |
 |------|-----------|-------------|
 | `switch $N` | none | `switch-client` / `attach-session` |
-| `new-session -` | `.text`: the new name, already cleaned | create it in the active pane's directory, then switch |
+| `new-session -` | `.text`: the new name, already cleaned | create it in the pane's work folder, then switch |
 | `kill-session $N` | `.expect`: the name that was shown | kill `$N` if its live name is still `.expect` |
 | `rename-session $N` | `.text`: the new name; `.expect`: the old name | rename `$N` if its live name is still `.expect` |
 
