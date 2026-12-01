@@ -2798,6 +2798,22 @@ panel with the reason in a warn note.
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for trust at each start (#1816, for #61)
+
+- `cockpit-tui accounts start <name> %N`, for an account other than `main`, copies main's trust
+  values into the account's `.claude.json` by Add account's rule. It does so once it has the
+  pane's window and folder and the window's arguments, and before it opens the window.
+  `fleet::trust_from_main` holds that rule for both: it asks the board (`data::agents_on`), then
+  copies (`data::accounts::trust::copy_trust`) or says why not. Each caller prints what it did.
+- `main`, the account whose dir is Claude Code's default `~/.claude`, is never written, and no
+  pane is asked for on it.
+- A copy that went through, or found nothing to copy, prints nothing. Under the menu's
+  `run-shell -b -E`, any line, on exit 0 too, opens a view over the active pane of the client's
+  current window, which is the new claude window by then. When it copied none, because a claude
+  runs on the account, the board cannot tell, or the write failed, it says why on stderr. It
+  opens the window all the same and exits 0. It exits 1, as before, only when no window opens.
+- Add account's lines and exit status are unchanged.
+
 ### Contract changes for Add account (#1815, for #61)
 
 - `cockpit-tui accounts menu` ends the menu with a separator, an item with an empty name, then
@@ -4483,7 +4499,7 @@ on top.
   a list, a plan or a restore) held past the wait,
   a bad `@cockpit_layout_keep`, a `@cockpit_layout_last` of another shape, a clock before 1970,
   a save name taken, or an old save that cannot be removed, where the line says the new save
-  landed; 2 usage. On that line, tmux's words, its answers for the server's start and for the
+  landed; 2 usage. On a refusal's line, tmux's words, its answers for the server's start and for the
   restore decision, and the value of `@cockpit_layout_keep` are escaped as a restore's notes are.
   The name of a save that is not there is escaped as a session name is. Both are under "One line
   for each pane" below.
@@ -4537,7 +4553,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   pane's flags and of an ssh pane's argv, and each session name, folder, account and session id,
   is escaped as Rust's `str::escape_debug` does, but for `'`. It is quoted when it is empty, or
   holds a space or a character that is escaped: `"/a b"` is one word, and `--tools ""` can be
-  seen. A refusal that names a session of the save shows it so too. A role, a window's name, a
+  seen. A refusal that names a session of the save shows it so too. An empty account, Claude
+  Code's default `~/.claude`, shows as `main`, its name in the accounts list. A saved config dir
+  that reads `main` is quoted, so it cannot look like that account. A role, a window's name, a
   saved layout, a settings file's mode, tmux's answer when it names no window or pane, and the
   names in the line on the session to attach to are escaped the same way and always quoted. A
   combining mark that Unicode lists as Grapheme_Extend, such as a separate accent or a Hebrew
@@ -4551,7 +4569,7 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   conversation runs already, which needs only its id. Every pane: the folder it starts in,
   `no folder saved` (for a conversation to resume `no folder its session started in`) and
   `folder gone: <dir>`. A conversation to resume: `account unknown` (the hooks recorded none),
-  `account gone: <dir>` (the saved config dir, or `~/.claude` for the default) and `no
+  `account gone: <dir>` (the saved config dir, or `~/.claude` for `main`) and `no
   transcript of <id8> for <dir>` (`claude --resume` finds a session only under the folder it
   started in), then its flags, as the next line says. ssh: `no ssh command saved`. Nothing else
   takes its place.
