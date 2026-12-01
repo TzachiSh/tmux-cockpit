@@ -5,8 +5,12 @@
 //! reads transcripts under each account's `projects` too (`transcript::roots`). The folders are
 //! read again at each refresh, so one made while the board runs is listed at its next one. Each
 //! account's newest status-line reading is kept in the state folder's [`DIR`], and [`closed_for`]
-//! says how long it keeps the account closed (#1603).
+//! says how long it keeps the account closed (#1603). [`next_folder`] makes a new account's
+//! folder for the menu's Add account, [`auth_status`] asks claude whether its login finished, and
+//! [`trust`] gives it main's trust values (#1815).
 use std::path::{Path, PathBuf};
+
+pub(crate) mod trust;
 
 /// The account of `~/.claude`, Claude Code's default config folder.
 pub const MAIN: &str = "main";
@@ -27,11 +31,109 @@ pub(crate) struct Found {
 
 /// [`find`] under `HOME`, or why there is none to look under or it cannot be read.
 pub(crate) fn read() -> Result<Found, String> {
+    let home = home().map_err(|e| format!("no account: {e}"))?;
+    find(Path::new(&home))
+}
+
+/// `HOME` as it is spelled, where the accounts' folders are, or why there is none.
+pub(crate) fn home() -> Result<String, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     if !Path::new(&home).is_absolute() {
-        return Err("no account: HOME is not an absolute path".into());
+        return Err("HOME is not an absolute path".into());
     }
-    find(Path::new(&home))
+    Ok(home)
+}
+
+/// The highest number [`next_folder`] tries, so a home full of `.claude-<N>` entries ends it.
+const LAST: u32 = 999;
+
+/// #1815: a new account's folder, `<home>/.claude-<N>` for the smallest `N` from 2 up that no
+/// entry holds, made here with mode 0700, and its `N`. Making a folder fails on any entry already
+/// there, so it never takes one it did not make, and two adds at once never share one.
+pub(crate) fn next_folder(home: &str) -> Result<(u32, PathBuf), String> {
+    use std::os::unix::fs::DirBuilderExt;
+    for n in 2..=LAST {
+        let d = made_folder(home, n);
+        match std::fs::DirBuilder::new().mode(0o700).create(&d) {
+            Ok(()) => return Ok((n, d)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("cannot make {}: {e}", crate::store::shown(&d))),
+        }
+    }
+    Err(format!("no free ~/{PREFIX}<N> from 2 to {LAST}"))
+}
+
+/// #1815: the folder [`next_folder`] makes for `n` under `home`.
+fn made_folder(home: &str, n: u32) -> PathBuf {
+    PathBuf::from(format!("{home}/{PREFIX}{n}"))
+}
+
+/// #1815: `dir`'s `N` when it is a folder [`next_folder`] makes under `home`: spelled as it spells
+/// one, and a folder, not a link. `None` for any other path.
+pub(crate) fn made_number(home: &str, dir: &str) -> Option<u32> {
+    let n: u32 = dir.strip_prefix(&format!("{home}/{PREFIX}"))?.parse().ok()?;
+    let spelled = (2..=LAST).contains(&n) && made_folder(home, n).as_os_str() == dir;
+    let folder = Path::new(dir).symlink_metadata().is_ok_and(|m| m.is_dir());
+    (spelled && folder).then_some(n)
+}
+
+/// #1815: the folder `d` as it is now, the device and inode of its own entry, never a link's
+/// target, as `<dev>:<ino>`. `accounts add` hands it to the login window as it makes the folder,
+/// and `accounts added` removes a folder only while it still reads the same: the one that add
+/// made. Why not, when `d` is no folder.
+pub(crate) fn made_mark(d: &Path) -> Result<String, String> {
+    use std::os::unix::fs::MetadataExt;
+    match d.symlink_metadata() {
+        Ok(m) if m.is_dir() => Ok(format!("{}:{}", m.dev(), m.ino())),
+        Ok(_) => Err(format!("{} is not a folder", crate::store::shown(d))),
+        Err(e) => Err(format!("cannot read {}, {e}", crate::store::shown(d))),
+    }
+}
+
+/// #1815: what can log claude in from the caller's environment rather than from a config folder:
+/// an API key or token, a cloud provider, a Console profile
+/// (<https://code.claude.com/docs/en/authentication>). [`auth_status`] runs with none of them, so
+/// its answer is the folder's own.
+const LOGIN_ENV: [&str; 7] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_PROFILE",
+];
+
+/// #1815: how long `accounts added` waits for [`auth_status`]'s answer.
+pub(crate) const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// #1815: `claude auth status` for the folder `dir`, the documented login check
+/// (<https://code.claude.com/docs/en/cli-reference>): `claude` the program the login window
+/// runs, with `CLAUDE_CONFIG_DIR` set to `dir` and none of [`LOGIN_ENV`].
+pub(crate) fn auth_status(dir: &Path, claude: &str) -> std::process::Command {
+    let mut c = std::process::Command::new(claude);
+    c.args(["auth", "status"]).env("CLAUDE_CONFIG_DIR", dir);
+    for v in LOGIN_ENV {
+        c.env_remove(v);
+    }
+    c
+}
+
+/// #1815: what [`auth_status`]'s command `c` says by its exit, as the docs give it: 0 is logged
+/// in, 1 is not. It waits up to `wait`, then kills it with its group
+/// ([`bounded`](crate::panel::capture::bounded)). Any other end is no answer and says what it was:
+/// no program to run, another exit, a signal, or no exit in time.
+pub(crate) fn auth_said(c: std::process::Command, wait: std::time::Duration) -> Result<bool, String> {
+    use crate::panel::capture::{Ran, bounded};
+    let run = format!("{} auth status", c.get_program().to_string_lossy());
+    let g = bounded(c).map_err(|e| format!("{run} could not run, {e}"))?;
+    match crate::panel::capture::wait(Some(g), std::time::Instant::now() + wait) {
+        Ran::Ok(_) => Ok(true),
+        Ran::Failed(Some(1)) => Ok(false),
+        Ran::Failed(Some(n)) => Err(format!("{run} exited {n}")),
+        Ran::Failed(None) => Err(format!("{run} was ended by a signal")),
+        Ran::TimedOut => Err(format!("{run} gave no answer in {wait:?}")),
+    }
 }
 
 /// [`read`]'s accounts, with none and the log saying why when there is no home to look under or
@@ -206,7 +308,7 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIR, LOGIN, closed_for, find, reading, run_under};
+    use super::{DIR, LOGIN, auth_said, auth_status, closed_for, find, made_mark, made_number, next_folder, reading, run_under};
 
     /// One rule for running claude under an account (#1724, #1691): the dir set, or Claude Code's
     /// default with the variable unset, the program quoted.
@@ -322,6 +424,125 @@ mod tests {
         let got = find(&h.0).unwrap();
         assert_eq!(names(&got.accounts), w);
         assert_eq!(got.skipped, [(h.0.join(".claude"), "not a folder".to_string())]);
+    }
+
+    /// #1815: the smallest `N` from 2 up that no entry holds, a folder or a file, made 0700 and
+    /// empty; the next call takes the next.
+    #[test]
+    fn a_new_account_takes_the_smallest_free_number_from_2() {
+        use std::os::unix::fs::PermissionsExt;
+        let h = home("next");
+        std::fs::write(h.0.join(".claude-3"), "").unwrap();
+        let text = h.0.display().to_string();
+        let (n, d) = next_folder(&text).unwrap();
+        assert_eq!((n, d.clone()), (4, h.0.join(".claude-4")));
+        let mode = std::fs::metadata(&d).unwrap().permissions().mode() & 0o7777;
+        assert_eq!((mode, std::fs::read_dir(&d).unwrap().count()), (0o700, 0));
+        assert_eq!(next_folder(&text).map(|(n, _)| n), Ok(5));
+        let bare = h.0.join("bare");
+        std::fs::create_dir_all(&bare).unwrap();
+        assert_eq!(next_folder(&bare.display().to_string()).map(|(n, _)| n), Ok(2), "2 first");
+    }
+
+    /// #1815: only `<home>/.claude-<N>` as [`next_folder`] spells it, and a folder, is one it made.
+    #[test]
+    fn a_made_folder_is_home_claude_and_a_number_spelled_as_made() {
+        let h = home("made");
+        let text = h.0.display().to_string();
+        for n in ["5", "06", "1", "b", "+7", "1000"] {
+            std::fs::create_dir_all(h.0.join(format!(".claude-{n}"))).unwrap();
+        }
+        std::os::unix::fs::symlink(h.0.join(".claude-5"), h.0.join(".claude-8")).unwrap();
+        let at = |s: &str| made_number(&text, &format!("{text}/{s}"));
+        assert_eq!(at(".claude-5"), Some(5));
+        assert_eq!(at(".claude-2"), Some(2), "a logged-in one too: added looks at the login");
+        for s in [
+            ".claude-06",
+            ".claude-1",
+            ".claude-b",
+            ".claude-+7",
+            ".claude-1000",
+            ".claude-8",
+            ".claude-9",
+            ".claude-5/",
+        ] {
+            assert_eq!(at(s), None, "{s}");
+        }
+        assert_eq!(made_number(&text, &format!("{text}x/.claude-5")), None, "another home");
+    }
+
+    /// #1815: a folder's mark is its own entry's device and inode; a link to it, or a file, has
+    /// none.
+    #[test]
+    fn a_made_mark_is_the_folders_own_device_and_inode() {
+        use std::os::unix::fs::MetadataExt;
+        let h = home("mark");
+        let two = h.0.join(".claude-2");
+        let m = std::fs::symlink_metadata(&two).unwrap();
+        assert_eq!(made_mark(&two), Ok(format!("{}:{}", m.dev(), m.ino())));
+        std::os::unix::fs::symlink(&two, h.0.join(".claude-8")).unwrap();
+        let link = made_mark(&h.0.join(".claude-8"));
+        assert!(link.as_ref().is_err_and(|e| e.ends_with(".claude-8 is not a folder")), "{link:?}");
+        let file = made_mark(&two.join(LOGIN));
+        assert!(file.is_err(), "{file:?}");
+        let gone = made_mark(&h.0.join(".claude-9"));
+        assert!(gone.as_ref().is_err_and(|e| e.contains("cannot read")), "{gone:?}");
+    }
+
+    /// #1815: the login check is `claude auth status`, the program given, under the folder, with
+    /// no login the caller's environment holds: each of those variables is removed.
+    #[test]
+    fn claude_auth_status_runs_under_the_folder_with_no_login_from_the_env() {
+        let c = auth_status(Path::new("/h/.claude-4"), "/o p/claude");
+        assert_eq!(c.get_program(), "/o p/claude");
+        assert_eq!(c.get_args().collect::<Vec<_>>(), ["auth", "status"]);
+        let mut envs: Vec<(String, Option<String>)> = c
+            .get_envs()
+            .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
+            .collect();
+        envs.sort();
+        let gone = |k: &str| (k.to_string(), None);
+        assert_eq!(
+            envs,
+            [
+                gone("ANTHROPIC_API_KEY"),
+                gone("ANTHROPIC_AUTH_TOKEN"),
+                gone("ANTHROPIC_PROFILE"),
+                gone("CLAUDE_CODE_OAUTH_TOKEN"),
+                gone("CLAUDE_CODE_USE_BEDROCK"),
+                gone("CLAUDE_CODE_USE_FOUNDRY"),
+                gone("CLAUDE_CODE_USE_VERTEX"),
+                ("CLAUDE_CONFIG_DIR".to_string(), Some("/h/.claude-4".to_string())),
+            ]
+        );
+    }
+
+    /// #1815: exit 0 is logged in and 1 is not, as the docs give them; any other end is no
+    /// answer, and says what it was.
+    #[test]
+    fn auth_status_exit_0_is_logged_in_1_is_not_and_any_other_end_says_why() {
+        use std::time::Duration;
+        let sh = |script: &str| {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", script]);
+            c
+        };
+        let wait = Duration::from_secs(20);
+        assert_eq!(auth_said(sh("echo '{}'; exit 0"), wait), Ok(true));
+        assert_eq!(auth_said(sh("exit 1"), wait), Ok(false));
+        assert_eq!(auth_said(sh("exit 2"), wait), Err("sh auth status exited 2".into()));
+        assert_eq!(
+            auth_said(sh("kill -9 $$"), wait),
+            Err("sh auth status was ended by a signal".into())
+        );
+        let slow = auth_said(sh("sleep 30"), Duration::from_millis(300));
+        assert_eq!(slow, Err("sh auth status gave no answer in 300ms".into()));
+        let none = auth_said(std::process::Command::new("/nonexistent/zz-claude"), wait);
+        assert!(
+            none.as_ref()
+                .is_err_and(|e| e.starts_with("/nonexistent/zz-claude auth status could not run, ")),
+            "{none:?}"
+        );
     }
 
     const T: u64 = 1_793_700_000;

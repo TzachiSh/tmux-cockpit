@@ -194,17 +194,24 @@ pub fn label_main(args: &[String]) -> i32 {
 /// `cockpit-tui accounts` (#1603): each account, its config folder (#1814), in their order, as
 /// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts menu %N
 /// <client>` shows those lines as a menu on the client, and `accounts start <name> %N` opens the
-/// account's window (#1724). Exit 1, the reason on stderr, when there is no
-/// account, when `HOME` cannot be read, when the claude path holds `=` or starts with `-`, or
-/// when tmux refuses the menu or the window, and 2 for any other arguments.
+/// account's window (#1724). `accounts add %N` makes a new account's folder and opens a window
+/// that logs in under it, which then runs `accounts added <dir> <dev>:<ino>` (#1815). Exit 1, the
+/// reason on stderr, when there is no account, when `HOME` cannot be read, when the claude path
+/// holds `=` or starts with `-`, or when tmux refuses the menu or the window, and 2 for any other
+/// arguments. `accounts added` says each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
     let ok_client = |c: &str| !c.is_empty() && !c.chars().any(char::is_control);
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => accounts_list(),
         ["menu", pane, client] if crate::panel::is_pane(pane) && ok_client(client) => accounts_menu(pane, client),
         ["start", name, pane] if crate::panel::is_pane(pane) => accounts_start(name, pane),
+        ["add", pane] if crate::panel::is_pane(pane) => accounts_add(pane),
+        ["added", dir] => return accounts_added(dir, None),
+        ["added", dir, mark] => return accounts_added(dir, Some(*mark)),
         _ => {
-            eprintln!("cockpit-tui: accounts: usage: cockpit-tui accounts [menu %N <client> | start <name> %N]");
+            eprintln!(
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [menu %N <client> | start <name> %N | add %N | added <dir> [<dev>:<ino>]]"
+            );
             return 2;
         }
     };
@@ -270,6 +277,10 @@ fn accounts_menu(pane: &str, client: &str) -> Result<(), String> {
         "C",
     ];
     args.extend(rows.iter().flatten().map(String::as_str));
+    // #1815: an empty name is a separator, which takes no key and no command
+    let add = add_row(pane);
+    args.push("");
+    args.extend(add.iter().map(String::as_str));
     crate::data::tmux_write(&args)
         .map(drop)
         .ok_or_else(|| "tmux showed no menu".to_string())
@@ -285,13 +296,29 @@ fn accounts_menu(pane: &str, client: &str) -> Result<(), String> {
 /// tmux parsed it, so no path is parsed as a command (#1071).
 pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3]> {
     let key = |i: usize| if i < 9 { (i + 1).to_string() } else { String::new() };
-    let start = |n: &str| format!("run-shell -b -E \"##{{@cockpit_tui_cmd}} accounts start {n} {pane}\"");
     names
         .iter()
         .zip(lines)
         .enumerate()
-        .map(|(i, (n, l))| [format!(" {}", crate::branch::fesc(l)), key(i), start(n)])
+        .map(|(i, (n, l))| {
+            [
+                format!(" {}", crate::branch::fesc(l)),
+                key(i),
+                menu_cmd(&format!("start {n} {pane}")),
+            ]
+        })
         .collect()
+}
+
+/// #1815: the menu's last row, after a separator: `a` adds an account ([`accounts_add`]) on
+/// `pane`.
+pub fn add_row(pane: &str) -> [String; 3] {
+    ["Add account".into(), "a".into(), menu_cmd(&format!("add {pane}"))]
+}
+
+/// A menu row's command: `accounts <args>`, as [`menu_rows`] says it is run.
+fn menu_cmd(args: &str) -> String {
+    format!("run-shell -b -E \"##{{@cockpit_tui_cmd}} accounts {args}\"")
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
@@ -309,18 +336,194 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
     let text = dir.to_str().ok_or_else(|| format!("{}: not UTF-8", dir.display()))?;
     let default = std::fs::canonicalize(crate::data::default_config_dir()).ok();
     let set = (default.as_ref() != Some(dir)).then_some(text);
-    let at = crate::data::tmux(&["display-message", "-p", "-t", pane, "#{window_id}\u{1f}#{pane_current_path}"]).unwrap_or_default();
-    let (win, cwd) = at
-        .trim_end_matches('\n')
-        .split_once('\u{1f}')
-        .filter(|(w, _)| w.starts_with('@'))
-        .ok_or_else(|| format!("{pane} is not there"))?;
-    let work = crate::data::pane_work(pane, cwd).0;
-    let args = start_args(win, &work.dir, set, &crate::panel::request::claude_path())?;
+    let (win, cwd) = pane_at(pane)?;
+    let work = crate::data::pane_work(pane, &cwd).0;
+    let args = start_args(&win, &work.dir, set, &crate::panel::request::claude_path())?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     crate::data::tmux_write(&args)
         .map(drop)
         .ok_or_else(|| format!("tmux opened no window for {name}"))
+}
+
+/// #1724: the window `pane` is in and tmux's folder for it, or that it is not there.
+fn pane_at(pane: &str) -> Result<(String, String), String> {
+    let at = crate::data::tmux(&["display-message", "-p", "-t", pane, "#{window_id}\u{1f}#{pane_current_path}"]).unwrap_or_default();
+    at.trim_end_matches('\n')
+        .split_once('\u{1f}')
+        .filter(|(w, _)| w.starts_with('@'))
+        .map(|(w, c)| (w.to_string(), c.to_string()))
+        .ok_or_else(|| format!("{pane} is not there"))
+}
+
+/// #1815: a new account. The next `~/.claude-<N>` is made
+/// ([`next_folder`](crate::data::accounts::next_folder)), and a window after `pane`'s that logs
+/// claude in under it ([`add_args`]), then runs the board's command, which the plugin keeps in
+/// `@cockpit_tui_cmd` for the menu's rows, with the folder's mark
+/// ([`made_mark`](crate::data::accounts::made_mark)) as it was made. When tmux opens no window the
+/// folder, still empty, goes again.
+fn accounts_add(pane: &str) -> Result<(), String> {
+    let home = crate::data::accounts::home()?;
+    let (win, _) = pane_at(pane)?;
+    let cmd =
+        crate::data::tmux_said(&["show-option", "-gqv", "@cockpit_tui_cmd"]).map_err(|e| format!("tmux gave no @cockpit_tui_cmd: {e}"))?;
+    let cmd = cmd.trim_end_matches('\n');
+    if cmd.is_empty() {
+        return Err("@cockpit_tui_cmd is not set, which the plugin sets as it loads".into());
+    }
+    let (n, dir) = crate::data::accounts::next_folder(&home)?;
+    let opened = dir
+        .to_str()
+        .ok_or_else(|| format!("{}: not UTF-8", dir.display()))
+        .and_then(|d| {
+            let mark = crate::data::accounts::made_mark(&dir)?;
+            add_args(&win, &home, n, d, &mark, &crate::panel::request::claude_path(), cmd)
+        })
+        .and_then(|args| {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            crate::data::tmux_write(&args).ok_or_else(|| "tmux opened no window to log in".to_string())
+        });
+    if opened.is_err() {
+        let _ = std::fs::remove_dir(&dir); // made empty above; the error says what failed
+    }
+    opened.map(drop)
+}
+
+/// #1815: new-window's arguments for account `n`'s login: after window `win`, named `add account
+/// <n>`, in `home` (`#` doubled), running `claude auth login` under `dir`
+/// ([`run_under`](crate::data::accounts::run_under)), then `board`, the board's command as the
+/// shell reads it, on `accounts added <dir> <mark>`, whatever the login's exit: that step asks
+/// claude itself, and `mark`, the folder as it was made, lets it remove the folder.
+pub fn add_args(win: &str, home: &str, n: u32, dir: &str, mark: &str, claude: &str, board: &str) -> Result<Vec<String>, String> {
+    use crate::msg::sh_quote;
+    let login = crate::data::accounts::run_under(Some(dir), claude)?;
+    let run = format!(
+        "{login} auth login; exec {board} accounts added {} {}",
+        sh_quote(dir),
+        sh_quote(mark)
+    );
+    let name = format!("add account {n}");
+    let at = crate::branch::fesc(home);
+    Ok(
+        ["new-window", "-a", "-t", win, "-n", name.as_str(), "-c", at.as_str(), run.as_str()]
+            .map(String::from)
+            .to_vec(),
+    )
+}
+
+/// #1815: what a login window runs once its login ends, on the folder `accounts add` made and its
+/// `mark`: each step's line, then `Enter closes this window` and a wait for it, so the window stays
+/// to be read. 1 when a step failed.
+fn accounts_added(dir: &str, mark: Option<&str>) -> i32 {
+    let failed = added_steps(dir, mark);
+    println!("Enter closes this window");
+    let _ = std::io::stdin().read_line(&mut String::new()); // any answer, or none, closes it
+    i32::from(failed)
+}
+
+/// #1815: `accounts added`'s steps on `dir`, each saying what it did; whether one failed. A path
+/// that is no folder `accounts add` makes is left as it is
+/// ([`made_number`](crate::data::accounts::made_number)). Whether the login finished is claude's
+/// answer ([`auth_status`](crate::data::accounts::auth_status)), whatever kind of login it is. Not
+/// logged in, the folder goes only while it still reads as `mark`, the one this add made
+/// ([`made_mark`](crate::data::accounts::made_mark)); a call without that mark removes nothing.
+/// With no answer it stays and no step runs. Logged in, it gets the plugin's hooks, then main's
+/// trust values ([`copy_trust`](crate::data::accounts::trust::copy_trust)) once the board can tell
+/// that no claude runs on it ([`agents_on`](crate::data::agents_on)).
+fn added_steps(dir: &str, mark: Option<&str>) -> bool {
+    use crate::data::accounts;
+    let say = |e: &str| eprintln!("cockpit-tui: accounts: {e}");
+    let shown = crate::store::shown(std::path::Path::new(dir));
+    let home = match accounts::home() {
+        Ok(h) => h,
+        Err(e) => {
+            say(&e);
+            return true;
+        }
+    };
+    let Some(n) = accounts::made_number(&home, dir) else {
+        say(&format!("{shown} is no folder accounts add makes, so it is left as it is"));
+        return true;
+    };
+    let d = std::path::Path::new(dir);
+    let status = accounts::auth_status(d, &crate::panel::request::claude_path());
+    match accounts::auth_said(status, accounts::STATUS_WAIT) {
+        Ok(true) => {}
+        Ok(false) if mark.is_some_and(|m| accounts::made_mark(d).is_ok_and(|now| now == m)) => {
+            match std::fs::remove_dir_all(d) {
+                Ok(()) => say(&format!("the login did not finish, so no account was added and {shown} is removed")),
+                Err(e) => say(&format!("the login did not finish, and {shown} cannot be removed: {e}")),
+            }
+            return true;
+        }
+        Ok(false) => {
+            say(&format!(
+                "the login is not finished: {shown} is not logged in, and it stays, as the mark of the Add account that made it did not come with this call"
+            ));
+            return true;
+        }
+        Err(e) => {
+            say(&format!(
+                "no word on whether {shown} is logged in, as {e}, so it is left as it is and no step ran"
+            ));
+            return true;
+        }
+    }
+    println!("account {n} is logged in, its folder {shown}");
+    let mut failed = false;
+    match install_hooks(d) {
+        Ok(()) => println!("its hooks are installed"),
+        Err(e) => {
+            say(&e);
+            failed = true;
+        }
+    }
+    match crate::data::agents_on(&n.to_string()) {
+        Err(e) => {
+            say(&format!(
+                "the board cannot tell whether a claude runs on account {n}, so no trust was copied: {e}"
+            ));
+            failed = true;
+        }
+        Ok(on) if !on.is_empty() => {
+            say(&format!("claude runs on account {n} in {}, so no trust was copied", on.join(" ")));
+            failed = true;
+        }
+        Ok(_) => {
+            println!(
+                "no claude in tmux runs on account {n} as the board sees it; one started outside tmux, or in a pane whose cockpit hooks have not run on it, is not seen"
+            );
+            match accounts::trust::copy_trust(std::path::Path::new(&home), d) {
+                Ok(line) => println!("{line}"),
+                Err(e) => {
+                    say(&e);
+                    failed = true;
+                }
+            }
+        }
+    }
+    failed
+}
+
+/// #1815: the plugin's `install.sh --hooks` for the account at `dir`, CLAUDE_CONFIG_DIR set to it,
+/// found by the plugin's folder that cockpit.tmux puts in TMUX_COCKPIT_DIR. Its lines go to the
+/// window, and it reads no answer.
+fn install_hooks(dir: &std::path::Path) -> Result<(), String> {
+    let plugin = std::env::var_os("TMUX_COCKPIT_DIR").filter(|v| !v.is_empty()).ok_or(
+        "TMUX_COCKPIT_DIR is not set, so the hooks were not installed: run install.sh --hooks with CLAUDE_CONFIG_DIR set to the folder",
+    )?;
+    let script = std::path::Path::new(&plugin).join("install.sh");
+    let shown = crate::store::shown(&script);
+    let st = std::process::Command::new(&script)
+        .arg("--hooks")
+        .env("CLAUDE_CONFIG_DIR", dir)
+        .stdin(std::process::Stdio::null())
+        .status()
+        .map_err(|e| format!("cannot run {shown}: {e}"))?;
+    if st.success() {
+        Ok(())
+    } else {
+        Err(format!("{shown} --hooks failed, {st}"))
+    }
 }
 
 /// #1724: new-window's arguments for an account: after window `win`, in `path` (`#` doubled, as
@@ -369,7 +572,7 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 
 #[cfg(test)]
 mod tests {
-    use super::{account_lines, menu_rows, start_args};
+    use super::{account_lines, add_args, add_row, menu_rows, start_args};
 
     const T: u64 = 1_793_700_000;
 
@@ -434,6 +637,31 @@ mod tests {
         assert_eq!(named[0][0], " p1  ##(rm -rf ~)", "a line is a format");
         let dash = menu_rows(&["-w"], &["-w  no reading".to_string()], "%5");
         assert_eq!(dash[0][0], " -w  no reading", "a name may start with -, which tmux draws dim");
+    }
+
+    /// #1815: the menu's last row adds an account on the pane, run as an account's row is.
+    #[test]
+    fn the_add_row_adds_an_account_on_the_pane() {
+        let want = ["Add account", "a", "run-shell -b -E \"##{@cockpit_tui_cmd} accounts add %5\""];
+        assert_eq!(add_row("%5"), want);
+    }
+
+    /// #1815: the login window: after the pane's, named for the account, in home, `claude auth
+    /// login` under its dir, then `accounts added` on it and its mark, each path one shell word.
+    #[test]
+    fn a_login_window_logs_in_under_the_dir_then_runs_added_on_it() {
+        let dir = "/h/a b's #x/.claude-4";
+        let args = add_args("@3", "/h/a b's #x", 4, dir, "64769:42", "/o p/claude", "'/b/ct'").unwrap();
+        let run = concat!(
+            "env 'CLAUDE_CONFIG_DIR=/h/a b'\\''s #x/.claude-4' '/o p/claude' auth login; ",
+            "exec '/b/ct' accounts added '/h/a b'\\''s #x/.claude-4' '64769:42'"
+        );
+        assert_eq!(
+            args,
+            ["new-window", "-a", "-t", "@3", "-n", "add account 4", "-c", "/h/a b's ##x", run]
+        );
+        let eq = add_args("@3", "/h", 4, "/h/.claude-4", "1:2", "/o=p/claude", "'/b/ct'");
+        assert!(eq.is_err_and(|e| e.contains("holds =")), "run_under's refusal");
     }
 
     #[test]
