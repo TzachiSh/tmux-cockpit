@@ -1,61 +1,118 @@
-//! The owner's Claude Code accounts, `@cockpit_accounts` (#1601): `name=dir` pairs, each dir a
-//! `CLAUDE_CONFIG_DIR`. The board names a pane's account from the dir its hooks recorded, and
-//! reads transcripts under each account's `projects` too (`transcript::roots`). Each account's
-//! newest status-line reading is kept in the state folder's [`DIR`], and [`closed_for`] says how
-//! long it keeps the account closed (#1603).
+//! The owner's Claude Code accounts are its config folders (#1814): `~/.claude`, Claude Code's
+//! default, named [`MAIN`], and each `~/.claude-<name>` that holds a [`LOGIN`] file, named by its
+//! suffix. Cockpit checks that the file is there and never opens it (#1599,
+//! docs/design/accounts.md). The board names a pane's account from the dir its hooks recorded, and
+//! reads transcripts under each account's `projects` too (`transcript::roots`). The folders are
+//! read again at each refresh, so one made while the board runs is listed at its next one. Each
+//! account's newest status-line reading is kept in the state folder's [`DIR`], and [`closed_for`]
+//! says how long it keeps the account closed (#1603).
 use std::path::{Path, PathBuf};
 
-thread_local! {
-    /// Read once, when the board starts.
-    static LISTED: Vec<(String, PathBuf)> = listed();
+/// The account of `~/.claude`, Claude Code's default config folder.
+pub const MAIN: &str = "main";
+
+/// What every other account's folder in the home folder is named after: `.claude-<name>`.
+const PREFIX: &str = ".claude-";
+
+/// The login file a `.claude-<name>` folder holds once it is logged in. Only its being there is
+/// checked: cockpit never opens it.
+const LOGIN: &str = ".credentials.json";
+
+/// What [`find`] found under a home: the accounts, and each `.claude` or `.claude-…` entry it
+/// passed over, by its path in the home, with why (#1814).
+pub(crate) struct Found {
+    pub(crate) accounts: Vec<(String, PathBuf)>,
+    pub(crate) skipped: Vec<(PathBuf, String)>,
 }
 
-/// [`read`], with an option it cannot read or a value it refuses listing no account, and the log
-/// saying why.
-fn listed() -> Vec<(String, PathBuf)> {
-    read().unwrap_or_else(|e| {
+/// [`find`] under `HOME`, or why there is none to look under or it cannot be read.
+pub(crate) fn read() -> Result<Found, String> {
+    let home = std::env::var("HOME").unwrap_or_default();
+    if !Path::new(&home).is_absolute() {
+        return Err("no account: HOME is not an absolute path".into());
+    }
+    find(Path::new(&home))
+}
+
+/// [`read`]'s accounts, with none and the log saying why when there is no home to look under or
+/// it cannot be read. A fetch calls it once, for its every pane.
+pub(crate) fn listed() -> Vec<(String, PathBuf)> {
+    read().map(|f| f.accounts).unwrap_or_else(|e| {
         super::log(&e);
         vec![]
     })
 }
 
-/// The option off the server, parsed: the accounts, or why not: a tmux that cannot answer, or a
-/// value [`parse`] refuses. `cockpit-tui accounts` says the why itself (#1603).
-pub(crate) fn read() -> Result<Vec<(String, PathBuf)>, String> {
-    let v = super::tmux(&["show-option", "-gqv", "@cockpit_accounts"]).ok_or("@cockpit_accounts could not be read")?;
-    let home = std::env::var("HOME").unwrap_or_default();
-    parse(v.trim(), Path::new(&home)).map_err(|e| format!("@cockpit_accounts refused: {e}"))
+/// The accounts under `home`, each folder resolved, symlinks followed, so a pane's dir matches it
+/// however either is spelled: [`MAIN`] for `.claude` when it is a folder, then each
+/// `.claude-<name>` folder that holds a [`LOGIN`] file, whose name is ASCII letters, digits, `-`
+/// and `_` and is not [`MAIN`]. Those go all-digit names first, by number, then the rest by their
+/// bytes. Every other `.claude` or `.claude-…` entry is skipped, with why, in their paths' order:
+/// one that is not a folder or cannot be resolved, a name outside the rule or [`MAIN`], a folder
+/// with no login or whose login cannot be looked for, and one that resolves to a folder listed
+/// before it. A `.claude` that is not there at all is nothing to skip. Err when `home` cannot be
+/// listed: from the start or partway, as readdir(3) names no entry when it fails, and a list cut
+/// short would leave accounts out without a word.
+pub(crate) fn find(home: &Path) -> Result<Found, String> {
+    let entries = std::fs::read_dir(home)
+        .and_then(|d| d.collect::<std::io::Result<Vec<_>>>())
+        .map_err(|e| format!("HOME {} cannot be read, {e}", crate::store::shown(home)))?;
+    let mut accounts: Vec<(String, PathBuf)> = vec![];
+    let mut skipped: Vec<(PathBuf, String)> = vec![];
+    let main = super::config_dir_in(home);
+    match folder(&main) {
+        Ok(d) => accounts.push((MAIN.to_string(), d)),
+        Err(_) if main.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+        Err(why) => skipped.push((main, why)),
+    }
+    let named = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    let mut more: Vec<(String, PathBuf)> = vec![];
+    for e in entries {
+        let file = e.file_name();
+        let Some(name) = file.to_string_lossy().strip_prefix(PREFIX).map(str::to_string) else {
+            continue;
+        };
+        let found = if name == MAIN {
+            Err(format!("clashes with {MAIN}, the name of ~/.claude"))
+        } else if !named(&name) {
+            Err("bad name, a name is letters, digits, - and _".to_string())
+        } else {
+            folder(&e.path()).and_then(|d| match d.join(LOGIN).try_exists() {
+                Ok(true) => Ok(d),
+                Ok(false) => Err(format!("no login, it holds no {LOGIN}")),
+                Err(err) => Err(format!("cannot look for {LOGIN}, {err}")),
+            })
+        };
+        match found {
+            Ok(d) => more.push((name, d)),
+            Err(why) => skipped.push((e.path(), why)),
+        }
+    }
+    more.sort_by(|(a, _), (b, _)| order(a).cmp(&order(b)));
+    for (n, d) in more {
+        match accounts.iter().find(|(_, o)| *o == d).map(|(o, _)| o.clone()) {
+            Some(o) => skipped.push((home.join(format!("{PREFIX}{n}")), format!("same folder as {o}"))),
+            None => accounts.push((n, d)),
+        }
+    }
+    skipped.sort();
+    Ok(Found { accounts, skipped })
 }
 
-/// `p1=~/.claude p2=/srv/c2`, split on whitespace. A name is ASCII letters, digits, `-` and `_`,
-/// listed once. A dir is absolute, `~` or under `~/` (`home`), and on disk: it is resolved,
-/// symlinks followed, so a pane's dir matches it however either is spelled, and two names on
-/// one dir are refused. Any entry that fails refuses the whole value.
-pub(crate) fn parse(s: &str, home: &Path) -> Result<Vec<(String, PathBuf)>, String> {
-    let mut out: Vec<(String, PathBuf)> = vec![];
-    for e in s.split_whitespace() {
-        let (name, dir) = e.split_once('=').ok_or_else(|| format!("{e:?} is not name=dir"))?;
-        if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
-            return Err(format!("{name:?}: a name is letters, digits, - and _"));
-        }
-        if out.iter().any(|(n, _)| n == name) {
-            return Err(format!("{name:?} is listed twice"));
-        }
-        let elsewhere = || format!("{dir:?}: a dir is absolute, ~ or under ~/");
-        let path = match dir.strip_prefix('~') {
-            Some(_) if !home.is_absolute() => return Err(format!("{dir:?}: no HOME for ~")),
-            Some("") => home.to_path_buf(),
-            Some(rest) => home.join(rest.strip_prefix('/').ok_or_else(elsewhere)?),
-            None if dir.starts_with('/') => PathBuf::from(dir),
-            None => return Err(elsewhere()),
-        };
-        let path = std::fs::canonicalize(&path).map_err(|err| format!("{dir:?}: {err}"))?;
-        if let Some((n, _)) = out.iter().find(|(_, d)| *d == path) {
-            return Err(format!("{n:?} and {name:?} are one dir"));
-        }
-        out.push((name.to_string(), path));
+/// `p` resolved, symlinks followed, when it is a folder, else why not.
+fn folder(p: &Path) -> Result<PathBuf, String> {
+    match std::fs::canonicalize(p) {
+        Ok(d) if d.is_dir() => Ok(d),
+        Ok(_) => Err("not a folder".to_string()),
+        Err(e) => Err(format!("cannot be resolved, {e}")),
     }
-    Ok(out)
+}
+
+/// The sort key of a `.claude-<name>` account: an all-digit name first, by its number (its length
+/// once leading zeros go, then its digits), then any other by its bytes.
+fn order(name: &str) -> (bool, usize, &str) {
+    let digits = name.bytes().all(|b| b.is_ascii_digit());
+    (!digits, if digits { name.trim_start_matches('0').len() } else { 0 }, name)
 }
 
 /// The words that run `claude`, the program, under the account whose config dir is `dir`:
@@ -83,27 +140,20 @@ pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> Result<String, Strin
     Ok(format!("env {cfg} {}", sh_quote(claude)))
 }
 
-/// The name of the listed account whose dir is `cfg`, a pane's `@cockpit_cfg`, resolved; an empty
-/// `cfg` is Claude Code's default dir. `?` when `unseen`: the pane's hooks ran under Claude Code's
-/// env scrub and saw no dir, so the default is not assumed. `None` when no account is listed
+/// The name of the account in `listed` whose dir is `cfg`, a pane's `@cockpit_cfg`, resolved; an
+/// empty `cfg` is Claude Code's default dir. `?` when `unseen`: the pane's hooks ran under Claude
+/// Code's env scrub and saw no dir, so the default is not assumed. `None` when no account is listed
 /// or none has that dir.
-pub(crate) fn name_of(cfg: &str, unseen: bool) -> Option<String> {
-    LISTED.with(|l| {
-        if l.is_empty() {
-            return None;
-        }
-        if unseen {
-            return Some(UNSEEN.to_string());
-        }
-        let dir = super::account_dir(cfg, std::env::var("HOME").ok().as_deref())?;
-        let dir = std::fs::canonicalize(dir).ok()?;
-        l.iter().find(|(_, d)| *d == dir).map(|(n, _)| n.clone())
-    })
-}
-
-/// Each listed account's dir, resolved, in the option's order.
-pub(crate) fn dirs() -> Vec<PathBuf> {
-    LISTED.with(|l| l.iter().map(|(_, d)| d.clone()).collect())
+pub(crate) fn name_of(listed: &[(String, PathBuf)], cfg: &str, unseen: bool) -> Option<String> {
+    if listed.is_empty() {
+        return None;
+    }
+    if unseen {
+        return Some(UNSEEN.to_string());
+    }
+    let dir = super::account_dir(cfg, std::env::var("HOME").ok().as_deref())?;
+    let dir = std::fs::canonicalize(dir).ok()?;
+    listed.iter().find(|(_, d)| *d == dir).map(|(n, _)| n.clone())
 }
 
 /// The name [`name_of`] gives a pane whose hooks ran under the env scrub. No listed name is
@@ -156,7 +206,7 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIR, closed_for, parse, reading, run_under};
+    use super::{DIR, LOGIN, closed_for, find, reading, run_under};
 
     /// One rule for running claude under an account (#1724, #1691): the dir set, or Claude Code's
     /// default with the variable unset, the program quoted.
@@ -180,7 +230,8 @@ mod tests {
     }
     use std::path::{Path, PathBuf};
 
-    /// A home with `.claude`, `.claude-2` and a link `c2` to the second, removed on drop.
+    /// A home with `.claude` and the logged-in folders `.claude-2`, `.claude-10` and `.claude-b`,
+    /// removed on drop.
     struct Home(PathBuf);
     impl Drop for Home {
         fn drop(&mut self) {
@@ -191,42 +242,86 @@ mod tests {
         let h = std::env::temp_dir().join(format!("cockpit-accounts-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&h);
         std::fs::create_dir_all(h.join(".claude")).unwrap();
-        std::fs::create_dir_all(h.join(".claude-2")).unwrap();
-        std::os::unix::fs::symlink(h.join(".claude-2"), h.join("c2")).unwrap();
+        for n in ["2", "10", "b"] {
+            login(&h, n);
+        }
         Home(std::fs::canonicalize(&h).unwrap())
+    }
+    /// `.claude-<n>` under `h`, holding a login file.
+    fn login(h: &Path, n: &str) {
+        let d = h.join(format!(".claude-{n}"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(LOGIN), "").unwrap();
     }
     fn names(v: &[(String, PathBuf)]) -> Vec<(&str, &Path)> {
         v.iter().map(|(n, d)| (n.as_str(), d.as_path())).collect()
     }
-
-    #[test]
-    fn a_list_reads_tilde_and_absolute_dirs_resolved() {
-        let h = home("ok");
-        let abs = format!("p2={}/c2/", h.0.display());
-        let v = parse(&format!("p1=~/.claude  {abs}\twork=~"), &h.0).unwrap();
-        let want = [("p1", h.0.join(".claude")), ("p2", h.0.join(".claude-2")), ("work", h.0.clone())];
-        assert_eq!(names(&v), want.iter().map(|(n, d)| (*n, d.as_path())).collect::<Vec<_>>());
-        assert!(parse("", &h.0).unwrap().is_empty(), "unset lists none");
+    fn want<'a>(h: &Path, v: &[(&'a str, &str)]) -> Vec<(&'a str, PathBuf)> {
+        v.iter().map(|(n, d)| (*n, h.join(d))).collect()
     }
 
+    /// #1814: `main` first, then the logged-in folders, all-digit names by number.
     #[test]
-    fn any_bad_entry_refuses_the_whole_list() {
-        let h = home("bad");
-        let bad = [
-            ("p1=~/.claude p2", "not name=dir"),
-            ("p1=~/.claude =~/.claude-2", "a name is"),
-            ("p.1=~/.claude", "a name is"),
-            ("p1=~/.claude p1=~/.claude-2", "listed twice"),
-            ("p1=.claude", "a dir is absolute"),
-            ("p1=~x/.claude", "a dir is absolute"),
-            ("p1=~/.claude-9", "No such file"),
-            ("p1=~/.claude-2 p2=~/c2", "are one dir"),
-        ];
-        for (s, why) in bad {
-            let e = parse(s, &h.0).expect_err(s);
-            assert!(e.contains(why), "{s}: {e}");
+    fn the_accounts_are_the_default_folder_then_each_logged_in_claude_folder() {
+        let h = home("find");
+        let w = want(
+            &h.0,
+            &[("main", ".claude"), ("2", ".claude-2"), ("10", ".claude-10"), ("b", ".claude-b")],
+        );
+        let got = find(&h.0).unwrap();
+        assert_eq!(names(&got.accounts), w.iter().map(|(n, d)| (*n, d.as_path())).collect::<Vec<_>>());
+        assert!(got.skipped.is_empty(), "{:?}", got.skipped);
+    }
+
+    /// #1814: a folder with no login, a name outside the rule, one named `main`, a file, a dangling
+    /// link and a link to a folder already listed are no accounts, and each is skipped with why.
+    #[test]
+    fn a_folder_with_no_login_a_bad_name_or_one_listed_already_is_no_account() {
+        let h = home("skip");
+        std::fs::create_dir_all(h.0.join(".claude-3")).unwrap();
+        for n in ["a.b", "main", ""] {
+            login(&h.0, n);
         }
-        assert!(parse("p1=~/.claude", Path::new("")).unwrap_err().contains("no HOME"));
+        std::fs::write(h.0.join(".claude-f"), "").unwrap();
+        std::os::unix::fs::symlink(h.0.join("gone"), h.0.join(".claude-g")).unwrap();
+        std::os::unix::fs::symlink(h.0.join(".claude-2"), h.0.join(".claude-l")).unwrap();
+        let found = find(&h.0).unwrap();
+        let got: Vec<&str> = found.accounts.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(got, ["main", "2", "10", "b"]);
+        let why: Vec<(PathBuf, &str)> = found.skipped.iter().map(|(p, w)| (p.clone(), w.as_str())).collect();
+        let bad = "bad name, a name is letters, digits, - and _";
+        let want: Vec<(PathBuf, &str)> = [
+            (".claude-", bad),
+            (".claude-3", "no login, it holds no .credentials.json"),
+            (".claude-a.b", bad),
+            (".claude-f", "not a folder"),
+            (".claude-g", "cannot be resolved, No such file or directory (os error 2)"),
+            (".claude-l", "same folder as 2"),
+            (".claude-main", "clashes with main, the name of ~/.claude"),
+        ]
+        .iter()
+        .map(|(f, w)| (h.0.join(f), *w))
+        .collect();
+        assert_eq!(why, want);
+    }
+
+    /// #1814: with no `.claude` folder the others are listed alone, and a link to one is followed.
+    /// No `.claude` at all is nothing to skip; a `.claude` that is a file is skipped, with why.
+    #[test]
+    fn with_no_default_folder_the_others_are_listed_alone() {
+        let h = home("nomain");
+        std::fs::remove_dir_all(h.0.join(".claude")).unwrap();
+        std::fs::rename(h.0.join(".claude-b"), h.0.join("real-b")).unwrap();
+        std::os::unix::fs::symlink(h.0.join("real-b"), h.0.join(".claude-b")).unwrap();
+        let w = want(&h.0, &[("2", ".claude-2"), ("10", ".claude-10"), ("b", "real-b")]);
+        let w: Vec<(&str, &Path)> = w.iter().map(|(n, d)| (*n, d.as_path())).collect();
+        let got = find(&h.0).unwrap();
+        assert_eq!(names(&got.accounts), w);
+        assert!(got.skipped.is_empty(), "no .claude is nothing to skip: {:?}", got.skipped);
+        std::fs::write(h.0.join(".claude"), "").unwrap();
+        let got = find(&h.0).unwrap();
+        assert_eq!(names(&got.accounts), w);
+        assert_eq!(got.skipped, [(h.0.join(".claude"), "not a folder".to_string())]);
     }
 
     const T: u64 = 1_793_700_000;

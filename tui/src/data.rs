@@ -2,7 +2,7 @@
 // the one rule for a pane that runs Claude Code (#1359)
 pub mod agentid;
 pub mod agents;
-// the owner's accounts, @cockpit_accounts (#1601)
+// the owner's accounts, their config folders (#1601, #1814)
 pub(crate) mod accounts;
 pub mod fleet;
 // the board's transcript fold (#492)
@@ -39,19 +39,22 @@ pub(crate) fn claude_config_dir() -> Option<std::path::PathBuf> {
 /// Claude Code's default config dir, `~/.claude`: the board's own when [`claude_config_dir`] is
 /// `None`, and that of a pane whose hooks saw no `CLAUDE_CONFIG_DIR` (#1601).
 pub(crate) fn default_config_dir() -> std::path::PathBuf {
-    config_dir_in(&std::env::var("HOME").unwrap_or_default())
+    config_dir_in(std::path::Path::new(&std::env::var("HOME").unwrap_or_default()))
 }
 
-/// Claude Code's default config dir under the home folder `home`: `<home>/.claude`.
-pub(crate) fn config_dir_in(home: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{home}/.claude"))
+/// Claude Code's default config dir under the home folder `home`: `<home>/.claude`. The one rule
+/// for the board's own dir, a pane's and the account `main`'s (#1814).
+pub(crate) fn config_dir_in(home: &std::path::Path) -> std::path::PathBuf {
+    let mut d = home.as_os_str().to_owned();
+    d.push("/.claude");
+    d.into()
 }
 
 /// The config dir of the account a pane's `@cockpit_cfg` names: the value itself, or for an
 /// empty one Claude Code's default under `home`; `None` when that needs a home and there is none.
 pub(crate) fn account_dir(cfg: &str, home: Option<&str>) -> Option<std::path::PathBuf> {
     if cfg.is_empty() {
-        home.map(config_dir_in)
+        home.map(|h| config_dir_in(std::path::Path::new(h)))
     } else {
         Some(std::path::PathBuf::from(cfg))
     }
@@ -327,10 +330,11 @@ pub struct Pane {
     /// (field 21), as the fetch saw it; `None` when the pane has none, it is not the shim's
     /// shape, or no window of it is still open
     pub allow: Option<Allowance>,
-    /// #1601: the name of the account in `@cockpit_accounts` whose dir the pane's claude uses,
+    /// #1601: the name of the account (#1814, its config folder) whose dir the pane's claude uses,
     /// from the hooks' `@cockpit_cfg` (field 22); `?` when they could not record that dir:
-    /// Claude Code's env scrub hid it, or it holds a control character (field 23). `None` with no
-    /// account listed, none with that dir, or no hook state on the pane. Set by the fetch only
+    /// Claude Code's env scrub hid it, or it holds a control character (field 23). `None` with
+    /// one account or none, as there is no other to tell it from, none with that dir, or no hook
+    /// state on the pane. Set by the fetch only
     pub account: Option<String>,
 }
 
@@ -757,11 +761,11 @@ fn parse(lines: Vec<String>) -> Facts {
 }
 
 /// doing / said / asked and their ages, from the tail of the session transcript,
-/// which `transcript::locate` finds from `opt` (@cockpit_transcript), the session id
+/// which `transcript::locate` finds under `roots` from `opt` (@cockpit_transcript), the session id
 /// and the cwd. Returns the transcript's cwd, `""` when it has none, and the git trees
 /// its tool calls reached with their ages (#462).
-fn read_transcript(p: &mut Pane, opt: &str) -> (String, Vec<workdir::Recent>) {
-    let Some(t) = transcript::locate(opt, &p.sess, &p.path) else {
+fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (String, Vec<workdir::Recent>) {
+    let Some(t) = transcript::locate(roots, opt, &p.sess, &p.path) else {
         return Default::default();
     };
     let fa = read_facts(&t.to_string_lossy());
@@ -1337,6 +1341,10 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
     let mut sessions = std::collections::BTreeSet::new();
     let mut procs_t = None;
     let (mut ps, mut dirs) = (vec![], vec![]);
+    // read once at each fetch, for every pane's name and transcript, so a folder made while the
+    // board runs is named at the next (#1814)
+    let accounts = accounts::listed();
+    let roots = transcript::roots(&accounts);
     for l in out.lines() {
         let f: Vec<&str> = l.split(SEP).collect();
         // tmux prints every field of FIELDS, so a row short of one is not this format (#1374)
@@ -1352,13 +1360,13 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
         if p.sess.is_empty() {
             p.sess = find_session(&p.pid, &mut procs_t);
         }
-        dirs.push(work_candidates(&mut p, &f));
+        dirs.push(work_candidates(&mut p, &f, &roots));
         (p.pinned, p.delivered) = spool_counts(&p.spool);
         p.subs_n = f[14].parse().unwrap_or(0);
         p.topic = topic_of(f[17]);
-        p.account = account_of(&f);
+        p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[21]);
-        if let Some(d) = subagents::dir_of(f[15], &p.sess, &p.path) {
+        if let Some(d) = subagents::dir_of(&roots, f[15], &p.sess, &p.path) {
             p.subs = subagents::read(&d, sessions::now());
         }
         ps.push(p);
@@ -1440,10 +1448,11 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     Some((p, by))
 }
 
-/// Reads `p`'s transcript into it and returns its work dir's candidates (#452, #1343).
-/// `f` is a whole FIELDS row: the floor before this lets no shorter one through (#1374).
-fn work_candidates(p: &mut Pane, f: &[&str]) -> Candidates {
-    let (transcript_cwd, active) = read_transcript(p, f[15]);
+/// Reads `p`'s transcript, found under `roots` ([`transcript::roots`]), into it and returns its
+/// work dir's candidates (#452, #1343). `f` is a whole FIELDS row: the floor before this lets no
+/// shorter one through (#1374).
+fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Candidates {
+    let (transcript_cwd, active) = read_transcript(p, f[15], roots);
     Candidates {
         transcript_cwd,
         active,
@@ -1457,14 +1466,14 @@ fn row_options(f: &[&str]) -> Candidates {
     Candidates::from_options(f[13], f[19])
 }
 
-/// #1601: the pane's account off a FIELDS row's @cockpit_cfg (22) and @cockpit_cfg_unseen (23);
-/// none for a pane the hooks never marked, @panestate (4) unset, as it has no record of its dir.
-/// The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
-fn account_of(f: &[&str]) -> Option<String> {
+/// #1601: the pane's account in `listed` off a FIELDS row's @cockpit_cfg (22) and
+/// @cockpit_cfg_unseen (23); none for a pane the hooks never marked, @panestate (4) unset, as it
+/// has no record of its dir. The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
+fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     if unsentinel(f[4]).is_empty() {
         None
     } else {
-        accounts::name_of(f[22], cfg_unseen(f))
+        accounts::name_of(listed, f[22], cfg_unseen(f))
     }
 }
 
@@ -1524,7 +1533,7 @@ pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>
 pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
     let (mut p, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    let w = workdir::choose(&work_candidates(&mut p, &f));
+    let w = workdir::choose(&work_candidates(&mut p, &f, &transcript::roots(&accounts::listed())));
     // #507: a dir that is not on disk (removed, or a name tmux's lossy decode
     // changed) is no dir: a script must not cd into it
     let facts = AgentFacts {
@@ -1726,10 +1735,12 @@ pub struct PaneDir {
 /// `None` when list-panes failed.
 pub fn pane_dirs() -> Option<Vec<PaneDir>> {
     let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
-    Some(out.lines().filter_map(|l| pane_dir(&l.split(SEP).collect::<Vec<_>>())).collect())
+    let roots = transcript::roots(&accounts::listed());
+    let dir = |l: &str| pane_dir(&l.split(SEP).collect::<Vec<_>>(), &roots);
+    Some(out.lines().filter_map(dir).collect())
 }
 
-fn pane_dir(f: &[&str]) -> Option<PaneDir> {
+fn pane_dir(f: &[&str], roots: &[std::path::PathBuf]) -> Option<PaneDir> {
     if f.len() < FIELDS_N || !crate::panel::is_pane(f[0]) {
         return None;
     }
@@ -1745,7 +1756,7 @@ fn pane_dir(f: &[&str]) -> Option<PaneDir> {
     let (transcript_cwd, active) = (agent && !holds(&base.declared))
         .then(|| {
             row_pane(f, &mut None, false).map(|(mut p, _)| {
-                let c = work_candidates(&mut p, f);
+                let c = work_candidates(&mut p, f, roots);
                 (c.transcript_cwd, c.active)
             })
         })
@@ -1788,12 +1799,13 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
     Some((p, f.iter().map(|s| s.to_string()).collect()))
 }
 
-/// #1603: one pane's account by its id, by the fetch's rule ([`account_of`]) off [`one_row`]'s
-/// read, for the hook that keeps each account's newest reading. `None` for a pane that is not
-/// there or not an agent's, or one the rule names no account for.
+/// #1603: one pane's account by its id, by [`account_of`] off [`one_row`]'s read, for the hook
+/// that keeps each account's newest reading. One account is named too, unlike on a tile: the
+/// accounts menu shows its reading (#1814). `None` for a pane that is not there or not an
+/// agent's, or one the rule names no account for.
 pub fn account_at(pane: &str) -> Option<String> {
     let (_, f) = one_row(pane)?;
-    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>())
+    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
 }
 
 /// FIELDS' field 17, the pane's own title: a pane title, so untrusted too.
@@ -2480,10 +2492,10 @@ mod tests {
             dir: dir.clone(),
             session: uuid.into(),
         };
-        assert_eq!(pane_dir(&f), Some(want));
+        assert_eq!(pane_dir(&f, &[]), Some(want));
         f[7] = "-";
-        assert_eq!(pane_dir(&f).map(|p| p.session), Some(String::new()));
-        assert_eq!(pane_dir(&f[..FIELDS_N - 1]), None);
+        assert_eq!(pane_dir(&f, &[]).map(|p| p.session), Some(String::new()));
+        assert_eq!(pane_dir(&f[..FIELDS_N - 1], &[]), None);
     }
 
     /// #1691: a layout save's row. The session and window off field 1, the window's name and

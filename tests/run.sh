@@ -11618,20 +11618,22 @@ printf '%s' "$cxj" | TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context
 is "a reset printed with an exponent clears the allowance (#1600)" "" "$(cxrl)"
 # #1603: a reading that moved is kept for the pane's account under the state folder, through
 # cockpit-tui's acct-note, and `cockpit-tui accounts` reads it back there. The pane carries a
-# state and a listed account's dir, as the hooks record them.
-cxst=$(mktmpd); cxa=$(mktmpd)
+# state and an account's folder, as the hooks record them: `.claude-2` under the home cxh, which
+# holds a login, so it is the account `2` (#1814).
+cxst=$(mktmpd); cxh=$(cd -P "$(mktmpd)" && pwd); cxa=$cxh/.claude-2
+mkdir -p "$cxa" && : > "$cxa/.credentials.json"
 "$TMUX_REAL" -L "$CX" set-option -p -t "$CXP" @panestate idle \; \
-    set-option -p -t "$CXP" @cockpit_cfg "$cxa" \; set-option -g @cockpit_accounts "p2=$cxa"
+    set-option -p -t "$CXP" @cockpit_cfg "$cxa"
 cxj='{"context_window":{"used_percentage":5},"rate_limits":{'
 cxj=$cxj'"five_hour":{"used_percentage":40,"resets_at":'$(( $(date +%s) + 3600 ))'}}}'
-printf '%s' "$cxj" | XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+printf '%s' "$cxj" | HOME="$cxh" XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
     "$DIR/scripts/agent-context" >/dev/null
 is "a reading that moved is kept for the pane's account (#1603)" "$(cxrl)" \
-    "$(cat "$cxst/tmux-cockpit/accounts/p2" 2>/dev/null)"
-cxl=$(XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" "$COCKPIT_TUI_BIN" accounts 2>&1)
+    "$(cat "$cxst/tmux-cockpit/accounts/2" 2>/dev/null)"
+cxl=$(HOME="$cxh" XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" "$COCKPIT_TUI_BIN" accounts 2>&1)
 case $cxl in
-    "p2  5h 60% "*) ok "cockpit-tui accounts reads it back (#1603)" ;;
-    *) bad "cockpit-tui accounts reads it back (#1603)" "p2  5h 60% ..." "$cxl" ;;
+    "2  $cxa  5h 60% "*) ok "cockpit-tui accounts reads it back (#1603)" ;;
+    *) bad "cockpit-tui accounts reads it back (#1603)" "2  $cxa  5h 60% ..." "$cxl" ;;
 esac
 # A reading that did not move is not kept again: the same payload twice in one minute runs
 # acct-note once. The file goes before each run, so a second note would put it back. A pair that
@@ -11641,7 +11643,7 @@ while
     cxm0=$(( $(date +%s) / 60 ))
     for _ in 1 2; do
         rm -rf "$cxst/tmux-cockpit/accounts"
-        printf '%s' "$cxj" | XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+        printf '%s' "$cxj" | HOME="$cxh" XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
             "$DIR/scripts/agent-context" >/dev/null
     done
     [ "$cxm0" != "$(( $(date +%s) / 60 ))" ] && [ $((cxk += 1)) -lt 3 ]
@@ -11656,12 +11658,12 @@ rm -rf "$cxst/tmux-cockpit/accounts"
     set-option -pu -t "$CXP" @cockpit_cfg
 cxj='{"context_window":{"used_percentage":5},"rate_limits":{'
 cxj=$cxj'"five_hour":{"used_percentage":41,"resets_at":'$(( $(date +%s) + 3600 ))'}}}'
-printf '%s' "$cxj" | CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 XDG_STATE_HOME="$cxst" TMUX="$CXTMUX" \
-    TMUX_PANE="$CXP" "$DIR/scripts/agent-context" >/dev/null
+printf '%s' "$cxj" | CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 HOME="$cxh" XDG_STATE_HOME="$cxst" \
+    TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context" >/dev/null
 is "under the scrub a pane its hooks marked unseen keeps no reading (#1603)" "41|" \
     "$(cxrl | cut -d_ -f2)|$(ls -A "$cxst/tmux-cockpit/accounts" 2>/dev/null)"
 "$TMUX_REAL" -L "$CX" set-option -pu -t "$CXP" @panestate \; \
-    set-option -pu -t "$CXP" @cockpit_cfg_unseen \; set-option -gu @cockpit_accounts
+    set-option -pu -t "$CXP" @cockpit_cfg_unseen
 # The fallback branch sums cache tokens that can legitimately exceed
 # context_window_size (1900/1000 here) -- the write must still clamp to the
 # promised 0-100, not the raw ratio.
@@ -20760,44 +20762,53 @@ loaded_on "$FI" "@cockpit_fullscreen_key off binds nothing" &&
 "$TMUX_REAL" -L "$FI" kill-server >/dev/null 2>&1
 fi
 
-echo "== prefix y starts claude under a listed account (#1724) =="
-# The menu is built when the key is pressed, from `cockpit-tui accounts`: a row per account
-# with its line, a closed one too. A choice opens a window in the pane's folder whose claude
-# runs with CLAUDE_CONFIG_DIR set to the account's dir. The folder holds a space and a quote and
-# the dir a quote, so a path that tmux or sh parsed as a command would show. The claude is a
-# stub by full path, through COCKPIT_CLAUDE, and writes the dir and the folder it got.
+echo "== prefix y starts claude under an account, one of the config folders (#1724, #1814) =="
+# The menu is built when the key is pressed, from `cockpit-tui accounts`: a row per account with
+# its folder and its line, a closed one too. The accounts are the config folders under HOME
+# (#1814): `.claude`, which is `main`, and each `.claude-<name>` that holds a login. A choice opens
+# a window in the pane's folder whose claude runs with CLAUDE_CONFIG_DIR set to the account's
+# folder. The home holds a quote, and the pane's folder a space and a quote, so a path that tmux or
+# sh parsed as a command would show. The claude is a stub by full path, through COCKPIT_CLAUDE,
+# and writes the dir and the folder it got.
 if need_tmux "prefix y accounts menu"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
-akd=$(cd -P "$(mktmpd)" && pwd)
-mkdir -p "$akd/a b'c" "$akd/.claude-2's" "$akd/.claude-3" "$akd/state/tmux-cockpit/accounts"
+akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
+mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/empty" \
+    "$akd/one/.claude" "$akd/state/tmux-cockpit/accounts"
+: > "$akh/.claude-2/.credentials.json"; : > "$akh/.claude-3/.credentials.json"
 printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"\n' \
     > "$akd/zzclaude"
 chmod +x "$akd/zzclaude"
-# p1's 5h window is full and resets in an hour: closed.
+# 3's 5h window is full and resets in an hour: closed.
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
-    > "$akd/state/tmux-cockpit/accounts/p1"
+    > "$akd/state/tmux-cockpit/accounts/3"
 fresh_server -L "$AK" -f /dev/null -- -d -s t -x 120 -y 30 -c "$akd/a b'c"
 "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_CLAUDE "$akd/zzclaude" \; \
     set-environment -g AKOUT "$akd/out" \; set-environment -g XDG_STATE_HOME "$akd/state" \; \
-    set-option -g @cockpit_accounts "p1=$akd/.claude-3 p2=$akd/.claude-2's" >/dev/null 2>&1
+    set-environment -g HOME "$akh" >/dev/null 2>&1
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-if loaded_on "$AK" "prefix y opens a menu of the listed accounts, each with its line (#1724)"; then
-    "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 120 -y 32 -c "$akd" \
+if loaded_on "$AK" "prefix y opens a menu of the accounts, each with its folder and its line (#1814)"; then
+    # run-shell's `'<command>' returned 1` is one line holding the board's path, about 153
+    # columns besides it. The client draws it on the outer pane, which marks no wrap, so a client
+    # narrower than the line splits "returned 1" where no capture can join it: size it to fit, as
+    # the move menu's client is sized for #766.
+    akw=$(( ${#COCKPIT_TUI_BIN} + 180 )); [ "$akw" -ge 200 ] || akw=200
+    "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x "$akw" -y 32 -c "$akd" \
         "TERM=xterm-256color exec $TMUX_REAL -L $AK attach -t t" >/dev/null 2>&1
     until_out '?*' "$TMUX_REAL" -L "$AK" list-clients -F '#{client_name}'
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*p2*no reading*'
+    until_cap "$AKO" o '*.claude-3*closed*'
     akm=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
     case $akm in
-        *"p1  closed "*"p2  no reading"*)
-            ok "prefix y opens a menu of the listed accounts, each with its line (#1724)" ;;
-        *) bad "prefix y opens a menu of the listed accounts, each with its line (#1724)" \
-               "a p1 row that says closed, then p2  no reading" "$akm" ;;
+        *"main  $akh/.claude    no reading"*"2     $akh/.claude-2  no reading"*"3     $akh/.claude-3  closed "*)
+            ok "prefix y opens a menu of the accounts, each with its folder and its line (#1814)" ;;
+        *) bad "prefix y opens a menu of the accounts, each with its folder and its line (#1814)" \
+               "main, 2 and 3 rows with their folders, 3 closed" "$akm" ;;
     esac
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
     until_file "$akd/out" '?*'
     is "the row picked runs claude with its account's dir, in the pane's folder (#1724)" \
-        "$akd/.claude-2's|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
+        "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
     # A board without the menu exits 2, as 0.8.0's `accounts` does for any argument, and the
     # key says the board is older than the plugin. The key reads the path when it is pressed.
     printf '#!/bin/sh\necho "cockpit-tui: accounts takes no argument" >&2\nexit 2\n' \
@@ -20813,56 +20824,53 @@ if loaded_on "$AK" "prefix y opens a menu of the listed accounts, each with its 
                "tmux-cockpit: cockpit-tui is older than the plugin ..." \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
-    # A list the binary refuses, here a dir removed since the load, reaches the user: its reason
-    # and its exit 1, which run-shell shows. q first leaves the view the stale run left.
+    # A home with no account reaches the user: the reason and the exit 1, which run-shell shows.
+    # q first leaves the view the stale run left.
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
     "$TMUX_REAL" -L "$AK" set-option -g @cockpit_tui_cmd "'$COCKPIT_TUI_BIN'" \; \
-        set-option -g @cockpit_accounts "p1=$akd/gone" >/dev/null 2>&1
+        set-environment -g HOME "$akd/empty" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*refused*returned 1*'
+    until_cap "$AKO" o '*no account*returned 1*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
-        *"@cockpit_accounts refused"*"returned 1"*)
-            ok "with a list it refuses prefix y says why (#1724)" ;;
-        *) bad "with a list it refuses prefix y says why (#1724)" \
-               "@cockpit_accounts refused ... returned 1" \
+        *"no account: no ~/.claude folder"*"returned 1"*)
+            ok "with no account prefix y says why (#1814)" ;;
+        *) bad "with no account prefix y says why (#1814)" \
+               "no account: no ~/.claude folder ... returned 1" \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
-    # A row whose start fails says why: p2 leaves the list while the menu is open, so the picked
-    # row's `accounts start p2` finds no such account, and run-shell shows that reason with its
+    # A row whose start fails says why: 2's login goes while the menu is open, so the picked
+    # row's `accounts start 2` finds no such account, and run-shell shows that reason with its
     # exit 1.
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
-    "$TMUX_REAL" -L "$AK" set-option -g @cockpit_accounts "p1=$akd/.claude-3 p2=$akd/.claude-2's" \
-        >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*p2*no reading*'
-    "$TMUX_REAL" -L "$AK" set-option -g @cockpit_accounts "p1=$akd/.claude-3" >/dev/null 2>&1
+    until_cap "$AKO" o '*.claude-3*closed*'
+    rm -f "$akh/.claude-2/.credentials.json"
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
-    until_cap "$AKO" o '*not in @cockpit_accounts*returned 1*'
+    until_cap "$AKO" o '*not an account*returned 1*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
-        *'"p2" is not in @cockpit_accounts'*"returned 1"*)
+        *'"2" is not an account'*"returned 1"*)
             ok "a picked row whose start fails says why (#1724)" ;;
         *) bad "a picked row whose start fails says why (#1724)" \
-               '"p2" is not in @cockpit_accounts ... returned 1' \
+               '"2" is not an account ... returned 1' \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
 fi
 "$TMUX_REAL" -L "$AKO" kill-server >/dev/null 2>&1
-# The key carries its note, a reload that turns it off gives it back, and with no account
-# listed there is no key at all.
+# The key is bound whatever the accounts are, as the menu shows them when it opens (#1814): here
+# a home whose one account is main. It carries its note, and a reload that turns it off gives it
+# back.
 akg() { "$TMUX_REAL" -L "$AK" list-keys -T prefix -F '#{key_note}' y 2>/dev/null; }
 fresh_server -L "$AK" -f /dev/null -- -d -s t -c "$akd"
-"$TMUX_REAL" -L "$AK" set -g @cockpit_accounts "p1=$akd/.claude-3" >/dev/null 2>&1
+"$TMUX_REAL" -L "$AK" set-environment -g HOME "$akd/one" >/dev/null 2>&1
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-if loaded_on "$AK" "prefix y carries the note cockpit: start (#1724)"; then
-    is "prefix y carries the note cockpit: start (#1724)" "cockpit: start" "$(akg)"
+if loaded_on "$AK" "with one account, main, prefix y is bound, its note cockpit: start (#1814)"; then
+    is "with one account, main, prefix y is bound, its note cockpit: start (#1814)" \
+        "cockpit: start" "$(akg)"
     "$TMUX_REAL" -L "$AK" set -g @cockpit_start_key off >/dev/null 2>&1
     reload_on "$AK" &&
         is "a reload with @cockpit_start_key off gives prefix y back (#1724)" "" "$(akg)"
 fi
-fresh_server -L "$AK" -f /dev/null -- -d -s t -c "$akd"
-"$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-loaded_on "$AK" "with no @cockpit_accounts prefix y binds nothing (#1724)" &&
-    is "with no @cockpit_accounts prefix y binds nothing (#1724)" "" "$(akg)"
 "$TMUX_REAL" -L "$AK" kill-server >/dev/null 2>&1
 rm -rf "$akd"
 fi
