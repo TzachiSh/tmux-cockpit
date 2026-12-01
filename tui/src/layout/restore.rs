@@ -309,14 +309,17 @@ fn escaped(s: &str) -> String {
 }
 
 /// One word on a line: one of a Claude pane's flags or of an ssh argv, or a session name, folder,
-/// account or session id. It is quoted and escaped as `{:?}` does when it is empty, or holds a
-/// space or a character that `{:?}` escapes, so it is always one word there.
+/// account or session id. It is escaped as [`str::escape_debug`] does, but for `'`, and quoted
+/// when it is empty, or holds a space or a character that is escaped, so it is always one word
+/// there. A combining mark stays as it is, unless it starts the word
+/// (<https://doc.rust-lang.org/std/primitive.str.html#method.escape_debug>). `{:?}` escapes each.
 fn flag_word(s: &str) -> String {
-    let quoted = format!("{s:?}");
-    if s.is_empty() || s.contains(' ') || quoted[1..quoted.len() - 1] != *s {
-        quoted
+    // each `\'` is a `'` it escaped, as it writes a `\` of the word as `\\`
+    let shown = s.escape_debug().to_string().replace("\\'", "'");
+    if s.is_empty() || s.contains(' ') || shown != s {
+        format!("\"{shown}\"")
     } else {
-        s.to_string()
+        shown
     }
 }
 
@@ -2647,5 +2650,36 @@ mod tests {
         let note = format!("{s}:0    layout not applied: tmux: bad\\nlayout\n");
         assert_eq!(restore(&w, "latest").unwrap().0, text("restored", "failed", &note));
         assert_eq!(*w.progress.borrow(), [format!("starting Claude 1 of 1: {s}:0.0")]);
+    }
+
+    /// #1840: a combining mark (a separate accent, a Hebrew point, a Thai vowel sign) shows as it
+    /// is, unless it starts its word. What breaks or reorders a line is still escaped.
+    #[test]
+    fn a_combining_mark_shows_as_it_is() {
+        let (_t, w, r) = rig("marks", &[]);
+        let (s, dir, word) = ("cafe\u{301}", format!("{r}/\u{5e9}\u{5b8}"), "\u{e01}\u{e34}");
+        std::fs::create_dir(&dir).unwrap();
+        let pane = pane_json(0, Some(&dir), "", json!({ "ssh": { "argv": ["ssh", "u@h", word] } }));
+        let window = json!({ "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [pane] });
+        put(&w, json!([{ "name": s, "windows": [window] }]));
+        let want = format!(
+            "{s}:0.0  restore: ssh u@h {word} in {dir}\n\
+             restore 1 of 1 panes, 0 already there or running, 0 fail\n"
+        );
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(want));
+        let words = [
+            ("e\u{301} x", "\"e\u{301} x\""),
+            ("e\u{301}\n", "\"e\u{301}\\n\""),
+            ("e\u{301}\t", "\"e\u{301}\\t\""),
+            ("e\u{301}\u{202e}", "\"e\u{301}\\u{202e}\""),
+            ("e\u{301}\u{2028}", "\"e\u{301}\\u{2028}\""),
+            ("e\u{301}\u{2029}", "\"e\u{301}\\u{2029}\""),
+            ("\u{301}e", r#""\u{301}e""#),
+            ("it's", "it's"),
+            (r#"\'""#, r#""\\'\"""#),
+        ];
+        for (word, shown) in words {
+            assert_eq!(flag_word(word), shown);
+        }
     }
 }
