@@ -308,8 +308,9 @@ fn escaped(s: &str) -> String {
     out
 }
 
-/// One word of a Claude pane's flags on a line. It is quoted and escaped as `{:?}` does when it
-/// is empty, or holds a space or a character that `{:?}` escapes, so it is always one word there.
+/// One word of a Claude pane's flags or of an ssh argv on a line. It is quoted and escaped as
+/// `{:?}` does when it is empty, or holds a space or a character that `{:?}` escapes, so it is
+/// always one word there.
 fn flag_word(s: &str) -> String {
     let quoted = format!("{s:?}");
     if s.is_empty() || s.contains(' ') || quoted[1..quoted.len() - 1] != *s {
@@ -320,7 +321,7 @@ fn flag_word(s: &str) -> String {
 }
 
 /// What a pane runs, for its line: `shell`, `claude <id8> (<account>)` then the flags it passes
-/// again ([`flag_word`]), the ssh argv.
+/// again, or the ssh argv. Each flag and each word of the argv is a [`flag_word`].
 fn what(run: &Run) -> String {
     match run {
         Run::Shell => "shell".into(),
@@ -336,7 +337,7 @@ fn what(run: &Run) -> String {
             }
             s
         }
-        Run::Ssh(Some(argv)) if !argv.is_empty() => argv.join(" "),
+        Run::Ssh(Some(argv)) if !argv.is_empty() => argv.iter().map(|a| flag_word(a)).collect::<Vec<_>>().join(" "),
         Run::Ssh(_) => "ssh".into(),
     }
 }
@@ -716,9 +717,8 @@ pub(super) fn plan_lines(p: &Plan) -> String {
     lines(p, false)
 }
 
-/// The plan's lines, or a restore's once `done`, in the past tense with its notes. The ssh argv,
-/// and the account, folder and session names, are not escaped, so a newline in one splits its
-/// line.
+/// The plan's lines, or a restore's once `done`, in the past tense with its notes. The account,
+/// folder and session names are not escaped, so a newline in one splits its line.
 fn lines(p: &Plan, done: bool) -> String {
     let word = |plan: &'static str, past: &'static str| if done { past } else { plan };
     let (mut out, mut notes) = (String::new(), String::new());
@@ -2567,5 +2567,26 @@ mod tests {
             std::fs::read_to_string(w.dir().join("last-restore.txt")).unwrap(),
             format!("restore of 1795951160000-manual.json\n{report}")
         );
+    }
+
+    /// #1823: a newline or a tab in an ssh word is shown escaped, in quotes: one pane stays one
+    /// line in the plan and the report, on a line that restores it and on one that fails.
+    #[test]
+    fn a_newline_or_a_tab_in_an_ssh_word_stays_on_its_line() {
+        let (_t, w, r) = rig("sshwords", &[]);
+        let (a, gone) = (format!("{r}/a"), format!("{r}/gone"));
+        let ssh = |word: &str| json!({ "ssh": { "argv": ["ssh", "u@h", word] } });
+        let lines = pane_json(0, Some(&a), "", ssh("x\nrestored 9 of 9 panes, y"));
+        put(&w, one_window(vec![lines, pane_json(1, Some(&gone), "", ssh("x\ty"))]));
+        let text = |restore: &str, fail: &str| {
+            format!(
+                "s:0.0  {restore}: ssh u@h \"x\\nrestored 9 of 9 panes, y\" in {a}\n\
+                 s:0.1  {fail}: folder gone: {gone} (ssh u@h \"x\\ty\")\n\
+                 s:0    layout from the save, 1 of 2 panes\n\
+                 {restore} 1 of 2 panes, 0 already there or running, 1 {fail}\n"
+            )
+        };
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(text("restore", "fail")));
+        assert_eq!(restore(&w, "latest").unwrap().0, text("restored", "failed"));
     }
 }

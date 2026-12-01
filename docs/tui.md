@@ -4398,13 +4398,13 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   `args`, after the account. When it is to be resumed, the line also says `without <note> and
   <note>` for what the save left out of the launch, its `left_out`.
 - **One line for each pane**, here, in the restore's report, in `last-restore.txt` and in the
-  picker. A Claude pane's flags, its notes and each failed pane's reason never break a line.
-  Each flag word is quoted and escaped as Rust's `{:?}` does when it is empty, or holds a space
-  or a character that `{:?}` escapes: `"/a b"` is one word, and `--tools ""` can be seen. In
-  the notes and the reasons, a control character or one that reorders text is escaped the same
-  way, with no quotes. The save holds all of them as they are. The ssh argv, and the account,
-  folder and session names, are not escaped. A newline in one of them, such as one in an ssh
-  command, splits its pane's line in all four places.
+  picker. A Claude pane's flags and its notes, an ssh pane's argv and each failed pane's reason
+  never break a line. Each word of the flags and of the argv is quoted and escaped as Rust's
+  `{:?}` does when it is empty, or holds a space or a character that `{:?}` escapes: `"/a b"` is
+  one word, and `--tools ""` can be seen. In the notes and the reasons, a control character or
+  one that reorders text is escaped the same way, with no quotes. The save holds all of them as
+  they are. The account, folder and session names are not escaped. A newline in one of them
+  splits its pane's line in all four places.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
   fails names why it is not made. Claude Code: `no session id saved`, then whether the
   conversation runs already, which needs only its id. Every pane: the folder it starts in,
