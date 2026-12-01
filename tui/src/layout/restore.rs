@@ -37,11 +37,15 @@ pub(super) struct PanePlan {
 #[derive(Debug, PartialEq)]
 pub(super) enum Run {
     Shell,
-    /// `dir` is the folder its session started in.
+    /// `dir` is the folder its session started in. `flags` is the save's `args`, the flags to
+    /// pass again, or its `args_fault`, why they cannot be. `left_out` notes what `args` leave out
+    /// of its launch ([`super::pass_again`]).
     Claude {
         id: Option<String>,
         config: Option<String>,
         dir: Option<String>,
+        flags: Result<Vec<String>, String>,
+        left_out: Vec<String>,
     },
     Ssh(Option<Vec<String>>),
 }
@@ -123,7 +127,7 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
                 // `@cockpit_session` outlives its claude: only a pane that runs one holds it
                 let held: Vec<&str> = live
                     .iter()
-                    .filter(|p| p.session == win.session && p.window == index && p.runs == Runs::Claude)
+                    .filter(|p| p.session == win.session && p.window == index && matches!(p.runs, Runs::Claude(_)))
                     .map(|p| p.session_id.as_str())
                     .collect();
                 for p in &mut win.panes {
@@ -163,9 +167,9 @@ fn read_named(dir: &Path, save: &str) -> Result<(String, Value), String> {
 
 /// The fate of a pane of a window the restore adds: the first check that fails names why it is
 /// not made. Whether its conversation runs already comes first and needs only its id, so a pane
-/// is checked for what its own fate uses: a shell standing in needs no start folder, account or
-/// transcript. No fallback: a folder, an account, a transcript or an ssh command that is not
-/// there fails the pane.
+/// is checked for what its own fate uses: a shell standing in needs no start folder, account,
+/// transcript or flags. No fallback: a folder, an account, a transcript, a flag to pass again
+/// ([`check_flags`]) or an ssh command that is not there fails the pane.
 fn pane_fate(
     w: &dyn super::World,
     p: &PanePlan,
@@ -200,7 +204,15 @@ fn pane_fate(
         (_, Run::Ssh(argv)) if argv.as_ref().is_none_or(Vec::is_empty) => {
             return fail("no ssh command saved".into());
         }
-        (PaneFate::Restore { .. }, Run::Claude { id: Some(id), config, .. }) => {
+        (
+            PaneFate::Restore { .. },
+            Run::Claude {
+                id: Some(id),
+                config,
+                flags,
+                ..
+            },
+        ) => {
             let Some(config) = config else {
                 return fail("account unknown".into());
             };
@@ -213,6 +225,9 @@ fn pane_fate(
             if !crate::data::transcript::transcript_in(&dir, id, folder).is_some_and(|f| f.is_file()) {
                 return fail(format!("no transcript of {} for {folder}", short(id)));
             }
+            if let Err(why) = check_flags(flags) {
+                return fail(why);
+            }
             started.push((id.clone(), target));
         }
         _ => {}
@@ -220,30 +235,120 @@ fn pane_fate(
     Ok(fate)
 }
 
+/// Whether the saved flags of a conversation to resume can be passed again now, or why not, and
+/// Claude Code is then not started without them. A save can be edited by hand, so its flags must
+/// be just what the save's own parser keeps: an edit then adds no other option, no bypass and no
+/// prompt that the parser refuses. The parser drops a word for each note, so that leaves none.
+/// Each path must be there, and a settings file may set no permission mode but `default` or
+/// `manual` ([`check_settings`]).
+fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
+    let args = flags.as_ref().map_err(String::clone)?;
+    let pass = super::pass_again(args)
+        .ok()
+        .filter(|pass| pass.args == *args)
+        .ok_or("its saved flags are not ones a save keeps")?;
+    for p in &pass.paths {
+        let at = format!("{} {}", p.flag, p.path);
+        if let Some(none) = p.missing() {
+            return Err(format!("{at}: {none}"));
+        }
+        if p.flag == "--settings" {
+            check_settings(Path::new(p.path)).map_err(|why| format!("{at}: {why}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The largest settings file Claude Code takes
+/// (<https://code.claude.com/docs/en/cli-reference.md>, `--settings`).
+const SETTINGS_MAX: u64 = 2 << 20;
+
+/// Whether the `--settings` file at `path` sets no permission mode but `default` or `manual`, or
+/// why the pane fails. Claude Code can take the mode it starts in from
+/// `permissions.defaultMode` (<https://code.claude.com/docs/en/permission-modes.md>, "Which mode
+/// a session starts in"). A session that ended in Manual resumes in the `defaultMode` of a
+/// settings file that takes effect (<https://code.claude.com/docs/en/sessions.md>, "Permission
+/// mode on resume"). So a file that is passed again could turn the bypass on, or undo a Shift+Tab
+/// to Manual (#1691). The docs name `--settings` for the bypass, but not for a session that ended
+/// in Manual. JSON that is not an object sets no mode. A file that cannot be read or is no JSON
+/// could set any mode.
+fn check_settings(path: &Path) -> Result<(), String> {
+    let read = || -> Result<Value, String> {
+        // `read_small` refuses a link, so it gets the file the link leads to
+        let file = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let body = crate::board::read_small(&file, SETTINGS_MAX)?;
+        serde_json::from_str(&body).map_err(|e| format!("not JSON: {e}"))
+    };
+    let settings = read().map_err(|why| format!("cannot tell which mode it sets: {why}"))?;
+    let mode = settings.get("permissions").and_then(|p| p.get("defaultMode"));
+    match mode.map(Value::as_str) {
+        None | Some(Some("default" | "manual")) => Ok(()),
+        Some(Some(super::BYPASS)) => Err("it turns on bypassPermissions".into()),
+        Some(Some(mode)) => Err(format!("it sets defaultMode to {mode:?}")),
+        Some(None) => Err("its defaultMode is no mode name".into()),
+    }
+}
+
 /// A session id's first 8 characters, as the board shows one.
 fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
-/// What a pane runs, for its line: `shell`, `claude <id8> (<account>)`, the ssh argv.
+/// `s` on a line: each control character and each character that reorders text is escaped, as
+/// `{:?}` escapes it, so the line stays one. [`crate::pick::clean`] would drop them.
+fn escaped(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if c.is_control() || crate::pick::is_bidi(c) {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// One word of a Claude pane's flags on a line. It is quoted and escaped as `{:?}` does when it
+/// is empty, or holds a space or a character that `{:?}` escapes, so it is always one word there.
+fn flag_word(s: &str) -> String {
+    let quoted = format!("{s:?}");
+    if s.is_empty() || s.contains(' ') || quoted[1..quoted.len() - 1] != *s {
+        quoted
+    } else {
+        s.to_string()
+    }
+}
+
+/// What a pane runs, for its line: `shell`, `claude <id8> (<account>)` then the flags it passes
+/// again ([`flag_word`]), the ssh argv.
 fn what(run: &Run) -> String {
     match run {
         Run::Shell => "shell".into(),
-        Run::Claude { id: None, .. } => "claude".into(),
-        Run::Claude {
-            id: Some(id),
-            config: None,
-            ..
-        } => format!("claude {}", short(id)),
-        Run::Claude {
-            id: Some(id),
-            config: Some(c),
-            ..
-        } => {
-            format!("claude {} ({})", short(id), if c.is_empty() { "default" } else { c })
+        Run::Claude { id, config, flags, .. } => {
+            let mut s = match (id, config) {
+                (None, _) => "claude".to_string(),
+                (Some(id), None) => format!("claude {}", short(id)),
+                (Some(id), Some(c)) => format!("claude {} ({})", short(id), if c.is_empty() { "default" } else { c }),
+            };
+            for a in flags.iter().flatten() {
+                s.push(' ');
+                s.push_str(&flag_word(a));
+            }
+            s
         }
         Run::Ssh(Some(argv)) if !argv.is_empty() => argv.join(" "),
         Run::Ssh(_) => "ssh".into(),
+    }
+}
+
+/// What the resume of a Claude pane goes without, for its line: the save's notes on what it
+/// left out.
+fn without(run: &Run) -> String {
+    match run {
+        Run::Claude { left_out, .. } if !left_out.is_empty() => {
+            format!(", without {}", escaped(&left_out.join(" and ")))
+        }
+        _ => String::new(),
     }
 }
 
@@ -457,8 +562,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                 command[k] = c;
                 made.push(k);
             }
-            // only the claude program is refused here, so every Claude pane fails alike and no
-            // progress line is printed: the total stays as it is
+            // only the claude program is refused here, as the plan failed a pane with no flags
+            // to pass: every Claude pane fails alike and no progress line is printed, so the
+            // total stays as it is
             Err(why) => pane.fate = PaneFate::Fail(why),
         }
     }
@@ -565,8 +671,10 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
 }
 
 /// What a pane the restore makes runs: the resume of its conversation under its account, as
-/// `accounts start` runs claude (`""` is Claude Code's default), or its ssh argv, each with
-/// `exec`; nothing for a shell, or one standing in for a conversation that runs already.
+/// `accounts start` runs claude (`""` is Claude Code's default), with the flags to pass again,
+/// or its ssh argv, each with `exec`; nothing for a shell, or one standing in for a conversation
+/// that runs already. `Err` for a claude program `env` cannot run, and for flags that cannot be
+/// passed, never a command without them.
 fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, String> {
     Ok(match (&p.fate, &p.run) {
         (
@@ -574,11 +682,13 @@ fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, Stri
             Run::Claude {
                 id: Some(id),
                 config: Some(config),
+                flags,
                 ..
             },
         ) => {
-            let dir = Some(config.as_str()).filter(|c| !c.is_empty());
-            crate::resume::command(id, &crate::data::accounts::run_under(dir, &w.claude())?)
+            let account = Some(config.as_str()).filter(|c| !c.is_empty());
+            let run = crate::data::accounts::run_under(account, &w.claude())?;
+            crate::resume::command(id, &run, flags.as_ref().map_err(String::clone)?)
         }
         (PaneFate::Restore { .. }, Run::Ssh(Some(argv))) => Some(format!(
             "exec {}",
@@ -606,7 +716,9 @@ pub(super) fn plan_lines(p: &Plan) -> String {
     lines(p, false)
 }
 
-/// The plan's lines, or a restore's once `done`, in the past tense with its notes.
+/// The plan's lines, or a restore's once `done`, in the past tense with its notes. The ssh argv,
+/// and the account, folder and session names, are not escaped, so a newline in one splits its
+/// line.
 fn lines(p: &Plan, done: bool) -> String {
     let word = |plan: &'static str, past: &'static str| if done { past } else { plan };
     let (mut out, mut notes) = (String::new(), String::new());
@@ -622,7 +734,8 @@ fn lines(p: &Plan, done: bool) -> String {
                     let held = role_held_by
                         .as_ref()
                         .map_or(String::new(), |by| format!(", role {:?} held by {by}, left off", pane.role));
-                    format!("{}: {} in {folder}{held}", word("restore", "restored"), what(&pane.run))
+                    let without = without(&pane.run);
+                    format!("{}: {} in {folder}{without}{held}", word("restore", "restored"), what(&pane.run))
                 }
                 PaneFate::Running(at) => {
                     (there, made) = (there + 1, made + 1);
@@ -634,7 +747,7 @@ fn lines(p: &Plan, done: bool) -> String {
                 }
                 PaneFate::Fail(why) => {
                     fail += 1;
-                    format!("{}: {why} ({})", word("fail", "failed"), what(&pane.run))
+                    format!("{}: {} ({})", word("fail", "failed"), escaped(why), what(&pane.run))
                 }
                 PaneFate::There { missing } => {
                     there += 1;
@@ -787,16 +900,27 @@ fn saved_window(session: &str, w: &Value) -> Result<SavedWindow, String> {
 /// A saved pane, its fate a restore until [`plan`] checks it.
 fn saved_pane(p: &Value) -> Option<PanePlan> {
     let text = |v: &Value| v.as_str().map(String::from);
+    let list = |v: &Value| -> Option<Vec<String>> { v.as_array()?.iter().map(text).collect() };
     let run = match &p["run"] {
         Value::Null => Run::Shell,
-        r if r.get("claude").is_some() => Run::Claude {
-            id: text(&r["claude"]["session"]),
-            config: text(&r["claude"]["config"]),
-            dir: text(&r["claude"]["dir"]),
-        },
+        r if r.get("claude").is_some() => {
+            let c = &r["claude"];
+            Run::Claude {
+                id: text(&c["session"]),
+                config: text(&c["config"]),
+                dir: text(&c["dir"]),
+                // both are there, and exactly one is not `null`
+                flags: match (c.get("args")?, c.get("args_fault")?) {
+                    (args, Value::Null) => Ok(list(args)?),
+                    (Value::Null, Value::String(why)) => Err(why.clone()),
+                    _ => return None,
+                },
+                left_out: list(&c["left_out"])?,
+            }
+        }
         r if r.get("ssh").is_some() => Run::Ssh(match &r["ssh"]["argv"] {
             Value::Null => None,
-            a => Some(a.as_array()?.iter().map(text).collect::<Option<Vec<_>>>()?),
+            argv => Some(list(argv)?),
         }),
         _ => return None,
     };
@@ -968,7 +1092,23 @@ mod tests {
     }
 
     fn claude_run(id: Option<&str>, config: Option<&str>, dir: Option<&str>) -> Value {
-        json!({ "claude": { "session": id, "config": config, "dir": dir } })
+        json!({ "claude": {
+            "session": id, "config": config, "dir": dir, "args": [], "args_fault": null, "left_out": []
+        } })
+    }
+
+    /// `run` with the flags a restore passes again and the save's notes on what it left out.
+    fn with_flags(mut run: Value, args: Value, left_out: Value) -> Value {
+        run["claude"]["args"] = args;
+        run["claude"]["left_out"] = left_out;
+        run
+    }
+
+    /// `run` with no flags, for the reason `why`.
+    fn with_fault(mut run: Value, why: &str) -> Value {
+        run["claude"]["args"] = Value::Null;
+        run["claude"]["args_fault"] = json!(why);
+        run
     }
 
     fn one_window(panes: Vec<Value>) -> Value {
@@ -993,13 +1133,15 @@ mod tests {
             },
         ]);
         *w.running.borrow_mut() = vec![(ID2.into(), "%7".into())];
+        let api = claude_run(Some(ID), Some(&acct), Some(&b));
+        let api = with_flags(api, json!(["--add-dir", a]), json!(["bypassPermissions"]));
         put(
             &w,
             json!([
                 { "name": "s", "windows": [
                     { "index": 0, "name": "w0", "auto_name": true, "layout": "lay", "panes": [
                         pane_json(0, Some(&a), "", Value::Null),
-                        pane_json(1, Some(&b), "api", claude_run(Some(ID), Some(&acct), Some(&b))) ] },
+                        pane_json(1, Some(&b), "api", api) ] },
                     { "index": 2, "name": "w2", "auto_name": true, "layout": "lay", "panes": [
                         pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct), Some(&b))) ] },
                     { "index": 4, "name": "w4", "auto_name": true, "layout": "lay", "panes": [
@@ -1015,7 +1157,7 @@ mod tests {
         );
         let want = format!(
             "s:0.0  restore: shell in {a}\n\
-             s:0.1  restore: claude 0b5e7c1a ({acct}) in {b}, role \"api\" held by t:0.0, left off\n\
+             s:0.1  restore: claude 0b5e7c1a ({acct}) --add-dir {a} in {b}, without bypassPermissions, role \"api\" held by t:0.0, left off\n\
              s:2.0  already running in %7: claude 1c2d3e4f, a shell in {b}\n\
              s:4.0  fail: folder gone: {r}/c (ssh -p 2222 u@h)\n\
              u:1.0  already there\n\
@@ -1237,6 +1379,10 @@ mod tests {
     fn a_save_of_the_wrong_shape_is_refused() {
         let pane = |run: Value| json!({ "index": 0, "cwd": "/a", "role": "", "run": run });
         let window = |panes: Value| json!({ "index": 0, "name": "w", "auto_name": true, "layout": "l", "panes": panes });
+        let running = |run: Value| save(json!([{ "name": "s", "windows": [window(json!([pane(run)]))] }]));
+        let claude = |args: Value, fault: Value, left_out: Value| {
+            running(json!({ "claude": { "args": args, "args_fault": fault, "left_out": left_out } }))
+        };
         let not_a_window = Err("a window of session s in the save is not a saved window".to_string());
         let rows: Vec<(Value, Result<(), String>)> = vec![
             (
@@ -1259,8 +1405,20 @@ mod tests {
             ),
             (
                 save(json!([{ "name": "s", "windows": [window(json!([pane(json!({ "ssh": { "argv": [1] } }))]))] }])),
-                not_a_window,
+                not_a_window.clone(),
             ),
+            // flags or notes that are no lists of words are not read as none
+            (claude(json!([1]), Value::Null, json!([])), not_a_window.clone()),
+            (claude(json!([]), Value::Null, Value::Null), not_a_window.clone()),
+            // the flags, or why there are none: not both, neither, or a reason that is no text
+            (claude(json!([]), json!("why"), json!([])), not_a_window.clone()),
+            (claude(Value::Null, Value::Null, json!([])), not_a_window.clone()),
+            (claude(Value::Null, json!(1), json!([])), not_a_window.clone()),
+            // and neither key may be missing
+            (running(json!({ "claude": { "args": [], "left_out": [] } })), not_a_window.clone()),
+            (running(json!({ "claude": { "args_fault": "why", "left_out": [] } })), not_a_window),
+            (claude(json!([]), Value::Null, json!([])), Ok(())),
+            (claude(Value::Null, json!("why"), json!([])), Ok(())),
             (
                 save(json!([{ "name": "s", "windows": [window(json!([pane(Value::Null)]))] }])),
                 Ok(()),
@@ -1954,7 +2112,7 @@ mod tests {
         );
         *w.panes.borrow_mut() = Some(vec![LayoutPane {
             session_id: ID.into(),
-            runs: Runs::Claude,
+            runs: Runs::Claude(None),
             ..live("s", 0, "w0", true)
         }]);
         let lines = go(&w, &["plan", "latest"]).unwrap();
@@ -2122,5 +2280,292 @@ mod tests {
         let want = [("new-session", &b), ("new-session", &a)];
         assert_eq!(made_in(&w), want.map(|(cmd, dir)| (cmd.to_string(), dir.clone())));
         assert_eq!(code, 3);
+    }
+
+    /// #1691: a Claude pane's line names the flags a restore passes again, after its account, on
+    /// a line that restores it and on one that fails. Each is one word there: quoted when it
+    /// holds a space or is empty.
+    #[test]
+    fn a_claude_line_names_the_flags_it_passes_again() {
+        let (t, w, r) = rig("passflags", &[ID]);
+        std::fs::create_dir(t.0.join("a b")).unwrap();
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let args = json!(["--add-dir", format!("{r}/a b"), "--tools", "", "--fallback-model", "sonnet"]);
+        let words = format!("--add-dir \"{r}/a b\" --tools \"\" --fallback-model sonnet");
+        let run = |config: Option<&str>| with_flags(claude_run(Some(ID), config, Some(&b)), args.clone(), json!([]));
+        let line = first_line(&w, pane_json(0, Some(&b), "", run(Some(acct.as_str()))));
+        assert_eq!(line, format!("s:0.0  restore: claude 0b5e7c1a ({acct}) {words} in {b}"));
+        let line = first_line(&w, pane_json(0, Some(&b), "", run(None)));
+        assert_eq!(line, format!("s:0.0  fail: account unknown (claude 0b5e7c1a {words})"));
+    }
+
+    /// #1691: a Claude pane's line names what the save left out of its launch, which the restore
+    /// does not pass: an inline JSON value, a bypass of the permissions.
+    #[test]
+    fn a_claude_line_names_what_the_save_left_out() {
+        let (_t, w, r) = rig("leftnotes", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let notes = json!(["--mcp-config: inline JSON", "bypassPermissions"]);
+        let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), json!([]), notes);
+        let line = first_line(&w, pane_json(0, Some(&b), "", run));
+        assert_eq!(
+            line,
+            format!("s:0.0  restore: claude 0b5e7c1a ({acct}) in {b}, without --mcp-config: inline JSON and bypassPermissions")
+        );
+    }
+
+    /// #1691: the restore passes the saved flags to the resumed Claude, each one quoted word, the
+    /// empty one that turns its tools off included.
+    #[test]
+    fn a_restore_passes_the_saved_flags_again() {
+        let (t, w, r) = rig("flagsagain", &[ID]);
+        std::fs::create_dir(t.0.join("a b")).unwrap();
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let args = json!(["--add-dir", format!("{r}/a b"), "--tools", ""]);
+        let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), args, json!([]));
+        put(&w, one_window(vec![pane_json(0, Some(&b), "", run)]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let flags = format!("'--add-dir' '{r}/a b' '--tools' ''");
+        assert_eq!(
+            writes(&w)[0].last().map(String::as_str),
+            Some(format!("exec env 'CLAUDE_CONFIG_DIR={acct}' 'claude' {flags} --resume '{ID}'").as_str())
+        );
+        let line = format!("s:0.0  restored: claude 0b5e7c1a ({acct}) --add-dir \"{r}/a b\" --tools \"\" in {b}\n");
+        assert!(report.starts_with(&line), "{report}");
+    }
+
+    /// The plan's first line for a pane that resumes [`ID`] under `acct` in `b`, with the saved
+    /// flags `args`, cut before what the pane runs.
+    fn flags_line(w: &Fake, r: &str, args: &Value) -> String {
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), args.clone(), json!([]));
+        let line = first_line(w, pane_json(0, Some(&b), "", run));
+        line.split("claude 0b5e7c1a").next().unwrap_or_default().to_string()
+    }
+
+    /// #1691: a pane whose save has a reason in place of its flags fails with that reason, and no
+    /// Claude is started without them. It started nothing, so a later pane of the same
+    /// conversation does.
+    #[test]
+    fn a_pane_whose_flags_were_not_kept_fails_with_the_saved_reason() {
+        let (_t, w, r) = rig("faultflags", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let run = || claude_run(Some(ID), Some(&acct), Some(&b));
+        let fault = || pane_json(0, Some(&b), "", with_fault(run(), "its flags could not be read"));
+        let why = format!("its flags could not be read (claude 0b5e7c1a ({acct}))");
+        assert_eq!(first_line(&w, fault()), format!("s:0.0  fail: {why}"));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(report.starts_with(&format!("s:0.0  failed: {why}\n")), "{report}");
+        assert_eq!((writes(&w), code), (Vec::new(), 4));
+        // no command is made without the flags, whatever the plan said
+        let pane = saved_pane(&fault()).unwrap();
+        assert_eq!(command_of(&w, &pane), Err("its flags could not be read".into()));
+        put(&w, one_window(vec![fault(), pane_json(1, Some(&b), "", run())]));
+        let lines = go(&w, &["plan", "latest"]).unwrap();
+        let second = format!("\ns:0.1  restore: claude 0b5e7c1a ({acct}) in {b}\n");
+        assert!(lines.contains(&second), "{lines}");
+    }
+
+    /// #1691: a save edited by hand adds no option, bypass or prompt to what Claude is started
+    /// with: flags that a save would not keep just so fail their pane.
+    #[test]
+    fn flags_a_save_would_not_keep_just_so_fail_their_pane() {
+        let (_t, w, r) = rig("edited", &[ID]);
+        let a = format!("{r}/a");
+        let rows = [
+            json!(["--dangerously-skip-permissions"]),
+            json!(["--add-dir", a, "--permission-mode", "bypassPermissions"]),
+            json!(["--allow-dangerously-skip-permissions"]),
+            json!(["fix the login bug"]),
+            json!(["--add-dir", a, "fix the login bug"]),
+            json!(["--tools", "Edit", "fix the login bug"]),
+            json!(["--model", "opus"]),
+            json!(["--add-dir", a, "--resume"]),
+            json!(["--add-dir", a, "-p"]),
+            json!(["--effort", "high"]),
+            json!(["--add-dir", a, "--debug=x"]),
+            json!(["--add-dir", a, "--verbose"]),
+            json!(["--restricted"]),
+            json!(["--add-dir", a, "--new-in-2027"]),
+            json!(["--add-dir", a, "- fix the login bug"]),
+            json!(["--add-dir", a, "--", "fix the login bug"]),
+            json!(["--mcp-config", "{}"]),
+            json!(["--settings", "{}"]),
+            json!(["--strict-mcp-config"]),
+            json!(["--add-dir", "a"]),
+            json!(["--add-dir"]),
+        ];
+        for args in rows {
+            let want = "s:0.0  fail: its saved flags are not ones a save keeps (";
+            assert_eq!(flags_line(&w, &r, &args), want, "{args}");
+        }
+        assert_eq!(flags_line(&w, &r, &json!(["--add-dir", a])), "s:0.0  restore: ");
+    }
+
+    /// #1691: each path that a flag was given, a later one too, must be there: a folder for
+    /// `--add-dir`, a file for `--mcp-config` and `--settings`, anything for `--plugin-dir`.
+    /// The reason names the flag and the path.
+    #[test]
+    fn a_flag_whose_path_is_gone_fails_its_pane() {
+        let (t, w, r) = rig("gonepath", &[ID]);
+        let (dir, file, gone) = (format!("{r}/a"), format!("{r}/f.json"), format!("{r}/gone"));
+        std::fs::write(t.0.join("f.json"), "{}").unwrap();
+        let rows = [
+            (json!(["--add-dir", gone]), format!("--add-dir {gone}: no folder there")),
+            (json!(["--add-dir", file]), format!("--add-dir {file}: no folder there")),
+            (json!(["--add-dir", dir, gone]), format!("--add-dir {gone}: no folder there")),
+            (json!([format!("--add-dir={gone}")]), format!("--add-dir {gone}: no folder there")),
+            (json!(["--mcp-config", gone]), format!("--mcp-config {gone}: no file there")),
+            (json!(["--mcp-config", dir]), format!("--mcp-config {dir}: no file there")),
+            (json!(["--mcp-config", file, gone]), format!("--mcp-config {gone}: no file there")),
+            (json!(["--settings", gone]), format!("--settings {gone}: no file there")),
+            (json!(["--settings", dir]), format!("--settings {dir}: no file there")),
+            (json!(["--plugin-dir", gone]), format!("--plugin-dir {gone}: nothing there")),
+        ];
+        for (args, why) in rows {
+            assert_eq!(flags_line(&w, &r, &args), format!("s:0.0  fail: {why} ("), "{args}");
+        }
+        for args in [
+            json!(["--add-dir", dir, dir, "--mcp-config", file, file, "--settings", file]),
+            json!(["--plugin-dir", dir, "--plugin-dir", file]),
+        ] {
+            assert_eq!(flags_line(&w, &r, &args), "s:0.0  restore: ", "{args}");
+        }
+    }
+
+    /// #1691: a `--settings` file that turns on bypassPermissions fails its pane, as the restore
+    /// passes no bypass again, and so does one that cannot be read as JSON, or is over 2 MiB: it
+    /// could turn it on. A link counts as the file it leads to.
+    #[test]
+    fn a_settings_file_that_could_turn_on_the_bypass_fails_its_pane() {
+        let (t, w, r) = rig("settings", &[ID]);
+        let path = |name: &str| format!("{r}/{name}");
+        let line = |args: Value| flags_line(&w, &r, &args);
+        let on = r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#;
+        let off = r#"{"permissions":{"defaultMode":"default","deny":["Bash"]}}"#;
+        let sized = |len: usize| format!("{{}}{}", " ".repeat(len - 2)).into_bytes();
+        let files: [(&str, Vec<u8>); 6] = [
+            ("on", on.into()),
+            ("off", off.into()),
+            ("text", "bypass".into()),
+            ("bytes", vec![b'"', 0xff, b'"']),
+            ("most", sized(2 << 20)),
+            ("over", sized((2 << 20) + 1)),
+        ];
+        for (name, body) in files {
+            std::fs::write(t.0.join(name), body).unwrap();
+        }
+        for (link, to) in [("to-on", "on"), ("to-off", "off"), ("to-none", "none")] {
+            std::os::unix::fs::symlink(t.0.join(to), t.0.join(link)).unwrap();
+        }
+        for name in ["off", "most", "to-off"] {
+            assert_eq!(line(json!(["--settings", path(name)])), "s:0.0  restore: ", "{name}");
+        }
+        for name in ["on", "to-on"] {
+            let at = path(name);
+            let want = format!("s:0.0  fail: --settings {at}: it turns on bypassPermissions (");
+            assert_eq!(line(json!(["--settings", at])), want);
+            assert_eq!(line(json!([format!("--settings={}", path("off")), "--settings", at])), want);
+        }
+        for (name, why) in [("text", "not JSON: "), ("bytes", ""), ("over", "not a small regular file (")] {
+            let at = path(name);
+            let want = format!("s:0.0  fail: --settings {at}: cannot tell which mode it sets: {why}");
+            let got = line(json!(["--settings", at]));
+            assert!(got.starts_with(&want), "{got}");
+        }
+        let at = path("to-none");
+        let want = format!("s:0.0  fail: --settings {at}: no file there (");
+        assert_eq!(line(json!(["--settings", at])), want);
+    }
+
+    /// #1691: a `--settings` file that sets a permission mode other than `default` or `manual`
+    /// fails its pane, and the reason names the mode. A `defaultMode` that is no string fails it
+    /// too. A file that sets none passes, as does JSON that is not an object.
+    #[test]
+    fn a_settings_file_that_sets_another_mode_fails_its_pane() {
+        let (t, w, r) = rig("modes", &[ID]);
+        let at = format!("{r}/s.json");
+        let line = |body: &str| {
+            std::fs::write(t.0.join("s.json"), body).unwrap();
+            flags_line(&w, &r, &json!(["--settings", at]))
+        };
+        let with = |mode: Value| line(&json!({ "permissions": { "defaultMode": mode } }).to_string());
+        let fail = |why: &str| format!("s:0.0  fail: --settings {at}: {why} (");
+        for mode in ["default", "manual"] {
+            assert_eq!(with(json!(mode)), "s:0.0  restore: ", "{mode}");
+        }
+        for body in [
+            "{}",
+            r#"{"permissions":{"deny":["Bash"]}}"#,
+            r#"{"permissions":"plan"}"#,
+            r#"{"defaultMode":"plan"}"#,
+            r#"["permissions"]"#,
+            r#""bypassPermissions""#,
+            "null",
+            "1",
+        ] {
+            assert_eq!(line(body), "s:0.0  restore: ", "{body}");
+        }
+        for mode in ["plan", "acceptEdits", "auto", "dontAsk", "Default", "", "no such mode"] {
+            assert_eq!(with(json!(mode)), fail(&format!("it sets defaultMode to \"{mode}\"")));
+        }
+        assert_eq!(with(json!("bypassPermissions")), fail("it turns on bypassPermissions"));
+        for mode in [Value::Null, json!(1), json!(true), json!(["manual"]), json!({})] {
+            assert_eq!(with(mode.clone()), fail("its defaultMode is no mode name"), "{mode}");
+        }
+    }
+
+    /// #1691: a shell standing in for a conversation that runs, and a window that is there, use
+    /// none of the saved flags, so neither a gone path nor a saved reason fails them.
+    #[test]
+    fn a_pane_that_resumes_nothing_checks_no_flags() {
+        let (_t, w, r) = rig("runflags", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        let run = || claude_run(Some(ID), Some(&acct), Some(&b));
+        let gone = json!(["--add-dir", format!("{r}/gone")]);
+        let runs = [with_flags(run(), gone, json!([])), with_fault(run(), "why")];
+        *w.running.borrow_mut() = vec![(ID.into(), "%7".into())];
+        for run in &runs {
+            let line = first_line(&w, pane_json(0, Some(&a), "", run.clone()));
+            assert_eq!(line, format!("s:0.0  already running in %7: claude 0b5e7c1a, a shell in {a}"));
+        }
+        w.running.borrow_mut().clear();
+        *w.panes.borrow_mut() = Some(vec![live("s", 0, "w0", true)]);
+        for run in runs {
+            let line = first_line(&w, pane_json(0, Some(&a), "", run));
+            assert_eq!(line, "s:0.0  already there, no claude 0b5e7c1a in it");
+        }
+    }
+
+    /// #1691: a newline in a saved flag, note or reason is shown escaped, once, and so is a
+    /// character that reorders text: one pane stays one line in the plan, the report and
+    /// `last-restore.txt`.
+    #[test]
+    fn a_newline_in_a_flag_a_note_or_a_reason_stays_on_its_line() {
+        let (t, w, r) = rig("newline", &[ID, ID2, ID3]);
+        std::fs::create_dir(t.0.join("n\nl")).unwrap();
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let run = |id: &str| claude_run(Some(id), Some(&acct), Some(&b));
+        let there = with_flags(run(ID), json!(["--add-dir", format!("{r}/n\nl")]), json!(["x\ny"]));
+        let fault = with_fault(run(ID2), "--add-dir ../x\ny\u{202e}z: not an absolute path");
+        let gone = with_flags(run(ID3), json!(["--add-dir", format!("{r}/g\ny")]), json!([]));
+        let pane = |k: u32, run: Value| pane_json(k, Some(&b), "", run);
+        put(&w, one_window(vec![pane(0, there), pane(1, fault), pane(2, gone)]));
+        let text = |restore: &str, fail: &str| {
+            format!(
+                "s:0.0  {restore}: claude 0b5e7c1a ({acct}) --add-dir \"{r}/n\\nl\" in {b}, without x\\ny\n\
+                 s:0.1  {fail}: --add-dir ../x\\ny\\u{{202e}}z: not an absolute path (claude 1c2d3e4f ({acct}))\n\
+                 s:0.2  {fail}: --add-dir {r}/g\\ny: no folder there (claude 2d3e4f50 ({acct}) --add-dir \"{r}/g\\ny\")\n\
+                 s:0    layout from the save, 1 of 3 panes\n\
+                 {restore} 1 of 3 panes, 0 already there or running, 2 {fail}\n"
+            )
+        };
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(text("restore", "fail")));
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert_eq!(report, text("restored", "failed"));
+        assert_eq!(
+            std::fs::read_to_string(w.dir().join("last-restore.txt")).unwrap(),
+            format!("restore of 1795951160000-manual.json\n{report}")
+        );
     }
 }
