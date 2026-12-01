@@ -94,24 +94,21 @@ impl Events {
     }
 
     fn event(&mut self, e: Value) {
-        let content = |e: &Value| e["message"]["content"].as_array().cloned().unwrap_or_default();
-        match e["type"].as_str() {
-            Some("assistant") => {
-                let uses = content(&e).into_iter().filter(|u| u["type"] == "tool_use");
-                self.calls.extend(uses.map(|u| ToolCall {
-                    id: u["id"].clone(),
-                    name: u["name"].clone(),
-                    input: u["input"].clone(),
-                }));
-            }
-            Some("user") => {
-                let refused = content(&e)
-                    .into_iter()
-                    .filter(|r| r["type"] == "tool_result" && r["is_error"] == true);
-                self.refused.extend(refused.map(|r| r["tool_use_id"].clone()));
-            }
-            Some("result") => self.result = Some(e),
-            _ => {}
+        if e["type"] == "result" {
+            self.result = Some(e);
+            return;
+        }
+        let content = e["message"]["content"].as_array().into_iter().flatten();
+        if e["type"] == "assistant" {
+            let uses = content.filter(|u| u["type"] == "tool_use");
+            self.calls.extend(uses.map(|u| ToolCall {
+                id: u["id"].clone(),
+                name: u["name"].clone(),
+                input: u["input"].clone(),
+            }));
+        } else if e["type"] == "user" {
+            let refused = content.filter(|r| r["type"] == "tool_result" && r["is_error"] == true);
+            self.refused.extend(refused.map(|r| r["tool_use_id"].clone()));
         }
     }
 

@@ -5543,8 +5543,8 @@ mod tests {
         let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"<prompt>x</prompt>",
             "total_cost_usd":0.02,"usage":{"input_tokens":3,"cache_read_input_tokens":4,"output_tokens":5}}"#;
         let lines = [
-            fake::tool_use("a", "Read", json!({"file_path": "/r/CHANGELOG.md"})),
-            fake::tool_use("b", "Grep", json!({"pattern": "#87", "path": "/r"})),
+            fake::tool_use("a", "Read", serde_json::json!({"file_path": "/r/CHANGELOG.md"})),
+            fake::tool_use("b", "Grep", serde_json::json!({"pattern": "#87", "path": "/r"})),
             result.replace('\n', ""),
         ];
         let mut e = Events::default();
