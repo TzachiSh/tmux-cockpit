@@ -96,11 +96,12 @@ line.
 
 For a tmux.conf that still loads tmux-resurrect or tmux-continuum, `tm -r` warns first. While
 the server has `@continuum-restore on`, it says so: continuum restores tmux-resurrect's save as
-a server starts, and the restore then finds those windows already there.
-`@continuum-restore off` stops it. While tmux-resurrect is loaded without that (it sets some
-`@resurrect-*` options on itself), `tm -r` says that its own restore would make these windows a
-second time. `install.sh --check` warns of the same on its `resurrect` row, whose fix removes
-both plugins from tmux.conf: cockpit saves and restores the layout itself (#1691).
+a server starts, and the restore then finds those windows already there. While tmux-resurrect
+is loaded without that (it sets some `@resurrect-*` options on itself), `tm -r` says that its
+own restore would make these windows a second time. Either warning ends with the fix that
+`install.sh --check`'s `resurrect` row gives too, held once in `scripts/lib/resurrect.sh`:
+remove both plugins' `@plugin` lines and their options from tmux.conf, as cockpit saves and
+restores the layout itself (#1691).
 
 With no tmux server, `tm` starts one with a placeholder session, `_restore<pid>`, and removes it
 once the restore is done, or when `tm` ends first. That start sets the server's environment,
