@@ -495,13 +495,17 @@ fn a_repo_the_read_check_refuses_cannot_be_asked_about() {
     assert_eq!(why.strip_prefix(shown.as_str()), Some("holds a glob character; refused"), "{why}");
 }
 
-/// A name with a control or bidi character would go out cleaned, naming no file.
+/// A name with a control, bidi, line separator or paragraph separator character would go out
+/// cleaned, naming no file.
 #[test]
-fn a_file_name_with_a_bidi_mark_is_refused() {
+fn a_file_name_with_a_bidi_mark_or_a_separator_is_refused() {
     let (d, _) = repo("bidiname", &lines(3));
-    let f = d.file("src/a\u{202e}b.rs", &lines(3));
-    let why = ask::load(&f, 1, 1).unwrap_err();
-    assert!(why.contains("control or bidi character"), "{why}");
+    for c in ['\u{202e}', '\u{2028}', '\u{2029}'] {
+        let f = d.file(&format!("src/a{c}b.rs"), &lines(3));
+        let why = ask::load(&f, 1, 1).unwrap_err();
+        let says = "control, bidi, line separator or paragraph separator character";
+        assert!(why.contains(says), "{c:?}: {why}");
+    }
 }
 
 /// Redaction runs on each line before any cut: a key straddling the cut never

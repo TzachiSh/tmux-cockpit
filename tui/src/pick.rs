@@ -87,13 +87,22 @@ pub(crate) fn is_bidi(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
-/// Untrusted text made safe to draw: a tab is a space; every other control
-/// character (ESC, BEL, the C1 range) and every bidi control is dropped.
+/// A character that can break a line or reorder what it shows: a control character (ESC, BEL,
+/// the C1 range), a line or paragraph separator (U+2028, U+2029: Unicode's Zl and Zp, the whole
+/// of both) or a bidi character ([`is_bidi`]). [`clean`], `restore::escaped` and
+/// `action::sanitize` share this rule.
+pub(crate) fn breaks_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || is_bidi(c)
+}
+
+/// Untrusted text made safe to draw on one line: a tab is a space, and any other character
+/// [`breaks_line`] names is dropped. A check that a text holds none compares it with this.
+/// `restore::escaped` shows such a character instead, where the reader must see what is there.
 pub fn clean(s: &str) -> String {
     s.chars()
         .filter_map(|c| match c {
             '\t' => Some(' '),
-            c if c.is_control() || is_bidi(c) => None,
+            c if breaks_line(c) => None,
             c => Some(c),
         })
         .collect()

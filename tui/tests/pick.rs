@@ -579,6 +579,15 @@ fn bidi_controls_are_dropped_so_a_name_cannot_lie() {
     assert_eq!(r[0].text, "evilgpj.sh");
 }
 
+/// #1850: text tools split a line at U+2028 and U+2029, so a row holding one could show as two.
+/// The key is still the exact bytes.
+#[test]
+fn line_and_paragraph_separators_are_dropped_so_a_line_stays_one() {
+    assert_eq!(pick::clean("a\u{2028}b\u{2029}c"), "abc");
+    let r = pick::parse_rows("k\u{2028}\tev\u{2028}i\u{2029}l\n".as_bytes());
+    assert_eq!((r[0].key.as_slice(), r[0].text.as_str()), ("k\u{2028}".as_bytes(), "evil"));
+}
+
 // ---------------------------------------------------------------- the key is bytes
 
 #[test]

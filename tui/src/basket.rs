@@ -33,19 +33,19 @@ pub fn body(refs: &[Ref]) -> Result<String, String> {
 }
 
 /// A line or paragraph separator (U+2028, U+2029: Unicode's Zl and Zp, the
-/// whole of both) in a name: cockpit-panel's strip keeps it, and inside an
-/// `@"…"` mention it reads as a line break, so a crafted name could forge a
-/// line of its own (review-534). Such a name never goes in the basket.
-fn breaks_lines(r: &Ref) -> bool {
+/// whole of both) in a name: [`refs::render`] drops it, so the ref's line would
+/// name another file. Kept, it would read as a line break inside an `@"…"`
+/// mention (review-534). Such a name never goes in the basket.
+fn has_separator(r: &Ref) -> bool {
     r.path().to_string_lossy().contains(['\u{2028}', '\u{2029}'])
 }
 
 /// The refs the option's text holds, each once; a file gone since is dropped,
-/// and so is a name [`breaks_lines`] refuses.
+/// and so is a name [`has_separator`] refuses.
 pub fn from_body(text: &str) -> Vec<Ref> {
     let mut out: Vec<Ref> = vec![];
     for r in refs::parse(text, Path::new("/")) {
-        if !out.contains(&r) && !breaks_lines(&r) {
+        if !out.contains(&r) && !has_separator(&r) {
             out.push(r);
         }
     }
@@ -59,7 +59,7 @@ pub fn with_ref(refs: &[Ref], r: Ref) -> Result<(Vec<Ref>, bool), String> {
     if refs.contains(&r) {
         return Ok((refs.to_vec(), false));
     }
-    if breaks_lines(&r) || from_body(&line(&r)) != [r.clone()] {
+    if has_separator(&r) || from_body(&line(&r)) != [r.clone()] {
         return Err("its name cannot be kept as text; not added".into());
     }
     if refs.len() >= MAX_REFS {
