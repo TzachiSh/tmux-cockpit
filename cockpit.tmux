@@ -357,6 +357,9 @@ tmux bind-key b "${SRC_SET[@]}" set-option -pF @cockpit_branch_client '#{client_
 Q_TM=$(shq "$DIR/scripts/tm")
 [ -z "$sk" ] || ckey sessions "$sk" run-shell -b "$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{pane_id}'" \
     || sk=""
+# The saves picker is the menu's l row (#1691 task 5), in a popup tm opens as it does the
+# sessions'. The row replays l in the cockpit table, as the t and o rows do.
+tmux bind-key -T cockpit l run-shell -b "$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{pane_id}' --layouts"
 
 # run-shell sets no $TMUX_PANE, so the pane goes in as an argument (#45).
 [ -z "$jk" ] || ckey jump "$jk" run-shell "$(fesc "$(shq "$DIR/scripts/tmux-jump")") '#{pane_id}' '#{client_name}'" \
@@ -580,6 +583,7 @@ rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
 rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}'\\\"\"")
+rows+=('Layouts…' l 'switch-client -T cockpit ; send-keys -K l')
 rows+=('Detach' d detach-client)
 row 'Reload config'               R "$rlk"
 rows+=('Kill session' Q "confirm-before -p 'kill session ##S? (y/n)' kill-session")
