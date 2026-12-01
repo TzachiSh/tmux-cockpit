@@ -204,7 +204,9 @@ layouts() {
     "$COCKPIT_TUI_BIN" layouts ${state:+--resurrect "$state"} 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
   if tui_stale "$rc" "$PICK_DIR/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi
-  case $rc in 0) ;; 1) exit 0 ;; *) die "cockpit: the saves picker exited $rc · see the lines above" ;; esac
+  # 1 cancelled: tm exits 1 too, so a caller tells a cancel from a restore (the board's L). It
+  # exits 0 only once a restore has attached.
+  case $rc in 0) ;; 1) exit 1 ;; *) die "cockpit: the saves picker exited $rc · see the lines above" ;; esac
   act_line "$PICK_DIR/act" "the saves picker"
   case $verb in
     restore) ;;

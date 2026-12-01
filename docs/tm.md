@@ -65,14 +65,17 @@ then say so and name `make tui`.
 
 **Bare `tm -r`** opens the saves picker, `cockpit-tui layouts` (see [The saves
 picker](tui.md#the-saves-picker) in tui.md). `↵` on a save restores it as `tm -r <save>` does,
-and esc leaves it. The picker needs a terminal: without one, `tm -r` names `tm -r latest` and
-`tm --saves` instead. A `cockpit-tui` that cannot restore, such as 0.8.0, is refused before the
-picker opens, with `make tui`, as `tm -r <save>` is. One that can restore but has no picker is
-named as older than the plugin. `tm` tells the picker what of tmux-resurrect's the server has,
-and the picker warns as `tm -r` does. With no server there is nothing to tell it yet, and the
-restore says so once it has started one. The menu's `Layouts…` row (`prefix + a l`) opens the
-same picker in a popup. There a refusal waits for a key, so its line is not lost as the popup
-closes. A stale binary's line goes to the client's status line, as in the sessions popup.
+and esc leaves it: tm then exits 1, as the picker does, and exits 0 only once a restore has
+attached. The board's `L` reads that to end the board or come back to it. The picker needs a
+terminal: without one, `tm -r` names `tm -r latest` and `tm --saves` instead. A `cockpit-tui`
+that cannot restore, such as 0.8.0, is refused before the picker opens, with `make tui`, as
+`tm -r <save>` is. One that can restore but has no picker is named as older than the plugin.
+`tm` tells the picker what of tmux-resurrect's the server has, and the picker warns as `tm -r`
+does. With no server there is nothing to tell it yet, and the restore says so once it has
+started one. The menu's `Layouts…` row (`prefix + a l`) opens the same picker in a popup, and
+the board's `L` in the board's popup. There a refusal waits for a key, so its line is not lost
+as the popup closes. A stale binary's line goes to the client's status line, as in the sessions
+popup.
 
 `tm -r` prints the restore's report, then attaches to the session the restore names, the save's
 first session that is there (`attach-session` outside tmux, `switch-client` inside). The client

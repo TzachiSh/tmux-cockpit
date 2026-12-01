@@ -128,6 +128,12 @@ while :; do
         panel)
             COCKPIT_PANEL_NOTE="$note" "$DIR/scripts/cockpit-panel" -p "$target"
             ;;
+        # The saves picker (#1691 task 5): tm -r, in the board's popup. tm exits 0 only once a
+        # restore has switched this client to the save's session, which ends the board. A
+        # cancel or a refusal comes back to it; TM_POPUP keeps a refusal on screen until a key.
+        layouts)
+            TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
+            ;;
         deliver)
             say "cockpit: replying from the board is not wired up yet" 2>/dev/null
             exit 0

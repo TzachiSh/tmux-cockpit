@@ -529,6 +529,17 @@ fn dispatch_matches_help(list: bool) {
     assert_eq!(bound, documented, "the dispatch table and the help overlay disagree (list: {list})");
 }
 
+/// `L` opens the layout saves (#1691 task 5) in the list and the tiles alike, with the shift a
+/// terminal may report or none: the whole layout, not the selected agent.
+#[test]
+fn capital_l_is_the_layout_saves_in_both_layouts() {
+    for m in [KeyModifiers::NONE, KeyModifiers::SHIFT] {
+        let l = KeyEvent::new(KeyCode::Char('L'), m);
+        assert!(matches!(board::action(l, true), Some(Act::Layouts)), "list, {m:?}");
+        assert!(matches!(board::action(l, false), Some(Act::Layouts)), "tiles, {m:?}");
+    }
+}
+
 /// One column over the whole board, the glyph legend at the end (D14), for
 /// the layout on screen (D2): the list's by default, the tiles' behind `v`.
 #[test]
