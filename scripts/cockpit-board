@@ -87,8 +87,12 @@ while :; do
     # .expect from the last trip must not stand in for the next action's.
     rm -f -- "$f.expect"
     # The popup closes on exit, so log stderr. CLAUDECODE leaks in from the agent's
-    # environment and must not mark the binary as its child.
-    env -u CLAUDECODE COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" ${glyphs:+"COCKPIT_GLYPHS=$glyphs"} "$BIN" board ${args[@]+"${args[@]}"} 2>>"$LOG" || {
+    # environment and must not mark the binary as its child. A subshell sets the variables
+    # and execs the binary by its path: as env's command, a path holding = is a setting (#1808).
+    (   unset CLAUDECODE
+        export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG"
+        [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+        exec "$BIN" board ${args[@]+"${args[@]}"} 2>>"$LOG" ) || {
         rc=$?
         say "cockpit: the board exited $rc — see $LOG" 2>/dev/null
         exit 0
