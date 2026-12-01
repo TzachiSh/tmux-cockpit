@@ -462,7 +462,10 @@ set*\ @catppuccin_window_current_text\ *)
     # automatic save skips during a restore and before the restore is decided. On a server whose
     # `layout pinned` was refused as it started, that lasts past the first client, until a
     # reload with a client on a session, `tm -r` or the saves picker's restore decides it. A
-    # binary without the verb prints its usage, so the usage is asked first.
+    # binary without the verb prints its usage, so the usage is asked first. The timed saves run
+    # in the default agent-poll: with @cockpit_bg_poll off, or @cockpit_layout_interval off, only
+    # the event saves run, and the row says so. An interval lib/tui.sh's layout_every refuses
+    # runs no timed save, and the row warns with its words.
     if [ ! -x "$COCKPIT_TUI_BIN" ]; then row skip layout-save 'no cockpit-tui'
     elif ! tui_usage_has layout 'cockpit-tui layout last'; then
         row skip layout-save 'cockpit-tui has no layout last' 'make tui'
@@ -471,11 +474,20 @@ set*\ @catppuccin_window_current_text\ *)
             *': no tmux server running') row skip layout-save 'no tmux server' ;;
             *) row warn layout-save "${lsave#cockpit-tui: layout: }" 'tm --save writes a new record or says why' ;;
         esac
-    elif [ -z "$lsave" ]; then row skip layout-save 'no save on this server yet'
     else
+        lrow=ok lfix=''
+        if [ "$(tmux show -gqv @cockpit_bg_poll 2>/dev/null)" = off ]; then
+            lfix='only event saves run: @cockpit_bg_poll is off'
+        elif ! layout_every "$(tmux show -gqv @cockpit_layout_interval 2>/dev/null)"; then
+            lrow=warn lfix=$REPLY
+        elif [ "$REPLY" = off ]; then
+            lfix='only event saves run: @cockpit_layout_interval is off'
+        fi
         case $lsave in
+            '') [ "$lrow" = warn ] || lrow=skip
+                row "$lrow" layout-save 'no save on this server yet' "$lfix" ;;
             *'): failed: '*) row warn layout-save "$lsave" 'tm --save shows why' ;;
-            *) row ok layout-save "$lsave" ;;
+            *) row "$lrow" layout-save "$lsave" "$lfix" ;;
         esac
     fi
 

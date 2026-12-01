@@ -107,7 +107,11 @@ read, such as one 0.8.0 wrote in schema 1. Each automatic save on it skips, and 
 decides it. A record `layout last` cannot read, or a tmux it cannot ask, warns with the
 binary's words: `tm --save` writes a new record or says why.
 It is `skip` with no save on the server yet, with no server, and with a `cockpit-tui` that is
-missing or has no `layout last`.
+missing or has no `layout last`. The timed saves run in the default agent-poll: with
+`@cockpit_bg_poll off`, or `@cockpit_layout_interval off`, only the event saves run, and the row
+adds `only event saves run: @cockpit_bg_poll is off` (or `@cockpit_layout_interval is off`),
+`ok` still. A `@cockpit_layout_interval` that is neither minutes from 1 to 999999 nor `off`
+runs no timed save, and the row warns, naming the value.
 
 `bootstrap.sh` fetches the pinned revdiff into `${XDG_BIN_HOME:-~/.local/bin}`
 when none at the pinned version is on `PATH`, sha256 verified, with no sudo.

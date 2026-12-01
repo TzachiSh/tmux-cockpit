@@ -13,9 +13,9 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-mod restore;
+pub(crate) mod restore;
 
-const USAGE: &str = "usage: cockpit-tui layout save [--auto event]
+const USAGE: &str = "usage: cockpit-tui layout save [--auto event|--auto timer]
        cockpit-tui layout list
        cockpit-tui layout last
        cockpit-tui layout pinned
@@ -37,15 +37,19 @@ enum Trigger {
     /// `layout save --auto event`: the debounced bump that cockpit.tmux's window and pane hooks
     /// and a new Claude session (`scripts/lib/hook.sh` `save_session`) run
     Event,
+    /// `layout save --auto timer`: the default agent-poll, every `@cockpit_layout_interval`
+    /// minutes
+    Timer,
 }
 
 impl Trigger {
-    const ALL: [Trigger; 2] = [Trigger::Manual, Trigger::Event];
+    const ALL: [Trigger; 3] = [Trigger::Manual, Trigger::Event, Trigger::Timer];
 
     fn word(self) -> &'static str {
         match self {
             Trigger::Manual => "manual",
             Trigger::Event => "event",
+            Trigger::Timer => "timer",
         }
     }
 
@@ -1416,7 +1420,7 @@ mod tests {
         assert_eq!(p(&["restore"]), Err(Fail::Usage));
         assert_eq!(p(&["save"]), Ok(Cmd::Save(Trigger::Manual)));
         assert_eq!(p(&["save", "--auto", "event"]), Ok(Cmd::Save(Trigger::Event)));
-        assert_eq!(p(&["save", "--auto", "timer"]), Err(Fail::Usage));
+        assert_eq!(p(&["save", "--auto", "timer"]), Ok(Cmd::Save(Trigger::Timer)));
         assert_eq!(p(&["save", "--trigger", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["list"]), Ok(Cmd::List));
         assert_eq!(p(&["list", "x"]), Err(Fail::Usage));
@@ -2601,19 +2605,26 @@ mod tests {
         assert!(w.records_held.borrow()[3], "an automatic save's record");
     }
 
-    /// #1691 task 6: `--auto` takes `event`, the trigger of the automatic saves, which names its
-    /// save and its record. Any other word, `manual` and `timer` too, is a usage error.
+    /// #1691 task 6: `--auto` takes `event`, the trigger of the window and pane hooks' saves, and
+    /// `timer`, agent-poll's, each of which names its save and its record. Any other word,
+    /// `manual` too, is a usage error.
     #[test]
-    fn auto_takes_event_and_nothing_else() {
+    fn auto_takes_event_and_timer_and_nothing_else() {
         let t = Tmp::new("triggers");
         let w = Fake::new(&t.0);
         go(&w, &["save", "--auto", "event"]).unwrap();
         assert_eq!(names(&w), ["1795951160000-event.json"]);
         assert_eq!(read_save(&w.dir().join("1795951160000-event.json")).unwrap()["trigger"], "event");
         assert_eq!(*w.last.borrow(), "1795951160\tevent\tsaved 1795951160000-event.json");
+        w.tick(1);
+        *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/a")]);
+        go(&w, &["save", "--auto", "timer"]).unwrap();
+        assert_eq!(names(&w), ["1795951160000-event.json", "1795951161000-timer.json"]);
+        assert_eq!(read_save(&w.dir().join("1795951161000-timer.json")).unwrap()["trigger"], "timer");
+        assert_eq!(*w.last.borrow(), "1795951161\ttimer\tsaved 1795951161000-timer.json");
         let usage: [&[&str]; 6] = [
             &["save", "--auto", "manual"],
-            &["save", "--auto", "timer"],
+            &["save", "--auto", "Timer"],
             &["save", "--auto", "Event"],
             &["save", "--auto"],
             &["save", "event"],
@@ -2646,11 +2657,33 @@ mod tests {
         assert_eq!(names(&w), ["1795950900000-event.json", "1795951160000-event.json"]);
     }
 
+    /// A save agent-poll's timer made is one like the others: listed with its trigger, named by
+    /// `layout pinned` when it is the newest from before the server started, and kept past the
+    /// count then.
+    #[test]
+    fn a_timer_save_is_listed_and_pinned_like_the_others() {
+        let t = Tmp::new("timersave");
+        let w = Fake::new(&t.0);
+        private(&w);
+        let doc = format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}");
+        for name in ["1795950000000-event.json", "1795950900000-timer.json", "1795951100000-manual.json"] {
+            std::fs::write(w.dir().join(name), &doc).unwrap();
+        }
+        let list = go(&w, &["list"]).unwrap();
+        let triggers: Vec<&str> = list.lines().map(|l| l.split('\t').nth(1).unwrap_or_default()).collect();
+        assert_eq!(triggers, ["manual", "timer", "event"], "{list}");
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}1\n".into());
+        let line = list.lines().find(|l| l.starts_with("1795950900000-timer.json\t")).unwrap();
+        assert_eq!(go(&w, &["pinned"]).unwrap(), format!("{line}\n"));
+        go(&w, &["save", "--auto", "timer"]).unwrap();
+        assert_eq!(names(&w), ["1795950900000-timer.json", "1795951160000-timer.json"]);
+    }
+
     #[test]
     fn save_names_are_13_digit_ms_and_the_trigger() {
         assert_eq!(save_name("1795951160000-manual.json"), Some((1_795_951_160_000, "manual")));
         assert_eq!(save_name("1795951160000-event.json"), Some((1_795_951_160_000, "event")));
-        assert_eq!(save_name("1795951160000-timer.json"), None);
+        assert_eq!(save_name("1795951160000-timer.json"), Some((1_795_951_160_000, "timer")));
         assert_eq!(save_name("1795951160000-hourly.json"), None);
         assert_eq!(save_name("1795951160000-.json"), None);
         assert_eq!(save_name("179595116000-manual.json"), None);

@@ -269,6 +269,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_board_client` | (state) | a pane option: the client that pressed the board or review key there in its popup form, so the board's jump moves that client and not the most recently active one. Read and cleared when the board starts; the window forms pass `-c` instead |
 | `@cockpit_branch_client` | (state) | a pane option: the client that pressed `prefix b` there, so the branch popup's jump to another worktree moves that client and not the most recently active one. Read and cleared when `tmux-branch` starts |
 | `@cockpit_layout_keep` | `50` | how many of the newest layout saves `cockpit-tui layout save` keeps. Of the older ones it keeps one an hour for 24 h and one a day for 7 days (#1691, [Layout saves](#layout-saves-1691)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
+| `@cockpit_layout_interval` | `15` | minutes between the default agent-poll's timed layout saves (#1691, [Layout saves](#layout-saves-1691)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab (#1229): old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
 
 The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
@@ -2830,15 +2831,19 @@ panel with the reason in a warn note.
 - `cockpit-tui accounts added <dir> [<dev>:<ino>]` takes only a folder `accounts add` makes:
   `$HOME/.claude-<N>` as it spells one, `N` from 2 to 999, a folder and not a link
   (`data::accounts::made_number`). It leaves any other path as it is. Whether the login finished
-  is the exit of `<claude> auth status` (`data::accounts::auth_status`), the claude the window
+  is what `<claude> auth status` says (`data::accounts::auth_status`), the claude the window
   ran, with `CLAUDE_CONFIG_DIR` set to the folder and without `ANTHROPIC_API_KEY`,
   `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`,
   `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY` and `ANTHROPIC_PROFILE`, waited for up to 30
-  seconds. Exit 1 is not logged in: it removes the folder when the mark given is the folder's
-  mark now, and with no mark or another it says the login is not finished and leaves the folder.
-  Any end but 0 or 1 (no claude to run, another exit, a signal, no exit in time) removes nothing:
-  it says what happened and runs no step. Exit 0 is logged in, whatever the kind of login. It
-  then runs `$TMUX_COCKPIT_DIR/install.sh --hooks` with `CLAUDE_CONFIG_DIR` set to the folder.
+  seconds. Exit 1 with JSON on stdout whose `authMethod` is `none` is not logged in (#1862); only
+  that field is read. It removes the folder when the mark given is the folder's mark now, and
+  with no mark or another it says the login is not finished and leaves the folder. Any other end
+  removes nothing: no claude to run, exit 1 with anything else (no output, as a crash of claude
+  ends, output that is not JSON, JSON with no `authMethod` string or another one), another exit,
+  a signal, no exit in time. It says what happened, with output that is not JSON or another
+  `authMethod` escaped onto one line and cut to 120 characters, and runs no step. Exit 0 is
+  logged in, whatever it printed and whatever the kind of login. It then runs
+  `$TMUX_COCKPIT_DIR/install.sh --hooks` with `CLAUDE_CONFIG_DIR` set to the folder.
   Then it copies main's trust values (`data::accounts::trust::copy_trust`) once the board can tell
   that no pane whose agent runs is on the account (`data::agents_on`): each
   `projects["<path>"].hasTrustDialogAccepted` that is `true` in `~/.claude.json`, under its exact
@@ -3393,7 +3398,9 @@ cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <
 `workdir %N` prints the board's dir for one pane, and `label %N` how a message names it.
 There is no `fleet` or `ask`
 subcommand (an unknown word exits 2 with the usage): the board reaches those
-through the action file and the shell scripts.
+through the action file and the shell scripts. An argument that is not UTF-8 is refused before
+any subcommand runs (#1860): one line names its place, 1 for the first after `cockpit-tui`, and
+shows it with its bad bytes escaped, such as `"\xFF"`, then the usage follows and it exits 2.
 
 **The transcript reader (#199):** `data::transcript` (`file`, `doing`, `tail`) is a library
 module the board and the info screen read in-process; there is no `transcript`
@@ -4273,8 +4280,8 @@ there, its one glyph of its own being the board's subagent badge.
 `cockpit-tui layout save` writes the tmux layout to
 `$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-<trigger>.json`, else under `~/.local/state`: 0600 in
 a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
-so names sort by time, and its trigger: `manual` for a save by hand, `event` for the automatic
-saves below. `cockpit-tui layout list` prints one line per save, newest first: its name,
+so names sort by time, and its trigger: `manual` for a save by hand, `event` and `timer` for the
+automatic saves below. `cockpit-tui layout list` prints one line per save, newest first: its name,
 trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
 of that save (a name `layout list` prints, or `latest`) would do on the live server; it changes
 nothing; `cockpit-tui layout restore <save>` carries it out. Epic #1691 adds `tm` and the menus
@@ -4322,6 +4329,26 @@ on top.
   It runs from `run-shell -b`, which shows a client whatever it prints and any exit but 0, so
   it prints nothing on stdout or stderr and exits 0 whatever came of it, a record tmux did not
   take included. Only the record tells. A usage error still exits 2.
+
+- **The timed saves.** `cockpit-tui layout save --auto timer` is the save the default
+  agent-poll runs every `@cockpit_layout_interval` minutes (a dir poller, which comes and goes,
+  runs none). Each tick reads `@cockpit_bg_poll`, `@cockpit_layout_interval`,
+  `@cockpit_layout_last` and tmux's own clock (`%s`) in one `display-message`, so the check
+  forks nothing more and needs no clock builtin, which bash 3.2 lacks. The save is due when the
+  interval is not `off` and the record's time is at least that many minutes old, or there is no
+  record. A record `layout last` refuses, such as one whose time is not a number, is no save:
+  the doctor's row warns about it, and it stays until a save by hand or an event writes a good
+  one. A time with a leading zero is decimal, as `layout last` reads it. The save records what
+  came of it, a skip or a failure too, so the next one comes a whole interval later.
+  `@cockpit_layout_interval` is minutes, 15 when unset, from 1 to 999999, leading zeros
+  allowed, and `off` turns the timer off. Any other value runs no timed save, and the doctor's
+  `layout-save` row warns, even before any save exists, with
+  `@cockpit_layout_interval is '<value>': minutes from 1 to 999999, or off`. The one rule is
+  `layout_every` in `scripts/lib/tui.sh`, which the poller and the doctor both call. The poller
+  asks once, as it starts, whether the binary's `layout` usage has `--auto timer`; with an older
+  binary it runs no timer and polls as before. The timer runs only in the poller: with
+  `@cockpit_bg_poll off` only the event saves run, as with `@cockpit_layout_interval off`, and
+  the doctor's row says so.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether
   tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after

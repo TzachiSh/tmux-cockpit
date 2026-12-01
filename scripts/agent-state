@@ -445,20 +445,20 @@ session)
         tmux set-option -p -t "$pane" @cockpit_dir_before "$arg" 2>/dev/null
     fi
     # Past the record test: $cur is from a whole read.
+    # With a new id the dir is also @cockpit_resume_dir (#1691), the folder the session started
+    # in, where the board's `o` resumes it. save_session writes it before its layout bump, so
+    # the save keeps it. Only a new id writes it, so a later cd leaves it; a new id with no
+    # valid dir drops the old session's and leaves none.
     new=""
-    save_session "$pane" "$sid" "$cur" && new=1
+    save_session "$pane" "$sid" "$cur" "$dir" && new=1
     # @cockpit_dir is written when the agent moved or a new session began, not on every prompt:
     # an agent driving a hand-made worktree with `git -C` sets it itself (docs/review.md), and
     # that holds until it cds or the session ends (#323). tmux takes an argument's trailing `;`
-    # for a separator; `\;` is a literal one. With a new id the same folder is
-    # @cockpit_resume_dir (#1691), the folder the session started in, where the board's `o`
-    # resumes it. Only a new id writes it, so a later cd leaves it; save_session
-    # dropped the old session's, so a new id with no valid dir leaves none.
+    # for a separator; `\;` is a literal one.
     if [ -n "$dir" ] && { [ "$dir" != "$seen" ] || [ -n "$new" ]; }; then
         arg=$dir; case "$arg" in *\;) arg="${arg%;}\\;" ;; esac
         tmux set-option -p -t "$pane" @cockpit_dir "$arg" 2>/dev/null
         tmux set-option -p -t "$pane" @cockpit_cwd "$arg" 2>/dev/null
-        [ -n "$new" ] && tmux set-option -p -t "$pane" @cockpit_resume_dir "$arg" 2>/dev/null
     fi
     # Only a regular file inside the projects tree, symlinks and `..` resolved. '#' never
     # appears in a real one (claude turns it into '-'), so it is refused outright, in the

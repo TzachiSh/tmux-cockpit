@@ -539,6 +539,8 @@ nothing a job does can start it again, and an agent that begins a viewer in a sh
 fires no window event. `@cockpit_bg_poll off` never starts it, and neither does a sweep or
 notification run with `COCKPIT_NO_AUTOSTART` set, the switch for tests and probes
 (docs/testing.md, #1111). No foreground hook starts it, so a plain `Stop` costs what it did.
+The default poller also runs the timed layout save every `@cockpit_layout_interval` minutes
+(docs/tui.md, "Layout saves"), from the same one tmux read a tick.
 
 **One poller per config dir.** A pane's hooks run with the `CLAUDE_CONFIG_DIR` its `claude`
 uses, so each hook records it on the pane as `@cockpit_cfg`, and a pane on another dir is
@@ -700,12 +702,15 @@ not expand formats:
 | `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`: the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
-pane never points at the previous session's file or folder. A new `session_id` also runs
+pane never points at the previous session's file or folder. It then saves the id, and only then
+writes the folder the session started in as `@cockpit_resume_dir`, when the hook has a valid
+one, so the new folder never sits beside the old id. A new `session_id` also runs
 `@cockpit_layout_bump`, the bump the window and pane hooks run, so the new session is in a
-layout save a second later, after the hook's other writes (docs/tui.md "Layout saves"); a
-prompt or a cd in the same session runs none. The bump is in `lib/hook.sh`'s `save_session`,
-the one place that decides an id is new, so `review-gate`'s save at `Stop` (below) runs it
-too. A missing or refused field leaves the option as it was. A session whose id was saved
+layout save a second later (docs/tui.md "Layout saves"); a prompt or a cd in the same session
+runs none. The bump is in `lib/hook.sh`'s `save_session`, the one place that decides an id is
+new, and is its last write. It comes after `@cockpit_resume_dir`, so the save keeps that folder
+even when the hook stalls past that second. `review-gate`'s save at `Stop` (below) runs the
+bump too. A missing or refused field leaves the option as it was. A session whose id was saved
 before `@cockpit_resume_dir` existed, or whose id `review-gate` saved first (its
 `save_session` drops the option and writes none), has no `@cockpit_resume_dir`: `o` then
 refuses it with a note. The reader
