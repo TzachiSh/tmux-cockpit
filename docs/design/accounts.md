@@ -45,7 +45,7 @@ The work account is never in the pool. The switch is a key by default
    - **4b, #1724: a start key** that opens a new window under any listed account.
    - **4c, #1725: a switch key** with fill-first order (the first account in `@cockpit_pool`
      order that is not closed). It switches only an idle or done pane, restarting and resuming
-     in the same pane, and runs the resume spike with the linked-history setup first.
+     in the same pane, and runs the resume spike first, each account keeping its own history.
 5. **PR 5, #1604: auto mode,** off by default.
 
 ## Not taken, and why
