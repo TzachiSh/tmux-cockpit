@@ -755,8 +755,8 @@ pub(super) fn plan_lines(p: &Plan) -> String {
 
 /// The plan's lines, or a restore's once `done`, in the past tense with its notes. Whatever the
 /// save holds, each stays one line. A session name, a folder, one of a Claude pane's flags and a
-/// word of an ssh argv are each a [`flag_word`]. So is a session id, except the id of a
-/// conversation that runs already, which [`pane_fate`] has checked. An account is as [`account`]
+/// word of an ssh argv are each a [`flag_word`]. So is a session id, except on an
+/// `already running` line, where [`pane_fate`] has checked it. An account is as [`account`]
 /// shows it, a role or a window's name is [`quoted`], and a reason or a note is [`escaped`].
 fn lines(p: &Plan, done: bool) -> String {
     let word = |plan: &'static str, past: &'static str| if done { past } else { plan };
