@@ -334,17 +334,19 @@ were read.
   first send, with Claude Code 2.1.332, went through.
 - Under Claude Code's `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, cockpit-msg's run gets
   no `XDG_STATE_HOME`, and neither does the Bash tool that runs the receiver's
-  fetch line. The real-session run of 2026-12-01 with Claude Code 2.1.332
-  measured both, and both still reached the tmux socket (#1751). That run saw
-  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` itself only in the SessionStart hooks.
-  Whether it reaches cockpit-msg's run and the Bash tool is not measured.
-  cockpit-msg takes the store's folder by `scrub_state` in
-  `scripts/lib/hook.sh` before the board runs, and `scrub_state` acts only when
-  it sees that variable. Then a session under the scrub and one without it keep
-  one store
+  fetch line. The first real-session run of 2026-12-01 with Claude Code 2.1.332
+  measured both, and both still reached the tmux socket (#1751). cockpit-msg
+  takes the store's folder by `scrub_state` in `scripts/lib/hook.sh` before
+  the board runs, and `scrub_state` acts only when it sees that variable. The
+  second run that day, with this change (run script sha256 24b26270), measured
+  that it does in the Bash tool: a sender without the scrub and a receiver
+  under it kept one store
   ([Messages between sessions](states-and-hooks.md#messages-between-sessions)).
-  The run.sh rows test that with a tmux stub and on a private server, setting
-  the variable themselves, and no CI test runs a real session.
+  Not measured in a real session: a sender under the scrub with a receiver
+  without it, and whether the variable reaches the send tool's
+  `$.process.run` child. The run.sh rows test both directions with a tmux stub
+  and on a private server, setting the variable themselves, and no CI test runs
+  a real session.
 
 ## How it runs
 

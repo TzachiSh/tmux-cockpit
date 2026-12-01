@@ -837,14 +837,18 @@ HOME's when the server has none. With it off, the caller's own stands. So a sess
 and one without it keep one store, as long as cockpit-msg sees the variable (#1751). With the scrub
 on and no server answering, cockpit-msg prints hook.sh's `SCRUB_NO_STATE` on stderr after
 `cockpit-msg: ` and exits 1, the code of a refusal, which the send tool reads as one, and the board
-does not run. `who` sets no folder, so it runs as it is. Measured on Claude Code 2.1.332 in one real
-run on 2026-12-01 (#1751): the scrub takes `XDG_STATE_HOME` out of a mod's `$.process.run` child,
-which runs the send, and out of the Bash tool, which runs the fetch line, and both still reach the
-tmux socket. That run saw `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` itself only in the SessionStart hooks.
-Whether it reaches cockpit-msg in the mod's child and in the Bash tool is not measured, and
-`scrub_state` acts only when it does. In that run two sessions under the scrub kept one store, under
-HOME's folder. Before this change a run under the scrub and one without it kept two, as #1751's
-probe showed with the board run by hand. CI tests the rule with a tmux stub (block
+does not run. `who` sets no folder, so it runs as it is. Measured on Claude Code 2.1.332 in two real
+runs on 2026-12-01 (#1751). In the first, before this change, with both sessions under the scrub,
+the scrub took `XDG_STATE_HOME` out of a mod's `$.process.run` child, which runs the send, and out
+of the Bash tool, which runs the fetch line. Both still reached the tmux socket, and the two
+sessions kept one store, under HOME's folder. In the second, with this change (run script sha256
+24b26270), a sender without the scrub stored its message in the server's state folder. A receiver
+under the scrub ran the fetch line in its Bash tool, read the message and left its read mark in that
+same folder, with nothing under HOME's. So the scrub variable reaches a Bash command, and
+`scrub_state` acts there. Not measured in a real session: a sender under the scrub with a receiver
+without it (C4 of #1751's probe, which a row covers), and whether the variable reaches the mod's
+`$.process.run` child. Before this change a run under the scrub and one without it kept two, as
+#1751's probe showed with the board run by hand. CI tests the rule with a tmux stub (block
 "scripts/cockpit-msg, the send tool's launcher, runs the board's msg at TUI_MIN (#1583)") and on a
 private server with a send and a read each way between a run under the scrub and one without it
 (block "cockpit-tui msg send between the sessions of a private server (#1575)"). The rows set the
