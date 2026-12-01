@@ -41,13 +41,15 @@ the folder, or cannot tell: the accounts cannot be read, tmux gives no list of p
 folder is not listed. A claude started outside tmux, or in a pane whose cockpit hooks have not run
 on the folder, is not seen.
 
-Whether the login finished is the exit of `claude auth status`, the documented check
-(https://code.claude.com/docs/en/cli-reference): 0 logged in, 1 not. It runs with
-`CLAUDE_CONFIG_DIR` set to the folder and with the variables that log claude in from the caller's
-environment removed, so the answer is the folder's own. A folder that is not logged in is removed
-only when the Add account that made it says so, by the folder's device and inode as it made it.
-The cockpit still never opens a `.credentials.json`; to list the accounts it checks only that the
-file is there.
+Whether the login finished is what `claude auth status` says, the documented check
+(https://code.claude.com/docs/en/cli-reference): exit 0 logged in, exit 1 with JSON whose
+`authMethod` is `none` not. A crash of claude also exits 1, so exit 1 with anything else is no
+answer, and the folder stays (#1862). Only `authMethod` is read: the JSON can name the account. It
+runs with `CLAUDE_CONFIG_DIR` set to the folder and with the variables that log claude in from the
+caller's environment removed, so the answer is the folder's own. A folder that is not logged in is
+removed only when the Add account that made it says so, by the folder's device and inode as it made
+it. The cockpit still never opens a `.credentials.json`; to list the accounts it checks only that
+the file is there.
 
 ## The five PRs
 

@@ -7,7 +7,7 @@ use crate::data::workdir::WorkDir;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
@@ -327,24 +327,34 @@ impl Ran {
     }
 }
 
-/// Its stdout if it exited 0 by `end`; killed with its group otherwise. Prints
-/// nothing.
+/// Its stdout if it exited 0 by `end`; killed with its group otherwise
+/// ([`ended`]). Prints nothing.
 pub(crate) fn wait(g: Option<Git>, end: Instant) -> Ran {
-    let Some(mut g) = g else {
+    let Some(g) = g else {
         return Ran::Failed(None);
     };
-    let out = g.out.recv_timeout(end.saturating_duration_since(Instant::now())).ok();
+    match ended(g, end) {
+        Some((st, b)) if st.success() => Ran::Ok(String::from_utf8_lossy(&b).into()),
+        Some((st, _)) => Ran::Failed(st.code()),
+        None => Ran::TimedOut,
+    }
+}
+
+/// How `g` ended by `end`: its exit status and its stdout, whatever the exit
+/// (#1862). `None` when it did not exit by then, killed with its group. Prints
+/// nothing.
+pub(crate) fn ended(mut g: Git, end: Instant) -> Option<(ExitStatus, Vec<u8>)> {
+    let Ok(b) = g.out.recv_timeout(end.saturating_duration_since(Instant::now())) else {
+        return None; // g dropped: the kill
+    };
     // stdout closed is not exited: wait out what is left of the budget
-    while let Some(b) = &out {
+    loop {
         match g.child.try_wait() {
-            Ok(Some(st)) if st.success() => return Ran::Ok(String::from_utf8_lossy(b).into()),
-            Ok(Some(st)) => return Ran::Failed(st.code()),
+            Ok(Some(st)) => return Some((st, b)),
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(1)),
-            _ => break,
+            _ => return None, // g dropped: the kill
         }
     }
-    drop(g); // the kill
-    Ran::TimedOut
 }
 
 /// [`wait`], and a timeout logged with `part`, the panel's stderr being tui.log.
