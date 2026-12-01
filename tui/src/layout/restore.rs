@@ -239,7 +239,8 @@ fn pane_fate(
 /// Claude Code is then not started without them. A save can be edited by hand, so its flags must
 /// be just what the save's own parser keeps: an edit then adds no other option, no bypass and no
 /// prompt that the parser refuses. The parser drops a word for each note, so that leaves none.
-/// Each path must be there, and no settings file may turn the bypass on ([`check_settings`]).
+/// Each path must be there, and a settings file may set no permission mode but `default` or
+/// `manual` ([`check_settings`]).
 fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
     let args = flags.as_ref().map_err(String::clone)?;
     let pass = super::pass_again(args)
@@ -262,10 +263,15 @@ fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
 /// (<https://code.claude.com/docs/en/cli-reference.md>, `--settings`).
 const SETTINGS_MAX: u64 = 2 << 20;
 
-/// Whether the `--settings` file at `path` leaves the bypass off, or why the pane fails. Claude
-/// Code can take the mode it starts in from `permissions.defaultMode` in such a file
-/// (<https://code.claude.com/docs/en/permission-modes.md>), and a restore passes no bypass
-/// again. A file that cannot be read or is no JSON could turn it on.
+/// Whether the `--settings` file at `path` sets no permission mode but `default` or `manual`, or
+/// why the pane fails. Claude Code can take the mode it starts in from
+/// `permissions.defaultMode` (<https://code.claude.com/docs/en/permission-modes.md>, "Which mode
+/// a session starts in"). A session that ended in Manual resumes in the `defaultMode` of a
+/// settings file that takes effect (<https://code.claude.com/docs/en/sessions.md>, "Permission
+/// mode on resume"). So a file that is passed again could turn the bypass on, or undo a Shift+Tab
+/// to Manual (#1691). The docs name `--settings` for the bypass, but not for a session that ended
+/// in Manual. JSON that is not an object sets no mode. A file that cannot be read or is no JSON
+/// could turn the bypass on.
 fn check_settings(path: &Path) -> Result<(), String> {
     let read = || -> Result<Value, String> {
         // `read_small` refuses a link, so it gets the file the link leads to
@@ -274,10 +280,13 @@ fn check_settings(path: &Path) -> Result<(), String> {
         serde_json::from_str(&body).map_err(|e| format!("not JSON: {e}"))
     };
     let settings = read().map_err(|why| format!("cannot tell whether it turns on bypassPermissions: {why}"))?;
-    if settings["permissions"]["defaultMode"] == super::BYPASS {
-        return Err("it turns on bypassPermissions".into());
+    let mode = settings.get("permissions").and_then(|p| p.get("defaultMode"));
+    match mode.map(Value::as_str) {
+        None | Some(Some("default" | "manual")) => Ok(()),
+        Some(Some(super::BYPASS)) => Err("it turns on bypassPermissions".into()),
+        Some(Some(mode)) => Err(format!("it sets defaultMode to {mode:?}")),
+        Some(None) => Err("its defaultMode is no mode name".into()),
     }
-    Ok(())
 }
 
 /// A session id's first 8 characters, as the board shows one.
@@ -707,7 +716,9 @@ pub(super) fn plan_lines(p: &Plan) -> String {
     lines(p, false)
 }
 
-/// The plan's lines, or a restore's once `done`, in the past tense with its notes.
+/// The plan's lines, or a restore's once `done`, in the past tense with its notes. The ssh argv,
+/// and the account, folder and session names, are not escaped, so a newline in one splits its
+/// line.
 fn lines(p: &Plan, done: bool) -> String {
     let word = |plan: &'static str, past: &'static str| if done { past } else { plan };
     let (mut out, mut notes) = (String::new(), String::new());
@@ -2369,6 +2380,14 @@ mod tests {
             json!(["--add-dir", a, "fix the login bug"]),
             json!(["--tools", "Edit", "fix the login bug"]),
             json!(["--model", "opus"]),
+            json!(["--add-dir", a, "--resume"]),
+            json!(["--add-dir", a, "-p"]),
+            json!(["--effort", "high"]),
+            json!(["--add-dir", a, "--debug=x"]),
+            json!(["--add-dir", a, "--verbose"]),
+            json!(["--restricted"]),
+            json!(["--add-dir", a, "--new-in-2027"]),
+            json!(["--add-dir", a, "- fix the login bug"]),
             json!(["--add-dir", a, "--", "fix the login bug"]),
             json!(["--mcp-config", "{}"]),
             json!(["--settings", "{}"]),
@@ -2423,7 +2442,7 @@ mod tests {
         let path = |name: &str| format!("{r}/{name}");
         let line = |args: Value| flags_line(&w, &r, &args);
         let on = r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#;
-        let off = r#"{"permissions":{"defaultMode":"plan","deny":["Bash"]}}"#;
+        let off = r#"{"permissions":{"defaultMode":"default","deny":["Bash"]}}"#;
         let sized = |len: usize| format!("{{}}{}", " ".repeat(len - 2)).into_bytes();
         let files: [(&str, Vec<u8>); 6] = [
             ("on", on.into()),
@@ -2457,6 +2476,43 @@ mod tests {
         let at = path("to-none");
         let want = format!("s:0.0  fail: --settings {at}: no file there (");
         assert_eq!(line(json!(["--settings", at])), want);
+    }
+
+    /// #1691: a `--settings` file that sets a permission mode other than `default` or `manual`
+    /// fails its pane, and the reason names the mode. A `defaultMode` that is no string fails it
+    /// too. A file that sets none passes, as does JSON that is not an object.
+    #[test]
+    fn a_settings_file_that_sets_another_mode_fails_its_pane() {
+        let (t, w, r) = rig("modes", &[ID]);
+        let at = format!("{r}/s.json");
+        let line = |body: &str| {
+            std::fs::write(t.0.join("s.json"), body).unwrap();
+            flags_line(&w, &r, &json!(["--settings", at]))
+        };
+        let with = |mode: Value| line(&json!({ "permissions": { "defaultMode": mode } }).to_string());
+        let fail = |why: &str| format!("s:0.0  fail: --settings {at}: {why} (");
+        for mode in ["default", "manual"] {
+            assert_eq!(with(json!(mode)), "s:0.0  restore: ", "{mode}");
+        }
+        for body in [
+            "{}",
+            r#"{"permissions":{"deny":["Bash"]}}"#,
+            r#"{"permissions":"plan"}"#,
+            r#"{"defaultMode":"plan"}"#,
+            r#"["permissions"]"#,
+            r#""bypassPermissions""#,
+            "null",
+            "1",
+        ] {
+            assert_eq!(line(body), "s:0.0  restore: ", "{body}");
+        }
+        for mode in ["plan", "acceptEdits", "auto", "dontAsk", "Default", "", "no such mode"] {
+            assert_eq!(with(json!(mode)), fail(&format!("it sets defaultMode to \"{mode}\"")));
+        }
+        assert_eq!(with(json!("bypassPermissions")), fail("it turns on bypassPermissions"));
+        for mode in [Value::Null, json!(1), json!(true), json!(["manual"]), json!({})] {
+            assert_eq!(with(mode.clone()), fail("its defaultMode is no mode name"), "{mode}");
+        }
     }
 
     /// #1691: a shell standing in for a conversation that runs, and a window that is there, use

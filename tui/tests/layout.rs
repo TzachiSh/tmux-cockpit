@@ -473,23 +473,15 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     );
 }
 
-/// #1691: the folder of a saved Claude pane's `--add-dir` is gone before the restore. That pane
-/// fails with the flag and the folder, and no Claude is started without it. The pane beside it
-/// comes back.
-#[test]
-fn a_claude_pane_whose_flags_folder_is_gone_fails_alone() {
-    let Some(mut r) = Rig::start("flaggone") else {
-        eprintln!("SKIP: no tmux to start a private server");
-        return;
-    };
-    let (a, c, acct, lib) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("acct"), r.dir.join("lib"));
+/// A save of window `w:0`: a Claude pane started with `flags`, whose session [`ID`] of account
+/// `acct` started in `c`, beside a shell in `a`.
+fn save_claude_beside_a_shell(r: &Rig, flags: &[&str]) {
+    let (a, c, acct) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("acct"));
     let ts = transcript(&acct, &c);
     std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
     std::fs::write(&ts, "").unwrap();
-    std::fs::create_dir(&lib).unwrap();
-    let (a_s, c_s) = (a.display().to_string(), c.display().to_string());
-    let (acct_s, lib_s) = (acct.display().to_string(), lib.display().to_string());
-    let (claude, _) = r.pane(&["new-session", "-s", "w"], "claude", "c", &["--add-dir", &lib_s]);
+    let (a_s, c_s, acct_s) = (a.display().to_string(), c.display().to_string(), acct.display().to_string());
+    let (claude, _) = r.pane(&["new-session", "-s", "w"], "claude", "c", flags);
     for (opt, val) in [
         ("@panestate", "idle"),
         ("@cockpit_session", ID),
@@ -501,8 +493,13 @@ fn a_claude_pane_whose_flags_folder_is_gone_fails_alone() {
     r.tmux(&["split-window", "-d", "-t", "w:0", "-c", &a_s, "sleep 300"]);
     let saved = r.layout(&["save"]);
     assert!(saved.status.success(), "{}", text(&saved.stderr));
-    std::fs::remove_dir(&lib).unwrap();
+}
 
+/// That save restored into a fresh server: the Claude pane fails with `why`, its line ending in
+/// `flags`, the ones the save has. No Claude is started, and the shell beside it comes back.
+fn the_claude_pane_fails_alone(r: &mut Rig, why: &str, flags: &str) {
+    let a = r.dir.join("a");
+    let (a_s, acct_s) = (a.display().to_string(), r.dir.join("acct").display().to_string());
     // a claude that would start: it says so, and marks its pane as the SessionStart hook does
     let (bin, ran) = (r.dir.join("bin"), r.dir.join("claude.ran"));
     std::fs::create_dir_all(&bin).unwrap();
@@ -529,13 +526,50 @@ fn a_claude_pane_whose_flags_folder_is_gone_fails_alone() {
         .output()
         .unwrap();
     let report = text(&out.stdout);
-    let gone = format!("w:0.0  failed: --add-dir {lib_s}: no folder there (claude 0b5e7c1a ({acct_s}) --add-dir {lib_s})\n");
-    assert!(report.contains(&gone), "{}{report}", text(&out.stderr));
+    let failed = format!("w:0.0  failed: {why} (claude 0b5e7c1a ({acct_s}){flags})\n");
+    assert!(report.contains(&failed), "{}{report}", text(&out.stderr));
     assert!(report.contains(&format!("w:0.1  restored: shell in {a_s}\n")), "{report}");
     assert_eq!(out.status.code(), Some(3), "{report}");
     assert_eq!(text(&out.stderr), "", "no Claude was started");
     assert!(!ran.exists(), "no Claude was started");
     assert_eq!(r.tmux(&["list-panes", "-t", "=w:0", "-F", "#{pane_current_path}"]), a_s);
+}
+
+/// #1691: the folder of a saved Claude pane's `--add-dir` is gone before the restore. That pane
+/// fails with the flag and the folder, and no Claude is started without it. The pane beside it
+/// comes back.
+#[test]
+fn a_claude_pane_whose_flags_folder_is_gone_fails_alone() {
+    let Some(mut r) = Rig::start("flaggone") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let lib = r.dir.join("lib");
+    std::fs::create_dir(&lib).unwrap();
+    let flag = format!("--add-dir {}", lib.display());
+    save_claude_beside_a_shell(&r, &["--add-dir", &lib.display().to_string()]);
+    std::fs::remove_dir(&lib).unwrap();
+    the_claude_pane_fails_alone(&mut r, &format!("{flag}: no folder there"), &format!(" {flag}"));
+}
+
+/// #1691: a Claude pane was started with `--restricted`, which a restore does not pass again or
+/// drop, beside a flag that it passes again. The save has none of its flags, and its reason names
+/// that one. The pane fails with it, and no Claude is started without the flag. The pane beside
+/// it comes back.
+#[test]
+fn a_claude_pane_started_with_a_flag_not_listed_fails_alone() {
+    let Some(mut r) = Rig::start("notlisted") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let dir = r.dir.join("s").display().to_string();
+    save_claude_beside_a_shell(&r, &["--add-dir", &dir, "--restricted"]);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&r.saves()[0]).unwrap()).unwrap();
+    let run = &v["sessions"][1]["windows"][0]["panes"][0]["run"]["claude"];
+    let why = "a restore cannot pass --restricted again";
+    let saved = (&run["args"], &run["args_fault"], &run["left_out"]);
+    assert_eq!(saved, (&Value::Null, &json!(why), &json!([])), "{v}");
+    the_claude_pane_fails_alone(&mut r, why, "");
 }
 
 /// On a real tmux a closed pane answers `display-message` with an empty line and exit 0, not an

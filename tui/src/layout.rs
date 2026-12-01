@@ -459,19 +459,73 @@ enum Values {
     Models,
 }
 
-/// For a flag to pass again, whether it takes each word up to the next one that starts with `-`
-/// and not just one word, and what its values are. `None` for any other flag. These are the
-/// flags Claude Code lists as not restored by a resume ("Flags to pass again when you resume",
-/// <https://code.claude.com/docs/en/sessions.md>), two of them in both spellings of
-/// <https://code.claude.com/docs/en/cli-reference.md>.
-fn flag_values(flag: &str) -> Option<(bool, Values)> {
+/// How many values a flag takes. A `--flag=value` gives it one, and takes no other word.
+#[derive(PartialEq)]
+enum Takes {
+    /// None, so its `--flag=value` counts as a flag that is not listed.
+    Nothing,
+    /// One or none. Only a `--flag=value` is read as it, and a word after the flag is left as an
+    /// ordinary one, which is dropped.
+    Maybe,
+    One,
+    /// Each word up to the next one that starts with `-`.
+    Many,
+}
+
+/// What a restore does with a flag.
+enum Rule<'a> {
+    /// Passes it again, with its values.
+    Pass(Values),
+    /// Drops it and its value, with this note or none.
+    Drop(Option<&'a str>),
+}
+
+/// How many values `flag` takes, and what a restore does with it. `None` for every flag that is
+/// not listed here, a new one too: its pane fails. Claude Code's docs do not say which flags are
+/// safe to leave out, so only these are dropped (#1691). Each flag is in one group:
+/// - Passed again: the flags Claude Code lists as not restored by a resume ("Flags to pass
+///   again when you resume", <https://code.claude.com/docs/en/sessions.md>), two of them in both
+///   spellings of <https://code.claude.com/docs/en/cli-reference.md>. Nobody has verified how
+///   many words `--tools` takes: each one up to the next flag is read as its value.
+/// - Dropped with no note: the model and the permission mode, which Claude Code restores, so a
+///   launch value would undo a `/model` or Shift+Tab change, and the flags that choose or name
+///   a session or print an answer.
+/// - Dropped with a note, the flag's own name: `--effort`, `--autocompact`, and the display,
+///   debug and IDE flags.
+/// - Dropped with a note: the bypass flags. A `=value` does not fail their pane.
+///   [`pass_again`] notes `--permission-mode bypassPermissions` too.
+fn flag_rule(flag: &str) -> Option<(Takes, Rule<'_>)> {
     Some(match flag {
-        "--mcp-config" | "--add-dir" => (true, Values::Paths),
-        "--plugin-dir" | "--settings" => (false, Values::Paths),
-        "--tools" | "--allowedTools" | "--allowed-tools" | "--disallowedTools" | "--disallowed-tools" => (true, Values::Tools),
-        "--fallback-model" => (false, Values::Models),
+        "--mcp-config" | "--add-dir" => (Takes::Many, Rule::Pass(Values::Paths)),
+        "--plugin-dir" | "--settings" => (Takes::One, Rule::Pass(Values::Paths)),
+        "--tools" | "--allowedTools" | "--allowed-tools" | "--disallowedTools" | "--disallowed-tools" => {
+            (Takes::Many, Rule::Pass(Values::Tools))
+        }
+        "--fallback-model" => (Takes::One, Rule::Pass(Values::Models)),
+        "--model" | "--permission-mode" | "--session-id" | "--name" | "-n" => (Takes::One, Rule::Drop(None)),
+        "--resume" | "-r" | "--from-pr" => (Takes::Maybe, Rule::Drop(None)),
+        "--print" | "-p" | "--continue" | "-c" | "--fork-session" | "--teleport" => (Takes::Nothing, Rule::Drop(None)),
+        "--effort" | "--autocompact" | "--debug-file" | "--teammate-mode" => (Takes::One, Rule::Drop(Some(flag))),
+        "--debug" => (Takes::Maybe, Rule::Drop(Some(flag))),
+        "--verbose" | "--ide" | "--ax-screen-reader" => (Takes::Nothing, Rule::Drop(Some(flag))),
+        "--dangerously-skip-permissions" => (Takes::Maybe, Rule::Drop(Some(BYPASS))),
+        "--allow-dangerously-skip-permissions" => (Takes::Maybe, Rule::Drop(Some(flag))),
         _ => return None,
     })
+}
+
+/// Why `word`, a flag that [`flag_rule`] does not list, fails its pane. The word can be a prompt,
+/// so the reason shows its flag, without a `=value`, only when that is one or two dashes, then
+/// an ASCII letter, then only ASCII letters, digits and dashes.
+fn unlisted(word: &str) -> String {
+    let flag = word.split_once('=').map_or(word, |(flag, _)| flag);
+    let name = flag.strip_prefix("--").or(flag.strip_prefix('-')).unwrap_or_default();
+    let letter = name.starts_with(|c: char| c.is_ascii_alphabetic());
+    if letter && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        format!("a restore cannot pass {flag} again")
+    } else {
+        "a restore does not know one of its flags".into()
+    }
 }
 
 /// What a restore passes again of a Claude pane's flags ([`pass_again`]).
@@ -524,20 +578,20 @@ fn flags_to_save(argv: Option<&[String]>) -> Result<PassAgain<'_>, String> {
 }
 
 /// What a restore passes again of `flags`, the words after the program, up to a bare `--`. The
-/// save reads a live argv with it, and the restore its saved `args`. It keeps only the flags of
-/// [`flag_values`], whole and in order. A `--flag=value` is one word. Never the model or the
-/// permission mode, which Claude Code restores, so a launch value would undo a `/model` or
-/// Shift+Tab change. Never `-p`, `-c`, `--resume`, `--session-id`, `--fork-session` or a word
-/// that is no such flag's value, as a live argv can hold a whole prompt. Those go without a note.
+/// save reads a live argv with it, and the restore its saved `args`. A word that starts with `-`
+/// and is longer than one character is a flag, and [`flag_rule`] says what happens to it. The
+/// flags passed again are kept whole and in order. A `--flag=value` is one word. Each other word
+/// that is no flag's value is dropped with no note, as a live argv can hold a whole prompt.
 ///
-/// A note names each bypass flag, which is not passed again, and each inline JSON value of
+/// A note names each dropped flag that has one, once, and each inline JSON value of
 /// `--mcp-config`. Its files are kept.
 ///
-/// `Err` is why none of the flags can be passed: a flag that limits what Claude Code loads and
-/// is not on its list, a value that is missing, starts with `-` or is refused
-/// ([`refused_value`]), or a repeated `--mcp-config` with inline JSON. Nobody has verified which
-/// of its uses Claude Code takes, so a kept file could add servers the session did not have
-/// (#1691).
+/// `Err` is the first reason why none of the flags can be passed, and no word after it is read: a
+/// flag that is not listed ([`unlisted`]), or a value that is missing, starts with `-` or is
+/// refused ([`refused_value`]). So the value of a flag that is not listed is never read as a
+/// listed one. At the end, a repeated `--mcp-config` with both inline JSON and a file is a
+/// reason too. Nobody has verified which of its uses Claude Code takes, so the file could add
+/// servers the session did not have (#1691).
 fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
     let mut pass = PassAgain::default();
     let (mut mcp_uses, mut mcp_json) = (0, false);
@@ -546,30 +600,39 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
         if tok == "--" {
             break;
         }
+        if tok == "-" || !tok.starts_with('-') {
+            continue;
+        }
         let (flag, inline) = match tok.split_once('=') {
             Some((f, v)) if f.starts_with("--") => (f, Some(v)),
             _ => (tok, None),
         };
-        let note = match flag {
-            "--strict-mcp-config" | "--setting-sources" => return Err(format!("a restore cannot pass {flag} again")),
-            "--dangerously-skip-permissions" => Some(BYPASS),
-            "--permission-mode" if inline.or(it.peek().copied()) == Some(BYPASS) => Some(BYPASS),
-            "--allow-dangerously-skip-permissions" => Some(flag),
-            _ => None,
+        let (takes, rule) = flag_rule(flag)
+            .filter(|(takes, _)| inline.is_none() || *takes != Takes::Nothing)
+            .ok_or_else(|| unlisted(tok))?;
+        let most = match takes {
+            Takes::Nothing | Takes::Maybe => 0,
+            Takes::One => 1,
+            Takes::Many => usize::MAX,
         };
-        if let Some(note) = note.filter(|note| !pass.left_out.iter().any(|n| n == note)) {
-            pass.left_out.push(note.to_string());
-        }
-        let Some((many, kind)) = flag_values(flag) else { continue };
         let values: Vec<&str> = match inline {
             Some(v) => vec![v],
-            None => std::iter::from_fn(|| it.next_if(|v| !v.starts_with('-')))
-                .take(if many { usize::MAX } else { 1 })
-                .collect(),
+            None => std::iter::from_fn(|| it.next_if(|v| !v.starts_with('-'))).take(most).collect(),
         };
-        if values.first().is_none_or(|v| v.starts_with('-')) {
+        if most > 0 && values.first().is_none_or(|v| v.starts_with('-')) {
             return Err(format!("{flag} has no value, or one that starts with -"));
         }
+        let kind = match rule {
+            Rule::Pass(kind) => kind,
+            Rule::Drop(note) => {
+                let bypass = flag == "--permission-mode" && values == [BYPASS];
+                let note = if bypass { Some(BYPASS) } else { note };
+                if let Some(note) = note.filter(|note| !pass.left_out.iter().any(|n| n == note)) {
+                    pass.left_out.push(note.to_string());
+                }
+                continue;
+            }
+        };
         mcp_uses += usize::from(flag == "--mcp-config");
         let mut kept = Vec::new();
         for (i, v) in values.into_iter().enumerate() {
@@ -597,7 +660,7 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
             pass.args.extend(kept);
         }
     }
-    if mcp_uses > 1 && mcp_json {
+    if mcp_uses > 1 && mcp_json && pass.paths.iter().any(|p| p.flag == "--mcp-config") {
         return Err("--mcp-config is used more than once, with inline JSON".into());
     }
     Ok(pass)
@@ -1326,10 +1389,10 @@ mod tests {
         // the docs' list: a many-value flag takes each word up to one that starts with -, and a
         // one-value flag exactly one
         for flag in ["--mcp-config", "--add-dir"] {
-            row(&format!("{flag}|/a|/b|-x|/c"), &format!("{flag}|/a|/b"), &[]);
+            row(&format!("{flag}|/a|/b|-c|/c"), &format!("{flag}|/a|/b"), &[]);
         }
         for flag in TOOL_FLAGS {
-            row(&format!("{flag}|Edit|Read|-x|Bash"), &format!("{flag}|Edit|Read"), &[]);
+            row(&format!("{flag}|Edit|Read|-c|Bash"), &format!("{flag}|Edit|Read"), &[]);
         }
         for flag in ["--plugin-dir", "--settings", "--fallback-model"] {
             row(&format!("{flag}|/a|/b"), &format!("{flag}|/a"), &[]);
@@ -1337,6 +1400,9 @@ mod tests {
         row("", "", &[]);
         row("--add-dir=/a|/b|--settings=/s.json", "--add-dir=/a|--settings=/s.json", &[]);
         row("--add-dir|/a|--|--add-dir|/b|--strict-mcp-config", "--add-dir|/a", &[]);
+        row("--add-dir|/a|--|--restricted|--verbose|- fix the login bug", "--add-dir|/a", &[]);
+        // one dash alone is no flag
+        row("-|x|--add-dir|/a|-|/b", "--add-dir|/a", &[]);
         let twice = "--add-dir|/b|--add-dir|/a|--settings|/2|--settings|/1|--mcp-config|/m|--mcp-config=/n";
         row(twice, twice, &[]);
         let empty = "--fallback-model=a,b|--tools|Bash||Read";
@@ -1344,6 +1410,8 @@ mod tests {
         const M: &str = "--mcp-config: inline JSON";
         row("--mcp-config|{}|/m.json| \t{\"x\":1}", "--mcp-config|/m.json", &[M, M]);
         row("--mcp-config={}|--add-dir|/a", "--add-dir|/a", &[M]);
+        row("--mcp-config={}|--mcp-config={}", "", &[M, M]);
+        row("--mcp-config|{}|{}|--add-dir|/a|--mcp-config|{}", "--add-dir|/a", &[M, M, M]);
         const B: &str = "bypassPermissions";
         row("--dangerously-skip-permissions", "", &[B]);
         row("--permission-mode|bypassPermissions", "", &[B]);
@@ -1355,6 +1423,7 @@ mod tests {
         );
         const A: &str = "--allow-dangerously-skip-permissions";
         row(&format!("{A}|{A}|--dangerously-skip-permissions"), "", &[A, B]);
+        row(&format!("{A}=x|--dangerously-skip-permissions=x|fix"), "", &[A, B]);
         row(
             "--model|opus|--permission-mode|plan|-p|-c|--resume|x|--session-id|x|--fork-session|fix",
             "",
@@ -1408,9 +1477,190 @@ mod tests {
         for given in [
             "--mcp-config|{}|--mcp-config|/m.json",
             "--mcp-config=/m.json|--mcp-config={}",
-            "--mcp-config={}|--mcp-config={}",
+            "--mcp-config={}|--mcp-config={}|--mcp-config|{}|/m.json",
         ] {
             row(given, "--mcp-config is used more than once, with inline JSON");
+        }
+    }
+
+    /// The flags that are dropped, but for the bypass flags, and whether a note names each: the
+    /// ones with one value, with an optional one and with none.
+    const DROP_ONE: [(&str, bool); 9] = [
+        ("--model", false),
+        ("--permission-mode", false),
+        ("--session-id", false),
+        ("--name", false),
+        ("-n", false),
+        ("--effort", true),
+        ("--autocompact", true),
+        ("--debug-file", true),
+        ("--teammate-mode", true),
+    ];
+    const DROP_MAYBE: [(&str, bool); 4] = [("--resume", false), ("-r", false), ("--from-pr", false), ("--debug", true)];
+    const DROP_NONE: [(&str, bool); 9] = [
+        ("--print", false),
+        ("-p", false),
+        ("--continue", false),
+        ("-c", false),
+        ("--fork-session", false),
+        ("--teleport", false),
+        ("--verbose", true),
+        ("--ide", true),
+        ("--ax-screen-reader", true),
+    ];
+
+    /// #1691: each dropped flag goes with its value, in each way to give it one, and with its one
+    /// note or none. Given twice around a flag that is passed again, it leaves that one as it is.
+    #[test]
+    fn each_dropped_flag_goes_with_its_value_and_its_note_or_none() {
+        let row = |given: String, flag: &str, noted: bool| {
+            let flags = words(&format!("{given}|--add-dir|/a|{given}"));
+            let pass = pass_again(&flags).map(|pass| (pass.args.join("|"), pass.left_out));
+            let notes: Vec<String> = noted.then(|| flag.to_string()).into_iter().collect();
+            assert_eq!(pass, Ok(("--add-dir|/a".to_string(), notes)), "{given}");
+        };
+        for (flag, noted) in DROP_ONE {
+            for value in ["x", "", "fix the login bug"] {
+                row(format!("{flag}|{value}"), flag, noted);
+                if flag.starts_with("--") {
+                    row(format!("{flag}={value}"), flag, noted);
+                }
+            }
+        }
+        for (flag, noted) in DROP_MAYBE {
+            row(flag.to_string(), flag, noted);
+            row(format!("{flag}|x"), flag, noted);
+            if flag.starts_with("--") {
+                row(format!("{flag}=x"), flag, noted);
+            }
+        }
+        for (flag, noted) in DROP_NONE {
+            row(flag.to_string(), flag, noted);
+            row(format!("{flag}|x"), flag, noted);
+        }
+    }
+
+    /// #1691: a dropped flag with one value takes the word after it. So that word is never read as
+    /// a flag, a listed one or not: one that starts with `-` is a fault, and so is none.
+    #[test]
+    fn a_dropped_flags_value_is_never_read_as_a_flag() {
+        for (flag, _) in DROP_ONE {
+            let mut given = ["", "|--", "|--add-dir|/a", "|--verbose", "|--restricted", "|-"]
+                .map(|rest| format!("{flag}{rest}"))
+                .to_vec();
+            if flag.starts_with("--") {
+                given.push(format!("{flag}=-x"));
+            }
+            for given in given {
+                let why = format!("{flag} has no value, or one that starts with -");
+                assert_eq!(pass_again(&words(&given)), Err(why), "{given}");
+            }
+        }
+    }
+
+    /// #1691: a flag that is not listed is a fault, as it can limit or change the session, and
+    /// nothing after it is read. So are short flags joined to each other or to a value, and a
+    /// `=value` on a flag that takes none. The reason names the flag without its value.
+    #[test]
+    fn a_flag_that_is_not_listed_is_a_fault_that_names_it() {
+        let row = |given: String, flag: &str| {
+            let why = format!("a restore cannot pass {flag} again");
+            assert_eq!(pass_again(&words(&given)), Err(why), "{given}");
+        };
+        for flag in [
+            "--restricted",
+            "--safe-mode",
+            "--bare",
+            "--disable-slash-commands",
+            "--no-chrome",
+            "--chrome",
+            "--agent",
+            "--agents",
+            "--system-prompt",
+            "--system-prompt-file",
+            "--append-system-prompt",
+            "--append-system-prompt-file",
+            "--system-prompt-snapshot",
+            "--worktree",
+            "-w",
+            "--plugin-url",
+            "--strict-mcp-config",
+            "--setting-sources",
+            "--new-in-2027",
+            "-x",
+            "-pc",
+            "-nfix",
+        ] {
+            row(flag.to_string(), flag);
+            row(format!("--add-dir|/a|--verbose|{flag}|fix it"), flag);
+            row(format!("{flag}|--settings|{{}}|- fix it"), flag);
+            row(format!("{flag}=fix it, please"), flag);
+        }
+        for (flag, _) in DROP_NONE {
+            row(format!("{flag}=x"), flag);
+        }
+        for flag in ["-n", "-r"] {
+            row(format!("{flag}=x"), flag);
+        }
+    }
+
+    /// #1691: a word that starts with `-` can be a prompt. The reason shows none of it when it does
+    /// not read as a flag's name: one or two dashes, an ASCII letter, then only ASCII letters,
+    /// digits and dashes.
+    #[test]
+    fn a_word_that_reads_as_no_flags_name_is_a_fault_that_holds_none_of_it() {
+        for word in [
+            "- fix the login bug",
+            "-fix the login bug",
+            "--fix the login bug=now",
+            "--fix_it",
+            "--fix\nit",
+            "---fix",
+            "--=fix",
+            "-=fix",
+            "-1",
+            "--1st",
+            "--é",
+            "--fixé",
+        ] {
+            let why = Err("a restore does not know one of its flags".to_string());
+            assert_eq!(pass_again(&words(word)), why, "{word:?}");
+            assert_eq!(pass_again(&words(&format!("--add-dir|/a|{word}"))), why, "{word:?}");
+        }
+    }
+
+    /// #1691: of a word that can be a prompt, of a dropped value and of what comes after a flag
+    /// that is not listed, nothing is in the save, but for a word that reads as that flag's name.
+    #[test]
+    fn neither_a_dropped_value_nor_an_unlisted_flags_is_in_the_save() {
+        let t = Tmp::new("unlisted");
+        let w = Fake::new(&t.0);
+        const UNKNOWN: &str = "a restore does not know one of its flags";
+        const SYSTEM: &str = "a restore cannot pass --append-system-prompt again";
+        // the flags, the text to look for, and the reason or none
+        for (flags, text, why) in [
+            ("- fix the login bug", "fix", Some(UNKNOWN)),
+            ("--add-dir|/a|- fix the login bug", "fix", Some(UNKNOWN)),
+            ("--append-system-prompt|--add-dir=some text", "some text", Some(SYSTEM)),
+            ("--append-system-prompt|--|--strict-mcp-config", "strict", Some(SYSTEM)),
+            ("--append-system-prompt=--add-dir=/some", "some", Some(SYSTEM)),
+            (
+                "--name|some text|--debug=some text|--from-pr|some text|some text",
+                "some text",
+                None,
+            ),
+            ("--verbose|some text|--|--restricted some text", "some text", None),
+        ] {
+            w.panes.borrow_mut().as_mut().unwrap()[1].runs = Runs::Claude(Some(words(&format!("claude|{flags}"))));
+            w.tick(1);
+            go(&w, &["save"]).unwrap();
+            let save = w.dir().join(names(&w).last().unwrap());
+            let saved = std::fs::read_to_string(&save).unwrap();
+            assert!(!saved.contains(text), "{flags}: {saved}");
+            let v = read_save(&save).unwrap();
+            let c = &v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"];
+            let args = if why.is_some() { Value::Null } else { json!([]) };
+            assert_eq!((&c["args"], &c["args_fault"]), (&args, &json!(why)), "{flags}");
         }
     }
 
