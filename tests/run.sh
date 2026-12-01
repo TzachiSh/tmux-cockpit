@@ -7803,6 +7803,7 @@ pre_hint() { "$TMUX_REAL" -L "$PREL" show -gqv @cockpit_load_hint; }
 pre_hook() {                  # 1 while the one-shot is armed, 0 once it is gone
     "$TMUX_REAL" -L "$PREL" show-hooks -g 2>/dev/null | grep -c '^client-session-changed\[10\]'
 }
+pre_dec() { "$TMUX_REAL" -L "$PREL" show -gqv @cockpit_restore_decided; }
 pre_log() {                   # how many shown messages carry the line
     "$TMUX_REAL" -L "$PREL" show-messages 2>/dev/null | grep -v ' command: ' | grep -cF -- " $pre_want"
 }
@@ -7814,10 +7815,13 @@ pre_attach() {                # a real client: an outer server's pane attaches t
 pre_load save
 is "a load with a save from before the server's start keeps the line naming it and the menu key" \
    "$pre_want|1" "$(pre_hint)|$(pre_hook)"
+# The restore decision (#1691 task 6), which task 6's automatic saves are to wait for.
+is "and the restore stays undecided until a client is shown the line" "" "$(pre_dec)"
 pre_attach
 until_cap "$PREO" o "*1795951160000-manual.json holds the layout*"
 is "its first client is shown the line once, and the one-shot is gone" "1|1|0" \
    "$("$TMUX_REAL" -L "$PREO" capture-pane -p -J -t o | grep -cF -- "$pre_want")|$(pre_log)|$(pre_hook)"
+is "showing it to the first client decides the restore" "1" "$(pre_dec)"
 # A load with a client on a session (a reload) is no server's first start.
 "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 is "a load while a client has a session keeps no such line" "" "$(pre_hint)"
@@ -7840,14 +7844,34 @@ is "a menu key tmux refuses binds nothing, and the line names no key" \
    "$pre_line|1" "$(pre_hint)|$(pre_hook)"
 pre_load ''
 is "no save from before the start: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
+is "and the restore is decided at once" "1" "$(pre_dec)"
 pre_load old
 is "a cockpit-tui without layout pinned: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
+# It cannot say whether a save from before the start exists: the decision waits.
+is "and the restore stays undecided, as the binary cannot say" "" "$(pre_dec)"
 pre_load refused
 is "a refused layout pinned: the hint is the binary's line" \
    "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755|1" \
    "$(pre_hint)|$(pre_hook)"
+is "and the restore stays undecided, as the binary cannot say" "" "$(pre_dec)"
+# Fixed, the next load with no client on a session still offers the save, and the first client
+# is shown it.
+printf save > "$PRED/mode"
+"$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+is "a load after the refusal is fixed offers the save, the restore still undecided" \
+   "$pre_want|1|" "$(pre_hint)|$(pre_hook)|$(pre_dec)"
+# The plugin's first load on a server a client is already on (a plugin added, or reloaded, into
+# a running server): no line, and the restore is decided.
+printf save > "$PRED/mode"
+COCKPIT_TUI_BIN="$PRED/ct" COCKPIT_NO_AUTOSTART=1 \
+    fresh_server -L "$PREL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300'
+pre_attach
+"$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+is "a first load with a client already on a session: no line, and the restore is decided" \
+   "|0|1" "$(pre_hint)|$(pre_hook)|$(pre_dec)"
+"$TMUX_REAL" -L "$PREO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$PREL" kill-server >/dev/null 2>&1
-unset -f pre_load pre_hint pre_hook pre_log pre_attach
+unset -f pre_load pre_hint pre_hook pre_dec pre_log pre_attach
 unset PRED PREL PREO pre_line pre_want
 fi
 
@@ -17313,6 +17337,63 @@ is "the action's first step runs check-homes.sh" "1" \
 unset -f cra_run
 unset CRA
 
+echo "== .github/download.sh: CI's release download comes back from an HTTP 618 (#1803) =="
+# CI fetches each release asset through download.sh. A stand-in on 127.0.0.1 answers the first
+# GET with 618, the status github.com sent on CI runs, and the next with 200 and a short body,
+# then exits: download.sh must come back with that body. curl's --retry alone retries only what
+# curl counts as transient, and failed a job on the first 618. No network: the proxies are unset.
+if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+    skip_ "download.sh and an HTTP 618 (needs python3 and curl)"
+else
+DL=$(mktmpd)
+cat > "$DL/standin.py" <<'DLPY'
+import http.server, os, sys
+port_file, served = sys.argv[1], sys.argv[2]
+class H(http.server.BaseHTTPRequestHandler):
+    n = 0
+    def do_GET(self):
+        H.n += 1
+        with open(served, 'a') as f:
+            f.write(f'{H.n}\n')
+        code, body = (618, b'refused\n') if H.n == 1 else (200, b'asset 1803\n')
+        self.send_response(code)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+srv = http.server.HTTPServer(('127.0.0.1', 0), H)
+srv.timeout = 10                          # each wait for a request ends, so the stand-in does
+with open(port_file + '.tmp', 'w') as f:
+    f.write(f'{srv.server_address[1]}\n')
+os.replace(port_file + '.tmp', port_file)
+for _ in range(2):
+    srv.handle_request()
+DLPY
+python3 -I "$DL/standin.py" "$DL/port" "$DL/served" & dl_pid=$!
+for _ in $(seq 1 100); do [ -s "$DL/port" ] && break; sleep 0.1; done
+env -u http_proxy -u HTTP_PROXY -u https_proxy -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
+    bash "$DIR/.github/download.sh" "$DL/asset" "http://127.0.0.1:$(cat "$DL/port")/asset" \
+    >/dev/null 2>"$DL/err"
+dl_rc=$?
+wait "$dl_pid"
+is "a 618, then a 200: download.sh exits 0 with the body, on the second request" \
+    "0|asset 1803|2" "$dl_rc|$(cat "$DL/asset" 2>/dev/null)|$(grep -c . "$DL/served")"
+unset DL dl_pid dl_rc
+fi
+# Each hand-written download step runs download.sh, and none of these files runs curl itself.
+# The Release workflow is dist's output: dist fails on a hand-edited copy (see #1803).
+# shellcheck disable=SC2016  # the step's own text, read as written, not expanded here
+dl_call='bash "$GITHUB_WORKSPACE/.github/download.sh" '
+is "the cargo-release, tmux and shellcheck downloads each run download.sh, and no curl is left" \
+    "1|1|1|0" \
+    "$(grep -cF "$dl_call" "$DIR/.github/actions/cargo-release/action.yml")|$(
+       grep -cF "$dl_call" "$DIR/.github/actions/tmux/action.yml")|$(
+       grep -cF "$dl_call" "$DIR/.github/workflows/shellcheck.yml")|$(
+       cat "$DIR/.github/actions/cargo-release/action.yml" "$DIR/.github/actions/tmux/action.yml" \
+           "$DIR/.github/workflows/shellcheck.yml" | grep -cE '^[[:space:]]*curl ')"
+unset dl_call
+
 echo "== cockpit-tui versions: an rc sorts below its release (semver_ge, #1747) =="
 # vnum drops a pre-release, so 0.8.2-rc.1 graded as 0.8.2: an rc board met the floor of the
 # release it precedes, and stayed "already current" when that release was due. semver_ge
@@ -24245,8 +24326,8 @@ is "a value with spaces reaches the binary as one word" "[ascii touch $GD/ran]" 
 fi
 
 echo "== cockpit-panel: @cockpit_glyphs reaches the binary as COCKPIT_GLYPHS (#293) =="
-# The panel's env line carries the glyphs word beside COCKPIT_PANEL_DROPPED
-# (#272); the stub records both, so neither can fall out of the merged line.
+# The panel's subshell exports the glyphs beside COCKPIT_PANEL_DROPPED (#272).
+# The stub records both, so neither can fall out.
 if need_tmux "the panel's glyphs"; then :; else
 GP="cockpit-gp-$$"; SOCKS="$SOCKS $GP"; GPD=$(mktmpd)
 { printf '#!/bin/sh\n[ "$1" = workdir ] && exit 1\n'
@@ -24275,6 +24356,69 @@ is "a value with spaces reaches the panel as one word" \
     "[ascii touch $GPD/ran] D=[%9999]" "$(gp_run)"
 [ -e "$GPD/ran" ] && bad "and runs nothing" "no $GPD/ran" "it exists" || ok "and runs nothing"
 "$TMUX_REAL" -L "$GP" kill-server >/dev/null 2>&1
+fi
+
+echo "== the board binary starts from a plugin under a folder holding = and a quote (#1808) =="
+# env reads each word that holds = before its command as a setting: the binary's path, handed to
+# env as its command, set a variable, and env ran the next word as the program. A copy of the
+# plugin sits under "p=q 'r'", its cockpit-tui a stub that answers the checks and records each
+# start: COCKPIT_ACTION came, COCKPIT_GLYPHS, and CLAUDECODE, which the server sets to 1. The
+# board, the panel and tm's two pickers start from the copy in windows, the info popup by prefix i
+# on a client, the whole copy loaded.
+if need_tmux "the board binary from a folder holding = and a quote"; then :; else
+QB="cockpit-qb-$$"; QBO="cockpit-qbo-$$"; SOCKS="$SOCKS $QB $QBO"; QBD=$(mktmpd)
+QBP="$QBD/p=q 'r'"; mkdir -p "$QBP/bin" "$QBD/w" "$QBD/state" "$QBD/plain"
+cp "$DIR/cockpit.tmux" "$QBP/"; cp -r "$DIR"/scripts "$QBP/"
+qbv=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
+{ printf '#!/bin/sh\ncase "$1" in\n'
+  printf '    --version) echo "cockpit-tui %s"; exit 0 ;;\n' "${qbv% *}"
+  printf '    hook) echo %s; exit 0 ;;\n' "${qbv#* }"
+  printf '    layout) echo "usage: cockpit-tui layout restore <save>" >&2; exit 2 ;;\n'
+  printf '    workdir) exit 1 ;;\nesac\n'
+  printf 'printf "%%s|%%s|%%s" "${COCKPIT_ACTION:+action}" "${COCKPIT_GLYPHS-}"'
+  printf ' "${CLAUDECODE-unset}" > %s."$1"\n' "$(tq "$QBD/ran")"
+  printf 'case "$1" in sessions|layouts) exit 1 ;; esac\n'; } > "$QBP/bin/cockpit-tui"
+chmod +x "$QBP/bin/cockpit-tui"; cp "$QBP/bin/cockpit-tui" "$QBD/plain/"
+qb_tm() { "$TMUX_REAL" -L "$QB" "$@"; }
+fresh_server -L "$QB" -f /dev/null -- -d -s t -x 100 -y 30 -c "$QBD/w" 'exec sleep 300'
+qb_tm set-environment -gu COCKPIT_TUI_BIN
+qb_tm set-environment -g CLAUDECODE 1
+qb_tm set-environment -g XDG_STATE_HOME "$QBD/state"
+qb_tm set-environment -g COCKPIT_LOG "$QBD/tui.log"
+qb_tm set -g @cockpit_glyphs ascii
+QBN=$(qb_tm list-panes -t t -F '#{pane_id}')
+qb_got() {                    # <verb> [<window command>]: the stub's record of that verb's start
+    if [ -n "${2:-}" ]; then rm -f "$QBD/ran.$1"; qb_tm new-window -d -t t: -c "$QBD/w" "$2"; fi
+    until_file "$QBD/ran.$1" '?*'
+    cat "$QBD/ran.$1" 2>/dev/null
+}
+is "cockpit-board from a plugin under a folder holding = and a quote starts its binary" \
+   "action|ascii|unset" "$(qb_got board "exec $(tq "$QBP/scripts/cockpit-board") -p $QBN")"
+is "...cockpit-panel too" \
+   "action|ascii|unset" "$(qb_got panel "exec $(tq "$QBP/scripts/cockpit-panel") -p $QBN")"
+is "...tm's sessions picker too" \
+   "action|ascii|unset" "$(qb_got sessions "exec $(tq "$QBP/scripts/tm")")"
+is "...tm -r's saves picker too, CLAUDECODE left as it was" \
+   "action|ascii|1" "$(qb_got layouts "exec $(tq "$QBP/scripts/tm") -r")"
+# The sessions picker's glyphs went to env unquoted: a value with a space split there, and env
+# ran its second word. The checkout's own tm, a stub binary at a plain path.
+qb_tm set -g @cockpit_glyphs "ascii x"
+is "tm's sessions picker passes a @cockpit_glyphs with a space as one word" "action|ascii x|unset" \
+   "$(qb_got sessions "export COCKPIT_TUI_BIN=$(tq "$QBD/plain/cockpit-tui"); \
+exec $(tq "$DIR/scripts/tm")")"
+qb_tm set -g @cockpit_glyphs ascii
+qb_tm run-shell "$(tq "$QBP/cockpit.tmux")" >/dev/null 2>&1
+if loaded_on "$QB" "the copy under a folder holding = and a quote loads"; then
+    "$TMUX_REAL" -L "$QBO" -f /dev/null new-session -d -s o -x 100 -y 32 -c "$QBD/w" \
+        "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $QB attach -t t" >/dev/null 2>&1
+    until_out '?*' qb_tm list-clients -F '#{client_name}'
+    "$TMUX_REAL" -L "$QBO" send-keys -t o C-b i
+    is "...and prefix i's info popup, CLAUDECODE left as it was" "|ascii|1" "$(qb_got info)"
+fi
+"$TMUX_REAL" -L "$QBO" kill-server >/dev/null 2>&1
+qb_tm kill-server >/dev/null 2>&1
+unset -f qb_tm qb_got
+rm -rf "$QBD"
 fi
 
 echo "== cockpit-panel: @cockpit_panel_effort reaches the binary as COCKPIT_PANEL_EFFORT (#623) =="

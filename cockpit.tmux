@@ -365,8 +365,10 @@ tmux bind-key -T cockpit l run-shell -b "$Q_TM_POPUP --layouts"
 
 # The info screen is cockpit-tui's own (#252); esc or q closes it, so no `read`.
 # The binary reads $COCKPIT_GLYPHS, not @cockpit_glyphs (#293): read at open, so
-# setting the option needs no reload.
-info_sh='g=$(tmux show-option -gqv @cockpit_glyphs); exec env ${g:+COCKPIT_GLYPHS="$g"} "$1" info '
+# setting the option needs no reload. The binary is exec'd by its path, never as env's
+# command: env reads a path holding = as a setting (#1808).
+info_sh='g=$(tmux show-option -gqv @cockpit_glyphs); [ -z "$g" ] || export COCKPIT_GLYPHS="$g"; '
+info_sh=$info_sh'exec "$1" info '
 [ -z "$ik" ] || ckey info "$ik" "${SRC_SET[@]}" display-popup -E -w "$PW" -h "$PH" -T ' info ' \
     "$(popup_sh "$info_sh$SRC_PANE" "$COCKPIT_TUI_BIN")" \
         || ik=""
@@ -565,16 +567,19 @@ fi
 # none bound drops it. Its one-shot shows it only while @cockpit_restore_decided is unset: tm
 # sets that once it has restored or its offer was declined, and the client it attaches is not
 # told again. On the paths that skip the offer, the first client being shown this line is the
-# restore decision. Nothing reads that before #1691 task 6's saves, so the option is not set
-# there yet. A binary without the verb exits 2, with its usage: 0.8.0, or a build from before
-# the verb. It gets no line, the owner's call on #1785: opening the saves picker says make tui.
+# restore decision: the one-shot sets the option once it has shown it. A binary without the verb
+# exits 2, with its usage: 0.8.0, or a build from before the verb. It gets no line, the owner's
+# call on #1785: opening the saves picker says make tui.
+lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
     lh_pin=$("$COCKPIT_TUI_BIN" layout pinned 2>&1)
     case $? in
         0) if [ -n "$lh_pin" ]; then
                IFS=$'\t' read -r lh_save _ _ lh_what <<<"$lh_pin"
                lhint "tmux-cockpit: $lh_save holds the layout from before this server started: $lh_what$(cockpit_saves_key)"
-               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\""
+               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; set-option -g @cockpit_restore_decided 1"
+           else
+               lh_none=1
            fi ;;
         2) ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
@@ -589,6 +594,17 @@ if [ -n "$load_hint" ]; then
     if [ -z "$lh_clients" ]; then
         tmux set-hook -g "$lh_hook" "$lh_show ; set-hook -gu $lh_hook"
     fi
+fi
+
+# The restore decision (#1691 task 6), which the automatic saves are to wait for: a save made
+# while the server is still empty must not become the newest one. A load makes it at once when
+# `layout pinned` says there is no save from before the start, or when a client is on a session
+# already, as when the plugin is added to, or reloaded into, a running server. A binary that
+# cannot say (missing, stale, without the verb, or refused) leaves it to a later load: the
+# saves cannot run with it either, and once it is fixed, a load with no client on a session
+# offers the save again.
+if [ -n "$lh_none" ] || [ -n "$lh_clients" ]; then
+    tmux set-option -g @cockpit_restore_decided 1
 fi
 
 # Taps act on release: a menu opened on the press is closed by its own release.
