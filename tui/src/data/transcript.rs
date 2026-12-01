@@ -9,10 +9,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
-/// Claude Code's projects directory, [`projects_of`] the board's config dir: [`super::claude_config_dir`],
-/// else `~/.claude`.
+/// Claude Code's projects directory, [`projects_of`] the board's config dir, [`own_config_dir`].
 pub(crate) fn projects_dir() -> PathBuf {
-    projects_of(&super::claude_config_dir().unwrap_or_else(super::default_config_dir))
+    projects_of(&own_config_dir())
+}
+
+/// The board's own config dir: [`super::claude_config_dir`], else `~/.claude`.
+fn own_config_dir() -> PathBuf {
+    super::claude_config_dir().unwrap_or_else(super::default_config_dir)
 }
 
 /// Where a Claude Code config dir keeps its transcripts, one dir per project.
@@ -20,13 +24,17 @@ fn projects_of(cfg: &Path) -> PathBuf {
     cfg.join("projects")
 }
 
-/// The projects dirs a transcript is read under: [`projects_dir`], then each account's, in the
-/// accounts' order (#1601, #1814). A pane on another account writes its transcript under that
-/// account's dir, which the board's environment does not name.
-fn roots() -> Vec<PathBuf> {
-    let listed = super::accounts::dirs();
-    std::iter::once(projects_dir())
-        .chain(listed.iter().map(|d| projects_of(d)))
+/// The projects dirs a transcript is read under: [`projects_dir`], then each of `accounts`', in
+/// their order, but for one whose folder is the board's own, so no dir is listed twice (#1601,
+/// #1814). A pane on another account writes its transcript under that account's dir, which the
+/// board's environment does not name. A fetch reads the accounts once and passes these to each
+/// pane's [`locate`].
+pub fn roots(accounts: &[(String, PathBuf)]) -> Vec<PathBuf> {
+    let own = own_config_dir();
+    let real = std::fs::canonicalize(&own).ok();
+    let others = accounts.iter().filter(|(_, d)| real.as_ref() != Some(d));
+    std::iter::once(projects_of(&own))
+        .chain(others.map(|(_, d)| projects_of(d)))
         .collect()
 }
 
@@ -51,7 +59,7 @@ pub fn file(pane: &str, cwd: &str) -> Option<PathBuf> {
     }
     let one = |args: &[&str]| super::tmux(args).unwrap_or_default().trim_end_matches('\n').to_string();
     let opt = one(&["show-option", "-pqv", "-t", pane, "@cockpit_transcript"]);
-    let roots = roots();
+    let roots = roots(&super::accounts::listed());
     if let Some(p) = roots.iter().find_map(|r| under(r, &opt)) {
         return Some(p);
     }
@@ -104,7 +112,7 @@ fn slug_in(dir: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
 
 /// #500: the one transcript lookup the board, `workdir` and the info screen share,
 /// so they read the same file. In order: `opt` (@cockpit_transcript) when it resolves
-/// to a regular file under one of [`roots`] ([`under`]: no `..`, no symlink out, since
+/// to a regular file under one of `roots` ([`under`]: no `..`, no symlink out, since
 /// an agent can set it); else `<projects>/<cwd's slug>/<sid>.jsonl` in each root; else the
 /// first `<projects>/*/<sid>.jsonl`, sorted, dot dirs left out, root by root. A kept find
 /// is used while its file is there, so a copy of the session that later appears in an
@@ -112,8 +120,8 @@ fn slug_in(dir: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
 /// rare, and the kept file is still the session's). None for a session id that
 /// could name a path or a glob. The board polls, so its third step keeps what it found
 /// until the file is gone and a miss for [`GLOB_MISS_TTL`].
-pub(crate) fn locate(opt: &str, sid: &str, cwd: &str) -> Option<PathBuf> {
-    find(&roots(), opt, sid, cwd, Some(std::time::Instant::now()))
+pub(crate) fn locate(roots: &[PathBuf], opt: &str, sid: &str, cwd: &str) -> Option<PathBuf> {
+    find(roots, opt, sid, cwd, Some(std::time::Instant::now()))
 }
 
 /// [`locate`]'s steps under the projects dirs `dirs`, in order. With `now`, the third step uses

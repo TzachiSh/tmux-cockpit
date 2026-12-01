@@ -2805,7 +2805,9 @@ panel with the reason in a warn note.
   digits, `-` and `_` and not `main`. Only the file's being there is checked; it is never opened.
   `main` goes first, then all-digit names by number, then the rest by their bytes, and a folder
   that resolves to one listed before it is left out (`data::accounts::find`).
-- The board reads the folders at each fetch, so one made while it runs is named at the next.
+- The board reads the folders once at each fetch, for every pane, so one made while it runs is
+  named at the next. It reads a transcript under the board's own `projects` dir, then under each
+  other account's, and no dir twice (`data::transcript::roots`).
 - `data::Pane::account` is `None` with fewer than two accounts: there is none to tell apart. The
   hook's `acct-note` still names the one account, so the menu shows its reading.
 - `cockpit-tui accounts` puts each account's folder after its name, both padded to the longest:

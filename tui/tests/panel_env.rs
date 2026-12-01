@@ -3,7 +3,7 @@
 mod fake;
 
 use cockpit_tui::data::gitsafe::PATHSPEC;
-use cockpit_tui::data::subagents;
+use cockpit_tui::data::{subagents, transcript};
 use cockpit_tui::panel::capture::{capture, capture_within, repo_state_within};
 use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::prompts::{self, Ctx};
@@ -1216,7 +1216,7 @@ fn an_empty_or_unset_config_dir_is_homes() {
             assert_eq!(credential_denies(research), want, "{tag}, research {research}");
         }
         let want = e.dir.join(".claude/projects/-w/s1/subagents");
-        assert_eq!(subagents::dir_of("", "s1", "/w"), Some(want), "{tag}");
+        assert_eq!(subagents::dir_of(&transcript::roots(&[]), "", "s1", "/w"), Some(want), "{tag}");
     }
 }
 
@@ -1332,7 +1332,7 @@ fn a_config_dir_not_utf8_names_the_transcript_dir() {
     // SAFETY: as above.
     unsafe { fake::set_var(&e.held, "CLAUDE_CONFIG_DIR", dir) };
     let want = Path::new(dir).join("projects/-w/s1/subagents");
-    assert_eq!(subagents::dir_of("", "s1", "/w"), Some(want));
+    assert_eq!(subagents::dir_of(&transcript::roots(&[]), "", "s1", "/w"), Some(want));
 }
 
 /// #1066: this binary reads tmux through the product's plain `tmux`

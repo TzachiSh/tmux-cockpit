@@ -2964,6 +2964,22 @@ fn a_folder_logged_in_while_the_board_runs_is_named_at_the_next_refresh() {
     assert_eq!(account().as_deref(), Some("3"));
 }
 
+/// #1814: a fetch reads the accounts once, for all its panes' names, transcripts and subagents: a
+/// HOME it refuses is logged once a fetch, not again for each pane.
+#[test]
+fn a_fetch_reads_the_accounts_once_for_all_its_panes() {
+    let r = Rig::new("acctonce");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(
+        fake::Held::Lent(r.held()),
+        &[("COCKPIT_LOG", log.display().to_string()), ("HOME", "rel".into())],
+    );
+    r.rows(&[hooked("%1", "done", "s1"), hooked("%2", "done", "s2")]);
+    assert_eq!(list_panes().map(|ps| ps.len()), Some(2));
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(said.matches(" no account: HOME is not an absolute path\n").count(), 1, "{said:?}");
+}
+
 /// #1601: a pane whose hooks ran under Claude Code's env scrub saw no dir, and they marked it
 /// (`@cockpit_cfg_unseen`, field 23): its card says `?`, never the default account's name.
 #[test]

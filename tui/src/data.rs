@@ -761,11 +761,11 @@ fn parse(lines: Vec<String>) -> Facts {
 }
 
 /// doing / said / asked and their ages, from the tail of the session transcript,
-/// which `transcript::locate` finds from `opt` (@cockpit_transcript), the session id
+/// which `transcript::locate` finds under `roots` from `opt` (@cockpit_transcript), the session id
 /// and the cwd. Returns the transcript's cwd, `""` when it has none, and the git trees
 /// its tool calls reached with their ages (#462).
-fn read_transcript(p: &mut Pane, opt: &str) -> (String, Vec<workdir::Recent>) {
-    let Some(t) = transcript::locate(opt, &p.sess, &p.path) else {
+fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (String, Vec<workdir::Recent>) {
+    let Some(t) = transcript::locate(roots, opt, &p.sess, &p.path) else {
         return Default::default();
     };
     let fa = read_facts(&t.to_string_lossy());
@@ -1341,8 +1341,10 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
     let mut sessions = std::collections::BTreeSet::new();
     let mut procs_t = None;
     let (mut ps, mut dirs) = (vec![], vec![]);
-    // read at each fetch, so a folder made while the board runs is named at the next (#1814)
+    // read once at each fetch, for every pane's name and transcript, so a folder made while the
+    // board runs is named at the next (#1814)
     let accounts = accounts::listed();
+    let roots = transcript::roots(&accounts);
     for l in out.lines() {
         let f: Vec<&str> = l.split(SEP).collect();
         // tmux prints every field of FIELDS, so a row short of one is not this format (#1374)
@@ -1358,13 +1360,13 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
         if p.sess.is_empty() {
             p.sess = find_session(&p.pid, &mut procs_t);
         }
-        dirs.push(work_candidates(&mut p, &f));
+        dirs.push(work_candidates(&mut p, &f, &roots));
         (p.pinned, p.delivered) = spool_counts(&p.spool);
         p.subs_n = f[14].parse().unwrap_or(0);
         p.topic = topic_of(f[17]);
         p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[21]);
-        if let Some(d) = subagents::dir_of(f[15], &p.sess, &p.path) {
+        if let Some(d) = subagents::dir_of(&roots, f[15], &p.sess, &p.path) {
             p.subs = subagents::read(&d, sessions::now());
         }
         ps.push(p);
@@ -1446,10 +1448,11 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     Some((p, by))
 }
 
-/// Reads `p`'s transcript into it and returns its work dir's candidates (#452, #1343).
-/// `f` is a whole FIELDS row: the floor before this lets no shorter one through (#1374).
-fn work_candidates(p: &mut Pane, f: &[&str]) -> Candidates {
-    let (transcript_cwd, active) = read_transcript(p, f[15]);
+/// Reads `p`'s transcript, found under `roots` ([`transcript::roots`]), into it and returns its
+/// work dir's candidates (#452, #1343). `f` is a whole FIELDS row: the floor before this lets no
+/// shorter one through (#1374).
+fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Candidates {
+    let (transcript_cwd, active) = read_transcript(p, f[15], roots);
     Candidates {
         transcript_cwd,
         active,
@@ -1530,7 +1533,7 @@ pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>
 pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
     let (mut p, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    let w = workdir::choose(&work_candidates(&mut p, &f));
+    let w = workdir::choose(&work_candidates(&mut p, &f, &transcript::roots(&accounts::listed())));
     // #507: a dir that is not on disk (removed, or a name tmux's lossy decode
     // changed) is no dir: a script must not cd into it
     let facts = AgentFacts {
@@ -1732,10 +1735,12 @@ pub struct PaneDir {
 /// `None` when list-panes failed.
 pub fn pane_dirs() -> Option<Vec<PaneDir>> {
     let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
-    Some(out.lines().filter_map(|l| pane_dir(&l.split(SEP).collect::<Vec<_>>())).collect())
+    let roots = transcript::roots(&accounts::listed());
+    let dir = |l: &str| pane_dir(&l.split(SEP).collect::<Vec<_>>(), &roots);
+    Some(out.lines().filter_map(dir).collect())
 }
 
-fn pane_dir(f: &[&str]) -> Option<PaneDir> {
+fn pane_dir(f: &[&str], roots: &[std::path::PathBuf]) -> Option<PaneDir> {
     if f.len() < FIELDS_N || !crate::panel::is_pane(f[0]) {
         return None;
     }
@@ -1751,7 +1756,7 @@ fn pane_dir(f: &[&str]) -> Option<PaneDir> {
     let (transcript_cwd, active) = (agent && !holds(&base.declared))
         .then(|| {
             row_pane(f, &mut None, false).map(|(mut p, _)| {
-                let c = work_candidates(&mut p, f);
+                let c = work_candidates(&mut p, f, roots);
                 (c.transcript_cwd, c.active)
             })
         })
@@ -2487,10 +2492,10 @@ mod tests {
             dir: dir.clone(),
             session: uuid.into(),
         };
-        assert_eq!(pane_dir(&f), Some(want));
+        assert_eq!(pane_dir(&f, &[]), Some(want));
         f[7] = "-";
-        assert_eq!(pane_dir(&f).map(|p| p.session), Some(String::new()));
-        assert_eq!(pane_dir(&f[..FIELDS_N - 1]), None);
+        assert_eq!(pane_dir(&f, &[]).map(|p| p.session), Some(String::new()));
+        assert_eq!(pane_dir(&f[..FIELDS_N - 1], &[]), None);
     }
 
     /// #1691: a layout save's row. The session and window off field 1, the window's name and

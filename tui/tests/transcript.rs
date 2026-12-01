@@ -1,6 +1,6 @@
 //! The transcript reader against outputs frozen from the jq reader it
 //! replaced, plus #193's cases. Seconds are normalised to N.
-use cockpit_tui::data::transcript::{doing, file, tail};
+use cockpit_tui::data::transcript::{doing, file, roots, tail};
 use std::path::{Path, PathBuf};
 
 mod fake;
@@ -203,6 +203,18 @@ fn file_reads_a_session_under_a_second_account() {
     std::fs::write(&want, "").unwrap();
     let real = |p: PathBuf| std::fs::canonicalize(p).unwrap();
     assert_eq!(file("%1", "").map(real), Some(real(want)));
+}
+
+/// #1814: the board's own folder is an account too, `main`, and its projects dir is read once,
+/// before each other account's.
+#[test]
+fn roots_list_the_boards_own_account_folder_once() {
+    let r = Rig::new("roots", "sid-aaa", 0);
+    std::fs::create_dir_all(r.dir.join(".claude-2")).unwrap();
+    let real = |d: &str| std::fs::canonicalize(r.dir.join(d)).unwrap();
+    let accounts = [("main".to_string(), real(".claude")), ("2".to_string(), real(".claude-2"))];
+    let want = [r.dir.join(".claude/projects"), real(".claude-2").join("projects")];
+    assert_eq!(roots(&accounts), want);
 }
 
 #[test]

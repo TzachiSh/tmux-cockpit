@@ -34,7 +34,8 @@ pub(crate) fn read() -> Result<Found, String> {
     find(Path::new(&home))
 }
 
-/// [`read`]'s accounts, with none and the log saying why when there is no home to look under.
+/// [`read`]'s accounts, with none and the log saying why when there is no home to look under or
+/// it cannot be read. A fetch calls it once, for its every pane.
 pub(crate) fn listed() -> Vec<(String, PathBuf)> {
     read().map(|f| f.accounts).unwrap_or_else(|e| {
         super::log(&e);
@@ -153,11 +154,6 @@ pub(crate) fn name_of(listed: &[(String, PathBuf)], cfg: &str, unseen: bool) -> 
     let dir = super::account_dir(cfg, std::env::var("HOME").ok().as_deref())?;
     let dir = std::fs::canonicalize(dir).ok()?;
     listed.iter().find(|(_, d)| *d == dir).map(|(n, _)| n.clone())
-}
-
-/// Each account's dir, resolved, in [`find`]'s order, read now.
-pub(crate) fn dirs() -> Vec<PathBuf> {
-    listed().into_iter().map(|(_, d)| d).collect()
 }
 
 /// The name [`name_of`] gives a pane whose hooks ran under the env scrub. No listed name is
