@@ -4677,6 +4677,31 @@ out=$(cd "$TCD/a" && env -u TMUX_PANE TM_PANE="$tcpa" TMUX="$SOCKDIR/$TC,0,${tcs
 is "without lib/workdir.sh tm says so, exits 1 and makes no session (#1805)" \
    "1|cockpit: tm could not load lib/workdir.sh|none" "$rc|${out##*$'\n'}|$(
        "$TMUX_REAL" -L "$TC" has-session -t =nolib 2>/dev/null && echo made || echo none)"
+# tmux starts a new session whose folder it can't enter in another one, and reports no error, so
+# tm makes none there (#1796). With no pane to ask (%99999 is none), the folder is tm's own: one
+# removed under it, whose name has a control character that tm's line leaves out. The next one is
+# an agent's of mode 0000, which root enters.
+tc_gone() {                   # <command...>, run from a folder that is removed first
+    ( mkdir "$TCD/go"$'\a'ne && cd "$TCD/go"$'\a'ne && rmdir "$TCD/go"$'\a'ne && "$@" )
+}
+tc_has() { "$TMUX_REAL" -L "$TC" has-session -t "=$1" 2>/dev/null && echo made || echo none; }
+out=$(tc_gone env -u TMUX_PANE TM_PANE=%99999 TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
+    "$DIR/scripts/tm" nogone </dev/null 2>&1); rc=$?
+is "a new session in a folder that is gone is not made, and tm says why (#1796)" \
+   "1|cockpit: could not create session 'nogone': $TCD/gone is gone|none" \
+   "$rc|${out##*$'\n'}|$(tc_has nogone)"
+mkdir "$TCD/shut"; chmod 000 "$TCD/shut"
+if (cd "$TCD/shut") 2>/dev/null; then
+    skip_ "tm: this user can enter a folder of mode 0000 (root?), no row for a new session there"
+else
+    "$TMUX_REAL" -L "$TC" set -p -t "$tcpa" @cockpit_dir "$TCD/shut"
+    out=$(cd "$TCD/a" && env -u TMUX_PANE TM_PANE="$tcpa" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
+        "$DIR/scripts/tm" noshut </dev/null 2>&1); rc=$?
+    chmod 755 "$TCD/shut"
+    is "a new session in a folder that can't be entered is not made, and tm says why (#1796)" \
+       "1|cockpit: could not create session 'noshut': $TCD/shut can't be entered|none" \
+       "$rc|${out##*$'\n'}|$(tc_has noshut)"
+fi
 # With a real client on "here", popup-shaped tm must switch THAT client, not
 # attach a second one inside the popup (#45): in_client() wanted $TMUX_PANE,
 # which a popup never has.
@@ -4689,6 +4714,14 @@ until_out '?*' "$TMUX_REAL" -L "$TC" list-clients -F '#{client_name}'
     </dev/null >/dev/null 2>&1 )
 is "tm from a popup moves the real client to the session" "made" \
    "$("$TMUX_REAL" -L "$TC" list-clients -F '#{session_name}' 2>/dev/null | head -1)"
+# A session that is there needs no folder (#1796): the client is on made, and tm moves it back.
+out=$("$TMUX_REAL" -L "$TC" list-clients -F '#{session_id} #{session_name}' 2>/dev/null | head -1)
+tcsid=${out%% *}
+tc_gone env -u TMUX_PANE TM_PANE=%99999 TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" timeout 3 \
+    "$DIR/scripts/tm" here </dev/null >/dev/null 2>&1
+is "tm still goes to a session that is there from a folder that is gone (#1796)" \
+   "made here" "${out#* } $("$TMUX_REAL" -L "$TC" list-clients -F '#{session_name}' 2>/dev/null |
+       head -1)"
 
 # An attach that does not displace the old client leaves it attached forever and
 # nothing reaps it: on a Coder workspace a closed tab held one for 41 hours (#145).
@@ -4735,6 +4768,50 @@ tc_up() { "$TMUX_REAL" -S "$1" has-session 2>/dev/null && echo up || echo none; 
 is "no server is left on the block's socket, in SOCKDIR or in /tmp" "none none" \
    "$(tc_up "$SOCKDIR/$TC") $(tc_left "/tmp/tmux-$(id -u)" "$TC")"
 fi
+
+echo "== fmt.sh: folder_fault tells a folder that is gone from one that can't be entered (#1796) =="
+# <path>|<its status and what it prints>. file can be run, so [ -x ] alone takes it for a folder.
+# up leads to good/in, so up/../side is good/side, which is missing: cd without -P enters side.
+# As root, who enters every folder, the last four rows are skipped.
+FF=$(mktmpd)
+mkdir -p "$FF/good/in" "$FF/side" "$FF/0000" "$FF/0111" "$FF/0666" "$FF/shut/good"
+ln -s good "$FF/link"; ln -s none "$FF/dangling"; ln -s loop "$FF/loop"
+ln -s good/in "$FF/up"; ln -s shut/good "$FF/shutlink"
+: > "$FF/file"; chmod 755 "$FF/file"
+chmod 000 "$FF/0000" "$FF/shut"; chmod 111 "$FF/0111"; chmod 666 "$FF/0666"
+ff_root=no; (cd "$FF/0000") 2>/dev/null && ff_root=yes
+while IFS='|' read -r ff_p ff_w; do
+    case $ff_root,$ff_p in
+        yes,0000 | yes,0666 | yes,shut*)
+            skip_ "folder_fault [$ff_p]: this user can enter a folder of mode 0000 (root?)"
+            continue ;;
+    esac
+    is "folder_fault [$ff_p]: $ff_w" "$ff_w" \
+       "$(. "$DIR/scripts/lib/fmt.sh"; ff_o=$(folder_fault "$FF/$ff_p")
+          printf '%s [%s]' "$?" "$ff_o")"
+done <<'FFROWS'
+good|1 []
+link|1 []
+0111|1 []
+missing|0 [is gone]
+dangling|0 [is gone]
+file|0 [is gone]
+up/../side|0 [is gone]
+loop|0 [can't be entered]
+0000|0 [can't be entered]
+0666|0 [can't be entered]
+shut/good|0 [can't be entered]
+shutlink|0 [can't be entered]
+FFROWS
+# An image may have no locale that translates cd's error, so a cd that does so but for
+# LC_ALL=C stands in for one.
+is "folder_fault reads cd's error in the C locale" "0 [is gone]" \
+   "$(. "$DIR/scripts/lib/fmt.sh"; unset LC_ALL
+      cd() { [ "${LC_ALL-}" = C ] || { echo 'cd: zz' >&2; return 1; }; builtin cd "$@" || return; }
+      ff_o=$(folder_fault "$FF/missing")
+      printf '%s [%s]' "$?" "$ff_o")"
+chmod 755 "$FF/0000" "$FF/0111" "$FF/0666" "$FF/shut"
+rm -rf "$FF"; unset FF ff_root ff_p ff_w
 
 echo "== tmux-branch: local and remote branches =="
 # Plumbing, not `git commit`: no user config, no hooks, no signing prompt.
@@ -24611,18 +24688,33 @@ case "$(rs_run "resume %99999" "$SID")" in
     *) bad "resume of a pane that is gone says so" "✕ cockpit: the pane is gone, nothing resumed" \
             "$(cat "$RSD/bargv")" ;;
     esac
-# A start folder that was removed: no directory to start in (#1407 names the pane by its
-# label). The pane's own cwd is still there.
+# A start folder that was removed (#1407 names the pane by its label). The pane's own cwd is
+# still there.
 RX=$(mktmpd)
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RX"
 rmdir -- "$RX"
 case "$(rs_run "resume $R" "$SID")" in
-    "✕ cockpit: not resumed: lbl${R#%} has no directory to start in") \
+    "✕ cockpit: not resumed: lbl${R#%}'s start folder is gone") \
             ok "a pane whose start folder is gone is not resumed, named by its label" ;;
     *) bad "a pane whose start folder is gone is not resumed, named by its label" \
-            "✕ cockpit: not resumed: lbl${R#%} has no directory to start in" \
+            "✕ cockpit: not resumed: lbl${R#%}'s start folder is gone" \
             "$(cat "$RSD/bargv")" ;;
     esac
+is "#1796: and with its start folder gone nothing is split, nothing ran" "1 " \
+    "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
+# #1796: a start folder of mode 0000, which root enters
+RX=$(mktmpd); chmod 000 "$RX"
+if (cd "$RX") 2>/dev/null; then
+    skip_ "#1796: this user can enter a folder of mode 0000 (root?), no rows for a resume there"
+else
+    R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RX"
+    rsnd=$(rs_run "resume $R" "$SID")
+    chmod 755 "$RX"
+    is "#1796: a pane whose start folder can't be entered is not resumed, and the note says so" \
+        "✕ cockpit: not resumed: lbl${R#%}'s start folder can't be entered" "$rsnd"
+    is "#1796: and with its start folder not entered nothing is split, nothing ran" "1 " \
+        "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
+fi
 unset RX
 # #1691: a pane with no @cockpit_resume_dir (a session begun before it, or one whose id
 # review-gate saved first) is refused, never resumed in its cwd

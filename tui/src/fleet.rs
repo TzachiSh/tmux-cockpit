@@ -1,5 +1,6 @@
 //! The fleet's two headless forms and the widths a row is drawn at. The widths
 //! stay because `--rows` consumers size columns from them.
+use crate::branch::{FolderFault, folder_fault};
 use crate::data::{Pane, State, fmt_dur};
 use crate::theme::Theme;
 
@@ -197,7 +198,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// account's window (#1724). `accounts add %N` makes a new account's folder and opens a window
 /// that logs in under it, which then runs `accounts added <dir> <dev>:<ino>` (#1815). Exit 1, the
 /// reason on stderr, when there is no account, when `HOME` cannot be read, when the claude path
-/// holds `=` or starts with `-`, or when tmux refuses the menu or the window, and 2 for any other
+/// holds `=` or starts with `-`, when the folder `accounts start` would open in is gone or can't
+/// be entered (#1796), or when tmux refuses the menu or the window, and 2 for any other
 /// arguments. `accounts added` says each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
     let ok_client = |c: &str| !c.is_empty() && !c.chars().any(char::is_control);
@@ -326,7 +328,8 @@ fn menu_cmd(args: &str) -> String {
 /// Claude Code's default, `~/.claude`, runs with `CLAUDE_CONFIG_DIR` unset, as the board names
 /// that account for a pane whose hooks saw none: set, Claude Code would look for its global config
 /// in that dir and not in home. [`run_under`](crate::data::accounts::run_under) builds the command
-/// and says which claude paths it refuses. Any other account first takes main's new trust values
+/// and says which claude paths it refuses. A folder tmux could not enter ([`folder_fault`],
+/// #1796) is refused. Any other account then takes main's new trust values
 /// ([`trust_from_main`], #1816); main is never written. The window opens whatever that did, and
 /// only why it copied none is said.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
@@ -340,6 +343,14 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
     let set = (default.as_ref() != Some(dir)).then_some(text);
     let (win, cwd) = pane_at(pane)?;
     let work = crate::data::pane_work(pane, &cwd).0;
+    if let Some(fault) = folder_fault(&work.dir) {
+        let why = match fault {
+            FolderFault::Gone => "is gone",
+            FolderFault::NoEntry => "can't be entered",
+        };
+        let shown = crate::store::shown(std::path::Path::new(&work.dir));
+        return Err(format!("no window opened for {name}: {shown} {why}"));
+    }
     let args = start_args(&win, &work.dir, set, &crate::panel::request::claude_path())?;
     if set.is_some()
         && let Err(e) = trust_from_main(name, dir).copy

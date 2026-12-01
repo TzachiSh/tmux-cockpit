@@ -280,6 +280,40 @@ pub fn fesc(s: &str) -> String {
     out + &"#".repeat(2 * run)
 }
 
+/// Why tmux could not enter a folder, as [`folder_fault`] tells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderFault {
+    /// Missing, or not a folder, after links are followed.
+    Gone,
+    /// No permission to enter it, or to reach it through its parents.
+    NoEntry,
+}
+
+/// Why tmux could not enter `dir`, or `None` when it could (#1796). Read permission is not
+/// needed. The error tells the faults apart, so a folder whose parent can't be searched is not
+/// called gone. Any error that does not say the folder is gone, such as a link loop's, is
+/// [`FolderFault::NoEntry`]. Each caller words its own line. `scripts/lib/fmt.sh`'s
+/// `folder_fault`.
+pub fn folder_fault(dir: &str) -> Option<FolderFault> {
+    use std::io::{Error, ErrorKind};
+    let enter = || -> std::io::Result<()> {
+        if !std::fs::metadata(dir)?.is_dir() {
+            return Err(ErrorKind::NotADirectory.into());
+        }
+        let path = std::ffi::CString::new(dir)?;
+        // SAFETY: `path` ends in a NUL and outlives the call.
+        match unsafe { libc::access(path.as_ptr(), libc::X_OK) } {
+            0 => Ok(()),
+            _ => Err(Error::last_os_error()),
+        }
+    };
+    Some(match enter().err()?.kind() {
+        // InvalidInput is a NUL byte, which no folder's path holds
+        ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidInput => FolderFault::Gone,
+        _ => FolderFault::NoEntry,
+    })
+}
+
 /// The deepest of `trees` holding `dir`, so a pane in a tree nested under the checkout
 /// is not a pane of the checkout. `None` when no tree holds it.
 pub fn owner_of<'a>(dir: &str, trees: &'a [String]) -> Option<&'a str> {
@@ -289,14 +323,16 @@ pub fn owner_of<'a>(dir: &str, trees: &'a [String]) -> Option<&'a str> {
 
 /// Goes to the worktree at `path` (#303): the agent pane working in it if there is one,
 /// any pane in it, else a new window there beside the origin pane. Never a cd of an
-/// existing pane. `path` must be a tree git lists for `dir`'s repo and still a directory.
-/// `Err` is the line the popup shows.
+/// existing pane. `path` must be a tree git lists for `dir`'s repo and must not be gone, and a
+/// new window needs one tmux can enter ([`folder_fault`], #1796). `Err` is the line the popup
+/// shows.
 pub fn goto(dir: &str, path: &str, from: &Origin) -> Result<String, String> {
     let trees = branches::worktree_paths(dir);
     if !trees.iter().any(|w| w == path) {
         return Err(format!("cockpit: not a worktree of this repository: {path}"));
     }
-    if !std::path::Path::new(path).is_dir() {
+    let fault = folder_fault(path);
+    if fault == Some(FolderFault::Gone) {
         return Err(format!("cockpit: {path} is gone · git worktree prune"));
     }
     if data::readonly() {
@@ -316,6 +352,9 @@ pub fn goto(dir: &str, path: &str, from: &Origin) -> Result<String, String> {
         data::tmux_write(&["select-window", "-t", id]);
         data::tmux_write(&["select-pane", "-t", id]);
         return Ok(String::new());
+    }
+    if fault == Some(FolderFault::NoEntry) {
+        return Err(format!("cockpit: {path} can't be entered"));
     }
     // new-window -t takes a window, not a pane: beside the one the popup came from
     let is_win = |w: &str| {
@@ -484,4 +523,67 @@ pub fn main(args: &[String]) -> i32 {
         return 0;
     }
     pick::answer(&mut std::io::stdout().lock(), &out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FolderFault::{Gone, NoEntry};
+    use super::folder_fault;
+    use std::fs::{Permissions, set_permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::path::PathBuf;
+
+    /// The folders given a mode, and the mode.
+    const MODES: [(&str, u32); 4] = [("0000", 0o000), ("0111", 0o111), ("0666", 0o666), ("shut", 0o000)];
+
+    /// A test's own folder. Each of [`MODES`] gets 0755 back as it goes, after a failed assert
+    /// too, so that it can be removed.
+    struct Tmp(PathBuf);
+
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            for (dir, _) in MODES {
+                let _ = set_permissions(self.0.join(dir), Permissions::from_mode(0o755));
+            }
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// #1796: the rule, a row for each kind of path. `file` can be run, so the permission to
+    /// enter a folder does not tell it from one.
+    #[test]
+    fn a_folder_tmux_could_not_enter_is_gone_or_cant_be_entered() {
+        let t = Tmp(std::env::temp_dir().join(format!("cockpit-fault-{}", std::process::id())));
+        for dir in ["good", "0000", "0111", "0666", "shut/good"] {
+            std::fs::create_dir_all(t.0.join(dir)).unwrap();
+        }
+        for (to, link) in [("good", "link"), ("none", "dangling"), ("shut/good", "shutlink"), ("loop", "loop")] {
+            symlink(to, t.0.join(link)).unwrap();
+        }
+        std::fs::write(t.0.join("file"), "").unwrap();
+        set_permissions(t.0.join("file"), Permissions::from_mode(0o755)).unwrap();
+        for (dir, mode) in MODES {
+            set_permissions(t.0.join(dir), Permissions::from_mode(mode)).unwrap();
+        }
+        let fault = |name: &str| folder_fault(&format!("{}/{name}", t.0.display()));
+        for (name, want) in [
+            ("good", None),
+            ("link", None),
+            ("0111", None),
+            ("missing", Some(Gone)),
+            ("dangling", Some(Gone)),
+            ("file", Some(Gone)),
+            ("good\0", Some(Gone)),
+            ("loop", Some(NoEntry)),
+        ] {
+            assert_eq!(fault(name), want, "{name:?}");
+        }
+        // SAFETY: a plain syscall.
+        if unsafe { libc::geteuid() } == 0 {
+            return; // root enters every folder
+        }
+        for name in ["0000", "0666", "shut/good", "shutlink"] {
+            assert_eq!(fault(name), Some(NoEntry), "{name}");
+        }
+    }
 }
