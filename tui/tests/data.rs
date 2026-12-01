@@ -65,8 +65,7 @@ impl Rig {
             &format!(
                 "case \"$1\" in\n\
                  list-panes) cat {d}/rows ;;\n\
-                 show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts 2>/dev/null || : ;; \
-                 *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
+                 show-option) case \"$*\" in *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
                  cat {d}/warn_5h 2>/dev/null || : ;; \
                  *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
                  cat {d}/warn_7d 2>/dev/null || : ;; \
@@ -148,13 +147,21 @@ impl Rig {
         p
     }
 
-    /// #1601: `@cockpit_accounts`, as the fake's show-option prints it, and the dirs the
-    /// tests list made under the rig's HOME.
-    fn accounts(&self, list: &str) {
-        for d in [".claude", ".claude-2", ".claude-9"] {
+    /// #1814: the accounts under the rig's HOME: `.claude`, which is `main`, and each
+    /// `.claude-<name>` in `names`, logged in. `.claude-9` is made too, with no login, so it is no
+    /// account.
+    fn accounts(&self, names: &[&str]) {
+        for d in [".claude", ".claude-9"] {
             std::fs::create_dir_all(self.dir.join(d)).unwrap();
         }
-        std::fs::write(self.dir.join("accounts"), list).unwrap();
+        names.iter().for_each(|n| self.login(n));
+    }
+
+    /// #1814: `.claude-<name>` under the rig's HOME, holding the login file cockpit checks for.
+    fn login(&self, name: &str) {
+        let d = self.dir.join(format!(".claude-{name}"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(".credentials.json"), "").unwrap();
     }
 
     /// #1602: `@cockpit_warn_5h` and `@cockpit_warn_7d`, as the fake's show-option prints them. A
@@ -2867,14 +2874,14 @@ fn a_pace_mark_shows_a_day_after_a_reset() {
 
 // ------------------------------------------------ the account a pane runs under (#1601)
 //
-// The board reads @cockpit_accounts once per thread, as it reads @cockpit_agents_glob, so each
-// test here holds one rig: a second rig in the same test would see the first one's list.
+// The accounts are the config folders under HOME (#1814): `.claude` is `main`, each logged-in
+// `.claude-<name>` is `<name>`. A tile names one only when there are two or more to tell apart.
 
-/// The card of a pane whose transcript gives `opus · 84k`, with `@cockpit_accounts` `list` and
-/// its FIELDS `at` set, `$HOME` in a value being the rig's: its bottom border row.
-fn acct_foot(tag: &str, list: &str, at: &[(usize, &str)]) -> String {
+/// The card of a pane whose transcript gives `opus · 84k`, with the accounts `main` and those in
+/// `names`, and its FIELDS `at` set, `$HOME` in a value being the rig's: its bottom border row.
+fn acct_foot(tag: &str, names: &[&str], at: &[(usize, &str)]) -> String {
     let r = Rig::new(tag);
-    r.accounts(list);
+    r.accounts(names);
     r.transcript("s1", &opus_84k());
     let home = r.dir.display().to_string();
     let at: Vec<(usize, String)> = at.iter().map(|(i, v)| (*i, v.replace("$HOME", &home))).collect();
@@ -2891,21 +2898,21 @@ fn unnamed(foot: &str) -> bool {
 /// (FIELDS' field 22), before the model and the context.
 #[test]
 fn the_tile_names_the_account_its_hooks_saw() {
-    let foot = acct_foot("acct2", "p1=~/.claude p2=~/.claude-2", &[(22, "$HOME/.claude-2")]);
-    assert!(foot.contains(" p2 · opus · 84k "), "{foot}");
+    let foot = acct_foot("acct2", &["2"], &[(22, "$HOME/.claude-2")]);
+    assert!(foot.contains(" 2 · opus · 84k "), "{foot}");
 }
 
-/// #1601: a pane whose hooks recorded no dir runs on Claude Code's default, `~/.claude`.
+/// #1601: a pane whose hooks recorded no dir runs on Claude Code's default, `~/.claude`, `main`.
 #[test]
 fn a_pane_with_no_recorded_dir_is_named_the_default_account() {
-    let foot = acct_foot("acct1", "p1=~/.claude p2=~/.claude-2", &[]);
-    assert!(foot.contains(" p1 · opus · 84k "), "{foot}");
+    let foot = acct_foot("acct1", &["2"], &[]);
+    assert!(foot.contains(" main · opus · 84k "), "{foot}");
 }
 
-/// #1601: no name for a dir no account has.
+/// #1601: no name for a dir no account has: `.claude-9` holds no login (#1814).
 #[test]
-fn a_pane_on_an_unlisted_dir_is_named_nothing() {
-    let foot = acct_foot("acctnone", "p1=~/.claude p2=~/.claude-2", &[(22, "$HOME/.claude-9")]);
+fn a_pane_on_a_folder_with_no_login_is_named_nothing() {
+    let foot = acct_foot("acctnone", &["2"], &[(22, "$HOME/.claude-9")]);
     assert!(unnamed(&foot), "{foot}");
 }
 
@@ -2913,21 +2920,21 @@ fn a_pane_on_an_unlisted_dir_is_named_nothing() {
 #[test]
 fn the_account_goes_before_the_allowance_on_the_card() {
     let rl = rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR)));
-    let foot = acct_foot("acctrl", "p1=~/.claude p2=~/.claude-2", &[(21, &rl), (22, "$HOME/.claude-2")]);
-    assert!(foot.contains(" p2 · 5h 58% 2h10m · 7d 82% 3d · opus · 84k "), "{foot}");
+    let foot = acct_foot("acctrl", &["2"], &[(21, &rl), (22, "$HOME/.claude-2")]);
+    assert!(foot.contains(" 2 · 5h 58% 2h10m · 7d 82% 3d · opus · 84k "), "{foot}");
 }
 
-/// #1601: a pane the hooks marked is named nothing either while no account is listed.
+/// #1814: with `main` the one account a pane the hooks marked unseen is named nothing either.
 #[test]
-fn a_marked_pane_is_named_nothing_with_the_option_unset() {
-    let foot = acct_foot("acctmarkunset", "", &[(23, "1")]);
+fn a_marked_pane_is_named_nothing_with_one_account() {
+    let foot = acct_foot("acctmarkone", &[], &[(23, "1")]);
     assert!(unnamed(&foot), "{foot}");
 }
 
-/// #1601: no name with the option unset.
+/// #1814: with `main` the one account there is none to tell it from, so no name.
 #[test]
-fn no_account_is_named_with_the_option_unset() {
-    let foot = acct_foot("acctunset", "", &[]);
+fn no_account_is_named_with_one_account() {
+    let foot = acct_foot("acctone", &[], &[]);
     assert!(unnamed(&foot), "{foot}");
 }
 
@@ -2936,41 +2943,41 @@ fn no_account_is_named_with_the_option_unset() {
 #[test]
 fn a_pane_the_hooks_never_marked_is_named_nothing() {
     let r = Rig::new("acctnohook");
-    r.accounts("p1=~/.claude p2=~/.claude-2");
+    r.accounts(&["2"]);
     r.transcript("s1", &opus_84k());
     let foot = foot_of(&r, row("%1", "claude", "-", "s1", "100"), 60);
     assert!(unnamed(&foot), "{foot}");
 }
 
-/// #1601: a list refused whole for one bad entry names no account, and says why in the
-/// board's log.
+/// #1814: the board reads the folders at each refresh, so a folder logged in while it runs names
+/// its pane at the next one, with no restart.
 #[test]
-fn a_refused_account_list_names_nothing_and_is_logged() {
-    let r = Rig::new("acctlog");
-    let log = r.dir.join("tui.log");
-    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
-    r.accounts("p1=~/.claude p2");
+fn a_folder_logged_in_while_the_board_runs_is_named_at_the_next_refresh() {
+    let r = Rig::new("acctnew");
+    r.accounts(&["2"]);
     r.transcript("s1", &opus_84k());
-    let foot = foot_of(&r, hooked("%1", "done", "s1"), 60);
-    let said = std::fs::read_to_string(&log).unwrap_or_default();
-    assert!(unnamed(&foot), "{foot}");
-    assert!(said.contains(" @cockpit_accounts refused: \"p2\" is not name=dir\n"), "{said:?}");
+    let cfg = r.dir.join(".claude-3").display().to_string();
+    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(22, cfg.as_str())])]);
+    let account = || get(&list_panes().unwrap(), "%1").account.clone();
+    assert_eq!(account(), None, "no such account yet");
+    r.login("3");
+    assert_eq!(account().as_deref(), Some("3"));
 }
 
 /// #1601: a pane whose hooks ran under Claude Code's env scrub saw no dir, and they marked it
 /// (`@cockpit_cfg_unseen`, field 23): its card says `?`, never the default account's name.
 #[test]
 fn a_pane_whose_hooks_ran_under_the_env_scrub_is_not_named_the_default_account() {
-    let foot = acct_foot("acctscrub", "p1=~/.claude p2=~/.claude-2", &[(23, "1")]);
-    assert!(foot.contains(" ? · opus · 84k ") && !foot.contains("p1"), "{foot}");
+    let foot = acct_foot("acctscrub", &["2"], &[(23, "1")]);
+    assert!(foot.contains(" ? · opus · 84k ") && !foot.contains("main"), "{foot}");
 }
 
-/// #1601: the doing line of a pane whose transcript sits under `~/.claude-2`, with `@cockpit_accounts`
-/// `list` and the board's own dir `~/.claude`. `with_path`: the hook passed its path (field 15); else it
-/// refused it, as under the env scrub, and only the session id is there.
-fn second_account_doing(tag: &str, list: &str, with_path: bool) -> String {
+/// #1601: the doing line of a pane whose transcript sits under `~/.claude-2`, with the accounts
+/// `main` and `names`, the board's own dir being `~/.claude`. `with_path`: the hook passed its path
+/// (field 15); else it refused it, as under the env scrub, and only the session id is there.
+fn second_account_doing(tag: &str, names: &[&str], with_path: bool) -> String {
     let r = Rig::new(tag);
-    r.accounts(list);
+    r.accounts(names);
     let t = r.transcript_under(".claude-2", "-w", "s1", BASH_ROW).display().to_string();
     let cfg = r.dir.join(".claude-2").display().to_string();
     let at = [(15, if with_path { t.as_str() } else { "" }), (22, cfg.as_str())];
@@ -2979,26 +2986,20 @@ fn second_account_doing(tag: &str, list: &str, with_path: bool) -> String {
 }
 
 #[test]
-fn a_transcript_under_a_second_listed_account_gives_the_doing_line() {
-    assert_eq!(
-        second_account_doing("acctpath", "p1=~/.claude p2=~/.claude-2", true),
-        "Bash: echo one"
-    );
+fn a_transcript_under_a_second_account_gives_the_doing_line() {
+    assert_eq!(second_account_doing("acctpath", &["2"], true), "Bash: echo one");
 }
 
 /// #1601: under the env scrub the hook refused the path, and the session id finds the file.
 #[test]
-fn a_session_under_a_second_listed_account_is_found_by_its_id() {
-    assert_eq!(
-        second_account_doing("acctsid", "p1=~/.claude p2=~/.claude-2", false),
-        "Bash: echo one"
-    );
+fn a_session_under_a_second_account_is_found_by_its_id() {
+    assert_eq!(second_account_doing("acctsid", &["2"], false), "Bash: echo one");
 }
 
-/// #1601: a dir no account lists is still not read.
+/// #1601: a folder that is no account, as it holds no login (#1814), is still not read.
 #[test]
-fn a_transcript_under_an_unlisted_dir_is_still_refused() {
-    assert_eq!(second_account_doing("acctoff", "p1=~/.claude", true), "");
+fn a_transcript_under_a_folder_with_no_login_is_still_refused() {
+    assert_eq!(second_account_doing("acctoff", &[], true), "");
 }
 
 /// #1374: tmux prints every field of the format the board passes, so a row one short of
