@@ -4572,6 +4572,13 @@ is "with TM_PANE the new session starts in that agent's work folder (#1805)" "$T
     "$DIR/scripts/tm" ownwork </dev/null >/dev/null 2>&1 )
 is "and without TM_PANE in the active pane's work folder (#1805)" "$TCD/wb" \
    "$("$TMUX_REAL" -L "$TC" display-message -p -t ownwork: '#{session_path}' 2>/dev/null)"
+# A tm that cannot load lib/workdir.sh makes no session, so none starts in another folder.
+cp -R "$DIR/scripts" "$TCD/" && rm "$TCD/scripts/lib/workdir.sh"
+out=$(cd "$TCD/a" && env -u TMUX_PANE TM_PANE="$tcpa" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
+    "$TCD/scripts/tm" nolib </dev/null 2>&1); rc=$?
+is "without lib/workdir.sh tm says so, exits 1 and makes no session (#1805)" \
+   "1|cockpit: tm could not load lib/workdir.sh|none" "$rc|${out##*$'\n'}|$(
+       "$TMUX_REAL" -L "$TC" has-session -t =nolib 2>/dev/null && echo made || echo none)"
 # With a real client on "here", popup-shaped tm must switch THAT client, not
 # attach a second one inside the popup (#45): in_client() wanted $TMUX_PANE,
 # which a popup never has.

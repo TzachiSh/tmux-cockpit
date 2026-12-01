@@ -45,8 +45,8 @@ case $tm_d in */*) tm_d=${tm_d%/*} ;; *) tm_d=. ;; esac
 # collapse.
 US=$'\037'
 
-# lib/ sits beside the real script, not the install symlink. Loaded when the
-# picker opens: `tm <name>` and `tm -l` never need it.
+# lib/ sits beside the real script, not the install symlink. Loaded when the picker opens.
+# `tm -l` never needs it, and a new session's folder loads it through lib/workdir.sh.
 load_tui() {
   local d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
   [ -L "$d" ] && d=$(n=0
