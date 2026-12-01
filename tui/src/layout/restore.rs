@@ -2062,6 +2062,32 @@ mod tests {
         assert_eq!(made, 2, "new-session and select-layout");
     }
 
+    /// #1691 task 6: an automatic save that comes while a restore runs makes no save of the
+    /// half-restored layout. It waits as long as a save does, then records that it skipped.
+    #[test]
+    fn an_automatic_save_while_a_restore_runs_is_skipped_and_recorded() {
+        let (t, w, r) = rig("autorestore", &[]);
+        put(&w, one_window(vec![pane_json(0, Some(&format!("{r}/a")), "", Value::Null)]));
+        let (at, inside) = std::sync::mpsc::channel();
+        let (let_go, go_on) = std::sync::mpsc::channel();
+        let home = t.0.clone();
+        let run = std::thread::spawn(move || {
+            let w = Fake::new(&home);
+            *w.panes.borrow_mut() = Some(Vec::new());
+            *w.stall.borrow_mut() = Some((at, go_on));
+            restore(&w, "latest").map(|(_, code)| code)
+        });
+        inside
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the restore made no step");
+        assert_eq!(go(&w, &["save", "--auto", "event"]), Ok(String::new()));
+        let_go.send(()).unwrap();
+        assert_eq!(run.join().unwrap(), Ok(0));
+        let why = format!("another layout command held {} for 2 s", w.dir().display());
+        assert_eq!(*w.last.borrow(), format!("1795951160\tevent\tskipped: {why}"));
+        assert_eq!(super::super::saves(&w.dir()).unwrap(), ["1795951160000-manual.json"]);
+    }
+
     /// The saved `api` goes to 4, its index held by `build`; the saved automatic window at 4 is
     /// then no window that is there: 4 is the plan's, so it goes to the next free index.
     #[test]

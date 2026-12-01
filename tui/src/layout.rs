@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod restore;
 
-const USAGE: &str = "usage: cockpit-tui layout save
+const USAGE: &str = "usage: cockpit-tui layout save [--auto event|timer]
        cockpit-tui layout list
        cockpit-tui layout last
        cockpit-tui layout pinned
@@ -26,13 +26,40 @@ const SCHEMA: u64 = 4;
 const KEEP: usize = 50;
 /// The largest save read back. 100 windows come to under 100 KB.
 const SAVE_MAX: u64 = 4 << 20;
-/// What made a save, in its name, its `trigger` and its record ([`LAST`]): `cockpit-tui layout
-/// save` run by hand. The saves on events and on a timer come with #1691's task 6.
-const TRIGGER: &str = "manual";
+/// What made a save, in its name, its `trigger` and its record ([`LAST`]) (#1691 task 6).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Trigger {
+    /// `cockpit-tui layout save`, by hand or the saves picker's `s`
+    Manual,
+    /// `layout save --auto event`: cockpit.tmux's debounced window and pane hooks
+    Event,
+    /// `layout save --auto timer`: agent-poll's timer
+    Timer,
+}
+
+impl Trigger {
+    const ALL: [Trigger; 3] = [Trigger::Manual, Trigger::Event, Trigger::Timer];
+
+    fn word(self) -> &'static str {
+        match self {
+            Trigger::Manual => "manual",
+            Trigger::Event => "event",
+            Trigger::Timer => "timer",
+        }
+    }
+
+    /// The trigger `word` names, or `None`.
+    fn named(word: &str) -> Option<Trigger> {
+        Trigger::ALL.into_iter().find(|t| t.word() == word)
+    }
+}
+
 /// How long a save or the list waits while another save holds the folder.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
-/// The server's start and the kept count, in one display-message.
-const SERVER_FMT: &str = "#{start_time}\u{1f}#{@cockpit_layout_keep}";
+/// The server's start, whether the restore is decided (cockpit.tmux and tm set
+/// `@cockpit_restore_decided`; docs/tm.md, "The restore decision") and the kept count, in one
+/// display-message. tmux's own `#{?...}` reads the option, as the load hint's one-shot does.
+const SERVER_FMT: &str = "#{start_time}\u{1f}#{?@cockpit_restore_decided,1,0}\u{1f}#{@cockpit_layout_keep}";
 /// The server option that holds the last save's record (#1691 task 6): its time in seconds, its
 /// trigger and what came of it, split by tabs.
 const LAST: &str = "@cockpit_layout_last";
@@ -218,7 +245,7 @@ pub fn plan_text(name: &str) -> Result<String, String> {
 
 /// The picker's `s`: `layout save`, its record too, and its line, `saved …` or `same as …`.
 pub fn save_now() -> Result<String, String> {
-    save_recorded(&Os)
+    save_recorded(&Os, Trigger::Manual)
 }
 
 /// The last restore's report, `None` when no restore kept one.
@@ -285,7 +312,7 @@ impl From<String> for Fail {
 
 #[derive(Debug, PartialEq)]
 enum Cmd {
-    Save,
+    Save(Trigger),
     List,
     Last,
     Pinned,
@@ -312,7 +339,11 @@ pub fn main(args: &[String]) -> i32 {
 fn parse(args: &[String]) -> Result<Cmd, Fail> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a[..] {
-        ["save"] => Ok(Cmd::Save),
+        ["save"] => Ok(Cmd::Save(Trigger::Manual)),
+        ["save", "--auto", word] => match Trigger::named(word) {
+            Some(Trigger::Manual) | None => Err(Fail::Usage),
+            Some(auto) => Ok(Cmd::Save(auto)),
+        },
         ["list"] => Ok(Cmd::List),
         ["last"] => Ok(Cmd::Last),
         ["pinned"] => Ok(Cmd::Pinned),
@@ -325,7 +356,12 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
 /// The exit code: 0, or a restore's 3 (some panes failed) or 4 (every pane to restore did).
 fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<i32, Fail> {
     let (line, code) = match parse(args)? {
-        Cmd::Save => (save_recorded(w)?, 0),
+        Cmd::Save(Trigger::Manual) => (save_recorded(w, Trigger::Manual)?, 0),
+        // run-shell -b shows a client what this prints and any exit but 0: only the record tells
+        Cmd::Save(auto) => {
+            let _ = save_recorded(w, auto);
+            return Ok(0);
+        }
         Cmd::List => (list(w)?, 0),
         Cmd::Last => (last(w)?, 0),
         Cmd::Pinned => (pinned_line(w)?, 0),
@@ -354,16 +390,22 @@ fn left_out_rows(n: usize) -> String {
     }
 }
 
-/// The server's start in seconds and the count of saves to keep.
-fn server(w: &dyn World) -> Result<(u64, usize), String> {
+/// The server's start in seconds, whether the restore is decided, and the count of saves to
+/// keep.
+fn server(w: &dyn World) -> Result<(u64, bool, usize), String> {
     let out = w
         .tmux(&["display-message", "-p", SERVER_FMT])
         .map_err(|_| "tmux is not reachable")?;
-    let (start, keep) = out
-        .trim_end_matches('\n')
-        .split_once('\u{1f}')
-        .ok_or("tmux answered no server start")?;
+    let mut fields = out.trim_end_matches('\n').splitn(3, '\u{1f}');
+    let (Some(start), Some(decided), Some(keep)) = (fields.next(), fields.next(), fields.next()) else {
+        return Err("tmux answered no server start".into());
+    };
     let start = start.parse().map_err(|_| format!("tmux answered '{start}' for the server start"))?;
+    let decided = match decided {
+        "1" => true,
+        "0" => false,
+        d => return Err(format!("tmux answered '{d}' for the restore decision")),
+    };
     let keep = match keep {
         "" => KEEP,
         k => match k.parse::<usize>() {
@@ -371,7 +413,7 @@ fn server(w: &dyn World) -> Result<(u64, usize), String> {
             _ => return Err(format!("@cockpit_layout_keep is '{k}': a whole number of saves, 1 or more")),
         },
     };
-    Ok((start, keep))
+    Ok((start, decided, keep))
 }
 
 /// A save's file name: its time in ms since the epoch, 13 digits so names sort by time, and
@@ -379,7 +421,7 @@ fn server(w: &dyn World) -> Result<(u64, usize), String> {
 fn save_name(name: &str) -> Option<(u64, &str)> {
     let (ms, rest) = name.split_once('-')?;
     let trigger = rest.strip_suffix(".json")?;
-    if ms.len() != 13 || !ms.bytes().all(|b| b.is_ascii_digit()) || trigger != TRIGGER {
+    if ms.len() != 13 || !ms.bytes().all(|b| b.is_ascii_digit()) || Trigger::named(trigger).is_none() {
         return None;
     }
     Some((ms.parse().ok()?, trigger))
@@ -774,32 +816,54 @@ fn now_ms(w: &dyn World) -> Result<u64, String> {
     Ok(since.as_millis() as u64)
 }
 
+/// Why [`lock`] did not take the folder.
+#[derive(Debug)]
+enum Unlocked {
+    /// another layout command held it past [`LOCK_WAIT`]
+    Waited(String),
+    Failed(String),
+}
+
+impl From<Unlocked> for String {
+    fn from(u: Unlocked) -> String {
+        match u {
+            Unlocked::Waited(why) | Unlocked::Failed(why) => why,
+        }
+    }
+}
+
 /// The saves folder's `flock`, by the store's bounded [`hold`]: `LOCK_EX` for a save, which reads
-/// tmux and the newest save, writes and prunes under it, so of two saves at once (an event's and
-/// the timer's) the later one reads the newer layout, and for a restore, from its plan to its
-/// last step; `LOCK_SH` for the list and a plan.
-fn lock(dir: &Path, how: libc::c_int) -> Result<Held, String> {
-    let f = File::open(dir).map_err(|e| format!("cannot open {}: {e}", shown(dir)))?;
+/// tmux and the newest save, writes and prunes under it, and records what came of it, so of two
+/// saves at once (an event's and the timer's) the later one reads the newer layout, and for a
+/// restore, from its plan to its last step; `LOCK_SH` for the list and a plan.
+fn lock(dir: &Path, how: libc::c_int) -> Result<Held, Unlocked> {
+    let f = File::open(dir).map_err(|e| Unlocked::Failed(format!("cannot open {}: {e}", shown(dir))))?;
     hold(f, how, LOCK_WAIT).map_err(|e| match e.kind() {
-        io::ErrorKind::WouldBlock => format!("another layout command held {} for {} s", shown(dir), LOCK_WAIT.as_secs()),
-        _ => format!("cannot lock {}: {e}", shown(dir)),
+        io::ErrorKind::WouldBlock => Unlocked::Waited(format!("another layout command held {} for {} s", shown(dir), LOCK_WAIT.as_secs())),
+        _ => Unlocked::Failed(format!("cannot lock {}: {e}", shown(dir))),
     })
 }
 
-/// `layout save` and the picker's `s`: one save ([`save`]), then its record in [`LAST`], whatever
-/// came of it, with the time [`World::now`] gives. The save's line, or why it was refused. When
-/// tmux does not take the record, those stay as they are, and one line on stderr says so.
-fn save_recorded(w: &dyn World) -> Result<String, String> {
-    let said = save(w);
+/// `layout save`, `layout save --auto` and the picker's `s`: one save ([`save`]), then its record
+/// in [`LAST`], whatever came of it, with the time [`World::now`] gives. The record goes out while
+/// the save still holds the folder, so of two saves at once the later record is the later save's.
+/// The save's line, or why it was refused. When tmux does not take the record, those stay as they
+/// are, and a save by hand says so in one line on stderr.
+fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
+    let mut held = None;
+    let said = save(w, trigger, &mut held);
     let outcome = match &said {
         Ok((outcome, _)) => outcome.clone(),
         Err(why) => format!("failed: {}", why.lines().next().unwrap_or_default()),
     };
     let kept = now_ms(w).and_then(|ms| {
-        let record = format!("{}\t{TRIGGER}\t{outcome}", ms / 1000);
+        let record = format!("{}\t{}\t{outcome}", ms / 1000, trigger.word());
         w.write(&["set-option", "-g", LAST, &record])
     });
-    if let Err(why) = kept {
+    drop(held);
+    if let Err(why) = kept
+        && trigger == Trigger::Manual
+    {
         w.progress(&format!(
             "cockpit-tui: layout: the record of this save was not kept in {LAST}: {why}"
         ));
@@ -808,15 +872,26 @@ fn save_recorded(w: &dyn World) -> Result<String, String> {
 }
 
 /// One save of the live layout, unless it is the newest save's: what came of it, `saved <name>`
-/// or `same as <name>`, and the rest of its line.
-fn save(w: &dyn World) -> Result<(String, String), String> {
+/// or `same as <name>`, and the rest of its line. An automatic save (`event`, `timer`) skips
+/// before the restore is decided, as a save of a server still empty must not become the newest
+/// one, and when another layout command held the folder past the wait, as a restore does from its
+/// plan to its last step: `skipped: <why>`. The folder's lock is left in `held`, for the record.
+fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(String, String), String> {
     let dir = dir(w)?;
     if let Some(parent) = dir.parent() {
         let made = DirBuilder::new().recursive(true).mode(0o700).create(parent);
         made.map_err(|e| format!("cannot make {}: {e}", shown(parent)))?;
     }
     own_dir(&dir, euid())?;
-    let _held = lock(&dir, libc::LOCK_EX)?;
+    *held = match lock(&dir, libc::LOCK_EX) {
+        Ok(h) => Some(h),
+        Err(Unlocked::Waited(why)) if trigger != Trigger::Manual => return Ok((format!("skipped: {why}"), String::new())),
+        Err(u) => return Err(u.into()),
+    };
+    let (start, decided, keep) = server(w)?;
+    if trigger != Trigger::Manual && !decided {
+        return Ok(("skipped: the restore is not decided yet".into(), String::new()));
+    }
     let (panes, left_out) = w.panes()?;
     // never left out quietly: each outcome names them
     let left = match left_out {
@@ -826,7 +901,6 @@ fn save(w: &dyn World) -> Result<(String, String), String> {
     if panes.is_empty() {
         return Err(format!("tmux has no pane to save{left}"));
     }
-    let (start, keep) = server(w)?;
     let sessions = sessions(&panes);
     let mut note = String::new();
     if let Some(newest) = saves(&dir)?.last() {
@@ -838,11 +912,11 @@ fn save(w: &dyn World) -> Result<(String, String), String> {
         }
     }
     let ms = now_ms(w)?;
-    let name = format!("{ms:013}-{TRIGGER}.json");
+    let name = format!("{ms:013}-{}.json", trigger.word());
     let doc = json!({
         "schema_version": SCHEMA,
         "saved_at_ms": ms,
-        "trigger": TRIGGER,
+        "trigger": trigger.word(),
         "server_start": start,
         "sessions": sessions,
     });
@@ -912,7 +986,7 @@ fn pinned_line(w: &dyn World) -> Result<String, String> {
     if !present_dir(&dir, euid())? {
         return Ok(String::new());
     }
-    let (start, _) = server(w)?;
+    let (start, ..) = server(w)?;
     let _held = lock(&dir, libc::LOCK_SH)?;
     let now = now_ms(w)?;
     let names = saves(&dir)?;
@@ -1019,7 +1093,12 @@ mod tests {
         /// each session a `new-session` made, by its `-s`
         sessions_made: RefCell<Vec<String>>,
         /// the server's `@cockpit_layout_last`, `""` while unset
-        last: RefCell<String>,
+        pub(super) last: RefCell<String>,
+        /// for each record written, whether a save held the folder as it went out
+        records_held: RefCell<Vec<bool>>,
+        /// the first write says it has come on the first sender, then waits for the second
+        /// to say go on: a restore held at its first step
+        pub(super) stall: RefCell<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
     }
 
     impl Fake {
@@ -1030,7 +1109,7 @@ mod tests {
                 reads: Default::default(),
                 panes: RefCell::new(Some(vec![shell("s", 0, 0, "/a"), claude("s", 1, 0, "/b"), ssh("t", 0, 0, "/c")])),
                 left_out: std::cell::Cell::new(0),
-                server: RefCell::new(Some("1795900000\u{1f}\n".into())),
+                server: RefCell::new(Some("1795900000\u{1f}1\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
                 running: RefCell::new(Vec::new()),
                 up: RefCell::new(Ok(())),
@@ -1049,6 +1128,8 @@ mod tests {
                 sessions_unread: std::cell::Cell::new(false),
                 sessions_made: RefCell::new(Vec::new()),
                 last: RefCell::new(String::new()),
+                records_held: RefCell::new(Vec::new()),
+                stall: RefCell::new(None),
             }
         }
 
@@ -1119,6 +1200,14 @@ mod tests {
         }
         /// New windows and panes get ids `@n` and `%n`, n counting the writes.
         fn write(&self, args: &[&str]) -> Result<String, String> {
+            if let Some((at, go_on)) = self.stall.borrow_mut().take() {
+                let _ = at.send(());
+                let _ = go_on.recv();
+            }
+            if args.starts_with(&["set-option", "-g", LAST]) {
+                let held = File::open(self.dir()).is_ok_and(|f| hold(f, libc::LOCK_EX, Duration::ZERO).is_err());
+                self.records_held.borrow_mut().push(held);
+            }
             self.writes.borrow_mut().push(args.iter().map(|a| a.to_string()).collect());
             let line = args.join(" ");
             if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
@@ -1292,7 +1381,9 @@ mod tests {
         assert_eq!(p(&["plan", "a", "b"]), Err(Fail::Usage));
         assert_eq!(p(&["restore", "latest"]), Ok(Cmd::Restore("latest".into())));
         assert_eq!(p(&["restore"]), Err(Fail::Usage));
-        assert_eq!(p(&["save"]), Ok(Cmd::Save));
+        assert_eq!(p(&["save"]), Ok(Cmd::Save(Trigger::Manual)));
+        assert_eq!(p(&["save", "--auto", "event"]), Ok(Cmd::Save(Trigger::Event)));
+        assert_eq!(p(&["save", "--auto", "timer"]), Ok(Cmd::Save(Trigger::Timer)));
         assert_eq!(p(&["save", "--trigger", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["list"]), Ok(Cmd::List));
         assert_eq!(p(&["list", "x"]), Err(Fail::Usage));
@@ -1397,7 +1488,7 @@ mod tests {
         assert_eq!(recorded(), record(3, failed));
         w.left_out.set(0);
         *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/moved")]);
-        *w.server.borrow_mut() = Some("1795900000\u{1f}x\ny\n".into());
+        *w.server.borrow_mut() = Some("1795900000\u{1f}1\u{1f}x\ny\n".into());
         w.tick(1);
         let why = "@cockpit_layout_keep is 'x\ny': a whole number of saves, 1 or more";
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
@@ -1963,7 +2054,7 @@ mod tests {
     fn past_the_kept_count_the_oldest_go_but_the_last_save_before_the_server_started_stays() {
         let t = Tmp::new("keep");
         let w = Fake::new(&t.0);
-        *w.server.borrow_mut() = Some("1795951000\u{1f}3\n".into());
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}3\n".into());
         std::fs::create_dir_all(w.dir()).unwrap();
         std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
         // two saves from before the server started at 1795951000, three after: the oldest after
@@ -2022,20 +2113,22 @@ mod tests {
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused("tmux has no pane to save".into())));
         *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/a")]);
         for bad in ["0", "x", "-1"] {
-            *w.server.borrow_mut() = Some(format!("1795900000\u{1f}{bad}\n"));
+            *w.server.borrow_mut() = Some(format!("1795900000\u{1f}1\u{1f}{bad}\n"));
             let why = format!("@cockpit_layout_keep is '{bad}': a whole number of saves, 1 or more");
             assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why)));
         }
         let server_rows = [
             (None, "tmux is not reachable"),
             (Some("1795900000\n"), "tmux answered no server start"),
-            (Some("soon\u{1f}\n"), "tmux answered 'soon' for the server start"),
+            (Some("soon\u{1f}1\u{1f}\n"), "tmux answered 'soon' for the server start"),
+            (Some("1795900000\u{1f}\n"), "tmux answered no server start"),
+            (Some("1795900000\u{1f}\u{1f}\n"), "tmux answered '' for the restore decision"),
         ];
         for (answer, why) in server_rows {
             *w.server.borrow_mut() = answer.map(String::from);
             assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())), "{answer:?}");
         }
-        *w.server.borrow_mut() = Some("1795900000\u{1f}\n".into());
+        *w.server.borrow_mut() = Some("1795900000\u{1f}1\u{1f}\n".into());
         *w.now.borrow_mut() = UNIX_EPOCH - Duration::from_secs(1);
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused("the clock is before 1970".into())));
         assert_eq!(names(&w), Vec::<String>::new());
@@ -2062,7 +2155,7 @@ mod tests {
     fn a_save_past_the_count_that_cannot_be_removed_is_named() {
         let t = Tmp::new("stuck");
         let w = Fake::new(&t.0);
-        *w.server.borrow_mut() = Some("1795900000\u{1f}1\n".into());
+        *w.server.borrow_mut() = Some("1795900000\u{1f}1\u{1f}1\n".into());
         private(&w);
         let stuck = w.dir().join("1795951000000-manual.json");
         std::fs::create_dir(&stuck).unwrap();
@@ -2079,7 +2172,7 @@ mod tests {
     fn pinned_is_lists_line_for_the_newest_save_from_before_the_server_started() {
         let t = Tmp::new("pinned");
         let w = Fake::new(&t.0);
-        *w.server.borrow_mut() = Some("1795951000\u{1f}\n".into());
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}\n".into());
         assert_eq!(go(&w, &["pinned"]).unwrap(), "");
         private(&w);
         let put = |ms: &str| {
@@ -2259,10 +2352,142 @@ mod tests {
         assert_eq!(go(&w, &["list"]), Err(Fail::Refused(why)));
     }
 
+    /// #1691 task 6: an automatic save waits for the restore decision. Before it, it writes no
+    /// save, reads no pane, and records that it skipped. A save by hand does not wait.
+    #[test]
+    fn an_automatic_save_before_the_restore_is_decided_writes_none_and_records_the_skip() {
+        let t = Tmp::new("undecided");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795900000\u{1f}0\u{1f}\n".into());
+        for trigger in ["event", "timer"] {
+            assert_eq!(go(&w, &["save", "--auto", trigger]), Ok(String::new()));
+            let record = format!("1795951160\t{trigger}\tskipped: the restore is not decided yet");
+            assert_eq!(*w.last.borrow(), record);
+        }
+        assert_eq!(names(&w), Vec::<String>::new());
+        assert_eq!(w.reads.load(std::sync::atomic::Ordering::SeqCst), 0, "the panes were read");
+        assert!(go(&w, &["save"]).unwrap().starts_with("saved 1795951160000-manual.json: "));
+    }
+
+    /// An automatic save that cannot take the folder within the wait writes no save and records
+    /// that it skipped, and why.
+    #[test]
+    fn an_automatic_save_on_a_folder_held_past_the_wait_records_the_skip() {
+        let t = Tmp::new("autoheld");
+        let w = Fake::new(&t.0);
+        private(&w);
+        let _held = lock(&w.dir(), libc::LOCK_EX).unwrap();
+        assert_eq!(go(&w, &["save", "--auto", "event"]), Ok(String::new()));
+        let why = format!("another layout command held {} for 2 s", w.dir().display());
+        assert_eq!(*w.last.borrow(), format!("1795951160\tevent\tskipped: {why}"));
+        assert_eq!(names(&w), Vec::<String>::new());
+    }
+
+    /// `--auto` runs from run-shell -b, which shows a client what it prints and any exit but 0:
+    /// whatever came of the save, it prints nothing and returns 0. Only the record tells.
+    #[test]
+    fn an_automatic_save_prints_nothing_and_returns_0_on_every_path() {
+        let t = Tmp::new("quiet");
+        let w = Fake::new(&t.0);
+        let auto = |w: &Fake| {
+            let mut out = Vec::new();
+            let code = run(&["save", "--auto", "event"].map(String::from), w, &mut out);
+            let outcome = w.last.borrow().splitn(3, '\t').nth(2).unwrap_or_default().to_string();
+            (code, String::from_utf8(out).unwrap(), outcome)
+        };
+        let quiet = |(code, out, outcome): (Result<i32, Fail>, String, String), starts: &str| {
+            assert_eq!((code, out.as_str()), (Ok(0), ""), "{outcome}");
+            assert!(outcome.starts_with(starts), "{outcome}");
+        };
+        quiet(auto(&w), "saved ");
+        quiet(auto(&w), "same as ");
+        *w.panes.borrow_mut() = Some(vec![]);
+        quiet(auto(&w), "failed: tmux has no pane to save");
+        *w.server.borrow_mut() = Some("1795900000\u{1f}0\u{1f}\n".into());
+        quiet(auto(&w), "skipped: ");
+        w.fail_on
+            .borrow_mut()
+            .push(("set-option -g @cockpit_layout_last".into(), "no server running on /tmp/fake".into()));
+        *w.last.borrow_mut() = "unchanged".into();
+        quiet(auto(&w), "");
+        assert_eq!(*w.last.borrow(), "unchanged");
+        w.homeless.set(true);
+        quiet(auto(&w), "");
+        assert!(w.progress.borrow().is_empty(), "{:?}", w.progress.borrow());
+    }
+
+    /// Each record goes out while its save still holds the folder: of two saves at once, the
+    /// later record is the later save's (#1838's review).
+    #[test]
+    fn each_record_goes_out_while_its_save_holds_the_folder() {
+        let t = Tmp::new("heldrecord");
+        let w = Fake::new(&t.0);
+        go(&w, &["save"]).unwrap();
+        w.tick(1);
+        go(&w, &["save"]).unwrap();
+        *w.panes.borrow_mut() = Some(vec![]);
+        go(&w, &["save"]).unwrap_err();
+        assert_eq!(*w.records_held.borrow(), [true, true, true], "saved, same as, failed");
+        *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/a")]);
+        go(&w, &["save", "--auto", "event"]).unwrap();
+        assert_eq!(w.records_held.borrow().len(), 4);
+        assert!(w.records_held.borrow()[3], "an automatic save's record");
+    }
+
+    /// #1691 task 6: `--auto` takes the triggers of the automatic saves, `event` and `timer`,
+    /// which name its save and its record. Any other word, `manual` too, is a usage error.
+    #[test]
+    fn auto_takes_event_and_timer_and_nothing_else() {
+        let t = Tmp::new("triggers");
+        let w = Fake::new(&t.0);
+        go(&w, &["save", "--auto", "event"]).unwrap();
+        w.panes.borrow_mut().as_mut().unwrap().pop();
+        w.tick(1);
+        go(&w, &["save", "--auto", "timer"]).unwrap();
+        assert_eq!(names(&w), ["1795951160000-event.json", "1795951161000-timer.json"]);
+        assert_eq!(read_save(&w.dir().join("1795951161000-timer.json")).unwrap()["trigger"], "timer");
+        assert_eq!(*w.last.borrow(), "1795951161\ttimer\tsaved 1795951161000-timer.json");
+        let usage: [&[&str]; 5] = [
+            &["save", "--auto", "manual"],
+            &["save", "--auto", "Event"],
+            &["save", "--auto"],
+            &["save", "event"],
+            &["save", "--auto", "event", "x"],
+        ];
+        for args in usage {
+            assert_eq!(go(&w, args), Err(Fail::Usage), "{args:?}");
+        }
+    }
+
+    /// A save an event or the timer made is one like a save by hand: listed with its trigger,
+    /// named by `layout pinned` when it is the newest from before the server started, and kept
+    /// past the count then.
+    #[test]
+    fn an_event_or_timer_save_is_listed_and_pinned_like_a_manual_one() {
+        let t = Tmp::new("eventsave");
+        let w = Fake::new(&t.0);
+        private(&w);
+        let doc = format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}");
+        for name in ["1795950000000-manual.json", "1795950900000-event.json", "1795951100000-timer.json"] {
+            std::fs::write(w.dir().join(name), &doc).unwrap();
+        }
+        let list = go(&w, &["list"]).unwrap();
+        let triggers: Vec<&str> = list.lines().map(|l| l.split('\t').nth(1).unwrap_or_default()).collect();
+        assert_eq!(triggers, ["timer", "event", "manual"], "{list}");
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}1\n".into());
+        let line = list.lines().find(|l| l.starts_with("1795950900000-event.json\t")).unwrap();
+        assert_eq!(go(&w, &["pinned"]).unwrap(), format!("{line}\n"));
+        go(&w, &["save", "--auto", "event"]).unwrap();
+        assert_eq!(names(&w), ["1795950900000-event.json", "1795951160000-event.json"]);
+    }
+
     #[test]
     fn save_names_are_13_digit_ms_and_the_trigger() {
         assert_eq!(save_name("1795951160000-manual.json"), Some((1_795_951_160_000, "manual")));
-        assert_eq!(save_name("1795951160000-timer.json"), None);
+        assert_eq!(save_name("1795951160000-event.json"), Some((1_795_951_160_000, "event")));
+        assert_eq!(save_name("1795951160000-timer.json"), Some((1_795_951_160_000, "timer")));
+        assert_eq!(save_name("1795951160000-hourly.json"), None);
+        assert_eq!(save_name("1795951160000-.json"), None);
         assert_eq!(save_name("179595116000-manual.json"), None);
         assert_eq!(save_name(".1795951160000-manual.json.42.new"), None);
         assert_eq!(age(59), "59s");

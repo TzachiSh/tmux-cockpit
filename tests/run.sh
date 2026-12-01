@@ -6324,6 +6324,12 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a recorded failure is a warn layout-save row, with the line and how to see why" "1|1" \
        "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE '\] layout-save +[0-9]+d ago \(manual\): failed: tmux has no pane to save +tm --save shows why$')"
+    # An automatic save that skipped is ok, with its line: nothing is wrong.
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last $'1700000000\tevent\tskipped: the restore is not decided yet'
+    dcout=$(dc "$DCP")
+    is "a recorded skip is an ok layout-save row, with its line" "1|1" \
+       "$(dcrow "$dcout" "ok layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +[0-9]+d ago \(event\): skipped: the restore is not decided yet *$')"
     # A save the binary itself makes on this server records itself: the round trip through
     # tmux, tabs and all. The server has no cockpit loaded, and a kept count of 0 refuses any
     # save that gets that far, so this one fails.
@@ -7918,12 +7924,12 @@ is "and the restore is decided at once" "1" "$(pre_dec)"
 pre_load old
 is "a cockpit-tui without layout pinned: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
 # It cannot say whether a save from before the start exists: the decision waits.
-is "and the restore stays undecided, as the binary cannot say" "" "$(pre_dec)"
+is "and the restore stays undecided, as a cockpit-tui without layout pinned cannot say" "" "$(pre_dec)"
 pre_load refused
 is "a refused layout pinned: the hint is the binary's line" \
    "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755|1" \
    "$(pre_hint)|$(pre_hook)"
-is "and the restore stays undecided, as the binary cannot say" "" "$(pre_dec)"
+is "and the restore stays undecided, as a refused layout pinned cannot say" "" "$(pre_dec)"
 # Fixed, the next load with no client on a session still offers the save, and the first client
 # is shown it.
 printf save > "$PRED/mode"
@@ -7943,6 +7949,95 @@ is "a first load with a client already on a session: no line, and the restore is
 "$TMUX_REAL" -L "$PREL" kill-server >/dev/null 2>&1
 unset -f pre_load pre_hint pre_hook pre_dec pre_log pre_attach
 unset PRED PREL PREO pre_line pre_want
+fi
+
+echo "== layout save --auto: a window or pane change saves once, a second after the last of a burst (#1691 task 6) =="
+# cockpit.tmux's [10] hooks on window-linked, window-unlinked, after-split-window, pane-exited and
+# after-kill-pane bump @cockpit_layout_seq, and a second later run `layout save --auto event` when
+# no later event bumped it again. This tree's binary runs behind a wrapper that logs each call,
+# in a folder whose name holds a blank and a ': the hooks' path must keep it one word. The saves
+# go to the block's own XDG_STATE_HOME. With no save from before the start, the load decides
+# the restore at once.
+if need_tmux "layout save --auto"; then :; else
+ASD=$(mktmpd); ASS="cockpit-as-$$"; SOCKS="$SOCKS $ASS"
+ASB="$ASD/b 'q'"; mkdir -p "$ASB" "$ASD/w"
+cat > "$ASB/cockpit-tui" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >> $(tq "$ASD/log")
+exec $(tq "$COCKPIT_TUI_BIN") "\$@"
+STUB
+# A cockpit-tui from before --auto: its layout usage without it.
+cat > "$ASD/old" <<'STUB'
+#!/bin/sh
+[ "$*" = layout ] || exit 0
+printf 'usage: cockpit-tui layout save\n       cockpit-tui layout list\n' >&2
+exit 2
+STUB
+chmod +x "$ASB/cockpit-tui" "$ASD/old"
+as_tm() { "$TMUX_REAL" -L "$ASS" "$@"; }
+as_saves() { XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | grep -c .; }
+as_runs() { grep -c '^layout save --auto event$' "$ASD/log"; }
+as_last() { as_tm show -gqv @cockpit_layout_last | cut -f2-; }   # the record's trigger and outcome
+as_hooks() {                  # the five events whose [10] hook runs the save
+    { as_tm show-hooks -g; as_tm show-hooks -gw; } 2>/dev/null |
+        grep -E '^(window-linked|window-unlinked|after-split-window|pane-exited|after-kill-pane)\[10\] .*layout save --auto event' |
+        cut -d'[' -f1 | sort | tr '\n' ' '
+}
+as_settle() {                 # <tmux command...>: the command, and the save run its change makes
+    : > "$ASD/log"
+    as_tm "$@"
+    until_out 1 as_runs
+}
+as_event() {                  # <row> <tmux command...>: the command's change makes one save run
+    : > "$ASD/log"
+    as_tm "${@:2}" >/dev/null 2>&1
+    until_out 1 as_runs
+    is "$1" "1" "$(as_runs)"
+}
+XDG_STATE_HOME="$ASD/state" COCKPIT_TUI_BIN="$ASB/cockpit-tui" COCKPIT_NO_AUTOSTART=1 \
+    fresh_server -L "$ASS" -f /dev/null -- -d -s t -x 120 -y 30 -c "$ASD/w" 'exec sleep 300'
+as_tm run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+is "the load sets the five events' [10] hooks to the save, and the restore is decided" \
+   "after-kill-pane after-split-window pane-exited window-linked window-unlinked |1" \
+   "$(as_hooks)|$(as_tm show -gqv @cockpit_restore_decided)"
+: > "$ASD/log"
+as_t0=$(date +%s%3N)
+as_tm split-window -t t -c "$ASD/w" 'exec sleep 300'
+as_t1=$(date +%s%3N)
+until_out 1 as_saves
+as_save=$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | cut -f1)
+is "a split makes one save, by the event trigger, and its record says so" \
+   "1|1|event|event	saved $as_save" \
+   "$(as_saves)|$(as_runs)|$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | cut -f2)|$(as_last)"
+is "the save comes a second or more after the split" "1" "$(( ${as_save%%-*} - as_t0 >= 1000 ))"
+is "and the split's own command does not wait for it" "1" "$(( as_t1 - as_t0 < 1000 ))"
+as_w=$(as_settle new-window -d -P -F '#{window_id}' -t t: -c "$ASD/w" 'exec sleep 300')
+as_event "a window killed saves (window-unlinked)" kill-window -t "$as_w"
+as_event "a new window saves (window-linked)" new-window -d -t t: -c "$ASD/w" 'exec sleep 300'
+as_p=$(as_settle split-window -d -P -F '#{pane_id}' -t t:0 -c "$ASD/w" 'exec sleep 300')
+as_event "a pane killed saves (after-kill-pane)" kill-pane -t "$as_p"
+as_p=$(as_settle split-window -d -P -F '#{pane_id}' -t t:0 -c "$ASD/w" 'read -r x')
+as_event "a pane whose program exits saves (pane-exited)" send-keys -t "$as_p" Enter
+# The burst is one tmux command: its 30 events all come before any of their timers is due.
+: > "$ASD/log"; as_n=$(as_saves)
+as_burst=(); for _ in $(seq 30); do as_burst+=(new-window -d -t t: -c "$ASD/w" 'exec sleep 300' ';'); done
+as_tm "${as_burst[@]}" >/dev/null 2>&1
+until_out 1 as_runs
+sleep 1
+is "30 new windows in one burst: one save run and one save more, which saved" \
+   "1|$((as_n + 1))|event	saved" "$(as_runs)|$(as_saves)|$(as_last | cut -d' ' -f1)"
+as_tm set-option -gu @cockpit_restore_decided
+: > "$ASD/log"; as_n=$(as_saves)
+as_tm split-window -t t:0 -c "$ASD/w" 'exec sleep 300'
+until_out 1 as_runs
+until_out '*skipped*' as_last
+is "before the restore is decided, a change makes no save, and the record says it skipped" \
+   "$as_n|event	skipped: the restore is not decided yet" "$(as_saves)|$(as_last)"
+as_tm run-shell "COCKPIT_TUI_BIN=$(tq "$ASD/old") $(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+is "a load with a cockpit-tui without --auto takes the five hooks away" "" "$(as_hooks)"
+as_tm kill-server >/dev/null 2>&1
+unset -f as_tm as_saves as_runs as_last as_hooks as_event as_settle
+unset ASD ASS ASB as_t0 as_t1 as_save as_w as_p as_n as_burst
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="

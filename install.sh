@@ -458,8 +458,9 @@ set*\ @catppuccin_window_current_text\ *)
     fi
 
     # The last layout save (#1691 task 6): `cockpit-tui layout last`'s line for the record each
-    # save leaves on the server. A failed save warns. A binary without the verb prints its
-    # usage, so the usage is asked first.
+    # save leaves on the server. A failed save warns. A skipped one is ok, with its line: an
+    # automatic save skips before the restore is decided and during a restore, and nothing is
+    # wrong. A binary without the verb prints its usage, so the usage is asked first.
     if [ ! -x "$COCKPIT_TUI_BIN" ]; then row skip layout-save 'no cockpit-tui'
     elif ! tui_usage_has layout 'cockpit-tui layout last'; then
         row skip layout-save 'cockpit-tui has no layout last' 'make tui'

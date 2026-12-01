@@ -91,14 +91,17 @@ resurrect's save as a server starts, before `tm -r` can restore cockpit's own la
 which then finds those windows already there (#1691). The fix is `@continuum-restore off`. It
 warns `tmux-resurrect loaded` while any `@resurrect-*` option is set, as tmux-resurrect sets
 some on itself: its own restore and `tm -r` would make the same windows. It does not ask you
-to remove either plugin, since cockpit saves a layout only by hand until #1691's task 6. With
-no server it is `skip`. `tm -r` prints the same warning before it restores.
+to remove either plugin, since cockpit saves a layout on its own only after window and pane
+changes until #1691's task 6 adds its timer. With no server it is `skip`. `tm -r` prints the
+same warning before it restores.
 
 The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
 the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the record each
 save leaves in `@cockpit_layout_last` ([Layout saves](tui.md#layout-saves-1691)). A save that
-failed warns, with that line, and `tm --save` shows why. A record `layout last` cannot read, or a
-tmux it cannot ask, warns with the binary's words: `tm --save` writes a new record or says why.
+failed warns, with that line, and `tm --save` shows why. An automatic save that skipped, before
+the restore is decided or while a restore held the saves, is `ok` with its line: nothing is
+wrong. A record `layout last` cannot read, or a tmux it cannot ask, warns with the binary's
+words: `tm --save` writes a new record or says why.
 It is `skip` with no save on the server yet, with no server, and with a `cockpit-tui` that is
 missing or has no `layout last`.
 
