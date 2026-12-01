@@ -20816,8 +20816,9 @@ if loaded_on "$AK" "prefix y opens a menu of the accounts, each with its folder 
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
     # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
     # home, whose claude logs in under it. The stub claude logs no one in, so `accounts added`
-    # removes the folder, says so and waits for Enter. Escape then shuts a menu still open, and the
-    # window goes.
+    # removes the folder, says so and waits for Enter. q then shuts a menu still open, and the
+    # window goes. Not Escape: the inner client waits escape-time for a key after it, and the next
+    # row's C-b would come as M-C-b, no prefix.
     rm -f "$akd/out"
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*Add account*'
@@ -20834,7 +20835,7 @@ if loaded_on "$AK" "prefix y opens a menu of the accounts, each with its folder 
         *) bad "a login that did not finish leaves no folder, and says so (#1815)" \
                "the window says the login did not finish, and no .claude-4" "$akl" ;;
     esac
-    "$TMUX_REAL" -L "$AKO" send-keys -t o Escape
+    "$TMUX_REAL" -L "$AKO" send-keys -t o q
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
     # A board without the menu exits 2, as 0.8.0's `accounts` does for any argument, and the
     # key says the board is older than the plugin. The key reads the path when it is pressed.
