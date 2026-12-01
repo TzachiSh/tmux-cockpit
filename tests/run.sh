@@ -17355,6 +17355,18 @@ is "a 618, then a 200: download.sh exits 0 with the body, on the second request"
     "0|asset 1803|2" "$dl_rc|$(cat "$DL/asset" 2>/dev/null)|$(grep -c . "$DL/served")"
 unset DL dl_pid dl_rc
 fi
+# Each hand-written download step runs download.sh, and none of these files runs curl itself.
+# The Release workflow is dist's output: dist fails on a hand-edited copy (see #1803).
+# shellcheck disable=SC2016  # the step's own text, read as written, not expanded here
+dl_call='bash "$GITHUB_WORKSPACE/.github/download.sh" '
+is "the cargo-release, tmux and shellcheck downloads each run download.sh, and no curl is left" \
+    "1|1|1|0" \
+    "$(grep -cF "$dl_call" "$DIR/.github/actions/cargo-release/action.yml")|$(
+       grep -cF "$dl_call" "$DIR/.github/actions/tmux/action.yml")|$(
+       grep -cF "$dl_call" "$DIR/.github/workflows/shellcheck.yml")|$(
+       cat "$DIR/.github/actions/cargo-release/action.yml" "$DIR/.github/actions/tmux/action.yml" \
+           "$DIR/.github/workflows/shellcheck.yml" | grep -cE '^[[:space:]]*curl ')"
+unset dl_call
 
 echo "== cockpit-tui versions: an rc sorts below its release (semver_ge, #1747) =="
 # vnum drops a pre-release, so 0.8.2-rc.1 graded as 0.8.2: an rc board met the floor of the
