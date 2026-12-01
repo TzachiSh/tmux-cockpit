@@ -105,15 +105,18 @@ once the restore is done, or when `tm` ends first. That start sets the server's 
 which every pane the restore makes takes, so `CLAUDECODE` is left out of it: a shell inside an
 agent's pane carries it, and the Claude Code a pane resumes would take itself for a nested one.
 
-**With no session running**, plain `tm` at a terminal offers the newest save by name:
+**With no session running**, plain `tm` at a terminal offers the save `cockpit-tui layout
+pinned` names, by name. With no server running that is the newest save, past any exit save that
+lost panes as a session closed ("What is kept" in [Layout saves](tui.md#layout-saves-1691)):
 
 ```
 Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)) [Y/n]
 ```
 
 `↵` or `y` restores it as `tm -r` does; any other answer goes on to the name prompt. Without
-`cockpit-tui`, a terminal or a save, there is no offer. A `cockpit-tui` that cannot restore
-names the save and `make tui` instead of asking.
+`cockpit-tui`, a terminal or a save, there is no offer. A refused `layout pinned` shows the
+binary's line and offers nothing. A `cockpit-tui` whose `layout` usage lacks `--auto exit` has
+no such `layout pinned`: `tm` says it cannot offer a save and names `make tui`.
 
 **On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain
 `tmux` and an attach to a server started detached never reach the offer. So when the plugin
