@@ -397,11 +397,13 @@ fn names(g: &Glyphs, s: &str) -> String {
 
 /// The redraw gate's extra input: `hash_rows` skips the ages, so hash the rail's
 /// rendered text, which changes only when the printed age does. The allowance's
-/// countdown goes in the same way, as printed (#1600).
+/// countdown goes in the same way, as printed (#1600). Each part of it also says
+/// whether it warns, which changes its colour and not its text (#1709).
 pub fn gate_extra(ps: &[Pane], pvs: &[Option<String>]) -> String {
     let mut out: String = pvs.iter().map(|p| p.as_deref().unwrap_or("\u{1}")).collect();
     out.extend(ps.iter().filter_map(|p| p.since).map(fmt_dur));
-    out.extend(ps.iter().filter_map(|p| p.allow.as_ref()).flat_map(allow_parts).map(|(s, _)| s));
+    let parts = ps.iter().filter_map(|p| p.allow.as_ref()).flat_map(allow_parts);
+    out.extend(parts.map(|(s, warn)| format!("{s}{warn}")));
     out
 }
 
