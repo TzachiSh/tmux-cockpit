@@ -17311,6 +17311,51 @@ is "the action's first step runs check-homes.sh" "1" \
 unset -f cra_run
 unset CRA
 
+echo "== .github/download.sh: CI's release download comes back from an HTTP 618 (#1803) =="
+# CI fetches each release asset through download.sh. A stand-in on 127.0.0.1 answers the first
+# GET with 618, the status github.com sent on CI runs, and the next with 200 and a short body,
+# then exits: download.sh must come back with that body. curl's --retry alone retries only what
+# curl counts as transient, and failed a job on the first 618. No network: the proxies are unset.
+if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+    skip_ "download.sh and an HTTP 618 (needs python3 and curl)"
+else
+DL=$(mktmpd)
+cat > "$DL/standin.py" <<'DLPY'
+import http.server, os, sys
+port_file, served = sys.argv[1], sys.argv[2]
+class H(http.server.BaseHTTPRequestHandler):
+    n = 0
+    def do_GET(self):
+        H.n += 1
+        with open(served, 'a') as f:
+            f.write(f'{H.n}\n')
+        code, body = (618, b'refused\n') if H.n == 1 else (200, b'asset 1803\n')
+        self.send_response(code)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+srv = http.server.HTTPServer(('127.0.0.1', 0), H)
+srv.timeout = 10                          # each wait for a request ends, so the stand-in does
+with open(port_file + '.tmp', 'w') as f:
+    f.write(f'{srv.server_address[1]}\n')
+os.replace(port_file + '.tmp', port_file)
+for _ in range(2):
+    srv.handle_request()
+DLPY
+python3 -I "$DL/standin.py" "$DL/port" "$DL/served" & dl_pid=$!
+for _ in $(seq 1 100); do [ -s "$DL/port" ] && break; sleep 0.1; done
+env -u http_proxy -u HTTP_PROXY -u https_proxy -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
+    bash "$DIR/.github/download.sh" "$DL/asset" "http://127.0.0.1:$(cat "$DL/port")/asset" \
+    >/dev/null 2>"$DL/err"
+dl_rc=$?
+wait "$dl_pid"
+is "a 618, then a 200: download.sh exits 0 with the body, on the second request" \
+    "0|asset 1803|2" "$dl_rc|$(cat "$DL/asset" 2>/dev/null)|$(grep -c . "$DL/served")"
+unset DL dl_pid dl_rc
+fi
+
 echo "== cockpit-tui versions: an rc sorts below its release (semver_ge, #1747) =="
 # vnum drops a pre-release, so 0.8.2-rc.1 graded as 0.8.2: an rc board met the floor of the
 # release it precedes, and stayed "already current" when that release was due. semver_ge
