@@ -4274,8 +4274,13 @@ on top.
   it reads as a tool name or a rule, such as `Continue`, `fix_it` or `Fix(the login bug)`.
   After the values of `--add-dir` or `--mcp-config` it is kept when it is the absolute path of
   a folder or a file that is there. The first value of a path flag and the value of
-  `--fallback-model` count as values whatever they say. Unless they are inline JSON, they are
-  saved, in `args` or in the reason.
+  `--fallback-model` count as values whatever they say, and are saved, in `args` or in the
+  reason. Only inline JSON is not: a value of `--settings` or `--mcp-config` that starts with
+  `{`, after any spaces.
+- **What the parser cannot tell.** It knows only the flags named above. A word that looks like
+  one of them is read as that flag, even when it is the value of another flag. A Claude Code
+  that replaced its argv with a title would be saved as one started with no flags. A live one
+  keeps its flags there (checked 2026-11-30, #1691).
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
