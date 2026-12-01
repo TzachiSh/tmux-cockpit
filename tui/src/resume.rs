@@ -19,7 +19,7 @@ pub fn main(args: &[String]) -> i32 {
     let said = match a[..] {
         ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))),
         ["live"] => live().map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect())),
-        ["command", id] => match command(id, "claude") {
+        ["command", id] => match command(id, "claude", &[]) {
             Some(c) => Ok(Some(format!("{c}\n"))),
             None => return usage(),
         },
@@ -103,9 +103,12 @@ fn live_in(out: &str) -> Vec<String> {
 /// dashes, quoted anyway. `run` is the words that run claude: `claude` in the pane's own
 /// environment (`resume command`, the board's `o`), or
 /// [`run_under`](crate::data::accounts::run_under) an account (a layout restore, #1691), whose
-/// `env` execs claude in turn.
-pub(crate) fn command(id: &str, run: &str) -> Option<String> {
-    crate::board::is_session_id(id).then(|| format!("exec {run} --resume {}", crate::msg::sh_quote(id)))
+/// `env` execs claude in turn. `flags` are claude's own flags to pass again (a layout restore;
+/// none for `o`), each one quoted word, before `--resume`, which ends a flag's list of values.
+pub(crate) fn command(id: &str, run: &str, flags: &[String]) -> Option<String> {
+    let q = crate::msg::sh_quote;
+    let flags: String = flags.iter().map(|f| format!(" {}", q(f))).collect();
+    crate::board::is_session_id(id).then(|| format!("exec {run}{flags} --resume {}", q(id)))
 }
 
 #[cfg(test)]
@@ -117,7 +120,7 @@ mod tests {
     #[test]
     fn the_command_resumes_a_session_id_and_nothing_else() {
         assert_eq!(
-            command(ID, "claude").as_deref(),
+            command(ID, "claude", &[]).as_deref(),
             Some("exec claude --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
         );
         for bad in [
@@ -126,8 +129,8 @@ mod tests {
             "0B5E7C1A-3F2D-4E8B-9A6C-1D2E3F4A5B6C",
             "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c; rm",
         ] {
-            assert_eq!(command(bad, "claude"), None, "{bad:?}");
-            assert_eq!(command(bad, "env -u CLAUDE_CONFIG_DIR 'claude'"), None, "{bad:?}");
+            assert_eq!(command(bad, "claude", &[]), None, "{bad:?}");
+            assert_eq!(command(bad, "env -u CLAUDE_CONFIG_DIR 'claude'", &[]), None, "{bad:?}");
         }
     }
 
@@ -136,8 +139,19 @@ mod tests {
     #[test]
     fn the_resume_command_runs_the_words_it_is_given() {
         assert_eq!(
-            command(ID, "env -u CLAUDE_CONFIG_DIR 'claude'").as_deref(),
+            command(ID, "env -u CLAUDE_CONFIG_DIR 'claude'", &[]).as_deref(),
             Some("exec env -u CLAUDE_CONFIG_DIR 'claude' --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
+        );
+    }
+
+    /// Each flag a restore passes again is one quoted word, after the run words and before
+    /// `--resume`, so no flag's list of values takes it or the id.
+    #[test]
+    fn the_resume_command_quotes_each_flag_before_resume() {
+        let flags = ["--add-dir", "/a b", "/it's", "--tools", ""].map(String::from);
+        assert_eq!(
+            command(ID, "claude", &flags).as_deref(),
+            Some(r"exec claude '--add-dir' '/a b' '/it'\''s' '--tools' '' --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
         );
     }
 

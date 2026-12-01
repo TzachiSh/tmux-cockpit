@@ -256,11 +256,16 @@ pkey=$(cockpit_noted_key panel @cockpit_panel_bound)
 while :; do
     rm -f "$f" "$f.text" "$f.cmd" "$f.state" "$f.basket"
     # CLAUDECODE leaks in from the agent's environment and must not mark the call as its child.
-    env -u CLAUDECODE -u COCKPIT_PANEL_KEY COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" \
-        COCKPIT_PANEL_DROPPED="${dropped# }" \
-        ${glyphs:+"COCKPIT_GLYPHS=$glyphs"} ${effort:+"COCKPIT_PANEL_EFFORT=$effort"} \
-        ${taken:+COCKPIT_PANEL_HIDE_TAKEN=1} ${pkey:+"COCKPIT_PANEL_KEY=$pkey"} \
-        "$BIN" panel "$PANE" ${resume[@]+"${resume[@]}"} ${ask[@]+"${ask[@]}"} 2>>"$LOG" || {
+    # A subshell sets the variables and execs the binary by its path: as env's command, a path
+    # holding = is a setting (#1808).
+    (   unset CLAUDECODE COCKPIT_PANEL_KEY
+        export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" COCKPIT_PANEL_DROPPED="${dropped# }"
+        [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+        [ -z "$effort" ] || export COCKPIT_PANEL_EFFORT="$effort"
+        [ -z "$taken" ] || export COCKPIT_PANEL_HIDE_TAKEN=1
+        [ -z "$pkey" ] || export COCKPIT_PANEL_KEY="$pkey"
+        exec "$BIN" panel "$PANE" ${resume[@]+"${resume[@]}"} ${ask[@]+"${ask[@]}"} 2>>"$LOG"
+    ) || {
         rc=$?
         tell "cockpit: the panel exited $rc — see $LOG"
         exit 0
