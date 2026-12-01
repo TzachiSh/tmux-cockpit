@@ -20637,7 +20637,12 @@ fresh_server -L "$AK" -f /dev/null -- -d -s t -x 120 -y 30 -c "$akd/a b'c"
     set-environment -g HOME "$akh" >/dev/null 2>&1
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 if loaded_on "$AK" "prefix y opens a menu of the accounts, each with its folder and its line (#1814)"; then
-    "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$akd" \
+    # run-shell's `'<command>' returned 1` is one line holding the board's path, about 153
+    # columns besides it. The client draws it on the outer pane, which marks no wrap, so a client
+    # narrower than the line splits "returned 1" where no capture can join it: size it to fit, as
+    # the move menu's client is sized for #766.
+    akw=$(( ${#COCKPIT_TUI_BIN} + 180 )); [ "$akw" -ge 200 ] || akw=200
+    "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x "$akw" -y 32 -c "$akd" \
         "TERM=xterm-256color exec $TMUX_REAL -L $AK attach -t t" >/dev/null 2>&1
     until_out '?*' "$TMUX_REAL" -L "$AK" list-clients -F '#{client_name}'
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
