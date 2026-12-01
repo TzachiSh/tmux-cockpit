@@ -5165,13 +5165,15 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
 # up: TM_SERVER, or a new session logged. A stub cockpit-tui answers the bare `layout` probe
 # with its usage (CT_OLD: 0.8.0's, save and list alone), logs its other words and whether
-# COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names.
+# COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. The
+# stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
 TMR=$(mktmpd)
 cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
-  show-options)   { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } || exit 1
+  show-option)    [ "$*" = 'show-option -gqv @cockpit_glyphs' ] && printf '%s\n' "${TM_GLYPHS:-}" ;;
+  show-options)   { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } && [ -z "${TM_OPTS_FAIL:-}" ] || exit 1
                   [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
   display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
   new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG"
@@ -5193,6 +5195,7 @@ if [ "$*" = layout ]; then
 fi
 printf 'TUI %s action=%s\n' "$*" "${COCKPIT_ACTION:+set}" >> "$TM_LOG"
 if [ "$1" = layouts ]; then
+  [ -z "${CT_GLYPHS_OUT:-}" ] || printf '%s' "${COCKPIT_GLYPHS-unset}" > "$CT_GLYPHS_OUT"
   case ${CT_PICK:-restore} in
     restore) printf 'restore 1795951160000-manual.json\n' > "$COCKPIT_ACTION" ;;
     cancel)  exit 1 ;;
@@ -5243,6 +5246,12 @@ is "tm -r with an empty save is refused" \
 out=$(tmr -r a b); rc=$?
 is "and so is tm -r with two" \
    "1|cockpit: tm -r takes one save: latest, or a name from tm --saves|" "$rc|$out|$(cat "$TMR/log")"
+# In a popup every refusal waits for a key: the popup closes as tm exits, and takes the line.
+out=$(TM_POPUP=1 tmr -r a b); rc=$?
+is "in a popup a refusal waits for a key before tm exits" \
+   "1|cockpit: tm -r takes one save: latest, or a name from tm --saves
+
+[any key]" "$rc|$out"
 out=$(tmr --saves)
 is "tm --saves is the binary's list" \
    "1795951160000-manual.json	manual	2h	2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)|TUI layout list action=" \
@@ -5463,6 +5472,23 @@ TUI layout restore 1795951160000-manual.json action=set" "$(tmlog | sed -n 1,3p)
     out=$(CT_PICK=nothing TM_SERVER=1 tmrt); rc=$?
     is "and an exit 0 with no action says so" \
        "1|cockpit: the saves picker exited 0 and wrote no action|TUI layouts action=set" \
+       "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
+    # @cockpit_glyphs reaches the picker as COCKPIT_GLYPHS, as it does the sessions picker (#293).
+    TM_GLYPHS=ascii CT_GLYPHS_OUT="$TMR/glyphs" TM_SERVER=1 tmrt >/dev/null
+    is "@cockpit_glyphs ascii reaches the saves picker as COCKPIT_GLYPHS" "ascii" "$(cat "$TMR/glyphs" 2>/dev/null)"
+    CT_GLYPHS_OUT="$TMR/glyphs" TM_SERVER=1 tmrt >/dev/null
+    is "and with the option unset, COCKPIT_GLYPHS is not set" "unset" "$(cat "$TMR/glyphs" 2>/dev/null)"
+    # A binary that cannot restore, as 0.8.0, is refused before the picker opens, with the line
+    # tm -r <save> gives: tui-fetch would install the same release again.
+    out=$(CT_OLD=1 TM_SERVER=1 tmrt); rc=$?
+    is "a cockpit-tui that cannot restore is refused before the picker, naming make tui" \
+       "1|cockpit: tm -r needs cockpit-tui's layout restore, which this one lacks · run make tui|" \
+       "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
+    # With a server whose options cannot be read, tm says so and opens nothing: whether
+    # tmux-resurrect is loaded is not known.
+    out=$(TM_OPTS_FAIL=1 TM_SERVER=1 tmrt); rc=$?
+    is "a server whose options cannot be read is said so, and nothing opens" \
+       "1|cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded|" \
        "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
 else
     skip_ "tm's offer and the saves picker at a terminal (no util-linux script)"
@@ -24420,7 +24446,7 @@ esac
 exit 0
 STUB
 chmod +x "$TP/tmux"
-tpsize() {                    # tpsize <answer> <cols> <rows> [--needs] -- "-w W -h H"
+tpsize() {                    # tpsize <answer> <cols> <rows> [--needs|--layouts] -- "-w W -h H"
     local x=$1; shift
     : > "$TP/log"
     env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '%s' "$x" | tr '|' '\037')" \
@@ -25401,6 +25427,12 @@ sdo=$(sd_tm)
 case $sdo in *"$SDMSG"*) bad "exit 1 with the line is not stale" "no stale text" "$sdo" ;;
     *) ok "exit 1 with the line is not stale" ;;
 esac
+# In the sessions popup a picker that fails waits for a key: the popup would take its lines. The
+# key is typed, as the wait reads the terminal.
+sd_stub 2 'cockpit-tui: stdout is closed'
+sd_has "a popup keeps a failed picker's lines until a key" "[any key]" \
+    "$(printf x | env -u TMUX PATH="$SD:$PATH" HOME="$SD" SD_ERR="$SD_ERR" SD_LOG="$SD/log" TM_POPUP=1 \
+        COCKPIT_TUI_BIN="$SD/ct" script -qec "$DIR/scripts/tm -k" /dev/null 2>&1)"
 # A popup also gets the message from display-message, through refuse.
 : > "$SD/log"; sd_stub 2 'cockpit-tui: unknown screen sessions'; SD_POPUP=1 sd_tm >/dev/null
 sd_has "a popup also gets the stale message by display-message" "$SDMSG" "$(cat "$SD/log")"

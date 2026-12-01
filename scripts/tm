@@ -24,7 +24,10 @@ fi
 # SELF empty and the popup it opens running nothing.
 SELF="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
-die() { printf '%s\n' "$*" >&2; exit 1; }
+# A popup closes as tm exits, and takes its lines with it: there, a failure waits for a key, as
+# tmux-branch's does.
+popup_pause() { [ -z "${TM_POPUP:-}" ] || { printf '\n[any key]' >&2; read -rsn1; }; }
+die() { printf '%s\n' "$*" >&2; popup_pause; exit 1; }
 command -v tmux >/dev/null || die "cockpit: tmux is not installed · install tmux, then rerun"
 
 # fesc, the format escaper: lib/ sits beside the real script, not the install
@@ -180,19 +183,23 @@ resurrect_warn() {
 
 # The saves picker (#1691 task 5): `cockpit-tui layouts`, told what of tmux-resurrect's the server
 # has, so it can warn. ↵ on a save writes `restore <save>`, which goes through restore(), as
-# `tm -r <save>` does. With no server there is nothing to warn of yet: restore() says so once its
-# placeholder has started one.
+# `tm -r <save>` does, so a binary that cannot restore is refused first, as there. With no server
+# there is nothing to warn of yet: restore() says so once its placeholder has started one.
 layouts() {
-  local rc state glyphs
+  local rc state='' glyphs
   [ -t 0 ] || die "cockpit: tm -r with no save opens the saves picker, which needs a terminal · tm -r latest, or a save from tm --saves"
-  need_tui "tm -r"
+  need_tui "tm -r" restore
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the saves picker (own_tmpdir: $own_tmpdir_why)"
   trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT
   trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
-  state=$(resurrect_state) || state=''
+  if [ -n "$(list)" ]; then
+    state=$(resurrect_state) ||
+      die "cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded"
+  fi
   glyphs=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null)
-  COCKPIT_ACTION="$PICK_DIR/act" ${glyphs:+COCKPIT_GLYPHS=$glyphs} \
+  # env, not a bare prefix: an expanded word is no assignment, and would run as the command.
+  env COCKPIT_ACTION="$PICK_DIR/act" ${glyphs:+COCKPIT_GLYPHS=$glyphs} \
     "$COCKPIT_TUI_BIN" layouts ${state:+--resurrect "$state"} 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
   if tui_stale "$rc" "$PICK_DIR/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi
@@ -334,7 +341,8 @@ own() {
   export TM_SID=${TM_SID:-}
 }
 
-# prefix+s runs this, as display-popup takes a size, not a format. The client
+# prefix+s runs this, and with --layouts the menu's Layouts… row (the cockpit table's l), as
+# display-popup takes a size, not a format. The client
 # and its session come from the binding: the popup itself knows neither. Nor the
 # pane: on tmux master the popup is the session's active pane (#494).
 popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts]
@@ -398,10 +406,6 @@ ceiling() {  # ceiling VAR OPTION WHOLE -- OPTION as N% of WHOLE or N cells
   esac
   [ "${!1}" -le "$c" ] || printf -v "$1" '%d' "$c"
 }
-
-# A popup closes as tm exits, and takes its lines with it: there, a failure waits for a key, as
-# tmux-branch's does.
-popup_pause() { [ -z "${TM_POPUP:-}" ] || { printf '\n[any key]' >&2; read -rsn1; }; }
 
 # Says why nothing happened: on stderr, and on the client's status line, since a
 # popup closes and takes its stderr with it.

@@ -355,11 +355,11 @@ tmux bind-key b "${SRC_SET[@]}" set-option -pF @cockpit_branch_client '#{client_
 # which a display-popup size cannot express. The pane goes in for a new session's
 # folder: inside the popup the session's active pane may be the popup (#494).
 Q_TM=$(shq "$DIR/scripts/tm")
-[ -z "$sk" ] || ckey sessions "$sk" run-shell -b "$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{pane_id}'" \
-    || sk=""
+Q_TM_POPUP="$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{pane_id}'"
+[ -z "$sk" ] || ckey sessions "$sk" run-shell -b "$Q_TM_POPUP" || sk=""
 # The saves picker is the menu's l row (#1691 task 5), in a popup tm opens as it does the
 # sessions'. The row replays l in the cockpit table, as the t and o rows do.
-tmux bind-key -T cockpit l run-shell -b "$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{pane_id}' --layouts"
+tmux bind-key -T cockpit l run-shell -b "$Q_TM_POPUP --layouts"
 
 # run-shell sets no $TMUX_PANE, so the pane goes in as an argument (#45).
 [ -z "$jk" ] || ckey jump "$jk" run-shell "$(fesc "$(shq "$DIR/scripts/tmux-jump")") '#{pane_id}' '#{client_name}'" \
