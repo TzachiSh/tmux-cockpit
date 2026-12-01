@@ -142,7 +142,7 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
             }
             WindowFate::Add { .. } => {
                 for p in &mut win.panes {
-                    let target = format!("{}:{}.{}", win.session, win.saved_index, p.saved_index);
+                    let target = place(&win.session, win.saved_index, p.saved_index);
                     p.fate = pane_fate(w, p, home.as_deref(), &live, &mut started, target)?;
                 }
             }
@@ -182,7 +182,7 @@ fn pane_fate(
     let role_held_by = live
         .iter()
         .find(|l| !p.role.is_empty() && l.role == p.role)
-        .map(|l| format!("{}:{}.{}", l.session, l.window, l.pane));
+        .map(|l| place(&l.session, l.window, l.pane));
     let mut fate = PaneFate::Restore { role_held_by };
     if let Run::Claude { id, .. } = &p.run {
         let Some(id) = id.as_deref().filter(|id| crate::board::is_session_id(id)) else {
@@ -308,9 +308,9 @@ fn escaped(s: &str) -> String {
     out
 }
 
-/// One word of a Claude pane's flags or of an ssh argv on a line. It is quoted and escaped as
-/// `{:?}` does when it is empty, or holds a space or a character that `{:?}` escapes, so it is
-/// always one word there.
+/// One word on a line: one of a Claude pane's flags or of an ssh argv, or a session name, folder,
+/// account or session id. It is quoted and escaped as `{:?}` does when it is empty, or holds a
+/// space or a character that `{:?}` escapes, so it is always one word there.
 fn flag_word(s: &str) -> String {
     let quoted = format!("{s:?}");
     if s.is_empty() || s.contains(' ') || quoted[1..quoted.len() - 1] != *s {
@@ -320,16 +320,25 @@ fn flag_word(s: &str) -> String {
     }
 }
 
+/// Where a pane is, on a line: `<session>:<window>.<pane>`, the session a [`flag_word`].
+fn place(session: &str, window: u32, pane: u32) -> String {
+    format!("{}:{window}.{pane}", flag_word(session))
+}
+
 /// What a pane runs, for its line: `shell`, `claude <id8> (<account>)` then the flags it passes
-/// again, or the ssh argv. Each flag and each word of the argv is a [`flag_word`].
+/// again, or the ssh argv. The id, the account, each flag and each word of the argv is a
+/// [`flag_word`].
 fn what(run: &Run) -> String {
     match run {
         Run::Shell => "shell".into(),
         Run::Claude { id, config, flags, .. } => {
             let mut s = match (id, config) {
                 (None, _) => "claude".to_string(),
-                (Some(id), None) => format!("claude {}", short(id)),
-                (Some(id), Some(c)) => format!("claude {} ({})", short(id), if c.is_empty() { "default" } else { c }),
+                (Some(id), None) => format!("claude {}", flag_word(short(id))),
+                (Some(id), Some(c)) => {
+                    let account = if c.is_empty() { "default".into() } else { flag_word(c) };
+                    format!("claude {} ({account})", flag_word(short(id)))
+                }
             };
             for a in flags.iter().flatten() {
                 s.push(' ');
@@ -506,7 +515,7 @@ fn unstarted(win: &mut WindowPlan, k: usize, why: String, starts: &mut Starts) {
 fn announce(w: &dyn super::World, win: &WindowPlan, k: usize, starts: &mut Starts) {
     if starts_claude(&win.panes[k]) {
         starts.n += 1;
-        let at = format!("{}:{}.{}", win.session, win.saved_index, win.panes[k].saved_index);
+        let at = place(&win.session, win.saved_index, win.panes[k].saved_index);
         w.progress(&format!("starting Claude {} of {}: {at}", starts.n, starts.of));
     }
 }
@@ -717,8 +726,8 @@ pub(super) fn plan_lines(p: &Plan) -> String {
     lines(p, false)
 }
 
-/// The plan's lines, or a restore's once `done`, in the past tense with its notes. The account,
-/// folder and session names are not escaped, so a newline in one splits its line.
+/// The plan's lines, or a restore's once `done`, in the past tense with its notes. Whatever the
+/// save holds, each stays one line: a name is a [`flag_word`], a reason or a note is [`escaped`].
 fn lines(p: &Plan, done: bool) -> String {
     let word = |plan: &'static str, past: &'static str| if done { past } else { plan };
     let (mut out, mut notes) = (String::new(), String::new());
@@ -727,7 +736,7 @@ fn lines(p: &Plan, done: bool) -> String {
         let mut made = 0;
         for pane in &w.panes {
             total += 1;
-            let folder = pane.start_dir(&pane.fate).unwrap_or_default();
+            let folder = flag_word(pane.start_dir(&pane.fate).unwrap_or_default());
             let line = match &pane.fate {
                 PaneFate::Restore { role_held_by } => {
                     (restore, made) = (restore + 1, made + 1);
@@ -751,15 +760,15 @@ fn lines(p: &Plan, done: bool) -> String {
                 }
                 PaneFate::There { missing } => {
                     there += 1;
-                    missing
-                        .as_ref()
-                        .map_or("already there".into(), |id| format!("already there, no claude {id} in it"))
+                    missing.as_ref().map_or("already there".into(), |id| {
+                        format!("already there, no claude {} in it", flag_word(id))
+                    })
                 }
             };
-            out.push_str(&format!("{}:{}.{}  {line}\n", w.session, w.saved_index, pane.saved_index));
+            out.push_str(&format!("{}  {line}\n", place(&w.session, w.saved_index, pane.saved_index)));
         }
         if let WindowFate::Add { index, held_by, .. } = &w.fate {
-            let at = format!("{}:{}", w.session, w.saved_index);
+            let at = format!("{}:{}", flag_word(&w.session), w.saved_index);
             if made == 0 && !w.panes.is_empty() {
                 let none = word("fails: no pane to restore", "failed: no pane restored");
                 notes.push_str(&format!("{at}    {none}\n"));
@@ -776,7 +785,7 @@ fn lines(p: &Plan, done: bool) -> String {
                 notes.push_str(&format!("{at}    layout from the save, {made} of {} panes\n", w.panes.len()));
             }
             for note in &w.notes {
-                notes.push_str(&format!("{at}    {note}\n"));
+                notes.push_str(&format!("{at}    {}\n", escaped(note)));
             }
         }
     }
@@ -2588,5 +2597,55 @@ mod tests {
         };
         assert_eq!(go(&w, &["plan", "latest"]), Ok(text("restore", "fail")));
         assert_eq!(restore(&w, "latest").unwrap().0, text("restored", "failed"));
+    }
+
+    /// #1828: a newline in a session name, a folder, an account, a session id or tmux's words is
+    /// shown escaped: each pane and each note stays one line in the plan and the report, and the
+    /// progress line stays one too.
+    #[test]
+    fn a_newline_in_a_name_stays_on_its_line() {
+        let (t, w, r) = rig("names", &[]);
+        let (dir, acct) = (format!("{r}/n\nl"), format!("{r}/ac\nct"));
+        std::fs::create_dir(&dir).unwrap();
+        let f = crate::data::transcript::transcript_in(&t.0.join("ac\nct"), ID, &dir).unwrap();
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+        *w.panes.borrow_mut() = Some(vec![LayoutPane {
+            role: "api".into(),
+            ..live("t\nu", 0, "w0", true)
+        }]);
+        w.fail_on.borrow_mut().push(("select-layout".into(), "bad\nlayout".into()));
+        let claude =
+            |k: u32, role: &str, id: &str, config: Option<&str>| pane_json(k, Some(&dir), role, claude_run(Some(id), config, Some(&dir)));
+        let window = |panes: Vec<Value>| json!([{ "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": panes }]);
+        let added = vec![
+            claude(0, "api", ID, Some(acct.as_str())),
+            claude(1, "", ID, Some(acct.as_str())),
+            claude(2, "", "x\ny", Some(acct.as_str())),
+            claude(3, "", "x\ny", None),
+        ];
+        put(
+            &w,
+            json!([
+                { "name": "s\nrestored 9 of 9 panes, y", "windows": window(added) },
+                { "name": "t\nu", "windows": window(vec![claude(0, "", "x\ny", None)]) }
+            ]),
+        );
+        let (s, u, x) = (r#""s\nrestored 9 of 9 panes, y""#, r#""t\nu""#, r#""x\ny""#);
+        let text = |restore: &str, fail: &str, note: &str| {
+            format!(
+                "{s}:0.0  {restore}: claude 0b5e7c1a (\"{r}/ac\\nct\") in \"{r}/n\\nl\", role \"api\" held by {u}:0.0, left off\n\
+                 {s}:0.1  already running in {s}:0.0: claude 0b5e7c1a, a shell in \"{r}/n\\nl\"\n\
+                 {s}:0.2  {fail}: no session id saved (claude {x} (\"{r}/ac\\nct\"))\n\
+                 {s}:0.3  {fail}: no session id saved (claude {x})\n\
+                 {u}:0.0  already there, no claude {x} in it\n\
+                 {s}:0    layout from the save, 2 of 4 panes\n\
+                 {note}{restore} 1 of 5 panes, 2 already there or running, 2 {fail}\n"
+            )
+        };
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(text("restore", "fail", "")));
+        let note = format!("{s}:0    layout not applied: tmux: bad\\nlayout\n");
+        assert_eq!(restore(&w, "latest").unwrap().0, text("restored", "failed", &note));
+        assert_eq!(*w.progress.borrow(), [format!("starting Claude 1 of 1: {s}:0.0")]);
     }
 }
