@@ -2147,7 +2147,7 @@ mod tests {
         let rows: Vec<(Value, &str)> = vec![
             (
                 pane_json(0, Some(&b), "", claude_run(Some("x; rm"), None, Some(&b))),
-                "no session id saved (claude x; rm)",
+                "no session id saved (claude \"x; rm\")",
             ),
             (
                 pane_json(0, Some(&b), "", json!({ "ssh": { "argv": [] } })),
