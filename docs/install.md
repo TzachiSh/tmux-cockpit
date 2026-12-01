@@ -185,9 +185,9 @@ so. A session already open loads it after `/reload-plugins`. The calls it
 makes and why: [mod.md](mod.md#installing-it). `install.sh --check` reports it
 on its `mod` row, read from that `settings.json` without starting `claude`.
 
-`install.sh --uninstall --hooks` takes the hooks out again, besides removing
-the links; `install.sh --hooks --remove` removes only the hooks and keeps the
-links (`--remove` needs `--hooks`). It deletes only hook entries whose command
+`install.sh --uninstall --hooks` takes out again what `--hooks` added, besides
+removing the links; `install.sh --hooks --remove` removes only that and keeps
+the links (`--remove` needs `--hooks`). It deletes only hook entries whose command
 is one of this plugin's scripts (`agent-state`, `review-gate`, `worktree-create`,
 `worktree-remove`, or the unslop `SKILL.md` injection) at the shipped
 `${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}` path or this checkout's
@@ -196,7 +196,7 @@ there. A matcher group left empty and an event left empty are
 dropped; other hooks, other keys and key order stay. It writes a temp file in
 the same directory and renames it over `settings.json`, after a
 `settings.json.bak-<date>` backup. A missing file, or one with no cockpit
-hooks, is a no-op that says so; invalid JSON is refused and left unchanged.
+hooks or statusLine, is a no-op that says so; invalid JSON is refused and left unchanged.
 `--dry-run` with either prints the diff. `install.sh --hooks` adds
 them back identically. Both also remove the mod, when its marketplace is this
 checkout.

@@ -126,8 +126,9 @@ nothing there.
 
 Claude Code runs one `statusLine`, so `install.sh --hooks` sets cockpit's (the
 `statusLine` key of `examples/claude-hooks.json`) only in a `settings.json` that has
-none. One that is there stays, and the run says so; its panes then write no usage
-reading. `install.sh --check` warns on a folder with no `statusLine`, and
+none. One that is there stays, and the run says so. Only `scripts/agent-context`
+writes the usage reading, so a status line of your own writes one only if it runs
+that script. `install.sh --check` warns on a folder with no `statusLine`, and
 `--hooks --remove` takes cockpit's out again (#1813). Once wired,
 both example configs show a `◔NN%` warning on a window's tab once its active
 pane crosses 80% fill, ahead of the compaction that would otherwise land

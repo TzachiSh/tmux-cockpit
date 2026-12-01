@@ -11014,9 +11014,11 @@ slx "$SLN" --hooks >/dev/null
 is "and a second run changes nothing" "$before" "$(cat "$SLN/settings.json")"
 jq 'del(.statusLine)' "$SLN/settings.json" > "$SLX/no-line.json" &&
     mv "$SLX/no-line.json" "$SLN/settings.json"
-slx "$SLN" --hooks >/dev/null
+out=$(slx "$SLN" --hooks)
 is "a folder whose hooks are merged but has no statusLine gets it too" "command|$SLCMD" \
    "$(jq -r '"\(.statusLine.type)|\(.statusLine.command)"' "$SLN/settings.json")"
+is "and the run names the statusLine alone" "1" \
+   "$(printf '%s\n' "$out" | grep -c "^merged    cockpit's statusLine into ")"
 # One of the user's own, and a lookalike that ends in the same path outside cockpit's root: both
 # are theirs, as a hook's command is.
 SLO="$SLX/.claude-3"
@@ -11034,14 +11036,22 @@ mkdir -p "$SLE"
 printf '{}\n' > "$SLE/settings.json"
 is "--check: no statusLine warns, cockpit's is ok, the user's own and a lookalike skip" \
    "warn ok skip skip" "$(slrow "$SLE") $(slrow "$SLN") $(slrow "$SLO") $(slrow "$SLF")"
+# A file jq cannot read is no "not set": --hooks would stop on it. A missing one has none.
+SLB="$SLX/.claude-7"
+mkdir -p "$SLB" "$SLX/.claude-8"
+printf '{\n' > "$SLB/settings.json"
+is "--check: a settings.json jq cannot read fails, and a missing one is not set" "fail warn" \
+   "$(slrow "$SLB") $(slrow "$SLX/.claude-8")"
 SLR="$SLX/.claude-6"
 slseed "$SLR" "$SLCMD"
-slx "$SLR" --hooks --remove >/dev/null
+out=$(slx "$SLR" --hooks --remove)
 slx "$SLO" --hooks --remove >/dev/null
 slx "$SLF" --hooks --remove >/dev/null
 is "--hooks --remove takes cockpit's statusLine out and keeps the user's own and a lookalike" \
    'false|"my-line"|"/opt/x/scripts/agent-context"' \
    "$(jq 'has("statusLine")' "$SLR/settings.json")|$(jq -c .statusLine.command "$SLO/settings.json")|$(jq -c .statusLine.command "$SLF/settings.json")"
+is "and the removal names the statusLine alone" "1" \
+   "$(printf '%s\n' "$out" | grep -c "^removed   cockpit's statusLine from ")"
 rm -rf "$SLX"
 unset -f slx slseed slrow
 else
@@ -29509,11 +29519,11 @@ chmod +x "$J3/shim/jq"
 j3rows=$(env -u TMUX -u TMUX_PANE PATH="$J3/shim:$PATH" HOME="$J3/home" \
         XDG_BIN_HOME="$J3/home/bin" XDG_CONFIG_HOME="$J3/home/cfg" TMUX_TMPDIR="$J3" \
         "$DIR/install.sh" --check 2>&1 \
-    | sed -n 's/^\[ *\([a-z]*\) *\] *\(hooks\|subhooks\) *\(.*\)/\1 \2 \3/p' \
+    | sed -n 's/^\[ *\([a-z]*\) *\] *\(hooks\|statusline\|subhooks\) *\(.*\)/\1 \2 \3/p' \
     | sed 's/  */ /g; s/ $//' | tr '\n' ';')
 j3msg='jq-9.9 rejected the filter report it: tmux-cockpit issue'
-is "a jq compile error is a fail row, named, for both counts" \
-   "fail hooks $j3msg;fail subhooks $j3msg;" "$j3rows"
+is "a jq compile error is a fail row, named, for the hooks, statusline and subhooks rows" \
+   "fail hooks $j3msg;fail statusline $j3msg;fail subhooks $j3msg;" "$j3rows"
 rm -rf "$J3"
 
 echo "== install.sh --check: the mod row, read from settings.json with no claude started (#1424) =="
