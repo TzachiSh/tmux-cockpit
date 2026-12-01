@@ -6314,6 +6314,20 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a server with no save recorded: layout-save skips, and says so" "1|1" \
        "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE '\] layout-save +no save on this server yet *$')"
+    # Before any save, a bad interval still warns with its words, and a timer that is off says
+    # so on the skip row.
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_interval x
+    dcout=$(dc "$DCP")
+    is "no save yet and a @cockpit_layout_interval that is not minutes: a warn layout-save row, with its words" "1|1" \
+       "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE "\\] layout-save +no save on this server yet +@cockpit_layout_interval is 'x': minutes from 1 to 999999, or off$")"
+    "$TMUX_REAL" -S "$DCSP" set -gu @cockpit_layout_interval
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_bg_poll off
+    dcout=$(dc "$DCP")
+    is "no save yet and @cockpit_bg_poll off: a skip layout-save row, saying only event saves run" "1|1" \
+       "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +no save on this server yet +only event saves run: @cockpit_bg_poll is off$')"
+    "$TMUX_REAL" -S "$DCSP" set -gu @cockpit_bg_poll
     "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last $'1700000000\tmanual\tsaved 1700000000000-manual.json'
     dcout=$(dc "$DCP")
     is "a recorded save is an ok layout-save row, with layout last's line" "1|1" \
@@ -8143,9 +8157,10 @@ fi
 
 echo "== agent-poll: the default poller saves the layout every @cockpit_layout_interval minutes (#1691 task 6) =="
 # The real poller, one tick at a time (--once), on a private server with the restore decided. A
-# tick runs `layout save --auto timer` with this tree's binary when @cockpit_layout_last holds no
-# save time at least @cockpit_layout_interval minutes old (15 when unset), and the binary records
-# what came of it. A dir poller never does, nor does one whose binary's layout usage lacks
+# tick runs `layout save --auto timer` with this tree's binary when @cockpit_layout_last's time
+# is at least @cockpit_layout_interval minutes old (15 when unset), or there is no record, and
+# the binary records what came of it. A record `layout last` refuses is no save, and no tick
+# writes over it. A dir poller never saves, nor does one whose binary's layout usage lacks
 # --auto timer. A window is added before each row, so a save that ran would write a new file.
 # The saves go to the block's own XDG_STATE_HOME, under the block's own HOME.
 if need_tmux "agent-poll layout timer" || [ ! -d /proc/self ]; then :; else
@@ -8175,12 +8190,26 @@ lt_none() {                   # <row> [NAME=value...]: the tick saved nothing, a
 fresh_server -L "$LTS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$LTD/w" 'exec sleep 300'
 lt_tm set -g @cockpit_restore_decided 1
 lt_saved "no record: a tick saves, by the timer trigger, and the record says so"
+# The record the binary wrote, as the poller reads it: its time is tmux's clock in seconds.
+lt_d=$(( $(lt_tm display -p '%s') - $(lt_last | cut -f1) ))
+is "...and the record's time is tmux's clock, in seconds" "1" \
+   "$([ "$lt_d" -ge 0 ] && [ "$lt_d" -le 5 ] && echo 1 || echo "$lt_d")"
+lt_none "the record that save wrote, seconds old: the next tick saves nothing"
 lt_ago 60
 lt_none "a record a minute old, with the interval unset (15 minutes): no save"
 lt_ago 840
 lt_none "a record 14 minutes old: no save"
 lt_ago 100000
 lt_saved "a record from long ago: a tick saves"
+# A record `layout last` refuses is no save: the doctor warns about it until a save by hand or
+# an event writes a good one, and a timed save would write over it.
+for lt_rec in $'x\tevent\tsaved a' $'\tevent\tsaved a' 5; do
+    lt_tm set -g @cockpit_layout_last "$lt_rec"
+    lt_none "a record layout last refuses, $(printf %q "$lt_rec"): no save, and it stays"
+done
+# A leading zero is not octal: 09 is a time in 1970, not an error that ends the poller.
+lt_tm set -g @cockpit_layout_last $'09\tevent\tx'
+lt_saved "a record time of 09 is a time in 1970: a tick saves"
 lt_tm set -g @cockpit_layout_interval 2
 lt_ago 100
 lt_none "@cockpit_layout_interval 2: a record 100 s old, no save"
@@ -8219,13 +8248,18 @@ lt_p=$!
 until_out '*timer*' lt_last
 is "a poller that stays saves on its first tick, by the timer" \
    "timer	saved $(lt_list | head -1 | cut -f1)" "$(lt_last | cut -f2-)"
+lt_tm set -g @cockpit_layout_last $'09\tevent\tx'
+until_out '*timer*' lt_last
+is "...on a record time of 09 its next tick saves again, and it stays" "timer|1" \
+   "$(lt_last | cut -f2)|$(polls_on "$LTS" /proc/[0-9]*)"
 lt_tm set -g @cockpit_bg_poll off
 until_out 0 polls_on "$LTS" /proc/[0-9]*
 is "...and leaves when @cockpit_bg_poll says off" "0" "$(polls_on "$LTS" /proc/[0-9]*)"
-wait "$lt_p" 2>/dev/null
+# The server goes first: a poller that missed the off leaves on its next tick, so the wait ends.
 lt_tm kill-server >/dev/null 2>&1
+wait "$lt_p" 2>/dev/null
 unset -f lt_tm lt_once lt_list lt_saves lt_last lt_win lt_ago lt_saved lt_none
-unset LTD LTS lt_env lt_bad lt_p
+unset LTD LTS lt_env lt_bad lt_p lt_d lt_rec
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="

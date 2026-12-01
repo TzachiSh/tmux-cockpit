@@ -54,21 +54,28 @@ US=$'\037'
 # One tmux read a tick, for all it needs. Sets every, the seconds to the next tick or "off"
 # (@cockpit_bg_poll: 10 when unset, 0 or no number), and due, set when the timed layout save is
 # due: this poller has the timer, @cockpit_layout_interval (lib/tui.sh's layout_every) is not
-# off, and @cockpit_layout_last holds no save time that long ago or longer; a record whose time
-# is no number counts as none. Now is tmux's own %s, in the same read, as bash 3.2 has no clock
-# builtin. The record is last: its outcome may hold anything.
+# off, and @cockpit_layout_last's time is at least that many minutes old, or there is no
+# record. A record `layout last` refuses (not a time in seconds, a trigger and an outcome split
+# by tabs) is no save: the doctor warns about it, and it stays until a save by hand or an event
+# writes a good one. Now is tmux's own %s, in the same read, as bash 3.2 has no clock builtin.
+# The record is last: its outcome may hold anything.
 interval() {
     local v now poll ival rec
     v="%s$US#{@cockpit_bg_poll}$US#{@cockpit_layout_interval}$US#{@cockpit_layout_last}"
     v=$(tmux display-message -p "$v" 2>/dev/null)
     now=${v%%"$US"*}; v=${v#*"$US"}
     poll=${v%%"$US"*}; v=${v#*"$US"}
-    ival=${v%%"$US"*}; rec=${v#*"$US"}; rec=${rec%%$'\t'*}
+    ival=${v%%"$US"*}; rec=${v#*"$US"}
     case "$poll" in off) every=off ;; ''|*[!0-9]*|0) every=10 ;; *) every=$poll ;; esac
     due=""
     [ -n "$timer" ] && layout_every "$ival" && [ "$REPLY" != off ] || return 0
     case "$now" in ''|*[!0-9]*) return 0 ;; esac
-    case "$rec" in ''|*[!0-9]*) due=1 ;; *) [ $((now - rec)) -lt "$REPLY" ] || due=1 ;; esac
+    case "$rec" in '') due=1; return 0 ;; *$'\t'*$'\t'*) ;; *) return 0 ;; esac
+    rec=${rec%%$'\t'*}
+    case "$rec" in ''|*[!0-9]*) return 0 ;; esac
+    # 10#: a time with a leading zero is decimal, as `layout last` reads it. As octal, 09 would
+    # be an arithmetic error, which ends the poller's loop.
+    [ $((now - 10#$rec)) -lt "$REPLY" ] || due=1
 }
 
 # The timed layout save, when the last read found it due. The binary records what came of it, a

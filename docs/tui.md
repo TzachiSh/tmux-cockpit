@@ -4327,11 +4327,14 @@ on top.
   runs none). Each tick reads `@cockpit_bg_poll`, `@cockpit_layout_interval`,
   `@cockpit_layout_last` and tmux's own clock (`%s`) in one `display-message`, so the check
   forks nothing more and needs no clock builtin, which bash 3.2 lacks. The save is due when the
-  interval is not `off` and the record holds no save time at least that many minutes old; a
-  record whose time is no number counts as none. The save records what came of it, a skip or a
-  failure too, so the next one comes a whole interval later. `@cockpit_layout_interval` is
-  minutes, 15 when unset, from 1 to 999999, leading zeros allowed, and `off` turns the timer
-  off. Any other value runs no timed save, and the doctor's `layout-save` row warns with
+  interval is not `off` and the record's time is at least that many minutes old, or there is no
+  record. A record `layout last` refuses, such as one whose time is not a number, is no save:
+  the doctor's row warns about it, and it stays until a save by hand or an event writes a good
+  one. A time with a leading zero is decimal, as `layout last` reads it. The save records what
+  came of it, a skip or a failure too, so the next one comes a whole interval later.
+  `@cockpit_layout_interval` is minutes, 15 when unset, from 1 to 999999, leading zeros
+  allowed, and `off` turns the timer off. Any other value runs no timed save, and the doctor's
+  `layout-save` row warns, even before any save exists, with
   `@cockpit_layout_interval is '<value>': minutes from 1 to 999999, or off`. The one rule is
   `layout_every` in `scripts/lib/tui.sh`, which the poller and the doctor both call. The poller
   asks once, as it starts, whether the binary's `layout` usage has `--auto timer`; with an older
