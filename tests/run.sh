@@ -24067,6 +24067,69 @@ is "a value with spaces reaches the panel as one word" \
 "$TMUX_REAL" -L "$GP" kill-server >/dev/null 2>&1
 fi
 
+echo "== the board binary starts from a plugin under a folder holding = and a quote (#1808) =="
+# env reads each word that holds = before its command as a setting: the binary's path, handed to
+# env as its command, set a variable, and env ran the next word as the program. A copy of the
+# plugin sits under "p=q 'r'", its cockpit-tui a stub that answers the checks and records each
+# start: COCKPIT_ACTION came, COCKPIT_GLYPHS, and CLAUDECODE, which the server sets to 1. The
+# board, the panel and tm's two pickers start from the copy in windows, the info popup by prefix i
+# on a client, the whole copy loaded.
+if need_tmux "the board binary from a folder holding = and a quote"; then :; else
+QB="cockpit-qb-$$"; QBO="cockpit-qbo-$$"; SOCKS="$SOCKS $QB $QBO"; QBD=$(mktmpd)
+QBP="$QBD/p=q 'r'"; mkdir -p "$QBP/bin" "$QBD/w" "$QBD/state" "$QBD/plain"
+cp "$DIR/cockpit.tmux" "$QBP/"; cp -r "$DIR"/scripts "$QBP/"
+qbv=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
+{ printf '#!/bin/sh\ncase "$1" in\n'
+  printf '    --version) echo "cockpit-tui %s"; exit 0 ;;\n' "${qbv% *}"
+  printf '    hook) echo %s; exit 0 ;;\n' "${qbv#* }"
+  printf '    layout) echo "usage: cockpit-tui layout restore <save>" >&2; exit 2 ;;\n'
+  printf '    workdir) exit 1 ;;\nesac\n'
+  printf 'printf "%%s|%%s|%%s" "${COCKPIT_ACTION:+action}" "${COCKPIT_GLYPHS-}"'
+  printf ' "${CLAUDECODE-unset}" > %s."$1"\n' "$(tq "$QBD/ran")"
+  printf 'case "$1" in sessions|layouts) exit 1 ;; esac\n'; } > "$QBP/bin/cockpit-tui"
+chmod +x "$QBP/bin/cockpit-tui"; cp "$QBP/bin/cockpit-tui" "$QBD/plain/"
+qb_tm() { "$TMUX_REAL" -L "$QB" "$@"; }
+fresh_server -L "$QB" -f /dev/null -- -d -s t -x 100 -y 30 -c "$QBD/w" 'exec sleep 300'
+qb_tm set-environment -gu COCKPIT_TUI_BIN
+qb_tm set-environment -g CLAUDECODE 1
+qb_tm set-environment -g XDG_STATE_HOME "$QBD/state"
+qb_tm set-environment -g COCKPIT_LOG "$QBD/tui.log"
+qb_tm set -g @cockpit_glyphs ascii
+QBN=$(qb_tm list-panes -t t -F '#{pane_id}')
+qb_got() {                    # <verb> [<window command>]: the stub's record of that verb's start
+    if [ -n "${2:-}" ]; then rm -f "$QBD/ran.$1"; qb_tm new-window -d -t t: -c "$QBD/w" "$2"; fi
+    until_file "$QBD/ran.$1" '?*'
+    cat "$QBD/ran.$1" 2>/dev/null
+}
+is "cockpit-board from a plugin under a folder holding = and a quote starts its binary" \
+   "action|ascii|unset" "$(qb_got board "exec $(tq "$QBP/scripts/cockpit-board") -p $QBN")"
+is "...cockpit-panel too" \
+   "action|ascii|unset" "$(qb_got panel "exec $(tq "$QBP/scripts/cockpit-panel") -p $QBN")"
+is "...tm's sessions picker too" \
+   "action|ascii|unset" "$(qb_got sessions "exec $(tq "$QBP/scripts/tm")")"
+is "...tm -r's saves picker too, CLAUDECODE left as it was" \
+   "action|ascii|1" "$(qb_got layouts "exec $(tq "$QBP/scripts/tm") -r")"
+# The sessions picker's glyphs went to env unquoted: a value with a space split there, and env
+# ran its second word. The checkout's own tm, a stub binary at a plain path.
+qb_tm set -g @cockpit_glyphs "ascii x"
+is "tm's sessions picker passes a @cockpit_glyphs with a space as one word" "action|ascii x|unset" \
+   "$(qb_got sessions "export COCKPIT_TUI_BIN=$(tq "$QBD/plain/cockpit-tui"); \
+exec $(tq "$DIR/scripts/tm")")"
+qb_tm set -g @cockpit_glyphs ascii
+qb_tm run-shell "$(tq "$QBP/cockpit.tmux")" >/dev/null 2>&1
+if loaded_on "$QB" "the copy under a folder holding = and a quote loads"; then
+    "$TMUX_REAL" -L "$QBO" -f /dev/null new-session -d -s o -x 100 -y 32 -c "$QBD/w" \
+        "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $QB attach -t t" >/dev/null 2>&1
+    until_out '?*' qb_tm list-clients -F '#{client_name}'
+    "$TMUX_REAL" -L "$QBO" send-keys -t o C-b i
+    is "...and prefix i's info popup, CLAUDECODE left as it was" "|ascii|1" "$(qb_got info)"
+fi
+"$TMUX_REAL" -L "$QBO" kill-server >/dev/null 2>&1
+qb_tm kill-server >/dev/null 2>&1
+unset -f qb_tm qb_got
+rm -rf "$QBD"
+fi
+
 echo "== cockpit-panel: @cockpit_panel_effort reaches the binary as COCKPIT_PANEL_EFFORT (#623) =="
 # Read at open, as the glyphs are: setting it needs no reload. The binary keeps
 # only the CLI's words, so the wrapper passes the value as it is, as one word.
