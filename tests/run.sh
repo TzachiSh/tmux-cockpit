@@ -167,7 +167,7 @@ chmod +x "$SHIM/tmux"
 # then a bare new-session goes red on every run, not one run in ten under load;
 # fresh_server retries and clears it.
 # A bare `tmux` goes through the shim above, which keeps the real binary. Anything
-# handed "$TMUX_REAL" reaches the guard, scripts under test included: the two
+# handed "$TMUX_REAL" reaches the guard, scripts under test included: the
 # COCKPIT_TMUX="$TMUX_REAL -L ..." settings and the per-block stubs that exec it.
 # They pass through unchanged unless they kill a server and start one on it.
 # TMUX_BIN is the real one, for a stub that counts its calls.
@@ -5459,6 +5459,30 @@ CT_MODE=hash TM_SERVER=1 tmr -r latest >/dev/null
 is "a # in the line after attach is doubled, as dmsg sends it" \
    "SET set-option -g @cockpit_attach_line restored 1 of 1 panes, 0 already there or running, 0 failed ##[x]" \
    "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
+# The real binary's report, on a server of its own. The ssh word's second line starts as the
+# counts do, and tm would take it for them (#1823). The pane's folder is gone, so no ssh runs.
+if [ ! -x "$DIR/bin/cockpit-tui" ]; then
+    skip_ "the counts with a newline in an ssh word (no bin/cockpit-tui; run make tui)"
+elif need_tmux "the counts with a newline in an ssh word"; then :; else
+    TMN="cockpit-tmn-$$"; SOCKS="$SOCKS $TMN"
+    "$TMUX_REAL" -L "$TMN" -f /dev/null new-session -d -s s -c "$TMR" 'exec sleep 300' >/dev/null 2>&1
+    (umask 077; mkdir -p "$TMR/state/tmux-cockpit/layouts"
+     cat > "$TMR/state/tmux-cockpit/layouts/1795951160000-manual.json" <<'SAVE'
+{"schema_version":4,"sessions":[{"name":"s","windows":[
+{"index":0,"name":"w","auto_name":true,"layout":"","panes":[{"index":0,"cwd":null,"role":"","run":null}]},
+{"index":5,"name":"w","auto_name":true,"layout":"","panes":[{"index":0,"cwd":"/nonexistent","role":"",
+"run":{"ssh":{"argv":["ssh","u@h","x\nrestored 9 of 9 panes, y"]}}}]}]}]}
+SAVE
+    )
+    : > "$TMR/log"
+    env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" TM_LOG="$TMR/log" TM_SERVER=1 \
+        COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_TMUX="$TMUX_REAL -L $TMN" \
+        XDG_STATE_HOME="$TMR/state" "$DIR/scripts/tm" -r latest </dev/null >/dev/null 2>&1
+    is "a newline in an ssh word is no counts line: tm shows the restore's own" \
+       "SET set-option -g @cockpit_attach_line restored 0 of 2 panes, 1 already there or running, 1 failed" \
+       "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
+    "$TMUX_REAL" -L "$TMN" kill-server >/dev/null 2>&1
+fi
 # tmux-resurrect and tmux-continuum on the server. With continuum's restore on, it restores
 # resurrect's save as a server starts, and this restore then finds those windows already there.
 # With resurrect alone, its own restore would make them again. tm says which before it restores,
