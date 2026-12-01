@@ -10981,6 +10981,73 @@ is "--help exits 0" "0" "$?"
 case "$out" in *usage:*) ok "and it prints usage" ;;
     *) bad "and it prints usage" "a usage: line" "$out" ;; esac
 
+echo "== install.sh --hooks sets cockpit's statusLine in a folder that has none, and keeps one there (#1813) =="
+# A second account's folder (#1812) got cockpit's hooks from --hooks but no statusLine, so its
+# panes wrote no usage reading. The command is spelled out here rather than read from the example:
+# a merge that lost it would otherwise expect what it wrote.
+if command -v jq >/dev/null 2>&1; then
+SLX=$(mktmpd)
+SLCMD='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-context'
+slx() {                       # <config dir> <install.sh args>...: its output, run on that dir
+    local c=$1
+    shift
+    env -u TMUX -u TMUX_PANE HOME="$SLX" XDG_BIN_HOME="$SLX/bin" XDG_CONFIG_HOME="$SLX/cfg" \
+        TMUX_TMPDIR="$SLX" CLAUDE_CONFIG_DIR="$c" "$DIR/install.sh" "$@" 2>&1
+}
+slseed() {                    # <config dir> <statusLine command>: a settings.json holding only it
+    mkdir -p "$1" && jq -n --arg c "$2" '{statusLine: {type: "command", command: $c}}' \
+        > "$1/settings.json"
+}
+slrow() { slx "$1" --check | sed -n 's/^\[ *\([a-z]*\) *\] *statusline .*/\1/p'; }
+SLN="$SLX/.claude-2"
+mkdir -p "$SLN"
+printf '{"model":"opus"}\n' > "$SLN/settings.json"
+out=$(slx "$SLN" --hooks --dry-run)
+is "--dry-run shows cockpit's statusLine in its diff and writes nothing" '1|{"model":"opus"}' \
+   "$(printf '%s\n' "$out" | grep -c '^+ *"statusLine"')|$(jq -c . "$SLN/settings.json")"
+out=$(slx "$SLN" --hooks)
+is "a folder with no statusLine gets cockpit's" "command|$SLCMD" \
+   "$(jq -r '"\(.statusLine.type)|\(.statusLine.command)"' "$SLN/settings.json")"
+is "and the run says it set one" "1" "$(printf '%s\n' "$out" | grep -c '^merged .*statusLine')"
+before=$(cat "$SLN/settings.json")
+slx "$SLN" --hooks >/dev/null
+is "and a second run changes nothing" "$before" "$(cat "$SLN/settings.json")"
+jq 'del(.statusLine)' "$SLN/settings.json" > "$SLX/no-line.json" &&
+    mv "$SLX/no-line.json" "$SLN/settings.json"
+slx "$SLN" --hooks >/dev/null
+is "a folder whose hooks are merged but has no statusLine gets it too" "command|$SLCMD" \
+   "$(jq -r '"\(.statusLine.type)|\(.statusLine.command)"' "$SLN/settings.json")"
+# One of the user's own, and a lookalike that ends in the same path outside cockpit's root: both
+# are theirs, as a hook's command is.
+SLO="$SLX/.claude-3"
+slseed "$SLO" my-line
+SLF="$SLX/.claude-4"
+slseed "$SLF" /opt/x/scripts/agent-context
+out=$(slx "$SLO" --hooks)
+is "a folder with its own statusLine keeps it, and the run says so" '"my-line"|1' \
+   "$(jq -c .statusLine.command "$SLO/settings.json")|$(printf '%s\n' "$out" | grep -c 'your own statusLine')"
+slx "$SLF" --hooks >/dev/null
+is "and a lookalike outside cockpit's root is kept as the user's" '"/opt/x/scripts/agent-context"' \
+   "$(jq -c .statusLine.command "$SLF/settings.json")"
+SLE="$SLX/.claude-5"
+mkdir -p "$SLE"
+printf '{}\n' > "$SLE/settings.json"
+is "--check: no statusLine warns, cockpit's is ok, the user's own and a lookalike skip" \
+   "warn ok skip skip" "$(slrow "$SLE") $(slrow "$SLN") $(slrow "$SLO") $(slrow "$SLF")"
+SLR="$SLX/.claude-6"
+slseed "$SLR" "$SLCMD"
+slx "$SLR" --hooks --remove >/dev/null
+slx "$SLO" --hooks --remove >/dev/null
+slx "$SLF" --hooks --remove >/dev/null
+is "--hooks --remove takes cockpit's statusLine out and keeps the user's own and a lookalike" \
+   'false|"my-line"|"/opt/x/scripts/agent-context"' \
+   "$(jq 'has("statusLine")' "$SLR/settings.json")|$(jq -c .statusLine.command "$SLO/settings.json")|$(jq -c .statusLine.command "$SLF/settings.json")"
+rm -rf "$SLX"
+unset -f slx slseed slrow
+else
+    skip_ "install.sh --hooks and the statusLine (jq not installed)"
+fi
+
 echo "== install.sh --hooks installs the cockpit-events mod from this checkout's marketplace (#1420) =="
 # install.sh asks claude's own plugin CLI (docs/mod.md). The stub logs each call's argv as one
 # line and the TMUX_PANE it sees, answers `plugin marketplace list --json` from its list file,
