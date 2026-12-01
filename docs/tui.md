@@ -4409,21 +4409,20 @@ the epic's task 5.
   turn, off the key thread, since a plan and a save both fork tmux and take the saves' lock: a
   save waits for the plan being read, never for a lock the screen holds. It reads each save's
   plan once, and of the plans asked for while it was busy only the newest, so scrolling past a
-  row reads none for it. Until a plan is read the preview says `reading what a restore would
-  do…`. With no tmux server running, the plan is against none, so every pane is
-  one the restore makes, as it would be after `tm` starts the server. A plan the restore
-  refuses shows its reason. When `last-restore.txt` was of this save, its report follows,
-  under `–– last restore, <age> ago ––`; a report whose time cannot be read is a note in the
-  header. Each line wraps to the preview's width, its continued parts indented, so a failed
-  pane's reason is never cut.
+  row reads none for it. Until a plan is read the preview says
+  `reading what a restore would do…`. With no tmux server running, the plan is against none,
+  so every pane is one the restore makes, as it would be after `tm` starts the server. A plan
+  the restore refuses shows its reason. When `last-restore.txt` was of this save, its report
+  follows, under `–– last restore, <age> ago ––`; a report whose time cannot be read is a note
+  in the header. Each line wraps to the preview's width, its continued parts indented, so a
+  failed pane's reason is never cut.
 - **Keys.** ↵, or a second click on the selected row (`Pick::click_chooses`, the sessions
-  picker's rule), prints `restore <save>` (to
-  `$COCKPIT_ACTION`, the sessions picker's way, else stdout). `s` saves the layout now
-  (`layout save`): `saving…` shows until it is done, then the save is selected, its line in the
-  header until the next key. ↑ ↓, `j`
-  `k`, ^N ^P, PgUp PgDn, Home End and the wheel move; esc, `q` and ^C cancel; F1 lists the keys.
-  The screen goes only once each save `s` asked for is done: the process exits next, which
-  would end the layout thread with a save still queued, or half written.
+  picker's rule), prints `restore <save>` (to `$COCKPIT_ACTION`, the sessions picker's way,
+  else stdout). `s` saves the layout now (`layout save`): `saving…` shows until it is done,
+  then the save is selected, its line in the header until the next key. ↑ ↓, `j` `k`, ^N ^P,
+  PgUp PgDn, Home End and the wheel move; esc, `q` and ^C cancel; F1 lists the keys. The
+  screen goes only once each save `s` asked for is done: the process exits next, which would
+  end the layout thread with a save still queued, or half written.
 - **The warning.** `--resurrect continuum` or `--resurrect resurrect`, what
   `scripts/lib/resurrect.sh`'s `resurrect_state` found, puts a line under the prompt:
   `@continuum-restore is on: continuum restores first · set it off`, or `tmux-resurrect is
