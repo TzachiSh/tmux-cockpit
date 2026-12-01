@@ -219,6 +219,42 @@ pub fn log(s: &str) {
     let _ = f.write_all(format!("{us} {s}\n").as_bytes());
 }
 
+/// A server option that a thread keeps once a read answered (#1709). A read that failed keeps
+/// nothing, so the next call reads again. Kept as a value, it would stay until the board
+/// restarts.
+struct KeptOption<T> {
+    name: &'static str,
+    /// The value of tmux's text. It takes the option's name first, for what it logs.
+    value: fn(&str, &str) -> T,
+    kept: std::cell::RefCell<Option<T>>,
+    /// whether a failed read was logged: a tmux that stays away logs one line, not one per call
+    logged: std::cell::Cell<bool>,
+}
+
+impl<T> KeptOption<T> {
+    const fn new(name: &'static str, value: fn(&str, &str) -> T) -> Self {
+        KeptOption {
+            name,
+            value,
+            kept: std::cell::RefCell::new(None),
+            logged: std::cell::Cell::new(false),
+        }
+    }
+
+    /// Hands `look` the value, read first when none is kept, or `None` when that read fails.
+    /// Only the first failure is logged.
+    fn with_value<R>(&self, look: impl FnOnce(Option<&T>) -> R) -> R {
+        if self.kept.borrow().is_none() {
+            match tmux(&["show-option", "-gqv", self.name]) {
+                Some(read) => *self.kept.borrow_mut() = Some((self.value)(self.name, &read)),
+                None if !self.logged.replace(true) => log(&format!("{} could not be read", self.name)),
+                None => {}
+            }
+        }
+        look(self.kept.borrow().as_ref())
+    }
+}
+
 /// Declared in rank order: the derived `Ord` is the fleet sort.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum State {
@@ -356,7 +392,8 @@ pub const RESET_MAX: u64 = 7 * 86400 + 3600;
 const WEEK: u64 = 7 * 86400;
 
 /// #1602: per window, the share left, in whole percent, at or under which the window takes the
-/// warning colour. `None`: that window's option was refused, so it has no line.
+/// warning colour. `None`: that window has no line, as its option was refused or no read of it
+/// has answered yet (#1709).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lines {
     pub five: Option<u8>,
@@ -450,38 +487,40 @@ fn warn_line(v: &str, default: u8) -> Result<u8, String> {
     }
 }
 
-/// #1602: the option `name` off the server, as [`warn_line`] reads it. A value it refuses, or a
-/// read that fails, gives the window no line, and the log says why.
-fn line_option(name: &str, default: u8) -> Option<u8> {
-    let Some(v) = tmux(&["show-option", "-gqv", name]) else {
-        log(&format!("{name} could not be read"));
-        return None;
-    };
-    warn_line(&v, default).map_err(|e| log(&format!("{name} refused: {e}"))).ok()
+/// #1602: the line in `read`, tmux's text of the option `name`, as [`warn_line`] reads it. A value
+/// it refuses is no line, and the log says why.
+fn warn_line_of(name: &str, read: &str, default: u8) -> Option<u8> {
+    warn_line(read, default).map_err(|e| log(&format!("{name} refused: {e}"))).ok()
 }
 
 thread_local! {
-    /// #1602: `@cockpit_warn_5h`, 10 unset, and `@cockpit_warn_7d`, 3 unset, read once per thread,
-    /// at the first reading the fetch parses.
-    static LINES: Lines = Lines {
-        five: line_option("@cockpit_warn_5h", 10),
-        week: line_option("@cockpit_warn_7d", 3),
-    };
+    /// #1602: the 5-hour window's line, 10 unset.
+    static WARN_5H: KeptOption<Option<u8>> = const { KeptOption::new("@cockpit_warn_5h", |name, read| warn_line_of(name, read, 10)) };
+    /// #1602: the weekly window's line, 3 unset.
+    static WARN_7D: KeptOption<Option<u8>> = const { KeptOption::new("@cockpit_warn_7d", |name, read| warn_line_of(name, read, 3)) };
 }
 
 /// #1600: the pane's `@panestate_rl` (field 21) at the fetch, held against the warning lines
-/// (#1602). A pane with no reading reads no line. Only the fetch reads it, the one caller that
+/// (#1602). Each line is read at the first reading, and at each later one until tmux answers
+/// (#1709). A pane with no reading reads no line. Only the fetch reads it, the one caller that
 /// draws it.
 fn allowance(v: &str) -> Option<Allowance> {
     if v.is_empty() {
         return None;
     }
-    Allowance::parse(v, sessions::now(), LINES.with(|l| *l))
+    // unread or refused, the window has no line
+    let line = |l: Option<&Option<u8>>| l.copied().flatten();
+    let lines = Lines {
+        five: WARN_5H.with(|o| o.with_value(line)),
+        week: WARN_7D.with(|o| o.with_value(line)),
+    };
+    Allowance::parse(v, sessions::now(), lines)
 }
 
 /// Skips the three ages and the whole allowance (#1600), whose countdown and age change every
-/// tick: they would defeat the redraw gate, and `board::gate_extra` takes the allowance as
-/// printed. Destructured so a new field fails to compile until it is placed.
+/// tick: they would defeat the redraw gate. `board::gate_extra` takes the allowance as printed,
+/// and whether each part warns (#1709). Destructured so a new field fails to compile until it is
+/// placed.
 impl Hash for Pane {
     fn hash<H: Hasher>(&self, h: &mut H) {
         let Pane {
@@ -1144,29 +1183,16 @@ pub fn panes_named(name: &str) -> Option<Vec<String>> {
 }
 
 thread_local! {
-    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy, kept once a
-    /// read answered. Empty (plugin not loaded) leaves @panestate as the only test.
-    static AGENT_GLOB: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-    /// whether a failed read of it was logged: a tmux that stays away logs one line, not one
-    /// per row
-    static GLOB_UNREAD_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy. Empty (plugin
+    /// not loaded) leaves @panestate as the only test.
+    static AGENT_GLOB: KeptOption<String> = const { KeptOption::new("@cockpit_agents_glob", |_, read| read.trim().to_string()) };
 }
 
-/// The agent list, handed to `look`: read once per thread; `None` while tmux does not answer
-/// the read, which keeps nothing, so the next call reads again. A read that failed is no empty
-/// list: a board started while tmux did not answer would name no agent by its command for its
-/// whole run. The first failure is logged.
+/// The agent list, handed to `look`; `None` while no read of it has answered. A read that failed
+/// is no empty list: a board started while tmux did not answer would name no agent by its
+/// command for its whole run.
 fn with_agent_glob<T>(look: impl FnOnce(Option<&str>) -> T) -> T {
-    AGENT_GLOB.with(|g| {
-        if g.borrow().is_none() {
-            match tmux(&["show-option", "-gqv", "@cockpit_agents_glob"]) {
-                Some(read) => *g.borrow_mut() = Some(read.trim().to_string()),
-                None if !GLOB_UNREAD_LOGGED.replace(true) => log("@cockpit_agents_glob could not be read"),
-                None => {}
-            }
-        }
-        look(g.borrow().as_deref())
-    })
+    AGENT_GLOB.with(|g| g.with_value(|g| look(g.map(String::as_str))))
 }
 
 /// Whether the agent list names any command; `None` while its read has not answered.

@@ -65,9 +65,9 @@ impl Rig {
             &format!(
                 "case \"$1\" in\n\
                  list-panes) cat {d}/rows ;;\n\
-                 show-option) case \"$*\" in *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
+                 show-option) case \"$*\" in *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail_5h ] || exit 1; \
                  cat {d}/warn_5h 2>/dev/null || : ;; \
-                 *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
+                 *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail_7d ] || exit 1; \
                  cat {d}/warn_7d 2>/dev/null || : ;; \
                  *) printf '|claude|codex|aider|cursor|opencode|gemini|crush|' ;; esac ;;\n\
                  capture-pane) [ -f {d}/cap ] || exit 1; cat {d}/cap ;;\n\
@@ -173,7 +173,18 @@ impl Rig {
 
     /// #1602: the fake's show-option of either warning line fails, as a tmux that cannot answer.
     fn lines_unreadable(&self) {
-        std::fs::write(self.dir.join("warn_fail"), "").unwrap();
+        self.line_fails("5h");
+        self.line_fails("7d");
+    }
+
+    /// #1709: the fake's show-option of the one line `line`, `5h` or `7d`, fails.
+    fn line_fails(&self, line: &str) {
+        std::fs::write(self.dir.join(format!("warn_fail_{line}")), "").unwrap();
+    }
+
+    /// #1709: after [`Rig::line_fails`], the fake's show-option of `line` answers again.
+    fn line_answers(&self, line: &str) {
+        std::fs::remove_file(self.dir.join(format!("warn_fail_{line}"))).unwrap();
     }
 
     /// #1602: the warning lines the fake was asked for, `5h` and `7d`, in order.
@@ -2705,8 +2716,9 @@ fn every_window_shut_shows_nothing_of_the_allowance() {
 
 // ------------------------------------------------ warning lines and the weekly pace (#1602)
 //
-// The board reads @cockpit_warn_5h and @cockpit_warn_7d once per thread, at the first reading it
-// parses, so a test that sets them holds one rig.
+// The board reads @cockpit_warn_5h and @cockpit_warn_7d at the first reading it parses. Each
+// thread keeps each of them once its read answered (#1709), so a test that sets them holds one rig
+// and fetches on its own thread.
 
 /// The weekly window's length, in seconds.
 const WEEK: i64 = 7 * DAY;
@@ -2814,6 +2826,121 @@ fn a_warning_line_the_board_cannot_read_is_no_line_and_is_logged() {
     assert_eq!(fg_of(&cells, "7d 0% 6d"), vec![th.meta; 8], "{text}");
     assert!(said.contains(" @cockpit_warn_5h could not be read\n"), "{said:?}");
     assert!(said.contains(" @cockpit_warn_7d could not be read\n"), "{said:?}");
+}
+
+/// #1709: the fetch's colours of two windows at their default lines, the 5-hour one at 10% left
+/// and the weekly one at 3%.
+fn at_the_lines(r: &Rig) -> [Vec<Color>; 2] {
+    let rl = rl(30, Some((90, R5)), Some((97, FRESH)));
+    let cells = foot_cells(r, set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)]), 60);
+    [fg_of(&cells, "5h 10% 2h10m"), fg_of(&cells, "7d 3% 6d")]
+}
+
+/// #1709: a line whose read failed is read again at the next fetch. Until then its window takes no
+/// warning colour, and two failed reads log one line. Once tmux answers, each unset line is its
+/// default.
+#[test]
+fn a_warning_line_whose_read_failed_is_read_again() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnagain");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    r.transcript("s1", &opus_84k());
+    r.lines_unreadable();
+    for n in 1..=2 {
+        let [five, week] = at_the_lines(&r);
+        assert_eq!(five, vec![th.meta; 12], "fetch {n}, the 5-hour line unread");
+        assert_eq!(week, vec![th.meta; 8], "fetch {n}, the weekly line unread");
+    }
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    for name in ["@cockpit_warn_5h", "@cockpit_warn_7d"] {
+        let line = format!(" {name} could not be read\n");
+        assert_eq!(said.matches(&line).count(), 1, "two failed reads of {name}: {said:?}");
+    }
+    r.line_answers("5h");
+    r.line_answers("7d");
+    let [five, week] = at_the_lines(&r);
+    assert_eq!(five, vec![th.error; 12], "the 5-hour line was not read again");
+    assert_eq!(week, vec![th.error; 8], "the weekly line was not read again");
+    assert_eq!(r.lines_read(), "5h\n7d\n5h\n7d\n5h\n7d\n", "each fetch reads an unread line once");
+}
+
+/// #1709: a line that was read is kept. Both options change after the first fetch, and read again
+/// each would turn its window's colour.
+#[test]
+fn a_warning_line_that_was_read_is_not_read_again() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnkept");
+    r.transcript("s1", &opus_84k());
+    for (n, (line5, line7)) in (1..).zip([("10", "2"), ("9", "3")]) {
+        r.lines(line5, line7);
+        let [five, week] = at_the_lines(&r);
+        assert_eq!(five, vec![th.error; 12], "fetch {n}, the 5-hour line is 10");
+        assert_eq!(week, vec![th.meta; 8], "fetch {n}, the weekly line is 2");
+        assert_eq!(r.lines_read(), "5h\n7d\n", "fetch {n}");
+    }
+}
+
+/// #1709: the 5-hour line's read fails twice and then answers. The weekly line works from the first
+/// fetch, and only the 5-hour one is read again.
+#[test]
+fn a_failed_5_hour_read_leaves_the_weekly_line_alone() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnfive");
+    r.transcript("s1", &opus_84k());
+    r.line_fails("5h");
+    for n in 1..=2 {
+        let [five, week] = at_the_lines(&r);
+        assert_eq!(five, vec![th.meta; 12], "fetch {n}, the 5-hour line unread");
+        assert_eq!(week, vec![th.error; 8], "fetch {n}, the weekly line read");
+    }
+    r.line_answers("5h");
+    let [five, week] = at_the_lines(&r);
+    assert_eq!(five, vec![th.error; 12], "the 5-hour line was not read again");
+    assert_eq!(week, vec![th.error; 8], "the weekly line was lost");
+    assert_eq!(r.lines_read(), "5h\n7d\n5h\n5h\n", "the weekly line is read once");
+}
+
+/// #1709: the same the other way round: the weekly line's read fails twice and then answers.
+#[test]
+fn a_failed_weekly_read_leaves_the_5_hour_line_alone() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnweek");
+    r.transcript("s1", &opus_84k());
+    r.line_fails("7d");
+    for n in 1..=2 {
+        let [five, week] = at_the_lines(&r);
+        assert_eq!(five, vec![th.error; 12], "fetch {n}, the 5-hour line read");
+        assert_eq!(week, vec![th.meta; 8], "fetch {n}, the weekly line unread");
+    }
+    r.line_answers("7d");
+    let [five, week] = at_the_lines(&r);
+    assert_eq!(five, vec![th.error; 12], "the 5-hour line was lost");
+    assert_eq!(week, vec![th.error; 8], "the weekly line was not read again");
+    assert_eq!(r.lines_read(), "5h\n7d\n7d\n7d\n", "the 5-hour line is read once");
+}
+
+/// #1709: a refused line is an answer. Over two fetches each is read once and logged once, and
+/// neither window takes the warning colour.
+#[test]
+fn a_refused_warning_line_is_read_and_logged_once() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnrefused");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    r.transcript("s1", &opus_84k());
+    r.lines("101", "3%");
+    for n in 1..=2 {
+        let [five, week] = at_the_lines(&r);
+        assert_eq!(five, vec![th.meta; 12], "fetch {n}, the 5-hour line refused");
+        assert_eq!(week, vec![th.meta; 8], "fetch {n}, the weekly line refused");
+    }
+    assert_eq!(r.lines_read(), "5h\n7d\n", "a refused line is read once");
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    for (name, v) in [("@cockpit_warn_5h", "101"), ("@cockpit_warn_7d", "3%")] {
+        let line = format!(" {name} refused: {v:?} is not a whole number from 0 to 100\n");
+        assert_eq!(said.matches(&line).count(), 1, "two fetches with {name} refused: {said:?}");
+    }
 }
 
 /// #1602: only the fetch that draws the tile reads the warning lines. Goto's work dirs read the

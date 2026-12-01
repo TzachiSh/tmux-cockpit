@@ -1207,6 +1207,38 @@ fn the_gate_redraws_when_the_printed_countdown_moves() {
     assert_eq!(extra(&a, &pvs), extra(&sooner, &pvs), "2h10m30s and 2h10m29s both print 2h10m");
 }
 
+/// #1709: a warning line that a later read gives changes a window's colour and not its text, so
+/// the gate takes each window's warning flag. Either flag redraws, and the same flags do not.
+#[test]
+fn the_gate_redraws_when_a_window_starts_or_stops_warning() {
+    use cockpit_tui::data::{Allowance, Window};
+    let pvs = previews();
+    let extra = |five: bool, week: bool| {
+        let mut ps = fixture();
+        ps[0].allow = Some(Allowance {
+            age: 30,
+            five: Some(Window {
+                used: 90,
+                left: 7830,
+                warn: five,
+            }),
+            week: Some(Window {
+                used: 97,
+                left: 597_600,
+                warn: week,
+            }),
+            ahead: false,
+        });
+        board::gate_extra(&ps, &pvs)
+    };
+    let quiet = extra(false, false);
+    assert_ne!(quiet, extra(true, false), "the 5-hour window's colour is visible");
+    assert_ne!(quiet, extra(false, true), "the weekly window's colour is visible");
+    assert_ne!(extra(true, false), extra(false, true), "each flag is its own window's");
+    assert_eq!(quiet, extra(false, false), "neither window warns in both");
+    assert_eq!(extra(true, true), extra(true, true), "both windows warn in both");
+}
+
 /// #1601: the rows' hash takes the account, so a pane that moved to another one redraws.
 #[test]
 fn the_rows_hash_takes_the_account() {

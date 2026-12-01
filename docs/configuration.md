@@ -135,10 +135,12 @@ set -g @cockpit_warn_5h 10
 set -g @cockpit_warn_7d 3
 ```
 
-- A line is a whole number from 0 to 100, in percent. The defaults are 10 and 3. Any other value,
-  or one the board cannot read, gives that window no warning colour, and the board's log
-  (`COCKPIT_LOG`) says why.
-- The board reads both once, at the first allowance it reads, so a change shows on the next board.
+- A line is a whole number from 0 to 100, in percent. The defaults are 10 and 3. Any other value
+  is refused: that window takes no warning colour, and the board's log (`COCKPIT_LOG`) says why.
+- The board reads each line at the first allowance it reads. A value already read, a refused one
+  too, stays until the board restarts, so a change shows on the next board.
+- A read that fails gives that window no warning colour. It is tried again at the next allowance
+  the board reads, and the log says so once.
 - A weekly figure says `ahead`, as in ` 7d 34% 3d ahead `, when its used share is 15 points or
   more over the share of the week gone since its reset, both as of the reading. That is the rule
   [claude-swap](https://github.com/realiti4/claude-swap) uses. The mark waits 24 hours after a

@@ -257,7 +257,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone |
 | `@cockpit_board_window` | unset | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
 | `@cockpit_board_return` | `on` | `off` makes `r` and `f` one-way: the board closes and stays closed, as before the return trip. Read by `scripts/cockpit-board` after each action |
-| `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/configuration.md, Allowance warnings). Read once per thread, at the first reading the fetch parses. A value that is not a whole number from 0 to 100, or a read that fails, gives that window no line, and the log (`COCKPIT_LOG`) says why |
+| `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/configuration.md, Allowance warnings). Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once (#1709) |
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`; an entry a signal or a crash leaves is dropped by the next board's start |
@@ -3199,13 +3199,16 @@ it before the model and the context, ` 5h 58% 2h10m · 7d 82% 3d · opus · 84k 
 is left of each window and the time to its reset. A reading 5 minutes old or more adds
 its age, ` · 12m ago`, counted from the minute the shim stamped, so it can read up to a
 minute high. The rows' hash skips the whole allowance, and the redraw gate takes it as
-printed, so the countdown moves on screen while the fleet is quiet. `--json` and
+printed, so the countdown moves on screen while the fleet is quiet. The gate also takes
+whether each part warns, which changes its colour and not its text (#1709). `--json` and
 `--rows` do not carry it.
 
 Each window also says whether its share left is at or under its warning line (#1602),
-`@cockpit_warn_5h` or `@cockpit_warn_7d`, 10 and 3 unset. The fetch reads both once per
-thread, at the first reading it parses, and a value that is not a whole number from 0 to
-100, or a read that fails, gives that window no line. The weekly window is `ahead` when its
+`@cockpit_warn_5h` or `@cockpit_warn_7d`, 10 and 3 unset. The fetch reads each at the first
+reading it parses. A value that is not a whole number from 0 to 100 is refused: that window
+has no line, and the log says why. A value already read, a refused one too, stays until the
+board restarts. A read that fails gives that window no line. It is tried again at the next
+reading, and the log says so once (#1709). The weekly window is `ahead` when its
 used share is 15 points or more over the share of the week gone since its reset, both as of
 the reading, and never in the first 24 hours after it: claude-swap's rule
 (`src/claude_swap/pace.py`). The border draws a window
@@ -4242,12 +4245,16 @@ on top.
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
   runs from its `[10]` hooks on `window-linked`, `window-unlinked`, `after-split-window`,
   `pane-exited` and `after-kill-pane` (`after-kill-pane` too, as the menu's Kill pane fires no
-  `pane-exited`). Each event bumps the server option `@cockpit_layout_seq`, and a delayed
-  `run-shell -b -d 1` runs the save only when no later event bumped it again, so a burst of
-  changes makes one save, a second after the last. The load sets the five hooks only when the
-  binary's `layout` usage has `--auto event`, and removes them otherwise: an older binary would
-  print its usage and exit 2 in a client on every event. An automatic save writes no save in
-  two cases, and records `skipped: <why>`:
+  `pane-exited`), and `agent-state session` when it saves a new session id, so a new Claude
+  session is in a save a second later (docs/states-and-hooks.md "Session identity"). Each of
+  them runs the one bump, the server option `@cockpit_layout_bump`, with
+  `run-shell -C '#{@cockpit_layout_bump}'`. The bump adds one to the server option
+  `@cockpit_layout_seq`, and a delayed `run-shell -b -d 1` runs the save only when no later
+  bump moved it again, so a burst of changes makes one save, a second after the last. The load
+  sets `@cockpit_layout_bump` only when the binary's `layout` usage has `--auto event`, and
+  unsets it otherwise: an older binary would print its usage and exit 2 in a client on every
+  event. The hooks stay set either way; with the option unset they run nothing. An automatic
+  save writes no save in two cases, and records `skipped: <why>`:
   - before the restore decision (`@cockpit_restore_decided`, docs/tm.md "The restore
     decision"): `skipped: the restore is not decided yet`. A save of a server that is still
     empty must not become the newest one. It reads the option in the same `display-message`
