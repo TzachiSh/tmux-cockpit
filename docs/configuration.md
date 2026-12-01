@@ -15,12 +15,29 @@
 | `prefix + w` | the board: every agent pane as a live tile, blocked first, each previewing the pane itself; needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup; after `r`, `f` or `i` the board comes back on the same pane with the outcome as a note, and so it does after a cancelled `L` (the layout saves); `@cockpit_board_return off` makes them one-way |
 | `prefix + R` | reload the tmux config — the file tmux actually loaded, XDG included — `@cockpit_reload_key` rebinds, `off` disables |
 | `prefix + M` | move this window to another session, or a new one, picked from a menu; the client follows it, and moving your last window out will not detach you (replaces stock `select-pane -M`) — `@cockpit_move_key` rebinds, `off` restores stock; also `prefix + a M` |
-| `prefix + y` | a menu of your accounts, each with its line from `cockpit-tui accounts`, a closed one too; a choice opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder — `@cockpit_start_key` rebinds, `off` disables; see [Accounts](#accounts) |
+| `prefix + y` | a menu of your accounts, each with its line from `cockpit-tui accounts`, a closed one too; a choice opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; the menu's `Accounts…` row opens it too — `@cockpit_start_key` rebinds, `off` disables; see [Accounts](#accounts), and [tmux-yank and prefix + y](#tmux-yank-and-prefix--y) when you use tmux-yank |
 
 A `;` key is written `';'` or `'\;'` in tmux.conf; a bare `;` ends the `set`
 command there, and tmux refuses it.
 
 Every key on one page, a line each: [KEYS.md](../KEYS.md).
+
+### tmux-yank and prefix + y
+
+tmux-yank binds `prefix + y` as well, to copy the command line, and tmux keeps the last binding
+of a key. tpm loads plugins at its run line, in the order of your `@plugin` lines. So with
+tmux-yank listed after cockpit, or with cockpit loaded by its own `run-shell` line before tpm's,
+`prefix + y` is tmux-yank's. This line, after tpm's run line, gives it back to the accounts menu:
+
+```tmux
+run '~/.tmux/plugins/tpm/tpm'
+bind-key y switch-client -T cockpit \; send-keys -K y
+```
+
+It presses `y` in cockpit's own key table, which holds the menu. A reload runs your config again
+in the same order, so the line still comes last. `examples/full.tmux.conf` ends with it. To keep
+tmux-yank's copy-line on `prefix + y`, leave the line out and give the menu another key with
+`@cockpit_start_key`. The menu's `Accounts…` row (`prefix + a y`) opens it either way.
 
 ## Review options
 
