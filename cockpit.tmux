@@ -367,8 +367,10 @@ tmux bind-key -T cockpit l run-shell -b "$Q_TM_POPUP --layouts"
 
 # The info screen is cockpit-tui's own (#252); esc or q closes it, so no `read`.
 # The binary reads $COCKPIT_GLYPHS, not @cockpit_glyphs (#293): read at open, so
-# setting the option needs no reload.
-info_sh='g=$(tmux show-option -gqv @cockpit_glyphs); exec env ${g:+COCKPIT_GLYPHS="$g"} "$1" info '
+# setting the option needs no reload. The binary is exec'd by its path, never as env's
+# command: env reads a path holding = as a setting (#1808).
+info_sh='g=$(tmux show-option -gqv @cockpit_glyphs); [ -z "$g" ] || export COCKPIT_GLYPHS="$g"; '
+info_sh=$info_sh'exec "$1" info '
 [ -z "$ik" ] || ckey info "$ik" "${SRC_SET[@]}" display-popup -E -w "$PW" -h "$PH" -T ' info ' \
     "$(popup_sh "$info_sh$SRC_PANE" "$COCKPIT_TUI_BIN")" \
         || ik=""

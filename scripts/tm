@@ -198,10 +198,11 @@ layouts() {
       die "cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded"
   fi
   glyphs=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null)
-  # env, not a bare prefix: an expanded word is no assignment, and would run as the command. Quoted,
-  # so a value with spaces stays one word, as the board's (#293).
-  env COCKPIT_ACTION="$PICK_DIR/act" ${glyphs:+"COCKPIT_GLYPHS=$glyphs"} \
-    "$COCKPIT_TUI_BIN" layouts ${state:+--resurrect "$state"} 2>"$PICK_DIR/err"; rc=$?
+  # A subshell sets the variables and execs the binary by its path: as env's command, a path
+  # holding = is a setting (#1808). The glyphs go quoted, one word with their spaces (#293).
+  ( export COCKPIT_ACTION="$PICK_DIR/act"
+    [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+    exec "$COCKPIT_TUI_BIN" layouts ${state:+--resurrect "$state"} ) 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
   if tui_stale "$rc" "$PICK_DIR/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi
   # 1 cancelled: tm exits 1 too, so a caller tells a cancel from a restore (the board's L). It
@@ -458,8 +459,13 @@ pick() {
     a=(sessions)
     [ "${TM_NEEDS:-}" = 1 ] && a+=(--needs)
     [[ ${TM_SID:-} =~ ^\$[0-9]+$ ]] && a+=(--current "$TM_SID")
-    # CLAUDECODE leaks in from an agent's shell and must not mark the binary as its child.
-    env -u CLAUDECODE COCKPIT_ACTION="$d/act" ${glyphs:+COCKPIT_GLYPHS=$glyphs} "$COCKPIT_TUI_BIN" "${a[@]}" 2>"$d/err"; rc=$?
+    # CLAUDECODE leaks in from an agent's shell and must not mark the binary as its child. A
+    # subshell sets the variables and execs the binary by its path: as env's command, a path
+    # holding = is a setting (#1808). The glyphs go quoted, one word with their spaces (#293).
+    ( unset CLAUDECODE
+      export COCKPIT_ACTION="$d/act"
+      [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+      exec "$COCKPIT_TUI_BIN" "${a[@]}" ) 2>"$d/err"; rc=$?
     # The picker's own stderr still reaches the terminal, after it has left the screen.
     [ ! -s "$d/err" ] || cat "$d/err" >&2
     if tui_stale "$rc" "$d/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi

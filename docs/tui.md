@@ -312,8 +312,9 @@ keeps), `@thm_*`.
 | `COCKPIT_PANEL_KEY` | set by `scripts/cockpit-panel` for the binary: the prefix key bound with the note `cockpit: panel`, read as the hidden-panel message reads it (#1121). The `?` list's `^Z` row names it: `hide; prefix <key> on this pane brings it back`. Unset, or a value that is not 1 to 16 bytes of printable ASCII without a space, gives `hide; the panel key on this pane brings it back`. The wrapper drops one from its own environment |
 | `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
 
-The binding runs the binary under `env -u CLAUDECODE`, which is required inside
-a popup.
+The wrapper unsets `CLAUDECODE` and then execs the binary by its path, which is
+required inside a popup. It never starts the binary as `env`'s command: env reads
+a path that holds `=` as a setting (#1808).
 
 `COCKPIT_READONLY=1` exists because a probe run once left a dead board pid
 (the wakeup before #224) on the owner's live server. Use it for screenshots and
