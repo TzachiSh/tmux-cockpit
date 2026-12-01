@@ -2796,12 +2796,12 @@ panel with the reason in a warn note.
 
 ### Contract changes for accounts as config folders (#1814, for #61)
 
-- `@cockpit_accounts` is removed, and no setting takes its place: the accounts are the config
-  folders under `HOME`. `~/.claude`, when it is a folder, is `main`; each `~/.claude-<name>` that
-  holds a `.credentials.json` is `<name>`, the name ASCII letters, digits, `-` and `_` and not
-  `main`. Only the file's being there is checked; it is never opened. `main` goes first, then
-  all-digit names by number, then the rest by their bytes, and a folder that resolves to one
-  listed before it is left out (`data::accounts::find`).
+- The option that listed the accounts (#1601) is removed, and no setting takes its place: the
+  accounts are the config folders under `HOME`. `~/.claude`, when it is a folder, is `main`;
+  each `~/.claude-<name>` that holds a `.credentials.json` is `<name>`, the name ASCII letters,
+  digits, `-` and `_` and not `main`. Only the file's being there is checked; it is never opened.
+  `main` goes first, then all-digit names by number, then the rest by their bytes, and a folder
+  that resolves to one listed before it is left out (`data::accounts::find`).
 - The board reads the folders at each fetch, so one made while it runs is named at the next.
 - `data::Pane::account` is `None` with fewer than two accounts: there is none to tell apart. The
   hook's `acct-note` still names the one account, so the menu shows its reading.
