@@ -1,6 +1,7 @@
 {
   "_comment": [
-    "Merge the 'hooks' key below into Claude Code's settings.json (install.sh --hooks):",
+    "Merge the 'hooks' key below, and the 'statusLine' where there is none, into Claude",
+    "Code's settings.json (install.sh --hooks):",
     "the one in $CLAUDE_CONFIG_DIR when that is set, else ~/.claude/settings.json.",
     "These are the only writers of pane state; without them every pane stays idle.",
     "",
@@ -30,19 +31,16 @@
     "Not with --worktree --tmux, which skips the hook."
   ],
   "_statusline_comment": [
-    "Optional, and not part of the 'hooks' merge: a statusLine that records context",
-    "fill in @panestate_ctx, for the tab suffix in examples/tmux.conf, and the 5-hour",
-    "and weekly allowance in @panestate_rl, for the board's tiles (#1600). It replaces",
-    "any statusLine you have. To use it, add a top-level 'statusLine' key:",
-    "",
-    "  \"statusLine\": {",
-    "    \"type\": \"command\",",
-    "    \"command\": \"\\\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\\\"/scripts/agent-context\"",
-    "  }",
+    "The statusLine below records context fill in @panestate_ctx, for the tab suffix in",
+    "examples/tmux.conf, and the 5-hour and weekly allowance in @panestate_rl, for the",
+    "board's tiles and the account's usage reading (#1600, #1603). Claude Code runs one",
+    "statusLine, so install.sh --hooks sets this one only in a settings.json that has",
+    "none, and keeps one that is there (#1813).",
     "",
     "Requires jq. Silently prints '<model> · ctx NN%' and does nothing to the",
     "pane on any input it cannot parse -- see scripts/agent-context."
   ],
+  "statusLine": { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-context" },
   "hooks": {
     "SessionStart": [
       { "matcher": "startup|resume|clear", "hooks": [ { "type": "command", "command": "\"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}\"/scripts/agent-state off" } ] },

@@ -168,12 +168,14 @@ per event only where missing, and re-running after an upgrade only adds what's
 new (a reformatted settings.json, e.g. from `jq -S` or Claude Code rewriting
 its own file, is still recognized and never re-appended). Re-run
 `install.sh --hooks` after every plugin update: it also removes hooks a newer
-version no longer ships. A `settings.json.bak`
+version no longer ships. It also sets cockpit's `statusLine`, which writes the
+context fill and the usage reading, in a `settings.json` that has none; one that
+is there stays, and the run says so (#1813). A `settings.json.bak`
 is written before the first change (an existing `.bak` is never overwritten).
 `--hooks --dry-run` previews the merge without writing or creating anything,
 even on a fresh install with no config dir yet. Requires `jq`; without it, or
 without Claude Code's settings.json at that path, merge the `hooks` object
-from `examples/claude-hooks.json` by hand.
+and the `statusLine` from `examples/claude-hooks.json` by hand.
 
 `install.sh --hooks` also installs the Claude mod, `cockpit-events`, which
 reports a turn ended by Esc or an API error: it adds this checkout as the
@@ -189,7 +191,8 @@ links (`--remove` needs `--hooks`). It deletes only hook entries whose command
 is one of this plugin's scripts (`agent-state`, `review-gate`, `worktree-create`,
 `worktree-remove`, or the unslop `SKILL.md` injection) at the shipped
 `${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}` path or this checkout's
-path, matched whole. A matcher group left empty and an event left empty are
+path, matched whole, and a `statusLine` whose command is `scripts/agent-context`
+there. A matcher group left empty and an event left empty are
 dropped; other hooks, other keys and key order stay. It writes a temp file in
 the same directory and renames it over `settings.json`, after a
 `settings.json.bak-<date>` backup. A missing file, or one with no cockpit

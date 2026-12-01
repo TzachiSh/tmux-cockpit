@@ -100,7 +100,7 @@ Claude mod, that turn's end clears an ask whose key is the main thread's. An
 ask with another agent's key or none stays (#1332, [docs/mod.md](mod.md)).
 Without the mod the ▲ still stays until the next prompt.
 
-## Context fill, optional
+## Context fill and usage: the statusLine
 
 `scripts/agent-context` is a Claude Code `statusLine` shim: fed the statusline
 JSON on stdin, it records the pane's context-window fill as a percent in
@@ -124,9 +124,11 @@ The account is the one the board names for the pane, from `@cockpit_cfg` and
 `@cockpit_accounts` (docs/configuration.md, "Accounts"). A pane with no listed account keeps
 nothing there.
 
-A `statusLine` fully replaces any other one you have configured, so it is not
-wired by default — see the commented `_statusline_comment` stanza in
-`examples/claude-hooks.json` for the setting to add. Once wired,
+Claude Code runs one `statusLine`, so `install.sh --hooks` sets cockpit's (the
+`statusLine` key of `examples/claude-hooks.json`) only in a `settings.json` that has
+none. One that is there stays, and the run says so; its panes then write no usage
+reading. `install.sh --check` warns on a folder with no `statusLine`, and
+`--hooks --remove` takes cockpit's out again (#1813). Once wired,
 both example configs show a `◔NN%` warning on a window's tab once its active
 pane crosses 80% fill, ahead of the compaction that would otherwise land
 unannounced.

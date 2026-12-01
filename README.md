@@ -100,7 +100,8 @@ missing or misconfigured and writes nothing. More detail, including
    ~/.tmux/plugins/tmux-cockpit/install.sh --hooks             # merge
    ```
 
-   The merge only adds cockpit's hooks; your own are left alone. Re-run it
+   The merge only adds cockpit's hooks; your own are left alone. It sets
+   cockpit's `statusLine` only where there is none. Re-run it
    after every plugin update. It also installs the Claude mod, which reports
    a turn ended by Esc ([docs/mod.md](docs/mod.md)).
 3. Start `claude` in a few panes. Tabs and borders take the state colours as

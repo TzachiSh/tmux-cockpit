@@ -4,8 +4,9 @@
 #   ./install.sh --uninstall  remove only the symlinks that point back here
 #   ./install.sh --check      the doctor: one row per thing that can be wrong
 #   ./install.sh --hooks [--dry-run]  merge examples/claude-hooks.json into Claude Code's
-#                                     settings.json ($CLAUDE_CONFIG_DIR, else ~/.claude)
-#                                     and install the cockpit-events mod (docs/mod.md)
+#                                     settings.json ($CLAUDE_CONFIG_DIR, else ~/.claude),
+#                                     set its statusLine where it has none, and install
+#                                     the cockpit-events mod (docs/mod.md)
 #   ./install.sh --uninstall --hooks [--dry-run]  also remove exactly what --hooks added
 #   ./install.sh --hooks --remove [--dry-run]     remove only the hooks and the mod, keep the links
 set -uo pipefail
@@ -108,6 +109,18 @@ mod_where_jq='def mod_where($n; $d): [.[] | select(.name == $n)]
     | if length == 0 then "none"
       elif .[0].source == "directory" and .[0].path == $d then "ours"
       else "\(.[0].source) \(.[0].path // .[0].repo // .[0].url // "")" end;'
+
+# cockpit's own root in a command: the shipped ${TMUX_COCKPIT_DIR:-...} form (as a regex)
+# or this checkout's path, so a foreign .../scripts/review-gate is never ours.
+pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
+# A jq def over a settings.json, for --hooks, its removal and --check alike (#1813): its statusLine
+# is none, ours (scripts/agent-context at cockpit's root, matched whole as a hook's command is) or
+# theirs. Takes $pre and $dir.
+sl_jq='def sl_state: if (.statusLine? // null) == null then "none"
+    elif ((.statusLine | objects | .command) // "")
+        | test("^\"?(" + $pre + "|" + ($dir | gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)"))
+               + ")\"?/scripts/agent-context$")
+    then "ours" else "theirs" end;'
 
 if [ "$check" -eq 1 ]; then
     printf 'tmux-cockpit doctor\n\n'
@@ -310,6 +323,15 @@ set*\ @catppuccin_window_current_text\ *)
             3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             *:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
             *) row ok hooks "$n cockpit hooks merged" ;;
+        esac
+        # Cockpit's statusLine writes the usage reading an account is closed by (#1603). --hooks
+        # sets it only where there is none, so the user's own is kept, and is no fault (#1813).
+        slst=$(jq -r --arg dir "$DIR" --arg pre "$pre" "$sl_jq"' sl_state' "$cset" 2>/dev/null)
+        case $?:$slst in
+            3:*) row fail statusline "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
+            0:ours) row ok statusline "cockpit's agent-context" ;;
+            0:theirs) row skip statusline 'your own' 'kept by install.sh --hooks: no usage reading' ;;
+            *) row warn statusline 'not set' 'install.sh --hooks' ;;
         esac
         # `capture(...)? | .c`: jq 1.7.x (Ubuntu 24.04 ships 1.7.1) rejects any postfix
         # written straight after the `?` of a call; 1.8 accepts it (#481).
@@ -582,10 +604,6 @@ mod_step() {                  # install | remove
 }
 
 
-# cockpit's own root in a command: the shipped ${TMUX_COCKPIT_DIR:-...} form (as a regex)
-# or this checkout's path, so a foreign .../scripts/review-gate is never ours.
-pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
-
 if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
     command -v jq >/dev/null 2>&1 || { printf 'jq is required for --hooks (the manual removal in docs/install.md still works)\n' >&2; exit 1; }
     claude_cfg_dir || { printf 'neither CLAUDE_CONFIG_DIR nor HOME is set; cannot locate settings.json\n' >&2; exit 1; }
@@ -604,8 +622,9 @@ if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
     printf '%s' "$orig" | jq -e . >/dev/null 2>&1 \
         || { printf '%s is not valid JSON; refusing to touch it\n' "$settings" >&2; exit 1; }
     # A hook is cockpit's only when its command is one of this plugin's scripts at
-    # the path the shipped examples use (or this checkout's), anchored at both ends.
-    stripped=$(printf '%s' "$orig" | jq --arg dir "$DIR" --arg pre "$pre" '
+    # the path the shipped examples use (or this checkout's), anchored at both ends. So is the
+    # statusLine, which goes too (#1813).
+    stripped=$(printf '%s' "$orig" | jq --arg dir "$DIR" --arg pre "$pre" "$sl_jq"'
         def esc: gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)");
         ($pre + "|" + ($dir | esc)) as $root
         | ("^\"?(" + $root + ")\"?/scripts/(agent-state( [a-z-]+)?|review-gate|worktree-(create|remove))$") as $script
@@ -620,7 +639,8 @@ if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
                         else . end)
                   else . end)
                 | select(((.value | type) != "array") or ((.value | length) > 0) or (($orig_hooks[.key] // []) | length) == 0)))
-        else . end' --argjson orig_hooks "$(printf '%s' "$orig" | jq -c '.hooks // {} | if type == "object" then . else {} end')") \
+        else . end
+        | if sl_state == "ours" then del(.statusLine) else . end' --argjson orig_hooks "$(printf '%s' "$orig" | jq -c '.hooks // {} | if type == "object" then . else {} end')") \
         || { printf 'removal failed; %s untouched\n' "$settings" >&2; exit 1; }
     if [ "$(printf '%s' "$stripped" | jq -S -c .)" = "$(printf '%s' "$orig" | jq -S -c .)" ]; then
         printf 'hooks     no cockpit hooks in %s, nothing to remove\n' "$settings"
@@ -685,13 +705,15 @@ if [ "$hooks" -eq 1 ]; then
     # Cockpit entries that change shape across versions are replaced (anchored): review-gate
     # and a SessionStart `agent-state off`.
     # review-gate stays the last shipped Stop entry: --hooks strips and re-appends it, so a new Stop hook goes before it.
-    merged=$(jq -s '
+    # The example's statusLine goes in only where there is none: Claude Code runs one (#1813).
+    merged=$(jq -s "$sl_jq"'
         def norm: if type == "object" then . + {matcher: (.matcher // "")} else . end;
         def runs($re): (.command // "") | test($re);
         def esc: gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)");
         ($pre + "|" + ($dir | esc)) as $root
         | def ours($tail): runs("^\"?(" + $root + ")\"?" + $tail);
         .[0].hooks as $mine | .[1] as $theirs
+        | (.[0].statusLine // error("examples/claude-hooks.json holds no statusLine")) as $line
         | ([$mine.SessionStart[]? | select(any(.hooks[]?; ours("/scripts/agent-state off$"))) | .matcher // ""] | first) as $offm
         | ($theirs.hooks // {} | with_entries(.key as $k | .value |=
             (map(if $k == "SessionStart" and $offm != null and (.matcher // "") != $offm
@@ -704,15 +726,27 @@ if [ "$hooks" -eq 1 ]; then
                 | .value = (($h[$k] // []) + [ .value[]
                     | select(. as $e | (($h[$k] // []) | map(norm) | index($e | norm)) == null) ])
               ))
-          ) }' --arg dir "$DIR" --arg pre "$pre" "$DIR/examples/claude-hooks.json" <(printf '%s' "$orig")) \
+          ) }
+        + (if ($theirs | sl_state) == "none" then {statusLine: $line} else {} end)' \
+          --arg dir "$DIR" --arg pre "$pre" "$DIR/examples/claude-hooks.json" <(printf '%s' "$orig")) \
         || { printf 'merge failed; %s untouched\n' "$settings" >&2; exit 1; }
+    sl=$(printf '%s' "$orig" | jq -r --arg dir "$DIR" --arg pre "$pre" "$sl_jq"' sl_state') ||
+        { printf 'merge failed; %s untouched\n' "$settings" >&2; exit 1; }
 
-    # Only .hooks, structurally, so a formatting-only difference is not a change.
-    if [ "$(printf '%s' "$merged" | jq -S -c '.hooks // {}')" = "$(printf '%s' "$orig" | jq -S -c '.hooks // {}')" ]; then
+    # Only .hooks and .statusLine, structurally, so a formatting-only difference is not a change.
+    hk_same=0
+    [ "$(printf '%s' "$merged" | jq -S -c '.hooks // {}')" = "$(printf '%s' "$orig" | jq -S -c '.hooks // {}')" ] &&
+        hk_same=1
+    if [ "$hk_same" -eq 1 ] && [ "$sl" != none ]; then
         already_merged=1
     else
         already_merged=0
     fi
+    case $hk_same:$sl in
+        1:none) what="cockpit's statusLine" ;;
+        0:none) what='cockpit hooks and statusLine' ;;
+        *) what='cockpit hooks' ;;
+    esac
 
     if [ "$dry" -eq 1 ]; then
         if [ "$already_merged" -eq 1 ]; then
@@ -751,8 +785,11 @@ if [ "$hooks" -eq 1 ]; then
         cp -p -- "$real" "$tmp" && printf '%s\n' "$merged" > "$tmp" && mv -- "$tmp" "$real" \
             || { printf 'write failed; %s untouched\n' "$settings" >&2; exit 1; }
         tmp=''
-        printf 'merged    cockpit hooks into %s%s\n' "$settings" "$bak_note"
+        printf 'merged    %s into %s%s\n' "$what" "$settings" "$bak_note"
     fi
+    [ "$sl" != theirs ] ||
+        printf 'status    your own statusLine in %s is kept, so its panes write no usage reading\n' \
+            "$settings"
     mod_step install
     # After the mod's would-run lines, so a preview still ends on this line.
     [ "$dry" -eq 0 ] || printf 'dry-run: nothing written\n'
