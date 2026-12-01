@@ -105,7 +105,7 @@ fn missing(save: &str) -> String {
     if save == "latest" {
         "no save yet".into()
     } else {
-        format!("no save {save}")
+        format!("no save {}", flag_word(save))
     }
 }
 
@@ -298,7 +298,7 @@ fn short(id: &str) -> &str {
 /// that reorders text is escaped, as [`quoted`] escapes it, so the line stays one.
 /// [`crate::pick::clean`] would drop them. Nothing else is escaped: `s` can hold text that is
 /// [`quoted`] already.
-fn escaped(s: &str) -> String {
+pub(super) fn escaped(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
         if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || crate::pick::is_bidi(c) {
@@ -1269,6 +1269,7 @@ mod tests {
             refused(&["plan", "../1795951160000-manual.json"]),
             "no save ../1795951160000-manual.json"
         );
+        assert_eq!(refused(&["plan", "x\ny"]), r#"no save "x\ny""#, "#1849: one line");
         *w.up.borrow_mut() = Err("no tmux server running".into());
         assert_eq!(refused(&["plan", "latest"]), "no tmux server running");
     }
