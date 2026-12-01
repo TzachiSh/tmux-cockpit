@@ -4494,7 +4494,7 @@ on top.
   (`store::hold`), then gives up and says so.
 - **What is kept.** The newest `@cockpit_layout_keep` saves, 50 when unset. Of the older ones,
   a save keeps the newest in each clock hour for 24 h and the newest in each day for 7 days,
-  and removes the rest. Ages count from the newest save, the one just written. Hours and days
+  and removes the rest. Ages count from the newest save in the folder. Hours and days
   are UTC's, so a day ends at midnight UTC, not at local midnight. The rules add up, as borg's
   and restic's keep rules do: an hour or a day whose newest save is one of the newest
   `@cockpit_layout_keep` keeps no other. The newest save made before the server started

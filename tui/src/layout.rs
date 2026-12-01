@@ -964,7 +964,7 @@ fn prune(dir: &Path, keep: usize, start: u64) -> Result<usize, String> {
 /// The saves of `names` (oldest first) a prune removes. It keeps the newest `keep`, the newest in
 /// each UTC clock hour less than 24 h older than the newest save, the newest in each UTC day less
 /// than 7 days older, and `pinned`. The rules add up, as borg's and restic's keep rules do. Ages
-/// count from the newest save, the one just written, so the names alone decide (#1691).
+/// count from the newest save in the folder, so the names alone decide (#1691).
 fn thinned_out<'a>(names: &'a [String], keep: usize, pinned: Option<&str>) -> Vec<&'a str> {
     let saves: Vec<(&str, u64)> = names.iter().filter_map(|n| Some((n.as_str(), save_name(n)?.0))).collect();
     let Some(&(_, newest)) = saves.last() else {
@@ -2187,6 +2187,20 @@ mod tests {
         let (d3_08, d3_20) = (TODAY - 3 * D + 8 * H, TODAY - 3 * D + 20 * H);
         assert_eq!(thinned(&[NOW - 7 * D + 1, d3_08, d3_20, NOW], 1, None), [at(d3_08)]);
         assert_eq!(thinned(&[NOW - 7 * D, d3_20, NOW], 1, None), [at(NOW - 7 * D)]);
+    }
+
+    /// #1691: a day starts at midnight UTC and is 24 h wide. Each save here is past the kept count
+    /// and 24 h to 7 days older than the newest, so the daily rule alone decides. Saves at 23:59 and
+    /// 00:01 across the UTC midnight 2 days back both stay, each the newest in its own day. Of 4 and
+    /// 3 days back, each day's 20:00 stays and its 08:00 goes. Red if the day starts more than a
+    /// minute off midnight UTC (the 23:59 goes) or is 2 days wide (a 20:00 or the 23:59 goes).
+    #[test]
+    fn a_day_starts_at_midnight_utc_and_is_24_hours_wide() {
+        let (d3_2359, d2_0001) = (TODAY - 2 * D - MIN, TODAY - 2 * D + MIN);
+        assert_eq!(thinned(&[d3_2359, d2_0001, NOW], 1, None), Vec::<String>::new());
+        let (d4_08, d4_20) = (TODAY - 4 * D + 8 * H, TODAY - 4 * D + 20 * H);
+        let (d3_08, d3_20) = (TODAY - 3 * D + 8 * H, TODAY - 3 * D + 20 * H);
+        assert_eq!(thinned(&[d4_08, d4_20, d3_08, d3_20, NOW], 1, None), [at(d4_08), at(d3_08)]);
     }
 
     /// #1691: the save from before the server started stays at any age. Red if the thinning
