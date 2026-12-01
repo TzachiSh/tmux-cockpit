@@ -702,13 +702,15 @@ not expand formats:
 | `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`: the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
-pane never points at the previous session's file or folder. After its writes, a new
-`session_id` also runs `@cockpit_layout_bump`, the bump the window and pane hooks run, so the
-new session is in a layout save a second later (docs/tui.md "Layout saves"); a prompt or a cd
-in the same session runs none. A missing or refused field leaves
-the option as it was. A session whose id was saved before `@cockpit_resume_dir` existed, or
-whose id `review-gate` saved first (its `save_session` drops the option and writes none), has
-no `@cockpit_resume_dir`: `o` then refuses it with a note. The reader
+pane never points at the previous session's file or folder. A new `session_id` also runs
+`@cockpit_layout_bump`, the bump the window and pane hooks run, so the new session is in a
+layout save a second later, after the hook's other writes (docs/tui.md "Layout saves"); a
+prompt or a cd in the same session runs none. The bump is in `lib/hook.sh`'s `save_session`,
+the one place that decides an id is new, so `review-gate`'s save at `Stop` (below) runs it
+too. A missing or refused field leaves the option as it was. A session whose id was saved
+before `@cockpit_resume_dir` existed, or whose id `review-gate` saved first (its
+`save_session` drops the option and writes none), has no `@cockpit_resume_dir`: `o` then
+refuses it with a note. The reader
 (`data::transcript::file`) takes `@cockpit_transcript` if it still resolves under a
 projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assistant_message`
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes

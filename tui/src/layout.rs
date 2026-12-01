@@ -31,7 +31,8 @@ const SAVE_MAX: u64 = 4 << 20;
 enum Trigger {
     /// `cockpit-tui layout save`, by hand or the saves picker's `s`
     Manual,
-    /// `layout save --auto event`: cockpit.tmux's debounced window and pane hooks
+    /// `layout save --auto event`: the debounced bump that cockpit.tmux's window and pane hooks
+    /// and a new Claude session (`scripts/lib/hook.sh` `save_session`) run
     Event,
     /// `layout save --auto timer`: the default agent-poll, every `@cockpit_layout_interval`
     /// minutes

@@ -92,7 +92,8 @@ which then finds those windows already there (#1691). The fix is `@continuum-res
 warns `tmux-resurrect loaded` while any `@resurrect-*` option is set, as tmux-resurrect sets
 some on itself: its own restore and `tm -r` would make the same windows. It does not ask you
 to remove either plugin, since cockpit saves a layout on its own only after window and pane
-changes. With no server it is `skip`. `tm -r` prints the same warning before it restores.
+changes and a new Claude session. With no server it is `skip`. `tm -r` prints the same warning
+before it restores.
 
 The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
 the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the record each
