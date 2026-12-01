@@ -457,6 +457,25 @@ set*\ @catppuccin_window_current_text\ *)
     else row ok resurrect 'not loaded'
     fi
 
+    # The last layout save (#1691 task 6): `cockpit-tui layout last`'s line for the record each
+    # save leaves on the server. A failed save warns. A binary without the verb prints its
+    # usage, so the usage is asked first.
+    if [ ! -x "$COCKPIT_TUI_BIN" ]; then row skip layout-save 'no cockpit-tui'
+    elif ! tui_usage_has layout 'cockpit-tui layout last'; then
+        row skip layout-save 'cockpit-tui has no layout last' 'make tui'
+    elif ! lsave=$("$COCKPIT_TUI_BIN" layout last 2>&1); then
+        case $lsave in
+            *': no tmux server running') row skip layout-save 'no tmux server' ;;
+            *) row warn layout-save "${lsave#cockpit-tui: layout: }" 'tm --save writes a new record or says why' ;;
+        esac
+    elif [ -z "$lsave" ]; then row skip layout-save 'no save on this server yet'
+    else
+        case $lsave in
+            *'): failed: '*) row warn layout-save "$lsave" 'tm --save shows why' ;;
+            *) row ok layout-save "$lsave" ;;
+        esac
+    fi
+
     printf '\n'
     case "$worst" in
         0) printf 'ok\n' ;;
