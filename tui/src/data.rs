@@ -1811,10 +1811,17 @@ pub fn account_at(pane: &str) -> Option<String> {
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
 /// runs, not ended, by its own read and agent test ([`row_pane`]). While the agent list is unread
 /// no pane counts as ended, so one that may run counts. A claude started outside tmux, or one whose
-/// hooks have not run or saw no dir, is no such pane. `Err` when tmux gives no list.
+/// hooks have not run or saw no dir, is no such pane. `Err` when the board cannot name panes for
+/// the account: tmux gives no list, the accounts cannot be read ([`accounts::read`]), or `name` is
+/// not among them.
 pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
-    let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
-    let listed = accounts::listed();
+    let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).map_err(|e| format!("tmux gave no list of panes: {e}"))?;
+    let listed = accounts::read()?.accounts;
+    if !listed.iter().any(|(n, _)| n == name) {
+        return Err(format!(
+            "account {name} is not listed (cockpit-tui accounts says why), so no pane is named for it"
+        ));
+    }
     let mut procs_t = None;
     Ok(out
         .lines()

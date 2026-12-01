@@ -421,7 +421,8 @@ $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
 # it, and the exit status goes back to run-shell, which shows any that is not 0. The arguments
 # are always valid, so an exit 2 is a board without the menu, which also gets the stale message.
 # It waits in @cockpit_tui_stale, read as a format as the load hint is: ## keeps run-shell from
-# putting it in the shell's text.
+# putting it in the shell's text. Add account's login window runs @cockpit_tui_cmd too, after
+# `exec` in its own shell (#1815), so the value stays one shell word, as shq makes it.
 tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")" \; \
     set-option -g @cockpit_tui_stale "tmux-cockpit: $TUI_STALE_MSG"
 tmux bind-key -T cockpit y run-shell -b -E "#{@cockpit_tui_cmd} accounts menu \

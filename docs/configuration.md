@@ -124,14 +124,23 @@ too.
 
 The menu's last row, Add account (`a`), makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it. Once the login ends, the window
-installs cockpit's hooks for the new folder, as `install.sh --hooks` does with `CLAUDE_CONFIG_DIR`
-set to it. Then it gives the new folder the folders `main` trusts, so claude does not ask again
-there: each `true` trust value in `~/.claude.json` moves under its folder's path into the new
-folder's `.claude.json`, and nothing else of that file is copied. It writes only while no claude
-in tmux runs on the new folder; a claude started outside tmux on it is not seen. A login that did
-not finish leaves no `.credentials.json`, and the window removes the folder it made and says so.
-When it cannot look for that file, it says why and leaves the folder. The window waits for Enter, so you can read what it did. With no account at all the key opens no
-menu, so start `claude` once to make `~/.claude` first.
+asks `claude auth status` whether the new folder is logged in, with `CLAUDE_CONFIG_DIR` set to it
+and no API key, token, cloud provider or Console profile from your environment. If the login did
+not finish, the window removes the folder it made and says so. When claude gives no answer, the
+window says what happened and leaves the folder.
+
+Once logged in, the window installs cockpit's hooks for the new folder, as `install.sh --hooks`
+does with `CLAUDE_CONFIG_DIR` set to it. Then it gives the new folder the folders `main` trusts,
+so claude does not ask again there: each `true` trust value in `~/.claude.json` moves under its
+folder's path into the new folder's `.claude.json`, and nothing else of that file is copied. It
+writes only while the board sees no claude on the new folder. The board does not see one started
+outside tmux, or one in a pane whose cockpit hooks have not run on the folder, such as a claude
+started on it before its hooks were installed.
+
+A login that leaves no `.credentials.json` in the folder, such as a Console login that made an API
+key, or a Bedrock or Vertex login, keeps its folder and gets its hooks. The menu does not list it
+yet, so the window copies no trust to it. The window waits for Enter, so you can read what it did.
+With no account at all the key opens no menu, so start `claude` once to make `~/.claude` first.
 
 Keep one login per folder: two folders on one login drift apart when the server rotates the
 refresh token. Each folder keeps its own sessions, prompt history and settings.

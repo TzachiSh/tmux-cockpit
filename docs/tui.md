@@ -2805,21 +2805,31 @@ panel with the reason in a warn note.
 - `cockpit-tui accounts add %N` makes `~/.claude-<N>`, mode 0700, for the smallest `N` from 2 up
   that no entry holds (`data::accounts::next_folder`). It opens a window after `%N`'s window,
   named `add account <N>`, in `HOME`, running `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' auth
-  login; exec <@cockpit_tui_cmd> accounts added '<dir>'`, each path one shell word, the board's
-  command as the plugin keeps it for the menu's rows. It exits 1 when `HOME` is not absolute, `%N`
-  is not there, `@cockpit_tui_cmd` is empty, the claude path is refused, or tmux opens no window.
-  In the last two cases it removes the folder, still empty.
-- `cockpit-tui accounts added <dir>` takes only a folder `accounts add` makes: `$HOME/.claude-<N>`
-  as it spells one, `N` from 2 to 999, a folder and not a link (`data::accounts::made_number`).
-  It leaves any other path as it is. With no `.credentials.json` in the folder the login did not
-  finish, and it removes the folder. A folder whose `.credentials.json` cannot be looked for may
-  hold one: it says why, leaves the folder and runs no step. Else it runs
-  `$TMUX_COCKPIT_DIR/install.sh --hooks` with `CLAUDE_CONFIG_DIR` set to the folder. Then it
-  copies main's trust values
-  (`data::accounts::trust::copy_trust`), unless the board names the account for a pane whose
-  agent runs (`data::agents_on`): each `projects["<path>"].hasTrustDialogAccepted` that is
-  `true` in `~/.claude.json`, under its exact key, into the folder's `.claude.json`. A project the
-  folder lacks gets that value alone. Every other value of main's file stays raw, never parsed.
+  login; exec <@cockpit_tui_cmd> accounts added '<dir>' '<dev>:<ino>'`, each word quoted. The
+  board's command is the one the plugin keeps for the menu's rows, and `<dev>:<ino>` is the
+  folder's mark as it was made, its own entry's device and inode (`data::accounts::made_mark`).
+  It exits 1 when `HOME` is not absolute, `%N` is not there, tmux gives no `@cockpit_tui_cmd` or
+  an empty one, the claude path is refused, or tmux opens no window. In the last two cases it
+  removes the folder, still empty.
+- `cockpit-tui accounts added <dir> [<dev>:<ino>]` takes only a folder `accounts add` makes:
+  `$HOME/.claude-<N>` as it spells one, `N` from 2 to 999, a folder and not a link
+  (`data::accounts::made_number`). It leaves any other path as it is. Whether the login finished
+  is the exit of `<claude> auth status` (`data::accounts::auth_status`), the claude the window
+  ran, with `CLAUDE_CONFIG_DIR` set to the folder and without `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`,
+  `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY` and `ANTHROPIC_PROFILE`, waited for up to 30
+  seconds. Exit 1 is not logged in: it removes the folder when the mark given is the folder's
+  mark now, and with no mark or another it says the login is not finished and leaves the folder.
+  Any end but 0 or 1 (no claude to run, another exit, a signal, no exit in time) removes nothing:
+  it says what happened and runs no step. Exit 0 is logged in, whatever the kind of login. It
+  then runs `$TMUX_COCKPIT_DIR/install.sh --hooks` with `CLAUDE_CONFIG_DIR` set to the folder.
+  Then it copies main's trust values (`data::accounts::trust::copy_trust`) once the board can tell
+  that no pane whose agent runs is on the account (`data::agents_on`): each
+  `projects["<path>"].hasTrustDialogAccepted` that is `true` in `~/.claude.json`, under its exact
+  key, into the folder's `.claude.json`. It copies none, and says why, when tmux gives no list of
+  panes, the accounts cannot be read, or the account is not among them, as a folder logged in
+  with no `.credentials.json` is not. A project the folder lacks gets that value alone. Every
+  other value of main's file stays raw, never parsed.
   With no `~/.claude.json`, no folder trusted there, or no `.claude.json` in the new folder, it
   writes nothing and says so. The write goes to a temp file beside it, renamed over it, and the
   file's mode is put back. Each step says what it did, then `Enter closes this window`, and it
