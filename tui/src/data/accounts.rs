@@ -119,20 +119,49 @@ pub(crate) fn auth_status(dir: &Path, claude: &str) -> std::process::Command {
     c
 }
 
-/// #1815: what [`auth_status`]'s command `c` says by its exit, as the docs give it: 0 is logged
-/// in, 1 is not. It waits up to `wait`, then kills it with its group
-/// ([`bounded`](crate::panel::capture::bounded)). Any other end is no answer and says what it was:
-/// no program to run, another exit, a signal, or no exit in time.
+/// #1815: what [`auth_status`]'s command `c` says, as the docs give it: exit 0 is logged in,
+/// whatever it printed, and exit 1 is not, when it printed what [`logged_out`] reads as such. It
+/// waits up to `wait`, then kills it with its group ([`bounded`](crate::panel::capture::bounded)).
+/// Any other end is no answer and says what it was: no program to run, exit 1 with anything else
+/// (a crash of claude exits 1 too, #1862), another exit, a signal, or no exit in time.
 pub(crate) fn auth_said(c: std::process::Command, wait: std::time::Duration) -> Result<bool, String> {
-    use crate::panel::capture::{Ran, bounded};
+    use crate::panel::capture::{bounded, ended};
     let run = format!("{} auth status", c.get_program().to_string_lossy());
     let g = bounded(c).map_err(|e| format!("{run} could not run, {e}"))?;
-    match crate::panel::capture::wait(Some(g), std::time::Instant::now() + wait) {
-        Ran::Ok(_) => Ok(true),
-        Ran::Failed(Some(1)) => Ok(false),
-        Ran::Failed(Some(n)) => Err(format!("{run} exited {n}")),
-        Ran::Failed(None) => Err(format!("{run} was ended by a signal")),
-        Ran::TimedOut => Err(format!("{run} gave no answer in {wait:?}")),
+    let Some((st, out)) = ended(g, std::time::Instant::now() + wait) else {
+        return Err(format!("{run} gave no answer in {wait:?}"));
+    };
+    match st.code() {
+        Some(0) => Ok(true),
+        Some(1) => logged_out(&out).map(|()| false).map_err(|why| format!("{run} exited 1 {why}")),
+        Some(n) => Err(format!("{run} exited {n}")),
+        None => Err(format!("{run} was ended by a signal")),
+    }
+}
+
+/// #1862: the most chars of claude's own words an error of [`logged_out`] shows.
+const SHOWN_MAX: usize = 120;
+
+/// #1862: whether `out`, what `claude auth status` printed as it exited 1, says the folder is not
+/// logged in, as the docs give it (<https://code.claude.com/docs/en/cli-reference>): JSON whose
+/// `authMethod` is `none`. Only that field is read. The JSON can name the account, so nothing else
+/// of it is shown. Else what came back, for the error: no output, output that is not JSON,
+/// escaped onto one line ([`escaped`](crate::layout::restore::escaped)) and cut to [`SHOWN_MAX`]
+/// chars, JSON with no `authMethod` string, or another `authMethod`, shown the same way.
+fn logged_out(out: &[u8]) -> Result<(), String> {
+    let shown = |s: &str| super::trunc(&crate::layout::restore::escaped(s), SHOWN_MAX);
+    let text = String::from_utf8_lossy(out);
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("with no output".into());
+    }
+    let Ok(said) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Err(format!("with output that is not JSON: {}", shown(text)));
+    };
+    match said.get("authMethod").and_then(serde_json::Value::as_str) {
+        Some("none") => Ok(()),
+        Some(m) => Err(format!("with authMethod \"{}\", not none", shown(m))),
+        None => Err("with JSON that holds no authMethod string".into()),
     }
 }
 
@@ -517,19 +546,23 @@ mod tests {
         );
     }
 
-    /// #1815: exit 0 is logged in and 1 is not, as the docs give them; any other end is no
-    /// answer, and says what it was.
+    /// `sh -c <script>`, a stand-in for `claude auth status`.
+    fn sh(script: &str) -> std::process::Command {
+        let mut c = std::process::Command::new("sh");
+        c.args(["-c", script]);
+        c
+    }
+
+    /// #1815: exit 0 is logged in and 1 is not, as the docs give them: 1 with JSON whose
+    /// `authMethod` is `none` (#1862). A crash exits 1 with no such JSON, so that is no answer, as
+    /// any other end is, and says what it was.
     #[test]
     fn auth_status_exit_0_is_logged_in_1_is_not_and_any_other_end_says_why() {
         use std::time::Duration;
-        let sh = |script: &str| {
-            let mut c = std::process::Command::new("sh");
-            c.args(["-c", script]);
-            c
-        };
         let wait = Duration::from_secs(20);
         assert_eq!(auth_said(sh("echo '{}'; exit 0"), wait), Ok(true));
-        assert_eq!(auth_said(sh("exit 1"), wait), Ok(false));
+        assert_eq!(auth_said(sh(r#"echo '{"authMethod":"none"}'; exit 1"#), wait), Ok(false));
+        assert_eq!(auth_said(sh("exit 1"), wait), Err("sh auth status exited 1 with no output".into()));
         assert_eq!(auth_said(sh("exit 2"), wait), Err("sh auth status exited 2".into()));
         assert_eq!(
             auth_said(sh("kill -9 $$"), wait),
@@ -543,6 +576,32 @@ mod tests {
                 .is_err_and(|e| e.starts_with("/nonexistent/zz-claude auth status could not run, ")),
             "{none:?}"
         );
+    }
+
+    /// #1862: exit 1 with anything but JSON whose `authMethod` is `none` is no answer, and says
+    /// what came back: another `authMethod`, JSON without one, or output that is not JSON, escaped
+    /// onto one line and cut to 120 chars. Nothing else of the JSON is shown: it can name the
+    /// account.
+    #[test]
+    fn auth_status_exit_1_with_anything_but_auth_method_none_is_no_answer_and_says_what_came_back() {
+        let wait = std::time::Duration::from_secs(20);
+        let said = |out: &str| auth_said(sh(&format!("printf '%s' '{out}'; exit 1")), wait);
+        let why = |w: &str| -> Result<bool, String> { Err(format!("sh auth status exited 1 {w}")) };
+        assert_eq!(
+            said(r#"{"authMethod":"claude.ai","email":"zz-secret"}"#),
+            why(r#"with authMethod "claude.ai", not none"#)
+        );
+        let no_method = why("with JSON that holds no authMethod string");
+        assert_eq!(said(r#"{"loggedIn":false,"email":"zz-secret"}"#), no_method);
+        assert_eq!(said(r#"{"authMethod":null}"#), no_method);
+        assert_eq!(said(r#"["none"]"#), no_method);
+        assert_eq!(
+            said("TypeError: zz\n\tat x\u{1b}[2J\n"),
+            why(r"with output that is not JSON: TypeError: zz\n\tat x\u{1b}[2J")
+        );
+        let long = "x".repeat(300);
+        let cut = format!("with output that is not JSON: {}…", "x".repeat(119));
+        assert_eq!(said(&long), why(&cut));
     }
 
     const T: u64 = 1_793_700_000;

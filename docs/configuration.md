@@ -126,8 +126,8 @@ The menu's last row, Add account (`a`), makes the next free `~/.claude-<N>`, fro
 a window beside this one that runs `claude auth login` under it. Once the login ends, the window
 asks `claude auth status` whether the new folder is logged in, with `CLAUDE_CONFIG_DIR` set to it
 and no API key, token, cloud provider or Console profile from your environment. If the login did
-not finish, the window removes the folder it made and says so. When claude gives no answer, the
-window says what happened and leaves the folder.
+not finish, the window removes the folder it made and says so. When claude gives no answer, as
+when it crashes, the window says what happened and leaves the folder.
 
 Once logged in, the window installs cockpit's hooks for the new folder, as `install.sh --hooks`
 does with `CLAUDE_CONFIG_DIR` set to it. Then it gives the new folder the folders `main` trusts,

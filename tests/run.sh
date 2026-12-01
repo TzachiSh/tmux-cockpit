@@ -21128,15 +21128,16 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 # a window in the pane's folder whose claude runs with CLAUDE_CONFIG_DIR set to the account's
 # folder. The home holds a quote, and the pane's folder a space and a quote, so a path that tmux or
 # sh parsed as a command would show. The claude is a stub by full path, through COCKPIT_CLAUDE,
-# and writes the dir and the folder it got. Its `auth status` writes nothing and exits 1, not
-# logged in, as no login ran (#1815).
+# and writes the dir and the folder it got. Its `auth status` prints the JSON the docs give for a
+# folder that is not logged in, authMethod none, and exits 1, as no login ran (#1815, #1862).
 if need_tmux "prefix y accounts menu"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
 mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/empty" \
     "$akd/one/.claude" "$akd/state/tmux-cockpit/accounts"
 : > "$akh/.claude-2/.credentials.json"; : > "$akh/.claude-3/.credentials.json"
-printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 1' \
+printf '%s\n' '#!/bin/sh' \
+    '[ "$*" != "auth status" ] || { echo "{\"authMethod\":\"none\"}"; exit 1; }' \
     'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
 chmod +x "$akd/zzclaude"
 # 3's 5h window is full and resets in an hour: closed.
