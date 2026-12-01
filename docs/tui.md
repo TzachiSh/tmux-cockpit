@@ -4216,7 +4216,10 @@ on top.
     argv is read before and after the name, and both reads must be the same. In every other
     case `args_fault` is `its flags could not be read`: there is no /proc, the job is not Claude
     Code (a claude ended and its shell is back), the argv changed between the reads, or it has
-    no first word, is not UTF-8, or is 1 MiB or longer.
+    no first word, has an empty first or second one, is not UTF-8, or is 1 MiB or longer. A title
+    written over the argv leaves NULs after it, which read as empty words. A claude started
+    with an empty first argument reads the same, so its pane fails too. An empty word later on
+    is kept, as in `--tools ""`.
   - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
     is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
     epic restores ssh panes by their argv and leaves other programs out, and mosh's
@@ -4224,35 +4227,60 @@ on top.
   - anything else `null`, a shell to a restore.
 
   No pane contents and no environment. Cockpit's own popups are left out (#1248).
-- **The flags a resume needs again.** A resume by id restores the conversation, the model and
-  the permission mode, but not every launch flag. `args` keeps only the flags Claude Code
-  lists under "Flags to pass again when you resume"
-  (<https://code.claude.com/docs/en/sessions.md>), as typed and in order. `layout::pass_again`
-  reads them, for the save and again for the restore.
-  - `--mcp-config`, `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`,
+- **One rule for every flag.** A resume by id restores the conversation, the model and the
+  permission mode, but not every launch flag. Claude Code's docs do not say which flags are
+  safe to leave out. So a restore passes some flags again, drops a short list, and fails the
+  pane for any other. `layout::pass_again` reads the flags, for the save and again for the
+  restore, and `layout::flag_rule` has each flag in one group. A word that starts with `-` and
+  is longer than one character is a flag. A bare `--` ends the flags. A `--flag=value` is one
+  word with one value.
+  - **Passed again**, in `args`, as typed and in order: the flags Claude Code lists under
+    "Flags to pass again when you resume" (<https://code.claude.com/docs/en/sessions.md>).
+    `--mcp-config`, `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`,
     `--disallowedTools` and `--disallowed-tools` take each word after them up to one that
-    starts with `-`. `--plugin-dir`, `--settings` and `--fallback-model` take one word. A
-    `--flag=value` is one word with one value. A bare `--` ends the flags.
-  - Never kept: `--model` and `--permission-mode`, which Claude Code restores itself, so a
-    launch value would undo a `/model` or Shift+Tab change, and `-p`, `-c`, `--resume`,
-    `--session-id`, `--fork-session`, every other flag that is not on that list, and every
-    word that is no listed flag's value. Only what the next line names gets a note.
-  - **The notes** in `left_out`: `--mcp-config: inline JSON` for each inline JSON value of that
-    flag (the files beside it are kept), `bypassPermissions` once for
-    `--dangerously-skip-permissions` or `--permission-mode bypassPermissions`, and
-    `--allow-dangerously-skip-permissions` once. None of the three bypass flags is passed
-    again. They do not fail the pane.
+    starts with `-`. `--plugin-dir`, `--settings` and `--fallback-model` take one word. Nobody
+    has verified how many words `--tools` takes. Each word up to the next flag is read as one
+    of its values.
+  - **Dropped with no note**: `--model`, `--permission-mode`, `--session-id`, `--name` and `-n`,
+    each with one value. `--resume`, `-r` and `--from-pr`, whose value is optional. `--print`,
+    `-p`, `--continue`, `-c`, `--fork-session` and `--teleport`, with no value. Claude Code
+    restores the model and the permission mode itself, so a launch value would undo a `/model`
+    or Shift+Tab change.
+  - **Dropped with a note**, the flag's own name, once each: `--effort`, `--autocompact`,
+    `--debug-file` and `--teammate-mode`, each with one value. `--debug`, whose value comes
+    only as `--debug=x`. `--verbose`, `--ide` and `--ax-screen-reader`, with no value.
+  - **The bypass flags**, dropped with a note: `--dangerously-skip-permissions` and
+    `--permission-mode bypassPermissions` give `bypassPermissions` once, and
+    `--allow-dangerously-skip-permissions` gives its own name once. They do not fail the pane.
+  - **Any other flag fails the pane**, for a reason below. That includes `--restricted`,
+    `--safe-mode`, `--bare`, `--disable-slash-commands`, `--chrome`, `--no-chrome`, `--agent`,
+    `--agents`, the system prompt flags, `--worktree`, `--plugin-url`, `--strict-mcp-config`,
+    `--setting-sources`, and each new flag. It also includes short flags joined to each other
+    or to a value, such as `-pc`, `-nx` or `-n=x`, and a `=value` on a flag that takes none.
+    On a bypass flag that is no fault.
+  - **A value** goes with its flag. A dropped flag with one value takes the next word too, so
+    that word is never read as a flag. After a flag whose value is optional, the next word is
+    left as an ordinary one. Every word that is no flag and no flag's value is dropped with no
+    note, as it can be a prompt. Dropped values and words are never saved or shown.
+  - `left_out` also has `--mcp-config: inline JSON` for each inline JSON value of that flag.
+    The files beside it are kept. With only inline JSON, that is so for a repeated
+    `--mcp-config` too.
 - **Flags that fail their pane.** In these cases the save keeps none of the pane's flags and no
   notes: a restore could not be sure to pass each one as the session had it, or could give
   Claude Code more access. `args_fault` is the reason, and the restore fails the pane with it.
-  Here `<flag>` is the flag, and "the docs" are Claude Code's.
-  - `a restore cannot pass <flag> again`: `--strict-mcp-config` and `--setting-sources` limit
-    what Claude Code loads, and are not on its list.
+  The parser stops at the first one it finds, so nothing after it is read. Here `<flag>` is the
+  flag, and "the docs" are Claude Code's.
+  - `a restore cannot pass <flag> again`: a flag in none of the groups that are passed again
+    or dropped. `<flag>` is the flag without its `=value`. It is shown only if it is one or
+    two dashes, then an ASCII letter, then only ASCII letters, digits and dashes.
+  - `a restore does not know one of its flags`: any other such word. It can be a prompt, such
+    as `- fix the login bug`, so the reason has none of its text.
   - `--settings: inline JSON`: it can hold limits, such as permission deny rules. The JSON is
     never saved or shown.
-  - `--mcp-config is used more than once, with inline JSON`: the docs do not say which use
-    wins, so a kept file could add servers that the session did not have. Any other repeated
-    flag is kept whole.
+  - `--mcp-config is used more than once, with inline JSON`, and a file is kept too: the docs
+    do not say which use wins, so that file could add servers that the session did not have.
+    This one is checked after all the flags. Any other repeated flag that is passed again is
+    kept whole.
   - `a value of <flag> is no tool name or rule`, for `--tools`, `--allowedTools` and
     `--disallowedTools`, in both spellings. A value is names or rules joined by commas, such as
     `Edit` or `Bash(git log *)`. It has no space outside parentheses, its parentheses
@@ -4269,8 +4297,9 @@ on top.
     `: no file there` for `--mcp-config`. A prompt typed after a flag's values reads as one
     more value, and `/review` looks like a path. So a later value is kept only when its folder
     or file is there as the save is made. The reason never has the value.
-  - `<flag> has no value, or one that starts with -`, and `<flag> has an empty value` for a
-    path or a model: nobody has verified how Claude Code reads these.
+  - `<flag> has no value, or one that starts with -`, for a flag whose value is not optional,
+    passed again or dropped. `<flag> has an empty value`, for a path or a model that is passed
+    again. Nobody has verified how Claude Code reads these.
   - `its flags could not be read`, as above.
 - **Prompt text that a save can still hold.** A prompt after a tool flag's values is kept when
   it reads as a tool name or a rule, such as `Continue`, `fix_it` or `Fix(the login bug)`.
@@ -4278,11 +4307,15 @@ on top.
   a folder or a file that is there. The first value of a path flag and the value of
   `--fallback-model` count as values whatever they say, and are saved, in `args` or in the
   reason. Only inline JSON is not: a value of `--settings` or `--mcp-config` that starts with
-  `{`, after any spaces.
-- **What the parser cannot tell.** It knows only the flags named above. A word that looks like
-  one of them is read as that flag, even when it is the value of another flag. A Claude Code
-  that replaced its argv with a title would be saved as one started with no flags. A live one
-  keeps its flags there (checked 2026-11-30, #1691).
+  `{`, after any spaces. If `--tools` takes only one word, a prompt after it that reads as a
+  name is kept and passed as one of its values. A prompt with no spaces can read as a flag's
+  name, such as `--fix-the-login-bug` or `-fix`, and is then shown in the reason. What comes
+  after a flag that is not listed is never read, so its value is not saved, whatever it says.
+- **What a save cannot tell.** A Claude Code that replaced its argv with a title, with no NULs
+  after it, is saved as one started with no flags. A live one keeps its flags there (checked
+  2026-11-30, #1691). The session id and the argv are read one after the other. If a new
+  Claude Code starts in between, its flags are saved with the old session's id, so a restore
+  could give that session flags that are not its own.
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
@@ -4363,11 +4396,14 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 - **A Claude pane's flags.** Its line names the ones the restore passes again, the save's
   `args`, after the account. When it is to be resumed, the line also says `without <note> and
   <note>` for what the save left out of the launch, its `left_out`.
-- **One pane is one line**, here, in the restore's report, in `last-restore.txt` and in the
-  picker. Each flag word is quoted and escaped as Rust's `{:?}` does when it is empty, or holds
-  a space or a character that `{:?}` escapes: `"/a b"` is one word, and `--tools ""` can be
-  seen. In the notes and in each failed pane's reason, a control character or one that reorders
-  text is escaped the same way, with no quotes. The save holds all of them as they are.
+- **One line for each pane**, here, in the restore's report, in `last-restore.txt` and in the
+  picker. A Claude pane's flags, its notes and each failed pane's reason never break a line.
+  Each flag word is quoted and escaped as Rust's `{:?}` does when it is empty, or holds a space
+  or a character that `{:?}` escapes: `"/a b"` is one word, and `--tools ""` can be seen. In
+  the notes and the reasons, a control character or one that reorders text is escaped the same
+  way, with no quotes. The save holds all of them as they are. The ssh argv, and the account,
+  folder and session names, are not escaped. A newline in one of them, such as one in an ssh
+  command, splits its pane's line in all four places.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
   fails names why it is not made. Claude Code: `no session id saved`, then whether the
   conversation runs already, which needs only its id. Every pane: the folder it starts in,
@@ -4386,11 +4422,21 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
     `--settings`, or `: nothing there` for `--plugin-dir`. A later value is checked too. A link
     counts as what it leads to, here and in the next check.
   - `--settings <path>: it turns on bypassPermissions`, when `permissions.defaultMode` in that
-    file says so: Claude Code can then start in that mode
-    (<https://code.claude.com/docs/en/permission-modes.md>). There is no opt-in. A file that
-    cannot be read, is not JSON, or is over 2 MiB, the most Claude Code takes
-    (<https://code.claude.com/docs/en/cli-reference.md>), could turn it on too: `--settings
-    <path>: cannot tell whether it turns on bypassPermissions: <why>`.
+    file says so. There is no opt-in. Any other mode but `default` and `manual` is `it sets
+    defaultMode to "<mode>"`, and a value that is no string, `null` included, is `its
+    defaultMode is no mode name`. A file that sets no `defaultMode` passes, and so does JSON
+    that is not an object, which cannot set one. Claude Code can start in the mode that a
+    settings file sets (<https://code.claude.com/docs/en/permission-modes.md>, "Which mode a
+    session starts in"). A session that ended in Manual resumes in the `defaultMode` of a
+    settings file that takes effect (<https://code.claude.com/docs/en/sessions.md>, "Permission
+    mode on resume"), so the file could undo a Shift+Tab to Manual. The docs name `--settings`
+    as a source of bypassPermissions, but not for a session that ended in Manual.
+  - `--settings <path>: cannot tell whether it turns on bypassPermissions: <why>`, for a file
+    that cannot be read, is not JSON (comments or a byte order mark included), or is over
+    2 MiB, the most Claude Code takes (<https://code.claude.com/docs/en/cli-reference.md>).
+
+  They are checked once, as the plan is made. A path or a settings file can still change
+  before its Claude Code starts.
 - **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`), or
   that an earlier pane of the same restore starts, is not started again: that pane is a shell in
   its own folder, `already running in <pane>`. The save's `dir`, account, transcript and flags
