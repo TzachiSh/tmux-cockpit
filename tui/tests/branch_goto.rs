@@ -329,6 +329,31 @@ fn a_listed_tree_that_is_gone_is_refused_by_name() {
     assert_eq!(r.writes(), Vec::<Vec<String>>::new());
 }
 
+/// #1796: tmux would open the window of a tree that can't be entered in another folder, so none
+/// opens, and the line says why.
+#[test]
+fn a_tree_that_cant_be_entered_gets_no_window() {
+    let r = Rig::new("shut");
+    let Some(_shut) = fake::Shut::new(&r.t.join("w")) else {
+        return; // root enters every folder
+    };
+    let w = r.p("w");
+    assert_eq!(r.goto(&w, &Origin::default()), Err(format!("cockpit: {w} can't be entered")));
+    assert_eq!(r.writes(), Vec::<Vec<String>>::new());
+}
+
+/// #1796: a pane already in a tree that can't be entered is selected as in any other tree.
+#[test]
+fn a_pane_in_a_tree_that_cant_be_entered_is_selected() {
+    let r = Rig::new("shutpane");
+    r.rows(&[row("%2", "bash", "-", "-", &r.p("w"), "102", "")]);
+    let Some(_shut) = fake::Shut::new(&r.t.join("w")) else {
+        return; // root enters every folder
+    };
+    assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
+    assert_eq!(r.writes(), sel("%2"));
+}
+
 #[test]
 fn a_window_tmux_refuses_is_named() {
     let r = Rig::new("fail");
