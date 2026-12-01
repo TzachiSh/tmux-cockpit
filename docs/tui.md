@@ -2797,6 +2797,34 @@ panel with the reason in a warn note.
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for Add account (#1815, for #61)
+
+- `cockpit-tui accounts menu` ends the menu with a separator, an item with an empty name, then
+  `Add account`, keyed `a`, which runs `accounts add %N` as an account's row runs `accounts
+  start`.
+- `cockpit-tui accounts add %N` makes `~/.claude-<N>`, mode 0700, for the smallest `N` from 2 up
+  that no entry holds (`data::accounts::next_folder`). It opens a window after `%N`'s window,
+  named `add account <N>`, in `HOME`, running `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' auth
+  login; exec <@cockpit_tui_cmd> accounts added '<dir>'`, each path one shell word, the board's
+  command as the plugin keeps it for the menu's rows. It exits 1 when `HOME` is not absolute, `%N`
+  is not there, `@cockpit_tui_cmd` is empty, the claude path is refused, or tmux opens no window.
+  In the last two cases it removes the folder, still empty.
+- `cockpit-tui accounts added <dir>` takes only a folder `accounts add` makes: `$HOME/.claude-<N>`
+  as it spells one, `N` from 2 to 999, a folder and not a link (`data::accounts::made_number`).
+  It leaves any other path as it is. With no `.credentials.json` in the folder the login did not
+  finish, and it removes the folder. A folder whose `.credentials.json` cannot be looked for may
+  hold one: it says why, leaves the folder and runs no step. Else it runs
+  `$TMUX_COCKPIT_DIR/install.sh --hooks` with `CLAUDE_CONFIG_DIR` set to the folder. Then it
+  copies main's trust values
+  (`data::accounts::trust::copy_trust`), unless the board names the account for a pane whose
+  agent runs (`data::agents_on`): each `projects["<path>"].hasTrustDialogAccepted` that is
+  `true` in `~/.claude.json`, under its exact key, into the folder's `.claude.json`. A project the
+  folder lacks gets that value alone. Every other value of main's file stays raw, never parsed.
+  With no `~/.claude.json`, no folder trusted there, or no `.claude.json` in the new folder, it
+  writes nothing and says so. The write goes to a temp file beside it, renamed over it, and the
+  file's mode is put back. Each step says what it did, then `Enter closes this window`, and it
+  reads a line. It exits 1 when a step failed.
+
 ### Contract changes for accounts as config folders (#1814, for #61)
 
 - The option that listed the accounts (#1601) is removed, and no setting takes its place: the
@@ -3506,7 +3534,8 @@ the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tm
 themselves, through the one write path (`data::tmux_write`, or `tmux_write_said` for tmux's
 words): `cockpit-tui branch` goes to a worktree's pane or opens a window there (#303),
 `cockpit-tui accounts menu` shows the accounts menu and `accounts start` opens a window running
-claude under an account (#1724), and `cockpit-tui layout restore` makes a save's
+claude under an account (#1724), `accounts add` opens one that logs a new account in (#1815),
+and `cockpit-tui layout restore` makes a save's
 sessions, windows and panes (#1691), as its report needs each step's outcome
 ([The restore](#the-restore)). The binary still writes its
 own state: 0600 files (the board's state, agents.json, the accepted copy of the ask

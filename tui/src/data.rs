@@ -1808,6 +1808,24 @@ pub fn account_at(pane: &str) -> Option<String> {
     account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
 }
 
+/// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
+/// runs, not ended, by its own read and agent test ([`row_pane`]). While the agent list is unread
+/// no pane counts as ended, so one that may run counts. A claude started outside tmux, or one whose
+/// hooks have not run or saw no dir, is no such pane. `Err` when tmux gives no list.
+pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
+    let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
+    let listed = accounts::listed();
+    let mut procs_t = None;
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split(SEP).collect();
+            let (p, _) = row_pane(&f, &mut procs_t, true)?;
+            (!p.ended && account_of(&f, &listed).as_deref() == Some(name)).then_some(p.id)
+        })
+        .collect())
+}
+
 /// FIELDS' field 17, the pane's own title: a pane title, so untrusted too.
 fn topic_of(raw: &str) -> String {
     crate::pick::clean(raw).trim().to_string()

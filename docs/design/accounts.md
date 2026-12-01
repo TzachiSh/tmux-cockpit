@@ -27,6 +27,17 @@ set -g @cockpit_pool "main 2 3"
 The work account is never in the pool. The switch is a key by default
 (`@cockpit_switch key`), and a second key starts a new window under any listed account.
 
+## Trust for a new account (#1815)
+
+The menu's Add account logs a new folder in and gives it the folders `main` trusts. That is the
+one read of a global config the cockpit makes: in `~/.claude.json`, each
+`projects["<path>"].hasTrustDialogAccepted` that is `true`, under its exact key, and only that
+key written into the new folder's `.claude.json`. Every other value of main's file stays raw and
+is never parsed or copied: a project can hold MCP servers with their secrets, and the file holds
+the account's identity. The write waits until the board sees no claude on the folder, and a
+claude started outside tmux is not seen. The cockpit still never opens a `.credentials.json`; it
+checks only that the file is there.
+
 ## The five PRs
 
 1. **PR 1, #1600: allowance on the tile.** It also refuses a `resets_at` in the past or
