@@ -505,6 +505,69 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     );
 }
 
+/// #1796: a folder that can't be entered fails each kind of pane that would start in it, with
+/// that reason: a shell, an ssh pane, a conversation to resume, whose account and transcript are
+/// there, and the shell that stands in for a conversation that runs. Nothing is made for them.
+#[test]
+fn a_folder_that_cant_be_entered_fails_each_kind_of_pane() {
+    const RUNS: &str = "1c2d3e4f-0000-4000-8000-000000000002";
+    let Some(r) = Rig::start("shut") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, s, acct) = (r.dir.join("a"), r.dir.join("s"), r.dir.join("acct"));
+    let ts = transcript(&acct, &s);
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let (live, _) = r.pane(&["new-window", "-t", "alpha:"], "claude", "c", &[]);
+    r.tmux(&["set-option", "-p", "-t", &live, "@cockpit_session", RUNS]);
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    // that save, with one window of four panes in place of its sessions. Each pane was in s, the
+    // first conversation started in s too, and the one that runs started in a
+    let file = r.saves().remove(0);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let claude = |id: &str, dir: &Path| {
+        json!({ "claude": { "session": id, "config": acct, "dir": dir,
+                            "args": [], "args_fault": null, "left_out": [] } })
+    };
+    let ssh = json!({ "ssh": { "argv": ["sleep", "300"] } });
+    let panes: Vec<Value> = [Value::Null, ssh, claude(ID, &s), claude(RUNS, &a)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, run)| json!({ "index": i, "cwd": s, "role": "", "run": run }))
+        .collect();
+    let layout = v["sessions"][0]["windows"][0]["layout"].clone();
+    let window = json!({ "index": 0, "name": "w", "auto_name": true, "layout": layout, "panes": panes });
+    v["sessions"] = json!([{ "name": "w", "windows": [window] }]);
+    std::fs::write(&file, v.to_string()).unwrap();
+    let Some(_shut) = fake::Shut::new(&s) else {
+        return; // root enters every folder
+    };
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        // what a restore that did resume the conversation would run: it ends at once
+        .env("COCKPIT_CLAUDE", "/bin/true")
+        .output()
+        .unwrap();
+    let (why, acct) = (format!("folder can't be entered: {}", s.display()), acct.display());
+    let want = format!(
+        "w:0.0  failed: {why} (shell)\n\
+         w:0.1  failed: {why} (sleep 300)\n\
+         w:0.2  failed: {why} (claude 0b5e7c1a ({acct}))\n\
+         w:0.3  failed: {why} (claude 1c2d3e4f ({acct}))\n\
+         w:0    failed: no pane restored\n\
+         restored 0 of 4 panes, 0 already there or running, 4 failed\n"
+    );
+    assert_eq!((out.status.code(), text(&out.stdout)), (Some(4), want), "{}", text(&out.stderr));
+    let there = r.tmux(&["list-panes", "-a", "-F", "#{session_name}"]);
+    assert_eq!(there, "alpha\nalpha", "nothing is made");
+}
+
 /// A save of window `w:0`: a Claude pane started with `flags`, whose session [`ID`] of account
 /// `acct` started in `c`, beside a shell in `a`.
 fn save_claude_beside_a_shell(r: &Rig, flags: &[&str]) {

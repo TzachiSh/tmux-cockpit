@@ -447,19 +447,21 @@ fn accounts_says_why_it_cannot_look_in_home_or_a_folder() {
 }
 
 /// #1724: a home with the accounts `main`, the default `~/.claude`, and `2` (#1814), and a stub
-/// tmux. It answers `%5`'s window and folder, and `%7` with nothing, as tmux does for a pane that
-/// is gone; and the board's FIELDS read with `row` when that file is there. Each display-menu and
-/// new-window it gets goes to a file named for it, one argument a line, and fails under
-/// `STUB_FAIL`.
+/// tmux. It answers `%5`'s window and folder, the one `cwd` names (`w/a b'c`, which is there,
+/// #1796), and `%7` with nothing, as tmux does for a pane that is gone; and the board's FIELDS
+/// read with `row` when that file is there. Each display-menu and new-window it gets goes to a
+/// file named for it, one argument a line, and fails under `STUB_FAIL`.
 fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
     logged_in(&f.0, "2");
     let d = f.0.display();
+    std::fs::create_dir_all(f.0.join("w/a b'c")).unwrap();
+    std::fs::write(f.0.join("cwd"), format!("{d}/w/a b'c")).unwrap();
     let body = format!(
         "case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *'-t %7 '*) printf '\\n' ;;\n\
-           *' #{{window_id}}'*) printf '@3\\037/w/a b\\047c\\n' ;;\n\
+           *' #{{window_id}}'*) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
            *) cat '{d}/row' 2>/dev/null ;;\n\
          esac ;;\n\
          display-menu|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
@@ -505,11 +507,12 @@ fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     let opened = || std::fs::read_to_string(&nw).ok();
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
     let set = format!("env 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", p2.display());
-    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n/w/a b'c\n{set}\n")));
+    let cwd = format!("{}/w/a b'c", f.0.display());
+    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{set}\n")));
     // the default dir runs with the variable unset, as the board names it for a pane with none
     assert_eq!(accounts_on(&["start", "main", "%5"], &env), (Some(0), String::new()));
     let unset = "env -u CLAUDE_CONFIG_DIR '/o p/zz-claude'";
-    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n/w/a b'c\n{unset}\n")));
+    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{unset}\n")));
     let said = |a: &[&str], env: &[(&str, String)], why: &str| {
         let (code, out) = accounts_on(a, env);
         assert!(code == Some(1) && out.contains(why), "{a:?}: {code:?} {out}");
@@ -605,7 +608,7 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
         "case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *'-t %7 '*) printf '\\n' ;;\n\
-           *) printf '@3\\037/w\\n' ;;\n\
+           *) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
          esac ;;\n\
          list-panes) echo >> '{d}/list-panes'\n\
            [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
@@ -1186,4 +1189,35 @@ fn accounts_start_never_writes_main() {
     assert_eq!(lines_of(&f.0.join("list-panes")).len(), 1, "one ask, for 2");
     assert!(text_of(&two).is_some_and(|t| t.contains("\"/p/a\"")), "2 takes main's");
     assert_eq!(text_of(&f.0.join(".claude.json")).as_deref(), Some(main), "main's not written");
+}
+
+/// #1796: `accounts start 2` for a pane in `cwd`, which tmux could not enter. It exits 1 with the
+/// account, the folder, less a control character (`\x07`), and `why`, and opens no window. It
+/// copies no trust, though main trusts a folder that the account, with no claude on it, does not.
+fn start_refused(f: &Fix, cwd: &Path, why: &str) {
+    let env = add_rig(f);
+    let (target, own) = untrusted(&f.0, &f.0.join(".claude-2"));
+    std::fs::write(f.0.join("cwd"), cwd.display().to_string()).unwrap();
+    let shown = cwd.display().to_string().replace('\x07', "");
+    let line = format!("cockpit-tui: accounts: no window opened for 2: {shown} {why}\n");
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(1), line));
+    assert!(!f.0.join("new-window").exists(), "no window opens");
+    assert_eq!(text_of(&target).as_deref(), Some(own), "no trust is copied");
+}
+
+#[test]
+fn accounts_start_opens_no_window_in_a_folder_that_is_gone() {
+    let f = fixture("acct-start-gone");
+    start_refused(&f, &f.0.join("go\x07ne"), "is gone");
+}
+
+#[test]
+fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
+    let f = fixture("acct-start-shut");
+    let dir = f.0.join("shut");
+    std::fs::create_dir(&dir).unwrap();
+    let Some(_shut) = fake::Shut::new(&dir) else {
+        return; // root enters every folder
+    };
+    start_refused(&f, &dir, "can't be entered");
 }

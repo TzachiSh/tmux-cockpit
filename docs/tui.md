@@ -2587,7 +2587,7 @@ panel with the reason in a warn note.
   refuses with a `✕` note a pane that is gone, an id that is not
   a lowercase UUID, an id the pane no longer holds, a pane with no
   `@cockpit_resume_dir` (`✕ cockpit: not resumed: <label> has no folder its session
-  started in`), or a start folder that is gone; and a
+  started in`), or a start folder that is gone or can't be entered (#1796); and a
   second copy, `✕ cockpit: <first 8 of the id> is already running in <label>`, when
   any pane, the target included, holds the id and runs an agent (its command
   in `@cockpit_agents_glob`, or version-shaped), with or without `@panestate`
@@ -2903,6 +2903,9 @@ panel with the reason in a warn note.
   setting, or starts with `-`, which `env -u` and a script's interpreter would read as an option,
   or when tmux refuses the menu or the window, and 2 for arguments that are not one of the three
   forms. `accounts` with an argument now says the usage instead of "takes no argument".
+- `accounts start` also exits 1 when the folder its window would open in is gone or can't be
+  entered: `no window opened for <name>: <dir> is gone`, or `… can't be entered`
+  (`branch::folder_fault`, #1796). It checks the folder before it copies any trust.
 - The plugin's `prefix y` runs `accounts menu` with `run-shell -b -E`, so the binary's stderr
   and any exit but 0 reach the user, and an exit 2 also shows the stale message, from
   `@cockpit_tui_stale`.
@@ -3960,8 +3963,10 @@ unset, and no prompt on the popup's terminal. Git's own refusal (a dirty tree) i
 `✕` note, its first line, with the whole message in the preview until the next key;
 the picker stays. goto checks its path the same way before it acts: a path that `git
 worktree list` names, else `not a worktree of this repository`, and still a directory,
-else `is gone`. A line the binary prints on stdout is from one older than the plugin:
-the script acts on none, and refuses it with the stale-binary message (#1271).
+else `is gone`. A tree that can't be entered gets no new window, and the note is
+`<path> can't be entered` (#1796). A pane already in it is still selected. A line the
+binary prints on stdout is from one older than the plugin: the script acts on none, and
+refuses it with the stale-binary message (#1271).
 
 A branch name cannot contain a space, so the filter text `my branch` is refused with a
 note on `alt-↵`.
@@ -4254,7 +4259,7 @@ against `^[$][0-9]+$` by the caller, never a name) or `-`:
 | line | side files | caller does |
 |------|-----------|-------------|
 | `switch $N` | none | `switch-client` / `attach-session` |
-| `new-session -` | `.text`: the new name, already cleaned | create it in the pane's work folder, then switch |
+| `new-session -` | `.text`: the new name, already cleaned | create it in the pane's work folder, then switch; with that folder gone, or one that can't be entered, create none and say why (#1796) |
 | `kill-session $N` | `.expect`: the name that was shown | kill `$N` if its live name is still `.expect` |
 | `rename-session $N` | `.text`: the new name; `.expect`: the old name | rename `$N` if its live name is still `.expect` |
 
@@ -4611,12 +4616,20 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
   fails names why it is not made. Claude Code: `no session id saved`, then whether the
   conversation runs already, which needs only its id. Every pane: the folder it starts in,
-  `no folder saved` (for a conversation to resume `no folder its session started in`) and
-  `folder gone: <dir>`. A conversation to resume: `account unknown` (the hooks recorded none),
-  `account gone: <dir>` (the saved config dir, or `~/.claude` for an empty one) and `no
-  transcript of <id8> for <dir>` (`claude --resume` finds a session only under the folder it
-  started in), then its flags, as the next line says. ssh: `no ssh command saved`. Nothing else
-  takes its place.
+  `no folder saved` (for a conversation to resume `no folder its session started in`),
+  `folder gone: <dir>` (missing, or not a folder, after links are followed) and `folder can't
+  be entered: <dir>` (no permission to enter it, or to reach it through its parents, #1796).
+  Read permission is not needed. A conversation to resume: `account unknown` (the hooks
+  recorded none), `account gone: <dir>` (the saved config dir, or `~/.claude` for an empty one)
+  and `no transcript of <id8> for <dir>` (`claude --resume` finds a session only under the
+  folder it started in), then its flags, as "The flags of a conversation to resume" says. ssh:
+  `no ssh command saved`. Nothing else takes its place.
+- **What the folder check can't see** (#1796). The folder can still go away before tmux enters
+  it. tmux then starts the pane in another folder and reports no error. In tmux 3.8, when the
+  folder the tmux server was started in has been deleted, tmux ignores even a good folder, and
+  the new pane starts in the deleted one. #1796 measured this on 3.8. Restarting the tmux
+  server from a folder that is there clears it: it lasts until the server restarts (tmux pull
+  request 5658).
 - **The flags of a conversation to resume** (`check_flags`) are checked in this order:
   - A saved `args_fault` is the reason.
   - `its saved flags are not ones a save keeps`: the save's own parser, `layout::pass_again`,
@@ -4806,8 +4819,9 @@ The split starts in the target's `@cockpit_resume_dir`, the folder its session s
 ([Session identity](states-and-hooks.md#session-identity)).
 The pane's cwd and `@cockpit_dir` are not read for it. A pane with no
 `@cockpit_resume_dir` is refused: `✕ cockpit: not resumed: <label> has no folder its session
-started in`. One whose folder is gone: `✕ cockpit: not resumed: <label> has no directory to
-start in`.
+started in`. One whose folder is gone: `✕ cockpit: not resumed: <label>'s start folder is
+gone`. One whose folder can't be entered (`folder_fault` in `scripts/lib/fmt.sh`, #1796):
+`✕ cockpit: not resumed: <label>'s start folder can't be entered`.
 
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
 it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
