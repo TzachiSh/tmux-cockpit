@@ -4002,7 +4002,8 @@ its bound. The shell builds no label of its own.
 
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
 **`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the
-sessions that can receive one:
+sessions that can receive one. A send runs only as `scripts/cockpit-msg send`, which names
+cockpit-msg in the command it prints, and the board run as itself refuses one (#1751).
 [Messages between sessions](states-and-hooks.md#messages-between-sessions) holds their rules,
 the store and the exit codes.
 

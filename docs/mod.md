@@ -244,9 +244,9 @@ were read.
 - The description shows cockpit-msg's path raw, the plugin's folder and then
   `/../../scripts/cockpit-msg` between backticks, so a folder with a space or a
   quote in it reaches the model as a path it must quote itself. The board quotes
-  its own path by the rule of `shq` in `scripts/lib/fmt.sh`, and a copy of that
-  rule in the mod would be a third. What a model runs from such a path is not
-  tested.
+  the path a fetch line names, cockpit-msg's own (#1751), by the rule of `shq`
+  in `scripts/lib/fmt.sh`, and a copy of that rule in the mod would be a third.
+  What a model runs from such a path is not tested.
 - A registration that fails fails the start hook after it has queued the count's
   write and before it calls `next`. So the session starts without the tool, and
   its count starts at 0 (test "a session start whose tool registration fails
@@ -279,10 +279,11 @@ were read.
 - Otherwise `scripts/cockpit-msg send --session <sender> <to> <summary_file>
   <body_file>` runs, with a 10 s bound, the sender being this session's id as 32
   hex digits (test "a send below the limit gives cockpit-msg send, the sender,
-  the receiver and the two files"). cockpit-msg runs the board's `msg` with its
-  arguments as given once the board runs and meets `TUI_MIN`. A missing or older
-  board gets one line and exit 1, and `msg` does not run (the run.sh block
-  "scripts/cockpit-msg, the send tool's launcher, runs the board's msg at
+  the receiver and the two files"). cockpit-msg runs the board's `msg send` with
+  its own path as `--launcher`, then its arguments as given, once the board runs
+  and meets `TUI_MIN`. A missing or older board, or one whose `msg send` takes
+  no `--launcher`, gets one line and exit 1, and `msg` does not run (the run.sh
+  block "scripts/cockpit-msg, the send tool's launcher, runs the board's msg at
   TUI_MIN (#1583)").
 - When the board printed its three lines, the receiver gets one line through
   `$.session.send`, built from those lines and the sender's id: ``Message from
@@ -331,6 +332,21 @@ were read.
   sender's session ([Messages between
   sessions](states-and-hooks.md#messages-between-sessions)), and that run's
   first send, with Claude Code 2.1.332, went through.
+- Under Claude Code's `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, cockpit-msg's run gets
+  no `XDG_STATE_HOME`, and neither does the Bash tool that runs the receiver's
+  fetch line. The first real-session run of 2026-12-01 with Claude Code 2.1.332
+  measured both, and both still reached the tmux socket (#1751). cockpit-msg
+  takes the store's folder by `scrub_state` in `scripts/lib/hook.sh` before
+  the board runs, and `scrub_state` acts only when it sees that variable. The
+  second run that day, with this change (run script sha256 24b26270), measured
+  that it does in the Bash tool: a sender without the scrub and a receiver
+  under it kept one store
+  ([Messages between sessions](states-and-hooks.md#messages-between-sessions)).
+  Not measured in a real session: a sender under the scrub with a receiver
+  without it, and whether the variable reaches the send tool's
+  `$.process.run` child. The run.sh rows test both directions with a tmux stub
+  and on a private server, setting the variable themselves, and no CI test runs
+  a real session.
 
 ## How it runs
 

@@ -758,29 +758,34 @@ separator, so a directory ending in `;` is passed as `\;`.
 
 ## Messages between sessions
 
-`cockpit-tui msg send` passes a message from one agent session to another,
-`cockpit-tui msg read` prints it for the receiver, and `cockpit-tui msg who` lists the sessions
-that can receive one. No shared record holds its words (#1575, epic #1573). A session id here is
-the UUID in `@cockpit_session`, in the one form the hooks save (lower case,
-`board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every contract id is
-written. A pane whose value has another form publishes no session. The command
-runs in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a pane id, `%N`.
+`cockpit-tui msg send` passes a message from one agent session to another, `cockpit-tui msg read`
+prints it for the receiver, and `cockpit-tui msg who` lists the sessions that can receive one. Each
+runs through `scripts/cockpit-msg`, which sets the store's folder for send and read first (below),
+and a send names cockpit-msg in the command it prints (#1751). No shared record holds its words
+(#1575, epic #1573). A session id here is the UUID in `@cockpit_session`, in the one form the hooks
+save (lower case, `board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every
+contract id is written. A pane whose value has another form publishes no session. The command runs
+in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a pane id, `%N`.
 
-`cockpit-tui msg send --session <id> <to> <summary-file> <body-file>` sends from the pane
-`$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` must be a session
-that a pane of the same server publishes. The summary is one line of UTF-8, a final newline
+`cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>` sends from
+the pane `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` must be a
+session that a pane of the same server publishes. The summary is one line of UTF-8, a final newline
 allowed, not empty, at most 200 bytes, with no tab, control or bidi character, no line or paragraph
 separator (U+2028, U+2029) and no backtick: the notice a receiver is woken with keeps backticks for
 the command it names (#1583). The summary and the body must be regular files. Once the message is
 stored, the send prints three lines: the new `msg_id`, the summary as stored, and the command that
-prints the body for the receiver, `<path> msg read --session <to> <msg_id>`. `<path>` is the
-binary's own path as `/proc/self/exe` names it, every link resolved, written as one shell word by
-the rule of `shq` in scripts/lib/fmt.sh: in single quotes, each `'` and `\` outside them as `\'` and
-`\\`. A send refuses before it writes anything when it cannot name that path: when the path cannot
-be read, is not UTF-8, holds a character the summary may not hold, is not a file, or cannot be
-looked at, and then the line names the error. A board replaced while the send ran is that last
-case, since its old path names no file then, and a send after the replace goes through. The other
-refusals repeat until the path changes.
+prints the body for the receiver, `<path> read --session <to> <msg_id>`. `<path>` is the
+`--launcher` path, written as one shell word by the rule of `shq` in scripts/lib/fmt.sh: in single
+quotes, each `'` and `\` outside them as `\'` and `\\`. scripts/cockpit-msg hands its own path,
+every link resolved, so the receiver's read runs through it and takes the store's folder by its rule
+too (#1751). An argument and not a variable: a variable would reach every child of the board, and
+one left in a caller's environment would let the board run as itself print a command that skips
+cockpit-msg. A send refuses before it writes anything when it cannot name that path: when the path
+is not absolute, holds a character the summary may not hold, is not a file, or cannot be looked at,
+and then the line names the error. A send with no `--launcher` is the board run as itself, and it
+refuses with `send runs only through scripts/cockpit-msg, which names itself in the fetch line: run
+cockpit-msg send` (#1751). cockpit-msg refuses a board whose `msg send` takes no `--launcher`, one
+built before #1751, with one line and exit 1.
 
 `cockpit-tui msg read --session <id> <msg_id>` prints the body of message `<msg_id>` to `<id>`,
 which must be the session the pane `$TMUX_PANE` publishes. `<msg_id>` must be 16 to 64 lowercase
@@ -827,6 +832,30 @@ the body.
 The store is `tmux-cockpit` in the state folder: `$XDG_STATE_HOME/tmux-cockpit`, else
 `$HOME/.local/state/tmux-cockpit`. As in `store::xdg_dir` (#1508), a relative value is ignored,
 and with neither home an absolute path there is no store.
+
+scripts/cockpit-msg sets that folder for `send` and `read` before the board runs, by `scrub_state`
+in scripts/lib/hook.sh, the hooks' rule (#1622). With Claude Code's
+`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the folder is the tmux server's global `XDG_STATE_HOME`, or
+HOME's when the server has none. With it off, the caller's own stands. So a session under the scrub
+and one without it keep one store, as long as cockpit-msg sees the variable (#1751). With the scrub
+on and no server answering, cockpit-msg prints hook.sh's `SCRUB_NO_STATE` on stderr after
+`cockpit-msg: ` and exits 1, the code of a refusal, which the send tool reads as one, and the board
+does not run. `who` sets no folder, so it runs as it is. Measured on Claude Code 2.1.332 in two real
+runs on 2026-12-01 (#1751). In the first, before this change, with both sessions under the scrub,
+the scrub took `XDG_STATE_HOME` out of a mod's `$.process.run` child, which runs the send, and out
+of the Bash tool, which runs the fetch line. Both still reached the tmux socket, and the two
+sessions kept one store, under HOME's folder. In the second, with this change (run script sha256
+24b26270), a sender without the scrub stored its message in the server's state folder. A receiver
+under the scrub ran the fetch line in its Bash tool, read the message and left its read mark in that
+same folder, with nothing under HOME's. So the scrub variable reaches a Bash command, and
+`scrub_state` acts there. Not measured in a real session: a sender under the scrub with a receiver
+without it (C4 of #1751's probe, which a row covers), and whether the variable reaches the mod's
+`$.process.run` child. Before this change a run under the scrub and one without it kept two, as
+#1751's probe showed with the board run by hand. CI tests the rule with a tmux stub (block
+"scripts/cockpit-msg, the send tool's launcher, runs the board's msg at TUI_MIN (#1583)") and on a
+private server with a send and a read each way between a run under the scrub and one without it
+(block "cockpit-tui msg send between the sessions of a private server (#1575)"). The rows set the
+variable themselves, and no CI test runs a real session.
 
 - `refs/<msg_id>.txt` holds the summary line and `refs/<msg_id>.md` the body: refs, in the folder
   and the shape `contracts/README.md` names.
