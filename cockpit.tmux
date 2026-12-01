@@ -614,23 +614,26 @@ if [ -n "$lh_none" ] || [ -n "$lh_clients" ]; then
     tmux set-option -g @cockpit_restore_decided 1
 fi
 
-# The automatic saves on window and pane changes (#1691 task 6). Only the bump is the sweep's:
-# each event bumps @cockpit_layout_seq, no fork. The save waits 1 s in the server, and runs
-# `layout save --auto event` only when no later event bumped the seq since, so a burst makes one
-# save, of the layout it left. The delayed run-shell's command is expanded as the hook runs:
-# that puts in the seq it set, and ## keeps the rest for after the second. -b, so no client's
-# command waits on it. The last run-shell alone expands @cockpit_tui_cmd, the binary's path
-# shq'd, as the accounts menu's row does. A binary without --auto event would print its usage
-# and exit 2 in a client on every event, so then the load sets none of the five, and takes away
-# any an earlier load set.
+# The automatic saves on window and pane changes and on a new Claude session (#1691 task 6).
+# One bump serves them all, kept in @cockpit_layout_bump: the five [10] hooks run it with
+# `run-shell -C`, and so does agent-state session with a new session id. Only the bump is the
+# sweep's: it adds one to @cockpit_layout_seq, no fork. The save waits 1 s in the server, and
+# runs `layout save --auto event` only when no later bump moved the seq since, so a burst makes
+# one save, of the layout it left. tmux puts an option's value into a format as it is,
+# unexpanded, so the levels are the ones the bump had inline: the delayed run-shell's command is
+# expanded as the bump runs, which puts in the seq it set, and ## keeps the rest for after the
+# second. -b, so no client's command waits on it. The last run-shell alone expands
+# @cockpit_tui_cmd, the binary's path shq'd, as the accounts menu's row does. A binary without
+# --auto event would print its usage and exit 2 in a client on every event, so then the load
+# unsets the option, and the hooks' `run-shell -C ''` runs nothing.
 ls_if="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
 'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto event\\\"'"
-ls_hook="set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
+ls_bump="set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
 run-shell -b -d 1 -C \"$ls_if\""
-tui_usage_has layout '--auto event' || ls_hook=
+if tui_usage_has layout '--auto event'; then tmux set-option -g @cockpit_layout_bump "$ls_bump"
+else tmux set-option -gu @cockpit_layout_bump; fi
 for h in window-linked window-unlinked after-split-window pane-exited after-kill-pane; do
-    if [ -n "$ls_hook" ]; then tmux set-hook -g "${h}[10]" "$ls_hook"
-    else tmux set-hook -gu "${h}[10]"; fi
+    tmux set-hook -g "${h}[10]" "run-shell -C '#{@cockpit_layout_bump}'"
 done
 
 # Taps act on release: a menu opened on the press is closed by its own release.

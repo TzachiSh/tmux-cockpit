@@ -7952,16 +7952,17 @@ unset -f pre_load pre_hint pre_hook pre_dec pre_log pre_attach
 unset PRED PREL PREO pre_line pre_want
 fi
 
-echo "== layout save --auto: a window or pane change saves once, a second after the last of a burst (#1691 task 6) =="
+echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
 # cockpit.tmux's [10] hooks on window-linked, window-unlinked, after-split-window, pane-exited and
-# after-kill-pane bump @cockpit_layout_seq, and a second later run `layout save --auto event` when
-# no later event bumped it again. This tree's binary runs behind a wrapper that logs each call,
+# after-kill-pane, and agent-state session with a new session id, run @cockpit_layout_bump: it
+# bumps @cockpit_layout_seq, and a second later runs `layout save --auto event` when no later
+# event bumped it again. This tree's binary runs behind a wrapper that logs each call,
 # in a folder whose name holds a blank and a ': the hooks' path must keep it one word. The saves
 # go to the block's own XDG_STATE_HOME. With no save from before the start, the load decides
 # the restore at once.
 if need_tmux "layout save --auto"; then :; else
 ASD=$(mktmpd); ASS="cockpit-as-$$"; SOCKS="$SOCKS $ASS"
-ASB="$ASD/b 'q'"; mkdir -p "$ASB" "$ASD/w"
+ASB="$ASD/b 'q'"; mkdir -p "$ASB" "$ASD/w" "$ASD/h"
 cat > "$ASB/cockpit-tui" <<STUB
 #!/bin/sh
 printf '%s\n' "\$*" >> $(tq "$ASD/log")
@@ -7979,10 +7980,19 @@ as_tm() { "$TMUX_REAL" -L "$ASS" "$@"; }
 as_saves() { XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | grep -c .; }
 as_runs() { grep -c '^layout save --auto event$' "$ASD/log"; }
 as_last() { as_tm show -gqv @cockpit_layout_last | cut -f2-; }   # the record's trigger and outcome
-as_hooks() {                  # the five events whose [10] hook runs the save
+as_hooks() {                  # the five events whose [10] hook is the bump's run, and only that
     { as_tm show-hooks -g; as_tm show-hooks -gw; } 2>/dev/null |
-        grep -E '^(window-linked|window-unlinked|after-split-window|pane-exited|after-kill-pane)\[10\] .*layout save --auto event' |
+        grep -E '^(window-linked|window-unlinked|after-split-window|pane-exited|after-kill-pane)\[10\] run-shell -C "#\{@cockpit_layout_bump\}"$' |
         cut -d'[' -f1 | sort | tr '\n' ' '
+}
+as_bump() { as_tm show -gqv @cockpit_layout_bump; }
+as_seq() { as_tm show -gqv @cockpit_layout_seq; }
+as_u1=11111111-2222-4333-8444-555555555555; as_u2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+as_sess() {                   # <session id> <event> [key:value]: one hook payload through agent-state session
+    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"%s"%s}\n' \
+        "$1" "$ASD/w" "$2" "${3:+,$3}" |
+        env -u CLAUDE_CONFIG_DIR HOME="$ASD/h" TMUX="$SOCKDIR/$ASS,0,0" \
+            "$DIR/scripts/agent-state" session "$as_pane" 2>&1
 }
 as_settle() {                 # <tmux command...>: the command, and the save run its change makes
     : > "$ASD/log"
@@ -7997,13 +8007,17 @@ as_event() {                  # <row> <tmux command...>: the command's change ma
 }
 # %N, not %3N: uutils date drops the leading zeros of %3N (1.0456 s prints as 1456, #1857).
 as_ms() { echo $(( $(date "$@" +%s%N) / 1000000 )); }    # [date's options]: the time in ms
+as_gap() {                    # <save>: 1 when it came a second or more after as_t0, else the gap
+    local ms=$(( ${1%%-*} - as_t0 ))
+    if [ "$ms" -ge 1000 ]; then echo 1; else echo "as_save - as_t0 is $ms ms"; fi
+}
 is "a time in the first 100 ms of a second is read right" "1045" "$(as_ms -d @1.0456)"
 XDG_STATE_HOME="$ASD/state" COCKPIT_TUI_BIN="$ASB/cockpit-tui" COCKPIT_NO_AUTOSTART=1 \
     fresh_server -L "$ASS" -f /dev/null -- -d -s t -x 120 -y 30 -c "$ASD/w" 'exec sleep 300'
 as_tm run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
-is "the load sets the five events' [10] hooks to the save, and the restore is decided" \
-   "after-kill-pane after-split-window pane-exited window-linked window-unlinked |1" \
-   "$(as_hooks)|$(as_tm show -gqv @cockpit_restore_decided)"
+is "the load sets the five events' [10] hooks to run @cockpit_layout_bump, the bump to the save, and the restore is decided" \
+   "after-kill-pane after-split-window pane-exited window-linked window-unlinked |1|1" \
+   "$(as_hooks)|$(as_bump | grep -c 'exec ##{@cockpit_tui_cmd} layout save --auto event')|$(as_tm show -gqv @cockpit_restore_decided)"
 : > "$ASD/log"
 as_t0=$(as_ms)
 as_tm split-window -t t -c "$ASD/w" 'exec sleep 300'
@@ -8013,9 +8027,7 @@ as_save=$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | cut -f1)
 is "a split makes one save, by the event trigger, and its record says so" \
    "1|1|event|event	saved $as_save" \
    "$(as_saves)|$(as_runs)|$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | cut -f2)|$(as_last)"
-as_gap=$(( ${as_save%%-*} - as_t0 )); as_said=1
-[ "$as_gap" -ge 1000 ] || as_said="as_save - as_t0 is $as_gap ms"
-is "the save comes a second or more after the split" "1" "$as_said"
+is "the save comes a second or more after the split" "1" "$(as_gap "$as_save")"
 is "and the split's own command does not wait for it" "1" "$(( as_t1 - as_t0 < 1000 ))"
 as_w=$(as_settle new-window -d -P -F '#{window_id}' -t t: -c "$ASD/w" 'exec sleep 300')
 as_event "a window killed saves (window-unlinked)" kill-window -t "$as_w"
@@ -8032,6 +8044,29 @@ until_out 1 as_runs
 sleep 1
 is "30 new windows in one burst: one save run and one save more, which saved" \
    "1|$((as_n + 1))|event	saved" "$(as_runs)|$(as_saves)|$(as_last | cut -d' ' -f1)"
+# A new Claude session: agent-state session with an id the pane has not saved runs the same
+# bump. The pane's role, which the save keeps and whose set fires no hook, gives that save
+# something new to write.
+as_pane=$(as_tm display -p -t t:0.0 '#{pane_id}')
+as_tm set-option -p -t "$as_pane" @cockpit_role s1
+: > "$ASD/log"; as_n=$(as_saves); as_s=$(as_seq); as_t0=$(as_ms)
+as_out=$(as_sess "$as_u1" SessionStart; echo "rc=$?")
+until_out 1 as_runs
+until_out "$((as_n + 1))" as_saves
+as_save=$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | head -1 | cut -f1)
+is "a new session id (agent-state session): the id saved, one bump, one save run, by the event trigger" \
+   "rc=0|$as_u1|$((as_s + 1))|1|$((as_n + 1))|event	saved $as_save" \
+   "$as_out|$(as_tm show -pqv -t "$as_pane" @cockpit_session)|$(as_seq)|$(as_runs)|$(as_saves)|$(as_last)"
+is "the session's save comes a second or more after its hook" "1" "$(as_gap "$as_save")"
+# The same id again, as a prompt and as a cd to another folder: no new session, so no bump.
+mkdir -p "$ASD/w2"
+: > "$ASD/log"; as_s=$(as_seq)
+as_out=$(as_sess "$as_u1" UserPromptSubmit; echo "rc=$?")
+as_out2=$(as_sess "$as_u1" CwdChanged "\"new_cwd\":\"$ASD/w2\""; echo "rc=$?")
+sleep 1.5
+is "the same id again, a prompt and a cd: the cd's folder written, no bump, no save run" \
+   "rc=0|rc=0|$ASD/w2|$as_s|0" \
+   "$as_out|$as_out2|$(as_tm show -pqv -t "$as_pane" @cockpit_dir)|$(as_seq)|$(as_runs)"
 as_tm set-option -gu @cockpit_restore_decided
 : > "$ASD/log"; as_n=$(as_saves)
 as_tm split-window -t t:0 -c "$ASD/w" 'exec sleep 300'
@@ -8040,10 +8075,17 @@ until_out '*skipped*' as_last
 is "before the restore is decided, a change makes no save, and the record says it skipped" \
    "$as_n|event	skipped: the restore is not decided yet" "$(as_saves)|$(as_last)"
 as_tm run-shell "COCKPIT_TUI_BIN=$(tq "$ASD/old") $(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
-is "a load with a cockpit-tui without --auto takes the five hooks away" "" "$(as_hooks)"
+is "a load with a cockpit-tui without --auto unsets @cockpit_layout_bump, and the five hooks stay" \
+   "|after-kill-pane after-split-window pane-exited window-linked window-unlinked " \
+   "$(as_bump)|$(as_hooks)"
+as_s=$(as_seq)
+as_tm split-window -t t:0 -c "$ASD/w" 'exec sleep 300'
+as_out=$(as_sess "$as_u2" SessionStart; echo "rc=$?")
+is "with no bump, a split and a new session id bump nothing, and the id is still saved" \
+   "rc=0|$as_u2|$as_s" "$as_out|$(as_tm show -pqv -t "$as_pane" @cockpit_session)|$(as_seq)"
 as_tm kill-server >/dev/null 2>&1
-unset -f as_tm as_saves as_runs as_last as_hooks as_event as_settle as_ms
-unset ASD ASS ASB as_t0 as_t1 as_save as_gap as_said as_w as_p as_n as_burst
+unset -f as_tm as_saves as_runs as_last as_hooks as_event as_settle as_bump as_seq as_sess as_ms as_gap
+unset ASD ASS ASB as_t0 as_t1 as_save as_w as_p as_n as_burst as_u1 as_u2 as_pane as_s as_out as_out2
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="
