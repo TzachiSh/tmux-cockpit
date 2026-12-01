@@ -1,7 +1,7 @@
 //! The colour roles and the glyph tier, read once at startup. tmux downgrades
 //! colour per attached client, so there is no 16 tier and no terminal query:
 //! in a popup tmux answers neither OSC 11 nor DSR 996 (#240).
-use crate::data::{State, tmux};
+use crate::data::{State, log, tmux_said};
 use ratatui::style::Color;
 use ratatui::symbols::border;
 use unicode_width::UnicodeWidthStr;
@@ -81,11 +81,16 @@ impl Theme {
         // client (the one whose key or click opened the popup). 3.8 prints it
         // empty with no client; were it ever to fail, the roles are read again
         // without it, so only the light set is lost (dark), never the roles.
+        // When that read fails too, every role takes its shipped colour, and
+        // the log says so once (#1854).
         let roles = ["show-options", "-g", ";", "show-options", "-s", "theme"];
         let client = [";", "display-message", "-p", "client_theme=#{client_theme}"];
-        let opts = tmux(&[&roles[..], &client[..]].concat())
-            .or_else(|| tmux(&roles))
-            .unwrap_or_default();
+        let opts = tmux_said(&[&roles[..], &client[..]].concat())
+            .or_else(|_| tmux_said(&roles))
+            .unwrap_or_else(|said| {
+                log(&format!("tmux gave no theme options: {said}; the shipped colours are in use"));
+                String::new()
+            });
         let light = light_set(&opts);
         let mut c = [Color::Reset; 12];
         for (i, (opt, dark, lite)) in ROLES.iter().enumerate() {
