@@ -1009,8 +1009,9 @@ fn pinned_line(w: &dyn World) -> Result<String, String> {
 }
 
 /// `layout last`: the last save's record ([`LAST`]) as one line, `<age> ago (<trigger>):
-/// <outcome>`. Nothing while no save on this server recorded one. A value of another shape is
-/// refused by its words, never read in part.
+/// <outcome>`. Nothing while no save on this server recorded one. The option can be set by hand,
+/// so the trigger and the outcome are [`restore::escaped`]. A value of another shape is refused by
+/// its words, never read in part.
 fn last(w: &dyn World) -> Result<String, String> {
     let said = w.tmux(&["display-message", "-p", &format!("#{{{LAST}}}")]).map_err(down)?;
     let value = said.strip_suffix('\n').unwrap_or(&said);
@@ -1026,6 +1027,7 @@ fn last(w: &dyn World) -> Result<String, String> {
         _ => return Err(not_a_record(value)),
     };
     let age = age((now_ms(w)? / 1000).saturating_sub(secs));
+    let (trigger, outcome) = (restore::escaped(trigger), restore::escaped(outcome));
     Ok(format!("{age} ago ({trigger}): {outcome}\n"))
 }
 
@@ -1546,7 +1548,7 @@ mod tests {
         w.tick(7200);
         assert_eq!(go(&w, &["last"]).unwrap(), "2h ago (manual): failed: tmux has no pane to save\n");
         *w.last.borrow_mut() = "1795958660\tevent\tsaved a\tb".into();
-        assert_eq!(go(&w, &["last"]).unwrap(), "0s ago (event): saved a\tb\n");
+        assert_eq!(go(&w, &["last"]).unwrap(), "0s ago (event): saved a\\tb\n");
         for bad in [
             "soon\tmanual\tsaved a",
             "+5\tmanual\tsaved a",
@@ -1560,6 +1562,25 @@ mod tests {
         }
         *w.server.borrow_mut() = None;
         assert_eq!(go(&w, &["last"]), Err(Fail::Refused("no tmux server running".into())));
+    }
+
+    /// #1859: a record set by hand stays on one line with no control character: its trigger and
+    /// its outcome are each escaped.
+    #[test]
+    fn last_escapes_a_records_trigger_and_outcome() {
+        let t = Tmp::new("lastraw");
+        let w = Fake::new(&t.0);
+        let rows = [
+            (
+                "1795951160\tevent\tsaved a\n\u{1b}[31m\u{202e}\u{2028}b",
+                r"0s ago (event): saved a\n\u{1b}[31m\u{202e}\u{2028}b",
+            ),
+            ("1795951160\te\n\u{1b}v\tsaved a", r"0s ago (e\n\u{1b}v): saved a"),
+        ];
+        for (record, line) in rows {
+            *w.last.borrow_mut() = record.into();
+            assert_eq!(go(&w, &["last"]).unwrap(), format!("{line}\n"));
+        }
     }
 
     /// The account a restore needs: the dir, `""` for the default dir, and `null`, never the

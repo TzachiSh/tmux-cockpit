@@ -6346,6 +6346,12 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a recorded failure with an escaped newline is one warn layout-save row" "1|1" \
        "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -cF "(manual): failed: @cockpit_layout_keep is 'x\\ny': a whole number tm --save")"
+    # A record set by hand can hold a newline itself, which `layout last` escapes (#1859).
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last $'1700000000\tmanual\tfailed: x\ny'
+    dcout=$(dc "$DCP")
+    is "a hand-set record with a newline is one warn layout-save row, the newline escaped" "1|1" \
+       "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +[0-9]+d ago \(manual\): failed: x\\ny +tm --save shows why$')"
     # An automatic save that skipped is ok, with its line, the owner's ruling: even on a server
     # whose refused layout pinned leaves the restore undecided past its first client.
     "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last $'1700000000\tevent\tskipped: the restore is not decided yet'
