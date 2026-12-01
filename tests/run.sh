@@ -950,7 +950,7 @@ polls_on() {                  # <socket name> <proc dir>... -> the count
 bs_box() {                    # <dir>
     local c
     mkdir -p "$1/bin" "$1/h/.tmux/plugins" && : > "$1/calls" || return 1
-    for c in tpm tmux-sensible tmux-yank tmux-resurrect tmux-continuum; do
+    for c in tpm tmux-sensible tmux-yank; do
         mkdir -p "$1/h/.tmux/plugins/$c/.git"
     done
     printf '# mine\nrun-shell %s/cockpit.tmux\n' "$DIR" > "$1/h/.tmux.conf"
@@ -6331,8 +6331,10 @@ else
     is "and the whole run exits 0"          "0" "$dcrc"
 fi
 # A server with continuum's restore on: the row warns by that name. With it off and a
-# @resurrect-* option, tmux-resurrect is loaded; with neither the row is ok (#1691).
+# @resurrect-* option, tmux-resurrect is loaded; with neither the row is ok (#1691). Both
+# warnings' fix drops the two plugins, as cockpit saves and restores the layout itself.
 DCSP="$DC/tmuxtmp/tmux-$(id -u)/$SUITE_SOCK"; SOCKP="$SOCKP$DCSP"$'\n'
+dcfix='remove the tmux-resurrect and tmux-continuum @plugin lines and their options from tmux.conf: cockpit saves and restores the layout itself'
 if sock_long "$DC/tmuxtmp"; then
     skip_ "the resurrect rows on a server (TMPDIR too long for the socket path)"
 elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-session -d -s dc \
@@ -6343,11 +6345,15 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "continuum's restore on warns, by that name" "1|1" \
        "$(dcrow "$dcout" "warn resurrect")|$(printf '%s\n' "$dcout" |
           grep -cE '\] resurrect +@continuum-restore on ')"
+    is "and its fix removes both plugins from tmux.conf" "$dcfix" \
+       "$(printf '%s\n' "$dcout" | sed -n 's/^\[ warn \] resurrect  *@continuum-restore on  *//p')"
     "$TMUX_REAL" -S "$DCSP" set -g @continuum-restore off
     dcout=$(dc "$DCP")
     is "with it off, a @resurrect-* option warns that tmux-resurrect is loaded" "1|1" \
        "$(dcrow "$dcout" "warn resurrect")|$(printf '%s\n' "$dcout" |
           grep -cE '\] resurrect +tmux-resurrect loaded ')"
+    is "and its fix removes both plugins from tmux.conf too" "$dcfix" \
+       "$(printf '%s\n' "$dcout" | sed -n 's/^\[ warn \] resurrect  *tmux-resurrect loaded  *//p')"
     "$TMUX_REAL" -S "$DCSP" set -gu @resurrect-dir
     dcout=$(dc "$DCP")
     is "with neither the row is ok" "1" "$(dcrow "$dcout" "ok resurrect")"
@@ -6622,7 +6628,7 @@ mkdir -p "$BH/.tmux/plugins" "$BB" "$BB2" "$BSH" "$BS/tmuxtmp"
 # Every plugin already cloned, every package already present, no ~/.claude and
 # no claude on PATH: the packages, plugins and hooks steps all do nothing, so
 # what runs is the step under test.
-for d in tpm tmux-sensible tmux-yank tmux-resurrect tmux-continuum tmux; do
+for d in tpm tmux-sensible tmux-yank tmux; do
     mkdir -p "$BH/.tmux/plugins/$d/.git"
 done
 printf '#!/bin/sh\ntouch "%s"\nexit 99\n' "$BS/SUDO_RAN" > "$BSH/sudo"
@@ -6711,7 +6717,7 @@ bssaid "and says the backup was kept" "(existing backup kept, not overwritten)" 
 mkdir -p "$BH/.config/tmux"; printf '# xdg\n' > "$BH/.config/tmux/tmux.conf"
 # An XDG tmux.conf moves tpm's plugin folder there, and bootstrap.sh's with it (#1310): the
 # plugins are faked there too, so the run clones nothing.
-for d in tpm tmux-sensible tmux-yank tmux-resurrect tmux-continuum; do
+for d in tpm tmux-sensible tmux-yank; do
     mkdir -p "$BH/.config/tmux/plugins/$d/.git"
 done
 bsout=$(bs)
@@ -6788,7 +6794,7 @@ for eo_d in "$EOC" "$EP1" "$EP2"; do eo_repo "$eo_d"; done
 cp "$DIR/install.sh" "$DIR/bootstrap.sh" "$EOC/"
 for eo_d in scripts bin examples; do ln -s "$DIR/$eo_d" "$EOC/$eo_d"; done
 # tpm's plugins as the bootstrap block fakes them, so no step clones.
-for eo_d in tpm tmux-sensible tmux-yank tmux-resurrect tmux-continuum; do
+for eo_d in tpm tmux-sensible tmux-yank; do
     mkdir -p "$EH/.tmux/plugins/$eo_d/.git"
 done
 ( . "$DIR/scripts/lib/confline.sh" && cockpit_conf_line "$EOC" ) > "$EH/.tmux.conf"
@@ -6916,7 +6922,7 @@ for cl_n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do SOCKS="$SOCKS cockpit-cl-$$-$cl
 cl_box() {                    # <n> <folder name> -- a copy of the plugin and a home for it
     local p="$CL/p/$2" h="$CL/h$1" d
     mkdir -p "$p" "$h/bin" "$h/.tmux/plugins"
-    for d in tpm tmux-sensible tmux-yank tmux-resurrect tmux-continuum tmux; do
+    for d in tpm tmux-sensible tmux-yank tmux; do
         mkdir -p "$h/.tmux/plugins/$d/.git"
     done
     cp "$DIR/bootstrap.sh" "$DIR/install.sh" "$DIR/cockpit.tmux" "$p/"
@@ -7315,7 +7321,7 @@ cl_box 15 tpmy; cl_x="$CL/h15/.config/tmux"; mkdir -p "$cl_x/plugins"
 cl_t="$cl_x/plugins/tmux-cockpit"; mv "$CL/p/tpmy" "$cl_t"; printf '# xdg\n' > "$cl_x/tmux.conf"
 cp "$CL/conf13" "$CL/h15/.tmux.conf"; cp "$cl_x/tmux.conf" "$CL/xdg15"
 # bootstrap.sh clones into tpm's folder, the XDG one here (#1310): its plugins are faked there.
-for cl_d in tpm tmux-sensible tmux-yank tmux-resurrect tmux-continuum; do
+for cl_d in tpm tmux-sensible tmux-yank; do
     mkdir -p "$cl_x/plugins/$cl_d/.git"
 done
 cl_out=$( cd "$CL/wd" && cl_env 15 "$cl_t/bootstrap.sh" --yes )
@@ -7481,8 +7487,9 @@ echo "== bootstrap.sh clones into the folder tpm uses, by tpm's own rule (#1310)
 # tpm (99469c4a) installs into the XDG tmux folder's plugins when an XDG tmux.conf is there,
 # else ~/.tmux/plugins. bootstrap.sh took ${XDG_CONFIG_HOME:-$HOME}/.tmux/plugins, or
 # ~/.tmux/plugins whenever that existed, and tpm then installed a second copy in its own.
-# One row per case of #1310's table, three for a run line of tpm (#1323), and one for the
-# config step with XDG_CONFIG_HOME on another folder (#1444). A git stub logs
+# One row per case of #1310's table, three for a run line of tpm (#1323), one for the
+# config step with XDG_CONFIG_HOME on another folder (#1444), and one for which plugins it
+# clones (#1691). A git stub logs
 # each clone's target and makes it, so nothing reaches the network. Any other git call runs
 # the real git, by its full path.
 if ! command -v git >/dev/null 2>&1; then skip_ "bootstrap.sh's clone folder (no git)"; else
@@ -7528,16 +7535,16 @@ for tp_r in "1 set none n h1/.tmux/plugins" "2 set x n x2/tmux/plugins" \
     tp_g=''; [ "$tp_n" != 5 ] || tp_g=' (a guard: master agreed)'
     tp_case "$tp_n" "$tp_x" "$tp_c" "$tp_p"
     is "#1310 case $tp_n (XDG_CONFIG_HOME $tp_x, tmux.conf: $tp_c, ~/.tmux/plugins: $tp_p): $(:
-       )5 clones, all in tpm's folder, none online$tp_g" "5|$TP/$tp_want |0" "$(tp_got)"
+       )3 clones, all in tpm's folder, none online$tp_g" "3|$TP/$tp_want |0" "$(tp_got)"
 done
 # tpm itself goes where a run line of tpm runs it (#1323): tpm's README runs
 # ~/.tmux/plugins/tpm/tpm from an XDG config too. Each case has that line alone in
 # ~/.config/tmux/tmux.conf, so tpm's plugin folder is ~/.config/tmux/plugins. A distro's tpm
 # is not cloned. Case 8 runs tpm from that folder, where master cloned it too: a guard.
 # <case>|<clones>|<the folders they go into>|<the run line>
-for tp_r in "6|5|h6/.config/tmux/plugins h6/.tmux/plugins|run '~/.tmux/plugins/tpm/tpm'" \
-            "7|4|h7/.config/tmux/plugins|run '/usr/share/tmux-plugin-manager/tpm'" \
-            "8|5|h8/.config/tmux/plugins|run '~/.config/tmux/plugins/tpm/tpm'"; do
+for tp_r in "6|3|h6/.config/tmux/plugins h6/.tmux/plugins|run '~/.tmux/plugins/tpm/tpm'" \
+            "7|2|h7/.config/tmux/plugins|run '/usr/share/tmux-plugin-manager/tpm'" \
+            "8|3|h8/.config/tmux/plugins|run '~/.config/tmux/plugins/tpm/tpm'"; do
     IFS='|' read -r tp_n tp_k tp_w tp_l <<< "$tp_r"
     tp_g=''; [ "$tp_n" != 8 ] || tp_g=' (a guard: master agreed)'
     tp_case "$tp_n" unset config n "$tp_l"
@@ -7552,6 +7559,12 @@ mkdir -p "$TP/h9"; printf '# mine\n' > "$TP/h9/.tmux.conf"
 tp_case 9 set config n "$( . "$DIR/scripts/lib/confline.sh" && cockpit_conf_line "$DIR" )"
 is "#1444: bootstrap.sh adds no line to ~/.tmux.conf when ~/.config/tmux/tmux.conf loads $(:
    )the plugin and XDG_CONFIG_HOME names another folder" "# mine" "$(cat "$TP/h9/.tmux.conf")"
+# Cockpit saves and restores the layout itself, so bootstrap.sh no longer clones tmux-resurrect
+# or tmux-continuum (#1691). <the clones' folder names, sorted>
+tp_case 10 set none n
+is "#1691: bootstrap.sh clones tpm, tmux-sensible and tmux-yank, and neither tmux-resurrect $(:
+   )nor tmux-continuum" "tmux-sensible tmux-yank tpm " \
+   "$(sed 's|.*/||' "$TP/git.log" | LC_ALL=C sort | tr '\n' ' ')"
 unset -f tp_case tp_got
 rm -rf "$TP"
 fi
@@ -22018,6 +22031,18 @@ echo "== full.tmux.conf hardcodes no plugin path (#103) =="
 is "full.tmux.conf hardcodes no ~/.local/bin path" "0" \
    "$(grep -c '~/.local/bin' "$DIR/examples/full.tmux.conf")"
 
+echo "== full.tmux.conf loads neither tmux-resurrect nor tmux-continuum: cockpit saves the layout itself (#1691) =="
+# The example loaded both with continuum's restore on, which restored resurrect's save as a
+# server started, before tm's offer or tm -r could restore cockpit's own. Pure file checks.
+# The @plugin lines are read with tpm's own awk (tpm_plugins_list_helper), which installs and
+# loads each plugin it prints.
+is "full.tmux.conf's @plugin lines name tpm, tmux-sensible and tmux-yank, as tpm reads them" \
+   "tmux-plugins/tpm tmux-plugins/tmux-sensible tmux-plugins/tmux-yank " \
+   "$(awk '/^[ \t]*set(-option)? +-g +@plugin/ { gsub(/'\''/,""); gsub(/"/,""); print $4 }' \
+      "$DIR/examples/full.tmux.conf" | tr '\n' ' ')"
+is "and it sets no @resurrect-* or @continuum-* option" "0" \
+   "$(grep -cE '^[^#]*@(resurrect|continuum)-' "$DIR/examples/full.tmux.conf")"
+
 
 # --- tm without a terminal, and no fzf notice --------------------------------
 echo "== tm without a terminal lists and asks; cockpit.tmux says nothing about fzf =="
@@ -25788,7 +25813,7 @@ RVH="$RV/home"; RVB="$RV/bin"; RVREL="$RV/r el"
 RVD="$RVREL/umputun/revdiff/releases/download/v1.13.0"
 mkdir -p "$RVH/.tmux/plugins" "$RVB" "$RV/new" "$RV/old" "$RV/unk" "$RV/none" "$RV/tmuxtmp" \
     "$RVD" "$RV/pack"
-for d in tpm tmux-sensible tmux-yank tmux-resurrect tmux-continuum tmux; do
+for d in tpm tmux-sensible tmux-yank tmux; do
     mkdir -p "$RVH/.tmux/plugins/$d/.git"
 done
 rvshim() { printf '#!/bin/sh\necho "%s"\n' "$2" > "$3/$1"; chmod +x "$3/$1"; }

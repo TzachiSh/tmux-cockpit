@@ -94,11 +94,13 @@ A restore that named no session says so with a `✕`, and `tm` exits with the re
 every pane to restore failed), or 1 when that was 0. A refused restore exits 1 with the binary's
 line.
 
-While the server has `@continuum-restore on`, `tm -r` says so first: continuum restores
-tmux-resurrect's save as a server starts, and the restore then finds those windows already
-there. `@continuum-restore off` stops it. While tmux-resurrect is loaded without that (it sets
-some `@resurrect-*` options on itself), `tm -r` says that its own restore would make these
-windows a second time. `install.sh --check` has the same as its `resurrect` row.
+For a tmux.conf that still loads tmux-resurrect or tmux-continuum, `tm -r` warns first. While
+the server has `@continuum-restore on`, it says so: continuum restores tmux-resurrect's save as
+a server starts, and the restore then finds those windows already there.
+`@continuum-restore off` stops it. While tmux-resurrect is loaded without that (it sets some
+`@resurrect-*` options on itself), `tm -r` says that its own restore would make these windows a
+second time. `install.sh --check` warns of the same on its `resurrect` row, whose fix removes
+both plugins from tmux.conf: cockpit saves and restores the layout itself (#1691).
 
 With no tmux server, `tm` starts one with a placeholder session, `_restore<pid>`, and removes it
 once the restore is done, or when `tm` ends first. That start sets the server's environment,

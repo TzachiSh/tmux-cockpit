@@ -448,12 +448,12 @@ set*\ @catppuccin_window_current_text\ *)
 
     # Continuum restores resurrect's save as a server starts, before `tm -r` can restore
     # cockpit's own, which then finds those windows already there. Resurrect's own restore would
-    # make the same windows (#1691).
+    # make the same windows. Cockpit saves and restores the layout itself, so the fix for both
+    # drops the two plugins (#1691).
+    rfix='remove the tmux-resurrect and tmux-continuum @plugin lines and their options from tmux.conf: cockpit saves and restores the layout itself'
     if ! rstate=$(resurrect_state); then row skip resurrect 'no tmux server'
-    elif [ "$rstate" = continuum ]; then
-        row warn resurrect '@continuum-restore on' 'set -g @continuum-restore off: it restores before tm -r can'
-    elif [ "$rstate" = resurrect ]; then
-        row warn resurrect 'tmux-resurrect loaded' 'restore a layout with tm -r or with tmux-resurrect, not both'
+    elif [ "$rstate" = continuum ]; then row warn resurrect '@continuum-restore on' "$rfix"
+    elif [ "$rstate" = resurrect ]; then row warn resurrect 'tmux-resurrect loaded' "$rfix"
     else row ok resurrect 'not loaded'
     fi
 
