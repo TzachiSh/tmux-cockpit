@@ -2,7 +2,7 @@
 // the one rule for a pane that runs Claude Code (#1359)
 pub mod agentid;
 pub mod agents;
-// the owner's accounts, @cockpit_accounts (#1601)
+// the owner's accounts, their config folders (#1601, #1814)
 pub(crate) mod accounts;
 pub mod fleet;
 // the board's transcript fold (#492)
@@ -327,10 +327,11 @@ pub struct Pane {
     /// (field 21), as the fetch saw it; `None` when the pane has none, it is not the shim's
     /// shape, or no window of it is still open
     pub allow: Option<Allowance>,
-    /// #1601: the name of the account in `@cockpit_accounts` whose dir the pane's claude uses,
+    /// #1601: the name of the account (#1814, its config folder) whose dir the pane's claude uses,
     /// from the hooks' `@cockpit_cfg` (field 22); `?` when they could not record that dir:
-    /// Claude Code's env scrub hid it, or it holds a control character (field 23). `None` with no
-    /// account listed, none with that dir, or no hook state on the pane. Set by the fetch only
+    /// Claude Code's env scrub hid it, or it holds a control character (field 23). `None` with
+    /// one account or none, as there is no other to tell it from, none with that dir, or no hook
+    /// state on the pane. Set by the fetch only
     pub account: Option<String>,
 }
 
@@ -1337,6 +1338,8 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
     let mut sessions = std::collections::BTreeSet::new();
     let mut procs_t = None;
     let (mut ps, mut dirs) = (vec![], vec![]);
+    // read at each fetch, so a folder made while the board runs is named at the next (#1814)
+    let accounts = accounts::listed();
     for l in out.lines() {
         let f: Vec<&str> = l.split(SEP).collect();
         // tmux prints every field of FIELDS, so a row short of one is not this format (#1374)
@@ -1356,7 +1359,7 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
         (p.pinned, p.delivered) = spool_counts(&p.spool);
         p.subs_n = f[14].parse().unwrap_or(0);
         p.topic = topic_of(f[17]);
-        p.account = account_of(&f);
+        p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[21]);
         if let Some(d) = subagents::dir_of(f[15], &p.sess, &p.path) {
             p.subs = subagents::read(&d, sessions::now());
@@ -1457,14 +1460,14 @@ fn row_options(f: &[&str]) -> Candidates {
     Candidates::from_options(f[13], f[19])
 }
 
-/// #1601: the pane's account off a FIELDS row's @cockpit_cfg (22) and @cockpit_cfg_unseen (23);
-/// none for a pane the hooks never marked, @panestate (4) unset, as it has no record of its dir.
-/// The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
-fn account_of(f: &[&str]) -> Option<String> {
+/// #1601: the pane's account in `listed` off a FIELDS row's @cockpit_cfg (22) and
+/// @cockpit_cfg_unseen (23); none for a pane the hooks never marked, @panestate (4) unset, as it
+/// has no record of its dir. The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
+fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     if unsentinel(f[4]).is_empty() {
         None
     } else {
-        accounts::name_of(f[22], cfg_unseen(f))
+        accounts::name_of(listed, f[22], cfg_unseen(f))
     }
 }
 
@@ -1788,12 +1791,13 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
     Some((p, f.iter().map(|s| s.to_string()).collect()))
 }
 
-/// #1603: one pane's account by its id, by the fetch's rule ([`account_of`]) off [`one_row`]'s
-/// read, for the hook that keeps each account's newest reading. `None` for a pane that is not
-/// there or not an agent's, or one the rule names no account for.
+/// #1603: one pane's account by its id, by [`account_of`] off [`one_row`]'s read, for the hook
+/// that keeps each account's newest reading. One account is named too, unlike on a tile: the
+/// accounts menu shows its reading (#1814). `None` for a pane that is not there or not an
+/// agent's, or one the rule names no account for.
 pub fn account_at(pane: &str) -> Option<String> {
     let (_, f) = one_row(pane)?;
-    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>())
+    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
 }
 
 /// FIELDS' field 17, the pane's own title: a pane title, so untrusted too.

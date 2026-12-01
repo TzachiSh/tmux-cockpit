@@ -16,11 +16,12 @@ An account is a `CLAUDE_CONFIG_DIR`, the way Claude Code keeps several logins ap
 names only. It never reads, copies or logs a token, and never calls Anthropic's usage
 endpoint.
 
-The owner's setup, three personal accounts and one work account:
+The owner's setup, three personal accounts and one work account. The accounts are the config
+folders `~/.claude`, `~/.claude-2`, `~/.claude-3` and `~/.claude-work`, named `main`, `2`, `3`
+and `work` (#1814):
 
 ```
-set -g @cockpit_accounts "p1=~/.claude p2=~/.claude-2 p3=~/.claude-3 work=~/.claude-work"
-set -g @cockpit_pool "p1 p2 p3"
+set -g @cockpit_pool "main 2 3"
 ```
 
 The work account is never in the pool. The switch is a key by default
@@ -96,8 +97,8 @@ yet shown by a test:
   ([Agent view and background jobs](../states-and-hooks.md#agent-view-and-background-jobs)).
   The hook then refuses an unlinked account's transcript too, and leaves `@cockpit_cfg`
   unset, which reads as `~/.claude`.
-- PR 2 makes the board accept a transcript under the projects directory of any account in
-  `@cockpit_accounts`. It must not name the default account for a pane whose hooks ran
+- PR 2 makes the board accept a transcript under the projects directory of any account. It
+  must not name the default account for a pane whose hooks ran
   under the scrub, since the hook could not see that pane's directory. #1601 carries this
   case.
 

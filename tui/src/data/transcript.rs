@@ -20,9 +20,9 @@ fn projects_of(cfg: &Path) -> PathBuf {
     cfg.join("projects")
 }
 
-/// The projects dirs a transcript is read under: [`projects_dir`], then each account's in
-/// `@cockpit_accounts`, in its order (#1601). A pane on another account writes its transcript
-/// under that account's dir, which the board's environment does not name.
+/// The projects dirs a transcript is read under: [`projects_dir`], then each account's, in the
+/// accounts' order (#1601, #1814). A pane on another account writes its transcript under that
+/// account's dir, which the board's environment does not name.
 fn roots() -> Vec<PathBuf> {
     let listed = super::accounts::dirs();
     std::iter::once(projects_dir())

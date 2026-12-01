@@ -120,8 +120,8 @@ value, so figures that stay the same are written once a minute at most.
 
 A reading that moved is also kept for the pane's account (#1603), in
 `tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
-The account is the one the board names for the pane, from `@cockpit_cfg` and
-`@cockpit_accounts` (docs/configuration.md, "Accounts"). A pane with no listed account keeps
+The account is the one the board names for the pane, from `@cockpit_cfg` and the config
+folders the accounts are (docs/configuration.md, "Accounts"). A pane on no account keeps
 nothing there.
 
 Claude Code runs one `statusLine`, so `install.sh --hooks` sets cockpit's (the
@@ -716,8 +716,8 @@ a byte at a time. `review-gate` reads the `Stop` payload's whole line with `head
 (#315). Claude sends the ids
 first; one past the cap, or cut by it, is skipped and the old value stays. The hook checks
 the path against the projects tree of the `CLAUDE_CONFIG_DIR` claude runs with; the reader
-uses its own environment's (usually the tmux server's), then each one `@cockpit_accounts`
-lists (#1601). With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hook sees no
+uses its own environment's (usually the tmux server's), then each account's (#1601,
+#1814). With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hook sees no
 `CLAUDE_CONFIG_DIR` and checks against `~/.claude/projects`, so it refuses a transcript under
 a custom dir ([Agent view and background jobs](#agent-view-and-background-jobs), #1429).
 Export `CLAUDE_CONFIG_DIR` where tmux starts, not only in a shell, or the reader refuses the

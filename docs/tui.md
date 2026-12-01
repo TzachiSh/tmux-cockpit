@@ -257,7 +257,6 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_board_key` | `w` | rebinds the board. `off` leaves stock tmux alone |
 | `@cockpit_board_window` | unset | `on` parks the board in a window instead of a popup, mirroring `@cockpit_review_window` |
 | `@cockpit_board_return` | `on` | `off` makes `r` and `f` one-way: the board closes and stays closed, as before the return trip. Read by `scripts/cockpit-board` after each action |
-| `@cockpit_accounts` | unset | `name=dir` pairs, the owner's Claude Code accounts (docs/configuration.md, Accounts). Read once, when the board starts: the tile names a pane's account (the `account` field below), and the transcript reader looks under each account's `projects` after its own. One bad entry refuses the list, and the log (`COCKPIT_LOG`) says why |
 | `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/configuration.md, Allowance warnings). Read once per thread, at the first reading the fetch parses. A value that is not a whole number from 0 to 100, or a read that fails, gives that window no line, and the log (`COCKPIT_LOG`) says why |
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
@@ -2776,7 +2775,7 @@ panel with the reason in a warn note.
   `<pane> <reading>`: a pane id and the reading `scripts/agent-context` wrote to that pane's
   `@panestate_rl`. It keeps the reading whole, and a newline, in `accounts/<name>` under the
   state folder's `tmux-cockpit/`, for the account the board names for that pane (#1601). A pane
-  id not `%<n>`, a reading the board would not draw, or a pane with no listed account, the
+  id not `%<n>`, a reading the board would not draw, or a pane on no account, the
   scrub's `?` included, keeps nothing. Nor does a reading that gives a window a lower share than
   the kept one under the same reset: it is an older one, from a pane whose last answer came
   before. Nor does any reading while the kept file cannot be read: `accounts` says so. It exits 0
@@ -2784,17 +2783,32 @@ panel with the reason in a warn note.
 - `scripts/agent-context` runs it through `hook_run` when the reading it writes differs from
   the one it found: its stamp moves once a minute, and its figures when a share or a reset does.
   Its one tmux call prints the reading it found first.
-- `cockpit-tui accounts` prints one line per account in `@cockpit_accounts`, in its order: the
-  name, padded to the longest, then `closed 2h10m` while the account is closed, then its reading
-  as a tile draws it. An account with no reading says `no reading`, and one whose windows have
-  all reset since says `reset since its reading`. A file it cannot read, or whose text is not a
-  reading, says so on its line, with the text. It exits 1, the reason on stderr, when the option
-  lists no account, is refused or cannot be read, or when there is no state folder, and 2 for an
-  argument.
-- `@cockpit_accounts` that tmux cannot read is logged as such, where it read as unset before.
+- `cockpit-tui accounts` prints one line per account, in their order: the name, padded to the
+  longest, then `closed 2h10m` while the account is closed, then its reading as a tile draws it.
+  An account with no reading says `no reading`, and one whose windows have all reset since says
+  `reset since its reading`. A file it cannot read, or whose text is not a reading, says so on
+  its line, with the text. It exits 1, the reason on stderr, when there is no account or no state
+  folder, and 2 for an argument. (#1814 adds each account's folder to the line.)
 - An account is closed while a window of its newest reading reads 100% and that window's reset,
   plus 60 s (`data::accounts::GRACE`), is still ahead. The shim rounds a share up, so a window
   99.01% used reads 100%.
+- `--json` and `--rows` are unchanged.
+
+### Contract changes for accounts as config folders (#1814, for #61)
+
+- `@cockpit_accounts` is removed, and no setting takes its place: the accounts are the config
+  folders under `HOME`. `~/.claude`, when it is a folder, is `main`; each `~/.claude-<name>` that
+  holds a `.credentials.json` is `<name>`, the name ASCII letters, digits, `-` and `_` and not
+  `main`. Only the file's being there is checked; it is never opened. `main` goes first, then
+  all-digit names by number, then the rest by their bytes, and a folder that resolves to one
+  listed before it is left out (`data::accounts::find`).
+- The board reads the folders at each fetch, so one made while it runs is named at the next.
+- `data::Pane::account` is `None` with fewer than two accounts: there is none to tell apart. The
+  hook's `acct-note` still names the one account, so the menu shows its reading.
+- `cockpit-tui accounts` puts each account's folder after its name, both padded to the longest:
+  `2     /home/u/.claude-2  5h 60% 1h00m`. It exits 1 when there is no account, `HOME` not being
+  absolute included, and `accounts start` names an unknown one `"9" is not an account`.
+- The accounts menu key is bound with one account or none.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for the accounts menu (#1724, for #61)
@@ -2847,8 +2861,8 @@ panel with the reason in a warn note.
 
 - FIELDS gains field 22, `@cockpit_cfg`, and field 23, `@cockpit_cfg_unseen`, and `data::Pane` gains
   `account: Option<String>` (the `account` field below). `--json` and `--rows` are unchanged.
-- The transcript reader looks under the board's own projects dir, then under each account's
-  in `@cockpit_accounts`, in the option's order. Each step runs across the dirs before the next:
+- The transcript reader looks under the board's own projects dir, then under each account's,
+  in their order. Each step runs across the dirs before the next:
   the option's path, then the cwd's slug, then the glob.
 - The tile's bottom border puts the account name before the allowance,
   ` p2 · 5h 58% 2h10m · 7d 82% 3d · opus · 84k `. The name and the allowance show together or
@@ -3182,12 +3196,12 @@ at its line in the error colour and writes `ahead` after an ahead weekly window,
 ` 7d 34% 3d ahead `. Nothing projects when an allowance runs out. Only the board's fetch sets
 `allow`: `workdir`, info and goto's work dirs read the same row and leave it `None`.
 
-**`account` (#1601):** the name of the account in `@cockpit_accounts` whose dir the pane's claude
-uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' field 22), or `~/.claude` when they recorded
+**`account` (#1601):** the name of the account, a config folder (#1814), whose dir the pane's
+claude uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' field 22), or `~/.claude` when they recorded
 none, and both sides are resolved, symlinks followed, before they are compared. `?` when the
 hooks marked the pane `@cockpit_cfg_unseen` (field 23): they could not record its dir, as Claude
 Code's env scrub hid it or it holds a control character, so the default is not assumed. `None`
-with no account listed, none with that dir, or no `@panestate` on the pane. Only the fetch sets
+with fewer than two accounts, none with that dir, or no `@panestate` on the pane. Only the fetch sets
 it. The tile's bottom border draws it first, and the rows' hash takes it. `--json` and `--rows`
 do not carry it.
 

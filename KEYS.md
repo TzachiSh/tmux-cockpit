@@ -22,7 +22,7 @@ as `L` and opens the saves picker, and esc comes back to the board.
 | `prefix s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), with each session's agents previewed. Replaces stock `choose-tree`. |
 | `prefix w` | the board: every agent pane in a list grouped by session, blocked first; `v` shows them as live tiles, `/` filters the list as you type (`↵` keeps the filter, `esc` clears it). `r` and `f` come back to it (`@cockpit_board_return off` makes them one-way); `L` opens the layout saves in its popup, and a cancel comes back to it too; `i` shows the pane's info over it; `x` kills the agent's pane after a confirm. An agent whose process is gone shows dimmed as `ended`; `o` on it runs `claude --resume` on its session in a new pane. Needs the `cockpit-tui` binary. |
 | `prefix M` | move this window to another session, or a new one. The client follows. |
-| `prefix y` | a menu of your accounts (`@cockpit_accounts`, bound only when it is set), each with its newest reading; the one you pick runs `claude` under that account in a new window here. |
+| `prefix y` | a menu of your accounts, the config folders `~/.claude` and each logged-in `~/.claude-<name>`, each with its newest reading; the one you pick runs `claude` under that account in a new window here. |
 | `prefix R` | reload every config file tmux loaded. |
 
 `M` and `R` are the two Shift keys left: both are rare, and both have a
@@ -167,5 +167,5 @@ set -g @cockpit_panel_key     f    # the panel; off restores stock find-window
 set -g @cockpit_fullscreen_key e    # hide the chrome; off keeps stock tmux
 set -g @cockpit_move_key      M
 set -g @cockpit_reload_key    R
-set -g @cockpit_start_key     y    # the accounts menu, with @cockpit_accounts set
+set -g @cockpit_start_key     y    # the accounts menu
 ```
