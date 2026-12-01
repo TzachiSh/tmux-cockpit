@@ -17,6 +17,21 @@ fesc() {
   printf '%s' "$out${run//#/##}"
 }
 
+# Why tmux could not enter a folder (#1796): "is gone" (missing, or not a folder, after links
+# are followed) or "can't be entered" (no permission to enter it, or to reach it through its
+# parents), and 0. With no fault it prints nothing and returns 1. Read permission is not needed.
+# [ -d ] is false both for a missing folder and for one whose parent can't be searched. The
+# error of cd tells them apart, read in the C locale, where its words are known. Any other
+# error, such as a link loop's, is "can't be entered". folder_fault in tui/src/branch.rs is the
+# same rule.
+folder_fault() {              # <dir>
+  [ -d "$1" ] && [ -x "$1" ] && return 1
+  case $(LC_ALL=C; cd -P -- "$1" 2>&1 || exit) in
+    *': No such file or directory' | *': Not a directory') printf 'is gone' ;;
+    *) printf "can't be entered" ;;
+  esac
+}
+
 # A word for a shell (#1189): the value in single quotes, each ' and \ outside them as \'
 # and \\. tmux runs a window's and a popup's command with the session's default-shell -c,
 # and run-shell's with /bin/sh, so every path in one goes through here. dash, bash and zsh

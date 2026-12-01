@@ -1,6 +1,7 @@
 //! `cockpit-tui layout plan|restore <save>` (#1691): what a restore of a save would do on the
 //! live server, per window and per pane, adding only what is missing, and the restore that does
 //! it. docs/tui.md, "Layout saves".
+use crate::branch::{FolderFault, folder_fault};
 use crate::data::accounts::MAIN;
 use crate::data::{LayoutPane, Runs};
 use serde_json::Value;
@@ -169,8 +170,9 @@ fn read_named(dir: &Path, save: &str) -> Result<(String, Value), String> {
 /// The fate of a pane of a window the restore adds: the first check that fails names why it is
 /// not made. Whether its conversation runs already comes first and needs only its id, so a pane
 /// is checked for what its own fate uses: a shell standing in needs no start folder, account,
-/// transcript or flags. No fallback: a folder, an account, a transcript, a flag to pass again
-/// ([`check_flags`]) or an ssh command that is not there fails the pane.
+/// transcript or flags. No fallback: a folder tmux could not enter ([`folder_fault`], #1796), or
+/// an account, a transcript, a flag to pass again ([`check_flags`]) or an ssh command that is not
+/// there, fails the pane.
 fn pane_fate(
     w: &dyn super::World,
     p: &PanePlan,
@@ -198,8 +200,10 @@ fn pane_fate(
         Ok(folder) => folder,
         Err(why) => return fail(why.into()),
     };
-    if !Path::new(folder).is_dir() {
-        return fail(format!("folder gone: {folder}"));
+    match folder_fault(folder) {
+        Some(FolderFault::Gone) => return fail(format!("folder gone: {folder}")),
+        Some(FolderFault::NoEntry) => return fail(format!("folder can't be entered: {folder}")),
+        None => {}
     }
     match (&fate, &p.run) {
         (_, Run::Ssh(argv)) if argv.as_ref().is_none_or(Vec::is_empty) => {
