@@ -216,14 +216,17 @@ scrub_note() {
 # poller runs with CLAUDE_CONFIG_DIR set to it; without, with none, so the server's own value
 # does not choose the dir for panes whose claude used the default. Every automatic start comes
 # here, the sweeps' and a relayed notification's, so COCKPIT_NO_AUTOSTART in the caller's
-# environment stops each of them (#1111).
+# environment stops each of them (#1111). run-shell runs the command with /bin/sh, which sets
+# the variables and then execs the poller by its path. Never env: env reads a word that holds =
+# before its command as a setting, and the install path may hold one (#1762). The export is
+# written out, as POSIX leaves it unspecified whether an assignment before exec is exported.
 start_poller() {              # <scripts dir> [<config dir>]
     local cmd key have dir=${2:-}
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
     # shellcheck source=fmt.sh
     . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 0
     if [ -z "$dir" ]; then
-        cmd="env -u CLAUDE_CONFIG_DIR $(shq "$1/agent-poll")"
+        cmd="unset CLAUDE_CONFIG_DIR; exec $(shq "$1/agent-poll")"
     else
         case "$dir" in *[[:cntrl:]]*) return 0 ;; esac
         key=$(poll_key "$dir") && [ -n "$key" ] || return 0
@@ -234,7 +237,8 @@ start_poller() {              # <scripts dir> [<config dir>]
             return 0
         fi
         [ -n "$have" ] || tmux set-option -g "@cockpit_poll_dir_$key" "$dir" 2>/dev/null
-        cmd="env CLAUDE_CONFIG_DIR=$(shq "$dir") COCKPIT_POLL_KEY=$key $(shq "$1/agent-poll")"
+        cmd="export CLAUDE_CONFIG_DIR=$(shq "$dir") COCKPIT_POLL_KEY=$(shq "$key")"
+        cmd="$cmd; exec $(shq "$1/agent-poll")"
     fi
     # run-shell expands formats: a # in the install path or the dir must stay a #.
     tmux run-shell -b "$(fesc "$cmd")" 2>/dev/null

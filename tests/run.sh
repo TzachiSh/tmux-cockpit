@@ -30031,13 +30031,78 @@ pf_sweep() {
 }
 pf_sweep
 is "no dir recorded: the sweep lists no pane's dir, and starts the default poller" "0 1" \
-   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^run-shell -b env -u CLAUDE_CONFIG_DIR ' \
+   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^run-shell -b unset CLAUDE_CONFIG_DIR; exec ' \
       "$PFLOG")"
 "$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1
 pf_sweep
 is "...a dir recorded: it lists them once" "1" "$(grep -c 'cockpit_cfg}' "$PFLOG")"
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
+fi
+
+# --- #1762 a plugin under a folder whose name holds = ------------------------------------
+
+echo "== agent-poll: a plugin under a folder whose name holds = starts its pollers (#1762) =="
+# env reads each word that holds = before its command as a setting. A poller started as env's
+# command from such a folder set a variable, printed the environment and ran no poller, for
+# the default dir and for another one alike. A copy of scripts/ sits under "p=q r", and a hook
+# run from the copy starts both. The blank in the folder, and the blank, # and quotes in the
+# config dir, each stay one word in the command. The server's own dir is set, so the default
+# poller must drop it (#194). Each poller is the server's own child: exec left no shell behind.
+av_setup
+if need_tmux "agent-poll from a folder holding =" || [ ! -d /proc/self ]; then :; else
+EPD=$(mktmpd); EPS="cockpit-ep-$$"; SOCKS="$SOCKS $EPS"
+EPP="$EPD/p=q r" EPC="$EPD/c d #1 'q'"; mkdir -p "$EPP" "$EPD/w" "$EPC"
+cp -r "$DIR"/scripts "$EPP/"
+ep_tm() { "$TMUX_REAL" -L "$EPS" "$@"; }
+fresh_server -L "$EPS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$EPD/w" 'exec -a claude bash'
+ep_tm set -g @cockpit_agents_glob '|claude|'
+ep_tm set -g @cockpit_bg_poll 1
+ep_tm set-environment -g PATH "$AVBIN:$PATH"
+ep_tm set-environment -g CLAUDE_CONFIG_DIR "$EPD/S"
+EPN=$(ep_tm list-panes -t t -F '#{pane_id}')
+EPSP=$(ep_tm display -p '#{pid}')
+# [<config dir>]: a relayed agent_needs_input from the pane, by the copy. Its path holds =, so
+# the subshell runs it by that path: as env's command it would be read as a setting too.
+ep_hook() {
+    printf '{"notification_type":"agent_needs_input","message":"m"}' | (
+        unset CLAUDE_CONFIG_DIR COCKPIT_NO_AUTOSTART
+        export TMUX="$SOCKDIR/$EPS,0,0" TMUX_PANE="$EPN"
+        [ -z "${1:-}" ] || export CLAUDE_CONFIG_DIR="$1"
+        exec "$EPP/scripts/agent-state" notify ) >/dev/null 2>&1
+}
+# <slot option> -> <config dir>|<poll key>|<parent> of the live agent-poll that holds it, each
+# variable <unset> when absent, and the parent "server" when it is the server. 1 when none does.
+ep_poller() {
+    local p l s ep_f cfg='<unset>' key='<unset>'
+    p=$(ep_tm show-option -gqv "$1")
+    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = agent-poll ] || return 1
+    while IFS= read -r -d '' l; do
+        case $l in
+            CLAUDE_CONFIG_DIR=*) cfg=${l#*=} ;;
+            COCKPIT_POLL_KEY=*) key=${l#*=} ;;
+        esac
+    done < "/proc/$p/environ"
+    read -r s < "/proc/$p/stat"; s=${s##*) }; read -ra ep_f <<<"$s"
+    [ "${ep_f[1]}" = "$EPSP" ] && ep_f[1]=server
+    printf '%s|%s|%s' "$cfg" "$key" "${ep_f[1]}"
+}
+ep_hook
+av_wait 'ep_poller @cockpit_poll_pid >/dev/null'
+is "a hook from a plugin under a folder holding = starts the default dir's poller, dir unset" \
+   "<unset>|<unset>|server" "$(ep_poller @cockpit_poll_pid)"
+# run-shell -b shows what its command prints in a pane's view mode: env's environment did.
+is "...and puts no pane in view mode" "0" "$(ep_tm display -p -t "$EPN" '#{pane_in_mode}')"
+EPK=$(printf '%s' "$EPC" | cksum | cut -d' ' -f1)
+ep_hook "$EPC"
+av_wait "ep_poller @cockpit_poll_pid_$EPK >/dev/null"
+is "...and another config dir's poller, with that dir and its key" "$EPC|$EPK|server" \
+   "$(ep_poller "@cockpit_poll_pid_$EPK")"
+ep_tm kill-server
+av_wait '[ "$(polls_on "$EPS" /proc/[0-9]*)" = 0 ]'
+is "...and both leave with their server" "0" "$(polls_on "$EPS" /proc/[0-9]*)"
+unset -f ep_tm ep_hook ep_poller
+rm -rf "$EPD"
 fi
 
 # --- #685 a config dir refused for a control character: the default dir polls it ---------
