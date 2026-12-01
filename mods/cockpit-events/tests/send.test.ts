@@ -18,8 +18,9 @@ const KEY_TO = 'wakes/' + TO
 const SUM = '/work/summary.txt'
 const BODY = '/work/body.md'
 const MSG_ID = 'c0ffee00c0ffee00c0ffee00c0ffee00'
-// The board's fetch line names its own path as one shell word (docs/states-and-hooks.md).
-const FETCH = `'/opt/cockpit tui' msg read --session ${TO} ${MSG_ID}`
+// The board's fetch line names cockpit-msg's path as one shell word, and its read (#1751,
+// docs/states-and-hooks.md).
+const FETCH = `'/opt/cockpit plug/scripts/cockpit-msg' read --session ${TO} ${MSG_ID}`
 const LINE =
   `Message from ${ME_HEX}: the tests pass. To read it, run the shell command \`${FETCH}\`.`
 const NOT_STORED = 'The message was not stored.'

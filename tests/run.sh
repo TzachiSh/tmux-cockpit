@@ -1700,12 +1700,14 @@ unset -f nm_set nm_role nm_said nm_no nm_menu
 fi
 
 echo "== cockpit-tui msg send between the sessions of a private server (#1575) =="
-# The board binary on a private server, from panes that publish a session as the hooks do. Each run
-# names its pane by TMUX_PANE, as an agent's shell does, and keeps its store in the block's own
-# XDG_STATE_HOME. The unit tests in tui/src/msg.rs hold every rule that needs no tmux; these rows
-# hold the caller check through @cockpit_session, the receiver check over list-panes, a read of a
-# sent message from the receiver's pane and from the sender's, the fetch command a send prints run
-# by a shell from the receiver's pane (#1583), and who's list over list-panes.
+# The board binary on a private server, through scripts/cockpit-msg as the mod and the fetch line
+# run it (#1751), from panes that publish a session as the hooks do. Each run names its pane by
+# TMUX_PANE, as an agent's shell does, and keeps its store in the block's own XDG_STATE_HOME. The
+# unit tests in tui/src/msg.rs hold every rule that needs no tmux; these rows hold the caller
+# check through @cockpit_session, the receiver check over list-panes, a read of a sent message from
+# the receiver's pane and from the sender's, the fetch command a send prints, cockpit-msg's read,
+# run by a shell from the receiver's pane (#1583, #1751), a send the board itself refuses (#1751),
+# and who's list over list-panes.
 if need_tmux "cockpit-tui msg"; then :; else
 MS=$(cd "$(mktmpd)" && pwd -P); MSS="cockpit-ms-$$"; SOCKS="$SOCKS $MSS"
 fresh_server -L "$MSS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$MS" 'exec sleep 300'
@@ -1723,7 +1725,7 @@ printf 'hello from A\n' > "$MS/sum"; printf 'line one\n\tline two\n' > "$MS/body
 ms() {                        # <pane> <args...> -> "<rc>|<stderr>", stdout in $MS/o; MS_TMUX: TMUX
     local e rc
     e=$(cd "$MS" && env XDG_STATE_HOME="$MS/state" TMUX="${MS_TMUX:-$MSSOCK,0,0}" TMUX_PANE="$1" \
-        timeout 20 "$COCKPIT_TUI_BIN" msg "${@:2}" </dev/null 2>&1 >"$MS/o"); rc=$?
+        timeout 20 "$DIR/scripts/cockpit-msg" "${@:2}" </dev/null 2>&1 >"$MS/o"); rc=$?
     printf '%s|%s' "$rc" "$e"
 }
 msday0=$(date -u +%F)
@@ -1741,6 +1743,11 @@ msrun=$(cd "$MS" && env XDG_STATE_HOME="$MS/state" TMUX="$MSSOCK,0,0" TMUX_PANE=
 is "msg send prints the msg_id, the summary, and a command that prints the body in B's pane" \
     "3|hello from A|0||line one"$'\n\t'"line two"$'\n.' \
     "$msn1|$mssum1|$msrc|$msrun|$(cat "$MS/o"; printf .)"
+# That command is cockpit-msg's read, by the path cockpit-msg resolved for itself, so the
+# receiver's read takes the state folder by its rule too (#1751).
+MSSELF=$(cd -P "$DIR/scripts" && pwd)/cockpit-msg
+is "the fetch line a send prints is cockpit-msg's read of the message" \
+    "$(tq "$MSSELF") read --session $MSHB $msid1" "$msfetch1"
 # The clock the binary reads: the envelope's day is the UTC day before or after the sends.
 msenv="$MS/state/tmux-cockpit/msg/$MSHB/$msid1.json"
 msts=$(cat "$msenv" 2>/dev/null); msts=${msts#*'"timestamp":"'}; msts=${msts:0:10}
@@ -1775,6 +1782,17 @@ is "msg send from a pane id the server does not hold is refused" \
 is "msg send says tmux failed when TMUX names a socket with no server" \
     "1|cockpit-tui: msg: cannot read pane $MSA: tmux failed" \
     "$(MS_TMUX="$MS/none,0,0" ms "$MSA" send --session "$MSHA" "$MSHB" sum body)"
+# The board run as itself refuses a send, which would print a fetch line that skips cockpit-msg,
+# and stores nothing (#1751).
+msenvs() { find "$MS/state/tmux-cockpit/msg/$MSHB" -maxdepth 1 -name '*.json' | wc -l | tr -d ' '; }
+msn0=$(msenvs)
+msdir=$(cd "$MS" && env XDG_STATE_HOME="$MS/state" TMUX="$MSSOCK,0,0" TMUX_PANE="$MSA" \
+    timeout 20 "$COCKPIT_TUI_BIN" msg send --session "$MSHA" "$MSHB" sum body </dev/null 2>&1 \
+    >"$MS/o"); msrc=$?
+msno="cockpit-tui: msg: send runs only through scripts/cockpit-msg, which names itself in the"
+msno="$msno fetch line: run cockpit-msg send"
+is "cockpit-tui msg send run as the board itself is refused, names cockpit-msg, stores nothing" \
+    "1|$msno|.|$msn0" "$msrc|$msdir|$(cat "$MS/o"; printf .)|$(msenvs)"
 # who: B's folder is declared in a repo on who-branch, and A's is the block's folder, in no repo
 # under the ceiling. N publishes no session and U no lower-case one, so neither is listed.
 # GIT_DIR names B's repo: who's git drops it (#475), so A's folder still reads as in no repo.
@@ -1789,35 +1807,85 @@ mswho=$(cd "$MS" && env -u TMUX TMUX_PANE="$MSA" timeout 20 "$COCKPIT_TUI_BIN" m
 is "msg who with no TMUX is refused and lists nothing" \
     "1|cockpit-tui: msg: not in a tmux pane: TMUX must be set and TMUX_PANE must be %N|." \
     "$msrc|$mswho|$(cat "$MS/o"; printf .)"
+# A session under Claude Code's env scrub and one without it keep one store (#1751). On Claude
+# Code 2.1.332 the scrub took XDG_STATE_HOME out of the mod's send and of the Bash tool that runs
+# the fetch line, measured 2026-12-01 (#1751). The server's global XDG_STATE_HOME is the folder of
+# a session without the scrub, whose panes' shells inherit it. A run under the scrub has none, and
+# its HOME is the block's own, where a store kept by HOME's folder shows. bin/tmux names this
+# server, as TMUX names an agent's own: the suite's shim names the suite's.
+mkdir -p "$MS/bin" "$MS/home"
+printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$MSSOCK")" > "$MS/bin/tmux"
+chmod +x "$MS/bin/tmux"
+"$TMUX_REAL" -L "$MSS" set-environment -g XDG_STATE_HOME "$MS/srv"
+sm() {                        # own|scrub <pane> <command...> -> "<rc>|<stderr>", stdout in $MS/o
+    local e rc x=(-u XDG_STATE_HOME CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1)
+    [ "$1" = own ] && x=(XDG_STATE_HOME="$MS/srv")
+    e=$(cd "$MS" && env "${x[@]}" HOME="$MS/home" PATH="$MS/bin:$PATH" TMUX="$MSSOCK,0,0" \
+        TMUX_PANE="$2" timeout 20 "${@:3}" </dev/null 2>&1 >"$MS/o"); rc=$?
+    printf '%s|%s' "$rc" "$e"
+}
+smkept() {                    # <msg_id> -> e: its envelope, r: its read mark, h: a store in HOME
+    local m="$MS/srv/tmux-cockpit/msg/$MSHB"
+    printf '%s%s%s' "$([ -f "$m/$1.json" ] && echo e)" "$([ -e "$m/read/$1" ] && echo r)" \
+        "$([ -e "$MS/home/.local/state/tmux-cockpit" ] && echo h)"
+}
+smbody=$'line one\n\tline two\n.'
+sm1=$(sm own "$MSA" "$DIR/scripts/cockpit-msg" send --session "$MSHA" "$MSHB" sum body)
+smid=$(sed -n 1p "$MS/o"); smfetch=$(sed -n 3p "$MS/o")
+sm2=$(sm scrub "$MSB" sh -c "$smfetch")
+is "a message sent without the env scrub is read under it, both in the server's state folder" \
+    "0||0||$smbody|er" "$sm1|$sm2|$(cat "$MS/o"; printf .)|$(smkept "$smid")"
+sm1=$(sm scrub "$MSA" "$DIR/scripts/cockpit-msg" send --session "$MSHA" "$MSHB" sum body)
+smid=$(sed -n 1p "$MS/o"); smfetch=$(sed -n 3p "$MS/o")
+sm2=$(sm own "$MSB" sh -c "$smfetch")
+is "a message sent under the env scrub is read without it, both in the server's state folder" \
+    "0||0||$smbody|er" "$sm1|$sm2|$(cat "$MS/o"; printf .)|$(smkept "$smid")"
 "$TMUX_REAL" -L "$MSS" kill-server >/dev/null 2>&1
-unset -f ms ms_pane
+unset -f ms ms_pane msenvs sm smkept
 fi
 
 echo "== scripts/cockpit-msg, the send tool's launcher, runs the board's msg at TUI_MIN (#1583) =="
-# No tmux. A stub board by full path, in the block's own folder, answers --version with CM_V. Any
-# other run writes each argument it got, in brackets, to $CM/argv, one line on stdout and one on
-# stderr, and exits CM_RC. The launcher runs msg only on a board that runs and meets TUI_MIN
-# (tui_check in lib/tui.sh), and refuses any other with one line on stderr and exit 1: lib/tui.sh's
-# TUI_STALE_MSG, or its remedy for a board that does not run.
+# No tmux. A stub board by full path, in the block's own folder, answers --version with CM_V, and
+# a bare msg with its usage, which holds CM_U, on stderr and exit 2. Any other run writes each
+# argument it got, in brackets, to $CM/argv, the XDG_STATE_HOME it got to $CM/xdg, one line on
+# stdout and one on stderr, and exits CM_RC. The launcher runs msg only on a board that runs and
+# meets TUI_MIN (tui_check in lib/tui.sh), and refuses any other with one line on stderr and exit
+# 1: lib/tui.sh's TUI_STALE_MSG, or its remedy for a board that does not run. A send also needs a
+# board whose msg send takes the --launcher the launcher hands it (#1751).
 CM=$(mktmpd)
 cat > "$CM/tui" <<'STUB'
 #!/bin/sh
 [ "$1" = --version ] && { echo "cockpit-tui $CM_V"; exit 0; }
+[ "$*" = msg ] && { printf 'usage: cockpit-tui %s--session <id> <to> <sum> <body>\n' "$CM_U" >&2
+    exit 2; }
 printf '[%s]' "$@" > "$CM/argv"
+printf '%s' "${XDG_STATE_HOME-unset}" > "$CM/xdg"
 echo "board out"; echo "board err" >&2
 exit "$CM_RC"
 STUB
 chmod +x "$CM/tui"
 cm() {                        # <version> <rc> <args...> -> "<rc>|<stdout>|<stderr>|<argv log>"
     local o rc
-    rm -f "$CM/argv"
-    o=$(env CM="$CM" CM_V="$1" CM_RC="$2" COCKPIT_TUI_BIN="${CM_BIN:-$CM/tui}" \
-        "$DIR/scripts/cockpit-msg" "${@:3}" 2>"$CM/err" </dev/null); rc=$?
+    rm -f "$CM/argv" "$CM/xdg"
+    o=$(env CM="$CM" CM_V="$1" CM_RC="$2" CM_U="${CM_U-msg send --launcher <path> }" \
+        COCKPIT_TUI_BIN="${CM_BIN:-$CM/tui}" "${CM_RUN:-$DIR/scripts/cockpit-msg}" "${@:3}" \
+        2>"$CM/err" </dev/null); rc=$?
     printf '%s|%s|%s|%s' "$rc" "$o" "$(cat "$CM/err")" "$(cat "$CM/argv" 2>/dev/null)"
 }
-is "cockpit-msg runs the board's msg with its arguments as given" \
-    "0|board out|board err|[msg][send][--session][a b][it's]" \
+# A send hands the board the launcher's own path, the one its fetch line names (#1751).
+CMSELF=$(cd -P "$DIR/scripts" && pwd)/cockpit-msg
+is "cockpit-msg runs the board's msg send with its own path as --launcher, then its arguments" \
+    "0|board out|board err|[msg][send][--launcher][$CMSELF][--session][a b][it's]" \
     "$(cm 99.0.0 0 send --session 'a b' "it's")"
+# Run through a link to the plugin's folder, it names the file the link leads to.
+ln -s "$DIR" "$CM/plug"
+cm_send="[msg][send][--launcher][$CMSELF][--session][s][t][u][v]"
+is "cockpit-msg run through a link to the plugin's folder names its resolved path" \
+    "0|board out|board err|$cm_send" \
+    "$(CM_RUN="$CM/plug/scripts/cockpit-msg" cm 99.0.0 0 send --session s t u v)"
+cm_read='[msg][read][--session][s][m]'
+is "cockpit-msg runs the board's msg read with its arguments as given" \
+    "0|board out|board err|$cm_read" "$(cm 99.0.0 0 read --session s m)"
 cm_who='board out|board err|[msg][who]'
 is "cockpit-msg passes the board's stdout, stderr and exit code through" \
     "0|$cm_who 1|$cm_who 2|$cm_who" \
@@ -1829,7 +1897,35 @@ is "cockpit-msg refuses a board below TUI_MIN with one line and runs no msg" \
 is "cockpit-msg refuses a missing board with one line and runs no msg" \
     "1||cockpit-msg: no cockpit-tui runs at $CM/none: ${cm_stale#*: }|" \
     "$(CM_BIN="$CM/none" cm 99.0.0 0 who)"
-unset -f cm; unset CM cm_stale cm_who
+# A board built before #1751 prints a fetch line that skips the launcher, so a send refuses it.
+cm_lacks="cockpit-msg: send needs cockpit-tui's msg send --launcher, which this one lacks"
+is "cockpit-msg refuses a send on a board whose msg send takes no --launcher and runs no msg" \
+    "1||$cm_lacks · run make tui|" "$(CM_U="msg send " cm 99.0.0 0 send --session s t u v)"
+# Under Claude Code's env scrub send and read take the tmux server's state folder by
+# lib/hook.sh's scrub_state, as the hooks do, and who keeps none (#1751). tbin's tmux answers as a
+# server whose global XDG_STATE_HOME is /srv/x, and nbin's as no server. The caller's is /own.
+mkdir -p "$CM/tbin" "$CM/nbin"
+printf '#!/bin/sh\necho XDG_STATE_HOME=/srv/x\n' > "$CM/tbin/tmux"
+printf '#!/bin/sh\nexit 1\n' > "$CM/nbin/tmux"
+chmod +x "$CM/tbin/tmux" "$CM/nbin/tmux"
+cms() {                       # <scrub> <tmux dir> <args...> -> cm's line, "|", the board's folder
+    ( export CLAUDE_CODE_SUBPROCESS_ENV_SCRUB="$1" PATH="$2:$PATH" XDG_STATE_HOME=/own
+      cm 99.0.0 0 "${@:3}"; printf '|%s' "$(cat "$CM/xdg" 2>/dev/null)" )
+}
+is "under the env scrub cockpit-msg's send and read take the tmux server's state folder" \
+    "0|board out|board err|$cm_send|/srv/x 0|board out|board err|$cm_read|/srv/x" \
+    "$(cms 1 "$CM/tbin" send --session s t u v) $(cms 1 "$CM/tbin" read --session s m)"
+cm_ssno="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and no"
+cm_ssno="cockpit-msg: $cm_ssno server answered"
+is "under the env scrub with no tmux server, cockpit-msg's send and read say so and run no msg" \
+    "1||$cm_ssno|| 1||$cm_ssno||" \
+    "$(cms 1 "$CM/nbin" send --session s t u v) $(cms 1 "$CM/nbin" read --session s m)"
+is "under the env scrub cockpit-msg's who asks tmux nothing and keeps the caller's folder" \
+    "0|board out|board err|[msg][who]|/own" "$(cms 1 "$CM/nbin" who)"
+is "with the scrub off cockpit-msg's send and read keep the caller's own state folder" \
+    "0|board out|board err|$cm_send|/own 0|board out|board err|$cm_read|/own" \
+    "$(cms 0 "$CM/tbin" send --session s t u v) $(cms 0 "$CM/tbin" read --session s m)"
+unset -f cm cms; unset CM CMSELF cm_stale cm_who cm_lacks cm_send cm_read cm_ssno
 
 echo "== the shipped config against a real agent pane =="
 tp="$PANE"; [ "$HAVE_TMUX" = 1 ] || tp=""
