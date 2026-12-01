@@ -69,6 +69,8 @@ folders in your home, with nothing to set (#1814):
   name is letters, digits, `-` and `_`, and not `main`. Cockpit checks that the file is there and
   never opens it. A folder that holds none, such as one whose login never finished, is no account.
   A link to a folder listed already is left out.
+- `cockpit-tui accounts` lists them, and then, on stderr, each `~/.claude-…` it skipped and why:
+  no login, a bad name, one named `main`, not a folder, or the same folder as an account listed.
 - They are listed `main` first, then all-digit names by number, then the rest.
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
@@ -102,9 +104,7 @@ closed. With no account at all, the key shows why. The key is bound with one acc
 too.
 
 Keep one login per folder: two folders on one login drift apart when the server rotates the
-refresh token. Between the personal folders, link `projects/`, `history.jsonl` and `settings.json` to the
-first one's, so they share sessions, prompt history and settings. Leave a work folder unlinked:
-it keeps its own history.
+refresh token. Each folder keeps its own sessions, prompt history and settings.
 
 ## Allowance warnings
 

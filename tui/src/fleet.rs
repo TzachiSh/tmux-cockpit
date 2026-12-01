@@ -192,15 +192,15 @@ pub fn label_main(args: &[String]) -> i32 {
 }
 
 /// `cockpit-tui accounts` (#1603): each account, its config folder (#1814), in their order, as
-/// [`account_lines`] says it. `accounts menu %N <client>` shows those lines as a menu on the
-/// client, and `accounts start <name> %N` opens the account's window (#1724). Exit 1, the reason on
-/// stderr, when there is no account, when there is no state folder, when the claude path holds `=`
-/// or starts with `-`, or when tmux refuses the menu or the window, and 2 for any other
-/// arguments.
+/// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts menu %N
+/// <client>` shows those lines as a menu on the client, and `accounts start <name> %N` opens the
+/// account's window (#1724). Exit 1, the reason on stderr, when there is no
+/// account, when there is no state folder, when the claude path holds `=` or starts with `-`, or
+/// when tmux refuses the menu or the window, and 2 for any other arguments.
 pub fn accounts_main(args: &[String]) -> i32 {
     let ok_client = |c: &str| !c.is_empty() && !c.chars().any(char::is_control);
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] => listed_lines().map(|(_, lines)| lines.iter().for_each(|l| println!("{l}"))),
+        [] => accounts_list(),
         ["menu", pane, client] if crate::panel::is_pane(pane) && ok_client(client) => accounts_menu(pane, client),
         ["start", name, pane] if crate::panel::is_pane(pane) => accounts_start(name, pane),
         _ => {
@@ -217,9 +217,24 @@ pub fn accounts_main(args: &[String]) -> i32 {
     }
 }
 
-/// The accounts' names, with [`account_lines`] for them, or why there are none.
-fn listed_lines() -> Result<(Vec<String>, Vec<String>), String> {
-    let listed = crate::data::accounts::read()?;
+/// #1814: [`listed_lines`] on stdout, then a line on stderr for each `.claude` or `.claude-…`
+/// entry that is no account, with why, so one that looks like an account says why it is not. A
+/// script that reads the list gets the accounts alone. With no account, the skipped come before
+/// the reason.
+fn accounts_list() -> Result<(), String> {
+    let found = crate::data::accounts::read()?;
+    let lines = listed_lines(found.accounts);
+    if let Ok((_, lines)) = &lines {
+        lines.iter().for_each(|l| println!("{l}"));
+    }
+    for (p, why) in &found.skipped {
+        eprintln!("cockpit-tui: accounts: skipped {}: {why}", crate::store::shown(p));
+    }
+    lines.map(drop)
+}
+
+/// The names of `listed`, the accounts, with [`account_lines`] for them, or why there are none.
+fn listed_lines(listed: Vec<(String, std::path::PathBuf)>) -> Result<(Vec<String>, Vec<String>), String> {
     if listed.is_empty() {
         return Err("no account: no ~/.claude folder, and no ~/.claude-<name> holding a login".into());
     }
@@ -238,7 +253,7 @@ fn listed_lines() -> Result<(Vec<String>, Vec<String>), String> {
 /// #1724: [`menu_rows`] as a menu on `client`, over `pane`. tmux shows it and answers at once, so
 /// an exit 1 here is tmux refusing the menu's arguments or target, not the user's choice.
 fn accounts_menu(pane: &str, client: &str) -> Result<(), String> {
-    let (names, lines) = listed_lines()?;
+    let (names, lines) = listed_lines(crate::data::accounts::read()?.accounts)?;
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let rows = menu_rows(&names, &lines, pane);
     let mut args = vec![
@@ -286,7 +301,7 @@ pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3
 /// in that dir and not in home. [`run_under`](crate::data::accounts::run_under) builds the command
 /// and says which claude paths it refuses.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
-    let listed = crate::data::accounts::read()?;
+    let listed = crate::data::accounts::read()?.accounts;
     let (_, dir) = listed
         .iter()
         .find(|(n, _)| n == name)

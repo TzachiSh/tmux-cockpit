@@ -289,7 +289,8 @@ fn accounts_says_why_when_it_lists_none() {
 /// #1814: the accounts are the config folders: `.claude` named `main`, then each logged-in
 /// `.claude-<name>` named by its suffix, all-digit names by number; a folder with no login, a
 /// name outside the rule, one named `main` and a link to a folder listed already are none. Each
-/// line names its folder.
+/// line names its folder. The skipped go to stderr, as `accounts_says_which_folders_it_skips_and_why`
+/// reads them.
 #[test]
 fn accounts_lists_the_config_folders_each_with_its_folder() {
     let f = fixture("acct-find");
@@ -304,7 +305,7 @@ fn accounts_lists_the_config_folders_each_with_its_folder() {
         .into_iter()
         .chain([("XDG_STATE_HOME", f.0.join("state").display().to_string())])
         .collect();
-    let (code, out) = accounts_on(&[], &env);
+    let (code, out, _) = accounts_out(&[], &env);
     let real = |d: &str| std::fs::canonicalize(f.0.join(d)).unwrap().display().to_string();
     let dw = real(".claude-10").len();
     let want: String = [("main", ".claude"), ("2", ".claude-2"), ("10", ".claude-10"), ("b", ".claude-b")]
@@ -312,6 +313,66 @@ fn accounts_lists_the_config_folders_each_with_its_folder() {
         .map(|(n, d)| format!("{n:<4}  {:<dw$}  no reading\n", real(d)))
         .collect();
     assert_eq!((code, out), (Some(0), want));
+}
+
+/// #1814: `accounts` says on stderr which `.claude-…` entries it skipped, one line each with why,
+/// in their paths' order: after the list, and with no account before the reason. The list on
+/// stdout stays the accounts alone.
+#[test]
+fn accounts_says_which_folders_it_skips_and_why() {
+    let f = fixture("acct-skip");
+    let env = acct_rig(&f, "");
+    std::fs::create_dir_all(f.0.join(".claude-3")).unwrap();
+    for n in ["a.b", "main"] {
+        logged_in(&f.0, n);
+    }
+    std::fs::write(f.0.join(".claude-f"), "").unwrap();
+    std::os::unix::fs::symlink(f.0.join(".claude-2"), f.0.join(".claude-l")).unwrap();
+    let mut env: Vec<(&str, String)> = env
+        .into_iter()
+        .chain([("XDG_STATE_HOME", f.0.join("state").display().to_string())])
+        .collect();
+    let said = |home: &Path, skipped: &[(&str, &str)]| -> String {
+        skipped
+            .iter()
+            .map(|(e, why)| format!("cockpit-tui: accounts: skipped {}: {why}\n", home.join(e).display()))
+            .collect()
+    };
+    let no_login = "no login, it holds no .credentials.json";
+    let bad = "bad name, a name is letters, digits, - and _";
+    let two = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    assert_eq!(
+        accounts_out(&[], &env),
+        (
+            Some(0),
+            format!("2  {}  no reading\n", two.display()),
+            said(
+                &f.0,
+                &[
+                    (".claude-3", no_login),
+                    (".claude-a.b", bad),
+                    (".claude-f", "not a folder"),
+                    (".claude-l", "same folder as 2"),
+                    (".claude-main", "clashes with main, the name of ~/.claude"),
+                ]
+            )
+        )
+    );
+    // a home whose every entry is skipped: each says why, then the reason there is no account
+    let bare = f.0.join("bare");
+    std::fs::create_dir_all(bare.join(".claude-3")).unwrap();
+    logged_in(&bare, "work.old");
+    env.retain(|(k, _)| *k != "HOME");
+    env.push(("HOME", bare.display().to_string()));
+    let none = "cockpit-tui: accounts: no account: no ~/.claude folder, and no ~/.claude-<name> holding a login\n";
+    assert_eq!(
+        accounts_out(&[], &env),
+        (
+            Some(1),
+            String::new(),
+            said(&bare, &[(".claude-3", no_login), (".claude-work.old", bad)]) + none
+        )
+    );
 }
 
 /// #1724: a home with the accounts `main`, the default `~/.claude`, and `2` (#1814), and a stub
@@ -342,8 +403,8 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// `cockpit-tui accounts <a>` on `env`: its exit status, and stdout then stderr.
-fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
+/// `cockpit-tui accounts <a>` on `env`: its exit status, its stdout and its stderr.
+fn accounts_out(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .arg("accounts")
         .args(a)
@@ -353,8 +414,15 @@ fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
         .unwrap();
     (
         o.status.code(),
-        String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
     )
+}
+
+/// `cockpit-tui accounts <a>` on `env`: its exit status, and stdout then stderr.
+fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
+    let (code, out, err) = accounts_out(a, env);
+    (code, out + &err)
 }
 
 #[test]

@@ -32,8 +32,8 @@ The work account is never in the pool. The switch is a key by default
 1. **PR 1, #1600: allowance on the tile.** It also refuses a `resets_at` in the past or
    more than 7 days and 1 hour away, and shows how old the reading is.
 2. **PR 2, #1601: account name on the tile.** The board accepts transcripts under every
-   listed account, and setup docs cover one login per directory and linking `projects/`,
-   `history.jsonl` and `settings.json` between the three personal directories only.
+   listed account, and setup docs cover one login per directory. Each account keeps its own
+   history (owner, 2026-12-01).
 3. **PR 3, #1602: per-window warning lines and the weekly "ahead" mark.** The lines are 10%
    left on 5h and 3% left on weekly. The ahead mark follows the claude-swap rule: 15 points
    over the elapsed share of the week, hidden for the first 24 h after a reset, with no ETA
@@ -90,12 +90,11 @@ board against its own environment's. What several accounts add, read from the co
 yet shown by a test:
 
 - The board is started once, under one account, so it refuses the transcript of a pane on
-  any other unlinked account. That tile loses the doing line, the model, the context and the
-  subagent tree. Linking `projects/` between the personal directories makes their paths
-  resolve to one place, so they pass. The work account keeps its own history and still fails.
+  any other account. That tile loses the doing line, the model, the context and the subagent
+  tree.
 - With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no `CLAUDE_CONFIG_DIR`
   ([Agent view and background jobs](../states-and-hooks.md#agent-view-and-background-jobs)).
-  The hook then refuses an unlinked account's transcript too, and leaves `@cockpit_cfg`
+  The hook then refuses another account's transcript too, and leaves `@cockpit_cfg`
   unset, which reads as `~/.claude`.
 - PR 2 makes the board accept a transcript under the projects directory of any account. It
   must not name the default account for a pane whose hooks ran
