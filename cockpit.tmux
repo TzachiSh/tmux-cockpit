@@ -413,8 +413,11 @@ $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
 [ -z "$bk" ] || bind_board board "$bk" @cockpit_board_window || bk=""
 [ -z "$rk" ] || bind_board review "$rk" @cockpit_review_window || rk=""
 
-# The accounts menu (#1724), built when the key is pressed, as each row is an account's newest
-# reading. A row runs `accounts start` with the binary's path from @cockpit_tui_cmd:
+# The accounts menu (#1724) is the cockpit table's y, built when it is pressed, as each row is an
+# account's newest reading. prefix y and the menu's Accounts… row press that y (#1814). So a
+# plugin that binds prefix y after this load, as tpm does with tmux-yank listed after cockpit,
+# leaves the menu one tmux.conf line away: the one examples/full.tmux.conf has after tpm's.
+# A row runs `accounts start` with the binary's path from @cockpit_tui_cmd:
 # display-menu expands the row once and run-shell again, after tmux parsed it, so the path is
 # never parsed as a command (#1071). -E shows the binary's stderr, which run-shell drops without
 # it, and the exit status goes back to run-shell, which shows any that is not 0. The arguments
@@ -423,9 +426,10 @@ $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
 # putting it in the shell's text.
 tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")" \; \
     set-option -g @cockpit_tui_stale "tmux-cockpit: $TUI_STALE_MSG"
-[ -z "$ak" ] || ckey start "$ak" run-shell -b -E "#{@cockpit_tui_cmd} accounts menu \
+tmux bind-key -T cockpit y run-shell -b -E "#{@cockpit_tui_cmd} accounts menu \
 '#{pane_id}' '#{client_name}' || { r=\$?; [ \$r != 2 ] || tmux display-message \
--c '#{client_name}' -d 0 '##{@cockpit_tui_stale}'; exit \$r; }" || ak=""
+-c '#{client_name}' -d 0 '##{@cockpit_tui_stale}'; exit \$r; }"
+[ -z "$ak" ] || ckey start "$ak" switch-client -T cockpit '\;' send-keys -K y || ak=""
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
 # also answers the scripts' hook ABI, one `hook --abi` (#1620).
@@ -553,6 +557,7 @@ row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
 rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}'\\\"\"")
 rows+=('Layouts…' l 'switch-client -T cockpit ; send-keys -K l')
+rows+=('Accounts…' y 'switch-client -T cockpit ; send-keys -K y')
 rows+=('Detach' d detach-client)
 row 'Reload config'               R "$rlk"
 rows+=('Kill session' Q "confirm-before -p 'kill session ##S? (y/n)' kill-session")
