@@ -29730,6 +29730,51 @@ is "...a dir recorded: it lists them once" "1" "$(grep -c 'cockpit_cfg}' "$PFLOG
 rm -rf "$PF"
 fi
 
+# --- #1762 a plugin under a folder whose name holds = ------------------------------------
+
+echo "== agent-poll: a plugin under a folder whose name holds = starts its pollers (#1762) =="
+# env reads each word that holds = before its command as a setting. A poller started as env's
+# command from such a folder set a variable, printed the environment and ran no poller, for
+# the default dir and for another one alike. A copy of scripts/ sits under p=q, and a hook
+# run from the copy starts both.
+av_setup
+if need_tmux "agent-poll from a folder holding =" || [ ! -d /proc/self ]; then :; else
+EPD=$(mktmpd); EPS="cockpit-ep-$$"; SOCKS="$SOCKS $EPS"
+EPP="$EPD/p=q"; mkdir -p "$EPP" "$EPD/w" "$EPD/cfg"
+cp -r "$DIR"/scripts "$EPP/"
+ep_tm() { "$TMUX_REAL" -L "$EPS" "$@"; }
+fresh_server -L "$EPS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$EPD/w" 'exec -a claude bash'
+ep_tm set -g @cockpit_agents_glob '|claude|'
+ep_tm set -g @cockpit_bg_poll 1
+ep_tm set-environment -g PATH "$AVBIN:$PATH"
+EPN=$(ep_tm list-panes -t t -F '#{pane_id}')
+ep_hook() {                   # [env...]: a relayed agent_needs_input from the pane, by the copy
+    printf '{"notification_type":"agent_needs_input","message":"m"}' \
+        | env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART "$@" TMUX="$SOCKDIR/$EPS,0,0" \
+            TMUX_PANE="$EPN" "$EPP/scripts/agent-state" notify >/dev/null 2>&1
+}
+ep_live() {                   # <slot option>: a live agent-poll holds it
+    local p; p=$(ep_tm show-option -gqv "$1")
+    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = agent-poll ]
+}
+ep_hook
+av_wait 'ep_live @cockpit_poll_pid'
+is "a hook from a plugin under a folder holding = starts the default dir's poller" "yes" \
+   "$(ep_live @cockpit_poll_pid && echo yes || echo no)"
+# run-shell -b shows what its command prints in a pane's view mode: env's environment did.
+is "...and puts no pane in view mode" "0" "$(ep_tm display -p -t "$EPN" '#{pane_in_mode}')"
+EPK=$(printf '%s' "$EPD/cfg" | cksum | cut -d' ' -f1)
+ep_hook CLAUDE_CONFIG_DIR="$EPD/cfg"
+av_wait "ep_live @cockpit_poll_pid_$EPK"
+is "...and another config dir's poller" "yes" \
+   "$(ep_live "@cockpit_poll_pid_$EPK" && echo yes || echo no)"
+ep_tm kill-server
+av_wait '[ "$(polls_on "$EPS" /proc/[0-9]*)" = 0 ]'
+is "...and both leave with their server" "0" "$(polls_on "$EPS" /proc/[0-9]*)"
+unset -f ep_tm ep_hook ep_live
+rm -rf "$EPD"
+fi
+
 # --- #685 a config dir refused for a control character: the default dir polls it ---------
 
 echo "== agent-poll: a refused config dir's pane is polled on the default dir, as said (#685) =="
