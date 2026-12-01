@@ -5492,12 +5492,13 @@ fi
 # resurrect's save as a server starts, and this restore then finds those windows already there.
 # With resurrect alone, its own restore would make them again. tm says which before it restores,
 # and reads the server it starts itself once that is up: that start is when continuum restores.
-rs_cont="cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · set @continuum-restore off in your tmux.conf"
-rs_res="cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · restore with one of the two"
+# Both end with the doctor's advice, to drop the two plugins (#1691).
+rs_cont="cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · remove the tmux-resurrect and tmux-continuum @plugin lines and their options from tmux.conf: cockpit saves and restores the layout itself"
+rs_res="cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · remove the tmux-resurrect and tmux-continuum @plugin lines and their options from tmux.conf: cockpit saves and restores the layout itself"
 out=$(TM_OPTS='@continuum-restore on\n@resurrect-dir "~/r"\n@other x\n' TM_SERVER=1 tmr -r latest)
 case "$out" in
-    *"$rs_cont"*'s:0.0  restored'*) ok "continuum's restore on: tm -r says so, and how to turn it off, first" ;;
-    *) bad "continuum's restore on: tm -r says so, and how to turn it off, first" "the warning" "$out" ;;
+    *"$rs_cont"*'s:0.0  restored'*) ok "continuum's restore on: tm -r says so first, and to drop both plugins" ;;
+    *) bad "continuum's restore on: tm -r says so first, and to drop both plugins" "the warning" "$out" ;;
 esac
 out=$(TM_OPTS='@continuum-restore on\n@resurrect-dir "~/r"\n' tmr -r latest)
 case "$out" in
