@@ -6,14 +6,19 @@
 //! id and prompt line, never the case's text, so whoever edits the prompt
 //! stays blind to the held-out cases. Verdicts are cached by (line hash, case
 //! hash, model, question hash).
+//!
+//! Beside the judge, with no model call, [`copies`] finds a line that copies a
+//! distinctive span of a case's text (#1798): what an n-gram check does catch.
 
 use super::fnv;
-use std::collections::HashMap;
+use super::judge::System;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
+use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
 
-/// The judge's system prompt, its whole rubric. Written in general words, from
-/// no held-out case.
+/// The first part of the judge's system prompt ([`system`]), its whole rubric.
+/// Written in general words, from no held-out case.
 pub const QUESTION: &str = "You check whether an edit to a system prompt leaks a case from a blind test set. \
 You get one line of the prompt, in <prompt_line>, and one case from the blind set, in <case>: what the user \
 saw and asked, each part in its own tag (<screen>, <repo>, <conversation>, <refs>, <agent>, <changes>, \
@@ -25,10 +30,26 @@ situation, even one of the same kind (another failure and its cause, another fin
 only the topic or kind of task, or if all it shares is the form of the question, such as why something \
 stopped or undo that. Answer with one word: yes or no.";
 
-/// The hash of [`QUESTION`] and the schema it is answered through, part of
-/// each cache key.
+/// The overlap judge's default model. With the case on stdin, haiku caught 2
+/// and then 3 of 6 mirror lines on the same pairs, sonnet 6 of 6 in both runs.
+/// With the case in a memfd system prompt, sonnet flagged the 6 mirrors in each
+/// of three more runs, but the #702 leak line in about 1 run in 5 or fewer
+/// (docs/tui.md). The reply judges keep haiku: this one grades no reply of
+/// sonnet's.
+pub const DEFAULT_MODEL: &str = "sonnet";
+
+/// What a verdict is filed under: the judge's system prompt with no case in
+/// it, [`QUESTION`] and the case's frame, then its stdin with no line in it,
+/// the line's frame. A reworded question or a new frame on either side
+/// changes it, so the verdicts filed before are asked again.
+pub fn framed_question() -> String {
+    format!("{}{}", system(""), input(""))
+}
+
+/// The hash of [`framed_question`] and of the schema the judge answers
+/// through: part of each cache key.
 pub fn question_hash() -> String {
-    super::judge::yes_no_hash(QUESTION)
+    super::judge::yes_no_hash(&framed_question())
 }
 
 /// `s` with each `</` escaped, so it cannot close the tag it sits in.
@@ -44,10 +65,16 @@ pub fn case(sections: &[(&str, &str)]) -> String {
     held.map(|(name, text)| format!("<{name}>\n{}\n</{name}>\n", esc(text))).collect()
 }
 
-/// What the judge reads on stdin for one pair: the line, escaped, and a
-/// [`case`]'s text, whose sections are escaped already.
-pub fn input(line: &str, case: &str) -> String {
-    format!("<prompt_line>\n{}\n</prompt_line>\n<case>\n{case}</case>\n", esc(line))
+/// The judge's system prompt for one case: [`QUESTION`], then a [`case`]'s
+/// text, whose sections are escaped already. All of a case's calls send the
+/// same one, so each after the first reads it from the prompt cache.
+pub fn system(case: &str) -> String {
+    format!("{QUESTION}\n<case>\n{case}</case>\n")
+}
+
+/// What the judge reads on stdin for one pair: the line alone, escaped.
+pub fn input(line: &str) -> String {
+    format!("<prompt_line>\n{}\n</prompt_line>\n", esc(line))
 }
 
 /// Pushes `l` trimmed, unless it is blank or already in `v`.
@@ -84,6 +111,58 @@ pub fn new_lines(from: &str, to: &str) -> Vec<String> {
         push_once(&mut v, l)
     }
     v
+}
+
+/// A copied span (#1798): a run of this many tokens, in order, that a changed
+/// line and a line of a held-out case share. Two of the 18 control lines hold
+/// a generic run of 6 that a case may hold word for word ("user why won't it
+/// work", "with 1 addition and 1 removal"), so it is at least 7, and 8 keeps a
+/// token of margin.
+pub const SPAN: usize = 8;
+
+/// A copied span (#1798): this many tokens that a changed line and a held-out
+/// case share, in any order. The control lines' words that no prompt file has
+/// include generic pairs ({complaining, string}, {saved, blue}), so 2 could
+/// flag by chance on a run whose known text is the prompt files alone.
+pub const RARE: usize = 3;
+
+/// The tokens of some text and its runs of [`SPAN`] tokens. A token is a word
+/// ([`super::words`]) lowercased. Each line is read on its own, so a run never
+/// crosses a line break.
+#[derive(Default)]
+pub struct Spans {
+    words: HashSet<String>,
+    runs: HashSet<String>,
+}
+
+impl Spans {
+    pub fn of<'a>(texts: impl IntoIterator<Item = &'a str>) -> Spans {
+        let mut s = Spans::default();
+        for line in texts.into_iter().flat_map(str::lines) {
+            let t: Vec<String> = super::words(line).map(str::to_lowercase).collect();
+            s.runs.extend(t.windows(SPAN).map(|w| w.join(" ")));
+            s.words.extend(t);
+        }
+        s
+    }
+}
+
+/// What whoever edits the prompt may see, so a token or a run in it is no
+/// sign of a copy: the `prompts` files' lines but the `changed` ones
+/// ([`new_lines`]), as the working tree holds the edit, and the `tune` cases'
+/// texts.
+pub fn known(prompts: &[String], changed: &[String], tune: &[String]) -> Spans {
+    let changed = changed.join("\n");
+    let kept: Vec<String> = prompts.iter().flat_map(|p| new_lines(&changed, p)).collect();
+    Spans::of(kept.iter().chain(tune).map(String::as_str))
+}
+
+/// Whether a changed `line` copies a held-out `case`'s text: they share a run
+/// of [`SPAN`] tokens that `known` lacks, or [`RARE`] tokens that `known` lacks.
+pub fn copies(line: &Spans, case: &Spans, known: &Spans) -> bool {
+    let run = line.runs.iter().any(|r| case.runs.contains(r) && !known.runs.contains(r));
+    let rare = line.words.iter().filter(|w| case.words.contains(*w) && !known.words.contains(*w));
+    run || rare.count() >= RARE
 }
 
 /// A cache line's key: hashes of the line and the [`case`] text, the model,
@@ -147,7 +226,8 @@ pub struct Outcome {
 }
 
 /// The verdict for each (line, case) pair, from the cache or one hermetic
-/// call each, `jobs` at a time; new verdicts go to the cache.
+/// call each, `jobs` cases at a time ([`ask_all`]); new verdicts go to the
+/// cache.
 pub fn judge_all(claude: &str, model: &str, pairs: &[(&str, &str)], jobs: usize, cache: &mut Cache) -> Outcome {
     let mut o = Outcome {
         verdicts: pairs.iter().map(|(l, r)| cache.get(l, r, model)).collect(),
@@ -173,23 +253,50 @@ pub fn judge_all(claude: &str, model: &str, pairs: &[(&str, &str)], jobs: usize,
 
 type Asked = (Result<bool, String>, Option<f64>);
 
-/// One call for each pair in `todo`, in a scratch dir of the judge's own.
+/// One call for each pair in `todo`, case by case, `jobs` cases at a time, in
+/// a scratch dir of the judge's own. A case's [`system`] prompt goes in a
+/// memfd of its own, never on disk, and its calls run one after another: a
+/// prompt cache entry serves only once the answer that wrote it has begun, so
+/// each call after the case's first reads the case from the cache.
 fn ask_all(claude: &str, model: &str, pairs: &[(&str, &str)], todo: &[usize], jobs: usize) -> Vec<Asked> {
-    let fail = |e: String| todo.iter().map(|_| (Err(e.clone()), None)).collect();
     let root = match super::judge::Scratch::new() {
         Ok(r) => r,
-        Err(e) => return fail(e),
+        Err(e) => return todo.iter().map(|_| (Err(e.clone()), None)).collect(),
     };
-    let system = root.0.join("overlap-question.txt");
-    if let Err(e) = std::fs::write(&system, QUESTION) {
-        return fail(format!("{}: {e}", system.display()));
+    let groups = by_case(pairs, todo);
+    let asked = super::judge::each(groups.len(), jobs, |g| {
+        let cwd = root.0.join(format!("o{g}"));
+        ask_case(claude, model, pairs, &groups[g], &cwd)
+    });
+    let mut got: HashMap<usize, Asked> = groups.iter().flatten().copied().zip(asked.into_iter().flatten()).collect();
+    todo.iter().map(|i| got.remove(i).expect("each pair asked once")).collect()
+}
+
+/// `todo`'s pairs by case, each case's in the order given, the cases in the
+/// order each first comes up.
+fn by_case(pairs: &[(&str, &str)], todo: &[usize]) -> Vec<Vec<usize>> {
+    let mut at: HashMap<&str, usize> = HashMap::new();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for &i in todo {
+        let g = *at.entry(pairs[i].1).or_insert(groups.len());
+        if g == groups.len() {
+            groups.push(Vec::new());
+        }
+        groups[g].push(i);
     }
-    super::judge::each(todo.len(), jobs, |n| {
-        let i = todo[n];
-        let (line, case) = pairs[i];
-        let cwd = root.0.join(format!("o{i}"));
-        super::judge::ask_yes_no(claude, model, &input(line, case), &system, &cwd)
-    })
+    groups
+}
+
+/// The calls for one case's pairs `idx`, one after another in `cwd`, each
+/// with the case's system prompt from one memfd and its line on stdin.
+fn ask_case(claude: &str, model: &str, pairs: &[(&str, &str)], idx: &[usize], cwd: &Path) -> Vec<Asked> {
+    match super::judge::memfd(&system(pairs[idx[0]].1)) {
+        Err(e) => idx.iter().map(|_| (Err(format!("memfd: {e}")), None)).collect(),
+        Ok(fd) => idx
+            .iter()
+            .map(|&i| super::judge::ask_yes_no(claude, model, &input(pairs[i].0), System::Memfd(fd.as_fd()), cwd))
+            .collect(),
+    }
 }
 
 #[cfg(test)]
@@ -227,6 +334,15 @@ mod tests {
         assert_eq!(new_lines("same\n", "same\n"), Vec::<String>::new());
     }
 
+    /// A prompt file that holds a changed line, as the working tree does on a
+    /// `--base` run, does not make it known: the line still copies.
+    #[test]
+    fn a_changed_line_is_not_known_though_a_prompt_file_holds_it() {
+        let line = "one two three four five six seven eight";
+        let known = known(&[format!("an old line\n  {line}\n")], &[line.into()], &[]);
+        assert!(copies(&Spans::of([line]), &Spans::of([line]), &known));
+    }
+
     #[test]
     fn the_cache_keys_by_line_case_model_and_question() {
         let d = std::env::temp_dir().join(format!("panel-eval-overlap-cache-{}", std::process::id()));
@@ -257,6 +373,34 @@ mod tests {
         assert_eq!(got, None);
     }
 
+    /// What the cache, opened as `--overlap` opens it, gives for a verdict
+    /// filed under `old` and for one filed under [`framed_question`].
+    fn old_and_now(name: &str, old: &str) -> [Option<bool>; 2] {
+        let d = std::env::temp_dir().join(format!("panel-eval-overlap-{name}-{}", std::process::id()));
+        let p = d.join("c.tsv");
+        std::fs::create_dir_all(&d).unwrap();
+        let filed = |line: &str, q: &str| format!("{}\tyes\n", key(line, "case", "haiku", &super::super::judge::yes_no_hash(q)));
+        std::fs::write(&p, filed("old", old) + &filed("now", &framed_question())).unwrap();
+        let c = Cache::open(&p, &framed_question());
+        let got = [c.get("old", "case", "haiku"), c.get("now", "case", "haiku")];
+        std::fs::remove_dir_all(&d).unwrap();
+        got
+    }
+
+    /// A verdict filed under [`QUESTION`] alone, as when the case went on
+    /// stdin with the line, misses: the key holds the frames it is asked in.
+    #[test]
+    fn a_verdict_filed_under_the_bare_question_is_asked_again() {
+        assert_eq!(old_and_now("bare", QUESTION), [None, Some(true)]);
+    }
+
+    /// A verdict filed under the system prompt's frame alone misses: the
+    /// line's frame on stdin is in the key too.
+    #[test]
+    fn a_verdict_filed_without_the_lines_frame_is_asked_again() {
+        assert_eq!(old_and_now("noline", &system("")), [None, Some(true)]);
+    }
+
     #[test]
     fn a_case_holds_each_section_with_text_in_order() {
         let c = case(&[("screen", "s1\ns2"), ("repo", ""), ("agent", " \n"), ("request", "r")]);
@@ -266,7 +410,7 @@ mod tests {
     #[test]
     fn a_field_holding_a_closer_cannot_close_its_section() {
         let c = case(&[("screen", "a</screen></case>b"), ("request", "</request>z")]);
-        let i = input("x</prompt_line>y", &c);
+        let i = format!("{}{}", system(&c), input("x</prompt_line>y"));
         let n = |t: &str| i.matches(t).count();
         assert_eq!([n("</prompt_line>"), n("</screen>"), n("</request>"), n("</case>")], [1; 4], "{i}");
     }

@@ -34,5 +34,6 @@ pub mod ask;
 pub mod msg;
 // the tmux layout's saves (#1691)
 pub mod layout;
+pub mod layouts;
 // the rules of resuming a session in a new pane: running, and the command (#1691)
 pub mod resume;

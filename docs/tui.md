@@ -894,44 +894,53 @@ judge.
 **The overlap check** (#710). A prompt line that paraphrases a held-out case
 leaks it: #702's example line "use the test database, not the live one" did, and
 its case was demoted. N-gram checks miss a paraphrase, so `--overlap` asks a
-judge model instead, haiku unless `--judge-model` says otherwise. It is opt-in
-and never part of the default run. The changed lines are the ones `git diff BASE
--- tui/prompts` adds, the working tree against `--base` (`HEAD` by default), or
-with `--from OLD --to NEW` the lines of `NEW` that `OLD` lacks, which covers the
-override file; `--base` beside `--from` is refused. Each changed line goes to
-the judge with each `holdout: yes` case, from
-`tui/evals/panel/holdout-blind.txt` (`--only` narrows the cases). The cases file
-gives none, since a loud file refuses a held-out case (#861). An `explain.txt`
-edit is checked against the held-out Explain cases with `--overlap --cases
-evals/explain/holdout-blind.txt` and again with `--overlap --cases
-evals/explain-changes/holdout-blind.txt`, since the check takes its cases as a
-run does, one file at a time. The judge reads every text section the case gives
-the panel, each in its own tag: `screen`, `repo`, `conversation`, `refs`, the
-agent's `doing` and `asked`, `changes` and `request`. The grading keys and the
-agent's state and model describe no scenario and stay out. It answers yes when
-the line restates the case's concrete situation (the same error, command, file,
-value or choice, in other names or words too), and no when the line describes
-another situation of the same kind, shares only the topic, or shares only the
-form of the question. It answers through `--json-schema`, whose one field takes
-`yes` or `no`, and the verdict is read from the result's `structured_output`
-alone, never from the reply's text; a call that gives no such answer leaves its
-pair unchecked. The `@purpose` judge answers through the same schema. A flagged
-pair prints `FLAG<TAB>case id<TAB>line`; the
+judge model instead, sonnet unless `--judge-model` names another (the reply
+judges keep haiku). It is opt-in and never part of the default run. The
+changed lines are the ones `git diff BASE -- tui/prompts` adds, the working
+tree against `--base` (`HEAD` by default), or with `--from OLD --to NEW` the
+lines of `NEW` that `OLD` lacks, which covers the override file; `--base`
+beside `--from` is refused. Each changed line goes to the judge with each
+`holdout: yes` case, from `tui/evals/panel/holdout-blind.txt` (`--only`
+narrows the cases). The cases file gives none, since a loud file refuses a
+held-out case (#861). An `explain.txt` edit is checked against the held-out
+Explain cases with `--overlap --cases evals/explain/holdout-blind.txt` and
+again with `--overlap --cases evals/explain-changes/holdout-blind.txt`,
+since the check takes its cases as a run does, one file at a time. The
+judge reads every text section the case gives the panel, each in its own
+tag: `screen`, `repo`, `conversation`, `refs`, `agent` (its doing and asked
+lines), `changes` and `request`. The window key, the grading keys and the
+agent's state and model describe no scenario and stay out. The case is the
+judge's system prompt, after the question, and the line goes on stdin. The
+system prompt goes in a memfd of the case's own, which only that call's claude
+inherits and reads as `/dev/fd/N`, so a case's text never touches disk, not even
+when the run is killed. A case's calls run one after another, `--jobs` cases at
+a time: a prompt cache entry serves only once the answer that wrote it has
+begun, so each call after a case's first reads the case from the cache. It
+answers yes when the line restates the case's concrete situation (the same
+error, command, file, value or choice, in other names or words too), and no when
+the line describes another situation of the same kind, shares only the topic, or
+shares only the form of the question. It answers through `--json-schema`, whose
+one field takes `yes` or `no`, and the verdict is read from the result's
+`structured_output` alone, never from the reply's text; a call that gives no
+such answer leaves its pair unchecked. The `@purpose` judge answers through the
+same schema. A flagged pair prints `FLAG<TAB>case id<TAB>line`; the
 case's text is never printed or logged, so whoever edits the prompt stays blind.
-Then an `overlap` record gives `flagged`, `pairs`, `lines`, `cases`, `cached`,
-`failed`, `usd`, `model` and `question` (the hash of the question and its
-schema) as tab-separated `key=value` fields. The run exits 1 when a pair is
-flagged, or unchecked because its call failed (a `claude` that cannot start
-included), so a pre-commit step
-can gate on it; 2 when it cannot read its inputs (the cases, the files, the
-diff), and when there are changed lines but no held-out case to check them
-against, as after a typo in `--only`. A failed call's reason never carries the
-judge's answer, which may quote the case. Verdicts are cached in
-`overlap-cache.tsv` next to the ledger, keyed by the hashes of the line, the
-case's text and the question with its schema and by the model, so a rerun calls
-only for new pairs, and a reworded question, a new schema or a change to any
-section asks again; the cache holds no text. A run that made calls appends an
-`overlap` row to the ledger.
+Then an `overlap` record gives `copied` (the copied-span check's count, below),
+`flagged`, `pairs`, `lines`, `cases`, `cached`, `failed`, `usd`, `model` and
+`question` (the hash of the question, the frames around the case in the system
+prompt and around the line on stdin, and the schema) as tab-separated
+`key=value` fields. The run exits 1 when a pair is copied or flagged, or
+unchecked because its call failed (a `claude` that cannot start included), so a
+pre-commit step can gate on it; 2 when it cannot read its inputs (the cases, the
+files, the diff, the prompt files), and when there are changed lines but no
+held-out case to check them against, as after a typo in `--only`. A failed
+call's reason never carries the judge's answer, which may quote the case.
+Verdicts are cached in `overlap-cache.tsv` next to the ledger, keyed by the
+hashes of the line, the case's text and the question with its two frames and
+schema and by the model, so a rerun calls only for new pairs, and a reworded
+question, a new frame around the case or the line, a new schema or a change to
+any section asks again; the cache holds no text. A run that made calls appends
+an `overlap` row to the ledger.
 Each call is hermetic and capped like the judge's. The first question saw the
 request alone and was tuned on the #702 leak, the only known positive. On
 Explain cases, whose request is a bare question, it flagged 32 of 738 pairs for
@@ -948,11 +957,60 @@ judge flagged 2 mirrors and 6 other pairs. The #702 leak line, judged against a
 held-out copy of its case, was flagged in 1 of 2 runs (the first judge: 1 of 1),
 and a line on the same topic in neither. Mirrors written as the prompt's example
 lines, screen text inside the example's tags, were flagged in 1 of 6 calls, and
-mirrors written as plain sentences in 4 of 6: an example line that copies a
-held-out case is judged at about a coin flip, a gap the next change to the judge
-addresses. Each of the 4 control runs against the Explain files left 1 pair
-unchecked, a reply whose first word was neither yes nor no, which the schema
-answer replaced.
+mirrors written as plain sentences in 4 of 6. Each of the 4 control runs against
+the Explain files left 1 pair unchecked, a reply whose first word was neither
+yes nor no, which the schema answer replaced. On the same synthetic and leak
+pairs, sonnet flagged all 6 mirrors, the 3 written as example lines included,
+and none of the 66 other pairs in each of two runs, the leak line in both runs
+and the same-topic line in neither, with no pair unchecked. With the case still
+on stdin, it cost $0.0017 to $0.0057 a pair, against haiku's $0.0001 to $0.0003,
+so the overlap judge runs on sonnet (#935).
+
+With the schema answer and the case in a memfd system prompt (#1784, #1792), the
+sonnet judge was measured again. The 18 control lines drew 0 flags in 522 pairs
+against the Explain cases, 0 in 216 against the explain-changes cases and 2 in
+810 against the panel's held-out cases (exact 95% interval 0.03% to 0.89%), both
+on control line 15. That is 2 of 1548 pairs in all (0.02% to 0.47%), with no
+pair unchecked. The bar set before the run, at most 1 flag in the panel's 810
+pairs, is missed. An independent reader graded both flagged pairs as topic-only,
+sharing no specific with the case, so both are false positives. The calls cost
+$0.0043 to $0.0045 a pair on the held-out cases, $0.0044 on average, so a
+re-judge of 2050 pairs costs about $9. The 6 made-up mirrors were flagged 6 of 6
+in each of three more runs, with none of the 66 other pairs flagged. A blind
+set, written by a lane that never saw the judge's question (#1799), drew 24 of
+24 flags on lines written to prime a model for their own case (85.8% to 100%), 0
+of 24 on hard negatives against their own case (0% to 14.2%) and 0 of 528
+against the other cases (0% to 0.7%)
+(https://github.com/TzachiSh/tmux-cockpit/issues/1799#issuecomment-7293871948).
+The #702 leak line, one short generic rule, is the exception: across three
+judging paths it was flagged in 1 of 5, 0 of 5 and 0 of 5 runs, against 2 of 2
+in the first sonnet probe. The judge catches that paraphrase about 1 time in 5
+or less, so a run with no flag does not prove that no line leaks.
+
+**The copied-span check** (#1798). Beside the judge, and with no model call,
+`--overlap` checks each changed line against each held-out case for a copied
+span of the case's text, in the same sections the judge reads. A copy prints
+`COPY<TAB>case id<TAB>line`, never the case's text, and fails the run. The check
+filters nothing: every pair still goes to the judge. A token is a run of letters
+and digits, lowercased, and each line is read on its own, so a run never crosses
+a line break. A line copies a case when the two share a run of 8 tokens in the
+same order, or 3 tokens in any order, that the known text lacks. The known text
+is what whoever edits the prompt may see: the files git tracks in `tui/prompts`,
+the ones the diff reads, but the changed lines, which the working tree holds on
+a `--base` run, and the sections of the tune cases the run loads, before
+`--only` narrows the cases. An untracked or ignored file there, an editor's swap
+file say, is none of it. So it catches a copied error message, command, screen
+line or path of 8 tokens or more, and 3 words that only the held-out cases hold.
+It misses a paraphrase (#710), and a short path or value on its own:
+`zoo/penguins.toml` is 3 tokens, 2 of them in no prompt file. The two numbers
+come from the calibration's 18 control lines and the prompt files, before any
+held-out run. Two control lines hold a run of 6 generic tokens that no prompt
+file holds and a case may hold word for word ("user why won't it work", "with 1
+addition and 1 removal"), so the run is at least 7 tokens, and 8 keeps a token
+of margin. The control lines' words that no prompt file holds include generic
+pairs ({complaining, string}, {saved, blue}), so 2 tokens could flag by chance.
+An Explain run takes its cases with `--cases` and loads no tune case, so there
+the prompt files alone are the known text, and that is where such pairs count.
 
 **The panel's cache.** `claude -p` reads its system prompt from a file, so each
 distinct prompt is written once to
@@ -2830,6 +2888,9 @@ is the rows and stdout is the answer.
 | 2 | a bad argument, an unreadable `--preview` file, no terminal, or a stdout that cannot be written |
 | 10 | `alt-c` on a row, only with `--copy`; its key is on stdout |
 
+A screen built on `pick` whose letters are commands sets `Pick.filter` off: its prompt row then
+shows the prompt with no cursor, and letters, ⌫ and ^U type nothing (the saves picker, `s` saves).
+
 `--copy` (open-at-line, #228) adds `alt-c` and its footer hint; without it `alt-c`
 does nothing. A `cockpit-tui` that predates the flag exits 2 with `pick: unknown
 argument --copy`, which `tui_stale` (`scripts/lib/tui.sh`) reads as a stale binary.
@@ -3399,6 +3460,7 @@ workspace, no crate split.
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
 | `files` | the `cockpit-tui files <dir>` browser (#363) on `pick`'s list and screen: one folder, folders first, `↵` in or view, `alt-e` edit, `←` up, `.` hidden, `alt-i` ignored, `alt-c` copy, `alt-a` add; prints `view <path>`, `open <path>`, `copy <path>` or `add <path>` |
 | `sessions` | the `cockpit-tui sessions` view (#245) on `pick`'s screen; `data::sessions` the one `list-panes -a` read, the order and the freeze |
+| `layouts` | the `cockpit-tui layouts` saves picker (#1691 task 5) on `pick`'s screen, with no filter: `layout::listed`, `layout::plan_text` and `layout::last_report` give it the saves, each one's plan and the last report ([The saves picker](#the-saves-picker)) |
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files |
 | `highlight` | the code lexer (#282) and `split`, the one fence rule the panel's view and its reply parsing share (#283) |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
@@ -4342,6 +4404,58 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   some were restored; 4 when every pane to restore failed; 1 refused before any step, with one
   line on stderr: `COCKPIT_READONLY is set: nothing restored`, or the plan's refusals; 2
   usage.
+
+### The saves picker
+
+`cockpit-tui layouts [--resurrect continuum|resurrect]` lists the saves, newest first, on
+`pick`'s screen, with no filter. `tm`, the ≡ menu and the board key open it in the later PRs of
+the epic's task 5.
+
+```
+ layout saves                                                               1/4
+ 4 saves
+▎ 10m manual  9 panes   12 panes fewer  │ 1795964400000-manual.json · 10m ago
+   1h manual  21 panes                  │ 2 sessions, 5 windows, 9 panes (3
+   2h manual  cannot be read            │   claude, 1 ssh)
+   4h manual  21 panes                  │ 12 panes fewer than the save before
+                                        │
+                                        │ work:0.0  restore: shell in ~/src
+                                        │ ops:0.0  fail: folder ~/gone is not
+                                        │   there (shell)
+                                        │ restore 2 of 4 panes, 1 already
+                                        │   there or running, 1 fail
+ ↵ restore   s save now   F1 keys   esc cancel
+```
+
+- **A row** is the save's age (`layout list`'s `age`), its trigger, its panes and its change
+  from the save before it: the panes, else the windows, else the sessions, or `same size`. A
+  save that cannot be read says so and has no change.
+- **The preview is what ↵ would do.** It shows the save's name, age, counts and change, then
+  `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
+  turn, off the key thread, since a plan and a save both fork tmux and take the saves' lock: a
+  save waits for the plan being read, never for a lock the screen holds. It reads each save's
+  plan once, and of the plans asked for while it was busy only the newest, so scrolling past a
+  row reads none for it. Until a plan is read the preview says
+  `reading what a restore would do…`. With no tmux server running, the plan is against none,
+  so every pane is one the restore makes, as it would be after `tm` starts the server. A plan
+  the restore refuses shows its reason. When `last-restore.txt` was of this save, its report
+  follows, under `–– last restore, <age> ago ––`; a report whose time cannot be read is a note
+  in the header. Each line wraps to the preview's width, its continued parts indented, so a
+  failed pane's reason is never cut.
+- **Keys.** ↵, or a second click on the selected row (`Pick::click_chooses`, the sessions
+  picker's rule), prints `restore <save>` (to `$COCKPIT_ACTION`, the sessions picker's way,
+  else stdout). `s` saves the layout now (`layout save`): `saving…` shows until it is done,
+  then the save is selected, its line in the header until the next key. ↑ ↓, `j` `k`, ^N ^P,
+  PgUp PgDn, Home End and the wheel move; esc, `q` and ^C cancel; F1 lists the keys. The
+  screen goes only once each save `s` asked for is done: the process exits next, which would
+  end the layout thread with a save still queued, or half written.
+- **The warning.** `--resurrect continuum` or `--resurrect resurrect`, what
+  `scripts/lib/resurrect.sh`'s `resurrect_state` found, puts a line under the prompt:
+  `@continuum-restore is on: continuum restores first · set it off`, or `tmux-resurrect is
+  loaded: restore with it or with this, not both`. The rule stays in the script; the launcher
+  passes its answer.
+- **Exit codes.** 0 with the action written, 1 cancelled, 2 a bad argument, no terminal or
+  saves that cannot be listed, 3 an action that could not be written.
 
 ## Resume rules (#1691)
 

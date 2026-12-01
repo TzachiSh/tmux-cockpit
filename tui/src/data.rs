@@ -1950,6 +1950,11 @@ fn snap(s: &str, mut at: usize) -> usize {
     at
 }
 
+/// `1 pane`, `2 panes`: a count and its noun, the noun's plural an `s` more.
+pub fn plural(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
 /// The 5-column right rail: 32s, 7m12s, 1h04m, 3d. Seconds drop past ten
 /// minutes and minutes past ten hours so a clipped digit never lies.
 pub fn fmt_dur(s: u64) -> String {
