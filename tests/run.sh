@@ -21054,10 +21054,12 @@ fi
 until_out "$lyc first" "$TMUX_REAL" -L "$LYI" list-clients -F '#{client_name} #{session_name}'
 is "↵ restores it, and the popup's own client lands on the save's first session" "$lyc first" \
    "$("$TMUX_REAL" -L "$LYI" list-clients -F '#{client_name} #{session_name}' 2>/dev/null)"
-if until_cap "$LYO" o '*restored 0 of 2 panes, 2 already there or running*'; then
-    ok "and shows the restore's counts line there"
+# The line ends with the way back to the picker: the menu key this server's load bound.
+if until_cap "$LYO" o '*restored 0 of 2 panes, 2 already there or running, 0 failed · prefix a l*'; then
+    ok "and shows the restore's counts line there, and the menu key that opened the picker"
 else
-    bad "and shows the restore's counts line there" "restored 0 of 2 panes, 2 already there or running" \
+    bad "and shows the restore's counts line there, and the menu key that opened the picker" \
+        "restored 0 of 2 panes, 2 already there or running, 0 failed · prefix a l" \
         "$("$TMUX_REAL" -L "$LYO" capture-pane -p -t o | grep -v '^\s*$' | tail -3)"
 fi
 "$TMUX_REAL" -L "$LYO" kill-server >/dev/null 2>&1
