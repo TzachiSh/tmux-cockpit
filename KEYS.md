@@ -52,6 +52,7 @@ the path or the branch, and the two splits are left out on a touch client.
 | Full screen (hide the bar) | `e` |
 | Pane info | `i` |
 | Rename session | `$` |
+| Layouts… (the saves picker: restore a layout save, or save now) | `l` |
 | Detach | `d` |
 | Reload config | `R` |
 | Kill session, with a confirm | `Q` |
