@@ -69,8 +69,10 @@ folders in your home, with nothing to set (#1814):
   name is letters, digits, `-` and `_`, and not `main`. Cockpit checks that the file is there and
   never opens it. A folder that holds none, such as one whose login never finished, is no account.
   A link to a folder listed already is left out.
-- `cockpit-tui accounts` lists them, and then, on stderr, each `~/.claude-…` it skipped and why:
-  no login, a bad name, one named `main`, not a folder, or the same folder as an account listed.
+- `cockpit-tui accounts` lists them, and then, on stderr, each `~/.claude` or `~/.claude-…` it
+  skipped and why: no login, a folder it may not look in for the login, a bad name, one named
+  `main`, not a folder, one it cannot resolve such as a broken link, or the same folder as an
+  account listed. When it cannot read your home folder it lists none and says why.
 - They are listed `main` first, then all-digit names by number, then the rest.
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
