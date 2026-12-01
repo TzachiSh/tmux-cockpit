@@ -4268,17 +4268,17 @@ on top.
   picker's `s`, leaves what came of it in the server option `@cockpit_layout_last`, whether it
   saved, found the newest save the same, skipped or failed:
   `<seconds since 1970>\t<trigger>\t<outcome>`, the outcome `saved <name>`, `same as <name>`,
-  `skipped: <why>` (an automatic save alone, below) or `failed: <why>`, the first line of the
-  save's refusal. The time is the record's own, taken after the save. It is written while the
-  save still holds the saves folder's lock, so of two saves at once the later record is the
-  later save's. It is written through `data::tmux_write_said`, the one write path, so under
+  `skipped: <why>` (an automatic save alone, below) or `failed: <why>`, the save's refusal, which
+  is one line. The time is the record's own, taken after the save. It is written while the save
+  still holds the saves folder's lock, so of two saves at once the later record is the later
+  save's. It is written through `data::tmux_write_said`, the one write path, so under
   `COCKPIT_READONLY` it is not kept. When tmux does not take it, the save's line, refusal and
   exit code stay as they are, and a save by hand says on stderr in one line that the record
-  was not kept, with tmux's words. `cockpit-tui layout last` prints the record as one line,
-  `<age> ago (<trigger>): <outcome>`, the age as `layout list` gives it, and nothing while the
-  option is unset. It refuses a value that is not three tab-split fields with the time in
-  digits, naming the value, and a tmux it cannot read: `no tmux server running` when none
-  runs. The doctor's `layout-save` row prints that line (docs/install.md).
+  was not kept, with tmux's words, escaped as a refusal's are. `cockpit-tui layout last` prints
+  the record as one line, `<age> ago (<trigger>): <outcome>`, the age as `layout list` gives it,
+  and nothing while the option is unset. It refuses a value that is not three tab-split fields
+  with the time in digits, naming the value, and a tmux it cannot read: `no tmux server running`
+  when none runs. The doctor's `layout-save` row prints that line (docs/install.md).
 
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
   runs from its `[10]` hooks on `window-linked`, `window-unlinked`, `after-split-window`,
@@ -4465,7 +4465,10 @@ on top.
   a list, a plan or a restore) held past the wait,
   a bad `@cockpit_layout_keep`, a `@cockpit_layout_last` of another shape, a clock before 1970,
   a save name taken, or an old save that cannot be removed, where the line says the new save
-  landed; 2 usage.
+  landed; 2 usage. On that line, tmux's words, its answers for the server's start and for the
+  restore decision, and the value of `@cockpit_layout_keep` are escaped as a restore's notes are.
+  The name of a save that is not there is escaped as a session name is. Both are under "One line
+  for each pane" below.
 
 ### The plan of a restore
 
@@ -4521,8 +4524,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   names in the line on the session to attach to are escaped the same way and always quoted. A
   combining mark that Unicode lists as Grapheme_Extend, such as a separate accent or a Hebrew
   point, is escaped only where it starts the text. Any other mark, such as U+093E, stays as it is.
-  In the notes and the reasons, tmux's words included, and in tmux's words when it did not list
-  its sessions, a control character, a line or paragraph separator (U+2028, U+2029) or a
+  In the notes and the reasons, tmux's words included, and in tmux's words after `tmux did not
+  list its sessions:`, a control character, a line or paragraph separator (U+2028, U+2029) or a
   character that reorders text is escaped the same way, with no quotes. The save holds all of
   them as they are.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that

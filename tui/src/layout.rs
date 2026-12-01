@@ -162,10 +162,11 @@ fn up(said: Result<String, String>) -> Result<(), String> {
     said.map(|_| ()).map_err(down)
 }
 
-/// What a tmux read that failed with `said` tells of the server: none runs, or what tmux said.
+/// What a tmux read that failed with `said` tells of the server: none runs, or what tmux said,
+/// [`restore::escaped`], so it stays on the refusal's line.
 fn down(said: String) -> String {
     use crate::data::UNREACHABLE;
-    match said {
+    match restore::escaped(&said) {
         said if crate::data::no_server(&said) => NO_SERVER.into(),
         said if said.starts_with(UNREACHABLE) => said,
         said => format!("{UNREACHABLE}: {said}"),
@@ -398,17 +399,22 @@ fn server(w: &dyn World) -> Result<(u64, bool, usize), String> {
     let [start, decided, keep] = fields[..] else {
         return Err(format!("tmux answered {} of 3 fields", fields.len()));
     };
-    let start = start.parse().map_err(|_| format!("tmux answered '{start}' for the server start"))?;
+    let start = start
+        .parse()
+        .map_err(|_| format!("tmux answered '{}' for the server start", restore::escaped(start)))?;
     let decided = match decided {
         "1" => true,
         "0" => false,
-        d => return Err(format!("tmux answered '{d}' for the restore decision")),
+        d => return Err(format!("tmux answered '{}' for the restore decision", restore::escaped(d))),
     };
     let keep = match keep {
         "" => KEEP,
         k => match k.parse::<usize>() {
             Ok(n) if n > 0 => n,
-            _ => return Err(format!("@cockpit_layout_keep is '{k}': a whole number of saves, 1 or more")),
+            _ => {
+                let k = restore::escaped(k);
+                return Err(format!("@cockpit_layout_keep is '{k}': a whole number of saves, 1 or more"));
+            }
         },
     };
     Ok((start, decided, keep))
@@ -852,7 +858,7 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
     let said = save(w, trigger, &mut held);
     let outcome = match &said {
         Ok((outcome, _)) => outcome.clone(),
-        Err(why) => format!("failed: {}", why.lines().next().unwrap_or_default()),
+        Err(why) => format!("failed: {why}"),
     };
     let kept = now_ms(w).and_then(|ms| {
         let record = format!("{}\t{}\t{outcome}", ms / 1000, trigger.word());
@@ -863,7 +869,8 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
         && trigger == Trigger::Manual
     {
         w.progress(&format!(
-            "cockpit-tui: layout: the record of this save was not kept in {LAST}: {why}"
+            "cockpit-tui: layout: the record of this save was not kept in {LAST}: {}",
+            restore::escaped(&why)
         ));
     }
     said.map(|(outcome, rest)| format!("{outcome}{rest}"))
@@ -1369,6 +1376,8 @@ mod tests {
         );
         assert_eq!(up(Err("tmux is not reachable".into())), Err("tmux is not reachable".into()));
         assert_eq!(up(Err("tmux exited 1".into())), Err("tmux is not reachable: tmux exited 1".into()));
+        // #1849: the refusal stays one line
+        assert_eq!(up(Err("bad\nserver".into())), Err(r"tmux is not reachable: bad\nserver".into()));
     }
 
     #[test]
@@ -1461,7 +1470,8 @@ mod tests {
 
     /// #1691 task 6: each save leaves its time in seconds, its trigger and its outcome in the
     /// server's `@cockpit_layout_last`, after it saved, found the newest save the same, or
-    /// failed. A failure keeps the first line of the reason.
+    /// failed. A failure keeps the whole reason, which is one line (#1849), and `layout last`
+    /// prints it.
     #[test]
     fn each_save_records_its_time_trigger_and_outcome() {
         let t = Tmp::new("record");
@@ -1488,27 +1498,27 @@ mod tests {
         *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/moved")]);
         *w.server.borrow_mut() = Some("1795900000\u{1f}1\u{1f}x\ny\n".into());
         w.tick(1);
-        let why = "@cockpit_layout_keep is 'x\ny': a whole number of saves, 1 or more";
+        let why = r"@cockpit_layout_keep is 'x\ny': a whole number of saves, 1 or more";
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
-        assert_eq!(recorded(), record(4, "1795951281\tmanual\tfailed: @cockpit_layout_keep is 'x"));
+        assert_eq!(recorded(), record(4, &format!("1795951281\tmanual\tfailed: {why}")));
+        assert_eq!(go(&w, &["last"]), Ok(format!("0s ago (manual): failed: {why}\n")));
         assert!(w.progress.borrow().is_empty(), "{:?}", w.progress.borrow());
     }
 
     /// A record tmux does not take leaves the save as it was, its line and exit code or its
-    /// refusal, and says so on stderr with tmux's words.
+    /// refusal, and says so on one line of stderr, with tmux's words (#1849).
     #[test]
     fn a_record_tmux_does_not_take_leaves_the_save_as_it_was() {
         let t = Tmp::new("unkept");
         let w = Fake::new(&t.0);
-        let said = "no server running on /tmp/fake";
         w.fail_on
             .borrow_mut()
-            .push(("set-option -g @cockpit_layout_last".into(), said.into()));
+            .push(("set-option -g @cockpit_layout_last".into(), "bad\nrecord".into()));
         let mut out = Vec::new();
         assert_eq!(run(&["save".to_string()], &w, &mut out), Ok(0));
         let line = "saved 1795951160000-manual.json: 2 sessions, 3 windows, 3 panes (1 claude, 1 ssh)\n";
         assert_eq!(String::from_utf8(out).unwrap(), line);
-        let note = format!("cockpit-tui: layout: the record of this save was not kept in @cockpit_layout_last: {said}");
+        let note = r"cockpit-tui: layout: the record of this save was not kept in @cockpit_layout_last: bad\nrecord".to_string();
         assert_eq!(*w.progress.borrow(), [note.clone()]);
         *w.panes.borrow_mut() = Some(vec![]);
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused("tmux has no pane to save".into())));
@@ -2119,8 +2129,13 @@ mod tests {
             (None, "tmux is not reachable"),
             (Some("1795900000\n"), "tmux answered 1 of 3 fields"),
             (Some("soon\u{1f}1\u{1f}\n"), "tmux answered 'soon' for the server start"),
+            (Some("so\non\u{1f}1\u{1f}\n"), r"tmux answered 'so\non' for the server start"),
             (Some("1795900000\u{1f}\n"), "tmux answered 2 of 3 fields"),
             (Some("1795900000\u{1f}\u{1f}\n"), "tmux answered '' for the restore decision"),
+            (
+                Some("1795900000\u{1f}1\n0\u{1f}\n"),
+                r"tmux answered '1\n0' for the restore decision",
+            ),
         ];
         for (answer, why) in server_rows {
             *w.server.borrow_mut() = answer.map(String::from);
@@ -2232,6 +2247,8 @@ mod tests {
         let w = Fake::new(&t.0);
         go(&w, &["save"]).unwrap();
         assert_eq!(plan_text_in(&w, "latest").unwrap(), go(&w, &["plan", "latest"]).unwrap());
+        // #1849: why there is none stays one line
+        assert_eq!(plan_text_in(&w, "x\ny"), Err(r#"no save "x\ny""#.into()));
         *w.panes.borrow_mut() = Some(Vec::new());
         let empty = plan_text_in(&w, "latest").unwrap();
         assert!(empty.contains(", 0 already there or running, "), "{empty}");
