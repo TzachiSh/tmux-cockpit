@@ -46,7 +46,9 @@ declare -F own_tmpdir >/dev/null ||
 # (fesc keeps #[ and the draw read it as a style); the option is read as #{...}, which does
 # not expand the value again. A fixed problem leaves nothing behind: each load starts clean.
 tmux set-option -gu @cockpit_load_hint
-lh_hook='client-session-changed[10]'   # [8] and [9] are cockpit's other hooks
+# [8] and [9] are cockpit's other hooks. [10] is also the layout save's, on window-linked,
+# window-unlinked, after-split-window, pane-exited and after-kill-pane.
+lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
 # variable sits on a display-message line (#1096's scan reads the whole line).
@@ -611,6 +613,25 @@ fi
 if [ -n "$lh_none" ] || [ -n "$lh_clients" ]; then
     tmux set-option -g @cockpit_restore_decided 1
 fi
+
+# The automatic saves on window and pane changes (#1691 task 6). Only the bump is the sweep's:
+# each event bumps @cockpit_layout_seq, no fork. The save waits 1 s in the server, and runs
+# `layout save --auto event` only when no later event bumped the seq since, so a burst makes one
+# save, of the layout it left. The delayed run-shell's command is expanded as the hook runs:
+# that puts in the seq it set, and ## keeps the rest for after the second. -b, so no client's
+# command waits on it. The last run-shell alone expands @cockpit_tui_cmd, the binary's path
+# shq'd, as the accounts menu's row does. A binary without --auto event would print its usage
+# and exit 2 in a client on every event, so then the load sets none of the five, and takes away
+# any an earlier load set.
+ls_if="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
+'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto event\\\"'"
+ls_hook="set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
+run-shell -b -d 1 -C \"$ls_if\""
+tui_usage_has layout '--auto event' || ls_hook=
+for h in window-linked window-unlinked after-split-window pane-exited after-kill-pane; do
+    if [ -n "$ls_hook" ]; then tmux set-hook -g "${h}[10]" "$ls_hook"
+    else tmux set-hook -gu "${h}[10]"; fi
+done
 
 # Taps act on release: a menu opened on the press is closed by its own release.
 # The border's corner, path and branch are control ranges 0-3 (4-6 stay yours);
