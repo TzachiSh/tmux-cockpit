@@ -2888,6 +2888,9 @@ is the rows and stdout is the answer.
 | 2 | a bad argument, an unreadable `--preview` file, no terminal, or a stdout that cannot be written |
 | 10 | `alt-c` on a row, only with `--copy`; its key is on stdout |
 
+A screen built on `pick` whose letters are commands sets `Pick.filter` off: its prompt row then
+shows the prompt with no cursor, and letters, ⌫ and ^U type nothing (the saves picker, `s` saves).
+
 `--copy` (open-at-line, #228) adds `alt-c` and its footer hint; without it `alt-c`
 does nothing. A `cockpit-tui` that predates the flag exits 2 with `pick: unknown
 argument --copy`, which `tui_stale` (`scripts/lib/tui.sh`) reads as a stale binary.
@@ -3457,6 +3460,7 @@ workspace, no crate split.
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
 | `files` | the `cockpit-tui files <dir>` browser (#363) on `pick`'s list and screen: one folder, folders first, `↵` in or view, `alt-e` edit, `←` up, `.` hidden, `alt-i` ignored, `alt-c` copy, `alt-a` add; prints `view <path>`, `open <path>`, `copy <path>` or `add <path>` |
 | `sessions` | the `cockpit-tui sessions` view (#245) on `pick`'s screen; `data::sessions` the one `list-panes -a` read, the order and the freeze |
+| `layouts` | the `cockpit-tui layouts` saves picker (#1691 task 5) on `pick`'s screen, with no filter: `layout::listed`, `layout::plan_text` and `layout::last_report` give it the saves, each one's plan and the last report ([The saves picker](#the-saves-picker)) |
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files |
 | `highlight` | the code lexer (#282) and `split`, the one fence rule the panel's view and its reply parsing share (#283) |
 | `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
@@ -4374,6 +4378,58 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   some were restored; 4 when every pane to restore failed; 1 refused before any step, with one
   line on stderr: `COCKPIT_READONLY is set: nothing restored`, or the plan's refusals; 2
   usage.
+
+### The saves picker
+
+`cockpit-tui layouts [--resurrect continuum|resurrect]` lists the saves, newest first, on
+`pick`'s screen, with no filter. `tm`, the ≡ menu and the board key open it in the later PRs of
+the epic's task 5.
+
+```
+ layout saves                                                               1/4
+ 4 saves
+▎ 10m manual  9 panes   12 panes fewer  │ 1795964400000-manual.json · 10m ago
+   1h manual  21 panes                  │ 2 sessions, 5 windows, 9 panes (3
+   2h manual  cannot be read            │   claude, 1 ssh)
+   4h manual  21 panes                  │ 12 panes fewer than the save before
+                                        │
+                                        │ work:0.0  restore: shell in ~/src
+                                        │ ops:0.0  fail: folder ~/gone is not
+                                        │   there (shell)
+                                        │ restore 2 of 4 panes, 1 already
+                                        │   there or running, 1 fail
+ ↵ restore   s save now   F1 keys   esc cancel
+```
+
+- **A row** is the save's age (`layout list`'s `age`), its trigger, its panes and its change
+  from the save before it: the panes, else the windows, else the sessions, or `same size`. A
+  save that cannot be read says so and has no change.
+- **The preview is what ↵ would do.** It shows the save's name, age, counts and change, then
+  `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
+  turn, off the key thread, since a plan and a save both fork tmux and take the saves' lock: a
+  save waits for the plan being read, never for a lock the screen holds. It reads each save's
+  plan once, and of the plans asked for while it was busy only the newest, so scrolling past a
+  row reads none for it. Until a plan is read the preview says
+  `reading what a restore would do…`. With no tmux server running, the plan is against none,
+  so every pane is one the restore makes, as it would be after `tm` starts the server. A plan
+  the restore refuses shows its reason. When `last-restore.txt` was of this save, its report
+  follows, under `–– last restore, <age> ago ––`; a report whose time cannot be read is a note
+  in the header. Each line wraps to the preview's width, its continued parts indented, so a
+  failed pane's reason is never cut.
+- **Keys.** ↵, or a second click on the selected row (`Pick::click_chooses`, the sessions
+  picker's rule), prints `restore <save>` (to `$COCKPIT_ACTION`, the sessions picker's way,
+  else stdout). `s` saves the layout now (`layout save`): `saving…` shows until it is done,
+  then the save is selected, its line in the header until the next key. ↑ ↓, `j` `k`, ^N ^P,
+  PgUp PgDn, Home End and the wheel move; esc, `q` and ^C cancel; F1 lists the keys. The
+  screen goes only once each save `s` asked for is done: the process exits next, which would
+  end the layout thread with a save still queued, or half written.
+- **The warning.** `--resurrect continuum` or `--resurrect resurrect`, what
+  `scripts/lib/resurrect.sh`'s `resurrect_state` found, puts a line under the prompt:
+  `@continuum-restore is on: continuum restores first · set it off`, or `tmux-resurrect is
+  loaded: restore with it or with this, not both`. The rule stays in the script; the launcher
+  passes its answer.
+- **Exit codes.** 0 with the action written, 1 cancelled, 2 a bad argument, no terminal or
+  saves that cannot be listed, 3 an action that could not be written.
 
 ## Resume rules (#1691)
 
