@@ -2790,8 +2790,8 @@ panel with the reason in a warn note.
   longest, then `closed 2h10m` while the account is closed, then its reading as a tile draws it.
   An account with no reading says `no reading`, and one whose windows have all reset since says
   `reset since its reading`. A file it cannot read, or whose text is not a reading, says so on
-  its line, with the text. It exits 1, the reason on stderr, when there is no account or no state
-  folder, and 2 for an argument. (#1814 adds each account's folder to the line.)
+  its line, with the text. It exits 1, the reason on stderr, when there is no account, and 2 for
+  an argument. (#1814 adds each account's folder to the line.)
 - An account is closed while a window of its newest reading reads 100% and that window's reset,
   plus 60 s (`data::accounts::GRACE`), is still ahead. The shim rounds a share up, so a window
   99.01% used reads 100%.

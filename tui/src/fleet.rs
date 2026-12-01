@@ -195,7 +195,7 @@ pub fn label_main(args: &[String]) -> i32 {
 /// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts menu %N
 /// <client>` shows those lines as a menu on the client, and `accounts start <name> %N` opens the
 /// account's window (#1724). Exit 1, the reason on stderr, when there is no
-/// account, when there is no state folder, when the claude path holds `=` or starts with `-`, or
+/// account, when `HOME` cannot be read, when the claude path holds `=` or starts with `-`, or
 /// when tmux refuses the menu or the window, and 2 for any other arguments.
 pub fn accounts_main(args: &[String]) -> i32 {
     let ok_client = |c: &str| !c.is_empty() && !c.chars().any(char::is_control);
