@@ -3258,8 +3258,9 @@ is left of each window and the time to its reset. A reading 5 minutes old or mor
 its age, ` · 12m ago`, counted from the minute the shim stamped, so it can read up to a
 minute high. The rows' hash skips the whole allowance, and the redraw gate takes it as
 printed, so the countdown moves on screen while the fleet is quiet. The gate also takes
-whether each part warns, which changes its colour and not its text (#1709). `--json` and
-`--rows` do not carry it.
+whether each part warns, which changes its colour and not its text (#1709). It takes each
+pane's preview, age and allowance in that pane's place, so one that moves to another pane
+redraws too (#1855). `--json` and `--rows` do not carry it.
 
 Each window also says whether its share left is at or under its warning line (#1602),
 `@cockpit_warn_5h` or `@cockpit_warn_7d`, 10 and 3 unset. The fetch reads each at the first
