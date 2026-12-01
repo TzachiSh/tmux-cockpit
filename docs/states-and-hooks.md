@@ -699,9 +699,10 @@ not expand formats:
 | `@cockpit_dir` | `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
 | `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`: the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
-A new `session_id` drops the old `@cockpit_transcript` first, and writes the folder the session
-started in as `@cockpit_resume_dir`, or drops the old one when the hook has no valid folder, so
-a pane never points at the previous session's file or folder. A new `session_id` also runs
+A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
+pane never points at the previous session's file or folder. It then saves the id, and only then
+writes the folder the session started in as `@cockpit_resume_dir`, when the hook has a valid
+one, so the new folder never sits beside the old id. A new `session_id` also runs
 `@cockpit_layout_bump`, the bump the window and pane hooks run, so the new session is in a
 layout save a second later (docs/tui.md "Layout saves"); a prompt or a cd in the same session
 runs none. The bump is in `lib/hook.sh`'s `save_session`, the one place that decides an id is

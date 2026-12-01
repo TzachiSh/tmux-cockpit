@@ -8100,11 +8100,12 @@ is "a new session id at Stop (review-gate): the id saved, one bump, one save run
    "$as_out|$(as_tm show -pqv -t "$as_pane" @cockpit_session)|$(as_seq)|$(as_runs)|$(as_saves)|$(as_last)"
 is "the Stop's save comes one to five seconds after its hook" "1" "$(as_gap "$as_save" 5000)"
 # A new id's start folder is in the save its bump runs: save_session writes @cockpit_resume_dir
-# before the bump (reviewer-1863 on #1863). A shim ahead of the suite's logs agent-state's tmux
-# calls, and after the bump's run-shell holds the hook until that save is on disk (10 s at most),
-# so a write after the bump comes after the save: a hook stalled past the save's second, made
-# certain. The pane runs a process named claude, so the save has a claude entry, and its dir is
-# that option.
+# before the bump (reviewer-1863 on #1863). It drops the old folder before it saves the id, and
+# writes the new one after, so the pane never has one session's folder with another's id
+# (reviewer-1869 on #1869). A shim ahead of the suite's logs agent-state's tmux calls, and after
+# the bump's run-shell holds the hook until that save is on disk (10 s at most), so a write after
+# the bump comes after the save: a hook stalled past the save's second, made certain. The pane
+# runs a process named claude, so the save has a claude entry, and its dir is that option.
 as_n=$(as_saves)
 as_cp=$(as_settle new-window -d -P -F '#{pane_id}' -t t: -c "$ASD/w" 'exec -a claude sleep 300')
 until_out "$((as_n + 1))" as_saves
@@ -8124,9 +8125,12 @@ as_u4=dddddddd-eeee-4fff-8aaa-bbbbbbbbbbbb
 as_save=$(ls "$ASD/state/tmux-cockpit/layouts" | grep '\.json$' | tail -1)
 as_out=$(PATH="$ASD/sh:$PATH" AS_HOLD=$as_save as_pane=$as_cp as_sess "$as_u4" SessionStart; echo "rc=$?")
 as_save=$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | head -1 | cut -f1)
-is "a new session id with a folder (agent-state session): one @cockpit_resume_dir write, before the bump" \
-   "set-option -p -t $as_cp @cockpit_resume_dir $ASD/w
-run-shell -C #{@cockpit_layout_bump}" "$(grep -E '@cockpit_resume_dir|run-shell -C' "$ASD/calls")"
+is "a new session id with a folder (agent-state session): the old folder dropped, the id saved, the new folder, then the bump" \
+   "set-option -pu -t $as_cp @cockpit_resume_dir
+set-option -p -t $as_cp @cockpit_session $as_u4
+set-option -p -t $as_cp @cockpit_resume_dir $ASD/w
+run-shell -C #{@cockpit_layout_bump}" \
+   "$(grep -E '^set-option .*@cockpit_(resume_dir|session)( |$)|^run-shell -C' "$ASD/calls")"
 is "and the save of that bump, made before the hook's later writes, keeps it as the claude entry's dir" \
    "rc=0|\"session\":\"$as_u4\" \"dir\":\"$ASD/w\"" \
    "$as_out|$(grep -o '"claude":{[^}]*}' "$ASD/state/tmux-cockpit/layouts/$as_save" |
