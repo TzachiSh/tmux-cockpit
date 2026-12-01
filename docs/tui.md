@@ -4431,7 +4431,7 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
     settings file that takes effect (<https://code.claude.com/docs/en/sessions.md>, "Permission
     mode on resume"), so the file could undo a Shift+Tab to Manual. The docs name `--settings`
     as a source of bypassPermissions, but not for a session that ended in Manual.
-  - `--settings <path>: cannot tell whether it turns on bypassPermissions: <why>`, for a file
+  - `--settings <path>: cannot tell which mode it sets: <why>`, for a file
     that cannot be read, is not JSON (comments or a byte order mark included), or is over
     2 MiB, the most Claude Code takes (<https://code.claude.com/docs/en/cli-reference.md>).
 

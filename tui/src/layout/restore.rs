@@ -271,7 +271,7 @@ const SETTINGS_MAX: u64 = 2 << 20;
 /// mode on resume"). So a file that is passed again could turn the bypass on, or undo a Shift+Tab
 /// to Manual (#1691). The docs name `--settings` for the bypass, but not for a session that ended
 /// in Manual. JSON that is not an object sets no mode. A file that cannot be read or is no JSON
-/// could turn the bypass on.
+/// could set any mode.
 fn check_settings(path: &Path) -> Result<(), String> {
     let read = || -> Result<Value, String> {
         // `read_small` refuses a link, so it gets the file the link leads to
@@ -279,7 +279,7 @@ fn check_settings(path: &Path) -> Result<(), String> {
         let body = crate::board::read_small(&file, SETTINGS_MAX)?;
         serde_json::from_str(&body).map_err(|e| format!("not JSON: {e}"))
     };
-    let settings = read().map_err(|why| format!("cannot tell whether it turns on bypassPermissions: {why}"))?;
+    let settings = read().map_err(|why| format!("cannot tell which mode it sets: {why}"))?;
     let mode = settings.get("permissions").and_then(|p| p.get("defaultMode"));
     match mode.map(Value::as_str) {
         None | Some(Some("default" | "manual")) => Ok(()),
@@ -2469,7 +2469,7 @@ mod tests {
         }
         for (name, why) in [("text", "not JSON: "), ("bytes", ""), ("over", "not a small regular file (")] {
             let at = path(name);
-            let want = format!("s:0.0  fail: --settings {at}: cannot tell whether it turns on bypassPermissions: {why}");
+            let want = format!("s:0.0  fail: --settings {at}: cannot tell which mode it sets: {why}");
             let got = line(json!(["--settings", at]));
             assert!(got.starts_with(&want), "{got}");
         }
