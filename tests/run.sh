@@ -5591,18 +5591,17 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
         *) bad "with no save there is no offer" "the name prompt" "$out" ;;
     esac
     # A binary whose layout usage lacks --auto exit has no `layout pinned` that answers with no
-    # server and passes over an exit save that lost panes (#1691 task 6): it cannot say which
-    # save to offer, and tm says so rather than offer another.
+    # server and passes over an exit save that lost panes (#1691 task 6). The offer is a passive
+    # path, as the first-start line is: the owner ruled on #1785 that an old cockpit-tui shows no
+    # line there, and tm -r names make tui when it is used. So tm says what it says with no save
+    # at all, and runs no layout verb.
+    tmo_none=$(CT_NOSAVES=1 tmo '\n' | tr -d '\r')
     for tmo_old in CT_OLD CT_NOEXIT; do
-        tmo_t="a cockpit-tui without --auto exit ($tmo_old) says it cannot offer a save, and offers none"
-        out=$(export "$tmo_old=1"; tmo '\n')
-        case "$out|$(grep '^TUI layout' "$TMR/log")" in
-            *'[Y/n]'*|*'|TUI layout'*) bad "$tmo_t" "no offer, no layout verb run" "$out" ;;
-            *'cockpit: this cockpit-tui cannot offer a layout save · run make tui'*) ok "$tmo_t" ;;
-            *) bad "$tmo_t" "the note" "$out" ;;
-        esac
+        out=$(export "$tmo_old=1"; tmo '\n' | tr -d '\r')
+        is "a cockpit-tui without --auto exit ($tmo_old): no offer, no line, no layout verb run" \
+           "$tmo_none|" "$out|$(grep '^TUI layout' "$TMR/log")"
     done
-    unset tmo_old tmo_t
+    unset tmo_old tmo_none
     # The real binary's offer, with no server running (#1691 task 6): every save is then from
     # before the start, and the newest, an exit save with fewer panes than the save before it,
     # as a closing session leaves, is passed over to that full save.

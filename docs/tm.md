@@ -116,7 +116,9 @@ Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 cla
 `↵` or `y` restores it as `tm -r` does; any other answer goes on to the name prompt. Without
 `cockpit-tui`, a terminal or a save, there is no offer. A refused `layout pinned` shows the
 binary's line and offers nothing. A `cockpit-tui` whose `layout` usage lacks `--auto exit` has
-no such `layout pinned`: `tm` says it cannot offer a save and names `make tui`.
+no such `layout pinned`, and gets no offer and no line. The offer is a passive path, as the
+first-start line below is, and the owner ruled on #1785 that an old `cockpit-tui` shows no line
+there: `tm -r` names `make tui` when it is used.
 
 **On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain
 `tmux` and an attach to a server started detached never reach the offer. So when the plugin
