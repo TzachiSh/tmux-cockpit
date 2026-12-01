@@ -39,19 +39,22 @@ pub(crate) fn claude_config_dir() -> Option<std::path::PathBuf> {
 /// Claude Code's default config dir, `~/.claude`: the board's own when [`claude_config_dir`] is
 /// `None`, and that of a pane whose hooks saw no `CLAUDE_CONFIG_DIR` (#1601).
 pub(crate) fn default_config_dir() -> std::path::PathBuf {
-    config_dir_in(&std::env::var("HOME").unwrap_or_default())
+    config_dir_in(std::path::Path::new(&std::env::var("HOME").unwrap_or_default()))
 }
 
-/// Claude Code's default config dir under the home folder `home`: `<home>/.claude`.
-pub(crate) fn config_dir_in(home: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{home}/.claude"))
+/// Claude Code's default config dir under the home folder `home`: `<home>/.claude`. The one rule
+/// for the board's own dir, a pane's and the account `main`'s (#1814).
+pub(crate) fn config_dir_in(home: &std::path::Path) -> std::path::PathBuf {
+    let mut d = home.as_os_str().to_owned();
+    d.push("/.claude");
+    d.into()
 }
 
 /// The config dir of the account a pane's `@cockpit_cfg` names: the value itself, or for an
 /// empty one Claude Code's default under `home`; `None` when that needs a home and there is none.
 pub(crate) fn account_dir(cfg: &str, home: Option<&str>) -> Option<std::path::PathBuf> {
     if cfg.is_empty() {
-        home.map(config_dir_in)
+        home.map(|h| config_dir_in(std::path::Path::new(h)))
     } else {
         Some(std::path::PathBuf::from(cfg))
     }

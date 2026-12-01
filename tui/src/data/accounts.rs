@@ -52,7 +52,7 @@ pub(crate) fn listed() -> Vec<(String, PathBuf)> {
 pub(crate) fn find(home: &Path) -> Found {
     let mut accounts: Vec<(String, PathBuf)> = vec![];
     let mut skipped: Vec<(PathBuf, String)> = vec![];
-    let main = home.join(".claude");
+    let main = super::config_dir_in(home);
     match folder(&main) {
         Ok(d) => accounts.push((MAIN.to_string(), d)),
         Err(why) if main.symlink_metadata().is_ok() => skipped.push((main, why)),
