@@ -7803,6 +7803,7 @@ pre_hint() { "$TMUX_REAL" -L "$PREL" show -gqv @cockpit_load_hint; }
 pre_hook() {                  # 1 while the one-shot is armed, 0 once it is gone
     "$TMUX_REAL" -L "$PREL" show-hooks -g 2>/dev/null | grep -c '^client-session-changed\[10\]'
 }
+pre_dec() { "$TMUX_REAL" -L "$PREL" show -gqv @cockpit_restore_decided; }
 pre_log() {                   # how many shown messages carry the line
     "$TMUX_REAL" -L "$PREL" show-messages 2>/dev/null | grep -v ' command: ' | grep -cF -- " $pre_want"
 }
@@ -7814,10 +7815,13 @@ pre_attach() {                # a real client: an outer server's pane attaches t
 pre_load save
 is "a load with a save from before the server's start keeps the line naming it and the menu key" \
    "$pre_want|1" "$(pre_hint)|$(pre_hook)"
+# The restore decision (#1691 task 6): no automatic save runs before it.
+is "and the restore stays undecided until a client is shown the line" "" "$(pre_dec)"
 pre_attach
 until_cap "$PREO" o "*1795951160000-manual.json holds the layout*"
 is "its first client is shown the line once, and the one-shot is gone" "1|1|0" \
    "$("$TMUX_REAL" -L "$PREO" capture-pane -p -J -t o | grep -cF -- "$pre_want")|$(pre_log)|$(pre_hook)"
+is "showing it to the first client decides the restore" "1" "$(pre_dec)"
 # A load with a client on a session (a reload) is no server's first start.
 "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 is "a load while a client has a session keeps no such line" "" "$(pre_hint)"
@@ -7840,14 +7844,27 @@ is "a menu key tmux refuses binds nothing, and the line names no key" \
    "$pre_line|1" "$(pre_hint)|$(pre_hook)"
 pre_load ''
 is "no save from before the start: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
+is "and the restore is decided at once" "1" "$(pre_dec)"
 pre_load old
 is "a cockpit-tui without layout pinned: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
+is "and the restore is decided at once, as nothing can be offered" "1" "$(pre_dec)"
 pre_load refused
 is "a refused layout pinned: the hint is the binary's line" \
    "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755|1" \
    "$(pre_hint)|$(pre_hook)"
+is "and the restore is decided at once" "1" "$(pre_dec)"
+# The plugin's first load on a server a client is already on (a plugin added, or reloaded, into
+# a running server): no line, and the restore is decided, so the automatic saves can run.
+printf save > "$PRED/mode"
+COCKPIT_TUI_BIN="$PRED/ct" COCKPIT_NO_AUTOSTART=1 \
+    fresh_server -L "$PREL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300'
+pre_attach
+"$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
+is "a first load with a client already on a session: no line, and the restore is decided" \
+   "|0|1" "$(pre_hint)|$(pre_hook)|$(pre_dec)"
+"$TMUX_REAL" -L "$PREO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$PREL" kill-server >/dev/null 2>&1
-unset -f pre_load pre_hint pre_hook pre_log pre_attach
+unset -f pre_load pre_hint pre_hook pre_dec pre_log pre_attach
 unset PRED PREL PREO pre_line pre_want
 fi
 
