@@ -1014,8 +1014,8 @@ mod tests {
         made: RefCell<Vec<(String, String)>>,
         /// `$COCKPIT_ACTION`, where a restore names the session to attach to
         pub(super) action: RefCell<Option<String>>,
-        /// `list-sessions` answers tmux's words, as when no server runs
-        pub(super) sessions_unread: std::cell::Cell<bool>,
+        /// tmux's words when it refuses `list-sessions`, as when no server runs
+        pub(super) sessions_unread: RefCell<Option<String>>,
         /// each session a `new-session` made, by its `-s`
         sessions_made: RefCell<Vec<String>>,
         /// the server's `@cockpit_layout_last`, `""` while unset
@@ -1046,7 +1046,7 @@ mod tests {
                 polls: RefCell::new(Vec::new()),
                 made: RefCell::new(Vec::new()),
                 action: RefCell::new(None),
-                sessions_unread: std::cell::Cell::new(false),
+                sessions_unread: RefCell::new(None),
                 sessions_made: RefCell::new(Vec::new()),
                 last: RefCell::new(String::new()),
             }
@@ -1081,8 +1081,8 @@ mod tests {
             }
             if args.first() == Some(&"list-sessions") {
                 assert_eq!(args, ["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"]);
-                if self.sessions_unread.get() {
-                    return Err("no server running on /tmp/fake".into());
+                if let Some(said) = &*self.sessions_unread.borrow() {
+                    return Err(said.clone());
                 }
                 let mut names: Vec<String> = Vec::new();
                 let live = self.panes.borrow().clone().unwrap_or_default();

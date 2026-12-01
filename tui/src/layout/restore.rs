@@ -284,7 +284,7 @@ fn check_settings(path: &Path) -> Result<(), String> {
     match mode.map(Value::as_str) {
         None | Some(Some("default" | "manual")) => Ok(()),
         Some(Some(super::BYPASS)) => Err("it turns on bypassPermissions".into()),
-        Some(Some(mode)) => Err(format!("it sets defaultMode to {mode:?}")),
+        Some(Some(mode)) => Err(format!("it sets defaultMode to {}", quoted(mode))),
         Some(None) => Err("its defaultMode is no mode name".into()),
     }
 }
@@ -294,12 +294,14 @@ fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
-/// `s` on a line: each control character and each character that reorders text is escaped, as
-/// `{:?}` escapes it, so the line stays one. [`crate::pick::clean`] would drop them.
+/// `s` on a line: each control character, each line or paragraph separator and each character
+/// that reorders text is escaped, as [`quoted`] escapes it, so the line stays one.
+/// [`crate::pick::clean`] would drop them. Nothing else is escaped: `s` can hold text that is
+/// [`quoted`] already.
 fn escaped(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
-        if c.is_control() || crate::pick::is_bidi(c) {
+        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || crate::pick::is_bidi(c) {
             out.extend(c.escape_debug());
         } else {
             out.push(c);
@@ -308,18 +310,24 @@ fn escaped(s: &str) -> String {
     out
 }
 
+/// `s` in quotes on a line, escaped as [`str::escape_debug`] does, but for `'`. A combining mark
+/// that Unicode lists as Grapheme_Extend is escaped only where it starts `s`
+/// (<https://doc.rust-lang.org/std/primitive.str.html#method.escape_debug>); `{:?}` escapes each.
+/// Any other mark, such as U+093E, stays as it is.
+fn quoted(s: &str) -> String {
+    // each `\'` is a `'` it escaped, as it writes a `\` of `s` as `\\`
+    format!("\"{}\"", s.escape_debug().to_string().replace("\\'", "'"))
+}
+
 /// One word on a line: one of a Claude pane's flags or of an ssh argv, or a session name, folder,
-/// account or session id. It is escaped as [`str::escape_debug`] does, but for `'`, and quoted
-/// when it is empty, or holds a space or a character that is escaped, so it is always one word
-/// there. A combining mark stays as it is, unless it starts the word
-/// (<https://doc.rust-lang.org/std/primitive.str.html#method.escape_debug>). `{:?}` escapes each.
+/// account or session id. It is [`quoted`], without the quotes when it is not empty, holds no
+/// space and nothing in it is escaped, so it is always one word there.
 fn flag_word(s: &str) -> String {
-    // each `\'` is a `'` it escaped, as it writes a `\` of the word as `\\`
-    let shown = s.escape_debug().to_string().replace("\\'", "'");
-    if s.is_empty() || s.contains(' ') || shown != s {
-        format!("\"{shown}\"")
-    } else {
+    let shown = quoted(s);
+    if s.is_empty() || s.contains(' ') || shown[1..shown.len() - 1] != *s {
         shown
+    } else {
+        s.into()
     }
 }
 
@@ -421,7 +429,7 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
 fn pass_on(w: &dyn super::World, p: &Plan, file: &str) -> Result<Option<String>, String> {
     let said = w
         .tmux(&["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"])
-        .map_err(|e| format!("tmux did not list its sessions: {e}"))?;
+        .map_err(|e| format!("tmux did not list its sessions: {}", escaped(&e)))?;
     let live: Vec<(&str, &str)> = said.lines().filter_map(|l| l.split_once('\u{1f}')).collect();
     let found = p.windows.iter().find_map(|win| live.iter().find(|(_, name)| *name == win.session));
     let (Some((id, name)), Some(first)) = (found, p.windows.first()) else {
@@ -434,7 +442,10 @@ fn pass_on(w: &dyn super::World, p: &Plan, file: &str) -> Result<Option<String>,
     };
     crate::sessions::emit(&act, Some(file)).map_err(|e| format!("cannot write {}: {e}", crate::store::shown(Path::new(file))))?;
     let first = &first.session;
-    Ok((name != first).then(|| format!("the save's first session {first:?} is not there: the session to attach to is {name:?}")))
+    Ok((name != first).then(|| {
+        let (first, name) = (quoted(first), quoted(name));
+        format!("the save's first session {first} is not there: the session to attach to is {name}")
+    }))
 }
 
 /// The last restore's report, beside the saves for `tm` and the picker (#1691 tasks 4-5): its
@@ -588,8 +599,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     let dir: Vec<String> = win.panes.iter().map(|p| fesc(p.start_dir(&p.fate).unwrap_or_default())).collect();
     let size = layout_size(&win.layout).filter(|_| new_session);
     if new_session && size.is_none() && !made.is_empty() {
+        let layout = quoted(&win.layout);
         win.notes
-            .push(format!("made at tmux's default size: the saved layout {:?} gives none", win.layout));
+            .push(format!("made at tmux's default size: the saved layout {layout} gives none"));
     }
     // the window from its first pane, alone in it while its Claude is waited for: one that ends
     // closes the window (and a new session) with it, so the next pane makes it again
@@ -627,11 +639,12 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         };
         let ids: Vec<&str> = made_window.split_whitespace().collect();
         let (Some(&wid), Some(&pid)) = (ids.first(), ids.get(1)) else {
+            let said = quoted(&made_window);
             for &k in &made[1..] {
-                unstarted(win, k, format!("tmux named no window to split into: {made_window:?}"), starts);
+                unstarted(win, k, format!("tmux named no window to split into: {said}"), starts);
             }
             win.notes.push(format!(
-                "made, but tmux named no window: {made_window:?}, so its layout, place and names are not set"
+                "made, but tmux named no window: {said}, so its layout, place and names are not set"
             ));
             return true;
         };
@@ -658,7 +671,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                     panes.push((k, id.trim().to_string()));
                 }
             }
-            Ok(id) => win.panes[k].fate = PaneFate::Fail(format!("tmux named no pane: {id:?}")),
+            Ok(id) => win.panes[k].fate = PaneFate::Fail(format!("tmux named no pane: {}", quoted(&id))),
             Err(said) => win.panes[k].fate = PaneFate::Fail(said),
         }
     }
@@ -671,7 +684,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             continue;
         }
         if let Err(said) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &p.role].map(String::from)) {
-            win.notes.push(format!("role {:?} not set on {id}: {said}", p.role));
+            win.notes.push(format!("role {} not set on {id}: {said}", quoted(&p.role)));
         }
     }
     true
@@ -745,7 +758,7 @@ fn lines(p: &Plan, done: bool) -> String {
                     (restore, made) = (restore + 1, made + 1);
                     let held = role_held_by
                         .as_ref()
-                        .map_or(String::new(), |by| format!(", role {:?} held by {by}, left off", pane.role));
+                        .map_or(String::new(), |by| format!(", role {} held by {by}, left off", quoted(&pane.role)));
                     let without = without(&pane.run);
                     format!("{}: {} in {folder}{without}{held}", word("restore", "restored"), what(&pane.run))
                 }
@@ -781,8 +794,8 @@ fn lines(p: &Plan, done: bool) -> String {
                 let add = word("add", "added");
                 // whether this restore makes the holder is not known yet when its index is taken
                 let ours = if by.added { ", a window of this save" } else { "" };
-                let (i, name) = (w.saved_index, &by.name);
-                notes.push_str(&format!("{at}    {add} at {index}: index {i} held by {name:?}{ours}\n"));
+                let (i, name) = (w.saved_index, quoted(&by.name));
+                notes.push_str(&format!("{at}    {add} at {index}: index {i} held by {name}{ours}\n"));
             }
             if made < w.panes.len() {
                 notes.push_str(&format!("{at}    layout from the save, {made} of {} panes\n", w.panes.len()));
@@ -827,7 +840,7 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
         let session = s["name"].as_str().ok_or("a session of the save has no name")?;
         let saved = s["windows"]
             .as_array()
-            .ok_or_else(|| format!("session {session} of the save holds no windows"))?
+            .ok_or_else(|| format!("session {} of the save holds no windows", flag_word(session)))?
             .iter()
             .map(|w| saved_window(session, w))
             .collect::<Result<Vec<_>, _>>()?;
@@ -894,7 +907,7 @@ struct SavedWindow {
 }
 
 fn saved_window(session: &str, w: &Value) -> Result<SavedWindow, String> {
-    let bad = || format!("a window of session {session} in the save is not a saved window");
+    let bad = || format!("a window of session {} in the save is not a saved window", flag_word(session));
     Ok(SavedWindow {
         index: w["index"].as_u64().and_then(|i| u32::try_from(i).ok()).ok_or_else(bad)?,
         name: w["name"].as_str().ok_or_else(bad)?.to_string(),
@@ -1406,6 +1419,15 @@ mod tests {
                 save(json!([{ "name": "s", "windows": 3 }])),
                 Err("session s of the save holds no windows".into()),
             ),
+            // #1841: a refusal stays one line
+            (
+                save(json!([{ "name": "s\nt", "windows": 3 }])),
+                Err(r#"session "s\nt" of the save holds no windows"#.into()),
+            ),
+            (
+                save(json!([{ "name": "s\nt", "windows": [{ "index": 0, "name": "w" }] }])),
+                Err(r#"a window of session "s\nt" in the save is not a saved window"#.into()),
+            ),
             (
                 save(json!([{ "name": "s", "windows": [{ "index": 0, "name": "w" }] }])),
                 not_a_window.clone(),
@@ -1559,18 +1581,19 @@ mod tests {
             "{report}"
         );
         std::fs::remove_file(&act).unwrap();
-        w.sessions_unread.set(true);
-        let (report, _) = restore(&w, "latest").unwrap();
-        assert!(
-            report.ends_with(
-                "the session to attach to was not passed on: tmux did not list its sessions: \
-                 no server running on /tmp/fake\n"
-            ),
-            "{report}"
-        );
-        assert!(!std::path::Path::new(&act).exists());
+        // #1841: tmux's words go into the report as one line
+        for (said, shown) in [
+            ("no server running on /tmp/fake", "no server running on /tmp/fake"),
+            ("bad\nsession", "bad\\nsession"),
+        ] {
+            *w.sessions_unread.borrow_mut() = Some(said.into());
+            let (report, _) = restore(&w, "latest").unwrap();
+            let want = format!("the session to attach to was not passed on: tmux did not list its sessions: {shown}\n");
+            assert!(report.ends_with(&want), "{report}");
+            assert!(!std::path::Path::new(&act).exists());
+        }
         // the path goes into the report as one line
-        w.sessions_unread.set(false);
+        *w.sessions_unread.borrow_mut() = None;
         let odd = format!("{r}/a\nb");
         std::fs::write(&odd, "").unwrap();
         *w.action.borrow_mut() = Some(odd);
@@ -2518,7 +2541,7 @@ mod tests {
         ] {
             assert_eq!(line(body), "s:0.0  restore: ", "{body}");
         }
-        for mode in ["plan", "acceptEdits", "auto", "dontAsk", "Default", "", "no such mode"] {
+        for mode in ["plan", "acceptEdits", "auto", "dontAsk", "Default", "", "no such mode", "e\u{301}"] {
             assert_eq!(with(json!(mode)), fail(&format!("it sets defaultMode to \"{mode}\"")));
         }
         assert_eq!(with(json!("bypassPermissions")), fail("it turns on bypassPermissions"));
@@ -2604,7 +2627,7 @@ mod tests {
 
     /// #1828: a newline in a session name, a folder, an account, a session id or tmux's words is
     /// shown escaped: each pane and each note stays one line in the plan and the report, and the
-    /// progress line stays one too.
+    /// progress line stays one too. So is U+2028 or U+2029 in tmux's words (#1841).
     #[test]
     fn a_newline_in_a_name_stays_on_its_line() {
         let (t, w, r) = rig("names", &[]);
@@ -2617,7 +2640,9 @@ mod tests {
             role: "api".into(),
             ..live("t\nu", 0, "w0", true)
         }]);
-        w.fail_on.borrow_mut().push(("select-layout".into(), "bad\nlayout".into()));
+        w.fail_on
+            .borrow_mut()
+            .push(("select-layout".into(), "bad\nlay\u{2028}o\u{2029}ut".into()));
         let claude =
             |k: u32, role: &str, id: &str, config: Option<&str>| pane_json(k, Some(&dir), role, claude_run(Some(id), config, Some(&dir)));
         let window = |panes: Vec<Value>| json!([{ "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": panes }]);
@@ -2647,7 +2672,7 @@ mod tests {
             )
         };
         assert_eq!(go(&w, &["plan", "latest"]), Ok(text("restore", "fail", "")));
-        let note = format!("{s}:0    layout not applied: tmux: bad\\nlayout\n");
+        let note = format!("{s}:0    layout not applied: tmux: bad\\nlay\\u{{2028}}o\\u{{2029}}ut\n");
         assert_eq!(restore(&w, "latest").unwrap().0, text("restored", "failed", &note));
         assert_eq!(*w.progress.borrow(), [format!("starting Claude 1 of 1: {s}:0.0")]);
     }
@@ -2680,6 +2705,56 @@ mod tests {
         ];
         for (word, shown) in words {
             assert_eq!(flag_word(word), shown);
+        }
+    }
+
+    /// #1841: text that is always in quotes shows a combining mark as it is too: the session to
+    /// attach to, a role, a window's name, a saved layout and tmux's answer.
+    #[test]
+    fn a_combining_mark_in_quotes_shows_as_it_is() {
+        let (_t, w, r) = rig("quotedmarks", &[]);
+        let (a, b) = (format!("{r}/a"), format!("{r}/b"));
+        let pane = |k: u32, cwd: &str, role: &str| pane_json(k, Some(cwd), role, Value::Null);
+        let session = |name: &str, index: u32, layout: &str, panes: Vec<Value>| {
+            let window = json!({ "index": index, "name": "w", "auto_name": false, "layout": layout, "panes": panes });
+            json!({ "name": name, "windows": [window] })
+        };
+        *w.action.borrow_mut() = Some(format!("{r}/act"));
+        *w.panes.borrow_mut() = Some(vec![LayoutPane {
+            role: "r\u{301}".into(),
+            ..live("s\u{301}", 3, "h\u{301}", false)
+        }]);
+        w.fail_on.borrow_mut().push(("set -p".into(), "no".into()));
+        w.say_on.borrow_mut().push(("new-session -d -s no".into(), "n\u{301}".into()));
+        w.say_on
+            .borrow_mut()
+            .push((format!("split-window -d -t %1 -c {b}"), "p\u{301}".into()));
+        put(
+            &w,
+            json!([
+                session("g\u{301}", 0, LAY2, vec![pane(0, &format!("{r}/gone"), "")]),
+                session(
+                    "s\u{301}",
+                    3,
+                    LAY2,
+                    vec![pane(0, &a, "r\u{301}"), pane(1, &b, ""), pane(2, &a, "q\u{301}")]
+                ),
+                session("no", 0, "l\u{301}", vec![pane(0, &a, ""), pane(1, &a, "")]),
+            ]),
+        );
+        let (report, _) = restore(&w, "latest").unwrap();
+        for want in [
+            "role \"r\u{301}\" held by ",
+            "tmux named no pane: \"p\u{301}\" (shell)\n",
+            "tmux named no window to split into: \"n\u{301}\" (shell)\n",
+            "index 3 held by \"h\u{301}\"\n",
+            "role \"q\u{301}\" not set on %",
+            "the saved layout \"l\u{301}\" gives none\n",
+            "made, but tmux named no window: \"n\u{301}\", so ",
+            "the save's first session \"g\u{301}\" is not there",
+            "the session to attach to is \"s\u{301}\"\n",
+        ] {
+            assert!(report.contains(want), "{want}\n{report}");
         }
     }
 }
