@@ -97,8 +97,10 @@ no server it is `skip`. `tm -r` prints the same warning before it restores.
 The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
 the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the record each
 save leaves in `@cockpit_layout_last` ([Layout saves](tui.md#layout-saves-1691)). A save that
-failed warns, with that line, and `tm --save` shows why. It is `skip` with no save on the server
-yet, with no server, and with a `cockpit-tui` that is missing or has no `layout last`.
+failed warns, with that line, and `tm --save` shows why. A record `layout last` cannot read, or a
+tmux it cannot ask, warns with the binary's words: `tm --save` writes a new record or says why.
+It is `skip` with no save on the server yet, with no server, and with a `cockpit-tui` that is
+missing or has no `layout last`.
 
 `bootstrap.sh` fetches the pinned revdiff into `${XDG_BIN_HOME:-~/.local/bin}`
 when none at the pinned version is on `PATH`, sha256 verified, with no sudo.

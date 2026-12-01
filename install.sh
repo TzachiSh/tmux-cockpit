@@ -466,7 +466,7 @@ set*\ @catppuccin_window_current_text\ *)
     elif ! lsave=$("$COCKPIT_TUI_BIN" layout last 2>&1); then
         case $lsave in
             *': no tmux server running') row skip layout-save 'no tmux server' ;;
-            *) row warn layout-save "${lsave#cockpit-tui: layout: }" ;;
+            *) row warn layout-save "${lsave#cockpit-tui: layout: }" 'tm --save writes a new record or says why' ;;
         esac
     elif [ -z "$lsave" ]; then row skip layout-save 'no save on this server yet'
     else

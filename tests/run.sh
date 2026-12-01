@@ -6334,6 +6334,12 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a save cockpit-tui made and failed is recorded, and warns" "1|1" \
        "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE '\] layout-save +[0-9]+[smh] ago \(manual\): failed: .+ +tm --save shows why$')"
+    # A record layout last cannot read warns, with the binary's words and a way to a new one.
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last x
+    dcout=$(dc "$DCP")
+    is "a record layout last cannot read warns, with its words and how to write a new one" "1|1" \
+       "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +@cockpit_layout_last is "x": not a time .+ +tm --save writes a new record or says why$')"
     kill_sock "$DCSP"
 else
     bad "a server for the resurrect row starts" "a server" "none"
@@ -21370,6 +21376,16 @@ else
     bad "prefix a l opens the saves picker in a popup, on the save" "layout saves ... 1 save" \
         "$("$TMUX_REAL" -L "$LYO" capture-pane -p -t o | grep -v '^\s*$' | head -8)"
 fi
+# The picker's s is a manual save, recorded on the server as layout save's are (#1691 task 6).
+# The client's attach resized a window since the save above, so s saves anew, and the record
+# changes whatever the outcome.
+lyrec() { "$TMUX_REAL" -L "$LYI" show -gqv @cockpit_layout_last; }
+lyr0=$(lyrec)
+lynew() { [ "$(lyrec)" = "$lyr0" ] || echo new; }
+"$TMUX_REAL" -L "$LYO" send-keys -t o s
+until_out new lynew
+is "the picker's s saves, and its record on the server says so" "new|manual" \
+   "$(lynew)|$(lyrec | cut -f2)"
 "$TMUX_REAL" -L "$LYO" send-keys -t o Enter
 until_out "$lyc first" "$TMUX_REAL" -L "$LYI" list-clients -F '#{client_name} #{session_name}'
 is "↵ restores it, and the popup's own client lands on the save's first session" "$lyc first" \
@@ -21384,7 +21400,8 @@ else
 fi
 "$TMUX_REAL" -L "$LYO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$LYI" kill-server >/dev/null 2>&1
-unset lyc
+unset lyc lyr0
+unset -f lyrec lynew
 fi
 
 echo "== full.tmux.conf hardcodes no plugin path (#103) =="
