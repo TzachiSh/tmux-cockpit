@@ -1898,6 +1898,7 @@ is "cockpit-msg refuses a missing board with one line and runs no msg" \
     "1||cockpit-msg: no cockpit-tui runs at $CM/none: ${cm_stale#*: }|" \
     "$(CM_BIN="$CM/none" cm 99.0.0 0 who)"
 # A board built before #1751 prints a fetch line that skips the launcher, so a send refuses it.
+# The row goes with cockpit-msg's check, when TUI_MIN moves to the 0.8.1 tag or later (#1751).
 cm_lacks="cockpit-msg: send needs cockpit-tui's msg send --launcher, which this one lacks"
 is "cockpit-msg refuses a send on a board whose msg send takes no --launcher and runs no msg" \
     "1||$cm_lacks · run make tui|" "$(CM_U="msg send " cm 99.0.0 0 send --session s t u v)"

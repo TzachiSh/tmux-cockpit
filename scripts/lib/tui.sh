@@ -34,6 +34,16 @@ hook_abi_ok() {
     [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
 }
 
+# tui_usage_has <screen> <text>: 0 when the usage cockpit-tui prints for a bare <screen> holds
+# <text>, a verb or a flag an older binary lacks (tm's layout verbs, cockpit-msg's --launcher,
+# #1751). Read whole, not piped to a match: the usage exits 2, which pipefail would make the
+# answer.
+tui_usage_has() {
+    local u
+    u=$("$COCKPIT_TUI_BIN" "$1" 2>&1 >/dev/null)
+    [[ $u == *"$2"* ]]
+}
+
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
 # entry: never an exec, and the binary's stdout and stderr dropped, so nothing it prints reaches
 # Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's exit 2 as a block.
