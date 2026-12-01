@@ -1,9 +1,9 @@
-//! `cockpit-tui layout save|list|pinned|plan|restore` (#1691): the tmux layout as one JSON file per
-//! save, under `$XDG_STATE_HOME/tmux-cockpit/layouts`. A save keeps each session's windows and
-//! their layout, and each pane's folder, name and what it runs when that is Claude Code (its
-//! session id, account, start folder and the flags to pass again) or ssh (its argv); `plan`
-//! previews a restore of one, and `restore` makes what is missing (module `restore`).
-//! docs/tui.md, "Layout saves".
+//! `cockpit-tui layout save|list|last|pinned|plan|restore` (#1691): the tmux layout as one JSON
+//! file per save, under `$XDG_STATE_HOME/tmux-cockpit/layouts`. A save keeps each session's
+//! windows and their layout, and each pane's folder, name and what it runs when that is Claude
+//! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
+//! and records what came of it on the server, which `last` prints; `plan` previews a restore of
+//! one, and `restore` makes what is missing (module `restore`). docs/tui.md, "Layout saves".
 use crate::data::{LayoutPane, Runs};
 use crate::store::{Held, create_file, euid, hold, own_dir, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
@@ -17,6 +17,7 @@ mod restore;
 
 const USAGE: &str = "usage: cockpit-tui layout save
        cockpit-tui layout list
+       cockpit-tui layout last
        cockpit-tui layout pinned
        cockpit-tui layout plan <save>|latest
        cockpit-tui layout restore <save>|latest";
@@ -25,13 +26,16 @@ const SCHEMA: u64 = 4;
 const KEEP: usize = 50;
 /// The largest save read back. 100 windows come to under 100 KB.
 const SAVE_MAX: u64 = 4 << 20;
-/// What made a save, in its name and its `trigger`: `cockpit-tui layout save` run by hand. The
-/// saves on events and on a timer come with #1691's task 6.
+/// What made a save, in its name, its `trigger` and its record ([`LAST`]): `cockpit-tui layout
+/// save` run by hand. The saves on events and on a timer come with #1691's task 6.
 const TRIGGER: &str = "manual";
 /// How long a save or the list waits while another save holds the folder.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// The server's start and the kept count, in one display-message.
 const SERVER_FMT: &str = "#{start_time}\u{1f}#{@cockpit_layout_keep}";
+/// The server option that holds the last save's record (#1691 task 6): its time in seconds, its
+/// trigger and what came of it, split by tabs.
+const LAST: &str = "@cockpit_layout_last";
 
 /// What a command reads from outside. [`main`] hands it the real ones, a test its own.
 trait World {
@@ -58,7 +62,8 @@ trait World {
     /// `Err` tmux's words when it answered nothing.
     fn pane_session(&self, pane: &str) -> Result<Option<String>, String>;
     fn sleep(&self, d: Duration);
-    /// One progress line, on stderr: stdout is the report.
+    /// One line on stderr, a restore's progress or a save's record that was not kept: stdout is
+    /// the report.
     fn progress(&self, line: &str);
 }
 
@@ -129,12 +134,16 @@ const NO_SERVER: &str = "no tmux server running";
 
 /// What a `list-sessions` that answered `said` tells of the server: up, none, or what tmux said.
 fn up(said: Result<String, String>) -> Result<(), String> {
+    said.map(|_| ()).map_err(down)
+}
+
+/// What a tmux read that failed with `said` tells of the server: none runs, or what tmux said.
+fn down(said: String) -> String {
     use crate::data::UNREACHABLE;
     match said {
-        Ok(_) => Ok(()),
-        Err(said) if crate::data::no_server(&said) => Err(NO_SERVER.into()),
-        Err(said) if said.starts_with(UNREACHABLE) => Err(said),
-        Err(said) => Err(format!("{UNREACHABLE}: {said}")),
+        said if crate::data::no_server(&said) => NO_SERVER.into(),
+        said if said.starts_with(UNREACHABLE) => said,
+        said => format!("{UNREACHABLE}: {said}"),
     }
 }
 
@@ -207,9 +216,9 @@ pub fn plan_text(name: &str) -> Result<String, String> {
     plan_text_in(&Os, name)
 }
 
-/// The picker's `s`: `layout save`'s line, `saved …` or `same as …`.
+/// The picker's `s`: `layout save`, its record too, and its line, `saved …` or `same as …`.
 pub fn save_now() -> Result<String, String> {
-    save(&Os)
+    save_recorded(&Os)
 }
 
 /// The last restore's report, `None` when no restore kept one.
@@ -278,6 +287,7 @@ impl From<String> for Fail {
 enum Cmd {
     Save,
     List,
+    Last,
     Pinned,
     Plan(String),
     Restore(String),
@@ -304,6 +314,7 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
     match a[..] {
         ["save"] => Ok(Cmd::Save),
         ["list"] => Ok(Cmd::List),
+        ["last"] => Ok(Cmd::Last),
         ["pinned"] => Ok(Cmd::Pinned),
         ["plan", save] => Ok(Cmd::Plan(save.to_string())),
         ["restore", save] => Ok(Cmd::Restore(save.to_string())),
@@ -314,8 +325,9 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
 /// The exit code: 0, or a restore's 3 (some panes failed) or 4 (every pane to restore did).
 fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<i32, Fail> {
     let (line, code) = match parse(args)? {
-        Cmd::Save => (save(w)?, 0),
+        Cmd::Save => (save_recorded(w)?, 0),
         Cmd::List => (list(w)?, 0),
+        Cmd::Last => (last(w)?, 0),
         Cmd::Pinned => (pinned_line(w)?, 0),
         Cmd::Plan(save) => (restore::plan_lines(&restore::plan(w, &save)?), 0),
         Cmd::Restore(save) => restore::restore(w, &save)?,
@@ -774,8 +786,30 @@ fn lock(dir: &Path, how: libc::c_int) -> Result<Held, String> {
     })
 }
 
-/// One save of the live layout, unless it is the newest save's. Prints one line.
-fn save(w: &dyn World) -> Result<String, String> {
+/// `layout save` and the picker's `s`: one save ([`save`]), then its record in [`LAST`], whatever
+/// came of it, with the time [`World::now`] gives. The save's line, or why it was refused. When
+/// tmux does not take the record, those stay as they are, and one line on stderr says so.
+fn save_recorded(w: &dyn World) -> Result<String, String> {
+    let said = save(w);
+    let outcome = match &said {
+        Ok((outcome, _)) => outcome.clone(),
+        Err(why) => format!("failed: {}", why.lines().next().unwrap_or_default()),
+    };
+    let kept = now_ms(w).and_then(|ms| {
+        let record = format!("{}\t{TRIGGER}\t{outcome}", ms / 1000);
+        w.write(&["set-option", "-g", LAST, &record])
+    });
+    if let Err(why) = kept {
+        w.progress(&format!(
+            "cockpit-tui: layout: the record of this save was not kept in {LAST}: {why}"
+        ));
+    }
+    said.map(|(outcome, rest)| format!("{outcome}{rest}"))
+}
+
+/// One save of the live layout, unless it is the newest save's: what came of it, `saved <name>`
+/// or `same as <name>`, and the rest of its line.
+fn save(w: &dyn World) -> Result<(String, String), String> {
     let dir = dir(w)?;
     if let Some(parent) = dir.parent() {
         let made = DirBuilder::new().recursive(true).mode(0o700).create(parent);
@@ -797,7 +831,7 @@ fn save(w: &dyn World) -> Result<String, String> {
     let mut note = String::new();
     if let Some(newest) = saves(&dir)?.last() {
         match read_save(&dir.join(newest)) {
-            Ok(v) if v["sessions"] == sessions => return Ok(format!("same as {newest}{left}\n")),
+            Ok(v) if v["sessions"] == sessions => return Ok((format!("same as {newest}"), format!("{left}\n"))),
             Ok(_) => {}
             // never a reason to skip: the new save is the one that can be read
             Err(why) => note = format!(" (the newest save, {newest}, cannot be read: {why})"),
@@ -824,7 +858,8 @@ fn save(w: &dyn World) -> Result<String, String> {
     } else {
         String::new()
     };
-    Ok(format!("saved {name}: {}{pruned}{left}{note}\n", summary(&doc["sessions"])))
+    let rest = format!(": {}{pruned}{left}{note}\n", summary(&doc["sessions"]));
+    Ok((format!("saved {name}"), rest))
 }
 
 /// Removes the oldest saves past the newest `keep`, but never the newest save made before the
@@ -888,6 +923,32 @@ fn pinned_line(w: &dyn World) -> Result<String, String> {
         Ok(save) => Ok(list_line(name, ms, trigger, &summary(&save["sessions"]), now)),
         Err(why) => Err(format!("the save from before this server started, {name}, cannot be read: {why}")),
     }
+}
+
+/// `layout last`: the last save's record ([`LAST`]) as one line, `<age> ago (<trigger>):
+/// <outcome>`. Nothing while no save on this server recorded one. A value of another shape is
+/// refused by its words, never read in part.
+fn last(w: &dyn World) -> Result<String, String> {
+    let said = w.tmux(&["display-message", "-p", &format!("#{{{LAST}}}")]).map_err(down)?;
+    let value = said.strip_suffix('\n').unwrap_or(&said);
+    if value.is_empty() {
+        return Ok(String::new());
+    }
+    let mut fields = value.splitn(3, '\t');
+    let (Some(secs), Some(trigger), Some(outcome)) = (fields.next(), fields.next(), fields.next()) else {
+        return Err(not_a_record(value));
+    };
+    let secs: u64 = match secs.parse() {
+        Ok(n) if secs.bytes().all(|b| b.is_ascii_digit()) => n,
+        _ => return Err(not_a_record(value)),
+    };
+    let age = age((now_ms(w)? / 1000).saturating_sub(secs));
+    Ok(format!("{age} ago ({trigger}): {outcome}\n"))
+}
+
+/// Why `layout last` refuses `value`.
+fn not_a_record(value: &str) -> String {
+    format!("{LAST} is {value:?}: not a time in seconds, a trigger and an outcome, split by tabs")
 }
 
 /// The line `list` prints for save `name`, made at `ms` by `trigger` and holding `what`, at
@@ -957,6 +1018,8 @@ mod tests {
         pub(super) sessions_unread: std::cell::Cell<bool>,
         /// each session a `new-session` made, by its `-s`
         sessions_made: RefCell<Vec<String>>,
+        /// the server's `@cockpit_layout_last`, `""` while unset
+        last: RefCell<String>,
     }
 
     impl Fake {
@@ -985,6 +1048,7 @@ mod tests {
                 action: RefCell::new(None),
                 sessions_unread: std::cell::Cell::new(false),
                 sessions_made: RefCell::new(Vec::new()),
+                last: RefCell::new(String::new()),
             }
         }
 
@@ -1006,9 +1070,15 @@ mod tests {
                 _ => None,
             }
         }
-        /// The server's start, or its sessions: the live panes' first, then each one a
-        /// `new-session` made, numbered `$0` on.
+        /// The server's start, its `@cockpit_layout_last`, or its sessions: the live panes'
+        /// first, then each one a `new-session` made, numbered `$0` on.
         fn tmux(&self, args: &[&str]) -> Result<String, String> {
+            if args == ["display-message", "-p", "#{@cockpit_layout_last}"] {
+                let up = self.server.borrow().is_some();
+                return up
+                    .then(|| format!("{}\n", self.last.borrow()))
+                    .ok_or_else(|| "no server running on /tmp/fake".to_string());
+            }
             if args.first() == Some(&"list-sessions") {
                 assert_eq!(args, ["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"]);
                 if self.sessions_unread.get() {
@@ -1053,6 +1123,10 @@ mod tests {
             let line = args.join(" ");
             if let Some((_, said)) = self.fail_on.borrow().iter().find(|(p, _)| line.starts_with(p.as_str())) {
                 return Err(said.clone());
+            }
+            if let ["set-option", "-g", "@cockpit_layout_last", value] = args {
+                *self.last.borrow_mut() = value.to_string();
+                return Ok(String::new());
             }
             if args[0] == "new-session"
                 && let Some(i) = args.iter().position(|a| *a == "-s")
@@ -1211,7 +1285,7 @@ mod tests {
     }
 
     #[test]
-    fn parse_takes_save_list_pinned_plan_and_restore_and_nothing_else() {
+    fn parse_takes_save_list_last_pinned_plan_and_restore_and_nothing_else() {
         let p = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
         assert_eq!(p(&["plan", "latest"]), Ok(Cmd::Plan("latest".into())));
         assert_eq!(p(&["plan"]), Err(Fail::Usage));
@@ -1222,6 +1296,8 @@ mod tests {
         assert_eq!(p(&["save", "--trigger", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["list"]), Ok(Cmd::List));
         assert_eq!(p(&["list", "x"]), Err(Fail::Usage));
+        assert_eq!(p(&["last"]), Ok(Cmd::Last));
+        assert_eq!(p(&["last", "x"]), Err(Fail::Usage));
         assert_eq!(p(&["pinned"]), Ok(Cmd::Pinned));
         assert_eq!(p(&["pinned", "x"]), Err(Fail::Usage));
         assert_eq!(p(&[]), Err(Fail::Usage));
@@ -1292,6 +1368,95 @@ mod tests {
         let why = "tmux has no pane to save; left out 1 pane whose row did not parse";
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
         assert_eq!(names(&w).len(), 1);
+    }
+
+    /// #1691 task 6: each save leaves its time in seconds, its trigger and its outcome in the
+    /// server's `@cockpit_layout_last`, after it saved, found the newest save the same, or
+    /// failed. A failure keeps the first line of the reason.
+    #[test]
+    fn each_save_records_its_time_trigger_and_outcome() {
+        let t = Tmp::new("record");
+        let w = Fake::new(&t.0);
+        let recorded = || {
+            let writes = w.writes.borrow();
+            let last = writes.last().cloned().unwrap_or_default();
+            (writes.len(), last)
+        };
+        let record = |n: usize, value: &str| (n, ["set-option", "-g", "@cockpit_layout_last", value].map(String::from).to_vec());
+        go(&w, &["save"]).unwrap();
+        assert_eq!(recorded(), record(1, "1795951160\tmanual\tsaved 1795951160000-manual.json"));
+        w.tick(60);
+        w.left_out.set(1);
+        go(&w, &["save"]).unwrap();
+        let same = "1795951220\tmanual\tsame as 1795951160000-manual.json";
+        assert_eq!(recorded(), record(2, same));
+        *w.panes.borrow_mut() = Some(vec![]);
+        w.tick(60);
+        assert!(go(&w, &["save"]).is_err());
+        let failed = "1795951280\tmanual\tfailed: tmux has no pane to save; left out 1 pane whose row did not parse";
+        assert_eq!(recorded(), record(3, failed));
+        w.left_out.set(0);
+        *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/moved")]);
+        *w.server.borrow_mut() = Some("1795900000\u{1f}x\ny\n".into());
+        w.tick(1);
+        let why = "@cockpit_layout_keep is 'x\ny': a whole number of saves, 1 or more";
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.into())));
+        assert_eq!(recorded(), record(4, "1795951281\tmanual\tfailed: @cockpit_layout_keep is 'x"));
+        assert!(w.progress.borrow().is_empty(), "{:?}", w.progress.borrow());
+    }
+
+    /// A record tmux does not take leaves the save as it was, its line and exit code or its
+    /// refusal, and says so on stderr with tmux's words.
+    #[test]
+    fn a_record_tmux_does_not_take_leaves_the_save_as_it_was() {
+        let t = Tmp::new("unkept");
+        let w = Fake::new(&t.0);
+        let said = "no server running on /tmp/fake";
+        w.fail_on
+            .borrow_mut()
+            .push(("set-option -g @cockpit_layout_last".into(), said.into()));
+        let mut out = Vec::new();
+        assert_eq!(run(&["save".to_string()], &w, &mut out), Ok(0));
+        let line = "saved 1795951160000-manual.json: 2 sessions, 3 windows, 3 panes (1 claude, 1 ssh)\n";
+        assert_eq!(String::from_utf8(out).unwrap(), line);
+        let note = format!("cockpit-tui: layout: the record of this save was not kept in @cockpit_layout_last: {said}");
+        assert_eq!(*w.progress.borrow(), [note.clone()]);
+        *w.panes.borrow_mut() = Some(vec![]);
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused("tmux has no pane to save".into())));
+        assert_eq!(*w.progress.borrow(), [note.clone(), note]);
+        assert_eq!(*w.last.borrow(), "");
+    }
+
+    /// #1691 task 6: `layout last` is the record as one line, `<age> ago (<trigger>): <outcome>`,
+    /// a failure too; nothing while no save recorded one. A value of another shape is refused by
+    /// its words, and so is a server tmux cannot read.
+    #[test]
+    fn last_is_the_records_age_trigger_and_outcome() {
+        let t = Tmp::new("last");
+        let w = Fake::new(&t.0);
+        assert_eq!(go(&w, &["last"]).unwrap(), "");
+        go(&w, &["save"]).unwrap();
+        w.tick(300);
+        assert_eq!(go(&w, &["last"]).unwrap(), "5m ago (manual): saved 1795951160000-manual.json\n");
+        *w.panes.borrow_mut() = Some(vec![]);
+        assert!(go(&w, &["save"]).is_err());
+        w.tick(7200);
+        assert_eq!(go(&w, &["last"]).unwrap(), "2h ago (manual): failed: tmux has no pane to save\n");
+        *w.last.borrow_mut() = "1795958660\tevent\tsaved a\tb".into();
+        assert_eq!(go(&w, &["last"]).unwrap(), "0s ago (event): saved a\tb\n");
+        for bad in [
+            "soon\tmanual\tsaved a",
+            "+5\tmanual\tsaved a",
+            "\tmanual\tsaved a",
+            "1795951160\tmanual",
+            "1795951160",
+        ] {
+            *w.last.borrow_mut() = bad.into();
+            let why = format!("@cockpit_layout_last is {bad:?}: not a time in seconds, a trigger and an outcome, split by tabs");
+            assert_eq!(go(&w, &["last"]), Err(Fail::Refused(why)), "{bad:?}");
+        }
+        *w.server.borrow_mut() = None;
+        assert_eq!(go(&w, &["last"]), Err(Fail::Refused("no tmux server running".into())));
     }
 
     /// The account a restore needs: the dir, `""` for the default dir, and `null`, never the

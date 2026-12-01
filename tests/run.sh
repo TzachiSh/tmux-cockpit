@@ -6254,6 +6254,8 @@ is "merged hooks are an ok row"             "1" "$(dcrow "$dcout" "ok hooks")"
 is "no client means truecolor skips"        "1" "$(dcrow "$dcout" "skip truecolor")"
 is "no server means popup-border skips"     "1" "$(dcrow "$dcout" "skip popup-border")"
 is "no server means resurrect skips"        "1" "$(dcrow "$dcout" "skip resurrect")"
+is "no server means layout-save skips, by the popup-border row's words" "1|1" \
+   "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no tmux server *$')"
 is "the suite's cockpit-tui is an ok row"   "1" "$(dcrow "$dcout" "ok cockpit-tui")"
 dctv=$(tmux -V 2>/dev/null); dctv=${dctv#tmux }
 if ! vnum_ge "$dctv" 3.8; then
@@ -6282,6 +6284,32 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     "$TMUX_REAL" -S "$DCSP" set -gu @resurrect-dir
     dcout=$(dc "$DCP")
     is "with neither the row is ok" "1" "$(dcrow "$dcout" "ok resurrect")"
+    # The last layout save's record (#1691 task 6): none on the server skips, a save is an ok
+    # row with `layout last`'s line, and a failed one warns with it. The time is long past, so
+    # the age is in days whenever the row runs.
+    is "a server with no save recorded: layout-save skips, and says so" "1|1" \
+       "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +no save on this server yet *$')"
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last $'1700000000\tmanual\tsaved 1700000000000-manual.json'
+    dcout=$(dc "$DCP")
+    is "a recorded save is an ok layout-save row, with layout last's line" "1|1" \
+       "$(dcrow "$dcout" "ok layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +[0-9]+d ago \(manual\): saved 1700000000000-manual\.json *$')"
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last $'1700000000\tmanual\tfailed: tmux has no pane to save'
+    dcout=$(dc "$DCP")
+    is "a recorded failure is a warn layout-save row, with the line and how to see why" "1|1" \
+       "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +[0-9]+d ago \(manual\): failed: tmux has no pane to save +tm --save shows why$')"
+    # A save the binary itself makes on this server records itself: the round trip through
+    # tmux, tabs and all. The server has no cockpit loaded, and a kept count of 0 refuses any
+    # save that gets that far, so this one fails.
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_keep 0
+    env -u TMUX -u TMUX_PANE HOME="$DH" XDG_STATE_HOME="$DC/state" TMUX_TMPDIR="$DC/tmuxtmp" \
+        PATH="$DCP" "$COCKPIT_TUI_BIN" layout save >/dev/null 2>&1
+    dcout=$(dc "$DCP")
+    is "a save cockpit-tui made and failed is recorded, and warns" "1|1" \
+       "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +[0-9]+[smh] ago \(manual\): failed: .+ +tm --save shows why$')"
     kill_sock "$DCSP"
 else
     bad "a server for the resurrect row starts" "a server" "none"
@@ -6310,6 +6338,18 @@ is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail co
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+# The layout-save row asks the binary (#1691 task 6): a missing one skips it, and so does one
+# whose layout usage has no `last`, as 0.8.0's has not, which exits 2 with that usage.
+dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP")
+is "a missing cockpit-tui: layout-save skips, and says so" "1|1" \
+   "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no cockpit-tui *$')"
+printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && { echo "cockpit-tui 0.8.0"; exit 0; }' \
+    "printf 'usage: cockpit-tui layout save\\n       cockpit-tui layout list\\n' >&2; exit 2" > "$DC/oldtui"
+chmod +x "$DC/oldtui"
+dcout=$(COCKPIT_TUI_BIN="$DC/oldtui" dc "$DCP")
+is "a cockpit-tui without layout last: layout-save skips, and says so" "1|1" \
+   "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
+      grep -cE '\] layout-save +cockpit-tui has no layout last +make tui$')"
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"

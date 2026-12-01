@@ -223,7 +223,8 @@ fn another_agents_argv_is_not_saved_as_claudes() {
     );
 }
 
-/// The folder is made and held before tmux is read, so it is there, with no save in it.
+/// The folder is made and held before tmux is read, so it is there, with no save in it. The
+/// save's record cannot be kept either, and a line before the refusal says so, in tmux's words.
 #[test]
 fn with_no_server_the_save_is_refused_and_writes_no_save() {
     let Some(r) = Rig::start("none") else {
@@ -238,7 +239,11 @@ fn with_no_server_the_save_is_refused_and_writes_no_save() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(text(&out.stderr), "cockpit-tui: layout: tmux is not reachable\n");
+    let said = text(&out.stderr);
+    let (record, refusal) = said.split_once('\n').unwrap_or_default();
+    let unkept = "cockpit-tui: layout: the record of this save was not kept in @cockpit_layout_last: ";
+    assert!(record.starts_with(unkept) && record.len() > unkept.len(), "{said}");
+    assert_eq!(refusal, "cockpit-tui: layout: tmux is not reachable\n");
     assert_eq!(r.saves(), Vec::<PathBuf>::new());
 }
 
@@ -251,9 +256,10 @@ fn with_the_agent_list_unread_the_save_is_refused() {
         return;
     };
     let stub = r.dir.join("tmux-stub");
+    // the save's record takes: its outcome names the option too
     fake::stub_tmux(
         &stub,
-        "case \"$*\" in *list-panes*) echo row ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
+        "case \"$*\" in set-option*) ;; *list-panes*) echo row ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
     );
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "save"])

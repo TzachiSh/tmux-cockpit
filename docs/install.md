@@ -73,7 +73,7 @@ too (#1287).
 row per thing that can be wrong (tmux, cockpit-tui, jq, revdiff, `$PATH` order, the
 config, CRLF line endings in a plugin checkout, the hooks, the cockpit-events mod, the
 `Stop` reconcile of the subagent log, truecolor, the popup border, tmux-resurrect and
-tmux-continuum options),
+tmux-continuum options, the last layout save),
 the fix beside it, and the exit is the worst row, 0 ok or skipped, 1 warnings, 2 something
 is broken. Rows it cannot answer from where you ran it, such as truecolor outside tmux,
 come out `skip` and count as 0. `bootstrap.sh --check` runs the same thing.
@@ -93,6 +93,12 @@ warns `tmux-resurrect loaded` while any `@resurrect-*` option is set, as tmux-re
 some on itself: its own restore and `tm -r` would make the same windows. It does not ask you
 to remove either plugin, since cockpit saves a layout only by hand until #1691's task 6. With
 no server it is `skip`. `tm -r` prints the same warning before it restores.
+
+The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
+the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the record each
+save leaves in `@cockpit_layout_last` ([Layout saves](tui.md#layout-saves-1691)). A save that
+failed warns, with that line, and `tm --save` shows why. It is `skip` with no save on the server
+yet, with no server, and with a `cockpit-tui` that is missing or has no `layout last`.
 
 `bootstrap.sh` fetches the pinned revdiff into `${XDG_BIN_HOME:-~/.local/bin}`
 when none at the pinned version is on `PATH`, sha256 verified, with no sudo.
