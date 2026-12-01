@@ -80,21 +80,27 @@ subs_count() {
 
 # A session id is saved only in lib/fmt.sh's is_session_id form, the one the board resumes
 # (#308, #1589); a value cut by a cap fails the test. fmt.sh is loaded here: review-gate
-# does not load it before a save. A new id drops the old transcript and the old start folder
-# (@cockpit_resume_dir, #1691), which are not its own (/clear, --resume). 0 only when the
-# id is new to the pane: <old> is the id read before, from a read known to be whole (#707).
-# The same id writes nothing: every set-option redraws.
+# does not load it before a save. A new id drops the old transcript, which is not its own
+# (/clear, --resume), and writes <dir>, the folder it started in, as @cockpit_resume_dir
+# (#1691); with no <dir> (review-gate has none) it drops the old session's folder. tmux takes
+# an argument's trailing `;` for a separator; `\;` is a literal one. 0 only when the id is new
+# to the pane: <old> is the id read before, from a read known to be whole (#707). The same id
+# writes nothing: every set-option redraws.
 # A new id also runs cockpit.tmux's @cockpit_layout_bump, the bump the window and pane hooks
 # run, so the new session is in a layout save (#1691 task 6), for agent-state session and
-# review-gate's Stop alike. The save runs 1 s later in the server, and nothing here waits for
-# it: agent-state's @cockpit_resume_dir, which the save keeps, is written a few tmux calls
-# after this one. Unset, the option runs nothing.
-save_session() {              # <pane> <sid> <old>
+# review-gate's Stop alike. The bump goes last, after the folder the save keeps: the save runs
+# 1 s later in the server and nothing here waits for it, so a hook that stalls past that second
+# still saves the folder. Unset, the option runs nothing.
+save_session() {              # <pane> <sid> <old> [<dir>]
+    local arg=${4:-}
     # shellcheck source=fmt.sh
     . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 1
     is_session_id "${2:-}" && [ "${3:-}" != "$2" ] || return 1
     tmux set-option -pu -t "$1" @cockpit_transcript 2>/dev/null
-    tmux set-option -pu -t "$1" @cockpit_resume_dir 2>/dev/null
+    if [ -n "$arg" ]; then
+        case "$arg" in *\;) arg="${arg%;}\\;" ;; esac
+        tmux set-option -p -t "$1" @cockpit_resume_dir "$arg" 2>/dev/null
+    else tmux set-option -pu -t "$1" @cockpit_resume_dir 2>/dev/null; fi
     tmux set-option -p -t "$1" @cockpit_session "$2" 2>/dev/null
     tmux run-shell -C '#{@cockpit_layout_bump}' 2>/dev/null
     return 0

@@ -618,16 +618,15 @@ fi
 # The automatic saves on window and pane changes and on a new Claude session (#1691 task 6).
 # One bump serves them all, kept in @cockpit_layout_bump: the five [10] hooks run it with
 # `run-shell -C`, and so does lib/hook.sh's save_session with a new session id (agent-state
-# session, review-gate's Stop). Only the bump is the sweep's: it adds one to
-# @cockpit_layout_seq, no fork. The save waits 1 s in the server, and
-# runs `layout save --auto event` only when no later bump moved the seq since, so a burst makes
-# one save, of the layout it left. tmux puts an option's value into a format as it is,
-# unexpanded, so the levels are the ones the bump had inline: the delayed run-shell's command is
-# expanded as the bump runs, which puts in the seq it set, and ## keeps the rest for after the
-# second. -b, so no client's command waits on it. The last run-shell alone expands
-# @cockpit_tui_cmd, the binary's path shq'd, as the accounts menu's row does. A binary without
-# --auto event would print its usage and exit 2 in a client on every event, so then the load
-# unsets the option, and the hooks' `run-shell -C ''` runs nothing.
+# session, review-gate's Stop). Only the bump is the sweep's: it adds one to @cockpit_layout_seq,
+# no fork. The save waits 1 s in the server, and runs `layout save --auto event` only when no
+# later bump moved the seq since, so a burst makes one save, of the layout it left. tmux puts an
+# option's value into a format as it is, unexpanded, so the levels are the ones the bump had
+# inline: the delayed run-shell's command is expanded as the bump runs, which puts in the seq it
+# set, and ## keeps the rest for after the second. -b, so no client's command waits on it. The
+# last run-shell alone expands @cockpit_tui_cmd, the binary's path shq'd, as the accounts menu's
+# row does. A binary without --auto event would print its usage and exit 2 in a client on every
+# event, so then the load unsets the option, and the hooks' `run-shell -C ''` runs nothing.
 ls_if="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
 'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto event\\\"'"
 ls_bump="set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
