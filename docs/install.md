@@ -92,16 +92,19 @@ which then finds those windows already there (#1691). The fix is `@continuum-res
 warns `tmux-resurrect loaded` while any `@resurrect-*` option is set, as tmux-resurrect sets
 some on itself: its own restore and `tm -r` would make the same windows. It does not ask you
 to remove either plugin, since cockpit saves a layout on its own only after window and pane
-changes until #1691's task 6 adds its timer. With no server it is `skip`. `tm -r` prints the
-same warning before it restores.
+changes. With no server it is `skip`. `tm -r` prints the same warning before it restores.
 
 The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
 the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the record each
 save leaves in `@cockpit_layout_last` ([Layout saves](tui.md#layout-saves-1691)). A save that
 failed warns, with that line, and `tm --save` shows why. An automatic save that skipped, before
-the restore is decided or while a restore held the saves, is `ok` with its line: nothing is
-wrong. A record `layout last` cannot read, or a tmux it cannot ask, warns with the binary's
-words: `tm --save` writes a new record or says why.
+the restore is decided or while a restore held the saves, is `ok` with its line. A server whose
+`layout pinned` was refused as it started stays undecided past its first client ([The restore
+decision](tm.md#layout-saves) in tm.md), as with a save from before the start that cannot be
+read, such as one 0.8.0 wrote in schema 1. Each automatic save on it skips, and the row stays
+`ok`, until a reload with a client on a session, `tm -r`, or a restore from the saves picker
+decides it. A record `layout last` cannot read, or a tmux it cannot ask, warns with the
+binary's words: `tm --save` writes a new record or says why.
 It is `skip` with no save on the server yet, with no server, and with a `cockpit-tui` that is
 missing or has no `layout last`.
 

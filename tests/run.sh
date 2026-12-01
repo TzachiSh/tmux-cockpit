@@ -6324,7 +6324,8 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a recorded failure is a warn layout-save row, with the line and how to see why" "1|1" \
        "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE '\] layout-save +[0-9]+d ago \(manual\): failed: tmux has no pane to save +tm --save shows why$')"
-    # An automatic save that skipped is ok, with its line: nothing is wrong.
+    # An automatic save that skipped is ok, with its line, the owner's ruling: even on a server
+    # whose refused layout pinned leaves the restore undecided past its first client.
     "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last $'1700000000\tevent\tskipped: the restore is not decided yet'
     dcout=$(dc "$DCP")
     is "a recorded skip is an ok layout-save row, with its line" "1|1" \
@@ -8018,7 +8019,7 @@ as_p=$(as_settle split-window -d -P -F '#{pane_id}' -t t:0 -c "$ASD/w" 'exec sle
 as_event "a pane killed saves (after-kill-pane)" kill-pane -t "$as_p"
 as_p=$(as_settle split-window -d -P -F '#{pane_id}' -t t:0 -c "$ASD/w" 'read -r x')
 as_event "a pane whose program exits saves (pane-exited)" send-keys -t "$as_p" Enter
-# The burst is one tmux command: its 30 events all come before any of their timers is due.
+# The burst is one tmux command: its 30 events all come before the first of their 1 s waits ends.
 : > "$ASD/log"; as_n=$(as_saves)
 as_burst=(); for _ in $(seq 30); do as_burst+=(new-window -d -t t: -c "$ASD/w" 'exec sleep 300' ';'); done
 as_tm "${as_burst[@]}" >/dev/null 2>&1

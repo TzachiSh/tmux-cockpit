@@ -4215,9 +4215,9 @@ there, its one glyph of its own being the board's subagent badge.
 `cockpit-tui layout save` writes the tmux layout to
 `$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-<trigger>.json`, else under `~/.local/state`: 0600 in
 a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
-so names sort by time, and its trigger: `manual` for a save by hand, `event` and `timer` for the
-automatic saves below. `cockpit-tui layout list` prints one line per save, newest first: its
-name, trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
+so names sort by time, and its trigger: `manual` for a save by hand, `event` for the automatic
+saves below. `cockpit-tui layout list` prints one line per save, newest first: its name,
+trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
 of that save (a name `layout list` prints, or `latest`) would do on the live server; it changes
 nothing; `cockpit-tui layout restore <save>` carries it out. Epic #1691 adds `tm` and the menus
 on top.
@@ -4238,16 +4238,15 @@ on top.
   digits, naming the value, and a tmux it cannot read: `no tmux server running` when none
   runs. The doctor's `layout-save` row prints that line (docs/install.md).
 
-- **The automatic saves.** `cockpit-tui layout save --auto event|timer` is a save made by the
-  trigger it names. cockpit.tmux runs it with `event` from its `[10]` hooks on
-  `window-linked`, `window-unlinked`, `after-split-window`, `pane-exited` and `after-kill-pane`
-  (`after-kill-pane` too, as the menu's Kill pane fires no `pane-exited`). Each event bumps the
-  server option `@cockpit_layout_seq`, and a delayed `run-shell -b -d 1` runs the save only
-  when no later event bumped it again, so a burst of changes makes one save, a second after
-  the last. The load sets the five hooks only when the binary's `layout` usage has `--auto`,
-  and removes them otherwise: an older binary would print its usage and exit 2 in a client on
-  every event. `timer` is for agent-poll's timer, which comes with a later part of task 6. An
-  automatic save writes no save in two cases, and records `skipped: <why>`:
+- **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
+  runs from its `[10]` hooks on `window-linked`, `window-unlinked`, `after-split-window`,
+  `pane-exited` and `after-kill-pane` (`after-kill-pane` too, as the menu's Kill pane fires no
+  `pane-exited`). Each event bumps the server option `@cockpit_layout_seq`, and a delayed
+  `run-shell -b -d 1` runs the save only when no later event bumped it again, so a burst of
+  changes makes one save, a second after the last. The load sets the five hooks only when the
+  binary's `layout` usage has `--auto event`, and removes them otherwise: an older binary would
+  print its usage and exit 2 in a client on every event. An automatic save writes no save in
+  two cases, and records `skipped: <why>`:
   - before the restore decision (`@cockpit_restore_decided`, docs/tm.md "The restore
     decision"): `skipped: the restore is not decided yet`. A save of a server that is still
     empty must not become the newest one. It reads the option in the same `display-message`

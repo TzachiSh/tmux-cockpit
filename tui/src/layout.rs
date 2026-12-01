@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod restore;
 
-const USAGE: &str = "usage: cockpit-tui layout save [--auto event|timer]
+const USAGE: &str = "usage: cockpit-tui layout save [--auto event]
        cockpit-tui layout list
        cockpit-tui layout last
        cockpit-tui layout pinned
@@ -33,18 +33,15 @@ enum Trigger {
     Manual,
     /// `layout save --auto event`: cockpit.tmux's debounced window and pane hooks
     Event,
-    /// `layout save --auto timer`: agent-poll's timer
-    Timer,
 }
 
 impl Trigger {
-    const ALL: [Trigger; 3] = [Trigger::Manual, Trigger::Event, Trigger::Timer];
+    const ALL: [Trigger; 2] = [Trigger::Manual, Trigger::Event];
 
     fn word(self) -> &'static str {
         match self {
             Trigger::Manual => "manual",
             Trigger::Event => "event",
-            Trigger::Timer => "timer",
         }
     }
 
@@ -396,9 +393,9 @@ fn server(w: &dyn World) -> Result<(u64, bool, usize), String> {
     let out = w
         .tmux(&["display-message", "-p", SERVER_FMT])
         .map_err(|_| "tmux is not reachable")?;
-    let mut fields = out.trim_end_matches('\n').splitn(3, '\u{1f}');
-    let (Some(start), Some(decided), Some(keep)) = (fields.next(), fields.next(), fields.next()) else {
-        return Err("tmux answered no server start".into());
+    let fields: Vec<&str> = out.trim_end_matches('\n').splitn(3, '\u{1f}').collect();
+    let [start, decided, keep] = fields[..] else {
+        return Err(format!("tmux answered {} of 3 fields", fields.len()));
     };
     let start = start.parse().map_err(|_| format!("tmux answered '{start}' for the server start"))?;
     let decided = match decided {
@@ -834,7 +831,7 @@ impl From<Unlocked> for String {
 
 /// The saves folder's `flock`, by the store's bounded [`hold`]: `LOCK_EX` for a save, which reads
 /// tmux and the newest save, writes and prunes under it, and records what came of it, so of two
-/// saves at once (an event's and the timer's) the later one reads the newer layout, and for a
+/// saves at once (an event's and one by hand) the later one reads the newer layout, and for a
 /// restore, from its plan to its last step; `LOCK_SH` for the list and a plan.
 fn lock(dir: &Path, how: libc::c_int) -> Result<Held, Unlocked> {
     let f = File::open(dir).map_err(|e| Unlocked::Failed(format!("cannot open {}: {e}", shown(dir))))?;
@@ -872,10 +869,10 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
 }
 
 /// One save of the live layout, unless it is the newest save's: what came of it, `saved <name>`
-/// or `same as <name>`, and the rest of its line. An automatic save (`event`, `timer`) skips
-/// before the restore is decided, as a save of a server still empty must not become the newest
-/// one, and when another layout command held the folder past the wait, as a restore does from its
-/// plan to its last step: `skipped: <why>`. The folder's lock is left in `held`, for the record.
+/// or `same as <name>`, and the rest of its line. An automatic save skips before the restore is
+/// decided, as a save of a server still empty must not become the newest one, and when another
+/// layout command held the folder past the wait, as a restore does from its plan to its last
+/// step: `skipped: <why>`. The folder's lock is left in `held`, for the record.
 fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(String, String), String> {
     let dir = dir(w)?;
     if let Some(parent) = dir.parent() {
@@ -1383,7 +1380,7 @@ mod tests {
         assert_eq!(p(&["restore"]), Err(Fail::Usage));
         assert_eq!(p(&["save"]), Ok(Cmd::Save(Trigger::Manual)));
         assert_eq!(p(&["save", "--auto", "event"]), Ok(Cmd::Save(Trigger::Event)));
-        assert_eq!(p(&["save", "--auto", "timer"]), Ok(Cmd::Save(Trigger::Timer)));
+        assert_eq!(p(&["save", "--auto", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["save", "--trigger", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["list"]), Ok(Cmd::List));
         assert_eq!(p(&["list", "x"]), Err(Fail::Usage));
@@ -2119,9 +2116,9 @@ mod tests {
         }
         let server_rows = [
             (None, "tmux is not reachable"),
-            (Some("1795900000\n"), "tmux answered no server start"),
+            (Some("1795900000\n"), "tmux answered 1 of 3 fields"),
             (Some("soon\u{1f}1\u{1f}\n"), "tmux answered 'soon' for the server start"),
-            (Some("1795900000\u{1f}\n"), "tmux answered no server start"),
+            (Some("1795900000\u{1f}\n"), "tmux answered 2 of 3 fields"),
             (Some("1795900000\u{1f}\u{1f}\n"), "tmux answered '' for the restore decision"),
         ];
         for (answer, why) in server_rows {
@@ -2359,14 +2356,26 @@ mod tests {
         let t = Tmp::new("undecided");
         let w = Fake::new(&t.0);
         *w.server.borrow_mut() = Some("1795900000\u{1f}0\u{1f}\n".into());
-        for trigger in ["event", "timer"] {
-            assert_eq!(go(&w, &["save", "--auto", trigger]), Ok(String::new()));
-            let record = format!("1795951160\t{trigger}\tskipped: the restore is not decided yet");
-            assert_eq!(*w.last.borrow(), record);
-        }
+        assert_eq!(go(&w, &["save", "--auto", "event"]), Ok(String::new()));
+        assert_eq!(*w.last.borrow(), "1795951160\tevent\tskipped: the restore is not decided yet");
         assert_eq!(names(&w), Vec::<String>::new());
         assert_eq!(w.reads.load(std::sync::atomic::Ordering::SeqCst), 0, "the panes were read");
         assert!(go(&w, &["save"]).unwrap().starts_with("saved 1795951160000-manual.json: "));
+    }
+
+    /// The kept count is read with the decision, so a bad `@cockpit_layout_keep` fails an
+    /// automatic save even before the restore is decided: the record says why, as the doctor's
+    /// row warns on a failed save, and no pane is read.
+    #[test]
+    fn an_automatic_save_with_a_bad_keep_fails_even_before_the_restore_is_decided() {
+        let t = Tmp::new("undecidedkeep");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795900000\u{1f}0\u{1f}0\n".into());
+        assert_eq!(go(&w, &["save", "--auto", "event"]), Ok(String::new()));
+        let why = "@cockpit_layout_keep is '0': a whole number of saves, 1 or more";
+        assert_eq!(*w.last.borrow(), format!("1795951160\tevent\tfailed: {why}"));
+        assert_eq!(names(&w), Vec::<String>::new());
+        assert_eq!(w.reads.load(std::sync::atomic::Ordering::SeqCst), 0, "the panes were read");
     }
 
     /// An automatic save that cannot take the folder within the wait writes no save and records
@@ -2434,21 +2443,19 @@ mod tests {
         assert!(w.records_held.borrow()[3], "an automatic save's record");
     }
 
-    /// #1691 task 6: `--auto` takes the triggers of the automatic saves, `event` and `timer`,
-    /// which name its save and its record. Any other word, `manual` too, is a usage error.
+    /// #1691 task 6: `--auto` takes `event`, the trigger of the automatic saves, which names its
+    /// save and its record. Any other word, `manual` and `timer` too, is a usage error.
     #[test]
-    fn auto_takes_event_and_timer_and_nothing_else() {
+    fn auto_takes_event_and_nothing_else() {
         let t = Tmp::new("triggers");
         let w = Fake::new(&t.0);
         go(&w, &["save", "--auto", "event"]).unwrap();
-        w.panes.borrow_mut().as_mut().unwrap().pop();
-        w.tick(1);
-        go(&w, &["save", "--auto", "timer"]).unwrap();
-        assert_eq!(names(&w), ["1795951160000-event.json", "1795951161000-timer.json"]);
-        assert_eq!(read_save(&w.dir().join("1795951161000-timer.json")).unwrap()["trigger"], "timer");
-        assert_eq!(*w.last.borrow(), "1795951161\ttimer\tsaved 1795951161000-timer.json");
-        let usage: [&[&str]; 5] = [
+        assert_eq!(names(&w), ["1795951160000-event.json"]);
+        assert_eq!(read_save(&w.dir().join("1795951160000-event.json")).unwrap()["trigger"], "event");
+        assert_eq!(*w.last.borrow(), "1795951160\tevent\tsaved 1795951160000-event.json");
+        let usage: [&[&str]; 6] = [
             &["save", "--auto", "manual"],
+            &["save", "--auto", "timer"],
             &["save", "--auto", "Event"],
             &["save", "--auto"],
             &["save", "event"],
@@ -2459,21 +2466,21 @@ mod tests {
         }
     }
 
-    /// A save an event or the timer made is one like a save by hand: listed with its trigger,
-    /// named by `layout pinned` when it is the newest from before the server started, and kept
-    /// past the count then.
+    /// A save an event made is one like a save by hand: listed with its trigger, named by
+    /// `layout pinned` when it is the newest from before the server started, and kept past the
+    /// count then.
     #[test]
-    fn an_event_or_timer_save_is_listed_and_pinned_like_a_manual_one() {
+    fn an_event_save_is_listed_and_pinned_like_a_manual_one() {
         let t = Tmp::new("eventsave");
         let w = Fake::new(&t.0);
         private(&w);
         let doc = format!("{{\"schema_version\":{SCHEMA},\"sessions\":[]}}");
-        for name in ["1795950000000-manual.json", "1795950900000-event.json", "1795951100000-timer.json"] {
+        for name in ["1795950000000-manual.json", "1795950900000-event.json", "1795951100000-manual.json"] {
             std::fs::write(w.dir().join(name), &doc).unwrap();
         }
         let list = go(&w, &["list"]).unwrap();
         let triggers: Vec<&str> = list.lines().map(|l| l.split('\t').nth(1).unwrap_or_default()).collect();
-        assert_eq!(triggers, ["timer", "event", "manual"], "{list}");
+        assert_eq!(triggers, ["manual", "event", "manual"], "{list}");
         *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}1\n".into());
         let line = list.lines().find(|l| l.starts_with("1795950900000-event.json\t")).unwrap();
         assert_eq!(go(&w, &["pinned"]).unwrap(), format!("{line}\n"));
@@ -2485,7 +2492,7 @@ mod tests {
     fn save_names_are_13_digit_ms_and_the_trigger() {
         assert_eq!(save_name("1795951160000-manual.json"), Some((1_795_951_160_000, "manual")));
         assert_eq!(save_name("1795951160000-event.json"), Some((1_795_951_160_000, "event")));
-        assert_eq!(save_name("1795951160000-timer.json"), Some((1_795_951_160_000, "timer")));
+        assert_eq!(save_name("1795951160000-timer.json"), None);
         assert_eq!(save_name("1795951160000-hourly.json"), None);
         assert_eq!(save_name("1795951160000-.json"), None);
         assert_eq!(save_name("179595116000-manual.json"), None);
