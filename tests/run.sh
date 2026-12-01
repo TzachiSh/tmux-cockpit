@@ -7963,11 +7963,12 @@ fi
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
 # cockpit.tmux's [10] hooks on window-linked, window-unlinked, after-split-window, pane-exited and
 # after-kill-pane, and lib/hook.sh's save_session with a new session id (agent-state session and
-# review-gate's Stop), run @cockpit_layout_bump: it bumps @cockpit_layout_seq, and a second later
-# runs `layout save --auto event` when no later event bumped it again. This tree's binary runs
-# behind a wrapper that logs each call, in a folder whose name holds a blank and a ': the hooks'
-# path must keep it one word. The saves go to the block's own XDG_STATE_HOME. With no save from
-# before the start, the load decides the restore at once.
+# review-gate's Stop), run @cockpit_layout_bump: it
+# bumps @cockpit_layout_seq, and a second later runs `layout save --auto event` when no later
+# event bumped it again. This tree's binary runs behind a wrapper that logs each call,
+# in a folder whose name holds a blank and a ': the hooks' path must keep it one word. The saves
+# go to the block's own XDG_STATE_HOME. With no save from before the start, the load decides
+# the restore at once.
 if need_tmux "layout save --auto"; then :; else
 ASD=$(mktmpd); ASS="cockpit-as-$$"; SOCKS="$SOCKS $ASS"
 ASB="$ASD/b 'q'"; mkdir -p "$ASB" "$ASD/w" "$ASD/h"
