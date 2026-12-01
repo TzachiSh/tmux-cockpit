@@ -4231,9 +4231,9 @@ on top.
   save's line, refusal and exit code stay as they are, and one line on stderr says the record
   was not kept, with tmux's words, escaped as a refusal's are. `cockpit-tui layout last` prints
   the record as one line, `<age> ago (<trigger>): <outcome>`, the age as `layout list` gives it,
-  and nothing while the option is unset. It refuses a value that is not three tab-split fields with the time in
-  digits, naming the value, and a tmux it cannot read: `no tmux server running` when none
-  runs. The doctor's `layout-save` row prints that line (docs/install.md).
+  and nothing while the option is unset. It refuses a value that is not three tab-split fields
+  with the time in digits, naming the value, and a tmux it cannot read: `no tmux server running`
+  when none runs. The doctor's `layout-save` row prints that line (docs/install.md).
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether
   tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
