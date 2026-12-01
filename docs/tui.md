@@ -2798,6 +2798,44 @@ panel with the reason in a warn note.
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for Add account (#1815, for #61)
+
+- `cockpit-tui accounts menu` ends the menu with a separator, an item with an empty name, then
+  `Add account`, keyed `a`, which runs `accounts add %N` as an account's row runs `accounts
+  start`.
+- `cockpit-tui accounts add %N` makes `~/.claude-<N>`, mode 0700, for the smallest `N` from 2 up
+  that no entry holds (`data::accounts::next_folder`). It opens a window after `%N`'s window,
+  named `add account <N>`, in `HOME`, running `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' auth
+  login; exec <@cockpit_tui_cmd> accounts added '<dir>' '<dev>:<ino>'`, each word quoted. The
+  board's command is the one the plugin keeps for the menu's rows, and `<dev>:<ino>` is the
+  folder's mark as it was made, its own entry's device and inode (`data::accounts::made_mark`).
+  It exits 1 when `HOME` is not absolute, `%N` is not there, tmux gives no `@cockpit_tui_cmd` or
+  an empty one, the claude path is refused, or tmux opens no window. In the last two cases it
+  removes the folder, still empty.
+- `cockpit-tui accounts added <dir> [<dev>:<ino>]` takes only a folder `accounts add` makes:
+  `$HOME/.claude-<N>` as it spells one, `N` from 2 to 999, a folder and not a link
+  (`data::accounts::made_number`). It leaves any other path as it is. Whether the login finished
+  is the exit of `<claude> auth status` (`data::accounts::auth_status`), the claude the window
+  ran, with `CLAUDE_CONFIG_DIR` set to the folder and without `ANTHROPIC_API_KEY`,
+  `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_BEDROCK`,
+  `CLAUDE_CODE_USE_VERTEX`, `CLAUDE_CODE_USE_FOUNDRY` and `ANTHROPIC_PROFILE`, waited for up to 30
+  seconds. Exit 1 is not logged in: it removes the folder when the mark given is the folder's
+  mark now, and with no mark or another it says the login is not finished and leaves the folder.
+  Any end but 0 or 1 (no claude to run, another exit, a signal, no exit in time) removes nothing:
+  it says what happened and runs no step. Exit 0 is logged in, whatever the kind of login. It
+  then runs `$TMUX_COCKPIT_DIR/install.sh --hooks` with `CLAUDE_CONFIG_DIR` set to the folder.
+  Then it copies main's trust values (`data::accounts::trust::copy_trust`) once the board can tell
+  that no pane whose agent runs is on the account (`data::agents_on`): each
+  `projects["<path>"].hasTrustDialogAccepted` that is `true` in `~/.claude.json`, under its exact
+  key, into the folder's `.claude.json`. It copies none, and says why, when tmux gives no list of
+  panes, the accounts cannot be read, or the account is not among them, as a folder logged in
+  with no `.credentials.json` is not. A project the folder lacks gets that value alone. Every
+  other value of main's file stays raw, never parsed.
+  With no `~/.claude.json`, no folder trusted there, or no `.claude.json` in the new folder, it
+  writes nothing and says so. The write goes to a temp file beside it, renamed over it, and the
+  file's mode is put back. Each step says what it did, then `Enter closes this window`, and it
+  reads a line. It exits 1 when a step failed.
+
 ### Contract changes for accounts as config folders (#1814, for #61)
 
 - The option that listed the accounts (#1601) is removed, and no setting takes its place: the
@@ -3510,7 +3548,8 @@ the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tm
 themselves, through the one write path (`data::tmux_write`, or `tmux_write_said` for tmux's
 words): `cockpit-tui branch` goes to a worktree's pane or opens a window there (#303),
 `cockpit-tui accounts menu` shows the accounts menu and `accounts start` opens a window running
-claude under an account (#1724), and `cockpit-tui layout restore` makes a save's
+claude under an account (#1724), `accounts add` opens one that logs a new account in (#1815),
+and `cockpit-tui layout restore` makes a save's
 sessions, windows and panes (#1691), as its report needs each step's outcome
 ([The restore](#the-restore)). The binary still writes its
 own state: 0600 files (the board's state, agents.json, the accepted copy of the ask
@@ -4230,17 +4269,17 @@ on top.
   picker's `s`, leaves what came of it in the server option `@cockpit_layout_last`, whether it
   saved, found the newest save the same, skipped or failed:
   `<seconds since 1970>\t<trigger>\t<outcome>`, the outcome `saved <name>`, `same as <name>`,
-  `skipped: <why>` (an automatic save alone, below) or `failed: <why>`, the first line of the
-  save's refusal. The time is the record's own, taken after the save. It is written while the
-  save still holds the saves folder's lock, so of two saves at once the later record is the
-  later save's. It is written through `data::tmux_write_said`, the one write path, so under
+  `skipped: <why>` (an automatic save alone, below) or `failed: <why>`, the save's refusal, which
+  is one line. The time is the record's own, taken after the save. It is written while the save
+  still holds the saves folder's lock, so of two saves at once the later record is the later
+  save's. It is written through `data::tmux_write_said`, the one write path, so under
   `COCKPIT_READONLY` it is not kept. When tmux does not take it, the save's line, refusal and
   exit code stay as they are, and a save by hand says on stderr in one line that the record
-  was not kept, with tmux's words. `cockpit-tui layout last` prints the record as one line,
-  `<age> ago (<trigger>): <outcome>`, the age as `layout list` gives it, and nothing while the
-  option is unset. It refuses a value that is not three tab-split fields with the time in
-  digits, naming the value, and a tmux it cannot read: `no tmux server running` when none
-  runs. The doctor's `layout-save` row prints that line (docs/install.md).
+  was not kept, with tmux's words, escaped as a refusal's are. `cockpit-tui layout last` prints
+  the record as one line, `<age> ago (<trigger>): <outcome>`, the age as `layout list` gives it,
+  and nothing while the option is unset. It refuses a value that is not three tab-split fields
+  with the time in digits, naming the value, and a tmux it cannot read: `no tmux server running`
+  when none runs. The doctor's `layout-save` row prints that line (docs/install.md).
 
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
   runs from its `[10]` hooks on `window-linked`, `window-unlinked`, `after-split-window`,
@@ -4443,7 +4482,10 @@ on top.
   a list, a plan or a restore) held past the wait,
   a bad `@cockpit_layout_keep`, a `@cockpit_layout_last` of another shape, a clock before 1970,
   a save name taken, or an old save that cannot be removed, where the line says the new save
-  landed; 2 usage.
+  landed; 2 usage. On that line, tmux's words, its answers for the server's start and for the
+  restore decision, and the value of `@cockpit_layout_keep` are escaped as a restore's notes are.
+  The name of a save that is not there is escaped as a session name is. Both are under "One line
+  for each pane" below.
 
 ### The plan of a restore
 
@@ -4499,8 +4541,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   names in the line on the session to attach to are escaped the same way and always quoted. A
   combining mark that Unicode lists as Grapheme_Extend, such as a separate accent or a Hebrew
   point, is escaped only where it starts the text. Any other mark, such as U+093E, stays as it is.
-  In the notes and the reasons, tmux's words included, and in tmux's words when it did not list
-  its sessions, a control character, a line or paragraph separator (U+2028, U+2029) or a
+  In the notes and the reasons, tmux's words included, and in tmux's words after `tmux did not
+  list its sessions:`, a control character, a line or paragraph separator (U+2028, U+2029) or a
   character that reorders text is escaped the same way, with no quotes. The save holds all of
   them as they are.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that

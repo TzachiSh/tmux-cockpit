@@ -6324,6 +6324,14 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a recorded failure is a warn layout-save row, with the line and how to see why" "1|1" \
        "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE '\] layout-save +[0-9]+d ago \(manual\): failed: tmux has no pane to save +tm --save shows why$')"
+    # A reason keeps a newline escaped, so it is one line (#1849). tmux and the row print its
+    # backslash as it is.
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last \
+        $'1700000000\tmanual\tfailed: @cockpit_layout_keep is \'x\\ny\': a whole number'
+    dcout=$(dc "$DCP")
+    is "a recorded failure with an escaped newline is one warn layout-save row" "1|1" \
+       "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cF "(manual): failed: @cockpit_layout_keep is 'x\\ny': a whole number tm --save")"
     # An automatic save that skipped is ok, with its line, the owner's ruling: even on a server
     # whose refused layout pinned leaves the restore undecided past its first client.
     "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last $'1700000000\tevent\tskipped: the restore is not decided yet'
@@ -8026,6 +8034,13 @@ as_event() {                  # <row> <tmux command...>: the command's change ma
     until_out 1 as_runs
     is "$1" "1" "$(as_runs)"
 }
+# %N, not %3N: uutils date drops the leading zeros of %3N (1.0456 s prints as 1456, #1857).
+as_ms() { echo $(( $(date "$@" +%s%N) / 1000000 )); }    # [date's options]: the time in ms
+as_gap() {                    # <save>: 1 when it came a second or more after as_t0, else the gap
+    local ms=$(( ${1%%-*} - as_t0 ))
+    if [ "$ms" -ge 1000 ]; then echo 1; else echo "as_save - as_t0 is $ms ms"; fi
+}
+is "a time in the first 100 ms of a second is read right" "1045" "$(as_ms -d @1.0456)"
 XDG_STATE_HOME="$ASD/state" COCKPIT_TUI_BIN="$ASB/cockpit-tui" COCKPIT_NO_AUTOSTART=1 \
     fresh_server -L "$ASS" -f /dev/null -- -d -s t -x 120 -y 30 -c "$ASD/w" 'exec sleep 300'
 as_tm run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
@@ -8033,15 +8048,15 @@ is "the load sets the five events' [10] hooks to run @cockpit_layout_bump, the b
    "after-kill-pane after-split-window pane-exited window-linked window-unlinked |1|1" \
    "$(as_hooks)|$(as_bump | grep -c 'exec ##{@cockpit_tui_cmd} layout save --auto event')|$(as_tm show -gqv @cockpit_restore_decided)"
 : > "$ASD/log"
-as_t0=$(date +%s%3N)
+as_t0=$(as_ms)
 as_tm split-window -t t -c "$ASD/w" 'exec sleep 300'
-as_t1=$(date +%s%3N)
+as_t1=$(as_ms)
 until_out 1 as_saves
 as_save=$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | cut -f1)
 is "a split makes one save, by the event trigger, and its record says so" \
    "1|1|event|event	saved $as_save" \
    "$(as_saves)|$(as_runs)|$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | cut -f2)|$(as_last)"
-is "the save comes a second or more after the split" "1" "$(( ${as_save%%-*} - as_t0 >= 1000 ))"
+is "the save comes a second or more after the split" "1" "$(as_gap "$as_save")"
 is "and the split's own command does not wait for it" "1" "$(( as_t1 - as_t0 < 1000 ))"
 as_w=$(as_settle new-window -d -P -F '#{window_id}' -t t: -c "$ASD/w" 'exec sleep 300')
 as_event "a window killed saves (window-unlinked)" kill-window -t "$as_w"
@@ -8063,7 +8078,7 @@ is "30 new windows in one burst: one save run and one save more, which saved" \
 # something new to write.
 as_pane=$(as_tm display -p -t t:0.0 '#{pane_id}')
 as_tm set-option -p -t "$as_pane" @cockpit_role s1
-: > "$ASD/log"; as_n=$(as_saves); as_s=$(as_seq); as_t0=$(date +%s%3N)
+: > "$ASD/log"; as_n=$(as_saves); as_s=$(as_seq); as_t0=$(as_ms)
 as_out=$(as_sess "$as_u1" SessionStart; echo "rc=$?")
 until_out 1 as_runs
 until_out "$((as_n + 1))" as_saves
@@ -8071,7 +8086,7 @@ as_save=$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | head -1 |
 is "a new session id (agent-state session): the id saved, one bump, one save run, by the event trigger" \
    "rc=0|$as_u1|$((as_s + 1))|1|$((as_n + 1))|event	saved $as_save" \
    "$as_out|$(as_tm show -pqv -t "$as_pane" @cockpit_session)|$(as_seq)|$(as_runs)|$(as_saves)|$(as_last)"
-is "the session's save comes a second or more after its hook" "1" "$(( ${as_save%%-*} - as_t0 >= 1000 ))"
+is "the session's save comes a second or more after its hook" "1" "$(as_gap "$as_save")"
 # The same id again, as a prompt and as a cd to another folder: no new session, so no bump.
 mkdir -p "$ASD/w2"
 : > "$ASD/log"; as_s=$(as_seq)
@@ -8098,7 +8113,7 @@ as_out=$(as_sess "$as_u2" SessionStart; echo "rc=$?")
 is "with no bump, a split and a new session id bump nothing, and the id is still saved" \
    "rc=0|$as_u2|$as_s" "$as_out|$(as_tm show -pqv -t "$as_pane" @cockpit_session)|$(as_seq)"
 as_tm kill-server >/dev/null 2>&1
-unset -f as_tm as_saves as_runs as_last as_hooks as_event as_settle as_bump as_seq as_sess
+unset -f as_tm as_saves as_runs as_last as_hooks as_event as_settle as_bump as_seq as_sess as_ms as_gap
 unset ASD ASS ASB as_t0 as_t1 as_save as_w as_p as_n as_burst as_u1 as_u2 as_pane as_s as_out as_out2
 fi
 
@@ -21013,15 +21028,16 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 # a window in the pane's folder whose claude runs with CLAUDE_CONFIG_DIR set to the account's
 # folder. The home holds a quote, and the pane's folder a space and a quote, so a path that tmux or
 # sh parsed as a command would show. The claude is a stub by full path, through COCKPIT_CLAUDE,
-# and writes the dir and the folder it got.
+# and writes the dir and the folder it got. Its `auth status` writes nothing and exits 1, not
+# logged in, as no login ran (#1815).
 if need_tmux "prefix y accounts menu"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
 mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/empty" \
     "$akd/one/.claude" "$akd/state/tmux-cockpit/accounts"
 : > "$akh/.claude-2/.credentials.json"; : > "$akh/.claude-3/.credentials.json"
-printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"\n' \
-    > "$akd/zzclaude"
+printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 1' \
+    'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
 chmod +x "$akd/zzclaude"
 # 3's 5h window is full and resets in an hour: closed.
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
@@ -21049,10 +21065,39 @@ if loaded_on "$AK" "prefix y opens a menu of the accounts, each with its folder 
         *) bad "prefix y opens a menu of the accounts, each with its folder and its line (#1814)" \
                "main, 2 and 3 rows with their folders, 3 closed" "$akm" ;;
     esac
+    case $akm in
+        *"3     $akh/.claude-3  closed "*"Add account"*)
+            ok "the menu's last row is Add account (#1815)" ;;
+        *) bad "the menu's last row is Add account (#1815)" "an Add account row after 3's" "$akm" ;;
+    esac
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
     until_file "$akd/out" '?*'
     is "the row picked runs claude with its account's dir, in the pane's folder (#1724)" \
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
+    # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
+    # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
+    # says so, so `accounts added` removes the folder, whose mark the window hands it, says so and
+    # waits for Enter. q then shuts a menu still open, and the window goes. Not Escape: the inner
+    # client waits escape-time for a key after it, and the next row's C-b would come as M-C-b, no
+    # prefix.
+    rm -f "$akd/out"
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*Add account*'
+    "$TMUX_REAL" -L "$AKO" send-keys -t o a
+    until_file "$akd/out" '?*'
+    is "Add account logs claude in under the next folder, in home (#1815)" \
+        "$akh/.claude-4|$akh" "$(cat "$akd/out" 2>/dev/null)"
+    until_cap "$AKO" o '*Enter closes this window*'
+    akl="$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)"
+    akl="$akl|$(ls -d "$akh/.claude-4" 2>/dev/null)"
+    case $akl in
+        *"the login did not finish"*"Enter closes this window"*"|")
+            ok "a login that did not finish leaves no folder, and says so (#1815)" ;;
+        *) bad "a login that did not finish leaves no folder, and says so (#1815)" \
+               "the window says the login did not finish, and no .claude-4" "$akl" ;;
+    esac
+    "$TMUX_REAL" -L "$AKO" send-keys -t o q
+    "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
     # A board without the menu exits 2, as 0.8.0's `accounts` does for any argument, and the
     # key says the board is older than the plugin. The key reads the path when it is pressed.
     printf '#!/bin/sh\necho "cockpit-tui: accounts takes no argument" >&2\nexit 2\n' \
