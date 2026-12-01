@@ -1,6 +1,6 @@
 //! The transcript reader against outputs frozen from the jq reader it
 //! replaced, plus #193's cases. Seconds are normalised to N.
-use cockpit_tui::data::transcript::{doing, file, tail};
+use cockpit_tui::data::transcript::{doing, file, roots, tail};
 use std::path::{Path, PathBuf};
 
 mod fake;
@@ -136,11 +136,7 @@ impl Rig {
         let exec = |name: &str, body: String| fake::write_exec(&bin.join(name), &body);
         fake::stub_tmux(
             &bin.join("tmux"),
-            &format!(
-                "case \"$1\" in show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts ;; \
-                 *) printf '%s\\n' '{sid}' ;; esac ;; display-message) echo {pane_pid} ;; esac\n",
-                d = dir.display()
-            ),
+            &format!("case \"$1\" in show-option) printf '%s\\n' '{sid}' ;; display-message) echo {pane_pid} ;; esac\n"),
         );
         exec(
             "claude",
@@ -195,17 +191,30 @@ fn file_takes_cockpit_session_and_the_first_project_holding_it() {
     assert_eq!(file("%1", ""), Some(want));
 }
 
-/// #1601: the info screen's reader finds a session under a listed account's projects dir too,
+/// #1601: the info screen's reader finds a session under another account's projects dir too,
 /// after the board's own.
 #[test]
-fn file_reads_a_session_under_a_second_listed_account() {
+fn file_reads_a_session_under_a_second_account() {
     let r = Rig::new("acct", "sid-aaa", 0);
     std::fs::create_dir_all(r.dir.join(".claude-2/projects/a-proj")).unwrap();
-    std::fs::write(r.dir.join("accounts"), "p1=~/.claude p2=~/.claude-2").unwrap();
+    // #1814: the folder is an account once it holds a login
+    std::fs::write(r.dir.join(".claude-2/.credentials.json"), "").unwrap();
     let want = r.dir.join(".claude-2/projects/a-proj/sid-aaa.jsonl");
     std::fs::write(&want, "").unwrap();
     let real = |p: PathBuf| std::fs::canonicalize(p).unwrap();
     assert_eq!(file("%1", "").map(real), Some(real(want)));
+}
+
+/// #1814: the board's own folder is an account too, `main`, and its projects dir is read once,
+/// before each other account's.
+#[test]
+fn roots_list_the_boards_own_account_folder_once() {
+    let r = Rig::new("roots", "sid-aaa", 0);
+    std::fs::create_dir_all(r.dir.join(".claude-2")).unwrap();
+    let real = |d: &str| std::fs::canonicalize(r.dir.join(d)).unwrap();
+    let accounts = [("main".to_string(), real(".claude")), ("2".to_string(), real(".claude-2"))];
+    let want = [r.dir.join(".claude/projects"), real(".claude-2").join("projects")];
+    assert_eq!(roots(&accounts), want);
 }
 
 #[test]

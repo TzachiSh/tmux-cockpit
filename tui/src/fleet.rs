@@ -191,16 +191,16 @@ pub fn label_main(args: &[String]) -> i32 {
     }
 }
 
-/// `cockpit-tui accounts` (#1603): each account in `@cockpit_accounts`, in its order, as
-/// [`account_lines`] says it. `accounts menu %N <client>` shows those lines as a menu on the
-/// client, and `accounts start <name> %N` opens the account's window (#1724). Exit 1, the reason on
-/// stderr, when the option lists no account, is refused or cannot be read, when there is no state
-/// folder, when the claude path holds `=` or starts with `-`, or when tmux refuses the menu or the
-/// window, and 2 for any other arguments.
+/// `cockpit-tui accounts` (#1603): each account, its config folder (#1814), in their order, as
+/// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts menu %N
+/// <client>` shows those lines as a menu on the client, and `accounts start <name> %N` opens the
+/// account's window (#1724). Exit 1, the reason on stderr, when there is no
+/// account, when `HOME` cannot be read, when the claude path holds `=` or starts with `-`, or
+/// when tmux refuses the menu or the window, and 2 for any other arguments.
 pub fn accounts_main(args: &[String]) -> i32 {
     let ok_client = |c: &str| !c.is_empty() && !c.chars().any(char::is_control);
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        [] => listed_lines().map(|(_, lines)| lines.iter().for_each(|l| println!("{l}"))),
+        [] => accounts_list(),
         ["menu", pane, client] if crate::panel::is_pane(pane) && ok_client(client) => accounts_menu(pane, client),
         ["start", name, pane] if crate::panel::is_pane(pane) => accounts_start(name, pane),
         _ => {
@@ -217,28 +217,43 @@ pub fn accounts_main(args: &[String]) -> i32 {
     }
 }
 
-/// The listed accounts' names, with [`account_lines`] for them, or why there are none.
-fn listed_lines() -> Result<(Vec<String>, Vec<String>), String> {
-    let listed = crate::data::accounts::read()?;
+/// #1814: [`listed_lines`] on stdout, then a line on stderr for each `.claude` or `.claude-…`
+/// entry that is no account, with why, so one that looks like an account says why it is not. A
+/// script that reads the list gets the accounts alone. With no account, the skipped come before
+/// the reason.
+fn accounts_list() -> Result<(), String> {
+    let found = crate::data::accounts::read()?;
+    let lines = listed_lines(found.accounts);
+    if let Ok((_, lines)) = &lines {
+        lines.iter().for_each(|l| println!("{l}"));
+    }
+    for (p, why) in &found.skipped {
+        eprintln!("cockpit-tui: accounts: skipped {}: {why}", crate::store::shown(p));
+    }
+    lines.map(drop)
+}
+
+/// The names of `listed`, the accounts, with [`account_lines`] for them, or why there are none.
+fn listed_lines(listed: Vec<(String, std::path::PathBuf)>) -> Result<(Vec<String>, Vec<String>), String> {
     if listed.is_empty() {
-        return Err("@cockpit_accounts lists no account".into());
+        return Err("no account: no ~/.claude folder, and no ~/.claude-<name> holding a login".into());
     }
     let var = |k: &str| std::env::var(k).ok();
     let root = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?;
-    let names: Vec<String> = listed.into_iter().map(|(n, _)| n).collect();
+    let shown: Vec<(&str, String)> = listed.iter().map(|(n, d)| (n.as_str(), crate::store::shown(d))).collect();
     let read = |n: &str| crate::data::accounts::reading(&root, n);
     let lines = account_lines(
-        &names.iter().map(String::as_str).collect::<Vec<_>>(),
+        &shown.iter().map(|(n, d)| (*n, d.as_str())).collect::<Vec<_>>(),
         read,
         crate::data::sessions::now(),
     );
-    Ok((names, lines))
+    Ok((listed.into_iter().map(|(n, _)| n).collect(), lines))
 }
 
 /// #1724: [`menu_rows`] as a menu on `client`, over `pane`. tmux shows it and answers at once, so
 /// an exit 1 here is tmux refusing the menu's arguments or target, not the user's choice.
 fn accounts_menu(pane: &str, client: &str) -> Result<(), String> {
-    let (names, lines) = listed_lines()?;
+    let (names, lines) = listed_lines(crate::data::accounts::read()?.accounts)?;
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let rows = menu_rows(&names, &lines, pane);
     let mut args = vec![
@@ -286,11 +301,11 @@ pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3
 /// in that dir and not in home. [`run_under`](crate::data::accounts::run_under) builds the command
 /// and says which claude paths it refuses.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
-    let listed = crate::data::accounts::read()?;
+    let listed = crate::data::accounts::read()?.accounts;
     let (_, dir) = listed
         .iter()
         .find(|(n, _)| n == name)
-        .ok_or_else(|| format!("{name:?} is not in @cockpit_accounts"))?;
+        .ok_or_else(|| format!("{name:?} is not an account"))?;
     let text = dir.to_str().ok_or_else(|| format!("{}: not UTF-8", dir.display()))?;
     let default = std::fs::canonicalize(crate::data::default_config_dir()).ok();
     let set = (default.as_ref() != Some(dir)).then_some(text);
@@ -319,17 +334,19 @@ pub fn start_args(win: &str, path: &str, dir: Option<&str>, claude: &str) -> Res
         .to_vec())
 }
 
-/// #1603: one line per account in `names`: its name, padded to the longest, then `closed 2h10m`
-/// while [`closed_for`](crate::data::accounts::closed_for) keeps it closed, then its newest
-/// reading as a tile draws it. `no reading` for an account with none, and `reset since its
-/// reading` for one whose every window has reset since. A file that cannot be read, or whose text
-/// is not a reading, says so with the text.
-pub fn account_lines(names: &[&str], reading: impl Fn(&str) -> crate::data::accounts::Kept, now: u64) -> Vec<String> {
+/// #1603: one line per account in `accounts`, a name and its folder as shown: its name and its
+/// folder (#1814), each padded to the longest, then `closed 2h10m` while
+/// [`closed_for`](crate::data::accounts::closed_for) keeps it closed, then its newest reading as
+/// a tile draws it. `no reading` for an account with none, and `reset since its reading` for one
+/// whose every window has reset since. A file that cannot be read, or whose text is not a
+/// reading, says so with the text.
+pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate::data::accounts::Kept, now: u64) -> Vec<String> {
     use crate::data::{Allowance, Lines, accounts::closed_for, reading_fields};
-    let w = names.iter().map(|n| n.len()).max().unwrap_or(0);
-    names
+    let w = accounts.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(0);
+    let dw = accounts.iter().map(|(_, d)| d.chars().count()).max().unwrap_or(0);
+    accounts
         .iter()
-        .map(|&n| {
+        .map(|&(n, d)| {
             let text = match reading(n) {
                 Err(e) => format!("cannot read its reading: {e}"),
                 Ok(None) => "no reading".to_string(),
@@ -345,7 +362,7 @@ pub fn account_lines(names: &[&str], reading: impl Fn(&str) -> crate::data::acco
                     }
                 }
             };
-            format!("{n:<w$}  {text}")
+            format!("{n:<w$}  {d:<dw$}  {text}")
         })
         .collect()
 }
@@ -369,15 +386,23 @@ mod tests {
             "p5" => Ok(Some("40_x".to_string())),
             _ => Ok(None),
         };
+        let accounts = [
+            ("p1", "/h/.claude"),
+            ("p22", "/h/.claude-22"),
+            ("p3", "/h/c3"),
+            ("p4", "/h/.claude-4"),
+            ("p5", "/h/.claude-5"),
+            ("w", "/h/.claude-w"),
+        ];
         assert_eq!(
-            account_lines(&["p1", "p22", "p3", "p4", "p5", "w"], read, T),
+            account_lines(&accounts, read, T),
             [
-                "p1   5h 60% 1h00m · 7d 88% 1d",
-                "p22  closed 11m · 5h 0% 10m",
-                "p3   reset since its reading",
-                "p4   cannot read its reading: p4: Is a directory",
-                "p5   not a reading: \"40_x\"",
-                "w    no reading",
+                "p1   /h/.claude     5h 60% 1h00m · 7d 88% 1d",
+                "p22  /h/.claude-22  closed 11m · 5h 0% 10m",
+                "p3   /h/c3          reset since its reading",
+                "p4   /h/.claude-4   cannot read its reading: p4: Is a directory",
+                "p5   /h/.claude-5   not a reading: \"40_x\"",
+                "w    /h/.claude-w   no reading",
             ]
         );
     }
@@ -388,16 +413,18 @@ mod tests {
         let read = |n: &str| if n == "p1" { Ok(Some(full.clone())) } else { Ok(None) };
         let names: Vec<String> = (1..=10).map(|i| format!("p{i}")).collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let rows = menu_rows(&names, &account_lines(&names, read, T), "%5");
+        let dirs: Vec<String> = (1..=10).map(|i| format!("/h/.claude-{i}")).collect();
+        let accounts: Vec<(&str, &str)> = names.iter().zip(&dirs).map(|(n, d)| (*n, d.as_str())).collect();
+        let rows = menu_rows(&names, &account_lines(&accounts, read, T), "%5");
         assert_eq!(
             rows[0],
             [
-                " p1   closed 11m · 5h 0% 10m",
+                " p1   /h/.claude-1   closed 11m · 5h 0% 10m",
                 "1",
                 "run-shell -b -E \"##{@cockpit_tui_cmd} accounts start p1 %5\""
             ]
         );
-        assert_eq!(rows[1][..2], [" p2   no reading", "2"]);
+        assert_eq!(rows[1][..2], [" p2   /h/.claude-2   no reading", "2"]);
         assert_eq!(
             (rows.len(), rows[8][1].as_str(), rows[9][1].as_str()),
             (10, "9", ""),

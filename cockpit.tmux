@@ -252,8 +252,6 @@ mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
 ak=$(key @cockpit_start_key y)
 # y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
-# The accounts menu has nothing to show without @cockpit_accounts (#1724): no key then.
-[ -n "$(tmux show-option -gqv @cockpit_accounts)" ] || ak=""
 
 # A reload that turns a key off or moves it gives the old key back, unless it is
 # no longer ours: the user bound it since. A key another cockpit key takes this
