@@ -38,8 +38,8 @@ case ${1:-} in
     send|read) scrub_state || { printf 'cockpit-msg: %s\n' "$SCRUB_NO_STATE" >&2; exit 1; } ;;
 esac
 [ "${1:-}" = send ] || exec "$COCKPIT_TUI_BIN" msg "$@"
-# This check goes when TUI_MIN moves to the 0.8.1 tag or later, whose board takes --launcher
-# (#1751). Until then a board at TUI_MIN may lack it.
+# This check goes when TUI_MIN names a cockpit-tui tag cut after #1751 merged, whose board takes
+# --launcher. tui/Cargo.toml said 0.8.1 before that merge, so a board of that number may lack it.
 lacks="cockpit-msg: send needs cockpit-tui's msg send --launcher, which this one lacks"
 tui_usage_has msg "msg send --launcher " || { printf '%s · run make tui\n' "$lacks" >&2; exit 1; }
 self=$(cd -P -- "${d%/*}" && pwd) || exit 1

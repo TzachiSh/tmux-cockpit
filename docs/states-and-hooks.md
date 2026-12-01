@@ -757,12 +757,12 @@ separator, so a directory ending in `;` is passed as `\;`.
 
 `cockpit-tui msg send` passes a message from one agent session to another, `cockpit-tui msg read`
 prints it for the receiver, and `cockpit-tui msg who` lists the sessions that can receive one. Each
-runs through `scripts/cockpit-msg`, which sets the store's folder first (below) and names itself in
-the command a send prints (#1751). No shared record holds its words (#1575, epic #1573). A session
-id here is the UUID in `@cockpit_session`, in the one form the hooks save (lower case,
-`board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every contract id is
-written. A pane whose value has another form publishes no session. The command runs in a pane of a
-tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a pane id, `%N`.
+runs through `scripts/cockpit-msg`, which sets the store's folder for send and read first (below),
+and a send names cockpit-msg in the command it prints (#1751). No shared record holds its words
+(#1575, epic #1573). A session id here is the UUID in `@cockpit_session`, in the one form the hooks
+save (lower case, `board::is_session_id`, #1589), with its dashes dropped: 32 hex digits, as every
+contract id is written. A pane whose value has another form publishes no session. The command runs
+in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a pane id, `%N`.
 
 `cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>` sends from
 the pane `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` must be a
@@ -834,18 +834,21 @@ scripts/cockpit-msg sets that folder for `send` and `read` before the board runs
 in scripts/lib/hook.sh, the hooks' rule (#1622). With Claude Code's
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the folder is the tmux server's global `XDG_STATE_HOME`, or
 HOME's when the server has none. With it off, the caller's own stands. So a session under the scrub
-and one without it keep one store (#1751). With the scrub on and no server answering, cockpit-msg
-prints hook.sh's `SCRUB_NO_STATE` on stderr after `cockpit-msg: ` and exits 1, the code of a
-refusal, which the send tool reads as one, and the board does not run. `who` keeps nothing, so it
-runs as it is. Measured on Claude Code 2.1.332 in one real run on 2026-12-01 (#1751): the scrub
-takes `XDG_STATE_HOME` out of a mod's `$.process.run` child, which runs the send, and out of the
-Bash tool, which runs the fetch line, and both still reach the tmux socket. In that run two sessions
-under the scrub kept one store, under HOME's folder. Before this change a run under the scrub and
-one without it kept two, as #1751's probe showed with the board run by hand. CI tests the rule with
-a tmux stub (block "scripts/cockpit-msg, the send tool's launcher, runs the board's msg at TUI_MIN
-(#1583)") and on a private server with a send and a read each way between a run under the scrub and
-one without it (block "cockpit-tui msg send between the sessions of a private server (#1575)"), not
-in a real session.
+and one without it keep one store, as long as cockpit-msg sees the variable (#1751). With the scrub
+on and no server answering, cockpit-msg prints hook.sh's `SCRUB_NO_STATE` on stderr after
+`cockpit-msg: ` and exits 1, the code of a refusal, which the send tool reads as one, and the board
+does not run. `who` sets no folder, so it runs as it is. Measured on Claude Code 2.1.332 in one real
+run on 2026-12-01 (#1751): the scrub takes `XDG_STATE_HOME` out of a mod's `$.process.run` child,
+which runs the send, and out of the Bash tool, which runs the fetch line, and both still reach the
+tmux socket. That run saw `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` itself only in the SessionStart hooks.
+Whether it reaches cockpit-msg in the mod's child and in the Bash tool is not measured, and
+`scrub_state` acts only when it does. In that run two sessions under the scrub kept one store, under
+HOME's folder. Before this change a run under the scrub and one without it kept two, as #1751's
+probe showed with the board run by hand. CI tests the rule with a tmux stub (block
+"scripts/cockpit-msg, the send tool's launcher, runs the board's msg at TUI_MIN (#1583)") and on a
+private server with a send and a read each way between a run under the scrub and one without it
+(block "cockpit-tui msg send between the sessions of a private server (#1575)"). The rows set the
+variable themselves, and no CI test runs a real session.
 
 - `refs/<msg_id>.txt` holds the summary line and `refs/<msg_id>.md` the body: refs, in the folder
   and the shape `contracts/README.md` names.
