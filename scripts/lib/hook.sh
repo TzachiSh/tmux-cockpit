@@ -86,11 +86,11 @@ subs_count() {
 # never has one session's folder with another's id. With no <dir> (review-gate has none) it
 # writes no folder. 0 only when the id is new to the pane: <old> is the id read before, from a
 # read known to be whole (#707). The same id writes nothing: every set-option redraws.
-# A new id also runs cockpit.tmux's @cockpit_layout_bump, the bump the window and pane hooks
-# run, so the new session is in a layout save (#1691 task 6), for agent-state session and
-# review-gate's Stop alike. The bump goes last, after the folder the save keeps: the save runs
-# 1 s later in the server and nothing here waits for it, so a hook that stalls past that second
-# still saves the folder. Unset, the option runs nothing.
+# A new id also runs cockpit.tmux's @cockpit_layout_bump, the event bump the window-linked and
+# after-split-window hooks run, so the new session is in a layout save (#1691 task 6), for
+# agent-state session and review-gate's Stop alike. The bump goes last, after the folder the
+# save keeps: the save runs 1 s later in the server and nothing here waits for it, so a hook
+# that stalls past that second still saves the folder. Unset, the option runs nothing.
 save_session() {              # <pane> <sid> <old> [<dir>]
     # shellcheck source=fmt.sh
     . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 1

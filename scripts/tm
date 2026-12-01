@@ -74,7 +74,8 @@ tm — tmux session launcher.
   tm --save        save the layout now
   tm --saves       the saves, newest first
   tm -h            this help
-With no tmux session running, tm offers the newest save: ↵ or y restores it.
+With no tmux session running, tm offers the newest save, past exit saves that lost panes:
+↵ or y restores it.
 In the picker: ↵ switch · alt-↵ creates the typed name even when rows match ·
 ^X twice kills · F2 renames · 1-9 jump while the filter is empty · F1 keys · esc close
 USAGE
@@ -215,21 +216,21 @@ layouts() {
   restore "$arg"
 }
 
-# With no session running, the newest save, offered by name to a person at a terminal (#1691
-# task 4): ↵ or y restores it, and any other answer goes on to the name prompt. A refused list
-# says why on stderr and offers nothing. A binary that cannot restore names the save and says
-# so, rather than offering what it cannot do. A declined offer is the decision too: DECIDED
-# has go mark the server it starts.
+# With no session running, the save `layout pinned` names, offered by name to a person at a
+# terminal (#1691 task 4): ↵ or y restores it, and any other answer goes on to the name prompt.
+# With no server running every save is from before the start, and pinned passes over an exit
+# save that lost panes, as a closing session leaves, to the full one (#1691 task 6). A refused
+# pinned says why on stderr and offers nothing. A binary whose layout usage lacks --auto exit
+# has no such pinned, and gets no offer and no line: the offer is a passive path, as the
+# first-start line is, and the owner ruled on #1785 that an old cockpit-tui shows no line there;
+# tm -r names make tui when it is used. A declined offer is the decision too: DECIDED has go
+# mark the server it starts.
 DECIDED=''
 offer() {
   local name age what yn
-  [ -t 0 ] && load_tui || return 0
-  IFS=$'\t' read -r name _ age what < <("$COCKPIT_TUI_BIN" layout list) || return 0
+  [ -t 0 ] && load_tui && tui_usage_has layout '--auto exit' || return 0
+  IFS=$'\t' read -r name _ age what < <("$COCKPIT_TUI_BIN" layout pinned) || return 0
   [ -n "$name" ] || return 0
-  if ! layout_knows restore; then
-    printf 'cockpit: %s is saved, but this cockpit-tui cannot restore it · run make tui\n' "$name" >&2
-    return 0
-  fi
   read -r -p "Restore $name ($age ago: $what) [Y/n] " yn || return 0
   case $yn in ''|y|Y) restore "$name"; exit ;; esac
   DECIDED=1
