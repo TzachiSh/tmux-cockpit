@@ -103,7 +103,9 @@ own light or dark set:
   A popup that a hook or a script opens while you type on another client
   follows that other client. A terminal that only answers a background query
   (OSC 11) recolours the bar but not the popups, as tmux exposes no format for
-  that background.
+  that background. A popup whose read of the theme options tmux does not
+  answer draws the shipped colours, and the log (`COCKPIT_LOG`) says so
+  (#1854).
 - A light terminal that tmux cannot detect needs `set -g theme light`, and
   `theme light` or `theme dark` forces that set on the popups too. Under
   `theme terminal` they keep the dark set.
