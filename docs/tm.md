@@ -106,8 +106,10 @@ which every pane the restore makes takes, so `CLAUDECODE` is left out of it: a s
 agent's pane carries it, and the Claude Code a pane resumes would take itself for a nested one.
 
 **With no session running**, plain `tm` at a terminal offers the save `cockpit-tui layout
-pinned` names, by name. With no server running that is the newest save, past any exit save that
-lost panes as a session closed ("What is kept" in [Layout saves](tui.md#layout-saves-1691)):
+pinned` names, by name. Every save counts then, on no server and on a server with no session
+alike, as `exit-empty off` keeps one up once its last session closed: that is the newest save,
+past any exit save that lost panes as a session closed ("What is kept" in [Layout
+saves](tui.md#layout-saves-1691)):
 
 ```
 Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)) [Y/n]

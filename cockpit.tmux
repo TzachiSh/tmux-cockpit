@@ -624,7 +624,9 @@ fi
 # one to @cockpit_layout_seq, which both share. The save waits 1 s in the server, and runs
 # `layout save --auto <trigger>` only when no later bump moved the seq since, so a burst makes
 # one save, of the layout it left, by the trigger of its last bump: a closing session's run of
-# exits saves as exit, and a window moved (unlinked, then linked) as event. tmux puts an
+# exits saves as exit. So does a moved window: tmux links it into its new place first and
+# unlinks it from the old one after. That save holds every pane still, so the offer and the
+# pinned save keep it (layout pinned passes over an exit save that lost panes). tmux puts an
 # option's value into a format as it is, unexpanded, so the levels are the ones the bump had
 # inline: the delayed run-shell's command is expanded as the bump runs, which puts in the seq it
 # set, and ## keeps the rest for after the second. -b, so no client's command waits on it. The

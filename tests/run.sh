@@ -5620,6 +5620,28 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
             *) bad "with no server, tm's offer passes over a newer exit save that lost panes to the full save" \
                    "Restore 1795950000000-manual.json" "$out" ;;
         esac
+        # A server that `exit-empty off` keeps up once its last session closed has no session,
+        # and its own saves hold the layout that closed: the offer counts every save, as with
+        # no server, and names the save this server made.
+        TMY="cockpit-tmy-$$"; SOCKS="$SOCKS $TMY"
+        fresh_server -L "$TMY" -f /dev/null -- -d -s x -x 80 -y 24 -c "$TMR" 'exec sleep 300'
+        "$TMUX_REAL" -L "$TMY" set-option -s exit-empty off ';' kill-session -t x
+        tmy_save="$("$TMUX_REAL" -L "$TMY" display-message -p '#{start_time}')000-event.json"
+        printf '%s\n' '{"schema_version":4,"sessions":[{"name":"s","windows":[
+{"index":0,"name":"w","auto_name":true,"layout":"","panes":[{"index":0,"cwd":null,"role":"","run":null},
+{"index":1,"cwd":null,"role":"","run":null}]}]}]}' > "$TMR/xstate/tmux-cockpit/layouts/$tmy_save"
+        out=$(printf 'n\n' | env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
+            COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_TMUX="$TMUX_REAL -L $TMY" \
+            XDG_STATE_HOME="$TMR/xstate" TM_LOG="$TMR/log" SHELL=/bin/sh \
+            script -qec "$DIR/scripts/tm" /dev/null 2>&1)
+        case "$out" in
+            *"Restore $tmy_save ("*' ago: 1 sessions, 1 windows, 2 panes (0 claude, 0 ssh)) [Y/n]'*)
+                ok "on a server with no session, tm's offer counts every save and names the one that server made" ;;
+            *) bad "on a server with no session, tm's offer counts every save and names the one that server made" \
+                   "Restore $tmy_save" "$out" ;;
+        esac
+        "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
+        unset TMY tmy_save
     fi
     # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
@@ -8052,6 +8074,15 @@ else
     is "the first-start line passes over a newer exit save that lost panes to the full save" \
        "tmux-cockpit: 1795950000000-manual.json holds the layout from before this server started: 1 sessions, 2 windows, 3 panes (0 claude, 0 ssh) · prefix a l|1" \
        "$(pre_hint)|$(pre_hook)"
+    # A load from the config file, as tpm's run is, comes before the server's first session:
+    # `layout pinned` then counts every save, as with no server. A fresh server has made no save
+    # of its own, so the line names the same save.
+    printf 'run-shell %s\n' "$(tq "$DIR/cockpit.tmux")" > "$PRED/conf"
+    XDG_STATE_HOME="$PRED/state" COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_NO_AUTOSTART=1 \
+        fresh_server -L "$PREL" -f "$PRED/conf" -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300'
+    is "a load from the config file, before the first session, names the same save" \
+       "tmux-cockpit: 1795950000000-manual.json holds the layout from before this server started: 1 sessions, 2 windows, 3 panes (0 claude, 0 ssh) · prefix a l|1" \
+       "$(pre_hint)|$(pre_hook)"
 fi
 "$TMUX_REAL" -L "$PREL" kill-server >/dev/null 2>&1
 unset -f pre_load pre_hint pre_hook pre_dec pre_log pre_attach
@@ -8199,6 +8230,19 @@ sleep 1
 is "a burst that ends with a kill saves once, by the exit trigger: the delayed save that runs carries the last bump's trigger, not the first's" \
    "0|1|$((as_n + 1))|1" \
    "$(as_runs event)|$(as_runs exit)|$(as_saves)|$(as_newest | grep -c -- '-exit\.json$')"
+# tmux links a moved window into its new place first and unlinks it from the old one after, so
+# a move's burst ends on window-unlinked and saves as exit. That save holds every pane still, so
+# `layout pinned`, with no server and so every save counted, names it and passes over none.
+as_n=$(as_saves)
+as_event "a window moved saves once (window-linked, then window-unlinked), by the exit trigger" exit \
+    move-window -s "$as_bw" -t t:99
+until_out "$((as_n + 1))" as_saves
+as_save=$(as_newest)
+is "...one save more, named for the exit trigger, and layout pinned names it: it lost no pane" \
+   "$((as_n + 1))|1|$as_save" \
+   "$(as_saves)|$(printf '%s\n' "$as_save" | grep -c -- '-exit\.json$')|$(
+     XDG_STATE_HOME="$ASD/state" COCKPIT_TMUX="$TMUX_REAL -L cockpit-asx-$$" "$COCKPIT_TUI_BIN" layout pinned |
+         cut -f1)"
 # A new Claude session: agent-state session with an id the pane has not saved runs the same
 # bump. The pane's role, which the save keeps and whose set fires no hook, gives that save
 # something new to write.

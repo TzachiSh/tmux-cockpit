@@ -218,8 +218,9 @@ layouts() {
 
 # With no session running, the save `layout pinned` names, offered by name to a person at a
 # terminal (#1691 task 4): ↵ or y restores it, and any other answer goes on to the name prompt.
-# With no server running every save is from before the start, and pinned passes over an exit
-# save that lost panes, as a closing session leaves, to the full one (#1691 task 6). A refused
+# With no session running, on no server or on one `exit-empty off` keeps up, every save counts,
+# and pinned passes over an exit save that lost panes, as a closing session leaves, to the full
+# one (#1691 task 6). A refused
 # pinned says why on stderr and offers nothing. A binary whose layout usage lacks --auto exit
 # has no such pinned, and gets no offer and no line: the offer is a passive path, as the
 # first-start line is, and the owner ruled on #1785 that an old cockpit-tui shows no line there;
