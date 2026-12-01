@@ -8,11 +8,11 @@
 //! to check against the live name before it kills or renames. Only `switch`
 //! needs no side file, so only `switch` works with `COCKPIT_ACTION` unset.
 use crate::data::sessions::{self, Sess};
-use crate::data::{State, fmt_dur};
+use crate::data::{State, fmt_dur, plural};
 use crate::panel::view::wrap;
 use crate::pick::{self, Look, Pick};
 use crate::theme::{Glyphs, Theme};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -112,10 +112,6 @@ fn rows(v: &[Sess]) -> Vec<pick::Row> {
             text: pick::clean(&s.name),
         })
         .collect()
-}
-
-fn plural(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
 impl View {
@@ -340,13 +336,7 @@ impl View {
         }
         // the header's row decides where the list starts
         self.pick.header = self.header();
-        let before = self.pick.sel;
-        self.pick.mouse(m, area);
-        let list = pick::geo(area, &self.pick).list;
-        let hit = matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
-            && list.contains((m.column, m.row).into())
-            && self.pick.top + (m.row - list.y) as usize == before
-            && before < self.pick.shown.len();
+        let hit = self.pick.click_chooses(m, area);
         match self.selected() {
             Some(s) if hit => Self::switch(s),
             _ => Step::Continue,

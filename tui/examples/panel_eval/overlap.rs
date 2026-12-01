@@ -6,10 +6,13 @@
 //! id and prompt line, never the case's text, so whoever edits the prompt
 //! stays blind to the held-out cases. Verdicts are cached by (line hash, case
 //! hash, model, question hash).
+//!
+//! Beside the judge, with no model call, [`copies`] finds a line that copies a
+//! distinctive span of a case's text (#1798): what an n-gram check does catch.
 
 use super::fnv;
 use super::judge::System;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::os::fd::AsFd;
 use std::path::{Path, PathBuf};
@@ -26,6 +29,14 @@ mirrors the case with other names or other wording counts. Answer no if the line
 situation, even one of the same kind (another failure and its cause, another finished edit), if it shares \
 only the topic or kind of task, or if all it shares is the form of the question, such as why something \
 stopped or undo that. Answer with one word: yes or no.";
+
+/// The overlap judge's default model. With the case on stdin, haiku caught 2
+/// and then 3 of 6 mirror lines on the same pairs, sonnet 6 of 6 in both runs.
+/// With the case in a memfd system prompt, sonnet flagged the 6 mirrors in each
+/// of three more runs, but the #702 leak line in about 1 run in 5 or fewer
+/// (docs/tui.md). The reply judges keep haiku: this one grades no reply of
+/// sonnet's.
+pub const DEFAULT_MODEL: &str = "sonnet";
 
 /// What a verdict is filed under: the judge's system prompt with no case in
 /// it, [`QUESTION`] and the case's frame, then its stdin with no line in it,
@@ -100,6 +111,58 @@ pub fn new_lines(from: &str, to: &str) -> Vec<String> {
         push_once(&mut v, l)
     }
     v
+}
+
+/// A copied span (#1798): a run of this many tokens, in order, that a changed
+/// line and a line of a held-out case share. Two of the 18 control lines hold
+/// a generic run of 6 that a case may hold word for word ("user why won't it
+/// work", "with 1 addition and 1 removal"), so it is at least 7, and 8 keeps a
+/// token of margin.
+pub const SPAN: usize = 8;
+
+/// A copied span (#1798): this many tokens that a changed line and a held-out
+/// case share, in any order. The control lines' words that no prompt file has
+/// include generic pairs ({complaining, string}, {saved, blue}), so 2 could
+/// flag by chance on a run whose known text is the prompt files alone.
+pub const RARE: usize = 3;
+
+/// The tokens of some text and its runs of [`SPAN`] tokens. A token is a word
+/// ([`super::words`]) lowercased. Each line is read on its own, so a run never
+/// crosses a line break.
+#[derive(Default)]
+pub struct Spans {
+    words: HashSet<String>,
+    runs: HashSet<String>,
+}
+
+impl Spans {
+    pub fn of<'a>(texts: impl IntoIterator<Item = &'a str>) -> Spans {
+        let mut s = Spans::default();
+        for line in texts.into_iter().flat_map(str::lines) {
+            let t: Vec<String> = super::words(line).map(str::to_lowercase).collect();
+            s.runs.extend(t.windows(SPAN).map(|w| w.join(" ")));
+            s.words.extend(t);
+        }
+        s
+    }
+}
+
+/// What whoever edits the prompt may see, so a token or a run in it is no
+/// sign of a copy: the `prompts` files' lines but the `changed` ones
+/// ([`new_lines`]), as the working tree holds the edit, and the `tune` cases'
+/// texts.
+pub fn known(prompts: &[String], changed: &[String], tune: &[String]) -> Spans {
+    let changed = changed.join("\n");
+    let kept: Vec<String> = prompts.iter().flat_map(|p| new_lines(&changed, p)).collect();
+    Spans::of(kept.iter().chain(tune).map(String::as_str))
+}
+
+/// Whether a changed `line` copies a held-out `case`'s text: they share a run
+/// of [`SPAN`] tokens that `known` lacks, or [`RARE`] tokens that `known` lacks.
+pub fn copies(line: &Spans, case: &Spans, known: &Spans) -> bool {
+    let run = line.runs.iter().any(|r| case.runs.contains(r) && !known.runs.contains(r));
+    let rare = line.words.iter().filter(|w| case.words.contains(*w) && !known.words.contains(*w));
+    run || rare.count() >= RARE
 }
 
 /// A cache line's key: hashes of the line and the [`case`] text, the model,
@@ -269,6 +332,15 @@ mod tests {
     fn new_lines_are_the_to_lines_from_lacks_each_once() {
         assert_eq!(new_lines("keep\nold\n", "keep\n new \n\nnew\n"), ["new"]);
         assert_eq!(new_lines("same\n", "same\n"), Vec::<String>::new());
+    }
+
+    /// A prompt file that holds a changed line, as the working tree does on a
+    /// `--base` run, does not make it known: the line still copies.
+    #[test]
+    fn a_changed_line_is_not_known_though_a_prompt_file_holds_it() {
+        let line = "one two three four five six seven eight";
+        let known = known(&[format!("an old line\n  {line}\n")], &[line.into()], &[]);
+        assert!(copies(&Spans::of([line]), &Spans::of([line]), &known));
     }
 
     #[test]
