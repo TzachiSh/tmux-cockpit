@@ -382,17 +382,19 @@ fn refused(dir: &std::path::Path, body: &str) -> Option<String> {
 /// `ask::load_in` refuses such a name, so only a forged or corrupt state file
 /// holds one: the restored Ask is refused whole, never sent.
 #[test]
-fn a_restored_ask_with_a_direction_control_in_its_path_is_refused() {
+fn a_restored_ask_with_a_direction_control_or_a_separator_in_its_path_is_refused() {
     let (r, f) = Repo::new("statepath", "let a = 1;\n");
     let mut a = App::new("%3", Capture::default());
     a.ask_open(ask::load(&f, 1, 1).unwrap());
     let good = action::hide_body(&a, 0).unwrap();
     let path = r#"\"path\":\"src/x.rs\""#;
     assert_eq!(good.matches(path).count(), 1, "{good}");
-    let forged = good.replace(path, "\\\"path\\\":\\\"src/\u{202E}x.rs\\\"");
     assert_eq!(refused(&r.0, &good), None, "the state as written comes back");
-    let why = refused(&r.0, &forged).unwrap_or_else(|| "accepted".into());
-    assert!(why.contains("the ask's path"), "{why}");
+    for c in ['\u{202E}', '\u{2028}', '\u{2029}'] {
+        let forged = good.replace(path, &format!("\\\"path\\\":\\\"src/{c}x.rs\\\""));
+        let why = refused(&r.0, &forged).unwrap_or_else(|| "accepted".into());
+        assert!(why.contains("the ask's path"), "{c:?}: {why}");
+    }
 }
 
 /// #1066: this binary reads tmux through the product's plain `tmux`

@@ -56,8 +56,9 @@ fn home() -> Option<PathBuf> {
     Some(std::fs::canonicalize(&h).unwrap_or(h))
 }
 
-/// The file's name with a control or bidi character, or not UTF-8.
-const BAD_NAME: &str = "a control or bidi character, or no UTF-8, in the file's name; refused";
+/// The file's name with a control, bidi, line separator or paragraph separator character, or not
+/// UTF-8.
+const BAD_NAME: &str = "a control, bidi, line separator or paragraph separator character, or no UTF-8, in the file's name; refused";
 
 /// Opens a key's armour, and its body lines until the END line close it.
 fn pem_edge(l: &str, word: &str) -> bool {

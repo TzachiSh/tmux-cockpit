@@ -26,9 +26,8 @@ pub const HIDE_AGE: u64 = 24 * 60 * 60;
 /// line and paragraph separators (U+2028, U+2029) go too (review-510): they
 /// reorder or break what the agent reads, and nothing shows them.
 pub fn sanitize(s: &str) -> String {
-    let kept = |c: char| c == '\t' || c == '\n' || !c.is_control();
-    let shown = |c: char| !crate::pick::is_bidi(c) && !matches!(c, '\u{2028}' | '\u{2029}');
-    s.replace("\r\n", "\n").chars().filter(|&c| kept(c) && shown(c)).collect()
+    let kept = |c: char| c == '\t' || c == '\n' || !crate::pick::breaks_line(c);
+    s.replace("\r\n", "\n").chars().filter(|&c| kept(c)).collect()
 }
 
 /// A terminal's escape sequences out whole, not only their ESC: a CSI
@@ -385,7 +384,7 @@ fn ask_in(s: &str) -> Result<super::ask::AskCode, String> {
     o.done()?;
     // ask::load_in refuses such a name, so only a forged state file holds one (#936)
     if crate::pick::clean(&a.path) != a.path {
-        return Err("a control or bidi character in the ask's path".into());
+        return Err("a control, bidi, line separator or paragraph separator character in the ask's path".into());
     }
     Ok(a)
 }

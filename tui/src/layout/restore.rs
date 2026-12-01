@@ -302,7 +302,7 @@ fn short(id: &str) -> &str {
 pub(crate) fn escaped(s: &str) -> String {
     let mut out = String::new();
     for c in s.chars() {
-        if c.is_control() || matches!(c, '\u{2028}' | '\u{2029}') || crate::pick::is_bidi(c) {
+        if crate::pick::breaks_line(c) {
             out.extend(c.escape_debug());
         } else {
             out.push(c);

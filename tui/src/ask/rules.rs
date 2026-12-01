@@ -134,8 +134,9 @@ pub enum Off {
     /// The file, by name, is refused: a symlink, not a regular file, not the owner's,
     /// not mode 0600, too large or too long.
     Refused(&'static str, &'static str),
-    /// The file, by name, holds a control character other than a newline or tab, or a
-    /// bidi control: the consent screen must show the bytes it accepts (#1543).
+    /// The file, by name, holds a control character other than a newline or tab, a bidi
+    /// control, or a line or paragraph separator: the consent screen must show the bytes it
+    /// accepts (#1543).
     Unsafe(&'static str),
     Unreadable(&'static str, String),
     Parse(String),
@@ -157,7 +158,7 @@ impl fmt::Display for Off {
         match self {
             Off::Missing(w) => write!(f, "{w} is missing"),
             Off::Refused(w, why) => write!(f, "{w} is {why}"),
-            Off::Unsafe(w) => write!(f, "{w} holds a control or bidi character"),
+            Off::Unsafe(w) => write!(f, "{w} holds a control, bidi, line separator or paragraph separator character"),
             Off::Unreadable(w, e) => write!(f, "{w} cannot be read: {e}"),
             Off::Parse(e) => write!(f, "not a rules file: {}", crate::pick::clean(e)),
             Off::UnknownKey(k) => write!(f, "unknown key {}", crate::pick::clean(k)),

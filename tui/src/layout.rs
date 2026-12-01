@@ -2392,6 +2392,18 @@ mod tests {
         assert_eq!(go(&w, &["list"]), Err(Fail::Refused(why)));
     }
 
+    /// #1850: a refusal drops U+2028 and U+2029 from the folder it names, so it stays one line.
+    #[test]
+    fn a_refusal_names_a_folder_without_its_line_and_paragraph_separators() {
+        let t = Tmp::new("separators");
+        let w = Fake::new(&t.0.join("a\u{2028}b\u{2029}c"));
+        std::fs::create_dir_all(w.dir()).unwrap();
+        std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let named = t.0.join("abc/.local/state/tmux-cockpit/layouts");
+        let why = format!("{} is not a private folder: it has mode 755", named.display());
+        assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why)));
+    }
+
     /// #1691 task 6: an automatic save waits for the restore decision. Before it, it writes no
     /// save, reads no pane, and records that it skipped. A save by hand does not wait.
     #[test]

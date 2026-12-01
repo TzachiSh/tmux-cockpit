@@ -33,9 +33,9 @@ pub fn body(refs: &[Ref]) -> Result<String, String> {
 }
 
 /// A line or paragraph separator (U+2028, U+2029: Unicode's Zl and Zp, the
-/// whole of both) in a name: cockpit-panel's strip keeps it, and inside an
-/// `@"…"` mention it reads as a line break, so a crafted name could forge a
-/// line of its own (review-534). Such a name never goes in the basket.
+/// whole of both) in a name: [`refs::render`] drops it, so the ref's line would
+/// name another file. Kept, it would read as a line break inside an `@"…"`
+/// mention (review-534). Such a name never goes in the basket.
 fn breaks_lines(r: &Ref) -> bool {
     r.path().to_string_lossy().contains(['\u{2028}', '\u{2029}'])
 }
