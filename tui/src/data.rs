@@ -1543,8 +1543,9 @@ pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
 /// and leaves other programs out; mosh's `mosh-client` takes its key from `MOSH_KEY`, not argv.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Runs {
-    /// The argv of the job in the pane's foreground. `None` where it cannot be read: no /proc,
-    /// or that job is no agent, as when a claude ended and its shell is back.
+    /// The argv of the job in the pane's foreground, its program first. `None` where it cannot be
+    /// read: no /proc, an argv with no first word, not UTF-8, 1 MiB or longer, or changed while it
+    /// was read, or a job that is not Claude Code, as when a claude ended and its shell is back.
     Claude(Option<Vec<String>>),
     /// `None` where the argv cannot be read: no /proc, or the foreground job is no ssh.
     Ssh(Option<Vec<String>>),
@@ -1613,7 +1614,7 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
     // tmux refuses `:` in a session name, so the last one ends it
     let (session, window) = f[1].rsplit_once(':')?;
     let runs = match crate::panel::capture::window_kind(f[3], row_agent(f)) {
-        "claude" => Runs::Claude(agent_argv(f[9])),
+        "claude" => Runs::Claude(claude_argv(f[9])),
         "ssh" if is_ssh(f[3]) => Runs::Ssh(ssh_argv(f[9])),
         _ => Runs::Other,
     };
@@ -1645,29 +1646,52 @@ fn is_ssh(cmd: &str) -> bool {
     cmd_base(cmd) == "ssh"
 }
 
-/// The job in the foreground of the pane's terminal, the one tmux names the pane by: the pane
-/// process's tpgid, that group leader's pid, and its argv off its cmdline. `None` without
-/// /proc. The job can move on after tmux's read, so each caller checks it is the kind it wants.
-fn fg_job(pane_pid: &str) -> Option<(String, Vec<String>)> {
-    let stat = crate::board::read_small(std::path::Path::new(&format!("/proc/{pane_pid}/stat")), 4096).ok()?;
-    let fg = agents::stat_field(&stat, 5).filter(|t| agents::all_digits(t))?;
-    let cmdline = crate::board::read_small(std::path::Path::new(&format!("/proc/{fg}/cmdline")), 1 << 20).ok()?;
-    let argv: Vec<String> = cmdline.split_terminator('\0').map(String::from).collect();
-    Some((fg.to_string(), argv))
+/// The most that is read of a cmdline. One this long is cut.
+const CMDLINE_MAX: u64 = 1 << 20;
+
+/// `/proc/<pid>/<name>`, at most `max` bytes of it; `None` where it cannot be read or is not
+/// UTF-8.
+fn proc_file(pid: &str, name: &str, max: u64) -> Option<String> {
+    crate::board::read_small(std::path::Path::new(&format!("/proc/{pid}/{name}")), max).ok()
+}
+
+/// The pid of the job in the foreground of the pane's terminal, the one tmux names the pane by:
+/// the pane process's tpgid, that group's leader. `None` without /proc. The job can move on
+/// after tmux's read, so each caller checks it is the kind it wants.
+fn fg_job(pane_pid: &str) -> Option<String> {
+    let stat = proc_file(pane_pid, "stat", 4096)?;
+    agents::stat_field(&stat, 5).filter(|t| agents::all_digits(t)).map(String::from)
+}
+
+/// The arguments in a cmdline. Each one ends in a NUL, so an empty last one is kept.
+fn argv_of(cmdline: &str) -> Vec<String> {
+    cmdline.split_terminator('\0').map(String::from).collect()
 }
 
 /// The foreground job's argv when its own command is ssh ([`fg_job`]).
 fn ssh_argv(pane_pid: &str) -> Option<Vec<String>> {
-    let (_, argv) = fg_job(pane_pid)?;
+    let argv = argv_of(&proc_file(&fg_job(pane_pid)?, "cmdline", CMDLINE_MAX)?);
     is_ssh(argv.first()?).then_some(argv)
 }
 
-/// #1691: the foreground job's argv when its `/proc/<pid>/comm` is an agent's by [`agentish`]
-/// ([`fg_job`]). `None` when it is no agent, as when a claude ended and its shell is back.
-fn agent_argv(pane_pid: &str) -> Option<Vec<String>> {
-    let (fg, argv) = fg_job(pane_pid)?;
-    let comm = crate::board::read_small(std::path::Path::new(&format!("/proc/{fg}/comm")), 4096).ok()?;
-    agentish(&comm_norm(&comm)).then_some(argv)
+/// #1691: the foreground job's argv when that job is Claude Code ([`fg_job`],
+/// [`claude_argv_of`]). Its cmdline is read again after its comm.
+fn claude_argv(pane_pid: &str) -> Option<Vec<String>> {
+    let fg = fg_job(pane_pid)?;
+    let cmdline = || proc_file(&fg, "cmdline", CMDLINE_MAX);
+    let (first, comm, again) = (cmdline()?, proc_file(&fg, "comm", 4096)?, cmdline()?);
+    claude_argv_of(&first, &comm, &again)
+}
+
+/// The argv in `first`, a job's cmdline, when `comm`, read after it, is Claude Code's by the
+/// shared rule ([`agentid::claude_cmd`], #1359), so never another agent's. `None` when `again`,
+/// the cmdline read after `comm`, is not the same: the job ran another program in between, so the
+/// argv and the name can be two programs'. `None` too for a cut argv, and for an empty first
+/// argument or none: a process that ended has an empty cmdline until it is reaped.
+fn claude_argv_of(first: &str, comm: &str, again: &str) -> Option<Vec<String>> {
+    let argv = argv_of(first);
+    let whole = first == again && (first.len() as u64) < CMDLINE_MAX && !argv.first()?.is_empty();
+    (whole && agentid::claude_cmd(comm.trim_end_matches('\n'))).then_some(argv)
 }
 
 /// One pane as the branch popup's goto reads it (#303, #470).
@@ -2500,6 +2524,29 @@ mod tests {
         assert_eq!(layout_pane(&f), None, "no pane index");
         (f[24], f[0]) = ("2", "7");
         assert_eq!(layout_pane(&f), None, "no pane id");
+    }
+
+    /// #1691: an argv is Claude Code's only when the job's comm is, by Claude Code's own rule. It is
+    /// kept whole, an empty last argument included. One that is cut, that changed while the comm
+    /// was read, or that names no program is not read, and never an empty list.
+    #[test]
+    fn a_claude_argv_is_whole_read_the_same_twice_and_under_claudes_own_name() {
+        let line = "claude\0--tools\0\0";
+        let argv = Some(["claude", "--tools", ""].map(String::from).to_vec());
+        for comm in ["claude\n", "2.1.318\n"] {
+            assert_eq!(claude_argv_of(line, comm, line), argv, "{comm:?}");
+        }
+        for comm in ["codex\n", "sleep\n", ""] {
+            assert_eq!(claude_argv_of(line, comm, line), None, "{comm:?}");
+        }
+        assert_eq!(claude_argv_of(line, "claude\n", "claude\0"), None, "another argv after the comm");
+        for none in ["", "\0", "\0--add-dir\0/d\0"] {
+            assert_eq!(claude_argv_of(none, "claude\n", none), None, "{none:?}");
+        }
+        let long = |n: usize| format!("claude\0{}\0", "x".repeat(n - 8));
+        let max = CMDLINE_MAX as usize;
+        assert_eq!(claude_argv_of(&long(max), "claude\n", &long(max)), None, "cut");
+        assert!(claude_argv_of(&long(max - 1), "claude\n", &long(max - 1)).is_some());
     }
 
     /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
