@@ -8150,8 +8150,9 @@ lt_saved "@cockpit_layout_interval 2: a record 130 s old, a tick saves"
 lt_tm set -g @cockpit_layout_interval 002
 lt_ago 130
 lt_saved "@cockpit_layout_interval 002 is 2 minutes too: a record 130 s old, a tick saves"
+# A record from 1970: any interval the rule took would find a save due.
 lt_tm set -g @cockpit_layout_interval off
-lt_ago 100000
+lt_tm set -g @cockpit_layout_last $'1\tevent\tsaved x'
 lt_none "@cockpit_layout_interval off: no save, however old the record"
 for lt_bad in 0 00 -5 1.5 x 1000000; do
     lt_tm set -g @cockpit_layout_interval "$lt_bad"
