@@ -29752,10 +29752,14 @@ ep_tm set-environment -g PATH "$AVBIN:$PATH"
 ep_tm set-environment -g CLAUDE_CONFIG_DIR "$EPD/S"
 EPN=$(ep_tm list-panes -t t -F '#{pane_id}')
 EPSP=$(ep_tm display -p '#{pid}')
-ep_hook() {                   # [env...]: a relayed agent_needs_input from the pane, by the copy
-    printf '{"notification_type":"agent_needs_input","message":"m"}' \
-        | env -u CLAUDE_CONFIG_DIR -u COCKPIT_NO_AUTOSTART "$@" TMUX="$SOCKDIR/$EPS,0,0" \
-            TMUX_PANE="$EPN" "$EPP/scripts/agent-state" notify >/dev/null 2>&1
+# [<config dir>]: a relayed agent_needs_input from the pane, by the copy. Its path holds =, so
+# the subshell runs it by that path: as env's command it would be read as a setting too.
+ep_hook() {
+    printf '{"notification_type":"agent_needs_input","message":"m"}' | (
+        unset CLAUDE_CONFIG_DIR COCKPIT_NO_AUTOSTART
+        export TMUX="$SOCKDIR/$EPS,0,0" TMUX_PANE="$EPN"
+        [ -z "${1:-}" ] || export CLAUDE_CONFIG_DIR="$1"
+        exec "$EPP/scripts/agent-state" notify ) >/dev/null 2>&1
 }
 # <slot option> -> <config dir>|<poll key>|<parent> of the live agent-poll that holds it, each
 # variable <unset> when absent, and the parent "server" when it is the server. 1 when none does.
@@ -29780,7 +29784,7 @@ is "a hook from a plugin under a folder holding = starts the default dir's polle
 # run-shell -b shows what its command prints in a pane's view mode: env's environment did.
 is "...and puts no pane in view mode" "0" "$(ep_tm display -p -t "$EPN" '#{pane_in_mode}')"
 EPK=$(printf '%s' "$EPC" | cksum | cut -d' ' -f1)
-ep_hook CLAUDE_CONFIG_DIR="$EPC"
+ep_hook "$EPC"
 av_wait "ep_poller @cockpit_poll_pid_$EPK >/dev/null"
 is "...and another config dir's poller, with that dir and its key" "$EPC|$EPK|server" \
    "$(ep_poller "@cockpit_poll_pid_$EPK")"
