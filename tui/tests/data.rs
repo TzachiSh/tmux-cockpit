@@ -2980,6 +2980,38 @@ fn a_fetch_reads_the_accounts_once_for_all_its_panes() {
     assert_eq!(said.matches(" no account: HOME is not an absolute path\n").count(), 1, "{said:?}");
 }
 
+/// #1814: a HOME the board may not list names no account, and the board's log says why with the
+/// OS error, never an empty list it says nothing of. The board draws no line for it.
+#[test]
+fn a_home_the_board_cannot_read_names_no_account_and_the_log_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Rig::new("acctshut");
+    let log = r.dir.join("tui.log");
+    let home = r.dir.join("home");
+    for d in [".claude", ".claude-2"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    std::fs::write(home.join(".claude-2/.credentials.json"), "").unwrap();
+    let _env = Env::set(
+        fake::Held::Lent(r.held()),
+        &[("COCKPIT_LOG", log.display().to_string()), ("HOME", home.display().to_string())],
+    );
+    let cfg = home.join(".claude-2").display().to_string();
+    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(22, cfg.as_str())])]);
+    // the fetch with HOME at 0300, which lets the board look in it but not list it
+    let mode = |m: u32| std::fs::set_permissions(&home, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o300);
+    let listed = std::fs::read_dir(&home).is_ok();
+    let account = (!listed).then(|| get(&list_panes().unwrap(), "%1").account.clone());
+    mode(0o755);
+    let Some(account) = account else {
+        return; // root lists every folder
+    };
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let why = format!(" HOME {} cannot be read, Permission denied (os error 13)\n", home.display());
+    assert_eq!((account, said.matches(&why).count()), (None, 1), "{said:?}");
+}
+
 /// #1601: a pane whose hooks ran under Claude Code's env scrub saw no dir, and they marked it
 /// (`@cockpit_cfg_unseen`, field 23): its card says `?`, never the default account's name.
 #[test]
