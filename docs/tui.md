@@ -2797,6 +2797,22 @@ panel with the reason in a warn note.
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for trust at each start (#1816, for #61)
+
+- `cockpit-tui accounts start <name> %N`, for an account other than `main`, copies main's trust
+  values into the account's `.claude.json` by Add account's rule. It does so once it has the
+  pane's window and folder and the window's arguments, and before it opens the window.
+  `fleet::trust_from_main` holds that rule for both: it asks the board (`data::agents_on`), then
+  copies (`data::accounts::trust::copy_trust`) or says why not. Each caller prints what it did.
+- `main`, the account whose dir is Claude Code's default `~/.claude`, is never written, and no
+  pane is asked for on it.
+- A copy that went through, or found nothing to copy, prints nothing. Under the menu's
+  `run-shell -b -E`, any line, on exit 0 too, opens a view over the active pane of the client's
+  current window, which is the new claude window by then. When it copied none, because a claude
+  runs on the account, the board cannot tell, or the write failed, it says why on stderr. It
+  opens the window all the same and exits 0. It exits 1, as before, only when no window opens.
+- Add account's lines and exit status are unchanged.
+
 ### Contract changes for Add account (#1815, for #61)
 
 - `cockpit-tui accounts menu` ends the menu with a separator, an item with an empty name, then

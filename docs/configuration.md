@@ -137,6 +137,11 @@ writes only while the board sees no claude on the new folder. The board does not
 outside tmux, or one in a pane whose cockpit hooks have not run on the folder, such as a claude
 started on it before its hooks were installed.
 
+Each start from the menu on an account other than `main` copies the same way, before claude starts,
+so a folder you trust under `main` later does not ask again under the others. While the board sees
+a claude on that account, or cannot tell, the start copies nothing and shows why over the new
+window, and `q` closes that view. claude starts either way. `main`'s own files are never written.
+
 A login that leaves no `.credentials.json` in the folder, such as a Console login that made an API
 key, or a Bedrock or Vertex login, keeps its folder and gets its hooks. The menu does not list it
 yet, so the window copies no trust to it. The window waits for Enter, so you can read what it did.
