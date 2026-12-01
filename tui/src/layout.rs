@@ -423,20 +423,24 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 /// argv, `null` for a shell. An id that is no session id is kept as `null`: it would end up in
 /// a command line ([`crate::board::is_session_id`]). The account is its config dir, `""` for
 /// Claude Code's default and `null` when the hooks recorded none ([`LayoutPane::cfg`]). With
-/// them the folder the session started in, `null` when none was recorded, and the flags to pass
-/// again ([`pass_again`]), `null` when the argv could not be read, and the notes on what they
-/// leave out.
+/// them the folder the session started in, `null` when none was recorded, and either `args`, the
+/// flags to pass again, or `args_fault`, why a restore cannot pass them ([`flags_to_save`]). The
+/// other one is `null`. `left_out` notes what `args` leave out, and is empty with a fault.
 fn run_of(p: &LayoutPane) -> Value {
     match &p.runs {
         Runs::Claude(argv) => {
             let id = crate::board::is_session_id(&p.session_id).then_some(p.session_id.as_str());
-            let (args, left_out) = argv.as_deref().map(pass_again).unzip();
+            let (args, fault, left_out) = match flags_to_save(argv.as_deref()) {
+                Ok(pass) => (Some(pass.args), None, pass.left_out),
+                Err(why) => (None, Some(why), Vec::new()),
+            };
             json!({ "claude": {
                 "session": id,
                 "config": p.cfg,
                 "dir": p.resume_dir,
                 "args": args,
-                "left_out": left_out.unwrap_or_default(),
+                "args_fault": fault,
+                "left_out": left_out,
             } })
         }
         Runs::Ssh(argv) => json!({ "ssh": { "argv": argv } }),
@@ -444,81 +448,229 @@ fn run_of(p: &LayoutPane) -> Value {
     }
 }
 
-/// The flags that take each following token up to one that starts with `-`.
-const PASS_MANY: [&str; 7] = [
-    "--mcp-config",
-    "--add-dir",
-    "--tools",
-    "--allowedTools",
-    "--allowed-tools",
-    "--disallowedTools",
-    "--disallowed-tools",
-];
-/// The flags that take exactly one value.
-const PASS_ONE: [&str; 3] = ["--plugin-dir", "--settings", "--fallback-model"];
 /// The note for a launch that bypassed permissions, which a resume does not restore.
 const BYPASS: &str = "bypassPermissions";
 
-/// The tokens of a Claude pane's `argv` that a restore passes again, and notes on what it left
-/// out that would have changed the session. Only the flags Claude Code's sessions doc says
-/// `--resume` does not restore ("Flags to pass again when you resume",
-/// <https://code.claude.com/docs/en/sessions.md>): its `PASS_MANY` with their values up to the
-/// next `-` token, its `PASS_ONE` with one value, a `--flag=value` as its one token. An inline
-/// JSON value of `--settings` or `--mcp-config` is left out with a note, and a flag left with
-/// no value is dropped. Never the model or the permission mode, which Claude restores itself,
-/// so a launch value would undo a `/model` or Shift+Tab change, and never a bypass of the
-/// permissions, only its one note. No prompt, `-p`, `-c`, `--resume`, `--session-id` or
-/// `--fork-session`: a live argv can hold a whole prompt. `argv[0]` is the program, and a bare
-/// `--` ends the flags (#1691).
-fn pass_again(argv: &[String]) -> (Vec<String>, Vec<String>) {
-    let (mut kept, mut notes, mut bypassed) = (Vec::new(), Vec::new(), false);
-    let mut it = argv.iter().skip(1).peekable();
+/// What the values of a flag to pass again are.
+#[derive(Clone, Copy)]
+enum Values {
+    Paths,
+    Tools,
+    Models,
+}
+
+/// For a flag to pass again, whether it takes each word up to the next one that starts with `-`
+/// and not just one word, and what its values are. `None` for any other flag. These are the
+/// flags Claude Code lists as not restored by a resume ("Flags to pass again when you resume",
+/// <https://code.claude.com/docs/en/sessions.md>), two of them in both spellings of
+/// <https://code.claude.com/docs/en/cli-reference.md>.
+fn flag_values(flag: &str) -> Option<(bool, Values)> {
+    Some(match flag {
+        "--mcp-config" | "--add-dir" => (true, Values::Paths),
+        "--plugin-dir" | "--settings" => (false, Values::Paths),
+        "--tools" | "--allowedTools" | "--allowed-tools" | "--disallowedTools" | "--disallowed-tools" => (true, Values::Tools),
+        "--fallback-model" => (false, Values::Models),
+        _ => return None,
+    })
+}
+
+/// What a restore passes again of a Claude pane's flags ([`pass_again`]).
+#[derive(Debug, Default, PartialEq)]
+struct PassAgain<'a> {
+    /// The words to pass, as they were typed.
+    args: Vec<&'a str>,
+    /// A note for each thing left out that changed the session.
+    left_out: Vec<String>,
+    /// Each path in `args`.
+    paths: Vec<FlagPath<'a>>,
+}
+
+/// A path that a flag was given.
+#[derive(Debug, PartialEq)]
+struct FlagPath<'a> {
+    flag: &'a str,
+    path: &'a str,
+    /// Whether it comes after the flag's first value, so it can be a prompt.
+    later: bool,
+}
+
+impl FlagPath<'_> {
+    /// What is missing at the path now: a folder for `--add-dir`, anything for `--plugin-dir`
+    /// (Claude Code takes a folder or a `.zip`), and a file for `--mcp-config` and
+    /// `--settings`. `None` when it is there. A link counts as what it leads to.
+    fn missing(&self) -> Option<&'static str> {
+        let path = Path::new(self.path);
+        match self.flag {
+            "--add-dir" => (!path.is_dir()).then_some("no folder there"),
+            "--plugin-dir" => (!path.exists()).then_some("nothing there"),
+            _ => (!path.is_file()).then_some("no file there"),
+        }
+    }
+}
+
+/// What a save keeps of a Claude pane's `argv`, whose first word is the program: what
+/// [`pass_again`] passes, or the reason a restore fails the pane. A later path is kept only when
+/// it is there now. A prompt typed after a flag's values is one of them, and `/review` looks like
+/// a path, so the reason never holds that value.
+fn flags_to_save(argv: Option<&[String]>) -> Result<PassAgain<'_>, String> {
+    let (_, flags) = argv.and_then(<[String]>::split_first).ok_or("its flags could not be read")?;
+    let pass = pass_again(flags)?;
+    for p in pass.paths.iter().filter(|p| p.later) {
+        if let Some(none) = p.missing() {
+            return Err(format!("a later value of {}: {none}", p.flag));
+        }
+    }
+    Ok(pass)
+}
+
+/// What a restore passes again of `flags`, the words after the program, up to a bare `--`. The
+/// save reads a live argv with it, and the restore its saved `args`. It keeps only the flags of
+/// [`flag_values`], whole and in order. A `--flag=value` is one word. Never the model or the
+/// permission mode, which Claude Code restores, so a launch value would undo a `/model` or
+/// Shift+Tab change. Never `-p`, `-c`, `--resume`, `--session-id`, `--fork-session` or a word
+/// that is no such flag's value, as a live argv can hold a whole prompt. Those go without a note.
+///
+/// A note names each bypass flag, which is not passed again, and each inline JSON value of
+/// `--mcp-config`. Its files are kept.
+///
+/// `Err` is why none of the flags can be passed: a flag that limits what Claude Code loads and
+/// is not on its list, a value that is missing, starts with `-` or is refused
+/// ([`refused_value`]), or a repeated `--mcp-config` with inline JSON. Nobody has verified which
+/// of its uses Claude Code takes, so a kept file could add servers the session did not have
+/// (#1691).
+fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
+    let mut pass = PassAgain::default();
+    let (mut mcp_uses, mut mcp_json) = (0, false);
+    let mut it = flags.iter().map(String::as_str).peekable();
     while let Some(tok) = it.next() {
         if tok == "--" {
             break;
         }
         let (flag, inline) = match tok.split_once('=') {
             Some((f, v)) if f.starts_with("--") => (f, Some(v)),
-            _ => (tok.as_str(), None),
+            _ => (tok, None),
         };
-        let bypass = match flag {
-            "--dangerously-skip-permissions" => true,
-            "--permission-mode" => inline.or(it.peek().map(|v| v.as_str())) == Some(BYPASS),
-            _ => false,
+        let note = match flag {
+            "--strict-mcp-config" | "--setting-sources" => return Err(format!("a restore cannot pass {flag} again")),
+            "--dangerously-skip-permissions" => Some(BYPASS),
+            "--permission-mode" if inline.or(it.peek().copied()) == Some(BYPASS) => Some(BYPASS),
+            "--allow-dangerously-skip-permissions" => Some(flag),
+            _ => None,
         };
-        if bypass && !bypassed {
-            bypassed = true;
-            notes.push(BYPASS.to_string());
+        if let Some(note) = note.filter(|note| !pass.left_out.iter().any(|n| n == note)) {
+            pass.left_out.push(note.to_string());
         }
-        if !PASS_ONE.contains(&flag) && !PASS_MANY.contains(&flag) {
-            continue;
-        }
+        let Some((many, kind)) = flag_values(flag) else { continue };
         let values: Vec<&str> = match inline {
             Some(v) => vec![v],
-            None if PASS_ONE.contains(&flag) => it.next_if(|v| *v != "--").map(|v| v.as_str()).into_iter().collect(),
             None => std::iter::from_fn(|| it.next_if(|v| !v.starts_with('-')))
-                .map(|v| v.as_str())
+                .take(if many { usize::MAX } else { 1 })
                 .collect(),
         };
-        let mut pass = Vec::new();
-        for v in values {
-            if matches!(flag, "--settings" | "--mcp-config") && v.trim_start().starts_with('{') {
-                notes.push(format!("{flag}: inline JSON"));
-            } else {
-                pass.push(v.to_string());
-            }
+        if values.first().is_none_or(|v| v.starts_with('-')) {
+            return Err(format!("{flag} has no value, or one that starts with -"));
         }
-        if pass.is_empty() {
+        mcp_uses += usize::from(flag == "--mcp-config");
+        let mut kept = Vec::new();
+        for (i, v) in values.into_iter().enumerate() {
+            if flag == "--mcp-config" && inline_json(v) {
+                mcp_json = true;
+                pass.left_out.push(format!("{flag}: inline JSON"));
+                continue;
+            }
+            let later = i > 0;
+            if let Some(why) = refused_value(flag, kind, v, later) {
+                return Err(why);
+            }
+            if matches!(kind, Values::Paths) {
+                pass.paths.push(FlagPath { flag, path: v, later });
+            }
+            kept.push(v);
+        }
+        if kept.is_empty() {
             continue;
         }
         if inline.is_some() {
-            kept.push(tok.clone());
+            pass.args.push(tok);
         } else {
-            kept.push(flag.to_string());
-            kept.extend(pass);
+            pass.args.push(flag);
+            pass.args.extend(kept);
         }
     }
-    (kept, notes)
+    if mcp_uses > 1 && mcp_json {
+        return Err("--mcp-config is used more than once, with inline JSON".into());
+    }
+    Ok(pass)
+}
+
+/// Whether `v` is JSON typed as a value, and no path.
+fn inline_json(v: &str) -> bool {
+    v.trim_start().starts_with('{')
+}
+
+/// Why value `v` of `flag` keeps the pane's flags out of a save, or `None`. The reason names
+/// the path of a first value only. A `later` value and a tool flag's can be a prompt, and inline
+/// JSON can hold a secret, so it never holds those. Inline `--settings` JSON can hold limits, such
+/// as permission deny rules, so Claude Code is not started without it. Nobody has verified the
+/// folder Claude Code takes a relative path from.
+fn refused_value(flag: &str, kind: Values, v: &str, later: bool) -> Option<String> {
+    let absolute = Path::new(v).is_absolute();
+    match kind {
+        Values::Tools => (!tool_value(flag, v)).then(|| format!("a value of {flag} is no tool name or rule")),
+        Values::Paths if later => (!absolute).then(|| format!("a later value of {flag}: not an absolute path")),
+        Values::Paths | Values::Models if v.is_empty() => Some(format!("{flag} has an empty value")),
+        Values::Paths if flag == "--settings" && inline_json(v) => Some(format!("{flag}: inline JSON")),
+        Values::Paths => (!absolute).then(|| format!("{flag} {v}: not an absolute path")),
+        Values::Models => None,
+    }
+}
+
+/// Whether `v` reads as a value of tool flag `flag`: tool names or rules joined by commas, such
+/// as `Edit` or `Bash(git log *)`, with no control character. For `--tools` also `default` and the
+/// empty value, which turns all its tools off. The text in parentheses can hold a comma, and
+/// its own parentheses must balance. A prompt can read as a name too, such as `Continue` or
+/// `fix_it`, and is then kept. The forms are those of
+/// <https://code.claude.com/docs/en/permissions.md> and
+/// <https://code.claude.com/docs/en/tools-reference.md>, and the two values of `--tools` those of
+/// <https://code.claude.com/docs/en/cli-reference.md>.
+fn tool_value(flag: &str, v: &str) -> bool {
+    if flag == "--tools" && ["", "default"].contains(&v) {
+        return true;
+    }
+    let (mut items, mut start, mut depth) = (Vec::new(), 0, 0usize);
+    for (i, c) in v.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 0 => return false,
+            ')' => {
+                depth -= 1;
+                // the one that closes the first ends the item
+                if depth == 0 && !v[i + 1..].is_empty() && !v[i + 1..].starts_with(',') {
+                    return false;
+                }
+            }
+            ',' if depth == 0 => {
+                items.push(&v[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    items.push(&v[start..]);
+    depth == 0 && !v.chars().any(char::is_control) && items.into_iter().all(tool_item)
+}
+
+/// `NAME` or `NAME(text)`, with its parentheses balanced. `NAME` starts with a capital letter,
+/// as the built-in tools but `propose_skills` do, holds a `_`, as that one and every MCP tool
+/// (`mcp__…`) do, or is `*`, every tool.
+fn tool_item(item: &str) -> bool {
+    let (name, rule) = match item.split_once('(') {
+        Some((name, rest)) => (name, rest != ")"),
+        None => (item, true),
+    };
+    let named = name == "*" || name.contains('_') || name.starts_with(|c: char| c.is_ascii_uppercase());
+    let plain = name.chars().all(|c| c.is_ascii_alphanumeric() || "_-*".contains(c));
+    rule && named && plain
 }
 
 /// Sessions, windows, panes, Claude panes and ssh panes in a save's `sessions`.
@@ -1040,7 +1192,7 @@ mod tests {
                     { "index": 1, "name": "w1", "auto_name": false, "layout": "lay1", "panes": [
                         { "index": 0, "cwd": "/b", "role": "api",
                           "run": { "claude": { "session": ID, "config": "/h/.claude-work", "dir": "/b0",
-                                               "args": ["--add-dir", "/d"], "left_out": [] } } } ] } ] },
+                                               "args": ["--add-dir", "/d"], "args_fault": null, "left_out": [] } } } ] } ] },
                 { "name": "t", "windows": [
                     { "index": 0, "name": "w0", "auto_name": true, "layout": "lay0", "panes": [
                         { "index": 0, "cwd": "/c", "role": "", "run": { "ssh": { "argv": ["ssh", "-p", "2222", "u@h"] } } } ] } ] }
@@ -1098,7 +1250,8 @@ mod tests {
         };
         let rest = |session: Value, config: Value| {
             json!({ "claude": {
-                "session": session, "config": config, "dir": "/b0", "args": ["--add-dir", "/d"], "left_out": []
+                "session": session, "config": config, "dir": "/b0",
+                "args": ["--add-dir", "/d"], "args_fault": null, "left_out": []
             } })
         };
         assert_eq!(run("not-a-uuid", None), rest(Value::Null, Value::Null));
@@ -1106,9 +1259,10 @@ mod tests {
         assert_eq!(run(ID, Some("/h/.c2")), rest(json!(ID), json!("/h/.c2")));
     }
 
-    /// #1691: a Claude pane keeps the folder its session started in, and the flags to pass again
-    /// with the notes on what they leave out; `null` for a start folder never recorded, and
-    /// `null` args, never `[]`, for an argv that could not be read.
+    /// #1691: a Claude pane keeps the folder its session started in, `null` when none was
+    /// recorded. It keeps the flags to pass again with the notes on what they leave out, or the
+    /// reason there are none, and then no note. An argv that could not be read, or an empty one,
+    /// is such a reason and never `[]`.
     #[test]
     fn a_claude_pane_keeps_its_start_folder_and_the_flags_to_pass_again() {
         let t = Tmp::new("args");
@@ -1123,72 +1277,247 @@ mod tests {
             go(&w, &["save"]).unwrap();
             let v = read_save(&w.dir().join(names(&w).last().unwrap())).unwrap();
             let c = &v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"];
-            (c["dir"].clone(), c["args"].clone(), c["left_out"].clone())
+            ["dir", "args", "args_fault", "left_out"].map(|k| c[k].clone())
         };
-        let argv = ["claude", "--add-dir", "/d", "--settings", "{}", "--dangerously-skip-permissions"];
-        let notes = json!(["--settings: inline JSON", "bypassPermissions"]);
+        let argv = |flags: &str| Runs::Claude(Some(words(&format!("claude|{flags}"))));
+        let notes = json!(["--mcp-config: inline JSON", "bypassPermissions"]);
         assert_eq!(
-            run(Runs::Claude(Some(argv.map(String::from).to_vec())), Some("/s0")),
-            (json!("/s0"), json!(["--add-dir", "/d"]), notes)
+            run(argv("--add-dir|/d|--mcp-config|{}|--dangerously-skip-permissions"), Some("/s0")),
+            [json!("/s0"), json!(["--add-dir", "/d"]), Value::Null, notes]
         );
-        assert_eq!(run(Runs::Claude(None), None), (Value::Null, Value::Null, json!([])));
+        let none = |why: &str| [Value::Null, Value::Null, json!(why), json!([])];
+        assert_eq!(
+            run(argv("--dangerously-skip-permissions|--add-dir|/d|--settings|s"), None),
+            none("--settings s: not an absolute path")
+        );
+        let unread = none("its flags could not be read");
+        assert_eq!(run(Runs::Claude(None), None), unread);
+        assert_eq!(run(Runs::Claude(Some(Vec::new())), None), unread);
     }
 
+    /// The words of `s`, split at each `|`, so one can be empty or hold a space; none for `""`.
+    fn words(s: &str) -> Vec<String> {
+        s.split('|').filter(|_| !s.is_empty()).map(String::from).collect()
+    }
+
+    const PATH_FLAGS: [&str; 4] = ["--mcp-config", "--add-dir", "--plugin-dir", "--settings"];
+    const TOOL_FLAGS: [&str; 5] = [
+        "--tools",
+        "--allowedTools",
+        "--allowed-tools",
+        "--disallowedTools",
+        "--disallowed-tools",
+    ];
+
     /// #1691: one row per rule of the flags a restore passes again, Claude Code's "Flags to pass
-    /// again when you resume": the argv, the tokens kept, the notes. Tokens split on spaces.
+    /// again when you resume": the flags, the words kept, the notes. A restore reads what is kept
+    /// the same, with nothing to leave out.
     #[test]
     fn pass_again_keeps_only_the_flags_a_resume_does_not_restore() {
-        let toks = |s: &str| s.split(' ').filter(|t| !t.is_empty()).map(String::from).collect::<Vec<_>>();
-        let pass = |argv: String| pass_again(&toks(&argv));
-        // the docs' list: each list flag takes each token up to one that starts with -, each
+        let row = |flags: &str, args: &str, notes: &[&str]| {
+            let (flags, args) = (words(flags), words(args));
+            let pass = pass_again(&flags).unwrap();
+            assert_eq!(pass.args, args, "{flags:?}");
+            assert_eq!(pass.left_out, notes, "{flags:?}");
+            let again = pass_again(&args).unwrap();
+            assert_eq!(again.args, args, "{flags:?}");
+            assert!(again.left_out.is_empty(), "{flags:?}");
+        };
+        // the docs' list: a many-value flag takes each word up to one that starts with -, and a
         // one-value flag exactly one
-        let many = [
-            "--mcp-config",
-            "--add-dir",
-            "--tools",
-            "--allowedTools",
-            "--allowed-tools",
-            "--disallowedTools",
-            "--disallowed-tools",
-        ];
-        for flag in many {
-            assert_eq!(
-                pass(format!("claude {flag} a b -x c")),
-                (toks(&format!("{flag} a b")), vec![]),
-                "{flag}"
-            );
+        for flag in ["--mcp-config", "--add-dir"] {
+            row(&format!("{flag}|/a|/b|-x|/c"), &format!("{flag}|/a|/b"), &[]);
+        }
+        for flag in TOOL_FLAGS {
+            row(&format!("{flag}|Edit|Read|-x|Bash"), &format!("{flag}|Edit|Read"), &[]);
         }
         for flag in ["--plugin-dir", "--settings", "--fallback-model"] {
-            assert_eq!(pass(format!("claude {flag} a b")), (toks(&format!("{flag} a")), vec![]), "{flag}");
+            row(&format!("{flag}|/a|/b"), &format!("{flag}|/a"), &[]);
         }
-        const S: &str = "--settings: inline JSON";
+        row("", "", &[]);
+        row("--add-dir=/a|/b|--settings=/s.json", "--add-dir=/a|--settings=/s.json", &[]);
+        row("--add-dir|/a|--|--add-dir|/b|--strict-mcp-config", "--add-dir|/a", &[]);
+        let twice = "--add-dir|/b|--add-dir|/a|--settings|/2|--settings|/1|--mcp-config|/m|--mcp-config=/n";
+        row(twice, twice, &[]);
+        let empty = "--fallback-model=a,b|--tools|Bash||Read";
+        row(empty, empty, &[]);
         const M: &str = "--mcp-config: inline JSON";
+        row("--mcp-config|{}|/m.json| \t{\"x\":1}", "--mcp-config|/m.json", &[M, M]);
+        row("--mcp-config={}|--add-dir|/a", "--add-dir|/a", &[M]);
         const B: &str = "bypassPermissions";
-        let rows: [(&str, &str, &[&str]); 11] = [
-            ("--add-dir /a", "", &[]),
-            ("claude --add-dir=/a /b --settings=s.json", "--add-dir=/a --settings=s.json", &[]),
-            ("claude --add-dir /a -- --add-dir /b", "--add-dir /a", &[]),
-            ("claude --add-dir --fallback-model", "", &[]),
-            ("claude --settings \t{} --settings={}", "", &[S, S]),
-            ("claude --mcp-config {} m.json {\"x\":1}", "--mcp-config m.json", &[M, M]),
-            ("claude --dangerously-skip-permissions", "", &[B]),
-            ("claude --permission-mode bypassPermissions", "", &[B]),
-            ("claude --permission-mode=bypassPermissions", "", &[B]),
-            (
-                "claude --dangerously-skip-permissions --permission-mode bypassPermissions --permission-mode=bypassPermissions",
-                "",
-                &[B],
-            ),
-            (
-                "claude --model opus --permission-mode plan -p -c --resume x --session-id x --fork-session fix",
-                "",
-                &[],
-            ),
-        ];
-        for (argv, kept, notes) in rows {
-            let notes: Vec<String> = notes.iter().map(|n| n.to_string()).collect();
-            assert_eq!(pass(argv.into()), (toks(kept), notes), "{argv}");
+        row("--dangerously-skip-permissions", "", &[B]);
+        row("--permission-mode|bypassPermissions", "", &[B]);
+        row("--permission-mode=bypassPermissions", "", &[B]);
+        row(
+            "--dangerously-skip-permissions|--permission-mode|bypassPermissions|--permission-mode=bypassPermissions",
+            "",
+            &[B],
+        );
+        const A: &str = "--allow-dangerously-skip-permissions";
+        row(&format!("{A}|{A}|--dangerously-skip-permissions"), "", &[A, B]);
+        row(
+            "--model|opus|--permission-mode|plan|-p|-c|--resume|x|--session-id|x|--fork-session|fix",
+            "",
+            &[],
+        );
+    }
+
+    /// #1691: one row per fault, for which none of the flags are kept: the flags, and the reason.
+    /// It names the flag, and the path as typed when that is the flag's first value. It never
+    /// holds a later value, which can be a prompt, or inline JSON.
+    #[test]
+    fn a_fault_in_one_flag_keeps_none_of_them() {
+        let row = |flags: &str, why: &str| assert_eq!(pass_again(&words(flags)), Err(why.into()), "{flags:?}");
+        for flag in ["--strict-mcp-config", "--setting-sources"] {
+            for given in [format!("--add-dir|/a|{flag}"), format!("{flag}|user"), format!("{flag}=user")] {
+                row(&given, &format!("a restore cannot pass {flag} again"));
+            }
         }
+        row("--settings|/s.json|--settings|{\"a\":1}", "--settings: inline JSON");
+        row("--settings= \t{\"a\":1}", "--settings: inline JSON");
+        for flag in PATH_FLAGS {
+            for path in ["d", "./d", "../d e", "~/d"] {
+                let why = format!("{flag} {path}: not an absolute path");
+                row(&format!("{flag}|{path}"), &why);
+                row(&format!("{flag}={path}"), &why);
+            }
+        }
+        for flag in ["--mcp-config", "--add-dir"] {
+            for later in ["../d", ""] {
+                let why = format!("a later value of {flag}: not an absolute path");
+                row(&format!("{flag}|/a|{later}"), &why);
+            }
+        }
+        // JSON is the first value, so the next one is a later one
+        row("--mcp-config|{}|m.json", "a later value of --mcp-config: not an absolute path");
+        for flag in PATH_FLAGS.iter().chain(&TOOL_FLAGS).chain(&["--fallback-model"]) {
+            for given in [
+                flag.to_string(),
+                format!("{flag}|--|/a"),
+                format!("{flag}|-x"),
+                format!("{flag}=-x"),
+            ] {
+                row(&given, &format!("{flag} has no value, or one that starts with -"));
+            }
+        }
+        for flag in PATH_FLAGS.iter().chain(&["--fallback-model"]) {
+            for given in [format!("{flag}|"), format!("{flag}=")] {
+                row(&given, &format!("{flag} has an empty value"));
+            }
+        }
+        for given in [
+            "--mcp-config|{}|--mcp-config|/m.json",
+            "--mcp-config=/m.json|--mcp-config={}",
+            "--mcp-config={}|--mcp-config={}",
+        ] {
+            row(given, "--mcp-config is used more than once, with inline JSON");
+        }
+    }
+
+    /// #1691: a tool flag's value is kept when it reads as tool names or rules, as Claude Code's
+    /// docs write them: a name starts with a capital letter, holds a `_` or is `*`. `--tools` takes
+    /// `default` and the empty value too. Any other value is a fault that never holds it.
+    #[test]
+    fn a_tool_flag_keeps_names_and_rules_and_no_other_value() {
+        // both ways to give a flag its value
+        let read = |flag: &str, v: &str| {
+            [vec![flag.to_string(), v.to_string()], vec![format!("{flag}={v}")]]
+                .map(|given| pass_again(&given).map(|pass| assert_eq!(pass.args, given, "{v:?}")))
+        };
+        let kept = [
+            "Edit",
+            "Bash(git log *)",
+            "Bash,Edit,Read",
+            "Agent(a, b),Read",
+            "Edit(./Finance (2024)/**)",
+            "mcp__a__*",
+            "mcp__my-server",
+            "*",
+            "propose_skills",
+            // a prompt that reads as a name cannot be told apart
+            "Continue",
+        ];
+        let refused = [
+            "continue",
+            "Fix the bug",
+            "/review",
+            "Edit, Read",
+            "Edit,",
+            ",Edit",
+            "Edit,default",
+            "Bash()",
+            "(ls)",
+            "Bash(ls",
+            "Bash)ls(",
+            "Bash(ls))",
+            "Bash(a)(b)",
+            "Bash(ls) now",
+            "B*?",
+            "Édit",
+            "Bash(a\nb)",
+            "Bash(a\u{7f}b)",
+        ];
+        for flag in TOOL_FLAGS {
+            let fault: Result<(), String> = Err(format!("a value of {flag} is no tool name or rule"));
+            for v in kept {
+                assert_eq!(read(flag, v), [Ok(()), Ok(())], "{flag} {v:?}");
+            }
+            for v in refused {
+                assert_eq!(read(flag, v), [fault.clone(), fault.clone()], "{flag} {v:?}");
+            }
+            for v in ["", "default"] {
+                let want = if flag == "--tools" { Ok(()) } else { fault.clone() };
+                assert_eq!(read(flag, v), [want.clone(), want], "{flag} {v:?}");
+            }
+        }
+    }
+
+    /// #1691: a prompt typed after a flag's values reads as one more of them. Its pane keeps no
+    /// flags, and the prompt is nowhere in the save, not even one that looks like a path.
+    #[test]
+    fn a_prompt_after_a_flags_values_is_nowhere_in_the_save() {
+        let t = Tmp::new("prompt");
+        let w = Fake::new(&t.0);
+        let gone = t.0.join("gone").display().to_string();
+        let mut given = vec![("--add-dir", "/d"), ("--mcp-config", "/m.json"), ("--mcp-config", "{}")];
+        given.extend(TOOL_FLAGS.map(|flag| (flag, "Edit")));
+        for (flag, first) in given {
+            for prompt in ["fix the login bug", "continue", "/review", gone.as_str()] {
+                let argv = ["claude", flag, first, prompt].map(String::from).to_vec();
+                w.panes.borrow_mut().as_mut().unwrap()[1].runs = Runs::Claude(Some(argv));
+                w.tick(1);
+                go(&w, &["save"]).unwrap();
+                let save = w.dir().join(names(&w).last().unwrap());
+                let text = std::fs::read_to_string(&save).unwrap();
+                assert!(!text.contains(prompt), "{flag} {first}: {text}");
+                let v = read_save(&save).unwrap();
+                let c = &v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"];
+                assert_eq!((&c["args"], &c["left_out"]), (&Value::Null, &json!([])), "{flag} {first} {prompt}");
+                assert!(c["args_fault"].as_str().unwrap().contains(flag), "{c}");
+            }
+        }
+    }
+
+    /// #1691: a later value of `--add-dir` or `--mcp-config` is kept only when it is there as the
+    /// save is made, a folder for the one and a file for the other. A first value is not looked
+    /// up: a restore does that.
+    #[test]
+    fn a_later_path_is_kept_only_when_it_is_there() {
+        let t = Tmp::new("later");
+        let (dir, file) = (t.0.display().to_string(), t.0.join("m.json").display().to_string());
+        std::fs::write(&file, "{}").unwrap();
+        let read = |flag: &str, first: &str, later: &str| {
+            let argv = ["claude", flag, first, later].map(String::from);
+            flags_to_save(Some(&argv)).map(|pass| pass.args.join("|"))
+        };
+        let no_folder: Result<String, String> = Err("a later value of --add-dir: no folder there".into());
+        let no_file: Result<String, String> = Err("a later value of --mcp-config: no file there".into());
+        assert_eq!(read("--add-dir", "/gone", &dir), Ok(format!("--add-dir|/gone|{dir}")));
+        assert_eq!(read("--add-dir", "/gone", &file), no_folder);
+        assert_eq!(read("--mcp-config", "/gone", &file), Ok(format!("--mcp-config|/gone|{file}")));
+        assert_eq!(read("--mcp-config", "/gone", &dir), no_file);
+        assert_eq!(read("--mcp-config", "{}", &file), Ok(format!("--mcp-config|{file}")));
+        assert_eq!(read("--mcp-config", "{}", &dir), no_file);
     }
 
     /// A folder the read could not carry whole is `null`, never the spaced copy.

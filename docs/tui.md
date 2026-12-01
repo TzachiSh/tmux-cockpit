@@ -4201,14 +4201,20 @@ on top.
     none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`,
     as they do for a dir with a control character (docs/states-and-hooks.md). An unknown
     account is never saved as the default. Its `run` is
-    `{"claude": {"session", "config", "dir", "args", "left_out"}}`. `dir` is
+    `{"claude": {"session", "config", "dir", "args", "args_fault", "left_out"}}`. `dir` is
     `@cockpit_resume_dir`, the folder the session started in, which `agent-state session`
     writes with a new id, and `null` when the pane has none: a restore resumes the session
-    there, not in the pane's folder, which follows the shell and Claude's own `cd`. `args` and
-    `left_out` are read off the argv of the job in the pane's foreground, from /proc as for
-    ssh, and only when that job's command is an agent's (`data::agentish`). `args` is `null`
-    where there is no /proc or the job is no agent, as when a claude ended and its shell is
-    back, and `left_out` is then `[]`.
+    there, not in the pane's folder, which follows the shell and Claude's own `cd`. `args` is
+    the flags a restore passes again, and `args_fault` is why it cannot pass them. Exactly one
+    of the two is set, and the other is `null`. `left_out` has the notes on what `args` leave
+    out, and is `[]` with an `args_fault`. All three come from the argv of the job in the
+    pane's foreground, read from /proc as for ssh, when that job is Claude Code. Its name in
+    `/proc/<pid>/comm` decides that, by Claude Code's own rule (`agentid::claude_cmd`, #1359).
+    Another agent's argv is never read as Claude Code's, even when the agent list names it. The
+    argv is read before and after the name, and both reads must be the same. In every other
+    case `args_fault` is `its flags could not be read`: there is no /proc, the job is not Claude
+    Code (a claude ended and its shell is back), the argv changed between the reads, or it has
+    no first word, is not UTF-8, or is 1 MiB or longer.
   - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
     is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
     epic restores ssh panes by their argv and leaves other programs out, and mosh's
@@ -4219,19 +4225,57 @@ on top.
 - **The flags a resume needs again.** A resume by id restores the conversation, the model and
   the permission mode, but not every launch flag. `args` keeps only the flags Claude Code
   lists under "Flags to pass again when you resume"
-  (<https://code.claude.com/docs/en/sessions.md>), by `layout::pass_again`: `--mcp-config`,
-  `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`, `--disallowedTools` and
-  `--disallowed-tools` with each token after them up to one that starts with `-`, and
-  `--plugin-dir`, `--settings` and `--fallback-model` with one value. A `--flag=value` is
-  kept as its one token, a flag left with no value is dropped, and a bare `--` ends the
-  flags. Never kept: `--model` and `--permission-mode`, which Claude restores itself, so a
-  launch value would undo a `/model` or Shift+Tab change, and `-p`, `-c`, `--resume`,
-  `--session-id`, `--fork-session` and any prompt, which a live argv can hold whole.
-  `left_out` names what was dropped that changes the session: `--settings: inline JSON` or
-  `--mcp-config: inline JSON` for each inline JSON value, which is not kept, and
-  `bypassPermissions`, once, for `--dangerously-skip-permissions` or for
-  `--permission-mode bypassPermissions`, which a resume does not restore and a save never
-  passes again.
+  (<https://code.claude.com/docs/en/sessions.md>), as typed and in order. `layout::pass_again`
+  reads them, for the save and again for the restore.
+  - `--mcp-config`, `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`,
+    `--disallowedTools` and `--disallowed-tools` take each word after them up to one that
+    starts with `-`. `--plugin-dir`, `--settings` and `--fallback-model` take one word. A
+    `--flag=value` is one word with one value. A bare `--` ends the flags.
+  - Never kept: `--model` and `--permission-mode`, which Claude Code restores itself, so a
+    launch value would undo a `/model` or Shift+Tab change, and `-p`, `-c`, `--resume`,
+    `--session-id`, `--fork-session`, every other flag that is not on that list, and every
+    word that is no listed flag's value. Only what the next line names gets a note.
+  - **The notes** in `left_out`: `--mcp-config: inline JSON` for each inline JSON value of that
+    flag (the files beside it are kept), `bypassPermissions` once for
+    `--dangerously-skip-permissions` or `--permission-mode bypassPermissions`, and
+    `--allow-dangerously-skip-permissions` once. None of the three bypass flags is passed
+    again. They do not fail the pane.
+- **Flags that fail their pane.** In these cases the save keeps none of the pane's flags and no
+  notes: a restore could not be sure to pass each one as the session had it, or could give
+  Claude Code more access. `args_fault` is the reason, and the restore fails the pane with it.
+  Here `<flag>` is the flag, and "the docs" are Claude Code's.
+  - `a restore cannot pass <flag> again`: `--strict-mcp-config` and `--setting-sources` limit
+    what Claude Code loads, and are not on its list.
+  - `--settings: inline JSON`: it can hold limits, such as permission deny rules. The JSON is
+    never saved or shown.
+  - `--mcp-config is used more than once, with inline JSON`: the docs do not say which use
+    wins, so a kept file could add servers that the session did not have. Any other repeated
+    flag is kept whole.
+  - `a value of <flag> is no tool name or rule`, for `--tools`, `--allowedTools` and
+    `--disallowedTools`, in both spellings. A value is names or rules joined by commas, such as
+    `Edit` or `Bash(git log *)`. It has no space outside parentheses, its parentheses
+    balance, and it has no control character. A name has ASCII letters, digits, `_`, `-` and
+    `*`. It starts with a capital letter, as each built-in tool but `propose_skills` does
+    (<https://code.claude.com/docs/en/tools-reference.md>), or has a `_`, as each MCP tool
+    (`mcp__…`) does, or is `*` (<https://code.claude.com/docs/en/permissions.md>). `--tools`
+    also takes `default` and the empty value, which turns its tools off
+    (<https://code.claude.com/docs/en/cli-reference.md>).
+  - `<flag> <path>: not an absolute path`, for the first value of `--add-dir`, `--mcp-config`,
+    `--plugin-dir` or `--settings`: the docs do not say which folder a relative path starts
+    from.
+  - `a later value of <flag>: not an absolute path`, `: no folder there` for `--add-dir` or
+    `: no file there` for `--mcp-config`. A prompt typed after a flag's values reads as one
+    more value, and `/review` looks like a path. So a later value is kept only when its folder
+    or file is there as the save is made. The reason never has the value.
+  - `<flag> has no value, or one that starts with -`, and `<flag> has an empty value` for a
+    path or a model: nobody has verified how Claude Code reads these.
+  - `its flags could not be read`, as above.
+- **Prompt text that a save can still hold.** A prompt after a tool flag's values is kept when
+  it reads as a tool name or a rule, such as `Continue`, `fix_it` or `Fix(the login bug)`.
+  After the values of `--add-dir` or `--mcp-config` it is kept when it is the absolute path of
+  a folder or a file that is there. The first value of a path flag and the value of
+  `--fallback-model` count as values whatever they say. Unless they are inline JSON, they are
+  saved, in `args` or in the reason.
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
@@ -4258,8 +4302,10 @@ on top.
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
 - **One schema.** A save holds `schema_version` 4 (1 had no `auto_name`, 2 no `dir`, 3 no
-  `args` or `left_out` in a Claude pane's `run`). A save of another schema cannot be read:
-  `layout list` says so on its line, and a save does not take it for the newest one's twin.
+  `args`, `args_fault` or `left_out` in a Claude pane's `run`). A save of another schema
+  cannot be read: `layout list` says so on its line, and a save does not take it for the newest
+  one's twin. A plan or a restore refuses a save of another shape whole, such as one with both
+  `args` and `args_fault` set, or neither.
 - **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
   no state folder, a folder that is no private one, a folder another layout command (a save,
   a list, a plan or a restore) held past the wait,
@@ -4308,9 +4354,13 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   pane's `cwd`, which follows a `cd`, is not read. A shell standing in for a conversation that
   runs already, and every other pane, starts in its `cwd`, where the pane was.
 - **A Claude pane's flags.** Its line names the ones the restore passes again, the save's
-  `args`, after the account. When it is to be resumed, the line also says `flags not read` for
-  `args` `null`, when the restore passes none, and `without <note> and <note>` for what the
-  save left out of the launch, its `left_out`.
+  `args`, after the account. When it is to be resumed, the line also says `without <note> and
+  <note>` for what the save left out of the launch, its `left_out`.
+- **One pane is one line**, here, in the restore's report, in `last-restore.txt` and in the
+  picker. Each flag word is quoted and escaped as Rust's `{:?}` does when it is empty, or holds
+  a space or a character that `{:?}` escapes: `"/a b"` is one word, and `--tools ""` can be
+  seen. In the notes and in each failed pane's reason, a control character or one that reorders
+  text is escaped the same way, with no quotes. The save holds all of them as they are.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
   fails names why it is not made. Claude Code: `no session id saved`, then whether the
   conversation runs already, which needs only its id. Every pane: the folder it starts in,
@@ -4318,11 +4368,27 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   `folder gone: <dir>`. A conversation to resume: `account unknown` (the hooks recorded none),
   `account gone: <dir>` (the saved config dir, or `~/.claude` for the default) and `no
   transcript of <id8> for <dir>` (`claude --resume` finds a session only under the folder it
-  started in). ssh: `no ssh command saved`. Nothing else takes its place.
+  started in), then its flags, as the next line says. ssh: `no ssh command saved`. Nothing else
+  takes its place.
+- **The flags of a conversation to resume** (`check_flags`) are checked in this order:
+  - A saved `args_fault` is the reason.
+  - `its saved flags are not ones a save keeps`: the save's own parser, `layout::pass_again`,
+    must keep the saved `args` just as they are. A save edited by hand can then not add another
+    option, a bypass or a prompt that the parser refuses.
+  - `<flag> <path>: no folder there` for `--add-dir`, `: no file there` for `--mcp-config` and
+    `--settings`, or `: nothing there` for `--plugin-dir`. A later value is checked too. A link
+    counts as what it leads to, here and in the next check.
+  - `--settings <path>: it turns on bypassPermissions`, when `permissions.defaultMode` in that
+    file says so: Claude Code can then start in that mode
+    (<https://code.claude.com/docs/en/permission-modes.md>). There is no opt-in. A file that
+    cannot be read, is not JSON, or is over 2 MiB, the most Claude Code takes
+    (<https://code.claude.com/docs/en/cli-reference.md>), could turn it on too: `--settings
+    <path>: cannot tell whether it turns on bypassPermissions: <why>`.
 - **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`), or
   that an earlier pane of the same restore starts, is not started again: that pane is a shell in
-  its own folder, `already running in <pane>`. The save's `dir`, account and transcript are not
-  needed for it, so a session with no `@cockpit_resume_dir` still gets its shell.
+  its own folder, `already running in <pane>`. The save's `dir`, account, transcript and flags
+  are not needed for it, so a session with no `@cockpit_resume_dir` still gets its shell. A
+  window that is there uses none of them either.
 - **A pane's name** (`@cockpit_role`) a live pane holds already is left off, so `cockpit-tui
   pane <name>` keeps one owner.
 - **A server must run.** With none, the plan is refused (`no tmux server running`, from
@@ -4357,13 +4423,12 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for the default, `<claude>` being
   `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that `run_under` refuses (one
   that holds `=` or starts with `-`) fails each Claude pane. The save's `args` go before
-  `--resume`, each one quoted word (`resume::command`); with `args` `null` none do, and the
-  line says `flags not read`. ssh: `exec` and its saved argv, each word quoted. A shell, and a
-  pane standing in for a conversation that runs already: nothing, so the default shell. When
-  the program exits, the pane closes, as a pane from the board's `o` does; `restored` means
-  the pane was made with its program started. tmux gives a new session's panes the
-  environment of the client that makes it, so `claude` and `ssh` are looked up on the PATH of
-  whatever runs the restore, the user's shell for `tm`.
+  `--resume`, each one quoted word (`resume::command`), an empty one too. ssh: `exec` and its
+  saved argv, each word quoted. A shell, and a pane standing in for a conversation that runs
+  already: nothing, so the default shell. When the program exits, the pane closes, as a pane
+  from the board's `o` does; `restored` means the pane was made with its program started. tmux
+  gives a new session's panes the environment of the client that makes it, so `claude` and
+  `ssh` are looked up on the PATH of whatever runs the restore, the user's shell for `tm`.
 - **A failed step fails its own pane**, with tmux's words (`tmux: create window failed: index 2
   in use`, `tmux: can't find pane: %4` for a pane whose program ended at once), and the
   restore goes on with the next pane and window. A window made with fewer panes says `layout
