@@ -25,13 +25,13 @@ pub(crate) struct Found {
     pub(crate) skipped: Vec<(PathBuf, String)>,
 }
 
-/// [`find`] under `HOME`, or why there is none to look under.
+/// [`find`] under `HOME`, or why there is none to look under or it cannot be read.
 pub(crate) fn read() -> Result<Found, String> {
     let home = std::env::var("HOME").unwrap_or_default();
     if !Path::new(&home).is_absolute() {
         return Err("no account: HOME is not an absolute path".into());
     }
-    Ok(find(Path::new(&home)))
+    find(Path::new(&home))
 }
 
 /// [`read`]'s accounts, with none and the log saying why when there is no home to look under.
@@ -48,19 +48,25 @@ pub(crate) fn listed() -> Vec<(String, PathBuf)> {
 /// and `_` and is not [`MAIN`]. Those go all-digit names first, by number, then the rest by their
 /// bytes. Every other `.claude` or `.claude-…` entry is skipped, with why, in their paths' order:
 /// one that is not a folder or cannot be resolved, a name outside the rule or [`MAIN`], a folder
-/// with no login, and one that resolves to a folder listed before it.
-pub(crate) fn find(home: &Path) -> Found {
+/// with no login or whose login cannot be looked for, and one that resolves to a folder listed
+/// before it. A `.claude` that is not there at all is nothing to skip. Err when `home` cannot be
+/// listed: from the start or partway, as readdir(3) names no entry when it fails, and a list cut
+/// short would leave accounts out without a word.
+pub(crate) fn find(home: &Path) -> Result<Found, String> {
+    let entries = std::fs::read_dir(home)
+        .and_then(|d| d.collect::<std::io::Result<Vec<_>>>())
+        .map_err(|e| format!("HOME {} cannot be read, {e}", crate::store::shown(home)))?;
     let mut accounts: Vec<(String, PathBuf)> = vec![];
     let mut skipped: Vec<(PathBuf, String)> = vec![];
     let main = super::config_dir_in(home);
     match folder(&main) {
         Ok(d) => accounts.push((MAIN.to_string(), d)),
-        Err(why) if main.symlink_metadata().is_ok() => skipped.push((main, why)),
-        Err(_) => {}
+        Err(_) if main.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+        Err(why) => skipped.push((main, why)),
     }
     let named = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     let mut more: Vec<(String, PathBuf)> = vec![];
-    for e in std::fs::read_dir(home).into_iter().flatten().flatten() {
+    for e in entries {
         let file = e.file_name();
         let Some(name) = file.to_string_lossy().strip_prefix(PREFIX).map(str::to_string) else {
             continue;
@@ -70,12 +76,10 @@ pub(crate) fn find(home: &Path) -> Found {
         } else if !named(&name) {
             Err("bad name, a name is letters, digits, - and _".to_string())
         } else {
-            folder(&e.path()).and_then(|d| {
-                if d.join(LOGIN).exists() {
-                    Ok(d)
-                } else {
-                    Err(format!("no login, it holds no {LOGIN}"))
-                }
+            folder(&e.path()).and_then(|d| match d.join(LOGIN).try_exists() {
+                Ok(true) => Ok(d),
+                Ok(false) => Err(format!("no login, it holds no {LOGIN}")),
+                Err(err) => Err(format!("cannot look for {LOGIN}, {err}")),
             })
         };
         match found {
@@ -91,7 +95,7 @@ pub(crate) fn find(home: &Path) -> Found {
         }
     }
     skipped.sort();
-    Found { accounts, skipped }
+    Ok(Found { accounts, skipped })
 }
 
 /// `p` resolved, symlinks followed, when it is a folder, else why not.
@@ -268,7 +272,7 @@ mod tests {
             &h.0,
             &[("main", ".claude"), ("2", ".claude-2"), ("10", ".claude-10"), ("b", ".claude-b")],
         );
-        let got = find(&h.0);
+        let got = find(&h.0).unwrap();
         assert_eq!(names(&got.accounts), w.iter().map(|(n, d)| (*n, d.as_path())).collect::<Vec<_>>());
         assert!(got.skipped.is_empty(), "{:?}", got.skipped);
     }
@@ -285,7 +289,7 @@ mod tests {
         std::fs::write(h.0.join(".claude-f"), "").unwrap();
         std::os::unix::fs::symlink(h.0.join("gone"), h.0.join(".claude-g")).unwrap();
         std::os::unix::fs::symlink(h.0.join(".claude-2"), h.0.join(".claude-l")).unwrap();
-        let found = find(&h.0);
+        let found = find(&h.0).unwrap();
         let got: Vec<&str> = found.accounts.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(got, ["main", "2", "10", "b"]);
         let why: Vec<(PathBuf, &str)> = found.skipped.iter().map(|(p, w)| (p.clone(), w.as_str())).collect();
@@ -315,11 +319,11 @@ mod tests {
         std::os::unix::fs::symlink(h.0.join("real-b"), h.0.join(".claude-b")).unwrap();
         let w = want(&h.0, &[("2", ".claude-2"), ("10", ".claude-10"), ("b", "real-b")]);
         let w: Vec<(&str, &Path)> = w.iter().map(|(n, d)| (*n, d.as_path())).collect();
-        let got = find(&h.0);
+        let got = find(&h.0).unwrap();
         assert_eq!(names(&got.accounts), w);
         assert!(got.skipped.is_empty(), "no .claude is nothing to skip: {:?}", got.skipped);
         std::fs::write(h.0.join(".claude"), "").unwrap();
-        let got = find(&h.0);
+        let got = find(&h.0).unwrap();
         assert_eq!(names(&got.accounts), w);
         assert_eq!(got.skipped, [(h.0.join(".claude"), "not a folder".to_string())]);
     }

@@ -2811,13 +2811,17 @@ panel with the reason in a warn note.
 - `cockpit-tui accounts` puts each account's folder after its name, both padded to the longest:
   `2     /home/u/.claude-2  5h 60% 1h00m`. It exits 1 when there is no account, `HOME` not being
   absolute included, and `accounts start` names an unknown one `"9" is not an account`.
+- A `HOME` that cannot be listed lists no account: `accounts` exits 1 with `cockpit-tui: accounts:
+  HOME /home/u cannot be read, Permission denied (os error 13)`, and the board names none and
+  logs the reason at each fetch.
 - After the list, `cockpit-tui accounts` writes a line on stderr for each `.claude` or
   `.claude-…` entry that is no account, in their paths' order: `cockpit-tui: accounts: skipped
-  /home/u/.claude-3: no login, it holds no .credentials.json`. The other reasons are `bad name, a
-  name is letters, digits, - and _`, `clashes with main, the name of ~/.claude`, `not a folder`,
-  `cannot be resolved, <the OS error>` and `same folder as <name>`. With no account they come
-  before the reason. stdout holds the accounts alone. The menu and the board show no skipped
-  entry.
+  /home/u/.claude-3: no login, it holds no .credentials.json`. The other reasons are `cannot look
+  for .credentials.json, <the OS error>`, `bad name, a name is letters, digits, - and _`,
+  `clashes with main, the name of ~/.claude`, `not a folder`, `cannot be resolved, <the OS error>`
+  and `same folder as <name>`. A `.claude` that is not there is nothing to skip. With no account
+  they come before the reason. stdout holds the accounts alone. The menu and the board show no
+  skipped entry.
 - The accounts menu key is bound with one account or none.
 - `--json` and `--rows` are unchanged.
 

@@ -375,6 +375,62 @@ fn accounts_says_which_folders_it_skips_and_why() {
     );
 }
 
+/// #1814: what `accounts` may not look in says so with the OS error, never nothing or "no login"
+/// in its place: a HOME it may not list is an error, and a `.claude` it may not look at or a
+/// folder it may not look in for the login is skipped.
+#[test]
+fn accounts_says_why_it_cannot_look_in_home_or_a_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-shut");
+    let home = f.0.join("home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    let s = logged_in(&home, "s");
+    let mode = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(&s, 0o000);
+    let root = std::fs::metadata(s.join(".credentials.json")).is_ok();
+    mode(&s, 0o755);
+    if root {
+        return; // root looks in every folder
+    }
+    let env = [
+        ("HOME", home.display().to_string()),
+        ("XDG_STATE_HOME", f.0.join("state").display().to_string()),
+    ];
+    // `accounts` with HOME at mode `h` and `.claude-s` at `m`, both given back before an assert
+    let run = |h: u32, m: u32| {
+        mode(&s, m);
+        mode(&home, h);
+        let o = accounts_out(&[], &env);
+        mode(&home, 0o755);
+        mode(&s, 0o755);
+        o
+    };
+    let denied = "Permission denied (os error 13)";
+    let at = |e: &str| home.join(e).display().to_string();
+    let none = "cockpit-tui: accounts: no account: no ~/.claude folder, and no ~/.claude-<name> holding a login\n";
+    let unread = format!("cockpit-tui: accounts: HOME {} cannot be read, {denied}\n", home.display());
+    assert_eq!(run(0o300, 0o755), (Some(1), String::new(), unread), "a HOME it may not list");
+    let unresolved = |e: &str| format!("cockpit-tui: accounts: skipped {}: cannot be resolved, {denied}\n", at(e));
+    assert_eq!(
+        run(0o600, 0o755),
+        (Some(1), String::new(), unresolved(".claude") + &unresolved(".claude-s") + none),
+        "a HOME it may not look in"
+    );
+    let main = std::fs::canonicalize(home.join(".claude")).unwrap();
+    assert_eq!(
+        run(0o755, 0o000),
+        (
+            Some(0),
+            format!("main  {}  no reading\n", main.display()),
+            format!(
+                "cockpit-tui: accounts: skipped {}: cannot look for .credentials.json, {denied}\n",
+                at(".claude-s")
+            )
+        ),
+        "a folder it may not look in for the login"
+    );
+}
+
 /// #1724: a home with the accounts `main`, the default `~/.claude`, and `2` (#1814), and a stub
 /// tmux. It answers `%5`'s window and folder, and `%7` with nothing, as tmux does for a pane that
 /// is gone; and the board's FIELDS read with `row` when that file is there. Each display-menu and
