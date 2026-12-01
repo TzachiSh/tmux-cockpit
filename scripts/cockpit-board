@@ -76,7 +76,7 @@ trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
 # @cockpit_board_return off: every action is one-way, as before the loop.
 back() { [ "$(tmux show-option -gqv @cockpit_board_return 2>/dev/null)" != off ]; }
 
-# The board comes back after review and panel, on the pane it acted on and
+# The board comes back after review, panel and a cancelled layouts, on the pane it acted on and
 # with the action's last line as its note, until an action or an exit ends it.
 args=()
 # The binary reads $COCKPIT_GLYPHS, never the option (#293), as tm passes it.
@@ -127,6 +127,12 @@ while :; do
             ;;
         panel)
             COCKPIT_PANEL_NOTE="$note" "$DIR/scripts/cockpit-panel" -p "$target"
+            ;;
+        # The saves picker (#1691 task 5): tm -r, in the board's popup. tm exits 0 only once a
+        # restore has switched this client to the save's session, which ends the board. A
+        # cancel or a refusal comes back to it; TM_POPUP keeps a refusal on screen until a key.
+        layouts)
+            TM_POPUP=1 TM_CLIENT=$CLIENT "$DIR/scripts/tm" -r && exit 0
             ;;
         deliver)
             say "cockpit: replying from the board is not wired up yet" 2>/dev/null

@@ -5453,14 +5453,15 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
             TM_LOG="$TMR/log" CLAUDECODE=1 SHELL=/bin/sh script -qec "$DIR/scripts/tm -r" /dev/null \
             </dev/null 2>&1
     }
-    TM_SERVER=1 tmrt >/dev/null
+    # Exit 0 once the restore has attached: the board's L reads that to end the board.
+    out=$(TM_SERVER=1 tmrt); rc=$?
     is "bare tm -r at a terminal opens the saves picker, and the save it names is restored and attached" \
-       "TUI layouts action=set
+       "0|TUI layouts action=set
 TUI layout restore 1795951160000-manual.json action=set
 SET set-option -g @cockpit_restore_decided 1
 SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
-       "$(cat "$TMR/log")"
+       "$rc|$(cat "$TMR/log")"
     tmrt >/dev/null
     is "with no server the picker is told nothing, and the restore starts its placeholder" \
        "TUI layouts action=set
@@ -5473,7 +5474,8 @@ TUI layout restore 1795951160000-manual.json action=set" "$(tmlog | sed -n 1,3p)
     is "with tmux-resurrect alone, the picker is told that" \
        "TUI layouts --resurrect resurrect action=set" "$(sed -n 1p "$TMR/log")"
     out=$(CT_PICK=cancel TM_SERVER=1 tmrt); rc=$?
-    is "a cancelled picker restores nothing and exits 0" "0|TUI layouts action=set" "$rc|$(cat "$TMR/log")"
+    # 1, as the picker's own: tm exits 0 only once a restore has attached, which the board reads.
+    is "a cancelled picker restores nothing and exits 1" "1|TUI layouts action=set" "$rc|$(cat "$TMR/log")"
     out=$(CT_PICK=stale TM_SERVER=1 tmrt); rc=$?
     tr_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
     case "$rc|$out" in
@@ -18818,6 +18820,91 @@ is "COCKPIT_READONLY writes no board.state" "sel %0" \
     "$(tail -1 "$RBD/state/tmux-cockpit/board.state")"
 "$TMUX_REAL" -L "$RB" send-keys -t "$RBNO" q
 "$TMUX_REAL" -L "$RB" kill-server >/dev/null 2>&1
+fi
+
+echo "== cockpit-board: L runs tm -r in the board's popup; a restore ends the board, a cancel comes back (#1691 task 5) =="
+# The real binary in a real window. tm is a stub that records its words, TM_POPUP and TM_CLIENT,
+# and exits with what $BLYD/rc holds: 0 as after a restore that attached, 1 as after a cancel.
+if need_tmux "the board's L"; then :; else
+BLY="cockpit-bly-$$"; SOCKS="$SOCKS $BLY"; BLYD=$(mktmpd)
+mkdir -p "$BLYD/p" "$BLYD/state"
+cp -r "$DIR"/scripts "$BLYD/p/"
+printf '#!/bin/sh\nprintf "%%s popup=%%s client=%%s\\n" "$*" "${TM_POPUP-}" "${TM_CLIENT-}" >> %s\nexit "$(cat %s)"\n' \
+    "$(tq "$BLYD/tm.log")" "$(tq "$BLYD/rc")" > "$BLYD/p/scripts/tm"
+chmod +x "$BLYD/p/scripts/tm"
+"$TMUX_REAL" -L "$BLY" -f /dev/null new-session -d -s t -x 120 -y 40 -c "$BLYD" \
+    'exec sleep 3600' >/dev/null 2>&1
+BLYP=()
+for i in 1 2 3; do
+    BLYP+=("$("$TMUX_REAL" -L "$BLY" new-window -d -P -F '#{pane_id}' -t t: -c "$BLYD" \
+        'exec -a claude sleep 3600')")
+done
+for p in "${BLYP[@]}"; do
+    "$TMUX_REAL" -L "$BLY" set -p -t "$p" @panestate running >/dev/null 2>&1
+done
+BLYENV="env COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") XDG_STATE_HOME=$(tq "$BLYD/state") \
+COCKPIT_LOG=$(tq "$BLYD/tui.log")"
+bly_open() {                   # -> BLYW, the wrapper's pane, with the board drawn
+    BLYW=$("$TMUX_REAL" -L "$BLY" new-window -d -P -F '#{pane_id}' -t t: -c "$BLYD" \
+        "$BLYENV $(tq "$BLYD/p/scripts/cockpit-board") -p ${BLYP[0]} -c bly-client")
+    until_cap "$BLY" "$BLYW" '*board · 3 agents*'
+}
+bly_gone() {                   # <pane>
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        "$TMUX_REAL" -L "$BLY" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx "$1" || return 0
+        sleep 0.1
+    done
+    return 1
+}
+bly_cap() { "$TMUX_REAL" -L "$BLY" capture-pane -p -t "$BLYW" 2>/dev/null; }
+printf 1 > "$BLYD/rc"
+bly_open || bad "the board opens in a window" "board · 3 agents" "$(bly_cap)"
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" 2 L
+until_file "$BLYD/tm.log" '*-r*'
+is "L runs tm -r in the board's popup, for the board's client" "-r popup=1 client=bly-client" \
+   "$(cat "$BLYD/tm.log" 2>/dev/null)"
+until_cap "$BLY" "$BLYW" '*board · 3 agents*' ||
+    bad "a cancelled picker comes back to the board" "board · 3 agents" "$(bly_cap)"
+# The board saves its selection as it closes: the pane L came back to.
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
+bly_gone "$BLYW"
+is "on the pane L was pressed on" "cockpit-board-state 1;sel ${BLYP[1]};" \
+   "$(tr '\n' ';' < "$BLYD/state/tmux-cockpit/board.state" 2>/dev/null)"
+# In the tiles too: tile 3, a pane no other round selects.
+: > "$BLYD/tm.log"
+bly_open
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" v
+until_cap "$BLY" "$BLYW" '*┌ 3 *' || bad "v shows the tiles" "┌ 3 …" "$(bly_cap)"
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" 3 L
+until_file "$BLYD/tm.log" '*-r*'
+is "in the tiles L runs tm -r too" "-r popup=1 client=bly-client" "$(cat "$BLYD/tm.log" 2>/dev/null)"
+until_cap "$BLY" "$BLYW" '*board · 3 agents*'
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
+bly_gone "$BLYW"
+is "and comes back on the tile it was pressed on" "cockpit-board-state 1;sel ${BLYP[2]};" \
+   "$(tr '\n' ';' < "$BLYD/state/tmux-cockpit/board.state" 2>/dev/null)"
+# The whole layout, not an agent's: a session header takes L too.
+: > "$BLYD/tm.log"
+bly_open
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" g L
+until_file "$BLYD/tm.log" '*-r*'
+is "a session header takes L too" "-r popup=1 client=bly-client" "$(cat "$BLYD/tm.log" 2>/dev/null)"
+until_cap "$BLY" "$BLYW" '*board · 3 agents*'
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
+bly_gone "$BLYW"
+# tm exits 0 once a restore has switched the client: the board ends there.
+printf 0 > "$BLYD/rc"; : > "$BLYD/tm.log"
+bly_open
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" L
+until_file "$BLYD/tm.log" '*-r*'
+if bly_gone "$BLYW"; then
+    ok "a restore that attached ends the board"
+else
+    bad "a restore that attached ends the board" "the window closes" "$(bly_cap)"
+fi
+"$TMUX_REAL" -L "$BLY" kill-server >/dev/null 2>&1
+unset BLYW BLYENV
 fi
 
 echo "== cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect =="
