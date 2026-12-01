@@ -20928,15 +20928,16 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 # a window in the pane's folder whose claude runs with CLAUDE_CONFIG_DIR set to the account's
 # folder. The home holds a quote, and the pane's folder a space and a quote, so a path that tmux or
 # sh parsed as a command would show. The claude is a stub by full path, through COCKPIT_CLAUDE,
-# and writes the dir and the folder it got.
+# and writes the dir and the folder it got. Its `auth status` writes nothing and exits 1, not
+# logged in, as no login ran (#1815).
 if need_tmux "prefix y accounts menu"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
 mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/empty" \
     "$akd/one/.claude" "$akd/state/tmux-cockpit/accounts"
 : > "$akh/.claude-2/.credentials.json"; : > "$akh/.claude-3/.credentials.json"
-printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"\n' \
-    > "$akd/zzclaude"
+printf '%s\n' '#!/bin/sh' '[ "$*" != "auth status" ] || exit 1' \
+    'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
 chmod +x "$akd/zzclaude"
 # 3's 5h window is full and resets in an hour: closed.
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
@@ -20964,10 +20965,39 @@ if loaded_on "$AK" "prefix y opens a menu of the accounts, each with its folder 
         *) bad "prefix y opens a menu of the accounts, each with its folder and its line (#1814)" \
                "main, 2 and 3 rows with their folders, 3 closed" "$akm" ;;
     esac
+    case $akm in
+        *"3     $akh/.claude-3  closed "*"Add account"*)
+            ok "the menu's last row is Add account (#1815)" ;;
+        *) bad "the menu's last row is Add account (#1815)" "an Add account row after 3's" "$akm" ;;
+    esac
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
     until_file "$akd/out" '?*'
     is "the row picked runs claude with its account's dir, in the pane's folder (#1724)" \
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
+    # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
+    # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
+    # says so, so `accounts added` removes the folder, whose mark the window hands it, says so and
+    # waits for Enter. q then shuts a menu still open, and the window goes. Not Escape: the inner
+    # client waits escape-time for a key after it, and the next row's C-b would come as M-C-b, no
+    # prefix.
+    rm -f "$akd/out"
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*Add account*'
+    "$TMUX_REAL" -L "$AKO" send-keys -t o a
+    until_file "$akd/out" '?*'
+    is "Add account logs claude in under the next folder, in home (#1815)" \
+        "$akh/.claude-4|$akh" "$(cat "$akd/out" 2>/dev/null)"
+    until_cap "$AKO" o '*Enter closes this window*'
+    akl="$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)"
+    akl="$akl|$(ls -d "$akh/.claude-4" 2>/dev/null)"
+    case $akl in
+        *"the login did not finish"*"Enter closes this window"*"|")
+            ok "a login that did not finish leaves no folder, and says so (#1815)" ;;
+        *) bad "a login that did not finish leaves no folder, and says so (#1815)" \
+               "the window says the login did not finish, and no .claude-4" "$akl" ;;
+    esac
+    "$TMUX_REAL" -L "$AKO" send-keys -t o q
+    "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
     # A board without the menu exits 2, as 0.8.0's `accounts` does for any argument, and the
     # key says the board is older than the plugin. The key reads the path when it is pressed.
     printf '#!/bin/sh\necho "cockpit-tui: accounts takes no argument" >&2\nexit 2\n' \
