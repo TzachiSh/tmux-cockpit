@@ -5478,6 +5478,12 @@ TUI layout restore 1795951160000-manual.json action=set" "$(tmlog | sed -n 1,3p)
     is "@cockpit_glyphs ascii reaches the saves picker as COCKPIT_GLYPHS" "ascii" "$(cat "$TMR/glyphs" 2>/dev/null)"
     CT_GLYPHS_OUT="$TMR/glyphs" TM_SERVER=1 tmrt >/dev/null
     is "and with the option unset, COCKPIT_GLYPHS is not set" "unset" "$(cat "$TMR/glyphs" 2>/dev/null)"
+    # A value with spaces stays one word: it reaches the picker whole and runs nothing, as the
+    # board's does (#293). Run from $TMR, so a split word could write nowhere else.
+    (cd "$TMR" && TM_GLYPHS="ascii touch $TMR/ran" CT_GLYPHS_OUT="$TMR/glyphs" TM_SERVER=1 tmrt >/dev/null)
+    is "a glyphs value with spaces reaches the saves picker as one word" "ascii touch $TMR/ran" \
+       "$(cat "$TMR/glyphs" 2>/dev/null)"
+    [ -e "$TMR/ran" ] && bad "and the value runs nothing" "no $TMR/ran" "it exists" || ok "and the value runs nothing"
     # A binary that cannot restore, as 0.8.0, is refused before the picker opens, with the line
     # tm -r <save> gives: tui-fetch would install the same release again.
     out=$(CT_OLD=1 TM_SERVER=1 tmrt); rc=$?
