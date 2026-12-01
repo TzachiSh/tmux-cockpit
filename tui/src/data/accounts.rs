@@ -92,8 +92,8 @@ pub(crate) fn made_mark(d: &Path) -> Result<String, String> {
 
 /// #1815: what can log claude in from the caller's environment rather than from a config folder:
 /// an API key or token, a cloud provider, a Console profile
-/// (https://code.claude.com/docs/en/authentication). [`auth_status`] runs with none of them, so its
-/// answer is the folder's own.
+/// (<https://code.claude.com/docs/en/authentication>). [`auth_status`] runs with none of them, so
+/// its answer is the folder's own.
 const LOGIN_ENV: [&str; 7] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -108,8 +108,8 @@ const LOGIN_ENV: [&str; 7] = [
 pub(crate) const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// #1815: `claude auth status` for the folder `dir`, the documented login check
-/// (https://code.claude.com/docs/en/cli-reference): `claude` the program the login window runs,
-/// with `CLAUDE_CONFIG_DIR` set to `dir` and none of [`LOGIN_ENV`].
+/// (<https://code.claude.com/docs/en/cli-reference>): `claude` the program the login window
+/// runs, with `CLAUDE_CONFIG_DIR` set to `dir` and none of [`LOGIN_ENV`].
 pub(crate) fn auth_status(dir: &Path, claude: &str) -> std::process::Command {
     let mut c = std::process::Command::new(claude);
     c.args(["auth", "status"]).env("CLAUDE_CONFIG_DIR", dir);
