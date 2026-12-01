@@ -15,7 +15,9 @@
 #   usage: agent-poll [--once]    --once: one poll, no publishing, then exit (the tests).
 # Every @cockpit_bg_poll seconds (default 10; "off" never starts). It leaves when the server
 # goes and on every signal; a failed or missing claude or jq writes nothing and the poller
-# waits for the next tick. Writes go through `agent-state poll`.
+# waits for the next tick. Writes go through `agent-state poll`. The default poller also runs
+# the timed layout save, `cockpit-tui layout save --auto timer`, every @cockpit_layout_interval
+# minutes (#1691 task 6; interval and timed_save below).
 set -u
 
 once=0; [ "${1:-}" = --once ] && once=1
@@ -32,6 +34,8 @@ here=${d%/*}
 . "$here/lib/cmdname.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/bound.sh
 . "$here/lib/bound.sh" 2>/dev/null || exit 0
+# shellcheck source=lib/tui.sh
+. "$here/lib/tui.sh" 2>/dev/null || exit 0
 
 # One poller per Claude config dir (#194). COCKPIT_POLL_KEY is the dir's cksum, empty for the
 # default dir: this poller's slot, @cockpit_poll_pid or @cockpit_poll_pid_<key>, and the panes it
@@ -41,10 +45,37 @@ case "$KEY" in *[!0-9]*) exit 0 ;; esac
 SLOT=@cockpit_poll_pid${KEY:+_$KEY}
 MYDIR=${CLAUDE_CONFIG_DIR:-}
 idle=0                        # ticks in a row with no pane of this dir; a dir poller leaves at 3
+# The timed layout save (#1691 task 6) is the default poller's alone, as a dir poller comes and
+# goes, and runs only with a cockpit-tui whose layout usage has --auto timer, asked once here.
+timer=""
+[ -n "$KEY" ] || ! tui_usage_has layout '--auto timer' || timer=1
+US=$'\037'
 
-interval() {                  # -> seconds, or "off"
-    local v; v=$(tmux show-option -gqv @cockpit_bg_poll 2>/dev/null)
-    case "$v" in off) echo off ;; ''|*[!0-9]*|0) echo 10 ;; *) echo "$v" ;; esac
+# One tmux read a tick, for all it needs. Sets every, the seconds to the next tick or "off"
+# (@cockpit_bg_poll: 10 when unset, 0 or no number), and due, set when the timed layout save is
+# due: this poller has the timer, @cockpit_layout_interval (lib/tui.sh's layout_every) is not
+# off, and @cockpit_layout_last holds no save time that long ago or longer; a record whose time
+# is no number counts as none. Now is tmux's own %s, in the same read, as bash 3.2 has no clock
+# builtin. The record is last: its outcome may hold anything.
+interval() {
+    local v now poll ival rec
+    v="%s$US#{@cockpit_bg_poll}$US#{@cockpit_layout_interval}$US#{@cockpit_layout_last}"
+    v=$(tmux display-message -p "$v" 2>/dev/null)
+    now=${v%%"$US"*}; v=${v#*"$US"}
+    poll=${v%%"$US"*}; v=${v#*"$US"}
+    ival=${v%%"$US"*}; rec=${v#*"$US"}; rec=${rec%%$'\t'*}
+    case "$poll" in off) every=off ;; ''|*[!0-9]*|0) every=10 ;; *) every=$poll ;; esac
+    due=""
+    [ -n "$timer" ] && layout_every "$ival" && [ "$REPLY" != off ] || return 0
+    case "$now" in ''|*[!0-9]*) return 0 ;; esac
+    case "$rec" in ''|*[!0-9]*) due=1 ;; *) [ $((now - rec)) -lt "$REPLY" ] || due=1 ;; esac
+}
+
+# The timed layout save, when the last read found it due. The binary records what came of it, a
+# skip or a failure too, so the next one is a whole interval later.
+timed_save() {
+    [ -z "$due" ] || "$COCKPIT_TUI_BIN" layout save --auto timer </dev/null >/dev/null 2>&1
+    return 0
 }
 
 # One slot per server. The claim is a compare-and-set inside the tmux server, which runs one
@@ -362,10 +393,10 @@ tick() {
     return 0
 }
 
-[ "$(interval)" = off ] && exit 0
+interval; [ "$every" = off ] && exit 0
 sleeper=""
 lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
-if [ "$once" = 1 ]; then tick; exit 0; fi
+if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
 
 # Every exit path lets go of the slot; the signal handlers turn into exits so EXIT runs. In place
 # before the claim: a HUP just after it publishes our pid would otherwise leave that pid behind.
@@ -379,7 +410,8 @@ trap 'trap "" HUP INT TERM; exit 129' HUP
 claim || exit 0
 while :; do
     tick || break
-    every=$(interval); [ "$every" = off ] && break
+    interval; [ "$every" = off ] && break
+    timed_save
     # A background sleep + wait, so a signal ends the poller now, not after the sleep.
     sleep "$every" & sleeper=$!
     wait "$sleeper" 2>/dev/null

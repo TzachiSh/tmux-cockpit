@@ -6331,6 +6331,27 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a recorded skip is an ok layout-save row, with its line" "1|1" \
        "$(dcrow "$dcout" "ok layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE '\] layout-save +[0-9]+d ago \(event\): skipped: the restore is not decided yet *$')"
+    # The timed saves run in the default agent-poll (#1691 task 6). With @cockpit_bg_poll off, or
+    # @cockpit_layout_interval off, only the event saves run: the row is ok, and says so. A bad
+    # interval runs no timed save, and the row warns with its words.
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last $'1700000000\tevent\tsaved 1700000000000-event.json'
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_bg_poll off
+    dcout=$(dc "$DCP")
+    is "@cockpit_bg_poll off: an ok layout-save row, saying only event saves run" "1|1" \
+       "$(dcrow "$dcout" "ok layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +[0-9]+d ago \(event\): saved 1700000000000-event\.json +only event saves run: @cockpit_bg_poll is off$')"
+    "$TMUX_REAL" -S "$DCSP" set -gu @cockpit_bg_poll
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_interval off
+    dcout=$(dc "$DCP")
+    is "@cockpit_layout_interval off: an ok layout-save row, saying only event saves run" "1|1" \
+       "$(dcrow "$dcout" "ok layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] layout-save +[0-9]+d ago \(event\): saved 1700000000000-event\.json +only event saves run: @cockpit_layout_interval is off$')"
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_interval x
+    dcout=$(dc "$DCP")
+    is "a @cockpit_layout_interval that is not minutes: a warn layout-save row, with its words" "1|1" \
+       "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cE "\\] layout-save +[0-9]+d ago \\(event\\): saved 1700000000000-event\\.json +@cockpit_layout_interval is 'x': minutes from 1 to 999999, or off$")"
+    "$TMUX_REAL" -S "$DCSP" set -gu @cockpit_layout_interval
     # A save the binary itself makes on this server records itself: the round trip through
     # tmux, tabs and all. The server has no cockpit loaded, and a kept count of 0 refuses any
     # save that gets that far, so this one fails.
@@ -8039,6 +8060,92 @@ is "a load with a cockpit-tui without --auto takes the five hooks away" "" "$(as
 as_tm kill-server >/dev/null 2>&1
 unset -f as_tm as_saves as_runs as_last as_hooks as_event as_settle
 unset ASD ASS ASB as_t0 as_t1 as_save as_w as_p as_n as_burst
+fi
+
+echo "== agent-poll: the default poller saves the layout every @cockpit_layout_interval minutes (#1691 task 6) =="
+# The real poller, one tick at a time (--once), on a private server with the restore decided. A
+# tick runs `layout save --auto timer` with this tree's binary when @cockpit_layout_last holds no
+# save time at least @cockpit_layout_interval minutes old (15 when unset), and the binary records
+# what came of it. A dir poller never does, nor does one whose binary's layout usage lacks
+# --auto timer. A window is added before each row, so a save that ran would write a new file.
+# The saves go to the block's own XDG_STATE_HOME, under the block's own HOME.
+if need_tmux "agent-poll layout timer" || [ ! -d /proc/self ]; then :; else
+LTD=$(mktmpd); LTS="cockpit-lt-$$"; SOCKS="$SOCKS $LTS"; mkdir -p "$LTD/w" "$LTD/h" "$LTD/cfg"
+lt_tm() { "$TMUX_REAL" -L "$LTS" "$@"; }
+lt_env=(env -u TMUX_PANE -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR TMUX="$SOCKDIR/$LTS,0,0"
+    HOME="$LTD/h" XDG_STATE_HOME="$LTD/state")
+lt_once() {                   # [NAME=value...]: one tick of the poller; its exit code
+    "${lt_env[@]}" "$@" timeout 20 "$DIR/scripts/agent-poll" --once </dev/null >/dev/null 2>&1
+    echo $?
+}
+lt_list() { XDG_STATE_HOME="$LTD/state" "$COCKPIT_TUI_BIN" layout list 2>/dev/null; }
+lt_saves() { lt_list | grep -c .; }
+lt_last() { lt_tm show -gqv @cockpit_layout_last; }
+lt_win() { lt_tm new-window -d -t t: -c "$LTD/w" 'exec sleep 300'; }
+lt_ago() { lt_tm set -g @cockpit_layout_last "$(( $(date +%s) - $1 ))"$'\tevent\tsaved x'; }
+lt_saved() {                  # <row>: the tick saved one more, by the timer, and recorded it
+    local n rc; n=$(lt_saves); lt_win
+    rc=$(lt_once)
+    is "$1" "0|$((n + 1))|timer	saved $(lt_list | head -1 | cut -f1)" \
+       "$rc|$(lt_saves)|$(lt_last | cut -f2-)"
+}
+lt_none() {                   # <row> [NAME=value...]: the tick saved nothing, and the record stays
+    local n r; n=$(lt_saves); r=$(lt_last); lt_win
+    is "$1" "0|$n|$r" "$(lt_once "${@:2}")|$(lt_saves)|$(lt_last)"
+}
+fresh_server -L "$LTS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$LTD/w" 'exec sleep 300'
+lt_tm set -g @cockpit_restore_decided 1
+lt_saved "no record: a tick saves, by the timer trigger, and the record says so"
+lt_ago 60
+lt_none "a record a minute old, with the interval unset (15 minutes): no save"
+lt_ago 840
+lt_none "a record 14 minutes old: no save"
+lt_ago 100000
+lt_saved "a record from long ago: a tick saves"
+lt_tm set -g @cockpit_layout_interval 2
+lt_ago 100
+lt_none "@cockpit_layout_interval 2: a record 100 s old, no save"
+lt_ago 130
+lt_saved "@cockpit_layout_interval 2: a record 130 s old, a tick saves"
+lt_tm set -g @cockpit_layout_interval 002
+lt_ago 130
+lt_saved "@cockpit_layout_interval 002 is 2 minutes too: a record 130 s old, a tick saves"
+lt_tm set -g @cockpit_layout_interval off
+lt_ago 100000
+lt_none "@cockpit_layout_interval off: no save, however old the record"
+for lt_bad in 0 00 -5 1.5 x 1000000; do
+    lt_tm set -g @cockpit_layout_interval "$lt_bad"
+    lt_none "@cockpit_layout_interval '$lt_bad', not minutes from 1 to 999999: no save"
+done
+lt_tm set -gu @cockpit_layout_interval
+lt_none "a dir poller (COCKPIT_POLL_KEY set) never saves" COCKPIT_POLL_KEY=1 \
+    CLAUDE_CONFIG_DIR="$LTD/cfg"
+# A cockpit-tui from before --auto timer: asked for its layout usage once, never run to save.
+cat > "$LTD/old" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >> $(tq "$LTD/oldlog")
+[ "\$*" = layout ] || exit 0
+printf 'usage: cockpit-tui layout save [--auto event]\n' >&2
+exit 2
+STUB
+chmod +x "$LTD/old"
+lt_none "a cockpit-tui without --auto timer: no save, and the tick still runs" \
+    COCKPIT_TUI_BIN="$LTD/old"
+is "...its layout usage asked once, and no save run" "layout" "$(cat "$LTD/oldlog")"
+# The poller that stays: its first tick saves too.
+lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
+"${lt_env[@]}" "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+lt_p=$!
+until_out '*timer*' lt_last
+is "a poller that stays saves on its first tick, by the timer" \
+   "timer	saved $(lt_list | head -1 | cut -f1)" "$(lt_last | cut -f2-)"
+lt_tm set -g @cockpit_bg_poll off
+until_out 0 polls_on "$LTS" /proc/[0-9]*
+is "...and leaves when @cockpit_bg_poll says off" "0" "$(polls_on "$LTS" /proc/[0-9]*)"
+wait "$lt_p" 2>/dev/null
+lt_tm kill-server >/dev/null 2>&1
+unset -f lt_tm lt_once lt_list lt_saves lt_last lt_win lt_ago lt_saved lt_none
+unset LTD LTS lt_env lt_bad lt_p
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="

@@ -269,6 +269,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_board_client` | (state) | a pane option: the client that pressed the board or review key there in its popup form, so the board's jump moves that client and not the most recently active one. Read and cleared when the board starts; the window forms pass `-c` instead |
 | `@cockpit_branch_client` | (state) | a pane option: the client that pressed `prefix b` there, so the branch popup's jump to another worktree moves that client and not the most recently active one. Read and cleared when `tmux-branch` starts |
 | `@cockpit_layout_keep` | `50` | how many layout saves `cockpit-tui layout save` keeps (#1691, [Layout saves](#layout-saves-1691)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
+| `@cockpit_layout_interval` | `15` | minutes between the default agent-poll's timed layout saves (#1691, [Layout saves](#layout-saves-1691)), from 1 to 999999; `off` stops them, and the window and pane changes still save. Read at each poller tick. Any other value runs no timed save, and the doctor's `layout-save` row warns |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab (#1229): old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
 
 The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
@@ -4215,8 +4216,8 @@ there, its one glyph of its own being the board's subagent badge.
 `cockpit-tui layout save` writes the tmux layout to
 `$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-<trigger>.json`, else under `~/.local/state`: 0600 in
 a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
-so names sort by time, and its trigger: `manual` for a save by hand, `event` for the automatic
-saves below. `cockpit-tui layout list` prints one line per save, newest first: its name,
+so names sort by time, and its trigger: `manual` for a save by hand, `event` and `timer` for the
+automatic saves below. `cockpit-tui layout list` prints one line per save, newest first: its name,
 trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
 of that save (a name `layout list` prints, or `latest`) would do on the live server; it changes
 nothing; `cockpit-tui layout restore <save>` carries it out. Epic #1691 adds `tm` and the menus
@@ -4257,6 +4258,23 @@ on top.
   It runs from `run-shell -b`, which shows a client whatever it prints and any exit but 0, so
   it prints nothing on stdout or stderr and exits 0 whatever came of it, a record tmux did not
   take included. Only the record tells. A usage error still exits 2.
+
+- **The timed saves.** `cockpit-tui layout save --auto timer` is the save the default
+  agent-poll runs every `@cockpit_layout_interval` minutes (a dir poller, which comes and goes,
+  runs none). Each tick reads `@cockpit_bg_poll`, `@cockpit_layout_interval`,
+  `@cockpit_layout_last` and tmux's own clock (`%s`) in one `display-message`, so the check
+  forks nothing more and needs no clock builtin, which bash 3.2 lacks. The save is due when the
+  interval is not `off` and the record holds no save time at least that many minutes old; a
+  record whose time is no number counts as none. The save records what came of it, a skip or a
+  failure too, so the next one comes a whole interval later. `@cockpit_layout_interval` is
+  minutes, 15 when unset, from 1 to 999999, leading zeros allowed, and `off` turns the timer
+  off. Any other value runs no timed save, and the doctor's `layout-save` row warns with
+  `@cockpit_layout_interval is '<value>': minutes from 1 to 999999, or off`. The one rule is
+  `layout_every` in `scripts/lib/tui.sh`, which the poller and the doctor both call. The poller
+  asks once, as it starts, whether the binary's `layout` usage has `--auto timer`; with an older
+  binary it runs no timer and polls as before. The timer runs only in the poller: with
+  `@cockpit_bg_poll off` only the event saves run, as with `@cockpit_layout_interval off`, and
+  the doctor's row says so.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether
   tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after

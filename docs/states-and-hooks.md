@@ -539,6 +539,8 @@ nothing a job does can start it again, and an agent that begins a viewer in a sh
 fires no window event. `@cockpit_bg_poll off` never starts it, and neither does a sweep or
 notification run with `COCKPIT_NO_AUTOSTART` set, the switch for tests and probes
 (docs/testing.md, #1111). No foreground hook starts it, so a plain `Stop` costs what it did.
+The default poller also runs the timed layout save every `@cockpit_layout_interval` minutes
+(docs/tui.md, "Layout saves"), from the same one tmux read a tick.
 
 **One poller per config dir.** A pane's hooks run with the `CLAUDE_CONFIG_DIR` its `claude`
 uses, so each hook records it on the pane as `@cockpit_cfg`, and a pane on another dir is
