@@ -340,7 +340,8 @@ fn place(session: &str, window: u32, pane: u32) -> String {
 
 /// An account on a line, by its saved config dir: [`MAIN`] for an empty one, Claude Code's
 /// default, as the accounts list names it, else a [`flag_word`]. A dir that reads [`MAIN`] is
-/// [`quoted`], so [`MAIN`] without quotes is always the default.
+/// [`quoted`], so this gives [`MAIN`] without quotes only for the default. A reason on the same
+/// line can still show such a dir without quotes.
 fn account(config: &str) -> String {
     match config {
         "" => MAIN.into(),
@@ -753,9 +754,10 @@ pub(super) fn plan_lines(p: &Plan) -> String {
 }
 
 /// The plan's lines, or a restore's once `done`, in the past tense with its notes. Whatever the
-/// save holds, each stays one line: a session name, folder or session id is a [`flag_word`], an
-/// account is as [`account`] shows it, a role or a window's name is [`quoted`], and a reason or a
-/// note is [`escaped`].
+/// save holds, each stays one line. A session name, a folder, one of a Claude pane's flags and a
+/// word of an ssh argv are each a [`flag_word`]. So is a session id, except on an
+/// `already running` line, where [`pane_fate`] has checked it. An account is as [`account`]
+/// shows it, a role or a window's name is [`quoted`], and a reason or a note is [`escaped`].
 fn lines(p: &Plan, done: bool) -> String {
     let word = |plan: &'static str, past: &'static str| if done { past } else { plan };
     let (mut out, mut notes) = (String::new(), String::new());
