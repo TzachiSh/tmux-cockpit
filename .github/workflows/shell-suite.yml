@@ -44,6 +44,11 @@ jobs:
       # tests read this once the test-side check lands; the variable is set here
       # first so that PR changes no workflow.
       COCKPIT_REQUIRE_TMUX: '1'
+      # The suite's HOME is its own, so cargo needs its homes named (docs/testing.md). The
+      # image installs rustup under the runner's HOME and exports neither (runner-images'
+      # images/ubuntu/scripts/build/install-rust.sh).
+      CARGO_HOME: /home/runner/.cargo
+      RUSTUP_HOME: /home/runner/.rustup
     steps:
       # Full history: the #290 key-notes block upgrades from older commits and
       # skips (8 checks) on a depth-1 clone.
@@ -64,6 +69,8 @@ jobs:
           locale -a | grep -ix 'c\.utf-\?8' || echo "no C.UTF-8 locale"
           infocmp xterm-ghostty >/dev/null 2>&1 && echo "xterm-ghostty terminfo: present" || echo "xterm-ghostty terminfo: absent (its rows skip)"
       - run: make tui-bin
+      # The pinned cargo-release, for the make tui-version rows (docs/releasing.md).
+      - uses: ./.github/actions/cargo-release
       # A private, short tmux socket dir (#803). With none, SOCKDIR is /tmp/tmux-<uid>, the
       # same path a test could hardcode, so such a test stayed green here (#784). Short for
       # the 108-byte socket path limit (#766).

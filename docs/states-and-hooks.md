@@ -83,7 +83,7 @@ timer.
 | `WorktreeCreate` | `worktree-create` — `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD; an existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine; subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove` — when claude means to remove a tree the hook above made (remove on `ExitWorktree`, verified on 2.1.246; a subagent finishing clean, per the docs), a clean tree on a merged branch goes, tree and branch; a dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind; `git worktree remove` plus `git branch -d` |
 | `SessionEnd` | `off` — also puts `@cockpit_dir` back to the value the session found at its start, and clears `@cockpit_cwd`, unless the reason is `clear` or `resume` (see [Working tree](#working-tree)) (#323) |
-| `SessionEnd` (2nd) | `sub-end` — drops the session's subagent log, and sweeps logs unwritten for 7 days |
+| `SessionEnd` (2nd) | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs and lists unwritten for 7 days |
 
 A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn — nothing hands it
@@ -100,7 +100,7 @@ Claude mod, that turn's end clears an ask whose key is the main thread's. An
 ask with another agent's key or none stays (#1332, [docs/mod.md](mod.md)).
 Without the mod the ▲ still stays until the next prompt.
 
-## Context fill, optional
+## Context fill and usage: the statusLine
 
 `scripts/agent-context` is a Claude Code `statusLine` shim: fed the statusline
 JSON on stdin, it records the pane's context-window fill as a percent in
@@ -118,9 +118,18 @@ Claude Code sends `rate_limits` to subscribers only, after the session's first
 answer, and a payload without it unsets the option. The minute is part of the
 value, so figures that stay the same are written once a minute at most.
 
-A `statusLine` fully replaces any other one you have configured, so it is not
-wired by default — see the commented `_statusline_comment` stanza in
-`examples/claude-hooks.json` for the setting to add. Once wired,
+A reading that moved is also kept for the pane's account (#1603), in
+`tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
+The account is the one the board names for the pane, from `@cockpit_cfg` and
+`@cockpit_accounts` (docs/configuration.md, "Accounts"). A pane with no listed account keeps
+nothing there.
+
+Claude Code runs one `statusLine`, so `install.sh --hooks` sets cockpit's (the
+`statusLine` key of `examples/claude-hooks.json`) only in a `settings.json` that has
+none. One that is there stays, and the run says so. Only `scripts/agent-context`
+writes the usage reading, so a status line of your own writes one only if it runs
+that script. `install.sh --check` warns on a folder with no `statusLine`, and
+`--hooks --remove` takes cockpit's out again (#1813). Once wired,
 both example configs show a `◔NN%` warning on a window's tab once its active
 pane crosses 80% fill, ahead of the compaction that would otherwise land
 unannounced.
@@ -298,16 +307,16 @@ Badge semantics (owner decision, #336; the board draws them, #313):
 ## Subagent event log
 
 `SubagentStart`, `SubagentStop`, `TeammateIdle` and `SessionEnd` also run
-`agent-state sub-start|sub-stop|sub-idle|sub-end` (#361). They set no pane state and call no
-tmux: each appends one line to
+`agent-state sub-start|sub-stop|sub-idle|sub-end` (#361), which hand the payload to
+`cockpit-tui hook` (#1621). They set no pane state and call no tmux but `hook_run`'s error and,
+under the env scrub, one read of the server's environment. Each appends one line to
 `$XDG_STATE_HOME/tmux-cockpit/subs/<session_id>.log` (`~/.local/state` if not absolute),
 `<epoch>\t<event>\t<agent_id>`
 with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log and any log
 unwritten for 7 days, and the same for the `.live` file below. With
-`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no `XDG_STATE_HOME` and write the log under
-`~/.local/state`. A board whose environment names another `XDG_STATE_HOME` then misses those
-events: a TaskStop kill or an idle teammate shows as running until it goes quiet (see
-[Agent view and background jobs](#agent-view-and-background-jobs), #1438).
+`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no `XDG_STATE_HOME` and take it from the
+tmux server's global environment, the folder a board started in that server reads (#1622). When
+no server answers they write nothing.
 
 Two more rows say how an agent ended (#403), from `PostToolUse` with the matcher `TaskStop`
 (`sub-taskstop`), and a file beside the log from `Stop` (`sub-reconcile`):
@@ -372,7 +381,9 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
 - **Safe to run anywhere.** Only a plain id (`[A-Za-z0-9_-]`, 1 to 81 bytes, the longest agent
   id Claude Code 2.1.331 builds) is written; a malformed or missing id drops the event. The
   dir is 0700 and the log 0600 whatever the umask, a symlink in the way is never followed,
-  the payload is read for 2 s and 256 KB at most, and the hook always exits 0.
+  the payload is read for 2 s and 256 KB at most, and the hook always exits 0. A
+  `cockpit-tui` that cannot run the verb (missing, or older than the scripts) writes nothing,
+  and the hook says so once on the client.
 - **Install.** The six entries come with `install.sh --hooks`; an update needs it rerun
   (`sub-taskstop` and `sub-reconcile` came with #403), and `install.sh --check` warns
   (`subhooks`, "re-run install.sh --hooks") when any is missing. `--hooks` adds the
@@ -381,8 +392,8 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   `--hooks` adds them beside the old entries and duplicates nothing. The doctor's `reconcile`
   row warns when a session's newest `Stop` bailed: a `bail` row newer than the session's
   `.live` set, or one with no set at all (#407). It reads the dir the hooks write: with
-  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, `~/.local/state`, whatever `XDG_STATE_HOME` says. The
-  check sees the scrub only when the shell that runs `install.sh` sets it.
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the tmux server's `XDG_STATE_HOME`, whatever its own
+  says (#1622). The check sees the scrub only when the shell that runs `install.sh` sets it.
 
 The reader (`data::subagents`) reads the log once per session, from its last 64 KB, and the
 `.live` file, each cached on (mtime, len) like every other file; a missing or malformed `.live`
@@ -551,20 +562,23 @@ folders, `XDG_STATE_HOME` among them, from the environment its hooks get
 ([env-vars](https://code.claude.com/docs/en/env-vars), "What the subprocess environment scrub
 removes", and the measurement in #1438). The hooks then see no dir. A pane on a custom dir is
 read as using the default dir: the default poller polls it, and its transcript path is refused
-(see [Session identity](#session-identity)). The hooks also keep their state under
-`~/.local/state`, while a board and a review popup that run with another `XDG_STATE_HOME` keep
-theirs in that folder. Neither side then sees the other's files: the board's subagent tree
-misses the hooks' events (see [Subagent event log](#subagent-event-log)), and the ◆ check at
-`Stop` misses the review base picked with `b` and uses `auto`. A hook that sees the scrub on and
-no dir says so in `@cockpit_poll_err`, but only when that holds nothing else, so it replaces no
-other message.
+(see [Session identity](#session-identity)). The hooks take `XDG_STATE_HOME` from the tmux
+server's global environment instead (#1622), so they keep their state where a board and a review
+popup started in that server keep theirs. With none there they use `~/.local/state`, as that
+board does: the scrub leaves `HOME`, and the hooks and the server run as one user. A session's
+own `XDG_STATE_HOME` (`set-environment` without `-g`) is not read, since a board may start in
+any session. When no server answers they keep none, and `review-gate --concede` says so.
+`tmux-review` takes the folder the same way, so a review an agent asks for with `--request`
+keeps its base where the Stop's ◆ check reads it, and with no server answering it exits 4.
+A hook that sees the scrub on and no dir says so in `@cockpit_poll_err`, but only when that
+holds nothing else, so it replaces no other message.
 Since that option is global, a later hook in any pane that sees the scrub off, or sees a dir,
 takes the message back. It takes back only that message (#1429). A hook that sees the scrub on
 and no dir also marks its pane, `@cockpit_cfg_unseen 1`, in the same call, and a hook in that
 pane that sees the scrub off or a dir takes the mark back: the board then shows `?` for the
 pane's account, since its dir is not known to be the default (#1601). Claude Code also turns
 the scrub on under GitHub Actions unless it is `0`, `false`, `no` or `off`, and the hook
-says nothing there. To keep a custom dir or state folder, set
+says nothing there. To keep a custom dir, set
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0` or leave it unset.
 
 Each tick is two tmux reads (the interval option and `list-panes -a`) and a sleep, a few
@@ -683,9 +697,13 @@ not expand formats:
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
 | `@cockpit_transcript` | `transcript_path` | it is an absolute path with no `..` and no `#`, and resolves (`realpath`, symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects` |
 | `@cockpit_dir` | `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
+| `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`: the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
-A new `session_id` drops the old `@cockpit_transcript` first, so a pane never points at the
-previous session's file. A missing or refused field leaves the option as it was. The reader
+A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
+pane never points at the previous session's file or folder. A missing or refused field leaves
+the option as it was. A session whose id was saved before `@cockpit_resume_dir` existed, or
+whose id `review-gate` saved first (its `save_session` drops the option and writes none), has
+no `@cockpit_resume_dir`: `o` then refuses it with a note. The reader
 (`data::transcript::file`) takes `@cockpit_transcript` if it still resolves under a
 projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assistant_message`
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes

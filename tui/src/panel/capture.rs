@@ -3,7 +3,7 @@
 use crate::data::agentid::is_claude;
 use crate::data::gitsafe::{FILTER_CONFIG, PATHSPEC, REDIRECT, SAFE, filter_flags};
 use crate::data::tmux;
-use crate::data::workdir::{Candidates, WorkDir, choose};
+use crate::data::workdir::WorkDir;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -56,13 +56,7 @@ pub fn capture_within(pane: &str, budget: Duration) -> Option<Capture> {
         f.next().unwrap_or_default(),
     );
     // The board's facts come first: the depth asks the shared rule, which needs them (#1359).
-    let (work, agent) = crate::data::workdir_agent(pane).unzip();
-    let work = work.unwrap_or_else(|| {
-        choose(&Candidates {
-            pane_cwd: path.clone(),
-            ..Default::default()
-        })
-    });
+    let (work, agent) = crate::data::pane_work(pane, &path);
     // A session's last answer and plan sit further back than a shell's last command.
     let depth = if is_claude(&cmd, agent.is_some()) { "-200" } else { "-80" };
     let out = tmux(&["capture-pane", "-p", "-J", "-t", pane, "-S", depth])?;
@@ -647,7 +641,6 @@ fn path_of(w: &str) -> Option<&str> {
 pub enum Session {
     WaitingChoice,
     Working,
-    Error,
     Asking,
     Ready,
 }
@@ -658,7 +651,6 @@ impl Session {
         match self {
             Session::WaitingChoice => "waiting_choice",
             Session::Working => "working",
-            Session::Error => "error",
             Session::Asking => "asking",
             Session::Ready => "ready",
         }
@@ -668,7 +660,6 @@ impl Session {
         match self {
             Session::WaitingChoice => "is waiting for the user to pick an option in a permission or choice menu",
             Session::Working => "is working on a task right now",
-            Session::Error => "stopped with an error",
             Session::Asking => "finished its turn with a question to the user",
             Session::Ready => "is idle, waiting for the next prompt",
         }
@@ -676,8 +667,10 @@ impl Session {
 }
 
 /// From the screen, not `@panestate`: the hooks cannot tell a menu from a
-/// question, and the prompt's five states need that split. `None` unless the pane runs
+/// question, and Explain's states need that split. `None` unless the pane runs
 /// Claude Code by the shared rule: `agent` is whether the board has facts on it (#1359).
+/// A failed turn is no state here: it is the board's hook state, `<agent state=error>`,
+/// which a tool's error line or an old API error on the screen cannot fake (#1693).
 pub fn session_state(screen: &str, cmd: &str, agent: bool) -> Option<Session> {
     if !is_claude(cmd, agent) {
         return None;
@@ -689,9 +682,6 @@ pub fn session_state(screen: &str, cmd: &str, agent: bool) -> Option<Session> {
     }
     if working(tail) {
         return Some(Session::Working);
-    }
-    if errored(tail) {
-        return Some(Session::Error);
     }
     let said = tail.iter().map(|l| l.trim()).rfind(|l| l.starts_with('●'));
     Some(if said.is_some_and(|l| l.ends_with('?')) {
@@ -746,17 +736,6 @@ fn working(tail: &[&str]) -> bool {
             w.len() < r.len() && word > 0 && w[word..].starts_with('…')
         });
         timer || spinner
-    })
-}
-
-fn errored(tail: &[&str]) -> bool {
-    tail.iter().any(|l| {
-        let low = l.to_lowercase();
-        let bullet = l
-            .trim_start()
-            .strip_prefix('⎿')
-            .is_some_and(|r| r.trim_start().to_lowercase().starts_with("error"));
-        low.contains("api error") || low.contains("request failed") || low.contains("rate limit") || bullet
     })
 }
 

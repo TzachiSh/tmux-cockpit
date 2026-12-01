@@ -80,15 +80,16 @@ subs_count() {
 
 # A session id is saved only in lib/fmt.sh's is_session_id form, the one the board resumes
 # (#308, #1589); a value cut by a cap fails the test. fmt.sh is loaded here: review-gate
-# does not load it before a save. A new id drops the old transcript, which is not its
-# transcript (/clear, --resume). 0 only when the id is new to the pane: <old> is the id read
-# before, from a read known to be whole (#707). The same id writes nothing: every set-option
-# redraws.
+# does not load it before a save. A new id drops the old transcript and the old start folder
+# (@cockpit_resume_dir, #1691), which are not its own (/clear, --resume). 0 only when the
+# id is new to the pane: <old> is the id read before, from a read known to be whole (#707).
+# The same id writes nothing: every set-option redraws.
 save_session() {              # <pane> <sid> <old>
     # shellcheck source=fmt.sh
     . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 1
     is_session_id "${2:-}" && [ "${3:-}" != "$2" ] || return 1
     tmux set-option -pu -t "$1" @cockpit_transcript 2>/dev/null
+    tmux set-option -pu -t "$1" @cockpit_resume_dir 2>/dev/null
     tmux set-option -p -t "$1" @cockpit_session "$2" 2>/dev/null
     return 0
 }
@@ -156,19 +157,41 @@ cfg_arg() {                   # <dir>
 CFG_BAD="a config dir with a control character is not used: its pane is polled on the default dir"
 
 # Claude Code's subprocess env scrub takes CLAUDE_CONFIG_DIR and XDG_STATE_HOME out of its hooks'
-# env (#1429, #1438), so the hook then reads its pane as the default dir's and keeps its state
-# under ~/.local/state. On is what Claude Code 2.1.331 reads as on: 1, true, yes or on, in any
-# case, spaces trimmed. Its own rule also turns the scrub on under GitHub Actions; that clause is
-# left out, as our CI sets GITHUB_ACTIONS for every hook it runs.
+# env (#1429, #1438), so the hook then reads its pane as the default dir's, and scrub_state below
+# takes the state folder from the tmux server. On is what Claude Code 2.1.331 reads as on: 1,
+# true, yes or on, in any case, spaces trimmed. Its own rule also turns the scrub on under GitHub
+# Actions; that clause is left out, as our CI sets GITHUB_ACTIONS for every hook it runs.
 scrub_on() {
     local v=${CLAUDE_CODE_SUBPROCESS_ENV_SCRUB:-}
     v=${v#"${v%%[![:space:]]*}"}; v=${v%"${v##*[![:space:]]}"}
     case $v in 1|[Tt][Rr][Uu][Ee]|[Yy][Ee][Ss]|[Oo][Nn]) return 0 ;; esac
     return 1
 }
-SCRUB_MSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR and no"
-SCRUB_MSG="$SCRUB_MSG XDG_STATE_HOME so their panes are polled on the default dir and their review"
-SCRUB_MSG="$SCRUB_MSG and subagent state goes to the default state dir"
+SCRUB_MSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their"
+SCRUB_MSG="$SCRUB_MSG panes are polled on the default dir"
+
+# The state folder under the scrub (#1622): the hook's own XDG_STATE_HOME is gone, so it takes
+# the tmux server's global one, the folder a board started there reads (#1619's E4a). Only the
+# global one: a board may start in any session, so a session's own value names no one folder.
+# None there is HOME's, as for that board: the scrub leaves HOME, and the hook and the server run
+# as one user. 1 when no server answers: the hook keeps no state, and SCRUB_NO_STATE says why.
+# With the scrub off the hook's own value stands. A hook calls it before lib/xdg.sh's
+# state_home, and cockpit-tui's hook inherits what it exports.
+scrub_state() {
+    local out l
+    scrub_on || return 0
+    out=$(tmux show-environment -g 2>/dev/null) || return 1
+    unset XDG_STATE_HOME
+    while IFS= read -r l; do
+        case $l in XDG_STATE_HOME=*) export XDG_STATE_HOME="${l#XDG_STATE_HOME=}"; return 0 ;; esac
+    done <<EOF
+$out
+EOF
+    return 0
+}
+# shellcheck disable=SC2034  # read by review-gate
+SCRUB_NO_STATE="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and"
+SCRUB_NO_STATE="$SCRUB_NO_STATE no server answered"
 
 # What this hook does to @cockpit_poll_err for the scrub: SCRUB_IF, a format that reads 1 when
 # the write is due, and SCRUB_DO, the write, for if-shell -F. The scrub on and no dir seen: the
@@ -193,14 +216,17 @@ scrub_note() {
 # poller runs with CLAUDE_CONFIG_DIR set to it; without, with none, so the server's own value
 # does not choose the dir for panes whose claude used the default. Every automatic start comes
 # here, the sweeps' and a relayed notification's, so COCKPIT_NO_AUTOSTART in the caller's
-# environment stops each of them (#1111).
+# environment stops each of them (#1111). run-shell runs the command with /bin/sh, which sets
+# the variables and then execs the poller by its path. Never env: env reads a word that holds =
+# before its command as a setting, and the install path may hold one (#1762). The export is
+# written out, as POSIX leaves it unspecified whether an assignment before exec is exported.
 start_poller() {              # <scripts dir> [<config dir>]
     local cmd key have dir=${2:-}
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
     # shellcheck source=fmt.sh
     . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 0
     if [ -z "$dir" ]; then
-        cmd="env -u CLAUDE_CONFIG_DIR $(shq "$1/agent-poll")"
+        cmd="unset CLAUDE_CONFIG_DIR; exec $(shq "$1/agent-poll")"
     else
         case "$dir" in *[[:cntrl:]]*) return 0 ;; esac
         key=$(poll_key "$dir") && [ -n "$key" ] || return 0
@@ -211,7 +237,8 @@ start_poller() {              # <scripts dir> [<config dir>]
             return 0
         fi
         [ -n "$have" ] || tmux set-option -g "@cockpit_poll_dir_$key" "$dir" 2>/dev/null
-        cmd="env CLAUDE_CONFIG_DIR=$(shq "$dir") COCKPIT_POLL_KEY=$key $(shq "$1/agent-poll")"
+        cmd="export CLAUDE_CONFIG_DIR=$(shq "$dir") COCKPIT_POLL_KEY=$(shq "$key")"
+        cmd="$cmd; exec $(shq "$1/agent-poll")"
     fi
     # run-shell expands formats: a # in the install path or the dir must stay a #.
     tmux run-shell -b "$(fesc "$cmd")" 2>/dev/null

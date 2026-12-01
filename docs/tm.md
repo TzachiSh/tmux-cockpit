@@ -12,6 +12,11 @@ tm            pick a session; a name nothing matches + ↵ creates it
 tm --needs    the picker, only the sessions waiting on you or in error
 tm -k [name]  kill sessions (no name = pick one: ^X twice)
 tm -l         list sessions
+tm -r         pick a layout save to restore: ↵ restores it, s saves now
+tm -r <save>  restore a layout save (latest: the newest), then attach to its first session
+tm -r --dry-run <save>   what a restore would do, changing nothing
+tm --save     save the layout now
+tm --saves    the saves, newest first
 ```
 
 Each row reads `1 ▲ api-gateway  2 agents  2 wins  ◉  5m12s`: a jump number, the
@@ -50,11 +55,89 @@ A client under 14 lines high has no room for a popup and its border, so `prefix 
 Without a terminal, or without `cockpit-tui` (see `make tui`), `tm` lists the
 sessions and reads a name.
 
+## Layout saves
+
+`tm --save`, `tm --saves`, `tm -r --dry-run <save>` and `tm -r <save>` run `cockpit-tui layout
+save`, `list`, `plan` and `restore` (see [Layout saves](tui.md#layout-saves-1691) in tui.md). A
+save is a name from `tm --saves`, or `latest`. cockpit-tui 0.8.0, the release `scripts/tui-fetch`
+installs, has `layout save` and `list` but no `plan` or `restore`: `tm -r` and `tm -r --dry-run`
+then say so and name `make tui`.
+
+**Bare `tm -r`** opens the saves picker, `cockpit-tui layouts` (see [The saves
+picker](tui.md#the-saves-picker) in tui.md). `↵` on a save restores it as `tm -r <save>` does,
+and esc leaves it: tm then exits 1, as the picker does, and exits 0 only once a restore has
+attached. The board's `L` reads that to end the board or come back to it. The picker needs a
+terminal: without one, `tm -r` names `tm -r latest` and `tm --saves` instead. A `cockpit-tui`
+that cannot restore, such as 0.8.0, is refused before the picker opens, with `make tui`, as
+`tm -r <save>` is. One that can restore but has no picker is named as older than the plugin.
+`tm` tells the picker what of tmux-resurrect's the server has, and the picker warns as `tm -r`
+does. With no server there is nothing to tell it yet, and the restore says so once it has
+started one. The menu's `Layouts…` row (`prefix + a l`) opens the same picker in a popup, and
+the board's `L` in the board's popup. There a refusal waits for a key, so its line is not lost
+as the popup closes. A stale binary's line goes to the client's status line, as in the sessions
+popup.
+
+`tm -r` prints the restore's report, then attaches to the session the restore names, the save's
+first session that is there (`attach-session` outside tmux, `switch-client` inside). The client
+then shows the report's counts line until a key, and the key to the saves picker, where the
+restored save's preview shows that report:
+
+```
+restored 48 of 51 panes, 0 already there or running, 3 failed · prefix a l
+```
+
+`prefix a l` is the ≡ menu's `Layouts…` row, behind the key bound as the menu
+(`@cockpit_menu_key`). With no menu key bound, `off` or one tmux refused, the line ends at its
+counts.
+
+A restore that named no session says so with a `✕`, and `tm` exits with the restore's code (4:
+every pane to restore failed), or 1 when that was 0. A refused restore exits 1 with the binary's
+line.
+
+While the server has `@continuum-restore on`, `tm -r` says so first: continuum restores
+tmux-resurrect's save as a server starts, and the restore then finds those windows already
+there. `@continuum-restore off` stops it. While tmux-resurrect is loaded without that (it sets
+some `@resurrect-*` options on itself), `tm -r` says that its own restore would make these
+windows a second time. `install.sh --check` has the same as its `resurrect` row.
+
+With no tmux server, `tm` starts one with a placeholder session, `_restore<pid>`, and removes it
+once the restore is done, or when `tm` ends first. That start sets the server's environment,
+which every pane the restore makes takes, so `CLAUDECODE` is left out of it: a shell inside an
+agent's pane carries it, and the Claude Code a pane resumes would take itself for a nested one.
+
+**With no session running**, plain `tm` at a terminal offers the newest save by name:
+
+```
+Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)) [Y/n]
+```
+
+`↵` or `y` restores it as `tm -r` does; any other answer goes on to the name prompt. Without
+`cockpit-tui`, a terminal or a save, there is no offer. A `cockpit-tui` that cannot restore
+names the save and `make tui` instead of asking.
+
+**On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain
+`tmux` and an attach to a server started detached never reach the offer. So when the plugin
+loads with no client on a session, and `cockpit-tui layout pinned` names a save from before
+the server started, the first client shows, until a key:
+
+```
+tmux-cockpit: 1795951160000-manual.json holds the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh) · prefix a l
+```
+
+The line names the save, not `latest`: a later save does not hide it, and pruning keeps it. It
+ends with the menu key as the line after a restore does, and with none bound it names the save
+alone.
+`tm` sets `@cockpit_restore_decided` once it has restored or its offer was declined, and the
+client it attaches is then not shown the line. A refused `layout pinned` shows the binary's
+line in its place. So does a save from before the start that cannot be read, such as one 0.8.0
+wrote in schema 1: `tm -r` would refuse it too. A `cockpit-tui` without `layout pinned` (0.8.0,
+or a build from before it) shows none; opening the saves picker names `make tui`.
+
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
 `my.repo` finds `~/my.repo` while the session is called `my_repo`. A name with a
 `/`, `..`, a leading `-` or a control character never matches. Otherwise the
-session starts in the pane's folder as before (#304).
+session starts in the pane's work folder, the one the board shows for it (#1805).
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
 screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"

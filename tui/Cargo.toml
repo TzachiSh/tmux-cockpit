@@ -1,6 +1,6 @@
 [package]
 name = "cockpit-tui"
-version = "0.6.0"
+version = "0.8.1"
 edition = "2024"
 # ratatui 0.30.2's MSRV, written once: the .tmux source-build fallback and CI
 # both read the floor from here (Debian 13 ships 1.85, Ubuntu 24.04 ships 1.75).
@@ -8,6 +8,14 @@ rust-version = "1.88"
 # Not decoration: without it `dist plan` and `dist generate --check` both refuse
 # ("Github CI support requires you to specify the URL of your repository").
 repository = "https://github.com/TzachiSh/tmux-cockpit"
+
+# `make tui-version` runs cargo-release's version step (docs/releasing.md). These keep any
+# cargo-release run from publishing, pushing or tagging: the release tag is pushed by hand
+# after the release PR is merged, on the owner's OK.
+[package.metadata.release]
+publish = false
+push = false
+tag = false
 
 [dependencies]
 ansi-to-tui = "8.0.1"
@@ -29,8 +37,9 @@ unicode-segmentation = "1.13"
 # when picked; default features off drop the HTML writer and getopts (a CLI).
 pulldown-cmark = { version = "=0.13.4", default-features = false }
 # preserve_order: the 16 `--json` keys are a frozen contract and serde_json's
-# default map is a BTreeMap, which would emit them alphabetically.
-serde_json = { version = "1.0.151", features = ["preserve_order"] }
+# default map is a BTreeMap, which would emit them alphabetically. raw_value: the hook
+# writes a description as the payload has it, escapes and all (#1621).
+serde_json = { version = "1.0.151", features = ["preserve_order", "raw_value"] }
 
 # The lock, its token and the only environment writers a test may call (#1132).
 [dev-dependencies]

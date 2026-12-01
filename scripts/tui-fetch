@@ -16,7 +16,7 @@ me=${BASH_SOURCE[0]}; case $me in (*/*) ;; (*) me=./$me ;; esac
         case $t in (/*) me=$t ;; (*) me=${me%/*}/$t ;; esac; done; printf %s "$me")
 DIR="$(cd -P "$(dirname "$me")/.." && pwd)"
 # shellcheck source=lib/tui.sh
-. "$DIR/scripts/lib/tui.sh" || exit 1    # COCKPIT_TUI_BIN, TUI_MIN, TUI_TAG, vnum
+. "$DIR/scripts/lib/tui.sh" || exit 1    # COCKPIT_TUI_BIN, TUI_MIN, TUI_TAG, vnum, semver_ge
 # The repo gh downloads from is the plugin checkout's origin. tmux's environment, which
 # the background fetch inherits, may hold a dotfiles setup's GIT_DIR, and that would
 # name another repo's origin (#522).
@@ -58,7 +58,7 @@ FROM=arg
 norm() { local v=${1##* }; v=${v#cockpit-tui-}; printf '%s\n' "${v#v}"; }
 
 # A pin below the floor would reinstall a binary the scripts refuse.
-if [ "$FROM" = option ] && [ "$(vnum "$(norm "$TAG")")" -lt "$(vnum "$TUI_MIN")" ]; then
+if [ "$FROM" = option ] && ! semver_ge "$(norm "$TAG")" "$TUI_MIN"; then
     say "@cockpit_tui_version pins $TAG, below the required $TUI_MIN: unset it, or pin $TUI_TAG or newer" >&2
     exit 1
 fi
@@ -168,10 +168,11 @@ build() {                     # 0 built · 2 skipped
     say "cockpit-tui built from source -> $COCKPIT_TUI_BIN"
 }
 
-# Unpinned, a newer binary (a make tui-bin build) is current too, never downgraded.
+# Unpinned, a newer binary (a make tui-bin build) is current too, never downgraded. An rc of
+# the floor's release is older than it (#1747), so the release replaces it.
 have=$("$COCKPIT_TUI_BIN" --version 2>/dev/null); have=${have:+$(norm "$have")}
 if [ -n "$have" ] && { [ "$have" = "$(norm "$TAG")" ] || { [ "$FROM" = default ] &&
-       [ "$(vnum "$have")" -ge "$(vnum "$(norm "$TAG")")" ]; }; }; then
+       semver_ge "$have" "$(norm "$TAG")"; }; }; then
     say "cockpit-tui $have already current"
     exit 0
 fi

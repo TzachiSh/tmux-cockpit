@@ -189,17 +189,23 @@ pub(crate) fn all_digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// Field 22 of `<root>/<pid>/stat`, in clock ticks since boot. The comm in
-/// field 2 may hold spaces and parens, so the fields count from the last `)`.
+/// Field 22 of `<root>/<pid>/stat`, in clock ticks since boot.
 /// `None` without a proc root (macOS) or for a pid that is gone.
 pub fn start_of(root: &Path, pid: &str) -> Option<String> {
     if !all_digits(pid) {
         return None;
     }
     let s = std::fs::read_to_string(root.join(pid).join("stat")).ok()?;
-    let rest = s.rsplit_once(')')?.1;
-    // field 3 is the first after the comm
-    rest.split_whitespace().nth(19).filter(|t| all_digits(t)).map(String::from)
+    stat_field(&s, 19).filter(|t| all_digits(t)).map(String::from)
+}
+
+/// Word `n` of a `/proc/<pid>/stat` line counted from field 3, the first after the comm in
+/// field 2, which may hold spaces and parens, so the count starts at the last `)`: 0 the
+/// state, 1 the parent pid, 5 the terminal's foreground process group, 19 the start time.
+/// The one parse of the line, for [`start_of`], `transcript::ppid` and the layout save's
+/// foreground job (#1691).
+pub(crate) fn stat_field(stat: &str, n: usize) -> Option<&str> {
+    stat.rsplit_once(')')?.1.split_whitespace().nth(n)
 }
 
 /// `pid:start` to its two halves, both non-empty digits.

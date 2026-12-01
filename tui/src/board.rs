@@ -607,7 +607,7 @@ const AGED: u64 = 5 * 60;
 /// its reset, the weekly one with `ahead` when it runs ahead of its pace (#1602), and
 /// `12m ago` last once the reading is [`AGED`] old. Each part says whether it is at its
 /// warning line (#1602).
-fn allow_parts(a: &Allowance) -> Vec<(String, bool)> {
+pub(crate) fn allow_parts(a: &Allowance) -> Vec<(String, bool)> {
     let win =
         |label: &str, w: Option<Window>, mark: &str| w.map(|w| (format!("{label} {}% {}{mark}", 100 - w.used, fmt_dur(w.left)), w.warn));
     let mark = if a.ahead { " ahead" } else { "" };
@@ -906,6 +906,8 @@ pub enum Act {
     NextSess,
     PrevSess,
     Layout,
+    /// `L`: the layout saves, `cockpit-board` running `tm -r` (#1691 task 5)
+    Layouts,
     /// `/`: open the find field (D7)
     Find,
     /// one of [`EXTRAS`], by its key
@@ -1192,6 +1194,15 @@ pub const KEYS: &[Key] = &[
         on: On::Both,
     },
     Key {
+        keys: "L",
+        desc: "the layout saves: restore one, or save now",
+        grp: Grp::View,
+        acts: &[Act::Layouts],
+        hint: "",
+        head: "",
+        on: On::Both,
+    },
+    Key {
         keys: "q esc ^C",
         desc: "close the board; esc clears a kept filter first",
         grp: Grp::View,
@@ -1241,6 +1252,7 @@ pub fn action(k: KeyEvent, list: bool) -> Option<Act> {
         C::Char('f') => Act::Panel,
         C::Char('i') => Act::Info,
         C::Char('v') => Act::Layout,
+        C::Char('L') => Act::Layouts,
         C::Char('?') => Act::Help,
         C::Char('q') | C::Esc => Act::Quit,
         C::Char(c) if extra(c).is_some() => Act::Extra(c),
@@ -3329,8 +3341,9 @@ pub fn parse_state(body: &str) -> Result<Saved, String> {
 }
 
 /// The panel's state-file rules: no symlink, a small regular file, checked
-/// before the open (a FIFO would block it) and again on the open file.
-fn read_small(path: &std::path::Path, max: u64) -> Result<String, String> {
+/// before the open (a FIFO would block it) and again on the open file. A layout save
+/// reads its saves and its /proc files so too (#1691).
+pub(crate) fn read_small(path: &std::path::Path, max: u64) -> Result<String, String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     let small = |m: std::fs::Metadata| m.is_file() && m.len() <= max;
@@ -4642,6 +4655,13 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
             (Act::Review, Some(_)) => {
                 action_line = Some(format!("review {id}"));
+                break;
+            }
+            // The whole layout, not this agent, so a header opens it too. The pane named is the
+            // one the board comes back to: a header's first agent, as `v` takes it.
+            (Act::Layouts, _) => {
+                let back = if list { sel_id(&panes, &nav) } else { id };
+                action_line = Some(format!("layouts {back}"));
                 break;
             }
             (Act::Panel, Some(_)) => {

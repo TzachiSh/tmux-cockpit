@@ -14,7 +14,7 @@ fn panes() -> Vec<data::Pane> {
     }
 }
 
-const USAGE: &str = "cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | sessions [--needs] [--current $N] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | --rows | --json | --version | -h";
+const USAGE: &str = "cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [menu %N <client> | start <name> %N] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> | --rows | --json | --version | -h";
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
@@ -156,6 +156,8 @@ fn main() {
         Some("pane") => std::process::exit(fleet::pane_main(&args[1..])),
         // #1407: how a message names one pane, for the shell's label_ask
         Some("label") => std::process::exit(fleet::label_main(&args[1..])),
+        // #1603: each listed account's newest reading, and how long a closed one stays closed
+        Some("accounts") => std::process::exit(fleet::accounts_main(&args[1..])),
         // file browser (#363)
         Some("files") => std::process::exit(cockpit_tui::files::main(&args[1..])),
         Some("pick") => std::process::exit(cockpit_tui::pick::main(&args[1..])),
@@ -163,6 +165,7 @@ fn main() {
         Some("branch") => std::process::exit(cockpit_tui::branch::main(&args[1..])),
         // sessions view (#245): writes its own action files, like panel
         Some("sessions") => std::process::exit(cockpit_tui::sessions::main(&args[1..])),
+        Some("layouts") => std::process::exit(cockpit_tui::layouts::main(&args[1..])),
         // the markdown viewer (#283): prints `edit <line>` on stdout, as pick prints its key
         Some("view") => std::process::exit(cockpit_tui::mdview::main(&args[1..])),
         Some("basket") => std::process::exit(cockpit_tui::basket::main(&args[1..])),
@@ -170,6 +173,10 @@ fn main() {
         Some("ask-rules") => std::process::exit(cockpit_tui::ask::rules::main(&args[1..])),
         // one agent session's message to another (#1575)
         Some("msg") => std::process::exit(cockpit_tui::msg::main(&args[1..])),
+        // the tmux layout's saves (#1691)
+        Some("layout") => std::process::exit(cockpit_tui::layout::main(&args[1..])),
+        // whether a session runs already, and the command that resumes it (#1691)
+        Some("resume") => std::process::exit(cockpit_tui::resume::main(&args[1..])),
         Some("panel") => {
             panel(&args[1..]);
             None

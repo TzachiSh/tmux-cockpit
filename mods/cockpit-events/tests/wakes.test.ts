@@ -90,6 +90,8 @@ function world($: Engine, on: On, start?: unknown) {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('classic.SessionStart', () => ({}))
+  // The send tool's registration at the session's start (send.js), which these tests leave alone.
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__cockpit-events__${e.name}` } }))
   on('session.receive', (_, e) => {
     const how = answers.shift() ?? 'queue'
     if (how === 'hold') throw new Error('held for the person')

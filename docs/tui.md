@@ -19,7 +19,16 @@ source (Rust ≥ 1.88), and stops with a message when it can do neither.
 - **Not an actor.** The binary renders and decides. It writes one line,
   `<verb> <pane-id>`, to the file named by `$COCKPIT_ACTION`, and the binding
   runs the existing `tmux-jump` / `tmux-review` script. Every action the user
-  takes stays shell (the rule under "Modules" says what the binary writes itself).
+  takes stays shell but a few (the rule under "Modules" names them, and says what the binary
+  writes itself).
+  Of those, `cockpit-tui layout restore` (#1691) makes the sessions,
+  windows and panes of a save, step by step through `data::tmux_write_said`, the one write
+  path, so `COCKPIT_READONLY` blocks it too. A restore's report needs each step's own outcome,
+  which a line for a script to act on cannot carry ([The restore](#the-restore)).
+  The hooks' state it changes only in `cockpit-tui hook`, the Claude Code hooks' verbs: it
+  writes the subagent log, drops each session's list of written files, which
+  `scripts/lib/writes.sh` appends to, and keeps each account's newest reading in `accounts/`
+  (#1603). agent-state and agent-context call the verbs through `hook_run`, never a key (#1621).
 - **Not a replacement for `prefix i` or `prefix f`.** The board reaches them; it
   does not reimplement them.
 
@@ -31,10 +40,10 @@ background: tmux starting, `prefix R`, and tpm's update key `prefix U`, which
 reloads the config after updating. Otherwise run `scripts/tui-fetch` yourself,
 or build it with `make tui`.
 
-Each release lists the PRs merged since the release before it: a job after
-dist's own (`.github/workflows/release-notes.yml`) writes GitHub's generated
-notes above the download table. `.github/release-notes.sh <tag>` does it by
-hand for an older release.
+Each release, an rc too, lists the PRs merged since the final release before
+it: a job after dist's own (`.github/workflows/release-notes.yml`) writes
+GitHub's generated notes above the download table.
+`.github/release-notes.sh <tag>` does it by hand for an older release.
 
 Releases carry a Linux x86_64 asset only. On macOS
 and Linux aarch64, tui-fetch finds no asset for the platform and builds from
@@ -142,6 +151,7 @@ Inside the board, the list (the default layout):
 | `[` `]` `PgUp` `PgDn` | scroll a screenful; the selection only moves to stay on screen |
 | `↵` | jump to the selected pane, close the board; on a header, fold / unfold |
 | `a` `r` `f` `i` `x` `o` | as in the tiles, on an agent; a header does not take them |
+| `L` | as in the tiles; a header takes it too, and the board comes back to its first agent |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -181,10 +191,11 @@ In the tiles (`v`):
 | `i` | info for the selected pane; any key comes back to the board |
 | `a` | answer a `▲` agent, ask any other; the footer says which. Phase 1 jumps on a `▲` and notes it on the rest; phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`); the window's other panes stay. On an ended agent it closes the pane left behind |
-| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, at the pane's cwd (`resume %N`). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
+| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir` (`resume %N`). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
+| `L` | the layout saves (`layouts %N`): `cockpit-board` runs `tm -r` in the board's popup. A save restored ends the board on that save's session; esc, or a refusal, comes back to the board on the same pane. On an empty board it does nothing, as the other keys. A Shift letter, as `G` is: the owner's choice, to pair with the menu's `l` (see [KEYS.md](../KEYS.md)). Under Caps Lock `l` arrives as `L` and opens the picker, and esc comes back |
 | `q` `esc` `^C` | close the board. With `?` open, any key only closes the help; with a `✕` note up, `esc` only dismisses it |
 
 `h`/`l` fold in the list and move a column in the tiles: tree-view convention
@@ -258,6 +269,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_panel_bound` | (state) | the key the last load bound the panel to. Every cockpit key keeps one (`@cockpit_<name>_bound`, `<name>` as in its `@cockpit_<name>_key`), so a reload that turns a key off or moves it gives the old one back to stock |
 | `@cockpit_board_client` | (state) | a pane option: the client that pressed the board or review key there in its popup form, so the board's jump moves that client and not the most recently active one. Read and cleared when the board starts; the window forms pass `-c` instead |
 | `@cockpit_branch_client` | (state) | a pane option: the client that pressed `prefix b` there, so the branch popup's jump to another worktree moves that client and not the most recently active one. Read and cleared when `tmux-branch` starts |
+| `@cockpit_layout_keep` | `50` | how many layout saves `cockpit-tui layout save` keeps (#1691, [Layout saves](#layout-saves-1691)). Read at each save. A value that is not a whole number of 1 or more refuses the save, and the line says why |
 | `@cockpit_giveback` | (state) | `<name>:<key>` words joined by spaces, or one per line each after a newline when a key holds a space or a tab (#1229): old keys, still bound with cockpit's note, that a reload could not give back to stock (tmux's own binding could not be read), retried on the next load |
 
 The popup is `-w 90%`, wider than the 70% the pickers use, because a 70% popup
@@ -274,14 +286,15 @@ Read-only, and owned by bash: `@cockpit_session`, `@cockpit_dir`, `@panestate`,
 `@cockpit_role` (a pane's own name, which `scripts/tmux-rename pane` writes),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that the env
-scrub hid it), `@thm_*`.
+scrub hid it), `@cockpit_resume_dir` (the folder the session started in, which a layout save
+keeps), `@thm_*`.
 
 ## Environment
 
 | variable | does |
 |----------|------|
-| `COCKPIT_ACTION` | file the one action line is written to. Unset sends it to stdout |
-| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on |
+| `COCKPIT_ACTION` | file the one action line is written to. Unset sends it to stdout, except `layout restore`'s, which then goes nowhere |
+| `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037` |
 | `COCKPIT_TEST_TMUX_GUARD` | the test guard on tmux, on in any debug build and wherever this is set to anything but `0` (`.cargo/config.toml` sets it for whatever cargo starts, `cargo run` included). The basket then runs tmux only on a `-L`/`-S` server or a stub. Every other tmux call, through `data::tmux` (the agent list, the theme, the pane reads, `tmux_set`), push's `wait-for` and the board's tile previews, runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing folder, as cargo's runner starts a test binary, and reads anything else as tmux giving no value (#1089): a test binary started by hand reads nothing of the caller's server, in whatever test. `COCKPIT_TEST_TMUX_GUARD=0 cargo run` lifts it from inside tmux. The board's footer says so once per run, until a key. A release build run outside cargo, as the plugin runs it, has it off |
 | `COCKPIT_LOG` | append target. The binding sets it to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute) |
 | `COCKPIT_PROC_DIR` | the proc root the pane-tree walk reads (default `/proc`); a test seam. A root without `self/task` or without `children` files sends the lookup to `ps` |
@@ -322,9 +335,10 @@ prompt, envelope, model route, `claude -p` call and reply parser. It prints, per
 case and in total, whether the panel asked when a case needs a question, asked
 when it did not, and carried the facts a case requires, plus the latency. It
 calls `claude` once per case, so it is run by hand and never from `make test`;
-`--check` only validates the cases, and `cargo test` runs that check too. To
-compare a prompt edit, put it in the override file above and run again: the
-rig reads the overrides, and its unit tests under `cargo test` do not (#1088). The
+`--check` only validates the cases and finds each `explore:` folder (#1676), and
+`cargo test` runs those checks too. To compare a prompt edit, put it in the
+override file above and run again: the rig reads the overrides, and its unit
+tests under `cargo test` do not (#1088). The
 summary prints a hash of the system prompt it sent, and a pass count per case
 over the runs (3 by default: one run is not enough to judge a change). It also
 prints asking as FPR (asked on a write case) and FNR (no question on an ask
@@ -416,7 +430,8 @@ A case needs `kind`, `window`, `expect` and a `--- request` section. The keys:
   effort either way, #1647, #1666). An Explain case's is under
   `tui/evals/explain/fixtures/`, which has the held-out files' readers since a
   fixture gives its case away, and its files are copied into the case's staged
-  repo (#1646).
+  repo (#1646). `--check` refuses a case whose folder is missing or is not a
+  folder, naming only the case's line, and stages nothing (#1676).
 - Write only. `out` is the output type the Compose box is set to, one of `auto`
   (the default), `prompt`, `steps`, `command`, `text`, `format` and `hint`.
   `out_is` is the type a reply that is not a question has to be, one of those
@@ -491,10 +506,29 @@ digits is a listed commit's when that commit's sha starts with it, a longer one
 when it starts with that sha, and a `#N` is a listed PR's or issue's alike. A sha
 the list lacks counts as ungrounded even when the screen shows it. A held-out row
 keeps `grounding`, and the summary's `grounding` line gives each value's share of
-those answers. It is a measure too. `--check` adds `; N explain` to
-its count line when there is one. `--judge` and `--router-prompt` refuse a run
-with an Explain case before any call: the judge's rubric grades write replies,
-and the router text replaces the write prompt. The Explain cases are in two
+those answers. It is a measure too. An Explain answer's row also names the W8
+template's sections it holds (#935), in reply order, in `sections_found`:
+- `lead` is the lines before the first section, a fence's opening and closing
+  lines left out: at most 2 of them when a section follows, any number in a
+  plain answer.
+- `status`, `changes` and `options` start at a line that begins with
+  `Status:`, `What changed:` or `Options:`, outside any fence. `#` or `*` marks
+  may come before the heading and text after its colon.
+- `flow` is a fence the flow rule draws, tagged `mermaid`.
+- `prompt` is a `<prompt>` that came back. The panel shows it apart wherever it
+  was written, so it counts as last.
+
+`sections_in_order` says whether they come in that order, each once.
+`options_shape` says whether the Options block has 2 or 3 `- ` lines, then a
+`Pick:` line, then a `Switch if:` line; it is null with no Options block. A
+held-out row keeps all three. The summary's `sections` line gives each
+section's share of the Explain answers, the share in order and the share of
+Options blocks of that shape, then how many answers and asking replies there
+were. It is a measure too. `--check` adds `; N explain` to its count line when
+the run has Explain cases. `--router-prompt` refuses a run with an Explain
+case before any call: the router text replaces the write prompt. `--judge`
+takes one, and sends its Explain answers to the due judge below. The Explain
+cases are in two
 files, all of them held out: `tui/evals/explain/holdout-blind.txt`, and
 `tui/evals/explain-changes/holdout-blind.txt` (#1638), where every case gives a
 `--- changes` section, so the `grounding` measure has answers to read. The
@@ -713,6 +747,63 @@ leaves `judge` null and is counted as an error, and a run whose every judge call
 failed exits with 1. Each call is capped with `--max-budget-usd 0.05`. With
 `--judge` the `--out` rows are written once the judge is done, so a sweep killed
 before then writes none.
+
+**The due judge** (#935 W8). With `--judge`, an Explain answer goes to its own
+question instead of the rubric: which of the W8 template's sections the
+situation calls for. It reads the panel call's user prompt as it was sent and the
+answer's lead lines only, so the sections the answer chose cannot steer it. It is
+asked about `status`, `flow`, `changes`, `options` and `prompt` on every answer.
+With no `--- changes` list, or an empty one, it is still asked about `changes`:
+that section's template line asks for the list's items, so its own rule says it
+is not due. The lead is due on every answer. Each section's rule is its own
+numbered line of the template in `tui/prompts/explain.txt`, found by how the line
+starts (its heading in quotes, `The flow` or `The <prompt>`), so the judge keeps
+no copy of it. It reads that file as the panel does, so an override in
+`$XDG_CONFIG_HOME/tmux-cockpit/prompts/explain.txt` is the template it reads. A
+template without one of those lines, or with one twice, is an error. The judge
+answers one `name: YES|NO` line per asked section; a missing, repeated or unknown
+name, another value or any other line gives no verdict. An asking reply is not
+judged. The row gains
+`sections_due` (`{name: bool}`, null with no verdict), `sections_due_model`,
+`sections_due_cost_usd` and `sections_due_hash` (the hash of the question with
+its template lines and of the call's fixed prompt frame, its user prompt with
+empty fields, so a reworded line or frame changes it); a held-out row keeps all
+four. The run then prints, per section, how many answers it was due on, the
+share that held it then and the share that held it when it was not, then
+`sections right`, the share of answers whose sections all match what was due, in
+the template's order. Calls with no verdict are counted on a `sections errors`
+line, and each distinct reason follows once on a `sections error` line with how
+many calls it stopped. No reason quotes the answer or the case. When an answer
+names a section the call was not asked about, the reason names that section. A
+section's own heading written for its name, such as `What changed` for
+`changes`, reads as `changes: its heading, not its name`, and any other name as
+`a name that is not a section`. Those calls are in no rate. The cost joins the
+run's judge ledger row, and a run whose every judge call, rubric, due or
+quality, gave no verdict exits with 1. It is a measure: `pass` stays the keyword
+checks'.
+
+**The quality judge** (#935 W8). With `--judge`, each Explain answer also goes to
+a second question: for each section it holds, whether that section holds what
+its template line asks, `ok` or `weak`. It reads the panel call's user prompt
+and each section's own text, the `<prompt>` from where the panel shows it, and
+is asked about the lead, `status`, `changes`, `options` and `prompt` the answer
+holds. The flow is not judged: its rules are shape rules (steps, parties, widths,
+status lines) that code checks exactly, so a judge could only restate them. Each
+section's rule is its numbered line of the template, read as the due judge reads
+it, and the `prompt`'s also takes its form line: the one line of the template's
+rules, before `<examples>`, that starts with `<prompt>`. A template without that
+line, or with it twice, is an error. The judge answers one `name: OK|WEAK` line
+per asked section, read as strictly as the due judge's answer. An asking reply
+is not judged. The row gains `sections_quality` (`{name: "ok"|"weak"}`, null
+with no verdict), `sections_quality_model`, `sections_quality_cost_usd` and
+`sections_quality_hash`, hashed as the due judge's is, over its question and its
+frame; a held-out row keeps all four. The run then prints, per
+judged section, the share of the answers holding it whose section was ok, then
+`quality all ok`, the share of answers whose every judged section was ok, then
+`quality errors` and one `quality error` line per distinct reason, and the cost,
+which joins the judge ledger row. A run whose due calls gave verdicts exits 0
+even when every quality call failed. It is a measure.
+
 `--calibrate FILE.jsonl` runs the judge on owner-labelled replies
 (`tui/evals/panel/owner-labels.jsonl`: one row a reply, with `verdict` pass or
 fail) and prints TPR (judge pass when the owner passed), TNR (judge fail when
@@ -803,44 +894,125 @@ practice-rooms 16/20 and 20/20, and the tool-lending prompts failed 20/20 and
 judge.
 
 **The overlap check** (#710). A prompt line that paraphrases a held-out case
-leaks it: #702's example line "use the test database, not the live one" did,
-and its case was demoted. N-gram checks miss a paraphrase, so `--overlap` asks
-a judge model instead, haiku unless `--judge-model` says otherwise. It is
-opt-in and never part of the default run. The changed lines are the ones
-`git diff BASE -- tui/prompts` adds, the working tree against `--base`
-(`HEAD` by default), or with `--from OLD --to NEW` the lines of `NEW` that `OLD`
-lacks, which covers the override file; `--base` beside `--from` is refused. Each
-changed line goes to the judge with each `holdout: yes` case's request, from
-`tui/evals/panel/holdout-blind.txt` (`--only` narrows the cases). The cases
-file gives none, since a loud file refuses a held-out case (#861). An
-`explain.txt` edit is checked against the held-out Explain cases with
-`--overlap --cases evals/explain/holdout-blind.txt` and again with `--overlap
---cases evals/explain-changes/holdout-blind.txt`, since the check takes its
-cases as a run does, one file at a time. The judge
-answers yes when the line paraphrases the request's specific scenario and no
-when it only shares its topic. The judge sees the request only: a line that
-mirrors a held-out case's screen, repo, refs or earlier rounds (an error line,
-a path) is not judged. A flagged pair prints
-`FLAG<TAB>case id<TAB>line`; the case's text is never printed or logged, so
-whoever edits the prompt stays blind. Then an `overlap` record gives `flagged`,
-`pairs`, `lines`, `cases`, `cached`, `failed`, `usd`, `model` and `question`
-(the question's hash) as tab-separated `key=value` fields. The run exits 1 when
-a pair is flagged, or unchecked because its call failed (a `claude` that cannot
-start included), so a pre-commit step can gate on it; 2 when it cannot read its
-inputs (the cases, the files, the diff), and when there are changed lines but
-no held-out case to check them against, as after a typo in `--only`. A failed
-call's reason never carries the judge's answer, which may quote the request.
+leaks it: #702's example line "use the test database, not the live one" did, and
+its case was demoted. N-gram checks miss a paraphrase, so `--overlap` asks a
+judge model instead, sonnet unless `--judge-model` names another (the reply
+judges keep haiku). It is opt-in and never part of the default run. The
+changed lines are the ones `git diff BASE -- tui/prompts` adds, the working
+tree against `--base` (`HEAD` by default), or with `--from OLD --to NEW` the
+lines of `NEW` that `OLD` lacks, which covers the override file; `--base`
+beside `--from` is refused. Each changed line goes to the judge with each
+`holdout: yes` case, from `tui/evals/panel/holdout-blind.txt` (`--only`
+narrows the cases). The cases file gives none, since a loud file refuses a
+held-out case (#861). An `explain.txt` edit is checked against the held-out
+Explain cases with `--overlap --cases evals/explain/holdout-blind.txt` and
+again with `--overlap --cases evals/explain-changes/holdout-blind.txt`,
+since the check takes its cases as a run does, one file at a time. The
+judge reads every text section the case gives the panel, each in its own
+tag: `screen`, `repo`, `conversation`, `refs`, `agent` (its doing and asked
+lines), `changes` and `request`. The window key, the grading keys and the
+agent's state and model describe no scenario and stay out. The case is the
+judge's system prompt, after the question, and the line goes on stdin. The
+system prompt goes in a memfd of the case's own, which only that call's claude
+inherits and reads as `/dev/fd/N`, so a case's text never touches disk, not even
+when the run is killed. A case's calls run one after another, `--jobs` cases at
+a time: a prompt cache entry serves only once the answer that wrote it has
+begun, so each call after a case's first reads the case from the cache. It
+answers yes when the line restates the case's concrete situation (the same
+error, command, file, value or choice, in other names or words too), and no when
+the line describes another situation of the same kind, shares only the topic, or
+shares only the form of the question. It answers through `--json-schema`, whose
+one field takes `yes` or `no`, and the verdict is read from the result's
+`structured_output` alone, never from the reply's text; a call that gives no
+such answer leaves its pair unchecked. The `@purpose` judge answers through the
+same schema. A flagged pair prints `FLAG<TAB>case id<TAB>line`; the
+case's text is never printed or logged, so whoever edits the prompt stays blind.
+Then an `overlap` record gives `copied` (the copied-span check's count, below),
+`flagged`, `pairs`, `lines`, `cases`, `cached`, `failed`, `usd`, `model` and
+`question` (the hash of the question, the frames around the case in the system
+prompt and around the line on stdin, and the schema) as tab-separated
+`key=value` fields. The run exits 1 when a pair is copied or flagged, or
+unchecked because its call failed (a `claude` that cannot start included), so a
+pre-commit step can gate on it; 2 when it cannot read its inputs (the cases, the
+files, the diff, the prompt files), and when there are changed lines but no
+held-out case to check them against, as after a typo in `--only`. A failed
+call's reason never carries the judge's answer, which may quote the case.
 Verdicts are cached in `overlap-cache.tsv` next to the ledger, keyed by the
-hashes of the line, the request and the question and by the model, so a rerun
-calls only for new pairs and a reworded question asks again; the cache holds no
-text. A run that made calls appends an `overlap` row to the ledger. Each call
-is hermetic and capped like the judge's. The question was worded twice, on that
-one leak against the demoted case's request. A first wording, which also
-answered no for a line fitting the request no better than many others, never
-flagged it in 3 calls. The shipped wording flagged it 3 of 3, flagged a line on
-the same topic 0 of 3 and a neutral line 0 of 1; the 10 haiku calls cost
-$0.0025. The leak is the only known positive and the question was tuned on it,
-so these counts are in-sample: no miss rate or false-flag rate is measured yet.
+hashes of the line, the case's text and the question with its two frames and
+schema and by the model, so a rerun calls only for new pairs, and a reworded
+question, a new frame around the case or the line, a new schema or a change to
+any section asks again; the cache holds no text. A run that made calls appends
+an `overlap` row to the ledger.
+Each call is hermetic and capped like the judge's. The first question saw the
+request alone and was tuned on the #702 leak, the only known positive. On
+Explain cases, whose request is a bare question, it flagged 32 of 738 pairs for
+18 control lines whose made-up scenarios match no held-out case, against 16 of
+the 29 Explain cases and 4 of the 12 explain-changes cases, and it could not
+judge a line that copies a case's screen (#935). The judge that reads the whole
+case was measured on haiku against it, on the same pairs (#1775). The 18 control
+lines drew 0 flags in 738 pairs in each of two runs, with no verdict changing
+between them, and 0 in 810 pairs against the panel's held-out cases, as the
+first judge also had there. Six made-up held-out cases each got one line that
+mirrors it and one about another situation of the same kind: the judge flagged 2
+and then 3 of the 6 mirrors and none of the 66 other pairs, where the first
+judge flagged 2 mirrors and 6 other pairs. The #702 leak line, judged against a
+held-out copy of its case, was flagged in 1 of 2 runs (the first judge: 1 of 1),
+and a line on the same topic in neither. Mirrors written as the prompt's example
+lines, screen text inside the example's tags, were flagged in 1 of 6 calls, and
+mirrors written as plain sentences in 4 of 6. Each of the 4 control runs against
+the Explain files left 1 pair unchecked, a reply whose first word was neither
+yes nor no, which the schema answer replaced. On the same synthetic and leak
+pairs, sonnet flagged all 6 mirrors, the 3 written as example lines included,
+and none of the 66 other pairs in each of two runs, the leak line in both runs
+and the same-topic line in neither, with no pair unchecked. With the case still
+on stdin, it cost $0.0017 to $0.0057 a pair, against haiku's $0.0001 to $0.0003,
+so the overlap judge runs on sonnet (#935).
+
+With the schema answer and the case in a memfd system prompt (#1784, #1792), the
+sonnet judge was measured again. The 18 control lines drew 0 flags in 522 pairs
+against the Explain cases, 0 in 216 against the explain-changes cases and 2 in
+810 against the panel's held-out cases (exact 95% interval 0.03% to 0.89%), both
+on control line 15. That is 2 of 1548 pairs in all (0.02% to 0.47%), with no
+pair unchecked. The bar set before the run, at most 1 flag in the panel's 810
+pairs, is missed. An independent reader graded both flagged pairs as topic-only,
+sharing no specific with the case, so both are false positives. The calls cost
+$0.0043 to $0.0045 a pair on the held-out cases, $0.0044 on average, so a
+re-judge of 2050 pairs costs about $9. The 6 made-up mirrors were flagged 6 of 6
+in each of three more runs, with none of the 66 other pairs flagged. A blind
+set, written by a lane that never saw the judge's question (#1799), drew 24 of
+24 flags on lines written to prime a model for their own case (85.8% to 100%), 0
+of 24 on hard negatives against their own case (0% to 14.2%) and 0 of 528
+against the other cases (0% to 0.7%)
+(https://github.com/TzachiSh/tmux-cockpit/issues/1799#issuecomment-7293871948).
+The #702 leak line, one short generic rule, is the exception: across three
+judging paths it was flagged in 1 of 5, 0 of 5 and 0 of 5 runs, against 2 of 2
+in the first sonnet probe. The judge catches that paraphrase about 1 time in 5
+or less, so a run with no flag does not prove that no line leaks.
+
+**The copied-span check** (#1798). Beside the judge, and with no model call,
+`--overlap` checks each changed line against each held-out case for a copied
+span of the case's text, in the same sections the judge reads. A copy prints
+`COPY<TAB>case id<TAB>line`, never the case's text, and fails the run. The check
+filters nothing: every pair still goes to the judge. A token is a run of letters
+and digits, lowercased, and each line is read on its own, so a run never crosses
+a line break. A line copies a case when the two share a run of 8 tokens in the
+same order, or 3 tokens in any order, that the known text lacks. The known text
+is what whoever edits the prompt may see: the files git tracks in `tui/prompts`,
+the ones the diff reads, but the changed lines, which the working tree holds on
+a `--base` run, and the sections of the tune cases the run loads, before
+`--only` narrows the cases. An untracked or ignored file there, an editor's swap
+file say, is none of it. So it catches a copied error message, command, screen
+line or path of 8 tokens or more, and 3 words that only the held-out cases hold.
+It misses a paraphrase (#710), and a short path or value on its own:
+`zoo/penguins.toml` is 3 tokens, 2 of them in no prompt file. The two numbers
+come from the calibration's 18 control lines and the prompt files, before any
+held-out run. Two control lines hold a run of 6 generic tokens that no prompt
+file holds and a case may hold word for word ("user why won't it work", "with 1
+addition and 1 removal"), so the run is at least 7 tokens, and 8 keeps a token
+of margin. The control lines' words that no prompt file holds include generic
+pairs ({complaining, string}, {saved, blue}), so 2 tokens could flag by chance.
+An Explain run takes its cases with `--cases` and loads no tune case, so there
+the prompt files alone are the known text, and that is where such pairs count.
 
 **The panel's cache.** `claude -p` reads its system prompt from a file, so each
 distinct prompt is written once to
@@ -2363,9 +2535,9 @@ panel with the reason in a warn note.
 - #301: `data::Pane` gains `ended: bool`, appended last: `@panestate` is set
   but no process in the pane is an agent (`agentish` on the command and the
   process tree, the test the fleet read already made). It is never set while
-  `@cockpit_agents_glob` is empty, as a live `claude` cannot be told from a
-  shell then. `data::ended(raw, live, glob_known)` is new. Nothing is written
-  to tmux for it; `--json` and `--rows` do not carry it.
+  `@cockpit_agents_glob` is empty or unread, as a live `claude` cannot be told
+  from a shell then. `data::ended(raw, live, glob_known)` is new. Nothing is
+  written to tmux for it; `--json` and `--rows` do not carry it.
 - An ended row draws dimmed (name and text in the dim role plus `DIM`, off the
   selection band), `◌` (ascii `~`) for its glyph and `ended` for its text, never
   `▲`. It is out of "needs you", the hot band, a fold's kept rows, `u`, the
@@ -2375,7 +2547,10 @@ panel with the reason in a warn note.
   view believes `@panestate` only on a pane whose command is an agent.
 - The fleet read evaluates `agentish` for every row now, not only for rows
   with no `@panestate`, so the first fetch on a thread also reads
-  `@cockpit_agents_glob` (one `show-option`, once per thread).
+  `@cockpit_agents_glob` (one `show-option`, once per thread once tmux answers
+  it). A read that fails keeps nothing: the log says so once, and the next row
+  or fetch reads again. A row reads the list once, and while it is unread the
+  row keeps no tree verdict and is not ended.
 - A pane with `@panestate` whose command is no agent is looked up in the
   process tree, which is one `ps -axww` for the fetch. Every ended row is such a
   pane, so the verdict is kept per (pane id, `#{pane_pid}`, command) for
@@ -2400,19 +2575,21 @@ panel with the reason in a warn note.
   `Extra` gains `offered` and `not_here`; `board::hints_on` lists the extras
   one agent is offered, and `board::hints` is it on a live agent.
 - `scripts/cockpit-board` gains `resume)`: it splits the target's window with
-  `exec claude --resume '<id>'` (quoted with `shq`; `exec` so a default shell
-  that forks, such as dash, does not stay the pane's process, #895) at the target's
-  `#{pane_current_path}`, never `@cockpit_dir`: Claude Code never moves its
-  process's cwd (#312), so the pane's cwd is the project the session started
-  in, where `--resume` looks it up. The directory goes through `fesc`, as `-c`
+  `exec claude --resume '<id>'`, which `cockpit-tui resume command` prints since #1691
+  (`exec` so a default shell that forks, such as dash, does not stay the pane's
+  process, #895), in the target's `@cockpit_resume_dir`, the folder its session
+  started in (#1691, [Resume rules](#resume-rules-1691)).
+  The directory goes through `fesc`, as `-c`
   expands formats; then the new pane is selected and the board ends. It
   refuses with a `✕` note a pane that is gone, an id that is not
-  a lowercase UUID, an id the pane no longer holds, or no directory; and a
+  a lowercase UUID, an id the pane no longer holds, a pane with no
+  `@cockpit_resume_dir` (`✕ cockpit: not resumed: <label> has no folder its session
+  started in`), or a start folder that is gone; and a
   second copy, `✕ cockpit: <first 8 of the id> is already running in <label>`, when
   any pane, the target included, holds the id and runs an agent (its command
   in `@cockpit_agents_glob`, or version-shaped), with or without `@panestate`
-  (SessionStart and idle clear it), read with one `list-panes -a` at the key
-  so a stale board cannot skip it. An ended
+  (SessionStart and idle clear it), read by `cockpit-tui resume running` at the key
+  so a stale board cannot skip it ([Resume rules](#resume-rules-1691)). An ended
   pane holding it does not block. The wrapper reads the command only, not the
   process tree the board reads: a live agent under a foreground editor is not
   seen there.
@@ -2564,15 +2741,82 @@ panel with the reason in a warn note.
   usage line, as `git-flags` and `diffstat` are not.
 - `cockpit-tui hook --abi` prints the hook ABI, one number, and exits 0. `HOOK_ABI` in
   `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two.
-- `cockpit-tui hook --abi <N> <verb> [args]` is the call the thin entries in `scripts/` make
-  once a verb moves here (epic #1618). Its exits are 0, 1 or 3, never 2: Claude Code reads a
+- `cockpit-tui hook --abi <N> <verb>` is the call the thin entry in `scripts/` makes for each
+  verb that moved here (epic #1618). Its exits are 0, 1 or 3, never 2: Claude Code reads a
   hook's exit 2 as a block (https://code.claude.com/docs/en/hooks). Nothing goes to stdout but
-  `--abi`'s number. No verb has moved yet, so every such call exits 3, and so does another N.
+  `--abi`'s number. Another N, or a verb the binary does not have, exits 3.
 - The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
   `TUI_STALE_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
   ABI. A binary on a higher ABI, built from a newer tree, gets the same hint although it is not
   older. `make tui` from this tree fixes each case.
 - `--json` and `--rows` are unchanged.
+
+### Contract changes for the subagent hooks (#1621, for #61)
+
+- The hook ABI is 2. `cockpit-tui hook --abi 2 <verb>` runs one of agent-state's six subagent
+  verbs, `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile`,
+  on the hook's payload, and writes the subagent log and its `.live` file
+  (docs/states-and-hooks.md, "Subagent event log"). None takes an argument. Each exits 0
+  whatever the payload, and prints nothing.
+- `sub-end` also drops the session's list of written files, `writes/<session_id>` (#1658,
+  docs/review.md), and every list nobody has written in 7 days. `scripts/lib/writes.sh` keeps
+  the list's record and its reader.
+- The payload is stdin's first line, 256 KB at most, as much of it as arrives within 2 s. It is
+  read as JSON, member by member, so the members before a cut are read.
+- `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
+  `Row` and `Set`.
+- `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
+  stdout and stderr and returns 0. Any other exit is shown once on the hook's client, with
+  `TUI_STALE_MSG`.
+- `--json` and `--rows` are unchanged.
+
+### Contract changes for each account's reading (#1603, for #61)
+
+- The hook ABI is 3, from 2. `cockpit-tui hook --abi 3 acct-note` reads one line on stdin,
+  `<pane> <reading>`: a pane id and the reading `scripts/agent-context` wrote to that pane's
+  `@panestate_rl`. It keeps the reading whole, and a newline, in `accounts/<name>` under the
+  state folder's `tmux-cockpit/`, for the account the board names for that pane (#1601). A pane
+  id not `%<n>`, a reading the board would not draw, or a pane with no listed account, the
+  scrub's `?` included, keeps nothing. Nor does a reading that gives a window a lower share than
+  the kept one under the same reset: it is an older one, from a pane whose last answer came
+  before. Nor does any reading while the kept file cannot be read: `accounts` says so. It exits 0
+  and prints nothing, as the `sub-*` verbs do.
+- `scripts/agent-context` runs it through `hook_run` when the reading it writes differs from
+  the one it found: its stamp moves once a minute, and its figures when a share or a reset does.
+  Its one tmux call prints the reading it found first.
+- `cockpit-tui accounts` prints one line per account in `@cockpit_accounts`, in its order: the
+  name, padded to the longest, then `closed 2h10m` while the account is closed, then its reading
+  as a tile draws it. An account with no reading says `no reading`, and one whose windows have
+  all reset since says `reset since its reading`. A file it cannot read, or whose text is not a
+  reading, says so on its line, with the text. It exits 1, the reason on stderr, when the option
+  lists no account, is refused or cannot be read, or when there is no state folder, and 2 for an
+  argument.
+- `@cockpit_accounts` that tmux cannot read is logged as such, where it read as unset before.
+- An account is closed while a window of its newest reading reads 100% and that window's reset,
+  plus 60 s (`data::accounts::GRACE`), is still ahead. The shim rounds a share up, so a window
+  99.01% used reads 100%.
+- `--json` and `--rows` are unchanged.
+
+### Contract changes for the accounts menu (#1724, for #61)
+
+- `cockpit-tui accounts menu %N <client>` shows `accounts`'s lines as a `display-menu` on
+  `<client>`, over pane `%N`, each after a space (tmux draws an item that starts with `-` dim
+  and runs nothing for it), keyed `1` to `9`. Each row runs `accounts start <name> %N` through
+  `run-shell -b -E`, so a start that fails shows its reason as well as its exit status. The
+  binary's path comes from `@cockpit_tui_cmd`, which the plugin sets at load. tmux shows the
+  menu and answers at once.
+- `cockpit-tui accounts start <name> %N` opens a window after `%N`'s window, in the folder `%N`
+  works in by the board's rule (`data::pane_work`, the panel's too), running `claude`, or
+  `COCKPIT_CLAUDE` when set, through `env`: with `CLAUDE_CONFIG_DIR` set to the account's dir,
+  or unset for the account whose dir is Claude Code's default `~/.claude`.
+- Both exit 1, the reason on stderr, when the account list cannot be had, when the name is not
+  listed, the pane is not there, `COCKPIT_CLAUDE` holds `=`, which `env` would read as a
+  setting, or starts with `-`, which `env -u` and a script's interpreter would read as an option,
+  or when tmux refuses the menu or the window, and 2 for arguments that are not one of the three
+  forms. `accounts` with an argument now says the usage instead of "takes no argument".
+- The plugin's `prefix y` runs `accounts menu` with `run-shell -b -E`, so the binary's stderr
+  and any exit but 0 reach the user, and an exit 2 also shows the stale message, from
+  `@cockpit_tui_stale`.
 
 ### Contract changes for pane names (#1408, for #61)
 
@@ -2645,6 +2889,9 @@ is the rows and stdout is the answer.
 | 1 | `esc` or ctrl-c, or no rows; stdout is empty |
 | 2 | a bad argument, an unreadable `--preview` file, no terminal, or a stdout that cannot be written |
 | 10 | `alt-c` on a row, only with `--copy`; its key is on stdout |
+
+A screen built on `pick` whose letters are commands sets `Pick.filter` off: its prompt row then
+shows the prompt with no cursor, and letters, ⌫ and ^U type nothing (the saves picker, `s` saves).
 
 `--copy` (open-at-line, #228) adds `alt-c` and its footer hint; without it `alt-c`
 does nothing. A `cockpit-tui` that predates the flag exits 2 with `pick: unknown
@@ -3209,22 +3456,31 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. No verb has moved here yet |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
 | `files` | the `cockpit-tui files <dir>` browser (#363) on `pick`'s list and screen: one folder, folders first, `↵` in or view, `alt-e` edit, `←` up, `.` hidden, `alt-i` ignored, `alt-c` copy, `alt-a` add; prints `view <path>`, `open <path>`, `copy <path>` or `add <path>` |
 | `sessions` | the `cockpit-tui sessions` view (#245) on `pick`'s screen; `data::sessions` the one `list-panes -a` read, the order and the freeze |
+| `layouts` | the `cockpit-tui layouts` saves picker (#1691 task 5) on `pick`'s screen, with no filter: `layout::listed`, `layout::plan_text` and `layout::last_report` give it the saves, each one's plan and the last report ([The saves picker](#the-saves-picker)) |
 | `panel` | the type-panel port: capture, redaction, prompt envelope, the `claude -p` request, reply parsing; `panel::action` the action, text, cmd and state files |
 | `highlight` | the code lexer (#282) and `split`, the one fence rule the panel's view and its reply parsing share (#283) |
-| `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020); unwired, nothing calls it |
+| `store` | the `Store` trait (`get`, `put_if_revision`, `watch`), `Key`, `Revision` and `LocalStore`, one 0600 file per key under XDG state (#1020), unwired, nothing calls it; and the file rules others call: `xdg_dir`, the XDG base folders, and `state_root`, the plugin's state folder; `replace_file` and `create_file`; the private-folder rule, `own_dir` and `present_dir`, with `euid` and `shown`; and `hold`, a bounded `flock` (#1691) |
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
+| `layout` | `cockpit-tui layout save`, `layout list` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
+| `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
-the binary prints `<verb> <target>` and a wrapper runs it. The binary still writes its
+the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux
+themselves, through the one write path (`data::tmux_write`, or `tmux_write_said` for tmux's
+words): `cockpit-tui branch` goes to a worktree's pane or opens a window there (#303),
+`cockpit-tui accounts menu` shows the accounts menu and `accounts start` opens a window running
+claude under an account (#1724), and `cockpit-tui layout restore` makes a save's
+sessions, windows and panes (#1691), as its report needs each step's outcome
+([The restore](#the-restore)). The binary still writes its
 own state: 0600 files (the board's state, agents.json, the accepted copy of the ask
-rules, #1508, the message store, #1575) and its own tmux options (`@cockpit_board_wake`
+rules, #1508, the message store, #1575, the layout saves, #1691) and its own tmux options (`@cockpit_board_wake`
 in `push.rs`, a pane's basket in `basket.rs`).
 
 ### Push wakeups
@@ -3901,7 +4157,7 @@ against `^[$][0-9]+$` by the caller, never a name) or `-`:
 | line | side files | caller does |
 |------|-----------|-------------|
 | `switch $N` | none | `switch-client` / `attach-session` |
-| `new-session -` | `.text`: the new name, already cleaned | create it in the active pane's directory, then switch |
+| `new-session -` | `.text`: the new name, already cleaned | create it in the pane's work folder, then switch |
 | `kill-session $N` | `.expect`: the name that was shown | kill `$N` if its live name is still `.expect` |
 | `rename-session $N` | `.text`: the new name; `.expect`: the old name | rename `$N` if its live name is still `.expect` |
 
@@ -3922,6 +4178,300 @@ called 'x', not 'y'; nothing changed`), or is the one `tm` runs in. A kill or a
 rename that goes through puts the picker back, in the same popup. `@cockpit_glyphs
 ascii` reaches the picker as `COCKPIT_GLYPHS=ascii`; `nerd` draws the default
 there, its one glyph of its own being the board's subagent badge.
+
+## Layout saves (#1691)
+
+`cockpit-tui layout save` writes the tmux layout to
+`$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-manual.json`, else under `~/.local/state`: 0600 in
+a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
+so names sort by time, and its trigger, `manual`; the saves on events and on a timer come
+with the epic's task 6. `cockpit-tui layout list` prints one line per save, newest first: its
+name, trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
+of that save (a name `layout list` prints, or `latest`) would do on the live server; it changes
+nothing; `cockpit-tui layout restore <save>` carries it out. Epic #1691 adds `tm` and the menus
+on top.
+
+- **What a save keeps.** Each session's windows in tmux's order, with their name, whether
+  tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
+  `rename-window` or `new-window -n`, with `automatic-rename` off, or when a program set the
+  name with `\ek...\e\\` while `allow-rename` is on) and `#{window_layout}`, and each
+  pane's index, folder, `@cockpit_role` (cleaned as the board shows it) and what it runs,
+  by the panel's window kind (`panel::capture::window_kind`):
+  - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
+    session id, else `null`, and its account as `config`: the config dir the hooks saw in
+    `@cockpit_cfg`, `""` for Claude Code's default dir, and `null` when the hooks recorded
+    none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`,
+    as they do for a dir with a control character (docs/states-and-hooks.md). An unknown
+    account is never saved as the default. Its `run` is
+    `{"claude": {"session", "config", "dir"}}`. `dir` is
+    `@cockpit_resume_dir`, the folder the session started in, which `agent-state session`
+    writes with a new id, and `null` when the pane has none: a restore resumes the session
+    there, not in the pane's folder, which follows the shell and Claude's own `cd`.
+  - ssh, with the argv of the job in the pane's foreground, read from /proc (`null` where there
+    is no /proc). Of the panel's ssh-like commands (`panel::capture::SSH_LIKE`) ssh alone: the
+    epic restores ssh panes by their argv and leaves other programs out, and mosh's
+    `mosh-client` takes its key from `MOSH_KEY`, not its argv;
+  - anything else `null`, a shell to a restore.
+
+  No pane contents and no environment. Cockpit's own popups are left out (#1248).
+- **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
+  `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
+  newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
+  saved as `null`, never as the spaced copy. Its field 27 is `#{automatic-rename}`, which
+  tmux prints as `1` or `0`; a row with anything else there is left out. Field 28 is
+  `@cockpit_resume_dir`, its newlines, tabs and `\037`s turned into spaces as in field 22.
+  A read of the agent list (`@cockpit_agents_glob`) that fails refuses the save: without it
+  a claude with no `@panestate` would be saved as a shell. A row that does not parse is left
+  out, and the line says how many panes were: a `\n` or `\037` that tmux printed raw, as
+  `#{pane_current_command}` can for a process whose argv0 holds one, splits or shifts its
+  fields.
+- **No twin saves.** A save identical to the newest is not written: the line says `same as
+  <name>`. A newest save that cannot be read is named in the line, and the new one written.
+- **One save at a time.** A save holds an exclusive `flock` on the folder while it reads tmux
+  and the newest save, writes and prunes, so of two saves at once the later reads the newer
+  layout; the list holds a shared one. Each waits up to 2 s for another save
+  (`store::hold`), then gives up and says so.
+- **What is kept.** `@cockpit_layout_keep` saves, 50 when unset; older ones are removed,
+  except the newest save made before the server started (`#{start_time}`). After a crash the
+  saves of a half-restored server never push out the last one of the server that crashed.
+  `cockpit-tui layout pinned` prints that save's `layout list` line, or nothing when every
+  save is from the server's start on. On a load with no client on a session, `cockpit.tmux`
+  names it to the first client ([docs/tm.md](tm.md#layout-saves)).
+- **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
+  tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
+- **One schema.** A save holds `schema_version` 3 (1 had no `auto_name`, 2 no `dir` in a
+  Claude pane's `run`). A save of another schema cannot be read: `layout list` says so on its
+  line, and a save does not take it for the newest one's twin.
+- **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
+  no state folder, a folder that is no private one, a folder another layout command (a save,
+  a list, a plan or a restore) held past the wait,
+  a bad `@cockpit_layout_keep`, a clock before 1970, a save name taken, or an old save that
+  cannot be removed, where the line says the new save landed; 2 usage.
+
+### The plan of a restore
+
+`layout plan` reads the save under the folder's shared lock, asks tmux with `list-sessions`
+whether a server runs, reads every live pane with the save's `list-panes -a`, and asks
+`resume::running`, the rule behind `cockpit-tui resume running`, in-process about each
+conversation it would start. It prints one line per saved pane, `<session>:<window>.<pane>` then
+what a restore does with it, then a line per window added elsewhere, made with fewer panes or
+not made, then the counts:
+
+```
+s:0.0  restore: shell in /a
+s:0.1  restore: claude 0b5e7c1a (/h/.claude-work) in /b, role "api" held by t:0.0, left off
+s:2.0  already running in %7: claude 1c2d3e4f, a shell in /b
+s:4.0  fail: folder gone: /c (ssh -p 2222 u@h)
+u:1.0  already there
+u:1.1  already there, no claude 2d3e4f50 in it
+t:3.0  restore: shell in /a
+t:4.0  restore: shell in /a
+s:4    fails: no pane to restore
+t:3    add at 4: index 3 held by "build"
+t:4    add at 5: index 4 held by "logs", a window of this save
+restore 4 of 8 panes, 3 already there or running, 1 fail
+```
+
+- **A session** matches by its name. Into a live server a restore only adds: a window that is
+  there is not changed, and its panes are `already there`. A saved conversation that no pane
+  of that window runs now is named, `no claude <id8> in it`: a pane's `@cockpit_session`
+  outlives its Claude Code, so only a pane that runs one counts.
+- **A window named by hand** (`auto_name` false) matches the live window of that name in its
+  session, wherever its index is now; not live, it is added at its saved index, or at the
+  first free one above when another window holds it. **A window tmux names** matches the live
+  window at its index, never one this restore adds. A live window matches one saved window at
+  most, a name first.
+- **A held index** is named in the added window's note, `add at 4: index 3 held by "build"`,
+  unless no pane of that window is made: its note is then `fails: no pane to restore`. When the
+  holder is a window of the save and not a live one, the note adds `, a window of this save`,
+  made or not: the plan takes its index before it checks its panes.
+- **Where a pane starts** goes by its fate (`PanePlan::start_dir`). A conversation resumes in
+  the folder its session started in, the save's `dir`, where `claude --resume` finds it; its
+  pane's `cwd`, which follows a `cd`, is not read. A shell standing in for a conversation that
+  runs already, and every other pane, starts in its `cwd`, where the pane was.
+- **Each pane of an added window** is checked for what its fate uses, and the first check that
+  fails names why it is not made. Claude Code: `no session id saved`, then whether the
+  conversation runs already, which needs only its id. Every pane: the folder it starts in,
+  `no folder saved` (for a conversation to resume `no folder its session started in`) and
+  `folder gone: <dir>`. A conversation to resume: `account unknown` (the hooks recorded none),
+  `account gone: <dir>` (the saved config dir, or `~/.claude` for the default) and `no
+  transcript of <id8> for <dir>` (`claude --resume` finds a session only under the folder it
+  started in). ssh: `no ssh command saved`. Nothing else takes its place.
+- **A conversation runs once.** One that runs in a pane now (`cockpit-tui resume running`), or
+  that an earlier pane of the same restore starts, is not started again: that pane is a shell in
+  its own folder, `already running in <pane>`. The save's `dir`, account and transcript are not
+  needed for it, so a session with no `@cockpit_resume_dir` still gets its shell.
+- **A pane's name** (`@cockpit_role`) a live pane holds already is left off, so `cockpit-tui
+  pane <name>` keeps one owner.
+- **A server must run.** With none, the plan is refused (`no tmux server running`, from
+  tmux's `no server running on` or `error connecting to … (No such file or directory)`):
+  starting one loads the user's tmux.conf first, which can make sessions of its own.
+- **Every live pane is read.** A row the read left out (a `\n` or `\037` tmux printed raw
+  split or shifted its fields) could be any window, so what is there cannot be told, and the
+  plan is refused.
+- **Exit codes.** 0 the plan printed, whatever its lines say; 1 refused, with one line on
+  stderr: no server, no such save, a save that cannot be read, a live row left out, tmux or the
+  agent list unread; 2 usage.
+
+### The restore
+
+`cockpit-tui layout restore <save>` makes that plan's windows and panes, then prints the same
+lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane restored`, and
+`restored 3 of 7 panes, 3 already there or running, 1 failed`.
+
+- **Its steps, per window it adds.** `new-session -d -s <session>` for a session that is not
+  live, sized to the saved layout (`<w>x<h>` of a classic one, `"w"`/`"h"` of a JSON one), and
+  `move-window` to the saved index when `base-index` put the window elsewhere; else
+  `new-window -d -t =<session>:<index>`. Then `split-window` for each further pane, in the
+  saved order; `select-layout` with the saved layout; `set -p @cockpit_role` for each pane's
+  name. `-n <name>` only for a name set by hand: a window tmux names gets its name from its
+  program again. `-c` is the folder the pane starts in, as in the plan. Every session target
+  is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c` as formats, so the session name, the
+  window name and every folder go through `fesc`: a window named `#Sales` would come back as
+  `ales`, and a `#(…)` in a name would run.
+- **What a pane runs.** Claude Code: `cockpit-tui resume command`'s line, run under the saved
+  account as `accounts start` runs claude (`data::accounts::run_under`, one rule for both):
+  `exec env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `exec env -u
+  CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for the default, `<claude>` being
+  `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that `run_under` refuses (one
+  that holds `=` or starts with `-`) fails each Claude pane. ssh: `exec` and its saved argv,
+  each word quoted. A shell, and a pane standing in for a conversation that runs already:
+  nothing, so the default shell. When the program exits, the pane closes, as a pane from the
+  board's `o` does; `restored` means the pane was made with its program started. tmux gives
+  a new session's panes the environment of the client that makes it, so `claude` and `ssh`
+  are looked up on the PATH of whatever runs the restore, the user's shell for `tm`.
+- **A failed step fails its own pane**, with tmux's words (`tmux: create window failed: index 2
+  in use`, `tmux: can't find pane: %4` for a pane whose program ended at once), and the
+  restore goes on with the next pane and window. A window made with fewer panes says `layout
+  from the save, 2 of 3 panes`: tmux master fits a JSON layout to fewer panes, and a classic
+  layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
+  so on the window: `left at <index>: tmux: …`, `role "<name>" not set on %N: tmux: …`, and a
+  new session whose saved layout gives no size is `made at tmux's default size`.
+- **One Claude at a time.** Before each pane that resumes a conversation, a line on stderr,
+  `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until that
+  pane's SessionStart hook marks it with its session (`@cockpit_session`, `hook.sh`
+  `save_session`): one read, then up to 120 more after 250 ms waits (counted, not timed by the
+  clock, which may step at boot), so the next Claude starts once this one has loaded. One not
+  marked by then (Claude Code's hooks not installed, or a slow start) is a window note, `claude
+  <id8> in %N did not start in 30 s`, and the restore goes on. A pane that closes first ended: it
+  fails, `claude <id8> ended before it started: its pane closed`. tmux answers `display-message
+  -t` for a pane that is not there with an empty line and exit 0, so the read asks for the pane's
+  own `#{pane_id}` with its session. A first pane is alone in its window while it is waited for,
+  so its window (and a new session) closes with it: the window is made again from its next pane,
+  and the failure stays on that one pane. A later pane that ends leaves the split chain, which
+  goes on from the last pane that is there. A read tmux refuses is a note, `claude <id8> in %N:
+  its start could not be read: …`.
+- **The report is kept** in the saves folder as `last-restore.txt` (0600), after a first line
+  `restore of <save>`, for `tm` and the picker (tasks 4-5). A restore refused before any step
+  keeps none. One that cannot keep it says so on its last line, `the report was not kept: <path>:
+  <why>`, and its exit code stays what the panes make it.
+- **The session to attach to.** With `$COCKPIT_ACTION` set, the restore writes `switch $N` there,
+  the sessions picker's line, created new with `O_NOFOLLOW`, mode 0600: the save's first session,
+  in the save's order, that the server has after the restore, for `tm` to attach to (task 4).
+  When that is not the save's first session, the report says so, `the save's first session "g"
+  is not there: the session to attach to is "s"`. With none of them there it writes nothing. One
+  it cannot pass on is a line of the report, `the session to attach to was not passed on: <why>`,
+  with tmux's words for a read it refused, and the exit code stays what the panes make it. With
+  `COCKPIT_ACTION` unset it writes nothing: stdout is the report.
+- **No save during a restore.** It holds the saves folder's exclusive lock from its plan to its
+  last step, up to 30 s per Claude it starts. A save, `layout list` or `layout plan` meanwhile
+  waits 2 s for the folder, then refuses: `another layout command held <dir> for 2 s`.
+- **Exit codes.** 0 when no pane failed, nothing to do included; 3 when some panes failed and
+  some were restored; 4 when every pane to restore failed; 1 refused before any step, with one
+  line on stderr: `COCKPIT_READONLY is set: nothing restored`, or the plan's refusals; 2
+  usage.
+
+### The saves picker
+
+`cockpit-tui layouts [--resurrect continuum|resurrect]` lists the saves, newest first, on
+`pick`'s screen, with no filter. Bare `tm -r` opens it at a terminal, and the ≡ menu's
+`Layouts…` row (`prefix + a l`) in a popup (see [Layout saves](tm.md#layout-saves) in tm.md), and
+the board's `L` in the board's own popup.
+
+```
+ layout saves                                                               1/4
+ 4 saves
+▎ 10m manual  9 panes   12 panes fewer  │ 1795964400000-manual.json · 10m ago
+   1h manual  21 panes                  │ 2 sessions, 5 windows, 9 panes (3
+   2h manual  cannot be read            │   claude, 1 ssh)
+   4h manual  21 panes                  │ 12 panes fewer than the save before
+                                        │
+                                        │ work:0.0  restore: shell in ~/src
+                                        │ ops:0.0  fail: folder ~/gone is not
+                                        │   there (shell)
+                                        │ restore 2 of 4 panes, 1 already
+                                        │   there or running, 1 fail
+ ↵ restore   s save now   F1 keys   esc cancel
+```
+
+- **A row** is the save's age (`layout list`'s `age`), its trigger, its panes and its change
+  from the save before it: the panes, else the windows, else the sessions, or `same size`. A
+  save that cannot be read says so and has no change.
+- **The preview is what ↵ would do.** It shows the save's name, age, counts and change, then
+  `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
+  turn, off the key thread, since a plan and a save both fork tmux and take the saves' lock: a
+  save waits for the plan being read, never for a lock the screen holds. It reads each save's
+  plan once, and of the plans asked for while it was busy only the newest, so scrolling past a
+  row reads none for it. Until a plan is read the preview says
+  `reading what a restore would do…`. With no tmux server running, the plan is against none,
+  so every pane is one the restore makes, as it would be after `tm` starts the server. A plan
+  the restore refuses shows its reason. When `last-restore.txt` was of this save, its report
+  follows, under `–– last restore, <age> ago ––`; a report whose time cannot be read is a note
+  in the header. Each line wraps to the preview's width, its continued parts indented, so a
+  failed pane's reason is never cut.
+- **Keys.** ↵, or a second click on the selected row (`Pick::click_chooses`, the sessions
+  picker's rule), prints `restore <save>` (to `$COCKPIT_ACTION`, the sessions picker's way,
+  else stdout). `s` saves the layout now (`layout save`): `saving…` shows until it is done,
+  then the save is selected, its line in the header until the next key. ↑ ↓, `j` `k`, ^N ^P,
+  PgUp PgDn, Home End and the wheel move; esc, `q` and ^C cancel; F1 lists the keys. The
+  screen goes only once each save `s` asked for is done: the process exits next, which would
+  end the layout thread with a save still queued, or half written.
+- **The warning.** `--resurrect continuum` or `--resurrect resurrect`, what
+  `scripts/lib/resurrect.sh`'s `resurrect_state` found, puts a line under the prompt:
+  `@continuum-restore is on: continuum restores first · set it off`, or `tmux-resurrect is
+  loaded: restore with it or with this, not both`. The rule stays in the script; the launcher
+  passes its answer.
+- **Exit codes.** 0 with the action written, 1 cancelled, 2 a bad argument, no terminal or
+  saves that cannot be listed, 3 an action that could not be written.
+
+## Resume rules (#1691)
+
+`cockpit-tui resume running <id>`, `cockpit-tui resume live` and `cockpit-tui resume command
+<id>` are the rules of resuming a Claude Code session in a new pane. The board's `o` calls
+`running` and `command`. `live` is the list that `scripts/lib/writes.sh`'s `writes_elsewhere`
+moves onto once a release has it, so a pane's `◆` and the `o` key agree on which sessions run
+(#1719).
+
+- **running** prints the pane that runs session `<id>` now, or nothing. That is the first
+  pane that holds the id in `@cockpit_session` and whose command is an agent's by the
+  board's own test, `data::agentish`: an entry of `@cockpit_agents_glob`, or a
+  version-shaped name. It does not look at `@panestate`, which SessionStart and idle clear,
+  or at the process tree. One `list-panes -a`. When tmux or the agent list cannot be read
+  it refuses, exit 1 with one line on stderr: no answer is no "not running".
+- **live** prints, one per line, each session id that `running` would name a pane for, once,
+  in the order of its first pane. It refuses as `running` does.
+- **command** prints `exec claude --resume '<id>'`, the id quoted by `msg::sh_quote`.
+  `exec`, so a default shell that forks (dash) does not stay the pane's process (#895).
+- Exit 2 for usage, and for an id that is not a session id (`board::is_session_id`).
+
+The split starts in the target's `@cockpit_resume_dir`, the folder its session started in
+([Session identity](states-and-hooks.md#session-identity)).
+The pane's cwd and `@cockpit_dir` are not read for it. A pane with no
+`@cockpit_resume_dir` is refused: `✕ cockpit: not resumed: <label> has no folder its session
+started in`. One whose folder is gone: `✕ cockpit: not resumed: <label> has no directory to
+start in`.
+
+`scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
+it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
+the id> is running, see <log>`. It asks `command` for the split, and with none it splits
+nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`. Both need
+a cockpit-tui that has `resume`, 0.8.0 or newer, which `TUI_MIN` requires.
+The wrapper's own glob test
+and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
+test:
+- An agent-list entry matches literally, as the board matches (#880), where tmux's `m/i`
+  read a `*` in a command as a pattern.
+- A leading dash is cut off a command's name before the list is read, as the board cuts it.
 
 ## tui-fetch: pins, tags and `COCKPIT_TUI_BIN` (#223, #243)
 

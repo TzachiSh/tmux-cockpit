@@ -5,7 +5,8 @@ Claude Code. It tells the cockpit what the settings hooks never hear: a turn
 that was interrupted, and an ask the person left with Esc. It is the Claude
 adapter of the agent-event schema (docs/events.md). `install.sh --hooks`
 installs it beside the settings hooks (see Installing it). It also holds the
-receiving half of the wake limit (see Wake limit).
+receiving half of the wake limit (see Wake limit), and a tool that sends a
+message to another session and wakes it (see Send tool).
 
 Its plugin name and its folder are both `cockpit-events`. Claude Code reserves
 plugin names that start with `claude-` for Anthropic's own plugins.
@@ -72,8 +73,7 @@ between cooperating sessions of one OS user (D9 of the epic). It is not a
 security boundary: it keys on `origin.plugin`, of which
 Claude Code's API types say "A claim over a same-user channel, exactly as
 trustworthy as the sender's name: name it in a log line, never key a guard on
-it." Nothing on master sends that claim yet: the cockpit tool that does is step
-D2 of #1583.
+it." The send tool sends that claim (see Send tool).
 
 Each point names what holds it: a test in `tests/wakes.test.ts`, the API types
 of Claude Code 2.1.332, or the online mods docs it quotes with their address and
@@ -161,7 +161,12 @@ the day they were read.
   it names `classic.SessionStart`. The mod does nothing more for that case. It
   lasts until `session.start` fires again in that process (the API types name
   "an enable, a worker respawn, or a reload", a reload for changed modules
-  only), or the session is resumed in a new one.
+  only), or the session is resumed in a new one. One real-session run on
+  2026-11-30 with Claude Code 2.1.332 showed this case, with a debug line that
+  opens with
+  "cockpit-events: classic.SessionStart bypassed by cc-plugin-sec-default (tier user)",
+  and the guard's own debug line gave its reason, "this machine has managed settings";
+  `/status` listed "Enterprise managed settings (remote)" among its setting sources.
 - Two wakes at once at a count of 2 cannot both pass: each read of the count
   and the write after it run in one queue (test "two wakes at once at a count
   of 2: one passes and one is taken"). A reload starts a new queue: at a
@@ -200,8 +205,8 @@ the day they were read.
   - A delete held behind a wake whose delivery never answers misses the end's
     bound, and the count stays.
   - A session that stops running the mod while it lives, the mod disabled or
-    unloaded, keeps its count. Its wakes then pass with no limit, while step
-    D2's sender reads the count as a session that counts its wakes. The API
+    unloaded, keeps its count. Its wakes then pass with no limit, while the
+    send tool reads the count as a session that counts its wakes. The API
     types name no hook a mod runs when it is disabled or unloaded in a running
     session. The nearest they come is a pane whose plugin unloaded: it "is gone
     before the hooks hear of it, and its opener's hooks do not run" (API types,
@@ -212,14 +217,133 @@ the day they were read.
   - A session resumed after a crash starts from the count the crash left, since
     a start keeps any count it finds.
 
+## Send tool
+
+The mod gives Claude one tool, `send`, listed as `mcp__cockpit-events__send`
+(#1583). One call sends a message to another session of the tmux server and
+wakes that session with one line. The board's `cockpit-tui msg send` stores the
+message and checks the sender, the receiver and the summary ([Messages between
+sessions](states-and-hooks.md#messages-between-sessions)). The mod adds the
+receiver's wake count, read before the send, and the wake.
+
+Each point names what holds it: a test in `tests/send.test.ts`, a block of
+`tests/run.sh`, the API types and the plugin-authoring reference of Claude Code
+2.1.332, or the online mods docs it quotes with their address and the day they
+were read.
+
+- The tool is registered at `session.start`, with the input `to`, `summary_file`
+  and `body_file`. Its description names `scripts/cockpit-msg` and the argument
+  `who`, which lists the sessions that can receive. It says the board refuses a
+  summary it cannot take and the tool's error names why, and that a session woken
+  3 times since its person last typed, or one that keeps no count, is not sent
+  to. The 3 is `LIMIT` of `hooks/wakes.js`, the receiver's own limit (test
+  "session start registers the send tool, with how to list who can receive").
+  The start waits for the registration (test "a session start waits until the
+  send tool is registered"). The API types say of `session.start`: "The first
+  is awaited: a `$.tool.register` is listed by turn one."
+- The description shows cockpit-msg's path raw, the plugin's folder and then
+  `/../../scripts/cockpit-msg` between backticks, so a folder with a space or a
+  quote in it reaches the model as a path it must quote itself. The board quotes
+  its own path by the rule of `shq` in `scripts/lib/fmt.sh`, and a copy of that
+  rule in the mod would be a third. What a model runs from such a path is not
+  tested.
+- A registration that fails fails the start hook after it has queued the count's
+  write and before it calls `next`. So the session starts without the tool, and
+  its count starts at 0 (test "a session start whose tool registration fails
+  still starts, and its count starts at 0"). The online mods docs say of such a
+  hook: "It failed before calling `next`: Claude Code skips it, and the next
+  handler runs in its place" (Handle a hook that fails,
+  https://code.claude.com/docs/en/plugins/mods/events.md, read 2026-11-29).
+- It is served at `tool.run`, which "stands behind PreToolUse and the permission
+  check, so ask rules hold" (plugin-authoring reference, Tools and agent types
+  the model can call). One real-session run on 2026-11-30 with Claude Code
+  2.1.332 and Code Mode on, each call made from Code Mode code, measured whether
+  it asks, and no CI test does. In auto mode it asked for nothing on any of one
+  session's 8 calls. In default mode it asked.
+- The API types do not say whether Claude Code checks a call's input against the
+  tool's input schema. So a `to`, `summary_file` or `body_file` that is no
+  string is refused before anything runs, with "The message was not stored."
+  (test "input that is not three strings is refused before anything runs").
+- A send to a receiver that keeps no count, holds a count at 3 or holds a value
+  that is no count is refused before anything runs. Its error gives the
+  receiver's own reason and says "The message was not stored." (tests "a send to
+  a session that keeps no wake count is refused before cockpit-msg runs" and "a
+  send at the limit, or to a count that is no count, is refused before
+  cockpit-msg runs"). The check is advisory: two sends at once can both pass it,
+  and the receiver's own hook is the guard. Not tested.
+- A session id or a count that cannot be read refuses the send the same way,
+  through the registration's `.catch` (test "a sender id or a receiver count
+  that cannot be read refuses the send, and nothing runs"). The handler reads
+  the failure on `next.error`, "Why a hook failed, as its `.catch` handler reads
+  it" (API types, HookFailure).
+- Otherwise `scripts/cockpit-msg send --session <sender> <to> <summary_file>
+  <body_file>` runs, with a 10 s bound, the sender being this session's id as 32
+  hex digits (test "a send below the limit gives cockpit-msg send, the sender,
+  the receiver and the two files"). cockpit-msg runs the board's `msg` with its
+  arguments as given once the board runs and meets `TUI_MIN`. A missing or older
+  board gets one line and exit 1, and `msg` does not run (the run.sh block
+  "scripts/cockpit-msg, the send tool's launcher, runs the board's msg at
+  TUI_MIN (#1583)").
+- When the board printed its three lines, the receiver gets one line through
+  `$.session.send`, built from those lines and the sender's id: ``Message from
+  <sender>: <summary>. To read it, run the shell command `<fetch>`.`` It is
+  addressed to `{ sessionId }`, the receiver's id with its dashes put back,
+  which the API types call "what its `$.session.id()` answers on this machine".
+  The tool answers `Sent <msg_id> to <to>. Its notice is queued there.` (test "a
+  send that went through wakes the receiver with exactly the line from its three
+  lines"). The API types say "Delivered means queued at the recipient" and
+  "never read" (SessionSendResult).
+- Any other end is the tool's error, and no notice goes out. The error says
+  whether the message is stored, as far as the board's exit codes tell it:
+  "Exit 0 is done. A refusal exits 1 with one line on stderr", "A usage error
+  exits 2", and "A send that cannot print its three lines exits 1 too, and its
+  line names the `msg_id` of the message it stored" ([Messages between
+  sessions](states-and-hooks.md#messages-between-sessions)).
+  - A non-zero exit gives its code and its first line on stderr, and says the
+    message is stored only if that line says so (test "a non-zero exit is the
+    tool's error with its code and first line, and no notice goes out").
+  - A non-zero exit with nothing on stderr, and a run that cannot start or
+    outlives its bound, say the message may be stored (tests "a non-zero exit
+    with nothing on stderr is the tool's error, and the message may be stored"
+    and "a cockpit-msg that could not run or finish is the tool's error, and no
+    notice goes out").
+  - An exit 0 without exactly three lines says the message is stored and is not
+    to be sent again (test "an exit 0 without the three lines of a send is the
+    tool's error, and the message is stored").
+- A notice that is not delivered, or whose send throws, is the tool's error. It
+  says the message is stored and is not to be sent again (tests "a notice not
+  delivered is the tool's error, and says the message is stored" and "a notice
+  whose send throws is the tool's error, and says the message is stored").
+- A failure that carries no message reads "the failure named no reason" where
+  the reason would go: a `$.process.run` or `$.session.send` that rejects with
+  no `message`, and a hook failure the `.catch` reads with no `message` (test
+  "a failure that names no reason says so"). The API types give no shape for
+  what a `$` call rejects with: `$.process.run` "Rejects when the command cannot
+  start or is still running then". HookFailure's `message` is optional, "absent
+  for a timeout with nothing rejected". The kit cannot play such a failure, so
+  that test hands the tool's hooks a `$` of its own.
+- Not documented, and not tested: whether a registered tool outlives a `/clear`,
+  for which no `session.start` fires; and a send to the sender's own session,
+  which the board takes.
+- cockpit-msg's run gets the session's `TMUX` and `TMUX_PANE`. The real-session
+  run of 2026-11-30 measured it, and no CI test does. The board refuses a send
+  unless `TMUX` is set and `TMUX_PANE` names the pane that publishes the
+  sender's session ([Messages between
+  sessions](states-and-hooks.md#messages-between-sessions)), and that run's
+  first send, with Claude Code 2.1.332, went through.
+
 ## How it runs
 
-- `register.js` hooks `turn.complete` and keeps no state between those
-  events. `wakes.js` adds the wake limit's hooks, on `session.receive`,
-  `prompt.submit`, `session.start`, `classic.SessionStart` and `session.end`,
-  and keeps its queue in a module variable. Neither hooks a
-  tool event: Claude Code's API types say a hook on `tool.call` or `tool.run`
-  turns off moving that tool to the background and its live output.
+- `register.js` hooks `turn.complete`, and keeps no state between those events.
+  It also holds the mod's one `session.start` hook: a second one with no
+  matcher is refused at load, "a repeat throws" (API types, On). That hook
+  starts the wake count through `wakes.js` and registers the send tool through
+  `send.js`. `wakes.js` adds the wake limit's other hooks, on `session.receive`,
+  `prompt.submit`, `classic.SessionStart` and `session.end`, and keeps its queue
+  in a module variable. `send.js` adds the send tool's hook on `tool.run`,
+  matched on that tool's name alone: Claude Code's API types say a hook that may
+  match a tool turns off for that tool the move to the background and its live
+  output.
 - The pane is read with `$.env.get("TMUX_PANE")` at each `turn.complete`, since
   no `session.start` follows `/clear`. With no pane (Claude Code outside tmux)
   the mod runs nothing.
@@ -300,6 +424,8 @@ claude plugin validate mods/cockpit-events   # what the module hooks, calls and 
 lines it hands to a stub `process.run`. `tests/map.test.ts` checks `map.js`
 alone. `tests/wakes.test.ts` runs the wake limit against a stub store, a stub
 delivery queue and the session's start and end, which each test raises itself.
+`tests/send.test.ts` runs the send tool against a stub registration, store,
+process run and delivery.
 CI does not run these, since it has no Claude Code. They run by hand, and after
 a Claude Code upgrade.
 

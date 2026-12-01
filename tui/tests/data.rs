@@ -60,12 +60,12 @@ impl Rig {
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         let d = dir.display().to_string();
         // capture-pane with no fixture is the dead-pane case: exit 1, no stdout.
-        write_exec(
+        fake::stub_tmux(
             &dir.join("bin/tmux"),
             &format!(
-                "#!/bin/sh\ncase \"$1\" in\n\
+                "case \"$1\" in\n\
                  list-panes) cat {d}/rows ;;\n\
-                 show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts ;; \
+                 show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts 2>/dev/null || : ;; \
                  *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
                  cat {d}/warn_5h 2>/dev/null || : ;; \
                  *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \

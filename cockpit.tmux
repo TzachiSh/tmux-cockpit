@@ -250,6 +250,10 @@ rk=$(key @cockpit_review_key r)
 rlk=$(key @cockpit_reload_key R)
 mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
+ak=$(key @cockpit_start_key y)
+# y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
+# The accounts menu has nothing to show without @cockpit_accounts (#1724): no key then.
+[ -n "$(tmux show-option -gqv @cockpit_accounts)" ] || ak=""
 
 # A reload that turns a key off or moves it gives the old key back, unless it is
 # no longer ours: the user bound it since. A key another cockpit key takes this
@@ -259,7 +263,7 @@ fsk=$(key @cockpit_fullscreen_key e)
 # a value's stray word ('q info:i') as a name's own key and kept the old key bound,
 # and tmux binds a key holding a space (' ', 'M- '), whose record then split (#1229).
 now=(menu "$menuk" sessions "$sk" jump "$jk" info "$ik" panel "$pk" board "$bk"
-     review "$rk" reload "$rlk" move "$mk" fullscreen "$fsk")
+     review "$rk" reload "$rlk" move "$mk" fullscreen "$fsk" start "$ak")
 takes() {                     # <name> <key> -> 0 when <name> binds <key> this load
     local i
     for ((i = 0; i < ${#now[@]}; i += 2)); do
@@ -351,8 +355,11 @@ tmux bind-key b "${SRC_SET[@]}" set-option -pF @cockpit_branch_client '#{client_
 # which a display-popup size cannot express. The pane goes in for a new session's
 # folder: inside the popup the session's active pane may be the popup (#494).
 Q_TM=$(shq "$DIR/scripts/tm")
-[ -z "$sk" ] || ckey sessions "$sk" run-shell -b "$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{pane_id}'" \
-    || sk=""
+Q_TM_POPUP="$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{pane_id}'"
+[ -z "$sk" ] || ckey sessions "$sk" run-shell -b "$Q_TM_POPUP" || sk=""
+# The saves picker is the menu's l row (#1691 task 5), in a popup tm opens as it does the
+# sessions'. The row replays l in the cockpit table, as the t and o rows do.
+tmux bind-key -T cockpit l run-shell -b "$Q_TM_POPUP --layouts"
 
 # run-shell sets no $TMUX_PANE, so the pane goes in as an argument (#45).
 [ -z "$jk" ] || ckey jump "$jk" run-shell "$(fesc "$(shq "$DIR/scripts/tmux-jump")") '#{pane_id}' '#{client_name}'" \
@@ -404,6 +411,20 @@ $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
 [ -z "$bk" ] || bind_board board "$bk" @cockpit_board_window || bk=""
 [ -z "$rk" ] || bind_board review "$rk" @cockpit_review_window || rk=""
 
+# The accounts menu (#1724), built when the key is pressed, as each row is an account's newest
+# reading. A row runs `accounts start` with the binary's path from @cockpit_tui_cmd:
+# display-menu expands the row once and run-shell again, after tmux parsed it, so the path is
+# never parsed as a command (#1071). -E shows the binary's stderr, which run-shell drops without
+# it, and the exit status goes back to run-shell, which shows any that is not 0. The arguments
+# are always valid, so an exit 2 is a board without the menu, which also gets the stale message.
+# It waits in @cockpit_tui_stale, read as a format as the load hint is: ## keeps run-shell from
+# putting it in the shell's text.
+tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")" \; \
+    set-option -g @cockpit_tui_stale "tmux-cockpit: $TUI_STALE_MSG"
+[ -z "$ak" ] || ckey start "$ak" run-shell -b -E "#{@cockpit_tui_cmd} accounts menu \
+'#{pane_id}' '#{client_name}' || { r=\$?; [ \$r != 2 ] || tmux display-message \
+-c '#{client_name}' -d 0 '##{@cockpit_tui_stale}'; exit \$r; }" || ak=""
+
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
 # also answers the scripts' hook ABI, one `hook --abi` (#1620).
 tv=$(tui_check)
@@ -413,15 +434,9 @@ case $? in
     2) lhint "tmux-cockpit: cockpit-tui $tv is older than $TUI_MIN; run $DIR/install.sh" ;;
 esac
 
-# Armed only when no client has a session (list-clients skips the rest): a reload has its
-# client, and the hook armed again there would show the hint once more to the next client.
-# client-session-changed fires for new-session and for an attach after new-session -d alike.
-if [ -n "$load_hint" ]; then
-    tmux set-option -g @cockpit_load_hint "$load_hint"
-    if [ -z "$(tmux list-clients 2>/dev/null)" ]; then
-        tmux set-hook -g "$lh_hook" "$lh_show ; set-hook -gu $lh_hook"
-    fi
-fi
+# No client has a session (list-clients skips the rest): a server's first start, or a load on a
+# server started detached. A reload has its client.
+lh_clients=$(tmux list-clients 2>/dev/null)
 
 # Opt-in: this runs on every config reload, which must not wait on curl.
 if [ "$(tmux show-option -gqv @cockpit_tui_fetch)" = on ]; then
@@ -535,12 +550,47 @@ rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
 rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}'\\\"\"")
+rows+=('Layouts…' l 'switch-client -T cockpit ; send-keys -K l')
 rows+=('Detach' d detach-client)
 row 'Reload config'               R "$rlk"
 rows+=('Kill session' Q "confirm-before -p 'kill session ##S? (y/n)' kill-session")
 tmux bind-key -T cockpit m display-menu -T '#[align=centre]#{session_name}' -x M -y M "${rows[@]}"
 if [ -n "$menuk" ]; then
     ckey menu "$menuk" display-menu -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
+fi
+
+# A save from before this server started (#1691 task 4). tm offers one only on a server it starts
+# itself, and tm <name>, a plain tmux or an attach to a server started detached never reach that
+# offer. So with the binary sound and no client on a session yet, the hint names the save
+# `layout pinned` answers, and the menu key whose l row is the saves picker (#1691 task 5). It
+# comes after the menu is bound: the key is the one this load bound, read from its binding, and
+# none bound drops it. Its one-shot shows it only while @cockpit_restore_decided is unset: tm
+# sets that once it has restored or its offer was declined, and the client it attaches is not
+# told again. On the paths that skip the offer, the first client being shown this line is the
+# restore decision. Nothing reads that before #1691 task 6's saves, so the option is not set
+# there yet. A binary without the verb exits 2, with its usage: 0.8.0, or a build from before
+# the verb. It gets no line, the owner's call on #1785: opening the saves picker says make tui.
+if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
+    lh_pin=$("$COCKPIT_TUI_BIN" layout pinned 2>&1)
+    case $? in
+        0) if [ -n "$lh_pin" ]; then
+               IFS=$'\t' read -r lh_save _ _ lh_what <<<"$lh_pin"
+               lhint "tmux-cockpit: $lh_save holds the layout from before this server started: $lh_what$(cockpit_saves_key)"
+               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\""
+           fi ;;
+        2) ;;
+        *) lhint "tmux-cockpit: $lh_pin" ;;
+    esac
+fi
+
+# Armed only when no client has a session: on a reload, the hook armed again would show the
+# hint once more to the next client. client-session-changed fires for new-session and for an
+# attach after new-session -d alike.
+if [ -n "$load_hint" ]; then
+    tmux set-option -g @cockpit_load_hint "$load_hint"
+    if [ -z "$lh_clients" ]; then
+        tmux set-hook -g "$lh_hook" "$lh_show ; set-hook -gu $lh_hook"
+    fi
 fi
 
 # Taps act on release: a menu opened on the press is closed by its own release.

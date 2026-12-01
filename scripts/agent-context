@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Claude Code statusLine shim: records the pane's context fill in @panestate_ctx and its
-# 5-hour and weekly allowance in @panestate_rl (#1600), then prints a minimal statusline.
+# 5-hour and weekly allowance in @panestate_rl (#1600), keeps a reading that moved for the
+# pane's account through cockpit-tui's acct-note (#1603), then prints a minimal statusline.
 # Bad input is a silent no-op, never an error.
 set -u
 pane="${TMUX_PANE:-}"
@@ -65,7 +66,7 @@ case "$pct" in
         # Each test reads 1 only for an equal compare read whole (#713): tmux 3.7+ cuts a
         # format past 100 ms to "", which must write, not skip. The cells are tested again
         # after a write, as agent-state's put does; the gauge is a literal, never cut.
-        # The allowance has its own test, second in the call, so a minute's new stamp
+        # The allowance has its own test, last in the call, so a minute's new stamp
         # rewrites only it.
         cells='#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}'
         ct="#{?#{e|==:$cells,#{@cockpit_ctx_all}},1,0}"
@@ -73,9 +74,20 @@ case "$pct" in
         cs="if -F -t $pane '$ct' {} { $cs ; if -F -t $pane '$ct' {} { $cs } }"
         rs="set-option -pqu -t $pane @panestate_rl"
         [ -z "$rl" ] || rs="set-option -pq -t $pane @panestate_rl $rl"
-        tmux if-shell -F -t "$pane" "#{?#{==:#{@panestate_ctx},$pct},1,0}" "" \
+        # The call prints the reading it found first, so a reading that moved is known with no
+        # second call.
+        rl_was=$(tmux display-message -p -t "$pane" '#{@panestate_rl}' \; \
+            if-shell -F -t "$pane" "#{?#{==:#{@panestate_ctx},$pct},1,0}" "" \
             "set-option -p -t $pane @panestate_ctx $pct ; $cs" \; \
-            if-shell -F -t "$pane" "#{?#{==:#{@panestate_rl},$rl},1,0}" "" "$rs" 2>/dev/null
+            if-shell -F -t "$pane" "#{?#{==:#{@panestate_rl},$rl},1,0}" "" "$rs" 2>/dev/null)
+        # A reading that moved is kept for the pane's account too (#1603): its stamp moves once a
+        # minute, and its figures when a share or a reset does. cockpit-tui names the account, by
+        # the board's rule.
+        if [ -n "$rl" ] && [ "$rl_was" != "$rl" ]; then
+            # shellcheck source=lib/tui.sh
+            . "${d%/*}/lib/tui.sh" 2>/dev/null &&
+                printf '%s %s\n' "$pane" "$rl" | hook_run acct-note
+        fi
         ;;
 esac
 printf '%s · ctx %s%%\n' "${model:-claude}" "$pct"

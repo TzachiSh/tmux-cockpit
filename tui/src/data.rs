@@ -3,7 +3,7 @@
 pub mod agentid;
 pub mod agents;
 // the owner's accounts, @cockpit_accounts (#1601)
-mod accounts;
+pub(crate) mod accounts;
 pub mod fleet;
 // the board's transcript fold (#492)
 mod activein;
@@ -39,27 +39,68 @@ pub(crate) fn claude_config_dir() -> Option<std::path::PathBuf> {
 /// Claude Code's default config dir, `~/.claude`: the board's own when [`claude_config_dir`] is
 /// `None`, and that of a pane whose hooks saw no `CLAUDE_CONFIG_DIR` (#1601).
 pub(crate) fn default_config_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{}/.claude", std::env::var("HOME").unwrap_or_default()))
+    config_dir_in(&std::env::var("HOME").unwrap_or_default())
+}
+
+/// Claude Code's default config dir under the home folder `home`: `<home>/.claude`.
+pub(crate) fn config_dir_in(home: &str) -> std::path::PathBuf {
+    std::path::PathBuf::from(format!("{home}/.claude"))
+}
+
+/// The config dir of the account a pane's `@cockpit_cfg` names: the value itself, or for an
+/// empty one Claude Code's default under `home`; `None` when that needs a home and there is none.
+pub(crate) fn account_dir(cfg: &str, home: Option<&str>) -> Option<std::path::PathBuf> {
+    if cfg.is_empty() {
+        home.map(config_dir_in)
+    } else {
+        Some(std::path::PathBuf::from(cfg))
+    }
 }
 
 pub fn tmux_argv() -> Vec<String> {
     split_tmux_argv(std::env::var("COCKPIT_TMUX").ok().as_deref())
 }
 
-/// The argv a COCKPIT_TMUX value names; `None` (unset or not UTF-8) is plain `tmux`.
+/// The argv a COCKPIT_TMUX value names, `None` (unset or not UTF-8) being plain `tmux`, then
+/// `-u`. A tmux client that is not UTF-8 prints every control character and non-ASCII byte of
+/// its answer as `_`, so the `\u{1f}` between the fields splits nothing and a name loses its
+/// letters. tmux takes a client as UTF-8 when TMUX is set, as in a pane or `run-shell`, or
+/// when the first of LC_ALL, LC_CTYPE and LANG that is set names UTF-8; `-u` makes it so for
+/// a binary run from a login shell, cron or a container in the C locale. A blank value stays
+/// empty: no program.
 fn split_tmux_argv(value: Option<&str>) -> Vec<String> {
-    value.unwrap_or("tmux").split_whitespace().map(String::from).collect()
+    let mut argv: Vec<String> = value.unwrap_or("tmux").split_whitespace().map(String::from).collect();
+    if !argv.is_empty() {
+        argv.push("-u".into());
+    }
+    argv
 }
 
 /// `None` on a spawn failure or non-zero exit: "no tmux" is not "no agents".
 /// A blank COCKPIT_TMUX names no program, so it is a spawn failure too, and
 /// so is a call `refuses` turns down.
 pub fn tmux(args: &[&str]) -> Option<String> {
+    tmux_said(args).ok()
+}
+
+/// [`tmux`] with tmux's own words when it fails: its stderr, trimmed, for a call that ran and
+/// exited non-zero; "tmux is not reachable" when nothing ran (a spawn failure, a blank
+/// COCKPIT_TMUX, a call [`refuses`] turns down).
+pub(crate) fn tmux_said(args: &[&str]) -> Result<String, String> {
     let argv = tmux_argv();
     if refuses(&argv) {
-        return None;
+        return Err(UNREACHABLE.into());
     }
     tmux_on(&argv, args)
+}
+
+pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
+
+/// Whether tmux's words say no server runs on the socket: `no server running on <socket>`
+/// when its folder is there, `error connecting to <socket> (No such file or directory)` when
+/// it is not, as after a reboot cleared /tmp (tmux next-3.9). Any other failure is not this.
+pub(crate) fn no_server(said: &str) -> bool {
+    said.starts_with("no server running on ") || (said.starts_with("error connecting to ") && said.ends_with("(No such file or directory)"))
 }
 
 /// Whether a tmux on `argv` is refused here (`reaches_callers_tmux`), for every
@@ -105,9 +146,22 @@ fn reaches_callers_tmux(argv: &[String]) -> bool {
 }
 
 /// `tmux` on a given argv: the program is `c[0]`, so an empty argv spawns nothing.
-fn tmux_on(c: &[String], args: &[&str]) -> Option<String> {
-    let out = Command::new(c.first()?).args(&c[1..]).args(args).output().ok()?;
-    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+fn tmux_on(c: &[String], args: &[&str]) -> Result<String, String> {
+    let Some(prog) = c.first() else { return Err(UNREACHABLE.into()) };
+    let out = Command::new(prog)
+        .args(&c[1..])
+        .args(args)
+        .output()
+        .map_err(|_| UNREACHABLE.to_string())?;
+    if out.status.success() {
+        return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+    }
+    let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    Err(match out.status.code() {
+        _ if !said.is_empty() => said,
+        Some(code) => format!("tmux exited {code}"),
+        None => "tmux was killed by a signal".into(),
+    })
 }
 
 pub fn readonly() -> bool {
@@ -117,10 +171,16 @@ pub fn readonly() -> bool {
 /// The only tmux write path, so `COCKPIT_READONLY` needs a single guard. `None` under
 /// it, as for a failed call: a caller that needs the write to land says so itself.
 pub fn tmux_write(args: &[&str]) -> Option<String> {
+    tmux_write_said(args).ok()
+}
+
+/// [`tmux_write`] with tmux's own words when it fails ([`tmux_said`]), and
+/// `COCKPIT_READONLY is set` under that guard.
+pub(crate) fn tmux_write_said(args: &[&str]) -> Result<String, String> {
     if readonly() {
-        return None;
+        return Err("COCKPIT_READONLY is set".into());
     }
-    tmux(args)
+    tmux_said(args)
 }
 
 /// [`tmux_write`], its answer dropped.
@@ -299,6 +359,11 @@ pub struct Lines {
     pub week: Option<u8>,
 }
 
+impl Lines {
+    /// No line on either window: a reading read outside the board (#1603).
+    pub const NONE: Lines = Lines { five: None, week: None };
+}
+
 /// #1600: the allowance Claude Code passed to the status line, at the fetch: how long ago
 /// the shim read it, counted from the minute it stamped, each window still open, and whether
 /// the weekly one runs ahead of its pace (#1602).
@@ -314,26 +379,19 @@ impl Allowance {
     /// `@panestate_rl` as scripts/agent-context writes it,
     /// `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>` in epoch seconds, read at `now`, each
     /// window held against its line in `lines` (#1602).
-    /// `-_-` is the one spelling of a window the payload lacked. Any other window not of
-    /// that shape (a share over 100, a number not plain digits) makes the whole value
-    /// `None`. A window whose reset is past, or more than [`RESET_MAX`] away, is left out,
-    /// and a value with no window left is `None`.
+    /// `None` for a value of another shape ([`reading_fields`]). A window whose reset is past,
+    /// or more than [`RESET_MAX`] away, is left out, and a value with no window left is `None`.
     pub fn parse(s: &str, now: u64, lines: Lines) -> Option<Self> {
-        let num = |x: &str| if agents::all_digits(x) { x.parse::<u64>().ok() } else { None };
-        // Some(None): no such window, or none open now; None: not the shim's shape
-        let window = |u: &str, r: &str, line: Option<u8>| {
-            if (u, r) == ("-", "-") {
-                return Some(None);
-            }
-            let used = u8::try_from(num(u)?).ok().filter(|&n| n <= 100)?;
-            let left = num(r)?.saturating_sub(now);
+        let (at, [w5, w7]) = reading_fields(s)?;
+        // None: no such window, or none open now
+        let window = |w: Option<(u8, u64)>, line: Option<u8>| {
+            let (used, reset) = w?;
+            let left = reset.saturating_sub(now);
             let warn = line.is_some_and(|l| 100 - used <= l);
-            Some((1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn }))
+            (1..=RESET_MAX).contains(&left).then_some(Window { used, left, warn })
         };
-        let f: Vec<&str> = s.split('_').collect();
-        let [at, u5, r5, u7, r7] = f[..] else { return None };
-        let age = now.saturating_sub(num(at)?);
-        let (five, week) = (window(u5, r5, lines.five)?, window(u7, r7, lines.week)?);
+        let age = now.saturating_sub(at);
+        let (five, week) = (window(w5, lines.five), window(w7, lines.week));
         let a = Allowance {
             age,
             five,
@@ -342,6 +400,28 @@ impl Allowance {
         };
         (a.five.is_some() || a.week.is_some()).then_some(a)
     }
+}
+
+/// #1603: a reading's fields: the minute it was read, then the 5-hour and the weekly window, each
+/// its used share and its reset, or `None` ([`reading_fields`]).
+pub(crate) type Fields = (u64, [Option<(u8, u64)>; 2]);
+
+/// #1603: the fields of `@panestate_rl` as scripts/agent-context writes them, for
+/// [`Allowance::parse`] and for an account's kept reading: the minute it was read, then each
+/// window's used share and reset in epoch seconds, `None` for `-_-`, the one spelling of a window
+/// the payload lacked. `None` for a value of another shape: another count of fields, a share over
+/// 100, a number not plain digits.
+pub(crate) fn reading_fields(s: &str) -> Option<Fields> {
+    let num = |x: &str| if agents::all_digits(x) { x.parse::<u64>().ok() } else { None };
+    let window = |u: &str, r: &str| -> Option<Option<(u8, u64)>> {
+        if (u, r) == ("-", "-") {
+            return Some(None);
+        }
+        Some(Some((u8::try_from(num(u)?).ok().filter(|&n| n <= 100)?, num(r)?)))
+    };
+    let f: Vec<&str> = s.split('_').collect();
+    let [at, u5, r5, u7, r7] = f[..] else { return None };
+    Some((num(at)?, [window(u5, r5)?, window(u7, r7)?]))
 }
 
 /// #1602, claude-swap's pace rule (`src/claude_swap/pace.py`): a weekly window runs ahead when
@@ -377,8 +457,8 @@ fn line_option(name: &str, default: u8) -> Option<u8> {
 }
 
 thread_local! {
-    /// #1602: `@cockpit_warn_5h`, 10 unset, and `@cockpit_warn_7d`, 3 unset, read once per thread
-    /// as `@cockpit_agents_glob` is, at the first reading the fetch parses.
+    /// #1602: `@cockpit_warn_5h`, 10 unset, and `@cockpit_warn_7d`, 3 unset, read once per thread,
+    /// at the first reading the fetch parses.
     static LINES: Lines = Lines {
         five: line_option("@cockpit_warn_5h", 10),
         week: line_option("@cockpit_warn_7d", 3),
@@ -1060,13 +1140,46 @@ pub fn panes_named(name: &str) -> Option<Vec<String>> {
 }
 
 thread_local! {
-    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy.
-    /// Empty (plugin not loaded) leaves @panestate as the only test.
-    static AGENT_GLOB: String = tmux(&["show-option", "-gqv", "@cockpit_agents_glob"]).unwrap_or_default().trim().to_string();
+    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy, kept once a
+    /// read answered. Empty (plugin not loaded) leaves @panestate as the only test.
+    static AGENT_GLOB: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// whether a failed read of it was logged: a tmux that stays away logs one line, not one
+    /// per row
+    static GLOB_UNREAD_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The agent list, handed to `look`: read once per thread; `None` while tmux does not answer
+/// the read, which keeps nothing, so the next call reads again. A read that failed is no empty
+/// list: a board started while tmux did not answer would name no agent by its command for its
+/// whole run. The first failure is logged.
+fn with_agent_glob<T>(look: impl FnOnce(Option<&str>) -> T) -> T {
+    AGENT_GLOB.with(|g| {
+        if g.borrow().is_none() {
+            match tmux(&["show-option", "-gqv", "@cockpit_agents_glob"]) {
+                Some(read) => *g.borrow_mut() = Some(read.trim().to_string()),
+                None if !GLOB_UNREAD_LOGGED.replace(true) => log("@cockpit_agents_glob could not be read"),
+                None => {}
+            }
+        }
+        look(g.borrow().as_deref())
+    })
+}
+
+/// Whether the agent list names any command; `None` while its read has not answered.
+fn agents_listed() -> Option<bool> {
+    with_agent_glob(|g| g.map(|g| !g.is_empty()))
+}
+
+/// The agent list read, for a caller that must refuse without it: while the list is unread,
+/// [`agentish`] names no command an agent's. The layout save's and `cockpit-tui resume`'s.
+pub(crate) fn agents_read() -> Result<(), &'static str> {
+    agents_listed()
+        .map(drop)
+        .ok_or("tmux did not answer the read of the agent list, @cockpit_agents_glob")
 }
 
 fn is_agent_cmd(cmd: &str) -> bool {
-    AGENT_GLOB.with(|g| glob_has(g, cmd))
+    with_agent_glob(|g| g.is_some_and(|g| glob_has(g, cmd)))
 }
 
 /// Whether `cmd` is an entry of `glob`, a `|a|b|` list, in any case (#508). For a `cmd`
@@ -1086,7 +1199,7 @@ pub fn ended(raw: &str, live: bool, glob_known: bool) -> bool {
     !raw.is_empty() && !live && glob_known
 }
 
-const SEP: char = '\u{1f}';
+pub(crate) const SEP: char = '\u{1f}';
 
 /// Split on `\037`, not tab: a tab in a cwd shifts every later field. tmux never
 /// escapes format output, so free-form fields strip NL, TAB and US in-format;
@@ -1128,6 +1241,22 @@ const FIELDS: &str = concat!(
     // so no reader of 14 to 21 moves.
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg}}}}",
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_cfg_unseen}}}}",
+    // #1691: 24 the pane's index in its window, 25 its window's layout, and 26, 1 when the
+    // folder (8) holds a \n, \t or \037, which field 8 turns into spaces, for a layout save. A
+    // glob, not `m/r`, which compiles its regex again on every row (cockpit.tmux). Last, so no
+    // reader of 14 to 23 moves.
+    "\u{1f}#{pane_index}",
+    "\u{1f}#{window_layout}",
+    "\u{1f}#{m:*[\n\t\u{1f}]*,#{pane_current_path}}",
+    // #1691: 27, 1 when tmux names the window after its program; 0 for a name set by hand, by
+    // `rename-window` or `new-window -n`, or with `automatic-rename` off, and for one a program
+    // set with `\ek...\e\\` while `allow-rename` is on (tmux's input_exit_rename). A restore
+    // matches a window whose name tmux does not set by its name, one tmux names by its index.
+    // Last, so no reader of 14 to 26 moves.
+    "\u{1f}#{automatic-rename}",
+    // #1691: 28 the folder the session started in, which agent-state session writes with a new
+    // id. Last, so no reader of 14 to 27 moves.
+    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_resume_dir}}}}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1258,6 +1387,10 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     // A pane carrying @panestate counts whatever it runs: the hooks are the
     // source of truth, and a wrapper hides `claude` behind its own argv0.
     let raw = unsentinel(f[4]);
+    // The list once for the row. While it is unread the row keeps no tree verdict and is not
+    // ended, so a read that answers mid-row cannot pair a tree walked with no list with an
+    // `ended` judged with one.
+    let listed = agents_listed();
     // The name is a fast path that skips the `ps` fork; the tree decides.
     let by_cmd = agentish(f[3]);
     let mut in_tree = || lineage(f[9], procs_t).iter().any(|(_, c)| agentish(c));
@@ -1266,7 +1399,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         && if raw.is_empty() {
             in_tree()
         } else {
-            want_ended && tree_cached((f[0], f[9], f[3]), in_tree)
+            want_ended && listed.is_some() && tree_cached((f[0], f[9], f[3]), in_tree)
         };
     let live = by_cmd || by_tree;
     if raw.is_empty() && !live {
@@ -1291,7 +1424,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         review: unsentinel(f[10]),
         spool: unsentinel(f[11]),
         win: f[12].into(),
-        ended: want_ended && ended(&raw, live, AGENT_GLOB.with(|g| !g.is_empty())),
+        ended: want_ended && ended(&raw, live, listed == Some(true)),
         // a pane title, so untrusted: control and bidi characters go
         job: crate::pick::clean(f[16]).trim().to_string(),
         role: role_of(f),
@@ -1326,13 +1459,25 @@ fn row_options(f: &[&str]) -> Candidates {
 
 /// #1601: the pane's account off a FIELDS row's @cockpit_cfg (22) and @cockpit_cfg_unseen (23);
 /// none for a pane the hooks never marked, @panestate (4) unset, as it has no record of its dir.
-/// Only the fetch reads it, the one caller that draws it.
+/// The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
 fn account_of(f: &[&str]) -> Option<String> {
     if unsentinel(f[4]).is_empty() {
         None
     } else {
-        accounts::name_of(f[22], f[23] == "1")
+        accounts::name_of(f[22], cfg_unseen(f))
     }
+}
+
+/// Whether the hooks marked the pane @cockpit_cfg_unseen (23): they saw no config dir, so the
+/// default is not assumed (#1601). [`account_of`]'s and the layout save's (#1691).
+fn cfg_unseen(f: &[&str]) -> bool {
+    f[23] == "1"
+}
+
+/// A row's agent test with no process tree, so no `ps` per shell pane: @panestate (4) or an
+/// agentish command (3). [`pane_dir`]'s and the layout save's (#1691).
+fn row_agent(f: &[&str]) -> bool {
+    !unsentinel(f[4]).is_empty() || agentish(f[3])
 }
 
 /// The pane's name off a FIELDS row's @cockpit_role (20), #1409. The setter allows only
@@ -1361,6 +1506,20 @@ pub struct AgentFacts {
     pub model: String,
 }
 
+/// The folder a pane works in: [`workdir_agent`]'s for an agent's pane, else `cwd`, the pane's
+/// `pane_current_path`, through the same rule. The panel's capture and the accounts menu's
+/// window (#1724) both take it so.
+pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
+    let (work, agent) = workdir_agent(pane).unzip();
+    let work = work.unwrap_or_else(|| {
+        workdir::choose(&Candidates {
+            pane_cwd: cwd.to_string(),
+            ..Default::default()
+        })
+    });
+    (work, agent)
+}
+
 /// [`workdir()`], and the facts the same read gave on the pane's agent (#1353).
 pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
     let (mut p, f) = one_row(pane)?;
@@ -1375,6 +1534,124 @@ pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
         model: p.model,
     };
     std::path::Path::new(&w.dir).is_dir().then_some((w, facts))
+}
+
+/// What a pane runs, as a layout save keeps it (#1691), by the panel's window kind
+/// ([`crate::panel::capture::window_kind`]): Claude Code by the shared rule, ssh with the
+/// argv of the job in the pane's foreground, or anything else, which a restore starts as a
+/// shell. Of the kind's ssh-like commands only ssh: #1691 restores ssh panes by their argv,
+/// and leaves other programs out; mosh's `mosh-client` takes its key from `MOSH_KEY`, not argv.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Runs {
+    Claude,
+    /// `None` where the argv cannot be read: no /proc, or the foreground job is no ssh.
+    Ssh(Option<Vec<String>>),
+    Other,
+}
+
+/// One pane as a layout save keeps it (#1691), off the board's own list-panes read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutPane {
+    pub session: String,
+    pub window: u32,
+    pub window_name: String,
+    /// `#{window_layout}`, the same on each pane of the window
+    pub layout: String,
+    /// Whether tmux names the window after its program (`#{automatic-rename}`); false for a
+    /// name set by hand, by `rename-window` or `new-window -n`, with `automatic-rename` off, or
+    /// by a program's `\ek...\e\\` while `allow-rename` is on
+    pub auto_name: bool,
+    pub pane: u32,
+    /// `#{pane_current_path}`; `None` when it holds a \n, \t or \037, which the read cannot
+    /// carry whole
+    pub cwd: Option<String>,
+    pub runs: Runs,
+    /// `@cockpit_session` as the pane holds it, empty when unset
+    pub session_id: String,
+    /// `@cockpit_cfg`, the config dir the hooks saw, empty for Claude Code's default (#1601).
+    /// `None` when they recorded none: they never marked the pane (@panestate unset) or marked
+    /// it unseen, as they do for a dir with a control character (docs/states-and-hooks.md)
+    pub cfg: Option<String>,
+    /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
+    pub role: String,
+    /// `@cockpit_resume_dir`, the folder the session started in (field 28); `None` when unset
+    pub resume_dir: Option<String>,
+}
+
+/// Every pane but cockpit's own popups (#1248), for a layout save, and how many it left out.
+/// `Err` names the read that failed: without the agent list, a claude with no @panestate would
+/// be saved as a shell.
+pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), &'static str> {
+    let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).ok_or("tmux is not reachable")?;
+    agents_read()?;
+    Ok(layout_rows(&out))
+}
+
+/// [`layout_panes`]' parse of list-panes' `out`. A row that opens with a pane id but does not
+/// parse is left out and counted: a `\n` or `\037` that tmux printed raw, as
+/// `#{pane_current_command}` can for an argv0 holding one, split or shifted its fields. The
+/// rest of a row a `\n` split opens with no pane id, and is that row's.
+fn layout_rows(out: &str) -> (Vec<LayoutPane>, usize) {
+    let (mut panes, mut left_out) = (vec![], 0);
+    for row in out.lines().map(|l| l.split(SEP).collect::<Vec<_>>()) {
+        match layout_pane(&row) {
+            Some(p) => panes.push(p),
+            None if crate::panel::is_pane(row[0]) => left_out += 1,
+            None => {}
+        }
+    }
+    (panes, left_out)
+}
+
+fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
+    // exactly: a \037 printed raw adds a field and moves every later one
+    if f.len() != FIELDS_N || !crate::panel::is_pane(f[0]) {
+        return None;
+    }
+    // tmux refuses `:` in a session name, so the last one ends it
+    let (session, window) = f[1].rsplit_once(':')?;
+    let runs = match crate::panel::capture::window_kind(f[3], row_agent(f)) {
+        "claude" => Runs::Claude,
+        "ssh" if is_ssh(f[3]) => Runs::Ssh(fg_argv(f[9])),
+        _ => Runs::Other,
+    };
+    let recorded = !unsentinel(f[4]).is_empty() && !cfg_unseen(f);
+    Some(LayoutPane {
+        session: session.to_string(),
+        window: window.parse().ok()?,
+        window_name: f[2].to_string(),
+        layout: f[25].to_string(),
+        // tmux prints a flag as 1 or 0; anything else is no row of this format
+        auto_name: match f[27] {
+            "1" => true,
+            "0" => false,
+            _ => return None,
+        },
+        pane: f[24].parse().ok()?,
+        // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
+        cwd: (f[26] == "0").then(|| f[8].to_string()),
+        runs,
+        session_id: unsentinel(f[7]),
+        cfg: recorded.then(|| f[22].to_string()),
+        role: role_of(f),
+        resume_dir: (!f[28].is_empty()).then(|| f[28].to_string()),
+    })
+}
+
+/// ssh, the one remote command a layout save keeps the argv of ([`Runs`]).
+fn is_ssh(cmd: &str) -> bool {
+    cmd_base(cmd) == "ssh"
+}
+
+/// The argv of the job in the foreground of the pane's terminal, the one tmux names the pane
+/// by: the pane process's tpgid, then that group leader's cmdline. `None` without /proc, and
+/// when that job's own command is no ssh, as it moved on between the two reads.
+fn fg_argv(pane_pid: &str) -> Option<Vec<String>> {
+    let stat = crate::board::read_small(std::path::Path::new(&format!("/proc/{pane_pid}/stat")), 4096).ok()?;
+    let fg = agents::stat_field(&stat, 5).filter(|t| agents::all_digits(t))?;
+    let cmdline = crate::board::read_small(std::path::Path::new(&format!("/proc/{fg}/cmdline")), 1 << 20).ok()?;
+    let argv: Vec<String> = cmdline.split_terminator('\0').map(String::from).collect();
+    is_ssh(argv.first()?).then_some(argv)
 }
 
 /// One pane as the branch popup's goto reads it (#303, #470).
@@ -1403,7 +1680,7 @@ fn pane_dir(f: &[&str]) -> Option<PaneDir> {
     if f.len() < FIELDS_N || !crate::panel::is_pane(f[0]) {
         return None;
     }
-    let agent = !unsentinel(f[4]).is_empty() || agentish(f[3]);
+    let agent = row_agent(f);
     let base = Candidates {
         pane_cwd: f[8].to_string(),
         ..row_options(f)
@@ -1456,6 +1733,14 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
     // workdir and is_agent never read `ended`
     let (p, _) = row_pane(&f, &mut None, false)?;
     Some((p, f.iter().map(|s| s.to_string()).collect()))
+}
+
+/// #1603: one pane's account by its id, by the fetch's rule ([`account_of`]) off [`one_row`]'s
+/// read, for the hook that keeps each account's newest reading. `None` for a pane that is not
+/// there or not an agent's, or one the rule names no account for.
+pub fn account_at(pane: &str) -> Option<String> {
+    let (_, f) = one_row(pane)?;
+    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// FIELDS' field 17, the pane's own title: a pane title, so untrusted too.
@@ -1647,6 +1932,11 @@ fn snap(s: &str, mut at: usize) -> usize {
         at += 1;
     }
     at
+}
+
+/// `1 pane`, `2 panes`: a count and its noun, the noun's plural an `s` more.
+pub fn plural(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
 /// The 5-column right rail: 32s, 7m12s, 1h04m, 3d. Seconds drop past ten
@@ -2082,13 +2372,13 @@ mod tests {
     }
 
     #[test]
-    fn split_tmux_argv_unset_is_plain_tmux() {
-        assert_eq!(split_tmux_argv(None), ["tmux"]);
+    fn split_tmux_argv_unset_is_tmux_as_a_utf8_client() {
+        assert_eq!(split_tmux_argv(None), ["tmux", "-u"]);
     }
 
     #[test]
     fn split_tmux_argv_splits_a_socket_flag_into_words() {
-        assert_eq!(split_tmux_argv(Some("tmux -L sock")), ["tmux", "-L", "sock"]);
+        assert_eq!(split_tmux_argv(Some("tmux -L sock")), ["tmux", "-L", "sock", "-u"]);
     }
 
     /// A blank COCKPIT_TMUX names no program, so `tmux()` fails to spawn and
@@ -2105,22 +2395,22 @@ mod tests {
     /// runs `echo`, not tmux, so it needs no tmux installed and reaches no server.
     #[test]
     fn tmux_on_an_empty_argv_spawns_nothing() {
-        assert_eq!(tmux_on(&[], &["-V"]), None);
-        assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Some("-V\n"));
+        assert_eq!(tmux_on(&[], &["-V"]), Err("tmux is not reachable".into()));
+        assert_eq!(tmux_on(&["echo".to_string()], &["-V"]).as_deref(), Ok("-V\n"));
     }
 
     /// Pins the limit docs/tui.md's COCKPIT_TMUX row states (#757 row 20).
     /// Delete or flip this test when a quoting syntax lands.
     #[test]
     fn known_limit_a_spaced_path_is_split_delete_when_quoting_lands() {
-        assert_eq!(split_tmux_argv(Some("/opt/my tmux/tmux")), ["/opt/my", "tmux/tmux"]);
+        assert_eq!(split_tmux_argv(Some("/opt/my tmux/tmux")), ["/opt/my", "tmux/tmux", "-u"]);
     }
 
     /// The same limit: quotes are not a syntax, so they stay in the words.
     #[test]
     fn known_limit_quotes_do_not_group_words_delete_when_quoting_lands() {
         let got = split_tmux_argv(Some("\"/opt/my tmux/tmux\""));
-        assert_eq!(got, ["\"/opt/my", "tmux/tmux\""]);
+        assert_eq!(got, ["\"/opt/my", "tmux/tmux\"", "-u"]);
     }
 
     /// #1575: a pane's row carries the session it publishes, field 7, empty for the sentinel.
@@ -2141,5 +2431,103 @@ mod tests {
         f[7] = "-";
         assert_eq!(pane_dir(&f).map(|p| p.session), Some(String::new()));
         assert_eq!(pane_dir(&f[..FIELDS_N - 1]), None);
+    }
+
+    /// #1691: a layout save's row. The session and window off field 1, the window's name and
+    /// layout, the pane's index (24), the name as the board cleans it; the folder only whole
+    /// (mark 26), the config dir only as the hooks recorded it (@panestate, 4, set and not
+    /// @cockpit_cfg_unseen, 23); the folder the session started in (28), none when empty; what
+    /// runs by the window kind, ssh alone of its ssh-like ones.
+    #[test]
+    fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
+        let mut f = ["-"; FIELDS_N];
+        (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
+        (f[20], f[22], f[23], f[24], f[25], f[26], f[27], f[28]) = (" lead\u{7} ", "/c", "", "2", "lay", "0", "1", "/s");
+        let p = layout_pane(&f).unwrap();
+        assert!(p.auto_name, "tmux names the window");
+        let place = (p.session.as_str(), p.window, p.window_name.as_str(), p.pane, p.layout.as_str());
+        assert_eq!(place, ("dev", 3, "api", 2, "lay"));
+        assert_eq!((p.cwd.as_deref(), p.role.as_str(), &p.runs), (Some("/w"), "lead", &Runs::Other));
+        assert_eq!(p.resume_dir.as_deref(), Some("/s"));
+        f[28] = "";
+        assert_eq!(layout_pane(&f).unwrap().resume_dir, None, "no start folder recorded");
+        let cfg = |f: &[&str]| layout_pane(f).unwrap().cfg;
+        assert_eq!(cfg(&f), None, "the hooks never marked the pane");
+        f[4] = "idle";
+        assert_eq!(cfg(&f).as_deref(), Some("/c"));
+        f[22] = "";
+        assert_eq!(cfg(&f).as_deref(), Some(""), "the default dir");
+        f[23] = "1";
+        assert_eq!(cfg(&f), None, "marked unseen");
+        f[26] = "1";
+        assert_eq!(layout_pane(&f).unwrap().cwd, None, "a folder the read spaced");
+        f[3] = "claude";
+        assert_eq!(layout_pane(&f).unwrap().runs, Runs::Claude);
+        // no /proc/999999999: no argv to read
+        f[3] = "ssh";
+        assert_eq!(layout_pane(&f).unwrap().runs, Runs::Ssh(None));
+        // the panel's other ssh-like commands are no ssh to a save (#1691)
+        for other in ["mosh-client", "autossh", "coder"] {
+            f[3] = other;
+            assert_eq!(layout_pane(&f).unwrap().runs, Runs::Other, "{other}");
+        }
+        f[27] = "0";
+        assert!(!layout_pane(&f).unwrap().auto_name, "a name set by hand");
+        f[27] = "-";
+        assert_eq!(layout_pane(&f), None, "no flag of tmux's");
+        f[27] = "1";
+        assert_eq!(layout_pane(&f[..FIELDS_N - 1]), None);
+        let mut more = f.to_vec();
+        more.push("-");
+        assert_eq!(layout_pane(&more), None, "a field more moves every later one");
+        f[24] = "x";
+        assert_eq!(layout_pane(&f), None, "no pane index");
+        (f[24], f[0]) = ("2", "7");
+        assert_eq!(layout_pane(&f), None, "no pane id");
+    }
+
+    /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
+    /// row, which opens with no pane id, counts for nothing.
+    #[test]
+    fn layout_rows_count_each_pane_whose_row_does_not_parse_once() {
+        let mut f = ["-"; FIELDS_N];
+        (f[0], f[1], f[2], f[3], f[8], f[9]) = ("%7", "dev:3", "api", "zsh", "/w", "999999999");
+        (f[24], f[25], f[26], f[27]) = ("2", "lay", "0", "1");
+        let good = f.join("\u{1f}");
+        // a command holding a \n splits its row in two, one holding a \037 adds a field
+        let split = good.replacen("%7", "%8", 1).replacen("zsh", "z\nsh", 1);
+        let shifted = good.replacen("%7", "%9", 1).replacen("zsh", "z\u{1f}sh", 1);
+        let (panes, left_out) = layout_rows(&[good.as_str(), &split, &shifted].join("\n"));
+        assert_eq!((panes.len(), left_out), (1, 2));
+        assert_eq!(layout_rows(""), (vec![], 0));
+    }
+
+    #[test]
+    fn a_failed_call_keeps_tmuxs_words() {
+        let sh = |script: &str| ["sh".to_string(), "-c".to_string(), script.to_string(), "sh".to_string()];
+        let said = tmux_on(&sh("echo 'no server running on /t/s' >&2; exit 1"), &[]);
+        assert_eq!(said, Err("no server running on /t/s".into()));
+        assert_eq!(tmux_on(&sh("exit 3"), &[]), Err("tmux exited 3".into()));
+        assert_eq!(
+            tmux_on(&["/nonexistent/tmux".to_string()], &[]),
+            Err("tmux is not reachable".into())
+        );
+    }
+
+    #[test]
+    fn no_server_is_tmuxs_two_ways_of_saying_none() {
+        assert!(no_server("no server running on /tmp/tmux-1000/default"));
+        assert!(no_server("error connecting to /tmp/tmux-1000/default (No such file or directory)"));
+        assert!(!no_server("error connecting to /tmp/tmux-1000/default (Permission denied)"));
+        assert!(!no_server("tmux is not reachable"));
+        assert!(!no_server(""));
+    }
+
+    /// An empty `@cockpit_cfg` is the default account, found only under a home.
+    #[test]
+    fn an_account_dir_is_the_value_or_the_default_under_home() {
+        assert_eq!(account_dir("/h/.claude-work", None), Some("/h/.claude-work".into()));
+        assert_eq!(account_dir("", Some("/h")), Some("/h/.claude".into()));
+        assert_eq!(account_dir("", None), None);
     }
 }

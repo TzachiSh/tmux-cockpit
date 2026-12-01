@@ -23,7 +23,9 @@ The binary renders and decides; it never acts. It writes one line,
 script the keys already use. After `r` review or `f` panel the board comes
 back on the same pane, with the outcome as a note in its footer; a failure
 (`✕`) stays until a key. `i` never leaves it: the pane's info draws over the
-board. `@cockpit_board_return off` makes `r` and `f` one-way. The last
+board. `L` opens the layout saves (`tm -r`) in the board's popup: a save restored ends the
+board on its session, and esc comes back to the board. `@cockpit_board_return off` makes `r`,
+`f` and a cancelled `L` one-way. The last
 selection, the folds and a kept filter are kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 `prefix + w` opens the same way.

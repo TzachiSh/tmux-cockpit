@@ -100,7 +100,8 @@ missing or misconfigured and writes nothing. More detail, including
    ~/.tmux/plugins/tmux-cockpit/install.sh --hooks             # merge
    ```
 
-   The merge only adds cockpit's hooks; your own are left alone. Re-run it
+   The merge adds cockpit's hooks, and its `statusLine` where there is none;
+   your own are left alone. Re-run it
    after every plugin update. It also installs the Claude mod, which reports
    a turn ended by Esc ([docs/mod.md](docs/mod.md)).
 3. Start `claude` in a few panes. Tabs and borders take the state colours as
@@ -143,7 +144,7 @@ None is required.
 | `@cockpit_md_view` | `on` | `off`: a clicked markdown file opens in the editor, not the viewer; the file browser's `↵` then opens every file in the editor too |
 | `@cockpit_review_window` | `off` | `on`: `prefix + r` opens the board in a window, not a popup |
 | `@cockpit_board_window` | `off` | `on`: the board opens in a window, not a popup |
-| `@cockpit_board_return` | `on` | `off`: `r` and `f` leave the board instead of coming back to it |
+| `@cockpit_board_return` | `on` | `off`: `r`, `f` and a cancelled `L` leave the board instead of coming back to it |
 | `@cockpit_panel_mode` | `auto` | `pc` or `tablet` forces the panel's mode |
 | `@cockpit_panel_effort` | `medium` | the panel's `claude --effort`: `low`, `medium`, `high`, `xhigh` or `max`. The panel's calls load no Claude settings files, so auth from one (`apiKeyHelper`, an `env` block) does not reach them |
 | `@cockpit_statusbar` | on | `off` keeps your own status line and borders |
@@ -231,6 +232,7 @@ Details: [docs/states-and-hooks.md](docs/states-and-hooks.md).
 - [docs/review.md](docs/review.md): the review `r` opens from the board
 - [docs/branch-picker.md](docs/branch-picker.md): the branch popup and the folder browser
 - [docs/testing.md](docs/testing.md): running the tests
+- [docs/releasing.md](docs/releasing.md): releasing cockpit-tui, a patch by default
 
 ## License
 

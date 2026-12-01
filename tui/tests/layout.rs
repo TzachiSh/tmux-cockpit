@@ -1,0 +1,481 @@
+//! `cockpit-tui layout save|list|plan|restore` (#1691) on a real tmux, a private `-L` server,
+//! never the user's: the binary reads the server through `COCKPIT_TMUX` and writes under its
+//! own `XDG_STATE_HOME`.
+mod fake;
+
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+
+struct Rig {
+    sock: String,
+    dir: PathBuf,
+    /// killed with its socket before the folder goes
+    server: fake::Server,
+}
+
+impl Rig {
+    /// Its own socket and folder per test: the tests of this binary run at once.
+    fn start(tag: &str) -> Option<Rig> {
+        fake::fixed_env();
+        let sock = format!("cockpit-layout-{tag}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(&sock);
+        let _ = std::fs::remove_dir_all(&dir);
+        // "n\nl": a folder whose name the board's read cannot carry whole
+        for d in ["a", "c", "s", "state", "n\nl"] {
+            std::fs::create_dir_all(dir.join(d)).ok()?;
+        }
+        let dir = dir.canonicalize().ok()?;
+        let mut r = Rig {
+            server: fake::Server::new(&sock),
+            sock,
+            dir,
+        };
+        let a = r.dir.join("a");
+        let ok = r.server.start(|c| {
+            c.args(["new-session", "-d", "-s", "alpha", "-c"]).arg(&a).arg("sleep 300");
+        });
+        // the agent list cockpit.tmux sets: a pane is Claude Code's only if it names claude (#1359)
+        ok.then(|| r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]));
+        ok.then_some(r)
+    }
+
+    fn tmux(&self, args: &[&str]) -> String {
+        let out = Command::new("tmux").args(["-L", &self.sock]).args(args).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim_end().to_string()
+    }
+
+    /// A pane made by `new` running a copy of bash named `name`, so tmux reports that name,
+    /// with `extra` after its `-c` string; waited for until its process runs so.
+    fn pane(&self, new: &[&str], name: &str, cwd: &str, extra: &[&str]) -> (String, Vec<String>) {
+        let bin = self.dir.join(name);
+        fake::copy_exec(Path::new("/bin/bash"), &bin);
+        // exec: a default shell that is dash forks the last command instead (#895)
+        let cmd = format!("exec {} -c 'sleep 300; :' {}", bin.display(), extra.join(" "));
+        let d = self.dir.join(cwd).display().to_string();
+        let mut args = new.to_vec();
+        args.extend(["-d", "-P", "-F", "#{pane_id}", "-c", &d, &cmd]);
+        let pane = self.tmux(&args);
+        let mut argv = fake::started(&bin);
+        argv.extend(extra.iter().map(|s| s.to_string()));
+        fake::settle(&self.sock, &pane, name, &argv.iter().map(String::as_str).collect::<Vec<_>>());
+        (pane, argv)
+    }
+
+    fn layout(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .arg("layout")
+            .args(args)
+            .env("COCKPIT_TMUX", format!("tmux -L {}", self.sock))
+            .env("XDG_STATE_HOME", self.dir.join("state"))
+            .env_remove("TMUX")
+            .output()
+            .unwrap()
+    }
+
+    fn saves(&self) -> Vec<PathBuf> {
+        let d = self.dir.join("state/tmux-cockpit/layouts");
+        let mut v: Vec<PathBuf> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).collect();
+        v.sort();
+        v
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        self.server.stop();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn text(b: &[u8]) -> String {
+    String::from_utf8_lossy(b).into_owned()
+}
+
+#[test]
+fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs() {
+    let Some(r) = Rig::start("save") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    // a second pane beside the first, in the folder the read cannot carry whole
+    let n = r.dir.join("n\nl").display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "alpha:0", "-c", &n, "sleep 300"]);
+    r.tmux(&["rename-window", "-t", "alpha:0", "main"]);
+    let (claude, _) = r.pane(&["new-window", "-t", "alpha:"], "claude", "c", &[]);
+    // the hooks' marks: @panestate, so the config dir they saw counts, and the folder the session
+    // started in, before a cd took the pane to c
+    let start = r.dir.join("a").display().to_string();
+    for (opt, val) in [
+        ("@panestate", "idle"),
+        ("@cockpit_session", ID),
+        ("@cockpit_cfg", "/x/.claude-work"),
+        ("@cockpit_role", "api"),
+        ("@cockpit_resume_dir", start.as_str()),
+    ] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    // hooks that saw no config dir: the account is unknown, never the default
+    let (unseen, _) = r.pane(&["new-window", "-t", "alpha:"], "claude", "c", &[]);
+    for (opt, val) in [("@panestate", "idle"), ("@cockpit_cfg_unseen", "1")] {
+        r.tmux(&["set-option", "-p", "-t", &unseen, opt, val]);
+    }
+    let (_, ssh_argv) = r.pane(&["new-session", "-s", "beta"], "ssh", "s", &["-p", "2222", "u@h"]);
+
+    let out = r.layout(&["save"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    assert!(said.ends_with(": 2 sessions, 4 windows, 5 panes (2 claude, 1 ssh)\n"), "{said}");
+    let saves = r.saves();
+    assert_eq!(saves.len(), 1);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&saves[0]).unwrap()).unwrap();
+    let s = &v["sessions"];
+    assert_eq!((s[0]["name"].as_str(), s[1]["name"].as_str()), (Some("alpha"), Some("beta")));
+    let first = &s[0]["windows"][0];
+    assert_eq!((&first["index"], &first["name"]), (&json!(0), &json!("main")));
+    // renamed by hand above; the others tmux names after their program
+    let auto: Vec<&Value> = [&s[0]["windows"][0], &s[0]["windows"][1], &s[0]["windows"][2], &s[1]["windows"][0]]
+        .iter()
+        .map(|w| &w["auto_name"])
+        .collect();
+    assert_eq!(auto, [&json!(false), &json!(true), &json!(true), &json!(true)]);
+    let p = &first["panes"];
+    assert_eq!((&p[0]["index"], &p[1]["index"]), (&json!(0), &json!(1)));
+    assert_eq!((&p[0]["cwd"], &p[1]["cwd"]), (&json!(r.dir.join("a")), &Value::Null));
+    assert_eq!(p[0]["run"], Value::Null);
+    assert!(first["layout"].as_str().is_some_and(|l| !l.is_empty()), "{first}");
+    let c = &s[0]["windows"][1]["panes"][0];
+    assert_eq!(c["cwd"], json!(r.dir.join("c")));
+    assert_eq!(c["role"], "api");
+    let run = json!({ "claude": { "session": ID, "config": "/x/.claude-work", "dir": start } });
+    assert_eq!(c["run"], run);
+    let u = &s[0]["windows"][2]["panes"][0];
+    assert_eq!(u["run"], json!({ "claude": { "session": null, "config": null, "dir": null } }));
+    // the argv is the foreground job's, read from /proc; with no /proc it cannot be read
+    let argv = if Path::new("/proc/self").is_dir() {
+        json!(ssh_argv)
+    } else {
+        Value::Null
+    };
+    assert_eq!(s[1]["windows"][0]["panes"][0]["run"], json!({ "ssh": { "argv": argv } }));
+
+    let name = saves[0].file_name().unwrap().to_string_lossy().into_owned();
+    let again = r.layout(&["save"]);
+    assert_eq!(text(&again.stdout), format!("same as {name}\n"), "{}", text(&again.stderr));
+    assert_eq!(r.saves().len(), 1);
+
+    let list = text(&r.layout(&["list"]).stdout);
+    assert!(list.starts_with(&format!("{name}\tmanual\t")), "{list}");
+    assert_eq!(list.lines().count(), 1);
+}
+
+/// The folder is made and held before tmux is read, so it is there, with no save in it.
+#[test]
+fn with_no_server_the_save_is_refused_and_writes_no_save() {
+    let Some(r) = Rig::start("none") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "save"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}-none", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(text(&out.stderr), "cockpit-tui: layout: tmux is not reachable\n");
+    assert_eq!(r.saves(), Vec::<PathBuf>::new());
+}
+
+/// Without the agent list a claude with no @panestate would be saved as a shell, so a tmux that
+/// lists the panes but fails the list's read refuses the save.
+#[test]
+fn with_the_agent_list_unread_the_save_is_refused() {
+    let Some(r) = Rig::start("noglob") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let stub = r.dir.join("tmux-stub");
+    fake::stub_tmux(
+        &stub,
+        "case \"$*\" in *list-panes*) echo row ;; *@cockpit_agents_glob*) exit 1 ;; esac\n",
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "save"])
+        .env("COCKPIT_TMUX", &stub)
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let why = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
+    assert_eq!(text(&out.stderr), format!("cockpit-tui: layout: {why}\n"));
+    assert_eq!(r.saves(), Vec::<PathBuf>::new());
+}
+
+/// A save's plan against the live server: a window killed since the save is restored, the one
+/// still there is called so; with no server the plan is refused.
+#[test]
+fn plan_previews_a_save_against_the_live_server() {
+    let Some(r) = Rig::start("plan") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a = r.dir.join("a").display().to_string();
+    r.tmux(&["new-window", "-d", "-t", "alpha:1", "-c", &a, "sleep 300"]);
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    r.tmux(&["kill-window", "-t", "alpha:1"]);
+    let out = r.layout(&["plan", "latest"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "alpha:0.0  already there\nalpha:1.0  restore: shell in {a}\n\
+             restore 1 of 2 panes, 1 already there or running, 0 fail\n"
+        )
+    );
+    let none = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "plan", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}-none", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    assert_eq!(none.status.code(), Some(1));
+    assert_eq!(text(&none.stderr), "cockpit-tui: layout: no tmux server running\n");
+}
+
+/// `<projects>/<slug>`: Claude Code's folder for a session started in `cwd`, every byte outside
+/// `[A-Za-z0-9-]` a `-` (the rule `data::transcript` reads by).
+fn transcript(account: &Path, cwd: &Path) -> PathBuf {
+    let slug: String = cwd
+        .display()
+        .to_string()
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b == b'-' { b as char } else { '-' })
+        .collect();
+    account.join("projects").join(slug).join(format!("{ID}.jsonl"))
+}
+
+/// A save, the server killed, a fresh one: under `COCKPIT_READONLY` the restore makes nothing;
+/// then it brings back each session, window and pane, its folder, name (one tmux would read as
+/// a format) and role, and Claude Code resumed under its account, in the folder its session
+/// started in and not the pane's own. A second restore finds everything there; a folder gone
+/// since the save fails its pane alone.
+#[test]
+fn a_saved_layout_comes_back_into_a_fresh_server() {
+    let Some(mut r) = Rig::start("restore") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, s, acct) = (r.dir.join("a"), r.dir.join("s"), r.dir.join("acct"));
+    let ts = transcript(&acct, &s);
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let (a_s, s_s, acct_s) = (a.display().to_string(), s.display().to_string(), acct.display().to_string());
+    // in c, after a session that started in s. tmux reads -n as a format: `##api` names the
+    // window `#api`
+    let (claude, _) = r.pane(&["new-session", "-s", "w", "-n", "##api"], "claude", "c", &[]);
+    for (opt, val) in [
+        ("@panestate", "idle"),
+        ("@cockpit_session", ID),
+        ("@cockpit_cfg", &acct_s),
+        ("@cockpit_role", "api"),
+        ("@cockpit_resume_dir", &s_s),
+    ] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    r.tmux(&["new-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
+    r.tmux(&["split-window", "-d", "-t", "w:1", "-c", &a_s, "sleep 300"]);
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+
+    // a fresh server; `claude-stub`, the restore's COCKPIT_CLAUDE, says what it ran with, marks
+    // its pane with its session as the SessionStart hook does (`hook.sh` `save_session`), which
+    // the restore waits for, then runs on as a process named claude, as the board's agent test
+    // reads a pane. It is found on the PATH of the restore: a new session's panes get the
+    // environment of the client that makes it, as `tm` run from the user's shell gives them its
+    // PATH
+    let (bin, real) = (r.dir.join("bin"), r.dir.join("real"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&real).unwrap();
+    fake::copy_exec(Path::new("/bin/bash"), &real.join("claude"));
+    let ran = r.dir.join("claude.ran");
+    fake::write_exec(
+        &bin.join("claude-stub"),
+        &format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" > '{}'\n\
+             tmux set-option -p -t \"$TMUX_PANE\" @cockpit_session \"$2\"\nexec '{}' -c 'sleep 300; :'\n",
+            ran.display(),
+            real.join("claude").display()
+        ),
+    );
+    let fresh = |r: &mut Rig| {
+        r.server.stop();
+        assert!(r.server.start(|c| {
+            c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+        }));
+        r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+    };
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let command = |r: &Rig| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+        c.args(["layout", "restore", "latest"])
+            .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+            .env("XDG_STATE_HOME", r.dir.join("state"))
+            .env("PATH", &path)
+            .env_remove("TMUX")
+            .env_remove("COCKPIT_READONLY")
+            .env("COCKPIT_CLAUDE", "claude-stub");
+        c
+    };
+    let restore = |r: &Rig| command(r).output().unwrap();
+    fresh(&mut r);
+    let ro = command(&r).env("COCKPIT_READONLY", "1").output().unwrap();
+    assert_eq!(
+        (ro.status.code(), text(&ro.stderr)),
+        (
+            Some(1),
+            "cockpit-tui: layout: COCKPIT_READONLY is set: nothing restored\n".to_string()
+        )
+    );
+    assert_eq!(r.tmux(&["list-sessions", "-F", "#{session_name}"]), "keep");
+    let act = r.dir.join("act");
+    let out = command(&r).env("COCKPIT_ACTION", &act).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stderr), text(&out.stdout));
+    // the save's first session, for `tm` to attach to
+    let alpha = r.tmux(&["display-message", "-p", "-t", "=alpha:", "#{session_id}"]);
+    assert_eq!(std::fs::read_to_string(&act).unwrap(), format!("switch {alpha}\n"));
+    assert_eq!(text(&out.stderr), "starting Claude 1 of 1: w:0.0\n", "one Claude, started and seen");
+    assert_eq!(
+        text(&out.stdout),
+        format!(
+            "alpha:0.0  restored: shell in {a_s}\n\
+             w:0.0  restored: claude 0b5e7c1a ({acct_s}) in {s_s}\n\
+             w:1.0  restored: shell in {a_s}\n\
+             w:1.1  restored: shell in {a_s}\n\
+             restored 4 of 4 panes, 0 already there or running, 0 failed\n"
+        )
+    );
+    let windows = r.tmux(&[
+        "list-windows",
+        "-t",
+        "=w:",
+        "-F",
+        "#{window_index} #{window_name} #{automatic-rename}",
+    ]);
+    let windows: Vec<&str> = windows.lines().collect();
+    assert_eq!((windows.len(), windows[0]), (2, "0 #api 0"), "{windows:?}");
+    assert!(windows[1].starts_with("1 ") && windows[1].ends_with(" 1"), "{windows:?}");
+    let pane = |t: &str, f: &str| r.tmux(&["display-message", "-p", "-t", t, f]);
+    assert_eq!(pane("=w:0.0", "#{pane_current_path}|#{@cockpit_role}"), format!("{s_s}|api"));
+    assert_eq!(
+        r.tmux(&["list-panes", "-t", "=w:1", "-F", "#{pane_current_path}"]),
+        format!("{a_s}\n{a_s}")
+    );
+    let mut said = String::new();
+    for _ in 0..50 {
+        said = std::fs::read_to_string(&ran).unwrap_or_default();
+        if !said.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(said, format!("{acct_s}|--resume {ID}\n"));
+    let mut runs = String::new();
+    for _ in 0..50 {
+        runs = pane("=w:0.0", "#{pane_current_command}");
+        if runs == "claude" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(runs, "claude");
+
+    // the resumed claude marked its pane; everything is there
+    let again = restore(&r);
+    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stderr));
+    assert_eq!(
+        text(&again.stdout),
+        "alpha:0.0  already there\nw:0.0  already there\nw:1.0  already there\nw:1.1  already there\n\
+         restored 0 of 4 panes, 4 already there or running, 0 failed\n"
+    );
+
+    // a folder gone since the save: that pane fails, its window with it, the rest is restored
+    fresh(&mut r);
+    std::fs::remove_dir_all(&s).unwrap();
+    let part = restore(&r);
+    assert_eq!(part.status.code(), Some(3), "{}", text(&part.stderr));
+    let lines = text(&part.stdout);
+    let gone = format!("w:0.0  failed: folder gone: {s_s} (claude 0b5e7c1a ({acct_s}))\n");
+    assert!(lines.contains(&gone), "{lines}");
+    assert!(lines.contains("w:0    failed: no pane restored\n"), "{lines}");
+    assert!(
+        lines.ends_with("restored 3 of 4 panes, 0 already there or running, 1 failed\n"),
+        "{lines}"
+    );
+}
+
+/// On a real tmux a closed pane answers `display-message` with an empty line and exit 0, not an
+/// error. A Claude that ends at once fails its pane alone, with no 30 s wait, and its window,
+/// closed with that first pane, comes back from the next one.
+#[test]
+fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
+    let Some(mut r) = Rig::start("ended") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, c, acct) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("acct"));
+    let ts = transcript(&acct, &c);
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let (claude, _) = r.pane(&["new-session", "-s", "w"], "claude", "c", &[]);
+    let (c_s, acct_s) = (c.display().to_string(), acct.display().to_string());
+    for (opt, val) in [
+        ("@panestate", "idle"),
+        ("@cockpit_session", ID),
+        ("@cockpit_cfg", &acct_s),
+        ("@cockpit_resume_dir", &c_s),
+    ] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    let a_s = a.display().to_string();
+    r.tmux(&["split-window", "-d", "-t", "w:0", "-c", &a_s, "sleep 300"]);
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+
+    // a claude that ends before any SessionStart, as a resume that fails does
+    let bin = r.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    fake::write_exec(&bin.join("claude-stub"), "#!/bin/sh\nexit 1\n");
+    r.server.stop();
+    assert!(r.server.start(|c| {
+        c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    let started = std::time::Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .env("COCKPIT_CLAUDE", "claude-stub")
+        .output()
+        .unwrap();
+    let report = text(&out.stdout);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "no 30 s wait: {report}");
+    assert_eq!(out.status.code(), Some(3), "{}{report}", text(&out.stderr));
+    let ended = format!("w:0.0  failed: claude 0b5e7c1a ended before it started: its pane closed (claude 0b5e7c1a ({acct_s}))\n");
+    assert!(report.contains(&ended), "{report}");
+    assert!(report.contains(&format!("w:0.1  restored: shell in {a_s}\n")), "{report}");
+    assert_eq!(
+        r.tmux(&["list-panes", "-t", "=w:0", "-F", "#{pane_current_path}"]),
+        a_s,
+        "the window came back from its shell pane"
+    );
+}

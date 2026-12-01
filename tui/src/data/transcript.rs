@@ -87,6 +87,12 @@ pub(crate) fn slug_path(sid: &str, cwd: &str) -> Option<PathBuf> {
     slug_in(&projects_dir(), sid, cwd)
 }
 
+/// [`slug_path`] under the config dir `cfg`, an account's: where a restore looks for the
+/// transcript `claude --resume` will read (#1691).
+pub(crate) fn transcript_in(cfg: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
+    slug_in(&projects_of(cfg), sid, cwd)
+}
+
 fn slug_in(dir: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
     // Per byte, not per char: a two-byte glyph in the cwd becomes two dashes.
     let slug: String = cwd
@@ -202,8 +208,7 @@ fn descends(mut pid: i64, anc: i64) -> bool {
 /// /proc first; `ps` only where there is no /proc at all (macOS).
 fn ppid(pid: i64) -> Option<i64> {
     if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        // past the command name, which may hold spaces: state, then the parent pid
-        return stat.rsplit_once(") ")?.1.split_whitespace().nth(1)?.parse().ok();
+        return super::agents::stat_field(&stat, 1)?.parse().ok();
     }
     if Path::new("/proc/self").is_dir() {
         return None;

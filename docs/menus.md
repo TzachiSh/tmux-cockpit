@@ -21,8 +21,9 @@ opens it where you tapped. Every row has its letter on screen: the board `w`,
 the panel `f`, what each agent is doing `t`, browse folder `o` (the pane's folder
 in the editor), switch branch `b`, new window `c`, split right `\` and down `-`, move window
 `M`, rename window `,`, name this pane `n`, kill pane (close window on a single pane)
-`x`, full screen `e`, pane info `i`, rename session `$`, detach `d`, reload `R`, kill
-session `Q`. Kill pane, close window and kill session ask first.
+`x`, full screen `e`, pane info `i`, rename session `$`, the layout saves `l`, detach `d`, reload
+`R`, kill session `Q`. The layout saves row opens the saves picker in a popup, as bare `tm -r`
+does at a terminal (see [tm.md](tm.md#layout-saves)). Kill pane, close window and kill session ask first.
 
 Name this pane gives a pane a name of its own, its `@cockpit_role` (#1408): 1 to 32
 ASCII letters, digits, `-`, `_` or `/`, starting with a letter or digit. `:` and `.` are

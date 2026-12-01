@@ -8,6 +8,7 @@
 use super::{claude_command, fnv, unwrap_json, wilson};
 use cockpit_tui::panel::envelope::{Closer, Role, Turn, shift_closers};
 use std::ffi::OsString;
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 
 pub const RUBRIC: &str = include_str!("../../evals/panel/judge-rubric.txt");
@@ -73,9 +74,15 @@ const SECTIONS: [&str; 9] = [
 /// `</question>` is what the panel wrote, and escaping it made the judge fail
 /// correct replies for broken markup (#646).
 fn esc_sections(s: &str) -> String {
+    esc_tags(s, &SECTIONS)
+}
+
+/// [`esc_sections`]'s rule on the closers of any `tags`: the due judge's fields
+/// take it too (#935 W8).
+pub fn esc_tags(s: &str, tags: &[&str]) -> String {
     // a closer the field had escaped already stays as it was
     let to = |c: Closer| if c.ours && c.backslashes == 0 { 1 } else { c.backslashes };
-    shift_closers(s, &SECTIONS, to)
+    shift_closers(s, tags, to)
 }
 
 /// The user prompt of one judge call; the rubric is its system prompt. No
@@ -214,10 +221,11 @@ impl Judged {
     }
 }
 
-/// Whether there were calls and every one of them failed: a run that judged
-/// nothing must not exit as one that did.
-pub fn every_failed(judged: &[Judged]) -> bool {
-    !judged.is_empty() && judged.iter().all(|j| j.verdict.is_err())
+/// Whether there were calls and every one of them failed, given whether each call
+/// gave no verdict: a run that judged nothing must not exit as one that did.
+pub fn every_failed(failed: impl IntoIterator<Item = bool>) -> bool {
+    let mut failed = failed.into_iter().peekable();
+    failed.peek().is_some() && failed.all(|f| f)
 }
 
 /// Adds the judge's fields to a rig row: `judge` (null for a failed call),
@@ -246,25 +254,31 @@ pub fn judge_all(claude: &str, model: &str, inputs: &[Input], jobs: usize, root:
             })
             .collect();
     }
+    each(inputs.len(), jobs, |i| {
+        judge_one(claude, model, &inputs[i], &system, &root.join(format!("j{i}")))
+    })
+}
+
+/// `f(0)` to `f(n - 1)`, `jobs` at a time on scoped threads: the one loop every
+/// judge question runs its calls through. Results in index order.
+pub fn each<T: Send>(n: usize, jobs: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let out = std::sync::Mutex::new(vec![None; inputs.len()]);
+    let out = std::sync::Mutex::new((0..n).map(|_| None).collect::<Vec<Option<T>>>());
     std::thread::scope(|s| {
         for _ in 0..jobs.max(1) {
             s.spawn(|| {
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let Some(inp) = inputs.get(i) else { break };
-                    let j = judge_one(claude, model, inp, &system, &root.join(format!("j{i}")));
-                    out.lock().unwrap()[i] = Some(j);
+                    if i >= n {
+                        break;
+                    }
+                    let r = f(i);
+                    out.lock().unwrap()[i] = Some(r);
                 }
             });
         }
     });
-    out.into_inner()
-        .unwrap()
-        .into_iter()
-        .map(|j| j.expect("every input judged"))
-        .collect()
+    out.into_inner().unwrap().into_iter().map(|r| r.expect("every index run")).collect()
 }
 
 fn judge_one(claude: &str, model: &str, i: &Input, system: &Path, cwd: &Path) -> Judged {
@@ -300,6 +314,147 @@ fn judge_one(claude: &str, model: &str, i: &Input, system: &Path, cwd: &Path) ->
         },
         Err(e) => fail(e),
     }
+}
+
+/// One judge call with `args` on `input`, in `cwd`, made and removed here, its
+/// claude given `open` across exec ([`System::Memfd`]). Its errors never carry
+/// the judge's stderr, which may quote the input.
+fn call_quiet(
+    claude: &str,
+    args: Vec<OsString>,
+    input: &str,
+    cwd: &Path,
+    open: Option<BorrowedFd>,
+) -> Result<std::process::Output, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    std::fs::create_dir(cwd).map_err(|e| format!("{}: {e}", cwd.display()))?;
+    let mut c = claude_command(claude.as_ref(), args, true);
+    if let Some(fd) = open {
+        use std::os::unix::process::CommandExt;
+        let raw = fd.as_raw_fd();
+        // SAFETY: runs between fork and exec and calls only fcntl, which is
+        // async-signal-safe, and allocates nothing. Only this child keeps the fd
+        // across exec: it is closed on exec in every other.
+        unsafe {
+            c.pre_exec(move || match libc::fcntl(raw, libc::F_SETFD, 0) {
+                -1 => Err(std::io::Error::last_os_error()),
+                _ => Ok(()),
+            });
+        }
+    }
+    // stderr is dropped: a claude may echo its input there
+    c.current_dir(cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let child = c.spawn().and_then(|mut ch| {
+        // a claude that exits without reading still gets waited for
+        let _ = ch.stdin.take().expect("piped").write_all(input.as_bytes());
+        ch.wait_with_output()
+    });
+    let _ = std::fs::remove_dir_all(cwd);
+    child.map_err(|e| format!("{claude}: {e}"))
+}
+
+/// One judge call of `model` on `input`, with `system` as its system prompt, in
+/// `cwd`, made and removed here: the answer's text and the call's cost. Its errors
+/// name what went wrong and never carry the judge's answer or its stderr, either of
+/// which may quote the input.
+pub fn ask_quiet(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> (Result<String, String>, Option<f64>) {
+    let o = match call_quiet(claude, argv(model, system), input, cwd, None) {
+        Ok(o) => o,
+        Err(e) => return (Err(e), None),
+    };
+    match unwrap_json(&String::from_utf8_lossy(&o.stdout)) {
+        Ok((answer, u)) if o.status.success() => (Ok(answer), u.cost_usd),
+        Ok((_, u)) => (Err(format!("claude {}", o.status)), u.cost_usd),
+        Err(_) => (Err("an error result".into()), None),
+    }
+}
+
+/// The schema a yes or no judge answers through, `--json-schema`: claude checks
+/// the answer against it and asks again on a mismatch, and puts it in the
+/// result's `structured_output`.
+pub const YES_NO_SCHEMA: &str =
+    r#"{"type":"object","properties":{"answer":{"enum":["yes","no"]}},"required":["answer"],"additionalProperties":false}"#;
+
+/// The hash a yes or no judge files its verdicts under: its question and
+/// [`YES_NO_SCHEMA`], so a change to either asks again.
+pub fn yes_no_hash(question: &str) -> String {
+    format!("{:016x}", fnv(&format!("{question}\n{YES_NO_SCHEMA}")))
+}
+
+/// A yes or no judge's verdict as a word, the way its schema's answer and its
+/// cache file spell it.
+pub fn verdict_word(word: &str) -> Option<bool> {
+    match word {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
+}
+
+/// Where a yes or no judge call's system prompt comes from: a file, or a
+/// [`memfd`] that only the call's own claude inherits and reads as
+/// `/dev/fd/N`, so its text never touches disk.
+#[derive(Clone, Copy)]
+pub enum System<'a> {
+    File(&'a Path),
+    Memfd(BorrowedFd<'a>),
+}
+
+/// `text` in a new memfd, closed on exec, read from its start.
+pub fn memfd(text: &str) -> std::io::Result<OwnedFd> {
+    use std::io::{Seek, Write};
+    use std::os::fd::FromRawFd;
+    // SAFETY: a static nul-terminated name and a flag
+    let fd = unsafe { libc::memfd_create(c"judge-system".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: fd is a new descriptor that nothing else owns
+    let mut f = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    f.write_all(text.as_bytes())?;
+    f.rewind()?;
+    Ok(f.into())
+}
+
+/// One yes or no judge call, made as [`ask_quiet`]'s with [`YES_NO_SCHEMA`]
+/// added: the verdict and the call's cost.
+pub fn ask_yes_no(claude: &str, model: &str, input: &str, system: System, cwd: &Path) -> (Result<bool, String>, Option<f64>) {
+    let (path, open) = match system {
+        System::File(p) => (p.to_path_buf(), None),
+        System::Memfd(fd) => (PathBuf::from(format!("/dev/fd/{}", fd.as_raw_fd())), Some(fd)),
+    };
+    let mut args = argv(model, &path);
+    args.extend(["--json-schema".into(), YES_NO_SCHEMA.into()]);
+    let o = match call_quiet(claude, args, input, cwd, open) {
+        Ok(o) => o,
+        Err(e) => return (Err(e), None),
+    };
+    match yes_no(&String::from_utf8_lossy(&o.stdout)) {
+        (Ok(_), usd) if !o.status.success() => (Err(format!("claude {}", o.status)), usd),
+        v => v,
+    }
+}
+
+/// The verdict in a yes or no judge call's json: `structured_output.answer`
+/// alone, `yes` or `no` as the schema spells them. The reply's text is never
+/// read, and no reason quotes it, since it may quote the input.
+pub fn yes_no(out: &str) -> (Result<bool, String>, Option<f64>) {
+    let Some(Some(v)) = super::result_event(out) else {
+        return (Err(super::NOT_CLAUDE_JSON.into()), None);
+    };
+    let usd = super::usage_of(&v).cost_usd;
+    if v["subtype"] == "error_max_structured_output_retries" {
+        return (Err("no answer that fits the schema after its retries".into()), usd);
+    }
+    if v["is_error"] == true {
+        return (Err("an error result".into()), usd);
+    }
+    let answer = v["structured_output"]["answer"].as_str().and_then(verdict_word);
+    (answer.ok_or_else(|| "no structured answer".to_string()), usd)
 }
 
 /// One owner-labelled reply, from a calibration file.
@@ -623,7 +778,7 @@ pub fn calibrate(file: &Path, model: &str, split: Split, jobs: usize, out: Optio
         }
     }
     println!("\ncost  ${cost:.4} over {} calls, {errors} failed", judged.len());
-    if every_failed(&judged) {
+    if every_failed(judged.iter().map(|j| j.verdict.is_err())) {
         return Err(format!("every one of the {} judge calls failed", judged.len()));
     }
     Ok(())
@@ -828,6 +983,43 @@ mod tests {
         assert_eq!(at("--max-budget-usd"), Some(BUDGET_USD.into()));
     }
 
+    /// The verdict is the schema's answer alone, whatever the reply's text says,
+    /// and each failure has a fixed reason that quotes nothing.
+    #[test]
+    fn a_yes_or_no_verdict_is_the_structured_answer_only() {
+        let rows = [
+            (
+                r#"{"type":"result","result":"no","structured_output":{"answer":"yes"},"total_cost_usd":0.5}"#,
+                Ok(true),
+            ),
+            (r#"{"type":"result","result":"yes","structured_output":{"answer":"no"}}"#, Ok(false)),
+            (
+                r#"{"type":"result","result":"yes","total_cost_usd":0.5}"#,
+                Err("no structured answer"),
+            ),
+            (
+                r#"{"type":"result","result":"","structured_output":{"answer":"Yes"}}"#,
+                Err("no structured answer"),
+            ),
+            (
+                r#"{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"result":"SECRET"}"#,
+                Err("no answer that fits the schema after its retries"),
+            ),
+            (r#"{"type":"result","is_error":true,"result":"SECRET"}"#, Err("an error result")),
+            ("yes", Err("not a claude json result")),
+            (r#"[{"type":"system"}]"#, Err("not a claude json result")),
+            (
+                r#"{"type":"system","structured_output":{"answer":"yes"}}"#,
+                Err("not a claude json result"),
+            ),
+        ];
+        for (out, want) in rows {
+            let (got, _) = yes_no(out);
+            assert_eq!(got, want.map_err(String::from), "{out}");
+        }
+        assert_eq!(yes_no(rows[0].0).1, Some(0.5), "the cost rides along");
+    }
+
     fn judged(v: Result<bool, &str>) -> Judged {
         let verdict = v
             .map(|pass| Verdict {
@@ -873,9 +1065,9 @@ mod tests {
 
     #[test]
     fn every_failed_only_when_there_were_calls_and_none_gave_a_verdict() {
-        assert!(!every_failed(&[]));
-        assert!(every_failed(&[judged(Err("x")), judged(Err("y"))]));
-        assert!(!every_failed(&[judged(Err("x")), judged(Ok(false))]));
+        assert!(!every_failed(std::iter::empty()));
+        assert!(every_failed([true, true]));
+        assert!(!every_failed([true, false]));
     }
 
     #[test]

@@ -75,6 +75,9 @@ pub struct Pick {
     pub entry: Option<String>,
     /// The list's share of the width when a preview sits beside it.
     pub list_pct: u16,
+    /// Whether printable keys type a filter. A picker whose letters are commands sets it off: its
+    /// prompt row then draws no cursor, and letters, ⌫ and ^U reach no query.
+    pub filter: bool,
 }
 
 /// Characters that reorder what is drawn: the direction marks and the bidi
@@ -253,6 +256,7 @@ impl Pick {
             help_len: help_rows_for(&Glyphs::unicode(), o.copy).len(),
             entry: None,
             list_pct: 40,
+            filter: true,
         }
     }
 
@@ -307,8 +311,9 @@ impl Pick {
         }
     }
 
-    /// The picker is a text-entry screen: every printable key is a letter of the
-    /// query, so nothing a person types first is a command.
+    /// With `filter` on, the picker is a text-entry screen: every printable key is a letter of
+    /// the query, so nothing a person types first is a command. With it off, letters, ⌫ and ^U
+    /// do nothing here, and the screen on top gives letters their meaning.
     pub fn key(&mut self, k: KeyEvent, area: Rect) -> Outcome {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if (ctrl && k.code == KeyCode::Char('c')) || (k.code == KeyCode::Esc && self.help.is_none()) {
@@ -343,16 +348,16 @@ impl Pick {
             }
             KeyCode::Home => self.sel = 0,
             KeyCode::End => self.sel = last,
-            KeyCode::Backspace => {
+            KeyCode::Backspace if self.filter => {
                 self.query.pop();
                 self.requery(area);
             }
-            KeyCode::Char('u') if ctrl => {
+            KeyCode::Char('u') if ctrl && self.filter => {
                 self.query.clear();
                 self.requery(area);
             }
             // Shift is how a capital arrives; Ctrl and Alt make a chord, not a letter
-            KeyCode::Char(c) if k.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
+            KeyCode::Char(c) if self.filter && k.modifiers.difference(KeyModifiers::SHIFT).is_empty() => {
                 self.query.push(c);
                 self.requery(area);
             }
@@ -360,6 +365,22 @@ impl Pick {
         }
         self.clamp(area);
         Outcome::Continue
+    }
+
+    /// A click as a screen on top takes it ([`Pick::mouse`]), and whether it chose: a left click
+    /// on the row already selected does, so a touch screen needs two taps and a stray one never
+    /// chooses.
+    pub fn click_chooses(&mut self, m: MouseEvent, area: Rect) -> bool {
+        if too_small(area) || self.help.is_some() {
+            return false;
+        }
+        let before = self.sel;
+        self.mouse(m, area);
+        let list = geo(area, self).list;
+        matches!(m.kind, MouseEventKind::Down(MouseButton::Left))
+            && list.contains((m.column, m.row).into())
+            && self.top + (m.row - list.y) as usize == before
+            && before < self.shown.len()
     }
 
     /// A click selects, the wheel scrolls the window. Neither chooses.
@@ -548,9 +569,14 @@ fn prompt_line(f: &mut Frame, r: Rect, p: &Pick, th: &Theme) {
     let [left, right] = Layout::horizontal([Constraint::Min(0), Constraint::Length(count.width() as u16 + 1)]).areas(r);
     let prompt = th.g.trunc(&p.prompt, (left.width as usize / 2).max(1));
     let room = (left.width as usize).saturating_sub(prompt.width() + 4);
-    let mut spans = vec![Span::raw(" "), Span::styled(format!("{prompt}>"), accent), Span::raw(" ")];
-    spans.push(Span::styled(th.g.trunc_left(p.entry.as_deref().unwrap_or(&p.query), room), value));
-    spans.push(Span::styled(th.g.cursor, accent));
+    let mut spans = vec![Span::raw(" ")];
+    if p.filter {
+        spans.extend([Span::styled(format!("{prompt}>"), accent), Span::raw(" ")]);
+        spans.push(Span::styled(th.g.trunc_left(p.entry.as_deref().unwrap_or(&p.query), room), value));
+        spans.push(Span::styled(th.g.cursor, accent));
+    } else {
+        spans.push(Span::styled(prompt, accent));
+    }
     f.render_widget(Paragraph::new(Line::from(spans)), left);
     f.render_widget(Paragraph::new(Span::styled(count, value)), right);
 }

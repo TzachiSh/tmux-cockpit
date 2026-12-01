@@ -1,0 +1,42 @@
+name: cargo-release
+description: >-
+  Put the cargo-release that `make tui-version` pins on PATH: the release's
+  x86_64-unknown-linux-musl build, checksum verified. Then fetch every crate
+  tui/Cargo.lock names, so the suite's rows for the target run cargo offline.
+
+inputs:
+  sha256:
+    description: >-
+      SHA-256 of cargo-release-v<version>-x86_64-unknown-linux-musl.tar.gz, the
+      version being the Makefile's CARGO_RELEASE_VERSION. Must change with it.
+    default: 9e04ae8b068f52788ce301cabaf34c4b3f0c945793d02c88442b561073f6bdb1
+
+runs:
+  using: composite
+  steps:
+    # The version is read from the Makefile, its one home, as tui.yml reads
+    # rust-version from tui/Cargo.toml. Not in $CARGO_HOME/bin: the folder is
+    # added to PATH, so the rows can put a stub cargo-release ahead of it.
+    - name: Put cargo-release on PATH
+      shell: bash
+      env:
+        SHA256: ${{ inputs.sha256 }}
+      run: |
+        set -euo pipefail
+        bash "$GITHUB_ACTION_PATH/check-homes.sh"
+        v=$(sed -n 's/^CARGO_RELEASE_VERSION := //p' Makefile)
+        [ -n "$v" ] || { echo "no CARGO_RELEASE_VERSION in the Makefile" >&2; exit 1; }
+        d="$RUNNER_TEMP/cargo-release"; mkdir -p "$d/bin"
+        f="cargo-release-v$v-x86_64-unknown-linux-musl.tar.gz"
+        curl -fsSL --retry 3 -o "$d/$f" \
+          "https://github.com/crate-ci/cargo-release/releases/download/v$v/$f"
+        echo "$SHA256  $d/$f" | sha256sum -c -
+        tar -xzf "$d/$f" -C "$d/bin" ./cargo-release
+        echo "$d/bin" >> "$GITHUB_PATH"
+        "$d/bin/cargo-release" release --version
+
+    # cargo-release's version step runs a full `cargo metadata`, which reads the
+    # crates of every platform, not only those `make tui-bin` downloaded.
+    - name: Fetch tui's crates
+      shell: bash
+      run: cargo fetch --locked --manifest-path tui/Cargo.toml

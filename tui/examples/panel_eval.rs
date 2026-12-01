@@ -15,10 +15,11 @@
 //!     cargo run --example panel_eval -- --overlap [--base REV | --from FILE --to FILE]
 //!         [--judge-model M] [--only TEXT] [--jobs J] [--ledger FILE]
 //!
-//! `--check` only reads and validates the cases. To compare a prompt edit, put
-//! it at `$XDG_CONFIG_HOME/tmux-cockpit/prompts/write.txt` (the panel's own
-//! override) and run twice with `--out`, then `--compare` the two files: it
-//! reads them, makes no calls, and pairs the runs by case.
+//! `--check` only reads and validates the cases, and finds each case's `explore:`
+//! folder (#1676). To compare a prompt edit, put it at
+//! `$XDG_CONFIG_HOME/tmux-cockpit/prompts/write.txt` (the panel's own override)
+//! and run twice with `--out`, then `--compare` the two files: it reads them,
+//! makes no calls, and pairs the runs by case.
 //!
 //! `--router-prompt FILE` sends FILE's text as every call's system prompt in
 //! place of the write prompt (#789). Each row's `prompt` and `system` then hash
@@ -49,12 +50,15 @@
 //!
 //! A case with `flow: explain` (#1405) is the panel's Explain: its request is the
 //! user's question, sent as Explain sends it, and its reply is read by Explain's
-//! parser. `--judge` and `--router-prompt` refuse a run that holds one. The
+//! parser. `--router-prompt` refuses a run that holds one, and `--judge` asks the
+//! W8 due judge which sections its answer was due to hold, and the W8 quality judge
+//! whether each section it holds does its job (#935). The
 //! Explain cases are evals/explain/holdout-blind.txt and
 //! evals/explain-changes/holdout-blind.txt (#1638), all held out, which a run
 //! reads one at a time with `--cases`. An Explain case's `--- changes` section is the
 //! what-changed list its App carries (#1613), and its row says whether the answer
-//! cites only that list.
+//! cites only that list. Every Explain answer's row names the W8 template's sections
+//! it holds, in reply order, and the summary gives each one's share (#935).
 //!
 //! Each call is hermetic by default (#598): `claude --setting-sources ""`, so
 //! no user, project or local settings load, and with them no CLAUDE.md, no
@@ -85,12 +89,18 @@ use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[path = "panel_eval/due.rs"]
+mod due;
 #[path = "panel_eval/judge.rs"]
 mod judge;
 #[path = "panel_eval/overlap.rs"]
 mod overlap;
 #[path = "panel_eval/purpose.rs"]
 mod purpose;
+#[path = "panel_eval/quality.rs"]
+mod quality;
+#[path = "panel_eval/sections.rs"]
+mod sections;
 // the test binaries' own helpers, loaded whole rather than copied, so this one
 // takes the same fixed environment and canary row they do (#1088)
 #[cfg(test)]
@@ -639,8 +649,8 @@ fn pick(cases: &mut Vec<Case>, o: &Opts) {
     }
 }
 
-/// The cases a run, `--check` and `--overlap` take: the files `o` names,
-/// loaded, then those `--only` names.
+/// The cases a run and `--check` take: the files `o` names, loaded, then those
+/// `--only` names.
 fn run_cases(o: &Opts) -> Result<Loaded, String> {
     let mut l = load(&o.cases, o.blind.as_deref())?;
     pick(&mut l.cases, o);
@@ -1047,6 +1057,12 @@ struct Grade {
     /// For an Explain answer whose case lists what changed (#1613): whether it
     /// cites only listed items, one of [`GROUNDING`].
     grounding: Option<&'static str>,
+    /// For an Explain answer (#935 W8): the template's sections it holds, in reply
+    /// order ([`sections::found`]).
+    sections: Option<Vec<&'static str>>,
+    /// For an Explain answer with an Options block: whether it has the template's
+    /// shape ([`sections::options_shape`]).
+    options_shape: Option<bool>,
     pass: bool,
 }
 
@@ -1101,6 +1117,11 @@ fn grounding(text: &str, list: &[Item]) -> &'static str {
     }
 }
 
+/// The words of `text`: its runs of letters and digits.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+}
+
 /// The shas and `#N`s `text` cites (#1613). A sha is a word of 7 to 40 lowercase hex
 /// digits with a digit and a letter in it, so a number or a word such as "defaced"
 /// is none. A `#N` is `#` and digits with no letter or digit right after.
@@ -1112,7 +1133,7 @@ fn cites(text: &str) -> Vec<&str> {
             && w.bytes().any(|b| b.is_ascii_digit())
             && w.bytes().any(|b| b.is_ascii_lowercase())
     };
-    let mut out: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).filter(sha).collect();
+    let mut out: Vec<&str> = words(text).filter(sha).collect();
     for (at, _) in text.match_indices('#') {
         let end = at + 1 + text[at + 1..].bytes().take_while(u8::is_ascii_digit).count();
         if end > at + 1 && !text[end..].starts_with(char::is_alphanumeric) {
@@ -1158,6 +1179,8 @@ fn grade(c: &Case, raw: &str) -> Grade {
         g.ready = Some(ready.is_some());
         g.ready_wrong = c.agent_prompt.is_some_and(|want| want != ready.is_some());
         g.mermaid = Some(mermaid_draws(answer));
+        g.sections = Some(sections::found(answer, ready.is_some()));
+        g.options_shape = sections::options_shape(answer);
         // the answer as shown, its `<prompt>` included, against the case's list only
         g.grounding = c.changes.as_ref().map(|l| grounding(&text, &l.items));
     }
@@ -1207,19 +1230,42 @@ struct Opts {
     /// The work folder's source every call sends: session, or pane-cwd with
     /// `--pane-cwd-source` (#1387).
     work_source: Source,
-    judge_model: String,
+    /// `--judge-model`: the model every judge call uses when given; without it each
+    /// judge runs on its own default ([`Opts::model_for`]).
+    judge_model: Option<String>,
     /// A labelled file: run the judge on it and print its agreement with the owner.
     calibrate: Option<PathBuf>,
     /// A purpose-question fixture: calibrate the `@purpose` judge on it (#702 H2).
     purpose_calibrate: Option<PathBuf>,
     split: judge::Split,
     /// Ask the judge whether each changed prompt line paraphrases a held-out
-    /// case's request (#710).
+    /// case (#710).
     overlap: bool,
     /// `--overlap`'s lines: those `git diff BASE -- tui/prompts` adds.
     base: String,
     /// `--overlap`'s lines: those of the second file the first lacks.
     from_to: Option<(PathBuf, PathBuf)>,
+}
+
+impl Opts {
+    /// The model a judge runs on: `--judge-model` when given, else that judge's
+    /// own `default`. Each judge call takes its model from [`Opts::reply_model`]
+    /// or [`Opts::overlap_model`].
+    fn model_for(&self, default: &'static str) -> &str {
+        self.judge_model.as_deref().unwrap_or(default)
+    }
+
+    /// The model of every judge but the overlap check: the reply judges of
+    /// `--judge` and `--calibrate`, and the `@purpose` judge. [`judge::DEFAULT_MODEL`]
+    /// by default.
+    fn reply_model(&self) -> &str {
+        self.model_for(judge::DEFAULT_MODEL)
+    }
+
+    /// The `--overlap` check's model, [`overlap::DEFAULT_MODEL`] by default.
+    fn overlap_model(&self) -> &str {
+        self.model_for(overlap::DEFAULT_MODEL)
+    }
 }
 
 /// `--router-prompt`'s file and its text, read once at start-up. A file that
@@ -1257,7 +1303,7 @@ fn opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
         show_holdout: false,
         router: None,
         work_source: Source::Session,
-        judge_model: judge::DEFAULT_MODEL.into(),
+        judge_model: None,
         calibrate: None,
         split: judge::Split::All,
         overlap: false,
@@ -1288,7 +1334,7 @@ fn opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
             "--show-holdout" => o.show_holdout = true,
             "--router-prompt" => o.router = Some(router_prompt(val()?.into())?),
             "--pane-cwd-source" => o.work_source = Source::PaneCwd,
-            "--judge-model" => o.judge_model = val()?,
+            "--judge-model" => o.judge_model = Some(val()?),
             "--calibrate" => o.calibrate = Some(val()?.into()),
             "--purpose-calibrate" => o.purpose_calibrate = Some(val()?.into()),
             "--split" => o.split = judge::Split::parse(&val()?)?,
@@ -1459,6 +1505,9 @@ struct Job {
     system: u64,
     /// The hash of the prompt files the job's call read (`prompts::files_hash`).
     prompt: String,
+    /// The call's user prompt as it was sent: what the due judge reads of an Explain
+    /// case (#935 W8).
+    sent: String,
     req: Request,
     started: Instant,
 }
@@ -1501,7 +1550,7 @@ fn show_case<T>(held: bool, full: impl FnOnce() -> T, blind: impl FnOnce() -> T)
 /// The `--out` fields a held-out case's row keeps (#792): none holds its
 /// phrases. Every other field, one added later included, is null on that row:
 /// the reply holds a passing case's must phrases, and the reads its searches.
-const HELD_FIELDS: [&str; 32] = [
+const HELD_FIELDS: [&str; 43] = [
     "id",
     "expect",
     "run",
@@ -1539,6 +1588,21 @@ const HELD_FIELDS: [&str; 32] = [
     "mermaid",
     // #1613: one of the three words of [`GROUNDING`], never a sha or #N it cites
     "grounding",
+    // #935 W8: names of [`sections::NAMES`] and booleans, never the reply's text
+    "sections_found",
+    "sections_in_order",
+    "options_shape",
+    // #935 W8: the due judge's names and booleans, its model, a cost and a hash;
+    // never its answer's text, which may echo the case
+    "sections_due",
+    "sections_due_model",
+    "sections_due_cost_usd",
+    "sections_due_hash",
+    // #935 W8: the quality judge's names and ok or weak, its model, a cost and a hash
+    "sections_quality",
+    "sections_quality_model",
+    "sections_quality_cost_usd",
+    "sections_quality_hash",
 ];
 
 /// Why a `--show-holdout` run refuses to start, and the fix.
@@ -1734,6 +1798,10 @@ impl Ended<'_> {
             row["ready_wrong"] = g.map(|g| g.ready_wrong).into();
             row["lead_missing"] = g.map(|g| g.lead_missing.clone()).into();
             row["mermaid"] = g.and_then(|g| g.mermaid).into();
+            let found = g.and_then(|g| g.sections.clone());
+            row["sections_in_order"] = found.as_deref().map(sections::in_order).into();
+            row["sections_found"] = found.into();
+            row["options_shape"] = g.and_then(|g| g.options_shape).into();
             // only a case that lists what changed is measured on it: the rest stay as they were (#1613)
             if c.changes.is_some() {
                 row["grounding"] = g.and_then(|g| g.grounding).into();
@@ -1784,7 +1852,7 @@ fn main() {
         return;
     }
     if let Some(file) = &o.calibrate {
-        if let Err(e) = judge::calibrate(file, &o.judge_model, o.split, o.jobs, o.out.as_deref()) {
+        if let Err(e) = calibrate(file, &o) {
             eprintln!("panel_eval: {e}");
             std::process::exit(2);
         }
@@ -1796,14 +1864,12 @@ fn main() {
     run(&o, std::env::current_exe());
 }
 
-/// Why a run with an Explain case cannot start (#1405): the judge's rubric grades
-/// write replies, and `--router-prompt`'s text replaces the write prompt. `None`
-/// when neither flag is given or no case is an Explain.
+/// Why a run with an Explain case cannot start (#1405): `--router-prompt`'s text
+/// replaces the write prompt. `None` when it is not given or no case is an Explain.
+/// `--judge` takes such a run: its Explain answers go to the due judge (#935 W8).
 fn explain_refusal(o: &Opts, cases: &[Case]) -> Option<String> {
-    let flags = [("--judge", o.judge), ("--router-prompt", o.router.is_some())];
-    let (flag, _) = flags.into_iter().find(|(_, on)| *on)?;
-    let explain = cases.iter().any(|c| c.flow == CaseFlow::Explain);
-    explain.then(|| format!("{flag} is for write cases, and this run has explain cases"))
+    let refused = o.router.is_some() && cases.iter().any(|c| c.flow == CaseFlow::Explain);
+    refused.then(|| "--router-prompt is for write cases, and this run has explain cases".to_string())
 }
 
 /// A run of the cases `o` names: each call, its line and row, the summary.
@@ -1821,6 +1887,12 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
         std::process::exit(2);
     }
     if let Some(e) = explain_refusal(o, &cases) {
+        eprintln!("panel_eval: {e}");
+        std::process::exit(2);
+    }
+    if o.check
+        && let Err(e) = check_fixtures(&cases, &Roots::shipped())
+    {
         eprintln!("panel_eval: {e}");
         std::process::exit(2);
     }
@@ -1888,7 +1960,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
     let mut costs: Vec<Option<f64>> = vec![];
     let mut reads: Vec<usize> = vec![];
     // with --judge: each row, and what the judge reads of it
-    let mut rows: Vec<(serde_json::Value, judge::Input)> = vec![];
+    let mut rows: Vec<(serde_json::Value, Judging)> = vec![];
     // each prompt hash the jobs saw, in order. A plain and an exploring write read
     // different files, so each has its own; more than that means an override changed mid-run.
     let mut prompt_sets: Vec<String> = vec![];
@@ -1926,6 +1998,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
                 model,
                 system: h,
                 prompt: prompt_files,
+                sent: prompt,
                 req,
                 started: Instant::now(),
             });
@@ -1981,7 +2054,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
                     Some(f) if !o.judge => {
                         let _ = writeln!(f, "{row}");
                     }
-                    _ => rows.push((row, judge_input(c, &raw, end.calls.clone()))),
+                    _ => rows.push((row, judging(c, &raw, &j.sent, end.calls.clone()))),
                 }
             }
             done.push((j.case, ms, end.grade));
@@ -2014,7 +2087,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
             cases.len(),
             o.runs,
             usd,
-            &o.judge_model,
+            o.reply_model(),
         ));
     }
     for line in lines {
@@ -2066,12 +2139,41 @@ fn judge_input(c: &Case, raw: &str, reads: Option<Vec<String>>) -> judge::Input 
     }
 }
 
+/// What `--judge` reads of a row: a write reply for the rubric judge, or an Explain
+/// answer for the due judge and the quality judge (#935 W8). An Explain reply that
+/// asked goes to neither, and an answer with no section the quality judge reads gets
+/// no quality call.
+enum Judging {
+    Write(judge::Input),
+    Explain(Option<due::Input>, Option<quality::Input>),
+}
+
+/// What `--judge` reads of case `c`'s reply `raw`, its call's user prompt `sent` and
+/// what it read: the rubric judge's input for a write ([`judge_input`]); for an
+/// Explain answer the due judge's (the prompt as the panel got it and the answer's
+/// lead lines) and the quality judge's (the prompt and each section's own text).
+fn judging(c: &Case, raw: &str, sent: &str, reads: Option<Vec<String>>) -> Judging {
+    match c.flow {
+        CaseFlow::Write => Judging::Write(judge_input(c, raw, reads)),
+        CaseFlow::Explain => match parsed(c, raw).reply {
+            Reply::Answer { text, ready } => Judging::Explain(
+                Some(due::Input {
+                    panel: sent.into(),
+                    lead: sections::lead(&text),
+                }),
+                quality::input(sent, sections::bodies(&text, ready.as_deref())),
+            ),
+            _ => Judging::Explain(None, None),
+        },
+    }
+}
+
 /// `--judge`: grades every answered row, prints each verdict and the summary
 /// line, and writes the rows with the judge's fields added. A failed call
 /// (`error` set) is not judged: it has no reply. Returns whether every judge
 /// call failed.
 fn judge_rows(
-    rows: &mut [(serde_json::Value, judge::Input)],
+    rows: &mut [(serde_json::Value, Judging)],
     o: &Opts,
     claude: &str,
     wrapped: bool,
@@ -2083,9 +2185,16 @@ fn judge_rows(
         false => claude.into(),
     };
     let todo: Vec<usize> = (0..rows.len()).filter(|&i| rows[i].0["error"].is_null()).collect();
-    let inputs: Vec<judge::Input> = todo.iter().map(|&i| rows[i].1.clone()).collect();
+    let model = o.reply_model();
+    let (writes, inputs): (Vec<usize>, Vec<judge::Input>) = todo
+        .iter()
+        .filter_map(|&i| match &rows[i].1 {
+            Judging::Write(input) => Some((i, input.clone())),
+            Judging::Explain(..) => None,
+        })
+        .unzip();
     let judged = match judge::Scratch::new() {
-        Ok(root) => judge::judge_all(&real, &o.judge_model, &inputs, o.jobs, &root.0),
+        Ok(root) => judge::judge_all(&real, model, &inputs, o.jobs, &root.0),
         Err(e) => inputs
             .iter()
             .map(|_| judge::Judged {
@@ -2095,10 +2204,10 @@ fn judge_rows(
             .collect(),
     };
     println!();
-    let errors = judge_apply(rows, &todo, &judged, &o.judge_model);
+    let errors = judge_apply(rows, &writes, &judged, model);
     let pairs: Vec<(Option<bool>, Option<bool>)> = rows.iter().map(|(r, _)| (r["pass"].as_bool(), r["judge"].as_bool())).collect();
     if let Some(l) = judge_line(&pairs) {
-        println!("judge           {l}  ({})", o.judge_model);
+        println!("judge           {l}  ({model})");
     }
     if errors > 0 {
         println!("judge errors    {errors} of {} calls gave no verdict", judged.len());
@@ -2107,18 +2216,216 @@ fn judge_rows(
     if let Some(l) = cost_line(&cost, true) {
         println!("judge cost      {l}");
     }
+    let (explains, due_in): (Vec<usize>, Vec<due::Input>) = todo
+        .iter()
+        .filter_map(|&i| match &rows[i].1 {
+            Judging::Explain(Some(input), _) => Some((i, input.clone())),
+            _ => None,
+        })
+        .unzip();
+    let (due_hash, asked) = match due_in.is_empty() {
+        true => (None, vec![]),
+        false => due::ask_all(&real, model, &due_in, o.jobs),
+    };
+    let due_cost = due_apply(rows, &explains, &asked, due_hash, model);
+    let (quals, rate_in): (Vec<usize>, Vec<quality::Input>) = todo
+        .iter()
+        .filter_map(|&i| match &rows[i].1 {
+            Judging::Explain(_, Some(input)) => Some((i, input.clone())),
+            _ => None,
+        })
+        .unzip();
+    let (quality_hash, rated) = match rate_in.is_empty() {
+        true => (None, vec![]),
+        false => quality::ask_all(&real, model, &rate_in, o.jobs),
+    };
+    let quality_cost = quality_apply(rows, &quals, &rated, quality_hash, model);
     if let Some(f) = log.as_mut() {
         for (row, _) in rows.iter() {
             let _ = writeln!(f, "{row}");
         }
     }
-    (judge::every_failed(&judged), cost.iter().flatten().sum())
+    // the run judged nothing only when every call of every judge gave no verdict
+    let failed = judged
+        .iter()
+        .map(|j| j.verdict.is_err())
+        .chain(asked.iter().map(|a| a.0.is_err()))
+        .chain(rated.iter().map(|a| a.0.is_err()));
+    (
+        judge::every_failed(failed),
+        cost.iter().flatten().sum::<f64>() + due_cost + quality_cost,
+    )
+}
+
+/// Puts a section judge's `asked[n]` on Explain row `idx[n]` (#935 W8): `field`, its
+/// verdicts as {name: value(verdict)} or null for a call that gave none, then
+/// `<field>_model`, `<field>_cost_usd` and `<field>_hash`, the question's
+/// ([`due::ask_with`]). A held-out row keeps what [`HELD_FIELDS`] names.
+fn put_verdicts(
+    rows: &mut [(serde_json::Value, Judging)],
+    idx: &[usize],
+    asked: &[due::Asked],
+    hash: Option<String>,
+    model: &str,
+    field: &str,
+    value: impl Fn(bool) -> serde_json::Value,
+) {
+    for (&i, (verdicts, usd)) in idx.iter().zip(asked) {
+        let (row, _) = &mut rows[i];
+        row[field] = match verdicts {
+            Ok(v) => v.iter().map(|&(n, yes)| (n.to_string(), value(yes))).collect(),
+            Err(_) => serde_json::Value::Null,
+        };
+        row[format!("{field}_model")] = model.into();
+        row[format!("{field}_cost_usd")] = (*usd).into();
+        row[format!("{field}_hash")] = hash.clone().into();
+        let r = row.take();
+        *row = show_case(held_row(&r), || r.clone(), || blind_row(r.clone()));
+    }
+}
+
+/// A section judge's last lines (#935 W8): [`error_lines`] under `label`, then its
+/// cost line; returns the dollars spent.
+fn verdict_tail(label: &str, asked: &[due::Asked]) -> f64 {
+    for l in error_lines(label, asked) {
+        println!("{l}");
+    }
+    let cost: Vec<Option<f64>> = asked.iter().map(|a| a.1).collect();
+    let head = format!("{label} cost");
+    if let Some(l) = cost_line(&cost, true) {
+        println!("{head:<16}{l}");
+    }
+    cost.iter().flatten().sum()
+}
+
+/// Puts the due judge's `asked[n]` on Explain row `explains[n]` (#935 W8):
+/// `sections_due` ({name: bool}) with its model, cost and `hash` ([`put_verdicts`]).
+/// Then prints the due lines and [`verdict_tail`]'s; returns the dollars spent.
+fn due_apply(
+    rows: &mut [(serde_json::Value, Judging)],
+    explains: &[usize],
+    asked: &[due::Asked],
+    hash: Option<String>,
+    model: &str,
+) -> f64 {
+    if explains.is_empty() {
+        return 0.0;
+    }
+    put_verdicts(rows, explains, asked, hash, model, "sections_due", serde_json::Value::Bool);
+    let judged: Vec<&serde_json::Value> = explains.iter().map(|&i| &rows[i].0).collect();
+    for l in due_lines(&judged) {
+        println!("{l}");
+    }
+    verdict_tail("sections", asked)
+}
+
+/// Puts the quality judge's `rated[n]` on Explain row `idx[n]` (#935 W8):
+/// `sections_quality` ({name: "ok" or "weak"}) with its model, cost and `hash`
+/// ([`put_verdicts`]). Then prints the quality lines and [`verdict_tail`]'s; returns
+/// the dollars spent.
+fn quality_apply(rows: &mut [(serde_json::Value, Judging)], idx: &[usize], rated: &[due::Asked], hash: Option<String>, model: &str) -> f64 {
+    if idx.is_empty() {
+        return 0.0;
+    }
+    let value = |ok: bool| serde_json::Value::from(if ok { "ok" } else { "weak" });
+    put_verdicts(rows, idx, rated, hash, model, "sections_quality", value);
+    let judged: Vec<&serde_json::Value> = idx.iter().map(|&i| &rows[i].0).collect();
+    for l in quality_lines(&judged) {
+        println!("{l}");
+    }
+    verdict_tail("quality", rated)
+}
+
+/// The quality judge's lines (#935 W8) over the rows it gave verdicts for: per
+/// section of [`quality::JUDGED`], the share of the answers holding it whose section
+/// was ok, then the share of answers whose every judged section was ok.
+fn quality_lines(rows: &[&serde_json::Value]) -> Vec<String> {
+    let rated: Vec<&serde_json::Map<String, serde_json::Value>> = rows.iter().filter_map(|r| r["sections_quality"].as_object()).collect();
+    if rated.is_empty() {
+        return vec![];
+    }
+    let ok = |v: &serde_json::Value| v.as_str() == Some("ok");
+    let mut out: Vec<String> = quality::JUDGED
+        .iter()
+        .map(|&n| {
+            let held: Vec<&serde_json::Value> = rated.iter().filter_map(|m| m.get(n)).collect();
+            let good = held.iter().filter(|&&v| ok(v)).count();
+            format!("quality {n:<8}ok {}", pct(Of(good, held.len())))
+        })
+        .collect();
+    let all = rated.iter().filter(|m| m.values().all(ok)).count();
+    out.push(format!("quality all ok  {}", pct_ci(Of(all, rated.len()))));
+    out
+}
+
+/// The lines that say why section-judge calls gave no verdict (#935 W8), each label
+/// padded to the summary's 16 columns: `<label> errors N of M calls gave no verdict`,
+/// then each distinct reason once, sorted, with how many calls it stopped. None when
+/// every call gave one. No reason quotes an answer or a case ([`due::verdicts`],
+/// [`judge::ask_quiet`]).
+fn error_lines(label: &str, asked: &[due::Asked]) -> Vec<String> {
+    let errors: Vec<&str> = asked.iter().filter_map(|a| a.0.as_ref().err().map(String::as_str)).collect();
+    if errors.is_empty() {
+        return vec![];
+    }
+    let (count, each) = (format!("{label} errors"), format!("{label} error"));
+    let mut out = vec![format!("{count:<16}{} of {} calls gave no verdict", errors.len(), asked.len())];
+    let mut distinct = errors.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    for e in distinct {
+        let n = errors.iter().filter(|x| **x == e).count();
+        out.push(format!("{each:<16}{e} ({n} of {} calls)", asked.len()));
+    }
+    out
+}
+
+/// The due judge's lines (#935 W8) over the rows it gave a verdict for. Per section
+/// of [`sections::NAMES`]: how many answers it was due on, the share that held it
+/// then and the share that held it when it was not; the lead is due on every
+/// answer. Then the share of answers whose sections all match what was due, in the
+/// template's order.
+fn due_lines(rows: &[&serde_json::Value]) -> Vec<String> {
+    let judged: Vec<(Vec<&str>, bool, &serde_json::Value)> = rows
+        .iter()
+        .filter_map(|r| {
+            let found: Vec<&str> = r["sections_found"].as_array()?.iter().filter_map(|v| v.as_str()).collect();
+            let due = &r["sections_due"];
+            due.is_object().then_some((found, r["sections_in_order"].as_bool()?, due))
+        })
+        .collect();
+    if judged.is_empty() {
+        return vec![];
+    }
+    let is_due = |m: &serde_json::Value, n: &str| n == "lead" || m[n] == serde_json::Value::Bool(true);
+    let mut out: Vec<String> = sections::NAMES
+        .iter()
+        .map(|&n| {
+            let (when, not): (Vec<_>, Vec<_>) = judged.iter().partition(|(_, _, m)| is_due(m, n));
+            let held_when = when.iter().filter(|(f, _, _)| f.contains(&n)).count();
+            let held_not = not.iter().filter(|(f, _, _)| f.contains(&n)).count();
+            format!(
+                "section {n:<8}due {}/{}  present when due {}  present when not {}",
+                when.len(),
+                judged.len(),
+                pct(Of(held_when, when.len())),
+                pct(Of(held_not, not.len()))
+            )
+        })
+        .collect();
+    let right = judged
+        .iter()
+        .filter(|(f, in_order, m)| *in_order && sections::NAMES.iter().all(|n| f.contains(n) == is_due(m, n)))
+        .count();
+    out.push(format!("sections right  {}", pct_ci(Of(right, judged.len()))));
+    out
 }
 
 /// Puts `judged[n]` on row `todo[n]` and prints its line; returns the calls
 /// that gave no verdict. Those rows keep `judge` null, and `pass` stays the
-/// keyword checks' on every row.
-fn judge_apply(rows: &mut [(serde_json::Value, judge::Input)], todo: &[usize], judged: &[judge::Judged], model: &str) -> usize {
+/// keyword checks' on every row. It reads only each row, never what the judge was
+/// sent beside it.
+fn judge_apply<T>(rows: &mut [(serde_json::Value, T)], todo: &[usize], judged: &[judge::Judged], model: &str) -> usize {
     let mut errors = 0;
     for (&i, j) in todo.iter().zip(judged) {
         let (row, _) = &mut rows[i];
@@ -2444,11 +2751,33 @@ impl Roots {
             explain: root.join("evals/explain/fixtures"),
         }
     }
+
+    /// The folder case `c`'s `explore:` names: under the Explain cases' folder for an
+    /// Explain case (#1646), else under the write cases'. `None` when it names none.
+    fn fixture(&self, c: &Case) -> Option<PathBuf> {
+        let root = match c.flow {
+            CaseFlow::Write => &self.write,
+            CaseFlow::Explain => &self.explain,
+        };
+        c.explore.as_deref().map(|f| root.join(f))
+    }
 }
 
 /// [`stage_from`] the shipped fixture folders.
 fn stage(cases: &[Case]) -> Result<Option<PathBuf>, String> {
     stage_from(cases, &Roots::shipped())
+}
+
+/// `--check`'s fixture check (#1676): each case's `explore:` folder, found in `roots` as
+/// [`stage_from`] finds it, is a folder. Nothing is staged. The error names the case's
+/// line only: its fixture's name is case text when it is held out, and so is its id
+/// when a held-out request opens a case (#825).
+fn check_fixtures(cases: &[Case], roots: &Roots) -> Result<(), String> {
+    let gone = |c: &&Case| roots.fixture(c).is_some_and(|p| !p.is_dir());
+    match cases.iter().find(gone) {
+        Some(c) => Err(format!("line {}: explore names no folder under fixtures/", c.line)),
+        None => Ok(()),
+    }
 }
 
 /// The fixtures the `explore:` cases name, copied from `roots` to a fresh temp dir of
@@ -2465,10 +2794,10 @@ fn stage_from(cases: &[Case], roots: &Roots) -> Result<Option<PathBuf>, String> 
     if let Some(c) = cases.iter().find(climbs) {
         return Err(format!("case {}: its path has a .. folder; refused", c.id));
     }
-    let names: Vec<&str> = cases
+    let names: Vec<(&str, PathBuf)> = cases
         .iter()
         .filter(|c| c.flow == CaseFlow::Write)
-        .filter_map(|c| c.explore.as_deref())
+        .filter_map(|c| Some((c.explore.as_deref()?, roots.fixture(c)?)))
         .collect();
     let explain = cases.iter().any(|c| c.flow == CaseFlow::Explain);
     if names.is_empty() && !explain && cases.iter().all(|c| c.refs.is_empty()) {
@@ -2477,13 +2806,12 @@ fn stage_from(cases: &[Case], roots: &Roots) -> Result<Option<PathBuf>, String> 
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!("panel-eval-fixtures-{}-{n}", std::process::id()));
-    let from = &roots.write;
     std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     // removed on an error below, kept once all of it is staged
     let mut kept = Staged(Some(dir.clone()));
-    for n in names {
+    for (n, from) in names {
         if !dir.join(n).exists() {
-            copy_tree(&from.join(n), &dir.join(n)).map_err(|e| format!("fixture {n}: {e}"))?;
+            copy_tree(&from, &dir.join(n)).map_err(|e| format!("fixture {n}: {e}"))?;
         }
     }
     for c in cases.iter().filter(|c| !c.refs.is_empty()) {
@@ -2491,8 +2819,8 @@ fn stage_from(cases: &[Case], roots: &Roots) -> Result<Option<PathBuf>, String> 
     }
     for c in cases.iter().filter(|c| c.flow == CaseFlow::Explain) {
         let repo = pane_path(c, Some(&dir));
-        if let Some(f) = &c.explore {
-            stage_fixture(c, &roots.explain.join(f), Path::new(&repo))?;
+        if let Some(from) = roots.fixture(c) {
+            stage_fixture(c, &from, Path::new(&repo))?;
         }
         empty_repo(c, Path::new(&repo))?;
     }
@@ -2848,16 +3176,42 @@ struct Usage {
     out_tokens: Option<u64>,
 }
 
-/// The reply text inside `claude -p --output-format json`, and its usage; an
-/// array (`--verbose`) gives its last result. Text that is not json is the reply
-/// as it stands (a stand-in claude). Json with no string result, an empty one or
-/// one marked `is_error` is a failed call: grading it would find tags in the json.
-fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
+/// Why a call's json is no answer when it holds no result event: the one
+/// reason both readers of [`result_event`] give.
+const NOT_CLAUDE_JSON: &str = "not a claude json result";
+
+/// The result event of `claude -p --output-format json`: an object whose
+/// `type` is `result`, or an array's (`--verbose`) last such. `None` for text
+/// that is not json, `Some(None)` for json that holds no result event.
+fn result_event(out: &str) -> Option<Option<serde_json::Value>> {
     use serde_json::Value;
-    let v = match serde_json::from_str::<Value>(out.trim()) {
-        Ok(Value::Array(a)) => a.into_iter().rev().find(|e| e["type"] == "result").unwrap_or_default(),
-        Ok(v @ Value::Object(_)) => v,
-        _ => return Ok((out.to_string(), Usage::default())),
+    match serde_json::from_str::<Value>(out.trim()) {
+        Ok(Value::Array(a)) => Some(a.into_iter().rev().find(|e| e["type"] == "result")),
+        Ok(v @ Value::Object(_)) => Some((v["type"] == "result").then_some(v)),
+        _ => None,
+    }
+}
+
+/// A result event's cost and tokens.
+fn usage_of(v: &serde_json::Value) -> Usage {
+    let u = &v["usage"];
+    let ins = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
+    Usage {
+        cost_usd: v["total_cost_usd"].as_f64(),
+        in_tokens: u["input_tokens"].as_u64().map(|_| ins.iter().filter_map(|k| u[k].as_u64()).sum()),
+        out_tokens: u["output_tokens"].as_u64(),
+    }
+}
+
+/// The reply text inside `claude -p --output-format json`, and its usage
+/// ([`result_event`]). Text that is not json is the reply as it stands (a
+/// stand-in claude). Json with no string result, an empty one or one marked
+/// `is_error` is a failed call: grading it would find tags in the json.
+fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
+    let v = match result_event(out) {
+        None => return Ok((out.to_string(), Usage::default())),
+        Some(None) => return Err(NOT_CLAUDE_JSON.into()),
+        Some(Some(v)) => v,
     };
     let result = v["result"].as_str();
     let subtype = v["subtype"].as_str();
@@ -2867,17 +3221,9 @@ fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
     let text = match result {
         Some(t) if t.trim().is_empty() => return Err("no answer".into()),
         Some(t) => t,
-        None if v["type"] == "result" => return Err(subtype.unwrap_or("not a claude json result").into()),
-        None => return Err("not a claude json result".into()),
+        None => return Err(subtype.unwrap_or(NOT_CLAUDE_JSON).into()),
     };
-    let u = &v["usage"];
-    let ins = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
-    let usage = Usage {
-        cost_usd: v["total_cost_usd"].as_f64(),
-        in_tokens: u["input_tokens"].as_u64().map(|_| ins.iter().filter_map(|k| u[k].as_u64()).sum()),
-        out_tokens: u["output_tokens"].as_u64(),
-    };
-    Ok((text.to_string(), usage))
+    Ok((text.to_string(), usage_of(&v)))
 }
 
 /// Mean and median call time over the rows that recorded one.
@@ -2988,6 +3334,11 @@ fn mixed_error(sides: &[(&PathBuf, &Vec<Row>)]) -> Option<String> {
     (!mixed.is_empty()).then(|| format!("rows with two prompt hashes for one case: {all}; {why}"))
 }
 
+/// `--calibrate`: the reply judge on a labelled file, on [`Opts::reply_model`].
+fn calibrate(file: &Path, o: &Opts) -> Result<(), String> {
+    judge::calibrate(file, o.reply_model(), o.split, o.jobs, o.out.as_deref())
+}
+
 /// Calibrates the `@purpose` judge on a fixture: each row's verdict from the
 /// cache next to the ledger or one call, then agreement, false accepts and
 /// misses, and whether the fallback may be used. The spend goes to the ledger.
@@ -3001,14 +3352,10 @@ fn purpose_calibrate(file: &Path, o: &Opts) -> Result<(), String> {
     let ledger = ledger_path(o)?;
     let mut cache = purpose::Cache::open(&ledger.with_file_name("purpose-cache.tsv"));
     let qs: Vec<String> = rows.iter().map(|(q, _)| q.clone()).collect();
-    let (verdicts, usd) = purpose::judge_all(&claude, &o.judge_model, &qs, o.jobs, &mut cache);
+    let model = o.reply_model();
+    let (verdicts, usd) = purpose::judge_all(&claude, model, &qs, o.jobs, &mut cache);
     let c = purpose::tally(&rows, &verdicts);
-    println!(
-        "purpose judge {} on {} rows, rubric {}",
-        o.judge_model,
-        rows.len(),
-        purpose::rubric_hash()
-    );
+    println!("purpose judge {model} on {} rows, rubric {}", rows.len(), purpose::rubric_hash());
     println!("agreement       {}/{} judged, {} failed calls", c.agree, c.judged, c.failed);
     println!("false accepts   {}/{} 0-rows", c.false_accepts.0, c.false_accepts.1);
     println!("misses          {}/{} 1-rows", c.misses.0, c.misses.1);
@@ -3017,7 +3364,7 @@ fn purpose_calibrate(file: &Path, o: &Opts) -> Result<(), String> {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
-    ledger_append(&ledger, &ledger_row(secs, "purpose-calibrate", rows.len(), 1, usd, &o.judge_model))
+    ledger_append(&ledger, &ledger_row(secs, "purpose-calibrate", rows.len(), 1, usd, model))
         .map_err(|e| format!("ledger {}: {e}", ledger.display()))?;
     for ((q, want), got) in rows.iter().zip(&verdicts) {
         if got.is_some_and(|g| g != *want) {
@@ -3036,14 +3383,104 @@ fn overlap_main(o: &Opts) -> i32 {
     })
 }
 
-/// Asks the judge whether each changed prompt line paraphrases a held-out
-/// case's request. Prints a `FLAG` record per flagged pair, with the case id
-/// and the line, never the case's text, then an `overlap` record of counts.
-/// Returns 1 when a pair is flagged or left unchecked by a failed call.
+/// The text sections of `c` the overlap check reads, by name: each rendered
+/// from the parsed case, conversation turns as `user:` and `assistant:` lines,
+/// refs as `path`, `path:a` or `path:a-b`, the agent's doing and asked lines,
+/// the changes as the panel lists them. The window key, the grading keys and
+/// the agent's state and model describe no scenario and stay out.
+fn overlap_sections(c: &Case) -> [(&'static str, String); 7] {
+    let turns: Vec<String> = c
+        .turns
+        .iter()
+        .map(|t| match t.role {
+            Role::User => format!("user: {}", t.text),
+            Role::Assistant => format!("assistant: {}", t.text),
+        })
+        .collect();
+    let refs: Vec<String> = c
+        .refs
+        .iter()
+        .map(|(path, lines)| match lines {
+            None => path.clone(),
+            Some((a, b)) if a == b => format!("{path}:{a}"),
+            Some((a, b)) => format!("{path}:{a}-{b}"),
+        })
+        .collect();
+    let agent = c.agent.as_ref().map_or(String::new(), |a| {
+        let facts = [("doing", &a.doing), ("asked", &a.asked)];
+        let held = facts.iter().filter(|(_, v)| !v.is_empty());
+        held.map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("\n")
+    });
+    let changes = c.changes.as_ref().map_or(String::new(), |ch| ch.lines().join("\n"));
+    [
+        ("screen", c.screen.clone()),
+        ("repo", c.repo.clone()),
+        ("conversation", turns.join("\n")),
+        ("refs", refs.join("\n")),
+        ("agent", agent),
+        ("changes", changes),
+        ("request", c.request.clone()),
+    ]
+}
+
+/// A case as the overlap judge reads it: its [`overlap_sections`], through
+/// [`overlap::case`].
+fn overlap_case(c: &Case) -> String {
+    let sections = overlap_sections(c);
+    overlap::case(&sections.iter().map(|(name, text)| (*name, text.as_str())).collect::<Vec<_>>())
+}
+
+/// The copied-span check (#1798), beside the judge: prints a `COPY` record,
+/// the case id and the line, never the case's text, for each changed line
+/// that copies a held-out case ([`overlap::copies`]), and returns how many.
+/// The known text is the prompt files' lines but the changed ones, and the
+/// tune cases' sections.
+fn copy_check(lines: &[String], cases: &[Case], tune: &[Case]) -> Result<usize, String> {
+    let text = |c: &Case| overlap_sections(c).map(|(_, t)| t);
+    let tune: Vec<String> = tune.iter().flat_map(text).collect();
+    let known = overlap::known(&prompt_texts(Path::new(env!("CARGO_MANIFEST_DIR")))?, lines, &tune);
+    let held: Vec<overlap::Spans> = cases
+        .iter()
+        .map(|c| overlap::Spans::of(text(c).iter().map(String::as_str)))
+        .collect();
+    let mut n = 0;
+    for l in lines {
+        let line = overlap::Spans::of([l.as_str()]);
+        for (c, case) in cases.iter().zip(&held) {
+            if overlap::copies(&line, case, &known) {
+                n += 1;
+                println!("COPY\t{}\t{l}", c.id);
+            }
+        }
+    }
+    Ok(n)
+}
+
+/// The text of each prompt file under the crate's root `root`: each file git
+/// tracks in `tui/prompts` ([`prompt_git`]), so an untracked or ignored file,
+/// an editor's swap file say, is none. A file that cannot be read is an error
+/// that names it.
+fn prompt_texts(root: &Path) -> Result<Vec<String>, String> {
+    use std::os::unix::ffi::OsStrExt;
+    let listed = prompt_git(root, &["ls-files", "-z"])?;
+    let mut texts = vec![];
+    for f in listed.split(|b| *b == 0).filter(|f| !f.is_empty()) {
+        let p = root.join(OsStr::from_bytes(f));
+        texts.push(std::fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?);
+    }
+    Ok(texts)
+}
+
+/// Runs the [`copy_check`], then asks the judge whether each changed prompt
+/// line paraphrases a held-out case, read as [`overlap_case`] gives it. Prints
+/// a `FLAG` record per flagged pair, with the case id and the line, never the
+/// case's text, then an `overlap` record of counts. Returns 1 when a pair is
+/// copied, flagged or left unchecked by a failed call.
 fn overlap_check(o: &Opts) -> Result<i32, String> {
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
-    let mut cases = run_cases(o)?.cases;
-    cases.retain(|c| c.holdout);
+    // the tune cases before `--only`: it narrows the cases checked, never the known text
+    let (mut cases, tune): (Vec<Case>, Vec<Case>) = load(&o.cases, o.blind.as_deref())?.cases.into_iter().partition(|c| c.holdout);
+    pick(&mut cases, o);
     let lines = match &o.from_to {
         Some((from, to)) => overlap::new_lines(&read(from)?, &read(to)?),
         None => overlap::added_lines(&prompt_diff(&o.base)?),
@@ -3056,12 +3493,15 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     if cases.is_empty() && !lines.is_empty() {
         return Err(format!("{} changed lines and no held-out case to check them against", lines.len()));
     }
-    let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), overlap::QUESTION);
+    let copied = copy_check(&lines, &cases, &tune)?;
+    let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), &overlap::framed_question());
+    let texts: Vec<String> = cases.iter().map(overlap_case).collect();
     let pairs: Vec<(&str, &str)> = lines
         .iter()
-        .flat_map(|l| cases.iter().map(move |c| (l.as_str(), c.request.as_str())))
+        .flat_map(|l| texts.iter().map(move |t| (l.as_str(), t.as_str())))
         .collect();
-    let r = overlap::judge_all(&claude, &o.judge_model, &pairs, o.jobs, &mut cache);
+    let model = o.overlap_model();
+    let r = overlap::judge_all(&claude, model, &pairs, o.jobs, &mut cache);
     let mut flagged = 0;
     for (i, v) in r.verdicts.iter().enumerate() {
         if *v == Some(true) {
@@ -3071,20 +3511,20 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     }
     let failed = r.failed.len();
     println!(
-        "overlap\tflagged={flagged}\tpairs={}\tlines={}\tcases={}\tcached={}\tfailed={failed}\tusd={:.4}\tmodel={}\tquestion={}",
+        "overlap\tcopied={copied}\tflagged={flagged}\tpairs={}\tlines={}\tcases={}\tcached={}\tfailed={failed}\tusd={:.4}\tmodel={}\tquestion={}",
         pairs.len(),
         lines.len(),
         cases.len(),
         r.cached,
         r.usd,
-        o.judge_model,
+        model,
         overlap::question_hash()
     );
     if r.cached < pairs.len() {
         let secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        let row = ledger_row(secs, "overlap", cases.len(), 1, r.usd, &o.judge_model);
+        let row = ledger_row(secs, "overlap", cases.len(), 1, r.usd, model);
         if let Err(e) = ledger_append(&ledger, &row) {
             eprintln!("panel_eval: ledger {}: {e}", ledger.display());
         }
@@ -3095,22 +3535,33 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
         why.dedup();
         eprintln!("panel_eval: --overlap: {failed} pairs unchecked: {}", why.join("; "));
     }
-    Ok(i32::from(flagged + failed > 0))
+    Ok(i32::from(copied + flagged + failed > 0))
 }
 
-/// What `git diff BASE` changes in `tui/prompts`, the working tree against
-/// `base`, with no context lines.
+/// What `git diff BASE` changes in the prompt files ([`prompt_git`]), the
+/// working tree against `base`, with no context lines.
 fn prompt_diff(base: &str) -> Result<String, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let diff = prompt_git(root, &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", base])?;
+    Ok(String::from_utf8_lossy(&diff).into_owned())
+}
+
+/// git in the crate's root `root`, run with `args` on the prompt files: the
+/// files git tracks in `tui/prompts`, the one place that names the folder.
+/// `--overlap`'s diff and the copied-span check's known text both go through
+/// it, so the two read the same files. A git that fails is an error.
+fn prompt_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let o = std::process::Command::new("git")
         .arg("-C")
-        .arg(env!("CARGO_MANIFEST_DIR"))
-        .args(["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", base, "--", "prompts"])
+        .arg(root)
+        .args(args)
+        .args(["--", "prompts"])
         .output()
         .map_err(|e| format!("git: {e}"))?;
     if !o.status.success() {
-        return Err(format!("git diff {base}: {}", String::from_utf8_lossy(&o.stderr).trim()));
+        return Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim()));
     }
-    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    Ok(o.stdout)
 }
 
 /// Where a run's cost goes: `--ledger`, else `cost.tsv` next to `--out`, else
@@ -3260,6 +3711,39 @@ fn share_line(done: &[(usize, u128, Option<Grade>)], words: &[&str], pick: fn(&G
     Some(words.iter().map(share).collect::<Vec<_>>().join("  "))
 }
 
+/// The summary's `sections` line (#935 W8): each template section's share of the
+/// Explain answers, the share in order, and the share of Options blocks of the
+/// template's shape, then the answers and the asking replies; `None` for a run with
+/// no Explain answer, whose summary is as before.
+fn sections_line(cases: &[Case], done: &[(usize, u128, Option<Grade>)]) -> Option<String> {
+    let graded = || {
+        done.iter()
+            .filter(|(ci, ..)| cases[*ci].flow == CaseFlow::Explain)
+            .filter_map(|(_, _, g)| g.as_ref())
+    };
+    let found: Vec<&[&str]> = graded().filter_map(|g| g.sections.as_deref()).collect();
+    if found.is_empty() {
+        return None;
+    }
+    let n = found.len();
+    let share = |k: usize| pct(Of(k, n));
+    let mut parts: Vec<String> = sections::NAMES
+        .iter()
+        .map(|s| format!("{s} {}", share(found.iter().filter(|f| f.contains(s)).count())))
+        .collect();
+    parts.push(format!(
+        "in order {}",
+        share(found.iter().filter(|f| sections::in_order(f)).count())
+    ));
+    let shapes: Vec<bool> = graded().filter_map(|g| g.options_shape).collect();
+    parts.push(format!(
+        "options shape {}",
+        pct(Of(shapes.iter().filter(|&&s| s).count(), shapes.len()))
+    ));
+    parts.push(format!("({n} answers, {} asked)", graded().filter(|g| g.asked).count()));
+    Some(parts.join("  "))
+}
+
 fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64], o: &Opts) {
     let t = tally(cases, done);
     println!();
@@ -3300,6 +3784,9 @@ fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64]
     }
     if let Some(l) = share_line(done, &GROUNDING, |g| g.grounding) {
         println!("grounding       {l}");
+    }
+    if let Some(l) = sections_line(cases, done) {
+        println!("sections        {l}");
     }
     if t.refused > 0 {
         println!("refused/cut off {}", t.refused);
@@ -4119,6 +4606,8 @@ mod tests {
         assert_eq!(unwrap_json(turns).unwrap_err(), "error_max_turns");
         let other = r#"{"a":"<prompt>p</prompt>"}"#;
         assert_eq!(unwrap_json(other).unwrap_err(), "not a claude json result");
+        let typed = r#"{"type":"assistant","result":"<prompt>p</prompt>"}"#;
+        assert_eq!(unwrap_json(typed).unwrap_err(), "not a claude json result", "not a result event");
         let number = r#"{"type":"result","result":7}"#;
         assert_eq!(unwrap_json(number).unwrap_err(), "not a claude json result");
     }
@@ -4923,6 +5412,80 @@ mod tests {
         );
     }
 
+    /// `case` with `explore: f`, parsed.
+    fn exploring(case: &str, f: &str) -> Vec<Case> {
+        parse_cases(&with_explore(case, f)).unwrap()
+    }
+
+    /// `case`'s text with `explore: f`.
+    fn with_explore(case: &str, f: &str) -> String {
+        case.replace("expect: write", &format!("expect: write\nexplore: {f}"))
+    }
+
+    /// #1676: `--check`'s fixture check takes a folder, and refuses a name that is
+    /// missing or a file by the case's line, never the name; a case with no `explore:`
+    /// passes.
+    #[test]
+    fn check_refuses_an_explore_folder_that_is_missing_or_a_file() {
+        let d = scratch("check-fx-kind");
+        let roots = Roots {
+            write: d.0.join("write"),
+            explain: d.0.join("explain"),
+        };
+        std::fs::create_dir_all(roots.write.join("zq-dir")).unwrap();
+        std::fs::write(roots.write.join("zq-file"), "zq\n").unwrap();
+        std::fs::create_dir(&roots.explain).unwrap();
+        assert_eq!(check_fixtures(&parse_cases(ONE).unwrap(), &roots), Ok(()));
+        assert_eq!(check_fixtures(&exploring(ONE, "zq-dir"), &roots), Ok(()));
+        let want = Err("line 2: explore names no folder under fixtures/".to_string());
+        assert_eq!(check_fixtures(&exploring(ONE, "zq-file"), &roots), want);
+        assert_eq!(check_fixtures(&exploring(ONE, "zq-gone"), &roots), want);
+        // the case that lacks its folder, at line 14, after one that has it
+        let second = with_explore(ONE, "zq-gone").replace("=== crash", "=== crash2");
+        let two = format!("{}{second}", with_explore(ONE, "zq-dir"));
+        let want = Err("line 14: explore names no folder under fixtures/".to_string());
+        assert_eq!(check_fixtures(&parse_cases(&two).unwrap(), &roots), want);
+    }
+
+    /// #1676: the check finds a case's folder where staging does: a write case's under
+    /// the write cases' folder, an Explain case's under the Explain cases' own (#1646).
+    #[test]
+    fn check_finds_each_explore_folder_under_its_own_flows_root() {
+        let d = scratch("check-fx-roots");
+        let roots = Roots {
+            write: d.0.join("write"),
+            explain: d.0.join("explain"),
+        };
+        std::fs::create_dir_all(roots.write.join("zq-w")).unwrap();
+        std::fs::create_dir_all(roots.explain.join("zq-x")).unwrap();
+        let ok = |case: &str, f: &str| check_fixtures(&exploring(case, f), &roots).is_ok();
+        assert_eq!([ok(ONE, "zq-w"), ok(EXPLAIN, "zq-x")], [true, true]);
+        assert_eq!([ok(ONE, "zq-x"), ok(EXPLAIN, "zq-w")], [false, false]);
+    }
+
+    /// #1676: each shipped cases file passes `--check`'s fixture check, loaded as a run
+    /// loads it: the default pair, explore.txt alone and each held-out Explain file. A
+    /// failure names the file and a line, never a case's text.
+    #[test]
+    fn the_shipped_cases_files_pass_the_fixture_check() {
+        let explore = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("evals/panel/explore.txt");
+        let alone = opts(["--cases".to_string(), explore.display().to_string()]).unwrap();
+        let loaded = |o: Opts| run_cases(&o).unwrap_or_else(|e| panic!("{e}")).cases;
+        let sets = [
+            ("the default pair", loaded(opts(args("--check")).unwrap())),
+            ("evals/panel/explore.txt", loaded(alone)),
+            (EXPLAIN_HELD, shipped_explain_cases(EXPLAIN_HELD).1),
+            (CHANGES_HELD, shipped_explain_cases(CHANGES_HELD).1),
+        ];
+        let shipped = Roots::shipped();
+        for (file, cases) in sets {
+            assert!(!cases.is_empty(), "{file}");
+            if let Err(e) = check_fixtures(&cases, &shipped) {
+                panic!("{file}: {e}");
+            }
+        }
+    }
+
     #[test]
     fn latency_and_reads_lines_count_only_the_rows_that_have_them() {
         let row = |ms: Option<u64>, files_read: Option<usize>| Row {
@@ -5010,10 +5573,10 @@ mod tests {
     fn judge_is_off_by_default_and_judge_turns_it_on() {
         let o = opts(args("")).unwrap();
         assert!(!o.judge);
-        assert_eq!(o.judge_model, judge::DEFAULT_MODEL);
+        assert_eq!([o.reply_model(), o.overlap_model()], ["haiku", "sonnet"]);
         let o = opts(args("--judge --judge-model opus")).unwrap();
         assert!(o.judge);
-        assert_eq!(o.judge_model, "opus");
+        assert_eq!([o.reply_model(), o.overlap_model()], ["opus"; 2]);
         assert_eq!(opts(args("--judge-model")).unwrap_err(), "--judge-model needs a value");
     }
 
@@ -5025,6 +5588,36 @@ mod tests {
         assert_eq!(opts(args("--calibrate l.jsonl")).unwrap().split, judge::Split::All);
         assert_eq!(opts(args("--calibrate")).unwrap_err(), "--calibrate needs a value");
         assert!(opts(args("--split half")).unwrap_err().contains("want all, tune or holdout"));
+    }
+
+    /// Not a test of its own: the child [`calibrate_runs_the_reply_judge_on_haiku`]
+    /// starts.
+    #[test]
+    fn calibrate_child() {
+        if let Ok(args) = std::env::var("PANEL_EVAL_CALIBRATE_ARGS") {
+            let o = opts(args.split('\n').map(String::from)).unwrap();
+            let file = o.calibrate.clone().unwrap_or_default();
+            std::process::exit(i32::from(calibrate(&file, &o).is_err()));
+        }
+    }
+
+    /// `--calibrate` runs the reply judge on haiku, as `--judge` does.
+    #[test]
+    fn calibrate_runs_the_reply_judge_on_haiku() {
+        let d = scratch("calibrate-model");
+        let label = r#"{"key":"a.r0","round":"r2","verdict":"fail","note":"n","request":"q","reply":"<text>x</text>"}"#;
+        std::fs::write(d.0.join("labels.jsonl"), format!("{label}\n")).unwrap();
+        stand_in(&d.0.join("claude"), "#!/bin/sh\nexit 1\n");
+        let p = |f: &str| d.0.join(f).display().to_string();
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::calibrate_child", "--nocapture", "--test-threads=1"])
+            .env("PANEL_EVAL_CALIBRATE_ARGS", ["--calibrate", &p("labels.jsonl")].join("\n"))
+            .env("COCKPIT_CLAUDE", p("claude"))
+            .output()
+            .unwrap();
+        let (out, err) = (String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        let want = format!("judge haiku on 1 rows of {}", p("labels.jsonl"));
+        assert!(out.contains(&want), "{out}{err}");
     }
 
     #[test]
@@ -7644,23 +8237,66 @@ mod tests {
         --- request\nSECRET-REQUEST-TEXT keep the staging box\n\
         === tuned-b\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\n--- request\nTUNED-REQUEST-TEXT other\n";
 
-    /// A stand-in claude: refuses a call without the overlap question as its
-    /// system prompt, logs each call, and says yes to input holding `leaky`.
-    /// Three answers carry the request's text and no verdict: for `garble` a
-    /// reply that is not yes or no, for `errjson` an `is_error` result, for
-    /// `exitcode` a result with a non-zero exit.
+    /// A stand-in claude: refuses a call whose system prompt file it cannot
+    /// read or that lacks the overlap question, and logs each call, its
+    /// `--model` (`models.log`), what it read (`inputs.log` beside the call
+    /// log: the system prompt, then stdin) and a `files.log` row: the system
+    /// prompt file, its inode, the `<request>` tags on stdin, the memfds it
+    /// holds open, the files under its `TMPDIR` that hold a case's marker, and
+    /// the prompt line.
+    /// A line holding `together` waits, up to 5 s, until a second call runs.
+    /// Given the yes or no schema it answers in `structured_output`, yes to a
+    /// line holding `leaky` and no to any other, while its reply text always
+    /// says no. To `bare` it says a bare yes, with no structured answer. Four
+    /// answers carry all it read, the case's text with it, and no verdict: for
+    /// `garble` a reply that is not json, for `errjson` an `is_error` result,
+    /// for `exitcode` a structured yes from a call that exits non-zero, for
+    /// `retries` the subtype of a schema claude could not fill. When the whole
+    /// prompt line is `sleep mid call`, it leaves `asleep` and sleeps: a whole
+    /// line can never match inside a tag or a section's text.
     const OVERLAP_STUB: &str = r#"#!/bin/sh
+s='' m='' p=''
+for a; do [ "$p" = --json-schema ] && s=$a; [ "$p" = --model ] && m=$a; p=$a; done
 while [ "$1" != --system-prompt-file ]; do shift; done
-grep -q paraphrases "$2" || exit 3
+sys=$2
+grep -q 'leaks a case' "$sys" || exit 3
 in=$(cat)
-req=$(printf '%s\n' "$in" | sed -n '/^<request>$/{n;p;}')
+all=$({ cat "$sys"; printf '%s' "$in"; } | tr '\n' ' ')
+log=${OVERLAP_STUB_LOG%/*}
 echo call >> "$OVERLAP_STUB_LOG"
+echo "$m" >> "$log/models.log"
+{ cat "$sys"; printf '%s\n' "$in"; } >> "$log/inputs.log"
+line=$(printf '%s\n' "$in" | sed -n 2p)
+case $line in *together*)
+    : > "$log/run.$$"
+    n=0
+    while [ "$(find "$log" -maxdepth 1 -name 'run.*' | wc -l)" -lt 2 ] && [ "$n" -lt 50 ]; do
+        sleep 0.1
+        n=$((n + 1))
+    done ;;
+esac
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$sys" "$(stat -L -c %i "$sys")" \
+    "$(printf '%s\n' "$in" | grep -c '<request>')" "$(find "/proc/$$/fd" -lname '*memfd:*' | wc -l)" \
+    "$(grep -rlF -e SECRET-REQUEST -e MARK- "$TMPDIR" | wc -l)" "$line" >> "$log/files.log"
+rm -f "$log/run.$$"
+if [ "$line" = 'sleep mid call' ]; then
+    : > "$log/asleep"
+    exec sleep 5
+fi
+say() {
+    case $s in
+    *'"enum":["yes","no"]'*) printf '{"type":"result","result":"no","structured_output":{"answer":"%s"},"total_cost_usd":0.001}\n' "$1" ;;
+    *) echo '{"type":"result","result":"no","total_cost_usd":0.001}' ;;
+    esac
+}
 case "$in" in
-*garble*) printf 'Maybe: %s\n' "$in" ;;
-*errjson*) printf '{"type":"result","is_error":true,"result":"%s"}\n' "$req" ;;
-*exitcode*) printf '{"type":"result","result":"%s"}\n' "$req"; exit 1 ;;
-*leaky*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
-*) echo '{"type":"result","result":"no","total_cost_usd":0.001}' ;;
+*garble*) printf 'Maybe: %s\n' "$all" ;;
+*errjson*) printf '{"type":"result","is_error":true,"result":"%s"}\n' "$all" ;;
+*exitcode*) printf '{"type":"result","result":"%s","structured_output":{"answer":"yes"}}\n' "$all"; exit 1 ;;
+*retries*) printf '{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"result":"%s"}\n' "$all" ;;
+*bare*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
+*leaky*) say yes ;;
+*) say no ;;
 esac
 "#;
 
@@ -7680,7 +8316,21 @@ esac
     /// Runs `--overlap` on `to` as the edited prompt, in this test binary
     /// re-entered at [`overlap_child`], so its real stdout and stderr are caught.
     fn overlap_run(d: &Path, to: &str) -> (Option<i32>, String, String) {
+        overlap_run_with(d, to, &[])
+    }
+
+    /// [`overlap_run`] with `extra` arguments after the rig's own.
+    fn overlap_run_with(d: &Path, to: &str, extra: &[&str]) -> (Option<i32>, String, String) {
+        let o = overlap_command(d, to, extra).output().unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (o.status.code(), text(&o.stdout), text(&o.stderr))
+    }
+
+    /// The child [`overlap_run`] starts, with `tmp` in `d` as its `TMPDIR`, so
+    /// a row can look there for a case's text.
+    fn overlap_command(d: &Path, to: &str, extra: &[&str]) -> std::process::Command {
         std::fs::write(d.join("to.txt"), to).unwrap();
+        std::fs::create_dir_all(d.join("tmp")).unwrap();
         let p = |f: &str| d.join(f).display().to_string();
         let args = [
             "--overlap",
@@ -7691,21 +8341,18 @@ esac
             "--to",
             &p("to.txt"),
         ];
-        let args = [&args[..], &["--ledger", &p("cost.tsv"), "--jobs", "2"]].concat().join("\n");
+        let args = [&args[..], &["--ledger", &p("cost.tsv"), "--jobs", "2"], extra].concat().join("\n");
         let mut c = std::process::Command::new(std::env::current_exe().unwrap());
         // `--cases` drops the held-out file: the child puts back the dir's own
         if d.join("holdout-blind.txt").exists() {
             c.env("PANEL_EVAL_OVERLAP_BLIND", p("holdout-blind.txt"));
         }
-        let o = c
-            .args(["--exact", "tests::overlap_child", "--nocapture", "--test-threads=1"])
+        c.args(["--exact", "tests::overlap_child", "--nocapture", "--test-threads=1"])
             .env("PANEL_EVAL_OVERLAP_ARGS", args)
             .env("COCKPIT_CLAUDE", p("claude"))
             .env("OVERLAP_STUB_LOG", p("calls.log"))
-            .output()
-            .unwrap();
-        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
-        (o.status.code(), text(&o.stdout), text(&o.stderr))
+            .env("TMPDIR", p("tmp"));
+        c
     }
 
     /// Not a test of its own: the child [`overlap_run`] starts.
@@ -7720,9 +8367,9 @@ esac
         }
     }
 
-    /// The `FLAG` records: (case id, prompt line).
-    fn flags(out: &str) -> Vec<(String, String)> {
-        let rows = out.lines().filter_map(|l| l.strip_prefix("FLAG\t"));
+    /// The records `tag` opens, `FLAG` or `COPY`: (case id, prompt line).
+    fn records(out: &str, tag: &str) -> Vec<(String, String)> {
+        let rows = out.lines().filter_map(|l| l.strip_prefix(tag)?.strip_prefix('\t'));
         rows.filter_map(|r| r.split_once('\t')).map(|(a, b)| (a.into(), b.into())).collect()
     }
 
@@ -7741,7 +8388,7 @@ esac
         let d = overlap_dir("ov-flag");
         let (code, out, err) = overlap_run(&d.0, "an old line\na leaky line\n");
         assert_eq!(code, Some(1), "a flag fails the run: {out}{err}");
-        assert_eq!(flags(&out), [("held-a".to_string(), "a leaky line".to_string())]);
+        assert_eq!(records(&out, "FLAG"), [("held-a".to_string(), "a leaky line".to_string())]);
         assert!(!out.contains("SECRET-REQUEST") && !err.contains("SECRET-REQUEST"), "{out}{err}");
     }
 
@@ -7750,7 +8397,7 @@ esac
         let d = overlap_dir("ov-clean");
         let (code, out, err) = overlap_run(&d.0, "a plain line\n");
         assert_eq!(code, Some(0), "{out}{err}");
-        assert_eq!((flags(&out).len(), field(&out, "flagged").as_deref()), (0, Some("0")));
+        assert_eq!((records(&out, "FLAG").len(), field(&out, "flagged").as_deref()), (0, Some("0")));
         assert_eq!(field(&out, "pairs").as_deref(), Some("1"));
     }
 
@@ -7793,6 +8440,182 @@ esac
         assert!(!out.contains("SECRET-REQUEST") && !err.contains("SECRET-REQUEST"), "{out}{err}");
     }
 
+    /// The verdict is the schema's answer: the stand-in's reply text says no to
+    /// `leaky`, and the pair is flagged.
+    #[test]
+    fn overlap_flags_a_structured_yes_whatever_the_reply_text_says() {
+        let d = overlap_dir("ov-structured");
+        let (code, out, err) = overlap_run(&d.0, "a leaky line\n");
+        assert_eq!(code, Some(1), "{out}{err}");
+        assert_eq!(records(&out, "FLAG"), [("held-a".to_string(), "a leaky line".to_string())]);
+        assert_eq!(field(&out, "failed").as_deref(), Some("0"), "{out}{err}");
+    }
+
+    /// A reply that says yes with no structured answer is no verdict.
+    #[test]
+    fn overlap_leaves_a_bare_yes_unchecked() {
+        let d = overlap_dir("ov-bare");
+        let (code, out, err) = overlap_run(&d.0, "a bare line\n");
+        assert_eq!((code, records(&out, "FLAG").len()), (Some(1), 0), "{out}{err}");
+        assert_eq!(field(&out, "failed").as_deref(), Some("1"), "{out}{err}");
+        assert!(err.contains("1 pairs unchecked: no structured answer"), "{err}");
+    }
+
+    /// A schema claude could not fill leaves the pair unchecked, under a fixed
+    /// reason that quotes nothing.
+    #[test]
+    fn overlap_a_schema_left_unfilled_is_unchecked_with_its_reason() {
+        let d = overlap_dir("ov-retries");
+        let (code, out, err) = overlap_run(&d.0, "retries this\n");
+        assert_eq!((code, field(&out, "failed").as_deref()), (Some(1), Some("1")), "{out}{err}");
+        assert!(err.contains("unchecked: no answer that fits the schema after its retries"), "{err}");
+        assert!(!out.contains("SECRET-REQUEST") && !err.contains("SECRET-REQUEST"), "{out}{err}");
+    }
+
+    /// A stand-in claude for the `@purpose` judge: refuses a call without its
+    /// question as the system prompt. A question holding `bare` gets a bare
+    /// yes with no structured answer; any other, given the yes or no schema, a
+    /// structured yes whose reply text says no.
+    const PURPOSE_STUB: &str = r#"#!/bin/sh
+s=
+for a; do [ "$p" = --json-schema ] && s=$a; p=$a; done
+while [ "$1" != --system-prompt-file ]; do shift; done
+grep -q 'what the feature or work is for' "$2" || exit 3
+case $(cat) in
+*bare*) echo '{"type":"result","result":"yes","total_cost_usd":0.001}' ;;
+*) case $s in
+    *'"enum":["yes","no"]'*) echo '{"type":"result","result":"no","structured_output":{"answer":"yes"},"total_cost_usd":0.001}' ;;
+    *) echo '{"type":"result","result":"no","total_cost_usd":0.001}' ;;
+    esac ;;
+esac
+"#;
+
+    /// Not a test of its own: the child [`purpose_judge_reads_only_the_structured_answer`]
+    /// starts.
+    #[test]
+    fn purpose_child() {
+        if let Ok(args) = std::env::var("PANEL_EVAL_PURPOSE_ARGS") {
+            // libtest's `test ... ` has no newline yet: records start on their own line
+            println!();
+            let o = opts(args.split('\n').map(String::from)).unwrap();
+            let file = o.purpose_calibrate.clone().unwrap_or_default();
+            std::process::exit(i32::from(purpose_calibrate(&file, &o).is_err()));
+        }
+    }
+
+    /// The `@purpose` judge answers through the same schema: its bare yes is no
+    /// verdict, and its structured yes is one whatever the reply text says. It runs
+    /// on haiku, the reply judges' model.
+    #[test]
+    fn purpose_judge_reads_only_the_structured_answer() {
+        let d = scratch("purpose-structured");
+        std::fs::write(d.0.join("rows.txt"), "What is the bare goal here?\t1\nWhat is this work for?\t1\n").unwrap();
+        stand_in(&d.0.join("claude"), PURPOSE_STUB);
+        let p = |f: &str| d.0.join(f).display().to_string();
+        let args = ["--purpose-calibrate", &p("rows.txt"), "--ledger", &p("cost.tsv"), "--jobs", "1"].join("\n");
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::purpose_child", "--nocapture", "--test-threads=1"])
+            .env("PANEL_EVAL_PURPOSE_ARGS", args)
+            .env("COCKPIT_CLAUDE", p("claude"))
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        assert!(out.contains("purpose judge haiku on 2 rows,"), "{out}");
+        assert!(out.contains("agreement       1/1 judged, 1 failed calls"), "{out}");
+    }
+
+    /// The stand-in's `files.log` rows, each split at its tabs.
+    fn file_rows(d: &Path) -> Vec<Vec<String>> {
+        let t = std::fs::read_to_string(d.join("files.log")).unwrap_or_default();
+        t.lines().map(|l| l.split('\t').map(String::from).collect()).collect()
+    }
+
+    /// The files under `dir`, at any depth, that hold a case's marker.
+    fn held_in(dir: &Path) -> Vec<PathBuf> {
+        let (mut held, mut dirs) = (Vec::new(), vec![dir.to_path_buf()]);
+        while let Some(dir) = dirs.pop() {
+            for p in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()) {
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if std::fs::read_to_string(&p).is_ok_and(|t| t.contains("SECRET-REQUEST") || t.contains("MARK-")) {
+                    held.push(p);
+                }
+            }
+        }
+        held
+    }
+
+    /// The case reaches the judge as its system prompt, through a memfd only
+    /// this call holds, and no file under `TMPDIR` holds it during the run or
+    /// after, a failed call's included; stdin holds the line alone.
+    #[test]
+    fn overlap_reads_the_case_from_a_memfd_and_the_line_from_stdin() {
+        let d = overlap_dir("ov-memfd");
+        let (code, out, err) = overlap_run(&d.0, "a plain line\nerrjson this\n");
+        assert_eq!((code, field(&out, "failed").as_deref()), (Some(1), Some("1")), "{out}{err}");
+        let rows = file_rows(&d.0);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows.iter().all(|r| r[0].starts_with("/dev/fd/")), "{rows:?}");
+        // each call's <request> tags on stdin, memfds held and files under TMPDIR with a case's
+        // text, then the files with it after the run: one assert, so a red shows both checks
+        let during: Vec<[&str; 3]> = rows.iter().map(|r| [r[2].as_str(), r[3].as_str(), r[4].as_str()]).collect();
+        let after = held_in(&d.0.join("tmp"));
+        assert_eq!(
+            (during, after),
+            (vec![["0", "1", "0"]; 2], vec![]),
+            "during each call, then after the run"
+        );
+        let read = std::fs::read_to_string(d.0.join("inputs.log")).unwrap();
+        assert!(read.contains("SECRET-REQUEST-TEXT"), "the case reached the judge: {read}");
+    }
+
+    /// Each case's calls share one memfd and ask its lines in order; with two
+    /// cases' calls running at once, each call holds only its own case's.
+    #[test]
+    fn overlap_asks_a_cases_lines_in_order_on_one_memfd() {
+        let d = sections_dir("ov-order");
+        let (code, out, err) = overlap_run(&d.0, "together one\ntogether two\ntogether three\n");
+        assert_eq!(code, Some(0), "{out}{err}");
+        let rows = file_rows(&d.0);
+        assert!(rows.iter().all(|r| r[3] == "1"), "one memfd in each call: {rows:?}");
+        let mut by_inode: Vec<(String, Vec<String>)> = Vec::new();
+        for r in rows {
+            match by_inode.iter_mut().find(|(i, _)| *i == r[1]) {
+                Some((_, lines)) => lines.push(r[5].clone()),
+                None => by_inode.push((r[1].clone(), vec![r[5].clone()])),
+            }
+        }
+        let want = ["together one", "together two", "together three"].map(String::from);
+        assert_eq!(by_inode.len(), 2, "one memfd for each held-out case: {by_inode:?}");
+        assert!(by_inode.iter().all(|(_, lines)| *lines == want), "{by_inode:?}");
+    }
+
+    /// A run killed mid-call leaves no case's text under its `TMPDIR`, where
+    /// the judge's scratch dir stays behind: there was none on disk.
+    #[test]
+    fn overlap_a_killed_run_leaves_no_case_text_on_disk() {
+        let d = overlap_dir("ov-kill");
+        let mut c = overlap_command(&d.0, "sleep mid call\n", &[]);
+        let mut child = c
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let t0 = std::time::Instant::now();
+        while !d.0.join("asleep").exists() && t0.elapsed() < std::time::Duration::from_secs(20) {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // our own child, not yet waited for: its pid is still its own
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let left = std::fs::read_dir(d.0.join("tmp")).map_or(0, |r| r.count());
+        assert!(
+            d.0.join("asleep").exists() && left > 0,
+            "the call was under way and its scratch dir stayed"
+        );
+        assert_eq!(held_in(&d.0.join("tmp")), Vec::<PathBuf>::new());
+    }
+
     #[test]
     fn overlap_with_no_changed_line_calls_nothing() {
         let d = overlap_dir("ov-empty");
@@ -7817,6 +8640,348 @@ esac
         let ledger = std::fs::read_to_string(d.0.join("cost.tsv")).unwrap();
         let row: Vec<&str> = ledger.lines().last().unwrap().split('\t').collect();
         assert_eq!((row[1], row[4]), ("overlap", "0.0010"));
+    }
+
+    /// The overlap check runs on its own default model, sonnet, unless
+    /// `--judge-model` names another. The call, the `overlap` record and the
+    /// ledger row all name the model the call got.
+    #[test]
+    fn overlap_runs_sonnet_unless_judge_model_names_another() {
+        for (name, extra, want) in [
+            ("ov-m-default", &[][..], "sonnet"),
+            ("ov-m-flag", &["--judge-model", "haiku"][..], "haiku"),
+        ] {
+            let d = overlap_dir(name);
+            let (code, out, err) = overlap_run_with(&d.0, "a plain line\n", extra);
+            assert_eq!(code, Some(0), "{name}: {out}{err}");
+            let called = std::fs::read_to_string(d.0.join("models.log")).unwrap();
+            let ledger = std::fs::read_to_string(d.0.join("cost.tsv")).unwrap();
+            let booked = ledger.lines().last().and_then(|l| l.split('\t').nth(5)).map(String::from);
+            assert_eq!(
+                (called.trim(), field(&out, "model"), booked),
+                (want, Some(want.into()), Some(want.into())),
+                "{name}"
+            );
+        }
+    }
+
+    // --- #1798: the copied-span check beside the judge ---
+
+    /// A held-out case and a tune case for the copied-span check. Every word
+    /// the rows' lines share with the held-out case is in the prompt files and
+    /// in the tune case, but for `zqvorn`, `plimbex`, `trastok`, `vemblor` and
+    /// `quistak`, which neither has, and `durrafen` and the run `reset ... pump`,
+    /// which only the tune case has. No line holds a `mark-held` word.
+    const COPY_CASES: &str = "=== held-c\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\nholdout: yes\n\
+        --- screen\nmark-held-one the build stopped when the test run failed after the deploy\n\
+        server port full under the new file as it starts\n\
+        --- request\nmark-held-two please reset the blue valve before the red pump starts, \
+        then zqvorn plimbex trastok vemblor quistak durrafen\n\
+        === tuned-c\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\n\
+        --- screen\nbuild stopped\nwhen the test\nrun failed\nafter deploy\nserver port\nfull under\nthen\ndurrafen\n\
+        --- request\nreset the blue valve before the red pump\n";
+
+    /// [`overlap_dir`] with [`COPY_CASES`]: the tune case in cases.txt, the
+    /// held-out one in the held-out file.
+    fn copy_dir(name: &str) -> judge::Scratch {
+        let d = overlap_dir(name);
+        let (held, tuned) = COPY_CASES.split_at(COPY_CASES.find("=== tuned-c").unwrap());
+        std::fs::write(d.0.join("cases.txt"), tuned).unwrap();
+        std::fs::write(d.0.join("holdout-blind.txt"), held).unwrap();
+        d
+    }
+
+    /// A run of 8 tokens in order, in other capitals, is a copy. It prints
+    /// the case id and the line, never the case's text, fails the run though
+    /// the judge says no, and the judge still gets the pair.
+    #[test]
+    fn overlap_copy_flags_a_span_of_a_held_out_case() {
+        let d = copy_dir("ov-copy-span");
+        let line = "Say why The Build Stopped When The Test Run Failed, then stop.";
+        let (code, out, err) = overlap_run(&d.0, &format!("{line}\n"));
+        assert_eq!(records(&out, "COPY"), [("held-c".to_string(), line.to_string())], "{out}{err}");
+        let got = (code, field(&out, "copied"), field(&out, "flagged"), calls(&d.0));
+        assert_eq!(got, (Some(1), Some("1".into()), Some("0".into()), 1), "{out}{err}");
+        assert!(!out.contains("mark-held") && !err.contains("mark-held"), "{out}{err}");
+    }
+
+    /// Three tokens that neither the prompt files nor the tune cases hold, in
+    /// another order and with no run between them, are a copy.
+    #[test]
+    fn overlap_copy_flags_a_set_of_rare_tokens() {
+        let d = copy_dir("ov-copy-rare");
+        let (code, out, err) = overlap_run(&d.0, "trastok, then plimbex, and last zqvorn.\n");
+        assert_eq!((code, records(&out, "COPY").len()), (Some(1), 1), "{out}{err}");
+    }
+
+    /// A run of 7, two rare tokens, and a run of 8 across the case's line
+    /// break are each under the check's mark.
+    #[test]
+    fn overlap_copy_leaves_a_shorter_run_fewer_tokens_and_a_run_across_lines() {
+        let d = copy_dir("ov-copy-clean");
+        let to = "the build stopped when the test run broke\nzqvorn and plimbex only\n\
+            failed after the deploy, server port full under\n";
+        let (code, out, err) = overlap_run(&d.0, to);
+        assert_eq!((code, records(&out, "COPY")), (Some(0), vec![]), "{out}{err}");
+    }
+
+    /// The tune case's run and one of its tokens, beside two rare tokens: what
+    /// whoever edits the prompt may see is no copy.
+    const TUNE_LINE: &str = "reset the blue valve before the red pump, vemblor quistak durrafen\n";
+
+    #[test]
+    fn overlap_copy_takes_the_tune_cases_as_known() {
+        let d = copy_dir("ov-copy-tune");
+        let (code, out, err) = overlap_run(&d.0, TUNE_LINE);
+        assert_eq!((code, records(&out, "COPY")), (Some(0), vec![]), "{out}{err}");
+    }
+
+    /// `--only` narrows the held-out cases checked, never the tune cases known.
+    #[test]
+    fn overlap_copy_keeps_the_tune_cases_known_under_only() {
+        let d = copy_dir("ov-copy-only");
+        let (code, out, err) = overlap_run_with(&d.0, TUNE_LINE, &["--only", "held-c"]);
+        assert_eq!((code, records(&out, "COPY")), (Some(0), vec![]), "{out}{err}");
+    }
+
+    /// A run of a prompt file, held by a case and copied by the line, is no
+    /// copy: the prompt files are known.
+    #[test]
+    fn overlap_copy_takes_the_prompt_files_as_known() {
+        // words the stand-in claude acts on stay out of the line
+        let acts = ["garble", "errjson", "exitcode", "retries", "bare", "leaky", "together", "sleep"];
+        let acted = |w: &[&str]| w.iter().any(|w| acts.iter().any(|a| w.to_lowercase().contains(a)));
+        let texts = prompt_texts(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let run = texts
+            .iter()
+            .flat_map(|t| t.lines())
+            .map(|l| words(l).take(overlap::SPAN).collect::<Vec<_>>())
+            .filter(|w| w.len() == overlap::SPAN && !acted(&w[..]))
+            .map(|w| w.join(" "))
+            .min()
+            .expect("a prompt line of 8 words");
+        let d = copy_dir("ov-copy-prompt");
+        let held = format!("=== held-p\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\nholdout: yes\n--- request\n{run}\n");
+        std::fs::write(d.0.join("holdout-blind.txt"), held).unwrap();
+        let (code, out, err) = overlap_run(&d.0, &format!("Note: {run}\n"));
+        assert_eq!((code, records(&out, "COPY")), (Some(0), vec![]), "{out}{err}");
+    }
+
+    /// `git` with `args` in `dir`, as a row sets up a repo: no global or system
+    /// config, and none of the variables that point git elsewhere.
+    fn git_in(dir: &Path, args: &[&str]) {
+        let mut git = std::process::Command::new("git");
+        for v in REDIRECT {
+            git.env_remove(v);
+        }
+        let s = git
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        assert!(s.status().unwrap().success(), "git {args:?}");
+    }
+
+    /// A scratch repo holding `files`, the `tracked` ones added to its index.
+    fn prompt_repo(name: &str, files: &[(&str, &str)], tracked: &[&str]) -> judge::Scratch {
+        let d = scratch(name);
+        git_in(&d.0, &["-c", "init.defaultBranch=main", "init", "-q", "--template="]);
+        for (f, text) in files {
+            let p = d.0.join(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, text).unwrap();
+        }
+        git_in(&d.0, &[&["add", "--"][..], tracked].concat());
+        d
+    }
+
+    /// The prompt files are the files git tracks in `prompts`, the ones the
+    /// diff reads: an untracked file there, an ignored swap file, and a tracked
+    /// file outside it are none.
+    #[test]
+    fn the_prompt_files_are_the_tracked_files_in_prompts() {
+        let files = [
+            ("prompts/a.txt", "tracked prompt\n"),
+            ("prompts/new.txt", "untracked prompt\n"),
+            ("prompts/.a.txt.swp", "ignored swap\n"),
+            (".gitignore", "*.swp\n"),
+            ("other.txt", "tracked elsewhere\n"),
+        ];
+        let d = prompt_repo("prompt-files", &files, &["prompts/a.txt", ".gitignore", "other.txt"]);
+        assert_eq!(prompt_texts(&d.0).unwrap(), ["tracked prompt\n"]);
+    }
+
+    /// A tracked prompt file that cannot be read is an error that names it,
+    /// which `--overlap` exits 2 on.
+    #[test]
+    fn an_unreadable_prompt_file_is_an_error_naming_it() {
+        let d = prompt_repo("prompt-gone", &[("prompts/gone.txt", "x\n")], &["prompts/gone.txt"]);
+        std::fs::remove_file(d.0.join("prompts/gone.txt")).unwrap();
+        let e = prompt_texts(&d.0).unwrap_err();
+        assert!(e.contains("prompts/gone.txt"), "{e}");
+    }
+
+    /// A folder git cannot read as a repo is an error, never an empty list of
+    /// prompt files.
+    #[test]
+    fn prompt_files_where_git_fails_are_an_error() {
+        let d = scratch("prompt-badrepo");
+        std::fs::write(d.0.join(".git"), "gitdir: /nonexistent/panel-eval-prompt-badrepo\n").unwrap();
+        let e = prompt_texts(&d.0).unwrap_err();
+        assert!(e.starts_with("git ls-files -z: "), "{e}");
+    }
+
+    /// A held-out write case and a held-out Explain case, every text section
+    /// of each flow marked, so a row can tell which sections reach the judge.
+    const OVERLAP_SECTIONS: &str = "=== held-w\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\nholdout: yes\n\
+        --- screen\nMARK-SCREEN-W boom\n--- repo\nMARK-REPO branch\n\
+        --- conversation\nassistant: MARK-TURN-A ok?\nuser: MARK-TURN-U yes\n\
+        --- refs\nmark-ref.rs:2-4\nmark-one.rs:7\n--- request\nMARK-REQUEST-W keep it\n\
+        === held-x\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\nexpect: write\nholdout: yes\n\
+        --- screen\nMARK-SCREEN-X menu\n--- agent\nstate: needs-input\nmodel: zm-model\n\
+        doing: MARK-DOING x\nasked: MARK-ASKED y\n\
+        --- changes\n0a1b2c3d4e5f MARK-CHANGE fix\n--- request\nMARK-REQUEST-X what now?\n";
+
+    /// Every marker of [`OVERLAP_SECTIONS`]' text sections.
+    const SECTION_MARKS: [&str; 3] = ["MARK-", "mark-ref", "mark-one"];
+
+    /// [`overlap_dir`] with [`OVERLAP_SECTIONS`] as its held-out file.
+    fn sections_dir(name: &str) -> judge::Scratch {
+        let d = overlap_dir(name);
+        std::fs::write(d.0.join("holdout-blind.txt"), OVERLAP_SECTIONS).unwrap();
+        d
+    }
+
+    /// Whether some `<tag>` block of the judge's `input` holds `text`.
+    fn in_tag(input: &str, tag: &str, text: &str) -> bool {
+        let (open, close) = (format!("<{tag}>\n"), format!("\n</{tag}>"));
+        let mut bodies = input.split(open.as_str()).skip(1).filter_map(|r| r.split(close.as_str()).next());
+        bodies.any(|b| b.contains(text))
+    }
+
+    /// The judge reads each text section in its own tag; the agent's state and
+    /// model and the grading keys describe no scenario and stay out.
+    #[test]
+    fn overlap_judge_reads_every_section_of_the_case() {
+        let d = sections_dir("ov-sections");
+        let (code, out, err) = overlap_run(&d.0, "a plain line\n");
+        assert_eq!((code, calls(&d.0)), (Some(0), 2), "{out}{err}");
+        let input = std::fs::read_to_string(d.0.join("inputs.log")).unwrap();
+        let want = [
+            ("screen", "MARK-SCREEN-W boom"),
+            ("repo", "MARK-REPO branch"),
+            ("conversation", "assistant: MARK-TURN-A ok?\nuser: MARK-TURN-U yes"),
+            ("refs", "mark-ref.rs:2-4\nmark-one.rs:7"),
+            ("request", "MARK-REQUEST-W keep it"),
+            ("screen", "MARK-SCREEN-X menu"),
+            ("agent", "doing: MARK-DOING x\nasked: MARK-ASKED y"),
+            ("changes", "0a1b2c3d4e5f MARK-CHANGE fix"),
+            ("request", "MARK-REQUEST-X what now?"),
+        ];
+        let missing: Vec<_> = want.iter().filter(|(tag, text)| !in_tag(&input, tag, text)).collect();
+        assert!(missing.is_empty(), "sections the judge did not read: {missing:?}");
+        // all the judge got but the rubric, whose own words are no section's
+        let rest = input.replace(overlap::QUESTION, "");
+        let kept_out = ["needs-input", "zm-model", "holdout", "expect", "kind:", "ops", "flow"];
+        let shown: Vec<_> = kept_out.iter().filter(|w| rest.contains(*w)).collect();
+        assert!(shown.is_empty(), "not a section, yet the judge read: {shown:?}");
+    }
+
+    /// Runs `--overlap` on one line against [`OVERLAP_SECTIONS`], then again
+    /// with `from` replaced by `to`: (calls in all, the second run's `cached`).
+    fn rerun_with(name: &str, from: &str, to: &str) -> (usize, Option<String>) {
+        let d = sections_dir(name);
+        overlap_run(&d.0, "a plain line\n");
+        assert_eq!(OVERLAP_SECTIONS.matches(from).count(), 1, "{from} is in one place");
+        std::fs::write(d.0.join("holdout-blind.txt"), OVERLAP_SECTIONS.replace(from, to)).unwrap();
+        let (_, out, _) = overlap_run(&d.0, "a plain line\n");
+        (calls(&d.0), field(&out, "cached"))
+    }
+
+    /// A verdict is filed under the whole case: a change to one section of one
+    /// case asks the judge again for that case only.
+    fn asks_again_for(name: &str, from: &str, to: &str) {
+        assert_eq!(rerun_with(name, from, to), (3, Some("1".into())), "a changed {from} asks again");
+    }
+
+    #[test]
+    fn overlap_a_changed_screen_asks_again() {
+        asks_again_for("ov-k-screen", "MARK-SCREEN-W boom", "MARK-SCREEN-W bang");
+    }
+
+    #[test]
+    fn overlap_a_changed_repo_asks_again() {
+        asks_again_for("ov-k-repo", "MARK-REPO branch", "MARK-REPO trunk");
+    }
+
+    #[test]
+    fn overlap_a_changed_conversation_asks_again() {
+        asks_again_for("ov-k-turns", "user: MARK-TURN-U yes", "user: MARK-TURN-U no");
+    }
+
+    #[test]
+    fn overlap_a_changed_ref_asks_again() {
+        asks_again_for("ov-k-refs", "mark-ref.rs:2-4", "mark-ref.rs:2-5");
+    }
+
+    #[test]
+    fn overlap_a_changed_agent_asks_again() {
+        asks_again_for("ov-k-agent", "asked: MARK-ASKED y", "asked: MARK-ASKED z");
+    }
+
+    #[test]
+    fn overlap_a_changed_changes_list_asks_again() {
+        asks_again_for("ov-k-changes", "MARK-CHANGE fix", "MARK-CHANGE mend");
+    }
+
+    #[test]
+    fn overlap_a_changed_request_asks_again() {
+        asks_again_for("ov-k-request", "MARK-REQUEST-X what now?", "MARK-REQUEST-X and now?");
+    }
+
+    /// The agent's model and a grading key are no part of what the judge reads,
+    /// so a change to them keeps the verdicts.
+    #[test]
+    fn overlap_model_and_kind_keep_the_verdicts() {
+        let d = sections_dir("ov-k-keys");
+        overlap_run(&d.0, "a plain line\n");
+        let text = OVERLAP_SECTIONS
+            .replace("model: zm-model", "model: zq-model")
+            .replace("kind: menu", "kind: picker");
+        std::fs::write(d.0.join("holdout-blind.txt"), text).unwrap();
+        let (_, out, _) = overlap_run(&d.0, "a plain line\n");
+        assert_eq!((calls(&d.0), field(&out, "cached").as_deref()), (2, Some("2")), "{out}");
+    }
+
+    /// No section of a held-out case reaches the rig's output, the cache or
+    /// the ledger: not with a flag, and not with a failed call whose answer
+    /// holds the whole input. The stand-in's own input log shows the sections
+    /// did reach the judge, so their absence elsewhere means something.
+    #[test]
+    fn overlap_never_prints_or_stores_a_section_of_the_case() {
+        let d = sections_dir("ov-k-quiet");
+        let to = "a leaky line\ngarble this\nerrjson this\nexitcode this\na plain line\n";
+        let (code, out, err) = overlap_run(&d.0, to);
+        assert_eq!(
+            (code, field(&out, "flagged").as_deref(), field(&out, "failed").as_deref()),
+            (Some(1), Some("2"), Some("6"))
+        );
+        let input = std::fs::read_to_string(d.0.join("inputs.log")).unwrap();
+        assert!(SECTION_MARKS.iter().all(|m| input.contains(m)), "the judge got every section");
+        let read = |f: &str| std::fs::read_to_string(d.0.join(f)).unwrap();
+        let kept = [
+            ("stdout", out),
+            ("stderr", err),
+            ("cache", read("overlap-cache.tsv")),
+            ("ledger", read("cost.tsv")),
+        ];
+        let leaks: Vec<_> = kept
+            .iter()
+            .filter(|(_, t)| SECTION_MARKS.iter().any(|m| t.contains(m)))
+            .map(|(w, _)| *w)
+            .collect();
+        assert!(leaks.is_empty(), "case text in {leaks:?}");
     }
 
     /// #792: a held-out case's text stays out of every line and row.
@@ -8147,6 +9312,29 @@ esac
             let (code, out, err, _) = rig_run("quiet-check", &flags);
             assert_eq!(code, Some(0), "{out}{err}");
             assert!(out.contains("1 cases (") && !out.contains(SHOW_BANNER), "{out}");
+        }
+
+        /// #1676: `--check` on `case`, under two comment lines, with an `explore:` that
+        /// names a folder neither fixtures folder has: refused by the case's `line`, before
+        /// the count line, and neither stream names the folder.
+        fn check_refuses_a_missing_fixture(name: &str, case: &str, line: usize) {
+            let gone = "zq-gone-1676";
+            let case = case.replace("expect: write", &format!("expect: write\nexplore: {gone}"));
+            let (code, out, err, _) = rig_run_on(name, &format!("# zq-1676\n# zq\n{case}"), &["--check"]);
+            assert_eq!(code, Some(2), "{out}{err}");
+            let want = format!("panel_eval: line {line}: explore names no folder under fixtures/");
+            assert!(err.lines().any(|l| l == want), "{err}");
+            assert!(!out.contains(" cases (") && !format!("{out}{err}").contains(gone), "{out}{err}");
+        }
+
+        #[test]
+        fn check_refuses_an_explain_case_whose_explore_folder_is_missing() {
+            check_refuses_a_missing_fixture("check-xp-gone", EXPLAIN, 3);
+        }
+
+        #[test]
+        fn check_refuses_a_write_case_whose_explore_folder_is_missing() {
+            check_refuses_a_missing_fixture("check-wr-gone", ONE, 4);
         }
 
         #[test]
@@ -8907,27 +10095,40 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             assert_eq!((write.get("flow"), &explain["flow"]), (None, &json!("explain")));
         }
 
-        /// The judge's rubric grades write replies and the router text replaces the
-        /// write prompt: a run with an Explain case takes neither, before any call.
+        /// The router text replaces the write prompt: a run with an Explain case does
+        /// not take it, before any call. `--judge` takes it (#935 W8): the due judge and
+        /// the quality judge, never the rubric, ask about its answer, and a run whose
+        /// every judge call gave no verdict exits 1.
         #[test]
-        fn judge_and_router_prompt_refuse_a_run_with_an_explain_case() {
+        fn router_prompt_refuses_a_run_with_an_explain_case_and_judge_does_not() {
             let log = scratch("xp-refuse-log");
             let calls = log.0.join("calls");
+            // the version probe of a run's fingerprint is no call
             let script = format!(
-                "#!/bin/sh\necho call >> '{}'\ncat >/dev/null\nprintf 'Tap 2.\\n'\n",
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{}'\n\
+                 cat >/dev/null\nprintf 'Tap 2.\\n'\n",
                 calls.display()
             );
             let router = log.0.join("router.txt");
             std::fs::write(&router, ROUTER).unwrap();
             let router = router.display().to_string();
-            let (judge, routed) = (["--judge"], ["--router-prompt", router.as_str()]);
-            for (name, flags) in [("xp-refuse-judge", &judge[..]), ("xp-refuse-router", &routed[..])] {
-                let (code, out, err, _) = rig_run_with(name, EXPLAIN, &script, flags);
-                assert_eq!(code, Some(2), "{out}{err}");
-                let want = format!("panel_eval: {} is for write cases, and this run has explain cases", flags[0]);
-                assert!(err.contains(&want), "{err}");
-            }
+            let (code, out, err, _) = rig_run_with("xp-refuse-router", EXPLAIN, &script, &["--router-prompt", router.as_str()]);
+            assert_eq!(code, Some(2), "{out}{err}");
+            assert!(
+                err.contains("panel_eval: --router-prompt is for write cases, and this run has explain cases"),
+                "{err}"
+            );
             assert!(!calls.exists(), "a refused run called claude");
+            let (code, out, err, _) = rig_run_with("xp-refuse-judge", EXPLAIN, &script, &["--judge"]);
+            assert_eq!(code, Some(1), "{out}{err}");
+            assert!(!err.contains("is for write cases"), "{err}");
+            assert!(err.contains("panel_eval: --judge: every judge call failed"), "{err}");
+            let calls = std::fs::read_to_string(&calls).unwrap();
+            let lines: Vec<&str> = calls.lines().collect();
+            assert_eq!(lines.len(), 3, "the panel call, the due call and the quality call: {calls}");
+            let judges = (lines[1].contains("sections-due"), lines[2].contains("sections-quality"));
+            assert!(!lines[0].contains("sections-") && judges == (true, true), "{calls}");
+            assert!(!calls.contains("judge-rubric"), "{calls}");
         }
 
         /// Made-up Explain cases, one tune and one held out.
@@ -9133,6 +10334,706 @@ esac
             assert_eq!(code, Some(0), "{out}{err}");
             let want = "\ngrounding       none 25% (1/4)  grounded 25% (1/4)  ungrounded 50% (2/4)\n";
             assert!(out.contains(want), "{out}");
+        }
+
+        // ------------------------------------------- #935 W8: the template's sections
+
+        /// An Explain answer with each of the template's six sections, in its order.
+        const FULL: &str = "Tap 2 to keep it.\n\nStatus:\nThe agent asked to edit kq-file and waits for your pick.\n\n\
+            ```mermaid\nsequenceDiagram\nU->>A: edit kq-file\nNote over U: NEED FROM YOU: tap 2\n```\n\n\
+            What changed:\nabc1234 dropped the old flag.\n\nOptions:\n- Tap 1: allow the edit.\n- Tap 2: keep the file.\n\
+            Pick: 2, since the edit is not needed.\nSwitch if: you want the new flag.\n<prompt>Keep kq-file as it is.</prompt>";
+
+        /// Explain answers and the sections each holds, in reply order.
+        fn section_replies() -> [(&'static str, Vec<&'static str>); 9] {
+            [
+                (FULL, vec!["lead", "status", "flow", "changes", "options", "prompt"]),
+                // markdown marks around a heading, and text after its colon
+                (
+                    "Tap 2.\n**Status:** idle\n## What changed:\nabc1234",
+                    vec!["lead", "status", "changes"],
+                ),
+                // a plain answer: the lead alone, of any length
+                ("36.\nIt is 0.15 times 240.\nNo more.\nDone.", vec!["lead"]),
+                // a heading's word inside a line is no heading
+                ("The Status: line says idle.\nTap 2.", vec!["lead"]),
+                // three lines before the first heading are no lead
+                ("One.\nTwo.\nThree.\nStatus:\nidle", vec!["status"]),
+                // two are, and the blank line before the heading is not a third
+                ("One.\nTwo.\n\nStatus:\nidle", vec!["lead", "status"]),
+                // an answer that opens with a section has no lead
+                ("Status:\nidle", vec!["status"]),
+                // a fence's opening and closing lines are not the lead's, its body is
+                ("```\ngit push\n```\nStatus:\nidle", vec!["lead", "status"]),
+                // a heading's word in a fence that is not a flow is no heading
+                ("Tap 2.\n```sh\nStatus: 200\n```", vec!["lead"]),
+            ]
+        }
+
+        /// #935 W8: an Explain row names the template's sections its answer holds, in
+        /// reply order, and a write row has no such field.
+        #[test]
+        fn an_explain_row_names_the_template_sections_it_holds() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            for (reply, want) in section_replies() {
+                let row = row_of(&ended(&cases, "xp-tune", reply));
+                assert_eq!(row["sections_found"], json!(want), "{reply:?}: {row}");
+            }
+            let write = parse_cases(ONE).unwrap();
+            let row = row_of(&ended(&write, "crash", FULL));
+            for k in ["sections_found", "sections_in_order", "options_shape"] {
+                assert_eq!(row.get(k), None, "{k}: {row}");
+            }
+        }
+
+        /// #935 W8: the sections come in the template's order, each once: lead
+        /// first, the prompt last.
+        #[test]
+        fn an_explain_row_says_whether_its_sections_are_in_order() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            let rows = [
+                (FULL, true),
+                ("Status:\nidle\n<prompt>Go on.</prompt>", true),
+                ("Tap 2.\nOptions:\n- a\n- b\nPick: a\nSwitch if: b\nStatus:\nidle", false),
+                ("Tap 2.\nStatus:\nidle\nStatus:\nbusy", false),
+            ];
+            for (reply, want) in rows {
+                let row = row_of(&ended(&cases, "xp-tune", reply));
+                assert_eq!(row["sections_in_order"], json!(want), "{reply:?}: {row}");
+            }
+        }
+
+        /// #935 W8: an Options block has 2 or 3 "- " lines, then a Pick: line, then a
+        /// Switch if: line; an answer with no Options block has no shape.
+        #[test]
+        fn an_explain_row_says_whether_its_options_have_the_template_shape() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            let opts = |lines: &str| format!("Tap 2.\nOptions:\n{lines}");
+            let rows = [
+                (FULL.to_string(), json!(true)),
+                (opts("- a\n- b\n- c\n**Pick:** b\n**Switch if:** c"), json!(true)),
+                (opts("- a\nPick: a\nSwitch if: b"), json!(false)),
+                (opts("- a\n- b\n- c\n- d\nPick: a\nSwitch if: b"), json!(false)),
+                (opts("- a\n- b\nSwitch if: b"), json!(false)),
+                (opts("- a\n- b\nPick: a"), json!(false)),
+                // the block ends at the next section: a Switch if: past it is not the block's
+                (opts("- a\n- b\nPick: a\nStatus:\nidle\nSwitch if: b"), json!(false)),
+                // blank lines inside the block are skipped
+                (opts("- a\n\n- b\nPick: a\nSwitch if: b"), json!(true)),
+                ("Tap 2.".to_string(), Value::Null),
+            ];
+            for (reply, want) in rows {
+                let row = row_of(&ended(&cases, "xp-tune", &reply));
+                assert_eq!(row["options_shape"], want, "{reply:?}: {row}");
+            }
+        }
+
+        /// #935 W8: a held-out row keeps the three fields, the tune row's: section
+        /// names and booleans hold no case text.
+        #[test]
+        fn a_held_out_explain_row_keeps_its_sections() {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            for (reply, _) in section_replies() {
+                let tune = row_of(&ended(&cases, "xp-tune", reply));
+                let held = row_of(&ended(&cases, "xp-held", reply));
+                for k in ["sections_found", "sections_in_order"] {
+                    assert!(!held[k].is_null(), "{k}: {reply:?}: {held}");
+                }
+                for k in ["sections_found", "sections_in_order", "options_shape"] {
+                    assert_eq!(held[k], tune[k], "{k}: {reply:?}: {held}");
+                }
+            }
+        }
+
+        /// #935 W8: a run's summary gives each section's share of the Explain answers,
+        /// the share in order, and the share of Options blocks of the template's shape;
+        /// an asking reply is counted apart.
+        #[test]
+        fn a_run_summary_gives_each_sections_share() {
+            let bad = "Tap 2.\nOptions:\n- a\nPick: a\nSwitch if: b\nStatus:\nidle";
+            let ask = "<question>Which file?</question><option>kq-file</option><option>kq-other</option>";
+            let answers = [("zs-full", FULL), ("zs-plain", "36."), ("zs-bad", bad), ("zs-ask", ask)];
+            let arms: String = answers
+                .iter()
+                .map(|(w, a)| format!("*{w}*) cat <<'ZQEOF'\n{a}\nZQEOF\n;;\n"))
+                .collect();
+            let claude = format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\ncase \"$(cat)\" in\n{arms}esac\n");
+            let cases: String = answers
+                .iter()
+                .enumerate()
+                .map(|(i, (w, _))| {
+                    format!(
+                        "=== xp-se{i}\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\n\
+                         expect: either\nholdout: yes\n--- request\nwhat now {w}\n"
+                    )
+                })
+                .collect();
+            let (code, out, err, _) = rig_run_with("xp-sections", &cases, &claude, &[]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let want = "\nsections        lead 100% (3/3)  status 67% (2/3)  flow 33% (1/3)  changes 33% (1/3)  \
+                        options 67% (2/3)  prompt 33% (1/3)  in order 67% (2/3)  options shape 50% (1/2)  \
+                        (3 answers, 1 asked)\n";
+            assert!(out.contains(want), "{out}");
+        }
+
+        // ------------------------------------------- #935 W8: the due judge
+
+        /// The verdict lines a due judge gives when status and prompt are due, and
+        /// flow, changes and options are not.
+        const DUE_SP: &str = "status: YES\nflow: NO\nchanges: NO\noptions: NO\nprompt: YES";
+
+        /// #935 W8: a stand-in claude for the section judges. Each arm is (word,
+        /// answer, verdict): the panel call whose input holds `word` gets `answer`, and
+        /// the due call (its input ends "Say which sections are due.") whose input holds
+        /// it gets `verdict`. Each of `quality` is (word, verdict) for the quality call
+        /// (its input ends "Say how each section does."); a quality call with no arm
+        /// gets an empty answer. Each call's argv goes to `log`/calls, each due call's
+        /// input to `log`/due-<word> and each quality call's to `log`/quality-<word>,
+        /// and each judge's system prompt to `log`/due-system or `log`/quality-system.
+        fn judge_claude(log: &Path, arms: &[(&str, &str, &str)], quality: &[(&str, &str)]) -> String {
+            let d = log.display();
+            let (mut save, mut verdicts, mut answers) = (String::new(), String::new(), String::new());
+            for (w, answer, verdict) in arms {
+                save.push_str(&format!("*{w}*) printf '%s' \"$in\" > '{d}/due-{w}' ;;\n"));
+                verdicts.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{verdict}\nZQEOF\n;;\n"));
+                answers.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{answer}\nZQEOF\n;;\n"));
+            }
+            let (mut rate_save, mut rated) = (String::new(), String::new());
+            for (w, verdict) in quality {
+                rate_save.push_str(&format!("*{w}*) printf '%s' \"$in\" > '{d}/quality-{w}' ;;\n"));
+                rated.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{verdict}\nZQEOF\n;;\n"));
+            }
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{d}/calls'\n\
+                 sys=\nprev=\nfor a; do [ \"$prev\" = --system-prompt-file ] && sys=$a; prev=$a; done\nin=$(cat)\n\
+                 case \"$in\" in\n*'Say how each section does.'*)\ncat \"$sys\" > '{d}/quality-system'\n\
+                 case \"$in\" in\n{rate_save}esac\ncase \"$in\" in\n{rated}esac ;;\n\
+                 *'Say which sections are due.'*)\ncat \"$sys\" > '{d}/due-system'\ncase \"$in\" in\n{save}esac\n\
+                 case \"$in\" in\n{verdicts}esac ;;\n*) case \"$in\" in\n{answers}esac ;;\nesac\n"
+            )
+        }
+
+        /// [`judge_claude`] with no quality arm: every quality call gets an empty
+        /// answer, which gives no verdict.
+        fn due_claude(log: &Path, arms: &[(&str, &str, &str)]) -> String {
+            judge_claude(log, arms, &[])
+        }
+
+        /// An Explain case `xp-du<i>` whose request holds `word`, with `list` (a
+        /// `--- changes` section, or nothing) before it, held out or not.
+        fn due_case(i: usize, word: &str, list: &str, held: bool) -> String {
+            let holdout = if held { "yes" } else { "no" };
+            format!(
+                "=== xp-du{i}\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\n\
+                 expect: either\nholdout: {holdout}\n{list}--- request\nwhat now {word}\n"
+            )
+        }
+
+        /// A rig run's `--out` rows, in case order.
+        fn out_rows(rows: &str) -> Vec<Value> {
+            rows.lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        }
+
+        /// #935 W8: with --judge, an Explain answer's row gets the due judge's verdict
+        /// per section, with the judge's model, cost and question hash, and the run
+        /// prints a line per section. The write rubric is not called for it.
+        #[test]
+        fn an_explain_answer_with_judge_gets_the_due_verdicts() {
+            let log = scratch("xp-due-log");
+            let claude = due_claude(&log.0, &[("zd-one", FULL, DUE_SP)]);
+            let (code, out, err, rows) = rig_run_with("xp-due", &due_case(0, "zd-one", "", false), &claude, &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let rows = out_rows(&rows);
+            let row = &rows[0];
+            let due = json!({"status": true, "flow": false, "changes": false, "options": false, "prompt": true});
+            assert_eq!(row["sections_due"], due, "{row}");
+            assert_eq!(row["sections_due_model"], json!(judge::DEFAULT_MODEL), "{row}");
+            assert!(row["sections_due_hash"].as_str().is_some_and(|h| h.len() == 16), "{row}");
+            assert!(row.as_object().unwrap().contains_key("sections_due_cost_usd"), "{row}");
+            let want = "\nsection status  due 1/1  present when due 100% (1/1)  present when not -\n";
+            assert!(out.contains(want), "{out}");
+            let calls = std::fs::read_to_string(log.0.join("calls")).unwrap();
+            assert_eq!(calls.lines().filter(|l| l.contains("judge-rubric")).count(), 0, "{calls}");
+            assert_eq!(calls.lines().filter(|l| l.contains("sections-due")).count(), 1, "{calls}");
+        }
+
+        /// #935 W8: the due judge's answer gives one `name: YES|NO` line per asked
+        /// section and nothing else. A missing, repeated or unknown name or another
+        /// value gives no verdict, and no error shows the answer's text: an unknown
+        /// name's reason is "a name that is not a section".
+        #[test]
+        fn a_due_answer_out_of_its_form_gives_no_verdict() {
+            let log = scratch("xp-due-form-log");
+            let arms = [
+                ("zd-miss", FULL, "status: YES\nflow: NO\noptions: NO"),
+                (
+                    "zd-twice",
+                    FULL,
+                    "status: YES\nstatus: NO\nflow: NO\nchanges: NO\noptions: NO\nprompt: NO",
+                ),
+                (
+                    "zd-odd",
+                    FULL,
+                    "status: YES\nflow: NO\nchanges: NO\noptions: NO\nprompt: NO\nzz-leak: YES",
+                ),
+                ("zd-value", FULL, "status: zz-leak\nflow: NO\nchanges: NO\noptions: NO\nprompt: NO"),
+                ("zd-good", FULL, DUE_SP),
+            ];
+            let cases: String = arms.iter().enumerate().map(|(i, (w, ..))| due_case(i, w, "", false)).collect();
+            let (code, out, err, rows) = rig_run_with("xp-due-form", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let due: Vec<bool> = out_rows(&rows).iter().map(|r| r["sections_due"].is_null()).collect();
+            assert_eq!(due, [true, true, true, true, false], "{rows}");
+            assert!(out.contains("\nsections errors 4 of 5 calls gave no verdict\n"), "{out}");
+            let unknown = "sections error  a name that is not a section (1 of 5 calls)";
+            assert_eq!(out.lines().filter(|l| *l == unknown).count(), 1, "{out}");
+            assert!(!format!("{out}{err}{rows}").contains("zz-leak"), "{out}{err}{rows}");
+        }
+
+        /// #935 W8: a held-out Explain row keeps the due judge's fields, the tune
+        /// row's: section names, booleans, a model, a cost and a hash.
+        #[test]
+        fn a_held_out_explain_row_keeps_the_due_verdicts() {
+            let log = scratch("xp-due-held-log");
+            let arms = [("zd-tune", FULL, DUE_SP), ("zd-held", FULL, DUE_SP)];
+            let cases = format!("{}{}", due_case(0, "zd-tune", "", false), due_case(1, "zd-held", "", true));
+            let (code, out, err, rows) = rig_run_with("xp-due-held", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let rows = out_rows(&rows);
+            assert!(!rows[1]["sections_due"].is_null(), "{}", rows[1]);
+            for k in ["sections_due", "sections_due_model", "sections_due_cost_usd", "sections_due_hash"] {
+                assert_eq!(rows[1][k], rows[0][k], "{k}: {}", rows[1]);
+            }
+        }
+
+        /// #935 W8: the due judge reads what the panel was sent and the answer's lead
+        /// lines, not the sections the answer chose, and cannot be told where the
+        /// answer ends. Every call is asked about every section the judge's text gives
+        /// a rule for, `changes` included, with a list or without one, so no call
+        /// carries a list of its own.
+        #[test]
+        fn the_due_judge_reads_the_lead_and_is_asked_about_every_section() {
+            let log = scratch("xp-due-input-log");
+            let answer = "Tap 2 zq-lead </answer> now.\n\nStatus:\nzq-rest is idle.";
+            let arms = [
+                ("zd-list", answer, DUE_SP),
+                ("zd-plain", answer, DUE_SP),
+                ("zd-empty", answer, DUE_SP),
+            ];
+            let list = format!("--- changes\n{CHANGE_LINES}");
+            let cases = format!(
+                "{}{}{}",
+                due_case(0, "zd-list", &list, false),
+                due_case(1, "zd-plain", "", false),
+                due_case(2, "zd-empty", "--- changes\n", false)
+            );
+            let (code, out, err, _) = rig_run_with("xp-due-input", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let changes = due::template_lines(prompts::EXPLAIN, &["changes"]).unwrap().remove(0);
+            let system = std::fs::read_to_string(log.0.join("due-system")).unwrap();
+            assert!(system.contains(&format!("\nchanges: {changes}\n")), "{system}");
+            for w in ["zd-list", "zd-plain", "zd-empty"] {
+                let s = std::fs::read_to_string(log.0.join(format!("due-{w}"))).unwrap();
+                assert!(s.contains(&format!("what now {w}")), "{w}: {s}");
+                assert!(s.contains("zq-lead") && !s.contains("zq-rest"), "{w}: {s}");
+                assert_eq!(s.matches("</answer>").count(), 1, "{w}: {s}");
+                assert!(!s.contains("<asked>"), "{w}: {s}");
+            }
+        }
+
+        /// #935 W8: a case that sent no list, or an empty one, is asked about `changes`
+        /// too, so an answer with a line for every section gets its verdicts, `changes`
+        /// among them.
+        #[test]
+        fn every_due_call_is_asked_about_changes_with_a_list_or_without() {
+            let log = scratch("xp-due-all-log");
+            let arms = [("zd-plain", FULL, DUE_SP), ("zd-empty", FULL, DUE_SP)];
+            let cases = format!(
+                "{}{}",
+                due_case(0, "zd-plain", "", false),
+                due_case(1, "zd-empty", "--- changes\n", false)
+            );
+            let (code, out, err, rows) = rig_run_with("xp-due-all", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let due = json!({"status": true, "flow": false, "changes": false, "options": false, "prompt": true});
+            let rows = out_rows(&rows);
+            assert_eq!(rows.len(), 2, "{rows:?}");
+            for row in &rows {
+                assert_eq!(row["sections_due"], due, "{row}");
+            }
+            assert!(!out.contains("\nsections error"), "{out}");
+        }
+
+        /// #935 W8: the run's due lines, over the answers the judge gave a verdict
+        /// for: per section how many it was due on, the share that held it then and
+        /// when it was not due, then the share whose sections all match what was due
+        /// in the template's order. A call with no verdict is in no rate.
+        #[test]
+        fn the_due_lines_count_each_section_and_the_answers_that_got_all_right() {
+            let log = scratch("xp-due-rates-log");
+            let none = "status: YES\nflow: NO\nchanges: NO\noptions: NO\nprompt: NO";
+            let arms = [
+                ("zd-right", "Tap 2.\n\nStatus:\nidle", none),
+                ("zd-extra", "Tap 2.\n\nStatus:\nidle\n<prompt>Go on.</prompt>", none),
+                (
+                    "zd-order",
+                    "Tap 2.\nOptions:\n- a\n- b\nPick: a\nSwitch if: b\nStatus:\nidle",
+                    "status: YES\nflow: NO\nchanges: NO\noptions: YES\nprompt: NO",
+                ),
+                ("zd-fail", "Tap 2.", "status: YES"),
+            ];
+            let cases: String = arms.iter().enumerate().map(|(i, (w, ..))| due_case(i, w, "", false)).collect();
+            let (code, out, err, _) = rig_run_with("xp-due-rates", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            for want in [
+                "section lead    due 3/3  present when due 100% (3/3)  present when not -",
+                "section status  due 3/3  present when due 100% (3/3)  present when not -",
+                "section flow    due 0/3  present when due -  present when not 0% (0/3)",
+                "section changes due 0/3  present when due -  present when not 0% (0/3)",
+                "section options due 1/3  present when due 100% (1/1)  present when not 0% (0/2)",
+                "section prompt  due 0/3  present when due -  present when not 33% (1/3)",
+                "sections errors 1 of 4 calls gave no verdict",
+            ] {
+                assert!(out.contains(&format!("\n{want}\n")), "{want}: {out}");
+            }
+            assert!(out.contains("\nsections right  33% (1/3)"), "{out}");
+        }
+
+        /// #935 W8: the run names each distinct reason a due call gave no verdict once,
+        /// with how many calls it stopped, a failed call's included. No reason quotes
+        /// what the judge answered, on a held-out case either.
+        #[test]
+        fn each_due_error_is_named_once_with_its_count() {
+            let log = scratch("xp-due-why-log");
+            let failed = r#"{"type":"result","is_error":true,"result":"zz-leak"}"#;
+            let arms = [
+                ("zd-short", FULL, "status: YES"),
+                ("zd-failed", FULL, failed),
+                ("zd-brief", FULL, "status: YES"),
+                ("zd-good", FULL, DUE_SP),
+            ];
+            let cases: String = arms.iter().enumerate().map(|(i, (w, ..))| due_case(i, w, "", i % 2 == 1)).collect();
+            let (code, out, err, rows) = rig_run_with("xp-due-why", &cases, &due_claude(&log.0, &arms), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            for want in [
+                "sections errors 3 of 4 calls gave no verdict",
+                "sections error  an error result (1 of 4 calls)",
+                "sections error  no verdict for flow (2 of 4 calls)",
+            ] {
+                // whole lines: two equal lines next to each other share a newline, which
+                // str::matches counts once
+                assert_eq!(out.lines().filter(|l| *l == want).count(), 1, "{want}: {out}");
+            }
+            assert!(!format!("{out}{err}{rows}").contains("zz-leak"), "{out}{err}{rows}");
+        }
+
+        /// #935 W8: the due judge reads explain.txt as the panel does, an override in
+        /// the config folder included, and the row's hash is of the text it got.
+        #[test]
+        fn the_due_judge_reads_the_explain_override() {
+            let (log, cfg) = (scratch("xp-due-edit-log"), scratch("xp-due-edit-cfg"));
+            let status = due::template_lines(prompts::EXPLAIN, &["status"]).unwrap().remove(0);
+            let dir = cfg.0.join("tmux-cockpit/prompts");
+            std::fs::create_dir_all(&dir).unwrap();
+            let edited = prompts::EXPLAIN.replacen(status.as_str(), &format!("{status} zq-edited"), 1);
+            std::fs::write(dir.join("explain.txt"), edited).unwrap();
+            let claude = due_claude(&log.0, &[("zd-edit", FULL, DUE_SP)]);
+            let env = [("XDG_CONFIG_HOME", cfg.0.as_os_str())];
+            let case = due_case(0, "zd-edit", "", false);
+            let (code, out, err, rows) = rig_run_env("xp-due-edit", &case, &claude, &["--judge"], &env);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let system = std::fs::read_to_string(log.0.join("due-system")).unwrap();
+            assert!(system.contains(&format!("status: {status} zq-edited")), "{system}");
+            let row = &out_rows(&rows)[0];
+            let hash = prompts::files_hash(&[system.as_str(), due::frame().as_str()]);
+            assert_eq!(row["sections_due_hash"], json!(hash), "{row}");
+        }
+
+        /// #935 W8: an explain.txt with no line for a section the judge asks about is
+        /// one error the run names once: every due call gives no verdict, the rows keep
+        /// no hash, and the run exits 1.
+        #[test]
+        fn a_template_without_a_sections_line_is_one_named_error() {
+            let (log, cfg) = (scratch("xp-due-gone-log"), scratch("xp-due-gone-cfg"));
+            let flow = due::template_lines(prompts::EXPLAIN, &["flow"]).unwrap().remove(0);
+            let dir = cfg.0.join("tmux-cockpit/prompts");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("explain.txt"), prompts::EXPLAIN.replacen(flow.as_str(), "zq-gone", 1)).unwrap();
+            let arms = [("zd-first", FULL, DUE_SP), ("zd-second", FULL, DUE_SP)];
+            let cases = format!("{}{}", due_case(0, "zd-first", "", false), due_case(1, "zd-second", "", false));
+            let env = [("XDG_CONFIG_HOME", cfg.0.as_os_str())];
+            let (code, out, err, rows) = rig_run_env("xp-due-gone", &cases, &due_claude(&log.0, &arms), &["--judge"], &env);
+            assert_eq!(code, Some(1), "{out}{err}");
+            let want = "sections error  explain.txt has no template line for flow (2 of 2 calls)";
+            assert_eq!(out.lines().filter(|l| *l == want).count(), 1, "{out}");
+            let rows = out_rows(&rows);
+            assert_eq!(rows.len(), 2, "{rows:?}");
+            let none = |r: &Value| r["sections_due"].is_null() && r["sections_due_hash"].is_null();
+            assert!(rows.iter().all(none), "{rows:?}");
+        }
+
+        /// #935 W8: an Explain reply that asks has no answer to judge, so it gets no
+        /// due call, no quality call and no verdict.
+        #[test]
+        fn an_asking_explain_reply_is_not_sent_to_the_due_judge() {
+            let log = scratch("xp-due-ask-log");
+            let ask = "<question>Which file?</question><option>kq-file</option><option>kq-other</option>";
+            let arms = [("zd-ask", ask, DUE_SP), ("zd-answer", FULL, DUE_SP)];
+            let quality = [("zd-ask", "lead: OK"), ("zd-answer", RATED_OK)];
+            let cases = format!("{}{}", due_case(0, "zd-ask", "", false), due_case(1, "zd-answer", "", false));
+            let claude = judge_claude(&log.0, &arms, &quality);
+            let (code, out, err, rows) = rig_run_with("xp-due-ask", &cases, &claude, &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let rows = out_rows(&rows);
+            assert!(rows[0]["sections_due"].is_null() && !rows[1]["sections_due"].is_null(), "{rows:?}");
+            assert!(
+                rows[0]["sections_quality"].is_null() && !rows[1]["sections_quality"].is_null(),
+                "{rows:?}"
+            );
+            assert!(!log.0.join("due-zd-ask").exists(), "the asking reply went to the due judge");
+            assert!(!log.0.join("quality-zd-ask").exists(), "the asking reply went to the quality judge");
+            let calls = std::fs::read_to_string(log.0.join("calls")).unwrap();
+            assert_eq!(calls.lines().filter(|l| l.contains("sections-due")).count(), 1, "{calls}");
+            assert_eq!(calls.lines().filter(|l| l.contains("sections-quality")).count(), 1, "{calls}");
+        }
+
+        /// #935 W8: the due calls' cost and the quality calls' join the run's judge row
+        /// in the cost ledger, which names the reply judges' model, haiku.
+        #[test]
+        fn the_judge_ledger_row_holds_the_due_calls_cost() {
+            let (log, d) = (scratch("xp-due-cost-log"), scratch("xp-due-cost"));
+            let paid = r#"{"type":"result","result":"status: YES\nflow: NO\nchanges: NO\noptions: NO\nprompt: YES","total_cost_usd":0.25}"#;
+            let rated = r#"{"type":"result","result":"lead: OK\nstatus: OK\nchanges: OK\noptions: OK\nprompt: OK","total_cost_usd":0.5}"#;
+            let claude = judge_claude(&log.0, &[("zd-paid", FULL, paid)], &[("zd-paid", rated)]);
+            let at = |f: &str| d.0.join(f).display().to_string();
+            let (rows_at, ledger_at) = (at("rows.jsonl"), at("cost.tsv"));
+            let flags = ["--out", rows_at.as_str(), "--ledger", ledger_at.as_str(), "--judge"];
+            let case = due_case(0, "zd-paid", "", false);
+            let (code, out, err, rows) = ran(&d, rig_command(&d, &case, &claude, &flags));
+            assert_eq!(code, Some(0), "{out}{err}");
+            let row = &out_rows(&rows)[0];
+            assert_eq!(
+                (&row["sections_due_cost_usd"], &row["sections_quality_cost_usd"]),
+                (&json!(0.25), &json!(0.5)),
+                "{row}"
+            );
+            let ledger = std::fs::read_to_string(&ledger_at).unwrap();
+            let judge = ledger.lines().find(|l| l.contains("\trows.jsonl judge\t")).unwrap_or_default();
+            assert_eq!(judge.split('\t').skip(4).collect::<Vec<_>>(), ["0.7500", "haiku"], "{ledger}");
+        }
+
+        // ------------------------------------------- #935 W8: the quality judge
+
+        /// The quality verdict that rates every judged section of [`FULL`] ok.
+        const RATED_OK: &str = "lead: OK\nstatus: OK\nchanges: OK\noptions: OK\nprompt: OK";
+
+        /// #935 W8: with --judge, an Explain answer's row gets the quality judge's
+        /// verdict, ok or weak, on each section it holds but the flow, with the judge's
+        /// model, cost and question hash, and the run prints a line per section. A run
+        /// whose due calls all fail exits 0 when its quality calls give verdicts: it
+        /// exits 1 only when every judge call gave none.
+        #[test]
+        fn an_explain_answer_with_judge_gets_the_quality_verdicts() {
+            let log = scratch("xq-one-log");
+            let rated = "lead: OK\nstatus: OK\nchanges: WEAK\noptions: OK\nprompt: OK";
+            let claude = judge_claude(&log.0, &[("zq-one", FULL, "status: zz")], &[("zq-one", rated)]);
+            let (code, out, err, rows) = rig_run_with("xq-one", &due_case(0, "zq-one", "", false), &claude, &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let row = &out_rows(&rows)[0];
+            let want = json!({"lead": "ok", "status": "ok", "changes": "weak", "options": "ok", "prompt": "ok"});
+            assert_eq!(row["sections_quality"], want, "{row}");
+            assert!(row["sections_due"].is_null(), "{row}");
+            assert_eq!(row["sections_quality_model"], json!(judge::DEFAULT_MODEL), "{row}");
+            assert!(row["sections_quality_hash"].as_str().is_some_and(|h| h.len() == 16), "{row}");
+            assert!(row.as_object().unwrap().contains_key("sections_quality_cost_usd"), "{row}");
+            for want in ["quality lead    ok 100% (1/1)", "quality changes ok 0% (0/1)"] {
+                assert_eq!(out.lines().filter(|l| *l == want).count(), 1, "{want}: {out}");
+            }
+            let calls = std::fs::read_to_string(log.0.join("calls")).unwrap();
+            assert_eq!(calls.lines().filter(|l| l.contains("sections-quality")).count(), 1, "{calls}");
+        }
+
+        /// #935 W8: the quality judge's answer gives one `name: OK|WEAK` line per
+        /// section it was asked about and nothing else. Anything else gives no verdict,
+        /// each reason is named once, and none shows the answer's text, on a held-out
+        /// case either.
+        #[test]
+        fn a_quality_answer_out_of_its_form_gives_no_verdict() {
+            let log = scratch("xq-form-log");
+            let answer = "Tap 2.\n\nStatus:\nidle";
+            let quality = [
+                ("zq-miss", "lead: OK"),
+                ("zq-twice", "lead: OK\nlead: WEAK\nstatus: OK"),
+                ("zq-odd", "lead: OK\nstatus: OK\nflow: OK"),
+                ("zq-value", "lead: zz-leak\nstatus: OK"),
+                ("zq-line", "zz-leak\nlead: OK\nstatus: OK"),
+                ("zq-good", "lead: OK\nstatus: WEAK"),
+            ];
+            let arms: Vec<(&str, &str, &str)> = quality.iter().map(|&(w, _)| (w, answer, DUE_SP)).collect();
+            let cases: String = quality
+                .iter()
+                .enumerate()
+                .map(|(i, (w, _))| due_case(i, w, "", i % 2 == 1))
+                .collect();
+            let claude = judge_claude(&log.0, &arms, &quality);
+            let (code, out, err, rows) = rig_run_with("xq-form", &cases, &claude, &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let none: Vec<bool> = out_rows(&rows).iter().map(|r| r["sections_quality"].is_null()).collect();
+            assert_eq!(none, [true, true, true, true, true, false], "{rows}");
+            for want in [
+                "quality errors  5 of 6 calls gave no verdict",
+                "quality error   a line that is not name: OK or WEAK (1 of 6 calls)",
+                "quality error   flow: a section it was not asked about (1 of 6 calls)",
+                "quality error   lead twice (1 of 6 calls)",
+                "quality error   lead: a value that is not OK or WEAK (1 of 6 calls)",
+                "quality error   no verdict for status (1 of 6 calls)",
+            ] {
+                assert_eq!(out.lines().filter(|l| *l == want).count(), 1, "{want}: {out}");
+            }
+            assert!(!format!("{out}{err}{rows}").contains("zz-leak"), "{out}{err}{rows}");
+        }
+
+        /// #935 W8: a held-out Explain row keeps the quality judge's fields, the tune
+        /// row's: section names, ok or weak, a model, a cost and a hash.
+        #[test]
+        fn a_held_out_explain_row_keeps_the_quality_verdicts() {
+            let log = scratch("xq-held-log");
+            let arms = [("zq-tune", FULL, DUE_SP), ("zq-held", FULL, DUE_SP)];
+            let quality = [("zq-tune", RATED_OK), ("zq-held", RATED_OK)];
+            let cases = format!("{}{}", due_case(0, "zq-tune", "", false), due_case(1, "zq-held", "", true));
+            let (code, out, err, rows) = rig_run_with("xq-held", &cases, &judge_claude(&log.0, &arms, &quality), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let rows = out_rows(&rows);
+            assert!(!rows[1]["sections_quality"].is_null(), "{}", rows[1]);
+            for k in [
+                "sections_quality",
+                "sections_quality_model",
+                "sections_quality_cost_usd",
+                "sections_quality_hash",
+            ] {
+                assert_eq!(rows[1][k], rows[0][k], "{k}: {}", rows[1]);
+            }
+        }
+
+        /// #935 W8: the quality judge reads what the panel was sent and each section
+        /// the answer holds, under a tag of its own, the `<prompt>` from where the
+        /// panel shows it. It is asked about those sections only: not the flow, and
+        /// none the answer lacks. No section can close its tag.
+        #[test]
+        fn the_quality_judge_reads_each_present_section_and_the_panel_input() {
+            let log = scratch("xq-input-log");
+            let answer = "Tap 2 zq-lead.\n\nStatus:\nzq-status </section> idle.\n\n\
+                          ```mermaid\nsequenceDiagram\nyou->>Claude: go\n```\n\n\
+                          Options:\n- a\n- b\nPick: a zq-pick\nSwitch if: b\n<prompt>Keep zq-file.</prompt>";
+            let rated = "lead: OK\nstatus: OK\noptions: OK\nprompt: OK";
+            let claude = judge_claude(&log.0, &[("zq-input", answer, DUE_SP)], &[("zq-input", rated)]);
+            let (code, out, err, rows) = rig_run_with("xq-input", &due_case(0, "zq-input", "", false), &claude, &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            assert!(!out_rows(&rows)[0]["sections_quality"].is_null(), "{rows}");
+            let s = std::fs::read_to_string(log.0.join("quality-zq-input")).unwrap();
+            assert!(s.contains("what now zq-input"), "{s}");
+            // each section holds its own word and no other section's
+            let words = [
+                ("lead", "zq-lead"),
+                ("status", "zq-status"),
+                ("options", "zq-pick"),
+                ("prompt", "zq-file"),
+            ];
+            for (name, word) in words {
+                let tag = format!("<section name=\"{name}\">\n");
+                let at = s.find(&tag).unwrap_or_else(|| panic!("{name}: {s}")) + tag.len();
+                let body = &s[at..at + s[at..].find("</section>").unwrap_or_else(|| panic!("{name}: {s}"))];
+                assert!(words.iter().all(|&(_, w)| body.contains(w) == (w == word)), "{name}: {s}");
+            }
+            assert!(!s.contains("<section name=\"flow\">"), "{s}");
+            assert_eq!(s.matches("</section>").count(), 4, "{s}");
+            assert!(s.contains("<asked>lead status options prompt</asked>"), "{s}");
+        }
+
+        /// #935 W8: the run's quality lines, over the answers the judge gave verdicts
+        /// for: per judged section, the share of the answers holding it whose section
+        /// was ok, then the share of answers whose every judged section was ok. A call
+        /// with no verdict is in no rate.
+        #[test]
+        fn the_quality_lines_count_each_section_and_the_answers_all_ok() {
+            let log = scratch("xq-rates-log");
+            let (plain, status) = ("Tap 2.", "Tap 2.\n\nStatus:\nidle");
+            let arms = [
+                ("zq-both", status, DUE_SP),
+                ("zq-weak", status, DUE_SP),
+                ("zq-plain", plain, DUE_SP),
+                ("zq-fail", plain, DUE_SP),
+            ];
+            let quality = [
+                ("zq-both", "lead: OK\nstatus: OK"),
+                ("zq-weak", "lead: OK\nstatus: WEAK"),
+                ("zq-plain", "lead: WEAK"),
+                ("zq-fail", "lead: zz"),
+            ];
+            let cases: String = arms.iter().enumerate().map(|(i, (w, ..))| due_case(i, w, "", false)).collect();
+            let (code, out, err, _) = rig_run_with("xq-rates", &cases, &judge_claude(&log.0, &arms, &quality), &["--judge"]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            for want in [
+                "quality lead    ok 67% (2/3)",
+                "quality status  ok 50% (1/2)",
+                "quality changes ok -",
+                "quality options ok -",
+                "quality prompt  ok -",
+                "quality errors  1 of 4 calls gave no verdict",
+            ] {
+                assert_eq!(out.lines().filter(|l| *l == want).count(), 1, "{want}: {out}");
+            }
+            assert_eq!(
+                out.lines().filter(|l| l.starts_with("quality all ok  33% (1/3)")).count(),
+                1,
+                "{out}"
+            );
+        }
+
+        /// #935 W8: the quality judge reads explain.txt as the panel does, an override
+        /// in the config folder included, the `<prompt>`'s form line with the rest,
+        /// and the row's hash is of the text it got.
+        #[test]
+        fn the_quality_judge_reads_the_explain_override() {
+            let (log, cfg) = (scratch("xq-edit-log"), scratch("xq-edit-cfg"));
+            let status = due::template_lines(prompts::EXPLAIN, &["status"]).unwrap().remove(0);
+            let form = prompts::EXPLAIN.lines().find(|l| l.starts_with("<prompt>")).unwrap();
+            let edited = prompts::EXPLAIN
+                .replacen(status.as_str(), &format!("{status} zq-edited"), 1)
+                .replacen(form, &format!("{form} zq-form"), 1);
+            let dir = cfg.0.join("tmux-cockpit/prompts");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("explain.txt"), edited).unwrap();
+            let claude = judge_claude(&log.0, &[("zq-edit", FULL, DUE_SP)], &[("zq-edit", RATED_OK)]);
+            let env = [("XDG_CONFIG_HOME", cfg.0.as_os_str())];
+            let case = due_case(0, "zq-edit", "", false);
+            let (code, out, err, rows) = rig_run_env("xq-edit", &case, &claude, &["--judge"], &env);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let system = std::fs::read_to_string(log.0.join("quality-system")).unwrap();
+            assert!(system.contains(&format!("status: {status} zq-edited")), "{system}");
+            assert!(system.contains(&format!("{form} zq-form")), "{system}");
+            let row = &out_rows(&rows)[0];
+            let hash = prompts::files_hash(&[system.as_str(), quality::frame().as_str()]);
+            assert_eq!(row["sections_quality_hash"], json!(hash), "{row}");
+        }
+
+        /// #935 W8: each section an answer holds, with its own text: the lead's lines,
+        /// each other section from its heading or fence to the next one, and last the
+        /// `<prompt>`, from where the panel shows it.
+        #[test]
+        fn section_bodies_hold_each_sections_lines() {
+            let text = "Tap 2.\n\nStatus:\nidle now.\n\nOptions:\n- a\n- b\nPick: a\nSwitch if: b";
+            let want = vec![
+                ("lead", "Tap 2.".to_string()),
+                ("status", "Status:\nidle now.".to_string()),
+                ("options", "Options:\n- a\n- b\nPick: a\nSwitch if: b".to_string()),
+                ("prompt", "Go on.".to_string()),
+            ];
+            assert_eq!(sections::bodies(text, Some("Go on.")), want);
+            assert_eq!(
+                sections::bodies("one\ntwo\nthree", None),
+                vec![("lead", "one\ntwo\nthree".to_string())]
+            );
         }
     }
 
