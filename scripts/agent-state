@@ -7,9 +7,10 @@
 #          agent-state <sub-taskstop|sub-reconcile>   a TaskStop to the same log, a Stop's
 #                                          in-flight set to its .live file (#403, #423)
 #          agent-state session [pane-id]   save the payload's session_id, transcript_path (#302)
-#                                          and cwd as @cockpit_dir (#312), and with a new
-#                                          session_id that dir as @cockpit_resume_dir and
-#                                          @cockpit_layout_bump run, a layout save (#1691)
+#                                          and cwd as @cockpit_dir (#312); a new session_id also
+#                                          saves that dir as @cockpit_resume_dir, and its
+#                                          save_session runs @cockpit_layout_bump, a layout save
+#                                          a second later (#1691)
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the agent-poll that serves the server (#448)
 #          agent-state poll <running|needs-input|error|done|off> <pane-id> [ask]   (agent-poll)
@@ -474,11 +475,6 @@ session)
             case "$tp" in "$root"/*) tmux set-option -p -t "$pane" @cockpit_transcript "$tp" 2>/dev/null ;; esac
         fi
     fi
-    # A new session id is in a layout save a second later (#1691 task 6): the bump the window and
-    # pane hooks run, from cockpit.tmux's @cockpit_layout_bump, after the session's own writes.
-    # This path builds no batch, each write being a call of its own, so it is one call more, and
-    # only for a new id: a prompt or a cd forks nothing more. Unset, the option runs nothing.
-    [ -z "$new" ] || tmux run-shell -C '#{@cockpit_layout_bump}' 2>/dev/null
     exit 0
     ;;
 wake)
