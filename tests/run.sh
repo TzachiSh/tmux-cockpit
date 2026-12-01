@@ -5430,14 +5430,15 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
             TM_LOG="$TMR/log" CLAUDECODE=1 SHELL=/bin/sh script -qec "$DIR/scripts/tm -r" /dev/null \
             </dev/null 2>&1
     }
-    TM_SERVER=1 tmrt >/dev/null
+    # Exit 0 once the restore has attached: the board's L reads that to end the board.
+    out=$(TM_SERVER=1 tmrt); rc=$?
     is "bare tm -r at a terminal opens the saves picker, and the save it names is restored and attached" \
-       "TUI layouts action=set
+       "0|TUI layouts action=set
 TUI layout restore 1795951160000-manual.json action=set
 SET set-option -g @cockpit_restore_decided 1
 SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
-       "$(cat "$TMR/log")"
+       "$rc|$(cat "$TMR/log")"
     tmrt >/dev/null
     is "with no server the picker is told nothing, and the restore starts its placeholder" \
        "TUI layouts action=set
@@ -18820,7 +18821,7 @@ for p in "${BLYP[@]}"; do
 done
 BLYENV="env COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") XDG_STATE_HOME=$(tq "$BLYD/state") \
 COCKPIT_LOG=$(tq "$BLYD/tui.log")"
-bly_open() {                   # -> BLYW, the wrapper's pane, with tiles drawn
+bly_open() {                   # -> BLYW, the wrapper's pane, with the board drawn
     BLYW=$("$TMUX_REAL" -L "$BLY" new-window -d -P -F '#{pane_id}' -t t: -c "$BLYD" \
         "$BLYENV $(tq "$BLYD/p/scripts/cockpit-board") -p ${BLYP[0]} -c bly-client")
     until_cap "$BLY" "$BLYW" '*board · 3 agents*'
@@ -18846,6 +18847,19 @@ until_cap "$BLY" "$BLYW" '*board · 3 agents*' ||
 "$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
 bly_gone "$BLYW"
 is "on the pane L was pressed on" "cockpit-board-state 1;sel ${BLYP[1]};" \
+   "$(tr '\n' ';' < "$BLYD/state/tmux-cockpit/board.state" 2>/dev/null)"
+# In the tiles too: tile 3, a pane no other round selects.
+: > "$BLYD/tm.log"
+bly_open
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" v
+until_cap "$BLY" "$BLYW" '*┌ 3 *' || bad "v shows the tiles" "┌ 3 …" "$(bly_cap)"
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" 3 L
+until_file "$BLYD/tm.log" '*-r*'
+is "in the tiles L runs tm -r too" "-r popup=1 client=bly-client" "$(cat "$BLYD/tm.log" 2>/dev/null)"
+until_cap "$BLY" "$BLYW" '*board · 3 agents*'
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
+bly_gone "$BLYW"
+is "and comes back on the tile it was pressed on" "cockpit-board-state 1;sel ${BLYP[2]};" \
    "$(tr '\n' ';' < "$BLYD/state/tmux-cockpit/board.state" 2>/dev/null)"
 # The whole layout, not an agent's: a session header takes L too.
 : > "$BLYD/tm.log"

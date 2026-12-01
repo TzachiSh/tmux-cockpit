@@ -4,7 +4,9 @@ Every key tmux-cockpit binds, and the ones `examples/full.tmux.conf` adds,
 one line each. `prefix` is `C-Space` in the example config, `C-b` in stock
 tmux. All plugin keys are lowercase on purpose: tmux binds the character the
 terminal sends, so a Shift-letter chord dies under Caps Lock or a non-Latin
-layout.
+layout. The board's `L`, the layout saves (#1691), is the one exception, the owner's choice to
+pair with the menu's `l`: with Caps Lock on, the board's `l` arrives as `L` and opens the saves
+picker, and esc comes back to the board.
 
 ## The plugin
 
@@ -18,7 +20,7 @@ layout.
 | `prefix e` | hide the status line and pane borders for this session; again restores them. |
 | `prefix b` | the branch popup (`cockpit-tui branch`) for this pane's repo. |
 | `prefix s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), with each session's agents previewed. Replaces stock `choose-tree`. |
-| `prefix w` | the board: every agent pane in a list grouped by session, blocked first; `v` shows them as live tiles, `/` filters the list as you type (`↵` keeps the filter, `esc` clears it). `r` and `f` come back to it (`@cockpit_board_return off` makes them one-way); `i` shows the pane's info over it; `x` kills the agent's pane after a confirm. An agent whose process is gone shows dimmed as `ended`; `o` on it runs `claude --resume` on its session in a new pane. Needs the `cockpit-tui` binary. |
+| `prefix w` | the board: every agent pane in a list grouped by session, blocked first; `v` shows them as live tiles, `/` filters the list as you type (`↵` keeps the filter, `esc` clears it). `r` and `f` come back to it (`@cockpit_board_return off` makes them one-way); `L` opens the layout saves in its popup, and a cancel comes back to it too; `i` shows the pane's info over it; `x` kills the agent's pane after a confirm. An agent whose process is gone shows dimmed as `ended`; `o` on it runs `claude --resume` on its session in a new pane. Needs the `cockpit-tui` binary. |
 | `prefix M` | move this window to another session, or a new one. The client follows. |
 | `prefix y` | a menu of your accounts (`@cockpit_accounts`, bound only when it is set), each with its newest reading; the one you pick runs `claude` under that account in a new window here. |
 | `prefix R` | reload every config file tmux loaded. |
