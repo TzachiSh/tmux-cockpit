@@ -4500,13 +4500,16 @@ on top.
   and removes the rest. Ages count from the newest save in the folder. Hours and days
   are UTC's, so a day ends at midnight UTC, not at local midnight. The rules add up, as borg's
   and restic's keep rules do: an hour or a day whose newest save is one of the newest
-  `@cockpit_layout_keep` keeps no other. The newest save made before the server started
-  (`#{start_time}`) is never removed. After a crash the saves of a half-restored server never
-  push out the last one of the server that crashed.
+  `@cockpit_layout_keep` keeps no other. The save `layout pinned` names, and the save just
+  before it, are never removed. `layout pinned` names the newest save made before the server
+  started (`#{start_time}`), except the exit saves passed over below. So after a crash the saves
+  of a half-restored server never push out the last one of the server that crashed.
   As a server or a session goes down, its panes exit one by one, and each exit save holds
   fewer: an `exit` save with fewer panes than the save just before it, counted across every
   session and window, is passed over, and so is a run of them, back to the full one. A save of
-  another trigger never is. Only those exit saves and the save before each are read. One that
+  another trigger never is. Were the save just before a pinned exit save removed, the next prune
+  would weigh the exit save against an older save, which may hold more panes, and pin that one
+  in its place. Only those exit saves and the save before each are read. One that
   cannot be read refuses `layout pinned`, by name, and the prune of a save past the kept count,
   whose line says the save landed. `cockpit-tui layout pinned` prints that save's `layout list`
   line, or nothing when every save is from the server's start on. With no server running, every

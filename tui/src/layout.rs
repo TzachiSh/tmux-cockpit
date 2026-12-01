@@ -954,9 +954,9 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
 }
 
 /// Removes the saves [`thinned_out`] names, never the save [`pinned`] names for the server started
-/// at `start` (seconds): after a crash, the saves of a half-restored server must not push out the
-/// last save of the one that crashed. How many it removed. With none past `keep`, it reads no
-/// save.
+/// at `start` (seconds), nor the save just before it: after a crash, the saves of a half-restored
+/// server must not push out the last save of the one that crashed. How many it removed. With none
+/// past `keep`, it reads no save.
 fn prune(dir: &Path, keep: usize, start: u64) -> Result<usize, String> {
     let names = saves(dir)?;
     let old = names.len().saturating_sub(keep);
@@ -974,8 +974,9 @@ fn prune(dir: &Path, keep: usize, start: u64) -> Result<usize, String> {
 
 /// The saves of `names` (oldest first) a prune removes. It keeps the newest `keep`, the newest in
 /// each UTC clock hour less than 24 h older than the newest save, the newest in each UTC day less
-/// than 7 days older, and `pinned`. The rules add up, as borg's and restic's keep rules do. Ages
-/// count from the newest save in the folder, so the names alone decide (#1691).
+/// than 7 days older, `pinned`, and the save just before `pinned`, which [`pinned`] weighs an exit
+/// save against. The rules add up, as borg's and restic's keep rules do. Ages count from the
+/// newest save in the folder, so the names alone decide (#1691).
 fn thinned_out<'a>(names: &'a [String], keep: usize, pinned: Option<&str>) -> Vec<&'a str> {
     let saves: Vec<(&str, u64)> = names.iter().filter_map(|n| Some((n.as_str(), save_name(n)?.0))).collect();
     let Some(&(_, newest)) = saves.last() else {
@@ -986,11 +987,11 @@ fn thinned_out<'a>(names: &'a [String], keep: usize, pinned: Option<&str>) -> Ve
         .iter()
         .zip(&saves[1..])
         .take(old)
-        .filter(|&(&(name, ms), &(_, next))| {
+        .filter(|&(&(name, ms), &(next_name, next))| {
             // the newest in its hour or day when the next save is in another
             let hourly = newest - ms < DAY_MS && ms / HOUR_MS != next / HOUR_MS;
             let daily = newest - ms < 7 * DAY_MS && ms / DAY_MS != next / DAY_MS;
-            Some(name) != pinned && !hourly && !daily
+            Some(name) != pinned && Some(next_name) != pinned && !hourly && !daily
         })
         .map(|(&(name, _), _)| name)
         .collect()
@@ -2148,7 +2149,8 @@ mod tests {
         std::fs::create_dir_all(w.dir()).unwrap();
         std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o700)).unwrap();
         // two saves from before the server started at 1795951000, three after: the oldest after
-        // falls past the kept three, so a count off by one would keep it
+        // falls past the kept three, so a count off by one would keep it. The older one from
+        // before stays as the save just before the pinned one.
         for ms in ["1795950000000", "1795950900000", "1795951050000", "1795951100000", "1795951120000"] {
             std::fs::write(
                 w.dir().join(format!("{ms}-manual.json")),
@@ -2157,10 +2159,11 @@ mod tests {
             .unwrap();
         }
         let line = go(&w, &["save"]).unwrap();
-        assert!(line.ends_with("; 2 older removed\n"), "{line}");
+        assert!(line.ends_with("; 1 older removed\n"), "{line}");
         assert_eq!(
             names(&w),
             [
+                "1795950000000-manual.json",
                 "1795950900000-manual.json",
                 "1795951100000-manual.json",
                 "1795951120000-manual.json",
@@ -2276,6 +2279,35 @@ mod tests {
         let line = go(&w, &["save"]).unwrap();
         assert!(line.ends_with("; 4 older removed\n"), "{line}");
         assert_eq!(names(&w), [pinned, d3_20, h0950, h1105, NOW].map(at));
+    }
+
+    /// #1691: a prune keeps the save just before the pinned one, as `pinned` weighs an exit save
+    /// against it. With 1 kept, the crashed server saved S at 10:00 with 6 panes, P at 11:00 with
+    /// 5 and the exit save E at 11:15 with 5, and the new server started at 11:16. E lost no panes
+    /// against P, so E is pinned. Thinning alone removes P, the older of 2 in its hour. The next
+    /// prune then weighs E against S, passes over it, pins S and removes E, the last save of the
+    /// crashed server. Red if a prune removes the save just before the pinned one.
+    #[test]
+    fn a_prune_keeps_the_save_before_the_pinned_one_so_an_exit_save_stays_pinned() {
+        let t = Tmp::new("pinprev");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}1\n".into());
+        private(&w);
+        let name = |ms: u64, trigger: &str| format!("{ms:013}-{trigger}.json");
+        let (s, p) = (name(TODAY + 10 * H, "timer"), name(TODAY + 11 * H, "timer"));
+        let e = name(TODAY + 11 * H + 15 * MIN, "exit");
+        put_panes(&w, &s, &[&[3, 3]]);
+        put_panes(&w, &p, &[&[3, 2]]);
+        put_panes(&w, &e, &[&[2, 3]]);
+        assert_eq!(go(&w, &["pinned"]).unwrap(), list_line_of(&w, &e));
+        go(&w, &["save"]).unwrap();
+        // the new server's next save holds other panes, in E's hour
+        *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/a")]);
+        w.tick(60);
+        go(&w, &["save"]).unwrap();
+        let pinned = go(&w, &["pinned"]).unwrap();
+        let pinned = pinned.split('\t').next().unwrap_or_default();
+        assert_eq!((pinned, names(&w)), (e.as_str(), vec![s, p, e.clone(), at(NOW + MIN)]));
     }
 
     #[test]
@@ -2694,7 +2726,7 @@ mod tests {
 
     /// A save an event made is one like a save by hand: listed with its trigger, named by
     /// `layout pinned` when it is the newest from before the server started, and kept past the
-    /// count then.
+    /// count then, with the save just before it.
     #[test]
     fn an_event_save_is_listed_and_pinned_like_a_manual_one() {
         let t = Tmp::new("eventsave");
@@ -2711,12 +2743,15 @@ mod tests {
         let line = list.lines().find(|l| l.starts_with("1795950900000-event.json\t")).unwrap();
         assert_eq!(go(&w, &["pinned"]).unwrap(), format!("{line}\n"));
         go(&w, &["save", "--auto", "event"]).unwrap();
-        assert_eq!(names(&w), ["1795950900000-event.json", "1795951160000-event.json"]);
+        assert_eq!(
+            names(&w),
+            ["1795950000000-manual.json", "1795950900000-event.json", "1795951160000-event.json"]
+        );
     }
 
     /// A save agent-poll's timer made is one like the others: listed with its trigger, named by
     /// `layout pinned` when it is the newest from before the server started, and kept past the
-    /// count then.
+    /// count then, with the save just before it.
     #[test]
     fn a_timer_save_is_listed_and_pinned_like_the_others() {
         let t = Tmp::new("timersave");
@@ -2733,7 +2768,10 @@ mod tests {
         let line = list.lines().find(|l| l.starts_with("1795950900000-timer.json\t")).unwrap();
         assert_eq!(go(&w, &["pinned"]).unwrap(), format!("{line}\n"));
         go(&w, &["save", "--auto", "timer"]).unwrap();
-        assert_eq!(names(&w), ["1795950900000-timer.json", "1795951160000-timer.json"]);
+        assert_eq!(
+            names(&w),
+            ["1795950000000-event.json", "1795950900000-timer.json", "1795951160000-timer.json"]
+        );
     }
 
     /// A save named `name` in `w`'s folder whose sessions hold windows of these pane counts:
