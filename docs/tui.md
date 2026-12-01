@@ -151,6 +151,7 @@ Inside the board, the list (the default layout):
 | `[` `]` `PgUp` `PgDn` | scroll a screenful; the selection only moves to stay on screen |
 | `↵` | jump to the selected pane, close the board; on a header, fold / unfold |
 | `a` `r` `f` `i` `x` `o` | as in the tiles, on an agent; a header does not take them |
+| `L` | as in the tiles; a header takes it too, and the board comes back to its first agent |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
 | `?` `^L` `q` | as in the tiles |
@@ -194,6 +195,7 @@ In the tiles (`v`):
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
+| `L` | the layout saves (`layouts %N`): `cockpit-board` runs `tm -r` in the board's popup. A save restored ends the board on that save's session; esc, or a refusal, comes back to the board on the same pane. On an empty board it does nothing, as the other keys. A Shift letter, as `G` is: the owner's choice, to pair with the menu's `l` (see [KEYS.md](../KEYS.md)). Under Caps Lock `l` arrives as `L` and opens the picker, and esc comes back |
 | `q` `esc` `^C` | close the board. With `?` open, any key only closes the help; with a `✕` note up, `esc` only dismisses it |
 
 `h`/`l` fold in the list and move a column in the tiles: tree-view convention
@@ -4155,7 +4157,7 @@ against `^[$][0-9]+$` by the caller, never a name) or `-`:
 | line | side files | caller does |
 |------|-----------|-------------|
 | `switch $N` | none | `switch-client` / `attach-session` |
-| `new-session -` | `.text`: the new name, already cleaned | create it in the active pane's directory, then switch |
+| `new-session -` | `.text`: the new name, already cleaned | create it in the pane's work folder, then switch |
 | `kill-session $N` | `.expect`: the name that was shown | kill `$N` if its live name is still `.expect` |
 | `rename-session $N` | `.text`: the new name; `.expect`: the old name | rename `$N` if its live name is still `.expect` |
 
@@ -4478,8 +4480,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
 ### The saves picker
 
 `cockpit-tui layouts [--resurrect continuum|resurrect]` lists the saves, newest first, on
-`pick`'s screen, with no filter. `tm`, the ≡ menu and the board key open it in the later PRs of
-the epic's task 5.
+`pick`'s screen, with no filter. Bare `tm -r` opens it at a terminal, and the ≡ menu's
+`Layouts…` row (`prefix + a l`) in a popup (see [Layout saves](tm.md#layout-saves) in tm.md), and
+the board's `L` in the board's own popup.
 
 ```
  layout saves                                                               1/4

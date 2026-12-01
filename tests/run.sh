@@ -4556,6 +4556,29 @@ tcpa=$("$TMUX_REAL" -L "$TC" display-message -p -t here:0 '#{pane_id}')
     "$DIR/scripts/tm" fromkey </dev/null >/dev/null 2>&1 )
 is "with TM_PANE the new session starts in that pane's folder, not the active pane's" "$TCD/a" \
    "$("$TMUX_REAL" -L "$TC" display-message -p -t fromkey: '#{session_path}' 2>/dev/null)"
+# The folder is the pane's work folder, as on the board (#1805): an agent's declared
+# @cockpit_dir wins over its pane_current_path, for the key's pane and for the active one.
+tcpb=$("$TMUX_REAL" -L "$TC" display-message -p -t here: '#{pane_id}')
+mkdir "$TCD/wa" "$TCD/wb"
+for o in "$tcpa $TCD/wa" "$tcpb $TCD/wb"; do
+    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @panestate idle
+    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @cockpit_dir "${o#* }"
+done
+( cd "$TCD/b" && env -u TMUX_PANE TM_PANE="$tcpa" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
+    "$DIR/scripts/tm" keywork </dev/null >/dev/null 2>&1 )
+is "with TM_PANE the new session starts in that agent's work folder (#1805)" "$TCD/wa" \
+   "$("$TMUX_REAL" -L "$TC" display-message -p -t keywork: '#{session_path}' 2>/dev/null)"
+( cd "$TCD/a" && env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
+    "$DIR/scripts/tm" ownwork </dev/null >/dev/null 2>&1 )
+is "and without TM_PANE in the active pane's work folder (#1805)" "$TCD/wb" \
+   "$("$TMUX_REAL" -L "$TC" display-message -p -t ownwork: '#{session_path}' 2>/dev/null)"
+# A tm that cannot load lib/workdir.sh makes no session, so none starts in another folder.
+cp -R "$DIR/scripts" "$TCD/" && rm "$TCD/scripts/lib/workdir.sh"
+out=$(cd "$TCD/a" && env -u TMUX_PANE TM_PANE="$tcpa" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
+    "$TCD/scripts/tm" nolib </dev/null 2>&1); rc=$?
+is "without lib/workdir.sh tm says so, exits 1 and makes no session (#1805)" \
+   "1|cockpit: tm could not load lib/workdir.sh|none" "$rc|${out##*$'\n'}|$(
+       "$TMUX_REAL" -L "$TC" has-session -t =nolib 2>/dev/null && echo made || echo none)"
 # With a real client on "here", popup-shaped tm must switch THAT client, not
 # attach a second one inside the popup (#45): in_client() wanted $TMUX_PANE,
 # which a popup never has.
@@ -5159,19 +5182,21 @@ is "and exits 0" "0" "$tmrc"
 
 rm -rf "$TMS"
 
-echo "== tm: layout saves, the restore and the empty-server offer (#1691 task 4) =="
+echo "== tm: layout saves, the restore, the saves picker and the empty-server offer (#1691 tasks 4, 5) =="
 # A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
 # attached client when TM_ATTACHED is set. A new session logs whether CLAUDECODE reached the
 # server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
 # up: TM_SERVER, or a new session logged. A stub cockpit-tui answers the bare `layout` probe
 # with its usage (CT_OLD: 0.8.0's, save and list alone), logs its other words and whether
-# COCKPIT_ACTION came, and plays the restore CT_MODE names.
+# COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. The
+# stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
 TMR=$(mktmpd)
 cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
-  show-options)   { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } || exit 1
+  show-option)    [ "$*" = 'show-option -gqv @cockpit_glyphs' ] && printf '%s\n' "${TM_GLYPHS:-}" ;;
+  show-options)   { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } && [ -z "${TM_OPTS_FAIL:-}" ] || exit 1
                   [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
   display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
   new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG"
@@ -5192,6 +5217,18 @@ if [ "$*" = layout ]; then
   exit 2
 fi
 printf 'TUI %s action=%s\n' "$*" "${COCKPIT_ACTION:+set}" >> "$TM_LOG"
+if [ "$1" = layouts ]; then
+  [ -z "${CT_GLYPHS_OUT:-}" ] || printf '%s' "${COCKPIT_GLYPHS-unset}" > "$CT_GLYPHS_OUT"
+  case ${CT_PICK:-restore} in
+    restore) printf 'restore 1795951160000-manual.json\n' > "$COCKPIT_ACTION" ;;
+    cancel)  exit 1 ;;
+    stale)   printf 'cockpit-tui: unknown screen layouts\nusage: cockpit-tui <screen>\n' >&2; exit 2 ;;
+    broken)  printf 'cockpit-tui: layouts: the saves cannot be listed\n' >&2; exit 2 ;;
+    switch)  printf 'switch $1\n' > "$COCKPIT_ACTION" ;;
+    nothing) ;;
+  esac
+  exit 0
+fi
 case "$1 $2" in
   'layout list') [ -n "${CT_NOSAVES:-}" ] ||
     printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
@@ -5221,9 +5258,23 @@ tmr() {  # tmr ARGS... -- tm with both stubs, no client, a fresh log; stdout and
         TM_LOG="$TMR/log" CLAUDECODE=1 "$DIR/scripts/tm" "$@" </dev/null 2>&1
 }
 tmlog() { sed 's/_restore[0-9][0-9]*/_restore#/' "$TMR/log"; }
+# Bare tm -r is the saves picker, which needs a terminal; an empty save or two are still refused.
 out=$(tmr -r); rc=$?
-is "bare tm -r names no save and is refused" \
+is "bare tm -r without a terminal says the saves picker needs one, and names the way without" \
+   "1|cockpit: tm -r with no save opens the saves picker, which needs a terminal · tm -r latest, or a save from tm --saves|" \
+   "$rc|$out|$(cat "$TMR/log")"
+out=$(tmr -r ''); rc=$?
+is "tm -r with an empty save is refused" \
    "1|cockpit: tm -r takes one save: latest, or a name from tm --saves|" "$rc|$out|$(cat "$TMR/log")"
+out=$(tmr -r a b); rc=$?
+is "and so is tm -r with two" \
+   "1|cockpit: tm -r takes one save: latest, or a name from tm --saves|" "$rc|$out|$(cat "$TMR/log")"
+# In a popup every refusal waits for a key: the popup closes as tm exits, and takes the line.
+out=$(TM_POPUP=1 tmr -r a b); rc=$?
+is "in a popup a refusal waits for a key before tm exits" \
+   "1|cockpit: tm -r takes one save: latest, or a name from tm --saves
+
+[any key]" "$rc|$out"
 out=$(tmr --saves)
 is "tm --saves is the binary's list" \
    "1795951160000-manual.json	manual	2h	2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)|TUI layout list action=" \
@@ -5328,6 +5379,15 @@ case "$out" in
     *) ok "with neither, no warning" ;;
 esac
 unset rs_cont rs_res
+# In a popup a refused restore waits for a key: the popup closes as tm exits, and takes the
+# binary's line with it. At a terminal it does not wait.
+out=$(TM_POPUP=1 CT_MODE=refused TM_SERVER=1 tmr -r x); rc=$?
+is "in a popup a refused restore keeps the binary's line until a key" \
+   "1|cockpit-tui: layout: no save named x
+
+[any key]" "$rc|$out"
+out=$(CT_MODE=refused TM_SERVER=1 tmr -r x)
+is "and at a terminal it waits for none" "cockpit-tui: layout: no save named x" "$out"
 # tmux skips the rest of a chain whose attach fails, the option's unset with it.
 TM_ATTACH_FAILS=1 TM_SERVER=1 tmr -r latest >/dev/null; rc=$?
 is "an attach that fails leaves no line waiting in the option, and exits non-zero" \
@@ -5385,8 +5445,84 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
             ok "a cockpit-tui that cannot restore names the save and offers nothing" ;;
         *) bad "a cockpit-tui that cannot restore names the save and offers nothing" "the note" "$out" ;;
     esac
+    # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
+    # writes `restore <save>`, and tm restores it as tm -r <save> does.
+    tmrt() {  # tmrt -- bare tm -r at a terminal, nothing typed; stdout and stderr together
+        : > "$TMR/log"
+        env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" COCKPIT_TUI_BIN="$TMR/ct" \
+            TM_LOG="$TMR/log" CLAUDECODE=1 SHELL=/bin/sh script -qec "$DIR/scripts/tm -r" /dev/null \
+            </dev/null 2>&1
+    }
+    # Exit 0 once the restore has attached: the board's L reads that to end the board.
+    out=$(TM_SERVER=1 tmrt); rc=$?
+    is "bare tm -r at a terminal opens the saves picker, and the save it names is restored and attached" \
+       "0|TUI layouts action=set
+TUI layout restore 1795951160000-manual.json action=set
+SET set-option -g @cockpit_restore_decided 1
+SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
+ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
+       "$rc|$(cat "$TMR/log")"
+    tmrt >/dev/null
+    is "with no server the picker is told nothing, and the restore starts its placeholder" \
+       "TUI layouts action=set
+NEW new-session -d -s _restore# claudecode=unset
+TUI layout restore 1795951160000-manual.json action=set" "$(tmlog | sed -n 1,3p)"
+    TM_OPTS='@continuum-restore on\n@resurrect-dir /r\n' TM_SERVER=1 tmrt >/dev/null
+    is "with continuum's restore on, the picker is told so" \
+       "TUI layouts --resurrect continuum action=set" "$(sed -n 1p "$TMR/log")"
+    TM_OPTS='@continuum-restore off\n@resurrect-dir /r\n' TM_SERVER=1 tmrt >/dev/null
+    is "with tmux-resurrect alone, the picker is told that" \
+       "TUI layouts --resurrect resurrect action=set" "$(sed -n 1p "$TMR/log")"
+    out=$(CT_PICK=cancel TM_SERVER=1 tmrt); rc=$?
+    # 1, as the picker's own: tm exits 0 only once a restore has attached, which the board reads.
+    is "a cancelled picker restores nothing and exits 1" "1|TUI layouts action=set" "$rc|$(cat "$TMR/log")"
+    out=$(CT_PICK=stale TM_SERVER=1 tmrt); rc=$?
+    tr_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+    case "$rc|$out" in
+        1\|*"unknown screen layouts"*"✕ $tr_stale"*) ok "a cockpit-tui without the saves picker is named stale, after its own line" ;;
+        *) bad "a cockpit-tui without the saves picker is named stale, after its own line" "1|... ✕ $tr_stale" "$rc|$out" ;;
+    esac
+    unset tr_stale
+    out=$(CT_PICK=broken TM_SERVER=1 tmrt); rc=$?
+    case "$rc|$out" in
+        *older\ than*) bad "any other exit 2 is the picker's own, not a stale binary" "exited 2" "$rc|$out" ;;
+        1\|*"the saves cannot be listed"*"cockpit: the saves picker exited 2 · see the lines above"*)
+            ok "any other exit 2 is the picker's own, not a stale binary" ;;
+        *) bad "any other exit 2 is the picker's own, not a stale binary" "exited 2" "$rc|$out" ;;
+    esac
+    out=$(CT_PICK=switch TM_SERVER=1 tmrt); rc=$?
+    is "an action that is not a restore is refused, and nothing restored" \
+       "1|cockpit: the saves picker wrote an action tm does not know: switch|TUI layouts action=set" \
+       "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
+    out=$(CT_PICK=nothing TM_SERVER=1 tmrt); rc=$?
+    is "and an exit 0 with no action says so" \
+       "1|cockpit: the saves picker exited 0 and wrote no action|TUI layouts action=set" \
+       "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
+    # @cockpit_glyphs reaches the picker as COCKPIT_GLYPHS, as it does the sessions picker (#293).
+    TM_GLYPHS=ascii CT_GLYPHS_OUT="$TMR/glyphs" TM_SERVER=1 tmrt >/dev/null
+    is "@cockpit_glyphs ascii reaches the saves picker as COCKPIT_GLYPHS" "ascii" "$(cat "$TMR/glyphs" 2>/dev/null)"
+    CT_GLYPHS_OUT="$TMR/glyphs" TM_SERVER=1 tmrt >/dev/null
+    is "and with the option unset, COCKPIT_GLYPHS is not set" "unset" "$(cat "$TMR/glyphs" 2>/dev/null)"
+    # A value with spaces stays one word: it reaches the picker whole and runs nothing, as the
+    # board's does (#293). Run from $TMR, so a split word could write nowhere else.
+    (cd "$TMR" && TM_GLYPHS="ascii touch $TMR/ran" CT_GLYPHS_OUT="$TMR/glyphs" TM_SERVER=1 tmrt >/dev/null)
+    is "a glyphs value with spaces reaches the saves picker as one word" "ascii touch $TMR/ran" \
+       "$(cat "$TMR/glyphs" 2>/dev/null)"
+    [ -e "$TMR/ran" ] && bad "and the value runs nothing" "no $TMR/ran" "it exists" || ok "and the value runs nothing"
+    # A binary that cannot restore, as 0.8.0, is refused before the picker opens, with the line
+    # tm -r <save> gives: tui-fetch would install the same release again.
+    out=$(CT_OLD=1 TM_SERVER=1 tmrt); rc=$?
+    is "a cockpit-tui that cannot restore is refused before the picker, naming make tui" \
+       "1|cockpit: tm -r needs cockpit-tui's layout restore, which this one lacks · run make tui|" \
+       "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
+    # With a server whose options cannot be read, tm says so and opens nothing: whether
+    # tmux-resurrect is loaded is not known.
+    out=$(TM_OPTS_FAIL=1 TM_SERVER=1 tmrt); rc=$?
+    is "a server whose options cannot be read is said so, and nothing opens" \
+       "1|cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded|" \
+       "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
 else
-    skip_ "tm's offer at a terminal (no util-linux script)"
+    skip_ "tm's offer and the saves picker at a terminal (no util-linux script)"
 fi
 rm -rf "$TMR"
 
@@ -18686,6 +18822,91 @@ is "COCKPIT_READONLY writes no board.state" "sel %0" \
 "$TMUX_REAL" -L "$RB" kill-server >/dev/null 2>&1
 fi
 
+echo "== cockpit-board: L runs tm -r in the board's popup; a restore ends the board, a cancel comes back (#1691 task 5) =="
+# The real binary in a real window. tm is a stub that records its words, TM_POPUP and TM_CLIENT,
+# and exits with what $BLYD/rc holds: 0 as after a restore that attached, 1 as after a cancel.
+if need_tmux "the board's L"; then :; else
+BLY="cockpit-bly-$$"; SOCKS="$SOCKS $BLY"; BLYD=$(mktmpd)
+mkdir -p "$BLYD/p" "$BLYD/state"
+cp -r "$DIR"/scripts "$BLYD/p/"
+printf '#!/bin/sh\nprintf "%%s popup=%%s client=%%s\\n" "$*" "${TM_POPUP-}" "${TM_CLIENT-}" >> %s\nexit "$(cat %s)"\n' \
+    "$(tq "$BLYD/tm.log")" "$(tq "$BLYD/rc")" > "$BLYD/p/scripts/tm"
+chmod +x "$BLYD/p/scripts/tm"
+"$TMUX_REAL" -L "$BLY" -f /dev/null new-session -d -s t -x 120 -y 40 -c "$BLYD" \
+    'exec sleep 3600' >/dev/null 2>&1
+BLYP=()
+for i in 1 2 3; do
+    BLYP+=("$("$TMUX_REAL" -L "$BLY" new-window -d -P -F '#{pane_id}' -t t: -c "$BLYD" \
+        'exec -a claude sleep 3600')")
+done
+for p in "${BLYP[@]}"; do
+    "$TMUX_REAL" -L "$BLY" set -p -t "$p" @panestate running >/dev/null 2>&1
+done
+BLYENV="env COCKPIT_TUI_BIN=$(tq "$COCKPIT_TUI_BIN") XDG_STATE_HOME=$(tq "$BLYD/state") \
+COCKPIT_LOG=$(tq "$BLYD/tui.log")"
+bly_open() {                   # -> BLYW, the wrapper's pane, with the board drawn
+    BLYW=$("$TMUX_REAL" -L "$BLY" new-window -d -P -F '#{pane_id}' -t t: -c "$BLYD" \
+        "$BLYENV $(tq "$BLYD/p/scripts/cockpit-board") -p ${BLYP[0]} -c bly-client")
+    until_cap "$BLY" "$BLYW" '*board · 3 agents*'
+}
+bly_gone() {                   # <pane>
+    local i
+    for i in $(seq 1 "$POLLS"); do
+        "$TMUX_REAL" -L "$BLY" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx "$1" || return 0
+        sleep 0.1
+    done
+    return 1
+}
+bly_cap() { "$TMUX_REAL" -L "$BLY" capture-pane -p -t "$BLYW" 2>/dev/null; }
+printf 1 > "$BLYD/rc"
+bly_open || bad "the board opens in a window" "board · 3 agents" "$(bly_cap)"
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" 2 L
+until_file "$BLYD/tm.log" '*-r*'
+is "L runs tm -r in the board's popup, for the board's client" "-r popup=1 client=bly-client" \
+   "$(cat "$BLYD/tm.log" 2>/dev/null)"
+until_cap "$BLY" "$BLYW" '*board · 3 agents*' ||
+    bad "a cancelled picker comes back to the board" "board · 3 agents" "$(bly_cap)"
+# The board saves its selection as it closes: the pane L came back to.
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
+bly_gone "$BLYW"
+is "on the pane L was pressed on" "cockpit-board-state 1;sel ${BLYP[1]};" \
+   "$(tr '\n' ';' < "$BLYD/state/tmux-cockpit/board.state" 2>/dev/null)"
+# In the tiles too: tile 3, a pane no other round selects.
+: > "$BLYD/tm.log"
+bly_open
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" v
+until_cap "$BLY" "$BLYW" '*┌ 3 *' || bad "v shows the tiles" "┌ 3 …" "$(bly_cap)"
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" 3 L
+until_file "$BLYD/tm.log" '*-r*'
+is "in the tiles L runs tm -r too" "-r popup=1 client=bly-client" "$(cat "$BLYD/tm.log" 2>/dev/null)"
+until_cap "$BLY" "$BLYW" '*board · 3 agents*'
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
+bly_gone "$BLYW"
+is "and comes back on the tile it was pressed on" "cockpit-board-state 1;sel ${BLYP[2]};" \
+   "$(tr '\n' ';' < "$BLYD/state/tmux-cockpit/board.state" 2>/dev/null)"
+# The whole layout, not an agent's: a session header takes L too.
+: > "$BLYD/tm.log"
+bly_open
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" g L
+until_file "$BLYD/tm.log" '*-r*'
+is "a session header takes L too" "-r popup=1 client=bly-client" "$(cat "$BLYD/tm.log" 2>/dev/null)"
+until_cap "$BLY" "$BLYW" '*board · 3 agents*'
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" q
+bly_gone "$BLYW"
+# tm exits 0 once a restore has switched the client: the board ends there.
+printf 0 > "$BLYD/rc"; : > "$BLYD/tm.log"
+bly_open
+"$TMUX_REAL" -L "$BLY" send-keys -t "$BLYW" L
+until_file "$BLYD/tm.log" '*-r*'
+if bly_gone "$BLYW"; then
+    ok "a restore that attached ends the board"
+else
+    bad "a restore that attached ends the board" "the window closes" "$(bly_cap)"
+fi
+"$TMUX_REAL" -L "$BLY" kill-server >/dev/null 2>&1
+unset BLYW BLYENV
+fi
+
 echo "== cockpit-board: x asks first, y writes kill %N and its pane and window ids as .expect =="
 # The real binary in a real window, with COCKPIT_ACTION as the wrapper sets it:
 # the confirm owns the keys (D18), ↵ never sends (D8), and a pane that goes
@@ -20753,6 +20974,70 @@ is "two agent panes with their state, the plain pane with the sentinel, in fixed
 is "and the popup needs no column(1), which split a title on its spaces" "0" \
    "$("$TMUX_REAL" -L "$AGS" list-keys -T cockpit | awk '$4=="t"' | grep -c 'column')"
 "$TMUX_REAL" -L "$AGS" kill-server >/dev/null 2>&1
+fi
+
+echo "== the menu's Layouts… row opens the saves picker in tm's popup (#1691 task 5) =="
+# The row replays the cockpit table's l, and l asks tm --popup for the saves picker, with the
+# pressing client, its session, its size and its pane, as the sessions key does.
+if need_tmux "the layouts row"; then :; else
+LYS="cockpit-lys-$$"; SOCKS="$SOCKS $LYS"
+"$TMUX_REAL" -L "$LYS" -f /dev/null new-session -d -s ly -x 200 -y 50 'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$LYS" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+loaded_on "$LYS" "the menu has the row, replaying the cockpit table's l" &&
+    case "$("$TMUX_REAL" -L "$LYS" list-keys -T prefix | awk '$4=="a"')" in
+        *"Layouts"*"send-keys -K l"*) ok "the menu has the row, replaying the cockpit table's l" ;;
+        *) bad "the menu has the row, replaying the cockpit table's l" "Layouts… ... send-keys -K l" "absent" ;;
+    esac
+case "$("$TMUX_REAL" -L "$LYS" list-keys -T cockpit | awk '$4=="l"')" in
+    *"run-shell -b"*"/tm' --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{pane_id}' --layouts"*)
+        ok "the cockpit table's l opens tm's popup for the saves picker" ;;
+    *) bad "the cockpit table's l opens tm's popup for the saves picker" \
+           "run-shell -b .../tm' --popup <client> <session> <w> <h> <pane> --layouts" \
+           "$("$TMUX_REAL" -L "$LYS" list-keys -T cockpit | awk '$4=="l"')" ;;
+esac
+"$TMUX_REAL" -L "$LYS" kill-server >/dev/null 2>&1
+fi
+
+echo "== the saves picker in its popup: ↵ restores the save, and the client lands on it (#1691 task 5) =="
+# The real path: prefix a l opens the picker in a popup of a real client, on a save of this
+# server. Every pane of the save is there, so ↵ makes none, switches the popup's own client to
+# the save's first session and shows the counts line there.
+if [ ! -x "$DIR/bin/cockpit-tui" ]; then
+    skip_ "the saves picker popup (no bin/cockpit-tui; run make tui)"
+elif need_tmux "the saves picker popup"; then :; else
+LYI="cockpit-lyi-$$"; LYO="cockpit-lyo-$$"; SOCKS="$SOCKS $LYI $LYO"
+LYD=$(mktmpd)
+XDG_STATE_HOME="$LYD" "$TMUX_REAL" -L "$LYI" -f /dev/null new-session -d -s first -x 120 -y 40 \
+    -c "$LYD" 'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$LYI" new-session -d -s second -c "$LYD" 'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$LYI" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+"$TMUX_REAL" -L "$LYI" run-shell "$DIR/bin/cockpit-tui layout save" >/dev/null 2>&1
+"$TMUX_REAL" -L "$LYO" -f /dev/null new-session -d -s o -x 120 -y 40 \
+    "TERM=xterm-256color exec $TMUX_REAL -L $LYI attach -t second" >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -L "$LYI" list-clients -F '#{client_name}'
+lyc=$("$TMUX_REAL" -L "$LYI" list-clients -F '#{client_name}')
+"$TMUX_REAL" -L "$LYO" send-keys -t o C-b a
+until_cap "$LYO" o '*Layouts*'
+"$TMUX_REAL" -L "$LYO" send-keys -t o l
+if until_cap "$LYO" o '*layout saves*1 save*'; then
+    ok "prefix a l opens the saves picker in a popup, on the save"
+else
+    bad "prefix a l opens the saves picker in a popup, on the save" "layout saves ... 1 save" \
+        "$("$TMUX_REAL" -L "$LYO" capture-pane -p -t o | grep -v '^\s*$' | head -8)"
+fi
+"$TMUX_REAL" -L "$LYO" send-keys -t o Enter
+until_out "$lyc first" "$TMUX_REAL" -L "$LYI" list-clients -F '#{client_name} #{session_name}'
+is "↵ restores it, and the popup's own client lands on the save's first session" "$lyc first" \
+   "$("$TMUX_REAL" -L "$LYI" list-clients -F '#{client_name} #{session_name}' 2>/dev/null)"
+if until_cap "$LYO" o '*restored 0 of 2 panes, 2 already there or running*'; then
+    ok "and shows the restore's counts line there"
+else
+    bad "and shows the restore's counts line there" "restored 0 of 2 panes, 2 already there or running" \
+        "$("$TMUX_REAL" -L "$LYO" capture-pane -p -t o | grep -v '^\s*$' | tail -3)"
+fi
+"$TMUX_REAL" -L "$LYO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$LYI" kill-server >/dev/null 2>&1
+unset lyc
 fi
 
 echo "== full.tmux.conf hardcodes no plugin path (#103) =="
@@ -24277,7 +24562,7 @@ esac
 exit 0
 STUB
 chmod +x "$TP/tmux"
-tpsize() {                    # tpsize <answer> <cols> <rows> [--needs] -- "-w W -h H"
+tpsize() {                    # tpsize <answer> <cols> <rows> [--needs|--layouts] -- "-w W -h H"
     local x=$1; shift
     : > "$TP/log"
     env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '%s' "$x" | tr '|' '\037')" \
@@ -24327,6 +24612,25 @@ case "$(cat "$TP/log")" in
     *"/tm' '--needs'") ok "--needs rides into the popup" ;;
     *) bad "--needs rides into the popup" "... tm' '--needs'" "$(cat "$TP/log")" ;;
 esac
+# The saves picker (#1691 task 5) takes all the height it may: its preview is a save's plan, a
+# line per pane. Its popup runs tm -r, under its own title.
+is "--layouts on a desktop: 70% wide and 70% high" "-w 140 -h 35" "$(tpsize '7|3||||' 200 50 --layouts)"
+is "--layouts on a narrow client: all of it" "-w 56 -h 30" "$(tpsize '7|3||||' 56 30 --layouts)"
+is "--layouts under @cockpit_popup_height, a ceiling" "-w 140 -h 20" "$(tpsize '7|3|||20|' 200 50 --layouts)"
+tpsize '7|3||||' 200 50 --layouts >/dev/null
+case "$(cat "$TP/log")" in
+    "-c /dev/pts/9 -t \$3 -w 140 -h 35 -T  layout saves  $tpenv -E COCKPIT_POPUP=1 '"*"/tm' '-r'") \
+            ok "--layouts opens tm -r in the popup, titled layout saves" ;;
+    *) bad "--layouts opens tm -r in the popup, titled layout saves" \
+            "-c /dev/pts/9 -t \$3 -w 140 -h 35 -T  layout saves  $tpenv -E COCKPIT_POPUP=1 '.../tm' '-r'" "$(cat "$TP/log")" ;;
+esac
+tpsize '7|3||||' 200 12 --layouts >/dev/null
+case "$(cat "$TP/log")" in
+    "WINDOW -t \$3: -n layouts $tpenv '"*"/tm' '-r'") ok "and under 14 lines a window named layouts" ;;
+    *) bad "and under 14 lines a window named layouts" "WINDOW -t \$3: -n layouts $tpenv '.../tm' '-r'" \
+            "$(cat "$TP/log")" ;;
+esac
+is "any other mode opens nothing" "" "$(tpsize '7|3||||' 200 50 --layout)"
 unset tpenv
 # #1189: default-shell runs both commands, and dash, /bin/sh on Debian, has no $'...', which
 # printf %q wrote for a tab, and for a non-ASCII byte under C. tm here sits at a path holding
@@ -25142,7 +25446,7 @@ HR=$(mktmpd)
 mkdir -p "$HR/home/foo/.git" "$HR/home/plain" "$HR/home/a/b/.git" "$HR/home/#(id)/.git" \
     "$HR/home/my.repo/.git" "$HR/pane" "$HR/.git" "$HR/cwd"
 printf 'x' > "$HR/wt" ; mkdir -p "$HR/home/wt"; cp "$HR/wt" "$HR/home/wt/.git"
-printf '#!/bin/sh\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) echo "$HR_PANE" ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
+printf '#!/bin/sh\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\0370\\037\\037sh\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
 printf '#!/bin/sh\nprintf "new-session -\\n" > "$COCKPIT_ACTION"\nprintf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n' > "$HR/ct"
 chmod +x "$HR/tmux" "$HR/ct"
 HR_TENV=(-u TMUX)
@@ -25239,6 +25543,12 @@ sdo=$(sd_tm)
 case $sdo in *"$SDMSG"*) bad "exit 1 with the line is not stale" "no stale text" "$sdo" ;;
     *) ok "exit 1 with the line is not stale" ;;
 esac
+# In the sessions popup a picker that fails waits for a key: the popup would take its lines. The
+# key is typed, as the wait reads the terminal.
+sd_stub 2 'cockpit-tui: stdout is closed'
+sd_has "a popup keeps a failed picker's lines until a key" "[any key]" \
+    "$(printf x | env -u TMUX PATH="$SD:$PATH" HOME="$SD" SD_ERR="$SD_ERR" SD_LOG="$SD/log" TM_POPUP=1 \
+        COCKPIT_TUI_BIN="$SD/ct" script -qec "$DIR/scripts/tm -k" /dev/null 2>&1)"
 # A popup also gets the message from display-message, through refuse.
 : > "$SD/log"; sd_stub 2 'cockpit-tui: unknown screen sessions'; SD_POPUP=1 sd_tm >/dev/null
 sd_has "a popup also gets the stale message by display-message" "$SDMSG" "$(cat "$SD/log")"
@@ -29721,13 +30031,78 @@ pf_sweep() {
 }
 pf_sweep
 is "no dir recorded: the sweep lists no pane's dir, and starts the default poller" "0 1" \
-   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^run-shell -b env -u CLAUDE_CONFIG_DIR ' \
+   "$(grep -c 'cockpit_cfg}' "$PFLOG") $(grep -c '^run-shell -b unset CLAUDE_CONFIG_DIR; exec ' \
       "$PFLOG")"
 "$TMUX_REAL" -L "$PFS" set -g @cockpit_cfg_any 1
 pf_sweep
 is "...a dir recorded: it lists them once" "1" "$(grep -c 'cockpit_cfg}' "$PFLOG")"
 "$TMUX_REAL" -L "$PFS" kill-server
 rm -rf "$PF"
+fi
+
+# --- #1762 a plugin under a folder whose name holds = ------------------------------------
+
+echo "== agent-poll: a plugin under a folder whose name holds = starts its pollers (#1762) =="
+# env reads each word that holds = before its command as a setting. A poller started as env's
+# command from such a folder set a variable, printed the environment and ran no poller, for
+# the default dir and for another one alike. A copy of scripts/ sits under "p=q r", and a hook
+# run from the copy starts both. The blank in the folder, and the blank, # and quotes in the
+# config dir, each stay one word in the command. The server's own dir is set, so the default
+# poller must drop it (#194). Each poller is the server's own child: exec left no shell behind.
+av_setup
+if need_tmux "agent-poll from a folder holding =" || [ ! -d /proc/self ]; then :; else
+EPD=$(mktmpd); EPS="cockpit-ep-$$"; SOCKS="$SOCKS $EPS"
+EPP="$EPD/p=q r" EPC="$EPD/c d #1 'q'"; mkdir -p "$EPP" "$EPD/w" "$EPC"
+cp -r "$DIR"/scripts "$EPP/"
+ep_tm() { "$TMUX_REAL" -L "$EPS" "$@"; }
+fresh_server -L "$EPS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$EPD/w" 'exec -a claude bash'
+ep_tm set -g @cockpit_agents_glob '|claude|'
+ep_tm set -g @cockpit_bg_poll 1
+ep_tm set-environment -g PATH "$AVBIN:$PATH"
+ep_tm set-environment -g CLAUDE_CONFIG_DIR "$EPD/S"
+EPN=$(ep_tm list-panes -t t -F '#{pane_id}')
+EPSP=$(ep_tm display -p '#{pid}')
+# [<config dir>]: a relayed agent_needs_input from the pane, by the copy. Its path holds =, so
+# the subshell runs it by that path: as env's command it would be read as a setting too.
+ep_hook() {
+    printf '{"notification_type":"agent_needs_input","message":"m"}' | (
+        unset CLAUDE_CONFIG_DIR COCKPIT_NO_AUTOSTART
+        export TMUX="$SOCKDIR/$EPS,0,0" TMUX_PANE="$EPN"
+        [ -z "${1:-}" ] || export CLAUDE_CONFIG_DIR="$1"
+        exec "$EPP/scripts/agent-state" notify ) >/dev/null 2>&1
+}
+# <slot option> -> <config dir>|<poll key>|<parent> of the live agent-poll that holds it, each
+# variable <unset> when absent, and the parent "server" when it is the server. 1 when none does.
+ep_poller() {
+    local p l s ep_f cfg='<unset>' key='<unset>'
+    p=$(ep_tm show-option -gqv "$1")
+    [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = agent-poll ] || return 1
+    while IFS= read -r -d '' l; do
+        case $l in
+            CLAUDE_CONFIG_DIR=*) cfg=${l#*=} ;;
+            COCKPIT_POLL_KEY=*) key=${l#*=} ;;
+        esac
+    done < "/proc/$p/environ"
+    read -r s < "/proc/$p/stat"; s=${s##*) }; read -ra ep_f <<<"$s"
+    [ "${ep_f[1]}" = "$EPSP" ] && ep_f[1]=server
+    printf '%s|%s|%s' "$cfg" "$key" "${ep_f[1]}"
+}
+ep_hook
+av_wait 'ep_poller @cockpit_poll_pid >/dev/null'
+is "a hook from a plugin under a folder holding = starts the default dir's poller, dir unset" \
+   "<unset>|<unset>|server" "$(ep_poller @cockpit_poll_pid)"
+# run-shell -b shows what its command prints in a pane's view mode: env's environment did.
+is "...and puts no pane in view mode" "0" "$(ep_tm display -p -t "$EPN" '#{pane_in_mode}')"
+EPK=$(printf '%s' "$EPC" | cksum | cut -d' ' -f1)
+ep_hook "$EPC"
+av_wait "ep_poller @cockpit_poll_pid_$EPK >/dev/null"
+is "...and another config dir's poller, with that dir and its key" "$EPC|$EPK|server" \
+   "$(ep_poller "@cockpit_poll_pid_$EPK")"
+ep_tm kill-server
+av_wait '[ "$(polls_on "$EPS" /proc/[0-9]*)" = 0 ]'
+is "...and both leave with their server" "0" "$(polls_on "$EPS" /proc/[0-9]*)"
+unset -f ep_tm ep_hook ep_poller
+rm -rf "$EPD"
 fi
 
 # --- #685 a config dir refused for a control character: the default dir polls it ---------
