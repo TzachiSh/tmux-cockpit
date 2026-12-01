@@ -371,6 +371,9 @@ impl Pick {
     /// on the row already selected does, so a touch screen needs two taps and a stray one never
     /// chooses.
     pub fn click_chooses(&mut self, m: MouseEvent, area: Rect) -> bool {
+        if too_small(area) || self.help.is_some() {
+            return false;
+        }
         let before = self.sel;
         self.mouse(m, area);
         let list = geo(area, self).list;

@@ -4356,10 +4356,11 @@ the epic's task 5.
   save that cannot be read says so and has no change.
 - **The preview is what ↵ would do.** It shows the save's name, age, counts and change, then
   `layout plan`'s lines for it on the live server. One thread does the screen's layout work in
-  turn, since a plan and a save both fork tmux and take the saves' lock: off the key thread, and
-  a save never waits on the screen's own plan. It reads each save's plan once, and of the plans
-  asked for while it was busy only the newest, so scrolling past a row reads none for it. Until
-  a plan is read the preview says `reading what a restore would do…`. With no tmux server running, the plan is against none, so every pane is
+  turn, off the key thread, since a plan and a save both fork tmux and take the saves' lock: a
+  save waits for the plan being read, never for a lock the screen holds. It reads each save's
+  plan once, and of the plans asked for while it was busy only the newest, so scrolling past a
+  row reads none for it. Until a plan is read the preview says `reading what a restore would
+  do…`. With no tmux server running, the plan is against none, so every pane is
   one the restore makes, as it would be after `tm` starts the server. A plan the restore
   refuses shows its reason. When `last-restore.txt` was of this save, its report follows,
   under `–– last restore, <age> ago ––`; a report whose time cannot be read is a note in the
@@ -4370,6 +4371,8 @@ the epic's task 5.
   `$COCKPIT_ACTION`, the sessions picker's way, else stdout). `s` saves the layout now
   (`layout save`) and selects that save, its line in the header until the next key. ↑ ↓, `j`
   `k`, ^N ^P, PgUp PgDn, Home End and the wheel move; esc, `q` and ^C cancel; F1 lists the keys.
+  The screen goes only once each save `s` asked for is done: the process exits next, which
+  would end the layout thread with a save still queued, or half written.
 - **The warning.** `--resurrect continuum` or `--resurrect resurrect`, what
   `scripts/lib/resurrect.sh`'s `resurrect_state` found, puts a line under the prompt:
   `@continuum-restore is on: continuum restores first · set it off`, or `tmux-resurrect is

@@ -386,6 +386,19 @@ fn a_click_selects_the_row_under_it_and_does_not_choose() {
     assert_eq!(p.sel, 2, "row 0 is the prompt, so y=3 is the third item");
 }
 
+/// The second-click rule takes no click `mouse` ignores: under the help, or on a screen too small
+/// to draw the rows.
+#[test]
+fn a_click_under_the_help_or_on_a_screen_too_small_chooses_nothing() {
+    let mut p = picker("pick", "", None);
+    let on_selected = mouse(MouseEventKind::Down(MouseButton::Left), 5, 1);
+    press(&mut p, KeyCode::F(1), BIG);
+    assert!(!p.click_chooses(on_selected, BIG), "under the help");
+    p.help = None;
+    assert!(!p.click_chooses(on_selected, area(20, 10)), "on a screen too small");
+    assert!(p.click_chooses(on_selected, BIG), "and else a click on the selected row chooses");
+}
+
 #[test]
 fn a_click_on_the_prompt_the_footer_or_below_the_last_row_changes_nothing() {
     let mut p = picker("pick", "", None);

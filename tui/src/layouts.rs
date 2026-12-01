@@ -14,6 +14,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::collections::HashSet;
 use std::sync::mpsc;
 use std::time::Duration;
 use unicode_width::UnicodeWidthStr;
@@ -64,6 +65,8 @@ pub struct View {
     plans: Vec<(String, Result<String, String>)>,
     /// The plan asked for last and not answered yet.
     pending: Option<String>,
+    /// The saves `s` asked for that are not done yet.
+    saving: usize,
     report: Option<Report>,
     warn: Option<String>,
     pub note: Option<String>,
@@ -120,6 +123,7 @@ impl View {
             now,
             plans: Vec::new(),
             pending: None,
+            saving: 0,
             report: None,
             warn,
             note: None,
@@ -166,6 +170,21 @@ impl View {
         self.plans.push((name.to_string(), plan));
     }
 
+    /// A save `s` asked for is done: `layout save`'s line goes in the header, and the save it
+    /// names is selected.
+    fn saved(&mut self, said: Result<String, String>, listed: Result<(Vec<Listed>, u64), String>, area: Rect) {
+        self.saving = self.saving.saturating_sub(1);
+        let named = said.as_ref().ok().and_then(|l| saved_name(l));
+        self.note = Some(match &said {
+            Ok(line) => line.trim_end().to_string(),
+            Err(why) => format!("{} {why}", self.g.error),
+        });
+        match listed {
+            Ok((saves, now)) => self.reload(saves, now, area, named.as_deref()),
+            Err(why) => self.note = Some(format!("{} {why}", self.g.error)),
+        }
+    }
+
     pub fn set_report(&mut self, r: Option<Report>) {
         self.report = r;
     }
@@ -198,7 +217,11 @@ impl View {
         let plain = k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
         let k = match k.code {
             KeyCode::Enter => return self.selected().map_or(Step::Continue, Self::restore),
-            KeyCode::Char('s') if plain => return Step::Save,
+            KeyCode::Char('s') if plain => {
+                self.saving += 1;
+                self.note = Some("saving…".into());
+                return Step::Save;
+            }
             KeyCode::Char('q') if plain => return Step::Cancel,
             KeyCode::Char('j') if plain => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
             KeyCode::Char('k') if plain => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
@@ -377,23 +400,7 @@ pub fn main(args: &[String]) -> i32 {
     // in turn: never the key thread, and a save never waits on the picker's own plan.
     let (jobs, queued) = mpsc::channel::<Job>();
     let (tx, rx) = mpsc::channel::<Done>();
-    std::thread::spawn(move || {
-        while let Ok(first) = queued.recv() {
-            let waiting: Vec<Job> = std::iter::once(first).chain(queued.try_iter()).collect();
-            for job in worth_doing(waiting) {
-                let done = match job {
-                    Job::Plan(name) => {
-                        let plan = layout::plan_text(&name);
-                        Done::Plan(name, plan)
-                    }
-                    Job::Save => Done::Saved(layout::save_now(), layout::listed()),
-                };
-                if tx.send(done).is_err() {
-                    return;
-                }
-            }
-        }
-    });
+    std::thread::spawn(move || work(queued, tx, layout::plan_text, || Done::Saved(layout::save_now(), layout::listed())));
     let mut dirty = true;
     let step = loop {
         let area = pick::screen(&term);
@@ -409,17 +416,7 @@ pub fn main(args: &[String]) -> i32 {
             dirty = true;
             match done {
                 Done::Plan(name, plan) => v.set_plan(&name, plan),
-                Done::Saved(said, listed) => {
-                    let named = said.as_ref().ok().and_then(|l| saved_name(l));
-                    v.note = Some(match &said {
-                        Ok(line) => line.trim_end().to_string(),
-                        Err(why) => format!("{} {why}", th.g.error),
-                    });
-                    match listed {
-                        Ok((saves, now)) => v.reload(saves, now, area, named.as_deref()),
-                        Err(why) => v.note = Some(format!("{} {why}", th.g.error)),
-                    }
-                }
+                Done::Saved(said, listed) => v.saved(said, listed, area),
             }
         }
         match event::poll(Duration::from_millis(100)) {
@@ -438,12 +435,12 @@ pub fn main(args: &[String]) -> i32 {
         match s {
             Step::Continue => {}
             Step::Save => {
-                v.note = Some("saving…".into());
                 let _ = jobs.send(Job::Save);
             }
             s => break s,
         }
     };
+    wait_for_saves(&mut v, &rx, pick::screen(&term));
     drop(jobs);
     drop(term);
     pick::restore_tty();
@@ -474,16 +471,54 @@ enum Done {
 }
 
 /// Of the jobs waiting, those worth doing, in order: every save, and only the newest plan asked
-/// for, so scrolling past a row reads no plan for it.
-fn worth_doing(mut jobs: Vec<Job>) -> Vec<Job> {
+/// for, so scrolling past a row reads no plan for it. A plan in `read` is not read again: a
+/// person back on a row whose plan was being read asks again, and the first answer is the
+/// answer. The plan kept goes in `read`.
+fn worth_doing(mut jobs: Vec<Job>, read: &mut HashSet<String>) -> Vec<Job> {
     let newest = jobs.iter().rposition(|j| matches!(j, Job::Plan(_)));
     let mut i = 0;
     jobs.retain(|j| {
-        let keep = !matches!(j, Job::Plan(_)) || Some(i) == newest;
+        let keep = match j {
+            Job::Plan(name) => Some(i) == newest && read.insert(name.clone()),
+            Job::Save => true,
+        };
         i += 1;
         keep
     });
     jobs
+}
+
+/// The layout thread: reads the plans and makes the saves the screen asks for, in turn, until the
+/// screen drops its end. `plan` reads a save's plan, and `save` saves and lists the saves after.
+fn work(queued: mpsc::Receiver<Job>, tx: mpsc::Sender<Done>, plan: impl Fn(&str) -> Result<String, String>, save: impl Fn() -> Done) {
+    let mut read = HashSet::new();
+    while let Ok(first) = queued.recv() {
+        let waiting: Vec<Job> = std::iter::once(first).chain(queued.try_iter()).collect();
+        for job in worth_doing(waiting, &mut read) {
+            let done = match job {
+                Job::Plan(name) => {
+                    let p = plan(&name);
+                    Done::Plan(name, p)
+                }
+                Job::Save => save(),
+            };
+            if tx.send(done).is_err() {
+                return;
+            }
+        }
+    }
+}
+
+/// Waits for each save `s` asked for that is not done: the process exits once the screen goes,
+/// and that would end the layout thread with a save still queued, or half written.
+fn wait_for_saves(v: &mut View, rx: &mpsc::Receiver<Done>, area: Rect) {
+    while v.saving > 0 {
+        match rx.recv() {
+            Ok(Done::Saved(said, listed)) => v.saved(said, listed, area),
+            Ok(Done::Plan(name, plan)) => v.set_plan(&name, plan),
+            Err(_) => break,
+        }
+    }
 }
 
 /// The save `layout save`'s line names: `saved <name>: …`, or `same as <name>`, which a note can
@@ -498,16 +533,96 @@ fn saved_name(line: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Job, saved_name, worth_doing};
+    use super::{Args, Done, Job, Step, View, saved_name, wait_for_saves, work, worth_doing};
+    use crate::theme::Glyphs;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use ratatui::layout::Rect;
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
 
     /// Every save is made, and of the plans waiting only the newest is read.
     #[test]
     fn of_the_jobs_waiting_every_save_and_the_newest_plan() {
         let p = |n: &str| Job::Plan(n.into());
-        assert_eq!(worth_doing(vec![p("a"), p("b"), Job::Save, p("c")]), vec![Job::Save, p("c")]);
-        assert_eq!(worth_doing(vec![p("a"), Job::Save, Job::Save]), vec![p("a"), Job::Save, Job::Save]);
-        assert_eq!(worth_doing(vec![Job::Save]), vec![Job::Save]);
-        assert_eq!(worth_doing(vec![]), vec![]);
+        let mut read = HashSet::new();
+        assert_eq!(
+            worth_doing(vec![p("a"), p("b"), Job::Save, p("c")], &mut read),
+            vec![Job::Save, p("c")]
+        );
+        assert_eq!(
+            worth_doing(vec![p("a"), Job::Save, Job::Save], &mut read),
+            vec![p("a"), Job::Save, Job::Save]
+        );
+        assert_eq!(worth_doing(vec![Job::Save], &mut read), vec![Job::Save]);
+        assert_eq!(worth_doing(vec![], &mut read), vec![]);
+    }
+
+    /// A plan read once is not read again: a person who scrolls back to a row while its plan is
+    /// read asks for it a second time, and the answer to the first ask is the answer.
+    #[test]
+    fn a_plan_read_once_is_not_read_again() {
+        let p = |n: &str| Job::Plan(n.into());
+        let mut read = HashSet::new();
+        assert_eq!(worth_doing(vec![p("a")], &mut read), vec![p("a")]);
+        assert_eq!(worth_doing(vec![p("b"), p("a")], &mut read), vec![]);
+        assert_eq!(worth_doing(vec![p("a"), Job::Save], &mut read), vec![Job::Save]);
+        assert_eq!(worth_doing(vec![p("b")], &mut read), vec![p("b")]);
+    }
+
+    /// The layout thread reads a save's plan once, across what it was asked in turn, and makes
+    /// every save, after the plan asked for before it.
+    #[test]
+    fn the_layout_thread_reads_a_plan_once_and_makes_every_save() {
+        let (jobs, queued) = mpsc::channel();
+        let (tx, rx) = mpsc::channel();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&asked);
+        let t = std::thread::spawn(move || {
+            work(
+                queued,
+                tx,
+                move |n: &str| {
+                    log.lock().unwrap().push(n.to_string());
+                    Ok(format!("plan of {n}"))
+                },
+                || Done::Saved(Ok("saved x".into()), Ok((Vec::new(), 0))),
+            )
+        });
+        // A bound on each wait: a thread that drops a job fails the test, not hangs it.
+        let answer = || rx.recv_timeout(Duration::from_secs(10));
+        jobs.send(Job::Plan("a".into())).unwrap();
+        assert!(matches!(answer(), Ok(Done::Plan(n, Ok(p))) if n == "a" && p == "plan of a"));
+        jobs.send(Job::Plan("a".into())).unwrap();
+        jobs.send(Job::Save).unwrap();
+        assert!(matches!(answer(), Ok(Done::Saved(..))), "the save is made");
+        drop(jobs);
+        t.join().unwrap();
+        assert!(rx.try_recv().is_err(), "nothing more: a's plan is not read again");
+        assert_eq!(*asked.lock().unwrap(), vec!["a".to_string()]);
+    }
+
+    /// The screen waits for each save `s` asked for before it goes, as the process exits next and
+    /// would end the layout thread with a save still queued, or half written. It waits for those
+    /// alone.
+    #[test]
+    fn leaving_waits_for_every_save_asked_for() {
+        let area = Rect::new(0, 0, 80, 14);
+        let mut v = View::new(Vec::new(), 0, &Args { resurrect: None }, Glyphs::unicode());
+        let s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
+        assert!(matches!(v.key(s, area), Step::Save));
+        assert!(matches!(v.key(s, area), Step::Save));
+        let (tx, rx) = mpsc::channel();
+        let saved = || Done::Saved(Ok("saved 1795964400000-manual.json: 1 session".into()), Ok((Vec::new(), 0)));
+        tx.send(Done::Plan("x".into(), Ok(String::new()))).unwrap();
+        tx.send(saved()).unwrap();
+        tx.send(saved()).unwrap();
+        tx.send(saved()).unwrap();
+        drop(tx);
+        wait_for_saves(&mut v, &rx, area);
+        assert_eq!(v.saving, 0);
+        assert!(matches!(rx.try_recv(), Ok(Done::Saved(..))), "the third was not asked for here");
+        assert!(rx.try_recv().is_err());
     }
 
     /// `s` selects the save it made, or the one it was the same as.
