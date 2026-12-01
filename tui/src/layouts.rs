@@ -213,7 +213,10 @@ impl View {
                 _ => Step::Continue,
             };
         }
-        self.note = None;
+        // `saving…` stays while a save is queued: leaving waits for it, and the screen says why.
+        if self.saving == 0 {
+            self.note = None;
+        }
         let plain = k.modifiers.difference(KeyModifiers::SHIFT).is_empty();
         let k = match k.code {
             KeyCode::Enter => return self.selected().map_or(Step::Continue, Self::restore),
@@ -397,7 +400,8 @@ pub fn main(args: &[String]) -> i32 {
         Err(c) => return c,
     };
     // A plan forks tmux and waits on the saves' lock, and so does a save. One thread does both,
-    // in turn: never the key thread, and a save never waits on the picker's own plan.
+    // in turn, off the key thread: a save waits for the plan being read, never for a lock the
+    // screen holds.
     let (jobs, queued) = mpsc::channel::<Job>();
     let (tx, rx) = mpsc::channel::<Done>();
     std::thread::spawn(move || work(queued, tx, layout::plan_text, || Done::Saved(layout::save_now(), layout::listed())));
@@ -600,6 +604,23 @@ mod tests {
         t.join().unwrap();
         assert!(rx.try_recv().is_err(), "nothing more: a's plan is not read again");
         assert_eq!(*asked.lock().unwrap(), vec!["a".to_string()]);
+    }
+
+    /// `saving…` stays in the header while a save is queued, whatever keys come, so the screen
+    /// that waits for it on leaving still says so. The save's own line replaces it, and goes with
+    /// the next key.
+    #[test]
+    fn the_saving_note_stays_until_the_save_is_done() {
+        let area = Rect::new(0, 0, 80, 14);
+        let mut v = View::new(Vec::new(), 0, &Args { resurrect: None }, Glyphs::unicode());
+        let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        assert!(matches!(v.key(key(KeyCode::Char('s')), area), Step::Save));
+        v.key(key(KeyCode::Down), area);
+        assert_eq!(v.note.as_deref(), Some("saving…"));
+        v.saved(Ok("saved 1795964400000-manual.json: 1 session\n".into()), Ok((Vec::new(), 0)), area);
+        assert_eq!(v.note.as_deref(), Some("saved 1795964400000-manual.json: 1 session"));
+        v.key(key(KeyCode::Down), area);
+        assert_eq!(v.note, None);
     }
 
     /// The screen waits for each save `s` asked for before it goes, as the process exits next and

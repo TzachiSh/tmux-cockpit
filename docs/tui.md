@@ -4369,7 +4369,8 @@ the epic's task 5.
 - **Keys.** ↵, or a second click on the selected row (`Pick::click_chooses`, the sessions
   picker's rule), prints `restore <save>` (to
   `$COCKPIT_ACTION`, the sessions picker's way, else stdout). `s` saves the layout now
-  (`layout save`) and selects that save, its line in the header until the next key. ↑ ↓, `j`
+  (`layout save`): `saving…` shows until it is done, then the save is selected, its line in the
+  header until the next key. ↑ ↓, `j`
   `k`, ^N ^P, PgUp PgDn, Home End and the wheel move; esc, `q` and ^C cancel; F1 lists the keys.
   The screen goes only once each save `s` asked for is done: the process exits next, which
   would end the layout thread with a save still queued, or half written.
