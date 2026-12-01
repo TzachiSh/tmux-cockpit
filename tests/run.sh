@@ -5190,12 +5190,17 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # with its usage (CT_OLD: 0.8.0's, save and list alone), logs its other words and whether
 # COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. The
 # stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
+# TM_MENU is the menu's key: bound with its note, and recorded.
 TMR=$(mktmpd)
 cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
 case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
-  show-option)    [ "$*" = 'show-option -gqv @cockpit_glyphs' ] && printf '%s\n' "${TM_GLYPHS:-}" ;;
+  show-option)    case $* in
+                    'show-option -gqv @cockpit_glyphs') printf '%s\n' "${TM_GLYPHS:-}" ;;
+                    'show-option -gqv @cockpit_menu_bound') printf '%s\n' "${TM_MENU:-}" ;;
+                  esac ;;
+  list-keys)      case $* in *'cockpit: menu'*) [ -z "${TM_MENU:-}" ] || printf '%s\n' "$TM_MENU" ;; esac ;;
   show-options)   { [ -n "${TM_SERVER:-}" ] || grep -q '^NEW' "$TM_LOG"; } && [ -z "${TM_OPTS_FAIL:-}" ] || exit 1
                   [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
   display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
@@ -5317,6 +5322,12 @@ SET set-option -g @cockpit_restore_decided 1
 SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
    "$(cat "$TMR/log")"
+# The menu's l row is the saves picker. The key is the one bound as the menu, not a default:
+# with none bound (off) the line ends at its counts, as the rows above do.
+TM_SERVER=1 TM_MENU=n tmr -r latest >/dev/null
+is "with a menu key bound, the line names it and the menu's l" \
+   "SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed · prefix n l" \
+   "$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
 : > "$TMR/log"
 env -u TMUX_PANE TMUX="$TMR/sock,1,3" TM_SERVER=1 TM_ATTACHED=1 HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
     COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" "$DIR/scripts/tm" -r latest </dev/null >/dev/null 2>&1
@@ -7655,7 +7666,8 @@ fi
 echo "== a save from before a server's start: its first client is told how to restore it (#1691 task 4) =="
 # tm offers a save only on a server it starts itself. tm <name>, a plain tmux and an attach to
 # a server started detached never reach that offer. So a load with no client on a session puts
-# a line in the load hint that names the save `layout pinned` answers, and tm -r. Its one-shot
+# a line in the load hint that names the save `layout pinned` answers, and the menu key this
+# load binds, whose l row is the saves picker (#1691 task 5). Its one-shot
 # shows it only while @cockpit_restore_decided is unset. tm sets that once it has restored, or
 # once its offer was declined.
 if need_tmux "the first-start save line"; then :
@@ -7680,11 +7692,13 @@ exit 0
 STUB
 } > "$PRED/ct"
 chmod +x "$PRED/ct"
-pre_want="tmux-cockpit: tm -r 1795951160000-manual.json restores the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)"
-pre_load() {                  # <mode>: the plugin loaded on a fresh server with no client
+pre_line="tmux-cockpit: 1795951160000-manual.json holds the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)"
+pre_want="$pre_line · prefix a l"
+pre_load() {                  # <mode> [<@cockpit_menu_key>]: the plugin loaded on a fresh server with no client
     printf '%s' "$1" > "$PRED/mode"
     COCKPIT_TUI_BIN="$PRED/ct" COCKPIT_NO_AUTOSTART=1 \
         fresh_server -L "$PREL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300' &&
+        { [ $# -lt 2 ] || "$TMUX_REAL" -L "$PREL" set-option -g @cockpit_menu_key "$2"; } &&
         "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 }
 pre_hint() { "$TMUX_REAL" -L "$PREL" show -gqv @cockpit_load_hint; }
@@ -7700,10 +7714,10 @@ pre_attach() {                # a real client: an outer server's pane attaches t
         until_out '?*' "$TMUX_REAL" -L "$PREL" list-clients -F '#{client_name}'
 }
 pre_load save
-is "a load with a save from before the server's start keeps the line naming it and tm -r" \
+is "a load with a save from before the server's start keeps the line naming it and the menu key" \
    "$pre_want|1" "$(pre_hint)|$(pre_hook)"
 pre_attach
-until_cap "$PREO" o "*tm -r 1795951160000-manual.json restores*"
+until_cap "$PREO" o "*1795951160000-manual.json holds the layout*"
 is "its first client is shown the line once, and the one-shot is gone" "1|1|0" \
    "$("$TMUX_REAL" -L "$PREO" capture-pane -p -J -t o | grep -cF -- "$pre_want")|$(pre_log)|$(pre_hook)"
 # A load with a client on a session (a reload) is no server's first start.
@@ -7717,6 +7731,15 @@ until_out 0 pre_hook
 is "with the restore decided first, the client is not shown it, and the one-shot is gone" "0|0" \
    "$(pre_log)|$(pre_hook)"
 "$TMUX_REAL" -L "$PREO" kill-server >/dev/null 2>&1
+# The key is the one this load binds as the menu, read from the binding: the load binds it
+# before it builds the line.
+pre_load save z
+is "the line names the menu key this load binds" "$pre_line · prefix z l|1" "$(pre_hint)|$(pre_hook)"
+pre_load save off
+is "with the menu key off, the line names the save and no key" "$pre_line|1" "$(pre_hint)|$(pre_hook)"
+pre_load save 'a b'
+is "a menu key tmux refuses binds nothing, and the line names no key" \
+   "$pre_line|1" "$(pre_hint)|$(pre_hook)"
 pre_load ''
 is "no save from before the start: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
 pre_load old
@@ -7727,7 +7750,7 @@ is "a refused layout pinned: the hint is the binary's line" \
    "$(pre_hint)|$(pre_hook)"
 "$TMUX_REAL" -L "$PREL" kill-server >/dev/null 2>&1
 unset -f pre_load pre_hint pre_hook pre_log pre_attach
-unset PRED PREL PREO pre_want
+unset PRED PREL PREO pre_line pre_want
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="
@@ -18384,7 +18407,9 @@ bw_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 bver() {                      # <version> -> the load's cockpit-tui message, if any
     local b="cockpit-bw7-$1-$$"
     bshim "$BD/s7" "$b" ""; rm -f "$BD/argv"
-    printf '#!/bin/sh\n[ "$1" = hook ] && { echo %s; exit 0; }\necho "cockpit-tui %s"\n' \
+    # `layout pinned` names no save, as on a server with none from before its start: the line
+    # naming one is the first-start block's (#1691).
+    printf '#!/bin/sh\n[ "$1" = hook ] && { echo %s; exit 0; }\n[ "$1" = layout ] && exit 0\necho "cockpit-tui %s"\n' \
         "$bw_abi" "$1" > "$BD/vtui"; chmod +x "$BD/vtui"
     COCKPIT_TUI_BIN="$BD/vtui" PATH="$BD/s7:$PATH" "$TMUX_REAL" -L "$b" -f /dev/null new-session \
         -d -s t 'sleep 300' >/dev/null 2>&1

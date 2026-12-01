@@ -165,7 +165,7 @@ restore() {  # restore NAME
   fi
   [ "$verb" = switch ] || die "cockpit: the restore wrote an action tm does not know: $verb"
   is_sid "$arg" || die "cockpit: the restore named '$arg', which is not a session id"
-  line=$(counts "$PICK_DIR/report")
+  line=$(counts "$PICK_DIR/report")$(cockpit_saves_key)
   rm -rf "$PICK_DIR"  # gone before the attach waits (#1397)
   enter "$arg" "$line"
 }
