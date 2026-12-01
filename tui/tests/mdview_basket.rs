@@ -53,6 +53,49 @@ fn y_copies_the_selection_or_the_file() {
     assert_eq!(key(&mut s, KeyCode::Char('y')), Out::Copy(Some((1, 2))));
 }
 
+/// #1850: `y` copies nothing for a file whose path its text cannot carry, its folders
+/// included, and the note says why: the cleaned text would name another file, here `ab.rs`,
+/// or none. A plain path is copied as it is. With no pane, no tmux runs. The rows are compared
+/// at once, so a failure shows each.
+#[test]
+fn y_copies_no_text_that_would_name_another_file() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let dir = std::env::temp_dir().join(format!("cockpit-mdview-y-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("d\u{2028}")).unwrap();
+    let dir = dir.canonicalize().unwrap();
+    let refused: [(&str, &[u8]); 7] = [
+        ("line separator", "a\u{2028}b.rs".as_bytes()),
+        ("paragraph separator", "a\u{2029}b.rs".as_bytes()),
+        ("control", b"a\x01b.rs"),
+        ("tab", b"a\tb.rs"),
+        ("bidi", "a\u{202e}b.rs".as_bytes()),
+        ("not UTF-8", b"a\xffb.rs"),
+        ("a folder's line separator", "d\u{2028}/b.rs".as_bytes()),
+    ];
+    let mut got = vec![];
+    for (row, name) in [("plain", &b"ab.rs"[..])].into_iter().chain(refused) {
+        let f = dir.join(OsStr::from_bytes(name));
+        std::fs::write(&f, "one\n").unwrap();
+        let sent = std::cell::RefCell::new(vec![]);
+        let copy = |t: &str| -> std::io::Result<()> {
+            sent.borrow_mut().push(t.to_string());
+            Ok(())
+        };
+        let mut s = code(false);
+        assert_eq!(mdview::act(&mut s, Out::Copy(None), &f, None, &copy), None, "{row}: it stays");
+        got.push((row, sent.into_inner(), s.note.take().unwrap_or_default()));
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+    let plain = dir.join("ab.rs").display().to_string();
+    let note = format!("sent {plain} to the clipboard (needs tmux set-clipboard on)");
+    let why = "not copied: a control, bidi, line separator or paragraph separator character, or no UTF-8, in the file's path";
+    let mut want = vec![("plain", vec![plain], note)];
+    want.extend(refused.map(|(row, _)| (row, vec![], why.to_string())));
+    assert_eq!(got, want);
+}
+
 /// An empty or refused file has nothing to add or copy.
 #[test]
 fn an_empty_file_has_nothing_to_add_or_copy() {

@@ -1590,8 +1590,8 @@ is.
   too: where the cleaning drops characters right after the marker the first
   pass left, the key characters behind them go too. Text right after a
   marker, with nothing dropped between, stays. A key that direction controls
-  both join to the word before it and split inside is missed. A file name with
-  a control or bidi character is refused.
+  both join to the word before it and split inside is missed. A file path with
+  a control, bidi, line separator or paragraph separator character is refused.
 - **The call.** `request::Profile::read_only(repo, research = true)`: Read,
   Grep, Glob, WebSearch, WebFetch and skills, with no hooks and the secret
   paths denied, and no read outside the repo (see the rule on actions above).
@@ -1730,10 +1730,10 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   an agent name (`capture::is_local`, #433's rule). It is also refused when tmux
   gives no folder, and for a folder `request::read_dir_ok` refuses, run on
   that repo root, with its words: `/`, the home folder or one above it, or a
-  path that is empty, not UTF-8, or holds a control, bidi or glob character
-  anywhere in it, a parent folder's name included. A path that holds what
-  looks like a secret is refused first, its note naming it redacted (#966),
-  and the write then reads the screen alone. A shell in `~`, or in a
+  path that is empty, not UTF-8, or holds a control, bidi, line separator,
+  paragraph separator or glob character anywhere in it, a parent folder's name
+  included. A path that holds what looks like a secret is refused first, its
+  note naming it redacted (#966), and the write then reads the screen alone. A shell in `~`, or in a
   folder of a home that is itself a repo, cannot explore: `cd` into a project
   of its own first. The rule reads the command captured when the panel opened:
   `profile_for` checks it again at each call, so a toggle restored from a hidden
@@ -1772,9 +1772,9 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   true for a local Explain: reading runs no command and changes nothing.
 - **The files read.** An exploring write's or a local Explain's answer opens its
   view with a note, `read 2 files: src/a.rs, lib/b.rs`, paths under the folder
-  shown relative to it and with every control and bidi character dropped
-  (`pick::clean`), three named and the rest counted; `read no files` when it
-  read none. The
+  shown relative to it and with every control, bidi, line separator and
+  paragraph separator character dropped (`pick::clean`), three named and the
+  rest counted; `read no files` when it read none. The
   count is `parse::files_read` over `Request::raw()`, the call's json events, so
   a refused read is left out and a budget stop still says what it read; a failed
   call that read nothing adds nothing to its error. claude's API error, marked
@@ -2383,9 +2383,9 @@ strict: one body line, the pane must be the one opened on, at most 24 h old
 and not more than a minute in the future, every key present and none unknown,
 every cursor on a character boundary of its text, the model and the type
 known, steps 1 to 64 with the selection among them, a Question or Answer
-only with the run it is drawn from, and an Ask's file path with no control or
-bidi character, as `ask::load_in` requires (#936). Any failure opens a fresh
-panel with the reason in a warn note.
+only with the run it is drawn from, and an Ask's file path with no control, bidi,
+line separator or paragraph separator character, as `ask::load_in` requires
+(#936). Any failure opens a fresh panel with the reason in a warn note.
 
 ### Contract changes for tablet mode (for #61)
 
@@ -3489,7 +3489,8 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
   so a user's `defaultMode` cannot approve the rest. No Read, Grep or Glob allow
   rule is passed (a bare Grep or Glob one approved outside reads). One check,
   `request::read_dir_ok`, refuses a read dir that is `/`, home or above it, or
-  whose path is empty, not UTF-8, or holds a control, bidi or glob character.
+  whose path is empty, not UTF-8, or holds a control, bidi, line separator,
+  paragraph separator or glob character.
   Before those, it refuses a path that `request::secret_dir` names: one that
   `redact::redact_clean`, the envelope's own call, would hide any of (#966).
   The system prompt and `--add-dir` carry the path whole, and a redacted one
@@ -3509,8 +3510,8 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
   too: it is the global config of a claude run with `CLAUDE_CONFIG_DIR=~/.claude`,
   which the panel's own environment need not share. A `*` in a rule never crosses
   a `/`, so the rest of `~/.claude` stays readable. A set value that no rule can
-  name exactly (relative, not UTF-8, or holding a control, bidi or glob
-  character or a `)`) refuses a read-only call
+  name exactly (relative, not UTF-8, or holding a control, bidi, line separator,
+  paragraph separator or glob character or a `)`) refuses a read-only call
   before claude starts, in a line that names the variable. Claude Code 2.1.331
   kept the rule whole for a dir holding one comma, `(`, `)`, space, tab, newline
   or U+3000, and split it, so it denied nothing, where a comma or a space came
@@ -3744,8 +3745,9 @@ or `ask <a> <b>` (#365), goes to stdout.
 - **What it refuses.** A file over 1 MB (a `- a` list of that size peaks at
   about 105 MB resident, measured), one with a NUL byte, invalid UTF-8, or anything but
   a regular file (opened non-blocking, so a FIFO never hangs it) is a note in
-  the frame. `e` still opens it in the editor. Control and bidi characters are
-  dropped from everything drawn, the title included, as `pick` drops them.
+  the frame. `e` still opens it in the editor. Control and bidi characters, and
+  U+2028 and U+2029, are dropped from everything drawn, the title included, as
+  `pick` drops them.
 - **NO_COLOR and ascii.** Without colour, inline code keeps its backticks and
   the other kinds lean on bold, italics, underline and the marks. The ascii
   tier draws `-` `*` `+` bullets, `[x]`, `|` bars and `-+-` table rules.
@@ -3815,9 +3817,12 @@ prompt basket of the pane the file came from, and the viewer stays: its note
 says `added src/x.rs:40-72 (3 in the basket)`, or that the ref was there
 already. `y` sends the reference itself (`src/x.rs:40-72`, from the pane's
 folder) to the clipboard by OSC 52, which tmux passes on only under
-`set-clipboard on`, so the note says so. `tmux-open-path` names the pane as
-`COCKPIT_BASKET_PANE=<pane>` on the viewer's command alone; without it `a` is a
-note and `a add` is not on the footer.
+`set-clipboard on`, so the note says so. A file whose whole path, folders
+included, holds a control, bidi, line separator or paragraph separator
+character, or is not UTF-8, is not copied, as the text would name another file
+or none, and the note says why. `?` refuses the same paths. `tmux-open-path`
+names the pane as `COCKPIT_BASKET_PANE=<pane>` on the viewer's command alone;
+without it `a` is a note and `a add` is not on the footer.
 
 The basket is the pane option `@cockpit_basket`, so it goes with the pane: one
 `refs::render` line per ref, each an absolute path that `refs::parse` reads
