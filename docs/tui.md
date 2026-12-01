@@ -4444,10 +4444,12 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 - **One line for each pane**, here, in the restore's report, in `last-restore.txt` and in the
   picker, and one for each note on a window, whatever the save holds. Each word of a Claude
   pane's flags and of an ssh pane's argv, and each session name, folder, account and session id,
-  is quoted and escaped as Rust's `{:?}` does when it is empty, or holds a space or a character
-  that `{:?}` escapes: `"/a b"` is one word, and `--tools ""` can be seen. In the notes and the
-  reasons, tmux's words included, a control character or one that reorders text is escaped the
-  same way, with no quotes. The save holds all of them as they are.
+  is escaped as Rust's `str::escape_debug` does, but for `'`. It is quoted when it is empty, or
+  holds a space or a character that is escaped: `"/a b"` is one word, and `--tools ""` can be
+  seen. A combining mark, such as a separate accent or a Hebrew point, stays as it is, unless it
+  starts the word. In the notes and the reasons, tmux's words included, a control character or
+  one that reorders text is escaped the same way, with no quotes. The save holds all of them as
+  they are.
 - **Each pane of an added window** is checked for what its fate uses, and the first check that
   fails names why it is not made. Claude Code: `no session id saved`, then whether the
   conversation runs already, which needs only its id. Every pane: the folder it starts in,
