@@ -326,7 +326,9 @@ fn menu_cmd(args: &str) -> String {
 /// Claude Code's default, `~/.claude`, runs with `CLAUDE_CONFIG_DIR` unset, as the board names
 /// that account for a pane whose hooks saw none: set, Claude Code would look for its global config
 /// in that dir and not in home. [`run_under`](crate::data::accounts::run_under) builds the command
-/// and says which claude paths it refuses.
+/// and says which claude paths it refuses. Any other account first takes main's new trust values
+/// ([`trust_from_main`], #1816); main is never written. The window opens whatever that did, and
+/// only why it copied none is said.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
     let listed = crate::data::accounts::read()?.accounts;
     let (_, dir) = listed
@@ -339,6 +341,11 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
     let (win, cwd) = pane_at(pane)?;
     let work = crate::data::pane_work(pane, &cwd).0;
     let args = start_args(&win, &work.dir, set, &crate::panel::request::claude_path())?;
+    if set.is_some()
+        && let Err(e) = trust_from_main(name, dir).copy
+    {
+        eprintln!("cockpit-tui: accounts: {e}");
+    }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     crate::data::tmux_write(&args)
         .map(drop)
@@ -427,8 +434,7 @@ fn accounts_added(dir: &str, mark: Option<&str>) -> i32 {
 /// logged in, the folder goes only while it still reads as `mark`, the one this add made
 /// ([`made_mark`](crate::data::accounts::made_mark)); a call without that mark removes nothing.
 /// With no answer it stays and no step runs. Logged in, it gets the plugin's hooks, then main's
-/// trust values ([`copy_trust`](crate::data::accounts::trust::copy_trust)) once the board can tell
-/// that no claude runs on it ([`agents_on`](crate::data::agents_on)).
+/// trust values ([`trust_from_main`]), with each line that says what that did.
 fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     use crate::data::accounts;
     let say = |e: &str| eprintln!("cockpit-tui: accounts: {e}");
@@ -477,31 +483,51 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
             failed = true;
         }
     }
-    match crate::data::agents_on(&n.to_string()) {
+    let trust = trust_from_main(&n.to_string(), d);
+    if let Some(seen) = &trust.seen {
+        println!("{seen}");
+    }
+    match trust.copy {
+        Ok(line) => println!("{line}"),
         Err(e) => {
-            say(&format!(
-                "the board cannot tell whether a claude runs on account {n}, so no trust was copied: {e}"
-            ));
+            say(&e);
             failed = true;
-        }
-        Ok(on) if !on.is_empty() => {
-            say(&format!("claude runs on account {n} in {}, so no trust was copied", on.join(" ")));
-            failed = true;
-        }
-        Ok(_) => {
-            println!(
-                "no claude in tmux runs on account {n} as the board sees it; one started outside tmux, or in a pane whose cockpit hooks have not run on it, is not seen"
-            );
-            match accounts::trust::copy_trust(std::path::Path::new(&home), d) {
-                Ok(line) => println!("{line}"),
-                Err(e) => {
-                    say(&e);
-                    failed = true;
-                }
-            }
         }
     }
     failed
+}
+
+/// #1816: what [`trust_from_main`] did. `seen` is the board's word that no claude runs on the
+/// account, there when it went on to copy. `copy` is
+/// [`copy_trust`](crate::data::accounts::trust::copy_trust)'s line, or why no trust was copied.
+struct Trust {
+    seen: Option<String>,
+    copy: Result<String, String>,
+}
+
+/// #1815, #1816: main's trust values into account `name` at `dir`
+/// ([`copy_trust`](crate::data::accounts::trust::copy_trust), main's config under `HOME`), once the
+/// board can tell that no claude runs on it ([`agents_on`](crate::data::agents_on)). While one
+/// runs there, or when the board cannot tell, it copies none and says why. The one rule for Add
+/// account and `accounts start`.
+fn trust_from_main(name: &str, dir: &std::path::Path) -> Trust {
+    use crate::data::accounts;
+    let not = |why: String| Trust {
+        seen: None,
+        copy: Err(why),
+    };
+    match crate::data::agents_on(name) {
+        Err(e) => not(format!(
+            "the board cannot tell whether a claude runs on account {name}, so no trust was copied: {e}"
+        )),
+        Ok(on) if !on.is_empty() => not(format!("claude runs on account {name} in {}, so no trust was copied", on.join(" "))),
+        Ok(_) => Trust {
+            seen: Some(format!(
+                "no claude in tmux runs on account {name} as the board sees it; one started outside tmux, or in a pane whose cockpit hooks have not run on it, is not seen"
+            )),
+            copy: accounts::home().and_then(|home| accounts::trust::copy_trust(std::path::Path::new(&home), dir)),
+        },
+    }
 }
 
 /// #1815: the plugin's `install.sh --hooks` for the account at `dir`, CLAUDE_CONFIG_DIR set to it,
