@@ -3258,8 +3258,9 @@ is left of each window and the time to its reset. A reading 5 minutes old or mor
 its age, ` · 12m ago`, counted from the minute the shim stamped, so it can read up to a
 minute high. The rows' hash skips the whole allowance, and the redraw gate takes it as
 printed, so the countdown moves on screen while the fleet is quiet. The gate also takes
-whether each part warns, which changes its colour and not its text (#1709). `--json` and
-`--rows` do not carry it.
+whether each part warns, which changes its colour and not its text (#1709). It takes each
+pane's preview, age and allowance in that pane's place, so one that moves to another pane
+redraws too (#1855). `--json` and `--rows` do not carry it.
 
 Each window also says whether its share left is at or under its warning line (#1602),
 `@cockpit_warn_5h` or `@cockpit_warn_7d`, 10 and 3 unset. The fetch reads each at the first
@@ -4282,9 +4283,9 @@ there, its one glyph of its own being the board's subagent badge.
 `cockpit-tui layout save` writes the tmux layout to
 `$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-<trigger>.json`, else under `~/.local/state`: 0600 in
 a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
-so names sort by time, and its trigger: `manual` for a save by hand, `event` and `timer` for the
-automatic saves below. `cockpit-tui layout list` prints one line per save, newest first: its name,
-trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
+so names sort by time, and its trigger: `manual` for a save by hand, `event`, `exit` and `timer`
+for the automatic saves below. `cockpit-tui layout list` prints one line per save, newest first:
+its name, trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore
 of that save (a name `layout list` prints, or `latest`) would do on the live server; it changes
 nothing; `cockpit-tui layout restore <save>` carries it out. Epic #1691 adds `tm` and the menus
 on top.
@@ -4308,18 +4309,21 @@ on top.
   (docs/install.md).
 
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
-  runs from its `[10]` hooks on `window-linked`, `window-unlinked`, `after-split-window`,
-  `pane-exited` and `after-kill-pane` (`after-kill-pane` too, as the menu's Kill pane fires no
-  `pane-exited`), and `lib/hook.sh`'s `save_session` when it saves a new session id, for
-  `agent-state session` and `review-gate`'s `Stop` alike, so a new Claude session is in a save
-  a second later (docs/states-and-hooks.md "Session identity"). Each of
-  them runs the one bump, the server option `@cockpit_layout_bump`, with
-  `run-shell -C '#{@cockpit_layout_bump}'`. The bump adds one to the server option
-  `@cockpit_layout_seq`, and a delayed `run-shell -b -d 1` runs the save only when no later
-  bump moved it again, so a burst of changes makes one save, a second after the last. The load
-  sets `@cockpit_layout_bump` only when the binary's `layout` usage has `--auto event`, and
-  unsets it otherwise: an older binary would print its usage and exit 2 in a client on every
-  event. The hooks stay set either way; with the option unset they run nothing. An automatic
+  runs from its `[10]` hooks on `window-linked` and `after-split-window`, and `lib/hook.sh`'s
+  `save_session` when it saves a new session id, for `agent-state session` and `review-gate`'s
+  `Stop` alike, so a new Claude session is in a save a second later (docs/states-and-hooks.md
+  "Session identity"). `--auto exit` is the one from its `[10]` hooks on a pane or window that
+  went away: `pane-exited`, `after-kill-pane` (as the menu's Kill pane fires no `pane-exited`)
+  and `window-unlinked`. Each of them runs a bump, the server option `@cockpit_layout_bump` or
+  `@cockpit_layout_bump_exit`, with `run-shell -C '#{@cockpit_layout_bump}'` or `_exit`'s. The
+  two are alike but for their save's trigger. A bump adds one to the server option
+  `@cockpit_layout_seq`, which both share, and a delayed `run-shell -b -d 1` runs the save only
+  when no later bump moved it again, so a burst of changes makes one save, a second after the
+  last, by the last one's trigger: a session that closes pane by pane saves as `exit`, and a
+  window moved (unlinked, then linked) as `event`. The load sets both options only when the
+  binary's `layout` usage has `--auto exit`, and unsets them otherwise: an older binary would
+  print its usage and exit 2 in a client on every exit. The hooks stay set either way; with the
+  options unset they run nothing. An automatic
   save writes no save in two cases, and records `skipped: <why>`:
   - before the restore decision (`@cockpit_restore_decided`, docs/tm.md "The restore
     decision"): `skipped: the restore is not decided yet`. A save of a server that is still
@@ -4349,8 +4353,8 @@ on top.
   `layout_every` in `scripts/lib/tui.sh`, which the poller and the doctor both call. The poller
   asks once, as it starts, whether the binary's `layout` usage has `--auto timer`; with an older
   binary it runs no timer and polls as before. The timer runs only in the poller: with
-  `@cockpit_bg_poll off` only the event saves run, as with `@cockpit_layout_interval off`, and
-  the doctor's row says so.
+  `@cockpit_bg_poll off` only the event and exit saves run, as with
+  `@cockpit_layout_interval off`, and the doctor's row says so.
 
 - **What a save keeps.** Each session's windows in tmux's order, with their name, whether
   tmux names it after its program (`auto_name`, from `#{automatic-rename}`: `false` after
@@ -4497,9 +4501,16 @@ on top.
 - **What is kept.** `@cockpit_layout_keep` saves, 50 when unset; older ones are removed,
   except the newest save made before the server started (`#{start_time}`). After a crash the
   saves of a half-restored server never push out the last one of the server that crashed.
-  `cockpit-tui layout pinned` prints that save's `layout list` line, or nothing when every
-  save is from the server's start on. On a load with no client on a session, `cockpit.tmux`
-  names it to the first client ([docs/tm.md](tm.md#layout-saves)).
+  As a server or a session goes down, its panes exit one by one, and each exit save holds
+  fewer: an `exit` save with fewer panes than the save just before it, counted across every
+  session and window, is passed over, and so is a run of them, back to the full one. A save of
+  another trigger never is. Only those exit saves and the save before each are read. One that
+  cannot be read refuses `layout pinned`, by name, and the prune of a save past the kept count,
+  whose line says the save landed. `cockpit-tui layout pinned` prints that save's `layout list`
+  line, or nothing when every save is from the server's start on. With no server running, every
+  save is from before the start. On a load with no client on a session, `cockpit.tmux` names it
+  to the first client, and with no server `tm` offers it ([docs/tm.md](tm.md#layout-saves)).
+  `layout list` and the saves picker list every save, the `exit` ones too.
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
 - **One schema.** A save holds `schema_version` 4 (1 had no `auto_name`, 2 no `dir`, 3 no
@@ -4511,9 +4522,10 @@ on top.
   no state folder, a folder that is no private one, a folder another layout command (a save,
   a list, a plan or a restore) held past the wait,
   a bad `@cockpit_layout_keep`, a `@cockpit_layout_last` of another shape, a clock before 1970,
-  a save name taken, or an old save that cannot be removed, where the line says the new save
-  landed; 2 usage. On a refusal's line, tmux's words, its answers for the server's start and for the
-  restore decision, and the value of `@cockpit_layout_keep` are escaped as a restore's notes are.
+  a save name taken, an old save that cannot be removed or an exit save that cannot be weighed,
+  where the line says the new save landed; 2 usage. On a refusal's line, tmux's words, its
+  answers for the server's start and for the restore decision, and the value of
+  `@cockpit_layout_keep` are escaped as a restore's notes are.
   The name of a save that is not there is escaped as a session name is. Both are under "One line
   for each pane" below.
 

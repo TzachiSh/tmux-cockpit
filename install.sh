@@ -464,8 +464,8 @@ set*\ @catppuccin_window_current_text\ *)
     # reload with a client on a session, `tm -r` or the saves picker's restore decides it. A
     # binary without the verb prints its usage, so the usage is asked first. The timed saves run
     # in the default agent-poll: with @cockpit_bg_poll off, or @cockpit_layout_interval off, only
-    # the event saves run, and the row says so. An interval lib/tui.sh's layout_every refuses
-    # runs no timed save, and the row warns with its words.
+    # the event and exit saves run, and the row says so. An interval lib/tui.sh's layout_every
+    # refuses runs no timed save, and the row warns with its words.
     if [ ! -x "$COCKPIT_TUI_BIN" ]; then row skip layout-save 'no cockpit-tui'
     elif ! tui_usage_has layout 'cockpit-tui layout last'; then
         row skip layout-save 'cockpit-tui has no layout last' 'make tui'
@@ -477,11 +477,11 @@ set*\ @catppuccin_window_current_text\ *)
     else
         lrow=ok lfix=''
         if [ "$(tmux show -gqv @cockpit_bg_poll 2>/dev/null)" = off ]; then
-            lfix='only event saves run: @cockpit_bg_poll is off'
+            lfix='only event and exit saves run: @cockpit_bg_poll is off'
         elif ! layout_every "$(tmux show -gqv @cockpit_layout_interval 2>/dev/null)"; then
             lrow=warn lfix=$REPLY
         elif [ "$REPLY" = off ]; then
-            lfix='only event saves run: @cockpit_layout_interval is off'
+            lfix='only event and exit saves run: @cockpit_layout_interval is off'
         fi
         case $lsave in
             '') [ "$lrow" = warn ] || lrow=skip

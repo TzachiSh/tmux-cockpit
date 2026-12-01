@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub(crate) mod restore;
 
-const USAGE: &str = "usage: cockpit-tui layout save [--auto event|--auto timer]
+const USAGE: &str = "usage: cockpit-tui layout save [--auto event|--auto timer|--auto exit]
        cockpit-tui layout list
        cockpit-tui layout last
        cockpit-tui layout pinned
@@ -37,16 +37,21 @@ enum Trigger {
     /// `layout save --auto timer`: the default agent-poll, every `@cockpit_layout_interval`
     /// minutes
     Timer,
+    /// `layout save --auto exit`: the same bump as [`Trigger::Event`]'s, from cockpit.tmux's
+    /// hooks on a pane or window that went away. A burst's save takes the trigger of its last
+    /// change, and [`pinned`] passes over an exit save that lost panes.
+    Exit,
 }
 
 impl Trigger {
-    const ALL: [Trigger; 3] = [Trigger::Manual, Trigger::Event, Trigger::Timer];
+    const ALL: [Trigger; 4] = [Trigger::Manual, Trigger::Event, Trigger::Timer, Trigger::Exit];
 
     fn word(self) -> &'static str {
         match self {
             Trigger::Manual => "manual",
             Trigger::Event => "event",
             Trigger::Timer => "timer",
+            Trigger::Exit => "exit",
         }
     }
 
@@ -945,13 +950,17 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
     Ok((format!("saved {name}"), rest))
 }
 
-/// Removes the oldest saves past the newest `keep`, but never the newest save made before the
+/// Removes the oldest saves past the newest `keep`, but never the save [`pinned`] names for the
 /// server started at `start` (seconds): after a crash, the saves of a half-restored server must
-/// not push out the last save of the one that crashed. How many it removed.
+/// not push out the last save of the one that crashed. How many it removed. With none past
+/// `keep`, it reads no save.
 fn prune(dir: &Path, keep: usize, start: u64) -> Result<usize, String> {
     let names = saves(dir)?;
-    let pinned = pinned(&names, start).map(|(name, ..)| name);
     let old = names.len().saturating_sub(keep);
+    if old == 0 {
+        return Ok(0);
+    }
+    let pinned = pinned(dir, &names, start)?.map(|(name, ..)| name);
     let mut removed = 0;
     for name in names[..old].iter().filter(|n| Some(n.as_str()) != pinned) {
         let path = dir.join(name);
@@ -961,14 +970,31 @@ fn prune(dir: &Path, keep: usize, start: u64) -> Result<usize, String> {
     Ok(removed)
 }
 
-/// The save a prune never removes: the newest made before the server started at `start`
+/// The save a prune never removes, and the one tm and the first-start line offer: the newest
+/// of `names`, the saves in `dir` oldest first, made before the server started at `start`
 /// (seconds), with its time (ms) and trigger. After a crash, it is the last save of the server
-/// that crashed.
-fn pinned(names: &[String], start: u64) -> Option<(&str, u64, &str)> {
-    names.iter().rev().find_map(|n| {
-        let (ms, trigger) = save_name(n)?;
-        (ms / 1000 < start).then_some((n.as_str(), ms, trigger))
-    })
+/// that crashed. As a server or a session goes down, its panes exit one by one, and each exit
+/// save holds fewer (#1691 task 6): an `exit` save with fewer panes than the save just before
+/// it is passed over, and so is a run of them, back to the full one. Only those exit saves and
+/// the save before each are read; one that cannot be read refuses, by name.
+fn pinned<'a>(dir: &Path, names: &'a [String], start: u64) -> Result<Option<(&'a str, u64, &'a str)>, String> {
+    for (i, name) in names.iter().enumerate().rev() {
+        let Some((ms, trigger)) = save_name(name) else { continue };
+        if ms / 1000 >= start {
+            continue;
+        }
+        if trigger == Trigger::Exit.word() && i > 0 {
+            let panes = |n: &str| {
+                let read = read_save(&dir.join(n)).map(|v| counts(&v["sessions"])[2]);
+                read.map_err(|why| format!("cannot tell whether exit save {name} lost panes: {n} cannot be read: {why}"))
+            };
+            if panes(name)? < panes(&names[i - 1])? {
+                continue;
+            }
+        }
+        return Ok(Some((name, ms, trigger)));
+    }
+    Ok(None)
 }
 
 /// One line per save, newest first: its name, trigger, age and what it holds. Nothing when
@@ -988,18 +1014,22 @@ fn list(w: &dyn World) -> Result<String, String> {
 }
 
 /// `layout pinned`: list's line for the save a prune keeps ([`pinned`]), which tmux-cockpit's
-/// first-start line names. Nothing when there is none. Refused when it cannot be read, as a
-/// restore of it would be: 0.8.0 wrote schema 1 under the same names.
+/// first-start line names, and tm's offer with no server running: every save is then from
+/// before the start, the one tm is about to make. Nothing when there is none. Refused when it
+/// cannot be read, as a restore of it would be: 0.8.0 wrote schema 1 under the same names.
 fn pinned_line(w: &dyn World) -> Result<String, String> {
     let dir = dir(w)?;
     if !present_dir(&dir, euid())? {
         return Ok(String::new());
     }
-    let (start, ..) = server(w)?;
+    let start = match w.server_up() {
+        Err(why) if why == NO_SERVER => u64::MAX,
+        _ => server(w)?.0,
+    };
     let _held = lock(&dir, libc::LOCK_SH)?;
     let now = now_ms(w)?;
     let names = saves(&dir)?;
-    let Some((name, ms, trigger)) = pinned(&names, start) else {
+    let Some((name, ms, trigger)) = pinned(&dir, &names, start)? else {
         return Ok(String::new());
     };
     match read_save(&dir.join(name)) {
@@ -1397,6 +1427,7 @@ mod tests {
         assert_eq!(p(&["save"]), Ok(Cmd::Save(Trigger::Manual)));
         assert_eq!(p(&["save", "--auto", "event"]), Ok(Cmd::Save(Trigger::Event)));
         assert_eq!(p(&["save", "--auto", "timer"]), Ok(Cmd::Save(Trigger::Timer)));
+        assert_eq!(p(&["save", "--auto", "exit"]), Ok(Cmd::Save(Trigger::Exit)));
         assert_eq!(p(&["save", "--trigger", "timer"]), Err(Fail::Usage));
         assert_eq!(p(&["list"]), Ok(Cmd::List));
         assert_eq!(p(&["list", "x"]), Err(Fail::Usage));
@@ -2498,11 +2529,12 @@ mod tests {
         assert!(w.records_held.borrow()[3], "an automatic save's record");
     }
 
-    /// #1691 task 6: `--auto` takes `event`, the trigger of the window and pane hooks' saves, and
-    /// `timer`, agent-poll's, each of which names its save and its record. Any other word,
-    /// `manual` too, is a usage error.
+    /// #1691 task 6: `--auto` takes `event`, the trigger of the window and pane hooks' saves,
+    /// `timer`, agent-poll's, and `exit`, the hooks' on a pane or window that went away, each of
+    /// which names its save and its record. Any other word, `manual` too, is a usage error. Red
+    /// without `Trigger::Exit`: `--auto exit` is then a usage error.
     #[test]
-    fn auto_takes_event_and_timer_and_nothing_else() {
+    fn auto_takes_event_timer_and_exit_and_nothing_else() {
         let t = Tmp::new("triggers");
         let w = Fake::new(&t.0);
         go(&w, &["save", "--auto", "event"]).unwrap();
@@ -2515,10 +2547,19 @@ mod tests {
         assert_eq!(names(&w), ["1795951160000-event.json", "1795951161000-timer.json"]);
         assert_eq!(read_save(&w.dir().join("1795951161000-timer.json")).unwrap()["trigger"], "timer");
         assert_eq!(*w.last.borrow(), "1795951161\ttimer\tsaved 1795951161000-timer.json");
-        let usage: [&[&str]; 6] = [
+        w.tick(1);
+        *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/b")]);
+        go(&w, &["save", "--auto", "exit"]).unwrap();
+        assert_eq!(names(&w)[2], "1795951162000-exit.json");
+        assert_eq!(read_save(&w.dir().join("1795951162000-exit.json")).unwrap()["trigger"], "exit");
+        assert_eq!(*w.last.borrow(), "1795951162\texit\tsaved 1795951162000-exit.json");
+        let list = go(&w, &["list"]).unwrap();
+        assert!(list.starts_with("1795951162000-exit.json\texit\t"), "{list}");
+        let usage: [&[&str]; 7] = [
             &["save", "--auto", "manual"],
             &["save", "--auto", "Timer"],
             &["save", "--auto", "Event"],
+            &["save", "--auto", "Exit"],
             &["save", "--auto"],
             &["save", "event"],
             &["save", "--auto", "event", "x"],
@@ -2572,11 +2613,186 @@ mod tests {
         assert_eq!(names(&w), ["1795950900000-timer.json", "1795951160000-timer.json"]);
     }
 
+    /// A save named `name` in `w`'s folder whose sessions hold windows of these pane counts:
+    /// `&[&[2, 1], &[1]]` is two sessions, the first with a window of 2 panes and one of 1.
+    fn put_panes(w: &Fake, name: &str, sessions: &[&[usize]]) {
+        let sessions: Vec<Value> = sessions
+            .iter()
+            .enumerate()
+            .map(|(s, windows)| {
+                let windows: Vec<Value> = windows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &n)| {
+                        let panes: Vec<Value> = (0..n)
+                            .map(|p| json!({ "index": p, "cwd": "/a", "role": "", "run": null }))
+                            .collect();
+                        json!({ "index": i, "name": "w", "auto_name": true, "layout": "l", "panes": panes })
+                    })
+                    .collect();
+                json!({ "name": format!("s{s}"), "windows": windows })
+            })
+            .collect();
+        let doc = json!({ "schema_version": SCHEMA, "sessions": sessions });
+        std::fs::write(w.dir().join(name), doc.to_string()).unwrap();
+    }
+
+    /// `layout list`'s line for save `name`.
+    fn list_line_of(w: &Fake, name: &str) -> String {
+        let list = go(w, &["list"]).unwrap();
+        let line = list.lines().find(|l| l.starts_with(&format!("{name}\t"))).unwrap();
+        format!("{line}\n")
+    }
+
+    /// As a server or a session goes down, its panes exit one by one, and the hooks' exit save
+    /// holds fewer than the save before it (#1691 task 6). `layout pinned` passes over such an
+    /// exit save to the full one, which a prune then keeps; the list still names both, the exit
+    /// one by its trigger. Here a session closed: 4 panes in 2 sessions, then 3 in 1. Red when
+    /// `pinned` no longer skips an exit save.
+    #[test]
+    fn an_exit_save_with_fewer_panes_than_the_save_before_it_is_passed_over() {
+        let t = Tmp::new("exitfewer");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}1\n".into());
+        private(&w);
+        put_panes(&w, "1795950000000-manual.json", &[&[2, 1], &[1]]);
+        put_panes(&w, "1795950900000-exit.json", &[&[2, 1]]);
+        let list = go(&w, &["list"]).unwrap();
+        let triggers: Vec<&str> = list.lines().map(|l| l.split('\t').nth(1).unwrap_or_default()).collect();
+        assert_eq!(triggers, ["exit", "manual"], "{list}");
+        let full = list_line_of(&w, "1795950000000-manual.json");
+        assert_eq!(go(&w, &["pinned"]).unwrap(), full);
+        // past the kept one, the exit save goes and the full one stays
+        go(&w, &["save"]).unwrap();
+        assert_eq!(names(&w), ["1795950000000-manual.json", "1795951160000-manual.json"]);
+    }
+
+    /// An exit save that holds as many panes as the save before it lost none: it is kept. Red
+    /// when the skip compares with `<=`.
+    #[test]
+    fn an_exit_save_with_as_many_panes_as_the_save_before_it_is_kept() {
+        let t = Tmp::new("exitsame");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}\n".into());
+        private(&w);
+        put_panes(&w, "1795950000000-manual.json", &[&[2, 1]]);
+        put_panes(&w, "1795950900000-exit.json", &[&[1, 2]]);
+        let exit = list_line_of(&w, "1795950900000-exit.json");
+        assert_eq!(go(&w, &["pinned"]).unwrap(), exit);
+        // and one with more panes is kept too
+        put_panes(&w, "1795950950000-exit.json", &[&[1, 2], &[1]]);
+        let more = list_line_of(&w, "1795950950000-exit.json");
+        assert_eq!(go(&w, &["pinned"]).unwrap(), more);
+    }
+
+    /// A run of exit saves that each lost panes, as a session's panes exit one by one, is passed
+    /// over as a whole, back to the full save. Red when the walk stops after one skip.
+    #[test]
+    fn a_run_of_shrinking_exit_saves_is_passed_over_back_to_the_full_save() {
+        let t = Tmp::new("exitrun");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}\n".into());
+        private(&w);
+        put_panes(&w, "1795950000000-event.json", &[&[2, 2]]);
+        put_panes(&w, "1795950800000-exit.json", &[&[2, 1]]);
+        put_panes(&w, "1795950900000-exit.json", &[&[2]]);
+        let full = list_line_of(&w, "1795950000000-event.json");
+        assert_eq!(go(&w, &["pinned"]).unwrap(), full);
+    }
+
+    /// Only an exit save is passed over: a save by hand, an event's or the timer's with fewer
+    /// panes is the layout someone left, and kept. Red when the skip ignores the trigger.
+    #[test]
+    fn a_save_that_is_not_an_exit_save_is_kept_with_fewer_panes() {
+        let t = Tmp::new("notexit");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}\n".into());
+        private(&w);
+        put_panes(&w, "1795950000000-manual.json", &[&[2, 2]]);
+        for (name, panes) in [
+            ("1795950700000-event.json", &[3usize][..]),
+            ("1795950800000-timer.json", &[2][..]),
+            ("1795950900000-manual.json", &[1][..]),
+        ] {
+            put_panes(&w, name, &[panes]);
+            assert_eq!(go(&w, &["pinned"]).unwrap(), list_line_of(&w, name), "{name}");
+        }
+    }
+
+    /// The skip works on the saves from before the server started alone: an exit save is weighed
+    /// against the save just before it, and the saves from the start on are none of `pinned`'s.
+    /// With no server running, as tm's offer asks, every save is from before the start, the one
+    /// tm is about to make. Red when `pinned` skips nothing, or with no server refuses.
+    #[test]
+    fn the_skip_works_inside_the_saves_from_before_the_start_and_with_no_server_on_them_all() {
+        let t = Tmp::new("exitstart");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}\n".into());
+        private(&w);
+        put_panes(&w, "1795950000000-manual.json", &[&[2, 2]]);
+        put_panes(&w, "1795950900000-exit.json", &[&[2, 1]]);
+        put_panes(&w, "1795951100000-timer.json", &[&[3, 3]]);
+        put_panes(&w, "1795951120000-exit.json", &[&[3]]);
+        let before = list_line_of(&w, "1795950000000-manual.json");
+        assert_eq!(go(&w, &["pinned"]).unwrap(), before);
+        *w.up.borrow_mut() = Err(NO_SERVER.into());
+        *w.server.borrow_mut() = None;
+        let newest_full = list_line_of(&w, "1795951100000-timer.json");
+        assert_eq!(go(&w, &["pinned"]).unwrap(), newest_full);
+        // a tmux that answers with something else is no server's absence
+        *w.up.borrow_mut() = Err("tmux is not reachable: tmux exited 1".into());
+        assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused("tmux is not reachable".into())));
+    }
+
+    /// An exit save, or the save before it, that cannot be read refuses `pinned` by its name and
+    /// why: which save to offer is not known. So does a save's prune, after the save is written,
+    /// as which save to keep is not known; a save with nothing past the kept count weighs
+    /// nothing. A save that is neither is never read. Red when a save that cannot be read is
+    /// taken as a count, or the walk reads more.
+    #[test]
+    fn an_exit_save_or_the_one_before_it_that_cannot_be_read_refuses_by_name() {
+        let t = Tmp::new("exitbad");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}\n".into());
+        private(&w);
+        // never read: before the save before the exit save
+        std::fs::write(w.dir().join("1795949000000-manual.json"), "{").unwrap();
+        put_panes(&w, "1795950000000-manual.json", &[&[2, 2]]);
+        put_panes(&w, "1795950900000-exit.json", &[&[2]]);
+        let full = list_line_of(&w, "1795950000000-manual.json");
+        assert_eq!(go(&w, &["pinned"]).unwrap(), full);
+        std::fs::write(w.dir().join("1795950950000-exit.json"), "{").unwrap();
+        let Err(Fail::Refused(why)) = go(&w, &["pinned"]) else {
+            panic!("an exit save that cannot be read was weighed")
+        };
+        let said = "cannot tell whether exit save 1795950950000-exit.json lost panes: \
+                    1795950950000-exit.json cannot be read: not JSON: ";
+        assert!(why.starts_with(said), "{why}");
+        let line = go(&w, &["save"]).unwrap();
+        assert!(line.starts_with("saved 1795951160000-manual.json: "), "{line}");
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}1\n".into());
+        *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/a")]);
+        w.tick(1);
+        let Err(Fail::Refused(why)) = go(&w, &["save"]) else {
+            panic!("a prune past the kept count went on")
+        };
+        assert!(why.starts_with(&format!("saved 1795951161000-manual.json, but {said}")), "{why}");
+        // the save before an exit save: 0.8.0 wrote schema 1 under the same names
+        std::fs::remove_file(w.dir().join("1795950950000-exit.json")).unwrap();
+        std::fs::write(w.dir().join("1795950000000-manual.json"), "{\"schema_version\":1,\"sessions\":[]}").unwrap();
+        let why = format!(
+            "cannot tell whether exit save 1795950900000-exit.json lost panes: \
+             1795950000000-manual.json cannot be read: schema_version 1 is not {SCHEMA}"
+        );
+        assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused(why)));
+    }
+
     #[test]
     fn save_names_are_13_digit_ms_and_the_trigger() {
         assert_eq!(save_name("1795951160000-manual.json"), Some((1_795_951_160_000, "manual")));
         assert_eq!(save_name("1795951160000-event.json"), Some((1_795_951_160_000, "event")));
         assert_eq!(save_name("1795951160000-timer.json"), Some((1_795_951_160_000, "timer")));
+        assert_eq!(save_name("1795951160000-exit.json"), Some((1_795_951_160_000, "exit")));
         assert_eq!(save_name("1795951160000-hourly.json"), None);
         assert_eq!(save_name("1795951160000-.json"), None);
         assert_eq!(save_name("179595116000-manual.json"), None);
