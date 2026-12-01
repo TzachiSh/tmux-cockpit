@@ -20867,12 +20867,125 @@ fresh_server -L "$AK" -f /dev/null -- -d -s t -c "$akd"
 if loaded_on "$AK" "with one account, main, prefix y is bound, its note cockpit: start (#1814)"; then
     is "with one account, main, prefix y is bound, its note cockpit: start (#1814)" \
         "cockpit: start" "$(akg)"
+    # The menu's command is in one place, the cockpit table's y, which prefix y presses.
+    case "$("$TMUX_REAL" -L "$AK" list-keys -T prefix y 2>/dev/null)|$(
+          "$TMUX_REAL" -L "$AK" list-keys -T cockpit y 2>/dev/null)" in
+        *"switch-client -T cockpit "*"send-keys -K y|"*" accounts menu "*)
+            ok "prefix y presses y in the cockpit table, which holds the menu (#1814)" ;;
+        *) bad "prefix y presses y in the cockpit table, which holds the menu (#1814)" \
+               "switch-client -T cockpit, send-keys -K y; accounts menu on the cockpit table's y" \
+               "$("$TMUX_REAL" -L "$AK" list-keys -T prefix y; "$TMUX_REAL" -L "$AK" list-keys \
+                   -T cockpit y)" ;;
+    esac
     "$TMUX_REAL" -L "$AK" set -g @cockpit_start_key off >/dev/null 2>&1
     reload_on "$AK" &&
         is "a reload with @cockpit_start_key off gives prefix y back (#1724)" "" "$(akg)"
 fi
 "$TMUX_REAL" -L "$AK" kill-server >/dev/null 2>&1
 rm -rf "$akd"
+fi
+
+echo "== tmux-yank after cockpit takes prefix y; the line after tpm's gives it back (#1814) =="
+# tmux keeps a key's last binding. tpm loads each plugin at its run line, which in
+# examples/full.tmux.conf comes after cockpit's own run-shell line, so the tmux-yank it loads
+# binds prefix y over cockpit's. The example's last line, after tpm's, presses y in cockpit's
+# table, which holds the menu. The config here is the example itself, under a HOME whose plugin
+# folder holds this tree as cockpit, a stand-in tpm that runs tmux-yank's *.tmux as tpm does, and
+# a stand-in tmux-yank whose prefix y says zzyank. The line holds after the load, after a
+# source-file and after prefix R, each of which runs the whole config. A copy without the line is
+# the control: there prefix y is the stand-in's, and the menu's Accounts… row still opens the
+# accounts menu. Each press finds a folder the last one did not, so a menu left open by one press
+# cannot pass for the next.
+if need_tmux "tmux-yank and prefix y"; then :; else
+YK="cockpit-yk-$$"; YN="cockpit-yn-$$"; YKO="cockpit-yko-$$"; SOCKS="$SOCKS $YK $YN $YKO"
+ykd=$(cd -P "$(mktmpd)" && pwd); yh="$ykd/h"; ykp="$yh/.tmux/plugins"
+mkdir -p "$ykd/wd" "$yh/.claude" "$ykp/tpm" "$ykp/tmux-yank"
+ln -s "$DIR" "$ykp/tmux-cockpit"
+printf '#!/bin/sh\nfor f in ~/.tmux/plugins/tmux-yank/*.tmux; do "$f" >/dev/null 2>&1; done\n' \
+    > "$ykp/tpm/tpm"
+printf '#!/bin/sh\ntmux bind-key y display-message zzyank\n' > "$ykp/tmux-yank/yank.tmux"
+chmod +x "$ykp/tpm/tpm" "$ykp/tmux-yank/yank.tmux"
+ykl=$(sed -n '/^bind-key y /p' "$DIR/examples/full.tmux.conf")
+is "examples/full.tmux.conf has a prefix y line, the one docs/configuration.md gives (#1814)" "1" \
+   "$([ -n "$ykl" ] && grep -cxF -- "$ykl" "$DIR/docs/configuration.md")"
+grep -v '^bind-key y ' "$DIR/examples/full.tmux.conf" > "$ykd/noline.conf"
+ykc() { "$TMUX_REAL" -L "$YKO" capture-pane -p -J -t "$1" 2>/dev/null; }   # <outer session>
+HOME="$yh" fresh_server -L "$YN" -f "$ykd/noline.conf" -- -d -s t -x 120 -y 30 -c "$ykd/wd" \
+    'exec sleep 300'
+if loaded_on "$YN" "without that line, the tmux-yank loaded after cockpit holds prefix y (#1814)"
+then
+    case "$("$TMUX_REAL" -L "$YN" list-keys -T prefix y 2>/dev/null)" in
+        *"display-message zzyank")
+            ok "without that line, the tmux-yank loaded after cockpit holds prefix y (#1814)" ;;
+        *) bad "without that line, the tmux-yank loaded after cockpit holds prefix y (#1814)" \
+               "the stand-in's display-message zzyank" \
+               "$("$TMUX_REAL" -L "$YN" list-keys -T prefix y 2>&1)" ;;
+    esac
+    "$TMUX_REAL" -L "$YKO" -f /dev/null new-session -d -s n -x 200 -y 32 -c "$ykd/wd" \
+        "TERM=xterm-256color exec $TMUX_REAL -L $YN attach -t t" >/dev/null 2>&1
+    until_out '?*' "$TMUX_REAL" -L "$YN" list-clients -F '#{client_name}'
+    "$TMUX_REAL" -L "$YKO" send-keys -t n C-Space a
+    until_cap "$YKO" n '*Kill session*'
+    "$TMUX_REAL" -L "$YKO" send-keys -t n y
+    until_cap "$YKO" n '*main  */.claude  *'
+    case $(ykc n) in
+        *"main  $yh/.claude  "*)
+            ok "and the menu's Accounts… row still opens the accounts menu (#1814)" ;;
+        *) bad "and the menu's Accounts… row still opens the accounts menu (#1814)" \
+               "main  $yh/.claude  no reading" "$(ykc n)" ;;
+    esac
+fi
+HOME="$yh" fresh_server -L "$YK" -f "$DIR/examples/full.tmux.conf" -- -d -s t -x 120 -y 30 \
+    -c "$ykd/wd" 'exec sleep 300'
+if loaded_on "$YK" "with that line, prefix y opens the accounts menu after the load (#1814)"; then
+    "$TMUX_REAL" -L "$YKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$ykd/wd" \
+        "TERM=xterm-256color exec $TMUX_REAL -L $YK attach -t t" >/dev/null 2>&1
+    until_out '?*' "$TMUX_REAL" -L "$YK" list-clients -F '#{client_name}'
+    "$TMUX_REAL" -L "$YKO" send-keys -t o C-Space y
+    until_cap "$YKO" o '*main  */.claude  *'
+    case $(ykc o) in
+        *"main  $yh/.claude  "*)
+            ok "with that line, prefix y opens the accounts menu after the load (#1814)" ;;
+        *) bad "with that line, prefix y opens the accounts menu after the load (#1814)" \
+               "main  $yh/.claude  no reading" "$(ykc o)" ;;
+    esac
+    # A source-file of the config runs cockpit, tpm and the line again. The marker cockpit.tmux
+    # binds, gone before it, shows that it ran.
+    "$TMUX_REAL" -L "$YKO" send-keys -t o q
+    mkdir "$yh/.claude-2"; : > "$yh/.claude-2/.credentials.json"
+    "$TMUX_REAL" -L "$YK" unbind-key -q -n C-MouseDown3Pane >/dev/null 2>&1
+    ( cd "$ykd/wd" && exec "$TMUX_REAL" -L "$YK" source-file "$DIR/examples/full.tmux.conf" ) \
+        >/dev/null 2>&1
+    "$TMUX_REAL" -L "$YKO" send-keys -t o C-Space y
+    until_cap "$YKO" o '*/.claude-2  *'
+    loaded_on "$YK" "and after a source-file of the config (#1814)" &&
+        case $(ykc o) in
+            *"$yh/.claude-2  "*) ok "and after a source-file of the config (#1814)" ;;
+            *) bad "and after a source-file of the config (#1814)" \
+                   "a row for $yh/.claude-2" "$(ykc o)" ;;
+        esac
+    # prefix R sources it from the key. The marker is back once cockpit.tmux ran again, and the
+    # rest, tpm and the line, runs before the next press: the binding's source-file holds the
+    # client's queue, and a key joins its end. show-messages cannot tell when the reload ends: it
+    # logs each command, and the R binding's own text, logged at the load, says "config reloaded".
+    "$TMUX_REAL" -L "$YKO" send-keys -t o q
+    mkdir "$yh/.claude-3"; : > "$yh/.claude-3/.credentials.json"
+    "$TMUX_REAL" -L "$YK" unbind-key -q -n C-MouseDown3Pane >/dev/null 2>&1
+    "$TMUX_REAL" -L "$YKO" send-keys -t o C-Space R
+    until_out '*@cockpit_click_line*' "$TMUX_REAL" -L "$YK" -f /dev/null list-keys -T root \
+        C-MouseDown3Pane
+    "$TMUX_REAL" -L "$YKO" send-keys -t o C-Space y
+    until_cap "$YKO" o '*/.claude-3  *'
+    loaded_on "$YK" "and after cockpit's reload key, prefix R (#1814)" &&
+        case $(ykc o) in
+            *"$yh/.claude-3  "*) ok "and after cockpit's reload key, prefix R (#1814)" ;;
+            *) bad "and after cockpit's reload key, prefix R (#1814)" \
+                   "a row for $yh/.claude-3" "$(ykc o)" ;;
+        esac
+fi
+for s in "$YKO" "$YK" "$YN"; do "$TMUX_REAL" -L "$s" kill-server >/dev/null 2>&1; done
+unset -f ykc; unset ykl ykp
+rm -rf "$ykd"
 fi
 
 echo "== prefix e reads the state the config starts in (#99) =="
