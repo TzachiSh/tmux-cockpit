@@ -274,6 +274,31 @@ fn with_the_agent_list_unread_the_save_is_refused() {
     assert_eq!(r.saves(), Vec::<PathBuf>::new());
 }
 
+/// #1849: a refusal is one line on stderr, whatever tmux said: a tmux that fails each call with
+/// two lines shows them escaped.
+#[test]
+fn tmuxs_words_stay_on_the_refusals_line() {
+    let Some(r) = Rig::start("words") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let stub = r.dir.join("tmux-stub");
+    fake::stub_tmux(&stub, "printf 'bad\\nserver\\n' >&2\nexit 1\n");
+    for args in [&["plan", "latest"][..], &["restore", "latest"], &["last"]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .arg("layout")
+            .args(args)
+            .env("COCKPIT_TMUX", &stub)
+            .env("XDG_STATE_HOME", r.dir.join("state"))
+            .env_remove("TMUX")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let why = r"tmux is not reachable: bad\nserver";
+        assert_eq!(text(&out.stderr), format!("cockpit-tui: layout: {why}\n"), "{args:?}");
+    }
+}
+
 /// A save's plan against the live server: a window killed since the save is restored, the one
 /// still there is called so; with no server the plan is refused.
 #[test]

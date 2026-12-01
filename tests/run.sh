@@ -6324,6 +6324,14 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     is "a recorded failure is a warn layout-save row, with the line and how to see why" "1|1" \
        "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
           grep -cE '\] layout-save +[0-9]+d ago \(manual\): failed: tmux has no pane to save +tm --save shows why$')"
+    # A reason keeps a newline escaped, so it is one line (#1849). tmux and the row print its
+    # backslash as it is.
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_layout_last \
+        $'1700000000\tmanual\tfailed: @cockpit_layout_keep is \'x\\ny\': a whole number'
+    dcout=$(dc "$DCP")
+    is "a recorded failure with an escaped newline is one warn layout-save row" "1|1" \
+       "$(dcrow "$dcout" "warn layout-save")|$(printf '%s\n' "$dcout" |
+          grep -cF "(manual): failed: @cockpit_layout_keep is 'x\\ny': a whole number tm --save")"
     # A save the binary itself makes on this server records itself: the round trip through
     # tmux, tabs and all. The server has no cockpit loaded, and a kept count of 0 refuses any
     # save that gets that far, so this one fails.
