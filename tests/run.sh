@@ -7995,6 +7995,9 @@ as_event() {                  # <row> <tmux command...>: the command's change ma
     until_out 1 as_runs
     is "$1" "1" "$(as_runs)"
 }
+# %N, not %3N: uutils date drops the leading zeros of %3N (1.0456 s prints as 1456, #1857).
+as_ms() { echo $(( $(date "$@" +%s%N) / 1000000 )); }    # [date's options]: the time in ms
+is "a time in the first 100 ms of a second is read right" "1045" "$(as_ms -d @1.0456)"
 XDG_STATE_HOME="$ASD/state" COCKPIT_TUI_BIN="$ASB/cockpit-tui" COCKPIT_NO_AUTOSTART=1 \
     fresh_server -L "$ASS" -f /dev/null -- -d -s t -x 120 -y 30 -c "$ASD/w" 'exec sleep 300'
 as_tm run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
@@ -8002,15 +8005,17 @@ is "the load sets the five events' [10] hooks to the save, and the restore is de
    "after-kill-pane after-split-window pane-exited window-linked window-unlinked |1" \
    "$(as_hooks)|$(as_tm show -gqv @cockpit_restore_decided)"
 : > "$ASD/log"
-as_t0=$(date +%s%3N)
+as_t0=$(as_ms)
 as_tm split-window -t t -c "$ASD/w" 'exec sleep 300'
-as_t1=$(date +%s%3N)
+as_t1=$(as_ms)
 until_out 1 as_saves
 as_save=$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | cut -f1)
 is "a split makes one save, by the event trigger, and its record says so" \
    "1|1|event|event	saved $as_save" \
    "$(as_saves)|$(as_runs)|$(XDG_STATE_HOME="$ASD/state" "$COCKPIT_TUI_BIN" layout list | cut -f2)|$(as_last)"
-is "the save comes a second or more after the split" "1" "$(( ${as_save%%-*} - as_t0 >= 1000 ))"
+as_gap=$(( ${as_save%%-*} - as_t0 )); as_said=1
+[ "$as_gap" -ge 1000 ] || as_said="as_save - as_t0 is $as_gap ms"
+is "the save comes a second or more after the split" "1" "$as_said"
 is "and the split's own command does not wait for it" "1" "$(( as_t1 - as_t0 < 1000 ))"
 as_w=$(as_settle new-window -d -P -F '#{window_id}' -t t: -c "$ASD/w" 'exec sleep 300')
 as_event "a window killed saves (window-unlinked)" kill-window -t "$as_w"
@@ -8037,8 +8042,8 @@ is "before the restore is decided, a change makes no save, and the record says i
 as_tm run-shell "COCKPIT_TUI_BIN=$(tq "$ASD/old") $(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 is "a load with a cockpit-tui without --auto takes the five hooks away" "" "$(as_hooks)"
 as_tm kill-server >/dev/null 2>&1
-unset -f as_tm as_saves as_runs as_last as_hooks as_event as_settle
-unset ASD ASS ASB as_t0 as_t1 as_save as_w as_p as_n as_burst
+unset -f as_tm as_saves as_runs as_last as_hooks as_event as_settle as_ms
+unset ASD ASS ASB as_t0 as_t1 as_save as_gap as_said as_w as_p as_n as_burst
 fi
 
 echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (#1152) =="
