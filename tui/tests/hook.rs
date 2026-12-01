@@ -585,8 +585,9 @@ fn accounts_start_refuses_a_claude_path_that_starts_with_a_dash() {
 }
 
 /// #1815: [`start_rig`]'s home and env, its stub tmux answering `%5`'s window, `%7` with nothing,
-/// the board's list-panes with `rows` when that file is there, the agent list with `claude`, and
-/// `@cockpit_tui_cmd` with `'/b/c t'` unless `STUB_NOCMD` is set. Under `STUB_NOLIST` its
+/// the board's list-panes with `rows` when that file is there, each list-panes adding a line to
+/// `list-panes` (#1816), the agent list with `claude`, and `@cockpit_tui_cmd` with `'/b/c t'`
+/// unless `STUB_NOCMD` is set. Under `STUB_NOLIST` its
 /// list-panes, and under `STUB_OPTFAIL` its show-option, fail with words of their own. It writes
 /// new-window's arguments to `new-window`, and fails it under `STUB_FAIL`. Its
 /// `TMUX_COCKPIT_DIR` is a plugin folder whose install.sh writes its arguments and
@@ -605,7 +606,8 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
            *'-t %7 '*) printf '\\n' ;;\n\
            *) printf '@3\\037/w\\n' ;;\n\
          esac ;;\n\
-         list-panes) [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
+         list-panes) echo >> '{d}/list-panes'\n\
+           [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
            cat '{d}/rows' 2>/dev/null || : ;;\n\
          show-option) case \"$*\" in\n\
            *@cockpit_tui_cmd*) [ -z \"$STUB_OPTFAIL\" ] || {{ echo 'zz no option' >&2; exit 1; }}\n\
@@ -1077,4 +1079,97 @@ fn accounts_added_says_each_step_it_could_not_take() {
     env.retain(|(k, _)| *k != "TMUX_COCKPIT_DIR");
     env.push(("TMUX_COCKPIT_DIR", String::new()));
     said(&env, 1, "TMUX_COCKPIT_DIR is not set, so the hooks were not installed");
+}
+
+/// The text of `f`, or `None` when it cannot be read.
+fn text_of(f: &Path) -> Option<String> {
+    std::fs::read_to_string(f).ok()
+}
+
+/// #1816: `accounts start` on an account other than main first gives it each folder main trusts
+/// and it does not, by Add account's rule, while no claude runs on it, then opens its window. A
+/// copy that went through says nothing. A start that opens no window, here for a pane that is
+/// gone, writes nothing.
+#[test]
+fn accounts_start_copies_mains_new_trust_values_into_an_idle_account() {
+    let f = fixture("acct-start-trust");
+    let env = add_rig(&f);
+    let main = concat!(
+        r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true},"#,
+        r#""/p/new":{"hasTrustDialogAccepted":true}}}"#
+    );
+    std::fs::write(f.0.join(".claude.json"), main).unwrap();
+    let target = f.0.join(".claude-2/.claude.json");
+    let own = r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true}}}"#;
+    std::fs::write(&target, own).unwrap();
+    let (code, out) = accounts_on(&["start", "2", "%7"], &env);
+    assert!(code == Some(1) && out.contains("%7 is not there"), "{code:?} {out}");
+    assert_eq!(text_of(&target).as_deref(), Some(own), "no window, no write");
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
+    let want = r#"{
+  "projects": {
+    "/p/a": {
+      "hasTrustDialogAccepted": true
+    },
+    "/p/new": {
+      "hasTrustDialogAccepted": true
+    }
+  }
+}"#;
+    assert_eq!(text_of(&target).as_deref(), Some(want), "the folder main trusts since");
+    let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    let set = format!("CLAUDE_CONFIG_DIR={}", p2.display());
+    assert!(text_of(&f.0.join("new-window")).is_some_and(|w| w.contains(&set)), "its window");
+    assert_eq!(text_of(&f.0.join(".claude.json")).as_deref(), Some(main), "main's own stays");
+}
+
+/// #1816: while a claude runs on the account as the board sees it, `accounts start` copies no
+/// trust, says why, and opens the window all the same, exit 0. So it does when the board cannot
+/// tell, here as tmux gives no list of panes, in tmux's words.
+#[test]
+fn accounts_start_copies_no_trust_while_a_claude_runs_on_the_account_and_starts_still() {
+    let f = fixture("acct-start-busy");
+    let mut env = add_rig(&f);
+    let two = f.0.join(".claude-2");
+    let dir = two.display().to_string();
+    let (target, own) = untrusted(&f.0, &two);
+    let mut r = vec![""; cockpit_tui::data::FIELDS_N];
+    (r[0], r[3], r[4], r[22]) = ("%5", "claude", "idle", dir.as_str());
+    std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
+    let nw = f.0.join("new-window");
+    let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), busy.to_string()));
+    assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
+    assert!(text_of(&nw).is_some_and(|w| w.contains("CLAUDE_CONFIG_DIR=")), "the window opens");
+    std::fs::remove_file(&nw).unwrap();
+    env.push(("STUB_NOLIST", "1".into()));
+    let (code, out) = accounts_on(&["start", "2", "%5"], &env);
+    let why = "the board cannot tell whether a claude runs on account 2, so no trust was copied: tmux gave no list of panes: zz no list";
+    assert!(code == Some(0) && out.contains(why), "{code:?} {out}");
+    assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
+    assert!(nw.exists(), "the window opens");
+}
+
+/// #1816: main is never written. `accounts start main` asks the board for no pane and copies no
+/// trust, though `~/.claude` holds a `.claude.json` that lacks a folder main trusts. A start on
+/// another account copies from main and never to it, though that account trusts a folder main
+/// does not.
+#[test]
+fn accounts_start_never_writes_main() {
+    let f = fixture("acct-start-main");
+    let env = add_rig(&f);
+    let main = r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true}}}"#;
+    std::fs::write(f.0.join(".claude.json"), main).unwrap();
+    let inner = f.0.join(".claude/.claude.json");
+    std::fs::write(&inner, r#"{"projects":{}}"#).unwrap();
+    let two = f.0.join(".claude-2/.claude.json");
+    std::fs::write(&two, r#"{"projects":{"/p/b":{"hasTrustDialogAccepted":true}}}"#).unwrap();
+    assert_eq!(accounts_on(&["start", "main", "%5"], &env), (Some(0), String::new()));
+    assert!(text_of(&f.0.join("new-window")).is_some_and(|w| w.contains("env -u CLAUDE_CONFIG_DIR")));
+    assert!(!f.0.join("list-panes").exists(), "no pane asked for");
+    assert_eq!(text_of(&inner).as_deref(), Some(r#"{"projects":{}}"#), "~/.claude's not written");
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(lines_of(&f.0.join("list-panes")).len(), 1, "one ask, for 2");
+    assert!(text_of(&two).is_some_and(|t| t.contains("\"/p/a\"")), "2 takes main's");
+    assert_eq!(text_of(&f.0.join(".claude.json")).as_deref(), Some(main), "main's not written");
 }
