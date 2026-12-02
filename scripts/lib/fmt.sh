@@ -195,6 +195,15 @@ plain_name() {
   printf '%s' "$s"
 }
 
+# A folder as a popup title: the last part of its path, a trailing / dropped first, through
+# plain_name (#1887). An empty last part, as the root's, is /. A name plain_name empties stays
+# empty. tmux-open-path's files and click-picker titles and prefix b's branch title call it.
+folder_title() {              # <dir>
+  local t=${1%/}
+  t=${t##*/}
+  plain_name "${t:-/}"
+}
+
 # A Claude Code session id: a UUID in lower-case hex, the form claude writes. The hooks save
 # only this one (lib/hook.sh's save_session) and the board's resume takes only this one, as it
 # goes on a command line (#301, #308). One rule for both, or the board shows an id its resume
