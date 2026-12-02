@@ -2791,8 +2791,9 @@ note.
   (docs/states-and-hooks.md, "Subagent event log"). None takes an argument. Each exits 0
   whatever the payload, and prints nothing.
 - `sub-end` also drops the session's list of written files, `writes/<session_id>` (#1658,
-  docs/review.md), and every list nobody has written in 7 days. `scripts/lib/writes.sh` keeps
-  the list's record and its reader.
+  docs/review.md), and every list nobody has written in 7 days, when `writes/` is a private
+  folder (`store::present_dir`, #1921). `scripts/lib/writes.sh` keeps the list's record and its
+  reader.
 - The payload is stdin's first line, 256 KB at most, as much of it as arrives within 2 s. It is
   read as JSON, member by member, so the members before a cut are read.
 - `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
@@ -2811,8 +2812,9 @@ note.
   id not `%<n>`, a reading the board would not draw, or a pane on no account, the
   scrub's `?` included, keeps nothing. Nor does a reading that gives a window a lower share than
   the kept one under the same reset: it is an older one, from a pane whose last answer came
-  before. Nor does any reading while the kept file cannot be read: `accounts` says so. It exits 0
-  and prints nothing, as the `sub-*` verbs do.
+  before. Nor does any reading in an `accounts/` folder that is a link, another user's or open
+  to others (`store::own_leaf`, #1921). Nor does any reading while the kept file cannot be read:
+  `accounts` says so. It exits 0 and prints nothing, as the `sub-*` verbs do.
 - `scripts/agent-context` runs it through `hook_run` when the reading it writes differs from
   the one it found: its stamp moves once a minute, and its figures when a share or a reset does.
   Its one tmux call prints the reading it found first.

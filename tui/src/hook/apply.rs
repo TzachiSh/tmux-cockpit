@@ -2,9 +2,9 @@
 //! hook's own. A write that cannot happen is skipped, silently, as a hook's must be: the next
 //! event writes again. A folder is held to the store's private-folder rule
 //! ([`crate::store::own_leaf`]): one made is 0700, and one found that is a link, another user's
-//! or open to others gets no write and no sweep (#1921). Each file is 0600 whatever the umask, a
-//! link at a log name gets no write, and the rename replaces a link at the `.live` name rather
-//! than write through it.
+//! or open to others gets no write, remove or sweep (#1921). Each file is 0600 whatever the
+//! umask, a link at a log name gets no write, and the rename replaces a link at the `.live` name
+//! rather than write through it.
 use super::plan::{Dir, Op};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};

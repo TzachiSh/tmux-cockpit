@@ -126,7 +126,8 @@ A reading that moved is also kept for the pane's account (#1603), in
 `tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
 The account is the one the board names for the pane, from `@cockpit_cfg` and the config
 folders the accounts are (docs/configuration.md, "Accounts"). A pane on no account keeps
-nothing there.
+nothing there. Nor does any pane while `accounts/` is a link, another user's folder or one open
+to others (`store::own_leaf`, #1921).
 
 Claude Code runs one `statusLine`, so `install.sh --hooks` sets cockpit's (the
 `statusLine` key of `examples/claude-hooks.json`) only in a `settings.json` that has
@@ -387,9 +388,8 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   dir is made 0700, and one found that is a link, another user's or open to others gets no
   write (`store::own_leaf`, #1921). The log is 0600 whatever the umask, a symlink in the way
   is never followed, the payload is read for 2 s and 256 KB at most, and the hook always
-  exits 0. A
-  `cockpit-tui` that cannot run the verb (missing, or older than the scripts) writes nothing,
-  and the hook says so once on the client.
+  exits 0. A `cockpit-tui` that cannot run the verb (missing, or older than the scripts)
+  writes nothing, and the hook says so once on the client.
 - **Install.** The six entries come with `install.sh --hooks`; an update needs it rerun
   (`sub-taskstop` and `sub-reconcile` came with #403), and `install.sh --check` warns
   (`subhooks`, "re-run install.sh --hooks") when any is missing. `--hooks` adds the
