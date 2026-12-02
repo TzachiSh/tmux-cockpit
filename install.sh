@@ -70,17 +70,6 @@ esac; done
 # shellcheck source=scripts/lib/resurrect.sh
 . "$DIR/scripts/lib/resurrect.sh" || exit 1
 
-# A builtin, not awk: the fail rows must still be right on an empty PATH.
-fld() {                       # fld <field> <version line>
-    local n=$1 i=1 w
-    # shellcheck disable=SC2086  # splitting on whitespace is the point
-    set -- $2
-    for w in "$@"; do
-        [ "$i" -eq "$n" ] && { printf '%s\n' "$w"; return 0; }
-        i=$((i+1))
-    done
-}
-
 # The exit is the worst row: 0 ok or skip, 1 warn, 2 fail. skip is 0 because a
 # bare shell cannot answer some rows.
 worst=0
