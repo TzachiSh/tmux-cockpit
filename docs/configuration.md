@@ -15,7 +15,7 @@
 | `prefix + w` | the board: every agent pane as a live tile, blocked first, each previewing the pane itself; needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup; after `r`, `f` or `i` the board comes back on the same pane with the outcome as a note, and so it does after a cancelled `L` (the layout saves); `@cockpit_board_return off` makes them one-way |
 | `prefix + R` | reload the tmux config — the file tmux actually loaded, XDG included — `@cockpit_reload_key` rebinds, `off` disables |
 | `prefix + M` | move this window to another session, or a new one, picked from a menu; the client follows it, and moving your last window out will not detach you (replaces stock `select-pane -M`) — `@cockpit_move_key` rebinds, `off` restores stock; also `prefix + a M` |
-| `prefix + y` | a menu of your accounts, each with its line from `cockpit-tui accounts`, a closed one too; a choice opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; its last row, Add account, logs a new `~/.claude-<N>` in; the menu's `Accounts…` row opens it too — `@cockpit_start_key` rebinds, `off` disables; see [Accounts](#accounts), and [tmux-yank and prefix + y](#tmux-yank-and-prefix--y) when you use tmux-yank |
+| `prefix + y` | the accounts picker: a row per account with what is left of its 5-hour and weekly allowance, a closed one too; `1` to `9` or ↵ opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` logs a new `~/.claude-<N>` in; the menu's `Accounts…` row opens it too — `@cockpit_start_key` rebinds, `off` disables; see [Accounts](#accounts), and [tmux-yank and prefix + y](#tmux-yank-and-prefix--y) when you use tmux-yank |
 
 A `;` key is written `';'` or `'\;'` in tmux.conf; a bare `;` ends the `set`
 command there, and tmux refuses it.
@@ -27,16 +27,16 @@ Every key on one page, a line each: [KEYS.md](../KEYS.md).
 tmux-yank binds `prefix + y` as well, to copy the command line, and tmux keeps the last binding
 of a key. tpm loads plugins at its run line, in the order of your `@plugin` lines. So with
 tmux-yank listed after cockpit, or with cockpit loaded by its own `run-shell` line before tpm's,
-`prefix + y` is tmux-yank's. This line, after tpm's run line, gives it back to the accounts menu:
+`prefix + y` is tmux-yank's. This line, after tpm's run line, gives it back to the accounts picker:
 
 ```tmux
 run '~/.tmux/plugins/tpm/tpm'
 bind-key y switch-client -T cockpit \; send-keys -K y
 ```
 
-It presses `y` in cockpit's own key table, which holds the menu. A reload runs your config again
+It presses `y` in cockpit's own key table, which holds the picker. A reload runs your config again
 in the same order, so the line still comes last. `examples/full.tmux.conf` ends with it. To keep
-tmux-yank's copy-line on `prefix + y`, leave the line out and give the menu another key with
+tmux-yank's copy-line on `prefix + y`, leave the line out and give the picker another key with
 `@cockpit_start_key`. The menu's `Accounts…` row (`prefix + a y`) opens it either way.
 
 ## Review options
@@ -53,7 +53,7 @@ set -g @cockpit_jump_key       u
 set -g @cockpit_sessions_key   s       # off keeps stock choose-tree
 set -g @cockpit_move_key       M       # off restores stock select-pane -M
 set -g @cockpit_menu_key       a       # the menu; n if you never use next-window
-set -g @cockpit_start_key      y       # the accounts menu; off disables
+set -g @cockpit_start_key      y       # the accounts picker; off disables
 set -g @cockpit_popup_width    70%
 set -g @cockpit_popup_height   70%
 ```
@@ -115,18 +115,23 @@ allowance; with one there is none to tell apart.
   (#1921).
 
 Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
-pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you: it lists each
-account with its `cockpit-tui accounts` line, and the one you pick opens a new window in the
-folder this pane works in, the one the board shows, running `claude` (`COCKPIT_CLAUDE` when set)
-under that account. The account whose dir is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset,
-as you logged it in, since with it set Claude Code would look for its global config in that dir
-and not in home. Each start also removes the variables that would log claude in from the
-environment instead of the folder, such as `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`,
-since one set in tmux's environment would run every account on that key. A closed account can be
-picked too, and its line says for how long it stays closed. With no account at all, the key shows
-why. The key is bound with one account or none too.
+pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
+opens the accounts picker, a row per account: its name, then for the 5-hour and the weekly window
+a bar of what is left, the share left and the time to the window's reset. A window takes
+`@thm_done` above its warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at
+or under it, and `@thm_needs` while it is the full window that keeps its account closed. A reading
+5 minutes old or more is drawn dim, and an account no pane has read yet says `no reading`. On a
+narrow client the bars shrink, then go, then the reset times go too. `1` to `9`, or ↵ on a row,
+opens a new window in the folder this pane works in, the one the board shows, running `claude`
+(`COCKPIT_CLAUDE` when set) under that account. The account whose dir is `~/.claude` starts with
+`CLAUDE_CONFIG_DIR` unset, as you logged it in, since with it set Claude Code would look for its
+global config in that dir and not in home. Each start also removes the variables that would log
+claude in from the environment instead of the folder, such as `ANTHROPIC_API_KEY` and
+`CLAUDE_CODE_OAUTH_TOKEN`, since one set in tmux's environment would run every account on that
+key. A closed account can be picked too. With no account at all, the key shows why. The key is
+bound with one account or none too.
 
-The menu's last row, Add account (`a`), makes the next free `~/.claude-<N>`, from 2 up, and opens
+Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it. Once the login ends, the window
 asks `claude auth status` whether the new folder is logged in, with `CLAUDE_CONFIG_DIR` set to it
 and no API key, token, cloud provider or Console profile from your environment. If the login did
@@ -141,15 +146,15 @@ writes only while the board sees no claude on the new folder. The board does not
 outside tmux, or one in a pane whose cockpit hooks have not run on the folder, such as a claude
 started on it before its hooks were installed.
 
-Each start from the menu on an account other than `main` copies the same way, before claude starts,
-so a folder you trust under `main` later does not ask again under the others. While the board sees
-a claude on that account, or cannot tell, the start copies nothing and shows why over the new
-window, and `q` closes that view. claude starts either way. `main`'s own files are never written.
+Each start from the picker on an account other than `main` copies the same way, before claude
+starts, so a folder you trust under `main` later does not ask again under the others. While the
+board sees a claude on that account, or cannot tell, the start copies nothing, and the popup shows
+why until you press a key. claude starts either way. `main`'s own files are never written.
 
 A login that leaves no `.credentials.json` in the folder, such as a Console login that made an API
-key, or a Bedrock or Vertex login, keeps its folder and gets its hooks. The menu does not list it
+key, or a Bedrock or Vertex login, keeps its folder and gets its hooks. The picker does not list it
 yet, so the window copies no trust to it. The window waits for Enter, so you can read what it did.
-With no account at all the key opens no menu, so start `claude` once to make `~/.claude` first.
+With no account at all the key lists none, so start `claude` once to make `~/.claude` first.
 
 Keep one login per folder: two folders on one login drift apart when the server rotates the
 refresh token. Each folder keeps its own sessions, prompt history and settings.

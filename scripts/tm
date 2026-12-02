@@ -224,6 +224,45 @@ layouts() {
   restore "$arg"
 }
 
+# The accounts picker, prefix y's popup: `cockpit-tui accounts pick`, a row per account with what is
+# left of its allowance. ↵ or a row's digit writes `start <name>` and a writes `add`, and tm runs
+# that verb on the pane the key was pressed in, TM_PANE (#1724, #1815). cockpit-tui checks the
+# terminal and the pane id, so tm checks neither. The popup closes as tm exits, so a reason waits
+# for a key.
+accounts() {
+  local rc glyphs
+  need_tui "the accounts picker"
+  # Global, not local: the EXIT trap runs after this function has returned (#947).
+  own_tmpdir PICK_DIR || die "cockpit: no temp dir for the accounts picker (own_tmpdir: $own_tmpdir_why)"
+  trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT
+  trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+  glyphs=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null)
+  # As layouts() runs the saves picker: a subshell sets the variables and execs the binary by its
+  # path (#1808), the glyphs quoted, one word with their spaces (#293).
+  ( export COCKPIT_ACTION="$PICK_DIR/act"
+    [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+    exec "$COCKPIT_TUI_BIN" accounts pick ) 2>"$PICK_DIR/err"; rc=$?
+  [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
+  ! tui_stale "$rc" "$PICK_DIR/err" || stale_exit
+  case $rc in 0) ;; 1) exit 1 ;; *) die "cockpit: the accounts picker exited $rc · see the lines above" ;; esac
+  act_line "$PICK_DIR/act" "the accounts picker"
+  case $verb in
+    start|add) ;;
+    '') die "cockpit: the accounts picker exited 0 and wrote no action" ;;
+    *) die "cockpit: the accounts picker wrote an action tm does not know: $verb" ;;
+  esac
+  if [ "$verb" = start ]; then
+    "$COCKPIT_TUI_BIN" accounts start "$arg" "${TM_PANE:-}"
+  else
+    "$COCKPIT_TUI_BIN" accounts add "${TM_PANE:-}"
+  fi 2>"$PICK_DIR/said"
+  rc=$?
+  # What it said stays until a key, a start's trust it could not copy too (#1816): the popup
+  # closes as tm exits.
+  [ ! -s "$PICK_DIR/said" ] || { cat "$PICK_DIR/said" >&2; popup_pause; }
+  exit "$rc"
+}
+
 # With no session running, the save `layout pinned` names, offered by name to a person at a
 # terminal (#1691 task 4): ↵ or y restores it, and any other answer goes on to the name prompt.
 # With no session running, on no server or on one `exit-empty off` keeps up, every save counts,
@@ -380,11 +419,11 @@ own() {
 # display-popup takes a size, not a format. The client
 # and its session come from the binding: the popup itself knows neither. Nor the
 # pane: on tmux master the popup is the session's active pane (#494).
-popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts]
+popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts|--accounts]
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
   local n nneed touch pw ph t=0 rows w h hmax
   num "$cw" && num "$ch" || die "cockpit: tm --popup needs the client's width and height"
-  case $mode in ''|--needs|--layouts) ;; *) die "cockpit: tm --popup takes --needs or --layouts, not '$mode'" ;; esac
+  case $mode in ''|--needs|--layouts|--accounts) ;; *) die "cockpit: tm --popup takes --needs, --layouts or --accounts, not '$mode'" ;; esac
   [ -z "$pane" ] || [[ $pane =~ ^%[0-9]+$ ]] || die "cockpit: tm --popup takes a pane id, not '$pane'"
   IFS=$US read -r n nneed touch pw ph < <(tmux display-message -p \
     "#{server_sessions}$US#{n:#{S:#{?#{m:*needs-input*,$st},x,#{?#{m:*error*,$st},x,}}}}$US#{@cockpit_touch}$US#{@cockpit_popup_width}$US#{@cockpit_popup_height}")
@@ -393,6 +432,8 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   rows=$n; [ "$mode" = --needs ] && [ "$nneed" -gt 0 ] && rows=$nneed
   # The saves picker's preview is a save's plan, a line per pane: it takes all the height it may.
   [ "$mode" != --layouts ] || rows=$ch
+  # The accounts are few: the floor's 14 lines hold nine of them.
+  [ "$mode" != --accounts ] || rows=0
   # 5 = the prompt, the header line, the footer and the popup's border (2); the
   # list takes the rows. 14 is the floor: the border takes 2 and the screen needs
   # 12 inside it, or it draws its "too short" card.
@@ -414,6 +455,7 @@ popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--
   case $mode in
     --needs) words+=(--needs) ;;
     --layouts) words+=(-r) name=layouts title=' layout saves ' ;;
+    --accounts) words+=(--accounts) name=accounts title=' accounts ' ;;
   esac
   # A client under 14 lines has no room for a popup and its border: a window of
   # the client's session has it all.
@@ -529,6 +571,9 @@ case "${1:-}" in
   -h|--help) usage; exit 0 ;;
   -l|--list) list; exit 0 ;;
   --popup)   shift; popup "$@"; exit ;;
+  --accounts)
+    [ $# -eq 1 ] || die "cockpit: tm --accounts takes no argument"
+    accounts ;;  # it exits
   --needs)   export TM_NEEDS=1; shift ;;
   -r|--restore)
     shift

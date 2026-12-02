@@ -5502,7 +5502,8 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
 # up: TM_SERVER, or a new session logged. A stub cockpit-tui answers --version with TUI_MIN,
 # or with CT_VER, and counts those calls in <log>.v (#1899). It logs its other words and whether
-# COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. The
+# COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. It
+# cancels the accounts picker. Both pickers write the COCKPIT_GLYPHS they got to CT_GLYPHS_OUT. The
 # stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
 # TM_MENU is the menu's key: bound with its note, and recorded.
 TMR=$(mktmpd)
@@ -5536,6 +5537,10 @@ if [ "$*" = --version ]; then
   exit 0
 fi
 printf 'TUI %s action=%s\n' "$*" "${COCKPIT_ACTION:+set}" >> "$TM_LOG"
+if [ "$1 $2" = 'accounts pick' ]; then
+  [ -z "${CT_GLYPHS_OUT:-}" ] || printf '%s' "${COCKPIT_GLYPHS-unset}" > "$CT_GLYPHS_OUT"
+  exit 1
+fi
 if [ "$1" = layouts ]; then
   [ -z "${CT_GLYPHS_OUT:-}" ] || printf '%s' "${COCKPIT_GLYPHS-unset}" > "$CT_GLYPHS_OUT"
   case ${CT_PICK:-restore} in
@@ -5606,13 +5611,27 @@ is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action=" "$(ca
 # A board older than TUI_MIN runs no verb, whatever verbs it has (#1899): tm checks it once,
 # and refuses with lib/tui.sh's stale line.
 tm_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
-for tm_args in '-r latest' '-r --dry-run latest' --save --saves; do
+for tm_args in '-r latest' '-r --dry-run latest' --save --saves --accounts; do
     read -ra tm_a <<<"$tm_args"
     out=$(CT_VER=0.8.1 tmr "${tm_a[@]}"); rc=$?
     is "a cockpit-tui below TUI_MIN: tm $tm_args refuses with the stale line and runs no verb" \
        "1|✕ $tm_stale|" "$rc|$out|$(cat "$TMR/log")"
 done
 unset tm_args tm_a
+# @cockpit_glyphs reaches the accounts picker as COCKPIT_GLYPHS, one word with its spaces, as it
+# does the saves picker (#293). Run from $TMR, so a split word could write nowhere else.
+rm -f "$TMR/glyphs"; TM_GLYPHS=ascii CT_GLYPHS_OUT="$TMR/glyphs" tmr --accounts >/dev/null
+is "@cockpit_glyphs ascii reaches the accounts picker as COCKPIT_GLYPHS" "ascii" \
+   "$(cat "$TMR/glyphs" 2>/dev/null)"
+rm -f "$TMR/glyphs"; CT_GLYPHS_OUT="$TMR/glyphs" tmr --accounts >/dev/null
+is "and with the option unset, the accounts picker gets no COCKPIT_GLYPHS" "unset" \
+   "$(cat "$TMR/glyphs" 2>/dev/null)"
+rm -f "$TMR/glyphs"
+(cd "$TMR" && TM_GLYPHS="ascii touch $TMR/ran" CT_GLYPHS_OUT="$TMR/glyphs" \
+    tmr --accounts >/dev/null)
+is "a glyphs value with spaces reaches the accounts picker as one word" "ascii touch $TMR/ran" \
+   "$(cat "$TMR/glyphs" 2>/dev/null)"
+rm -f "$TMR/glyphs"
 
 # With no server: a placeholder starts one, without CLAUDECODE, as every pane the restore makes
 # takes the server's environment, and goes before the attach. The client shows the counts line,
@@ -5864,8 +5883,26 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
             *) bad "on a server with no session, tm's offer counts every save and names the one that server made" \
                    "Restore $tmy_save" "$out" ;;
         esac
+        # The plan there (#1893): with no session the server has no pane and runs nothing, so
+        # layout plan, and tm -r --dry-run, which runs it, plan against none, though list-panes -a
+        # refuses there ("no current target"). Every saved pane is one a restore makes.
+        tmy_plan="${tmy_save%-event.json}-manual.json"
+        printf '%s\n' '{"schema_version":4,"sessions":[{"name":"s","windows":[
+{"index":0,"name":"w","auto_name":true,"layout":"",
+"panes":[{"index":0,"cwd":"/","role":"","run":null}]}]}]}' \
+            > "$TMR/xstate/tmux-cockpit/layouts/$tmy_plan"
+        tmy_want='s:0.0  restore: shell in /
+restore 1 of 1 panes, 0 already there or running, 0 fail'
+        out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" XDG_STATE_HOME="$TMR/xstate" \
+            COCKPIT_TMUX="$TMUX_REAL -L $TMY" "$DIR/bin/cockpit-tui" layout plan "$tmy_plan" 2>&1)
+        is "on a server with no session, layout plan plans against none" "0|$tmy_want" "$?|$out"
+        out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
+            COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_TMUX="$TMUX_REAL -L $TMY" \
+            XDG_STATE_HOME="$TMR/xstate" TM_LOG="$TMR/log" \
+            "$DIR/scripts/tm" -r --dry-run "$tmy_plan" 2>&1)
+        is "and so does tm -r --dry-run" "0|$tmy_want" "$?|$out"
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
-        unset TMY tmy_save
+        unset TMY tmy_save tmy_plan tmy_want
     fi
     # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
@@ -6744,18 +6781,27 @@ dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
 # A board at TUI_MIN on another hook ABI fails too, as the load warns on it (#1944). A stand-in
-# at the floor answers hook --abi with HOOK_ABI, then with the next number.
+# at the floor answers hook --abi with HOOK_ABI, then with the next number. Any other verb it
+# lacks, as a board does: unknown screen, exit 2. The reconcile row asks it subs reconcile, and
+# warns with that line and the way out (#1946).
 dc_va=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
 dc_abi() {                    # <abi> -> $DC/cockpit-tui at TUI_MIN, answering hook --abi with it
     printf '#!/bin/sh\ncase "$1" in\n    --version) echo "cockpit-tui %s" ;;\n' "${dc_va% *}" \
         > "$DC/cockpit-tui"
-    printf '    hook) echo %s ;;\nesac\n' "$1" >> "$DC/cockpit-tui"
+    {
+        printf '    hook) echo %s ;;\n' "$1"
+        echo '    *) echo "cockpit-tui: unknown screen $1" >&2; exit 2 ;;'
+        echo 'esac'
+    } >> "$DC/cockpit-tui"
     chmod +x "$DC/cockpit-tui"
 }
 dc_abi "${dc_va#* }"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on the scripts' hook ABI is an ok row" "1" \
    "$(dcrow "$dcout" "ok cockpit-tui")"
+is "and with no subs reconcile it is a warn reconcile row with its line and make tui (#1946)" \
+   "[ warn ] reconcile      cockpit-tui: unknown screen subs make tui builds it" \
+   "$(printf '%s\n' "$dcout" | grep -F '] reconcile')"
 dc_abi "$((${dc_va#* } + 1))"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -6771,6 +6817,7 @@ unset -f dc_abi
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP")
 is "a missing cockpit-tui: layout-save skips, and says so" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no cockpit-tui *$')"
+dcrec=$(printf '%s\n' "$dcout" | grep -cE '\] reconcile +no cockpit-tui *$')
 printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && { echo "cockpit-tui 0.8.1"; exit 0; }' \
     "[ \"\$*\" = 'layout last' ] && { echo '5m ago (manual): saved x.json'; exit 0; }" \
     "printf 'usage: cockpit-tui layout last\\n' >&2; exit 2" > "$DC/oldtui"
@@ -6780,7 +6827,11 @@ dcout=$(COCKPIT_TUI_BIN="$DC/oldtui" dc "$DCP")
 is "a cockpit-tui below TUI_MIN, with layout last: layout-save skips, and runs no verb" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
       grep -cE "\] layout-save +cockpit-tui older than $dc_min +install.sh updates it\$")"
-unset dc_min
+# The reconcile row takes the same gate, tui_gate (#1946): it skips with the same words.
+is "and reconcile skips the same way for both, and runs no verb (#1946)" "1|1" \
+   "$dcrec|$(printf '%s\n' "$dcout" |
+      grep -cE "\] reconcile +cockpit-tui older than $dc_min +install.sh updates it\$")"
+unset dc_min dcrec
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
@@ -21727,18 +21778,19 @@ is "with display-time 300 the message goes, and the bottom line draws the pane a
 fi
 
 echo "== prefix y starts claude under an account, one of the config folders (#1724, #1814) =="
-# The menu is built when the key is pressed, from `cockpit-tui accounts`: a row per account with
-# its folder and its line, a closed one too. The accounts are the config folders under HOME
-# (#1814): `.claude`, which is `main`, and each `.claude-<name>` that holds a login. A choice opens
-# a window in the pane's folder whose claude runs with CLAUDE_CONFIG_DIR set to the account's
-# folder. The home holds a quote, and the pane's folder a space and a quote, so a path that tmux or
-# sh parsed as a command would show. The claude is a stub by full path, through COCKPIT_CLAUDE,
-# and writes the dir and the folder it got. Its `auth status` prints the JSON the docs give for a
-# folder that is not logged in, authMethod none, and exits 1, as no login ran (#1815, #1862).
+# prefix y opens tm's accounts picker, drawn as it opens by `cockpit-tui accounts pick`: a row per
+# account with what is left of each window, a closed one too. The accounts are the config folders
+# under HOME (#1814): `.claude`, which is `main`, and each `.claude-<name>` that holds a login. A
+# row's digit opens a window in the pane's folder whose claude runs with CLAUDE_CONFIG_DIR set to
+# the account's folder. The home holds a quote, and the pane's folder a space and a quote, so a
+# path that tmux or sh parsed as a command would show. The claude is a stub by full path, through
+# COCKPIT_CLAUDE, and writes the dir and the folder it got. Its `auth status` prints the JSON the
+# docs give for a folder that is not logged in, authMethod none, and exits 1, as no login ran
+# (#1815, #1862). The patterns hold no bar glyph: a client that takes no UTF-8 draws each as _.
 # The server's global environment gives each login variable that outranks a folder's login a fake
 # value, and the stub lists which of them, and AKOUT, it got: AKOUT alone, as the start removes the
 # rest (#1958).
-if need_tmux "prefix y accounts menu"; then :; else
+if need_tmux "prefix y accounts picker"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
 mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/empty" \
@@ -21764,44 +21816,36 @@ for akv in ${AKVARS//|/ }; do
     "$TMUX_REAL" -L "$AK" set-environment -g "$akv" not-a-token >/dev/null 2>&1
 done
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
-if loaded_on "$AK" "prefix y opens a menu of the accounts, each with its folder and its line (#1814)"; then
-    # run-shell's `'<command>' returned 1` is one line holding the board's path, about 153
-    # columns besides it. The client draws it on the outer pane, which marks no wrap, so a client
-    # narrower than the line splits "returned 1" where no capture can join it: size it to fit, as
-    # the move menu's client is sized for #766.
-    akw=$(( ${#COCKPIT_TUI_BIN} + 180 )); [ "$akw" -ge 200 ] || akw=200
-    "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x "$akw" -y 32 -c "$akd" \
+if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814)"; then
+    "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$akd" \
         "TERM=xterm-256color exec $TMUX_REAL -L $AK attach -t t" >/dev/null 2>&1
     until_out '?*' "$TMUX_REAL" -L "$AK" list-clients -F '#{client_name}'
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*.claude-3*closed*'
+    until_cap "$AKO" o '*3     5h *'
     akm=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
     case $akm in
-        *"main  $akh/.claude    no reading"*"2     $akh/.claude-2  no reading"*"3     $akh/.claude-3  closed "*)
-            ok "prefix y opens a menu of the accounts, each with its folder and its line (#1814)" ;;
-        *) bad "prefix y opens a menu of the accounts, each with its folder and its line (#1814)" \
-               "main, 2 and 3 rows with their folders, 3 closed" "$akm" ;;
+        *"main  no reading"*"2     no reading"*"3     5h "*"   0% "*)
+            ok "prefix y opens the accounts picker, a row per account (#1814)" ;;
+        *) bad "prefix y opens the accounts picker, a row per account (#1814)" \
+               "main and 2 with no reading, then 3's 5h window at 0%" "$akm" ;;
     esac
     case $akm in
-        *"3     $akh/.claude-3  closed "*"Add account"*)
-            ok "the menu's last row is Add account (#1815)" ;;
-        *) bad "the menu's last row is Add account (#1815)" "an Add account row after 3's" "$akm" ;;
+        *"a add"*) ok "the picker's a adds an account (#1815)" ;;
+        *) bad "the picker's a adds an account (#1815)" "a add in its footer" "$akm" ;;
     esac
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
     until_file "$akd/out" '?*'
-    is "the row picked runs claude with its account's dir, in the pane's folder (#1724)" \
+    is "a row's digit runs claude with its account's dir, in the pane's folder (#1724)" \
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
     is "the claude a row starts gets no login variable from tmux's environment (#1958)" \
         "AKOUT" "$(cat "$akd/out.env" 2>&1)"
     # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts added` removes the folder, whose mark the window hands it, says so and
-    # waits for Enter. q then shuts a menu still open, and the window goes. Not Escape: the inner
-    # client waits escape-time for a key after it, and the next row's C-b would come as M-C-b, no
-    # prefix.
+    # waits for Enter.
     rm -f "$akd/out"
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*Add account*'
+    until_cap "$AKO" o '*a add*'
     "$TMUX_REAL" -L "$AKO" send-keys -t o a
     until_file "$akd/out" '?*'
     is "Add account logs claude in under the next folder, in home (#1815)" \
@@ -21815,57 +21859,91 @@ if loaded_on "$AK" "prefix y opens a menu of the accounts, each with its folder 
         *) bad "a login that did not finish leaves no folder, and says so (#1815)" \
                "the window says the login did not finish, and no .claude-4" "$akl" ;;
     esac
-    "$TMUX_REAL" -L "$AKO" send-keys -t o q
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
-    # A board without the menu exits 2, as 0.8.0's `accounts` does for any argument, and the
-    # key says the board is older than the plugin. The key reads the path when it is pressed.
-    printf '#!/bin/sh\necho "cockpit-tui: accounts takes no argument" >&2\nexit 2\n' \
-        > "$akd/oldtui"
+    # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
+    # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line
+    # of 50 than under the default 10. akw prints the escape that colours 2's share.
+    printf '%s_60_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
+        > "$akd/state/tmux-cockpit/accounts/2"
+    akw() {
+        local l
+        "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+        until_cap "$AKO" o '*2     5h *40%*'
+        l=$("$TMUX_REAL" -L "$AKO" capture-pane -p -e -t o 2>/dev/null | grep -F '40%')
+        l=${l%%40%*}
+        [ "$l" = "${l##*$'\e'}" ] || printf '%s' "${l##*$'\e'}"
+        "$TMUX_REAL" -L "$AKO" send-keys -t o q
+        until_out shut akshut
+    }
+    akshut() {                # shut once the picker's popup has closed
+        case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
+            *"start claude as"*) ;;
+            *) echo shut ;;
+        esac
+    }
+    akw0=$(akw)
+    "$TMUX_REAL" -L "$AK" set -g @cockpit_warn_5h 50 >/dev/null 2>&1
+    akw1=$(akw)
+    "$TMUX_REAL" -L "$AK" set -gu @cockpit_warn_5h >/dev/null 2>&1
+    rm -f "$akd/state/tmux-cockpit/accounts/2"
+    akn="the picker reads @cockpit_warn_5h from tmux: 40% left changes colour under 50 (#1602)"
+    if [ -n "$akw0" ] && [ -n "$akw1" ] && [ "$akw0" != "$akw1" ]; then
+        ok "$akn"
+    else
+        bad "$akn" \
+            "two escapes that differ" "under 10 [${akw0//$'\e'/ESC}] under 50 [${akw1//$'\e'/ESC}]"
+    fi
+    unset -f akw akshut
+    unset akw0 akw1 akn
+    # A board older than the picker: 0.8.3, the accounts menu's board, meets TUI_MIN, and its
+    # `accounts pick` gives the usage that names menu and exits 2. tm says on the status line that
+    # the board is older than the plugin. tm finds the binary as the key is pressed.
+    printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
+        "echo 'cockpit-tui: accounts: usage: cockpit-tui accounts [menu %N <client> | start <name> \
+%N | add %N | added <dir> [<dev>:<ino>]]' >&2" 'exit 2' > "$akd/oldtui"
     chmod +x "$akd/oldtui"
-    "$TMUX_REAL" -L "$AK" set-option -g @cockpit_tui_cmd "'$akd/oldtui'" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$akd/oldtui" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*older than the plugin*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
-        *"tmux-cockpit: cockpit-tui is older than the plugin"*)
-            ok "on a board without the menu prefix y says the board is older (#1724)" ;;
-        *) bad "on a board without the menu prefix y says the board is older (#1724)" \
-               "tmux-cockpit: cockpit-tui is older than the plugin ..." \
+        *"cockpit-tui is older than the plugin"*)
+            ok "on a board without the picker prefix y says the board is older (#1724)" ;;
+        *) bad "on a board without the picker prefix y says the board is older (#1724)" \
+               "cockpit-tui is older than the plugin ..." \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
-    # A home with no account reaches the user: the reason and the exit 1, which run-shell shows.
-    # q first leaves the view the stale run left.
-    "$TMUX_REAL" -L "$AKO" send-keys -t o q
-    "$TMUX_REAL" -L "$AK" set-option -g @cockpit_tui_cmd "'$COCKPIT_TUI_BIN'" \; \
+    # A home with no account reaches the user: the picker's reason, which the popup keeps until a
+    # key, and q closes it.
+    "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_TUI_BIN \; \
         set-environment -g HOME "$akd/empty" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*no account*returned 1*'
+    until_cap "$AKO" o '*no account*any key*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
-        *"no account: no ~/.claude folder"*"returned 1"*)
+        *"no account: no ~/.claude folder"*"[any key]"*)
             ok "with no account prefix y says why (#1814)" ;;
         *) bad "with no account prefix y says why (#1814)" \
-               "no account: no ~/.claude folder ... returned 1" \
+               "no account: no ~/.claude folder ... [any key]" \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
-    # A row whose start fails says why: 2's login goes while the menu is open, so the picked
-    # row's `accounts start 2` finds no such account, and run-shell shows that reason with its
-    # exit 1.
+    # A row whose start fails says why: 2's login goes while the picker is open, so tm's
+    # `accounts start 2` finds no such account, and the popup keeps that reason until a key.
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
     "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
-    until_cap "$AKO" o '*.claude-3*closed*'
+    until_cap "$AKO" o '*3     5h *'
     rm -f "$akh/.claude-2/.credentials.json"
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
-    until_cap "$AKO" o '*not an account*returned 1*'
+    until_cap "$AKO" o '*not an account*any key*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
-        *'"2" is not an account'*"returned 1"*)
+        *'"2" is not an account'*"[any key]"*)
             ok "a picked row whose start fails says why (#1724)" ;;
         *) bad "a picked row whose start fails says why (#1724)" \
-               '"2" is not an account ... returned 1' \
+               '"2" is not an account ... [any key]' \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
 fi
 "$TMUX_REAL" -L "$AKO" kill-server >/dev/null 2>&1
-# The key is bound whatever the accounts are, as the menu shows them when it opens (#1814): here
+# The key is bound whatever the accounts are, as the picker shows them when it opens (#1814): here
 # a home whose one account is main. It carries its note, and a reload that turns it off gives it
 # back.
 akg() { "$TMUX_REAL" -L "$AK" list-keys -T prefix -F '#{key_note}' y 2>/dev/null; }
@@ -21875,13 +21953,13 @@ fresh_server -L "$AK" -f /dev/null -- -d -s t -c "$akd"
 if loaded_on "$AK" "with one account, main, prefix y is bound, its note cockpit: start (#1814)"; then
     is "with one account, main, prefix y is bound, its note cockpit: start (#1814)" \
         "cockpit: start" "$(akg)"
-    # The menu's command is in one place, the cockpit table's y, which prefix y presses.
+    # The picker's command is in one place, the cockpit table's y, which prefix y presses.
     case "$("$TMUX_REAL" -L "$AK" list-keys -T prefix y 2>/dev/null)|$(
           "$TMUX_REAL" -L "$AK" list-keys -T cockpit y 2>/dev/null)" in
-        *"switch-client -T cockpit "*"send-keys -K y|"*" accounts menu "*)
-            ok "prefix y presses y in the cockpit table, which holds the menu (#1814)" ;;
-        *) bad "prefix y presses y in the cockpit table, which holds the menu (#1814)" \
-               "switch-client -T cockpit, send-keys -K y; accounts menu on the cockpit table's y" \
+        *"switch-client -T cockpit "*"send-keys -K y|"*"/scripts/tm"*" --popup "*" --accounts"*)
+            ok "prefix y presses y in the cockpit table, which holds the picker (#1814)" ;;
+        *) bad "prefix y presses y in the cockpit table, which holds the picker (#1814)" \
+               "switch-client -T cockpit, send-keys -K y; tm --popup ... --accounts on the cockpit table's y" \
                "$("$TMUX_REAL" -L "$AK" list-keys -T prefix y; "$TMUX_REAL" -L "$AK" list-keys \
                    -T cockpit y)" ;;
     esac
@@ -21897,13 +21975,13 @@ echo "== tmux-yank after cockpit takes prefix y; the line after tpm's gives it b
 # tmux keeps a key's last binding. tpm loads each plugin at its run line, which in
 # examples/full.tmux.conf comes after cockpit's own run-shell line, so the tmux-yank it loads
 # binds prefix y over cockpit's. The example's last line, after tpm's, presses y in cockpit's
-# table, which holds the menu. The config here is the example itself, under a HOME whose plugin
+# table, which holds the picker. The config here is the example itself, under a HOME whose plugin
 # folder holds this tree as cockpit, a stand-in tpm that runs tmux-yank's *.tmux as tpm does, and
 # a stand-in tmux-yank whose prefix y says zzyank. The line holds after the load, after a
 # source-file and after prefix R, each of which runs the whole config. A copy without the line is
 # the control: there prefix y is the stand-in's, and the menu's Accounts… row still opens the
-# accounts menu. Each press finds a folder the last one did not, so a menu left open by one press
-# cannot pass for the next.
+# accounts picker. Each press finds an account the last one did not, so a picker left open by one
+# press cannot pass for the next.
 if need_tmux "tmux-yank and prefix y"; then :; else
 YK="cockpit-yk-$$"; YN="cockpit-yn-$$"; YKO="cockpit-yko-$$"; SOCKS="$SOCKS $YK $YN $YKO"
 ykd=$(cd -P "$(mktmpd)" && pwd); yh="$ykd/h"; ykp="$yh/.tmux/plugins"
@@ -21935,27 +22013,27 @@ then
     "$TMUX_REAL" -L "$YKO" send-keys -t n C-Space a
     until_cap "$YKO" n '*Kill session*'
     "$TMUX_REAL" -L "$YKO" send-keys -t n y
-    until_cap "$YKO" n '*main  */.claude  *'
+    until_cap "$YKO" n '*main  no reading*'
     case $(ykc n) in
-        *"main  $yh/.claude  "*)
-            ok "and the menu's Accounts… row still opens the accounts menu (#1814)" ;;
-        *) bad "and the menu's Accounts… row still opens the accounts menu (#1814)" \
-               "main  $yh/.claude  no reading" "$(ykc n)" ;;
+        *"main  no reading"*)
+            ok "and the menu's Accounts… row still opens the accounts picker (#1814)" ;;
+        *) bad "and the menu's Accounts… row still opens the accounts picker (#1814)" \
+               "main  no reading" "$(ykc n)" ;;
     esac
 fi
 HOME="$yh" fresh_server -L "$YK" -f "$DIR/examples/full.tmux.conf" -- -d -s t -x 120 -y 30 \
     -c "$ykd/wd" 'exec sleep 300'
-if loaded_on "$YK" "with that line, prefix y opens the accounts menu after the load (#1814)"; then
+if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the load (#1814)"; then
     "$TMUX_REAL" -L "$YKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$ykd/wd" \
         "TERM=xterm-256color exec $TMUX_REAL -L $YK attach -t t" >/dev/null 2>&1
     until_out '?*' "$TMUX_REAL" -L "$YK" list-clients -F '#{client_name}'
     "$TMUX_REAL" -L "$YKO" send-keys -t o C-Space y
-    until_cap "$YKO" o '*main  */.claude  *'
+    until_cap "$YKO" o '*main  no reading*'
     case $(ykc o) in
-        *"main  $yh/.claude  "*)
-            ok "with that line, prefix y opens the accounts menu after the load (#1814)" ;;
-        *) bad "with that line, prefix y opens the accounts menu after the load (#1814)" \
-               "main  $yh/.claude  no reading" "$(ykc o)" ;;
+        *"main  no reading"*)
+            ok "with that line, prefix y opens the accounts picker after the load (#1814)" ;;
+        *) bad "with that line, prefix y opens the accounts picker after the load (#1814)" \
+               "main  no reading" "$(ykc o)" ;;
     esac
     # A source-file of the config runs cockpit, tpm and the line again. The marker cockpit.tmux
     # binds, gone before it, shows that it ran.
@@ -21965,12 +22043,12 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts menu after the l
     ( cd "$ykd/wd" && exec "$TMUX_REAL" -L "$YK" source-file "$DIR/examples/full.tmux.conf" ) \
         >/dev/null 2>&1
     "$TMUX_REAL" -L "$YKO" send-keys -t o C-Space y
-    until_cap "$YKO" o '*/.claude-2  *'
+    until_cap "$YKO" o '*2     no reading*'
     loaded_on "$YK" "and after a source-file of the config (#1814)" &&
         case $(ykc o) in
-            *"$yh/.claude-2  "*) ok "and after a source-file of the config (#1814)" ;;
+            *"2     no reading"*) ok "and after a source-file of the config (#1814)" ;;
             *) bad "and after a source-file of the config (#1814)" \
-                   "a row for $yh/.claude-2" "$(ykc o)" ;;
+                   "a row for 2" "$(ykc o)" ;;
         esac
     # prefix R sources it from the key. The marker is back once cockpit.tmux ran again, and the
     # rest, tpm and the line, runs before the next press: the binding's source-file holds the
@@ -21983,12 +22061,12 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts menu after the l
     until_out '*@cockpit_click_line*' "$TMUX_REAL" -L "$YK" -f /dev/null list-keys -T root \
         C-MouseDown3Pane
     "$TMUX_REAL" -L "$YKO" send-keys -t o C-Space y
-    until_cap "$YKO" o '*/.claude-3  *'
+    until_cap "$YKO" o '*3     no reading*'
     loaded_on "$YK" "and after cockpit's reload key, prefix R (#1814)" &&
         case $(ykc o) in
-            *"$yh/.claude-3  "*) ok "and after cockpit's reload key, prefix R (#1814)" ;;
+            *"3     no reading"*) ok "and after cockpit's reload key, prefix R (#1814)" ;;
             *) bad "and after cockpit's reload key, prefix R (#1814)" \
-                   "a row for $yh/.claude-3" "$(ykc o)" ;;
+                   "a row for 3" "$(ykc o)" ;;
         esac
 fi
 for s in "$YKO" "$YK" "$YN"; do "$TMUX_REAL" -L "$s" kill-server >/dev/null 2>&1; done
@@ -26228,7 +26306,7 @@ esac
 exit 0
 STUB
 chmod +x "$TP/tmux"
-tpsize() {                    # tpsize <answer> <cols> <rows> [--needs|--layouts] -- "-w W -h H"
+tpsize() {  # tpsize <answer> <cols> <rows> [--needs|--layouts|--accounts] -- "-w W -h H"
     local x=$1; shift
     : > "$TP/log"
     env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '%s' "$x" | tr '|' '\037')" \
@@ -26296,6 +26374,25 @@ case "$(cat "$TP/log")" in
     *) bad "and under 14 lines a window named layouts" "WINDOW -t \$3: -n layouts $tpenv '.../tm' '-r'" \
             "$(cat "$TP/log")" ;;
 esac
+# The accounts picker (#1814) holds a few accounts: its popup takes the 14-line floor however many
+# sessions there are, and runs tm --accounts under its own title.
+is "--accounts takes the 14-line floor, whatever the sessions" "-w 140 -h 14" \
+    "$(tpsize '20|0||||' 200 50 --accounts)"
+tpsize '20|0||||' 200 50 --accounts >/dev/null
+case "$(cat "$TP/log")" in
+    "-c /dev/pts/9 -t \$3 -w 140 -h 14 -T  accounts  $tpenv -E COCKPIT_POPUP=1 '"*"/tm' '--accounts'")
+        ok "--accounts opens tm --accounts in the popup, titled accounts" ;;
+    *) bad "--accounts opens tm --accounts in the popup, titled accounts" \
+           "-c /dev/pts/9 -t \$3 -w 140 -h 14 -T  accounts  $tpenv -E ... '.../tm' '--accounts'" \
+           "$(cat "$TP/log")" ;;
+esac
+tpsize '7|3||||' 200 12 --accounts >/dev/null
+case "$(cat "$TP/log")" in
+    "WINDOW -t \$3: -n accounts $tpenv '"*"/tm' '--accounts'")
+        ok "and under 14 lines a window named accounts" ;;
+    *) bad "and under 14 lines a window named accounts" \
+           "WINDOW -t \$3: -n accounts $tpenv '.../tm' '--accounts'" "$(cat "$TP/log")" ;;
+esac
 is "any other mode opens nothing" "" "$(tpsize '7|3||||' 200 50 --layout)"
 unset tpenv
 # #1189: default-shell runs both commands, and dash, /bin/sh on Debian, has no $'...', which
@@ -26324,6 +26421,33 @@ fi
 env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '7\0373\037\037\037')" \
     "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 'x;y' >/dev/null 2>&1
 is "a pane that is not a pane id opens no popup" "" "$(cat "$TP/log")"
+
+echo "== tm --accounts: it takes no argument, and a board older than the picker is stale (#1724) =="
+# tm runs `cockpit-tui accounts pick` as prefix y's popup opens. The accounts menu's board, 0.8.3,
+# meets TUI_MIN, and its `accounts pick` exits 2 with a usage that names no pick, so tm says, with
+# its exit 1, that the board is older than the plugin. A board below TUI_MIN runs no verb: the tm
+# block's rows refuse it, --accounts among them (#1899). A fake tmux answers tm's reads with
+# nothing.
+TAS=$(mktmpd)
+printf '#!/bin/sh\nexit 0\n' > "$TAS/tmux"
+printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
+    "echo 'cockpit-tui: accounts: usage: cockpit-tui accounts [menu %N <client> | start <name> \
+%N | add %N | added <dir> [<dev>:<ino>]]' >&2" 'exit 2' > "$TAS/oldmenu"
+chmod +x "$TAS/tmux" "$TAS/oldmenu"
+tasout=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/oldmenu" TM_PANE=%7 \
+    "$DIR/scripts/tm" --accounts </dev/null 2>&1); tasrc=$?
+case "rc=$tasrc ${tasout##*$'\n'}" in
+    "rc=1 ✕ cockpit-tui is older than the plugin"*)
+        ok "tm --accounts calls the accounts menu's board stale: its usage names no pick" ;;
+    *) bad "tm --accounts calls the accounts menu's board stale: its usage names no pick" \
+           "rc=1 ✕ cockpit-tui is older than the plugin ..." "rc=$tasrc $tasout" ;;
+esac
+# An argument is refused before any board runs: the stand-in here would say it is stale.
+tasout=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/oldmenu" TM_PANE=%7 \
+    "$DIR/scripts/tm" --accounts x </dev/null 2>&1); tasrc=$?
+is "tm --accounts takes no argument" "rc=1 cockpit: tm --accounts takes no argument" \
+    "rc=$tasrc $tasout"
+unset tasout tasrc
 
 echo "== tm sessions picker: prefix+s popup switches the client, and kill leaves it open (#245) =="
 # The real path: tm --popup opens the picker in a popup of a real client. The
@@ -31116,6 +31240,55 @@ is "and the row counts it among the two sessions, with its bail's word" "1" \
 rm -rf "$TSD/state"; (umask 077; mkdir -p "${TSLOG%/*}"); printf '1\tbail\tnested\n' > "$TSLOG"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "--check: a bail with a newer set after it is an ok reconcile row" "ok" "$(tsdoc | tsmark)"
+# #1946: the row reads subs/ through cockpit-tui's `subs reconcile`, which holds the folder to the
+# store's private-folder rule. A subs/ open to others, or a link, is a warn row with the store's
+# line, and no log in it is read. A board without the verb (0.8.3 exits 2) warns with its first
+# line and the way out. Any other exit, or a line whose level the doctor does not know, is a fail
+# row that quotes it. The skip row names the folder the verb read.
+tsline() { grep -F '] reconcile'; }
+TSSUBS=${TSLOG%/*}
+TSWIDE="$TSSUBS is not a private folder: it has mode 755: chmod 700 it"
+TSLINK="$TSSUBS is not a private folder: it is a symbolic link: remove it or pick another path"
+rm -rf "$TSD/state"; mkdir -p "$TSSUBS"; chmod 755 "$TSSUBS"; printf '1\tbail\tnested\n' > "$TSLOG"
+TSOUT=$(tsdoc)
+is "--check: a subs/ open to others warns with the store's line and reads no log in it (#1946)" \
+    "warn 1 0" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF "$TSWIDE") $(printf '%s\n' "$TSOUT" | tsline | grep -c 'of 1 session')"
+rm -rf "$TSD/state" "$TSD/held"; (umask 077; mkdir -p "${TSSUBS%/*}" "$TSD/held")
+ln -s "$TSD/held" "$TSSUBS"; printf '1\tbail\tnested\n' > "$TSD/held/$TSS.log"
+TSOUT=$(tsdoc)
+is "--check: a linked subs/ warns with the store's line and reads no log through it" \
+    "warn 1 0" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF "$TSLINK") $(printf '%s\n' "$TSOUT" | tsline | grep -c 'of 1 session')"
+rm -rf "$TSD/state" "$TSD/held"
+is "--check: no session logs is a skip reconcile row that names the folder it read" "skip 1" \
+    "$(tsdoc | tsmark) $(tsdoc | tsline | grep -cF "read $TSSUBS;")"
+# Stand-ins at TUI_MIN, one answer each to `subs reconcile`, over a log the old loop warned on.
+(umask 077; mkdir -p "$TSSUBS"); printf '1\tbail\tnested\n' > "$TSLOG"
+TSMIN=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+mkdir -p "$TSD/stub"
+tsstub() {                    # <name> <its subs arm>: a cockpit-tui stand-in at TUI_MIN
+    printf '%s\n' '#!/bin/sh' 'case $1 in' "--version) echo 'cockpit-tui $TSMIN' ;;" \
+        "subs) $2 ;;" '*) echo "cockpit-tui: unknown screen $1" >&2; echo "usage-of-$1" >&2; exit 2 ;;' \
+        'esac' > "$TSD/stub/$1"
+    chmod +x "$TSD/stub/$1"
+}
+tsstub old 'echo "cockpit-tui: unknown screen subs" >&2; echo usage-of-subs >&2; exit 2'
+tsstub odd 'echo maybe; exit 0'
+tsstub crash 'echo "thread main panicked at src/main.rs:1:1" >&2; exit 101'
+TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/old")
+is "--check: a board without subs reconcile warns with its first line and make tui" "warn 1 0" \
+    "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -F 'cockpit-tui: unknown screen subs' | grep -cF 'make tui builds it') $(
+        printf '%s\n' "$TSOUT" | grep -c 'usage-of-subs')"
+TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/odd")
+is "--check: a line whose level the doctor does not know is a fail reconcile row that quotes it" \
+    "fail 1" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF 'printed: maybe')"
+TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/crash")
+is "--check: any other exit is a fail reconcile row with its code and first line" "fail 1" \
+    "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -F 'exited 101' | grep -cF 'panicked')"
 # Claude Code's env scrub takes XDG_STATE_HOME from its hooks, which take the tmux server's
 # (#1622): the check reads there when this shell sets the scrub, and with it off its own.
 if need_tmux "the doctor under the scrub"; then :; else

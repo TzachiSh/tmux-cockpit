@@ -515,13 +515,18 @@ fn allowance(v: &str) -> Option<Allowance> {
     if v.is_empty() {
         return None;
     }
-    // unread or refused, the window has no line
+    Allowance::parse(v, sessions::now(), warn_lines())
+}
+
+/// #1602: the warning lines, each read at the first call and at each later one until tmux
+/// answers (#1709). Unread or refused, a window has no line. The board's fetch and the accounts
+/// picker hold a reading against them.
+pub(crate) fn warn_lines() -> Lines {
     let line = |l: Option<&Option<u8>>| l.copied().flatten();
-    let lines = Lines {
+    Lines {
         five: WARN_5H.with(|o| o.with_value(line)),
         week: WARN_7D.with(|o| o.with_value(line)),
-    };
-    Allowance::parse(v, sessions::now(), lines)
+    }
 }
 
 /// Skips the three ages and the whole allowance (#1600), whose countdown and age change every
@@ -636,15 +641,17 @@ pub fn hash_rows(ps: &[Pane], extra: &str) -> u64 {
 /// The last `cap` bytes as whole rows, decoded lossily: the window can open
 /// mid-codepoint. Every line returned is a complete record. The board's own
 /// transcript reads the delta instead (`fold::windowed`), which must equal this.
+/// A seek or read error is no rows: [`read_tail`] gives it.
 fn tail(f: &mut File, len: u64, cap: u64) -> Vec<String> {
+    read_tail(f, len, cap).unwrap_or_default()
+}
+
+/// [`tail`] with its seek or read error, for a reader that says so: the doctor's (#1946).
+fn read_tail(f: &mut File, len: u64, cap: u64) -> std::io::Result<Vec<String>> {
     let off = len.saturating_sub(cap);
-    if f.seek(SeekFrom::Start(off.saturating_sub(1))).is_err() {
-        return vec![];
-    }
+    f.seek(SeekFrom::Start(off.saturating_sub(1)))?;
     let mut buf = Vec::new();
-    if f.read_to_end(&mut buf).is_err() {
-        return vec![];
-    }
+    f.read_to_end(&mut buf)?;
     let mut on_boundary = true;
     if off > 0 && !buf.is_empty() {
         on_boundary = buf.remove(0) == b'\n';
@@ -654,7 +661,7 @@ fn tail(f: &mut File, len: u64, cap: u64) -> Vec<String> {
     if !on_boundary && !lines.is_empty() {
         lines.remove(0);
     }
-    lines
+    Ok(lines)
 }
 
 /// The one place doing/said/asked are built, so the one place to clean them, by
@@ -1545,8 +1552,8 @@ pub struct AgentFacts {
 }
 
 /// The folder a pane works in: [`workdir_agent`]'s for an agent's pane, else `cwd`, the pane's
-/// `pane_current_path`, through the same rule. The panel's capture and the accounts menu's
-/// window (#1724) both take it so.
+/// `pane_current_path`, through the same rule. The panel's capture and the window `accounts
+/// start` opens (#1724) both take it so.
 pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
     let (work, agent) = workdir_agent(pane).unzip();
     let work = work.unwrap_or_else(|| {
@@ -1831,7 +1838,7 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
 
 /// #1603: one pane's account by its id, by [`account_of`] off [`one_row`]'s read, for the hook
 /// that keeps each account's newest reading. One account is named too, unlike on a tile: the
-/// accounts menu shows its reading (#1814). `None` for a pane that is not there or not an
+/// accounts picker shows its reading (#1814). `None` for a pane that is not there or not an
 /// agent's, or one the rule names no account for.
 pub fn account_at(pane: &str) -> Option<String> {
     let (_, f) = one_row(pane)?;

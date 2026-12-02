@@ -1,0 +1,332 @@
+//! `cockpit-tui accounts pick`, the accounts picker: the view alone, with no tmux, tty, clock or
+//! state folder. The accounts and their readings are handed to it, as `fleet`'s `accounts pick` does
+//! from the state folder, and the warning lines as `data::warn_lines` reads them. Every email,
+//! name and figure here is made up.
+//!
+//! COCKPIT_BLESS=1 cargo test  rewrites the goldens.
+use cockpit_tui::data::Lines;
+use cockpit_tui::fleet::accounts_pick::{Account, Fit, Step, View, bar_cells, draw, fit};
+use cockpit_tui::theme::{Glyphs, Theme};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Line;
+
+const NOW: u64 = 1_795_965_000;
+/// The popup scripts/tm opens on a client 100 columns wide, inside its border: 90 by 14.
+const BIG: Rect = Rect::new(0, 0, 88, 12);
+/// The lines `@cockpit_warn_5h` and `@cockpit_warn_7d` take when unset.
+const LINES: Lines = Lines {
+    five: Some(10),
+    week: Some(3),
+};
+
+fn golden(name: &str, got: &str) {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden");
+    let path = format!("{dir}/{name}.txt");
+    if std::env::var("COCKPIT_BLESS").as_deref() == Ok("1") {
+        std::fs::write(&path, got).unwrap();
+        return;
+    }
+    let want = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing golden {path}; run COCKPIT_BLESS=1 cargo test"));
+    assert_eq!(want, got, "\n{name} changed:\n--- want ---\n{want}\n--- got ---\n{got}");
+}
+
+fn account(name: &str, reading: Option<String>) -> Account {
+    Account {
+        name: name.into(),
+        reading: Ok(reading),
+    }
+}
+
+/// Four accounts. `main` has 9% of its 5-hour window left, under its line, and 47% of its week.
+/// `2` has no 5-hour window and 88% of its week. `work`'s 5-hour window is full: it is closed
+/// for 41 minutes, and 19% of its week is left. `backup` has no reading.
+fn fixture() -> Vec<Account> {
+    vec![
+        account(
+            "main",
+            Some(format!("{}_91_{}_53_{}", NOW - 60, NOW + 4320, NOW + 3 * 86400 + 5000)),
+        ),
+        account("2", Some(format!("{}_-_-_12_{}", NOW - 60, NOW + 4 * 86400 + 100))),
+        account(
+            "work",
+            Some(format!("{}_100_{}_81_{}", NOW - 60, NOW + 2400, NOW + 2 * 86400 + 600)),
+        ),
+        account("backup", None),
+    ]
+}
+
+fn view_of(accounts: Vec<Account>) -> View {
+    View::new(accounts, NOW, LINES, Glyphs::unicode())
+}
+
+fn view() -> View {
+    view_of(fixture())
+}
+
+fn one(reading: &str) -> View {
+    view_of(vec![account("main", Some(reading.into()))])
+}
+
+fn draw_with(v: &mut View, w: u16, h: u16, th: &Theme) -> Terminal<TestBackend> {
+    let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+    t.draw(|f| draw(f, f.area(), v, th)).unwrap();
+    t
+}
+
+fn draw_at(v: &mut View, w: u16, h: u16) -> String {
+    draw_with(v, w, h, &Theme::fixed()).backend().to_string()
+}
+
+fn text(l: &Line) -> String {
+    l.spans.iter().map(|s| s.content.as_ref()).collect()
+}
+
+/// The style of the span that reads `s` in `l`.
+fn style_of(l: &Line, s: &str) -> Style {
+    l.spans
+        .iter()
+        .find(|x| x.content == s)
+        .unwrap_or_else(|| panic!("no span {s:?} in {:?}", text(l)))
+        .style
+}
+
+fn k(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+#[test]
+fn the_picker_at_100_columns() {
+    golden("accounts-100", &draw_at(&mut view(), 88, 12));
+}
+
+/// At 60 columns the popup is the client's width, and the bars take 5 cells.
+#[test]
+fn the_picker_at_60_columns_shrinks_the_bars() {
+    golden("accounts-60", &draw_at(&mut view(), 58, 12));
+}
+
+#[test]
+fn f1_shows_the_keys() {
+    let mut v = view();
+    assert_eq!(v.key(k(KeyCode::F(1)), Rect::new(0, 0, 88, 20)), Step::Continue);
+    golden("accounts-help", &draw_at(&mut v, 88, 20));
+}
+
+#[test]
+fn the_layout_steps_down_as_the_row_narrows() {
+    assert_eq!(fit(86, 6), Fit { bar: 10, resets: true });
+    assert_eq!(fit(61, 6), Fit { bar: 10, resets: true });
+    assert_eq!(
+        fit(60, 6),
+        Fit { bar: 5, resets: true },
+        "the header's last resets takes a cell more"
+    );
+    assert_eq!(fit(56, 6), Fit { bar: 5, resets: true });
+    assert_eq!(fit(40, 6), Fit { bar: 0, resets: true });
+    assert_eq!(fit(30, 6), Fit { bar: 0, resets: false });
+    assert_eq!(fit(0, 6), Fit { bar: 0, resets: false }, "the floor");
+}
+
+/// pick.rs cuts a header wider than a row with an ellipsis, and the last `resets` runs a cell past
+/// its window.
+#[test]
+fn the_header_fits_every_width_a_row_has() {
+    let v = view();
+    for w in 26..=200 {
+        let h = v.header(w);
+        assert!(h.chars().count() <= w, "at {w}: {h:?}");
+    }
+}
+
+/// pick.rs draws no list narrower than its floor, 28 columns, where a row has 26 cells.
+#[test]
+fn every_row_fits_its_width() {
+    let (v, th) = (view(), Theme::fixed());
+    for w in 26..=200 {
+        for i in 0..4 {
+            for sel in [false, true] {
+                let l = v.line(i, sel, w, &th);
+                assert!(l.width() <= w, "row {i} at {w}: {} cells: {:?}", l.width(), text(&l));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bar_is_the_share_left_in_whole_and_half_cells() {
+    assert_eq!(bar_cells(62, 10), (6, false));
+    assert_eq!(bar_cells(65, 10), (6, true));
+    assert_eq!(bar_cells(9, 10), (0, true));
+    assert_eq!(bar_cells(0, 10), (0, false));
+    assert_eq!(bar_cells(100, 10), (10, false));
+    assert_eq!(bar_cells(47, 5), (2, false));
+}
+
+/// The figure and the bar are what is left, as on the board's tile, where `5h 9%` is 9% left.
+#[test]
+fn a_row_shows_what_is_left_of_each_window_and_when_it_resets() {
+    let row = text(&view().line(0, false, 86, &Theme::fixed()));
+    assert_eq!(row, "  main    5h ╸─────────   9% 1h12m  7d ━━━━╸─────  47% 3d   ");
+}
+
+/// On a client that takes no UTF-8 the bar is ASCII: `=` a whole cell, `-` a half and `.` the track.
+#[test]
+fn an_ascii_bar_is_whole_half_and_track_cells() {
+    let v = View::new(fixture(), NOW, LINES, Glyphs::ascii());
+    let row = text(&v.line(0, false, 86, &Theme::fixed()));
+    assert_eq!(row, "  main    5h -.........   9% 1h12m  7d ====-.....  47% 3d   ");
+}
+
+#[test]
+fn a_window_takes_done_above_its_line_and_error_at_or_under_it() {
+    let th = Theme::fixed();
+    let r = |u5: u8, u7: u8| format!("{}_{u5}_{}_{u7}_{}", NOW - 60, NOW + 3600, NOW + 86400);
+    let at = one(&r(90, 97));
+    let l = at.line(0, false, 86, &th);
+    assert_eq!(style_of(&l, " 10%").fg, Some(th.error), "10% left at the 5h line of 10");
+    assert_eq!(style_of(&l, "  3%").fg, Some(th.error), "3% left at the 7d line of 3");
+    let over = one(&r(89, 96));
+    let l = over.line(0, false, 86, &th);
+    assert_eq!(style_of(&l, " 11%").fg, Some(th.done));
+    assert_eq!(style_of(&l, "  4%").fg, Some(th.done));
+}
+
+#[test]
+fn the_full_window_of_a_closed_account_takes_needs_and_its_other_window_its_own() {
+    let (v, th) = (view(), Theme::fixed());
+    let l = v.line(2, false, 86, &th);
+    assert_eq!(style_of(&l, "  0%").fg, Some(th.needs));
+    assert_eq!(style_of(&l, " 19%").fg, Some(th.done));
+    let l = v.line(0, false, 86, &th);
+    assert_eq!(style_of(&l, "  9%").fg, Some(th.error), "under its line, but not closed");
+}
+
+/// In the minute past its reset a closed account has no window open: it says how long it stays
+/// closed, in the needs colour.
+#[test]
+fn an_account_in_its_grace_says_closed() {
+    let th = Theme::fixed();
+    let v = one(&format!("{}_100_{}_-_-", NOW - 600, NOW - 30));
+    let l = v.line(0, false, 86, &th);
+    assert_eq!(style_of(&l, "closed 30s").fg, Some(th.needs));
+}
+
+#[test]
+fn an_account_with_no_reading_says_so() {
+    let (v, th) = (view(), Theme::fixed());
+    let l = v.line(3, false, 86, &th);
+    assert_eq!(text(&l), "  backup  no reading");
+    assert_eq!(style_of(&l, "no reading").fg, Some(th.meta));
+}
+
+#[test]
+fn a_reading_five_minutes_old_draws_dim() {
+    let th = Theme::fixed();
+    for (age, dim) in [(300, true), (299, false)] {
+        let v = one(&format!("{}_40_{}_12_{}", NOW - age, NOW + 3600, NOW + 86400));
+        let l = v.line(0, false, 86, &th);
+        for s in [" 60%", "━━━━━━", " 1h00m"] {
+            assert_eq!(style_of(&l, s).add_modifier.contains(Modifier::DIM), dim, "{s:?} at {age} s");
+        }
+    }
+}
+
+#[test]
+fn no_color_draws_no_colour() {
+    let mut v = view();
+    let t = draw_with(&mut v, 88, 12, &Theme::fixed());
+    assert!(
+        t.backend().buffer().content.iter().any(|c| c.fg == Theme::fixed().done),
+        "the fixed theme colours a bar"
+    );
+    let t = draw_with(&mut v, 88, 12, &Theme::no_color());
+    assert!(
+        t.backend()
+            .buffer()
+            .content
+            .iter()
+            .all(|c| c.fg == Color::Reset && c.bg == Color::Reset)
+    );
+}
+
+/// A long name is cut with an ellipsis, so the rest of the row keeps its place.
+#[test]
+fn a_long_name_is_cut() {
+    let v = view_of(vec![account("a-very-long-account", None), account("2", None)]);
+    let th = Theme::fixed();
+    assert_eq!(text(&v.line(0, false, 86, &th)), "  a-very-long…  no reading");
+    assert_eq!(text(&v.line(1, false, 86, &th)), "  2             no reading");
+}
+
+/// The weekly window says it runs ahead of its pace when the row has room.
+#[test]
+fn a_week_ahead_of_its_pace_says_so() {
+    let th = Theme::fixed();
+    // half the week gone and 80% used: 30 points ahead
+    let v = one(&format!("{}_-_-_80_{}", NOW - 60, NOW + 302_400));
+    assert!(
+        text(&v.line(0, false, 86, &th)).ends_with(" ahead"),
+        "{:?}",
+        text(&v.line(0, false, 86, &th))
+    );
+    assert!(!text(&v.line(0, false, 50, &th)).contains("ahead"), "no room at 50");
+}
+
+#[test]
+fn the_header_names_each_column_over_it() {
+    let v = view();
+    assert_eq!(v.header(86), "         5h left            resets  7d left            resets");
+    assert_eq!(v.header(56), "         5h left       resets  7d left       resets");
+}
+
+#[test]
+fn a_digit_starts_that_rows_account_and_a_adds_one() {
+    let mut v = view();
+    assert_eq!(v.key(k(KeyCode::Char('1')), BIG), Step::Start("main".into()));
+    assert_eq!(v.key(k(KeyCode::Char('3')), BIG), Step::Start("work".into()));
+    assert_eq!(v.key(k(KeyCode::Char('5')), BIG), Step::Continue, "no fifth account");
+    assert_eq!(v.key(k(KeyCode::Char('a')), BIG), Step::Add);
+}
+
+#[test]
+fn enter_starts_the_selected_and_j_k_and_the_arrows_move() {
+    let mut v = view();
+    assert_eq!(v.key(k(KeyCode::Enter), BIG), Step::Start("main".into()));
+    v.key(k(KeyCode::Down), BIG);
+    v.key(k(KeyCode::Char('j')), BIG);
+    assert_eq!(v.key(k(KeyCode::Enter), BIG), Step::Start("work".into()));
+    v.key(k(KeyCode::Char('k')), BIG);
+    assert_eq!(v.key(k(KeyCode::Enter), BIG), Step::Start("2".into()));
+    v.key(k(KeyCode::Up), BIG);
+    assert_eq!(v.key(k(KeyCode::Enter), BIG), Step::Start("main".into()));
+}
+
+#[test]
+fn q_esc_and_ctrl_c_cancel_and_other_letters_do_nothing() {
+    let mut v = view();
+    v.key(k(KeyCode::Down), BIG);
+    assert_eq!(v.key(k(KeyCode::Char('x')), BIG), Step::Continue);
+    assert_eq!(v.pick.sel, 1, "a letter moves nothing");
+    assert_eq!(v.key(k(KeyCode::Char('q')), BIG), Step::Cancel);
+    assert_eq!(v.key(k(KeyCode::Esc), BIG), Step::Cancel);
+    assert_eq!(v.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL), BIG), Step::Cancel);
+}
+
+#[test]
+fn a_click_selects_and_a_second_click_on_it_starts_it() {
+    let mut v = view();
+    // the prompt, then the header: the list starts on the third row
+    let click = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 4,
+        row: 3,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(v.mouse(click, BIG), Step::Continue);
+    assert_eq!(v.pick.sel, 1);
+    assert_eq!(v.mouse(click, BIG), Step::Start("2".into()));
+}
