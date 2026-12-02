@@ -1068,14 +1068,29 @@ fn a_detached_head_skips_ci_with_one_note() {
     assert_eq!((got.notes, r.starts()), (vec![Note::NoBranch], 2));
 }
 
-// ---- review fixes: the store is mode 700, made or found ----
+// ---- #1712: the store is a private folder, made or refused ----
 
+/// #1712: mark_seen holds its folder to `store::own_leaf`: one it finds open to others, or a
+/// link, is refused with why and what to do, not tightened, and nothing is written.
 #[test]
-fn mark_seen_tightens_an_existing_store_to_700() {
-    let r = Rig::new("tighten");
+fn mark_seen_refuses_a_store_that_is_a_link_or_open_to_others() {
+    let r = Rig::new("loose");
+    let (key, head) = ("0123456789abcdef", "ab".repeat(20));
+    let fix = "chmod 700 it if it is your own folder, else remove it";
     std::fs::create_dir_all(r.store()).unwrap();
     std::fs::set_permissions(r.store(), std::fs::Permissions::from_mode(0o755)).unwrap();
-    mark_seen(&r.store(), "0123456789abcdef", &"ab".repeat(20), T0).unwrap();
+    let got = mark_seen(&r.store(), key, &head, T0).map_err(|e| e.to_string());
+    let why = format!("{} is not a private folder: it has mode 755: {fix}", r.store().display());
+    assert_eq!(got, Err(why));
     let mode = std::fs::metadata(r.store()).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o700);
+    let left = std::fs::read_dir(r.store()).unwrap().count();
+    assert_eq!((mode, left), (0o755, 0), "not tightened, and nothing written");
+    std::fs::remove_dir(r.store()).unwrap();
+    let real = r.store().with_file_name("real");
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, r.store()).unwrap();
+    let got = mark_seen(&r.store(), key, &head, T0).map_err(|e| e.to_string());
+    let why = format!("{} is not a private folder: it is a symbolic link: {fix}", r.store().display());
+    assert_eq!(got, Err(why));
+    assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0, "nothing is written through the link");
 }
