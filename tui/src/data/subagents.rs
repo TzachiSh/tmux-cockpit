@@ -342,7 +342,10 @@ fn agent_id(name: &str) -> Option<&str> {
 }
 
 /// A string field, cleaned by [`crate::pick::clean`]: a model writes the type and the
-/// description, and the board draws them. Empty when absent or not a string.
+/// description, and the board draws them. The name is only matched: a TaskStop's kill-tm
+/// row names a teammate by a plain id, which the clean leaves as it is, so a name holding a
+/// tab, bidi or separator character is matched by its cleaned form (#1887). Empty when
+/// absent or not a string.
 fn text(v: &Value) -> String {
     crate::pick::clean(v.as_str().unwrap_or_default())
 }

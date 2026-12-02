@@ -451,6 +451,21 @@ fn the_work_dir_is_its_own_row_naming_its_source() {
     assert_eq!(dirs(Source::PaneCwd, true), gone);
 }
 
+/// #1887: the work dir row is cleaned by `pick::clean`, so a bidi override or a line or
+/// paragraph separator in the folder's name cannot reorder or break the row.
+#[test]
+fn the_work_dir_row_drops_bidi_and_line_separators() {
+    use cockpit_tui::data::workdir::Source;
+    let f = Facts {
+        work: "/x/w\u{202e}t\u{2028}\u{2029}".into(),
+        source: Source::ActiveIn,
+        ..facts()
+    };
+    let r = info::rows(&f, &Theme::fixed().g, 200);
+    let dirs: Vec<_> = r.into_iter().filter(|(l, _)| l == "dir").map(|(_, v)| v).collect();
+    assert_eq!(dirs.last().map(String::as_str), Some("/x/wt  (active-in)"));
+}
+
 /// #460: a viewer pane bound to a background job has a `job` row naming it
 /// and its id; an unbound pane has none.
 #[test]

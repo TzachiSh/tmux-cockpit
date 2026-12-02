@@ -1109,8 +1109,8 @@ impl App {
             }
         };
         (self.draft, self.cur) = (String::new(), 0);
-        // the model's text: no control, OSC or bidi character goes in the draft (review-510);
-        // pasted() drops them, as sanitize keeps no character pick::breaks_line names
+        // the model's text goes in the draft without OSC sequences (#575), and pasted()'s
+        // sanitize drops every character pick::breaks_line names but a tab and a newline
         let clean = pasted(&super::action::strip_escapes(&text), true);
         let n = put(&mut self.draft, &mut self.cur, &cut_prefill(clean.trim_end()));
         self.cap_note(n);

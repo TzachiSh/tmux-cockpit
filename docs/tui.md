@@ -4077,9 +4077,11 @@ their ref rows split on the US byte, so an empty upstream field keeps its
 place and `origin/HEAD` serves as the base when the branch has no upstream,
 ahead of a local `main` or `master`.
 
-Text from outside (a transcript, a title, a path) is stripped of control
-characters before it is drawn. It is not a text-entry screen: `esc` and `q`
-close it, `↑↓` `j` `k` `PgUp` `PgDn` scroll, `?` lists the keys.
+Text from outside (a transcript, a title, a path) is cleaned by `pick::clean`
+before it is drawn (a tab is a space, and control, bidi, line separator and
+paragraph separator characters are dropped, #1887). It is not a text-entry
+screen: `esc` and `q` close it, `↑↓` `j` `k` `PgUp` `PgDn` scroll, `?` lists the
+keys.
 `tmux-review --info` is gone.
 
 **`cockpit-tui info --json %N`** (#452) prints one line,
