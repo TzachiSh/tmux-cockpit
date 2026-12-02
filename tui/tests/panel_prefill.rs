@@ -89,6 +89,26 @@ fn c_puts_the_asks_ref_in_the_basket() {
     assert_eq!(a.basket.len(), 1, "a second c adds it once");
 }
 
+/// `c` builds the ask's ref again, through symlinks: when the ask's file has become a symlink
+/// to a name the text cannot carry since the load, the ref stays out of the basket, and the note
+/// gives the cause (#1886).
+#[test]
+fn a_file_that_became_a_symlink_to_a_name_the_text_cannot_carry_stays_out_of_the_basket() {
+    let (d, mut a) = answered("symlink", "It is.\n");
+    let (f, odd) = (d.0.join("src/x.rs"), d.0.join("src/x\u{202e}y.rs"));
+    std::fs::rename(&f, &odd).unwrap();
+    std::os::unix::fs::symlink(&odd, &f).unwrap();
+    key(&mut a, KeyCode::Char('c'));
+    assert!(a.basket.is_empty(), "{:?}", a.basket);
+    assert!(matches!(a.view, View::Compose), "{:?}", a.view);
+    assert!(a.draft.starts_with("About src/x.rs:3-5: "), "{:?}", a.draft);
+    let n = a.note.as_ref().map(|n| n.text.clone()).unwrap_or_default();
+    assert!(
+        n.starts_with("a control, bidi") && n.contains("the ask's ref is not in the basket"),
+        "{n}"
+    );
+}
+
 /// D3: the thread is kept, and esc in that Compose is back at the answer.
 #[test]
 fn esc_in_that_compose_goes_back_to_the_answer() {

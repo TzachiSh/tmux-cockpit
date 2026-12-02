@@ -116,13 +116,14 @@ fn a_gone_file_drops_out_on_read() {
     assert_eq!(basket::from_body(&text), vec![r(&b, Some((1, 1)))]);
 }
 
-/// review-534: a basket written before the separator check (or by hand) can
-/// hold a U+2028 or U+2029 name: the read drops it, and keeps the others.
+/// #534, #1886: a basket written before the checks, or by hand, can hold a
+/// name its text cannot carry, as a send would name another file: the read drops
+/// it, and keeps the others.
 #[test]
-fn a_stored_separator_name_is_dropped_on_read() {
+fn a_stored_name_the_text_cannot_carry_is_dropped_on_read() {
     let d = Dir::new("storedsep");
     let ok = d.file("a.rs");
-    for c in ['\u{2028}', '\u{2029}'] {
+    for c in ['\u{202e}', '\u{1b}', '\t', '\u{2028}', '\u{2029}'] {
         let odd = d.file(&format!("x{c}y.rs"));
         let text = format!("{}\n{}", odd.display(), ok.display());
         assert_eq!(basket::from_body(&text), vec![r(&ok, None)], "{c:?}");

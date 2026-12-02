@@ -1616,9 +1616,12 @@ is.
   characters, the `…` included, on whole graphemes, backing off to a space only
   within the last 40; no model is called for it. The ask's lines go in the
   pane's prompt basket, so `^T` sends them as a ref ([the prompt
-  basket](#the-prompt-basket-365-child-5)). Esc there is back at the answer with
-  its thread kept (D3); `^S` or `^F` from there is a run of its own and ends the
-  thread, so esc after it goes to the board. An Explain's answer has the same
+  basket](#the-prompt-basket-365-child-5)). `c` reads the file's path again,
+  through symlinks: if it now holds a character the text cannot carry, the ref
+  stays out of the basket and a warning says why (#1886). Esc there is back at
+  the answer with its thread kept (D3); `^S` or `^F` from there is a run of its
+  own and ends the thread, so esc after it goes to the board. An Explain's
+  answer has the same
   `c` (#1571): its template is the question, then the answer's first
   paragraph, and it puts nothing in the basket. Nothing is pasted or sent. The
   footer's `c` sits after a prompt's `i` and `s` and after `f`, so a narrow
@@ -2396,9 +2399,10 @@ strict: one body line, the pane must be the one opened on, at most 24 h old
 and not more than a minute in the future, every key present and none unknown,
 every cursor on a character boundary of its text, the model and the type
 known, steps 1 to 64 with the selection among them, a Question or Answer
-only with the run it is drawn from, and an Ask's file path with no control, bidi,
-line separator or paragraph separator character, as `ask::load_in` requires
-(#936). Any failure opens a fresh panel with the reason in a warn note.
+only with the run it is drawn from, and an Ask's file path and repo with no
+control, bidi, line separator or paragraph separator character, as `ask::load_in`
+requires (#936, #1886). Any failure opens a fresh panel with the reason in a warn
+note.
 
 ### Contract changes for tablet mode (for #61)
 
@@ -3840,9 +3844,10 @@ without it `a` is a note and `a add` is not on the footer.
 The basket is the pane option `@cockpit_basket`, so it goes with the pane: one
 `refs::render` line per ref, each an absolute path that `refs::parse` reads
 back, each ref once, at most 32 refs and 12 KiB (tmux 3.8 takes one command of
-about 16 KB). A name the text cannot carry, a line break, a control character,
-or a line or paragraph separator (U+2028, U+2029) in it, is refused, and a file
-gone since it was added drops out when the basket is read. `tui/src/basket.rs`
+about 16 KB). A name the text cannot carry, a line break, a control or bidi
+character, or a line or paragraph separator (U+2028, U+2029) in it, is refused.
+Such a name already in the option, set by hand or by an older build, drops out
+when the basket is read, as a file gone since it was added does (#1886). `tui/src/basket.rs`
 writes it through `data::tmux_set`, so `COCKPIT_READONLY` keeps it unchanged,
 and reads each write back. The value ends in a newline: tmux strips a trailing
 `;` off a command's last argument, and a file named `x;` would read back as `x`.
