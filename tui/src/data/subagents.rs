@@ -446,15 +446,19 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
-/// The lines of `p`'s last `max` bytes, read as [`cached`] reads them. A missing file has none.
-/// Any other open or read error is the `Err`, `cannot read <path>: <error>`, as the store
-/// words one (#1946).
+/// The lines of `p`'s last `max` bytes, read through the tail [`cached`] reads, and like
+/// [`cached`] only from a regular file. A missing file has none. Anything else, a FIFO or a
+/// folder, is the `Err` without opening it, since opening a FIFO waits for a writer, and so is
+/// any other open or read error: `cannot read <path>: <error>`, as the store words one (#1946).
 fn lines_of(p: &Path, max: u64) -> Result<Vec<String>, String> {
     let why = |e: std::io::Error| format!("cannot read {}: {e}", crate::store::shown(p));
-    let mut f = match try_open(p) {
+    match std::fs::metadata(p) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        f => f.map_err(why)?,
-    };
+        Err(e) => return Err(why(e)),
+        Ok(m) if !m.is_file() => return Err(why(std::io::Error::other("not a regular file"))),
+        Ok(_) => {}
+    }
+    let mut f = try_open(p).map_err(why)?;
     let len = f.metadata().map_err(why)?.len();
     super::read_tail(&mut f, len, max).map_err(why)
 }
