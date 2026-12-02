@@ -351,8 +351,9 @@ fn a_name_with_a_newline_cannot_ride_one_line_so_it_prints_nothing() {
     assert!(!f.pick.header.starts_with('✕'));
 }
 
+/// Each verb refuses such a name, and says which characters it refuses (#1872).
 #[test]
-fn a_name_with_a_control_or_bidi_character_is_refused_for_view_open_and_copy() {
+fn a_name_with_a_control_bidi_or_separator_character_is_refused_for_each_verb() {
     let names = [
         "a\u{1b}b.rs",
         "a\tb.rs",
@@ -364,7 +365,10 @@ fn a_name_with_a_control_or_bidi_character_is_refused_for_view_open_and_copy() {
         "a\u{61c}b.rs",
         "a\u{200e}b.rs",
         "a\u{200f}b.rs",
+        "a\u{2028}b.rs",
+        "a\u{2029}b.rs",
     ];
+    let says = "a control, bidi, line separator or paragraph separator character in the path";
     for name in names {
         let s = Scratch::new();
         s.file(name);
@@ -377,6 +381,7 @@ fn a_name_with_a_control_or_bidi_character_is_refused_for_view_open_and_copy() {
         ] {
             assert_eq!(press(&mut f, k.0, k.1), Outcome::Continue, "{label} {name:?}");
             assert!(f.pick.header.starts_with('✕'), "{label} {name:?}: {}", f.pick.header);
+            assert!(f.pick.header.contains(says), "{label} {name:?}: {}", f.pick.header);
         }
     }
 }

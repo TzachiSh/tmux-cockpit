@@ -148,7 +148,7 @@ md_view() {
         # command's (129 when the client detaches)
         [ -n "$(tmux list-clients -t "$pane" -F x 2>/dev/null)" ] || return 1
         size=$(tmux display-message -p -t "$pane" '#{pane_width} #{pane_height}')
-        # the border draws the name: no control character, no bidi mark
+        # the border draws the name: plain_name drops what can break or reorder it
         title=$(plain_name "${file##*/}")
         # -d and -T expand formats, the command does not (#289)
         tmux display-popup -t "$pane" -E -x P -y P -w "${size% *}" -h "${size#* }" \
@@ -326,6 +326,7 @@ browse_act() {
 # control or bidi character or over 200 characters is dropped: the binary never
 # prints one, so it is not the browser's. 1 when the line is not a state line.
 # Characters, not bytes: a UTF-8 locale for the checks, whatever the caller's.
+# There [[:cntrl:]] also holds U+2028 and U+2029 (#1872).
 # With none to be had, a non-ASCII filter counts long and is dropped.
 browse_state() {
     local re='^state ([01]) ([01]) (.*)$' f u bidi

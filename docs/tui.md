@@ -4017,8 +4017,9 @@ The browser keeps its state across a view and back (#574). `--hidden` turns the
 dotfiles on, `--ignored` the ignored entries, and `--filter <text>` types the
 filter in; the selection stays on `--select`'s entry when the filter shows it.
 Each flag comes at most once, in any order after the folder. The filter is one
-line of up to 200 characters with no control or bidi character, else exit 2
-naming `--filter`. With `COCKPIT_FILES_STATE=1` the browser prints a second line
+line of up to 200 characters with no control, bidi, line separator or paragraph
+separator character (#1872), else exit 2 naming `--filter`. With
+`COCKPIT_FILES_STATE=1` the browser prints a second line
 after its answer, `state <dotfiles 0|1> <ignored 0|1> <filter>`, and leaves out a
 filter the flag would refuse. Without the variable the answer stays one line.
 `tmux-open-path`'s browse loop sets the variable, turns the state line back into

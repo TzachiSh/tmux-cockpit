@@ -34,9 +34,10 @@ const MAX_ENTRIES: usize = 20_000;
 pub const FILTER_MAX: usize = 200;
 
 /// A filter that can ride the state line and come back as `--filter`: one
-/// line, no control or bidi character, at most FILTER_MAX characters.
+/// line, no control, bidi, line separator or paragraph separator character
+/// (`pick::breaks_line`), at most FILTER_MAX characters.
 pub fn filter_ok(s: &str) -> bool {
-    s.chars().count() <= FILTER_MAX && !s.chars().any(|c| c.is_control() || pick::is_bidi(c))
+    s.chars().count() <= FILTER_MAX && !s.chars().any(pick::breaks_line)
 }
 
 pub struct Entry {
@@ -270,8 +271,8 @@ impl Files {
             self.say("a newline in the name: it cannot be sent on one line");
             return Outcome::Continue;
         }
-        if path.to_string_lossy().chars().any(|c| c.is_control() || pick::is_bidi(c)) {
-            self.say("a control or bidi character in the path: it cannot be sent safely");
+        if path.to_string_lossy().chars().any(pick::breaks_line) {
+            self.say("a control, bidi, line separator or paragraph separator character in the path: it cannot be sent safely");
             return Outcome::Continue;
         }
         Outcome::Choose(answer_line(verb, &path))
@@ -495,7 +496,7 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
             }
             "--filter" => {
                 let text = it.next().filter(|t| filter_ok(t)).ok_or(format!(
-                    "--filter takes one line of up to {FILTER_MAX} characters: no control or bidi character"
+                    "--filter takes one line of up to {FILTER_MAX} characters: no control, bidi, line separator or paragraph separator character"
                 ))?;
                 a.filter = text.clone();
             }
