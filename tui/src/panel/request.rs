@@ -3,10 +3,10 @@
 //! runs no tools; [`Profile::read_only`], an exploring write's, a local Explain's
 //! (#1647) and an ask's, reads the repo (and, for research, the web and skills)
 //! and can never write, run a command or start an agent (#365).
-use std::fs::{DirBuilder, OpenOptions};
+use std::fs::OpenOptions;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -674,10 +674,12 @@ fn start(call: &Call, p: &Profile, system: &str, model: &str) -> Result<std::pro
 }
 
 /// `<dir>/prompts/<hash>.txt`, mode 600, written once per distinct text so the
-/// file always holds exactly what was sent.
+/// file always holds exactly what was sent. `prompts` is a private folder
+/// ([`crate::store::own_leaf`]): a link there, another user's folder or one others
+/// can enter is refused, with why (#1712).
 pub fn prompt_file(dir: &Path, system: &str) -> std::io::Result<PathBuf> {
     let d = dir.join("prompts");
-    DirBuilder::new().recursive(true).mode(0o700).create(&d)?;
+    crate::store::own_leaf(&d, crate::store::euid()).map_err(std::io::Error::other)?;
     let mut h = DefaultHasher::new();
     system.hash(&mut h);
     let path = d.join(format!("{:016x}.txt", h.finish()));

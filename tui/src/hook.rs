@@ -1,8 +1,9 @@
 //! The Claude Code hooks' verbs (epic #1618). `hook_run` in `scripts/lib/tui.sh`, the thin entry,
 //! calls `cockpit-tui hook --abi <N> <verb>` with the hook's payload on stdin. The verbs so far
-//! are agent-state's six `sub-*`, the subagent log's writers (#1621, [`subs`]), and
-//! agent-context's `acct-note`, which keeps each account's newest reading (#1603). `--abi` alone
-//! is what the config load asks.
+//! are agent-state's six `sub-*`, the subagent log's writers (#1621, [`subs`]), agent-context's
+//! `acct-note`, which keeps each account's newest reading (#1603), and the session's id, folder
+//! and transcript as pane options: agent-state's `session` and review-gate's `session-id`
+//! ([`session`], #1624). `--abi` alone is what the config load asks.
 //!
 //! The exit set is closed: 0, 1 or 3, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
@@ -12,7 +13,8 @@
 //! A verb runs in four steps, a module each: [`input`] reads the payload under its bounds,
 //! [`mod@env`] reads the environment once, [`plan`] turns the payload and the time into the
 //! writes with no IO, and [`apply`] makes them, the only file writes. `acct-note`'s edge also
-//! reads the file of the pane's account, after tmux names that account.
+//! reads the file of the pane's account, after tmux names that account. `session` and
+//! `session-id` write tmux options, not files: [`session`] holds their read, plan and writes.
 use std::io::Write;
 use std::time::SystemTime;
 
@@ -20,13 +22,14 @@ mod apply;
 mod env;
 mod input;
 mod plan;
+mod session;
 pub mod subs;
 
 /// The hook ABI: the number the thin entries and this binary agree on. `HOOK_ABI` in
 /// `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two. A change to how a
-/// verb is called, its arguments or what it writes raises both in one PR: 3 since `acct-note`
-/// came (#1603).
-pub const ABI: u32 = 3;
+/// verb is called, its arguments or what it writes raises both in one PR: 4 since `session` and
+/// `session-id` came (#1624).
+pub const ABI: u32 = 4;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,21 +87,38 @@ impl Verb {
     }
 }
 
-/// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, or agent-context's
-/// `acct-note`, which keeps a pane's reading for its account (#1603). None takes an argument.
+/// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, agent-context's `acct-note`,
+/// which keeps a pane's reading for its account (#1603), agent-state's `session` or
+/// review-gate's `session-id` (#1624). None takes an argument: the pane comes in TMUX_PANE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
     Sub(Verb),
     AcctNote,
+    Session,
+    SessionId,
 }
 
 impl Call {
     fn of(name: &str) -> Option<Call> {
         match name {
             "acct-note" => Some(Call::AcctNote),
+            "session" => Some(Call::Session),
+            "session-id" => Some(Call::SessionId),
             _ => Verb::of(name).map(Call::Sub),
         }
     }
+}
+
+/// The first of the hook's folders in `root`, the state folder's `tmux-cockpit/`, that
+/// [`crate::store::present_dir`] refuses, as it words the refusal. The hook writes nothing in a
+/// refused `subs/` or `accounts/`, and their readers take nothing from it. `writes/` holds that
+/// rule only once #1936 moves its shell writer into the hook. The board puts the line on its
+/// footer (#1921). None while each one is private or missing.
+pub fn refused_dir(root: &std::path::Path) -> Option<String> {
+    let me = crate::store::euid();
+    plan::Dir::ALL
+        .iter()
+        .find_map(|d| crate::store::present_dir(&root.join(d.name()), me).err())
 }
 
 /// `cockpit-tui hook <args>`, writing to stdout.
@@ -141,27 +161,39 @@ fn refuse(why: &str) -> Exit {
     Exit::Refused
 }
 
-/// A verb at the edge: stdin, the environment and the clock read, the writes planned, then
-/// made in the hook's folders. No state folder, or a clock before 1970, writes nothing.
-/// `acct-note` also asks tmux for the pane's account, by the board's rule
-/// ([`crate::data::account_at`]), and then reads that account's file: one it cannot read keeps it
-/// from writing. The state folder before it is two variables read, no file.
+/// A verb at the edge: stdin and the environment read once, then its work. `session` and
+/// `session-id` read and write the pane's options ([`session::run`]), with no state folder and
+/// no clock. The others plan their writes and make them in the hook's folders ([`files`]).
 fn edge(c: Call) {
-    let payload = input::read(std::io::stdin(), input::WAIT, input::MAX);
-    let Some(root) = env::read().root() else {
+    let (max, done): (usize, input::Done) = if matches!(c, Call::Session | Call::SessionId) {
+        (session::CAP, session::ids_in)
+    } else {
+        (input::MAX, input::first_line)
+    };
+    let payload = input::read(input::stdin(), input::WAIT, max, done);
+    let env = env::read();
+    match c {
+        Call::Session => session::run(&payload, env.pane(), env.config(), true),
+        Call::SessionId => session::run(&payload, env.pane(), env.config(), false),
+        Call::Sub(v) => files(&env, |_, now| plan::plan(v, &payload, now)),
+        Call::AcctNote => files(&env, |root, now| {
+            let kept = |n: &str| crate::data::accounts::reading(root, n);
+            plan::note(&payload, now, &crate::data::account_at, &kept).into_iter().collect()
+        }),
+    }
+}
+
+/// The writes `ops` plans from the state folder and the clock, made in the hook's folders. No
+/// state folder, or a clock before 1970, writes nothing. `acct-note` also asks tmux for the
+/// pane's account, by the board's rule ([`crate::data::account_at`]), and then reads that
+/// account's file: one it cannot read keeps it from writing. The state folder before it is two
+/// variables read, no file.
+fn files(env: &env::Env, ops: impl FnOnce(&std::path::Path, u64) -> Vec<plan::Op>) {
+    let Some(root) = env.root() else {
         return;
     };
     let Ok(now) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
         return;
     };
-    let ops = match c {
-        Call::Sub(v) => plan::plan(v, &payload, now.as_secs()),
-        Call::AcctNote => {
-            let kept = |n: &str| crate::data::accounts::reading(&root, n);
-            plan::note(&payload, now.as_secs(), &crate::data::account_at, &kept)
-                .into_iter()
-                .collect()
-        }
-    };
-    apply::apply(&root, &ops);
+    apply::apply(&root, &ops(&root, now.as_secs()));
 }

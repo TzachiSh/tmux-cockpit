@@ -91,7 +91,8 @@ read by tmux's `m/i`, or a name shaped like a Claude version. The pane's own lin
 whatever its time, since its edit may still be in the file. A file no session holds, such as one a Bash
 command or a person wrote, one written again since, or one deleted, flags every pane on the
 tree, as before. A path is matched as the tool was given it, so a file reached through a symlink
-is no session's. `SessionEnd` drops the session's list, and any list unwritten for 7 days.
+is no session's. `SessionEnd` drops the session's list, and any list unwritten for 7 days,
+when `writes/` is a private folder (`store::present_dir`, #1921).
 Under Claude Code's env scrub both hooks take the state folder from the tmux server (#1622), so
 the list is where `tmux-review` reads it too.
 

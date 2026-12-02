@@ -26,20 +26,30 @@ use std::os::unix::fs::MetadataExt;
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
-/// Claude Code's config dir when CLAUDE_CONFIG_DIR names one: set and not empty, its
-/// bytes as they are, UTF-8 or not. `None` is Claude Code's default, `~/.claude`. The
-/// one rule for the transcript reader and the panel's deny list (#1428), as
-/// scripts/lib/claudedir.sh is for the shell (#1425).
-pub(crate) fn claude_config_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("CLAUDE_CONFIG_DIR")
-        .filter(|d| !d.is_empty())
-        .map(std::path::PathBuf::from)
+/// Claude Code's config dir for the variables `cfg`, CLAUDE_CONFIG_DIR, and `home`, HOME: `cfg`
+/// when set and not empty, its bytes as they are, UTF-8 or not; else `<home>/.claude` when `home`
+/// is set and not empty ([`config_dir_in`]); else none. The one rule for the transcript reader,
+/// the panel's deny list (#1428) and an account's dir, as scripts/lib/claudedir.sh's
+/// `claude_cfg_dir` is for the shell (#1425). One table of cases pins the two (#1623).
+pub(crate) fn config_dir_for(cfg: Option<&std::ffi::OsStr>, home: Option<&std::ffi::OsStr>) -> Option<std::path::PathBuf> {
+    match (cfg.filter(|c| !c.is_empty()), home.filter(|h| !h.is_empty())) {
+        (Some(c), _) => Some(std::path::PathBuf::from(c)),
+        (None, Some(h)) => Some(config_dir_in(std::path::Path::new(h))),
+        (None, None) => None,
+    }
 }
 
-/// Claude Code's default config dir, `~/.claude`: the board's own when [`claude_config_dir`] is
-/// `None`, and that of a pane whose hooks saw no `CLAUDE_CONFIG_DIR` (#1601).
-pub(crate) fn default_config_dir() -> std::path::PathBuf {
-    config_dir_in(std::path::Path::new(&std::env::var("HOME").unwrap_or_default()))
+/// Claude Code's config dir when CLAUDE_CONFIG_DIR names one, [`config_dir_for`] with no home.
+/// `None` is Claude Code's default, `~/.claude`.
+pub(crate) fn claude_config_dir() -> Option<std::path::PathBuf> {
+    config_dir_for(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(), None)
+}
+
+/// Claude Code's default config dir, `~/.claude`, [`config_dir_for`] with no CLAUDE_CONFIG_DIR:
+/// that of a pane whose hooks saw no `CLAUDE_CONFIG_DIR` (#1601). None without a HOME, as the
+/// hook finds none then (#1623).
+pub(crate) fn default_config_dir() -> Option<std::path::PathBuf> {
+    config_dir_for(None, std::env::var_os("HOME").as_deref())
 }
 
 /// Claude Code's default config dir under the home folder `home`: `<home>/.claude`. The one rule
@@ -50,14 +60,11 @@ pub(crate) fn config_dir_in(home: &std::path::Path) -> std::path::PathBuf {
     d.into()
 }
 
-/// The config dir of the account a pane's `@cockpit_cfg` names: the value itself, or for an
-/// empty one Claude Code's default under `home`; `None` when that needs a home and there is none.
+/// The config dir of the account a pane's `@cockpit_cfg` names, by [`config_dir_for`]: the
+/// value itself, or for an empty one Claude Code's default under `home`; `None` when that needs
+/// a home and there is none.
 pub(crate) fn account_dir(cfg: &str, home: Option<&str>) -> Option<std::path::PathBuf> {
-    if cfg.is_empty() {
-        home.map(|h| config_dir_in(std::path::Path::new(h)))
-    } else {
-        Some(std::path::PathBuf::from(cfg))
-    }
+    config_dir_for(Some(std::ffi::OsStr::new(cfg)), home.map(std::ffi::OsStr::new))
 }
 
 pub fn tmux_argv() -> Vec<String> {
@@ -2659,6 +2666,21 @@ mod tests {
         assert_eq!(read([None, comm, with]), (None, "cmdline".to_string()));
     }
 
+    /// #1691: each of the two cmdline reads is given the limit by which a cut argv is told. With
+    /// a smaller one, a long argv would be cut the same way twice, count as whole and lose its
+    /// later flags with no reason (#1797).
+    #[test]
+    fn each_cmdline_read_of_a_claude_argv_is_given_the_whole_limit() {
+        let mut limits = Vec::new();
+        let argv = claude_argv_by(|name, max| {
+            limits.push((name.to_string(), max));
+            Some(if name == "comm" { "claude\n" } else { "claude\0" }.to_string())
+        });
+        assert_eq!(argv, Some(vec!["claude".to_string()]));
+        let want = [("cmdline", CMDLINE_MAX), ("comm", 4096), ("cmdline", CMDLINE_MAX)];
+        assert_eq!(limits, want.map(|(name, max)| (name.to_string(), max)));
+    }
+
     /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
     /// row, which opens with no pane id, counts for nothing.
     #[test]
@@ -2694,6 +2716,28 @@ mod tests {
         assert!(!no_server("error connecting to /tmp/tmux-1000/default (Permission denied)"));
         assert!(!no_server("tmux is not reachable"));
         assert!(!no_server(""));
+    }
+
+    /// tests/fixtures/transcript-rule.tsv's cfg lines: the dir lib/claudedir.sh finds for
+    /// CLAUDE_CONFIG_DIR and HOME, each unset, empty or a value. tests/run.sh runs them through
+    /// claude_cfg_dir, which install.sh and bootstrap.sh call, so they and the board keep one
+    /// rule (#1623).
+    #[test]
+    fn config_dir_for_takes_the_hooks_cases() {
+        let var = |v: &'static str| match v {
+            "unset" => None,
+            "empty" => Some(std::ffi::OsStr::new("")),
+            v => Some(std::ffi::OsStr::new(v)),
+        };
+        let rule = include_str!("../../tests/fixtures/transcript-rule.tsv");
+        let mut n = 0;
+        for l in rule.lines().filter(|l| l.starts_with("cfg\t")) {
+            let f: Vec<&'static str> = l.split('\t').collect();
+            let want = (f[3] != "none").then(|| std::path::PathBuf::from(f[3]));
+            assert_eq!(config_dir_for(var(f[1]), var(f[2])), want, "{l}");
+            n += 1;
+        }
+        assert!(n >= 6, "only {n} cfg cases in the table");
     }
 
     /// An empty `@cockpit_cfg` is the default account, found only under a home.

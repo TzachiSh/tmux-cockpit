@@ -93,7 +93,8 @@ same `toolu_` id both times, so the hook matches on exact input equality.
 ### The store keys
 
 The board and the hook share two keys of `store::LocalStore` (tui/src/store.rs), which already
-writes 0600 files in a 0700 folder with an atomic rename. `<session>` is the payload's
+writes 0600 files in a 0700 folder with an atomic rename, and refuses a folder that is a link,
+another user's or one others can enter (`store::own_leaf`, #1712). `<session>` is the payload's
 `session_id` as 32 lowercase hex, its dashes dropped (docs/events.md). The values hold ids and
 indices only, never agent words (R5).
 

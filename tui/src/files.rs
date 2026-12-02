@@ -9,8 +9,9 @@
 //! one line, for a script older than the binary.
 //!
 //! The row's key is the file's own name, as bytes, so the printed path is exact
-//! whatever the name holds; the row's text is for the eye and drops control and
-//! bidi characters. A name with a newline cannot ride one line, so it prints
+//! whatever the name holds; the row's text is for the eye and drops what `pick::clean`
+//! drops: control, bidi, line separator and paragraph separator characters. A name with a
+//! newline cannot ride one line, so it prints
 //! nothing and says why.
 use crate::chrome;
 use crate::pick::{self, Opts, Outcome, Pick, Row};

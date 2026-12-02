@@ -78,33 +78,6 @@ subs_count() {
     done
 }
 
-# A session id is saved only in lib/fmt.sh's is_session_id form, the one the board resumes
-# (#308, #1589); a value cut by a cap fails the test. fmt.sh is loaded here: review-gate
-# does not load it before a save. A new id drops the old transcript and the old start folder
-# (@cockpit_resume_dir, #1691), which are not its own (/clear, --resume), then saves the id,
-# then writes <dir>, the folder it started in, as @cockpit_resume_dir. In that order the pane
-# never has one session's folder with another's id. With no <dir> (review-gate has none) it
-# writes no folder. 0 only when the id is new to the pane: <old> is the id read before, from a
-# read known to be whole (#707). The same id writes nothing: every set-option redraws.
-# A new id also runs cockpit.tmux's @cockpit_layout_bump, the event bump the window-linked and
-# after-split-window hooks run, so the new session is in a layout save (#1691 task 6), for
-# agent-state session and review-gate's Stop alike. The bump goes last, after the folder the
-# save keeps: the save runs 1 s later in the server and nothing here waits for it, so a hook
-# that stalls past that second still saves the folder. Unset, the option runs nothing.
-save_session() {              # <pane> <sid> <old> [<dir>]
-    # shellcheck source=fmt.sh
-    . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 1
-    is_session_id "${2:-}" && [ "${3:-}" != "$2" ] || return 1
-    tmux set-option -pu -t "$1" @cockpit_transcript 2>/dev/null
-    tmux set-option -pu -t "$1" @cockpit_resume_dir 2>/dev/null
-    tmux set-option -p -t "$1" @cockpit_session "$2" 2>/dev/null
-    if [ -n "${4:-}" ]; then
-        tmux set-option -p -t "$1" @cockpit_resume_dir "$(cockpit_key_arg "$4")" 2>/dev/null
-    fi
-    tmux run-shell -C '#{@cockpit_layout_bump}' 2>/dev/null
-    return 0
-}
-
 # "key":"value" in $payload -> REPLY, raw. Not a JSON parser: an escaped quote
 # inside the value truncates it.
 json_str() {                  # <key>
@@ -160,10 +133,14 @@ poll_slot() { printf '@cockpit_poll_pid%s' "${1:+_$1}"; }    # <key>
 # character would split the sweep's list-panes rows and PANE_FMT's tab-separated ones, so such
 # a dir is not recorded (start_poller refuses it too): its pane is left on none, the default
 # dir's, which the default poller serves (#685). tmux reads an argument that ends in ; as a
-# separator: a trailing ; goes as \;, which tmux reads back as ; (#194).
+# separator: a trailing ; goes as \;, which tmux reads back as ; (#194), by lib/fmt.sh's
+# cockpit_key_arg (#1795). fmt.sh is loaded only when the caller has not: agent-state has, so a
+# hook pays one builtin test and no second load, and hook.sh loaded alone still has it.
 cfg_arg() {                   # <dir>
     case "$1" in *[[:cntrl:]]*) return 1 ;; esac
-    case "$1" in *\;) printf '%s\\;' "${1%;}" ;; *) printf '%s' "$1" ;; esac
+    # shellcheck source=fmt.sh
+    declare -F cockpit_key_arg >/dev/null || . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 1
+    cockpit_key_arg "$1"
 }
 CFG_BAD="a config dir with a control character is not used: its pane is polled on the default dir"
 
@@ -247,7 +224,11 @@ start_poller() {              # <scripts dir> [<config dir>]
             tmux set-option -g @cockpit_poll_err "config dirs share a poller key: $key" 2>/dev/null
             return 0
         fi
-        [ -n "$have" ] || tmux set-option -g "@cockpit_poll_dir_$key" "$dir" 2>/dev/null
+        # A dir that ends in ; keeps it through cockpit_key_arg: tmux reads an argument that ends
+        # in ; as the end of its command, and the dir's own poller then found another dir in its
+        # slot and refused it (#1908).
+        [ -n "$have" ] ||
+            tmux set-option -g "@cockpit_poll_dir_$key" "$(cockpit_key_arg "$dir")" 2>/dev/null
         cmd="export CLAUDE_CONFIG_DIR=$(shq "$dir") COCKPIT_POLL_KEY=$(shq "$key")"
         cmd="$cmd; exec $(shq "$1/agent-poll")"
     fi

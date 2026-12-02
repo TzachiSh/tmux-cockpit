@@ -303,7 +303,7 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
         .find(|(n, _)| n == name)
         .ok_or_else(|| format!("{name:?} is not an account"))?;
     let text = dir.to_str().ok_or_else(|| format!("{}: not UTF-8", dir.display()))?;
-    let default = std::fs::canonicalize(crate::data::default_config_dir()).ok();
+    let default = crate::data::default_config_dir().and_then(|d| std::fs::canonicalize(d).ok());
     let set = (default.as_ref() != Some(dir)).then_some(text);
     let (win, cwd) = pane_at(pane)?;
     let work = crate::data::pane_work(pane, &cwd).0;

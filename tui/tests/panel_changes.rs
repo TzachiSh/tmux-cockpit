@@ -87,6 +87,13 @@ impl Rig {
         self.s.join("store")
     }
 
+    /// The store made 0700, as mark_seen makes it, for a row about what is in it: read_seen
+    /// takes nothing from a folder that is not private (#1934).
+    fn private_store(&self) {
+        std::fs::create_dir_all(self.store()).unwrap();
+        std::fs::set_permissions(self.store(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
     fn gh(&self) -> Gh {
         let program = self.bin.join("gh").into_os_string();
         Gh {
@@ -499,7 +506,7 @@ fn a_malformed_or_unreadable_last_seen_file_is_nothing_seen() {
         ("not utf-8", [head.as_bytes(), b" 1\xff\n"].concat()),
     ];
     for (name, bytes) in rows {
-        std::fs::create_dir_all(r.store()).unwrap();
+        r.private_store();
         std::fs::write(r.store().join(&key), bytes).unwrap();
         assert_eq!(read_seen(&r.store(), &key), None, "row {name}");
         assert_eq!(commits(&collect(&mut r.collector(), &d)).len(), 1, "row {name}");
@@ -1032,7 +1039,7 @@ fn read_unblocked(store: &Path, key: &str) -> Option<cockpit_tui::panel::changes
 fn a_fifo_or_a_device_at_the_last_seen_path_is_nothing_seen() {
     let r = Rig::new("fifo");
     let key = "0123456789abcdef";
-    std::fs::create_dir_all(r.store()).unwrap();
+    r.private_store();
     let at = r.store().join(key);
     assert!(Command::new("mkfifo").arg(&at).status().unwrap().success());
     assert_eq!(read_unblocked(&r.store(), key), None, "a FIFO");
@@ -1068,14 +1075,71 @@ fn a_detached_head_skips_ci_with_one_note() {
     assert_eq!((got.notes, r.starts()), (vec![Note::NoBranch], 2));
 }
 
-// ---- review fixes: the store is mode 700, made or found ----
+// ---- #1712: the store is a private folder, made or refused ----
 
+/// #1712: mark_seen holds its folder to `store::own_leaf`. One it finds open to others is
+/// refused with why and what to do, not tightened, and nothing is written in it.
 #[test]
-fn mark_seen_tightens_an_existing_store_to_700() {
-    let r = Rig::new("tighten");
+fn mark_seen_refuses_a_store_open_to_others() {
+    let r = Rig::new("loose");
+    let (key, head) = ("0123456789abcdef", "ab".repeat(20));
     std::fs::create_dir_all(r.store()).unwrap();
     std::fs::set_permissions(r.store(), std::fs::Permissions::from_mode(0o755)).unwrap();
-    mark_seen(&r.store(), "0123456789abcdef", &"ab".repeat(20), T0).unwrap();
+    let got = mark_seen(&r.store(), key, &head, T0).map_err(|e| e.to_string());
+    let why = format!("{} is not a private folder: it has mode 755: chmod 700 it", r.store().display());
+    assert_eq!(got, Err(why));
     let mode = std::fs::metadata(r.store()).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o700);
+    let left = std::fs::read_dir(r.store()).unwrap().count();
+    assert_eq!((mode, left), (0o755, 0), "not tightened, and nothing written");
+}
+
+/// #1712: a seen folder that is a link is refused with why and what to do, and nothing is
+/// written through it.
+#[test]
+fn mark_seen_refuses_a_store_that_is_a_link() {
+    let r = Rig::new("linked");
+    let (key, head) = ("0123456789abcdef", "ab".repeat(20));
+    let real = r.store().with_file_name("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::os::unix::fs::symlink(&real, r.store()).unwrap();
+    let got = mark_seen(&r.store(), key, &head, T0).map_err(|e| e.to_string());
+    let why = format!(
+        "{} is not a private folder: it is a symbolic link: remove it or pick another path",
+        r.store().display()
+    );
+    assert_eq!(got, Err(why));
+    assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0, "nothing is written through the link");
+}
+
+// ---- #1934: the reader holds the seen folder to the writer's rule ----
+
+/// #1934: read_seen holds its folder to `store::present_dir`, as mark_seen does. A store others
+/// can enter reads as nothing seen, though it holds a mark that parses. The same folder at 0700
+/// reads that mark, so the mode is what stops it.
+#[test]
+fn read_seen_takes_nothing_from_a_store_open_to_others() {
+    let r = Rig::new("readwide");
+    let key = "0123456789abcdef";
+    std::fs::create_dir_all(r.store()).unwrap();
+    std::fs::set_permissions(r.store(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(r.store().join(key), format!("{} 1\n", "ab".repeat(20))).unwrap();
+    assert_eq!(read_seen(&r.store(), key), None);
+    std::fs::set_permissions(r.store(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(read_seen(&r.store(), key).is_some(), "the same mark in a private folder");
+}
+
+/// #1934: a store that is a link reads as nothing seen, though the folder it names holds a mark
+/// that parses and is read through its own path. Another uid is tests/store.rs's `own_dir` row
+/// with `me + 1`, the same rule.
+#[test]
+fn read_seen_takes_nothing_through_a_link() {
+    let r = Rig::new("readlink");
+    let key = "0123456789abcdef";
+    let real = r.store().with_file_name("real");
+    std::fs::create_dir_all(&real).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(real.join(key), format!("{} 1\n", "ab".repeat(20))).unwrap();
+    std::os::unix::fs::symlink(&real, r.store()).unwrap();
+    assert_eq!(read_seen(&r.store(), key), None);
+    assert!(read_seen(&real, key).is_some(), "the same mark through the folder's own path");
 }

@@ -3149,3 +3149,41 @@ fn the_list_legend_names_each_sub_mark_once() {
         }
     }
 }
+
+/// #1921: the first hook folder the store refuses goes on the footer as a `✕` line, the store's
+/// own, until a key; once per run, never over another note, and not with no state folder or with
+/// private folders.
+#[test]
+fn the_board_notes_a_refused_hook_folder_once_per_run() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = scratch("hook-dirs");
+    let root = d.0.join("tmux-cockpit");
+    let subs = root.join("subs");
+    std::fs::create_dir_all(&subs).unwrap();
+    let mode = |m: u32| std::fs::set_permissions(&subs, std::fs::Permissions::from_mode(m)).unwrap();
+    let (t0, at) = (std::time::Instant::now(), Some(root.as_path()));
+    let (mut note, mut told) = (None, false);
+    mode(0o700);
+    assert!(!board::note_hook_dirs(&mut note, &mut told, at, t0), "private folders");
+    assert_eq!((&note, told), (&None, false));
+    mode(0o755);
+    assert!(!board::note_hook_dirs(&mut note, &mut told, None, t0), "no state folder");
+    assert_eq!((&note, told), (&None, false));
+    // another note stays, and the folder waits until it goes
+    let sent = Some(board::Note::returned("cockpit: sent to %3".into(), t0));
+    let mut held = sent.clone();
+    assert!(!board::note_hook_dirs(&mut held, &mut told, at, t0), "over another note");
+    assert_eq!((&held, told), (&sent, false));
+    let why = cockpit_tui::store::present_dir(&subs, cockpit_tui::store::euid()).unwrap_err();
+    assert!(board::note_hook_dirs(&mut note, &mut told, at, t0), "the refused folder");
+    let want = board::Note {
+        text: format!("✕ hooks: {why}"),
+        at: t0,
+        ttl: None,
+    };
+    assert_eq!((&note, told), (&Some(want), true));
+    // dismissed, it does not come back in this run
+    note = None;
+    assert!(!board::note_hook_dirs(&mut note, &mut told, at, t0), "once per run");
+    assert_eq!(note, None);
+}

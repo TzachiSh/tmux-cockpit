@@ -1,7 +1,8 @@
 //! `cockpit-tui hook` (epic #1618): `--abi` and the closed exit set (#1620), and the `sub-*`
 //! verbs read back by the board's reader (#1621). A hook's exit 2 blocks Claude Code on
 //! PreToolUse, UserPromptSubmit and Stop, so no outcome may map to it. The `sub-*` rows touch no
-//! tmux. The `acct-note` and `accounts` rows (#1603) run a stub tmux. Each row writes only under a
+//! tmux. The `acct-note` and `accounts` rows (#1603) and the `session` row (#1624) run a stub
+//! tmux. Each row writes only under a
 //! fixture dir of its own.
 mod fake;
 
@@ -223,6 +224,7 @@ fn acct_note_keeps_a_reading_for_its_panes_account_where_accounts_reads_it() {
 
 #[test]
 fn acct_note_keeps_no_older_reading_over_a_fuller_one() {
+    use std::os::unix::fs::PermissionsExt;
     let f = fixture("acct-older");
     let state = f.0.join("state");
     let env = acct_rig(&f, "");
@@ -231,6 +233,8 @@ fn acct_note_keeps_no_older_reading_over_a_fuller_one() {
     let (full, older) = (reading_at(now, 100), reading_at(now, 40));
     let kept = state.join("tmux-cockpit/accounts/2");
     std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    // 0700, as the hook makes it, so the folder is no reason to keep nothing (#1921)
+    std::fs::set_permissions(kept.parent().unwrap(), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(&kept, format!("{full}\n")).unwrap();
     assert_eq!(verb_on(&state, "acct-note", &format!("%5 {older}"), &env), (Some(0), String::new()));
     assert_eq!(
@@ -1264,4 +1268,81 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
         return; // root enters every folder
     };
     start_refused(&f, &dir, "can't be entered");
+}
+
+/// #1624: `session` calls no tmux for a TMUX_PANE that is no pane id: `-t` takes a session name
+/// too, and would write on that session's active pane.
+#[test]
+fn session_calls_no_tmux_for_a_pane_that_is_no_pane_id() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("session-pane");
+    let (log, stub) = (f.0.join("calls"), f.0.join("tmux"));
+    std::fs::write(&stub, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let pay = r#"{"session_id":"11111111-2222-4333-8444-555555555555"}"#;
+    let on = |pane: &str| {
+        verb_on(
+            &f.0,
+            "session",
+            pay,
+            &[("TMUX_PANE", pane), ("COCKPIT_TMUX", stub.to_str().unwrap())],
+        )
+    };
+    for pane in ["main", "%", "%1x", ""] {
+        assert_eq!(on(pane).0, Some(0), "{pane}");
+    }
+    assert!(!log.exists(), "{:?}", std::fs::read_to_string(&log));
+    on("%1");
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(calls.contains("display-message -p -t %1 "), "the control: {calls}");
+}
+
+/// #1921: none while each hook folder is private or missing.
+#[test]
+fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("refused-none");
+    let root = f.0.join("tmux-cockpit");
+    assert_eq!(hook::refused_dir(&root), None, "no folder");
+    for n in ["subs", "writes", "accounts"] {
+        let d = root.join(n);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(hook::refused_dir(&root), None, "{n} made private");
+    }
+}
+
+/// #1921: the first hook folder the store refuses, in the order subs/, writes/, accounts/, as
+/// `store::present_dir` words its refusal.
+#[test]
+fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
+    use cockpit_tui::store::{euid, present_dir};
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("refused-first");
+    let root = f.0.join("tmux-cockpit");
+    let [subs, writes, accounts] = ["subs", "writes", "accounts"].map(|n| root.join(n));
+    let mode = |d: &Path, m: u32| std::fs::set_permissions(d, std::fs::Permissions::from_mode(m)).unwrap();
+    // subs/ open to others, writes/ a file, accounts/ a link to a private folder
+    std::fs::create_dir_all(&subs).unwrap();
+    mode(&subs, 0o755);
+    std::fs::write(&writes, "").unwrap();
+    let held = f.0.join("held");
+    std::fs::create_dir(&held).unwrap();
+    mode(&held, 0o700);
+    std::os::unix::fs::symlink(&held, &accounts).unwrap();
+    let said = |d: &Path| {
+        let why = present_dir(d, euid()).err();
+        assert!(why.is_some(), "{} is refused", d.display());
+        (hook::refused_dir(&root), why)
+    };
+    let (got, want) = said(&subs);
+    assert_eq!(got, want, "subs/ first");
+    mode(&subs, 0o700);
+    let (got, want) = said(&writes);
+    assert_eq!(got, want, "then writes/");
+    std::fs::remove_file(&writes).unwrap();
+    let (got, want) = said(&accounts);
+    assert_eq!(got, want, "then accounts/");
+    std::fs::remove_file(&accounts).unwrap();
+    assert_eq!(hook::refused_dir(&root), None, "none refused");
 }

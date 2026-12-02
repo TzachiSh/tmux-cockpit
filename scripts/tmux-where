@@ -36,6 +36,15 @@ case "$arg3" in
         ;;
 esac
 
+# This script's folder, links followed (#1283), into lib: its libs sit in lib/ there. Asked
+# only where a lib is loaded: the redraw path reads no file it does not need (#522).
+lib_dir() {
+    lib=${BASH_SOURCE[0]}; case $lib in (*/*) ;; (*) lib=./$lib ;; esac
+    [ -L "$lib" ] && lib=$(n=0
+        while [ -L "$lib" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$lib"); do
+            case $t in (/*) lib=$t ;; (*) lib=${lib%/*}/$t ;; esac; done; printf %s "$lib")
+    lib=${lib%/*}
+}
 
 # " main", or " main ⑂feat-x" in a linked worktree. Reads .git without forking,
 # since this runs per pane on every redraw; it ignores safe.directory on purpose.
@@ -72,12 +81,9 @@ git_label() {
             # hold a dotfiles setup's GIT_DIR, which would print another repo's
             # hash. The lib is read here, not at the top, on purpose: the redraw
             # path reads no file it does not need (#522). Unloaded: no hash.
-            lib=${BASH_SOURCE[0]}; case $lib in (*/*) ;; (*) lib=./$lib ;; esac
-            [ -L "$lib" ] && lib=$(n=0
-                while [ -L "$lib" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$lib"); do
-                    case $t in (/*) lib=$t ;; (*) lib=${lib%/*}/$t ;; esac; done; printf %s "$lib")
+            lib_dir
             # shellcheck source=lib/git-env.sh
-            . "${lib%/*}/lib/git-env.sh" || return 0
+            . "$lib/lib/git-env.sh" || return 0
             br=$(git -c core.fsmonitor= -c core.hooksPath=/dev/null -C "$path" rev-parse --short HEAD 2>/dev/null) || return 0
             [ -n "$br" ] || return 0
             br="@$br" ;;
@@ -109,7 +115,16 @@ if [ "$mode" = branch ] && [ "$pid" = --set ]; then
     [ -n "$path" ] || exit 0
     b=$(git_label); b=${b# }
     [ "$b" = "$cur" ] && exit 0
-    if [ -n "$b" ]; then tmux set-option -p -t "$arg3" @cockpit_branch "$b" 2>/dev/null
+    if [ -n "$b" ]; then
+        # A label that ends in ; (a branch cut at 24, a worktree name at 14) keeps it through
+        # lib/fmt.sh's cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
+        # command, and the label then never read back the same, so each hook wrote it again
+        # (#1908). fmt.sh is loaded here, on a change: a focus hook in the steady state exits
+        # above and pays nothing for it. A failed load writes nothing.
+        lib_dir
+        # shellcheck source=lib/fmt.sh
+        . "$lib/lib/fmt.sh" 2>/dev/null || exit 0
+        tmux set-option -p -t "$arg3" @cockpit_branch "$(cockpit_key_arg "$b")" 2>/dev/null
     else tmux set-option -pu -t "$arg3" @cockpit_branch 2>/dev/null; fi
     exit 0
 fi

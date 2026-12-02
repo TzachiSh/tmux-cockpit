@@ -5,7 +5,9 @@
 # display-message text, a run-shell command and a -T title, and #(cmd) runs
 # cmd. Every name, path, branch or error line that reaches one of those goes
 # through here: ## is a literal #. A run of # before a [ goes as it is: tmux
-# keeps #[ and ##[ verbatim, and doubling them would add a #.
+# keeps #[ and ##[ verbatim, and doubling them would add a #. Then a trailing ;
+# goes as \; through cockpit_key_arg: a folder or a name that ends in ; would end
+# its tmux command there (#1795).
 fesc() {
   local s=$1 out='' run='' c
   while [ -n "$s" ]; do
@@ -14,7 +16,7 @@ fesc() {
     if [ "$c" = '[' ]; then out+=$run; else out+=${run//#/##}; fi
     out+=$c; run=''
   done
-  printf '%s' "$out${run//#/##}"
+  cockpit_key_arg "$out${run//#/##}"
 }
 
 # Why tmux could not enter a folder (#1796): "is gone" (missing, or not a folder, after links
@@ -68,10 +70,12 @@ gesc() {
 # and a #[...]. -l (tmux 3.4) skips the expansion; every # doubled comes through the draw
 # as one. The display-message flags (-c, -t, -d) go first, the text last. A text that
 # starts with - gets a -- before it, or tmux reads it as a flag and shows nothing; any
-# other text gets none, so the command stays as it was.
+# other text gets none, so the command stays as it was. A text that ends in ; goes through
+# cockpit_key_arg: tmux reads an argument that ends in ; as the end of its command, and the
+# text lost that ; (#1908). The text's trailing newlines are dropped, as $(...) drops them.
 dmsg() {                      # [display-message flags...] <text>
   [ $# -ge 1 ] || { echo 'dmsg: no text to show' >&2; return 2; }
-  local t=${!#}
+  local t; t=$(cockpit_key_arg "${!#}")
   set -- "${@:1:$#-1}" -l
   case $t in -*) set -- "$@" -- ;; esac
   tmux display-message "$@" "${t//#/##}"
@@ -84,7 +88,7 @@ cockpit_key_note() { printf 'cockpit: %s' "$1"; }    # <name>
 # A key, or any value, as one argument on a tmux command line. tmux cuts an argument that
 # ends in ; there: a lone ; ends the command, and M-; or C-; loses its ;. A \ before that ;
 # keeps it (#1152). One call per parse the argument passes through: a key inside a bound
-# command takes two.
+# command takes two. fesc ends with it, as a folder or a name is cut the same way (#1795).
 cockpit_key_arg() {           # <key>
   [ $# -eq 1 ] || { echo "cockpit_key_arg: one key, got $#" >&2; return 2; }
   case $1 in *';') printf '%s\\;' "${1%;}" ;; *) printf '%s' "$1" ;; esac
@@ -167,28 +171,45 @@ popup_sh() {                  # <sh script> <arg>... -> the command
   popup_cmd /bin/sh -c "$s" sh "$@"
 }
 
-# A file name as a title: no control character, no bidi mark, which would reorder what
-# the eye reads (U+061C, U+200E-F, U+202A-E, U+2066-9), and no line or paragraph
-# separator (U+2028, U+2029), each as UTF-8. [[:cntrl:]] holds the two separators only in
-# a UTF-8 locale, so the list names them too (#1872). tmux refuses a window name holding a
+# A file name as a title: no control character (C0, DEL and C1, U+0080-U+009F), no bidi mark,
+# which would reorder what the eye reads (U+061C, U+200E-F, U+202A-E, U+2066-9), and no line or
+# paragraph separator (U+2028, U+2029): what pick::breaks_line names. The list holds each as
+# UTF-8 bytes, as [[:cntrl:]] covers C1 and the two separators only in a UTF-8 locale and only
+# in a name that is valid UTF-8 (#1872, #1887). A removal can join the bytes around it into one
+# of them, so the pass repeats until nothing changes. tmux refuses a window name holding a
 # control character (#366), and a popup border draws its title raw. The editor keeps the real
 # path: this is for the title or the -n, and for tm's clean(), whose session name drops what
 # pick::breaks_line drops from the board's clean_name (#1888).
 plain_name() {
-  local s=$1 b
-  s=${s//[[:cntrl:]]/}
-  for b in $'\xd8\x9c' $'\xe2\x80\x8e' $'\xe2\x80\x8f' $'\xe2\x80\xaa' $'\xe2\x80\xab' $'\xe2\x80\xac' \
-           $'\xe2\x80\xad' $'\xe2\x80\xae' $'\xe2\x81\xa6' $'\xe2\x81\xa7' $'\xe2\x81\xa8' \
-           $'\xe2\x81\xa9' $'\xe2\x80\xa8' $'\xe2\x80\xa9'; do
-    s=${s//"$b"/}
+  local s=$1 t b h l
+  local -a gone=($'\xd8\x9c' $'\xe2\x80\x8e' $'\xe2\x80\x8f' $'\xe2\x80\xaa' $'\xe2\x80\xab'
+                 $'\xe2\x80\xac' $'\xe2\x80\xad' $'\xe2\x80\xae' $'\xe2\x81\xa6' $'\xe2\x81\xa7'
+                 $'\xe2\x81\xa8' $'\xe2\x81\xa9' $'\xe2\x80\xa8' $'\xe2\x80\xa9')
+  for h in 8 9; do
+    for l in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do printf -v b %b "\\xc2\\x$h$l"; gone+=("$b"); done
+  done
+  while :; do
+    t=${s//[[:cntrl:]]/}
+    for b in "${gone[@]}"; do t=${t//"$b"/}; done
+    [ "$t" = "$s" ] && break
+    s=$t
   done
   printf '%s' "$s"
 }
 
-# A Claude Code session id: a UUID in lower-case hex, the form claude writes. The hooks save
-# only this one (lib/hook.sh's save_session) and the board's resume takes only this one, as it
-# goes on a command line (#301, #308). One rule for both, or the board shows an id its resume
-# refuses (#1589). Spelled out, not a range: in a UTF-8 locale such as en_US, bash's regex
+# A folder as a popup title: the last part of its path, a trailing / dropped first, through
+# plain_name (#1887). An empty last part, as the root's, is /. A name plain_name empties stays
+# empty. tmux-open-path's files and click-picker titles and prefix b's branch title call it.
+folder_title() {              # <dir>
+  local t=${1%/}
+  t=${t##*/}
+  plain_name "${t:-/}"
+}
+
+# A Claude Code session id: a UUID in lower-case hex, the form claude writes. The hooks save only
+# this one (cockpit-tui's hook, board::is_session_id, #1624) and the board's resume takes only this
+# one, as it goes on a command line (#301, #308). One rule for both, or the board shows an id its
+# resume refuses (#1589). Spelled out, not a range: in a UTF-8 locale such as en_US, bash's regex
 # [0-9] also matches ² (#830).
 is_session_id() {             # <id>
   local h='[0123456789abcdef]'

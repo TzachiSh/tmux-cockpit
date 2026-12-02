@@ -110,7 +110,9 @@ allowance; with one there is none to tell apart.
   account and its folder with it, and with `closed 2h10m` while the account is closed: a window of its newest
   reading at 100% whose reset, plus 60 s, is still ahead. The status line rounds a share up, so a
   window 99.01% used reads 100%. A file it cannot read, or that holds no reading, says so on its
-  line.
+  line. So does an `accounts/` folder that is a link, another user's or open to others: no
+  reading is kept there, and each account's line gives the folder's refusal with what to do
+  (#1921).
 
 Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
 pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
