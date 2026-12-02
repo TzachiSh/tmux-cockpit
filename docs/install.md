@@ -102,7 +102,8 @@ The `reconcile` row is the line `cockpit-tui subs reconcile` prints for the hook
 logs (#407, #1946): `ok` with the sessions it read, `warn` when a session's newest `Stop`
 bailed, or `skip` with no session logs and the folder it read. It reads `subs/` only as a
 private folder (`store::present_dir`). One that is a link, another user's or open to others
-warns with the store's line, which says what to do, and nothing in it is read. A `cockpit-tui`
+warns with the store's line, which says what to do, and nothing in it is read. A log or
+`.live` file it cannot read warns too, with `cannot read <file>: <error>`. A `cockpit-tui`
 without the verb, such as 0.8.3, warns with its own error and `make tui builds it`. Any other
 exit, or a line the doctor cannot read, fails with that line. With a `cockpit-tui` that is
 missing or older than `TUI_MIN` the row is `skip` and runs no verb, as `layout-save` does.

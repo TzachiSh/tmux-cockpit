@@ -200,8 +200,8 @@ pub fn reads() -> u64 {
     READS.with(Cell::get)
 }
 
-/// The hooks' log dir, [`crate::hook::subs::DIR`] in [`crate::store::state_root`], as
-/// `scripts/lib/subslog.sh` has it (#1588). None with no state folder.
+/// The hooks' log dir, [`crate::hook::subs::DIR`] in [`crate::store::state_root`] (#1588).
+/// None with no state folder.
 pub fn state_dir(xdg: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
     Some(crate::store::state_root(xdg, home)?.join(crate::hook::subs::DIR))
 }
@@ -335,9 +335,14 @@ fn stamp(p: &Path) -> Option<Stamp> {
 }
 
 fn open(p: &Path) -> Option<File> {
-    let f = File::open(p).ok()?;
+    try_open(p).ok()
+}
+
+/// [`open`] with its error, for a reader that says so: the doctor's (#1946).
+fn try_open(p: &Path) -> std::io::Result<File> {
+    let f = File::open(p)?;
     READS.with(|r| r.set(r.get() + 1));
-    Some(f)
+    Ok(f)
 }
 
 /// What the doctor's reconcile row reads in the hooks' `subs/` (#407, #1946). A session is a
@@ -354,7 +359,8 @@ pub struct Reconcile {
 
 /// `subs` read for [`Reconcile`], held first to the store's private-folder rule
 /// ([`crate::store::present_dir`]). A refusal, or a folder it cannot list, is the `Err` in the
-/// store's words. A missing folder holds no session. Only a plain session id ([`plain`]) names a
+/// store's words, and so is a log or `.live` in it that it cannot read ([`lines_of`]). A missing
+/// folder holds no session. Only a plain session id ([`plain`]) names a
 /// session, and each file is read as the board reads it: a log's last [`LOG_MAX`] bytes through
 /// [`Row::parse`], a `.live` up to [`LIVE_MAX`] through [`fold_live`], where a malformed set
 /// is no set.
@@ -379,13 +385,13 @@ pub fn reconcile(subs: &Path) -> Result<Reconcile, String> {
         };
         r.sessions += 1;
         // the log is append-only: the last bail row is the newest
-        let lines = lines_of(&subs.join(n), LOG_MAX);
+        let lines = lines_of(&subs.join(n), LOG_MAX)?;
         let bail = lines.iter().rev().find_map(|l| match Row::parse(l) {
             Some((t, Row::Bail(why))) => Some((t, why)),
             _ => None,
         });
         let Some((t, why)) = bail else { continue };
-        let set = fold_live(&lines_of(&subs.join(format!("{sid}.live")), LIVE_MAX)).live;
+        let set = fold_live(&lines_of(&subs.join(format!("{sid}.live")), LIVE_MAX)?).live;
         if t > set.map_or(0, |l| l.t) {
             r.bailed += 1;
             if t >= newest {
@@ -440,11 +446,17 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
-/// The lines of `p`'s last `max` bytes, read as [`cached`] reads them; none for a file it
-/// cannot read.
-fn lines_of(p: &Path, max: u64) -> Vec<String> {
-    let Some((_, len)) = stamp(p) else { return Vec::new() };
-    open(p).map(|mut f| super::tail(&mut f, len, max)).unwrap_or_default()
+/// The lines of `p`'s last `max` bytes, read as [`cached`] reads them. A missing file has none.
+/// Any other open or read error is the `Err`, `cannot read <path>: <error>`, as the store
+/// words one (#1946).
+fn lines_of(p: &Path, max: u64) -> Result<Vec<String>, String> {
+    let why = |e: std::io::Error| format!("cannot read {}: {e}", crate::store::shown(p));
+    let mut f = match try_open(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        f => f.map_err(why)?,
+    };
+    let len = f.metadata().map_err(why)?.len();
+    super::read_tail(&mut f, len, max).map_err(why)
 }
 
 /// `agent-<id>.meta.json` with a plain id.
