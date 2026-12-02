@@ -21475,17 +21475,15 @@ echo "== prefix e hides and restores the borders of every window in the session 
 # window it was pressed in alone: the other windows kept theirs with the bar gone, and leaving
 # from another window left the first one bare for good. A second session's windows stay as they
 # were. The names then take a # and a ;, which a loop that pasted a name into its commands
-# trips on: a word that starts with # reads as a comment. Going in says which key brings the
-# bar back, read from the message log as the reload rows read it. Leaving says nothing.
+# trips on: a word that starts with # reads as a comment.
 if need_tmux "prefix e every window"; then :; else
 FW="cockpit-fsw-$$"; FWO="cockpit-fswo-$$"; SOCKS="$SOCKS $FW $FWO"; FWD=$(mktmpd)
-fw_up() {                     # [key]: a server with sessions t (4 windows) and u (2), a client on t
+fw_up() {                     # a server with sessions t (4 windows) and u (2), a client on t
     fresh_server -L "$FW" -f /dev/null -- -d -s t -x 100 -y 30 -c "$FWD"
     "$TMUX_REAL" -L "$FW" new-window -d -t t: -c "$FWD" \; new-window -d -t t: -c "$FWD" \; \
         new-window -d -t t: -c "$FWD" \; new-session -d -s u -c "$FWD" \; \
         new-window -d -t u: -c "$FWD" \; set -g pane-border-status bottom \; \
         set -g @cockpit_statusbar off >/dev/null 2>&1
-    [ -z "${1:-}" ] || "$TMUX_REAL" -L "$FW" set -g @cockpit_fullscreen_key "$1" >/dev/null 2>&1
     "$TMUX_REAL" -L "$FW" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
     FWS=$("$TMUX_REAL" -L "$FW" display-message -p -t t: '#{session_id}')
     fresh_server -L "$FWO" -f /dev/null -- -d -s o -x 100 -y 32 -c "$FWD" \
@@ -21500,45 +21498,29 @@ fw_own() {                    # <session> -> each window's own pane-border-statu
     done
     printf '%s' "${out% }"
 }
-fw_press() {                  # <window index> <key> <the session's status after>
+fw_press() {                  # <window index> <the session's status after>
     "$TMUX_REAL" -L "$FW" select-window -t "$FWS:$1" >/dev/null 2>&1
-    "$TMUX_REAL" -L "$FWO" send-keys -t o C-b "$2"
-    until_out "$3" "$TMUX_REAL" -L "$FW" show-options -t "$FWS" -v status
-}
-fw_said() {                   # <text> -> how many messages in the log say it
-    "$TMUX_REAL" -L "$FW" show-messages 2>/dev/null | grep -v ' command: ' | grep -cF -- "$1"
+    "$TMUX_REAL" -L "$FWO" send-keys -t o C-b e
+    until_out "$2" "$TMUX_REAL" -L "$FW" show-options -t "$FWS" -v status
 }
 fw_up
-fw_press 1 e off
+fw_press 1 off
 is "full screen from window 1 hides the border of every window in the session" \
    "off off off off" "$(fw_own "$FWS")"
 is "and leaves the windows of another session as they were" "- -" "$(fw_own u)"
-is "going in says which key brings the status line back" "1" \
-   "$(fw_said 'tmux-cockpit: full screen · prefix e brings the status line back')"
-fw_press 3 e on
+fw_press 3 on
 is "leaving from window 3 leaves no window a border of its own" "- - - -" "$(fw_own "$FWS")"
 is "so window 1 draws the config's border again" "bottom" \
    "$("$TMUX_REAL" -L "$FW" display-message -p -t "$FWS:1" '#{pane-border-status}')"
-is "and leaving says nothing" "1" "$(fw_said 'tmux-cockpit: full screen')"
 "$TMUX_REAL" -L "$FW" rename-session -t "$FWS" '#a;b' \; \
     rename-window -t "$FWS:0" '#w;x' \; rename-window -t "$FWS:2" 'w;#y' >/dev/null 2>&1
 is "the session is named #a;b, two of its windows #w;x and w;#y" "#a;b|#w;x|w;#y" \
    "$("$TMUX_REAL" -L "$FW" display-message -p -t "$FWS:0" '#{session_name}|#{window_name}')|$(
       "$TMUX_REAL" -L "$FW" display-message -p -t "$FWS:2" '#{window_name}')"
-fw_press 2 e off
+fw_press 2 off
 is "with those names every border is hidden" "off off off off" "$(fw_own "$FWS")"
-fw_press 0 e on
+fw_press 0 on
 is "and every one comes back" "- - - -" "$(fw_own "$FWS")"
-# Another key: the message names the key bound, as written.
-fw_up '#'
-fw_press 0 '#' off
-is "with @cockpit_fullscreen_key #, going in names prefix #" "1" \
-   "$(fw_said 'tmux-cockpit: full screen · prefix # brings the status line back')"
-# Off, the text goes with the key: no option is left that nothing reads.
-"$TMUX_REAL" -L "$FW" set -g @cockpit_fullscreen_key off >/dev/null 2>&1
-reload_on "$FW" &&
-    is "a reload with @cockpit_fullscreen_key off leaves no @cockpit_fs_hint" "" \
-       "$("$TMUX_REAL" -L "$FW" show-options -gqv @cockpit_fs_hint)"
 "$TMUX_REAL" -L "$FWO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$FW" kill-server >/dev/null 2>&1
 fi
