@@ -1,10 +1,19 @@
 // The wake limit's receiving half (hooks/wakes.js, #1583): which deliveries it counts, which it
 // takes, and the count it keeps in $.store from the session's start to its end. Each hook a test
-// registers stands for the engine beneath the mod: the session's id, its store, its start and
-// end, the delivery queue and the prompt.
-import type { On, PromptOrigin, SessionEndReason, SessionReceiveInput } from 'claude-code'
+// registers stands for the engine beneath the mod: the session's id, its store, its start, swaps
+// and end, the delivery queue and the prompt. The rows where a swap binds an id call wakes()'s own
+// hooks with a next of their own, since the kit skips a test's hook that answers that id (world).
+import type {
+  On,
+  PromptOrigin,
+  SessionEndReason,
+  SessionLoadInput,
+  SessionMessage,
+  SessionReceiveInput,
+} from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
+import { wakes } from '../hooks/wakes.js'
 
 const SID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 const KEY = 'wakes/0f1e2d3c4b5a69788796a5b4c3d2e1f0'
@@ -14,15 +23,20 @@ const NOT_A_COUNT = 'the wake count in the store is not a count'
 const UNREAD = 'the wake count could not be read'
 const CLAIM = { kind: 'peer', plugin: 'cockpit-events' } as const
 const LINE = 'Message from a: hi. To read it, run the shell command `x`.'
-// The sessions a /clear, a resume, a /branch, a start and a compaction go on under, and their keys.
+// The sessions a /clear, a resume and a /branch go on under, and their keys.
 const CLEARED = '1f2e3d4c-5b6a-4798-a7b6-c5d4e3f2a1b0'
 const CLEARED_KEY = 'wakes/1f2e3d4c5b6a4798a7b6c5d4e3f2a1b0'
 const RESUMED = '2a2a2a2a-0000-4000-8000-000000000001'
 const RESUMED_KEY = 'wakes/2a2a2a2a000040008000000000000001'
 const BRANCHED = '2a2a2a2a-0000-4000-8000-000000000002'
 const BRANCHED_KEY = 'wakes/2a2a2a2a000040008000000000000002'
-const STARTED = '2a2a2a2a-0000-4000-8000-000000000003'
-const COMPACTED = '2a2a2a2a-0000-4000-8000-000000000004'
+// What each swap asks for, as SessionLoadInput puts it: "`{ id }` resumes, `{ messages: [] }`
+// clears, `{ messages }` branches, and both rewind". A kept row carries its handle.
+const ROW: SessionMessage = { role: 'user', text: 'go on', toolUses: [], handle: 'h1' }
+const CLEAR: SessionLoadInput = { messages: [] }
+const RESUME: SessionLoadInput = { id: RESUMED }
+const BRANCH: SessionLoadInput = { messages: [ROW] }
+const REWIND: SessionLoadInput = { id: SID, messages: [ROW] }
 // A session that ends while the process goes on under the test session's own id.
 const ENDED = '3b3b3b3b-0000-4000-8000-000000000005'
 const ENDED_KEY = 'wakes/3b3b3b3b000040008000000000000005'
@@ -32,13 +46,13 @@ const ENDED_KEY = 'wakes/3b3b3b3b000040008000000000000005'
 type Beneath = 'queue' | 'take' | 'hold' | 'pend'
 
 // The world beneath the mod: one session, a store whose answers come a tick later (so two wakes
-// at once interleave), the session's start and end, the delivery queue and the prompt. `ids.now`
-// is the id $.session.id() answers. `answers` says how the queue answers the next deliveries,
-// and it queues once they run out. `sets` and `deletes` list every write and delete in the
-// store: a wake queues behind the count's other steps, so once a wake has answered, the steps
-// before it are all in. `fail` makes the store's reads or writes throw, as a store that cannot
-// be read or written. `hold.delete` keeps a delete, and `hold.set` the next write, from finishing
-// until the test lets it go.
+// at once interleave), the session's start, swaps and end, the delivery queue and the prompt.
+// `ids.now` is the id $.session.id() answers, which a swap moves to the id it binds. `answers`
+// says how the queue answers the next deliveries, and it queues once they run out. `sets` and
+// `deletes` list every write and delete in the store: a wake queues behind the count's other
+// steps, so once a wake has answered, the steps before it are all in. `fail` makes the store's
+// reads or writes throw, as a store that cannot be read or written. `hold.delete` keeps a delete,
+// and `hold.set` the next write, from finishing until the test lets it go.
 function world($: Engine, on: On, start?: unknown) {
   const store = new Map<string, unknown>()
   if (start !== undefined) store.set(KEY, start)
@@ -47,6 +61,8 @@ function world($: Engine, on: On, start?: unknown) {
   const queued: string[] = []
   const prompts: string[] = []
   const answers: Beneath[] = []
+  const swaps: ({ skip: string } | 'reject')[] = []
+  const ran = { load: 0 }
   const fail = { get: false, set: false }
   let release = () => {}
   let reach = () => {}
@@ -60,12 +76,13 @@ function world($: Engine, on: On, start?: unknown) {
   let reachSet = () => {}
   const setReached = new Promise<void>(done => (reachSet = done))
   on('session.id', () => ({ value: ids.now }))
-  on('store.get', async (_, e) => {
+  // The store, which the kit's hooks below and `direct`'s $ both use.
+  const get = async (key: string) => {
     await Promise.resolve()
     if (fail.get) throw new Error('the store cannot be read')
-    return { value: store.get(e.key) }
-  })
-  on('store.set', async (_, e) => {
+    return store.get(key)
+  }
+  const set = async (key: string, value: unknown) => {
     await Promise.resolve()
     if (fail.set) throw new Error('the store cannot be written')
     if (hold.set) {
@@ -73,26 +90,36 @@ function world($: Engine, on: On, start?: unknown) {
       reachSet()
       await new Promise<void>(done => (letSet = done))
     }
-    store.set(e.key, e.value)
-    sets.push([e.key, e.value])
-    return { value: undefined }
-  })
-  on('store.delete', async (_, e) => {
+    store.set(key, value)
+    sets.push([key, value])
+  }
+  const remove = async (key: string) => {
     await Promise.resolve()
     if (hold.delete) {
       reachDelete()
       await new Promise<void>(done => (letDelete = done))
     }
-    store.delete(e.key)
-    deletes.push(e.key)
-    return { value: undefined }
-  })
+    store.delete(key)
+    deletes.push(key)
+  }
+  on('store.get', async (_, e) => ({ value: await get(e.key) }))
+  on('store.set', async (_, e) => ({ value: await set(e.key, e.value) }))
+  on('store.delete', async (_, e) => ({ value: await remove(e.key) }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
-  on('classic.SessionStart', () => ({}))
+  // Core beneath a swap answers as the test set it: it refuses with { skip }, or 'reject' throws,
+  // as core rejects a swap whose ask the person dismissed (API types, session.load). `ran.load`
+  // counts the swaps it ran. A swap that binds an id goes through `direct` below.
+  on('session.load', () => {
+    ran.load += 1
+    const swap = swaps.shift() ?? { skip: 'no swap was set' }
+    if (swap === 'reject') throw new Error('the person dismissed it')
+    return swap
+  })
   // The send tool's registration at the session's start (send.js), which these tests leave alone.
   on('tool.register', (_, e) => ({ value: { tool: `mcp__cockpit-events__${e.name}` } }))
-  on('session.receive', (_, e) => {
+  // The queue beneath a delivery, which `direct` hands wakes()'s hook as its next.
+  const deliver = (e: SessionReceiveInput) => {
     const how = answers.shift() ?? 'queue'
     if (how === 'hold') throw new Error('held for the person')
     if (how === 'take') return { consumed: 'taken beneath' }
@@ -107,7 +134,8 @@ function world($: Engine, on: On, start?: unknown) {
     }
     queued.push(e.text)
     return { text: e.text }
-  })
+  }
+  on('session.receive', (_, e) => deliver(e))
   on('prompt.submit', (_, e) => {
     prompts.push(e.text)
     return { text: e.text }
@@ -121,8 +149,45 @@ function world($: Engine, on: On, start?: unknown) {
   const started = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ended = (reason: SessionEndReason = 'prompt_input_exit', sessionId = SID) =>
     $.session.end({ reason, sessionId, resume: { id: sessionId } })
-  const restarted = (source: 'startup' | 'resume' | 'clear' | 'compact' | 'fork', id: string) =>
-    $.classic.SessionStart({ source, session_id: id })
+  // A swap of the kind `input` asks for, which core refuses with `answer`.
+  const loaded = (input: SessionLoadInput, answer: { skip: string } | 'reject') => {
+    swaps.push(answer)
+    return $.session.load(input)
+  }
+  // The rows where a swap binds an id run wakes()'s own hooks through `direct`, with a $ and a
+  // next of the test's own, as send.test.ts's "a failure that names no reason says so" runs
+  // serve's hook. The kit cannot play that swap: "`{ id }` is core's alone: hand up what `next`
+  // gave" (API types, SessionLoadResult), the test's hooks sit beneath every plugin with only the
+  // bottom hook beneath them, and the kit skips a test's hook that answers an id: "test's
+  // session.load hook was skipped: test: returned neither { skip } nor the { id } next()
+  // answered" (Claude Code 2.1.334). The $ holds the session's id and the store above. A swap's
+  // next binds `id`, which $.session.id() answers from then on, and answers { id } as core does.
+  // Such a row makes every call through `direct`, so the swap's start and its other steps share
+  // one queue. `registered` gives what wakes() handed its on for an event: a matcher if it named
+  // one, then the hook.
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const own = new Map<string, unknown[]>()
+  wakes((event: string, ...rest: unknown[]) => {
+    own.set(event, rest)
+    return { catch: () => undefined }
+  })
+  const mod = { session: { id: async () => ids.now }, store: { get, set, delete: remove } }
+  const run = (event: string, e: unknown, next: unknown) => {
+    const rest = own.get(event)!
+    return (rest[rest.length - 1] as Hook)(mod, e, next)
+  }
+  const direct = {
+    registered: (event: string) => own.get(event),
+    wake: () => run('session.receive', { origin: CLAIM, text: LINE }, deliver),
+    ended: (reason: SessionEndReason) =>
+      run('session.end', { reason, sessionId: SID, resume: { id: SID } },
+        async (e: { sessionId: string }) => ({ sessionId: e.sessionId })),
+    loaded: (input: SessionLoadInput, id: string) =>
+      run('session.load', input, async () => {
+        ids.now = id
+        return { id }
+      }),
+  }
   return {
     store,
     sets,
@@ -132,12 +197,14 @@ function world($: Engine, on: On, start?: unknown) {
     answers,
     fail,
     ids,
+    ran,
     hold,
     wake,
     typed,
     started,
     ended,
-    restarted,
+    loaded,
+    direct,
     reached,
     deleteReached,
     setReached,
@@ -157,7 +224,8 @@ test('three wakes pass and the fourth is taken, with the limit in its words', as
 })
 
 // The count's life (#1583): made at 0 when the session starts, kept through a reload, made for
-// the new id after a /clear, a resume or a /branch, and removed when the session ends.
+// the id a /clear, a resume or a /branch binds, kept through a rewind, and removed when the
+// session ends.
 test('session start makes a count of 0 where there is none', async ($, on) => {
   const w = world($, on)
   expect(await w.started()).toEqual({ cwd: '/' })
@@ -218,30 +286,75 @@ test('a wake that finds no count is taken', async ($, on) => {
 })
 
 // A /clear ends the old id's session and goes on under a new one, with no session.start: the end
-// removes the old count, and classic.SessionStart makes the new one. The test session's own id
-// then has no count, and its wake is taken once the steps before it are in.
+// removes the old count, and the id the swap binds gets a count of 0, which the next wake raises.
 test("a clear ends the old session's count and starts the new one's", async ($, on) => {
   const w = world($, on, 2)
-  expect(await w.ended('clear')).toEqual({ sessionId: SID })
-  await w.restarted('clear', CLEARED)
-  expect(await w.wake()).toEqual({ consumed: NO_COUNT })
-  expect([...w.store]).toEqual([[CLEARED_KEY, 0]])
+  expect(await w.direct.ended('clear')).toEqual({ sessionId: SID })
+  expect(await w.direct.loaded(CLEAR, CLEARED)).toEqual({ id: CLEARED })
+  expect(await w.direct.wake()).toEqual({ text: LINE })
+  expect([...w.store]).toEqual([[CLEARED_KEY, 1]])
   expect(w.deletes).toEqual([KEY])
 })
 
-test("a resume or a branch starts the new session's count, and a start or compact makes none",
-  async ($, on) => {
-    const w = world($, on)
-    await w.restarted('resume', RESUMED)
-    await w.restarted('fork', BRANCHED)
-    await w.restarted('startup', STARTED)
-    await w.restarted('compact', COMPACTED)
-    expect(await w.wake()).toEqual({ consumed: NO_COUNT })
-    expect([...w.store]).toEqual([
-      [RESUMED_KEY, 0],
-      [BRANCHED_KEY, 0],
-    ])
-  })
+// Each id a swap binds starts at 0, as the wake under it shows. The swaps remove no count: the
+// test session's own id keeps its 2, since a count goes only at its id's session.end.
+test("a clear, a resume and a branch each start the new id's count at 0", async ($, on) => {
+  const w = world($, on, 2)
+  expect(await w.direct.loaded(CLEAR, CLEARED)).toEqual({ id: CLEARED })
+  expect(await w.direct.wake()).toEqual({ text: LINE })
+  expect(await w.direct.loaded(RESUME, RESUMED)).toEqual({ id: RESUMED })
+  expect(await w.direct.wake()).toEqual({ text: LINE })
+  expect(await w.direct.loaded(BRANCH, BRANCHED)).toEqual({ id: BRANCHED })
+  expect(await w.direct.wake()).toEqual({ text: LINE })
+  expect(w.sets).toEqual([
+    [CLEARED_KEY, 0],
+    [CLEARED_KEY, 1],
+    [RESUMED_KEY, 0],
+    [RESUMED_KEY, 1],
+    [BRANCHED_KEY, 0],
+    [BRANCHED_KEY, 1],
+  ])
+  expect(w.store.get(KEY)).toBe(2)
+  expect(w.deletes).toEqual([])
+})
+
+// A rewind binds the id the session had ("with `messages` the running one, to rewind", API
+// types, SessionLoadInput), and the count there stays.
+test('a rewind keeps the count that is there', async ($, on) => {
+  const w = world($, on, 2)
+  expect(await w.direct.loaded(REWIND, SID)).toEqual({ id: SID })
+  expect(await w.direct.wake()).toEqual({ text: LINE })
+  expect(w.sets).toEqual([[KEY, 3]])
+})
+
+// wakes() hooks session.load by that name with no matcher, so the engine runs the hook for every
+// swap, the person's and a plugin's. On a skip or a rejection the hook does nothing a test can
+// see, so no row on the kit can show that it ran: the registration is read from what wakes()
+// handed its on. What the engine does on a real swap is measured in a real session (#1583).
+test('the swap hook is registered on session.load, with no matcher', async ($, on) => {
+  const w = world($, on)
+  expect(w.direct.registered('session.load')).toHaveLength(1)
+})
+
+// A swap refused with { skip } binds nothing, so no count starts: not for the id it named, nor
+// for the one the session goes on under. The wake queues behind any start the swap began.
+test('a skipped swap starts nothing', async ($, on) => {
+  const w = world($, on)
+  expect(await w.loaded(RESUME, { skip: 'on hold' })).toEqual({ skip: 'on hold' })
+  expect(await w.wake()).toEqual({ consumed: NO_COUNT })
+  expect(w.sets).toEqual([])
+})
+
+// The one way this hook fails: its next rejects. The hook has no .catch, and nothing runs the
+// swap a second time: core ran it once. Whatever the kit makes of the rejection, no count starts
+// for that swap.
+test('a swap that rejects is run once and starts nothing', async ($, on) => {
+  const w = world($, on)
+  await w.loaded(RESUME, 'reject').catch(() => undefined)
+  expect(await w.wake()).toEqual({ consumed: NO_COUNT })
+  expect(w.sets).toEqual([])
+  expect(w.ran.load).toBe(1)
+})
 
 // The process may exit right after its session ends, so the end waits for the delete. The test
 // holds the delete: once the mock clock's settle lets what is under way run, the end has not
@@ -285,35 +398,36 @@ test('the end removes the count of the id that ends, not of the id the session g
 // so the wake's write of 2 lands first and no count is left for the session that ended. The new
 // id's start answers at once: one that waited would wait behind the wake too, and the 2000 ms
 // bound fails it. The mock clock's settle lets what is under way run before the wake is let go,
-// so a delete or a write outside the queue would land first. The wake after them reads the old
-// id, which has no count now.
+// so a delete or a write outside the queue would land first. The wake after them reads the new
+// id's count of 0.
 test('a clear while a wake waits: the end waits behind it, and the new start does not',
   { timeoutMs: 2000 }, async ($, on) => {
     const w = world($, on, 1)
     const clock = mock.clock(on)
     w.answers.push('pend')
-    const stuck = w.wake()
+    const stuck = w.direct.wake()
     // Handled at once, for the reason the prompt's test below gives, as is the end.
     void stuck.catch(() => undefined)
-    let end: ReturnType<typeof w.ended> | undefined
+    let end: ReturnType<typeof w.direct.ended> | undefined
     try {
       await w.reached
-      end = w.ended('clear')
+      end = w.direct.ended('clear')
       void end.catch(() => undefined)
-      await w.restarted('clear', CLEARED)
+      expect(await w.direct.loaded(CLEAR, CLEARED)).toEqual({ id: CLEARED })
       await clock.settle()
     } finally {
       w.release()
     }
     expect(await stuck).toEqual({ text: LINE })
     expect(await end).toEqual({ sessionId: SID })
-    expect(await w.wake()).toEqual({ consumed: NO_COUNT })
+    expect(await w.direct.wake()).toEqual({ text: LINE })
     expect(w.sets).toEqual([
       [KEY, 2],
       [CLEARED_KEY, 0],
+      [CLEARED_KEY, 1],
     ])
     expect(w.deletes).toEqual([KEY])
-    expect([...w.store]).toEqual([[CLEARED_KEY, 0]])
+    expect([...w.store]).toEqual([[CLEARED_KEY, 1]])
   })
 
 // A wake that comes as a session starts waits in the queue for the start's write, and so finds
@@ -340,15 +454,15 @@ test('a wake that comes as the session starts waits for its count of 0', { timeo
     ])
   })
 
-// The same for the new id a /clear goes on under, which $.session.id() answers from then on.
+// The same for the new id a /clear binds, which $.session.id() answers from then on. The swap
+// answers while that write is held, so it does not wait for it.
 test('a wake that comes as a cleared session goes on waits for its count of 0',
   { timeoutMs: 2000 }, async ($, on) => {
     const w = world($, on)
     const clock = mock.clock(on)
-    w.ids.now = CLEARED
     w.hold.set = true
-    await w.restarted('clear', CLEARED)
-    const woke = w.wake()
+    expect(await w.direct.loaded(CLEAR, CLEARED)).toEqual({ id: CLEARED })
+    const woke = w.direct.wake()
     void woke.catch(() => undefined)
     try {
       await w.setReached
