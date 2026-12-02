@@ -153,8 +153,13 @@ flag_pane() {
             fi
         else tmux set-option -pu -t "$pane" @cockpit_review_err 2>/dev/null; fi
     fi
-    # Untrusted strings get a call each: a bare `;` argument splits a tmux command list.
-    [ -n "$title" ] && [ "$title" != "$title_cur" ] && tmux set-option -p -t "$pane" @cockpit_title "$title" 2>/dev/null
+    # Untrusted strings get a call each: a bare `;` argument splits a tmux command list. A
+    # title that ends in ; goes through cockpit_key_arg, or tmux drops that ; and each Stop writes
+    # the title again (#1908). lib/fmt.sh is loaded on a change only, and only when not in yet.
+    # shellcheck source=lib/fmt.sh
+    [ -n "$title" ] && [ "$title" != "$title_cur" ] &&
+        { declare -F cockpit_key_arg >/dev/null || . "${d%/*}/lib/fmt.sh" 2>/dev/null; } &&
+        tmux set-option -p -t "$pane" @cockpit_title "$(cockpit_key_arg "$title")" 2>/dev/null
     # The session id, by agent-state session's rule in cockpit-tui's hook (tui/src/hook/session.rs,
     # #1624): the UUID test, the transcript drop and a new id's layout bump (#315, #1691). The hook
     # reads the pane's options itself and saves only on a whole read (#707), from the payload's

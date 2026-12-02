@@ -715,7 +715,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         if p.role.is_empty() || !matches!(p.fate, PaneFate::Restore { role_held_by: None }) {
             continue;
         }
-        if let Err(said) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &p.role].map(String::from)) {
+        // a name set by hand may end in `;`, which tmux would read as the end of the command (#1908)
+        let role = crate::branch::semi_esc(p.role.clone());
+        if let Err(said) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &role].map(String::from)) {
             win.notes.push(format!("role {} not set on {id}: {said}", quoted(&p.role)));
         }
     }

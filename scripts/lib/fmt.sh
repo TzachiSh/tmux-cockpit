@@ -70,10 +70,12 @@ gesc() {
 # and a #[...]. -l (tmux 3.4) skips the expansion; every # doubled comes through the draw
 # as one. The display-message flags (-c, -t, -d) go first, the text last. A text that
 # starts with - gets a -- before it, or tmux reads it as a flag and shows nothing; any
-# other text gets none, so the command stays as it was.
+# other text gets none, so the command stays as it was. A text that ends in ; goes through
+# cockpit_key_arg: tmux reads an argument that ends in ; as the end of its command, and the
+# text lost that ; (#1908). The text's trailing newlines are dropped, as $(...) drops them.
 dmsg() {                      # [display-message flags...] <text>
   [ $# -ge 1 ] || { echo 'dmsg: no text to show' >&2; return 2; }
-  local t=${!#}
+  local t; t=$(cockpit_key_arg "${!#}")
   set -- "${@:1:$#-1}" -l
   case $t in -*) set -- "$@" -- ;; esac
   tmux display-message "$@" "${t//#/##}"
@@ -193,6 +195,15 @@ plain_name() {
     s=$t
   done
   printf '%s' "$s"
+}
+
+# A folder as a popup title: the last part of its path, a trailing / dropped first, through
+# plain_name (#1887). An empty last part, as the root's, is /. A name plain_name empties stays
+# empty. tmux-open-path's files and click-picker titles and prefix b's branch title call it.
+folder_title() {              # <dir>
+  local t=${1%/}
+  t=${t##*/}
+  plain_name "${t:-/}"
 }
 
 # A Claude Code session id: a UUID in lower-case hex, the form claude writes. The hooks save

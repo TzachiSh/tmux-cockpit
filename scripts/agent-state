@@ -382,9 +382,11 @@ notify)
         # Untrusted text bound for a tmux format: strip control chars and cap it.
         msg=${REPLY//[$'\001'-$'\037']/}
         msg=${msg:0:120}
-        # A call of its own, never in the batch: tmux splits a command list on a bare `;`.
+        # A call of its own, never in the batch: tmux splits a command list on a bare `;`. A
+        # text that ends in ; (the cut at 120 can end it on one) goes through cockpit_key_arg, or
+        # tmux reads that ; as the end of its command and drops it (#1908).
         if [ -n "$msg" ]; then
-            tmux set-option -p -t "$pane" @panestate_msg "$msg" 2>/dev/null
+            tmux set-option -p -t "$pane" @panestate_msg "$(cockpit_key_arg "$msg")" 2>/dev/null
         else
             tmux set-option -pu -t "$pane" @panestate_msg 2>/dev/null
         fi
@@ -465,12 +467,13 @@ if [ -n "$poll" ]; then
     esac
     # The ask is untrusted text for a tmux option: strip control chars, cap it, and write it
     # in a call of its own (a bare `;` argument splits a command list). Read first so an
-    # unchanged ask costs no redraw.
+    # unchanged ask costs no redraw. A trailing ; goes through cockpit_key_arg: tmux dropped it,
+    # so the ask never read back the same and each tick wrote it again (#1908).
     if [ "$state" = needs-input ]; then
         msg=${4:-}; msg=${msg//[$'\001'-$'\037']/}; msg=${msg:0:120}
         have=$(tmux show-option -pqv -t "$pane" @panestate_msg 2>/dev/null)
         if [ -n "$msg" ] && [ "$have" != "$msg" ]; then
-            tmux set-option -p -t "$pane" @panestate_msg "$msg" 2>/dev/null
+            tmux set-option -p -t "$pane" @panestate_msg "$(cockpit_key_arg "$msg")" 2>/dev/null
         fi
     fi
 fi

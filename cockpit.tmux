@@ -79,15 +79,20 @@ if [ -z "$(tmux show-option -gqv @cockpit_agents_glob)" ]; then
     tmux set-option -gq @cockpit_agents_glob "|$inner|"
 fi
 
-# The Claude Code hooks find agent-state through this, not a hardcoded path.
-tmux set-environment -g TMUX_COCKPIT_DIR "$DIR"
+# The Claude Code hooks find agent-state through this, not a hardcoded path. A folder that ends
+# in ; keeps it through cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
+# command (#1908).
+tmux set-environment -g TMUX_COCKPIT_DIR "$(cockpit_key_arg "$DIR")"
 tmux set-environment -gu TMUX_PANESTATE_DIR 2>/dev/null
 
 # $HOME as a regex, held in an option so no character in it can break the format.
-# Trailing slashes off: statusbar.conf matches it whole or followed by a / (#296).
+# Trailing slashes off: statusbar.conf matches it whole or followed by a / (#296). A HOME that
+# ends in ; keeps it through cockpit_key_arg: tmux reads an argument that ends in ; as the end of
+# its command (#1908).
 home=${HOME:-/nonexistent}
 while [ "$home" != / ] && [ "${home%/}" != "$home" ]; do home=${home%/}; done
-tmux set-option -gq @cockpit_home_re "$(printf '%s' "$home" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
+home_re=$(printf '%s' "$home" | sed 's/[][\\.*^$+?(){}|]/\\&/g')
+tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
 
 # --- status line and borders -----------------------------------------------------
 # The script's path, shell-quoted, for the formats and hooks to expand: a format's
@@ -134,13 +139,15 @@ tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {}
     done
 } >/dev/null 2>&1 &
 # Stock overflow markers, rewritten: "< " and " >" on desktop; touch has ‹ › instead.
-# Skipped when status-format[0] is not stock's (yours, or already rewritten).
+# Skipped when status-format[0] is not stock's (yours, or already rewritten). A format of yours
+# that holds them and ends in ; keeps that ; through cockpit_key_arg: tmux reads an argument that
+# ends in ; as the end of its command (#1908).
 if [ "$(tmux show-option -gqv @cockpit_statusbar)" != off ]; then
     sf=$(tmux show-option -gv 'status-format[0]' 2>/dev/null)
     stock='#[list=left-marker]<#[list=right-marker]>'
     case "$sf" in *"$stock"*)
         mark='#[list=left-marker]#{?#{E:@cockpit_is_touch},,< }#[list=right-marker]#{?#{E:@cockpit_is_touch},, >}'
-        tmux set-option -g 'status-format[0]' "${sf/"$stock"/"$mark"}" ;;
+        tmux set-option -g 'status-format[0]' "$(cockpit_key_arg "${sf/"$stock"/"$mark"}")" ;;
     esac
 fi
 
@@ -494,18 +501,22 @@ EOF
 fi
 
 # The flag is the state, and unsetting inherits the config's value, so nothing is stashed.
+# The status line is the session's and a border is a window's, so each switch sets the border
+# of every window in the session, by id: run-shell -C expands #{W:} once and runs the result
+# as commands, with no shell. It goes first: run-shell waits a turn of the server, and the
+# status change after it marks the whole switch done.
 if [ -n "$fsk" ]; then
     {
         printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: fullscreen')" "$(shq "$fsk")"
         cat <<'EOF'
     if -F "#{@cockpit_fs}" {
+        run-shell -C "#{W:set -uw -t #{window_id} pane-border-status ;}"
         set -u @cockpit_fs
         set -u status
-        set -uw pane-border-status
     } {
+        run-shell -C "#{W:set -w -t #{window_id} pane-border-status off ;}"
         set @cockpit_fs 1
         set status off
-        set -w pane-border-status off
     }
 }
 EOF
