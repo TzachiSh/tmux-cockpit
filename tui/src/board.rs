@@ -3237,6 +3237,25 @@ pub fn note_guard(note: &mut Option<Note>, now: Instant) -> bool {
     true
 }
 
+/// The first hook folder in `root`, the state folder's `tmux-cockpit/`, that the store refuses
+/// ([`crate::hook::refused_dir`]) goes on the footer until a key, once per run and never over
+/// another note (#1921). `told`: whether it went. Whether it went now.
+pub fn note_hook_dirs(note: &mut Option<Note>, told: &mut bool, root: Option<&std::path::Path>, now: Instant) -> bool {
+    if *told || note.is_some() {
+        return false;
+    }
+    let Some(why) = root.and_then(crate::hook::refused_dir) else {
+        return false;
+    };
+    *told = true;
+    *note = Some(Note {
+        text: format!("✕ hooks: {why}"),
+        at: now,
+        ttl: None,
+    });
+    true
+}
+
 /// A key pressed under a note: `(the note goes, the key still runs)`. A sticky
 /// note goes on any key, which also does its job, except `esc` (D20).
 pub fn note_key(n: &Note, code: KeyCode) -> (bool, bool) {
@@ -4340,6 +4359,12 @@ pub fn run(o: &Opts) -> Option<Exit> {
     };
     // #284: the agent whose screen the list's right pane shows, as last asked for
     let mut pick: Option<String> = None;
+    // #1921: where the hook's folders are, and whether one the store refuses went on the footer
+    let hook_root = crate::store::state_root(
+        std::env::var("XDG_STATE_HOME").ok().as_deref(),
+        std::env::var("HOME").ok().as_deref(),
+    );
+    let mut hooks_told = false;
 
     loop {
         if note.as_ref().is_some_and(|n| n.gone(Instant::now())) {
@@ -4421,6 +4446,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     ));
                 }
                 last_ok = Some(s.ok);
+                dirty |= note_hook_dirs(&mut note, &mut hooks_told, hook_root.as_deref(), Instant::now());
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => break,

@@ -20380,6 +20380,48 @@ else bad "with the guard lifted the same wrapper sees its calls" "a call" "$(tg_
 "$TMUX_REAL" -L "$TG" kill-server >/dev/null 2>&1
 fi
 
+echo "== cockpit-tui board: a hook folder the store refuses goes on the footer (#1921) =="
+# The hooks write nothing in a folder of their own that is a link, another user's or open to
+# others, and the board's readers take nothing from it (#1921). The board says so: the first such
+# folder, in the store's words with what to do, goes on its footer until a key. A board on
+# private folders draws its agent, and no such note.
+if need_tmux "the board's hook folder note"; then :; else
+HF="cockpit-hf-$$"; SOCKS="$SOCKS $HF"; HFD=$(mktmpd)
+(umask 077; mkdir -p "$HFD/wide/tmux-cockpit/subs" "$HFD/tight/tmux-cockpit/subs")
+chmod 755 "$HFD/wide/tmux-cockpit/subs"
+"$TMUX_REAL" -L "$HF" -f /dev/null new-session -d -s t -x 220 -y 30 -c "$HFD" \
+    'exec sleep 3600' >/dev/null 2>&1
+HFA=$("$TMUX_REAL" -L "$HF" new-window -d -P -F '#{pane_id}' -t t: -c "$HFD" \
+    "exec -a claude sleep 3600")
+"$TMUX_REAL" -L "$HF" set -p -t "$HFA" @panestate running >/dev/null 2>&1
+hf_open() {                   # <state folder> -> HFW, a board in its own window
+    HFW=$("$TMUX_REAL" -L "$HF" new-window -d -P -F '#{pane_id}' -t t: -c "$HFD" \
+        "env -u COCKPIT_GLYPHS XDG_STATE_HOME=$(tq "$1") COCKPIT_LOG=$(tq "$HFD/tui.log") \
+$(tq "$COCKPIT_TUI_BIN") board")
+}
+hf_cap() { "$TMUX_REAL" -L "$HF" capture-pane -p -J -t "$HFW"; }
+hf_want="✕ hooks: $HFD/wide/tmux-cockpit/subs is not a private folder:"
+hf_want="$hf_want it has mode 755: chmod 700 it"
+hf_open "$HFD/wide"
+if until_cap "$HF" "$HFW" "*$hf_want*"; then
+    ok "a board on a subs folder open to others puts the store's line on its footer"
+else bad "a board on a subs folder open to others puts the store's line on its footer" \
+    "$hf_want" "$(hf_cap)"
+fi
+"$TMUX_REAL" -L "$HF" kill-pane -t "$HFW" >/dev/null 2>&1
+hf_open "$HFD/tight"
+if until_cap "$HF" "$HFW" '*board · 1 agent*'; then
+    case "$(hf_cap)" in
+        *"✕ hooks:"*) bad "a board on private hook folders draws its agent and no hooks note" \
+            "no ✕ hooks note" "$(hf_cap)" ;;
+        *) ok "a board on private hook folders draws its agent and no hooks note" ;;
+    esac
+else bad "a board on private hook folders draws its agent and no hooks note" "board · 1 agent" \
+    "$(hf_cap)"
+fi
+"$TMUX_REAL" -L "$HF" kill-server >/dev/null 2>&1
+fi
+
 echo "== cockpit-tui board: a blank first capture replaces reading the screen (#284) =="
 # A pane no capture has reached and a blank capture both draw as empty, so the
 # redraw gate must carry whether the pick was read (read_gate). Its own fresh
