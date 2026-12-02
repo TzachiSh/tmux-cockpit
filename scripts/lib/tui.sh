@@ -78,16 +78,15 @@ hook_run() {
 # when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here.
 # shellcheck disable=SC2034  # read by cockpit.tmux, cockpit-msg, tm, tmux-branch and tmux-open-path
 TUI_STALE_MSG="cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
-# tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line, or an older board's
-# answer to `accounts pick`: 0.8.0's `accounts` takes no argument, and the board of the accounts
-# menu (#1724) gives its usage, which names no pick.
+# tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line, or the answer of
+# the accounts menu's board (#1724), 0.8.3, to `accounts pick`: its usage, which names no pick. A
+# board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
     while IFS= read -r l || [ -n "$l" ]; do
         case $l in
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
-            "cockpit-tui: accounts takes no argument"*) return 0 ;;
             "cockpit-tui: accounts: usage: cockpit-tui accounts [menu "*) return 0 ;;
         esac
     done < "$2"

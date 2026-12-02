@@ -2862,9 +2862,9 @@ note.
   runs it there. tm then runs `accounts start <name> <pane>` or `accounts add <pane>` itself, on
   the pane the key was pressed in, and keeps what that said, or a failure's reason, until a key.
   `prefix y` and the cockpit table's `y` run `tm --popup … --accounts`, and cockpit.tmux sets no
-  option for the menu's stale message any more. `tui_stale` (scripts/lib/tui.sh) reads an older
-  board's answer, 0.8.0's `accounts takes no argument` or the usage that names `menu`, as a board
-  older than the plugin.
+  option for the menu's stale message any more. `tui_stale` (scripts/lib/tui.sh) reads the answer
+  of 0.8.3, the menu's board, a usage that names `menu`, as a board older than the plugin. tm
+  refuses a board below TUI_MIN before `accounts pick` runs (#1899).
 - `cockpit-tui accounts` prints what it printed: `data::accounts::Said` reads a reading for both.
 - Goldens: `accounts-100`, `accounts-60` and `accounts-help` are new.
 
