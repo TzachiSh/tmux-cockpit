@@ -8069,7 +8069,6 @@ PRED=$(mktmpd); PREL="cockpit-pre-$$"; PREO="cockpit-preo-$$"; SOCKS="$SOCKS $PR
     [ "$2" = pinned ] || exit 9
     case $(cat "${0%/*}/mode") in
       save) printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
-      old) printf 'usage: cockpit-tui layout save\n       cockpit-tui layout list\n' >&2; exit 2 ;;
       refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755\n' >&2; exit 1 ;;
     esac ;;
 esac
@@ -8132,10 +8131,6 @@ is "a menu key tmux refuses binds nothing, and the line names no key" \
 pre_load ''
 is "no save from before the start: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
 is "and the restore is decided at once" "1" "$(pre_dec)"
-pre_load old
-is "a cockpit-tui without layout pinned: no line, nothing armed" "|0" "$(pre_hint)|$(pre_hook)"
-# It cannot say whether a save from before the start exists: the decision waits.
-is "and the restore stays undecided, as a cockpit-tui without layout pinned cannot say" "" "$(pre_dec)"
 pre_load refused
 is "a refused layout pinned: the hint is the binary's line" \
    "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755|1" \

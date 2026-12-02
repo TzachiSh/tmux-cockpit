@@ -143,16 +143,14 @@ has restored or its offer was declined, and the client it attaches is then not s
 On the paths `tm` does not see, the line's one-shot sets it once the first client has been
 shown the line. A load sets it at once when `layout pinned` names no save from before the
 start, or when a client is on a session already (the plugin added to, or reloaded into, a
-running server). A `cockpit-tui` that cannot say (missing, stale, without `layout pinned`, or
-refusing it) leaves the decision to a later load: a reload decides at once, since a client is
+running server). A `cockpit-tui` that cannot say (missing, stale, or refusing it) leaves the
+decision to a later load: a reload decides at once, since a client is
 on a session then, and otherwise it is the next server's start. The automatic saves wait for
 the decision: until it is made, each one writes no save and records `skipped: the restore is
 not decided yet` ([Layout saves](tui.md#layout-saves-1691) in tui.md).
 
 A refused `layout pinned` shows the binary's line in its place. So does a save from before the
-start that cannot be read, such as one 0.8.0 wrote in schema 1: `tm -r` would refuse it too. A
-`cockpit-tui` without `layout pinned` (0.8.0, or a build from before it) shows none; opening the
-saves picker names `make tui`.
+start that cannot be read, such as one 0.8.0 wrote in schema 1: `tm -r` would refuse it too.
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
