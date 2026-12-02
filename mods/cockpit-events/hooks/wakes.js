@@ -69,18 +69,15 @@ export const wakes = on => {
   // session had, and start keeps the count there. A swap refused with `{ skip }`, or one whose
   // next rejects, binds no id this hook is told of, and no count starts. The swap removes no
   // count: the id it leaves loses its count at its session.end.
+  // The hook observes, and has no .catch: a registration "without it a failed hook is absent"
+  // (API types, Registration), and a hook that "failed after `next` resolved: that result
+  // stands, and nothing runs a second time" (online mods docs, Handle a hook that fails). So it
+  // can neither veto nor repeat the person's swap.
   on('session.load', async ($, e, next) => {
     const done = await next(e)
     if (done.id !== undefined) void inTurn(() => start($, done.id))
     return done
   })
-    // The hook observes and never vetoes the person's swap. The API types' remark gives a guard
-    // `{ skip: "no" }` where next was not called, since a guard refuses "where `next` was not
-    // called" (Registration). Here such a skip would refuse a /clear because the count failed. So
-    // both branches answer next(e): "when `called`, `next(e)` resolves to what the hook's last
-    // call settled to, nothing beneath running again", and "when not, it runs the hooks beneath
-    // once" (API types, Caught).
-    .catch(($, e, next) => next(e))
   // The session ends, for any reason, a /clear's old id included: its count goes. The delete
   // waits in the queue behind a wake in flight, so that wake's write cannot land after it and
   // leave a count for a session that has ended. The end waits for the delete, inside the one short

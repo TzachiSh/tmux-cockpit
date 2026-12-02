@@ -297,10 +297,9 @@ test('a skipped swap starts nothing', async ($, on) => {
   expect(w.sets).toEqual([])
 })
 
-// The one way this hook fails: its next rejects. Its .catch hands that rejection back, and
-// "when `called`, `next(e)` resolves to what the hook's last call settled to, nothing beneath
-// running again" (API types, Caught): core ran the swap once. Whatever the kit makes of the
-// rejection, no count starts for that swap.
+// The one way this hook fails: its next rejects. The hook has no .catch, and nothing runs the
+// swap a second time: core ran it once. Whatever the kit makes of the rejection, no count starts
+// for that swap.
 test('a swap that rejects is run once and starts nothing', async ($, on) => {
   const w = world($, on)
   await w.loaded(RESUME, 'reject').catch(() => undefined)

@@ -139,23 +139,19 @@ address and the day they were read.
   the end waits behind it, and the new start does not"), and the write joins
   the queue (test "a wake that comes as a cleared session goes on waits for
   its count of 0").
-- The `session.load` hook observes and never vetoes a swap. Its `.catch`
-  answers `next(e)` whether or not the hook had called `next`: there "when
-  `called`, `next(e)` resolves to what the hook's last call settled to,
-  nothing beneath running again", and "when not, it runs the hooks beneath
-  once" (API types, Caught). The types' remark on `session.load` gives
-  `next.called ? next(e) : { skip: "no" }`, a guard's `.catch`: a guard must
-  "refuse where `next` was not called" (API types, Registration). Here that
-  skip would refuse the person's `/clear` because the count failed. The hook
-  calls `next` first, so it fails only when `next` rejects: then the swap
-  beneath runs once and no count starts (test "a swap that rejects is run once
-  and starts nothing"). The online mods docs give a hook with no `.catch` the
-  same two outcomes: "It failed before calling `next`: Claude Code skips it,
-  and the next handler runs in its place" and "It failed after `next`
-  resolved: that result stands, and nothing runs a second time" (Handle a hook
-  that fails, https://code.claude.com/docs/en/plugins/mods/events.md, read
-  2026-12-02). They do not name a failure after `next` rejected. Whether the
-  `.catch` changes anything there is not yet measured.
+- The `session.load` hook observes and has no `.catch`, so it can neither
+  veto nor repeat the person's swap. A registration "without it a failed hook
+  is absent" (API types, Registration). The online mods docs say that a hook
+  with no `.catch` that "failed before calling `next`: Claude Code skips it,
+  and the next handler runs in its place", and that one that "failed after
+  `next` resolved: that result stands, and nothing runs a second time"
+  (Handle a hook that fails,
+  https://code.claude.com/docs/en/plugins/mods/events.md, read 2026-12-02).
+  The types' remark on `session.load` gives a guard a `.catch` that refuses
+  where `next` was not called, and this hook is no guard. It calls `next`
+  first, so it fails only when `next` rejects: then the swap beneath runs
+  once and no count starts (test "a swap that rejects is run once and starts
+  nothing"). The docs do not name a failure after `next` rejected.
 - A swap removes no count. The id it leaves loses its count at that id's
   `session.end` (test "a clear, a resume and a branch each start the new id's
   count at 0"). SessionEndReason has a word for a `/clear`, `clear`, and for a
@@ -458,10 +454,21 @@ reports nothing.
 
 The settings hooks work the same with or without the mod.
 
-Tested with Claude Code 2.1.330. The floor, 2.1.333, is inferred from the
-CHANGELOG, which adds the `session.load` event in that release, and not
-tested. The wake limit's tests ran on Claude Code 2.1.332, and its
-`session.load` rows have not run yet.
+Tested with Claude Code 2.1.330. The mod's `plugin.json` declares the
+floor, 2.1.333, the release whose CHANGELOG adds the `session.load` event,
+as `"engines": { "claude-code": ">=2.1.333" }`. The Plugin manifest reference
+gives the field as "The Claude Code versions that the plugin works on, as a
+[semver range](https://github.com/npm/node-semver#ranges) under the
+`claude-code` key", which "Requires Claude Code v2.1.323 or later", and says
+"To keep the plugin working on v2.0.15 through v2.1.75, omit `engines`. Those
+versions reject the manifest with an `Unrecognized key` error when it has the
+field" (https://code.claude.com/docs/en/plugins/manifest-reference.md, read
+2026-12-02). A Claude Code from 2.1.323 that is older than the floor does not
+install, update or load the mod: the 2.1.323 CHANGELOG says "plugins outside
+their stated Claude Code version range are not installed, updated or loaded".
+What versions from 2.1.76 to 2.1.322 do with the field is not documented. The
+floor itself is not tested. The wake limit's tests ran on Claude Code 2.1.332,
+and its `session.load` rows have not run yet.
 
 ## Testing it
 
