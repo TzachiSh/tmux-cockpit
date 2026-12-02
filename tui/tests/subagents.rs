@@ -1504,3 +1504,45 @@ fn reconcile_reads_a_logs_last_64_kb() {
     std::fs::write(subs.join("s1.log"), format!("{pad}{bail}")).unwrap();
     assert_eq!(reconcile(&subs).map(|r| (r.sessions, r.bailed)), Ok((1, 1)), "after");
 }
+
+/// #1946: only a regular file is read. A FIFO named for a session's `.live` is the `Err`, at once:
+/// opened, it would hang the doctor until a writer came. The read runs on a thread under a timeout,
+/// so a hang fails the row. The control: a regular `.live` is read.
+#[test]
+fn reconcile_gives_the_error_for_a_fifo_live_without_hanging() {
+    let (_f, subs) = private_subs("rec-live-fifo");
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    let live = subs.join("s1.live");
+    assert!(
+        std::process::Command::new("mkfifo").arg(&live).status().unwrap().success(),
+        "mkfifo"
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let d = subs.clone();
+    std::thread::spawn(move || tx.send(reconcile(&d)).unwrap());
+    let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the FIFO hung the read");
+    let shown = cockpit_tui::store::shown(&live);
+    assert_eq!(got, Err(format!("cannot read {shown}: not a regular file")), "a FIFO");
+    std::fs::remove_file(&live).unwrap();
+    std::fs::write(&live, "6\ta1\n").unwrap();
+    assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(0), "a regular file");
+}
+
+/// #1946: a folder named for a session's `.live` is not a regular file either, so it is the same
+/// `Err`. The control: a regular `.live` is read.
+#[test]
+fn reconcile_gives_the_error_for_a_folder_live() {
+    let (_f, subs) = private_subs("rec-live-folder");
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    let live = subs.join("s1.live");
+    std::fs::create_dir(&live).unwrap();
+    let shown = cockpit_tui::store::shown(&live);
+    assert_eq!(
+        reconcile(&subs),
+        Err(format!("cannot read {shown}: not a regular file")),
+        "a folder"
+    );
+    std::fs::remove_dir(&live).unwrap();
+    std::fs::write(&live, "6\ta1\n").unwrap();
+    assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(0), "a regular file");
+}
