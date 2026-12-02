@@ -1465,6 +1465,16 @@ of at most 4 KiB, one `\n`-terminated line, cleaned by `pick::clean` (a tab is a
 space, and control, bidi, line separator and paragraph separator characters are
 dropped, #1887). A note that fails those rules is logged and not shown.
 
+The board has one `✕` note of its own. The hook's folders in the state folder's
+`tmux-cockpit/`, `subs/`, `writes/` and `accounts/`, are private: one that is a link, another
+user's or open to others gets no hook write, and nothing is read from it (#1921). The first such
+folder goes on the footer as `✕ hooks:` and the store's line, with what to do, once per run and
+never over another note (`hook::refused_dir`):
+
+```
+ ✕ hooks: /st/tmux-cockpit/subs is not a private folder: it has mode 755: chmod 700 it · esc dismiss
+```
+
 The selection is also kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 plain `prefix w` opens on the same pane while it exists. Without one, or when
@@ -3618,7 +3628,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), and the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), and the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |

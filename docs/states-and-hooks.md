@@ -386,8 +386,9 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
 - **Safe to run anywhere.** Only a plain id (`[A-Za-z0-9_-]`, 1 to 81 bytes, the longest agent
   id Claude Code 2.1.331 builds) is written; a malformed or missing id drops the event. The
   dir is made 0700, and one found that is a link, another user's or open to others gets no
-  write (`store::own_leaf`, #1921). The log is 0600 whatever the umask, a symlink in the way
-  is never followed, the payload is read for 2 s and 256 KB at most, and the hook always
+  write (`store::own_leaf`, #1921), and the board puts the first such folder on its footer,
+  once per run (`hook::refused_dir`). The log is 0600 whatever the umask, a symlink in the
+  way is never followed, the payload is read for 2 s and 256 KB at most, and the hook always
   exits 0. A `cockpit-tui` that cannot run the verb (missing, or older than the scripts)
   writes nothing, and the hook says so once on the client.
 - **Install.** The six entries come with `install.sh --hooks`; an update needs it rerun

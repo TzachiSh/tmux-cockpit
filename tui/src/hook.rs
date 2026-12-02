@@ -109,6 +109,17 @@ impl Call {
     }
 }
 
+/// The first of the hook's folders in `root`, the state folder's `tmux-cockpit/`, that
+/// [`crate::store::present_dir`] refuses, as it words the refusal: the hook writes nothing there
+/// and the readers take nothing from it. The board puts it on its footer (#1921). None while each
+/// one is private or missing.
+pub fn refused_dir(root: &std::path::Path) -> Option<String> {
+    let me = crate::store::euid();
+    plan::Dir::ALL
+        .iter()
+        .find_map(|d| crate::store::present_dir(&root.join(d.name()), me).err())
+}
+
 /// `cockpit-tui hook <args>`, writing to stdout.
 pub fn main(args: &[String]) -> i32 {
     run(args, &mut std::io::stdout().lock()).code()

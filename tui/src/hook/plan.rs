@@ -21,6 +21,9 @@ pub enum Dir {
 }
 
 impl Dir {
+    /// Each folder, in the order the board looks for one the store refuses (#1921).
+    pub const ALL: [Dir; 3] = [Dir::Subs, Dir::Writes, Dir::Accounts];
+
     /// The folder's name in `tmux-cockpit/`.
     pub fn name(self) -> &'static str {
         match self {

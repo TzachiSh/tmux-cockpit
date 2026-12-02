@@ -1299,3 +1299,53 @@ fn session_calls_no_tmux_for_a_pane_that_is_no_pane_id() {
     let calls = std::fs::read_to_string(&log).unwrap_or_default();
     assert!(calls.contains("display-message -p -t %1 "), "the control: {calls}");
 }
+
+/// #1921: none while each hook folder is private or missing.
+#[test]
+fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("refused-none");
+    let root = f.0.join("tmux-cockpit");
+    assert_eq!(hook::refused_dir(&root), None, "no folder");
+    for n in ["subs", "writes", "accounts"] {
+        let d = root.join(n);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(hook::refused_dir(&root), None, "{n} made private");
+    }
+}
+
+/// #1921: the first hook folder the store refuses, in the order subs/, writes/, accounts/, as
+/// `store::present_dir` words its refusal.
+#[test]
+fn refused_dir_gives_the_stores_line_for_the_first_refused_hook_folder() {
+    use cockpit_tui::store::{euid, present_dir};
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("refused-first");
+    let root = f.0.join("tmux-cockpit");
+    let [subs, writes, accounts] = ["subs", "writes", "accounts"].map(|n| root.join(n));
+    let mode = |d: &Path, m: u32| std::fs::set_permissions(d, std::fs::Permissions::from_mode(m)).unwrap();
+    // subs/ open to others, writes/ a file, accounts/ a link to a private folder
+    std::fs::create_dir_all(&subs).unwrap();
+    mode(&subs, 0o755);
+    std::fs::write(&writes, "").unwrap();
+    let held = f.0.join("held");
+    std::fs::create_dir(&held).unwrap();
+    mode(&held, 0o700);
+    std::os::unix::fs::symlink(&held, &accounts).unwrap();
+    let said = |d: &Path| {
+        let why = present_dir(d, euid()).err();
+        assert!(why.is_some(), "{} is refused", d.display());
+        (hook::refused_dir(&root), why)
+    };
+    let (got, want) = said(&subs);
+    assert_eq!(got, want, "subs/ first");
+    mode(&subs, 0o700);
+    let (got, want) = said(&writes);
+    assert_eq!(got, want, "then writes/");
+    std::fs::remove_file(&writes).unwrap();
+    let (got, want) = said(&accounts);
+    assert_eq!(got, want, "then accounts/");
+    std::fs::remove_file(&accounts).unwrap();
+    assert_eq!(hook::refused_dir(&root), None, "none refused");
+}
