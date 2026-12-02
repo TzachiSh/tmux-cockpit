@@ -197,6 +197,22 @@ mod tests {
 
     const ID: &str = "11111111-2222-4333-8444-555555555555";
 
+    /// A temp dir, removed when the test ends, pass or fail.
+    struct Tmp(std::path::PathBuf);
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A fresh temp dir for `name`, this process and this thread.
+    fn tmp(name: &str) -> Tmp {
+        let t = std::env::temp_dir().join(format!("hook-{name}-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        Tmp(t)
+    }
+
     #[test]
     fn json_str_takes_the_first_quoted_value_after_the_key() {
         let p = br#"{"session_id":"abc","transcript_path": "/t/x.jsonl"}"#;
@@ -257,10 +273,9 @@ mod tests {
 
     #[test]
     fn the_folder_is_new_cwd_else_cwd_absolute_with_no_control_byte_and_there() {
-        let t = std::env::temp_dir().join(format!("hook-session-{}-{:?}", std::process::id(), std::thread::current().id()));
-        let _ = std::fs::remove_dir_all(&t);
-        std::fs::create_dir_all(t.join("a")).unwrap();
-        let d = t.join("a").display().to_string();
+        let t = tmp("session");
+        std::fs::create_dir_all(t.0.join("a")).unwrap();
+        let d = t.0.join("a").display().to_string();
         let dir = |p: String| seen(p.as_bytes(), None, true).dir;
         assert_eq!(dir(format!(r#"{{"cwd":"{d}"}}"#)), Some(d.clone()));
         assert_eq!(dir(format!(r#"{{"new_cwd":"","cwd":"{d}"}}"#)), Some(d.clone()), "an empty new_cwd");
@@ -271,7 +286,6 @@ mod tests {
         );
         assert_eq!(dir(r#"{"cwd":"tmp"}"#.into()), None, "relative");
         assert_eq!(dir(format!("{{\"cwd\":\"{d}\t\"}}")), None, "a control byte");
-        let _ = std::fs::remove_dir_all(&t);
     }
 
     #[test]
@@ -349,22 +363,20 @@ mod tests {
     /// transcript under the projects dir: [`calls`] writes whatever [`seen`] holds.
     #[test]
     fn session_id_sees_the_id_alone() {
-        let t = std::env::temp_dir().join(format!("hook-session-id-{}-{:?}", std::process::id(), std::thread::current().id()));
-        let _ = std::fs::remove_dir_all(&t);
-        std::fs::create_dir_all(t.join("projects/-p")).unwrap();
-        let tp = t.join(format!("projects/-p/{ID}.jsonl"));
+        let t = tmp("session-id");
+        std::fs::create_dir_all(t.0.join("projects/-p")).unwrap();
+        let tp = t.0.join(format!("projects/-p/{ID}.jsonl"));
         std::fs::write(&tp, "").unwrap();
         let p = format!(r#"{{"session_id":"{ID}","transcript_path":"{}","cwd":"/"}}"#, tp.display());
-        let all = seen(p.as_bytes(), Some(&t), true);
+        let all = seen(p.as_bytes(), Some(&t.0), true);
         assert_eq!((all.dir.as_deref(), all.tp.is_some()), (Some("/"), true), "session sees all three");
         assert_eq!(
-            seen(p.as_bytes(), Some(&t), false),
+            seen(p.as_bytes(), Some(&t.0), false),
             Seen {
                 sid: Some(ID.into()),
                 ..Seen::default()
             }
         );
-        let _ = std::fs::remove_dir_all(&t);
     }
 
     /// review-gate's Stop: the id alone, with no folder and no record of one.
