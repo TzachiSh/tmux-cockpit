@@ -59,8 +59,8 @@ sessions and reads a name.
 
 `tm --save`, `tm --saves`, `tm -r --dry-run <save>` and `tm -r <save>` run `cockpit-tui layout
 save`, `list`, `plan` and `restore` (see [Layout saves](tui.md#layout-saves-1691) in tui.md). A
-save is a name from `tm --saves`, or `latest`. cockpit-tui 0.8.0, the release `scripts/tui-fetch`
-installs, has `layout save` and `list` but no `plan` or `restore`: `tm -r` and `tm -r --dry-run`
+save is a name from `tm --saves`, or `latest`. A cockpit-tui older than the plugin, such as
+0.8.0, has `layout save` and `list` but no `plan` or `restore`: `tm -r` and `tm -r --dry-run`
 then say so and name `make tui`.
 
 **Bare `tm -r`** opens the saves picker, `cockpit-tui layouts` (see [The saves
