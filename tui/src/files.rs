@@ -272,7 +272,8 @@ impl Files {
             return Outcome::Continue;
         }
         if path.to_string_lossy().chars().any(pick::breaks_line) {
-            self.say("a control, bidi, line separator or paragraph separator character in the path: it cannot be sent safely");
+            // the cause first, and short enough for the tests' 80 columns (#1872)
+            self.say("not sent: the path has a control, bidi, line or paragraph separator");
             return Outcome::Continue;
         }
         Outcome::Choose(answer_line(verb, &path))
