@@ -688,6 +688,10 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     again without the client's theme, so that board draws dark.
   - `scripts/lib/pane.sh:18` and `tui/src/data.rs:905` read with `-q`, so a cut name reads
     as empty for that one call.
+- `prefix e` sets each window's border at the press. A window made, or moved into the
+  session, while full screen is on keeps its border until `prefix e` is pressed twice.
+  Leaving full screen unsets every window's own `pane-border-status`, so a value set by
+  hand on one window goes back to the config's.
 
 ## Session identity
 
