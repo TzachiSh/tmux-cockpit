@@ -4320,7 +4320,7 @@ there, its one glyph of its own being the board's subagent badge.
 
 `cockpit-tui layout save` writes the tmux layout to
 `$XDG_STATE_HOME/tmux-cockpit/layouts/<ms>-<trigger>.json`, else under `~/.local/state`: 0600 in
-a 0700 folder of the user's own (`store::own_dir`), the name the save's time in milliseconds,
+a 0700 folder of the user's own (`store::own_leaf`), the name the save's time in milliseconds,
 so names sort by time, and its trigger: `manual` for a save by hand, `event`, `exit` and `timer`
 for the automatic saves below. `cockpit-tui layout list` prints one line per save, newest first:
 its name, trigger, age and what it holds. `cockpit-tui layout plan <save>` previews what a restore

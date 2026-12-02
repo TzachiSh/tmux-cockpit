@@ -313,7 +313,7 @@ pub fn own_dir(dir: &Path, me: u32) -> Result<(), String> {
 
 /// A private folder at the end of a path: its missing parents made 0700 first, then the folder
 /// itself held by [`own_dir`]. A parent found is taken as it is: the shell makes the plugin's
-/// state root with the default mode, so only the leaf is private (#1712).
+/// state root with the default mode, so only the leaf is held to the private-folder check (#1712).
 pub fn own_leaf(dir: &Path, me: u32) -> Result<(), String> {
     if let Some(parent) = dir.parent() {
         let made = DirBuilder::new().recursive(true).mode(0o700).create(parent);
