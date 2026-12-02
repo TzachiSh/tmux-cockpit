@@ -25885,7 +25885,7 @@ esac
 exit 0
 STUB
 chmod +x "$TP/tmux"
-tpsize() {                    # tpsize <answer> <cols> <rows> [--needs|--layouts] -- "-w W -h H"
+tpsize() {  # tpsize <answer> <cols> <rows> [--needs|--layouts|--accounts] -- "-w W -h H"
     local x=$1; shift
     : > "$TP/log"
     env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '%s' "$x" | tr '|' '\037')" \
@@ -25953,6 +25953,25 @@ case "$(cat "$TP/log")" in
     *) bad "and under 14 lines a window named layouts" "WINDOW -t \$3: -n layouts $tpenv '.../tm' '-r'" \
             "$(cat "$TP/log")" ;;
 esac
+# The accounts picker (#1814) holds a few accounts: its popup takes the 14-line floor however many
+# sessions there are, and runs tm --accounts under its own title.
+is "--accounts takes the 14-line floor, whatever the sessions" "-w 140 -h 14" \
+    "$(tpsize '20|0||||' 200 50 --accounts)"
+tpsize '20|0||||' 200 50 --accounts >/dev/null
+case "$(cat "$TP/log")" in
+    "-c /dev/pts/9 -t \$3 -w 140 -h 14 -T  accounts  $tpenv -E COCKPIT_POPUP=1 '"*"/tm' '--accounts'")
+        ok "--accounts opens tm --accounts in the popup, titled accounts" ;;
+    *) bad "--accounts opens tm --accounts in the popup, titled accounts" \
+           "-c /dev/pts/9 -t \$3 -w 140 -h 14 -T  accounts  $tpenv -E ... '.../tm' '--accounts'" \
+           "$(cat "$TP/log")" ;;
+esac
+tpsize '7|3||||' 200 12 --accounts >/dev/null
+case "$(cat "$TP/log")" in
+    "WINDOW -t \$3: -n accounts $tpenv '"*"/tm' '--accounts'")
+        ok "and under 14 lines a window named accounts" ;;
+    *) bad "and under 14 lines a window named accounts" \
+           "WINDOW -t \$3: -n accounts $tpenv '.../tm' '--accounts'" "$(cat "$TP/log")" ;;
+esac
 is "any other mode opens nothing" "" "$(tpsize '7|3||||' 200 50 --layout)"
 unset tpenv
 # #1189: default-shell runs both commands, and dash, /bin/sh on Debian, has no $'...', which
@@ -25981,6 +26000,37 @@ fi
 env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '7\0373\037\037\037')" \
     "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 'x;y' >/dev/null 2>&1
 is "a pane that is not a pane id opens no popup" "" "$(cat "$TP/log")"
+
+echo "== tm --accounts: it takes no argument, and a board older than the picker is stale (#1724) =="
+# tm runs `cockpit-tui accounts pick` as prefix y's popup opens. A board older than the picker
+# exits 2, and tm says, with its exit 1, that the board is older than the plugin: 0.8.0's
+# `accounts` takes no argument, and the board of the accounts menu gives a usage that names no
+# pick. A fake tmux answers tm's reads with nothing, and each stand-in board says its line.
+TAS=$(mktmpd)
+printf '#!/bin/sh\nexit 0\n' > "$TAS/tmux"
+printf '#!/bin/sh\necho "%s" >&2\nexit 2\n' 'cockpit-tui: accounts takes no argument' \
+    > "$TAS/old080"
+printf '#!/bin/sh\necho "%s" >&2\nexit 2\n' "cockpit-tui: accounts: usage: cockpit-tui accounts \
+[menu %N <client> | start <name> %N | add %N | added <dir> [<dev>:<ino>]]" > "$TAS/oldmenu"
+chmod +x "$TAS/tmux" "$TAS/old080" "$TAS/oldmenu"
+tas() {                       # tas <board> <row>: tm --accounts on that board is called stale
+    local out rc
+    out=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/$1" TM_PANE=%7 \
+        "$DIR/scripts/tm" --accounts </dev/null 2>&1); rc=$?
+    case "rc=$rc ${out##*$'\n'}" in
+        "rc=1 ✕ cockpit-tui is older than the plugin"*) ok "$2" ;;
+        *) bad "$2" "rc=1 ✕ cockpit-tui is older than the plugin ..." "rc=$rc $out" ;;
+    esac
+}
+tas old080 "tm --accounts calls 0.8.0's board stale: its accounts takes no argument"
+tas oldmenu "tm --accounts calls the accounts menu's board stale: its usage names no pick"
+unset -f tas
+# An argument is refused before any board runs: the stand-in here would say it is stale.
+tasout=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/old080" TM_PANE=%7 \
+    "$DIR/scripts/tm" --accounts x </dev/null 2>&1); tasrc=$?
+is "tm --accounts takes no argument" "rc=1 cockpit: tm --accounts takes no argument" \
+    "rc=$tasrc $tasout"
+unset tasout tasrc
 
 echo "== tm sessions picker: prefix+s popup switches the client, and kill leaves it open (#245) =="
 # The real path: tm --popup opens the picker in a popup of a real client. The

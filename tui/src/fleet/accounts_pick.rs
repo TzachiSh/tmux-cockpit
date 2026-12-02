@@ -150,11 +150,8 @@ impl View {
         Step::Start(a.name.clone())
     }
 
+    /// pick.rs takes ^C, Esc and the moves, and the letters are this screen's.
     pub fn key(&mut self, k: KeyEvent, area: Rect) -> Step {
-        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        if ctrl && k.code == KeyCode::Char('c') {
-            return Step::Cancel;
-        }
         if pick::too_small(area) || self.pick.help.is_some() {
             return match self.pick.key(k, area) {
                 pick::Outcome::Cancel => Step::Cancel,

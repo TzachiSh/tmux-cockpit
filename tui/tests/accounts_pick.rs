@@ -158,6 +158,14 @@ fn a_row_shows_what_is_left_of_each_window_and_when_it_resets() {
     assert_eq!(row, "  main    5h ╸─────────   9% 1h12m  7d ━━━━╸─────  47% 3d   ");
 }
 
+/// On a client that takes no UTF-8 the bar is ASCII: `=` a whole cell, `-` a half and `.` the track.
+#[test]
+fn an_ascii_bar_is_whole_half_and_track_cells() {
+    let v = View::new(fixture(), NOW, LINES, Glyphs::ascii());
+    let row = text(&v.line(0, false, 86, &Theme::fixed()));
+    assert_eq!(row, "  main    5h -.........   9% 1h12m  7d ====-.....  47% 3d   ");
+}
+
 #[test]
 fn a_window_takes_done_above_its_line_and_error_at_or_under_it() {
     let th = Theme::fixed();

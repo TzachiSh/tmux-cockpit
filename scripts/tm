@@ -221,12 +221,11 @@ layouts() {
 
 # The accounts picker, prefix y's popup: `cockpit-tui accounts pick`, a row per account with what is
 # left of its allowance. ↵ or a row's digit writes `start <name>` and a writes `add`, and tm runs
-# that verb on the pane the key was pressed in, TM_PANE (#1724, #1815). The popup closes as tm
-# exits, so a reason waits for a key.
+# that verb on the pane the key was pressed in, TM_PANE (#1724, #1815). cockpit-tui checks the
+# terminal and the pane id, so tm checks neither. The popup closes as tm exits, so a reason waits
+# for a key.
 accounts() {
   local rc glyphs
-  [ -t 0 ] || die "cockpit: the accounts picker needs a terminal"
-  [[ ${TM_PANE:-} =~ ^%[0123456789]+$ ]] || die "cockpit: the accounts picker needs the pane prefix y was pressed in"
   need_tui "the accounts picker"
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the accounts picker (own_tmpdir: $own_tmpdir_why)"
@@ -248,9 +247,9 @@ accounts() {
     *) die "cockpit: the accounts picker wrote an action tm does not know: $verb" ;;
   esac
   if [ "$verb" = start ]; then
-    "$COCKPIT_TUI_BIN" accounts start "$arg" "$TM_PANE"
+    "$COCKPIT_TUI_BIN" accounts start "$arg" "${TM_PANE:-}"
   else
-    "$COCKPIT_TUI_BIN" accounts add "$TM_PANE"
+    "$COCKPIT_TUI_BIN" accounts add "${TM_PANE:-}"
   fi 2>"$PICK_DIR/said"
   rc=$?
   # What it said stays until a key, a start's trust it could not copy too (#1816): the popup
