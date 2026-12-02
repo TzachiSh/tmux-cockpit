@@ -4761,11 +4761,11 @@ TCR="cockpit-tmroot-$$"; TCRR="cockpit-tmrootr-$$"; SOCKS="$SOCKS $TCR $TCRR"
 is "tm <name> starts the tmux server from /, and a later window starts in its -c folder (#1796)" \
    "/|$tcg" "$(tc_root "$TCR" rootgo)"
 # A cockpit-tui whose restore makes a session, which keeps the server up once tm has removed its
-# placeholder.
+# placeholder. It answers --version as a current one does: tm checks that first (#1899).
 cat > "$TCD/ct" <<'STUB'
 #!/bin/sh
 case "$*" in
-  layout) echo 'usage: cockpit-tui layout restore <save>|latest' >&2; exit 2 ;;
+  --version) echo 'cockpit-tui 9.9.9' ;;
   'layout restore latest')
     id=$(tmux new-session -d -P -F '#{session_id}' -s rootkept 'exec sleep 300') &&
       printf 'switch %s\n' "$id" > "$COCKPIT_ACTION" ;;
@@ -14544,7 +14544,11 @@ os_site() {                   # <site> <full|cwd> -> "<kept|gone>|<status or cur
           "$(tq "$o/said")"
       printf 'esac\nexit 0\n'; } > "$o/bin/tmux"
     printf '#!/bin/sh\necho x >> %s\nexit 22\n' "$(tq "$o/curl.log")" > "$o/bin/curl"
-    printf '#!/bin/sh\nexit 1\n' > "$o/bin/gh"; printf '#!/bin/sh\nexit 1\n' > "$o/tui"
+    printf '#!/bin/sh\nexit 1\n' > "$o/bin/gh"
+    # The board fails every verb, and answers --version as a current one: tm checks that before
+    # its picker (#1899).
+    printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\nexit 1\n' \
+        > "$o/tui"
     chmod +x "$o/bin/"* "$o/tui"
     case $s in
         tm)
@@ -25421,10 +25425,12 @@ sv_tm() {
         env -u TMUX -u TMUX_PANE -u COCKPIT_ACTION PATH="$d/bin:$PATH" "${ev[@]}" \
             "$DIR/scripts/tm" "$@"
 }
-# sv_stub <dir> -- a picker that prints $SV_LINE, then races $SV_RENAME in before tm acts
+# sv_stub <dir> -- a picker that prints $SV_LINE, then races $SV_RENAME in before tm acts. It
+# answers --version as a current board does: tm checks that first (#1899).
 sv_stub() {
     cat > "$1/picker" <<'STUB'
 #!/bin/sh
+[ "$1" != --version ] || { echo 'cockpit-tui 9.9.9'; exit 0; }
 [ -z "${SV_ONCE:-}" ] || { [ ! -e "$SV_ONCE" ] || exit 1; : > "$SV_ONCE"; }
 [ -z "${SV_EXPECT:-}" ] || printf '%s\n' "$SV_EXPECT" > "$COCKPIT_ACTION.expect"
 [ -z "${SV_TEXT:-}" ] || printf '%s\n' "$SV_TEXT" > "$COCKPIT_ACTION.text"
@@ -26721,14 +26727,17 @@ rm -rf "$BXD" "$BXR" "$BXM"
 fi
 
 echo "== tm: create NAME in the sessions picker starts in ~/NAME when that is a git repo (#304) =="
-# The picker is a stub that answers "new-session -" with NAME; tmux is a stub that logs
-# new-session's argv. A pty on stdin makes tm take the picker path.
+# The picker is a stub that answers "new-session -" with NAME, and --version as a current board
+# (tm checks that first, #1899); tmux is a stub that logs new-session's argv. A pty on stdin
+# makes tm take the picker path.
 HR=$(mktmpd)
 mkdir -p "$HR/home/foo/.git" "$HR/home/plain" "$HR/home/a/b/.git" "$HR/home/#(id)/.git" \
     "$HR/home/my.repo/.git" "$HR/pane" "$HR/.git" "$HR/cwd"
 printf 'x' > "$HR/wt" ; mkdir -p "$HR/home/wt"; cp "$HR/wt" "$HR/home/wt/.git"
 printf '#!/bin/sh\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\0370\\037\\037sh\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
-printf '#!/bin/sh\nprintf "new-session -\\n" > "$COCKPIT_ACTION"\nprintf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n' > "$HR/ct"
+{ printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+  printf 'printf "new-session -\\n" > "$COCKPIT_ACTION"\n'
+  printf 'printf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n'; } > "$HR/ct"
 chmod +x "$HR/tmux" "$HR/ct"
 HR_TENV=(-u TMUX)
 hr_new() {    # hr_new <typed name> -> the new-session argv tm logged
@@ -26772,8 +26781,11 @@ printf '#!/bin/sh\ncase "$1" in list-sessions) echo alpha ;; display-message) pr
 chmod +x "$SD/tmux"
 git -C "$SD" init -q . >/dev/null 2>&1
 sd_has() { case $3 in *"$2"*) ok "$1" ;; *) bad "$1" "contains [$2]" "$3" ;; esac; }
-sd_stub() {   # sd_stub <exit code> <stderr text>: a cockpit-tui that only fails
-    printf '#!/bin/sh\nprintf "%%s\\n" "$SD_ERR" >&2\nexit %s\n' "$1" > "$SD/ct"; chmod +x "$SD/ct"
+# sd_stub <exit code> <stderr text>: a cockpit-tui whose every verb fails. It answers --version
+# as a current one does: tm checks that first (#1899), and the stale line comes from the verb.
+sd_stub() {
+    { printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+      printf 'printf "%%s\\n" "$SD_ERR" >&2\nexit %s\n' "$1"; } > "$SD/ct"; chmod +x "$SD/ct"
     SD_ERR=$2
 }
 sd_tm() {     # a pty on stdin so tm takes the picker path
