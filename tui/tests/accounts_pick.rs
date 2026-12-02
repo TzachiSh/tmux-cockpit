@@ -119,12 +119,27 @@ fn f1_shows_the_keys() {
 #[test]
 fn the_layout_steps_down_as_the_row_narrows() {
     assert_eq!(fit(86, 6), Fit { bar: 10, resets: true });
-    assert_eq!(fit(60, 6), Fit { bar: 10, resets: true });
-    assert_eq!(fit(59, 6), Fit { bar: 5, resets: true });
+    assert_eq!(fit(61, 6), Fit { bar: 10, resets: true });
+    assert_eq!(
+        fit(60, 6),
+        Fit { bar: 5, resets: true },
+        "the header's last resets takes a cell more"
+    );
     assert_eq!(fit(56, 6), Fit { bar: 5, resets: true });
     assert_eq!(fit(40, 6), Fit { bar: 0, resets: true });
     assert_eq!(fit(30, 6), Fit { bar: 0, resets: false });
     assert_eq!(fit(0, 6), Fit { bar: 0, resets: false }, "the floor");
+}
+
+/// pick.rs cuts a header wider than a row with an ellipsis, and the last `resets` runs a cell past
+/// its window.
+#[test]
+fn the_header_fits_every_width_a_row_has() {
+    let v = view();
+    for w in 26..=200 {
+        let h = v.header(w);
+        assert!(h.chars().count() <= w, "at {w}: {h:?}");
+    }
 }
 
 /// pick.rs draws no list narrower than its floor, 28 columns, where a row has 26 cells.

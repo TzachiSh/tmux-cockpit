@@ -62,6 +62,17 @@ impl Fit {
         let bar = if self.bar > 0 { self.bar + 1 } else { 0 };
         3 + bar + 4 + if self.resets { 6 } else { 0 }
     }
+
+    /// The cells a row with names `name_w` wide has.
+    fn cells(self, name_w: usize) -> usize {
+        LEAD + name_w + 2 * (GAP.len() + self.window())
+    }
+
+    /// The cells such a row needs: one more while the windows show their reset, as the header's
+    /// last `resets` runs a cell past its window.
+    fn need(self, name_w: usize) -> usize {
+        self.cells(name_w) + usize::from(self.resets)
+    }
 }
 
 /// The widest layout whose row fits `w` cells, with names `name_w` wide: bars of 10 cells, then
@@ -73,10 +84,7 @@ pub fn fit(w: usize, name_w: usize) -> Fit {
         Fit { bar: 0, resets: true },
         Fit { bar: 0, resets: false },
     ];
-    STEPS
-        .into_iter()
-        .find(|f| LEAD + name_w + 2 * (GAP.len() + f.window()) <= w)
-        .unwrap_or(STEPS[3])
+    STEPS.into_iter().find(|f| f.need(name_w) <= w).unwrap_or(STEPS[3])
 }
 
 /// `left`, the share left in percent, as `w` cells: how many are whole, and whether a half cell
@@ -235,7 +243,7 @@ impl View {
                 spans.extend(self.window("5h", open.five, closed, dim, f, th));
                 spans.push(Span::raw(GAP));
                 spans.extend(self.window("7d", open.week, closed, dim, f, th));
-                if open.ahead && w >= LEAD + nw + 2 * (GAP.len() + f.window()) + AHEAD.len() {
+                if open.ahead && w >= f.cells(nw) + AHEAD.len() {
                     spans.push(Span::styled(AHEAD, Style::new().fg(th.meta)));
                 }
             }
