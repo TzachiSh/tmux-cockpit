@@ -29228,18 +29228,27 @@ PNO=$(mktmpf)
       if [ "$got" = ab.md ]; then echo "ok ${row%%|*}"; else echo "bad ${row%%|*} [$got]"; fi
   done
   [ "$(plain_name 'p#(x) é ‌q.md')" = 'p#(x) é ‌q.md' ] && echo "ok kept" || echo "bad kept"
-  # [[:cntrl:]] holds U+2028 and U+2029 only in a UTF-8 locale: under C the list drops them
-  for row in "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9"; do
+  # [[:cntrl:]] holds C1, U+2028 and U+2029 only in a UTF-8 locale: under C the list drops them
+  for row in "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9" "C1 U+0080|\xc2\x80" "C1 U+0085|\xc2\x85" \
+             "C1 U+009F|\xc2\x9f"; do
       got=$(export LC_ALL=C; plain_name "$(printf %b "a${row#*|}b.md")")
       if [ "$got" = ab.md ]; then echo "ok ${row%%|*} under LC_ALL=C"; else echo "bad ${row%%|*} under LC_ALL=C [$got]"; fi
   done
+  # in a name that is not UTF-8 bash matches [[:cntrl:]] byte by byte, even under C.UTF-8 (#1887)
+  got=$(plain_name "$(printf %b '\xffa\xc2\x85b.md')")
+  [ "$got" = "$(printf %b '\xffab.md')" ] && echo "ok C1 U+0085 after a byte that is not UTF-8" \
+      || echo "bad C1 U+0085 after a byte that is not UTF-8 [$got]"
+  # dropping the BEL joins the bytes around it into U+202E, which the next pass drops (#1887)
+  got=$(plain_name "$(printf %b 'a\xe2\x80\x07\xaeb.md')")
+  [ "$got" = ab.md ] && echo "ok a removal that rebuilds U+202E" \
+      || echo "bad a removal that rebuilds U+202E [$got]"
 ) > "$PNO" 2>&1
 while IFS= read -r pn; do
     case $pn in ok\ *) ok "plain_name drops/keeps: ${pn#ok }" ;;
         *) bad "plain_name drops/keeps: ${pn#bad }" "ab.md" "$pn" ;;
     esac
 done < "$PNO"
-is "plain_name: twenty-one rows ran" "21" "$(grep -c . "$PNO")"
+is "plain_name: twenty-six rows ran" "26" "$(grep -c . "$PNO")"
 
 echo "== tmux-open-path (#283): the viewer in a real popup, e to the editor, a hostile name runs nothing =="
 # The real binary in a real popup: an outer server's pane is the inner server's
@@ -29707,18 +29716,24 @@ is "view with the viewer off falls back to code" "1|1" \
 # #365 child 5: the browser's alt-a prints `add <abs path>`; only a regular file
 # goes on, to the binary's `basket add <pane> <file>`, with the script's own pane
 FBC="$FBD/c"$'\x1b'"d.txt"; : > "$FBC"
+FBB="$FBD/b"$'\xe2\x80\xae'"d.txt"; : > "$FBB"
 rm -f "$FB/basket.args"; fb off "add $FBD/sub/n.txt\n" 0
 is "add a file: the binary adds it to the pane's basket" "basket add $FBP $FBD/sub/n.txt" \
     "$(cat "$FB/basket.args" 2>/dev/null)"
 is "and says what it did" "1" "$(grep -c 'added it (1 in the basket)' "$FB/calls")"
 for fba in "a folder|add $FBD/sub\n" "a FIFO|add $FBD/fifo\n" "a relative path|add sub/n.txt\n" \
            "a second line|add $FBD/sub/n.txt\nadd $FBD/sub/n.md\n" \
-               "a control-character name|add $FBC\n"; do
+               "a control-character name|add $FBC\n" "a bidi-character name|add $FBB\n"; do
     rm -f "$FB/basket.args"; fb off "${fba#*|}" 0
     is "add refused for ${fba%%|*}: nothing is added" "no" \
         "$([ -e "$FB/basket.args" ] && echo yes || echo no)"
 done
-rm -f "$FBC"
+# under C [[:cntrl:]] misses C1: the add check is plain_name's, in any locale (#1887)
+FBK="$FBD/k"$'\xc2\x85'"d.txt"; : > "$FBK"
+rm -f "$FB/basket.args"; fb off "add $FBK\n" 0 LC_ALL=C
+is "add refused for a C1 name under LC_ALL=C: nothing is added" "no" \
+    "$([ -e "$FB/basket.args" ] && echo yes || echo no)"
+rm -f "$FBC" "$FBB" "$FBK"
 "$TMUX_REAL" -L "$FBS" set -gu @cockpit_md_view
 
 # names that are tmux formats: -n and -c expand #(), so term_edit escapes both
