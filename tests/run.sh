@@ -6743,6 +6743,24 @@ is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail r
 dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+# A board at TUI_MIN on another hook ABI fails too, as the load warns on it (#1944). A stand-in
+# at the floor answers hook --abi with HOOK_ABI, then with the next number.
+dc_va=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
+dc_abi() {                    # <abi> -> $DC/cockpit-tui at TUI_MIN, answering hook --abi with it
+    printf '#!/bin/sh\ncase "$1" in\n    --version) echo "cockpit-tui %s" ;;\n' "${dc_va% *}" \
+        > "$DC/cockpit-tui"
+    printf '    hook) echo %s ;;\nesac\n' "$1" >> "$DC/cockpit-tui"
+    chmod +x "$DC/cockpit-tui"
+}
+dc_abi "${dc_va#* }"
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a cockpit-tui at TUI_MIN on the scripts' hook ABI is an ok row" "1" \
+   "$(dcrow "$dcout" "ok cockpit-tui")"
+dc_abi "$((${dc_va#* } + 1))"
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+unset dc_va
+unset -f dc_abi
 # The layout-save row asks the binary (#1691 task 6) only when the cockpit-tui row passed
 # (#1899): a missing one skips it, and so does one older than TUI_MIN, even one whose
 # `layout last` would answer.
