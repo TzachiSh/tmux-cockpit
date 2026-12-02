@@ -15,10 +15,13 @@ pub(crate) fn projects_dir() -> Option<PathBuf> {
     own_config_dir().map(|c| projects_of(&c))
 }
 
-/// The board's own config dir: [`super::claude_config_dir`], else `~/.claude`, else none with no
-/// HOME either, as the hook (#1623).
+/// The board's own config dir, [`super::config_dir_for`] its CLAUDE_CONFIG_DIR and HOME: none
+/// with neither, as the hook finds none (#1623).
 fn own_config_dir() -> Option<PathBuf> {
-    super::claude_config_dir().or_else(super::default_config_dir)
+    super::config_dir_for(
+        std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
 }
 
 /// Where a Claude Code config dir keeps its transcripts, one dir per project.
@@ -52,7 +55,7 @@ pub(crate) fn under(root: &Path, path: &str) -> Option<PathBuf> {
     }
     let p = std::fs::canonicalize(path).ok()?;
     let root = std::fs::canonicalize(root).ok()?;
-    (!odd(p.as_os_str().as_bytes()) && p.starts_with(&root) && p.is_file()).then_some(p)
+    (!odd(p.as_os_str().as_bytes()) && p.starts_with(&root) && p != root && p.is_file()).then_some(p)
 }
 
 /// A path the hook refuses, as agent-state's `odd`: a `..` component, a `#` (Claude Code writes
@@ -125,8 +128,8 @@ fn slug_in(dir: &Path, sid: &str, cwd: &str) -> Option<PathBuf> {
 
 /// #500: the one transcript lookup the board, `workdir` and the info screen share,
 /// so they read the same file. In order: `opt` (@cockpit_transcript) when it resolves
-/// to a regular file under one of `roots` ([`under`]: no `..`, no symlink out, since
-/// an agent can set it); else `<projects>/<cwd's slug>/<sid>.jsonl` in each root; else the
+/// to a regular file under one of `roots` by the hook's test ([`under`], since an agent
+/// can set it); else `<projects>/<cwd's slug>/<sid>.jsonl` in each root; else the
 /// first `<projects>/*/<sid>.jsonl`, sorted, dot dirs left out, root by root. A kept find
 /// is used while its file is there, so a copy of the session that later appears in an
 /// earlier-sorting project dir is not seen until that file goes (a resumed session elsewhere;
@@ -774,14 +777,14 @@ mod tests {
         (t.join("projects"), Tmp(t))
     }
 
-    /// tests/fixtures/transcript-rule.tsv: the transcript paths and the config dirs the hook
-    /// takes. tests/run.sh runs the same table through agent-state's session and
-    /// lib/claudedir.sh, so the board and the hook keep one rule (#1623). `{root}` is the
-    /// projects dir under a HOME, `{out}` the folder around that HOME, `\xHH` one byte.
+    /// tests/fixtures/transcript-rule.tsv: the transcript paths the hook saves and refuses.
+    /// tests/run.sh runs the same table through agent-state's session, so the board and the hook
+    /// keep one rule (#1623). `{root}` is the projects dir under a HOME, `{out}` the folder
+    /// around that HOME, `\xHH` one byte. Its cfg lines are data.rs's.
     const RULE: &str = include_str!("../../../tests/fixtures/transcript-rule.tsv");
 
     #[test]
-    fn under_and_the_config_dir_take_the_hooks_cases() {
+    fn under_takes_the_hooks_path_cases() {
         let t = std::env::temp_dir().join(format!("tx-rule-{}-{:?}", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_dir_all(&t);
         let _t = Tmp(t.clone());
@@ -816,11 +819,6 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             p
         };
-        let var = |v: &'static str| match v {
-            "unset" => None,
-            "empty" => Some(std::ffi::OsStr::new("")),
-            v => Some(std::ffi::OsStr::new(v)),
-        };
         let (mut wrong, mut n) = (Vec::new(), 0);
         for l in RULE.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
             let f: Vec<&'static str> = l.split('\t').collect();
@@ -835,17 +833,11 @@ mod tests {
                         wrong.push(l);
                     }
                 }
-                "cfg" => {
-                    n += 1;
-                    let want = (f[3] != "none").then(|| PathBuf::from(f[3]));
-                    if crate::data::config_dir_for(var(f[1]), var(f[2])) != want {
-                        wrong.push(l);
-                    }
-                }
+                "cfg" => {}
                 k => panic!("a line of kind {k:?} in the table: {l:?}"),
             }
         }
-        assert!(n >= 20, "only {n} cases in the table");
+        assert!(n >= 14, "only {n} path cases in the table");
         assert!(wrong.is_empty(), "the board takes these otherwise than the hook: {wrong:#?}");
     }
 
@@ -859,6 +851,14 @@ mod tests {
         assert!(Path::new("src/data/transcript.rs").is_file(), "not run in the crate's folder");
         assert!(under(&root, abs.to_str().unwrap()).is_some(), "{abs:?} is inside the tree");
         assert_eq!(under(&root, "src/data/transcript.rs"), None);
+    }
+
+    /// The hook saves a path one folder or more below the root (`"$root"/*`), so the root
+    /// itself, here a file, is refused (#1623).
+    #[test]
+    fn under_refuses_the_root_itself() {
+        let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/data/transcript.rs");
+        assert_eq!(under(&f, f.to_str().unwrap()), None);
     }
 
     /// #453: an AskUserQuestion is labelled by its first header; another tool's

@@ -45,9 +45,9 @@ pub(crate) fn claude_config_dir() -> Option<std::path::PathBuf> {
     config_dir_for(std::env::var_os("CLAUDE_CONFIG_DIR").as_deref(), None)
 }
 
-/// Claude Code's default config dir, `~/.claude`, [`config_dir_for`] with no CLAUDE_CONFIG_DIR: the
-/// board's own when [`claude_config_dir`] is `None`, and that of a pane whose hooks saw no
-/// `CLAUDE_CONFIG_DIR` (#1601). None without a HOME, as the hook finds none then (#1623).
+/// Claude Code's default config dir, `~/.claude`, [`config_dir_for`] with no CLAUDE_CONFIG_DIR:
+/// that of a pane whose hooks saw no `CLAUDE_CONFIG_DIR` (#1601). None without a HOME, as the
+/// hook finds none then (#1623).
 pub(crate) fn default_config_dir() -> Option<std::path::PathBuf> {
     config_dir_for(None, std::env::var_os("HOME").as_deref())
 }
@@ -2696,6 +2696,27 @@ mod tests {
         assert!(!no_server("error connecting to /tmp/tmux-1000/default (Permission denied)"));
         assert!(!no_server("tmux is not reachable"));
         assert!(!no_server(""));
+    }
+
+    /// tests/fixtures/transcript-rule.tsv's cfg lines: the dir lib/claudedir.sh finds for
+    /// CLAUDE_CONFIG_DIR and HOME, each unset, empty or a value. tests/run.sh runs them through
+    /// claude_cfg_dir, so the board and the hooks keep one rule (#1623).
+    #[test]
+    fn config_dir_for_takes_the_hooks_cases() {
+        let var = |v: &'static str| match v {
+            "unset" => None,
+            "empty" => Some(std::ffi::OsStr::new("")),
+            v => Some(std::ffi::OsStr::new(v)),
+        };
+        let rule = include_str!("../../tests/fixtures/transcript-rule.tsv");
+        let mut n = 0;
+        for l in rule.lines().filter(|l| l.starts_with("cfg\t")) {
+            let f: Vec<&'static str> = l.split('\t').collect();
+            let want = (f[3] != "none").then(|| std::path::PathBuf::from(f[3]));
+            assert_eq!(config_dir_for(var(f[1]), var(f[2])), want, "{l}");
+            n += 1;
+        }
+        assert!(n >= 6, "only {n} cfg cases in the table");
     }
 
     /// An empty `@cockpit_cfg` is the default account, found only under a home.

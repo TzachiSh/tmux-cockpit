@@ -26956,8 +26956,8 @@ is "a new session whose transcript is not valid drops the old transcript (/clear
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
 # tests/fixtures/transcript-rule.tsv holds the cases of this transcript rule and of
-# lib/claudedir.sh's config dir. The board's cargo test in tui/src/data/transcript.rs reads the
-# same table, so the board and the hook keep one rule (#1623).
+# lib/claudedir.sh's config dir. The board's cargo tests in tui/src/data/transcript.rs and
+# tui/src/data.rs read the same table, so the board and the hook keep one rule (#1623).
 ss_at() {                     # <table path>: {root}, {out}, \xHH and (empty) filled in
     local p=${1//"{root}"/"$SSROOT"}
     p=${p//"{out}"/"$SSD"}
@@ -26971,7 +26971,7 @@ ss_cfg() {                    # <CLAUDE_CONFIG_DIR> <HOME>, each unset, empty or
       if claude_cfg_dir; then printf '%s' "$claude_cfg"; else printf none; fi )
 }
 ss_wrong=; ss_n=0
-while IFS=$'\t' read -r ss_k ss_a ss_b ss_c <&3; do
+while IFS=$'\t' read -r ss_k ss_a ss_b ss_c <&3 || [ -n "$ss_k" ]; do
     case $ss_k in
         ''|'#'*) ;;
         file) ss_p=$(ss_at "$ss_a"); mkdir -p "${ss_p%/*}"; : > "$ss_p" ;;
@@ -26985,7 +26985,8 @@ while IFS=$'\t' read -r ss_k ss_a ss_b ss_c <&3; do
         *) ss_wrong+=" kind:$ss_k" ;;
     esac
 done 3< "$DIR/tests/fixtures/transcript-rule.tsv"
-[ "$ss_n" -ge 20 ] || ss_wrong+=" only $ss_n cases"
+ss_want=$(grep -cE $'^(ok|refused|cfg)\t' "$DIR/tests/fixtures/transcript-rule.tsv")
+if [ "$ss_n" -lt 20 ] || [ "$ss_n" != "$ss_want" ]; then ss_wrong+=" ran $ss_n of $ss_want cases"; fi
 is "agent-state session and lib/claudedir.sh take each case of transcript-rule.tsv (#1623)" "" \
     "$ss_wrong"
 is "no command in a #(...) path ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
