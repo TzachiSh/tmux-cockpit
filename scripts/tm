@@ -93,8 +93,8 @@ clean() {
 
 list() { tmux list-sessions -F '#{session_name}' 2>/dev/null; }
 
-# 0 when the binary knows `layout VERB`: its layout usage names it. cockpit-tui 0.8.0, the
-# release tui-fetch installs, knows only save and list.
+# 0 when the binary knows `layout VERB`: its layout usage names it. cockpit-tui 0.8.0 knows only
+# save and list.
 layout_knows() {  # layout_knows VERB
   tui_usage_has layout "cockpit-tui layout $1 "
 }

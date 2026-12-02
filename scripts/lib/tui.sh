@@ -2,7 +2,7 @@
 # Sourced, never run. The required cockpit-tui (#199): where it is, how old it
 # may be. Builtins only, like vnum.sh: install.sh's fail rows use it.
 
-TUI_MIN=0.8.0
+TUI_MIN=0.8.2
 # shellcheck disable=SC2034  # read by tui-fetch: the release it installs is the floor
 TUI_TAG=cockpit-tui-v$TUI_MIN
 # Absolute or the plugin's own: a bare name is relative to whatever cwd the
@@ -35,8 +35,8 @@ hook_abi_ok() {
 }
 
 # tui_usage_has <screen> <text>: 0 when the usage cockpit-tui prints for a bare <screen> holds
-# <text>, a verb or a flag an older binary lacks (tm's layout verbs, cockpit-msg's --launcher,
-# #1751). Read whole, not piped to a match: the usage exits 2, which pipefail would make the
+# <text>, a verb or a flag an older binary lacks (the layout verbs tm and install.sh --check
+# call). Read whole, not piped to a match: the usage exits 2, which pipefail would make the
 # answer.
 tui_usage_has() {
     local u

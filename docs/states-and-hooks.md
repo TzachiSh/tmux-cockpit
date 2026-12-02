@@ -794,8 +794,7 @@ cockpit-msg. A send refuses before it writes anything when it cannot name that p
 is not absolute, holds a character the summary may not hold, is not a file, or cannot be looked at,
 and then the line names the error. A send with no `--launcher` is the board run as itself, and it
 refuses with `send runs only through scripts/cockpit-msg, which names itself in the fetch line: run
-cockpit-msg send` (#1751). cockpit-msg refuses a board whose `msg send` takes no `--launcher`, one
-built before #1751, with one line and exit 1.
+cockpit-msg send` (#1751).
 
 `cockpit-tui msg read --session <id> <msg_id>` prints the body of message `<msg_id>` to `<id>`,
 which must be the session the pane `$TMUX_PANE` publishes. `<msg_id>` must be 16 to 64 lowercase

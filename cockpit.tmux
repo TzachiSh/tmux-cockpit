@@ -575,9 +575,8 @@ fi
 # none bound drops it. Its one-shot shows it only while @cockpit_restore_decided is unset: tm
 # sets that once it has restored or its offer was declined, and the client it attaches is not
 # told again. On the paths that skip the offer, the first client being shown this line is the
-# restore decision: the one-shot sets the option once it has shown it. A binary without the verb
-# exits 2, with its usage: 0.8.0, or a build from before the verb. It gets no line, the owner's
-# call on #1785: opening the saves picker says make tui.
+# restore decision: the one-shot sets the option once it has shown it. Every board that meets
+# TUI_MIN has the verb (#1898): an older one set the stale line above, and does not get here.
 lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
     lh_pin=$("$COCKPIT_TUI_BIN" layout pinned 2>&1)
@@ -589,7 +588,6 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
            else
                lh_none=1
            fi ;;
-        2) ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
     esac
 fi
