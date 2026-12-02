@@ -1465,11 +1465,13 @@ of at most 4 KiB, one `\n`-terminated line, cleaned by `pick::clean` (a tab is a
 space, and control, bidi, line separator and paragraph separator characters are
 dropped, #1887). A note that fails those rules is logged and not shown.
 
-The board has one `✕` note of its own. The hook's folders in the state folder's
-`tmux-cockpit/`, `subs/`, `writes/` and `accounts/`, are private: one that is a link, another
-user's or open to others gets no hook write, and nothing is read from it (#1921). The first such
-folder goes on the footer as `✕ hooks:` and the store's line, with what to do, once per run and
-never over another note (`hook::refused_dir`):
+A hook folder that is not private gets a `✕` note too. The hook's folders are `subs/`, `writes/`
+and `accounts/` in the state folder's `tmux-cockpit/`. A `subs/` or `accounts/` that is a link,
+another user's or open to others gets no hook write, and nothing is read from it (#1921).
+`writes/` holds that rule only once #1936 moves its shell writer into the hook. Until then
+scripts/lib/writes.sh refuses only a linked `writes/` when it writes, and reads it as it finds it.
+The board puts the first of the three that the store refuses on its footer as `✕ hooks:` and the
+store's line, with what to do, once per run and never over another note (`hook::refused_dir`):
 
 ```
  ✕ hooks: /st/tmux-cockpit/subs is not a private folder: it has mode 755: chmod 700 it · esc dismiss
