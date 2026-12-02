@@ -134,10 +134,11 @@ address and the day they were read.
   new one's"). A rewind binds the id the session had, and its count stays (test
   "a rewind keeps the count that is there"). A swap refused with `{ skip }`, or
   one whose `next` rejects, starts no count (tests "a skipped swap starts
-  nothing" and "a swap that rejects starts nothing"). That start does not wait
-  for its write either (test "a clear while a wake waits: the end waits behind
-  it, and the new start does not"), and the write joins the queue (test "a
-  wake that comes as a cleared session goes on waits for its count of 0").
+  nothing" and "a swap that rejects is run once and starts nothing"). That
+  start does not wait for its write either (test "a clear while a wake waits:
+  the end waits behind it, and the new start does not"), and the write joins
+  the queue (test "a wake that comes as a cleared session goes on waits for
+  its count of 0").
 - The `session.load` hook observes and never vetoes a swap. Its `.catch`
   answers `next(e)` whether or not the hook had called `next`: there "when
   `called`, `next(e)` resolves to what the hook's last call settled to,
@@ -146,8 +147,15 @@ address and the day they were read.
   `next.called ? next(e) : { skip: "no" }`, a guard's `.catch`: a guard must
   "refuse where `next` was not called" (API types, Registration). Here that
   skip would refuse the person's `/clear` because the count failed. The hook
-  calls `next` first, so no test can make it fail before that, and no test
-  covers the `.catch`.
+  calls `next` first, so it fails only when `next` rejects: then the swap
+  beneath runs once and no count starts (test "a swap that rejects is run once
+  and starts nothing"). The online mods docs give a hook with no `.catch` the
+  same two outcomes: "It failed before calling `next`: Claude Code skips it,
+  and the next handler runs in its place" and "It failed after `next`
+  resolved: that result stands, and nothing runs a second time" (Handle a hook
+  that fails, https://code.claude.com/docs/en/plugins/mods/events.md, read
+  2026-12-02). They do not name a failure after `next` rejected. Whether the
+  `.catch` changes anything there is not yet measured.
 - A swap removes no count. The id it leaves loses its count at that id's
   `session.end` (test "a clear, a resume and a branch each start the new id's
   count at 0"). SessionEndReason has a word for a `/clear`, `clear`, and for a

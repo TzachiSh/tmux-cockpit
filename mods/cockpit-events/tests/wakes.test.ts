@@ -61,6 +61,7 @@ function world($: Engine, on: On, start?: unknown) {
   const prompts: string[] = []
   const answers: Beneath[] = []
   const swaps: (SessionLoadResult | 'reject')[] = []
+  const ran = { load: 0 }
   const fail = { get: false, set: false }
   let release = () => {}
   let reach = () => {}
@@ -105,8 +106,9 @@ function world($: Engine, on: On, start?: unknown) {
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   // Core beneath a swap answers as the test set it: it binds an id, which $.session.id() answers
   // from then on, or refuses with { skip }. 'reject' throws, as core rejects a swap whose ask the
-  // person dismissed (API types, session.load).
+  // person dismissed (API types, session.load). `ran.load` counts the swaps it ran.
   on('session.load', () => {
+    ran.load += 1
     const swap = swaps.shift() ?? { skip: 'no swap was set' }
     if (swap === 'reject') throw new Error('the person dismissed it')
     if (swap.id !== undefined) ids.now = swap.id
@@ -157,6 +159,7 @@ function world($: Engine, on: On, start?: unknown) {
     answers,
     fail,
     ids,
+    ran,
     hold,
     wake,
     typed,
@@ -294,12 +297,16 @@ test('a skipped swap starts nothing', async ($, on) => {
   expect(w.sets).toEqual([])
 })
 
-// Whatever the kit makes of the hook whose next rejected, no count starts for that swap.
-test('a swap that rejects starts nothing', async ($, on) => {
+// The one way this hook fails: its next rejects. Its .catch hands that rejection back, and
+// "when `called`, `next(e)` resolves to what the hook's last call settled to, nothing beneath
+// running again" (API types, Caught): core ran the swap once. Whatever the kit makes of the
+// rejection, no count starts for that swap.
+test('a swap that rejects is run once and starts nothing', async ($, on) => {
   const w = world($, on)
   await w.loaded(RESUME, 'reject').catch(() => undefined)
   expect(await w.wake()).toEqual({ consumed: NO_COUNT })
   expect(w.sets).toEqual([])
+  expect(w.ran.load).toBe(1)
 })
 
 // The process may exit right after its session ends, so the end waits for the delete. The test
