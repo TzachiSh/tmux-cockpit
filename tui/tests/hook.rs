@@ -684,7 +684,16 @@ fn lines_of(f: &Path) -> Vec<String> {
 
 /// `s` as one shell word, as cockpit-tui quotes one: in single quotes, each `'` and `\` outside.
 fn shq(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''").replace('\\', r"'\\'"))
+    let mut word = String::from("'");
+    for c in s.chars() {
+        match c {
+            '\'' => word.push_str(r"'\''"),
+            '\\' => word.push_str(r"'\\'"),
+            c => word.push(c),
+        }
+    }
+    word.push('\'');
+    word
 }
 
 /// #1815: Add account makes the next `.claude-<N>` from 2 up that no entry holds, mode 0700 and
