@@ -486,9 +486,14 @@ reports nothing.
 
 The settings hooks work the same with or without the mod.
 
-Tested with Claude Code 2.1.330. The mod's `plugin.json` declares the
-floor, 2.1.333, the release whose CHANGELOG adds the `session.load` event,
-as `"engines": { "claude-code": ">=2.1.333" }`. The Plugin manifest reference
+Tested with Claude Code 2.1.334, by `claude plugin test` and the three
+real-session runs of 2026-12-02 (see Wake limit). A line above that names
+2.1.330 or 2.1.332 records a source read then, or one part's measurement from
+before the floor: the Esc rounds of #1332, the send tool's real-session runs,
+and the guard passing over `classic.SessionStart`. The mod's `plugin.json`
+declares the floor, 2.1.333, the release whose CHANGELOG adds the
+`session.load` event, as `"engines": { "claude-code": ">=2.1.333" }`. The
+Plugin manifest reference
 gives the field as "The Claude Code versions that the plugin works on, as a
 [semver range](https://github.com/npm/node-semver#ranges) under the
 `claude-code` key", which "Requires Claude Code v2.1.323 or later", and says
