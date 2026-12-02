@@ -285,8 +285,7 @@ mod tests {
         let shut = rig.0.join("shut");
         std::fs::create_dir(&shut).unwrap();
         std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
-        // SAFETY: a plain syscall.
-        if unsafe { libc::geteuid() } == 0 {
+        if crate::store::euid() == 0 {
             return; // root enters a mode 0000 folder
         }
         std::fs::remove_file(rig.0.join("bin/tmux.log")).unwrap();

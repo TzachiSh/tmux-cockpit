@@ -324,8 +324,7 @@ fn read_owned(p: &Path, what: &'static str) -> Result<String, Off> {
         Err(e) => return Err(Off::Unreadable(what, e.to_string())),
     };
     let m = f.metadata().map_err(|e| Off::Unreadable(what, e.to_string()))?;
-    // SAFETY: geteuid takes no argument and cannot fail.
-    let euid = unsafe { libc::geteuid() };
+    let euid = crate::store::euid();
     perms(m.is_file(), m.uid(), m.mode(), m.len(), euid).map_err(|why| Off::Refused(what, why))?;
     let mut bytes = Vec::new();
     f.take(FILE_MAX + 1)

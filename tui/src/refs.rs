@@ -112,7 +112,7 @@ pub fn render(refs: &[Ref], base: &Path) -> String {
                 Ok(rel) => rel,
                 Err(_) => &r.path,
             };
-            let mut s = clean(&shown.to_string_lossy());
+            let mut s = crate::store::shown(shown);
             match r.lines {
                 Some((a, b)) if a == b => s.push_str(&format!(":{a}")),
                 Some((a, b)) => s.push_str(&format!(":{a}-{b}")),
