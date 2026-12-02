@@ -26705,10 +26705,11 @@ hr_is "a name with a slash never reaches ~/a/b" "$HR/cwd" a/b
 hr_is "'..' names no folder (~/.. is a repo here)" "$HR/cwd" ..
 # A name made of format characters: the dir passes through fesc, so # doubles.
 hr_is "a hostile name reaches -c with # doubled" "$HR/home/##(id)" '#(id)'
-# In a client $TMUX is set and the pane's folder is the default; ~/NAME still wins.
+# In a client $TMUX is set, and the stub answers for its session's active pane, in $HR/pane. tm
+# never asks it (#1885): with no pane of its own, as here, the folder is tm's own. ~/NAME wins.
 HR_TENV=("TMUX=x,0,1")
-hr_is "with TMUX set, ~/foo wins over the pane's folder" "$HR/home/foo" foo
-hr_is "with TMUX set, no repo means the pane's folder" "$HR/pane" plain
+hr_is "with TMUX set, ~/foo wins over tm's folder" "$HR/home/foo" foo
+hr_is "with TMUX set and no pane of its own, no repo means tm's folder (#1885)" "$HR/cwd" plain
 HR_TENV=(-u TMUX)
 rm -rf "$HR"
 
