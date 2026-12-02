@@ -77,8 +77,8 @@ it." The send tool sends that claim (see Send tool).
 
 Each point names what holds it: a test in `tests/wakes.test.ts`, the API types
 of Claude Code 2.1.332, the API types and CHANGELOG on Claude Code's GitHub
-repository for `session.load`, or the online mods docs it quotes with their
-address and the day they were read.
+repository for `session.load`, the online mods docs it quotes with their
+address and the day they were read, or the real-session runs of 2026-12-02.
 
 - A wake is a delivery to the main conversation whose origin is kind `peer`
   with the plugin `cockpit-events`. A delivery with no claim or another one, one
@@ -165,7 +165,8 @@ address and the day they were read.
   count at 0"). SessionEndReason has a word for a `/clear`, `clear`, and for a
   resume, `resume` ("another took its place"), and none for a `/branch`
   (API types). Whether `session.end` fires for the id a `/branch` leaves is
-  not documented and not yet measured.
+  not documented. In the real-session runs it did: each `/branch` removed the
+  old id's key, and the settings `SessionEnd` hook gave the reason `resume`.
 - The count goes when the session ends, for any reason, and the end waits for
   the delete (tests "the end of a session waits until its count is removed" and
   "a clear ends the old session's count and starts the new one's"). The delete
@@ -191,9 +192,30 @@ address and the day they were read.
   Claude Code 2.1.332 showed the debug line
   "cockpit-events: classic.SessionStart bypassed by cc-plugin-sec-default (tier user)",
   the guard's reason "this machine has managed settings", and after a `/clear`
-  a session that kept no count. Not yet measured: whether the `session.load`
-  hook runs under the guard in a real session, and whether the id it is told of
-  is the one the settings `SessionStart` hook reports.
+  a session that kept no count. Three real-session runs on 2026-12-02, Claude
+  Code 2.1.334 with claude-haiku-5-5, measured the `session.load` hook under
+  the guard (#1583,
+  https://github.com/TzachiSh/tmux-cockpit/issues/1583#issuecomment-7343911209):
+  - The guard loaded in every run, "cc-plugin-sec-default@builtin seated
+    outermost: this machine has managed settings", and no debug line said it
+    bypassed a hook of the mod.
+  - 27 swaps, 9 in each run, three each of `/clear`, `/resume` and
+    `/branch`. In each one the new id's key went from absent to 0, the old
+    id's key went, and one new debug line named `session.load` and none its
+    bypass. The id of the key the mod started, the `session_id` of the
+    settings `SessionStart` hook and the id `cockpit-msg who` lists for the
+    pane agreed every time.
+  - Each `/branch` ended the old id: its key went, and the settings
+    `SessionEnd` hook gave the reason `resume`.
+  - `/rewind`, measured in two of the runs, kept the id and the count of 1,
+    with one new debug line naming `session.load`. The first run's script
+    took the "(current)" row of the rewind list, which rewinds nothing.
+  - After an exit and `claude --resume` the key was 0 again, from
+    `session.start` of the new process, not from `session.load`.
+  - A send after the last swap woke the session in every run, its count going
+    from 0 to 1. The session read the message in 1 of the 3 runs: running the
+    fetch line is the model's choice.
+  - Not run: `/btw` and a plan's swap.
 - Two wakes at once at a count of 2 cannot both pass: each read of the count
   and the write after it run in one queue (test "two wakes at once at a count
   of 2: one passes and one is taken"). A reload starts a new queue: at a
@@ -243,12 +265,14 @@ address and the day they were read.
     then takes every wake.
   - A session resumed after a crash starts from the count the crash left, since
     a start keeps any count it finds.
-  - The id a `/branch` leaves keeps its count if no `session.end` fires for it
-    (see above).
+  - The id a `/branch` leaves would keep its count if no `session.end` fired
+    for it. On 2.1.334 one fired after every `/branch` the runs made (see
+    above).
   - `/btw` and a plan swap too: `session.load` is "Raised where `/resume`,
     `/clear`, `/branch`, `/btw`, `/rewind` or a plan swaps this process's
     own" (API types). Which ids they bind, and whether `session.end` fires for
-    the ids they leave, is not documented.
+    the ids they leave, is not documented, and the real-session runs did not
+    try them.
   - A plugin's `$.session.load` whose note a hook denies "rejects after the
     swap, which stands" (API types, `$.session.load`). There `next` rejects
     though an id is bound, so that id keeps no count and its wakes are taken.
