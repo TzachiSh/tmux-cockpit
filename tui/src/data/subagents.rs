@@ -193,11 +193,28 @@ thread_local! {
     static LOGS: RefCell<HashMap<PathBuf, (FileKey, Log)>> = RefCell::default();
     static CACHE: RefCell<HashMap<PathBuf, HashMap<String, Cached>>> = RefCell::default();
     static READS: Cell<u64> = const { Cell::new(0) };
+    /// The first hook log or `.live` this thread could not read since [`take_unread`] (#1954).
+    static UNREAD: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Files opened for reading on this thread so far: the cache's audit.
 pub fn reads() -> u64 {
     READS.with(Cell::get)
+}
+
+/// The first hook log or `.live` this thread could not read since the last call, in
+/// [`lines_of`]'s words, and none from then on until another: the board's footer note (#1954).
+pub fn take_unread() -> Option<String> {
+    UNREAD.with(|u| u.borrow_mut().take())
+}
+
+/// `e`, a hook file [`lines_of`] could not read, kept unless one came first ([`take_unread`]),
+/// and no hook data from it.
+fn unread(e: String) -> Log {
+    UNREAD.with(|u| {
+        u.borrow_mut().get_or_insert(e);
+    });
+    Log::default()
 }
 
 /// The hooks' log dir, [`crate::hook::subs::DIR`] in [`crate::store::state_root`] (#1588).
@@ -305,15 +322,18 @@ fn log_of(subs: &Path, sid: Option<&str>) -> Log {
     log
 }
 
-/// `p` folded by `fold` from its last `max` bytes, cached on its stamp and inode: the hook
-/// renames each `.live` into place, so a set of the same length in the same mtime tick (a
-/// coarse clock, WSL's) is a new inode all the same.
+/// `p` folded by `fold` from its last `max` bytes, read by [`lines_of`] and cached on its stamp
+/// and inode: the hook renames each `.live` into place, so a set of the same length in the same
+/// mtime tick (a coarse clock, WSL's) is a new inode all the same. A missing file is no hook
+/// data. One `lines_of` cannot read is no hook data too, kept for the footer ([`unread`]) and
+/// not cached, so the next fetch tries it again (#1954).
 fn cached(p: &Path, max: u64, fold: fn(&[String]) -> Log) -> Log {
     use std::os::unix::fs::MetadataExt;
     let st = std::fs::metadata(p).ok().filter(|m| m.is_file());
     let Some(st) = st.map(|m| ((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()), m.ino())) else {
         LOGS.with(|c| c.borrow_mut().remove(p));
-        return Log::default();
+        // no regular file: a missing one is no hook data, and lines_of says what else it is
+        return lines_of(p, max).map_or_else(unread, |_| Log::default());
     };
     LOGS.with(|c| {
         let mut c = c.borrow_mut();
@@ -323,7 +343,10 @@ fn cached(p: &Path, max: u64, fold: fn(&[String]) -> Log) -> Log {
         if !c.contains_key(p) && c.len() >= 2 * DIRS_MAX {
             c.clear();
         }
-        let log = open(p).map(|mut f| fold(&super::tail(&mut f, st.0.1, max))).unwrap_or_default();
+        let log = match lines_of(p, max) {
+            Ok(lines) => fold(&lines),
+            Err(e) => return unread(e),
+        };
         c.insert(p.to_path_buf(), (st, log.clone()));
         log
     })
@@ -446,10 +469,11 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
-/// The lines of `p`'s last `max` bytes, read through the tail [`cached`] reads, and like
-/// [`cached`] only from a regular file. A missing file has none. Anything else, a FIFO or a
-/// folder, is the `Err` without opening it, since opening a FIFO waits for a writer, and so is
-/// any other open or read error: `cannot read <path>: <error>`, as the store words one (#1946).
+/// The lines of `p`'s last `max` bytes: the one reader of a hook log or `.live`, the board's
+/// ([`cached`]) and the doctor's ([`reconcile`]), so both say the same of one file. Only a
+/// regular file is read. A missing file has none. Anything else, a FIFO or a folder, is the `Err`
+/// without opening it, since opening a FIFO waits for a writer, and so is any other open or read
+/// error: `cannot read <path>: <error>`, as the store words one (#1946, #1954).
 fn lines_of(p: &Path, max: u64) -> Result<Vec<String>, String> {
     let why = |e: std::io::Error| format!("cannot read {}: {e}", crate::store::shown(p));
     match std::fs::metadata(p) {

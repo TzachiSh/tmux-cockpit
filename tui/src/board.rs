@@ -3237,14 +3237,16 @@ pub fn note_guard(note: &mut Option<Note>, now: Instant) -> bool {
     true
 }
 
-/// The first hook folder in `root`, the state folder's `tmux-cockpit/`, that the store refuses
-/// ([`crate::hook::refused_dir`]) goes on the footer until a key, once per run and never over
-/// another note (#1921). `told`: whether it went. Whether it went now.
-pub fn note_hook_dirs(note: &mut Option<Note>, told: &mut bool, root: Option<&std::path::Path>, now: Instant) -> bool {
+/// A hook problem, `why`'s line, goes on the footer as `✕ hooks:` until a key, once per run and
+/// never over another note; `why` is asked only while it may go. The board has two, each with its
+/// own `told`: the first hook folder the store refuses ([`crate::hook::refused_dir`], #1921) and
+/// the first hook log or `.live` a fetch could not read ([`Snapshot::unread`], #1954). `told`:
+/// whether it went. Whether it went now.
+pub fn note_hooks(note: &mut Option<Note>, told: &mut bool, why: impl FnOnce() -> Option<String>, now: Instant) -> bool {
     if *told || note.is_some() {
         return false;
     }
-    let Some(why) = root.and_then(crate::hook::refused_dir) else {
+    let Some(why) = why() else {
         return false;
     };
     *told = true;
@@ -3920,6 +3922,8 @@ pub struct Snapshot {
     pub sessions: BTreeSet<String>,
     /// a fetch read tmux for it; else a capture on the last fetch's panes
     pub fresh: bool,
+    /// the first hook log or `.live` the job could not read, in the reader's words (#1954)
+    pub unread: Option<String>,
 }
 
 /// How long the worker waits, with nothing asked, before it fetches again.
@@ -4201,6 +4205,7 @@ fn worker(mut rx: Receiver<Ask>, tx: Sender<Snapshot>, want: Want) {
             ok,
             sessions: sessions.clone(),
             fresh,
+            unread: crate::data::subagents::take_unread(),
         };
         tx.send(snap).is_ok()
     });
@@ -4365,6 +4370,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
         std::env::var("HOME").ok().as_deref(),
     );
     let mut hooks_told = false;
+    // #1954: whether a hook log or .live a fetch could not read went on the footer
+    let mut reads_told = false;
 
     loop {
         if note.as_ref().is_some_and(|n| n.gone(Instant::now())) {
@@ -4446,7 +4453,9 @@ pub fn run(o: &Opts) -> Option<Exit> {
                     ));
                 }
                 last_ok = Some(s.ok);
-                dirty |= note_hook_dirs(&mut note, &mut hooks_told, hook_root.as_deref(), Instant::now());
+                let refused = || hook_root.as_deref().and_then(crate::hook::refused_dir);
+                dirty |= note_hooks(&mut note, &mut hooks_told, refused, Instant::now());
+                dirty |= note_hooks(&mut note, &mut reads_told, || s.unread.clone(), Instant::now());
             }
             Err(TryRecvError::Empty) => {}
             Err(TryRecvError::Disconnected) => break,
