@@ -4712,6 +4712,49 @@ tc_gone env -u TMUX_PANE TM_PANE=%99999 TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" timeou
 is "tm still goes to a session that is there from a folder that is gone (#1796)" \
    "made here" "${out#* } $("$TMUX_REAL" -L "$TC" list-clients -F '#{session_name}' 2>/dev/null |
        head -1)"
+# tm starts the tmux server from / (#1796): tmux 3.8 starts every later pane in the server's own
+# folder when that folder was deleted, whatever -c says. Each row runs tm with no server, from a
+# folder removed first, through a tmux that aims tm at the row's own socket, with no config. tm's
+# attach then fails, as there is no terminal. tc_root reads the server's folder, and the folder
+# that a window made with -c in $TCD/good starts in: the stand-in, by its full path, writes it.
+mkdir "$TCD/good" "$TCD/rb"; tcg=$(cd "$TCD/good" && pwd -P)
+printf '#!/bin/sh\nexec %s -L "$TC_ROOT" -f /dev/null "$@"\n' "$(tq "$TMUX_REAL")" > "$TCD/rb/tmux"
+printf '#!/bin/sh\nreadlink "/proc/$$/cwd" > "$1.new" && mv "$1.new" "$1"\n' > "$TCD/stand-in"
+chmod +x "$TCD/rb/tmux" "$TCD/stand-in"
+tc_root() {                   # <socket> <session> -> the server's folder|the window's folder
+    local pid
+    pid=$("$TMUX_REAL" -L "$1" display-message -p '#{pid}' 2>/dev/null)
+    "$TMUX_REAL" -L "$1" new-window -d -t "$2:" -c "$TCD/good" \
+        "exec $(tq "$TCD/stand-in") $(tq "$TCD/in-$1")" >/dev/null 2>&1
+    until_out '?*' cat "$TCD/in-$1"
+    printf '%s|%s' "$(readlink "/proc/$pid/cwd")" "$(cat "$TCD/in-$1" 2>/dev/null)"
+    "$TMUX_REAL" -L "$1" kill-server >/dev/null 2>&1
+    rm -f "$SOCKDIR/$1"
+}
+TCR="cockpit-tmroot-$$"; TCRR="cockpit-tmrootr-$$"; SOCKS="$SOCKS $TCR $TCRR"
+# tm <name> checks $PWD first (#1796), so its folder is made again at the same path: $PWD then
+# names a folder that is there, while tm still runs in the removed one.
+( mkdir "$TCD/wt" && cd "$TCD/wt" && rmdir "$TCD/wt" && mkdir "$TCD/wt" &&
+    env -u TMUX -u TMUX_PANE TC_ROOT="$TCR" PATH="$TCD/rb:$PATH" "$DIR/scripts/tm" rootgo \
+    </dev/null >/dev/null 2>&1 )
+is "tm <name> starts the tmux server from /, and a later window starts in its -c folder (#1796)" \
+   "/|$tcg" "$(tc_root "$TCR" rootgo)"
+# A cockpit-tui whose restore makes a session, which keeps the server up once tm has removed its
+# placeholder.
+cat > "$TCD/ct" <<'STUB'
+#!/bin/sh
+case "$*" in
+  layout) echo 'usage: cockpit-tui layout restore <save>|latest' >&2; exit 2 ;;
+  'layout restore latest')
+    id=$(tmux new-session -d -P -F '#{session_id}' -s rootkept 'exec sleep 300') &&
+      printf 'switch %s\n' "$id" > "$COCKPIT_ACTION" ;;
+esac
+STUB
+chmod +x "$TCD/ct"
+tc_gone env -u TMUX -u TMUX_PANE TC_ROOT="$TCRR" PATH="$TCD/rb:$PATH" COCKPIT_TUI_BIN="$TCD/ct" \
+    "$DIR/scripts/tm" -r latest </dev/null >/dev/null 2>&1
+is "tm -r with no server starts it from /, and a later window starts in its -c folder (#1796)" \
+   "/|$tcg" "$(tc_root "$TCRR" rootkept)"
 
 # An attach that does not displace the old client leaves it attached forever and
 # nothing reaps it: on a Coder workspace a closed tab held one for 41 hours (#145).
@@ -25595,6 +25638,14 @@ svrun SV_LINE="new-session -" SV_TEXT='--x y'
 is "new-session - creates the .text name, cleaned of a leading dash and a space" \
     "alpha beta gamma x_y " "$(sv_names)"
 "$TMUX_REAL" -L "$SVS" kill-session -t x_y
+# A relative HOME makes ~/NAME a relative folder. tm runs tmux from / (#1796), where tmux would
+# read a relative -c, so tm makes the folder absolute from its own first.
+mkdir -p "$SVD/h/rel/.git"; svh=$(cd "$SVD/h/rel" && pwd -P)
+svrun SV_LINE="new-session -" SV_TEXT=rel HOME=../h
+is "a relative ~/NAME starts the session in that folder, read from where tm ran (#1796)" "$svh" \
+   "$("$TMUX_REAL" -L "$SVS" display-message -p -t rel: '#{pane_current_path}' 2>/dev/null)"
+"$TMUX_REAL" -L "$SVS" kill-session -t rel
+unset svh
 for bad_line in "switch beta" 'kill-session $1x' 'kill-session beta' 'kill-session $1;x' \
     'switch $' 'new-session beta' 'frob $1'; do
     svrun SV_LINE="$bad_line" SV_EXPECT=beta
