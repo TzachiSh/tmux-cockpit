@@ -77,9 +77,9 @@ it." The send tool sends that claim (see Send tool).
 
 Each point names what holds it: a test in `tests/wakes.test.ts`, the API types
 of Claude Code 2.1.332, the API types and CHANGELOG on Claude Code's GitHub
-repository for `session.load`, the online mods docs it quotes with their
-address and the day they were read, or the real-session runs of 2026-12-02 and
-2026-12-03.
+repository for `session.load` and plan mode, the online mods docs it quotes
+with their address and the day they were read, or the real-session runs of
+2026-12-02 and 2026-12-03.
 
 - A wake is a delivery to the main conversation whose origin is kind `peer`
   with the plugin `cockpit-events`. A delivery with no claim or another one, one
@@ -282,7 +282,7 @@ address and the day they were read, or the real-session runs of 2026-12-02 and
     leaves, is not documented, and no real-session run tried it. It stays a
     documented limit. The plan approval's "clear context" option is hidden
     unless `showClearContextOnPlanAccept` is true (CHANGELOG 2.1.81, "Changed
-    plan mode to hide the "clear context" option by default", read
+    plan mode to hide the 'clear context' option by default", read
     2026-12-02). Reaching it also takes a model turn in plan mode and keys that
     no doc names. The hook reads only the id `next` hands up, so it treats
     every swap alike. `/btw`, which the types name too, is no swap on 2.1.334
@@ -399,11 +399,12 @@ were read.
   that test hands the tool's hooks a `$` of its own.
 - The send tool outlives the sender's own `/clear`, `/resume` and `/branch`,
   though it is registered at `session.start` and none fires for a `/clear`.
-  The API types do not say so. Of `tool.register` they say only "A name
-  registered again is replaced. Rejects until the session binds, at
-  `session.start`" (API types, read 2026-12-02). One real-session run on
-  2026-12-03 with Claude Code 2.1.334 and claude-sonnet-5-5 under the built-in
-  guard measured it, and no CI test does (#1925,
+  The API types do not say so. Their `tool.register` entry says nothing on what
+  a swap does to a registered tool. On registering they say "A name registered
+  again is replaced. Rejects until the session binds, at `session.start`" (API
+  types on Claude Code's GitHub repository, read 2026-12-02). One real-session
+  run on 2026-12-03 with Claude Code 2.1.334 and claude-sonnet-5-5 under the
+  built-in guard measured it, and no CI test does (#1925,
   https://github.com/TzachiSh/tmux-cockpit/issues/1925#issuecomment-7361792829).
   After each of the three swaps the sender's next send called the tool, the
   board stored the message and the receiver was woken, its count going from 0
@@ -511,8 +512,8 @@ reports nothing.
 
 The settings hooks work the same with or without the mod.
 
-Tested with Claude Code 2.1.334, by `claude plugin test` and the three
-real-session runs of 2026-12-02 (see Wake limit). A line above that names
+Tested with Claude Code 2.1.334, by `claude plugin test` and the real-session
+runs of 2026-12-02 and 2026-12-03 (see Wake limit). A line above that names
 2.1.330 or 2.1.332 records a source read then, or one part's measurement from
 before the floor: the Esc rounds of #1332, the send tool's real-session runs,
 and the guard passing over `classic.SessionStart`. The mod's `plugin.json`
