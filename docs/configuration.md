@@ -120,9 +120,11 @@ account with its `cockpit-tui accounts` line, and the one you pick opens a new w
 folder this pane works in, the one the board shows, running `claude` (`COCKPIT_CLAUDE` when set)
 under that account. The account whose dir is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset,
 as you logged it in, since with it set Claude Code would look for its global config in that dir
-and not in home. A closed account can be picked too, and its line says for how long it stays
-closed. With no account at all, the key shows why. The key is bound with one account or none
-too.
+and not in home. Each start also removes the variables that would log claude in from the
+environment instead of the folder, such as `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`,
+since one set in tmux's environment would run every account on that key. A closed account can be
+picked too, and its line says for how long it stays closed. With no account at all, the key shows
+why. The key is bound with one account or none too.
 
 The menu's last row, Add account (`a`), makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it. Once the login ends, the window

@@ -616,6 +616,7 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 #[cfg(test)]
 mod tests {
     use super::{account_lines, add_args, add_row, menu_rows, start_args};
+    use crate::data::accounts::STRIPPED;
 
     const T: u64 = 1_793_700_000;
 
@@ -695,10 +696,11 @@ mod tests {
     fn a_login_window_logs_in_under_the_dir_then_runs_added_on_it() {
         let dir = "/h/a b's #x/.claude-4";
         let args = add_args("@3", "/h/a b's #x", 4, dir, "64769:42", "/o p/claude", "'/b/ct'").unwrap();
-        let run = concat!(
-            "env 'CLAUDE_CONFIG_DIR=/h/a b'\\''s #x/.claude-4' '/o p/claude' auth login; ",
+        let run = format!(
+            "env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/a b'\\''s #x/.claude-4' '/o p/claude' auth login; {}",
             "exec '/b/ct' accounts added '/h/a b'\\''s #x/.claude-4' '64769:42'"
         );
+        let run = run.as_str();
         assert_eq!(
             args,
             ["new-window", "-a", "-t", "@3", "-n", "add account 4", "-c", "/h/a b's ##x", run]
@@ -712,13 +714,15 @@ mod tests {
         let args = start_args("@3", "2", "/w/a b's #x", Some("/h/.claude-2's"), "/o p/claude").unwrap();
         let guard = r#"'cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"'"#;
         let run = format!(
-            "exec /bin/sh -c {guard} sh '/w/a b'\\''s #x' {} {}",
+            "exec /bin/sh -c {guard} sh '/w/a b'\\''s #x' {} env {STRIPPED} {}",
             r"'cockpit: claude for 2 did not start: /w/a b'\''s ##x is gone or can'\''t be entered'",
-            r"env 'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' '/o p/claude'"
+            r"'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' '/o p/claude'"
         );
         assert_eq!(args, ["new-window", "-a", "-t", "@3", "-c", "/w/a b's ##x", run.as_str()]);
         let default = start_args("@3", "main", "/w", None, "claude").unwrap();
-        let unset = r"'cockpit: claude for main did not start: /w is gone or can'\''t be entered' env -u CLAUDE_CONFIG_DIR 'claude'";
+        let unset = format!(
+            r"'cockpit: claude for main did not start: /w is gone or can'\''t be entered' env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'"
+        );
         assert_eq!(
             default[6],
             format!("exec /bin/sh -c {guard} sh '/w' {unset}"),

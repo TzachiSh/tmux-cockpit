@@ -93,7 +93,9 @@ pub(crate) fn made_mark(d: &Path) -> Result<String, String> {
 /// #1815: what can log claude in from the caller's environment rather than from a config folder:
 /// an API key or token, a cloud provider, a Console profile
 /// (<https://code.claude.com/docs/en/authentication>). [`auth_status`] runs with none of them, so
-/// its answer is the folder's own.
+/// its answer is the folder's own. Each claude [`run_under`] starts runs with none of them too
+/// (#1958), as one set in tmux's environment would outrank the folder's login while the tile names
+/// the folder's account.
 const LOGIN_ENV: [&str; 7] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -103,6 +105,12 @@ const LOGIN_ENV: [&str; 7] = [
     "CLAUDE_CODE_USE_FOUNDRY",
     "ANTHROPIC_PROFILE",
 ];
+
+/// #1958: the words [`run_under`] puts after `env`, `-u` and each of [`LOGIN_ENV`], for the tests
+/// that build its command.
+#[cfg(test)]
+pub(crate) const STRIPPED: &str = "-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN -u CLAUDE_CODE_OAUTH_TOKEN \
+    -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX -u CLAUDE_CODE_USE_FOUNDRY -u ANTHROPIC_PROFILE";
 
 /// #1815: how long `accounts added` waits for [`auth_status`]'s answer.
 pub(crate) const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
@@ -247,13 +255,14 @@ fn order(name: &str) -> (bool, usize, &str) {
 }
 
 /// The words that run `claude`, the program, under the account whose config dir is `dir`:
-/// `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>'`, or for `None`, Claude Code's default, `env -u
-/// CLAUDE_CONFIG_DIR '<claude>'`: set, Claude Code would look for its global config in that dir
-/// and not in home. Each word is quoted, as tmux runs a lone command through the shell. A program
-/// that holds `=` is refused: `env` reads such a word before its command as a setting and would
-/// run no claude. So is one that starts with `-`, which `env -u` and a script's `#!` interpreter
-/// read as an option (#1761). The one rule for `accounts start` (#1724) and a layout restore
-/// (#1691).
+/// `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>'`, or for `None`, Claude Code's default,
+/// `env -u <name>... -u CLAUDE_CONFIG_DIR '<claude>'`: set, Claude Code would look for its global
+/// config in that dir and not in home. Each `<name>` is one of [`LOGIN_ENV`], removed so that
+/// claude runs on the folder's own login (#1958). Each word is quoted, as tmux runs a lone command
+/// through the shell. A program that holds `=` is refused: `env` reads such a word before its
+/// command as a setting and would run no claude. So is one that starts with `-`, which `env -u`
+/// and a script's `#!` interpreter read as an option (#1761). The one rule for `accounts start`
+/// (#1724) and a layout restore (#1691).
 pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> Result<String, String> {
     use crate::msg::sh_quote;
     if claude.contains('=') {
@@ -268,7 +277,8 @@ pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> Result<String, Strin
         Some(d) => sh_quote(&format!("CLAUDE_CONFIG_DIR={d}")),
         None => "-u CLAUDE_CONFIG_DIR".to_string(),
     };
-    Ok(format!("env {cfg} {}", sh_quote(claude)))
+    let strip = LOGIN_ENV.map(|v| format!("-u {v}")).join(" ");
+    Ok(format!("env {strip} {cfg} {}", sh_quote(claude)))
 }
 
 /// The name of the account in `listed` whose dir is `cfg`, a pane's `@cockpit_cfg`, resolved; an
@@ -343,17 +353,17 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIR, LOGIN, auth_said, auth_status, closed_for, find, made_mark, made_number, next_folder, reading, run_under};
+    use super::{DIR, LOGIN, STRIPPED, auth_said, auth_status, closed_for, find, made_mark, made_number, next_folder, reading, run_under};
 
-    /// One rule for running claude under an account (#1724, #1691): the dir set, or Claude Code's
-    /// default with the variable unset, the program quoted.
+    /// One rule for running claude under an account (#1724, #1691): each login variable removed
+    /// (#1958), then the dir set, or Claude Code's default with the variable unset, the program
+    /// quoted.
     #[test]
     fn run_under_sets_or_unsets_the_accounts_dir() {
-        assert_eq!(
-            run_under(Some("/h/.claude-2's"), "/o p/claude").as_deref(),
-            Ok(r#"env 'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' '/o p/claude'"#)
-        );
-        assert_eq!(run_under(None, "claude").as_deref(), Ok("env -u CLAUDE_CONFIG_DIR 'claude'"));
+        let set = format!(r"env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' '/o p/claude'");
+        assert_eq!(run_under(Some("/h/.claude-2's"), "/o p/claude").as_deref(), Ok(set.as_str()));
+        let unset = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'");
+        assert_eq!(run_under(None, "claude").as_deref(), Ok(unset.as_str()));
         // env reads a word with `=` before its command as a setting, and would run no claude
         assert_eq!(
             run_under(None, "/o=p/claude"),

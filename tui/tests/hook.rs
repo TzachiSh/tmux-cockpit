@@ -510,7 +510,7 @@ fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     let nw = f.0.join("new-window");
     let opened = || std::fs::read_to_string(&nw).ok();
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
-    let set = format!("env 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", p2.display());
+    let set = format!("env {} 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", stripped(), p2.display());
     let cwd = format!("{}/w/a b'c", f.0.display());
     let run = entered(
         &cwd,
@@ -520,11 +520,11 @@ fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{run}\n")));
     // the default dir runs with the variable unset, as the board names it for a pane with none
     assert_eq!(accounts_on(&["start", "main", "%5"], &env), (Some(0), String::new()));
-    let unset = "env -u CLAUDE_CONFIG_DIR '/o p/zz-claude'";
+    let unset = format!("env {} -u CLAUDE_CONFIG_DIR '/o p/zz-claude'", stripped());
     let run = entered(
         &cwd,
         &format!("cockpit: claude for main did not start: {cwd} is gone or can't be entered"),
-        unset,
+        &unset,
     );
     assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{run}\n")));
     let said = |a: &[&str], env: &[(&str, String)], why: &str| {
@@ -657,7 +657,7 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
 }
 
 /// #1815: what can log claude in from the caller's environment, which `accounts added` asks
-/// claude with none of.
+/// claude with none of, and which a claude `accounts start` opens gets none of (#1958).
 const LOGIN_VARS: [&str; 7] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -667,6 +667,11 @@ const LOGIN_VARS: [&str; 7] = [
     "CLAUDE_CODE_USE_FOUNDRY",
     "ANTHROPIC_PROFILE",
 ];
+
+/// #1958: the words the board's `env` starts with, `-u` and each of [`LOGIN_VARS`].
+fn stripped() -> String {
+    LOGIN_VARS.map(|v| format!("-u {v}")).join(" ")
+}
 
 /// #1862: what `claude auth status` prints for a folder that is not logged in, as the docs give
 /// it (<https://code.claude.com/docs/en/cli-reference>): JSON whose `authMethod` is `none`.
@@ -719,7 +724,8 @@ fn accounts_add_makes_the_next_folder_and_logs_in_in_a_window_after_the_pane() {
     assert_eq!(mode.ok(), Some(0o700), "a folder of its own");
     assert_eq!(std::fs::read_dir(&four).map(|d| d.count()).ok(), Some(0), "made empty");
     let run = format!(
-        "env {} {} auth login; exec '/b/c t' accounts added {} {}",
+        "env {} {} {} auth login; exec '/b/c t' accounts added {} {}",
+        stripped(),
         shq(&format!("CLAUDE_CONFIG_DIR={four}")),
         shq(&format!("{h}/zz-claude")),
         shq(&four),
@@ -1205,7 +1211,7 @@ fn accounts_start_never_writes_main() {
     let two = f.0.join(".claude-2/.claude.json");
     std::fs::write(&two, r#"{"projects":{"/p/b":{"hasTrustDialogAccepted":true}}}"#).unwrap();
     assert_eq!(accounts_on(&["start", "main", "%5"], &env), (Some(0), String::new()));
-    assert!(text_of(&f.0.join("new-window")).is_some_and(|w| w.contains("env -u CLAUDE_CONFIG_DIR")));
+    assert!(text_of(&f.0.join("new-window")).is_some_and(|w| w.contains(&format!("env {} -u CLAUDE_CONFIG_DIR '", stripped()))));
     assert!(!f.0.join("list-panes").exists(), "no pane asked for");
     assert_eq!(text_of(&inner).as_deref(), Some(r#"{"projects":{}}"#), "~/.claude's not written");
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
@@ -1235,7 +1241,11 @@ fn accounts_start_runs_claude_through_a_line_that_enters_its_folder() {
     std::fs::write(f.0.join("cwd"), &dir).unwrap();
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
     let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
-    let set = format!("env {} '/o p/zz-claude'", shq(&format!("CLAUDE_CONFIG_DIR={}", p2.display())));
+    let set = format!(
+        "env {} {} '/o p/zz-claude'",
+        stripped(),
+        shq(&format!("CLAUDE_CONFIG_DIR={}", p2.display()))
+    );
     let fesc = dir.replace('#', "##");
     let why = format!("cockpit: claude for 2 did not start: {fesc} is gone or can't be entered");
     let want = format!("new-window\n-a\n-t\n@3\n-c\n{fesc}\n{}\n", entered(&dir, &why, &set));
