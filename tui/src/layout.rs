@@ -2681,7 +2681,7 @@ mod tests {
         let w = Fake::new(&t.0);
         std::fs::create_dir_all(w.dir()).unwrap();
         std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o755)).unwrap();
-        let why = format!("{} is not a private folder: it has mode 755", w.dir().display());
+        let why = format!("{} is not a private folder: it has mode 755: chmod 700 it", w.dir().display());
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why.clone())));
         assert_eq!(go(&w, &["list"]), Err(Fail::Refused(why)));
     }
@@ -2694,7 +2694,7 @@ mod tests {
         std::fs::create_dir_all(w.dir()).unwrap();
         std::fs::set_permissions(w.dir(), std::fs::Permissions::from_mode(0o755)).unwrap();
         let named = t.0.join("abc/.local/state/tmux-cockpit/layouts");
-        let why = format!("{} is not a private folder: it has mode 755", named.display());
+        let why = format!("{} is not a private folder: it has mode 755: chmod 700 it", named.display());
         assert_eq!(go(&w, &["save"]), Err(Fail::Refused(why)));
     }
 

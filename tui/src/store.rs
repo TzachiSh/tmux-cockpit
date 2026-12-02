@@ -328,7 +328,8 @@ pub fn own_leaf(dir: &Path, me: u32) -> Result<(), String> {
 
 /// Whether the private folder `dir` is there. One that is there must be a folder of user `me`,
 /// not a link, with no group or other bits, or it is a refusal. A read checks its folders so
-/// and makes none of them.
+/// and makes none of them. A refusal ends with what to do about it ([`flaw`]), and every caller
+/// shows it as it is (#1933).
 pub fn present_dir(dir: &Path, me: u32) -> Result<bool, String> {
     let m = match std::fs::symlink_metadata(dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -340,16 +341,17 @@ pub fn present_dir(dir: &Path, me: u32) -> Result<bool, String> {
     }
 }
 
-/// Why a folder is no private folder of user `me`, or `None`.
+/// Why a folder is no private folder of user `me`, then what to do about it, or `None` (#1933).
+/// The owner is checked before the mode, so `chmod 700 it` is said only of the user's own folder.
 fn flaw(link: bool, dir: bool, uid: u32, mode: u32, me: u32) -> Option<String> {
     if link {
-        Some("is a symbolic link".into())
+        Some("is a symbolic link: remove it or pick another path".into())
     } else if !dir {
-        Some("is not a folder".into())
+        Some("is not a folder: remove it or pick another path".into())
     } else if uid != me {
-        Some(format!("belongs to uid {uid}"))
+        Some(format!("belongs to uid {uid}: pick another path"))
     } else if mode & 0o077 != 0 {
-        Some(format!("has mode {:o}", mode & 0o777))
+        Some(format!("has mode {:o}: chmod 700 it", mode & 0o777))
     } else {
         None
     }
@@ -582,12 +584,21 @@ mod tests {
     #[test]
     fn flaw_names_why_a_folder_is_not_private() {
         assert_eq!(flaw(false, true, 7, 0o40700, 7), None);
-        assert_eq!(flaw(true, false, 7, 0o120777, 7).as_deref(), Some("is a symbolic link"));
-        assert_eq!(flaw(false, false, 7, 0o100600, 7).as_deref(), Some("is not a folder"));
-        assert_eq!(flaw(false, true, 8, 0o40700, 7).as_deref(), Some("belongs to uid 8"));
-        assert_eq!(flaw(false, true, 7, 0o40755, 7).as_deref(), Some("has mode 755"));
-        assert_eq!(flaw(false, true, 7, 0o40701, 7).as_deref(), Some("has mode 701"));
-        assert_eq!(flaw(false, true, 7, 0o40710, 7).as_deref(), Some("has mode 710"));
+        let away = "remove it or pick another path";
+        assert_eq!(flaw(true, false, 7, 0o120777, 7), Some(format!("is a symbolic link: {away}")));
+        assert_eq!(flaw(false, false, 7, 0o100600, 7), Some(format!("is not a folder: {away}")));
+        assert_eq!(
+            flaw(false, true, 8, 0o40700, 7).as_deref(),
+            Some("belongs to uid 8: pick another path")
+        );
+        // another user's folder is never told to chmod, whatever its mode
+        assert_eq!(
+            flaw(false, true, 8, 0o40755, 7).as_deref(),
+            Some("belongs to uid 8: pick another path")
+        );
+        assert_eq!(flaw(false, true, 7, 0o40755, 7).as_deref(), Some("has mode 755: chmod 700 it"));
+        assert_eq!(flaw(false, true, 7, 0o40701, 7).as_deref(), Some("has mode 701: chmod 700 it"));
+        assert_eq!(flaw(false, true, 7, 0o40710, 7).as_deref(), Some("has mode 710: chmod 700 it"));
         assert_eq!(flaw(false, true, 7, 0o40500, 7), None);
     }
 }
