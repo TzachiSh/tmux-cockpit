@@ -849,6 +849,18 @@ mod tests {
         assert!(wrong.is_empty(), "the board takes these otherwise than the hook: {wrong:#?}");
     }
 
+    /// A relative path is refused even when it names a file in the tree from the board's own
+    /// cwd, as the hook resolves none (#1623). cargo runs a unit test in the crate's folder, so
+    /// `src/...` is such a path here, which the table above cannot hold.
+    #[test]
+    fn under_refuses_a_relative_path_inside_the_tree() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let abs = root.join("data/transcript.rs");
+        assert!(Path::new("src/data/transcript.rs").is_file(), "not run in the crate's folder");
+        assert!(under(&root, abs.to_str().unwrap()).is_some(), "{abs:?} is inside the tree");
+        assert_eq!(under(&root, "src/data/transcript.rs"), None);
+    }
+
     /// #453: an AskUserQuestion is labelled by its first header; another tool's
     /// `questions` is not a field the label reads.
     #[test]
