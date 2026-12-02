@@ -28,8 +28,8 @@ tui_check() {
 
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and a run.sh row pins the two. A binary with no `hook`, or with another
-# number, refuses every hook verb the scripts move to it.
-HOOK_ABI=3
+# number, refuses every hook verb the scripts move to it. 4 since session and session-id (#1624).
+HOOK_ABI=4
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI.
 hook_abi_ok() {
     [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]

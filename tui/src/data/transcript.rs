@@ -25,7 +25,7 @@ fn own_config_dir() -> Option<PathBuf> {
 }
 
 /// Where a Claude Code config dir keeps its transcripts, one dir per project.
-fn projects_of(cfg: &Path) -> PathBuf {
+pub(crate) fn projects_of(cfg: &Path) -> PathBuf {
     cfg.join("projects")
 }
 
@@ -45,10 +45,11 @@ pub fn roots(accounts: &[(String, PathBuf)]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// `path` as a regular file inside `root`, symlinks resolved, or None: the hook's rule before it
-/// writes @cockpit_transcript (scripts/agent-state's session), so the board trusts no path the
-/// hook would refuse, and one table of cases pins the two (#1623). `path` is absolute, and
-/// neither it nor what it resolves to is [`odd`]. The reader does not trust the option.
+/// `path` as a regular file inside `root`, symlinks resolved, or None: the one rule for a
+/// transcript path. The hook's `session` takes it before it writes @cockpit_transcript (#1624),
+/// and the reader takes it again, as it does not trust the option. The cases are in
+/// tests/fixtures/transcript-rule.tsv (#1623). `path` is absolute, and neither it nor what it
+/// resolves to is [`odd`].
 pub(crate) fn under(root: &Path, path: &str) -> Option<PathBuf> {
     if !path.starts_with('/') || odd(path.as_bytes()) {
         return None;
@@ -58,8 +59,8 @@ pub(crate) fn under(root: &Path, path: &str) -> Option<PathBuf> {
     (!odd(p.as_os_str().as_bytes()) && p.starts_with(&root) && p != root && p.is_file()).then_some(p)
 }
 
-/// A path the hook refuses, as agent-state's `odd`: a `..` component, a `#` (Claude Code writes
-/// none, turning one into `-`), a control byte (1 to 31, or 127) or a backslash.
+/// A path [`under`] refuses: a `..` component, a `#` (Claude Code writes none, turning one into
+/// `-`), a control byte (1 to 31, or 127) or a backslash.
 fn odd(p: &[u8]) -> bool {
     p.split(|&b| b == b'/').any(|c| c == b"..") || p.iter().any(|&b| b == b'#' || b == b'\\' || (1..=31).contains(&b) || b == 127)
 }
@@ -777,9 +778,9 @@ mod tests {
         (t.join("projects"), Tmp(t))
     }
 
-    /// tests/fixtures/transcript-rule.tsv: the transcript paths the hook saves and refuses.
-    /// tests/run.sh runs the same table through agent-state's session, so the board and the hook
-    /// keep one rule (#1623). `{root}` is the projects dir under a HOME, `{out}` the folder
+    /// tests/fixtures/transcript-rule.tsv: the transcript paths [`under`] takes and refuses.
+    /// tests/run.sh runs the same table through the hook's `session`, which calls `under` (#1623,
+    /// #1624). `{root}` is the projects dir under a HOME, `{out}` the folder
     /// around that HOME, `\xHH` one byte. Its cfg lines are data.rs's.
     const RULE: &str = include_str!("../../../tests/fixtures/transcript-rule.tsv");
 

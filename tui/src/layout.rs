@@ -34,8 +34,8 @@ enum Trigger {
     /// `cockpit-tui layout save`, by hand or the saves picker's `s`
     Manual,
     /// `layout save --auto event`: the debounced bump that cockpit.tmux's `window-linked` and
-    /// `after-split-window` hooks and a new Claude session (`scripts/lib/hook.sh` `save_session`)
-    /// run
+    /// `after-split-window` hooks and a new Claude session (`cockpit-tui hook session` and
+    /// `session-id`) run
     Event,
     /// `layout save --auto timer`: the default agent-poll, every `@cockpit_layout_interval`
     /// minutes
@@ -96,7 +96,7 @@ trait World {
     /// ([`crate::panel::request::claude_path`]).
     fn claude(&self) -> String;
     /// Pane `pane`'s `@cockpit_session`, which Claude Code's SessionStart hook sets
-    /// (`scripts/lib/hook.sh` `save_session`); `None` when the pane is not there ([`pane_answer`]),
+    /// (`cockpit-tui hook session`); `None` when the pane is not there ([`pane_answer`]),
     /// `Err` tmux's words when it answered nothing.
     fn pane_session(&self, pane: &str) -> Result<Option<String>, String>;
     /// Pane `pane`'s command as tmux names it, `#{pane_current_command}` (#1796); `None` when

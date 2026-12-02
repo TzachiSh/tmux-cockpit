@@ -3503,9 +3503,9 @@ is "#1908: a title that ends in ; is kept whole, and two Stops write it once" \
    "Fix the parser;|1" "$rgt_t|$(grep -c '^T$' "$RGT/sets")"
 rg_run "$RGPAY"
 unset RGT rgt_t
-# #315: the Stop's session id goes through agent-state session's checks (#308), shared in
-# lib/hook.sh: a UUID only, a new id drops the old transcript, and the ids come from the
-# payload's first 4 KB.
+# #315: the Stop's session id goes through agent-state session's checks (#308), now cockpit-tui's
+# hook session-id (#1624): a UUID only, a new id drops the old transcript, and the ids come from
+# the payload's first 4 KB.
 RGIU1=11111111-2222-4333-8444-555555555555 RGIU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 RGIF=$(mktmpf); RGIPAD=$(printf '%10240s' '' | tr ' ' x)
 RGILOOP="$RGSTATE/tmux-cockpit/review/loop-$(gate_key "$RG" "$RGAP")"
@@ -3542,8 +3542,8 @@ is "a Stop with a 10 KB final message still saves the session id and flags ◆" 
 is "and still counts the rewake" "1" "$(cat "$RGILOOP" 2>/dev/null)"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 # A #707 cut empties every expansion after it, the \037s kept. This tmux keeps the first
-# RG_CUT fields of the hook's one display-message read: a read not whole saves no session,
-# so it drops no transcript either.
+# RG_CUT fields of hook session-id's display-message read, whose fourth and last is its
+# whole-read test (#1624): a read not whole saves no session, so it drops no transcript either.
 RGIKD=$(mktmpd)
 cat > "$RGIKD/tmux" <<RGIKEOF
 #!/bin/sh
@@ -3553,7 +3553,7 @@ case "\$*" in *display-message*cockpit_session*) ;; *) exec "$SHIM/tmux" "\$@" ;
         { for (i = k + 1; i <= NF; i++) \$i = ""; print }'
 RGIKEOF
 chmod +x "$RGIKD/tmux"
-for rgi_k in 1 2 3 4; do
+for rgi_k in 1 2 3; do
     rgi_set "$RGIU1" T1; rgi_pay "$RGIU2"
     RG_PRE="PATH=$(printf '%q' "$RGIKD"):\$PATH RG_CUT=$rgi_k " rg_run "$RGIF"
     is "a Stop whose read is cut after field $rgi_k saves no session, keeps the transcript" \
@@ -3713,12 +3713,14 @@ is "#1407: the message names the pane by its label, not its id" "1|0" \
 RG_PRE="PATH=$(printf '%q' "$RGE"):$(printf '%q' "$RGMK"):\$PATH " rg_run "$RGPAY"
 is "the same reason on the next Stop gives no second message" "1" "$(rge_n M)"
 is "and writes the option no second time" "1" "$(rge_n S)"
-# A #707 cut after field 1 empties the reason read back: no whole read, no write (#1312).
+# A #707 cut after field 1 empties the reason read back: no whole read, no write (#1312). The
+# stub finds review-gate's own read by @cockpit_review_err, which hook session-id's read lacks
+# (#1624).
 mkdir "$RGE/cut"
 cat > "$RGE/cut/tmux" <<RGEEOF
 #!/bin/sh
 t=$(printf '%q' "$RGE/tmux")
-case "\$*" in *display-message*cockpit_session*) ;; *) exec "\$t" "\$@" ;; esac
+case "\$*" in *display-message*cockpit_review_err*) ;; *) exec "\$t" "\$@" ;; esac
 "\$t" "\$@" | awk 'BEGIN { FS = OFS = "\037" } { for (i = 2; i <= NF; i++) \$i = ""; print }'
 RGEEOF
 chmod +x "$RGE/cut/tmux"
@@ -6722,11 +6724,11 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 3 (#1603).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 4 (#1624).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.7.0 answers hook --abi 2, and the scripts call ABI 3 (#1603).
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 4 (#1624).
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -8354,8 +8356,8 @@ unset PRED PREL PREO pre_line pre_want
 fi
 
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
-# cockpit.tmux's [10] hooks on window-linked and after-split-window, and lib/hook.sh's
-# save_session with a new session id (agent-state session and review-gate's Stop), run
+# cockpit.tmux's [10] hooks on window-linked and after-split-window, and cockpit-tui's hook
+# with a new session id (agent-state session and review-gate's Stop, #1624), run
 # @cockpit_layout_bump; its hooks on window-unlinked, pane-exited and after-kill-pane run
 # @cockpit_layout_bump_exit. Each bumps @cockpit_layout_seq, and a second later runs
 # `layout save --auto event`, or `--auto exit`, when no later bump moved it again: a burst
@@ -8534,7 +8536,7 @@ sleep 1.5
 is "the same id again, a prompt and a cd: the cd's folder written, no bump, no save run" \
    "rc=0|rc=0|$ASD/w2|$as_s|0" \
    "$as_out|$as_out2|$(as_tm show -pqv -t "$as_pane" @cockpit_dir)|$(as_seq)|$(as_runs)"
-# review-gate's Stop saves an id the pane has not saved through the same save_session, as for a
+# review-gate's Stop saves an id the pane has not saved by the same rule (hook session-id), as for a
 # session whose SessionStart and UserPromptSubmit both missed: the same bump. A new role gives
 # the save something new to write.
 as_tm set-option -p -t "$as_pane" @cockpit_role s2
@@ -8547,7 +8549,7 @@ is "a new session id at Stop (review-gate): the id saved, one bump, one save run
    "rc=0|$as_u3|$((as_s + 1))|1|$((as_n + 1))|event	saved $as_save" \
    "$as_out|$(as_tm show -pqv -t "$as_pane" @cockpit_session)|$(as_seq)|$(as_runs)|$(as_saves)|$(as_last)"
 is "the Stop's save comes one to five seconds after its hook" "1" "$(as_gap "$as_save" 5000)"
-# A new id's start folder is in the save its bump runs: save_session writes @cockpit_resume_dir
+# A new id's start folder is in the save its bump runs: the hook writes @cockpit_resume_dir
 # before the bump (reviewer-1863 on #1863). It drops the old folder before it saves the id, and
 # writes the new one after, so the pane never has one session's folder with another's id
 # (reviewer-1869 on #1869). A shim ahead of the suite's logs agent-state's tmux calls, and after
@@ -8558,11 +8560,14 @@ as_n=$(as_saves)
 as_cp=$(as_settle new-window -d -P -F '#{pane_id}' -t t: -c "$ASD/w" 'exec -a claude sleep 300')
 until_out "$((as_n + 1))" as_saves
 mkdir -p "$ASD/sh"
+# cockpit-tui's hook calls tmux with -u first (data::tmux_argv, #1624): the log and the hold
+# read the call without it.
 cat > "$ASD/sh/tmux" <<STUB
 #!/bin/sh
-printf '%s\n' "\$*" >> $(tq "$ASD/calls")
+a="\$*"; a=\${a#-u }
+printf '%s\n' "\$a" >> $(tq "$ASD/calls")
 "$TMUX_REAL" "\$@" || exit
-case "\$*" in 'run-shell -C '*) ;; *) exit 0 ;; esac
+case "\$a" in 'run-shell -C '*) ;; *) exit 0 ;; esac
 i=0
 while [ "\$(ls $(tq "$ASD/state/tmux-cockpit/layouts") | grep '\.json\$' | tail -1)" = "\$AS_HOLD" ] &&
     [ "\$i" -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
@@ -25149,7 +25154,8 @@ is "#1795: a start folder whose name ends in ; is the directory, its ; kept" \
 
 # A session id that is no UUID never reaches a command line, whatever the pane
 # holds: the wrapper checks the shape itself, not only the board. One upper-case
-# letter is refused too, by lib/fmt.sh's is_session_id, the hook's rule (#1589).
+# letter is refused too, by lib/fmt.sh's is_session_id, the rule of the hook's
+# board::is_session_id (#1589, #1624).
 for bad in "x'; touch \$RSPWN; '" '$(touch $RSPWN)' "$(printf %s "$SID" | tr a-f A-F)" \
     "${SID%c}C" "$SID; touch \$RSPWN" ""; do
     R=$(rs_agent "$bad")
@@ -27175,7 +27181,8 @@ is "a new session whose transcript is not valid drops the old transcript (/clear
 ss_clear
 # tests/fixtures/transcript-rule.tsv holds the cases of this transcript rule and of
 # lib/claudedir.sh's config dir. The board's cargo tests in tui/src/data/transcript.rs and
-# tui/src/data.rs read the same table, so the board and the hook keep one rule (#1623).
+# tui/src/data.rs read the same table: the hook runs transcript::under itself (#1624), and
+# claudedir.sh is install.sh's and bootstrap.sh's (#1623).
 ss_at() {                     # <table path>: {root}, {out}, \xHH and (empty) filled in
     local p=${1//"{root}"/"$SSROOT"}
     p=${p//"{out}"/"$SSD"}
@@ -27222,9 +27229,9 @@ for bad in sid-123 "../x" "#(touch $SSD/F)" "${SSU1}0" "${SSU1%?}" "" "x$SSU1"; 
 done
 is "and no command in it ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
 ss_clear
-# #1589: the hook saves an id by lib/fmt.sh's is_session_id, the rule the board's resume reads
-# too. Claude writes lower-case hex: an id in upper case, or with one upper-case letter, is
-# not saved, so the board never shows an id its resume refuses.
+# #1589: the hook saves an id by board::is_session_id (#1624), lib/fmt.sh's is_session_id rule,
+# which the board's resume reads too. Claude writes lower-case hex: an id in upper case, or with one
+# upper-case letter, is not saved, so the board never shows an id its resume refuses.
 for bad in AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE "${SSU2%e}E"; do
     ss "$bad" "$SSROOT/-p/$SSU2.jsonl"
     is "session_id '$bad' is not lower-case hex: not saved (#1589)" "" "$(ss_opt session)"
@@ -27312,6 +27319,47 @@ ss_clear
 printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.jsonl" \
     | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
 is "and ~/.claude/projects is then outside it" "" "$(ss_opt transcript)"
+ss_clear
+# #1624: the hook takes the board's rule for the config dir (#1623), so CLAUDE_CONFIG_DIR needs
+# no HOME.
+printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU2 "$SSCFG/projects/-p/$SSU2.jsonl" \
+    | env -u HOME CLAUDE_CONFIG_DIR="$SSCFG" "$DIR/scripts/agent-state" session "$SSP"
+is "CLAUDE_CONFIG_DIR set and no HOME: the transcript under its projects dir is saved (#1624)" \
+    "$SSU2 $SSCFG/projects/-p/$SSU2.jsonl" "$(ss_opt session) $(ss_opt transcript)"
+ss_clear
+# #1624: the work is cockpit-tui's hook, through hook_run with the pane in TMUX_PANE, and
+# review-gate's Stop saves the id by the same rule. A stub board logs each call.
+ss_stop() {                   # <session_id>: one Stop payload through review-gate, on $SSP
+    printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' "$1" |
+        env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
+        >/dev/null 2>&1
+}
+printf '#!/bin/sh\nprintf "%%s %%s\\n" "$*" "$TMUX_PANE" >> "${0%%/*}/tui.log"\n' > "$SSD/tui"
+chmod +x "$SSD/tui"
+printf '{"session_id":"%s"}\n' $SSU1 | env -u TMUX_PANE COCKPIT_TUI_BIN="$SSD/tui" HOME="$SSH" \
+    "$DIR/scripts/agent-state" session "$SSP"
+COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1
+SSABI=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
+is "agent-state session and review-gate's Stop run cockpit-tui's hook, the pane in TMUX_PANE (#1624)" \
+    "hook --abi $SSABI session $SSP
+hook --abi $SSABI session-id $SSP" "$(grep '^hook ' "$SSD/tui.log")"
+ss_stop $SSU1
+is "review-gate's Stop saves a session id the pane has not saved" "$SSU1" "$(ss_opt session)"
+ss_clear
+ss_stop "${SSU1:0:8}$(printf '\001')${SSU1:8}"
+is "review-gate's Stop saves no session_id with a control byte inside: none is stripped (#1624)" \
+    "" "$(ss_opt session)"
+ss_clear
+# #1624: session-id saves the id alone. A Stop that carries a folder and a transcript under the
+# projects dir writes neither, nor a record of the folder.
+for o in dir cwd resume_dir dir_before; do tmux set-option -pu -t "$SSP" "@cockpit_$o"; done
+printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","%s":"Stop","%s":false}\n' \
+    $SSU2 "$SSROOT/-p/$SSU2.jsonl" "$SSD" hook_event_name stop_hook_active |
+    env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
+    >/dev/null 2>&1
+is "review-gate's Stop saves the id alone: no folder, record or transcript (#1624)" \
+    "$SSU2|||||" "$(for o in session transcript dir cwd resume_dir dir_before; do
+        printf '%s|' "$(ss_opt "$o")"; done | sed 's/|$//')"
 ss_clear
 tmux set-option -p -t "$SSP" @cockpit_transcript "#(touch $SSD/F)"
 is "set-option -p stores #(...) literally, without running it" "#(touch $SSD/F) none" \

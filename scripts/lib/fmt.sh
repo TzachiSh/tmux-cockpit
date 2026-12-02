@@ -206,10 +206,10 @@ folder_title() {              # <dir>
   plain_name "${t:-/}"
 }
 
-# A Claude Code session id: a UUID in lower-case hex, the form claude writes. The hooks save
-# only this one (lib/hook.sh's save_session) and the board's resume takes only this one, as it
-# goes on a command line (#301, #308). One rule for both, or the board shows an id its resume
-# refuses (#1589). Spelled out, not a range: in a UTF-8 locale such as en_US, bash's regex
+# A Claude Code session id: a UUID in lower-case hex, the form claude writes. The hooks save only
+# this one (cockpit-tui's hook, board::is_session_id, #1624) and the board's resume takes only this
+# one, as it goes on a command line (#301, #308). One rule for both, or the board shows an id its
+# resume refuses (#1589). Spelled out, not a range: in a UTF-8 locale such as en_US, bash's regex
 # [0-9] also matches ² (#830).
 is_session_id() {             # <id>
   local h='[0123456789abcdef]'

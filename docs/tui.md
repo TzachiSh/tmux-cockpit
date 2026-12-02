@@ -2827,6 +2827,30 @@ note.
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for the session's pane options (#1624, epic #1618)
+
+- The hook ABI is 4, from 3. `cockpit-tui hook --abi 4 session` and `--abi 4 session-id` read
+  at most the payload's first 4096 bytes within 2 s, across lines, and stop at the first newline
+  once `session_id`, `transcript_path` and `cwd` have all come, as agent-state's capped read
+  did. The pane is `TMUX_PANE`: neither verb takes an argument. Each exits 0 and prints
+  nothing, as the `sub-*` verbs do.
+- `session` is `agent-state session`'s work, moved: the session id, the folder and the
+  transcript as pane options, with the same tmux calls in the same order
+  (docs/states-and-hooks.md "Session identity"). `session-id` is `review-gate`'s save at
+  `Stop`: the id alone, with no folder.
+- The transcript's projects dir is the board's (#1623): `$CLAUDE_CONFIG_DIR/projects`, else
+  `$HOME/.claude/projects`. With `CLAUDE_CONFIG_DIR` set and no HOME, the transcript is now
+  saved, where `agent-state` refused it.
+- An id with a control byte inside is refused on both verbs. `review-gate` dropped control
+  bytes from the id before its test, so such an id could be saved.
+- A folder or a transcript path that is not UTF-8 is not saved. A hand-set `@cockpit_dir` that
+  is not UTF-8 reads back with U+FFFD for each bad byte, and `@cockpit_dir_before` records it
+  so: the board reads tmux as UTF-8 (`data::tmux`).
+- `TMUX_PANE` is taken only when it is a pane id: `-t` also takes a session name.
+- The verbs call tmux as every board call does: `COCKPIT_READONLY` in a hook's environment stops
+  their writes, and `COCKPIT_TMUX` names the tmux they run.
+- `--json` and `--rows` are unchanged.
+
 ### Contract changes for trust at each start (#1816, for #61)
 
 - `cockpit-tui accounts start <name> %N`, for an account other than `main`, copies main's trust
@@ -3592,7 +3616,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), and the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
@@ -4361,11 +4385,12 @@ on top.
   (docs/install.md).
 
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
-  runs from its `[10]` hooks on `window-linked` and `after-split-window`, and `lib/hook.sh`'s
-  `save_session` when it saves a new session id, for `agent-state session` and `review-gate`'s
-  `Stop` alike, so a new Claude session is in a save a second later (docs/states-and-hooks.md
-  "Session identity"). `--auto exit` is the one from its `[10]` hooks on a pane or window that
-  went away: `pane-exited`, `after-kill-pane` (as the menu's Kill pane fires no `pane-exited`)
+  runs from its `[10]` hooks on `window-linked` and `after-split-window`, and cockpit-tui's
+  hook when it saves a new session id, `hook session` for `agent-state session` and
+  `hook session-id` for `review-gate`'s `Stop` alike, so a new Claude session is in a save a second
+  later (docs/states-and-hooks.md "Session identity"). `--auto exit` is the one from its `[10]`
+  hooks on a pane or window that went away: `pane-exited`, `after-kill-pane` (as the menu's Kill
+  pane fires no `pane-exited`)
   and `window-unlinked`. Each of them runs a bump, the server option `@cockpit_layout_bump` or
   `@cockpit_layout_bump_exit`, with `run-shell -C '#{@cockpit_layout_bump}'` or `_exit`'s. The
   two are alike but for their save's trigger. A bump adds one to the server option
@@ -4791,8 +4816,8 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   new session whose saved layout gives no size is `made at tmux's default size`.
 - **One Claude or ssh at a time.** Before each pane that resumes a conversation, a line on
   stderr, `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until
-  that pane's SessionStart hook marks it with its session (`@cockpit_session`, `hook.sh`
-  `save_session`): one read, then up to 120 more after 250 ms waits (counted, not timed by the
+  that pane's SessionStart hook marks it with its session (`@cockpit_session`, cockpit-tui's
+  `hook session`): one read, then up to 120 more after 250 ms waits (counted, not timed by the
   clock, which may step at boot), so the next Claude starts once this one has loaded. One not
   marked by then (Claude Code's hooks not installed, or a slow start) is a window note, `claude
   <id8> in %N did not start in 30 s`, and the restore goes on. An ssh pane is waited for the same

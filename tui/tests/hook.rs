@@ -1,7 +1,8 @@
 //! `cockpit-tui hook` (epic #1618): `--abi` and the closed exit set (#1620), and the `sub-*`
 //! verbs read back by the board's reader (#1621). A hook's exit 2 blocks Claude Code on
 //! PreToolUse, UserPromptSubmit and Stop, so no outcome may map to it. The `sub-*` rows touch no
-//! tmux. The `acct-note` and `accounts` rows (#1603) run a stub tmux. Each row writes only under a
+//! tmux. The `acct-note` and `accounts` rows (#1603) and the `session` row (#1624) run a stub
+//! tmux. Each row writes only under a
 //! fixture dir of its own.
 mod fake;
 
@@ -1267,4 +1268,31 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
         return; // root enters every folder
     };
     start_refused(&f, &dir, "can't be entered");
+}
+
+/// #1624: `session` calls no tmux for a TMUX_PANE that is no pane id: `-t` takes a session name
+/// too, and would write on that session's active pane.
+#[test]
+fn session_calls_no_tmux_for_a_pane_that_is_no_pane_id() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("session-pane");
+    let (log, stub) = (f.0.join("calls"), f.0.join("tmux"));
+    std::fs::write(&stub, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let pay = r#"{"session_id":"11111111-2222-4333-8444-555555555555"}"#;
+    let on = |pane: &str| {
+        verb_on(
+            &f.0,
+            "session",
+            pay,
+            &[("TMUX_PANE", pane), ("COCKPIT_TMUX", stub.to_str().unwrap())],
+        )
+    };
+    for pane in ["main", "%", "%1x", ""] {
+        assert_eq!(on(pane).0, Some(0), "{pane}");
+    }
+    assert!(!log.exists(), "{:?}", std::fs::read_to_string(&log));
+    on("%1");
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(calls.contains("display-message -p -t %1 "), "the control: {calls}");
 }

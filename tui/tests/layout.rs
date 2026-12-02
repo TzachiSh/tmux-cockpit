@@ -380,8 +380,8 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
     // a fresh server; `claude-stub`, the restore's COCKPIT_CLAUDE, says what it ran with, marks
-    // its pane with its session, its last word, as the SessionStart hook does (`hook.sh`
-    // `save_session`), which the restore waits for, then runs on as a process named claude, as
+    // its pane with its session, its last word, as the SessionStart hook does (`cockpit-tui hook
+    // session`), which the restore waits for, then runs on as a process named claude, as
     // the board's agent test reads a pane. It is found on the PATH of the restore: a new
     // session's panes get the environment of the client that makes it, as `tm` run from the
     // user's shell gives them its PATH

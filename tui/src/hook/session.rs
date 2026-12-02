@@ -1,0 +1,405 @@
+//! agent-state session and review-gate's Stop: the pane's session id, its folder and its
+//! transcript as pane options (#302, #312, #323, #1691, #1624). `session` takes all three from
+//! the payload of SessionStart, UserPromptSubmit and CwdChanged. `session-id` takes the id
+//! alone, from review-gate's Stop. Every value is untrusted: each is checked, then set with
+//! `set-option -p`, which expands no format, in a call of its own. The pane comes in TMUX_PANE,
+//! which each thin entry sets ([`super::env`]).
+use std::path::Path;
+
+/// The payload bytes the edge reads for `session` and `session-id` ([`super::input::read`]'s
+/// bound): a key past them is not seen, and its old value stays (#308). UserPromptSubmit carries
+/// the whole prompt, so the ids come first in what Claude Code sends.
+pub const CAP: usize = 4096;
+
+/// Ends the read at a newline once the payload holds all three keys, as agent-state's `have_ids`
+/// did: a payload over several lines is read on until they are in, within [`CAP`].
+pub fn ids_in(p: &[u8]) -> bool {
+    ["\"session_id\"", "\"transcript_path\"", "\"cwd\""]
+        .iter()
+        .all(|k| find(p, k.as_bytes()).is_some())
+}
+
+/// What the hook takes from a payload, each value checked.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// `session_id`, a session id by [`crate::board::is_session_id`].
+    pub sid: Option<String>,
+    /// CwdChanged's `new_cwd`, else `cwd`: a whole JSON string naming an existing folder by an
+    /// absolute path with no control byte.
+    pub dir: Option<String>,
+    /// `transcript_path` resolved, when [`crate::data::transcript::under`] takes it below the
+    /// projects dir of `config`.
+    pub tp: Option<String>,
+}
+
+/// The ids and the folder in `p`, the payload as read, under the config dir `config`
+/// ([`crate::data::config_dir_for`]). `full` is false for `session-id`, which takes the id alone.
+pub fn seen(p: &[u8], config: Option<&Path>, full: bool) -> Seen {
+    let text = |v: &[u8]| std::str::from_utf8(v).ok().map(str::to_string);
+    let sid = json_str(p, "session_id").and_then(text).filter(|s| crate::board::is_session_id(s));
+    if !full {
+        return Seen { sid, ..Seen::default() };
+    }
+    let dir = json_whole(p, "new_cwd")
+        .filter(|v| !v.is_empty())
+        .or_else(|| json_whole(p, "cwd"))
+        .and_then(text)
+        .filter(|d| d.starts_with('/') && !d.bytes().any(|b| b < 32 || b == 127) && Path::new(d).is_dir());
+    let tp = json_str(p, "transcript_path").and_then(text).and_then(|t| {
+        let root = crate::data::transcript::projects_of(config?);
+        crate::data::transcript::under(&root, &t)?.to_str().map(str::to_string)
+    });
+    Seen { sid, dir, tp }
+}
+
+/// `"key":"value"` in `p`, raw, as lib/hook.sh's json_str took it: the first quoted string after
+/// the first colon after the key's first `"key"`. Not a JSON parser: an escaped quote inside the
+/// value ends it. A value with no closing quote, cut by [`CAP`], is none.
+fn json_str<'a>(p: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    let k = format!("\"{key}\"");
+    let rest = &p[find(p, k.as_bytes())? + k.len()..];
+    let rest = &rest[rest.iter().position(|&b| b == b':')? + 1..];
+    let rest = &rest[rest.iter().position(|&b| b == b'"')? + 1..];
+    Some(&rest[..rest.iter().position(|&b| b == b'"')?])
+}
+
+/// The value of the first `"key":"value"` in `p`, with at most one space after the colon, that is
+/// a whole JSON string with no backslash: a value cut by [`CAP`] has no closing quote, and its
+/// prefix may well be a real folder. agent-state's regex `"key": ?"([^"\\]*)"`.
+fn json_whole<'a>(p: &'a [u8], key: &str) -> Option<&'a [u8]> {
+    let k = format!("\"{key}\":");
+    let mut from = 0;
+    while let Some(i) = find(&p[from..], k.as_bytes()) {
+        let mut at = from + i + k.len();
+        if p.get(at) == Some(&b' ') {
+            at += 1;
+        }
+        if p.get(at) == Some(&b'"') {
+            let v = &p[at + 1..];
+            if let Some(end) = v.iter().position(|&b| b == b'"' || b == b'\\')
+                && v[end] == b'"'
+            {
+                return Some(&v[..end]);
+            }
+        }
+        from += i + 1;
+    }
+    None
+}
+
+fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The one read of the pane's options: the id saved before, the folder the hooks saw last, the
+/// folder, and whether the folder as found at the session's start is recorded. A #707 cut
+/// empties every expansion after it, so the record test goes last: read whole, it vouches for
+/// every field before it.
+pub const READ: &str = "#{@cockpit_session}\u{1f}#{@cockpit_cwd}\u{1f}#{@cockpit_dir}\u{1f}#{?#{@cockpit_dir_before},1,0}";
+
+/// What [`READ`] found.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Had {
+    pub cur: String,
+    pub seen: String,
+    pub was: String,
+    /// @cockpit_dir_before is set.
+    pub rec: bool,
+}
+
+/// [`READ`]'s answer, parsed from the right first, since a hand-set folder may hold any byte.
+/// None unless the last field is 0 or 1: a cut read, or no pane.
+pub fn had(out: &str) -> Option<Had> {
+    let (rest, rec) = out.trim_end_matches('\n').rsplit_once('\u{1f}')?;
+    let rec = match rec {
+        "0" => false,
+        "1" => true,
+        _ => return None,
+    };
+    let (cur, rest) = rest.split_once('\u{1f}')?;
+    let (seen, was) = rest.split_once('\u{1f}')?;
+    Some(Had {
+        cur: cur.into(),
+        seen: seen.into(),
+        was: was.into(),
+        rec,
+    })
+}
+
+/// The tmux calls, in order, for `seen` on `pane` after the read `had`. `full` is false for
+/// `session-id`: the id alone, with no folder and no record.
+///
+/// - @cockpit_dir_before (#323), the folder as this session found it, which SessionEnd's `off`
+///   puts back: written once, by the first hook with none. "=" and the value, so an empty
+///   folder is a record too.
+/// - A new id (#315, #1691): the old transcript and start folder dropped, which are not its own
+///   (/clear, --resume), then the id, then the folder as @cockpit_resume_dir, so the pane never
+///   has one session's folder with another's id. Last, @cockpit_layout_bump, so the new session
+///   is in a layout save a second later. The same id writes nothing: every set-option redraws.
+/// - @cockpit_dir and @cockpit_cwd when the agent moved or a new session began, not on every
+///   prompt: an agent driving a hand-made worktree with `git -C` sets it itself (#323).
+/// - @cockpit_transcript.
+///
+/// A trailing `;` in a folder goes as `\\;`: tmux reads one as the end of its command
+/// ([`crate::branch::semi_esc`]).
+pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool) -> Vec<Vec<String>> {
+    let set = |opt: &str, v: String| -> Vec<String> {
+        ["set-option", "-p", "-t", pane, opt]
+            .map(String::from)
+            .into_iter()
+            .chain([v])
+            .collect()
+    };
+    let unset = |opt: &str| -> Vec<String> { ["set-option", "-pu", "-t", pane, opt].map(String::from).to_vec() };
+    let mut c: Vec<Vec<String>> = Vec::new();
+    if full && !had.rec {
+        c.push(set("@cockpit_dir_before", crate::branch::semi_esc(format!("={}", had.was))));
+    }
+    let new = seen.sid.as_ref().filter(|s| **s != had.cur);
+    if let Some(sid) = new {
+        c.push(unset("@cockpit_transcript"));
+        c.push(unset("@cockpit_resume_dir"));
+        c.push(set("@cockpit_session", sid.clone()));
+        if let Some(d) = &seen.dir {
+            c.push(set("@cockpit_resume_dir", crate::branch::semi_esc(d.clone())));
+        }
+        c.push(["run-shell", "-C", "#{@cockpit_layout_bump}"].map(String::from).to_vec());
+    }
+    if let Some(d) = seen.dir.as_ref().filter(|d| **d != had.seen || new.is_some()) {
+        c.push(set("@cockpit_dir", crate::branch::semi_esc(d.clone())));
+        c.push(set("@cockpit_cwd", crate::branch::semi_esc(d.clone())));
+    }
+    if let Some(t) = &seen.tp {
+        c.push(set("@cockpit_transcript", t.clone()));
+    }
+    c
+}
+
+/// A verb at the edge: the read, then the writes. No pane, a failed or cut read, writes nothing:
+/// the next hook does. A write that fails is dropped, as a hook's write always was.
+pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool) {
+    let Some(pane) = pane else { return };
+    let s = seen(payload, config, full);
+    let Some(h) = crate::data::tmux(&["display-message", "-p", "-t", pane, READ])
+        .as_deref()
+        .and_then(had)
+    else {
+        return;
+    };
+    for c in calls(pane, &s, &h, full) {
+        crate::data::tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+
+    /// A temp dir, removed when the test ends, pass or fail.
+    struct Tmp(std::path::PathBuf);
+    impl Drop for Tmp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A fresh temp dir for `name`, this process and this thread.
+    fn tmp(name: &str) -> Tmp {
+        let t = std::env::temp_dir().join(format!("hook-{name}-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(&t).unwrap();
+        Tmp(t)
+    }
+
+    #[test]
+    fn json_str_takes_the_first_quoted_value_after_the_key() {
+        let p = br#"{"session_id":"abc","transcript_path": "/t/x.jsonl"}"#;
+        assert_eq!(json_str(p, "session_id"), Some(&b"abc"[..]));
+        assert_eq!(json_str(p, "transcript_path"), Some(&b"/t/x.jsonl"[..]));
+        assert_eq!(json_str(br#"{"a":"x\"y"}"#, "a"), Some(&b"x\\"[..]), "an escaped quote ends it");
+        assert_eq!(json_str(br#"{"a":"cut"#, "a"), None, "no closing quote");
+        assert_eq!(json_str(br#"{"b":"x"}"#, "a"), None);
+    }
+
+    #[test]
+    fn json_whole_takes_a_whole_string_with_no_backslash() {
+        assert_eq!(json_whole(br#"{"cwd":"/a"}"#, "cwd"), Some(&b"/a"[..]));
+        assert_eq!(json_whole(br#"{"cwd": "/a"}"#, "cwd"), Some(&b"/a"[..]));
+        assert_eq!(json_whole(br#"{"cwd":  "/a"}"#, "cwd"), None, "two spaces");
+        assert_eq!(json_whole(br#"{"cwd":"/a\\b","x":{"cwd":"/c"}}"#, "cwd"), Some(&b"/c"[..]));
+        assert_eq!(json_whole(br#"{"cwd":"/cut"#, "cwd"), None);
+        assert_eq!(json_whole(br#"{"new_cwd":"/n","cwd":"/a"}"#, "cwd"), Some(&b"/a"[..]));
+    }
+
+    /// What the edge reads: the payload's first [`CAP`] bytes, up to the newline after the ids.
+    fn capped(p: Vec<u8>) -> Vec<u8> {
+        super::super::input::read(std::io::Cursor::new(p), super::super::input::WAIT, CAP, ids_in)
+    }
+
+    #[test]
+    fn a_payload_over_several_lines_is_read_up_to_the_newline_after_the_ids() {
+        let ids = format!("{{\"session_id\":\"{ID}\",\n\"transcript_path\":\"/t\",\n\"cwd\":\"/\"}}");
+        let got = capped(format!("{ids}\n{{\"cwd\":\"/x\"}}\n").into_bytes());
+        assert_eq!(String::from_utf8_lossy(&got), ids);
+        assert_eq!(seen(&got, None, true).dir.as_deref(), Some("/"));
+    }
+
+    #[test]
+    fn the_ids_count_only_within_the_cap() {
+        let mut p = br#"{"prompt":""#.to_vec();
+        p.resize(CAP, b'x');
+        p.extend_from_slice(format!(r#"","session_id":"{ID}"}}"#).as_bytes());
+        assert_eq!(seen(&capped(p), None, true).sid, None);
+        let at = format!(r#"{{"session_id":"{ID}""#);
+        let mut p = vec![b' '; CAP - at.len()];
+        p.extend_from_slice(at.as_bytes());
+        assert_eq!(
+            seen(&capped(p.clone()), None, false).sid.as_deref(),
+            Some(ID),
+            "its quote at the last byte"
+        );
+        p.insert(0, b' ');
+        assert_eq!(seen(&capped(p), None, false).sid, None, "its quote one byte past");
+    }
+
+    /// #1624: an id with a control byte inside is no session id, and nothing strips it first.
+    #[test]
+    fn an_id_with_a_control_byte_is_refused() {
+        let p = format!("{{\"session_id\":\"{}\u{1}{}\"}}", &ID[..10], &ID[10..]);
+        assert_eq!(seen(p.as_bytes(), None, false).sid, None);
+    }
+
+    #[test]
+    fn the_folder_is_new_cwd_else_cwd_absolute_with_no_control_byte_and_there() {
+        let t = tmp("session");
+        std::fs::create_dir_all(t.0.join("a")).unwrap();
+        let d = t.0.join("a").display().to_string();
+        let dir = |p: String| seen(p.as_bytes(), None, true).dir;
+        assert_eq!(dir(format!(r#"{{"cwd":"{d}"}}"#)), Some(d.clone()));
+        assert_eq!(dir(format!(r#"{{"new_cwd":"","cwd":"{d}"}}"#)), Some(d.clone()), "an empty new_cwd");
+        assert_eq!(
+            dir(format!(r#"{{"new_cwd":"{d}/gone","cwd":"{d}"}}"#)),
+            None,
+            "new_cwd chosen, and gone"
+        );
+        assert_eq!(dir(r#"{"cwd":"tmp"}"#.into()), None, "relative");
+        assert_eq!(dir(format!("{{\"cwd\":\"{d}\t\"}}")), None, "a control byte");
+    }
+
+    #[test]
+    fn the_read_is_whole_only_when_its_last_field_is_0_or_1() {
+        let h = had("s\u{1f}/seen\u{1f}/a\u{1f}b\u{1f}1\n").unwrap();
+        assert_eq!(
+            h,
+            Had {
+                cur: "s".into(),
+                seen: "/seen".into(),
+                was: "/a\u{1f}b".into(),
+                rec: true
+            }
+        );
+        assert!(!had("s\u{1f}/x\u{1f}/y\u{1f}0").unwrap().rec);
+        assert_eq!(had("s\u{1f}/x\u{1f}/y\u{1f}"), None, "a cut read");
+        assert_eq!(had(""), None, "no pane");
+    }
+
+    fn argv(c: &[Vec<String>]) -> Vec<String> {
+        c.iter().map(|a| a.join(" ")).collect()
+    }
+
+    /// The calls agent-state session made, in its order (#323, #315, #1691, #1744).
+    #[test]
+    fn a_new_id_saves_in_the_shells_order() {
+        let s = Seen {
+            sid: Some(ID.into()),
+            dir: Some("/w;".into()),
+            tp: Some("/p/t.jsonl".into()),
+        };
+        let h = Had {
+            cur: "old".into(),
+            seen: "/w;".into(),
+            was: "/v;".into(),
+            rec: false,
+        };
+        assert_eq!(
+            argv(&calls("%1", &s, &h, true)),
+            [
+                "set-option -p -t %1 @cockpit_dir_before =/v\\;",
+                "set-option -pu -t %1 @cockpit_transcript",
+                "set-option -pu -t %1 @cockpit_resume_dir",
+                format!("set-option -p -t %1 @cockpit_session {ID}").as_str(),
+                "set-option -p -t %1 @cockpit_resume_dir /w\\;",
+                "run-shell -C #{@cockpit_layout_bump}",
+                "set-option -p -t %1 @cockpit_dir /w\\;",
+                "set-option -p -t %1 @cockpit_cwd /w\\;",
+                "set-option -p -t %1 @cockpit_transcript /p/t.jsonl",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_same_id_writes_the_folder_only_when_it_moved() {
+        let h = Had {
+            cur: ID.into(),
+            seen: "/w".into(),
+            was: "/w".into(),
+            rec: true,
+        };
+        let at = |d: &str| Seen {
+            sid: Some(ID.into()),
+            dir: Some(d.into()),
+            tp: None,
+        };
+        assert!(calls("%1", &at("/w"), &h, true).is_empty());
+        assert_eq!(
+            argv(&calls("%1", &at("/x"), &h, true)),
+            ["set-option -p -t %1 @cockpit_dir /x", "set-option -p -t %1 @cockpit_cwd /x"]
+        );
+    }
+
+    /// #1624: `session-id` sees the id alone in a payload that also holds a folder and a
+    /// transcript under the projects dir: [`calls`] writes whatever [`seen`] holds.
+    #[test]
+    fn session_id_sees_the_id_alone() {
+        let t = tmp("session-id");
+        std::fs::create_dir_all(t.0.join("projects/-p")).unwrap();
+        let tp = t.0.join(format!("projects/-p/{ID}.jsonl"));
+        std::fs::write(&tp, "").unwrap();
+        let p = format!(r#"{{"session_id":"{ID}","transcript_path":"{}","cwd":"/"}}"#, tp.display());
+        let all = seen(p.as_bytes(), Some(&t.0), true);
+        assert_eq!((all.dir.as_deref(), all.tp.is_some()), (Some("/"), true), "session sees all three");
+        assert_eq!(
+            seen(p.as_bytes(), Some(&t.0), false),
+            Seen {
+                sid: Some(ID.into()),
+                ..Seen::default()
+            }
+        );
+    }
+
+    /// review-gate's Stop: the id alone, with no folder and no record of one.
+    #[test]
+    fn session_id_saves_the_id_alone() {
+        let s = Seen {
+            sid: Some(ID.into()),
+            ..Seen::default()
+        };
+        let h = Had {
+            cur: String::new(),
+            seen: "/w".into(),
+            was: "/w".into(),
+            rec: false,
+        };
+        assert_eq!(
+            argv(&calls("%1", &s, &h, false)),
+            [
+                "set-option -pu -t %1 @cockpit_transcript",
+                "set-option -pu -t %1 @cockpit_resume_dir",
+                format!("set-option -p -t %1 @cockpit_session {ID}").as_str(),
+                "run-shell -C #{@cockpit_layout_bump}",
+            ]
+        );
+    }
+}

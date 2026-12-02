@@ -88,7 +88,6 @@ case "$payload" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) act
 # --- the ◆ flag, title and session id; also run when a turn is cut short ---------
 flag_pane() {
     tx=$(field transcript_path)
-    sid=$(field session_id)
     title=""
     if [ -n "$tx" ] && [ -f "$tx" ]; then
         # Newest ai-title wins, so read from the end. tac is GNU, tail -r is BSD.
@@ -102,14 +101,13 @@ flag_pane() {
 
     # One read, and a write only per changed value: every set-option redraws. A #707 cut
     # empties every expansion after it, so the last field reads 1 only on a whole read, and
-    # only then is the session saved: a cut would read as a new id and drop the transcript.
+    # only then is the reason written (#1312, #707).
     # The title is the one field read by elimination, since a hand-set title may hold any byte.
     sep=$'\037'
-    f="#{@cockpit_review}$sep#{@cockpit_review_err}$sep#{@cockpit_title}$sep#{@cockpit_session}"
+    f="#{@cockpit_review}$sep#{@cockpit_review_err}$sep#{@cockpit_title}"
     f="$f$sep#{?#{pane_id},1,0}"
     cur=$(tmux display-message -p -t "$pane" "$f" 2>/dev/null)
     whole=${cur##*"$sep"}; cur=${cur%"$sep"*}
-    sid_cur=${cur##*"$sep"}; cur=${cur%"$sep"*}
     review=${cur%%"$sep"*}; cur=${cur#*"$sep"}
     err_cur=${cur%%"$sep"*}; title_cur=${cur#*"$sep"}
 
@@ -141,8 +139,8 @@ flag_pane() {
         "$here/agent-state" recount "$pane"
     fi
     # Written and said only on a change: the option is what remembers the last reason, since
-    # each Stop is a new process (agent-poll's poll_err shape). Only after a whole read, as the
-    # session is: a #707 cut empties err_cur, and the next whole read settles it (#1312).
+    # each Stop is a new process (agent-poll's poll_err shape). Only after a whole read: a #707
+    # cut empties err_cur, and the next whole read settles it (#1312).
     if [ "$whole" = 1 ] && [ "$err" != "$err_cur" ]; then
         if [ -n "$err" ]; then
             tmux set-option -p -t "$pane" @cockpit_review_err "$err" 2>/dev/null
@@ -162,9 +160,13 @@ flag_pane() {
     [ -n "$title" ] && [ "$title" != "$title_cur" ] &&
         { declare -F cockpit_key_arg >/dev/null || . "${d%/*}/lib/fmt.sh" 2>/dev/null; } &&
         tmux set-option -p -t "$pane" @cockpit_title "$(cockpit_key_arg "$title")" 2>/dev/null
-    # lib/hook.sh's save_session, shared with agent-state session: the UUID test, the transcript
-    # drop and a new id's layout bump (#315, #1691).
-    [ "$whole" = 1 ] && save_session "$pane" "$sid" "$sid_cur"
+    # The session id, by agent-state session's rule in cockpit-tui's hook (tui/src/hook/session.rs,
+    # #1624): the UUID test, the transcript drop and a new id's layout bump (#315, #1691). The hook
+    # reads the pane's options itself and saves only on a whole read (#707), from the payload's
+    # first 4096 bytes, with the pane in TMUX_PANE.
+    # shellcheck source=lib/tui.sh
+    . "${d%/*}/lib/tui.sh" 2>/dev/null &&
+        printf '%s\n' "$payload" | TMUX_PANE=$pane hook_run session-id
 }
 
 # --- the rewake cap ------------------------------------------------------------
