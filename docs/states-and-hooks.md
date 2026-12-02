@@ -403,6 +403,8 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   `.live` set, or one with no set at all (#407). It reads the dir the hooks write: with
   `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the tmux server's `XDG_STATE_HOME`, whatever its own
   says (#1622). The check sees the scrub only when the shell that runs `install.sh` sets it.
+  It reads through `cockpit-tui subs reconcile`, which holds `subs/` to the store's
+  private-folder rule: a refused folder warns with the store's line and is not read (#1946).
 
 The reader (`data::subagents`) reads the log once per session, from its last 64 KB, and the
 `.live` file, each cached on (mtime, len) like every other file; a missing or malformed `.live`

@@ -1,7 +1,9 @@
 //! The subagents reader (#313): `<session>/subagents/agent-<id>.meta.json` and the token
 //! figure off `agent-<id>.jsonl`. Its own test binary: the reader keeps a thread-local
 //! cache and a read counter, and each test runs on a thread of its own.
-use cockpit_tui::data::subagents::{END_UNKNOWN_AFTER, Sub, SubKind, SubState, read_in, reads, state_dir};
+use cockpit_tui::data::subagents::{
+    END_UNKNOWN_AFTER, Reconcile, Sub, SubKind, SubState, read_in, reads, reconcile, reconcile_line, state_dir,
+};
 use std::fs::{FileTimes, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::PermissionsExt;
@@ -1344,4 +1346,97 @@ fn a_teammates_resumed_at_is_its_newest_logged_start() {
         s.log(&[ev(0, "start", "a"), ev(10, "stop", "a"), ev(30, "start", "a")]);
         assert_eq!(s.one(T0 + 60).resumed_at, want, "{m}");
     }
+}
+
+/// #1946: a private `subs/` for the doctor's reconcile rows, in `name`'s fixture.
+fn private_subs(name: &str) -> (Fix, PathBuf) {
+    let f = fixture(name);
+    let subs = f.join("subs");
+    std::fs::create_dir(&subs).unwrap();
+    std::fs::set_permissions(&subs, std::fs::Permissions::from_mode(0o700)).unwrap();
+    (f, subs)
+}
+
+/// #407, #1946: a session is a log, or a `.live` with no log, by a plain id. It bailed when its
+/// newest bail is newer than its set, or it has no set; a tie is no bail. The word is the newest
+/// bail's.
+#[test]
+fn reconcile_counts_the_sessions_whose_newest_bail_is_newer_than_their_set() {
+    let (_f, subs) = private_subs("rec-count");
+    let w = |n: &str, s: &str| std::fs::write(subs.join(n), s).unwrap();
+    w("s1.log", "5\tbail\tnested\n");
+    w("s1.live", "4\ta1\n");
+    w("s2.log", "5\tbail\tbound\n");
+    w("s2.live", "6\ta1\n");
+    w("s3.log", "5\tbail\tarray\n");
+    w("s3.live", "5\ta1\n");
+    w("s4.live", "3\ta1\n");
+    w("s5.log", "2\tstart\ta1\n7\tbail\tbound\n3\tstop\ta1\n");
+    w("x.y.log", "9\tbail\tjunk\n");
+    let want = Reconcile {
+        sessions: 5,
+        bailed: 2,
+        why: "bound".into(),
+    };
+    assert_eq!(reconcile(&subs), Ok(want));
+}
+
+/// #1946: a `subs/` the store refuses, open to others or a link, is the store's own line, and
+/// no log in it is read. The control: the same folder, private, is read.
+#[test]
+fn reconcile_gives_the_stores_refusal_for_a_subs_folder_it_refuses() {
+    let (f, subs) = private_subs("rec-refused");
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    let mode = |m: u32| std::fs::set_permissions(&subs, std::fs::Permissions::from_mode(m)).unwrap();
+    let line = |d: &Path| cockpit_tui::store::present_dir(d, cockpit_tui::store::euid()).err();
+    mode(0o755);
+    let want = line(&subs);
+    assert!(want.is_some(), "0755 is refused");
+    assert_eq!(reconcile(&subs).err(), want, "open to others");
+    mode(0o700);
+    let link = f.join("linked");
+    std::os::unix::fs::symlink(&subs, &link).unwrap();
+    let want = line(&link);
+    assert!(want.is_some(), "a link is refused");
+    assert_eq!(reconcile(&link).err(), want, "a link");
+    assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(1), "the private folder is read");
+}
+
+/// #1946: the row's line, `<level>\t<found>\t<folder read>`, with the folder last and kept
+/// whole, a tab in it too. No state folder, a missing folder and an empty one are no session
+/// logs.
+#[test]
+fn reconcile_line_gives_the_level_the_text_and_the_folder_read() {
+    let (f, subs) = private_subs("rec-line");
+    let dir = subs.display().to_string();
+    let gone = f.join("gone");
+    assert_eq!(reconcile_line(None), Ok("skip\tno session logs\t".into()));
+    assert_eq!(
+        reconcile_line(Some(&gone)),
+        Ok(format!("skip\tno session logs\t{}", gone.display()))
+    );
+    assert_eq!(reconcile_line(Some(&subs)), Ok(format!("skip\tno session logs\t{dir}")));
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    std::fs::write(subs.join("s1.live"), "6\ta1\n").unwrap();
+    assert_eq!(reconcile_line(Some(&subs)), Ok(format!("ok\t1 session read\t{dir}")));
+    std::fs::write(subs.join("s2.log"), "7\tbail\tnested\n").unwrap();
+    assert_eq!(reconcile_line(Some(&subs)), Ok(format!("warn\t1 of 2 sessions: nested\t{dir}")));
+    let tab = f.join("a\tb");
+    assert_eq!(reconcile_line(Some(&tab)), Ok(format!("skip\tno session logs\t{}", tab.display())));
+}
+
+/// #1946: a folder whose path holds a newline cannot be one line: the line is refused, and says
+/// why.
+#[test]
+fn reconcile_line_refuses_a_folder_whose_path_holds_a_newline() {
+    let f = fixture("rec-newline");
+    let got = reconcile_line(Some(&f.join("a\nb").join("subs")));
+    assert!(got.as_ref().is_err_and(|e| e.contains("holds a newline")), "{got:?}");
+}
+
+/// #1946: `cockpit-tui subs` takes `reconcile` alone, and refuses any other call with 2.
+#[test]
+fn subs_takes_reconcile_alone() {
+    let call = |a: &[&str]| cockpit_tui::data::subagents::main(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!([call(&[]), call(&["reconcile", "x"]), call(&["list"])], [2, 2, 2]);
 }

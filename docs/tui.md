@@ -1467,7 +1467,8 @@ dropped, #1887). A note that fails those rules is logged and not shown.
 
 A hook folder that is not private gets a `✕` note too. The hook's folders are `subs/`, `writes/`
 and `accounts/` in the state folder's `tmux-cockpit/`. A `subs/` or `accounts/` that is a link,
-another user's or open to others gets no hook write, and nothing is read from it (#1921).
+another user's or open to others gets no hook write, and nothing reads it: not the board,
+`cockpit-tui accounts` or the doctor (#1921, #1946).
 `writes/` holds that rule only once #1936 moves its shell writer into the hook. Until then
 scripts/lib/writes.sh refuses only a linked `writes/` when it writes, and reads it as it finds it.
 The board puts the first of the three that the store refuses on its footer as `✕ hooks:` and the
@@ -2809,7 +2810,8 @@ note.
 - The payload is stdin's first line, 256 KB at most, as much of it as arrives within 2 s. It is
   read as JSON, member by member, so the members before a cut are read.
 - `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
-  `Row` and `Set`.
+  `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
+  row (#1946).
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
   stdout and stderr and returns 0. Any other exit is shown once on the hook's client, with
   `TUI_STALE_MSG`.
@@ -3469,7 +3471,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [menu %N <client> | start <name> %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [menu %N <client> | start <name> %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and

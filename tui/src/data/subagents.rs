@@ -340,6 +340,112 @@ fn open(p: &Path) -> Option<File> {
     Some(f)
 }
 
+/// What the doctor's reconcile row reads in the hooks' `subs/` (#407, #1946). A session is a
+/// `<sid>.log`, or a `<sid>.live` with no log. One whose newest `bail` row is newer than its
+/// `.live` set's epoch, or that has no set, has stopped agents that can read end-unknown. A bail
+/// and a set in the same second tie, and a tie is no bail.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reconcile {
+    pub sessions: usize,
+    pub bailed: usize,
+    /// The word of the newest bail among the bailed sessions.
+    pub why: String,
+}
+
+/// `subs` read for [`Reconcile`], held first to the store's private-folder rule
+/// ([`crate::store::present_dir`]). A refusal, or a folder it cannot list, is the `Err` in the
+/// store's words. A missing folder holds no session. Only a plain session id ([`plain`]) names a
+/// session, and each file is read as the board reads it: a log's last [`LOG_MAX`] bytes through
+/// [`Row::parse`], a `.live` up to [`LIVE_MAX`] through [`fold_live`], where a malformed set
+/// is no set.
+pub fn reconcile(subs: &Path) -> Result<Reconcile, String> {
+    if !crate::store::present_dir(subs, crate::store::euid())? {
+        return Ok(Reconcile::default());
+    }
+    let list = std::fs::read_dir(subs).map_err(|e| format!("cannot read {}: {e}", crate::store::shown(subs)))?;
+    let mut names: Vec<String> = list.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+    names.sort();
+    let (mut r, mut newest) = (Reconcile::default(), 0);
+    for n in &names {
+        if stamp(&subs.join(n)).is_none() {
+            continue;
+        }
+        if let Some(sid) = n.strip_suffix(".live").filter(|s| plain(s)) {
+            r.sessions += usize::from(!subs.join(format!("{sid}.log")).exists());
+            continue;
+        }
+        let Some(sid) = n.strip_suffix(".log").filter(|s| plain(s)) else {
+            continue;
+        };
+        r.sessions += 1;
+        let lines = lines_of(&subs.join(n), LOG_MAX);
+        let bail = lines.iter().filter_map(|l| match Row::parse(l) {
+            Some((t, Row::Bail(why))) => Some((t, why)),
+            _ => None,
+        });
+        let Some((t, why)) = bail.last() else { continue };
+        let set = fold_live(&lines_of(&subs.join(format!("{sid}.live")), LIVE_MAX)).live;
+        if t > set.map_or(0, |l| l.t) {
+            r.bailed += 1;
+            if t >= newest {
+                (newest, r.why) = (t, why.to_string());
+            }
+        }
+    }
+    Ok(r)
+}
+
+/// The doctor's reconcile row as `cockpit-tui subs reconcile` prints it (#1946):
+/// `<level>\t<found>\t<folder read>`, the level `ok`, `warn` or `skip`. The folder comes
+/// last, so a tab in it stays in it, and it is empty with no state folder. A folder whose path
+/// holds a newline cannot be one line: that, a refusal and a read error are the `Err`.
+pub fn reconcile_line(subs: Option<&Path>) -> Result<String, String> {
+    let Some(subs) = subs else {
+        return Ok("skip\tno session logs\t".into());
+    };
+    let dir = subs.display().to_string();
+    if dir.contains('\n') {
+        let shown = crate::store::shown(subs);
+        return Err(format!("{shown}: the folder's path holds a newline, so the doctor cannot read it"));
+    }
+    let r = reconcile(subs)?;
+    let s = if r.sessions == 1 { "session" } else { "sessions" };
+    Ok(match r {
+        Reconcile { sessions: 0, .. } => format!("skip\tno session logs\t{dir}"),
+        Reconcile { bailed: 0, sessions, .. } => format!("ok\t{sessions} {s} read\t{dir}"),
+        Reconcile { bailed, sessions, why } => format!("warn\t{bailed} of {sessions} {s}: {why}\t{dir}"),
+    })
+}
+
+/// `cockpit-tui subs reconcile`: [`reconcile_line`] for the hooks' `subs/` in the
+/// environment's state folder ([`state_dir`]) on stdout, and 0. Its `Err` goes to stderr as it
+/// is, the store's line, with 1. Any other call is refused with 2.
+pub fn main(args: &[String]) -> i32 {
+    if !matches!(args, [a] if a == "reconcile") {
+        eprintln!("usage: cockpit-tui subs reconcile");
+        return 2;
+    }
+    let var = |k| std::env::var(k).ok();
+    let subs = state_dir(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref());
+    match reconcile_line(subs.as_deref()) {
+        Ok(l) => {
+            println!("{l}");
+            0
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}
+
+/// The lines of `p`'s last `max` bytes, read as [`cached`] reads them; none for a file it
+/// cannot read.
+fn lines_of(p: &Path, max: u64) -> Vec<String> {
+    let Some((_, len)) = stamp(p) else { return Vec::new() };
+    open(p).map(|mut f| super::tail(&mut f, len, max)).unwrap_or_default()
+}
+
 /// `agent-<id>.meta.json` with a plain id.
 fn agent_id(name: &str) -> Option<&str> {
     let id = name.strip_prefix("agent-")?.strip_suffix(".meta.json")?;
