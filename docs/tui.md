@@ -2793,6 +2793,8 @@ note.
   `TUI_STALE_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
   ABI. A binary on a higher ABI, built from a newer tree, gets the same hint although it is not
   older. `make tui` from this tree fixes each case.
+- `install.sh --check` asks the same through `hook_abi_ok`, and fails its cockpit-tui row on
+  such a binary, with `make tui` as the fix (#1944).
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for the subagent hooks (#1621, for #61)
