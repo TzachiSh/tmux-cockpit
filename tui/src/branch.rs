@@ -282,8 +282,8 @@ pub fn fesc(s: &str) -> String {
 
 /// tmux reads an argument whose last character is `;` as the end of its command, so a folder or
 /// a name that ends in `;` would end it there; a `\` before that `;` keeps it (#1795). Nothing
-/// else changes. `scripts/lib/fmt.sh`'s `cockpit_key_arg`.
-fn semi_esc(mut s: String) -> String {
+/// else changes. `scripts/lib/fmt.sh`'s `cockpit_key_arg`, and the hook's for a folder (#1624).
+pub(crate) fn semi_esc(mut s: String) -> String {
     if s.ends_with(';') {
         s.insert(s.len() - 1, '\\');
     }

@@ -6651,11 +6651,11 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 3 (#1603).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 4 (#1624).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.7.0 answers hook --abi 2, and the scripts call ABI 3 (#1603).
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 4 (#1624).
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -8283,8 +8283,8 @@ unset PRED PREL PREO pre_line pre_want
 fi
 
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
-# cockpit.tmux's [10] hooks on window-linked and after-split-window, and lib/hook.sh's
-# save_session with a new session id (agent-state session and review-gate's Stop), run
+# cockpit.tmux's [10] hooks on window-linked and after-split-window, and cockpit-tui's hook
+# with a new session id (agent-state session and review-gate's Stop, #1624), run
 # @cockpit_layout_bump; its hooks on window-unlinked, pane-exited and after-kill-pane run
 # @cockpit_layout_bump_exit. Each bumps @cockpit_layout_seq, and a second later runs
 # `layout save --auto event`, or `--auto exit`, when no later bump moved it again: a burst
@@ -8463,7 +8463,7 @@ sleep 1.5
 is "the same id again, a prompt and a cd: the cd's folder written, no bump, no save run" \
    "rc=0|rc=0|$ASD/w2|$as_s|0" \
    "$as_out|$as_out2|$(as_tm show -pqv -t "$as_pane" @cockpit_dir)|$(as_seq)|$(as_runs)"
-# review-gate's Stop saves an id the pane has not saved through the same save_session, as for a
+# review-gate's Stop saves an id the pane has not saved by the same rule (hook session-id), as for a
 # session whose SessionStart and UserPromptSubmit both missed: the same bump. A new role gives
 # the save something new to write.
 as_tm set-option -p -t "$as_pane" @cockpit_role s2
@@ -8476,7 +8476,7 @@ is "a new session id at Stop (review-gate): the id saved, one bump, one save run
    "rc=0|$as_u3|$((as_s + 1))|1|$((as_n + 1))|event	saved $as_save" \
    "$as_out|$(as_tm show -pqv -t "$as_pane" @cockpit_session)|$(as_seq)|$(as_runs)|$(as_saves)|$(as_last)"
 is "the Stop's save comes one to five seconds after its hook" "1" "$(as_gap "$as_save" 5000)"
-# A new id's start folder is in the save its bump runs: save_session writes @cockpit_resume_dir
+# A new id's start folder is in the save its bump runs: the hook writes @cockpit_resume_dir
 # before the bump (reviewer-1863 on #1863). It drops the old folder before it saves the id, and
 # writes the new one after, so the pane never has one session's folder with another's id
 # (reviewer-1869 on #1869). A shim ahead of the suite's logs agent-state's tmux calls, and after
@@ -8487,11 +8487,14 @@ as_n=$(as_saves)
 as_cp=$(as_settle new-window -d -P -F '#{pane_id}' -t t: -c "$ASD/w" 'exec -a claude sleep 300')
 until_out "$((as_n + 1))" as_saves
 mkdir -p "$ASD/sh"
+# cockpit-tui's hook calls tmux with -u first (data::tmux_argv, #1624): the log and the hold
+# read the call without it.
 cat > "$ASD/sh/tmux" <<STUB
 #!/bin/sh
-printf '%s\n' "\$*" >> $(tq "$ASD/calls")
+a="\$*"; a=\${a#-u }
+printf '%s\n' "\$a" >> $(tq "$ASD/calls")
 "$TMUX_REAL" "\$@" || exit
-case "\$*" in 'run-shell -C '*) ;; *) exit 0 ;; esac
+case "\$a" in 'run-shell -C '*) ;; *) exit 0 ;; esac
 i=0
 while [ "\$(ls $(tq "$ASD/state/tmux-cockpit/layouts") | grep '\.json\$' | tail -1)" = "\$AS_HOLD" ] &&
     [ "\$i" -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
@@ -27123,6 +27126,36 @@ ss_clear
 printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.jsonl" \
     | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
 is "and ~/.claude/projects is then outside it" "" "$(ss_opt transcript)"
+ss_clear
+# #1624: the hook takes the board's rule for the config dir (#1623), so CLAUDE_CONFIG_DIR needs
+# no HOME.
+printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU2 "$SSCFG/projects/-p/$SSU2.jsonl" \
+    | env -u HOME CLAUDE_CONFIG_DIR="$SSCFG" "$DIR/scripts/agent-state" session "$SSP"
+is "CLAUDE_CONFIG_DIR set and no HOME: the transcript under its projects dir is saved (#1624)" \
+    "$SSU2 $SSCFG/projects/-p/$SSU2.jsonl" "$(ss_opt session) $(ss_opt transcript)"
+ss_clear
+# #1624: the work is cockpit-tui's hook, through hook_run with the pane in TMUX_PANE, and
+# review-gate's Stop saves the id by the same rule. A stub board logs each call.
+ss_stop() {                   # <session_id>: one Stop payload through review-gate, on $SSP
+    printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' "$1" |
+        env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
+        >/dev/null 2>&1
+}
+printf '#!/bin/sh\nprintf "%%s %%s\\n" "$*" "$TMUX_PANE" >> "${0%%/*}/tui.log"\n' > "$SSD/tui"
+chmod +x "$SSD/tui"
+printf '{"session_id":"%s"}\n' $SSU1 | env -u TMUX_PANE COCKPIT_TUI_BIN="$SSD/tui" HOME="$SSH" \
+    "$DIR/scripts/agent-state" session "$SSP"
+COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1
+SSABI=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
+is "agent-state session and review-gate's Stop run cockpit-tui's hook, the pane in TMUX_PANE (#1624)" \
+    "hook --abi $SSABI session $SSP
+hook --abi $SSABI session-id $SSP" "$(grep '^hook ' "$SSD/tui.log")"
+ss_stop $SSU1
+is "review-gate's Stop saves a session id the pane has not saved" "$SSU1" "$(ss_opt session)"
+ss_clear
+ss_stop "${SSU1:0:8}$(printf '\001')${SSU1:8}"
+is "review-gate's Stop saves no session_id with a control byte inside: none is stripped (#1624)" \
+    "" "$(ss_opt session)"
 ss_clear
 tmux set-option -p -t "$SSP" @cockpit_transcript "#(touch $SSD/F)"
 is "set-option -p stores #(...) literally, without running it" "#(touch $SSD/F) none" \

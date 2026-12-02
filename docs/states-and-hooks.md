@@ -695,7 +695,9 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
 
 `agent-state session` runs at `SessionStart` (`startup|resume|clear|fork`: each can start a
 new `session_id`; not `compact`, which keeps it), at `UserPromptSubmit` and at `CwdChanged`. It changes no
-state. It reads these fields of the hook payload and writes them with `set-option -p`, which does
+state. cockpit-tui's hook does the work (`hook session`, `tui/src/hook/session.rs`, #1624), which
+`agent-state` calls through `hook_run` with the pane in `TMUX_PANE`. It reads these fields of the
+hook payload and writes them with `set-option -p`, which does
 not expand formats:
 
 | option | from | saved when |
@@ -711,25 +713,28 @@ writes the folder the session started in as `@cockpit_resume_dir`, when the hook
 one, so the new folder never sits beside the old id. A new `session_id` also runs
 `@cockpit_layout_bump`, the event bump the `window-linked` and `after-split-window` hooks run,
 so the new session is in a layout save a second later (docs/tui.md "Layout saves"); a prompt or
-a cd in the same session runs none. The bump is in `lib/hook.sh`'s `save_session`, the one place that decides an id is
-new, and is its last write. It comes after `@cockpit_resume_dir`, so the save keeps that folder
+a cd in the same session runs none. The bump is in cockpit-tui's hook, the one place that
+decides an id is new, and is its last write. It comes after `@cockpit_resume_dir`, so the save keeps that folder
 even when the hook stalls past that second. `review-gate`'s save at `Stop` (below) runs the
 bump too. A missing or refused field leaves the option as it was. A session whose id was saved
 before `@cockpit_resume_dir` existed, or whose id `review-gate` saved first (its
-`save_session` drops the option and writes none), has no `@cockpit_resume_dir`: `o` then
+`hook session-id` drops the option and writes none), has no `@cockpit_resume_dir`: `o` then
 refuses it with a note. The reader
 (`data::transcript::file`) takes `@cockpit_transcript` if it still passes that test under a
 projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assistant_message`
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes
 `@cockpit_session` through `review-gate`, with the same UUID test and transcript drop
-(#315), and only when its read of the pane's options is whole (#707).
+(#315), and only when its read of the pane's options is whole (#707): it pipes the payload's
+first 4 KB to `hook session-id`, which reads the pane's id again for itself. An id with a
+control byte inside is refused there as on `session` (#1624).
 
-The read is capped at 4 KB: `UserPromptSubmit` carries the whole prompt, and bash reads a pipe
-a byte at a time. `review-gate` reads the `Stop` payload's whole line with `head`, for the
+The ids come from the payload's first 4 KB: `UserPromptSubmit` carries the whole prompt. `review-gate` reads the `Stop` payload's whole line with `head`, for the
 `background_tasks` after the final message, and takes its ids from the first 4 KB of it
 (#315). Claude sends the ids
 first; one past the cap, or cut by it, is skipped and the old value stays. The hook checks
-the path against the projects tree of the `CLAUDE_CONFIG_DIR` claude runs with; the reader
+the path against the projects tree of the `CLAUDE_CONFIG_DIR` claude runs with, else
+`~/.claude` under its HOME, by the reader's rule (#1623). With `CLAUDE_CONFIG_DIR` set the hook
+needs no HOME (#1624). The reader
 uses its own environment's (usually the tmux server's), then each account's (#1601,
 #1814). With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hook sees no
 `CLAUDE_CONFIG_DIR` and checks against `~/.claude/projects`, so it refuses a transcript under
