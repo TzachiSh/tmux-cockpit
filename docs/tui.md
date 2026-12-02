@@ -347,8 +347,10 @@ over the runs (3 by default: one run is not enough to judge a change). It also
 prints asking as FPR (asked on a write case) and FNR (no question on an ask
 case), with either cases in neither; `pass^k`, the share of cases that passed
 all k runs, with its Wilson 95% interval, since cases and not runs are the
-independent trials; and the cost of the calls, from `claude -p --output-format
-json`. `--compare A.jsonl B.jsonl` reads two `--out` files and makes no calls:
+independent trials; and the cost of the calls, from each call's result event:
+a reading call's through the panel's own reader (`stream::Events`, #1881), a text
+call's from `claude -p --output-format json`, both counted by `stream::spent`.
+`--compare A.jsonl B.jsonl` reads two `--out` files and makes no calls:
 per case each side's pass count, the cases whose pass rate moved, `pass^k` for
 both sides over the cases both graded in full, and each side's own (unpaired)
 `pass^k` and cost. Every key and section a case takes is in **The case format**
@@ -717,8 +719,8 @@ with earlier rounds it also reads those rounds, after the request, in the
 panel's own shape: a `<conversation>` section with one `<turn role="assistant">`
 or `<turn role="user">` a turn (#628). A first round has no such section, so its
 prompt is the one it was before. For an exploring call it also reads what the
-panel read, in a `<panel_reads>` section: `parse::tool_calls` over the call's
-json events, one line a call the panel was not refused (`Read /r/a.rs`,
+panel read, in a `<panel_reads>` section: `Events::tool_calls` over the call's
+stream-json events, one line a call the panel was not refused (`Read /r/a.rs`,
 `Grep fn main /r`), each once, at most 40 lines of at most 200 chars and then a
 count of the rest. Each line has its control chars made spaces and its `</`
 escaped (`envelope::esc`), and so is a closer with blanks before the `/`, such
@@ -1674,7 +1676,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   `Profile::read_only(<folder>, false, <budget>, <timeout>)`. That is Read, Grep
   and Glob only, the folder by `--add-dir` and the cwd the cache dir, reads
   stopped at the folder (`dontAsk`, #465), no hooks, `--strict-mcp-config`,
-  and json output. Fix never reads.
+  and stream-json output (**The events**, below). Fix never reads.
 - **Explain needs no toggle (#1647); the effort sets its reading (#1666).**
   `app::explain_caps` maps the panel's effort (`COCKPIT_PANEL_EFFORT`) to its
   caps: `low` reads nothing and sends the plain prompt; `medium` reads under a
@@ -1775,12 +1777,23 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   shown relative to it and with every control, bidi, line separator and
   paragraph separator character dropped (`pick::clean`), three named and the
   rest counted; `read no files` when it read none. The
-  count is `parse::files_read` over `Request::raw()`, the call's json events, so
+  count is `Events::files_read` over `Request::events()`, the call's events, so
   a refused read is left out and a budget stop still says what it read; a failed
   call that read nothing adds nothing to its error. claude's API error, marked
   `is_error` under a `success` subtype, is an error in claude's words. After a
   warning on that view (a reply cut off) the note is added to it, never in its
   place. A text call has no events and gets no note.
+- **The events** (#1881). A reading call runs with `--output-format stream-json
+  --verbose`, so claude prints one json event a line as the call goes, and
+  `stream::Events` reads them as the bytes arrive: it decodes a line only once
+  its newline is in, as a read can end inside an event or a UTF-8 character, and
+  reads a last line with no newline when stdout closes. It keeps the tool calls,
+  the refused ones and the last `result` event, and skips every other event and
+  any line that is not json. The answer and its error come from the `result`
+  alone: a budget stop is `Fail::Budget`, an error result fails in claude's
+  words, and output with no result event fails with stderr's first line, else
+  `no answer`, so a stand-in claude that prints plain text fails. A timed-out
+  call keeps no events.
 - **Accepted risks** (#416):
   - Reads stop at the folder (`dontAsk`, #465), with the deny list as a second
     wall. #465's limit, a user `settings.json` whose broad `Read` allow or

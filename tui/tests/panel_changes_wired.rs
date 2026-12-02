@@ -41,12 +41,14 @@ cat "$0.$1"
 exit "$(cat "$0.exit" 2>/dev/null || echo 0)"
 "#;
 
-/// A stand-in claude that reads the prompt and answers.
-const ANSWERS: &str = "#!/bin/sh\ncat >/dev/null\nprintf 'it is'\n";
+/// A stand-in claude that reads the prompt and answers. A local Explain reads the folder,
+/// so the answer is claude's result event, the line a reading call's answer comes from
+/// (#1881).
+const ANSWERS: &str = "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"type\":\"result\",\"is_error\":false,\"result\":\"it is\"}'\n";
 
 /// A stand-in claude that keeps the prompt it was sent in the file beside it,
-/// `claude.in`, and answers.
-const KEEPS: &str = "#!/bin/sh\ncat > \"$0.in\"\nprintf 'it is'\n";
+/// `claude.in`, and answers as [`ANSWERS`] does.
+const KEEPS: &str = "#!/bin/sh\ncat > \"$0.in\"\nprintf '%s\\n' '{\"type\":\"result\",\"is_error\":false,\"result\":\"it is\"}'\n";
 
 /// What `<changes>` says when a collect under way gave no list (#1633).
 const NOT_IN: &str = "<changes>not in: the list of what changed did not come in time</changes>";
