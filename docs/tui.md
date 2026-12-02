@@ -2039,8 +2039,10 @@ Explain draws it (#935, "Explain shows it" below).
   `<sha> <secs>` in `$XDG_CACHE_HOME/tmux-cockpit/panel/seen/<key>`
   (`~/.cache/...` when XDG_CACHE_HOME is unset or relative). With `HOME` unset
   or relative too there is no folder: nothing is seen and no mark is written
-  (#1597). The file is mode 600. `mark_seen` makes the folder mode 700, or sets
-  700 on one it finds.
+  (#1597). The file is mode 600. `mark_seen` makes the folder mode 700
+  (`store::own_leaf`), and refuses one it finds that is a link, another user's or
+  open to others, rather than tighten it (#1712). The refusal goes to the panel's
+  log with what to do: chmod 700 a folder of your own, else remove it.
   `<key>` is 16 hex digits, FNV-1a 64 of the repo's canonical top-level path,
   so the file name and its body hold no path, no subject and no title. A
   missing, unreadable or malformed file is "nothing seen", and so is anything
