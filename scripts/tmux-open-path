@@ -363,7 +363,7 @@ browse_folder() {
         pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
         ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
         tmux display-popup -t "$pane" -E -w "$pw" -h "$ph" \
-            -T " files · $dirlast " \
+            -T "$(fesc " files · $dirlast ")" \
             "$(popup_cmd "$0" --browse "$pane")"
         return 0
     fi
@@ -423,8 +423,9 @@ else
     # shellcheck source=lib/workdir.sh
     . "${d%/*}/lib/workdir.sh" || exit 1
     dir=$(pane_workdir "$pane")
-    # popup titles: the folder used, its last part, escaped (-T is a format)
-    dirlast=${dir##*/}; dirlast=$(fesc "${dirlast:-/}")
+    # popup titles: the folder used, its last part. -T is a format, so each title goes through
+    # fesc whole: a trailing ; is escaped only at the end of an argument (#1795).
+    dirlast=${dir##*/}; dirlast=${dirlast:-/}
     win=$(tmux display-message -p -t "$pane" '#{window_id}')
     if [ "$FOLDER" -eq 1 ] || [ "$BROWSE" -eq 1 ]; then
         [ -n "$dir" ] || { note "cockpit: the pane has no folder"; exit 1; }
@@ -591,7 +592,7 @@ if [ "$PICK" -eq 0 ]; then
     pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
     ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
     tmux display-popup -t "$pane" -E -w "$pw" -h "$ph" \
-        -T " open path · $dirlast " \
+        -T "$(fesc " open path · $dirlast ")" \
         "$(popup_cmd "$0" --pick "$pane")"
     exit 0
 fi

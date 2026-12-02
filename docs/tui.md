@@ -2601,7 +2601,8 @@ note.
   `claude --resume '<id>'`. It runs `exec` twice, so a default shell that forks, such as
   dash, does not stay the pane's process (#895).
   The directory goes through `fesc`, as `-c`
-  expands formats; then the new pane is selected and the board ends. It
+  expands formats. `fesc` also escapes a trailing `;`, which tmux would read as the end of
+  the command (#1795). Then the new pane is selected and the board ends. It
   refuses with a `✕` note a pane that is gone, an id that is not
   a lowercase UUID, an id the pane no longer holds, a pane with no
   `@cockpit_resume_dir` (`✕ cockpit: not resumed: <label> has no folder its session
@@ -4722,7 +4723,8 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   program again. `-c` is the folder the pane starts in, as in the plan. Every session target
   is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c` as formats, so the session name, the
   window name and every folder go through `fesc`: a window named `#Sales` would come back as
-  `ales`, and a `#(…)` in a name would run.
+  `ales`, and a `#(…)` in a name would run. `fesc` also escapes a trailing `;`, which tmux
+  would read as the end of the command (#1795).
 - **What a pane runs.** Claude Code: the words that resume its session (`resume::command`),
   run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
   rule for both): `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `env -u

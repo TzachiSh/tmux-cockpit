@@ -505,6 +505,59 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     );
 }
 
+/// #1795: tmux reads an argument that ends in `;` as the end of its command, and the restore hands
+/// it a session's name with `-s`, a window's with `-n` and a folder with `-c`. A session, a window
+/// and a folder named so come back whole: new-session, split-window and new-window each start
+/// their pane in that folder, and the names are the saved ones.
+#[test]
+fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
+    let Some(mut r) = Rig::start("semi") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let x = r.dir.join("x;");
+    std::fs::create_dir_all(&x).unwrap();
+    let (a, x_s) = (r.dir.join("a"), x.display().to_string());
+    // this test's own tmux calls write each trailing `;` as `\;`, which tmux reads as `;`
+    let at = format!("{}\\;", r.dir.join("x").display());
+    r.tmux(&["new-session", "-d", "-s", r"s\;", "-n", r"w\;", "-c", &at, "sleep 300"]);
+    r.tmux(&["split-window", "-d", "-t", "=s;:0", "-c", &at, "sleep 300"]);
+    r.tmux(&["new-window", "-d", "-t", "=s;:1", "-c", &at, "sleep 300"]);
+    let panes = |r: &Rig| {
+        let f = "#{window_index}.#{pane_index} #{pane_current_path}";
+        r.tmux(&["list-panes", "-s", "-t", r"=s\;", "-F", f])
+    };
+    let want = format!("0.0 {x_s}\n0.1 {x_s}\n1.0 {x_s}");
+    assert_eq!(panes(&r), want, "the server the save reads");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+
+    r.server.stop();
+    assert!(r.server.start(|c| {
+        c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap();
+    let said = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}{said}", text(&out.stderr));
+    assert!(
+        said.ends_with("restored 4 of 4 panes, 0 already there or running, 0 failed\n"),
+        "{said}"
+    );
+    assert_eq!(panes(&r), want);
+    assert_eq!(
+        r.tmux(&["display-message", "-p", "-t", "=s;:0", "#{window_name} #{automatic-rename}"]),
+        "w; 0"
+    );
+}
+
 /// #1796: a folder that can't be entered fails each kind of pane that would start in it, with
 /// that reason: a shell, an ssh pane, a conversation to resume, whose account and transcript are
 /// there, and the shell that stands in for a conversation that runs. Nothing is made for them.
