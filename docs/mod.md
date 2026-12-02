@@ -281,8 +281,8 @@ were read.
   hex digits (test "a send below the limit gives cockpit-msg send, the sender,
   the receiver and the two files"). cockpit-msg runs the board's `msg send` with
   its own path as `--launcher`, then its arguments as given, once the board runs
-  and meets `TUI_MIN`. A missing or older board, or one whose `msg send` takes
-  no `--launcher`, gets one line and exit 1, and `msg` does not run (the run.sh
+  and meets `TUI_MIN`. A missing or older board gets one line and exit 1, and
+  `msg` does not run (the run.sh
   block "scripts/cockpit-msg, the send tool's launcher, runs the board's msg at
   TUI_MIN (#1583)").
 - When the board printed its three lines, the receiver gets one line through

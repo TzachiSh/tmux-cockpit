@@ -35,8 +35,8 @@ hook_abi_ok() {
 }
 
 # tui_usage_has <screen> <text>: 0 when the usage cockpit-tui prints for a bare <screen> holds
-# <text>, a verb or a flag an older binary lacks (tm's layout verbs, cockpit-msg's --launcher,
-# #1751). Read whole, not piped to a match: the usage exits 2, which pipefail would make the
+# <text>, a verb or a flag an older binary lacks (the layout verbs tm and install.sh --check
+# call). Read whole, not piped to a match: the usage exits 2, which pipefail would make the
 # answer.
 tui_usage_has() {
     local u

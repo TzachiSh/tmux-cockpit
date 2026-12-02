@@ -1845,19 +1845,15 @@ unset -f ms ms_pane msenvs sm smkept
 fi
 
 echo "== scripts/cockpit-msg, the send tool's launcher, runs the board's msg at TUI_MIN (#1583) =="
-# No tmux. A stub board by full path, in the block's own folder, answers --version with CM_V, and
-# a bare msg with its usage, which holds CM_U, on stderr and exit 2. Any other run writes each
-# argument it got, in brackets, to $CM/argv, the XDG_STATE_HOME it got to $CM/xdg, one line on
-# stdout and one on stderr, and exits CM_RC. The launcher runs msg only on a board that runs and
-# meets TUI_MIN (tui_check in lib/tui.sh), and refuses any other with one line on stderr and exit
-# 1: lib/tui.sh's TUI_STALE_MSG, or its remedy for a board that does not run. A send also needs a
-# board whose msg send takes the --launcher the launcher hands it (#1751).
+# No tmux. A stub board by full path, in the block's own folder, answers --version with CM_V. Any
+# other run writes each argument it got, in brackets, to $CM/argv, the XDG_STATE_HOME it got to
+# $CM/xdg, one line on stdout and one on stderr, and exits CM_RC. The launcher runs msg only on a
+# board that runs and meets TUI_MIN (tui_check in lib/tui.sh), and refuses any other with one line
+# on stderr and exit 1: lib/tui.sh's TUI_STALE_MSG, or its remedy for a board that does not run.
 CM=$(mktmpd)
 cat > "$CM/tui" <<'STUB'
 #!/bin/sh
 [ "$1" = --version ] && { echo "cockpit-tui $CM_V"; exit 0; }
-[ "$*" = msg ] && { printf 'usage: cockpit-tui %s--session <id> <to> <sum> <body>\n' "$CM_U" >&2
-    exit 2; }
 printf '[%s]' "$@" > "$CM/argv"
 printf '%s' "${XDG_STATE_HOME-unset}" > "$CM/xdg"
 echo "board out"; echo "board err" >&2
@@ -1867,7 +1863,7 @@ chmod +x "$CM/tui"
 cm() {                        # <version> <rc> <args...> -> "<rc>|<stdout>|<stderr>|<argv log>"
     local o rc
     rm -f "$CM/argv" "$CM/xdg"
-    o=$(env CM="$CM" CM_V="$1" CM_RC="$2" CM_U="${CM_U-msg send --launcher <path> }" \
+    o=$(env CM="$CM" CM_V="$1" CM_RC="$2" \
         COCKPIT_TUI_BIN="${CM_BIN:-$CM/tui}" "${CM_RUN:-$DIR/scripts/cockpit-msg}" "${@:3}" \
         2>"$CM/err" </dev/null); rc=$?
     printf '%s|%s|%s|%s' "$rc" "$o" "$(cat "$CM/err")" "$(cat "$CM/argv" 2>/dev/null)"
@@ -1897,12 +1893,6 @@ is "cockpit-msg refuses a board below TUI_MIN with one line and runs no msg" \
 is "cockpit-msg refuses a missing board with one line and runs no msg" \
     "1||cockpit-msg: no cockpit-tui runs at $CM/none: ${cm_stale#*: }|" \
     "$(CM_BIN="$CM/none" cm 99.0.0 0 who)"
-# A board built before #1751 prints a fetch line that skips the launcher, so a send refuses it.
-# The row goes with cockpit-msg's check, when TUI_MIN names a cockpit-tui tag cut after #1751
-# merged (#1751).
-cm_lacks="cockpit-msg: send needs cockpit-tui's msg send --launcher, which this one lacks"
-is "cockpit-msg refuses a send on a board whose msg send takes no --launcher and runs no msg" \
-    "1||$cm_lacks · run make tui|" "$(CM_U="msg send " cm 99.0.0 0 send --session s t u v)"
 # Under Claude Code's env scrub send and read take the tmux server's state folder by
 # lib/hook.sh's scrub_state, as the hooks do, and who keeps none (#1751). tbin's tmux answers as a
 # server whose global XDG_STATE_HOME is /srv/x, and nbin's as no server. The caller's is /own.
@@ -1927,7 +1917,7 @@ is "under the env scrub cockpit-msg's who asks tmux nothing and keeps the caller
 is "with the scrub off cockpit-msg's send and read keep the caller's own state folder" \
     "0|board out|board err|$cm_send|/own 0|board out|board err|$cm_read|/own" \
     "$(cms 0 "$CM/tbin" send --session s t u v) $(cms 0 "$CM/tbin" read --session s m)"
-unset -f cm cms; unset CM CMSELF cm_stale cm_who cm_lacks cm_send cm_read cm_ssno
+unset -f cm cms; unset CM CMSELF cm_stale cm_who cm_send cm_read cm_ssno
 
 echo "== the shipped config against a real agent pane =="
 tp="$PANE"; [ "$HAVE_TMUX" = 1 ] || tp=""
