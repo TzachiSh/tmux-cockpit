@@ -675,8 +675,8 @@ fn start(call: &Call, p: &Profile, system: &str, model: &str) -> Result<std::pro
 
 /// `<dir>/prompts/<hash>.txt`, mode 600, written once per distinct text so the
 /// file always holds exactly what was sent. `prompts` is a private folder
-/// ([`crate::store::own_leaf`]): a link there or one others can enter is refused,
-/// with why (#1712).
+/// ([`crate::store::own_leaf`]): a link there, another user's folder or one others
+/// can enter is refused, with why (#1712).
 pub fn prompt_file(dir: &Path, system: &str) -> std::io::Result<PathBuf> {
     let d = dir.join("prompts");
     crate::store::own_leaf(&d, crate::store::euid()).map_err(std::io::Error::other)?;

@@ -88,7 +88,8 @@ pub enum PutError {
     TooLarge,
     /// `path` is the file or folder the call failed on.
     Io { path: PathBuf, error: io::Error },
-    /// The store's folder is no private folder of the user's ([`own_leaf`]): the line says why.
+    /// The store's folder could not be made, or is no private folder of the user's
+    /// ([`own_leaf`]): the line says why. A root that cannot be made lands here, not in `Io`.
     Refused(String),
 }
 
