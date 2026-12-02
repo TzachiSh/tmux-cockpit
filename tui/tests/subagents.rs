@@ -1,7 +1,9 @@
 //! The subagents reader (#313): `<session>/subagents/agent-<id>.meta.json` and the token
 //! figure off `agent-<id>.jsonl`. Its own test binary: the reader keeps a thread-local
 //! cache and a read counter, and each test runs on a thread of its own.
-use cockpit_tui::data::subagents::{END_UNKNOWN_AFTER, Sub, SubKind, SubState, read_in, reads, state_dir};
+use cockpit_tui::data::subagents::{
+    END_UNKNOWN_AFTER, Reconcile, Sub, SubKind, SubState, read_in, reads, reconcile, reconcile_line, state_dir,
+};
 use std::fs::{FileTimes, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::PermissionsExt;
@@ -1344,4 +1346,203 @@ fn a_teammates_resumed_at_is_its_newest_logged_start() {
         s.log(&[ev(0, "start", "a"), ev(10, "stop", "a"), ev(30, "start", "a")]);
         assert_eq!(s.one(T0 + 60).resumed_at, want, "{m}");
     }
+}
+
+/// #1946: a private `subs/` for the doctor's reconcile rows, in `name`'s fixture.
+fn private_subs(name: &str) -> (Fix, PathBuf) {
+    let f = fixture(name);
+    let subs = f.join("subs");
+    std::fs::create_dir(&subs).unwrap();
+    std::fs::set_permissions(&subs, std::fs::Permissions::from_mode(0o700)).unwrap();
+    (f, subs)
+}
+
+/// #407, #1946: a session is a log, or a `.live` with no log, by a plain id. It bailed when its
+/// newest bail is newer than its set, or it has no set; a tie is no bail. The word is the newest
+/// bail's.
+#[test]
+fn reconcile_counts_the_sessions_whose_newest_bail_is_newer_than_their_set() {
+    let (_f, subs) = private_subs("rec-count");
+    let w = |n: &str, s: &str| std::fs::write(subs.join(n), s).unwrap();
+    w("s1.log", "5\tbail\tnested\n");
+    w("s1.live", "4\ta1\n");
+    w("s2.log", "5\tbail\tbound\n");
+    w("s2.live", "6\ta1\n");
+    w("s3.log", "5\tbail\tarray\n");
+    w("s3.live", "5\ta1\n");
+    w("s4.live", "3\ta1\n");
+    w("s5.log", "2\tstart\ta1\n7\tbail\tbound\n3\tstop\ta1\n");
+    w("x.y.log", "9\tbail\tjunk\n");
+    let want = Reconcile {
+        sessions: 5,
+        bailed: 2,
+        why: "bound".into(),
+    };
+    assert_eq!(reconcile(&subs), Ok(want));
+}
+
+/// #1946: a `subs/` the store refuses, open to others or a link, is the store's own line, and
+/// no log in it is read. The control: the same folder, private, is read.
+#[test]
+fn reconcile_gives_the_stores_refusal_for_a_subs_folder_it_refuses() {
+    let (f, subs) = private_subs("rec-refused");
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    let mode = |m: u32| std::fs::set_permissions(&subs, std::fs::Permissions::from_mode(m)).unwrap();
+    let line = |d: &Path| cockpit_tui::store::present_dir(d, cockpit_tui::store::euid()).err();
+    mode(0o755);
+    let want = line(&subs);
+    assert!(want.is_some(), "0755 is refused");
+    assert_eq!(reconcile(&subs).err(), want, "open to others");
+    mode(0o700);
+    let link = f.join("linked");
+    std::os::unix::fs::symlink(&subs, &link).unwrap();
+    let want = line(&link);
+    assert!(want.is_some(), "a link is refused");
+    assert_eq!(reconcile(&link).err(), want, "a link");
+    assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(1), "the private folder is read");
+}
+
+/// #1946: the row's line, `<level>\t<found>\t<folder read>`, with the folder last and kept
+/// whole, a tab in it too. No state folder, a missing folder and an empty one are no session
+/// logs.
+#[test]
+fn reconcile_line_gives_the_level_the_text_and_the_folder_read() {
+    let (f, subs) = private_subs("rec-line");
+    let dir = subs.display().to_string();
+    let gone = f.join("gone");
+    assert_eq!(reconcile_line(None), Ok("skip\tno session logs\t".into()));
+    assert_eq!(
+        reconcile_line(Some(&gone)),
+        Ok(format!("skip\tno session logs\t{}", gone.display()))
+    );
+    assert_eq!(reconcile_line(Some(&subs)), Ok(format!("skip\tno session logs\t{dir}")));
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    std::fs::write(subs.join("s1.live"), "6\ta1\n").unwrap();
+    assert_eq!(reconcile_line(Some(&subs)), Ok(format!("ok\t1 session read\t{dir}")));
+    std::fs::write(subs.join("s2.log"), "7\tbail\tnested\n").unwrap();
+    assert_eq!(reconcile_line(Some(&subs)), Ok(format!("warn\t1 of 2 sessions: nested\t{dir}")));
+    let tab = f.join("a\tb");
+    assert_eq!(reconcile_line(Some(&tab)), Ok(format!("skip\tno session logs\t{}", tab.display())));
+}
+
+/// #1946: a folder whose path holds a newline cannot be one line: the line is refused, and says
+/// why.
+#[test]
+fn reconcile_line_refuses_a_folder_whose_path_holds_a_newline() {
+    let f = fixture("rec-newline");
+    let got = reconcile_line(Some(&f.join("a\nb").join("subs")));
+    assert!(got.as_ref().is_err_and(|e| e.contains("holds a newline")), "{got:?}");
+}
+
+/// #1946: `cockpit-tui subs` takes `reconcile` alone, and refuses any other call with 2.
+#[test]
+fn subs_takes_reconcile_alone() {
+    let call = |a: &[&str]| cockpit_tui::data::subagents::main(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert_eq!([call(&[]), call(&["reconcile", "x"]), call(&["list"])], [2, 2, 2]);
+}
+
+/// #407, #1946: the log is append-only, so its last bail is the newest and decides: a bail, a set,
+/// then a newer bail has bailed.
+#[test]
+fn reconcile_takes_each_logs_newest_bail() {
+    let (_f, subs) = private_subs("rec-newest");
+    std::fs::write(subs.join("s1.log"), "3\tbail\tnested\n5\tbail\tbound\n").unwrap();
+    std::fs::write(subs.join("s1.live"), "4\ta1\n").unwrap();
+    let want = Reconcile {
+        sessions: 1,
+        bailed: 1,
+        why: "bound".into(),
+    };
+    assert_eq!(reconcile(&subs), Ok(want));
+}
+
+/// #1946: a log or a `.live` the doctor cannot read is the `Err`, naming the file, never a
+/// session read with no bail or no set. The control: the same files, readable, are read.
+#[test]
+fn reconcile_gives_the_error_for_a_file_it_cannot_read() {
+    if cockpit_tui::store::euid() == 0 {
+        return; // root reads a mode 000 file
+    }
+    let (_f, subs) = private_subs("rec-unreadable");
+    let (log, live) = (subs.join("s1.log"), subs.join("s1.live"));
+    std::fs::write(&log, "5\tbail\tnested\n").unwrap();
+    std::fs::write(&live, "6\ta1\n").unwrap();
+    let mode = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    let says = |p: &Path| format!("cannot read {}: ", cockpit_tui::store::shown(p));
+    mode(&log, 0o000);
+    let got = reconcile(&subs);
+    assert!(got.as_ref().is_err_and(|e| e.starts_with(&says(&log))), "the log: {got:?}");
+    mode(&log, 0o600);
+    mode(&live, 0o000);
+    let got = reconcile(&subs);
+    assert!(got.as_ref().is_err_and(|e| e.starts_with(&says(&live))), "the .live: {got:?}");
+    mode(&live, 0o600);
+    assert_eq!(reconcile(&subs).map(|r| (r.sessions, r.bailed)), Ok((1, 0)), "both readable");
+}
+
+/// #1946: a `.live` is read as the board reads it, so an epoch with no ids field is no set, and
+/// an older bail counts. The control: a set at that epoch is newer than the bail.
+#[test]
+fn reconcile_reads_a_live_with_no_ids_as_no_set() {
+    let (_f, subs) = private_subs("rec-live-no-ids");
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    std::fs::write(subs.join("s1.live"), "6\n").unwrap();
+    assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(1), "no ids field");
+    std::fs::write(subs.join("s1.live"), "6\ta1\n").unwrap();
+    assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(0), "a set");
+}
+
+/// #1946: a log is read as the board reads it, its last 64 KB: a bail before them is not read.
+/// The control: the same bail after them is.
+#[test]
+fn reconcile_reads_a_logs_last_64_kb() {
+    let (_f, subs) = private_subs("rec-log-tail");
+    let pad = "2\tstart\ta1\n".repeat(64 * 1024 / 11 + 1);
+    let bail = "5\tbail\tnested\n";
+    std::fs::write(subs.join("s1.log"), format!("{bail}{pad}")).unwrap();
+    assert_eq!(reconcile(&subs).map(|r| (r.sessions, r.bailed)), Ok((1, 0)), "before");
+    std::fs::write(subs.join("s1.log"), format!("{pad}{bail}")).unwrap();
+    assert_eq!(reconcile(&subs).map(|r| (r.sessions, r.bailed)), Ok((1, 1)), "after");
+}
+
+/// #1946: only a regular file is read. A FIFO named for a session's `.live` is the `Err`, at once:
+/// opened, it would hang the doctor until a writer came. The read runs on a thread under a timeout,
+/// so a hang fails the row. The control: a regular `.live` is read.
+#[test]
+fn reconcile_gives_the_error_for_a_fifo_live_without_hanging() {
+    let (_f, subs) = private_subs("rec-live-fifo");
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    let live = subs.join("s1.live");
+    assert!(
+        std::process::Command::new("mkfifo").arg(&live).status().unwrap().success(),
+        "mkfifo"
+    );
+    let (tx, rx) = std::sync::mpsc::channel();
+    let d = subs.clone();
+    std::thread::spawn(move || tx.send(reconcile(&d)).unwrap());
+    let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the FIFO hung the read");
+    let shown = cockpit_tui::store::shown(&live);
+    assert_eq!(got, Err(format!("cannot read {shown}: not a regular file")), "a FIFO");
+    std::fs::remove_file(&live).unwrap();
+    std::fs::write(&live, "6\ta1\n").unwrap();
+    assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(0), "a regular file");
+}
+
+/// #1946: a folder named for a session's `.live` is not a regular file either, so it is the same
+/// `Err`. The control: a regular `.live` is read.
+#[test]
+fn reconcile_gives_the_error_for_a_folder_live() {
+    let (_f, subs) = private_subs("rec-live-folder");
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    let live = subs.join("s1.live");
+    std::fs::create_dir(&live).unwrap();
+    let shown = cockpit_tui::store::shown(&live);
+    assert_eq!(
+        reconcile(&subs),
+        Err(format!("cannot read {shown}: not a regular file")),
+        "a folder"
+    );
+    std::fs::remove_dir(&live).unwrap();
+    std::fs::write(&live, "6\ta1\n").unwrap();
+    assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(0), "a regular file");
 }

@@ -5883,8 +5883,26 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
             *) bad "on a server with no session, tm's offer counts every save and names the one that server made" \
                    "Restore $tmy_save" "$out" ;;
         esac
+        # The plan there (#1893): with no session the server has no pane and runs nothing, so
+        # layout plan, and tm -r --dry-run, which runs it, plan against none, though list-panes -a
+        # refuses there ("no current target"). Every saved pane is one a restore makes.
+        tmy_plan="${tmy_save%-event.json}-manual.json"
+        printf '%s\n' '{"schema_version":4,"sessions":[{"name":"s","windows":[
+{"index":0,"name":"w","auto_name":true,"layout":"",
+"panes":[{"index":0,"cwd":"/","role":"","run":null}]}]}]}' \
+            > "$TMR/xstate/tmux-cockpit/layouts/$tmy_plan"
+        tmy_want='s:0.0  restore: shell in /
+restore 1 of 1 panes, 0 already there or running, 0 fail'
+        out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" XDG_STATE_HOME="$TMR/xstate" \
+            COCKPIT_TMUX="$TMUX_REAL -L $TMY" "$DIR/bin/cockpit-tui" layout plan "$tmy_plan" 2>&1)
+        is "on a server with no session, layout plan plans against none" "0|$tmy_want" "$?|$out"
+        out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
+            COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_TMUX="$TMUX_REAL -L $TMY" \
+            XDG_STATE_HOME="$TMR/xstate" TM_LOG="$TMR/log" \
+            "$DIR/scripts/tm" -r --dry-run "$tmy_plan" 2>&1)
+        is "and so does tm -r --dry-run" "0|$tmy_want" "$?|$out"
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
-        unset TMY tmy_save
+        unset TMY tmy_save tmy_plan tmy_want
     fi
     # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
@@ -6763,18 +6781,27 @@ dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
 # A board at TUI_MIN on another hook ABI fails too, as the load warns on it (#1944). A stand-in
-# at the floor answers hook --abi with HOOK_ABI, then with the next number.
+# at the floor answers hook --abi with HOOK_ABI, then with the next number. Any other verb it
+# lacks, as a board does: unknown screen, exit 2. The reconcile row asks it subs reconcile, and
+# warns with that line and the way out (#1946).
 dc_va=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
 dc_abi() {                    # <abi> -> $DC/cockpit-tui at TUI_MIN, answering hook --abi with it
     printf '#!/bin/sh\ncase "$1" in\n    --version) echo "cockpit-tui %s" ;;\n' "${dc_va% *}" \
         > "$DC/cockpit-tui"
-    printf '    hook) echo %s ;;\nesac\n' "$1" >> "$DC/cockpit-tui"
+    {
+        printf '    hook) echo %s ;;\n' "$1"
+        echo '    *) echo "cockpit-tui: unknown screen $1" >&2; exit 2 ;;'
+        echo 'esac'
+    } >> "$DC/cockpit-tui"
     chmod +x "$DC/cockpit-tui"
 }
 dc_abi "${dc_va#* }"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on the scripts' hook ABI is an ok row" "1" \
    "$(dcrow "$dcout" "ok cockpit-tui")"
+is "and with no subs reconcile it is a warn reconcile row with its line and make tui (#1946)" \
+   "[ warn ] reconcile      cockpit-tui: unknown screen subs make tui builds it" \
+   "$(printf '%s\n' "$dcout" | grep -F '] reconcile')"
 dc_abi "$((${dc_va#* } + 1))"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -6790,6 +6817,7 @@ unset -f dc_abi
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP")
 is "a missing cockpit-tui: layout-save skips, and says so" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no cockpit-tui *$')"
+dcrec=$(printf '%s\n' "$dcout" | grep -cE '\] reconcile +no cockpit-tui *$')
 printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && { echo "cockpit-tui 0.8.1"; exit 0; }' \
     "[ \"\$*\" = 'layout last' ] && { echo '5m ago (manual): saved x.json'; exit 0; }" \
     "printf 'usage: cockpit-tui layout last\\n' >&2; exit 2" > "$DC/oldtui"
@@ -6799,7 +6827,11 @@ dcout=$(COCKPIT_TUI_BIN="$DC/oldtui" dc "$DCP")
 is "a cockpit-tui below TUI_MIN, with layout last: layout-save skips, and runs no verb" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
       grep -cE "\] layout-save +cockpit-tui older than $dc_min +install.sh updates it\$")"
-unset dc_min
+# The reconcile row takes the same gate, tui_gate (#1946): it skips with the same words.
+is "and reconcile skips the same way for both, and runs no verb (#1946)" "1|1" \
+   "$dcrec|$(printf '%s\n' "$dcout" |
+      grep -cE "\] reconcile +cockpit-tui older than $dc_min +install.sh updates it\$")"
+unset dc_min dcrec
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
@@ -31211,6 +31243,55 @@ is "and the row counts it among the two sessions, with its bail's word" "1" \
 rm -rf "$TSD/state"; (umask 077; mkdir -p "${TSLOG%/*}"); printf '1\tbail\tnested\n' > "$TSLOG"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "--check: a bail with a newer set after it is an ok reconcile row" "ok" "$(tsdoc | tsmark)"
+# #1946: the row reads subs/ through cockpit-tui's `subs reconcile`, which holds the folder to the
+# store's private-folder rule. A subs/ open to others, or a link, is a warn row with the store's
+# line, and no log in it is read. A board without the verb (0.8.3 exits 2) warns with its first
+# line and the way out. Any other exit, or a line whose level the doctor does not know, is a fail
+# row that quotes it. The skip row names the folder the verb read.
+tsline() { grep -F '] reconcile'; }
+TSSUBS=${TSLOG%/*}
+TSWIDE="$TSSUBS is not a private folder: it has mode 755: chmod 700 it"
+TSLINK="$TSSUBS is not a private folder: it is a symbolic link: remove it or pick another path"
+rm -rf "$TSD/state"; mkdir -p "$TSSUBS"; chmod 755 "$TSSUBS"; printf '1\tbail\tnested\n' > "$TSLOG"
+TSOUT=$(tsdoc)
+is "--check: a subs/ open to others warns with the store's line and reads no log in it (#1946)" \
+    "warn 1 0" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF "$TSWIDE") $(printf '%s\n' "$TSOUT" | tsline | grep -c 'of 1 session')"
+rm -rf "$TSD/state" "$TSD/held"; (umask 077; mkdir -p "${TSSUBS%/*}" "$TSD/held")
+ln -s "$TSD/held" "$TSSUBS"; printf '1\tbail\tnested\n' > "$TSD/held/$TSS.log"
+TSOUT=$(tsdoc)
+is "--check: a linked subs/ warns with the store's line and reads no log through it" \
+    "warn 1 0" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF "$TSLINK") $(printf '%s\n' "$TSOUT" | tsline | grep -c 'of 1 session')"
+rm -rf "$TSD/state" "$TSD/held"
+is "--check: no session logs is a skip reconcile row that names the folder it read" "skip 1" \
+    "$(tsdoc | tsmark) $(tsdoc | tsline | grep -cF "read $TSSUBS;")"
+# Stand-ins at TUI_MIN, one answer each to `subs reconcile`, over a log the old loop warned on.
+(umask 077; mkdir -p "$TSSUBS"); printf '1\tbail\tnested\n' > "$TSLOG"
+TSMIN=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+mkdir -p "$TSD/stub"
+tsstub() {                    # <name> <its subs arm>: a cockpit-tui stand-in at TUI_MIN
+    printf '%s\n' '#!/bin/sh' 'case $1 in' "--version) echo 'cockpit-tui $TSMIN' ;;" \
+        "subs) $2 ;;" '*) echo "cockpit-tui: unknown screen $1" >&2; echo "usage-of-$1" >&2; exit 2 ;;' \
+        'esac' > "$TSD/stub/$1"
+    chmod +x "$TSD/stub/$1"
+}
+tsstub old 'echo "cockpit-tui: unknown screen subs" >&2; echo usage-of-subs >&2; exit 2'
+tsstub odd 'echo maybe; exit 0'
+tsstub crash 'echo "thread main panicked at src/main.rs:1:1" >&2; exit 101'
+TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/old")
+is "--check: a board without subs reconcile warns with its first line and make tui" "warn 1 0" \
+    "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -F 'cockpit-tui: unknown screen subs' | grep -cF 'make tui builds it') $(
+        printf '%s\n' "$TSOUT" | grep -c 'usage-of-subs')"
+TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/odd")
+is "--check: a line whose level the doctor does not know is a fail reconcile row that quotes it" \
+    "fail 1" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF 'printed: maybe')"
+TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/crash")
+is "--check: any other exit is a fail reconcile row with its code and first line" "fail 1" \
+    "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -F 'exited 101' | grep -cF 'panicked')"
 # Claude Code's env scrub takes XDG_STATE_HOME from its hooks, which take the tmux server's
 # (#1622): the check reads there when this shell sets the scrub, and with it off its own.
 if need_tmux "the doctor under the scrub"; then :; else

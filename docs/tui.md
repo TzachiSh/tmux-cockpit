@@ -1467,7 +1467,8 @@ dropped, #1887). A note that fails those rules is logged and not shown.
 
 A hook folder that is not private gets a `✕` note too. The hook's folders are `subs/`, `writes/`
 and `accounts/` in the state folder's `tmux-cockpit/`. A `subs/` or `accounts/` that is a link,
-another user's or open to others gets no hook write, and nothing is read from it (#1921).
+another user's or open to others gets no hook write, and nothing reads it: not the board,
+`cockpit-tui accounts` or the doctor (#1921, #1946).
 `writes/` holds that rule only once #1936 moves its shell writer into the hook. Until then
 scripts/lib/writes.sh refuses only a linked `writes/` when it writes, and reads it as it finds it.
 The board puts the first of the three that the store refuses on its footer as `✕ hooks:` and the
@@ -2811,7 +2812,8 @@ note.
 - The payload is stdin's first line, 256 KB at most, as much of it as arrives within 2 s. It is
   read as JSON, member by member, so the members before a cut are read.
 - `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
-  `Row` and `Set`.
+  `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
+  row (#1946).
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
   stdout and stderr and returns 0. Any other exit is shown once on the hook's client: exit 3
   from a binary that meets `TUI_MIN` with `TUI_ABI_MSG`, and the rest with `TUI_STALE_MSG`,
@@ -3499,7 +3501,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
@@ -4715,6 +4717,9 @@ t:4    add at 5: index 4 held by "logs", a window of this save
 restore 4 of 8 panes, 3 already there or running, 1 fail
 ```
 
+- **A server with no session**, as `exit-empty off` keeps once its last session closed, has no
+  pane and runs nothing, so the plan is against none (#1893): every saved pane is one a restore
+  makes. tmux refuses `list-panes -a` there, with `no current target`.
 - **A session** matches by its name. Into a live server a restore only adds: a window that is
   there is not changed, and its panes are `already there`. A saved conversation that no pane
   of that window runs now is named, `no claude <id8> in it`: a pane's `@cockpit_session`
@@ -4929,8 +4934,9 @@ the board's `L` in the board's own popup.
   save waits for the plan being read, never for a lock the screen holds. It reads each save's
   plan once, and of the plans asked for while it was busy only the newest, so scrolling past a
   row reads none for it. Until a plan is read the preview says
-  `reading what a restore would do…`. With no tmux server running, the plan is against none,
-  so every pane is one the restore makes, as it would be after `tm` starts the server. A plan
+  `reading what a restore would do…`. With no tmux server running, or one with no session, the
+  plan is against none, so every pane is one the restore makes, as it would be after `tm`
+  starts the server. A plan
   the restore refuses shows its reason. When `last-restore.txt` was of this save, its report
   follows, under `–– last restore, <age> ago ––`; a report whose time cannot be read is a note
   in the header. Each line wraps to the preview's width, its continued parts indented, so a

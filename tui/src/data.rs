@@ -641,15 +641,17 @@ pub fn hash_rows(ps: &[Pane], extra: &str) -> u64 {
 /// The last `cap` bytes as whole rows, decoded lossily: the window can open
 /// mid-codepoint. Every line returned is a complete record. The board's own
 /// transcript reads the delta instead (`fold::windowed`), which must equal this.
+/// A seek or read error is no rows: [`read_tail`] gives it.
 fn tail(f: &mut File, len: u64, cap: u64) -> Vec<String> {
+    read_tail(f, len, cap).unwrap_or_default()
+}
+
+/// [`tail`] with its seek or read error, for a reader that says so: the doctor's (#1946).
+fn read_tail(f: &mut File, len: u64, cap: u64) -> std::io::Result<Vec<String>> {
     let off = len.saturating_sub(cap);
-    if f.seek(SeekFrom::Start(off.saturating_sub(1))).is_err() {
-        return vec![];
-    }
+    f.seek(SeekFrom::Start(off.saturating_sub(1)))?;
     let mut buf = Vec::new();
-    if f.read_to_end(&mut buf).is_err() {
-        return vec![];
-    }
+    f.read_to_end(&mut buf)?;
     let mut on_boundary = true;
     if off > 0 && !buf.is_empty() {
         on_boundary = buf.remove(0) == b'\n';
@@ -659,7 +661,7 @@ fn tail(f: &mut File, len: u64, cap: u64) -> Vec<String> {
     if !on_boundary && !lines.is_empty() {
         lines.remove(0);
     }
-    lines
+    Ok(lines)
 }
 
 /// The one place doing/said/asked are built, so the one place to clean them, by
