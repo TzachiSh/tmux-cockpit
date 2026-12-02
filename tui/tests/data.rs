@@ -1334,6 +1334,15 @@ fn the_prompt_time_survives_many_reads_inside_a_long_turn() {
     }
 }
 
+/// #1887: the board's asked text is cleaned by `pick::clean`: a bidi character, U+2028 and
+/// U+2029 go, as `--rows` and `--json` print it.
+#[test]
+fn the_asked_prompt_drops_bidi_and_line_separators() {
+    let r = Rig::new("askedclean");
+    r.transcript("s1", &(prompt("fix\u{202e} the\u{2028} build\u{2029}") + &turn_output(1)));
+    assert_eq!(asked_of(&r, "%1").0, "fix the build");
+}
+
 /// One-shot callers (`--json`, `--rows`) read each transcript once in a fresh
 /// process, so nothing is remembered: a prompt already past the tail is None.
 #[test]

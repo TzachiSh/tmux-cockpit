@@ -3,6 +3,7 @@
 //! `review_base`, so the screen and `prefix r` name the same tree and base.
 use super::gitsafe::git;
 use super::workdir::{Candidates, Source, choose};
+use crate::pick::clean;
 use std::path::PathBuf;
 
 /// One transcript row: `doing`, `said` or `asked`, its text, and its age in seconds.
@@ -57,12 +58,6 @@ pub struct Facts {
     pub rev_dir: Option<(String, usize, usize)>,
     /// how the title names the pane (#1407); `None` when tmux did not say
     pub label: Option<crate::data::Label>,
-}
-
-/// Control characters out: a transcript, a title and a path are not trusted
-/// with the terminal.
-pub fn clean(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).collect()
 }
 
 /// tmux-review's `git_root`: the worktree's top, else the dir itself.
@@ -276,8 +271,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         title: clean(f[10]),
         agent: row.is_some(),
         tui: tui_row(f[12]),
-        // the name is a pane title, so control and bidi characters go
-        job: match (clean(f[13]), crate::pick::clean(f[14]).trim().to_string()) {
+        job: match (clean(f[13]), clean(f[14]).trim().to_string()) {
             // agent-poll sets both in one call: a name with no id is no bind
             (id, name) if !name.is_empty() && !id.is_empty() => Some((name, id)),
             _ => None,

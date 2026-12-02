@@ -318,6 +318,17 @@ fn the_ask_row_is_the_newest_tool_uses_and_labels_drop_bidi() {
     assert!(doing(&open.0).unwrap().starts_with("doing\tAskUserQuestion: Merge\t"));
 }
 
+/// #1887: a doing row's detail is cleaned by `pick::clean`: no bidi character, U+2028 or
+/// U+2029, which a reader that splits at every Unicode line break would split at.
+#[test]
+fn a_doing_detail_drops_bidi_and_line_separators() {
+    let bash = serde_json::json!({"type": "assistant", "version": "2.1.316", "message": {"content": [{"type": "tool_use",
+        "id": "b1", "name": "Bash", "input": {"command": "rm\u{2028} -rf\u{202e} build\u{2029}"}}]}});
+    let t = Tmp::new("detail", &format!("{PROMPT}\n{bash}\n"));
+    let out = doing(&t.0).unwrap();
+    assert!(out.starts_with("doing\tBash: rm -rf build\t"), "{out:?}");
+}
+
 /// #1504: the open ask is read whole, as `parse` reads its input. A tool_result for
 /// it, a prompt typed after it or a newer tool_use leaves none.
 #[test]

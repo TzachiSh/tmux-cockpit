@@ -1607,6 +1607,16 @@ fn the_note_file_is_one_line_under_the_same_rules() {
     assert!(board::read_note(&p).is_err(), "a symlink");
 }
 
+/// #1887: the note loses a bidi character, U+2028 and U+2029 as it loses a control character
+/// (`pick::clean`).
+#[test]
+fn the_note_drops_bidi_and_line_separators() {
+    let d = scratch("notebidi");
+    let p = d.join("note");
+    std::fs::write(&p, "cockpit: sent\u{202e} to\u{2028} %3\u{2029}\n").unwrap();
+    assert_eq!(board::read_note(&p), Ok(Some("cockpit: sent to %3".into())));
+}
+
 #[test]
 fn note_goldens() {
     let th = Theme::fixed();
