@@ -119,13 +119,11 @@ if [ "$mode" = branch ] && [ "$pid" = --set ]; then
         # A label that ends in ; (a branch cut at 24, a worktree name at 14) keeps it through
         # lib/fmt.sh's cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
         # command, and the label then never read back the same, so each hook wrote it again
-        # (#1908). fmt.sh is loaded on a change only: a focus hook in the steady state exits
+        # (#1908). fmt.sh is loaded here, on a change: a focus hook in the steady state exits
         # above and pays nothing for it. A failed load writes nothing.
-        if ! declare -F cockpit_key_arg >/dev/null; then
-            lib_dir
-            # shellcheck source=lib/fmt.sh
-            . "$lib/lib/fmt.sh" 2>/dev/null || exit 0
-        fi
+        lib_dir
+        # shellcheck source=lib/fmt.sh
+        . "$lib/lib/fmt.sh" 2>/dev/null || exit 0
         tmux set-option -p -t "$arg3" @cockpit_branch "$(cockpit_key_arg "$b")" 2>/dev/null
     else tmux set-option -pu -t "$arg3" @cockpit_branch 2>/dev/null; fi
     exit 0

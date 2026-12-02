@@ -72,7 +72,7 @@ gesc() {
 # starts with - gets a -- before it, or tmux reads it as a flag and shows nothing; any
 # other text gets none, so the command stays as it was. A text that ends in ; goes through
 # cockpit_key_arg: tmux reads an argument that ends in ; as the end of its command, and the
-# text lost that ; (#1908).
+# text lost that ; (#1908). The text's trailing newlines are dropped, as $(...) drops them.
 dmsg() {                      # [display-message flags...] <text>
   [ $# -ge 1 ] || { echo 'dmsg: no text to show' >&2; return 2; }
   local t; t=$(cockpit_key_arg "${!#}")
