@@ -29077,7 +29077,7 @@ fi
 cqt kill-server
 fi
 
-echo "== tmux-open-path (#366): plain_name drops each control and bidi character, keeps the rest =="
+echo "== tmux-open-path (#366, #1872): plain_name drops each control, bidi and separator character, keeps the rest =="
 # One table, one row per character: removing any one from the helper fails its row.
 PNO=$(mktmpf)
 ( . "$DIR/scripts/lib/fmt.sh"; export LC_ALL=C.UTF-8
@@ -29086,18 +29086,24 @@ PNO=$(mktmpf)
                  "U+202E|\xe2\x80\xae" \
              "U+2066|\xe2\x81\xa6" "U+2067|\xe2\x81\xa7" "U+2068|\xe2\x81\xa8" \
                  "U+2069|\xe2\x81\xa9" \
+             "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9" \
              "ESC|\x1b" "BEL|\x07" "C1 U+0085|\xc2\x85" "DEL|\x7f"; do
       got=$(plain_name "$(printf %b "a${row#*|}b.md")")
       if [ "$got" = ab.md ]; then echo "ok ${row%%|*}"; else echo "bad ${row%%|*} [$got]"; fi
   done
   [ "$(plain_name 'p#(x) é ‌q.md')" = 'p#(x) é ‌q.md' ] && echo "ok kept" || echo "bad kept"
+  # [[:cntrl:]] holds U+2028 and U+2029 only in a UTF-8 locale: under C the list drops them
+  for row in "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9"; do
+      got=$(export LC_ALL=C; plain_name "$(printf %b "a${row#*|}b.md")")
+      if [ "$got" = ab.md ]; then echo "ok ${row%%|*} under LC_ALL=C"; else echo "bad ${row%%|*} under LC_ALL=C [$got]"; fi
+  done
 ) > "$PNO" 2>&1
 while IFS= read -r pn; do
     case $pn in ok\ *) ok "plain_name drops/keeps: ${pn#ok }" ;;
         *) bad "plain_name drops/keeps: ${pn#bad }" "ab.md" "$pn" ;;
     esac
 done < "$PNO"
-is "plain_name: seventeen rows ran" "17" "$(grep -c . "$PNO")"
+is "plain_name: twenty-one rows ran" "21" "$(grep -c . "$PNO")"
 
 echo "== tmux-open-path (#283): the viewer in a real popup, e to the editor, a hostile name runs nothing =="
 # The real binary in a real popup: an outer server's pane is the inner server's
@@ -29487,7 +29493,8 @@ is "a filter with \$( ) and a glob is one literal argument" \
     "${FBSEL}[--hidden][--filter][\$(touch FBPWN) *]" "$(fbargv 2)"
 is "and nothing ran it" "" "$(find "$FB" "$DIR" -maxdepth 3 -name FBPWN 2>/dev/null)"
 for row in "an escape|a\\033[2Jb" "a tab|a\\tb" "a DEL|a\\177b" "a bidi override|a"$'\u202e'"b" \
-           "an LRI|a"$'\u2066'"b" "201 characters|$(printf 'x%.0s' $(seq 201))"; do
+           "an LRI|a"$'\u2066'"b" "a line separator|a"$'\u2028'"b" \
+           "a paragraph separator|a"$'\u2029'"b" "201 characters|$(printf 'x%.0s' $(seq 201))"; do
     fb off "view $FBD/sub/n.txt\nstate 1 0 ${row#*|}\n" 0
     is "a filter with ${row%%|*} is dropped, the toggles kept" "${FBSEL}[--hidden]" "$(fbargv 2)"
 done
