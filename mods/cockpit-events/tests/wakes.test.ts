@@ -107,12 +107,18 @@ function world($: Engine, on: On, start?: unknown) {
   // Core beneath a swap answers as the test set it: it binds an id, which $.session.id() answers
   // from then on, or refuses with { skip }. 'reject' throws, as core rejects a swap whose ask the
   // person dismissed (API types, session.load). `ran.load` counts the swaps it ran.
+  // The test's hooks sit beneath the plugin, and a hook may not answer an { id } of its own:
+  // "`{ id }` is core's alone: hand up what `next` gave" (API types, SessionLoadResult). The
+  // kit takes core's answer to the test's $.session.load from a { value }: "a test answers it
+  // with on('session.load', ...): { value: ... } for a call on $" (the kit's own message,
+  // Claude Code 2.1.334). The hook's type does not list that form.
   on('session.load', () => {
     ran.load += 1
     const swap = swaps.shift() ?? { skip: 'no swap was set' }
     if (swap === 'reject') throw new Error('the person dismissed it')
-    if (swap.id !== undefined) ids.now = swap.id
-    return swap
+    if (swap.skip !== undefined) return swap
+    ids.now = swap.id
+    return { value: swap } as unknown as SessionLoadResult
   })
   // The send tool's registration at the session's start (send.js), which these tests leave alone.
   on('tool.register', (_, e) => ({ value: { tool: `mcp__cockpit-events__${e.name}` } }))
