@@ -2654,6 +2654,21 @@ mod tests {
         assert_eq!(read([None, comm, with]), (None, "cmdline".to_string()));
     }
 
+    /// #1691: each of the two cmdline reads is given the limit by which a cut argv is told. With
+    /// a smaller one, a long argv would be cut the same way twice, count as whole and lose its
+    /// later flags with no reason (#1797).
+    #[test]
+    fn each_cmdline_read_of_a_claude_argv_is_given_the_whole_limit() {
+        let mut limits = Vec::new();
+        let argv = claude_argv_by(|name, max| {
+            limits.push((name.to_string(), max));
+            Some(if name == "comm" { "claude\n" } else { "claude\0" }.to_string())
+        });
+        assert_eq!(argv, Some(vec!["claude".to_string()]));
+        let want = [("cmdline", CMDLINE_MAX), ("comm", 4096), ("cmdline", CMDLINE_MAX)];
+        assert_eq!(limits, want.map(|(name, max)| (name.to_string(), max)));
+    }
+
     /// #1691: a row the read split or shifted is left out and counted once; the rest of a split
     /// row, which opens with no pane id, counts for nothing.
     #[test]

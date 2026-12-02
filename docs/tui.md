@@ -4435,24 +4435,27 @@ on top.
 
   No pane contents and no environment. Cockpit's own popups are left out (#1248).
 - **One rule for every flag.** A resume by id restores the conversation, the model and the
-  permission mode, but not every launch flag. Claude Code's docs do not say which flags are
-  safe to leave out. So a restore passes some flags again, drops a short list, and fails the
-  pane for any other. `layout::pass_again` reads the flags, for the save and again for the
-  restore, and `layout::flag_rule` has each flag in one group. A word that starts with `-` and
-  is longer than one character is a flag. A bare `--` ends the flags. A `--flag=value` is one
-  word with one value.
+  permission mode, but not every launch flag. Two of the cases where it does not restore the
+  mode could give the session more access ("Known limits of the flags" below). Claude Code's
+  docs do not say which flags are safe to leave out. So a restore passes some flags again, drops
+  a short list, and fails the pane for any other. `layout::pass_again` reads the flags, for the
+  save and again for the restore, and `layout::flag_rule` has each flag in one group. A word
+  that starts with `-` and is longer than one character is a flag (`layout::is_flag`). A bare
+  `--` ends the flags. A `--flag=value` is one word with one value.
   - **Passed again**, in `args`, as typed and in order: the flags Claude Code lists under
     "Flags to pass again when you resume" (<https://code.claude.com/docs/en/sessions.md>).
-    `--mcp-config`, `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`,
-    `--disallowedTools` and `--disallowed-tools` take each word after them up to one that
-    starts with `-`. `--plugin-dir`, `--settings` and `--fallback-model` take one word. Nobody
-    has verified how many words `--tools` takes. Each word up to the next flag is read as one
-    of its values.
+    `--mcp-config`, `--add-dir`, `--allowedTools`, `--allowed-tools`, `--disallowedTools` and
+    `--disallowed-tools` take each word after them up to the next flag. A `-` alone is one of
+    those words, and it fails the pane (below). `--tools`, `--plugin-dir`, `--settings` and
+    `--fallback-model` take one word. A second word after `--tools` fails the pane too.
   - **Dropped with no note**: `--model`, `--permission-mode`, `--session-id`, `--name` and `-n`,
-    each with one value. `--resume`, `-r` and `--from-pr`, whose value is optional. `--print`,
-    `-p`, `--continue`, `-c`, `--fork-session` and `--teleport`, with no value. Claude Code
-    restores the model and the permission mode itself, so a launch value would undo a `/model`
-    or Shift+Tab change.
+    each with one value. `--resume`, `-r` and `--from-pr`, whose value is optional. Nobody has
+    verified that for `--from-pr`: the CLI reference shows it with a value and does not say
+    whether it needs one (<https://code.claude.com/docs/en/cli-reference.md>). `--print`, `-p`,
+    `--continue`, `-c`, `--fork-session` and `--teleport`, with no value. Claude Code restores
+    the model and the permission mode itself, so a launch value would undo a `/model` or
+    Shift+Tab change. Two of the cases where it does not restore the mode could give the session
+    more access ("Known limits of the flags" below).
   - **Dropped with a note**, the flag's own name, once each: `--effort`, `--autocompact`,
     `--debug-file` and `--teammate-mode`, each with one value. `--debug`, whose value comes
     only as `--debug=x`. `--verbose`, `--ide` and `--ax-screen-reader`, with no value.
@@ -4497,6 +4500,14 @@ on top.
     (`mcp__…`) does, or is `*` (<https://code.claude.com/docs/en/permissions.md>). `--tools`
     also takes `default` and the empty value, which turns its tools off
     (<https://code.claude.com/docs/en/cli-reference.md>).
+  - `--tools has more than one value`: a second word after its value, before the next flag.
+    The CLI reference shows its value as one word, its names joined by commas, such as
+    `Bash,Edit,Read`. Nobody has verified that it takes no more. So a second word could be a
+    prompt, which Claude Code would then send.
+  - A `-` alone after a value of a flag that takes many words is one more value. So it fails
+    as `a value of <flag> is no tool name or rule`, or as
+    `a later value of <flag>: not an absolute path`. Claude Code may read it and the words
+    after it as values, and these can hold a deny rule. Nobody has verified how it reads them.
   - `<flag> <path>: not an absolute path`, for the first value of `--add-dir`, `--mcp-config`,
     `--plugin-dir` or `--settings`: the docs do not say which folder a relative path starts
     from.
@@ -4508,21 +4519,32 @@ on top.
     passed again or dropped. `<flag> has an empty value`, for a path or a model that is passed
     again. Nobody has verified how Claude Code reads these.
   - `its flags could not be read`, as above.
-- **Prompt text that a save can still hold.** A prompt after a tool flag's values is kept when
-  it reads as a tool name or a rule, such as `Continue`, `fix_it` or `Fix(the login bug)`.
-  After the values of `--add-dir` or `--mcp-config` it is kept when it is the absolute path of
-  a folder or a file that is there. The first value of a path flag and the value of
-  `--fallback-model` count as values whatever they say, and are saved, in `args` or in the
-  reason. Only inline JSON is not: a value of `--settings` or `--mcp-config` that starts with
-  `{`, after any spaces. If `--tools` takes only one word, a prompt after it that reads as a
-  name is kept and passed as one of its values. A prompt with no spaces can read as a flag's
-  name, such as `--fix-the-login-bug` or `-fix`, and is then shown in the reason. What comes
-  after a flag that is not listed is never read, so its value is not saved, whatever it says.
+- **Prompt text that a save can still hold.** A prompt after the values of a tool flag other
+  than `--tools` is kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
+  `Fix(the login bug)`. After the values of `--add-dir` or `--mcp-config` it is kept when it is
+  the absolute path of a folder or a file that is there. The first value of a path flag and the
+  value of `--fallback-model` count as values whatever they say, and are saved, in `args` or in
+  the reason. Only inline JSON is not: a value of `--settings` or `--mcp-config` that starts
+  with `{`, after any spaces. A prompt with no spaces can read as a flag's name, such as
+  `--fix-the-login-bug` or `-fix`, and is then shown in the reason. What comes after a flag that
+  is not listed is never read, so its value is not saved, whatever it says.
 - **What a save cannot tell.** A Claude Code that replaced its argv with a title, with no NULs
   after it, is saved as one started with no flags. A live one keeps its flags there (checked
   2026-11-30, #1691). The session id and the argv are read one after the other. If a new
   Claude Code starts in between, its flags are saved with the old session's id, so a restore
   could give that session flags that are not its own.
+- **Known limits of the flags.** None of these was tested with real Claude Code.
+  - A restore never passes `--permission-mode`. Of the cases where a resume does not restore the
+    mode (<https://code.claude.com/docs/en/sessions.md>, "Permission mode on resume"), two could
+    give the session more access than the live one had. One is a pane in Manual mode when the
+    user's settings set a `defaultMode`: the session resumes in that mode. The other is plan
+    mode when a deny rule removes `ExitPlanMode`, as `--disallowedTools ExitPlanMode` does, or
+    when `permissions.denyInsteadOfPrompting` is on: the session starts in the mode a new one
+    would.
+  - A relative path inside a tool rule, such as `Edit(./x/**)`, is passed again as written.
+    Claude Code reads such a path from a folder
+    (<https://code.claude.com/docs/en/permissions.md>), and it may be another folder than the
+    one the live session read it from.
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
