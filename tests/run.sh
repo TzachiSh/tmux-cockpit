@@ -4370,6 +4370,22 @@ if command -v timeout >/dev/null 2>&1; then
 else
     skip_ "a relative @cockpit_dir returns (no timeout)"
 fi
+# #1908: a branch that ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so @cockpit_branch lost the ;, never read back the same, and each --set wrote it
+# again. A tmux on PATH logs the second --set's writes.
+"$TMUX_REAL" -L "$WS" set-option -pu -t "$WSR" @cockpit_dir >/dev/null 2>&1
+printf 'ref: refs/heads/fix;\n' > "$WSD/repo/.git/HEAD"
+wset "$WSR"
+mkdir -p "$WSD/bin"; : > "$WSD/semi.sets"
+cat > "$WSD/bin/tmux" <<WSEOF
+#!/bin/sh
+case "\$*" in *set-option*@cockpit_branch*) echo S >> $(tq "$WSD/semi.sets") ;; esac
+exec "$SHIM/tmux" "\$@"
+WSEOF
+chmod +x "$WSD/bin/tmux"
+PATH="$WSD/bin:$PATH" wset "$WSR"
+is "#1908: a branch that ends in ; is stored whole, and a second --set writes nothing" \
+   "fix;|0" "$(wsb "$WSR")|$(grep -c '^S$' "$WSD/semi.sets")"
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
