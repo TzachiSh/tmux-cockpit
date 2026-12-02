@@ -580,11 +580,11 @@ enum Rule<'a> {
 ///   written, and Claude Code may read it from another folder than the live session did (#1797).
 /// - Dropped with no note: the model and the permission mode, which Claude Code restores, so a
 ///   launch value would undo a `/model` or Shift+Tab change, and the flags that choose or name
-///   a session or print an answer. Nobody has verified that the value of `--from-pr` is
-///   optional. The docs name two cases where a resume does not restore the mode, which could then
-///   give the session more access: Manual when the user's settings set a `defaultMode`, and plan
-///   mode when `ExitPlanMode` is denied (sessions.md, "Permission mode on resume"). Neither was
-///   tested with real Claude Code (#1797).
+///   a session or print an answer. Nobody has verified that the value of `--from-pr` is optional.
+///   Of the cases where a resume does not restore the mode (sessions.md, "Permission mode on
+///   resume"), two could give the session more access: Manual when the user's settings set a
+///   `defaultMode`, and plan mode when a deny rule removes `ExitPlanMode` or
+///   `permissions.denyInsteadOfPrompting` is on. Neither was tested with real Claude Code (#1797).
 /// - Dropped with a note, the flag's own name: `--effort`, `--autocompact`, and the display,
 ///   debug and IDE flags.
 /// - Dropped with a note: the bypass flags. A `=value` does not fail their pane.

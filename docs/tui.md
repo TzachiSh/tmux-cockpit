@@ -4434,13 +4434,13 @@ on top.
 
   No pane contents and no environment. Cockpit's own popups are left out (#1248).
 - **One rule for every flag.** A resume by id restores the conversation, the model and the
-  permission mode, but not every launch flag. The mode has two exceptions ("Known limits of the
-  flags" below). Claude Code's docs do not say which flags are safe to leave out. So a restore
-  passes some flags again, drops a short list, and fails the pane for any other.
-  `layout::pass_again` reads the flags, for the save and again for the restore, and
-  `layout::flag_rule` has each flag in one group. A word that starts with `-` and is longer
-  than one character is a flag (`layout::is_flag`). A bare `--` ends the flags. A
-  `--flag=value` is one word with one value.
+  permission mode, but not every launch flag. Two of the cases where it does not restore the
+  mode could give the session more access ("Known limits of the flags" below). Claude Code's
+  docs do not say which flags are safe to leave out. So a restore passes some flags again, drops
+  a short list, and fails the pane for any other. `layout::pass_again` reads the flags, for the
+  save and again for the restore, and `layout::flag_rule` has each flag in one group. A word
+  that starts with `-` and is longer than one character is a flag (`layout::is_flag`). A bare
+  `--` ends the flags. A `--flag=value` is one word with one value.
   - **Passed again**, in `args`, as typed and in order: the flags Claude Code lists under
     "Flags to pass again when you resume" (<https://code.claude.com/docs/en/sessions.md>).
     `--mcp-config`, `--add-dir`, `--allowedTools`, `--allowed-tools`, `--disallowedTools` and
@@ -4453,7 +4453,8 @@ on top.
     whether it needs one (<https://code.claude.com/docs/en/cli-reference.md>). `--print`, `-p`,
     `--continue`, `-c`, `--fork-session` and `--teleport`, with no value. Claude Code restores
     the model and the permission mode itself, so a launch value would undo a `/model` or
-    Shift+Tab change. The mode has two exceptions ("Known limits of the flags" below).
+    Shift+Tab change. Two of the cases where it does not restore the mode could give the session
+    more access ("Known limits of the flags" below).
   - **Dropped with a note**, the flag's own name, once each: `--effort`, `--autocompact`,
     `--debug-file` and `--teammate-mode`, each with one value. `--debug`, whose value comes
     only as `--debug=x`. `--verbose`, `--ide` and `--ax-screen-reader`, with no value.
@@ -4517,27 +4518,28 @@ on top.
     passed again or dropped. `<flag> has an empty value`, for a path or a model that is passed
     again. Nobody has verified how Claude Code reads these.
   - `its flags could not be read`, as above.
-- **Prompt text that a save can still hold.** A prompt after the values of a tool flag but
-  `--tools` is kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
-  `Fix(the login bug)`. After the values of `--add-dir` or `--mcp-config` it is kept when it
-  is the absolute path of a folder or a file that is there. The first value of a path flag and
-  the value of `--fallback-model` count as values whatever they say, and are saved, in `args`
-  or in the reason. Only inline JSON is not: a value of `--settings` or `--mcp-config` that
-  starts with `{`, after any spaces. A prompt with no spaces can read as a flag's name, such
-  as `--fix-the-login-bug` or `-fix`, and is then shown in the reason. What comes after a flag
-  that is not listed is never read, so its value is not saved, whatever it says.
+- **Prompt text that a save can still hold.** A prompt after the values of a tool flag other
+  than `--tools` is kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
+  `Fix(the login bug)`. After the values of `--add-dir` or `--mcp-config` it is kept when it is
+  the absolute path of a folder or a file that is there. The first value of a path flag and the
+  value of `--fallback-model` count as values whatever they say, and are saved, in `args` or in
+  the reason. Only inline JSON is not: a value of `--settings` or `--mcp-config` that starts
+  with `{`, after any spaces. A prompt with no spaces can read as a flag's name, such as
+  `--fix-the-login-bug` or `-fix`, and is then shown in the reason. What comes after a flag that
+  is not listed is never read, so its value is not saved, whatever it says.
 - **What a save cannot tell.** A Claude Code that replaced its argv with a title, with no NULs
   after it, is saved as one started with no flags. A live one keeps its flags there (checked
   2026-11-30, #1691). The session id and the argv are read one after the other. If a new
   Claude Code starts in between, its flags are saved with the old session's id, so a restore
   could give that session flags that are not its own.
 - **Known limits of the flags.** None of these was tested with real Claude Code.
-  - A restore never passes `--permission-mode`, and the docs name two cases where a resume
-    does not restore the mode (<https://code.claude.com/docs/en/sessions.md>, "Permission mode
-    on resume"). Claude Code could then resume with more access than the live session had. One
-    is a pane in Manual mode when the user's settings set a `defaultMode`: the session resumes
-    in that mode. The other is plan mode when `ExitPlanMode` is denied, as by
-    `--disallowedTools ExitPlanMode`: the session starts in the mode a new one would.
+  - A restore never passes `--permission-mode`. Of the cases where a resume does not restore the
+    mode (<https://code.claude.com/docs/en/sessions.md>, "Permission mode on resume"), two could
+    give the session more access than the live one had. One is a pane in Manual mode when the
+    user's settings set a `defaultMode`: the session resumes in that mode. The other is plan
+    mode when a deny rule removes `ExitPlanMode`, as `--disallowedTools ExitPlanMode` does, or
+    when `permissions.denyInsteadOfPrompting` is on: the session starts in the mode a new one
+    would.
   - A relative path inside a tool rule, such as `Edit(./x/**)`, is passed again as written.
     Claude Code reads such a path from a folder
     (<https://code.claude.com/docs/en/permissions.md>), and it may be another folder than the
