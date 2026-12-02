@@ -19,8 +19,8 @@ endpoint.
 Claude Code sends `rate_limits` only on some plans. The status line page, under "Fields that may
 be absent", says it "appears only for claude.ai Pro, Max, and Ultra subscribers, or behind a
 Claude apps gateway that sets a spend limit for you", and only after the first API response.
-Each window may be absent on its own. Team and Enterprise seats do have "a per-seat allowance
-that resets on a rolling five-hour window and a weekly window"
+Each window may be absent on its own. Team and seat-based Enterprise seats have "a per-seat
+allowance that resets on a rolling five-hour window and a weekly window"
 (https://code.claude.com/docs/en/costs, "Claude for Teams and Enterprise"), and no one has
 measured whether a Team seat's status line carries them. A usage-based Enterprise plan has "no
 per-seat usage limits" (https://support.claude.com/en/articles/11845131). A missing window is
