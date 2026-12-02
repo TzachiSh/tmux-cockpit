@@ -441,7 +441,7 @@ session)
     # SessionEnd's `off` drops it. "=" + the value, so an empty dir is a record too: a format
     # reads an unset option and an empty one alike.
     if [ "$rec" = 0 ]; then
-        arg="=$was"; case "$arg" in *\;) arg="${arg%;}\\;" ;; esac
+        arg=$(cockpit_key_arg "=$was")
         tmux set-option -p -t "$pane" @cockpit_dir_before "$arg" 2>/dev/null
     fi
     # Past the record test: $cur is from a whole read.
@@ -456,7 +456,7 @@ session)
     # that holds until it cds or the session ends (#323). tmux takes an argument's trailing `;`
     # for a separator; `\;` is a literal one.
     if [ -n "$dir" ] && { [ "$dir" != "$seen" ] || [ -n "$new" ]; }; then
-        arg=$dir; case "$arg" in *\;) arg="${arg%;}\\;" ;; esac
+        arg=$(cockpit_key_arg "$dir")
         tmux set-option -p -t "$pane" @cockpit_dir "$arg" 2>/dev/null
         tmux set-option -p -t "$pane" @cockpit_cwd "$arg" 2>/dev/null
     fi
@@ -690,7 +690,7 @@ if [ -n "$ended" ]; then
         before=$(tmux show-option -pqv -t "$pane" @cockpit_dir_before 2>/dev/null)
         case "$before" in
             =)  unmark+=(set-option -pqu -t "$pane" @cockpit_dir ';') ;;
-            =*) arg=${before#=}; case "$arg" in *\;) arg="${arg%;}\\;" ;; esac
+            =*) arg=$(cockpit_key_arg "${before#=}")
                 unmark+=(set-option -pq -t "$pane" @cockpit_dir "$arg" ';') ;;
             *)  unmark+=(if-shell -F -t "$pane" '#{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0}'
                     "set-option -pu -t $pane @cockpit_dir" ';') ;;

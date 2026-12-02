@@ -5,7 +5,9 @@
 # display-message text, a run-shell command and a -T title, and #(cmd) runs
 # cmd. Every name, path, branch or error line that reaches one of those goes
 # through here: ## is a literal #. A run of # before a [ goes as it is: tmux
-# keeps #[ and ##[ verbatim, and doubling them would add a #.
+# keeps #[ and ##[ verbatim, and doubling them would add a #. Then a trailing ;
+# goes as \; through cockpit_key_arg: a folder or a name that ends in ; would end
+# its tmux command there (#1795).
 fesc() {
   local s=$1 out='' run='' c
   while [ -n "$s" ]; do
@@ -14,7 +16,7 @@ fesc() {
     if [ "$c" = '[' ]; then out+=$run; else out+=${run//#/##}; fi
     out+=$c; run=''
   done
-  printf '%s' "$out${run//#/##}"
+  cockpit_key_arg "$out${run//#/##}"
 }
 
 # Why tmux could not enter a folder (#1796): "is gone" (missing, or not a folder, after links
@@ -84,7 +86,7 @@ cockpit_key_note() { printf 'cockpit: %s' "$1"; }    # <name>
 # A key, or any value, as one argument on a tmux command line. tmux cuts an argument that
 # ends in ; there: a lone ; ends the command, and M-; or C-; loses its ;. A \ before that ;
 # keeps it (#1152). One call per parse the argument passes through: a key inside a bound
-# command takes two.
+# command takes two. fesc ends with it, as a folder or a name is cut the same way (#1795).
 cockpit_key_arg() {           # <key>
   [ $# -eq 1 ] || { echo "cockpit_key_arg: one key, got $#" >&2; return 2; }
   case $1 in *';') printf '%s\\;' "${1%;}" ;; *) printf '%s' "$1" ;; esac

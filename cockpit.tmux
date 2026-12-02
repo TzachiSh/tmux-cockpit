@@ -433,9 +433,10 @@ tmux bind-key -T cockpit y run-shell -b -E "#{@cockpit_tui_cmd} accounts menu \
 [ -z "$ak" ] || ckey start "$ak" switch-client -T cockpit '\;' send-keys -K y || ak=""
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
-# also answers the scripts' hook ABI, one `hook --abi` (#1620).
-tv=$(tui_check)
-case $? in
+# also answers the scripts' hook ABI, one `hook --abi` (#1620). tui_rc keeps the answer for what
+# the load runs on the board on its own, the bumps below (#1899).
+tv=$(tui_check); tui_rc=$?
+case $tui_rc in
     0) hook_abi_ok || lhint "tmux-cockpit: $TUI_STALE_MSG" ;;
     1) lhint "tmux-cockpit: cockpit-tui is missing; run $DIR/install.sh" ;;
     2) lhint "tmux-cockpit: cockpit-tui $tv is older than $TUI_MIN; run $DIR/install.sh" ;;
@@ -617,7 +618,7 @@ fi
 # while the server is still empty must not become the newest one. A load makes it at once when
 # `layout pinned` says there is no save from before the start, or when a client is on a session
 # already, as when the plugin is added to, or reloaded into, a running server. A binary that
-# cannot say (missing, stale, without the verb, or refused) leaves it to a later load: the
+# cannot say (missing, stale, or refused) leaves it to a later load: the
 # saves cannot run with it either, and once it is fixed, a load with no client on a session
 # offers the save again.
 if [ -n "$lh_none" ] || [ -n "$lh_clients" ]; then
@@ -640,16 +641,16 @@ fi
 # inline: the delayed run-shell's command is expanded as the bump runs, which puts in the seq it
 # set, and ## keeps the rest for after the second. -b, so no client's command waits on it. The
 # last run-shell alone expands @cockpit_tui_cmd, the binary's path shq'd, as the accounts menu's
-# row does. A binary without --auto exit would print its usage and exit 2 in a client on every
-# exit, so then the load unsets both options, and the hooks' `run-shell -C ''` runs nothing. A
-# binary with --auto exit has --auto event too.
+# row does. A board that is missing or older than TUI_MIN gets no bumps (#1899): the load unsets
+# both options, and the hooks' `run-shell -C ''` runs nothing, where an old one would print its
+# usage and exit 2 in a client on every exit.
 ls_bump() {                   # <trigger> -> the bump whose save is `layout save --auto <trigger>`
     local i="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
 'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto $1\\\"'"
     printf '%s' "set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
 run-shell -b -d 1 -C \"$i\""
 }
-if tui_usage_has layout '--auto exit'; then
+if [ "$tui_rc" = 0 ]; then
     tmux set-option -g @cockpit_layout_bump "$(ls_bump event)"
     tmux set-option -g @cockpit_layout_bump_exit "$(ls_bump exit)"
 else
