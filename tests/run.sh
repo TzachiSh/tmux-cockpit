@@ -25017,12 +25017,19 @@ is "#1796: o splits with the line resume command <id> <start folder> printed, as
 # #1796: o on a server started from a folder that was removed first. tmux 3.8 then starts every
 # later pane in that removed folder, whatever -c says, so claude starts in its start folder only
 # because the line o runs enters it. The server above runs in a folder that is there, so this
-# row starts its own and swaps it in. The server's folder is read too: the row holds only on a
-# server that does run in the removed one.
+# row starts its own and swaps it in. tmux master since a8523db8 ("Change to the new working
+# directory even if getcwd fails", GitHub issue 5658), which 3.8 lacks, enters each new pane's
+# folder itself and then goes to /, so its server runs in / from its first pane on. The case
+# can't be made there: the row runs only when the server runs in the removed folder.
 RSG="cockpit-rsg-$$"; SOCKS="$SOCKS $RSG"; rsp=$(cd "$RSD" && pwd -P)
 ( mkdir "$RSD/srv" && cd "$RSD/srv" && rmdir "$RSD/srv" &&
     "$TMUX_REAL" -L "$RSG" -f /dev/null new-session -d -s t -x 120 -y 40 'exec sleep 3600' ) \
     >/dev/null 2>&1
+rsc=$(readlink "/proc/$("$TMUX_REAL" -L "$RSG" display -p '#{pid}' 2>/dev/null)/cwd" 2>/dev/null)
+if [ "$rsc" != "$rsp/srv (deleted)" ]; then
+    rsk="#1796: this tmux runs its server in [$rsc], not in the removed folder it was started from,"
+    skip_ "$rsk so the case can't be made on it: no row for o on such a server"
+else
 rs_main="$RS $RSHOME"; RS=$RSG
 RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
@@ -25033,8 +25040,10 @@ is "#1796: on a server whose own folder was removed, o's claude starts in its st
     "$(readlink "/proc/$("$TMUX_REAL" -L "$RS" display -p '#{pid}')/cwd")|$(cat "$RSD/ran" \
         2>/dev/null)|$("$TMUX_REAL" -L "$RS" display -p -t "${RN:-none}" '#{pane_current_path}' \
         2>/dev/null)"
-"$TMUX_REAL" -L "$RS" kill-server >/dev/null 2>&1
-RS=${rs_main% *} RSHOME=${rs_main#* }; unset rs_main rsp RN
+RS=${rs_main% *} RSHOME=${rs_main#* }; unset rs_main RN
+fi
+"$TMUX_REAL" -L "$RSG" kill-server >/dev/null 2>&1
+unset rsp rsc rsk
 is "no format job ran in the whole block" "absent" \
     "$([ -e "$RSD/pwned" ] && echo present || echo absent)"
 # A default shell that forks the last command of a -c string (#895): dash, /bin/sh on Debian
