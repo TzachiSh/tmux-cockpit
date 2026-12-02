@@ -5740,6 +5740,16 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
     out=$(TM_SERVER=1 CT_VER=0.8.1 tmo '' | tr -d '\r')
     is "a cockpit-tui below TUI_MIN: plain tm refuses the sessions picker with the stale line" \
        "✕ $tm_stale|" "$out|$(cat "$TMR/log")"
+    # A board that does not run is refused too, with the line that names the fix: an executable
+    # whose --version prints nothing, as a build for another machine (#1899).
+    printf '#!/bin/sh\nexit 126\n' > "$TMR/norun"; chmod +x "$TMR/norun"
+    : > "$TMR/log"
+    out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" TM_SERVER=1 \
+        COCKPIT_TUI_BIN="$TMR/norun" TM_LOG="$TMR/log" SHELL=/bin/sh \
+        script -qec "$DIR/scripts/tm" /dev/null </dev/null 2>&1 | tr -d '\r')
+    is "a cockpit-tui that does not run: plain tm refuses the sessions picker, naming make tui" \
+       "cockpit: the sessions picker needs cockpit-tui · run make tui, or scripts/tui-fetch|" \
+       "$out|$(cat "$TMR/log")"
     # The real binary's offer, with no server running (#1691 task 6): every save is then from
     # before the start, and the newest, an exit save with fewer panes than the save before it,
     # as a closing session leaves, is passed over to that full save.
@@ -8520,8 +8530,8 @@ echo "== agent-poll: the default poller saves the layout every @cockpit_layout_i
 # tick runs `layout save --auto timer` with this tree's binary when @cockpit_layout_last's time
 # is at least @cockpit_layout_interval minutes old (15 when unset), or there is no record, and
 # the binary records what came of it. A record `layout last` refuses is no save, and no tick
-# writes over it. A dir poller never saves, nor does one whose binary's layout usage lacks
-# --auto timer. A window is added before each row, so a save that ran would write a new file.
+# writes over it. A dir poller never saves, nor does one whose board is older than TUI_MIN.
+# A window is added before each row, so a save that ran would write a new file.
 # The saves go to the block's own XDG_STATE_HOME, under the block's own HOME.
 if need_tmux "agent-poll layout timer" || [ ! -d /proc/self ]; then :; else
 LTD=$(mktmpd); LTS="cockpit-lt-$$"; SOCKS="$SOCKS $LTS"; mkdir -p "$LTD/w" "$LTD/h" "$LTD/cfg"
@@ -25359,7 +25369,7 @@ qbv=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
 { printf '#!/bin/sh\ncase "$1" in\n'
   printf '    --version) echo "cockpit-tui %s"; exit 0 ;;\n' "${qbv% *}"
   printf '    hook) echo %s; exit 0 ;;\n' "${qbv#* }"
-  printf '    layout) echo "usage: cockpit-tui layout restore <save>" >&2; exit 2 ;;\n'
+  printf '    layout) exit 0 ;;\n'
   printf '    workdir) exit 1 ;;\nesac\n'
   printf 'printf "%%s|%%s|%%s" "${COCKPIT_ACTION:+action}" "${COCKPIT_GLYPHS-}"'
   printf ' "${CLAUDECODE-unset}" > %s."$1"\n' "$(tq "$QBD/ran")"

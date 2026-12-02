@@ -52,9 +52,9 @@ width.
 
 A client under 14 lines high has no room for a popup and its border, so `prefix + s` opens `tm` in a window of the client's session instead; the window closes when `tm` is done. Under 13 lines even that is too short and the screen asks for a larger terminal.
 
-Without a terminal, or without `cockpit-tui` (see `make tui`), `tm` lists the
-sessions and reads a name. A `cockpit-tui` older than `TUI_MIN` is refused instead,
-with the line that names `make tui` and `scripts/tui-fetch` (#1899).
+Without a terminal, `tm` lists the sessions and reads a name. At a terminal the
+picker needs `cockpit-tui`: without one that runs, or with one older than `TUI_MIN`,
+`tm` refuses with a line that names `make tui` and `scripts/tui-fetch` (#1899).
 
 ## Layout saves
 
