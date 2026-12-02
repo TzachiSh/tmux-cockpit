@@ -93,6 +93,19 @@ row() {                       # row <ok|skip|warn|fail> <what> <found> [fix]
     printf '[%s] %-14s %-24s %s\n' "$m" "$2" "$3" "${4:-}"
 }
 
+# The #1899 gate for a row that asks the board a verb, once the cockpit-tui row has set tui_rc:
+# 0 when the row may ask it. A board missing or older than TUI_MIN runs no verb: the row skips
+# and says why. One on another hook ABI still runs it. A caller writes
+# `if ! tui_gate <row>; then :` and goes on with its own elif.
+tui_gate() {                  # tui_gate <row>
+    case $tui_rc in
+        0) return 0 ;;
+        1) row skip "$1" 'no cockpit-tui' ;;
+        *) row skip "$1" "cockpit-tui older than $TUI_MIN" 'install.sh updates it' ;;
+    esac
+    return 1
+}
+
 # The cockpit-events mod (docs/mod.md), for --hooks and --check alike. mod_names sets mf, the
 # checkout's marketplace file, and from it mk, the marketplace, and pl, the plugin; 1 when it
 # cannot read them.
@@ -402,16 +415,14 @@ set*\ @catppuccin_window_current_text\ *)
     # (lib/hook.sh's scrub_state, #1622), taken in a subshell so the rest of the check keeps its
     # own. The check sees only the scrub this shell sets. Exit 1 is the store's refusal or a read
     # error, with its line; 2, a board without the verb (0.8.3) that make tui replaces. Any other
-    # exit or level is a fail row that quotes the line. A board the cockpit-tui row failed runs
-    # no verb (#1899).
+    # exit or level is a fail row that quotes the line. A board missing or older than TUI_MIN
+    # runs no verb (tui_gate, #1899). One on another hook ABI still runs it.
     rfix="the check sees CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which moves the hooks' dir to"
     rfix="$rfix the tmux server's XDG_STATE_HOME, only when this shell sets it"
     rwarn="their newest Stop's background_tasks did not parse, so stopped agents can read"
     rwarn="$rwarn end-unknown; report it with claude --version: tmux-cockpit issue"
     rbug='report it: tmux-cockpit issue'
-    if [ "$tui_rc" = 1 ]; then row skip reconcile 'no cockpit-tui'
-    elif [ "$tui_rc" != 0 ]; then
-        row skip reconcile "cockpit-tui older than $TUI_MIN" 'install.sh updates it'
+    if ! tui_gate reconcile; then :
     elif ! rst=$(scrub_state && printf '%s' "${XDG_STATE_HOME-}"); then
         row skip reconcile 'no session logs' \
             "read nothing: the scrub is on and no tmux server answered; $rfix"
@@ -429,7 +440,6 @@ set*\ @catppuccin_window_current_text\ *)
             *) row fail reconcile "cockpit-tui subs reconcile exited $rrc: $rone" "$rbug" ;;
         esac
     fi
-
 
     if [ -z "${TMUX:-}" ]; then row skip truecolor 'run inside tmux to check'
     else
@@ -471,9 +481,7 @@ set*\ @catppuccin_window_current_text\ *)
     # @cockpit_bg_poll off, or @cockpit_layout_interval off, only the event and exit saves run,
     # and the row says so. An interval lib/tui.sh's layout_every refuses runs no timed save, and
     # the row warns with its words.
-    if [ "$tui_rc" = 1 ]; then row skip layout-save 'no cockpit-tui'
-    elif [ "$tui_rc" != 0 ]; then
-        row skip layout-save "cockpit-tui older than $TUI_MIN" 'install.sh updates it'
+    if ! tui_gate layout-save; then :
     elif ! lsave=$("$COCKPIT_TUI_BIN" layout last 2>&1); then
         case $lsave in
             *': no tmux server running') row skip layout-save 'no tmux server' ;;
