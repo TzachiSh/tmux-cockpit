@@ -1455,3 +1455,52 @@ fn reconcile_takes_each_logs_newest_bail() {
     };
     assert_eq!(reconcile(&subs), Ok(want));
 }
+
+/// #1946: a log or a `.live` the doctor cannot read is the `Err`, naming the file, never a
+/// session read with no bail or no set. The control: the same files, readable, are read.
+#[test]
+fn reconcile_gives_the_error_for_a_file_it_cannot_read() {
+    if cockpit_tui::store::euid() == 0 {
+        return; // root reads a mode 000 file
+    }
+    let (_f, subs) = private_subs("rec-unreadable");
+    let (log, live) = (subs.join("s1.log"), subs.join("s1.live"));
+    std::fs::write(&log, "5\tbail\tnested\n").unwrap();
+    std::fs::write(&live, "6\ta1\n").unwrap();
+    let mode = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    let says = |p: &Path| format!("cannot read {}: ", cockpit_tui::store::shown(p));
+    mode(&log, 0o000);
+    let got = reconcile(&subs);
+    assert!(got.as_ref().is_err_and(|e| e.starts_with(&says(&log))), "the log: {got:?}");
+    mode(&log, 0o600);
+    mode(&live, 0o000);
+    let got = reconcile(&subs);
+    assert!(got.as_ref().is_err_and(|e| e.starts_with(&says(&live))), "the .live: {got:?}");
+    mode(&live, 0o600);
+    assert_eq!(reconcile(&subs).map(|r| (r.sessions, r.bailed)), Ok((1, 0)), "both readable");
+}
+
+/// #1946: a `.live` is read as the board reads it, so an epoch with no ids field is no set, and
+/// an older bail counts. The control: a set at that epoch is newer than the bail.
+#[test]
+fn reconcile_reads_a_live_with_no_ids_as_no_set() {
+    let (_f, subs) = private_subs("rec-live-no-ids");
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    std::fs::write(subs.join("s1.live"), "6\n").unwrap();
+    assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(1), "no ids field");
+    std::fs::write(subs.join("s1.live"), "6\ta1\n").unwrap();
+    assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(0), "a set");
+}
+
+/// #1946: a log is read as the board reads it, its last 64 KB: a bail before them is not read.
+/// The control: the same bail after them is.
+#[test]
+fn reconcile_reads_a_logs_last_64_kb() {
+    let (_f, subs) = private_subs("rec-log-tail");
+    let pad = "2\tstart\ta1\n".repeat(64 * 1024 / 11 + 1);
+    let bail = "5\tbail\tnested\n";
+    std::fs::write(subs.join("s1.log"), format!("{bail}{pad}")).unwrap();
+    assert_eq!(reconcile(&subs).map(|r| (r.sessions, r.bailed)), Ok((1, 0)), "before");
+    std::fs::write(subs.join("s1.log"), format!("{pad}{bail}")).unwrap();
+    assert_eq!(reconcile(&subs).map(|r| (r.sessions, r.bailed)), Ok((1, 1)), "after");
+}

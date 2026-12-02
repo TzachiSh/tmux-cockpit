@@ -6776,6 +6776,7 @@ unset -f dc_abi
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP")
 is "a missing cockpit-tui: layout-save skips, and says so" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no cockpit-tui *$')"
+dcrec=$(printf '%s\n' "$dcout" | grep -cE '\] reconcile +no cockpit-tui *$')
 printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && { echo "cockpit-tui 0.8.1"; exit 0; }' \
     "[ \"\$*\" = 'layout last' ] && { echo '5m ago (manual): saved x.json'; exit 0; }" \
     "printf 'usage: cockpit-tui layout last\\n' >&2; exit 2" > "$DC/oldtui"
@@ -6785,7 +6786,11 @@ dcout=$(COCKPIT_TUI_BIN="$DC/oldtui" dc "$DCP")
 is "a cockpit-tui below TUI_MIN, with layout last: layout-save skips, and runs no verb" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
       grep -cE "\] layout-save +cockpit-tui older than $dc_min +install.sh updates it\$")"
-unset dc_min
+# The reconcile row takes the same gate, tui_gate (#1946): it skips with the same words.
+is "and reconcile skips the same way for both, and runs no verb (#1946)" "1|1" \
+   "$dcrec|$(printf '%s\n' "$dcout" |
+      grep -cE "\] reconcile +cockpit-tui older than $dc_min +install.sh updates it\$")"
+unset dc_min dcrec
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
