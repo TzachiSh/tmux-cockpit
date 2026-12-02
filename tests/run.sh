@@ -33189,9 +33189,9 @@ case "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null)" in
            "run-shell --title, display-popup -T '... #{@cockpit_branch_title} '" \
            "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null | cut -c1-300)" ;;
 esac
-# #1887: the titles' folder name goes through plain_name, as the browser's border does, so a
-# bidi override or a line separator in it cannot reorder or break the title. cockpit-tui's
-# answer names the folder, so its bytes reach the script as they are.
+# #1887: folder_title names the folder in each popup title: its last part, a trailing / dropped,
+# through plain_name, so a bidi override or a line separator cannot reorder or break the title.
+# cockpit-tui's answer names the folder, so its bytes reach the script as they are.
 WRU="$WR/w$(printf '\342\200\256')x$(printf '\342\200\250')y"; WRZ="$WR/$(printf '\342\200\256')"
 mkdir -p "$WRU" "$WRZ"; : > "$WRU/x.txt"; : > "$WRU/y.txt"
 WRV=$("$TMUX_REAL" -L "$WRS" new-window -d -P -F '#{pane_id}' -t t: -c "$WRA" 'exec sleep 300')
@@ -33205,10 +33205,16 @@ is "#1887: the files popup's -T drops a bidi override and a line separator from 
 wr_run tmux-open-path "$WRV"
 is "#1887: the click picker's -T drops them from the folder's name too" \
    " open path · wxy " "$(wr_rec title)"
+wr_run tmux-branch --title "$WRV"
+is "#1887: prefix b's branch title drops them from the folder's name too" "wxy" "$(wr_bt "$WRV")"
 printf '%s\n' "$WRZ" > "$WR/wd.$WRV"
 wr_run tmux-open-path --folder "$WRV"
 is "#1887: a folder named only by dropped characters shows an empty name in the title, not /" \
    " files ·  " "$(wr_rec title)"
+printf '%s\n' "$WRB/" > "$WR/wd.$WRV"
+wr_run tmux-open-path --folder "$WRV"
+is "#1887: a folder path that ends in / names its last part in the title, not /" \
+   " files · work b " "$(wr_rec title)"
 # #1795: the click picker's -T goes through fesc whole. A declared folder whose last part holds
 # #( shows as written and runs nothing, and one that ends in ; keeps it with no \ before it: only
 # the end of an argument takes one. Last in the block, as a #() that ran would leave wr-canary.
