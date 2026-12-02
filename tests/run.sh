@@ -21735,6 +21735,9 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 # sh parsed as a command would show. The claude is a stub by full path, through COCKPIT_CLAUDE,
 # and writes the dir and the folder it got. Its `auth status` prints the JSON the docs give for a
 # folder that is not logged in, authMethod none, and exits 1, as no login ran (#1815, #1862).
+# The server's global environment gives each login variable that outranks a folder's login a fake
+# value, and the stub lists which of them, and AKOUT, it got: AKOUT alone, as the start removes the
+# rest (#1958).
 if need_tmux "prefix y accounts menu"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
@@ -21744,6 +21747,7 @@ mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/emp
 : > "$akh/.claude-2/.credentials.json"; : > "$akh/.claude-3/.credentials.json"
 printf '%s\n' '#!/bin/sh' \
     '[ "$*" != "auth status" ] || { echo "{\"authMethod\":\"none\"}"; exit 1; }' \
+    'env | sed -nE "s/^(AKOUT|$AKVARS)=.*/\1/p" | LC_ALL=C sort | paste -sd" " > "$AKOUT.env"' \
     'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
 chmod +x "$akd/zzclaude"
 # 3's 5h window is full and resets in an hour: closed.
@@ -21753,6 +21757,12 @@ fresh_server -L "$AK" -f /dev/null -- -d -s t -x 120 -y 30 -c "$akd/a b'c"
 "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_CLAUDE "$akd/zzclaude" \; \
     set-environment -g AKOUT "$akd/out" \; set-environment -g XDG_STATE_HOME "$akd/state" \; \
     set-environment -g HOME "$akh" >/dev/null 2>&1
+AKVARS='ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_BEDROCK'
+AKVARS="$AKVARS|CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY|ANTHROPIC_PROFILE"
+"$TMUX_REAL" -L "$AK" set-environment -g AKVARS "$AKVARS" >/dev/null 2>&1
+for akv in ${AKVARS//|/ }; do
+    "$TMUX_REAL" -L "$AK" set-environment -g "$akv" not-a-token >/dev/null 2>&1
+done
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 if loaded_on "$AK" "prefix y opens a menu of the accounts, each with its folder and its line (#1814)"; then
     # run-shell's `'<command>' returned 1` is one line holding the board's path, about 153
@@ -21781,6 +21791,8 @@ if loaded_on "$AK" "prefix y opens a menu of the accounts, each with its folder 
     until_file "$akd/out" '?*'
     is "the row picked runs claude with its account's dir, in the pane's folder (#1724)" \
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
+    is "the claude a row starts gets no login variable from tmux's environment (#1958)" \
+        "AKOUT" "$(cat "$akd/out.env" 2>&1)"
     # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts added` removes the folder, whose mark the window hands it, says so and
