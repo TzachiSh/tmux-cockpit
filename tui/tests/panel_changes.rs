@@ -1070,27 +1070,36 @@ fn a_detached_head_skips_ci_with_one_note() {
 
 // ---- #1712: the store is a private folder, made or refused ----
 
-/// #1712: mark_seen holds its folder to `store::own_leaf`: one it finds open to others, or a
-/// link, is refused with why and what to do, not tightened, and nothing is written.
+/// What a refused seen folder's line ends in (#1712).
+const SEEN_FIX: &str = "chmod 700 it if it is your own folder, else remove it";
+
+/// #1712: mark_seen holds its folder to `store::own_leaf`. One it finds open to others is
+/// refused with why and what to do, not tightened, and nothing is written in it.
 #[test]
-fn mark_seen_refuses_a_store_that_is_a_link_or_open_to_others() {
+fn mark_seen_refuses_a_store_open_to_others() {
     let r = Rig::new("loose");
     let (key, head) = ("0123456789abcdef", "ab".repeat(20));
-    let fix = "chmod 700 it if it is your own folder, else remove it";
     std::fs::create_dir_all(r.store()).unwrap();
     std::fs::set_permissions(r.store(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let got = mark_seen(&r.store(), key, &head, T0).map_err(|e| e.to_string());
-    let why = format!("{} is not a private folder: it has mode 755: {fix}", r.store().display());
+    let why = format!("{} is not a private folder: it has mode 755: {SEEN_FIX}", r.store().display());
     assert_eq!(got, Err(why));
     let mode = std::fs::metadata(r.store()).unwrap().permissions().mode() & 0o777;
     let left = std::fs::read_dir(r.store()).unwrap().count();
     assert_eq!((mode, left), (0o755, 0), "not tightened, and nothing written");
-    std::fs::remove_dir(r.store()).unwrap();
+}
+
+/// #1712: a seen folder that is a link is refused with why and what to do, and nothing is
+/// written through it.
+#[test]
+fn mark_seen_refuses_a_store_that_is_a_link() {
+    let r = Rig::new("linked");
+    let (key, head) = ("0123456789abcdef", "ab".repeat(20));
     let real = r.store().with_file_name("real");
-    std::fs::create_dir(&real).unwrap();
+    std::fs::create_dir_all(&real).unwrap();
     std::os::unix::fs::symlink(&real, r.store()).unwrap();
     let got = mark_seen(&r.store(), key, &head, T0).map_err(|e| e.to_string());
-    let why = format!("{} is not a private folder: it is a symbolic link: {fix}", r.store().display());
+    let why = format!("{} is not a private folder: it is a symbolic link: {SEEN_FIX}", r.store().display());
     assert_eq!(got, Err(why));
     assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0, "nothing is written through the link");
 }
