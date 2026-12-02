@@ -25014,15 +25014,6 @@ RS_STUB="$RSD/stub3" rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran"
 is "#1796: o splits with the line resume command <id> <start folder> printed, as it is" \
     "[$SID][$RSD/start]|$(cat "$RSD/rcline" 2>/dev/null)|[$RSD/start][--resume][$SID]" \
     "$(cat "$RSD/rcargs" 2>/dev/null)|$(cat "$RSD/split" 2>/dev/null)|$(cat "$RSD/ran" 2>/dev/null)"
-# #1796: a start folder that is not absolute, which only an option set by hand holds, is refused
-# before folder_fault reads it from the board's own folder. "." is there, whatever that folder.
-R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir .
-is "#1796: a pane whose start folder is not absolute is not resumed, and the note says so" \
-    "✕ cockpit: not resumed: lbl${R#%}'s start folder is not an absolute path" \
-    "$(rs_run "resume $R" "$SID")"
-is "#1796: and with its start folder not absolute nothing is split, nothing ran" "1 " \
-    "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
-"$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
 # #1796: o on a server started from a folder that was removed first. tmux 3.8 then starts every
 # later pane in that removed folder, whatever -c says, so claude starts in its start folder only
 # because the line o runs enters it. The server above runs in a folder that is there, so this

@@ -188,9 +188,8 @@ while :; do
         # #301: `claude --resume <id>` in a new pane beside an ended agent, in its
         # pane's @cockpit_resume_dir: the folder its session started in, which the
         # session hook saves with a new id (#1691).
-        # A pane with none, with one that is not absolute, or with one tmux could not enter
-        # (folder_fault, #1796), is refused with a note and no pane: never resumed in another
-        # folder.
+        # A pane with none, or with one tmux could not enter (folder_fault, #1796), is refused
+        # with a note and no pane: never resumed in another folder.
         # $f.expect is the session id the row showed; the pane must hold it
         # still, and it must be a session id (lib/fmt.sh), as it goes on a command line.
         resume)
@@ -224,12 +223,6 @@ while :; do
                     "$(label_ask "$live")" > "$note"
             elif [ -z "$dir" ]; then
                 printf '✕ cockpit: not resumed: %s has no folder its session started in\n' \
-                    "$(label_ask "$target")" > "$note"
-            # The hook writes only an absolute folder (scripts/agent-state), so a relative one
-            # was set by hand. folder_fault would read it from the board's own folder, and
-            # `resume command` refuses it (#1796).
-            elif [ "${dir#/}" = "$dir" ]; then
-                printf "✕ cockpit: not resumed: %s's start folder is not an absolute path\n" \
                     "$(label_ask "$target")" > "$note"
             elif fault=$(folder_fault "$dir"); then
                 printf "✕ cockpit: not resumed: %s's start folder %s\n" \

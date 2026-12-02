@@ -2605,8 +2605,7 @@ note.
   refuses with a `✕` note a pane that is gone, an id that is not
   a lowercase UUID, an id the pane no longer holds, a pane with no
   `@cockpit_resume_dir` (`✕ cockpit: not resumed: <label> has no folder its session
-  started in`), a start folder that is not absolute, or one that is gone or can't be
-  entered (#1796); and a
+  started in`), or a start folder that is gone or can't be entered (#1796); and a
   second copy, `✕ cockpit: <first 8 of the id> is already running in <label>`, when
   any pane, the target included, holds the id and runs an agent (its command
   in `@cockpit_agents_glob`, or version-shaped), with or without `@panestate`
@@ -4875,11 +4874,9 @@ The split starts in the target's `@cockpit_resume_dir`, the folder its session s
 ([Session identity](states-and-hooks.md#session-identity)).
 The pane's cwd and `@cockpit_dir` are not read for it. A pane with no
 `@cockpit_resume_dir` is refused: `✕ cockpit: not resumed: <label> has no folder its session
-started in`. One whose folder is not absolute: `✕ cockpit: not resumed: <label>'s start folder
-is not an absolute path`. The hook writes only an absolute one, so only an option set by hand
-is relative (#1796). One whose folder is gone: `✕ cockpit: not resumed: <label>'s start
-folder is gone`. One whose folder can't be entered (`folder_fault` in `scripts/lib/fmt.sh`,
-#1796): `✕ cockpit: not resumed: <label>'s start folder can't be entered`.
+started in`. One whose folder is gone: `✕ cockpit: not resumed: <label>'s start folder is
+gone`. One whose folder can't be entered (`folder_fault` in `scripts/lib/fmt.sh`, #1796):
+`✕ cockpit: not resumed: <label>'s start folder can't be entered`.
 
 The split runs the line that `command` prints for that folder, so the new pane enters the
 folder itself before claude starts (#1796). That covers what the check can't see: a folder
