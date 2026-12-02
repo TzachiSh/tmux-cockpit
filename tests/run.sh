@@ -4638,6 +4638,16 @@ mkdir "$TCD/own"
     </dev/null >/dev/null 2>&1 )
 is "with no TM_PANE and no pane of its own, the new session starts in tm's folder (#1885)" \
    "$TCD/own" "$("$TMUX_REAL" -L "$TC" display-message -p -t made: '#{session_path}' 2>/dev/null)"
+# #1795: a name and a folder that end in ;. tmux reads an argument that ends in ; as the end of
+# its command, so tm's -s cut new-session there and no session was made.
+mkdir "$TCD/semi;"
+( cd "$TCD/semi;" &&
+    env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" "$DIR/scripts/tm" 'semi;' \
+    </dev/null >/dev/null 2>&1 )
+is "#1795: tm makes the session semi; and starts it in the folder semi;" "semi;|$TCD/semi;" \
+   "$("$TMUX_REAL" -L "$TC" list-sessions -F '#{session_name}|#{session_path}' 2>/dev/null |
+      grep -F 'semi;|')"
+"$TMUX_REAL" -L "$TC" kill-session -t '=semi\;' >/dev/null 2>&1
 # On tmux master the popup is the session's active pane, so the session's active
 # pane is no longer the one prefix+s was pressed in (#494): the key passes it as
 # TM_PANE. Here a pane in a, with b's window active, stands in for that.
@@ -8639,7 +8649,8 @@ echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (
 # tmux cuts a command-line argument that ends in ;: a lone ; ends the command, and M-; or C-;
 # loses its ; (#1152). A key on ; was never bound nor recorded, and a menu row replaying it
 # cut the menu's bind-key short, so prefix a went with it.
-# cockpit_key_arg: <key>|<its status and what it prints>.
+# cockpit_key_arg: <key>|<its status and what it prints>. The last three are values, as fesc
+# hands it a folder or a name (#1795).
 while IFS='|' read -r semi_k semi_w; do
     is "cockpit_key_arg [$semi_k]: $semi_w" "$semi_w" \
        "$(. "$DIR/scripts/lib/fmt.sh"; semi_o=$(cockpit_key_arg "$semi_k")
@@ -8652,6 +8663,9 @@ C-M-;|0 [C-M-\;]
 a|0 [a]
 |0 []
 \;|0 [\\;]
+x;|0 [x\;]
+x\;|0 [x\\;]
+a;b|0 [a;b]
 KAROWS
 is "cockpit_key_arg twice, for a key inside a bound command: [;] prints [\\;]" '\\;' \
    "$(. "$DIR/scripts/lib/fmt.sh"; cockpit_key_arg "$(cockpit_key_arg ';')")"
@@ -24935,6 +24949,15 @@ rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
 is "a start folder named with #(...) is the directory, not a format" \
     "[$RSD/d#(touch \$RSPWN)][--resume][$SID]" "$(cat "$RSD/ran" 2>/dev/null)"
 
+# #1795: a start folder whose name ends in ;. tmux reads an argument that ends in ; as the end
+# of its command, so the split's -c cut it there and nothing ran. This set writes it as \;.
+mkdir -p "$RSD/s;"
+R=$(rs_agent "$SID")
+"$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/s\\;"
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "#1795: a start folder whose name ends in ; is the directory, its ; kept" \
+    "[$RSD/s;][--resume][$SID]" "$(cat "$RSD/ran" 2>/dev/null)"
+
 # A session id that is no UUID never reaches a command line, whatever the pane
 # holds: the wrapper checks the shape itself, not only the board. One upper-case
 # letter is refused too, by lib/fmt.sh's is_session_id, the hook's rule (#1589).
@@ -26736,6 +26759,12 @@ is "and no window opened" "1" "$(bj_wins)"
 # An older script's [any key] would take the first esc and draw the picker again.
 "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" Escape
 bj_done || { "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" Escape; bj_done; }
+# #1795: a worktree whose folder name ends in ;. tmux reads an argument that ends in ; as the
+# end of its command, so the goto's -c lost its ; and the window started elsewhere.
+BJC="$BJD/wt;"; git -C "$BJR" worktree add -q -b semi1795 "$BJC" >/dev/null 2>&1
+bj_run semi1795; "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" Enter; bj_done
+until_out "$(printf '%q' "$BJC")" bj_win1
+is "#1795: a worktree whose folder ends in ; gets a window that starts there" "$BJC" "$(bj_win1)"
 "$TMUX_REAL" -L "$BJS" kill-server >/dev/null 2>&1
 unset -f bj_run bj_done bj_cap bj_wins bj_active bj_win1
 git -C "$BJR" worktree remove --force "$BJW" >/dev/null 2>&1
@@ -27146,6 +27175,19 @@ is "fesc doubles # before { and (, keeps #[ and a lone # as tmux reads them" \
 fe_lit='x#(touch $FEMK) #{session_name} ##{y} #[fg=red] # end'
 is "and tmux renders the escaped text as written" "$fe_lit" \
     "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(fesc "$fe_lit")")"
+# #1795: then a trailing ; goes as \;, which tmux reads back as ;. <text>|<what fesc prints>.
+while IFS='|' read -r fe_in fe_want; do
+    is "#1795: fesc [$fe_in] prints [$fe_want]" "$fe_want" "$(fesc "$fe_in")"
+done <<'FESEMI'
+#;|##\;
+x;|x\;
+;|\;
+x\;|x\\;
+a;b|a;b
+|
+FESEMI
+is "#1795: and tmux renders a fesc'd text that ends in ; as written" 'x#{y};' \
+    "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(fesc 'x#{y};')")"
 # The escaped one, holding its client the same way (2 s): nothing may land.
 "$TMUX_REAL" -L "$FE" \
     run-shell "printf '%s' '$(fesc 'rs#(touch $FEMK)')'; i=0; while [ ! -e '$FED/pwned' ] && [ \$i -lt 20 ]; do sleep 0.1; i=\$((i+1)); done" >/dev/null 2>&1
@@ -28404,6 +28446,17 @@ fi
 HXHOME="$HW*" hxgo 3
 is "under a HOME of [$(basename "$HW")*] the opened note shows the path whole" "1" \
    "$(grep -c -F "cockpit: opened ${HW//#/##}/a##(touch\${IFS}F)##{pid}##S.txt" "$HXL")"
+# #1795: a folder whose name ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so the editor window's -c cut new-window there and no window opened.
+mkdir "$HXD/w/s;"; : > "$HXD/w/s;/f1795.txt"
+"$TMUX_REAL" -L "$HX" send-keys -t "$HXP" "cd '../s;'" Enter
+until_out "*/s;" "$TMUX_REAL" -L "$HX" display-message -p -t "$HXP" '#{pane_current_path}'
+"$TMUX_REAL" -L "$HX" set-option -p -t "$HXP" @cockpit_click_line "see f1795.txt" >/dev/null 2>&1
+"$TMUX_REAL" -L "$HX" set -g @cockpit_editor "$(tq "$HXED")" >/dev/null 2>&1
+hxgo 4
+is "#1795: the editor window starts in a folder whose name ends in ;" "f1795.txt|$HXD/w/s;" \
+   "$("$TMUX_REAL" -L "$HX" list-windows -t t -F '#{window_name}|#{pane_start_path}' |
+      grep -F 'f1795.txt|')"
 "$TMUX_REAL" -L "$HX" kill-server >/dev/null 2>&1
 fi
 
@@ -29852,6 +29905,27 @@ printf 'cockpit-tui: unknown screen files\n' > "$FB/errtext"; echo 1 > "$FB/reps
 env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" \
     "$DIR/scripts/tmux-open-path" --browse "$FBP" </dev/null >"$FB/out" 2>&1
 is "a stale cockpit-tui is told apart" "1" "$(grep -c 'older than the plugin' "$FB/calls")"
+# #1795: a folder whose name ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so the touch client's editor window cut new-window at its -c: no window opened.
+FBSC="$FBD/semi;"; mkdir -p "$FBSC"; : > "$FBSC/f1795.txt"
+fb on "open $FBSC/f1795.txt\n" 0 "VISUAL=$FBEV" "EDITOR=$FBEE"
+fbwait "$FB/ed.log"
+is "#1795: touch: the editor window starts in the file's folder, whose name ends in ;" \
+   "f1795.txt|$FBSC" "$("$TMUX_REAL" -L "$FBS" list-windows -t t \
+       -F '#{window_name}|#{pane_start_path}' | grep -F 'f1795.txt|')"
+# The popup's title names that folder's last part as written: the title goes through fesc whole,
+# so no \ lands before a ; inside it (#1795).
+FBP2=$("$TMUX_REAL" -L "$FBS" new-window -d -P -F '#{pane_id}' -t t: -c "${FBSC%;}\\;" \
+    'exec sleep 3600')
+: > "$FB/calls"
+env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" \
+    "$DIR/scripts/tmux-open-path" --folder "$FBP2" </dev/null >"$FB/out" 2>&1
+case "$(grep '^display-popup' "$FB/calls")" in
+    *"[-T] [ files · semi; ]"*)
+        ok "#1795: --folder's title names a folder that ends in ; as written" ;;
+    *) bad "#1795: --folder's title names a folder that ends in ; as written" \
+            "[-T] [ files · semi; ]" "$(grep '^display-popup' "$FB/calls")" ;;
+esac
 "$TMUX_REAL" -L "$FBS" kill-server >/dev/null 2>&1
 fi
 
@@ -33115,6 +33189,23 @@ case "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null)" in
            "run-shell --title, display-popup -T '... #{@cockpit_branch_title} '" \
            "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null | cut -c1-300)" ;;
 esac
+# #1795: the click picker's -T goes through fesc whole. A declared folder whose last part holds
+# #( shows as written and runs nothing, and one that ends in ; keeps it with no \ before it: only
+# the end of an argument takes one. Last in the block, as a #() that ran would leave wr-canary.
+: > "$WRH/x.txt"; : > "$WRH/y.txt"
+"$TMUX_REAL" -L "$WRS" set -p -t "$WRR" @cockpit_click_line 'x.txt y.txt'
+wr_run tmux-open-path "$WRR"
+is "#1795: the click picker's -T shows a declared folder's # name as text and runs nothing" \
+   " open path · w#(touch wr-canary)#{y} |none" "$(wr_shown "$WRR" "$(wr_rec title)")|$(wr_ran)"
+WRE="$WR/semi;"; mkdir -p "$WRE"; : > "$WRE/x.txt"; : > "$WRE/y.txt"
+WRT=$("$TMUX_REAL" -L "$WRS" new-window -d -P -F '#{pane_id}' -t t: -c "$WRA" 'exec sleep 300')
+for o in "@cockpit_dir ${WRE%;}\\;" "@cockpit_cwd $WRA" "@panestate idle" \
+    "@cockpit_click_line x.txt y.txt"; do
+    "$TMUX_REAL" -L "$WRS" set -p -t "$WRT" "${o%% *}" "${o#* }"
+done
+wr_run tmux-open-path "$WRT"
+is "#1795: the click picker's -T names a declared folder that ends in ; as written" \
+   " open path · semi; " "$(wr_rec title)"
 "$TMUX_REAL" -L "$WRS" kill-server >/dev/null 2>&1
 unset -f wr_run wr_rec wr_shown wr_ran wr_bt
 fi

@@ -160,10 +160,14 @@ poll_slot() { printf '@cockpit_poll_pid%s' "${1:+_$1}"; }    # <key>
 # character would split the sweep's list-panes rows and PANE_FMT's tab-separated ones, so such
 # a dir is not recorded (start_poller refuses it too): its pane is left on none, the default
 # dir's, which the default poller serves (#685). tmux reads an argument that ends in ; as a
-# separator: a trailing ; goes as \;, which tmux reads back as ; (#194).
+# separator: a trailing ; goes as \;, which tmux reads back as ; (#194), by lib/fmt.sh's
+# cockpit_key_arg (#1795). fmt.sh is loaded only when the caller has not: agent-state has, so a
+# hook pays one builtin test and no second load, and hook.sh loaded alone still has it.
 cfg_arg() {                   # <dir>
     case "$1" in *[[:cntrl:]]*) return 1 ;; esac
-    case "$1" in *\;) printf '%s\\;' "${1%;}" ;; *) printf '%s' "$1" ;; esac
+    # shellcheck source=fmt.sh
+    declare -F cockpit_key_arg >/dev/null || . "${BASH_SOURCE[0]%/*}/fmt.sh" 2>/dev/null || return 1
+    cockpit_key_arg "$1"
 }
 CFG_BAD="a config dir with a control character is not used: its pane is polled on the default dir"
 

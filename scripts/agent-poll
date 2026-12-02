@@ -355,7 +355,7 @@ EOT
         if [ "$row_job" != "$bid" ] || [ "$row_name" != "$bname" ] \
             || [ "$row_jstate" != "$st" ] || [ "$row_jsess" != "$bsid" ]; then
             # tmux takes an argument's trailing `;` for a separator; `\;` is a literal one.
-            arg=$bname; case "$arg" in *\;) arg="${arg%;}\;" ;; esac
+            arg=$(cockpit_key_arg "$bname")
             # The job's session, the board's way to its transcript (#448); none is unset.
             sess=(set-option -pu -t "$bpane" @cockpit_job_session)
             [ -z "$bsid" ] || sess=(set-option -p -t "$bpane" @cockpit_job_session "$bsid")
