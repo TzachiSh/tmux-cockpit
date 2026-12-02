@@ -4638,14 +4638,16 @@ TC="cockpit-tmcwd-$$"; SOCKS="$SOCKS $TC"; TCD=$(mktmpd); mkdir -p "$TCD/a" "$TC
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$TC" new-window -a -t here -c "$TCD/b" 'exec sleep 300' >/dev/null 2>&1
 tcsid=$("$TMUX_REAL" -L "$TC" display-message -p -t here '#{session_id}')
-# The popup shape: $TMUX names the server and session, $TMUX_PANE is unset,
-# cwd is the session's start dir. attach-session fails without a tty; the
-# session is already made by then.
-( cd "$TCD/a" &&
+# The popup shape with no TM_PANE: $TMUX names the server and session, $TMUX_PANE is unset, and
+# cwd is tm's own folder. With no pane to ask, the session starts there, never in the folder of
+# the session's active pane, which can be another pane (#1885): the key passes TM_PANE, below.
+# attach-session fails without a tty; the session is already made by then.
+mkdir "$TCD/own"
+( cd "$TCD/own" &&
     env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" "$DIR/scripts/tm" made \
     </dev/null >/dev/null 2>&1 )
-is "the new session starts where the pane was, not where the old session began" "$TCD/b" \
-   "$("$TMUX_REAL" -L "$TC" display-message -p -t made: '#{session_path}' 2>/dev/null)"
+is "with no TM_PANE and no pane of its own, the new session starts in tm's folder (#1885)" \
+   "$TCD/own" "$("$TMUX_REAL" -L "$TC" display-message -p -t made: '#{session_path}' 2>/dev/null)"
 # On tmux master the popup is the session's active pane, so the session's active
 # pane is no longer the one prefix+s was pressed in (#494): the key passes it as
 # TM_PANE. Here a pane in a, with b's window active, stands in for that.
@@ -4666,10 +4668,32 @@ done
     "$DIR/scripts/tm" keywork </dev/null >/dev/null 2>&1 )
 is "with TM_PANE the new session starts in that agent's work folder (#1805)" "$TCD/wa" \
    "$("$TMUX_REAL" -L "$TC" display-message -p -t keywork: '#{session_path}' 2>/dev/null)"
-( cd "$TCD/a" && env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
-    "$DIR/scripts/tm" ownwork </dev/null >/dev/null 2>&1 )
-is "and without TM_PANE in the active pane's work folder (#1805)" "$TCD/wb" \
-   "$("$TMUX_REAL" -L "$TC" display-message -p -t ownwork: '#{session_path}' 2>/dev/null)"
+# Without TM_PANE, the pane tm runs in (#1885). Pane PA is born in srcA and moved to dstB, so its
+# $TMUX still names srcA, whose active pane is another one; dstB's active pane is a third. tm runs
+# in PA once PA has moved, and the session starts in PA's work folder, as above (#1805).
+mkdir "$TCD/ma" "$TCD/sa" "$TCD/mb" "$TCD/wm" "$TCD/lk"
+"$TMUX_REAL" -L "$TC" new-session -d -s srcA -c "$TCD/ma" sh -c \
+    'until [ -e "$1" ]; do sleep 0.1; done; exec "$2" moved' sh "$TCD/moved-go" "$DIR/scripts/tm"
+"$TMUX_REAL" -L "$TC" new-window -t srcA: -c "$TCD/sa" 'exec sleep 300'
+"$TMUX_REAL" -L "$TC" new-session -d -s dstB -c "$TCD/mb" 'exec sleep 300'
+tcmv=$("$TMUX_REAL" -L "$TC" display-message -p -t srcA:0 '#{pane_id}')
+tcpd=$("$TMUX_REAL" -L "$TC" display-message -p -t dstB: '#{pane_id}')
+"$TMUX_REAL" -L "$TC" join-pane -d -s "$tcmv" -t "$tcpd"
+for o in "$tcmv $TCD/wm" "$tcpd $TCD/mb"; do
+    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @panestate idle
+    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @cockpit_dir "${o#* }"
+done
+: > "$TCD/moved-go"
+until_out '?*' "$TMUX_REAL" -L "$TC" display-message -p -t moved: '#{session_path}'
+is "without TM_PANE the new session starts in the work folder of the pane tm runs in (#1885)" \
+   "$TCD/wm" "$("$TMUX_REAL" -L "$TC" display-message -p -t moved: '#{session_path}' 2>/dev/null)"
+# A leaked $TMUX_PANE names another pane, whose tty is not tm's (#212), so tm takes no folder from
+# it: tm runs in a pane of its own with $TMUX_PANE set to dstB's pane, and starts in its own folder.
+"$TMUX_REAL" -L "$TC" new-session -d -s leak -c "$TCD/lk" \
+    env TMUX_PANE="$tcpd" "$DIR/scripts/tm" leaked
+until_out '?*' "$TMUX_REAL" -L "$TC" display-message -p -t leaked: '#{session_path}'
+is "a leaked \$TMUX_PANE that names another pane gives tm no folder (#212, #1885)" "$TCD/lk" \
+   "$("$TMUX_REAL" -L "$TC" display-message -p -t leaked: '#{session_path}' 2>/dev/null)"
 # A tm that cannot load lib/workdir.sh makes no session, so none starts in another folder.
 cp -R "$DIR/scripts" "$TCD/" && rm "$TCD/scripts/lib/workdir.sh"
 out=$(cd "$TCD/a" && env -u TMUX_PANE TM_PANE="$tcpa" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \

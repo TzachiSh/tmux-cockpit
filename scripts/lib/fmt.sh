@@ -171,8 +171,9 @@ popup_sh() {                  # <sh script> <arg>... -> the command
 # the eye reads (U+061C, U+200E-F, U+202A-E, U+2066-9), and no line or paragraph
 # separator (U+2028, U+2029), each as UTF-8. [[:cntrl:]] holds the two separators only in
 # a UTF-8 locale, so the list names them too (#1872). tmux refuses a window name holding a
-# control character (#366), and a popup border draws its title raw. For the title or the
-# -n only: the editor keeps the real path.
+# control character (#366), and a popup border draws its title raw. The editor keeps the real
+# path: this is for the title or the -n, and for tm's clean(), whose session name drops what
+# pick::breaks_line drops from the board's clean_name (#1888).
 plain_name() {
   local s=$1 b
   s=${s//[[:cntrl:]]/}
