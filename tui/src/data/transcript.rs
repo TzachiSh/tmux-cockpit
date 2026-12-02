@@ -9,14 +9,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
-/// Claude Code's projects directory, [`projects_of`] the board's config dir, [`own_config_dir`].
-pub(crate) fn projects_dir() -> PathBuf {
-    projects_of(&own_config_dir())
+/// Claude Code's projects directory, [`projects_of`] the board's config dir, [`own_config_dir`];
+/// none without one.
+pub(crate) fn projects_dir() -> Option<PathBuf> {
+    own_config_dir().map(|c| projects_of(&c))
 }
 
-/// The board's own config dir: [`super::claude_config_dir`], else `~/.claude`.
-fn own_config_dir() -> PathBuf {
-    super::claude_config_dir().unwrap_or_else(super::default_config_dir)
+/// The board's own config dir: [`super::claude_config_dir`], else `~/.claude`, else none with no
+/// HOME either, as the hook (#1623).
+fn own_config_dir() -> Option<PathBuf> {
+    super::claude_config_dir().or_else(super::default_config_dir)
 }
 
 /// Where a Claude Code config dir keeps its transcripts, one dir per project.
@@ -24,29 +26,39 @@ fn projects_of(cfg: &Path) -> PathBuf {
     cfg.join("projects")
 }
 
-/// The projects dirs a transcript is read under: [`projects_dir`], then each of `accounts`', in
-/// their order, but for one whose folder is the board's own, so no dir is listed twice (#1601,
-/// #1814). A pane on another account writes its transcript under that account's dir, which the
-/// board's environment does not name. A fetch reads the accounts once and passes these to each
-/// pane's [`locate`].
+/// The projects dirs a transcript is read under: [`projects_dir`] when the board has a config
+/// dir, then each of `accounts`', in their order, but for one whose folder is the board's own,
+/// so no dir is listed twice (#1601, #1814). A pane on another account writes its transcript
+/// under that account's dir, which the board's environment does not name. A fetch reads the
+/// accounts once and passes these to each pane's [`locate`].
 pub fn roots(accounts: &[(String, PathBuf)]) -> Vec<PathBuf> {
     let own = own_config_dir();
-    let real = std::fs::canonicalize(&own).ok();
+    let real = own.as_ref().and_then(|o| std::fs::canonicalize(o).ok());
     let others = accounts.iter().filter(|(_, d)| real.as_ref() != Some(d));
-    std::iter::once(projects_of(&own))
+    own.as_deref()
+        .map(projects_of)
+        .into_iter()
         .chain(others.map(|(_, d)| projects_of(d)))
         .collect()
 }
 
-/// `path` as a regular file inside `root`, symlinks resolved, or None. The hooks check the
-/// same rule before writing @cockpit_transcript; the reader does not trust the option.
+/// `path` as a regular file inside `root`, symlinks resolved, or None: the hook's rule before it
+/// writes @cockpit_transcript (scripts/agent-state's session), so the board trusts no path the
+/// hook would refuse, and one table of cases pins the two (#1623). `path` is absolute, and
+/// neither it nor what it resolves to is [`odd`]. The reader does not trust the option.
 pub(crate) fn under(root: &Path, path: &str) -> Option<PathBuf> {
-    if path.is_empty() || path.split('/').any(|c| c == "..") {
+    if !path.starts_with('/') || odd(path.as_bytes()) {
         return None;
     }
     let p = std::fs::canonicalize(path).ok()?;
     let root = std::fs::canonicalize(root).ok()?;
-    (p.starts_with(&root) && p.is_file()).then_some(p)
+    (!odd(p.as_os_str().as_bytes()) && p.starts_with(&root) && p.is_file()).then_some(p)
+}
+
+/// A path the hook refuses, as agent-state's `odd`: a `..` component, a `#` (Claude Code writes
+/// none, turning one into `-`), a control byte (1 to 31, or 127) or a backslash.
+fn odd(p: &[u8]) -> bool {
+    p.split(|&b| b == b'/').any(|c| c == b"..") || p.iter().any(|&b| b == b'#' || b == b'\\' || (1..=31).contains(&b) || b == 127)
 }
 
 /// The transcript of a pane's session: @cockpit_transcript (the hook's `transcript_path`),
@@ -90,9 +102,10 @@ const GLOB_MISS_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 const GLOBBED_MAX: usize = 256;
 
 /// `<projects>/<cwd's slug>/<sid>.jsonl`, where Claude Code writes a session started in
-/// `cwd`; the slug maps every byte outside `[A-Za-z0-9-]` to `-`. None for no cwd.
+/// `cwd`; the slug maps every byte outside `[A-Za-z0-9-]` to `-`. None for no cwd or no config
+/// dir.
 pub(crate) fn slug_path(sid: &str, cwd: &str) -> Option<PathBuf> {
-    slug_in(&projects_dir(), sid, cwd)
+    projects_dir().and_then(|d| slug_in(&d, sid, cwd))
 }
 
 /// [`slug_path`] under the config dir `cfg`, an account's: where a restore looks for the
@@ -761,29 +774,79 @@ mod tests {
         (t.join("projects"), Tmp(t))
     }
 
-    #[test]
-    fn under_accepts_a_file_inside_the_tree() {
-        let (root, _t) = tree();
-        let p = format!("{}/-p/a.jsonl", root.display());
-        assert_eq!(under(&root, &p), std::fs::canonicalize(&p).ok());
-    }
+    /// tests/fixtures/transcript-rule.tsv: the transcript paths and the config dirs the hook
+    /// takes. tests/run.sh runs the same table through agent-state's session and
+    /// lib/claudedir.sh, so the board and the hook keep one rule (#1623). `{root}` is the
+    /// projects dir under a HOME, `{out}` the folder around that HOME, `\xHH` one byte.
+    const RULE: &str = include_str!("../../../tests/fixtures/transcript-rule.tsv");
 
     #[test]
-    fn under_refuses_outside_dotdot_symlink_directory_and_empty() {
-        let (root, t) = tree();
-        let t = &t.0;
-        let r = root.display();
-        std::os::unix::fs::symlink(t.join("out.jsonl"), root.join("-p/link.jsonl")).unwrap();
-        for bad in [
-            format!("{}/out.jsonl", t.display()),
-            format!("{r}/-p/../../out.jsonl"),
-            format!("{r}/-p/../-p/a.jsonl"),
-            format!("{r}/-p/link.jsonl"),
-            format!("{r}/-p"),
-            String::new(),
-        ] {
-            assert_eq!(under(&root, &bad), None, "{bad:?}");
+    fn under_and_the_config_dir_take_the_hooks_cases() {
+        let t = std::env::temp_dir().join(format!("tx-rule-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let _t = Tmp(t.clone());
+        let root = t.join("h/.claude/projects");
+        std::fs::create_dir_all(&root).unwrap();
+        let at = |f: &str| -> Vec<u8> {
+            if f == "(empty)" {
+                return Vec::new();
+            }
+            let f = f
+                .replace("{root}", &root.display().to_string())
+                .replace("{out}", &t.display().to_string());
+            let (s, mut b, mut i) = (f.as_bytes(), Vec::new(), 0);
+            while i < s.len() {
+                let hex = s.get(i..i + 4).filter(|h| h.starts_with(b"\\x"));
+                match hex.and_then(|h| u8::from_str_radix(std::str::from_utf8(&h[2..]).ok()?, 16).ok()) {
+                    Some(byte) => {
+                        b.push(byte);
+                        i += 4;
+                    }
+                    None => {
+                        b.push(s[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b
+        };
+        let path = |f: &str| PathBuf::from(std::ffi::OsStr::from_bytes(&at(f)));
+        let made = |f: &str| {
+            let p = path(f);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            p
+        };
+        let var = |v: &'static str| match v {
+            "unset" => None,
+            "empty" => Some(std::ffi::OsStr::new("")),
+            v => Some(std::ffi::OsStr::new(v)),
+        };
+        let (mut wrong, mut n) = (Vec::new(), 0);
+        for l in RULE.lines().filter(|l| !l.is_empty() && !l.starts_with('#')) {
+            let f: Vec<&'static str> = l.split('\t').collect();
+            match f[0] {
+                "file" => std::fs::write(made(f[1]), "{}").unwrap(),
+                "dir" => std::fs::create_dir_all(path(f[1])).unwrap(),
+                "link" => std::os::unix::fs::symlink(path(f[2]), made(f[1])).unwrap(),
+                "ok" | "refused" => {
+                    n += 1;
+                    let p = String::from_utf8(at(f[1])).unwrap();
+                    if under(&root, &p).is_some() != (f[0] == "ok") {
+                        wrong.push(l);
+                    }
+                }
+                "cfg" => {
+                    n += 1;
+                    let want = (f[3] != "none").then(|| PathBuf::from(f[3]));
+                    if crate::data::config_dir_for(var(f[1]), var(f[2])) != want {
+                        wrong.push(l);
+                    }
+                }
+                k => panic!("a line of kind {k:?} in the table: {l:?}"),
+            }
         }
+        assert!(n >= 20, "only {n} cases in the table");
+        assert!(wrong.is_empty(), "the board takes these otherwise than the hook: {wrong:#?}");
     }
 
     /// #453: an AskUserQuestion is labelled by its first header; another tool's
