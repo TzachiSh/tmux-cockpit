@@ -4438,9 +4438,11 @@ on top.
   `@cockpit_layout_last` and tmux's own clock (`%s`) in one `display-message`, so the check
   forks nothing more and needs no clock builtin, which bash 3.2 lacks. The save is due when the
   interval is not `off` and the record's time is at least that many minutes old, or there is no
-  record. A record `layout last` refuses, such as one whose time is not a number, is no save:
-  the doctor's row warns about it, and it stays until a save by hand or an event writes a good
-  one. A time with a leading zero is decimal, as `layout last` reads it. The save records what
+  record. A record `layout last` refuses, such as one whose time is not a number, one of
+  newlines alone or a time past 2^64 - 1, is no save: the doctor's row warns about it, and it
+  stays until a save by hand or an event writes a good one. A time with a leading zero is
+  decimal, as `layout last` reads it, and one of more than 18 digits without its leading zeros
+  is never due, as `layout last` reads it as in the future (#1875). The save records what
   came of it, a skip or a failure too, so the next one comes a whole interval later.
   `@cockpit_layout_interval` is minutes, 15 when unset, from 1 to 999999, leading zeros
   allowed, and `off` turns the timer off. Any other value runs no timed save, and the doctor's

@@ -59,14 +59,16 @@ US=$'\037'
 # record. A record `layout last` refuses (not a time in seconds, a trigger and an outcome split
 # by tabs) is no save: the doctor warns about it, and it stays until a save by hand or an event
 # writes a good one. Now is tmux's own %s, in the same read, as bash 3.2 has no clock builtin.
-# The record is last: its outcome may hold anything.
+# The record is last: its outcome may hold anything. A $US ends the read, so $(...) strips
+# none of the record's own trailing newlines: one of newlines alone is refused, not taken for
+# no record (#1875).
 interval() {
     local v now poll ival rec
-    v="%s$US#{@cockpit_bg_poll}$US#{@cockpit_layout_interval}$US#{@cockpit_layout_last}"
+    v="%s$US#{@cockpit_bg_poll}$US#{@cockpit_layout_interval}$US#{@cockpit_layout_last}$US"
     v=$(tmux display-message -p "$v" 2>/dev/null)
     now=${v%%"$US"*}; v=${v#*"$US"}
     poll=${v%%"$US"*}; v=${v#*"$US"}
-    ival=${v%%"$US"*}; rec=${v#*"$US"}
+    ival=${v%%"$US"*}; rec=${v#*"$US"}; rec=${rec%"$US"}
     case "$poll" in off) every=off ;; ''|*[!0-9]*|0) every=10 ;; *) every=$poll ;; esac
     due=""
     [ -n "$timer" ] && layout_every "$ival" && [ "$REPLY" != off ] || return 0
@@ -74,9 +76,13 @@ interval() {
     case "$rec" in '') due=1; return 0 ;; *$'\t'*$'\t'*) ;; *) return 0 ;; esac
     rec=${rec%%$'\t'*}
     case "$rec" in ''|*[!0-9]*) return 0 ;; esac
-    # 10#: a time with a leading zero is decimal, as `layout last` reads it. As octal, 09 would
-    # be an arithmetic error, which ends the poller's loop.
-    [ $((now - 10#$rec)) -lt "$REPLY" ] || due=1
+    # The time without its leading zeros, as `layout last` reads it: as octal, 09 would be an
+    # arithmetic error, which ends the poller's loop. More than 18 digits is never due: `layout
+    # last` refuses a time past 2^64 - 1 and reads the rest as in the future, and bash's
+    # arithmetic wraps past 2^63 - 1 with no error (#1875).
+    rec=${rec#"${rec%%[!0]*}"}
+    [ "${#rec}" -le 18 ] || return 0
+    [ $((now - ${rec:-0})) -lt "$REPLY" ] || due=1
 }
 
 # The timed layout save, when the last read found it due. The binary records what came of it, a
