@@ -65,10 +65,9 @@ impl Rig {
             &format!(
                 "case \"$1\" in\n\
                  list-panes) cat {d}/rows ;;\n\
-                 show-option) case \"$*\" in *@cockpit_accounts*) cat {d}/accounts 2>/dev/null || : ;; \
-                 *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
+                 show-option) case \"$*\" in *@cockpit_warn_5h*) echo 5h >> {d}/warn_reads; [ ! -e {d}/warn_fail_5h ] || exit 1; \
                  cat {d}/warn_5h 2>/dev/null || : ;; \
-                 *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail ] || exit 1; \
+                 *@cockpit_warn_7d*) echo 7d >> {d}/warn_reads; [ ! -e {d}/warn_fail_7d ] || exit 1; \
                  cat {d}/warn_7d 2>/dev/null || : ;; \
                  *) printf '|claude|codex|aider|cursor|opencode|gemini|crush|' ;; esac ;;\n\
                  capture-pane) [ -f {d}/cap ] || exit 1; cat {d}/cap ;;\n\
@@ -148,13 +147,21 @@ impl Rig {
         p
     }
 
-    /// #1601: `@cockpit_accounts`, as the fake's show-option prints it, and the dirs the
-    /// tests list made under the rig's HOME.
-    fn accounts(&self, list: &str) {
-        for d in [".claude", ".claude-2", ".claude-9"] {
+    /// #1814: the accounts under the rig's HOME: `.claude`, which is `main`, and each
+    /// `.claude-<name>` in `names`, logged in. `.claude-9` is made too, with no login, so it is no
+    /// account.
+    fn accounts(&self, names: &[&str]) {
+        for d in [".claude", ".claude-9"] {
             std::fs::create_dir_all(self.dir.join(d)).unwrap();
         }
-        std::fs::write(self.dir.join("accounts"), list).unwrap();
+        names.iter().for_each(|n| self.login(n));
+    }
+
+    /// #1814: `.claude-<name>` under the rig's HOME, holding the login file cockpit checks for.
+    fn login(&self, name: &str) {
+        let d = self.dir.join(format!(".claude-{name}"));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(".credentials.json"), "").unwrap();
     }
 
     /// #1602: `@cockpit_warn_5h` and `@cockpit_warn_7d`, as the fake's show-option prints them. A
@@ -166,7 +173,18 @@ impl Rig {
 
     /// #1602: the fake's show-option of either warning line fails, as a tmux that cannot answer.
     fn lines_unreadable(&self) {
-        std::fs::write(self.dir.join("warn_fail"), "").unwrap();
+        self.line_fails("5h");
+        self.line_fails("7d");
+    }
+
+    /// #1709: the fake's show-option of the one line `line`, `5h` or `7d`, fails.
+    fn line_fails(&self, line: &str) {
+        std::fs::write(self.dir.join(format!("warn_fail_{line}")), "").unwrap();
+    }
+
+    /// #1709: after [`Rig::line_fails`], the fake's show-option of `line` answers again.
+    fn line_answers(&self, line: &str) {
+        std::fs::remove_file(self.dir.join(format!("warn_fail_{line}"))).unwrap();
     }
 
     /// #1602: the warning lines the fake was asked for, `5h` and `7d`, in order.
@@ -2698,8 +2716,9 @@ fn every_window_shut_shows_nothing_of_the_allowance() {
 
 // ------------------------------------------------ warning lines and the weekly pace (#1602)
 //
-// The board reads @cockpit_warn_5h and @cockpit_warn_7d once per thread, at the first reading it
-// parses, so a test that sets them holds one rig.
+// The board reads @cockpit_warn_5h and @cockpit_warn_7d at the first reading it parses. Each
+// thread keeps each of them once its read answered (#1709), so a test that sets them holds one rig
+// and fetches on its own thread.
 
 /// The weekly window's length, in seconds.
 const WEEK: i64 = 7 * DAY;
@@ -2809,6 +2828,121 @@ fn a_warning_line_the_board_cannot_read_is_no_line_and_is_logged() {
     assert!(said.contains(" @cockpit_warn_7d could not be read\n"), "{said:?}");
 }
 
+/// #1709: the fetch's colours of two windows at their default lines, the 5-hour one at 10% left
+/// and the weekly one at 3%.
+fn at_the_lines(r: &Rig) -> [Vec<Color>; 2] {
+    let rl = rl(30, Some((90, R5)), Some((97, FRESH)));
+    let cells = foot_cells(r, set_fields(&hooked("%1", "done", "s1"), &[(21, &rl)]), 60);
+    [fg_of(&cells, "5h 10% 2h10m"), fg_of(&cells, "7d 3% 6d")]
+}
+
+/// #1709: a line whose read failed is read again at the next fetch. Until then its window takes no
+/// warning colour, and two failed reads log one line. Once tmux answers, each unset line is its
+/// default.
+#[test]
+fn a_warning_line_whose_read_failed_is_read_again() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnagain");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    r.transcript("s1", &opus_84k());
+    r.lines_unreadable();
+    for n in 1..=2 {
+        let [five, week] = at_the_lines(&r);
+        assert_eq!(five, vec![th.meta; 12], "fetch {n}, the 5-hour line unread");
+        assert_eq!(week, vec![th.meta; 8], "fetch {n}, the weekly line unread");
+    }
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    for name in ["@cockpit_warn_5h", "@cockpit_warn_7d"] {
+        let line = format!(" {name} could not be read\n");
+        assert_eq!(said.matches(&line).count(), 1, "two failed reads of {name}: {said:?}");
+    }
+    r.line_answers("5h");
+    r.line_answers("7d");
+    let [five, week] = at_the_lines(&r);
+    assert_eq!(five, vec![th.error; 12], "the 5-hour line was not read again");
+    assert_eq!(week, vec![th.error; 8], "the weekly line was not read again");
+    assert_eq!(r.lines_read(), "5h\n7d\n5h\n7d\n5h\n7d\n", "each fetch reads an unread line once");
+}
+
+/// #1709: a line that was read is kept. Both options change after the first fetch, and read again
+/// each would turn its window's colour.
+#[test]
+fn a_warning_line_that_was_read_is_not_read_again() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnkept");
+    r.transcript("s1", &opus_84k());
+    for (n, (line5, line7)) in (1..).zip([("10", "2"), ("9", "3")]) {
+        r.lines(line5, line7);
+        let [five, week] = at_the_lines(&r);
+        assert_eq!(five, vec![th.error; 12], "fetch {n}, the 5-hour line is 10");
+        assert_eq!(week, vec![th.meta; 8], "fetch {n}, the weekly line is 2");
+        assert_eq!(r.lines_read(), "5h\n7d\n", "fetch {n}");
+    }
+}
+
+/// #1709: the 5-hour line's read fails twice and then answers. The weekly line works from the first
+/// fetch, and only the 5-hour one is read again.
+#[test]
+fn a_failed_5_hour_read_leaves_the_weekly_line_alone() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnfive");
+    r.transcript("s1", &opus_84k());
+    r.line_fails("5h");
+    for n in 1..=2 {
+        let [five, week] = at_the_lines(&r);
+        assert_eq!(five, vec![th.meta; 12], "fetch {n}, the 5-hour line unread");
+        assert_eq!(week, vec![th.error; 8], "fetch {n}, the weekly line read");
+    }
+    r.line_answers("5h");
+    let [five, week] = at_the_lines(&r);
+    assert_eq!(five, vec![th.error; 12], "the 5-hour line was not read again");
+    assert_eq!(week, vec![th.error; 8], "the weekly line was lost");
+    assert_eq!(r.lines_read(), "5h\n7d\n5h\n5h\n", "the weekly line is read once");
+}
+
+/// #1709: the same the other way round: the weekly line's read fails twice and then answers.
+#[test]
+fn a_failed_weekly_read_leaves_the_5_hour_line_alone() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnweek");
+    r.transcript("s1", &opus_84k());
+    r.line_fails("7d");
+    for n in 1..=2 {
+        let [five, week] = at_the_lines(&r);
+        assert_eq!(five, vec![th.error; 12], "fetch {n}, the 5-hour line read");
+        assert_eq!(week, vec![th.meta; 8], "fetch {n}, the weekly line unread");
+    }
+    r.line_answers("7d");
+    let [five, week] = at_the_lines(&r);
+    assert_eq!(five, vec![th.error; 12], "the 5-hour line was lost");
+    assert_eq!(week, vec![th.error; 8], "the weekly line was not read again");
+    assert_eq!(r.lines_read(), "5h\n7d\n7d\n7d\n", "the 5-hour line is read once");
+}
+
+/// #1709: a refused line is an answer. Over two fetches each is read once and logged once, and
+/// neither window takes the warning colour.
+#[test]
+fn a_refused_warning_line_is_read_and_logged_once() {
+    let th = cockpit_tui::theme::Theme::fixed();
+    let r = Rig::new("warnrefused");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    r.transcript("s1", &opus_84k());
+    r.lines("101", "3%");
+    for n in 1..=2 {
+        let [five, week] = at_the_lines(&r);
+        assert_eq!(five, vec![th.meta; 12], "fetch {n}, the 5-hour line refused");
+        assert_eq!(week, vec![th.meta; 8], "fetch {n}, the weekly line refused");
+    }
+    assert_eq!(r.lines_read(), "5h\n7d\n", "a refused line is read once");
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    for (name, v) in [("@cockpit_warn_5h", "101"), ("@cockpit_warn_7d", "3%")] {
+        let line = format!(" {name} refused: {v:?} is not a whole number from 0 to 100\n");
+        assert_eq!(said.matches(&line).count(), 1, "two fetches with {name} refused: {said:?}");
+    }
+}
+
 /// #1602: only the fetch that draws the tile reads the warning lines. Goto's work dirs read the
 /// same row and read neither, and the board's fetch then reads each once.
 #[test]
@@ -2867,14 +3001,14 @@ fn a_pace_mark_shows_a_day_after_a_reset() {
 
 // ------------------------------------------------ the account a pane runs under (#1601)
 //
-// The board reads @cockpit_accounts once per thread, as it reads @cockpit_agents_glob, so each
-// test here holds one rig: a second rig in the same test would see the first one's list.
+// The accounts are the config folders under HOME (#1814): `.claude` is `main`, each logged-in
+// `.claude-<name>` is `<name>`. A tile names one only when there are two or more to tell apart.
 
-/// The card of a pane whose transcript gives `opus · 84k`, with `@cockpit_accounts` `list` and
-/// its FIELDS `at` set, `$HOME` in a value being the rig's: its bottom border row.
-fn acct_foot(tag: &str, list: &str, at: &[(usize, &str)]) -> String {
+/// The card of a pane whose transcript gives `opus · 84k`, with the accounts `main` and those in
+/// `names`, and its FIELDS `at` set, `$HOME` in a value being the rig's: its bottom border row.
+fn acct_foot(tag: &str, names: &[&str], at: &[(usize, &str)]) -> String {
     let r = Rig::new(tag);
-    r.accounts(list);
+    r.accounts(names);
     r.transcript("s1", &opus_84k());
     let home = r.dir.display().to_string();
     let at: Vec<(usize, String)> = at.iter().map(|(i, v)| (*i, v.replace("$HOME", &home))).collect();
@@ -2891,21 +3025,21 @@ fn unnamed(foot: &str) -> bool {
 /// (FIELDS' field 22), before the model and the context.
 #[test]
 fn the_tile_names_the_account_its_hooks_saw() {
-    let foot = acct_foot("acct2", "p1=~/.claude p2=~/.claude-2", &[(22, "$HOME/.claude-2")]);
-    assert!(foot.contains(" p2 · opus · 84k "), "{foot}");
+    let foot = acct_foot("acct2", &["2"], &[(22, "$HOME/.claude-2")]);
+    assert!(foot.contains(" 2 · opus · 84k "), "{foot}");
 }
 
-/// #1601: a pane whose hooks recorded no dir runs on Claude Code's default, `~/.claude`.
+/// #1601: a pane whose hooks recorded no dir runs on Claude Code's default, `~/.claude`, `main`.
 #[test]
 fn a_pane_with_no_recorded_dir_is_named_the_default_account() {
-    let foot = acct_foot("acct1", "p1=~/.claude p2=~/.claude-2", &[]);
-    assert!(foot.contains(" p1 · opus · 84k "), "{foot}");
+    let foot = acct_foot("acct1", &["2"], &[]);
+    assert!(foot.contains(" main · opus · 84k "), "{foot}");
 }
 
-/// #1601: no name for a dir no account has.
+/// #1601: no name for a dir no account has: `.claude-9` holds no login (#1814).
 #[test]
-fn a_pane_on_an_unlisted_dir_is_named_nothing() {
-    let foot = acct_foot("acctnone", "p1=~/.claude p2=~/.claude-2", &[(22, "$HOME/.claude-9")]);
+fn a_pane_on_a_folder_with_no_login_is_named_nothing() {
+    let foot = acct_foot("acctnone", &["2"], &[(22, "$HOME/.claude-9")]);
     assert!(unnamed(&foot), "{foot}");
 }
 
@@ -2913,21 +3047,21 @@ fn a_pane_on_an_unlisted_dir_is_named_nothing() {
 #[test]
 fn the_account_goes_before_the_allowance_on_the_card() {
     let rl = rl(30, Some((42, R5)), Some((18, 3 * DAY + 2 * HOUR)));
-    let foot = acct_foot("acctrl", "p1=~/.claude p2=~/.claude-2", &[(21, &rl), (22, "$HOME/.claude-2")]);
-    assert!(foot.contains(" p2 · 5h 58% 2h10m · 7d 82% 3d · opus · 84k "), "{foot}");
+    let foot = acct_foot("acctrl", &["2"], &[(21, &rl), (22, "$HOME/.claude-2")]);
+    assert!(foot.contains(" 2 · 5h 58% 2h10m · 7d 82% 3d · opus · 84k "), "{foot}");
 }
 
-/// #1601: a pane the hooks marked is named nothing either while no account is listed.
+/// #1814: with `main` the one account a pane the hooks marked unseen is named nothing either.
 #[test]
-fn a_marked_pane_is_named_nothing_with_the_option_unset() {
-    let foot = acct_foot("acctmarkunset", "", &[(23, "1")]);
+fn a_marked_pane_is_named_nothing_with_one_account() {
+    let foot = acct_foot("acctmarkone", &[], &[(23, "1")]);
     assert!(unnamed(&foot), "{foot}");
 }
 
-/// #1601: no name with the option unset.
+/// #1814: with `main` the one account there is none to tell it from, so no name.
 #[test]
-fn no_account_is_named_with_the_option_unset() {
-    let foot = acct_foot("acctunset", "", &[]);
+fn no_account_is_named_with_one_account() {
+    let foot = acct_foot("acctone", &[], &[]);
     assert!(unnamed(&foot), "{foot}");
 }
 
@@ -2936,41 +3070,89 @@ fn no_account_is_named_with_the_option_unset() {
 #[test]
 fn a_pane_the_hooks_never_marked_is_named_nothing() {
     let r = Rig::new("acctnohook");
-    r.accounts("p1=~/.claude p2=~/.claude-2");
+    r.accounts(&["2"]);
     r.transcript("s1", &opus_84k());
     let foot = foot_of(&r, row("%1", "claude", "-", "s1", "100"), 60);
     assert!(unnamed(&foot), "{foot}");
 }
 
-/// #1601: a list refused whole for one bad entry names no account, and says why in the
-/// board's log.
+/// #1814: the board reads the folders at each refresh, so a folder logged in while it runs names
+/// its pane at the next one, with no restart.
 #[test]
-fn a_refused_account_list_names_nothing_and_is_logged() {
-    let r = Rig::new("acctlog");
-    let log = r.dir.join("tui.log");
-    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
-    r.accounts("p1=~/.claude p2");
+fn a_folder_logged_in_while_the_board_runs_is_named_at_the_next_refresh() {
+    let r = Rig::new("acctnew");
+    r.accounts(&["2"]);
     r.transcript("s1", &opus_84k());
-    let foot = foot_of(&r, hooked("%1", "done", "s1"), 60);
+    let cfg = r.dir.join(".claude-3").display().to_string();
+    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(22, cfg.as_str())])]);
+    let account = || get(&list_panes().unwrap(), "%1").account.clone();
+    assert_eq!(account(), None, "no such account yet");
+    r.login("3");
+    assert_eq!(account().as_deref(), Some("3"));
+}
+
+/// #1814: a fetch reads the accounts once, for all its panes' names, transcripts and subagents: a
+/// HOME it refuses is logged once a fetch, not again for each pane.
+#[test]
+fn a_fetch_reads_the_accounts_once_for_all_its_panes() {
+    let r = Rig::new("acctonce");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(
+        fake::Held::Lent(r.held()),
+        &[("COCKPIT_LOG", log.display().to_string()), ("HOME", "rel".into())],
+    );
+    r.rows(&[hooked("%1", "done", "s1"), hooked("%2", "done", "s2")]);
+    assert_eq!(list_panes().map(|ps| ps.len()), Some(2));
     let said = std::fs::read_to_string(&log).unwrap_or_default();
-    assert!(unnamed(&foot), "{foot}");
-    assert!(said.contains(" @cockpit_accounts refused: \"p2\" is not name=dir\n"), "{said:?}");
+    assert_eq!(said.matches(" no account: HOME is not an absolute path\n").count(), 1, "{said:?}");
+}
+
+/// #1814: a HOME the board may not list names no account, and the board's log says why with the
+/// OS error, never an empty list it says nothing of. The board draws no line for it.
+#[test]
+fn a_home_the_board_cannot_read_names_no_account_and_the_log_says_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = Rig::new("acctshut");
+    let log = r.dir.join("tui.log");
+    let home = r.dir.join("home");
+    for d in [".claude", ".claude-2"] {
+        std::fs::create_dir_all(home.join(d)).unwrap();
+    }
+    std::fs::write(home.join(".claude-2/.credentials.json"), "").unwrap();
+    let _env = Env::set(
+        fake::Held::Lent(r.held()),
+        &[("COCKPIT_LOG", log.display().to_string()), ("HOME", home.display().to_string())],
+    );
+    let cfg = home.join(".claude-2").display().to_string();
+    r.rows(&[set_fields(&hooked("%1", "done", "s1"), &[(22, cfg.as_str())])]);
+    // the fetch with HOME at 0300, which lets the board look in it but not list it
+    let mode = |m: u32| std::fs::set_permissions(&home, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o300);
+    let listed = std::fs::read_dir(&home).is_ok();
+    let account = (!listed).then(|| get(&list_panes().unwrap(), "%1").account.clone());
+    mode(0o755);
+    let Some(account) = account else {
+        return; // root lists every folder
+    };
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let why = format!(" HOME {} cannot be read, Permission denied (os error 13)\n", home.display());
+    assert_eq!((account, said.matches(&why).count()), (None, 1), "{said:?}");
 }
 
 /// #1601: a pane whose hooks ran under Claude Code's env scrub saw no dir, and they marked it
 /// (`@cockpit_cfg_unseen`, field 23): its card says `?`, never the default account's name.
 #[test]
 fn a_pane_whose_hooks_ran_under_the_env_scrub_is_not_named_the_default_account() {
-    let foot = acct_foot("acctscrub", "p1=~/.claude p2=~/.claude-2", &[(23, "1")]);
-    assert!(foot.contains(" ? · opus · 84k ") && !foot.contains("p1"), "{foot}");
+    let foot = acct_foot("acctscrub", &["2"], &[(23, "1")]);
+    assert!(foot.contains(" ? · opus · 84k ") && !foot.contains("main"), "{foot}");
 }
 
-/// #1601: the doing line of a pane whose transcript sits under `~/.claude-2`, with `@cockpit_accounts`
-/// `list` and the board's own dir `~/.claude`. `with_path`: the hook passed its path (field 15); else it
-/// refused it, as under the env scrub, and only the session id is there.
-fn second_account_doing(tag: &str, list: &str, with_path: bool) -> String {
+/// #1601: the doing line of a pane whose transcript sits under `~/.claude-2`, with the accounts
+/// `main` and `names`, the board's own dir being `~/.claude`. `with_path`: the hook passed its path
+/// (field 15); else it refused it, as under the env scrub, and only the session id is there.
+fn second_account_doing(tag: &str, names: &[&str], with_path: bool) -> String {
     let r = Rig::new(tag);
-    r.accounts(list);
+    r.accounts(names);
     let t = r.transcript_under(".claude-2", "-w", "s1", BASH_ROW).display().to_string();
     let cfg = r.dir.join(".claude-2").display().to_string();
     let at = [(15, if with_path { t.as_str() } else { "" }), (22, cfg.as_str())];
@@ -2979,26 +3161,20 @@ fn second_account_doing(tag: &str, list: &str, with_path: bool) -> String {
 }
 
 #[test]
-fn a_transcript_under_a_second_listed_account_gives_the_doing_line() {
-    assert_eq!(
-        second_account_doing("acctpath", "p1=~/.claude p2=~/.claude-2", true),
-        "Bash: echo one"
-    );
+fn a_transcript_under_a_second_account_gives_the_doing_line() {
+    assert_eq!(second_account_doing("acctpath", &["2"], true), "Bash: echo one");
 }
 
 /// #1601: under the env scrub the hook refused the path, and the session id finds the file.
 #[test]
-fn a_session_under_a_second_listed_account_is_found_by_its_id() {
-    assert_eq!(
-        second_account_doing("acctsid", "p1=~/.claude p2=~/.claude-2", false),
-        "Bash: echo one"
-    );
+fn a_session_under_a_second_account_is_found_by_its_id() {
+    assert_eq!(second_account_doing("acctsid", &["2"], false), "Bash: echo one");
 }
 
-/// #1601: a dir no account lists is still not read.
+/// #1601: a folder that is no account, as it holds no login (#1814), is still not read.
 #[test]
-fn a_transcript_under_an_unlisted_dir_is_still_refused() {
-    assert_eq!(second_account_doing("acctoff", "p1=~/.claude", true), "");
+fn a_transcript_under_a_folder_with_no_login_is_still_refused() {
+    assert_eq!(second_account_doing("acctoff", &[], true), "");
 }
 
 /// #1374: tmux prints every field of the format the board passes, so a row one short of

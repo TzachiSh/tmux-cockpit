@@ -2,7 +2,7 @@
 // the one rule for a pane that runs Claude Code (#1359)
 pub mod agentid;
 pub mod agents;
-// the owner's accounts, @cockpit_accounts (#1601)
+// the owner's accounts, their config folders (#1601, #1814)
 pub(crate) mod accounts;
 pub mod fleet;
 // the board's transcript fold (#492)
@@ -39,19 +39,22 @@ pub(crate) fn claude_config_dir() -> Option<std::path::PathBuf> {
 /// Claude Code's default config dir, `~/.claude`: the board's own when [`claude_config_dir`] is
 /// `None`, and that of a pane whose hooks saw no `CLAUDE_CONFIG_DIR` (#1601).
 pub(crate) fn default_config_dir() -> std::path::PathBuf {
-    config_dir_in(&std::env::var("HOME").unwrap_or_default())
+    config_dir_in(std::path::Path::new(&std::env::var("HOME").unwrap_or_default()))
 }
 
-/// Claude Code's default config dir under the home folder `home`: `<home>/.claude`.
-pub(crate) fn config_dir_in(home: &str) -> std::path::PathBuf {
-    std::path::PathBuf::from(format!("{home}/.claude"))
+/// Claude Code's default config dir under the home folder `home`: `<home>/.claude`. The one rule
+/// for the board's own dir, a pane's and the account `main`'s (#1814).
+pub(crate) fn config_dir_in(home: &std::path::Path) -> std::path::PathBuf {
+    let mut d = home.as_os_str().to_owned();
+    d.push("/.claude");
+    d.into()
 }
 
 /// The config dir of the account a pane's `@cockpit_cfg` names: the value itself, or for an
 /// empty one Claude Code's default under `home`; `None` when that needs a home and there is none.
 pub(crate) fn account_dir(cfg: &str, home: Option<&str>) -> Option<std::path::PathBuf> {
     if cfg.is_empty() {
-        home.map(config_dir_in)
+        home.map(|h| config_dir_in(std::path::Path::new(h)))
     } else {
         Some(std::path::PathBuf::from(cfg))
     }
@@ -216,6 +219,42 @@ pub fn log(s: &str) {
     let _ = f.write_all(format!("{us} {s}\n").as_bytes());
 }
 
+/// A server option that a thread keeps once a read answered (#1709). A read that failed keeps
+/// nothing, so the next call reads again. Kept as a value, it would stay until the board
+/// restarts.
+struct KeptOption<T> {
+    name: &'static str,
+    /// The value of tmux's text. It takes the option's name first, for what it logs.
+    value: fn(&str, &str) -> T,
+    kept: std::cell::RefCell<Option<T>>,
+    /// whether a failed read was logged: a tmux that stays away logs one line, not one per call
+    logged: std::cell::Cell<bool>,
+}
+
+impl<T> KeptOption<T> {
+    const fn new(name: &'static str, value: fn(&str, &str) -> T) -> Self {
+        KeptOption {
+            name,
+            value,
+            kept: std::cell::RefCell::new(None),
+            logged: std::cell::Cell::new(false),
+        }
+    }
+
+    /// Hands `look` the value, read first when none is kept, or `None` when that read fails.
+    /// Only the first failure is logged.
+    fn with_value<R>(&self, look: impl FnOnce(Option<&T>) -> R) -> R {
+        if self.kept.borrow().is_none() {
+            match tmux(&["show-option", "-gqv", self.name]) {
+                Some(read) => *self.kept.borrow_mut() = Some((self.value)(self.name, &read)),
+                None if !self.logged.replace(true) => log(&format!("{} could not be read", self.name)),
+                None => {}
+            }
+        }
+        look(self.kept.borrow().as_ref())
+    }
+}
+
 /// Declared in rank order: the derived `Ord` is the fleet sort.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum State {
@@ -327,10 +366,11 @@ pub struct Pane {
     /// (field 21), as the fetch saw it; `None` when the pane has none, it is not the shim's
     /// shape, or no window of it is still open
     pub allow: Option<Allowance>,
-    /// #1601: the name of the account in `@cockpit_accounts` whose dir the pane's claude uses,
+    /// #1601: the name of the account (#1814, its config folder) whose dir the pane's claude uses,
     /// from the hooks' `@cockpit_cfg` (field 22); `?` when they could not record that dir:
-    /// Claude Code's env scrub hid it, or it holds a control character (field 23). `None` with no
-    /// account listed, none with that dir, or no hook state on the pane. Set by the fetch only
+    /// Claude Code's env scrub hid it, or it holds a control character (field 23). `None` with
+    /// one account or none, as there is no other to tell it from, none with that dir, or no hook
+    /// state on the pane. Set by the fetch only
     pub account: Option<String>,
 }
 
@@ -352,7 +392,8 @@ pub const RESET_MAX: u64 = 7 * 86400 + 3600;
 const WEEK: u64 = 7 * 86400;
 
 /// #1602: per window, the share left, in whole percent, at or under which the window takes the
-/// warning colour. `None`: that window's option was refused, so it has no line.
+/// warning colour. `None`: that window has no line, as its option was refused or no read of it
+/// has answered yet (#1709).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Lines {
     pub five: Option<u8>,
@@ -446,38 +487,40 @@ fn warn_line(v: &str, default: u8) -> Result<u8, String> {
     }
 }
 
-/// #1602: the option `name` off the server, as [`warn_line`] reads it. A value it refuses, or a
-/// read that fails, gives the window no line, and the log says why.
-fn line_option(name: &str, default: u8) -> Option<u8> {
-    let Some(v) = tmux(&["show-option", "-gqv", name]) else {
-        log(&format!("{name} could not be read"));
-        return None;
-    };
-    warn_line(&v, default).map_err(|e| log(&format!("{name} refused: {e}"))).ok()
+/// #1602: the line in `read`, tmux's text of the option `name`, as [`warn_line`] reads it. A value
+/// it refuses is no line, and the log says why.
+fn warn_line_of(name: &str, read: &str, default: u8) -> Option<u8> {
+    warn_line(read, default).map_err(|e| log(&format!("{name} refused: {e}"))).ok()
 }
 
 thread_local! {
-    /// #1602: `@cockpit_warn_5h`, 10 unset, and `@cockpit_warn_7d`, 3 unset, read once per thread,
-    /// at the first reading the fetch parses.
-    static LINES: Lines = Lines {
-        five: line_option("@cockpit_warn_5h", 10),
-        week: line_option("@cockpit_warn_7d", 3),
-    };
+    /// #1602: the 5-hour window's line, 10 unset.
+    static WARN_5H: KeptOption<Option<u8>> = const { KeptOption::new("@cockpit_warn_5h", |name, read| warn_line_of(name, read, 10)) };
+    /// #1602: the weekly window's line, 3 unset.
+    static WARN_7D: KeptOption<Option<u8>> = const { KeptOption::new("@cockpit_warn_7d", |name, read| warn_line_of(name, read, 3)) };
 }
 
 /// #1600: the pane's `@panestate_rl` (field 21) at the fetch, held against the warning lines
-/// (#1602). A pane with no reading reads no line. Only the fetch reads it, the one caller that
+/// (#1602). Each line is read at the first reading, and at each later one until tmux answers
+/// (#1709). A pane with no reading reads no line. Only the fetch reads it, the one caller that
 /// draws it.
 fn allowance(v: &str) -> Option<Allowance> {
     if v.is_empty() {
         return None;
     }
-    Allowance::parse(v, sessions::now(), LINES.with(|l| *l))
+    // unread or refused, the window has no line
+    let line = |l: Option<&Option<u8>>| l.copied().flatten();
+    let lines = Lines {
+        five: WARN_5H.with(|o| o.with_value(line)),
+        week: WARN_7D.with(|o| o.with_value(line)),
+    };
+    Allowance::parse(v, sessions::now(), lines)
 }
 
 /// Skips the three ages and the whole allowance (#1600), whose countdown and age change every
-/// tick: they would defeat the redraw gate, and `board::gate_extra` takes the allowance as
-/// printed. Destructured so a new field fails to compile until it is placed.
+/// tick: they would defeat the redraw gate. `board::gate_extra` takes the allowance as printed,
+/// and whether each part warns (#1709). Destructured so a new field fails to compile until it is
+/// placed.
 impl Hash for Pane {
     fn hash<H: Hasher>(&self, h: &mut H) {
         let Pane {
@@ -757,11 +800,11 @@ fn parse(lines: Vec<String>) -> Facts {
 }
 
 /// doing / said / asked and their ages, from the tail of the session transcript,
-/// which `transcript::locate` finds from `opt` (@cockpit_transcript), the session id
+/// which `transcript::locate` finds under `roots` from `opt` (@cockpit_transcript), the session id
 /// and the cwd. Returns the transcript's cwd, `""` when it has none, and the git trees
 /// its tool calls reached with their ages (#462).
-fn read_transcript(p: &mut Pane, opt: &str) -> (String, Vec<workdir::Recent>) {
-    let Some(t) = transcript::locate(opt, &p.sess, &p.path) else {
+fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (String, Vec<workdir::Recent>) {
+    let Some(t) = transcript::locate(roots, opt, &p.sess, &p.path) else {
         return Default::default();
     };
     let fa = read_facts(&t.to_string_lossy());
@@ -1140,29 +1183,16 @@ pub fn panes_named(name: &str) -> Option<Vec<String>> {
 }
 
 thread_local! {
-    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy, kept once a
-    /// read answered. Empty (plugin not loaded) leaves @panestate as the only test.
-    static AGENT_GLOB: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
-    /// whether a failed read of it was logged: a tmux that stays away logs one line, not one
-    /// per row
-    static GLOB_UNREAD_LOGGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `|claude|codex|…|` from cockpit.tmux, so the user's list is the only copy. Empty (plugin
+    /// not loaded) leaves @panestate as the only test.
+    static AGENT_GLOB: KeptOption<String> = const { KeptOption::new("@cockpit_agents_glob", |_, read| read.trim().to_string()) };
 }
 
-/// The agent list, handed to `look`: read once per thread; `None` while tmux does not answer
-/// the read, which keeps nothing, so the next call reads again. A read that failed is no empty
-/// list: a board started while tmux did not answer would name no agent by its command for its
-/// whole run. The first failure is logged.
+/// The agent list, handed to `look`; `None` while no read of it has answered. A read that failed
+/// is no empty list: a board started while tmux did not answer would name no agent by its
+/// command for its whole run.
 fn with_agent_glob<T>(look: impl FnOnce(Option<&str>) -> T) -> T {
-    AGENT_GLOB.with(|g| {
-        if g.borrow().is_none() {
-            match tmux(&["show-option", "-gqv", "@cockpit_agents_glob"]) {
-                Some(read) => *g.borrow_mut() = Some(read.trim().to_string()),
-                None if !GLOB_UNREAD_LOGGED.replace(true) => log("@cockpit_agents_glob could not be read"),
-                None => {}
-            }
-        }
-        look(g.borrow().as_deref())
-    })
+    AGENT_GLOB.with(|g| g.with_value(|g| look(g.map(String::as_str))))
 }
 
 /// Whether the agent list names any command; `None` while its read has not answered.
@@ -1337,6 +1367,10 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
     let mut sessions = std::collections::BTreeSet::new();
     let mut procs_t = None;
     let (mut ps, mut dirs) = (vec![], vec![]);
+    // read once at each fetch, for every pane's name and transcript, so a folder made while the
+    // board runs is named at the next (#1814)
+    let accounts = accounts::listed();
+    let roots = transcript::roots(&accounts);
     for l in out.lines() {
         let f: Vec<&str> = l.split(SEP).collect();
         // tmux prints every field of FIELDS, so a row short of one is not this format (#1374)
@@ -1352,13 +1386,13 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
         if p.sess.is_empty() {
             p.sess = find_session(&p.pid, &mut procs_t);
         }
-        dirs.push(work_candidates(&mut p, &f));
+        dirs.push(work_candidates(&mut p, &f, &roots));
         (p.pinned, p.delivered) = spool_counts(&p.spool);
         p.subs_n = f[14].parse().unwrap_or(0);
         p.topic = topic_of(f[17]);
-        p.account = account_of(&f);
+        p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[21]);
-        if let Some(d) = subagents::dir_of(f[15], &p.sess, &p.path) {
+        if let Some(d) = subagents::dir_of(&roots, f[15], &p.sess, &p.path) {
             p.subs = subagents::read(&d, sessions::now());
         }
         ps.push(p);
@@ -1440,10 +1474,11 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
     Some((p, by))
 }
 
-/// Reads `p`'s transcript into it and returns its work dir's candidates (#452, #1343).
-/// `f` is a whole FIELDS row: the floor before this lets no shorter one through (#1374).
-fn work_candidates(p: &mut Pane, f: &[&str]) -> Candidates {
-    let (transcript_cwd, active) = read_transcript(p, f[15]);
+/// Reads `p`'s transcript, found under `roots` ([`transcript::roots`]), into it and returns its
+/// work dir's candidates (#452, #1343). `f` is a whole FIELDS row: the floor before this lets no
+/// shorter one through (#1374).
+fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Candidates {
+    let (transcript_cwd, active) = read_transcript(p, f[15], roots);
     Candidates {
         transcript_cwd,
         active,
@@ -1457,14 +1492,14 @@ fn row_options(f: &[&str]) -> Candidates {
     Candidates::from_options(f[13], f[19])
 }
 
-/// #1601: the pane's account off a FIELDS row's @cockpit_cfg (22) and @cockpit_cfg_unseen (23);
-/// none for a pane the hooks never marked, @panestate (4) unset, as it has no record of its dir.
-/// The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
-fn account_of(f: &[&str]) -> Option<String> {
+/// #1601: the pane's account in `listed` off a FIELDS row's @cockpit_cfg (22) and
+/// @cockpit_cfg_unseen (23); none for a pane the hooks never marked, @panestate (4) unset, as it
+/// has no record of its dir. The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
+fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     if unsentinel(f[4]).is_empty() {
         None
     } else {
-        accounts::name_of(f[22], cfg_unseen(f))
+        accounts::name_of(listed, f[22], cfg_unseen(f))
     }
 }
 
@@ -1524,7 +1559,7 @@ pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>
 pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
     let (mut p, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
-    let w = workdir::choose(&work_candidates(&mut p, &f));
+    let w = workdir::choose(&work_candidates(&mut p, &f, &transcript::roots(&accounts::listed())));
     // #507: a dir that is not on disk (removed, or a name tmux's lossy decode
     // changed) is no dir: a script must not cd into it
     let facts = AgentFacts {
@@ -1537,13 +1572,17 @@ pub fn workdir_agent(pane: &str) -> Option<(workdir::WorkDir, AgentFacts)> {
 }
 
 /// What a pane runs, as a layout save keeps it (#1691), by the panel's window kind
-/// ([`crate::panel::capture::window_kind`]): Claude Code by the shared rule, ssh with the
-/// argv of the job in the pane's foreground, or anything else, which a restore starts as a
+/// ([`crate::panel::capture::window_kind`]): Claude Code by the shared rule and ssh, each with
+/// the argv of the job in the pane's foreground, or anything else, which a restore starts as a
 /// shell. Of the kind's ssh-like commands only ssh: #1691 restores ssh panes by their argv,
 /// and leaves other programs out; mosh's `mosh-client` takes its key from `MOSH_KEY`, not argv.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Runs {
-    Claude,
+    /// The argv of the job in the pane's foreground, its program first. `None` where it cannot be
+    /// read: no /proc, an argv with no first word, with an empty first or second one, not UTF-8,
+    /// 1 MiB or longer, or changed while it was read, or a job that is not Claude Code, as when a
+    /// claude ended and its shell is back.
+    Claude(Option<Vec<String>>),
     /// `None` where the argv cannot be read: no /proc, or the foreground job is no ssh.
     Ssh(Option<Vec<String>>),
     Other,
@@ -1611,8 +1650,8 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
     // tmux refuses `:` in a session name, so the last one ends it
     let (session, window) = f[1].rsplit_once(':')?;
     let runs = match crate::panel::capture::window_kind(f[3], row_agent(f)) {
-        "claude" => Runs::Claude,
-        "ssh" if is_ssh(f[3]) => Runs::Ssh(fg_argv(f[9])),
+        "claude" => Runs::Claude(claude_argv(f[9])),
+        "ssh" if is_ssh(f[3]) => Runs::Ssh(ssh_argv(f[9])),
         _ => Runs::Other,
     };
     let recorded = !unsentinel(f[4]).is_empty() && !cfg_unseen(f);
@@ -1638,20 +1677,70 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
     })
 }
 
-/// ssh, the one remote command a layout save keeps the argv of ([`Runs`]).
-fn is_ssh(cmd: &str) -> bool {
+/// ssh, the one remote command a layout save keeps the argv of ([`Runs`]), and the command a
+/// restore waits for an ssh pane to run (#1796).
+pub(crate) fn is_ssh(cmd: &str) -> bool {
     cmd_base(cmd) == "ssh"
 }
 
-/// The argv of the job in the foreground of the pane's terminal, the one tmux names the pane
-/// by: the pane process's tpgid, then that group leader's cmdline. `None` without /proc, and
-/// when that job's own command is no ssh, as it moved on between the two reads.
-fn fg_argv(pane_pid: &str) -> Option<Vec<String>> {
-    let stat = crate::board::read_small(std::path::Path::new(&format!("/proc/{pane_pid}/stat")), 4096).ok()?;
-    let fg = agents::stat_field(&stat, 5).filter(|t| agents::all_digits(t))?;
-    let cmdline = crate::board::read_small(std::path::Path::new(&format!("/proc/{fg}/cmdline")), 1 << 20).ok()?;
-    let argv: Vec<String> = cmdline.split_terminator('\0').map(String::from).collect();
+/// The most that is read of a cmdline. One this long is cut.
+const CMDLINE_MAX: u64 = 1 << 20;
+
+/// `/proc/<pid>/<name>`, at most `max` bytes of it; `None` where it cannot be read or is not
+/// UTF-8.
+fn proc_file(pid: &str, name: &str, max: u64) -> Option<String> {
+    crate::board::read_small(std::path::Path::new(&format!("/proc/{pid}/{name}")), max).ok()
+}
+
+/// The pid of the job in the foreground of the pane's terminal, the one tmux names the pane by:
+/// the pane process's tpgid, that group's leader. `None` without /proc. The job can move on
+/// after tmux's read, so each caller checks it is the kind it wants.
+fn fg_job(pane_pid: &str) -> Option<String> {
+    let stat = proc_file(pane_pid, "stat", 4096)?;
+    agents::stat_field(&stat, 5).filter(|t| agents::all_digits(t)).map(String::from)
+}
+
+/// The arguments in a cmdline. Each one ends in a NUL, so an empty last one is kept.
+fn argv_of(cmdline: &str) -> Vec<String> {
+    cmdline.split_terminator('\0').map(String::from).collect()
+}
+
+/// The foreground job's argv when its own command is ssh ([`fg_job`]).
+fn ssh_argv(pane_pid: &str) -> Option<Vec<String>> {
+    let argv = argv_of(&proc_file(&fg_job(pane_pid)?, "cmdline", CMDLINE_MAX)?);
     is_ssh(argv.first()?).then_some(argv)
+}
+
+/// #1691: the foreground job's argv when that job is Claude Code ([`fg_job`],
+/// [`claude_argv_by`]). The pane's session id was read from tmux before it, so when a new claude
+/// starts in between, its argv is taken for the old session's.
+fn claude_argv(pane_pid: &str) -> Option<Vec<String>> {
+    let fg = fg_job(pane_pid)?;
+    claude_argv_by(|name, max| proc_file(&fg, name, max))
+}
+
+/// [`claude_argv_of`] a job whose `/proc` files `read` gives, by name and the most to read:
+/// its cmdline, its comm, then its cmdline again.
+fn claude_argv_by(mut read: impl FnMut(&str, u64) -> Option<String>) -> Option<Vec<String>> {
+    let first = read("cmdline", CMDLINE_MAX)?;
+    let comm = read("comm", 4096)?;
+    let again = read("cmdline", CMDLINE_MAX)?;
+    claude_argv_of(&first, &comm, &again)
+}
+
+/// The argv in `first`, a job's cmdline, when `comm`, read after it, is Claude Code's by the
+/// shared rule ([`agentid::claude_cmd`], #1359), so never another agent's. `None` when `again`,
+/// the cmdline read after `comm`, is not the same: the job ran another program in between, so the
+/// argv and the name can be two programs'. `None` too for a cut argv, for an empty first word or
+/// none, as a process that ended has an empty cmdline until it is reaped, and for a second word
+/// that is there but empty: a title written over the argv leaves NULs after it, which read as
+/// empty words. A claude started with an empty first argument reads the same. An empty word
+/// later on is kept, as in `--tools ""`.
+fn claude_argv_of(first: &str, comm: &str, again: &str) -> Option<Vec<String>> {
+    let argv = argv_of(first);
+    let whole = first == again && (first.len() as u64) < CMDLINE_MAX && !argv.first()?.is_empty();
+    let titled = argv.get(1).is_some_and(String::is_empty);
+    (whole && !titled && agentid::claude_cmd(comm.trim_end_matches('\n'))).then_some(argv)
 }
 
 /// One pane as the branch popup's goto reads it (#303, #470).
@@ -1673,10 +1762,12 @@ pub struct PaneDir {
 /// `None` when list-panes failed.
 pub fn pane_dirs() -> Option<Vec<PaneDir>> {
     let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS])?;
-    Some(out.lines().filter_map(|l| pane_dir(&l.split(SEP).collect::<Vec<_>>())).collect())
+    let roots = transcript::roots(&accounts::listed());
+    let dir = |l: &str| pane_dir(&l.split(SEP).collect::<Vec<_>>(), &roots);
+    Some(out.lines().filter_map(dir).collect())
 }
 
-fn pane_dir(f: &[&str]) -> Option<PaneDir> {
+fn pane_dir(f: &[&str], roots: &[std::path::PathBuf]) -> Option<PaneDir> {
     if f.len() < FIELDS_N || !crate::panel::is_pane(f[0]) {
         return None;
     }
@@ -1692,7 +1783,7 @@ fn pane_dir(f: &[&str]) -> Option<PaneDir> {
     let (transcript_cwd, active) = (agent && !holds(&base.declared))
         .then(|| {
             row_pane(f, &mut None, false).map(|(mut p, _)| {
-                let c = work_candidates(&mut p, f);
+                let c = work_candidates(&mut p, f, roots);
                 (c.transcript_cwd, c.active)
             })
         })
@@ -1735,12 +1826,38 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
     Some((p, f.iter().map(|s| s.to_string()).collect()))
 }
 
-/// #1603: one pane's account by its id, by the fetch's rule ([`account_of`]) off [`one_row`]'s
-/// read, for the hook that keeps each account's newest reading. `None` for a pane that is not
-/// there or not an agent's, or one the rule names no account for.
+/// #1603: one pane's account by its id, by [`account_of`] off [`one_row`]'s read, for the hook
+/// that keeps each account's newest reading. One account is named too, unlike on a tile: the
+/// accounts menu shows its reading (#1814). `None` for a pane that is not there or not an
+/// agent's, or one the rule names no account for.
 pub fn account_at(pane: &str) -> Option<String> {
     let (_, f) = one_row(pane)?;
-    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>())
+    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
+}
+
+/// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
+/// runs, not ended, by its own read and agent test ([`row_pane`]). While the agent list is unread
+/// no pane counts as ended, so one that may run counts. A claude started outside tmux, or one whose
+/// hooks have not run or saw no dir, is no such pane. `Err` when the board cannot name panes for
+/// the account: tmux gives no list, the accounts cannot be read ([`accounts::read`]), or `name` is
+/// not among them.
+pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
+    let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).map_err(|e| format!("tmux gave no list of panes: {e}"))?;
+    let listed = accounts::read()?.accounts;
+    if !listed.iter().any(|(n, _)| n == name) {
+        return Err(format!(
+            "account {name} is not listed (cockpit-tui accounts says why), so no pane is named for it"
+        ));
+    }
+    let mut procs_t = None;
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let f: Vec<&str> = l.split(SEP).collect();
+            let (p, _) = row_pane(&f, &mut procs_t, true)?;
+            (!p.ended && account_of(&f, &listed).as_deref() == Some(name)).then_some(p.id)
+        })
+        .collect())
 }
 
 /// FIELDS' field 17, the pane's own title: a pane title, so untrusted too.
@@ -2427,10 +2544,10 @@ mod tests {
             dir: dir.clone(),
             session: uuid.into(),
         };
-        assert_eq!(pane_dir(&f), Some(want));
+        assert_eq!(pane_dir(&f, &[]), Some(want));
         f[7] = "-";
-        assert_eq!(pane_dir(&f).map(|p| p.session), Some(String::new()));
-        assert_eq!(pane_dir(&f[..FIELDS_N - 1]), None);
+        assert_eq!(pane_dir(&f, &[]).map(|p| p.session), Some(String::new()));
+        assert_eq!(pane_dir(&f[..FIELDS_N - 1], &[]), None);
     }
 
     /// #1691: a layout save's row. The session and window off field 1, the window's name and
@@ -2461,9 +2578,9 @@ mod tests {
         assert_eq!(cfg(&f), None, "marked unseen");
         f[26] = "1";
         assert_eq!(layout_pane(&f).unwrap().cwd, None, "a folder the read spaced");
-        f[3] = "claude";
-        assert_eq!(layout_pane(&f).unwrap().runs, Runs::Claude);
         // no /proc/999999999: no argv to read
+        f[3] = "claude";
+        assert_eq!(layout_pane(&f).unwrap().runs, Runs::Claude(None));
         f[3] = "ssh";
         assert_eq!(layout_pane(&f).unwrap().runs, Runs::Ssh(None));
         // the panel's other ssh-like commands are no ssh to a save (#1691)
@@ -2484,6 +2601,61 @@ mod tests {
         assert_eq!(layout_pane(&f), None, "no pane index");
         (f[24], f[0]) = ("2", "7");
         assert_eq!(layout_pane(&f), None, "no pane id");
+    }
+
+    /// #1691: an argv is Claude Code's only when the job's comm is, by Claude Code's own rule. It is
+    /// kept whole, an empty last argument included. One that is cut, that changed while the comm
+    /// was read, that names no program, or whose second word is empty, as a title leaves it, is
+    /// not read, and never an empty list.
+    #[test]
+    fn a_claude_argv_is_whole_read_the_same_twice_and_under_claudes_own_name() {
+        let line = "claude\0--tools\0\0";
+        let argv = Some(["claude", "--tools", ""].map(String::from).to_vec());
+        for comm in ["claude\n", "2.1.318\n"] {
+            assert_eq!(claude_argv_of(line, comm, line), argv, "{comm:?}");
+        }
+        for comm in ["codex\n", "sleep\n", ""] {
+            assert_eq!(claude_argv_of(line, comm, line), None, "{comm:?}");
+        }
+        assert_eq!(claude_argv_of(line, "claude\n", "claude\0"), None, "another argv after the comm");
+        for none in ["", "\0", "\0--add-dir\0/d\0"] {
+            assert_eq!(claude_argv_of(none, "claude\n", none), None, "{none:?}");
+        }
+        for titled in ["claude\0\0", "claude\0\0\0\0", "claude\0\0--add-dir\0/d\0"] {
+            assert_eq!(claude_argv_of(titled, "claude\n", titled), None, "{titled:?}");
+        }
+        let bare = Some(vec!["claude".to_string()]);
+        assert_eq!(claude_argv_of("claude\0", "claude\n", "claude\0"), bare, "no arguments");
+        let later = "claude\0--tools\0\0--add-dir\0/d\0";
+        let argv = Some(["claude", "--tools", "", "--add-dir", "/d"].map(String::from).to_vec());
+        assert_eq!(claude_argv_of(later, "claude\n", later), argv);
+        let long = |n: usize| format!("claude\0{}\0", "x".repeat(n - 8));
+        let max = CMDLINE_MAX as usize;
+        assert_eq!(claude_argv_of(&long(max), "claude\n", &long(max)), None, "cut");
+        assert!(claude_argv_of(&long(max - 1), "claude\n", &long(max - 1)).is_some());
+    }
+
+    /// #1691: the cmdline is read before the comm and again after it. One that changed in between
+    /// is no argv, whichever of the two has the flags, and neither is one with a read that failed.
+    #[test]
+    fn a_claude_argv_that_changes_around_the_comm_is_not_read() {
+        let read = |files: [Option<&str>; 3]| {
+            let (mut files, mut names) = (files.into_iter(), Vec::new());
+            let argv = claude_argv_by(|name, _| {
+                names.push(name.to_string());
+                files.next().flatten().map(String::from)
+            });
+            (argv, names.join(" "))
+        };
+        let (with, without, comm) = (Some("claude\0--add-dir\0/d\0"), Some("claude\0"), Some("2.1.318\n"));
+        let argv = ["claude", "--add-dir", "/d"].map(String::from).to_vec();
+        let all = "cmdline comm cmdline".to_string();
+        assert_eq!(read([with, comm, with]), (Some(argv), all.clone()));
+        assert_eq!(read([with, comm, without]), (None, all.clone()));
+        assert_eq!(read([without, comm, with]), (None, all.clone()));
+        assert_eq!(read([with, comm, None]), (None, all));
+        assert_eq!(read([with, None, with]), (None, "cmdline comm".to_string()));
+        assert_eq!(read([None, comm, with]), (None, "cmdline".to_string()));
     }
 
     /// #1691: a row the read split or shifted is left out and counted once; the rest of a split

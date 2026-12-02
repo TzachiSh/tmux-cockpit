@@ -260,6 +260,12 @@ fn clean_name_follows_tms_rules() {
         ("", ""),
         ("---", ""),
         ("ü ñ", "ü_ñ"),
+        // each character pick::breaks_line names: bidi, separators, C1 (#1888)
+        ("a\u{202e}b", "ab"),
+        ("a\u{2066}b", "ab"),
+        ("a\u{2028}b", "ab"),
+        ("a\u{2029}b", "ab"),
+        ("a\u{85}b", "ab"),
     ] {
         assert_eq!(sessions::clean_name(i), o, "{i:?}");
     }

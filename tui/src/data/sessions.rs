@@ -231,11 +231,14 @@ pub fn needs(v: Vec<Sess>) -> (Vec<Sess>, bool) {
 
 /// A new session's name: tmux forbids `.` and `:`, reads a leading `-` as an
 /// option, and an escape typed at the prompt must not become a byte of it. The
-/// same rules as `clean()` in scripts/tm, which checks again before it acts.
+/// same rules as `clean()` in scripts/tm, which checks again before it acts:
+/// each drops every character `pick::breaks_line` names (tm through
+/// `plain_name`, the shell's copy of that rule), turns `.`, `:` and a space
+/// into `_`, and strips a leading `-` (#1888).
 pub fn clean_name(s: &str) -> String {
     let n: String = s
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !crate::pick::breaks_line(*c))
         .map(|c| if matches!(c, '.' | ':' | ' ') { '_' } else { c })
         .collect();
     n.trim_start_matches('-').to_string()

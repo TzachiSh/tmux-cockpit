@@ -15,12 +15,29 @@
 | `prefix + w` | the board: every agent pane as a live tile, blocked first, each previewing the pane itself; needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup; after `r`, `f` or `i` the board comes back on the same pane with the outcome as a note, and so it does after a cancelled `L` (the layout saves); `@cockpit_board_return off` makes them one-way |
 | `prefix + R` | reload the tmux config — the file tmux actually loaded, XDG included — `@cockpit_reload_key` rebinds, `off` disables |
 | `prefix + M` | move this window to another session, or a new one, picked from a menu; the client follows it, and moving your last window out will not detach you (replaces stock `select-pane -M`) — `@cockpit_move_key` rebinds, `off` restores stock; also `prefix + a M` |
-| `prefix + y` | a menu of the accounts in `@cockpit_accounts`, each with its line from `cockpit-tui accounts`, a closed one too; a choice opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's dir; bound only while `@cockpit_accounts` is set — `@cockpit_start_key` rebinds, `off` disables; see [Accounts](#accounts) |
+| `prefix + y` | a menu of your accounts, each with its line from `cockpit-tui accounts`, a closed one too; a choice opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; its last row, Add account, logs a new `~/.claude-<N>` in; the menu's `Accounts…` row opens it too — `@cockpit_start_key` rebinds, `off` disables; see [Accounts](#accounts), and [tmux-yank and prefix + y](#tmux-yank-and-prefix--y) when you use tmux-yank |
 
 A `;` key is written `';'` or `'\;'` in tmux.conf; a bare `;` ends the `set`
 command there, and tmux refuses it.
 
 Every key on one page, a line each: [KEYS.md](../KEYS.md).
+
+### tmux-yank and prefix + y
+
+tmux-yank binds `prefix + y` as well, to copy the command line, and tmux keeps the last binding
+of a key. tpm loads plugins at its run line, in the order of your `@plugin` lines. So with
+tmux-yank listed after cockpit, or with cockpit loaded by its own `run-shell` line before tpm's,
+`prefix + y` is tmux-yank's. This line, after tpm's run line, gives it back to the accounts menu:
+
+```tmux
+run '~/.tmux/plugins/tpm/tpm'
+bind-key y switch-client -T cockpit \; send-keys -K y
+```
+
+It presses `y` in cockpit's own key table, which holds the menu. A reload runs your config again
+in the same order, so the line still comes last. `examples/full.tmux.conf` ends with it. To keep
+tmux-yank's copy-line on `prefix + y`, leave the line out and give the menu another key with
+`@cockpit_start_key`. The menu's `Accounts…` row (`prefix + a y`) opens it either way.
 
 ## Review options
 
@@ -36,7 +53,7 @@ set -g @cockpit_jump_key       u
 set -g @cockpit_sessions_key   s       # off keeps stock choose-tree
 set -g @cockpit_move_key       M       # off restores stock select-pane -M
 set -g @cockpit_menu_key       a       # the menu; n if you never use next-window
-set -g @cockpit_start_key      y       # the accounts menu, with @cockpit_accounts set; off disables
+set -g @cockpit_start_key      y       # the accounts menu; off disables
 set -g @cockpit_popup_width    70%
 set -g @cockpit_popup_height   70%
 ```
@@ -61,47 +78,77 @@ below 160 columns, and full width in touch mode.
 ## Accounts
 
 Claude Code keeps each login in its own config dir, the `CLAUDE_CONFIG_DIR` a `claude` runs
-with ([authentication](https://code.claude.com/docs/en/authentication)). List yours, each
-with a short name, and the board names the account on each agent's tile, before its
-allowance:
+with ([authentication](https://code.claude.com/docs/en/authentication)). The accounts are those
+folders in your home, with nothing to set (#1814):
 
-```tmux
-set -g @cockpit_accounts "p1=~/.claude p2=~/.claude-2 p3=~/.claude-3 work=~/.claude-work"
-```
+- `~/.claude`, Claude Code's default, is `main`.
+- Each `~/.claude-<name>` that holds a `.credentials.json` is `<name>`: `~/.claude-2` is `2`. The
+  name is letters, digits, `-` and `_`, and not `main`. Cockpit checks that the file is there and
+  never opens it. A folder that holds none, such as one whose login never finished, is no account.
+  A link to a folder listed already is left out.
+- `cockpit-tui accounts` lists them, and then, on stderr, each `~/.claude` or `~/.claude-…` it
+  skipped and why: no login, a folder it may not look in for the login, a bad name, one named
+  `main`, not a folder, one it cannot resolve such as a broken link, or the same folder as an
+  account listed. When it cannot read your home folder it lists none and says why.
+- They are listed `main` first, then all-digit names by number, then the rest.
+- The board reads the folders at each refresh, so a new one shows with no restart.
 
-- A name is letters, digits, `-` and `_`. A dir is absolute, `~` or under `~/`, holds no space,
-  and is on disk. One bad entry refuses the whole list, and the board's log (`COCKPIT_LOG`) says
-  why.
-- The board reads the option when it starts, so a change shows on the next board.
-- The name is that of the dir the pane's hooks saw, `@cockpit_cfg`. A pane whose hooks saw none
+With two accounts or more, the board names the account on each agent's tile, before its
+allowance; with one there is none to tell apart.
+
+- The name is that of the folder the pane's hooks saw, `@cockpit_cfg`. A pane whose hooks saw none
   runs on `~/.claude`. With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no dir at all,
   so the tile shows `?` and never guesses the default
   ([Agent view and background jobs](states-and-hooks.md#agent-view-and-background-jobs)). So
   it does for a dir with a control character in it, which the hooks cannot record.
-- The board reads a transcript under the `projects` dir of any listed account, after its
+- The board reads a transcript under the `projects` dir of any account, after its
   own, so a pane on another account keeps its doing line, model, context and subagents.
 - Each account's newest allowance reading is kept in `tmux-cockpit/accounts/<name>` under the
   state folder (`XDG_STATE_HOME`, else `~/.local/state`), from the status line of any pane on
   that account. A pane whose last answer came before another's, and whose reading gives a window
   a lower share under the same reset, does not replace it. `cockpit-tui accounts` lists each
-  account with it, and with `closed 2h10m` while the account is closed: a window of its newest
+  account and its folder with it, and with `closed 2h10m` while the account is closed: a window of its newest
   reading at 100% whose reset, plus 60 s, is still ahead. The status line rounds a share up, so a
   window 99.01% used reads 100%. A file it cannot read, or that holds no reading, says so on its
   line.
 
-Log in once per dir, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each pane's
-`claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you: it lists each
+Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
+pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you: it lists each
 account with its `cockpit-tui accounts` line, and the one you pick opens a new window in the
 folder this pane works in, the one the board shows, running `claude` (`COCKPIT_CLAUDE` when set)
 under that account. The account whose dir is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset,
 as you logged it in, since with it set Claude Code would look for its global config in that dir
 and not in home. A closed account can be picked too, and its line says for how long it stays
-closed. When the list cannot be read, the key shows why.
+closed. With no account at all, the key shows why. The key is bound with one account or none
+too.
 
-Keep one login per dir: two dirs on one login drift apart when the server rotates the refresh
-token. Between the personal dirs, link `projects/`, `history.jsonl` and `settings.json` to the
-first one's, so they share sessions, prompt history and settings. Leave the work dir unlinked: it
-keeps its own history.
+The menu's last row, Add account (`a`), makes the next free `~/.claude-<N>`, from 2 up, and opens
+a window beside this one that runs `claude auth login` under it. Once the login ends, the window
+asks `claude auth status` whether the new folder is logged in, with `CLAUDE_CONFIG_DIR` set to it
+and no API key, token, cloud provider or Console profile from your environment. If the login did
+not finish, the window removes the folder it made and says so. When claude gives no answer, as
+when it crashes, the window says what happened and leaves the folder.
+
+Once logged in, the window installs cockpit's hooks for the new folder, as `install.sh --hooks`
+does with `CLAUDE_CONFIG_DIR` set to it. Then it gives the new folder the folders `main` trusts,
+so claude does not ask again there: each `true` trust value in `~/.claude.json` moves under its
+folder's path into the new folder's `.claude.json`, and nothing else of that file is copied. It
+writes only while the board sees no claude on the new folder. The board does not see one started
+outside tmux, or one in a pane whose cockpit hooks have not run on the folder, such as a claude
+started on it before its hooks were installed.
+
+Each start from the menu on an account other than `main` copies the same way, before claude starts,
+so a folder you trust under `main` later does not ask again under the others. While the board sees
+a claude on that account, or cannot tell, the start copies nothing and shows why over the new
+window, and `q` closes that view. claude starts either way. `main`'s own files are never written.
+
+A login that leaves no `.credentials.json` in the folder, such as a Console login that made an API
+key, or a Bedrock or Vertex login, keeps its folder and gets its hooks. The menu does not list it
+yet, so the window copies no trust to it. The window waits for Enter, so you can read what it did.
+With no account at all the key opens no menu, so start `claude` once to make `~/.claude` first.
+
+Keep one login per folder: two folders on one login drift apart when the server rotates the
+refresh token. Each folder keeps its own sessions, prompt history and settings.
 
 ## Allowance warnings
 
@@ -113,10 +160,12 @@ set -g @cockpit_warn_5h 10
 set -g @cockpit_warn_7d 3
 ```
 
-- A line is a whole number from 0 to 100, in percent. The defaults are 10 and 3. Any other value,
-  or one the board cannot read, gives that window no warning colour, and the board's log
-  (`COCKPIT_LOG`) says why.
-- The board reads both once, at the first allowance it reads, so a change shows on the next board.
+- A line is a whole number from 0 to 100, in percent. The defaults are 10 and 3. Any other value
+  is refused: that window takes no warning colour, and the board's log (`COCKPIT_LOG`) says why.
+- The board reads each line at the first allowance it reads. A value already read, a refused one
+  too, stays until the board restarts, so a change shows on the next board.
+- A read that fails gives that window no warning colour. It is tried again at the next allowance
+  the board reads, and the log says so once.
 - A weekly figure says `ahead`, as in ` 7d 34% 3d ahead `, when its used share is 15 points or
   more over the share of the week gone since its reset, both as of the reading. That is the rule
   [claude-swap](https://github.com/realiti4/claude-swap) uses. The mark waits 24 hours after a

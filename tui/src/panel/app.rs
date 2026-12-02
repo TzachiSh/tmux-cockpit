@@ -8,6 +8,7 @@ use super::parse::{self, Opt, Query, Reply, Step};
 use super::prompts::{self, Ctx};
 use super::request::{Call, Effort, Fail, Profile, Request, read_dir_ok};
 use super::route::{Route, route};
+use super::stream::Events;
 use super::view::{TABLET_MIN_H, TABLET_MIN_W};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::path::{Path, PathBuf};
@@ -1117,10 +1118,17 @@ impl App {
         if let Some(rf) = ask_ref
             && !self.basket.contains(&rf)
         {
-            self.basket.push(rf.clone());
-            if let Err(e) = crate::basket::add(&self.pane, rf) {
-                let why = format!("the ref is in this draft's basket, not the pane's: {e}");
-                self.say(Level::Warn, why);
+            // Ref::new followed symlinks just now, so the path can differ from the one the ask
+            // checked: a symlink made or retargeted since the load, or one a restored state names
+            // (#1886)
+            if let Err(e) = rf.text_ok() {
+                self.say(Level::Warn, format!("{e}; the ask's ref is not in the basket"));
+            } else {
+                self.basket.push(rf.clone());
+                if let Err(e) = crate::basket::add(&self.pane, rf) {
+                    let why = format!("the ref is in this draft's basket, not the pane's: {e}");
+                    self.say(Level::Warn, why);
+                }
             }
         }
         self.out = OutType::Prompt;
@@ -1580,9 +1588,9 @@ impl App {
         let Some(a) = self.req.as_mut().and_then(Request::poll) else {
             return false;
         };
-        // read before reply(), which drops the Request; Some only for a json call.
+        // read before reply(), which drops the Request; Some only for a stream call.
         // A failed call that read nothing has nothing to add to its error
-        let read = self.req.as_ref().and_then(Request::raw).and_then(parse::files_read);
+        let read = self.req.as_ref().and_then(Request::events).map(Events::files_read);
         let read = read.filter(|r| a.is_ok() || !r.is_empty());
         self.reply(a);
         self.note_reads(read);

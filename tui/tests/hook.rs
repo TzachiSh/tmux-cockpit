@@ -162,20 +162,26 @@ fn abi_on_a_closed_stdout_fails_with_1() {
     assert_eq!(Exit::Failed.code(), 1);
 }
 
-/// #1603: a home with the account dir `.claude-2` and a stub tmux, not named tmux so no guard takes
-/// it for the caller's: `display-message` prints pane %5's FIELDS row, marked by the hooks, its
-/// `@cockpit_cfg` that dir and its `@cockpit_cfg_unseen` `unseen`, and `show-option` prints
-/// `@cockpit_accounts` as `p2=<that dir>`. The env for the binary: `COCKPIT_TMUX` and `HOME`.
+/// #1814: `.claude-<name>` under `home`, logged in: it holds a `.credentials.json`, which cockpit
+/// only checks is there. Its path.
+fn logged_in(home: &Path, name: &str) -> PathBuf {
+    let d = home.join(format!(".claude-{name}"));
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join(".credentials.json"), "").unwrap();
+    d
+}
+
+/// #1603: a home whose one account is the folder `.claude-2` (#1814), and a stub tmux, not named
+/// tmux so no guard takes it for the caller's: `display-message` prints pane %5's FIELDS row,
+/// marked by the hooks, its `@cockpit_cfg` that folder and its `@cockpit_cfg_unseen` `unseen`.
+/// The env for the binary: `COCKPIT_TMUX` and `HOME`.
 fn acct_rig(f: &Fix, unseen: &str) -> [(&'static str, String); 2] {
-    let dir = f.0.join(".claude-2");
-    std::fs::create_dir_all(&dir).unwrap();
-    let cfg = dir.display().to_string();
+    let cfg = logged_in(&f.0, "2").display().to_string();
     let mut row = vec![""; cockpit_tui::data::FIELDS_N];
     (row[0], row[4], row[22], row[23]) = ("%5", "idle", cfg.as_str(), unseen);
     std::fs::write(f.0.join("row"), row.join("\u{1f}") + "\n").unwrap();
-    std::fs::write(f.0.join("accounts"), format!("p2={cfg}\n")).unwrap();
     let d = f.0.display();
-    let body = format!("case \"$1\" in\ndisplay-message) cat '{d}/row' ;;\nshow-option) cat '{d}/accounts' ;;\nesac\n");
+    let body = format!("case \"$1\" in\ndisplay-message) cat '{d}/row' ;;\nesac\n");
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
     [("COCKPIT_TMUX", format!("{d}/stub-tmux")), ("HOME", d.to_string())]
 }
@@ -199,7 +205,7 @@ fn acct_note_keeps_a_reading_for_its_panes_account_where_accounts_reads_it() {
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let r = open_reading();
     assert_eq!(verb_on(&state, "acct-note", &format!("%5 {r}"), &env), (Some(0), String::new()));
-    let kept = std::fs::read_to_string(state.join("tmux-cockpit/accounts/p2"));
+    let kept = std::fs::read_to_string(state.join("tmux-cockpit/accounts/2"));
     assert_eq!(kept.ok(), Some(format!("{r}\n")));
     let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .arg("accounts")
@@ -208,7 +214,11 @@ fn acct_note_keeps_a_reading_for_its_panes_account_where_accounts_reads_it() {
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
-    assert!(out.starts_with("p2  5h 60% ") && out.contains(" · 7d 88% "), "{out}");
+    let two = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    assert!(
+        out.starts_with(&format!("2  {}  5h 60% ", two.display())) && out.contains(" · 7d 88% "),
+        "{out}"
+    );
 }
 
 #[test]
@@ -219,7 +229,7 @@ fn acct_note_keeps_no_older_reading_over_a_fuller_one() {
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let (full, older) = (reading_at(now, 100), reading_at(now, 40));
-    let kept = state.join("tmux-cockpit/accounts/p2");
+    let kept = state.join("tmux-cockpit/accounts/2");
     std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
     std::fs::write(&kept, format!("{full}\n")).unwrap();
     assert_eq!(verb_on(&state, "acct-note", &format!("%5 {older}"), &env), (Some(0), String::new()));
@@ -246,77 +256,214 @@ fn accounts_says_why_when_it_lists_none() {
     let f = fixture("acct-none");
     let env = acct_rig(&f, "");
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let listed = std::fs::read_to_string(f.0.join("accounts")).unwrap();
     let state = f.0.join("state");
-    // `list` in the option, None for a show-option that fails; no `state`: no state folder at all
-    let run = |list: Option<&str>, args: &[&str], state: Option<&Path>| {
-        match list {
-            Some(l) => std::fs::write(f.0.join("accounts"), l).unwrap(),
-            None => std::fs::remove_file(f.0.join("accounts")).unwrap(),
-        }
+    // `home` for HOME, the rig's by default
+    let said = |home: Option<&str>, args: &[&str], code: i32, why: &str| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
-        c.arg("accounts").args(args).envs(env.iter().copied());
-        match state {
-            Some(s) => c.env("XDG_STATE_HOME", s),
-            None => c.env_remove("XDG_STATE_HOME").env("HOME", "rel"),
-        };
+        c.arg("accounts").args(args).envs(env.iter().copied()).env("XDG_STATE_HOME", &state);
+        if let Some(h) = home {
+            c.env("HOME", h);
+        }
         let o = c.output().unwrap();
-        let err = String::from_utf8_lossy(&o.stderr).into_owned();
-        (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned() + &err)
-    };
-    let said = |list: Option<&str>, args: &[&str], state: Option<&Path>, code: i32, why: &str| {
-        let (c, out) = run(list, args, state);
+        let out = String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr);
         assert!(
-            c == Some(code) && out.starts_with("cockpit-tui: accounts") && out.contains(why),
-            "{c:?} {out}"
+            o.status.code() == Some(code) && out.starts_with("cockpit-tui: accounts") && out.contains(why),
+            "{:?} {out}",
+            o.status.code()
         );
     };
-    let state = Some(state.as_path());
-    said(Some(""), &[], state, 1, "@cockpit_accounts lists no account");
+    // #1814: a home with no `.claude` and only a folder that holds no login lists none
+    let bare = f.0.join("bare");
+    std::fs::create_dir_all(bare.join(".claude-3")).unwrap();
+    let bare = bare.display().to_string();
     said(
-        Some("p2=relative"),
+        Some(bare.as_str()),
         &[],
-        state,
         1,
-        "@cockpit_accounts refused: \"relative\": a dir is absolute",
+        "no account: no ~/.claude folder, and no ~/.claude-<name> holding a login",
     );
-    said(None, &[], state, 1, "@cockpit_accounts could not be read");
-    said(
-        Some(listed.as_str()),
-        &[],
-        None,
-        1,
-        "no state folder: neither XDG_STATE_HOME nor HOME is an absolute path",
+    said(Some("rel"), &[], 1, "no account: HOME is not an absolute path");
+    said(None, &["x"], 2, &format!("usage: cockpit-tui {VERBS}"));
+}
+
+/// The `accounts` verbs as `cockpit-tui accounts` and `cockpit-tui -h` both give them.
+const VERBS: &str = "accounts [menu %N <client> | start <name> %N | add %N | added <dir> [<dev>:<ino>]]";
+
+/// #1815: `cockpit-tui -h` gives the `accounts` verbs as `accounts` gives them.
+#[test]
+fn the_usage_gives_the_accounts_verbs_as_accounts_does() {
+    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .arg("-h")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let usage = String::from_utf8_lossy(&o.stdout);
+    assert!(usage.contains(&format!(" | {VERBS} | ")), "{usage}");
+}
+
+/// #1814: the accounts are the config folders: `.claude` named `main`, then each logged-in
+/// `.claude-<name>` named by its suffix, all-digit names by number; a folder with no login, a
+/// name outside the rule, one named `main` and a link to a folder listed already are none. Each
+/// line names its folder. The skipped go to stderr, as `accounts_says_which_folders_it_skips_and_why`
+/// reads them.
+#[test]
+fn accounts_lists_the_config_folders_each_with_its_folder() {
+    let f = fixture("acct-find");
+    let env = acct_rig(&f, "");
+    std::fs::create_dir_all(f.0.join(".claude")).unwrap();
+    for n in ["10", "b", "a.b", "main"] {
+        logged_in(&f.0, n);
+    }
+    std::fs::create_dir_all(f.0.join(".claude-3")).unwrap();
+    std::os::unix::fs::symlink(f.0.join(".claude-2"), f.0.join(".claude-l")).unwrap();
+    let env: Vec<(&str, String)> = env
+        .into_iter()
+        .chain([("XDG_STATE_HOME", f.0.join("state").display().to_string())])
+        .collect();
+    let (code, out, _) = accounts_out(&[], &env);
+    let real = |d: &str| std::fs::canonicalize(f.0.join(d)).unwrap().display().to_string();
+    let dw = real(".claude-10").len();
+    let want: String = [("main", ".claude"), ("2", ".claude-2"), ("10", ".claude-10"), ("b", ".claude-b")]
+        .iter()
+        .map(|(n, d)| format!("{n:<4}  {:<dw$}  no reading\n", real(d)))
+        .collect();
+    assert_eq!((code, out), (Some(0), want));
+}
+
+/// #1814: `accounts` says on stderr which `.claude-…` entries it skipped, one line each with why,
+/// in their paths' order: after the list, and with no account before the reason. The list on
+/// stdout stays the accounts alone.
+#[test]
+fn accounts_says_which_folders_it_skips_and_why() {
+    let f = fixture("acct-skip");
+    let env = acct_rig(&f, "");
+    std::fs::create_dir_all(f.0.join(".claude-3")).unwrap();
+    for n in ["a.b", "main"] {
+        logged_in(&f.0, n);
+    }
+    std::fs::write(f.0.join(".claude-f"), "").unwrap();
+    std::os::unix::fs::symlink(f.0.join(".claude-2"), f.0.join(".claude-l")).unwrap();
+    let mut env: Vec<(&str, String)> = env
+        .into_iter()
+        .chain([("XDG_STATE_HOME", f.0.join("state").display().to_string())])
+        .collect();
+    let said = |home: &Path, skipped: &[(&str, &str)]| -> String {
+        skipped
+            .iter()
+            .map(|(e, why)| format!("cockpit-tui: accounts: skipped {}: {why}\n", home.join(e).display()))
+            .collect()
+    };
+    let no_login = "no login, it holds no .credentials.json";
+    let bad = "bad name, a name is letters, digits, - and _";
+    let two = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    assert_eq!(
+        accounts_out(&[], &env),
+        (
+            Some(0),
+            format!("2  {}  no reading\n", two.display()),
+            said(
+                &f.0,
+                &[
+                    (".claude-3", no_login),
+                    (".claude-a.b", bad),
+                    (".claude-f", "not a folder"),
+                    (".claude-l", "same folder as 2"),
+                    (".claude-main", "clashes with main, the name of ~/.claude"),
+                ]
+            )
+        )
     );
-    said(
-        Some(listed.as_str()),
-        &["x"],
-        state,
-        2,
-        "usage: cockpit-tui accounts [menu %N <client> | start <name> %N]",
+    // a home whose every entry is skipped: each says why, then the reason there is no account
+    let bare = f.0.join("bare");
+    std::fs::create_dir_all(bare.join(".claude-3")).unwrap();
+    logged_in(&bare, "work.old");
+    env.retain(|(k, _)| *k != "HOME");
+    env.push(("HOME", bare.display().to_string()));
+    let none = "cockpit-tui: accounts: no account: no ~/.claude folder, and no ~/.claude-<name> holding a login\n";
+    assert_eq!(
+        accounts_out(&[], &env),
+        (
+            Some(1),
+            String::new(),
+            said(&bare, &[(".claude-3", no_login), (".claude-work.old", bad)]) + none
+        )
     );
 }
 
-/// #1724: a stub tmux. It answers `%5`'s window and folder, and `%7` with nothing, as tmux does
-/// for a pane that is gone; the board's FIELDS read with `row` when that file is there; and the
-/// option with `p1`, the default `~/.claude`, and `p2`. Each display-menu and new-window it gets
-/// goes to a file named for it, one argument a line, and fails under `STUB_FAIL`.
-fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
-    let (p1, p2) = (f.0.join(".claude"), f.0.join(".claude-2"));
-    for d in [&p1, &p2] {
-        std::fs::create_dir_all(d).unwrap();
+/// #1814: what `accounts` may not look in says so with the OS error, never nothing or "no login"
+/// in its place: a HOME it may not list is an error, and a `.claude` it may not look at or a
+/// folder it may not look in for the login is skipped.
+#[test]
+fn accounts_says_why_it_cannot_look_in_home_or_a_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-shut");
+    let home = f.0.join("home");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    let s = logged_in(&home, "s");
+    let mode = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(&s, 0o000);
+    let root = std::fs::metadata(s.join(".credentials.json")).is_ok();
+    mode(&s, 0o755);
+    if root {
+        return; // root looks in every folder
     }
-    let canon = |d: &Path| std::fs::canonicalize(d).unwrap().display().to_string();
-    std::fs::write(f.0.join("accounts"), format!("p1={} p2={}\n", canon(&p1), canon(&p2))).unwrap();
+    let env = [
+        ("HOME", home.display().to_string()),
+        ("XDG_STATE_HOME", f.0.join("state").display().to_string()),
+    ];
+    // `accounts` with HOME at mode `h` and `.claude-s` at `m`, both given back before an assert
+    let run = |h: u32, m: u32| {
+        mode(&s, m);
+        mode(&home, h);
+        let o = accounts_out(&[], &env);
+        mode(&home, 0o755);
+        mode(&s, 0o755);
+        o
+    };
+    let denied = "Permission denied (os error 13)";
+    let at = |e: &str| home.join(e).display().to_string();
+    let none = "cockpit-tui: accounts: no account: no ~/.claude folder, and no ~/.claude-<name> holding a login\n";
+    let unread = format!("cockpit-tui: accounts: HOME {} cannot be read, {denied}\n", home.display());
+    assert_eq!(run(0o300, 0o755), (Some(1), String::new(), unread), "a HOME it may not list");
+    let unresolved = |e: &str| format!("cockpit-tui: accounts: skipped {}: cannot be resolved, {denied}\n", at(e));
+    assert_eq!(
+        run(0o600, 0o755),
+        (Some(1), String::new(), unresolved(".claude") + &unresolved(".claude-s") + none),
+        "a HOME it may not look in"
+    );
+    let main = std::fs::canonicalize(home.join(".claude")).unwrap();
+    assert_eq!(
+        run(0o755, 0o000),
+        (
+            Some(0),
+            format!("main  {}  no reading\n", main.display()),
+            format!(
+                "cockpit-tui: accounts: skipped {}: cannot look for .credentials.json, {denied}\n",
+                at(".claude-s")
+            )
+        ),
+        "a folder it may not look in for the login"
+    );
+}
+
+/// #1724: a home with the accounts `main`, the default `~/.claude`, and `2` (#1814), and a stub
+/// tmux. It answers `%5`'s window and folder, the one `cwd` names (`w/a b'c`, which is there,
+/// #1796), and `%7` with nothing, as tmux does for a pane that is gone; and the board's FIELDS
+/// read with `row` when that file is there. Each display-menu and new-window it gets goes to a
+/// file named for it, one argument a line, and fails under `STUB_FAIL`.
+fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
+    std::fs::create_dir_all(f.0.join(".claude")).unwrap();
+    logged_in(&f.0, "2");
     let d = f.0.display();
+    std::fs::create_dir_all(f.0.join("w/a b'c")).unwrap();
+    std::fs::write(f.0.join("cwd"), format!("{d}/w/a b'c")).unwrap();
     let body = format!(
         "case \"$1\" in\n\
          display-message) case \"$*\" in\n\
            *'-t %7 '*) printf '\\n' ;;\n\
-           *' #{{window_id}}'*) printf '@3\\037/w/a b\\047c\\n' ;;\n\
+           *' #{{window_id}}'*) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
            *) cat '{d}/row' 2>/dev/null ;;\n\
          esac ;;\n\
-         show-option) cat '{d}/accounts' ;;\n\
          display-menu|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
          esac\n"
     );
@@ -329,8 +476,8 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// `cockpit-tui accounts <a>` on `env`: its exit status, and stdout then stderr.
-fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
+/// `cockpit-tui accounts <a>` on `env`: its exit status, its stdout and its stderr.
+fn accounts_out(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String, String) {
     let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .arg("accounts")
         .args(a)
@@ -340,8 +487,15 @@ fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
         .unwrap();
     (
         o.status.code(),
-        String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
     )
+}
+
+/// `cockpit-tui accounts <a>` on `env`: its exit status, and stdout then stderr.
+fn accounts_on(a: &[&str], env: &[(&str, String)]) -> (Option<i32>, String) {
+    let (code, out, err) = accounts_out(a, env);
+    (code, out + &err)
 }
 
 #[test]
@@ -351,21 +505,32 @@ fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
     let nw = f.0.join("new-window");
     let opened = || std::fs::read_to_string(&nw).ok();
-    assert_eq!(accounts_on(&["start", "p2", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
     let set = format!("env 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", p2.display());
-    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n/w/a b'c\n{set}\n")));
+    let cwd = format!("{}/w/a b'c", f.0.display());
+    let run = entered(
+        &cwd,
+        &format!("cockpit: claude for 2 did not start: {cwd} is gone or can't be entered"),
+        &set,
+    );
+    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{run}\n")));
     // the default dir runs with the variable unset, as the board names it for a pane with none
-    assert_eq!(accounts_on(&["start", "p1", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(accounts_on(&["start", "main", "%5"], &env), (Some(0), String::new()));
     let unset = "env -u CLAUDE_CONFIG_DIR '/o p/zz-claude'";
-    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n/w/a b'c\n{unset}\n")));
+    let run = entered(
+        &cwd,
+        &format!("cockpit: claude for main did not start: {cwd} is gone or can't be entered"),
+        unset,
+    );
+    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{run}\n")));
     let said = |a: &[&str], env: &[(&str, String)], why: &str| {
         let (code, out) = accounts_on(a, env);
         assert!(code == Some(1) && out.contains(why), "{a:?}: {code:?} {out}");
     };
-    said(&["start", "p9", "%5"], &env, "\"p9\" is not in @cockpit_accounts");
-    said(&["start", "p2", "%7"], &env, "%7 is not there");
+    said(&["start", "p9", "%5"], &env, "\"p9\" is not an account");
+    said(&["start", "2", "%7"], &env, "%7 is not there");
     env.push(("STUB_FAIL", "1".into()));
-    said(&["start", "p2", "%5"], &env, "tmux opened no window for p2");
+    said(&["start", "2", "%5"], &env, "tmux opened no window for 2");
 }
 
 #[test]
@@ -379,7 +544,7 @@ fn accounts_start_takes_the_folder_the_board_shows_for_an_agents_pane() {
     let mut row = vec![""; cockpit_tui::data::FIELDS_N];
     (row[0], row[4], row[13]) = ("%5", "idle", tree.as_str());
     std::fs::write(f.0.join("row"), row.join("\u{1f}") + "\n").unwrap();
-    assert_eq!(accounts_on(&["start", "p2", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
     let got = std::fs::read_to_string(f.0.join("new-window")).unwrap_or_default();
     assert_eq!(got.lines().nth(5), Some(tree.as_str()), "{got}");
 }
@@ -390,9 +555,14 @@ fn accounts_menu_shows_each_accounts_line_on_the_client_over_the_pane() {
     let mut env = start_rig(&f);
     assert_eq!(accounts_on(&["menu", "%5", "/dev/pts/9"], &env), (Some(0), String::new()));
     let row = |n: &str, k: &str, line: &str| format!(" {line}\n{k}\nrun-shell -b -E \"##{{@cockpit_tui_cmd}} accounts start {n} %5\"\n");
+    let real = |d: &str| std::fs::canonicalize(f.0.join(d)).unwrap().display().to_string();
+    let (main, two) = (real(".claude"), real(".claude-2"));
+    let w = two.len();
     let want = "display-menu\n-c\n/dev/pts/9\n-t\n%5\n-T\n#[align=centre] start claude as \n-x\nC\n-y\nC\n".to_string()
-        + &row("p1", "1", "p1  no reading")
-        + &row("p2", "2", "p2  no reading");
+        + &row("main", "1", &format!("main  {main:<w$}  no reading"))
+        + &row("2", "2", &format!("2     {two:<w$}  no reading"))
+        // #1815: a separator, an empty name, then the row that adds an account
+        + "\nAdd account\na\nrun-shell -b -E \"##{@cockpit_tui_cmd} accounts add %5\"\n";
     assert_eq!(std::fs::read_to_string(f.0.join("display-menu")).ok(), Some(want));
     for client in ["", "a\u{7}b"] {
         assert_eq!(accounts_on(&["menu", "%5", client], &env).0, Some(2), "client {client:?}");
@@ -410,7 +580,7 @@ fn accounts_start_refuses_a_claude_path_that_holds_an_equals_sign() {
     // env would take the path for a setting and run no claude at all
     env.retain(|(k, _)| *k != "COCKPIT_CLAUDE");
     env.push(("COCKPIT_CLAUDE", "/o=p/zz-claude".into()));
-    let (code, out) = accounts_on(&["start", "p2", "%5"], &env);
+    let (code, out) = accounts_on(&["start", "2", "%5"], &env);
     assert!(code == Some(1) && out.contains("\"/o=p/zz-claude\" holds ="), "{code:?} {out}");
     assert!(!f.0.join("new-window").exists(), "no window opens");
 }
@@ -422,7 +592,679 @@ fn accounts_start_refuses_a_claude_path_that_starts_with_a_dash() {
     // env -u, and a script's interpreter, would read it as an option and run no claude
     env.retain(|(k, _)| *k != "COCKPIT_CLAUDE");
     env.push(("COCKPIT_CLAUDE", "-zz/claude".into()));
-    let (code, out) = accounts_on(&["start", "p1", "%5"], &env);
+    let (code, out) = accounts_on(&["start", "main", "%5"], &env);
     assert!(code == Some(1) && out.contains("\"-zz/claude\" starts with -"), "{code:?} {out}");
     assert!(!f.0.join("new-window").exists(), "no window opens");
+}
+
+/// #1815: [`start_rig`]'s home and env, its stub tmux answering `%5`'s window, `%7` with nothing,
+/// the board's list-panes with `rows` when that file is there, each list-panes adding a line to
+/// `list-panes` (#1816), the agent list with `claude`, and `@cockpit_tui_cmd` with `'/b/c t'`
+/// unless `STUB_NOCMD` is set. Under `STUB_NOLIST` its
+/// list-panes, and under `STUB_OPTFAIL` its show-option, fail with words of their own. It writes
+/// new-window's arguments to `new-window`, and fails it under `STUB_FAIL`. Its
+/// `TMUX_COCKPIT_DIR` is a plugin folder whose install.sh writes its arguments and
+/// CLAUDE_CONFIG_DIR to `install.log`, and fails under `INSTALL_FAIL`. Its `COCKPIT_CLAUDE` is a
+/// stub by full path, `zz-claude`, that adds to `claude.log` a line of its arguments, its
+/// CLAUDE_CONFIG_DIR and each of [`LOGIN_VARS`] it was given, then prints `STUB_OUT`, nothing when
+/// that is unset, and exits `STUB_AUTH`, 0 when that is unset; `kill` ends it by a signal.
+/// `STUB_SWAP` names a folder of the fixture's that it first moves to `moved`, putting a link to it
+/// in its place: never a folder it was told by CLAUDE_CONFIG_DIR, which a mutant could leave as the
+/// caller's own.
+fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
+    let mut env = start_rig(f);
+    let d = f.0.display();
+    let body = format!(
+        "case \"$1\" in\n\
+         display-message) case \"$*\" in\n\
+           *'-t %7 '*) printf '\\n' ;;\n\
+           *) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
+         esac ;;\n\
+         list-panes) echo >> '{d}/list-panes'\n\
+           [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
+           cat '{d}/rows' 2>/dev/null || : ;;\n\
+         show-option) case \"$*\" in\n\
+           *@cockpit_tui_cmd*) [ -z \"$STUB_OPTFAIL\" ] || {{ echo 'zz no option' >&2; exit 1; }}\n\
+             [ -n \"$STUB_NOCMD\" ] || printf \"'/b/c t'\\n\" ;;\n\
+           *) printf '|claude|\\n' ;;\n\
+         esac ;;\n\
+         new-window) printf '%s\\n' \"$@\" > '{d}/new-window'; [ -z \"$STUB_FAIL\" ] ;;\n\
+         esac\n"
+    );
+    fake::stub_tmux(&f.0.join("stub-tmux"), &body);
+    let plugin = f.0.join("plugin");
+    std::fs::create_dir_all(&plugin).unwrap();
+    let install = format!("#!/bin/sh\nprintf '%s %s\\n' \"$*\" \"$CLAUDE_CONFIG_DIR\" >> '{d}/install.log'\n[ -z \"$INSTALL_FAIL\" ]\n");
+    fake::write_exec(&plugin.join("install.sh"), &install);
+    env.push(("TMUX_COCKPIT_DIR", plugin.display().to_string()));
+    let given: String = LOGIN_VARS.iter().map(|v| format!("${{{v}+ {v}}}")).collect();
+    let claude = format!(
+        "#!/bin/sh\n\
+         printf '%s|%s|%s\\n' \"$*\" \"$CLAUDE_CONFIG_DIR\" \"{given}\" >> '{d}/claude.log'\n\
+         case $STUB_SWAP in '{d}/'*) mv \"$STUB_SWAP\" '{d}/moved' && ln -s '{d}/moved' \"$STUB_SWAP\" ;; esac\n\
+         [ \"$STUB_AUTH\" != kill ] || kill -9 $$\n\
+         printf '%s' \"${{STUB_OUT-}}\"\n\
+         exit \"${{STUB_AUTH:-0}}\"\n"
+    );
+    fake::write_exec(&f.0.join("zz-claude"), &claude);
+    env.retain(|(k, _)| *k != "COCKPIT_CLAUDE");
+    env.push(("COCKPIT_CLAUDE", format!("{d}/zz-claude")));
+    env
+}
+
+/// #1815: what can log claude in from the caller's environment, which `accounts added` asks
+/// claude with none of.
+const LOGIN_VARS: [&str; 7] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+    "ANTHROPIC_PROFILE",
+];
+
+/// #1862: what `claude auth status` prints for a folder that is not logged in, as the docs give
+/// it (<https://code.claude.com/docs/en/cli-reference>): JSON whose `authMethod` is `none`.
+const NOT_LOGGED_IN: &str = r#"{"authMethod":"none"}"#;
+
+/// #1815: the folder `d`'s mark as `accounts add` hands it on: its own entry's device and inode.
+fn mark_of(d: &Path) -> String {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::symlink_metadata(d).unwrap();
+    format!("{}:{}", m.dev(), m.ino())
+}
+
+/// The lines of `f`, or none when it is not there.
+fn lines_of(f: &Path) -> Vec<String> {
+    std::fs::read_to_string(f)
+        .map(|s| s.lines().map(String::from).collect())
+        .unwrap_or_default()
+}
+
+/// `s` as one shell word, as cockpit-tui quotes one: in single quotes, each `'` and `\` outside.
+fn shq(s: &str) -> String {
+    let mut word = String::from("'");
+    for c in s.chars() {
+        match c {
+            '\'' => word.push_str(r"'\''"),
+            '\\' => word.push_str(r"'\\'"),
+            c => word.push(c),
+        }
+    }
+    word.push('\'');
+    word
+}
+
+/// #1815: Add account makes the next `.claude-<N>` from 2 up that no entry holds, mode 0700 and
+/// empty, and opens a window after the pane's, in home, that logs claude in under it, then runs
+/// `accounts added` on it and its mark with the board's command from `@cockpit_tui_cmd`. For a
+/// pane that is gone, or with no `@cockpit_tui_cmd`, it makes nothing, and when tmux opens no
+/// window the folder goes again.
+#[test]
+fn accounts_add_makes_the_next_folder_and_logs_in_in_a_window_after_the_pane() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-add");
+    let mut env = add_rig(&f);
+    // `.claude-2` is an account, and a file holds the name `.claude-3`
+    std::fs::write(f.0.join(".claude-3"), "").unwrap();
+    assert_eq!(accounts_on(&["add", "%5"], &env), (Some(0), String::new()));
+    let h = f.0.display().to_string();
+    let four = format!("{h}/.claude-4");
+    let mode = std::fs::metadata(&four).map(|m| m.permissions().mode() & 0o7777);
+    assert_eq!(mode.ok(), Some(0o700), "a folder of its own");
+    assert_eq!(std::fs::read_dir(&four).map(|d| d.count()).ok(), Some(0), "made empty");
+    let run = format!(
+        "env {} {} auth login; exec '/b/c t' accounts added {} {}",
+        shq(&format!("CLAUDE_CONFIG_DIR={four}")),
+        shq(&format!("{h}/zz-claude")),
+        shq(&four),
+        shq(&mark_of(Path::new(&four)))
+    );
+    let want = format!("new-window\n-a\n-t\n@3\n-n\nadd account 4\n-c\n{h}\n{run}\n");
+    assert_eq!(std::fs::read_to_string(f.0.join("new-window")).ok(), Some(want));
+    let said = |a: &[&str], env: &[(&str, String)], why: &str| {
+        let (code, out) = accounts_on(a, env);
+        assert!(code == Some(1) && out.contains(why), "{a:?}: {code:?} {out}");
+    };
+    said(&["add", "%7"], &env, "%7 is not there");
+    assert!(!f.0.join(".claude-5").exists(), "no folder for a pane that is gone");
+    env.push(("STUB_NOCMD", "1".into()));
+    said(&["add", "%5"], &env, "@cockpit_tui_cmd is not set");
+    assert!(!f.0.join(".claude-5").exists(), "no folder with no command to finish it");
+    env.retain(|(k, _)| *k != "STUB_NOCMD");
+    env.push(("STUB_FAIL", "1".into()));
+    said(&["add", "%5"], &env, "tmux opened no window to log in");
+    assert!(!f.0.join(".claude-5").exists(), "the folder goes with the window");
+    assert!(Path::new(&four).is_dir(), "the first add's folder stays");
+}
+
+/// #1815: when tmux does not answer for `@cockpit_tui_cmd`, Add account says so in tmux's words,
+/// not that the option is unset, and makes no folder.
+#[test]
+fn accounts_add_gives_tmuxs_words_when_tmux_gives_no_boards_command() {
+    let f = fixture("acct-add-opt");
+    let mut env = add_rig(&f);
+    env.push(("STUB_OPTFAIL", "1".into()));
+    let (code, out) = accounts_on(&["add", "%5"], &env);
+    let why = "tmux gave no @cockpit_tui_cmd: zz no option";
+    assert!(
+        code == Some(1) && out.contains(why) && !out.contains("is not set"),
+        "{code:?} {out}"
+    );
+    assert!(!f.0.join(".claude-3").exists(), "no folder");
+}
+
+/// #1815: once the login left a `.credentials.json`, `accounts added` runs the plugin's
+/// install.sh --hooks for the account's folder, then copies into its `.claude.json` main's trust
+/// values alone: each folder `~/.claude.json` holds `hasTrustDialogAccepted: true` for, under its
+/// exact key. A project's other values, `false`, a value that is not `true`, and the file's own
+/// keys stay out; the account's own values, their order and the file's mode stay.
+#[test]
+fn accounts_added_installs_the_hooks_and_copies_only_mains_trust_values() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-added");
+    let env = add_rig(&f);
+    let four = logged_in(&f.0, "4").display().to_string();
+    let main = concat!(
+        r#"{"oauthAccount":{"emailAddress":"zz-secret-1"},"mcpServers":{"s":{"env":{"T":"zz-secret-2"}}},"#,
+        r#""projects":{"/p/a b":{"hasTrustDialogAccepted":true,"mcpServers":{"m":{"env":{"K":"zz-secret-3"}}},"#,
+        r#""lastPrompt":"zz-secret-4"},"/p/b":{"hasTrustDialogAccepted":true},"#,
+        r#""/p/c":{"hasTrustDialogAccepted":false},"/p/d":{},"/p/e":{"hasTrustDialogAccepted":"true"},"#,
+        r#""/p/é/":{"hasTrustDialogAccepted":true}}}"#
+    );
+    std::fs::write(f.0.join(".claude.json"), main).unwrap();
+    let target = Path::new(&four).join(".claude.json");
+    let own = r#"{"userID":"own","projects":{"/p/b":{"allowedTools":["Bash"],"hasTrustDialogAccepted":false}}}"#;
+    std::fs::write(&target, own).unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let (code, out, err) = accounts_out(&["added", &four], &env);
+    assert_eq!((code, err.as_str()), (Some(0), ""), "{out}");
+    let installed = std::fs::read_to_string(f.0.join("install.log")).ok();
+    assert_eq!(installed, Some(format!("--hooks {four}\n")));
+    let want = r#"{
+  "userID": "own",
+  "projects": {
+    "/p/b": {
+      "allowedTools": [
+        "Bash"
+      ],
+      "hasTrustDialogAccepted": true
+    },
+    "/p/a b": {
+      "hasTrustDialogAccepted": true
+    },
+    "/p/é/": {
+      "hasTrustDialogAccepted": true
+    }
+  }
+}"#;
+    assert_eq!(std::fs::read_to_string(&target).ok().as_deref(), Some(want));
+    let mode = std::fs::metadata(&target).map(|m| m.permissions().mode() & 0o7777);
+    assert_eq!(mode.ok(), Some(0o644), "its mode kept");
+    let mut left: Vec<String> = std::fs::read_dir(&four)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    left.sort();
+    assert_eq!(left, [".claude.json", ".credentials.json"], "no temp file left");
+    for line in [
+        "account 4 is logged in",
+        "3 more folders trusted",
+        "no claude in tmux runs on account 4 as the board sees it; one started outside tmux, or in a pane whose cockpit hooks have not run on it, is not seen",
+        "Enter closes this window",
+    ] {
+        assert!(out.contains(line), "{line:?} in {out}");
+    }
+}
+
+/// #1815: no trust is written while a claude runs on the account as the board sees it: a pane the
+/// hooks marked whose `@cockpit_cfg` is the account's folder and whose agent runs. Its hooks are
+/// installed still. A pane on another account, or one on it whose agent ended, does not hold it
+/// back.
+#[test]
+fn accounts_added_copies_no_trust_while_a_claude_runs_on_the_folder() {
+    let f = fixture("acct-added-busy");
+    let mut env = add_rig(&f);
+    // a proc where pid 4242 runs a shell and nothing under it: an agent that ended
+    let pid = f.0.join("proc/4242");
+    std::fs::create_dir_all(f.0.join("proc/self/task")).unwrap();
+    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
+    std::fs::write(pid.join("task/4242/children"), "").unwrap();
+    std::fs::write(pid.join("comm"), "bash\n").unwrap();
+    env.push(("COCKPIT_PROC_DIR", f.0.join("proc").display().to_string()));
+    let four = logged_in(&f.0, "4").display().to_string();
+    let two = f.0.join(".claude-2").display().to_string();
+    let main = r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true}}}"#;
+    std::fs::write(f.0.join(".claude.json"), main).unwrap();
+    let target = Path::new(&four).join(".claude.json");
+    let own = r#"{"projects":{}}"#;
+    std::fs::write(&target, own).unwrap();
+    let row = |id: &str, cmd: &str, cfg: &str| {
+        let mut r = vec![""; cockpit_tui::data::FIELDS_N];
+        (r[0], r[3], r[4], r[9], r[22]) = (id, cmd, "idle", "4242", cfg);
+        r.join("\u{1f}") + "\n"
+    };
+    std::fs::write(f.0.join("rows"), row("%5", "claude", &four) + &row("%6", "claude", &two)).unwrap();
+    let (code, out) = accounts_on(&["added", &four], &env);
+    let busy = "claude runs on account 4 in %5, so no trust was copied";
+    assert!(code == Some(1) && out.contains(busy), "{code:?} {out}");
+    assert_eq!(std::fs::read_to_string(&target).ok().as_deref(), Some(own), "not written");
+    let installed = std::fs::read_to_string(f.0.join("install.log")).ok();
+    assert_eq!(installed, Some(format!("--hooks {four}\n")), "the hooks still");
+    std::fs::write(f.0.join("rows"), row("%6", "claude", &two) + &row("%7", "bash", &four)).unwrap();
+    let (code, out) = accounts_on(&["added", &four], &env);
+    assert!(code == Some(0) && out.contains("1 more folder trusted"), "{code:?} {out}");
+    // all trusted already: it says so and writes nothing
+    let before = std::fs::read_to_string(&target).ok();
+    let (code, out) = accounts_on(&["added", &four], &env);
+    assert!(code == Some(0) && out.contains("trusts each folder"), "{code:?} {out}");
+    assert_eq!(std::fs::read_to_string(&target).ok(), before);
+}
+
+/// #1815: whether the login finished is `claude auth status`'s answer, from the claude the login
+/// window runs (`COCKPIT_CLAUDE`), under the folder, with none of the variables that log claude in
+/// from the caller's environment.
+#[test]
+fn accounts_added_asks_claude_auth_status_under_the_folder_with_no_login_from_the_env() {
+    let f = fixture("acct-added-ask");
+    let mut env = add_rig(&f);
+    for v in LOGIN_VARS {
+        env.push((v, "zz".into()));
+    }
+    let four = logged_in(&f.0, "4").display().to_string();
+    let (code, out) = accounts_on(&["added", &four], &env);
+    assert!(code == Some(0) && out.contains("account 4 is logged in"), "{code:?} {out}");
+    let log = f.0.join("claude.log");
+    assert_eq!(lines_of(&log), [format!("auth status|{four}|")]);
+    // the stub names a login variable it is given
+    let st = Command::new(f.0.join("zz-claude"))
+        .arg("x")
+        .env_clear()
+        .env("CLAUDE_CONFIG_DIR", "c")
+        .env("ANTHROPIC_PROFILE", "zz")
+        .status()
+        .unwrap();
+    assert!(st.success());
+    assert_eq!(lines_of(&log)[1], "x|c| ANTHROPIC_PROFILE");
+}
+
+/// #1815: claude says the folder is not logged in, so its login did not finish: `accounts added`
+/// removes the folder when the mark of the add that made it comes with the call, and says so. A
+/// path that is not `$HOME/.claude-<N>` as that add makes one, or is a link, is left as it is, its
+/// own mark or not.
+#[test]
+fn accounts_added_removes_the_folder_a_login_did_not_finish_and_only_that() {
+    let f = fixture("acct-added-none");
+    let mut env = add_rig(&f);
+    env.push(("STUB_AUTH", "1".into()));
+    env.push(("STUB_OUT", NOT_LOGGED_IN.into()));
+    let four = f.0.join(".claude-4");
+    std::fs::create_dir_all(&four).unwrap();
+    std::fs::write(four.join(".claude.json"), "{}").unwrap();
+    let (code, out) = accounts_on(&["added", &four.display().to_string(), &mark_of(&four)], &env);
+    let gone = out.contains("the login did not finish") && out.contains("Enter closes this window");
+    assert!(code == Some(1) && gone, "{code:?} {out}");
+    assert!(!four.exists(), "removed");
+    assert!(!f.0.join("install.log").exists(), "no hooks for no account");
+    std::fs::create_dir_all(f.0.join("real")).unwrap();
+    std::os::unix::fs::symlink(f.0.join("real"), f.0.join(".claude-5")).unwrap();
+    let kept = [".claude-5", ".claude-b", ".claude-06", ".claude-1", "x/.claude-7"].map(|d| f.0.join(d));
+    for d in &kept[1..] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    for d in &kept {
+        let (code, out) = accounts_on(&["added", &d.display().to_string(), &mark_of(d)], &env);
+        assert!(
+            code == Some(1) && out.contains("is no folder accounts add makes"),
+            "{d:?}: {code:?} {out}"
+        );
+        assert!(d.exists(), "{d:?} stays");
+    }
+    assert!(f.0.join("real").is_dir(), "a link's folder stays");
+}
+
+/// #1815: a `.claude-<N>` that holds sessions and history but no login, as one used with an API
+/// key or logged out does. `accounts added` on it without the mark of the add that made it, or
+/// with another mark, says the login is not finished and removes nothing. Nor does it remove a
+/// link put in the folder's place while claude answers, or the folder the link names.
+#[test]
+fn accounts_added_removes_only_a_folder_this_add_made() {
+    let f = fixture("acct-added-mark");
+    let mut env = add_rig(&f);
+    env.push(("STUB_AUTH", "1".into()));
+    env.push(("STUB_OUT", NOT_LOGGED_IN.into()));
+    let seven = f.0.join(".claude-7");
+    std::fs::create_dir_all(seven.join("projects")).unwrap();
+    std::fs::write(seven.join("history.jsonl"), "{}\n").unwrap();
+    let dir = seven.display().to_string();
+    let mark = mark_of(&seven);
+    let other = format!("{mark}0");
+    for a in [&["added", dir.as_str()][..], &["added", dir.as_str(), other.as_str()][..]] {
+        let (code, out) = accounts_on(a, &env);
+        let kept = out.contains("the login is not finished") && out.contains("it stays");
+        assert!(code == Some(1) && kept, "{a:?}: {code:?} {out}");
+        assert!(seven.join("history.jsonl").exists(), "{a:?}: the folder and its files stay");
+    }
+    // the stub moves the folder to `moved` and puts a link to it in its place
+    env.push(("STUB_SWAP", dir.clone()));
+    let (code, out) = accounts_on(&["added", &dir, &mark], &env);
+    assert!(code == Some(1) && out.contains("it stays"), "{code:?} {out}");
+    assert!(seven.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()), "the link stays");
+    assert!(f.0.join("moved/history.jsonl").exists(), "the folder it names stays");
+    assert_eq!(lines_of(&f.0.join("claude.log")).len(), 3, "claude was asked each time");
+}
+
+/// #1815: when `claude auth status` ends with no answer, neither exit 0 nor exit 1 with JSON whose
+/// `authMethod` is `none`, `accounts added` cannot tell whether the login finished: it says what
+/// happened, removes nothing, even with the mark of the add that made the folder, runs no step and
+/// exits 1. Here exit 1 with no output, as a crash of claude ends (#1862), another exit, a signal,
+/// and no claude to run.
+#[test]
+fn accounts_added_removes_nothing_when_claude_gives_no_answer() {
+    let f = fixture("acct-added-noword");
+    let env = add_rig(&f);
+    let four = f.0.join(".claude-4");
+    std::fs::create_dir_all(&four).unwrap();
+    let dir = four.display().to_string();
+    let mark = mark_of(&four);
+    let claude = format!("{}/zz-claude", f.0.display());
+    let none = format!("{}/none/zz-claude", f.0.display());
+    let cases = [
+        (
+            &["added", dir.as_str(), mark.as_str()][..],
+            ("STUB_AUTH", "1"),
+            format!("as {claude} auth status exited 1 with no output,"),
+        ),
+        (
+            &["added", dir.as_str()][..],
+            ("STUB_AUTH", "2"),
+            format!("as {claude} auth status exited 2,"),
+        ),
+        (
+            &["added", dir.as_str(), mark.as_str()][..],
+            ("STUB_AUTH", "2"),
+            format!("as {claude} auth status exited 2,"),
+        ),
+        (
+            &["added", dir.as_str(), mark.as_str()][..],
+            ("STUB_AUTH", "kill"),
+            format!("as {claude} auth status was ended by a signal,"),
+        ),
+        (
+            &["added", dir.as_str(), mark.as_str()][..],
+            ("COCKPIT_CLAUDE", none.as_str()),
+            format!("as {none} auth status could not run, No such file or directory"),
+        ),
+    ];
+    for (a, (k, v), why) in cases {
+        let mut env = env.clone();
+        env.retain(|(e, _)| *e != k);
+        env.push((k, v.to_string()));
+        let (code, out) = accounts_on(a, &env);
+        let word = format!("no word on whether {dir} is logged in, ");
+        assert!(
+            code == Some(1) && out.contains(&word) && out.contains(&why),
+            "{a:?} {k}={v}: {code:?} {out}"
+        );
+        assert!(out.contains("so it is left as it is and no step ran"), "{out}");
+        assert!(four.is_dir(), "{a:?} {k}={v}: the folder stays");
+    }
+    assert!(!f.0.join("install.log").exists(), "no step ran");
+}
+
+/// #1815: claude says the folder is logged in, though it holds no `.credentials.json`, as after a
+/// Console login that made an API key, or a Bedrock or Vertex login. `accounts added` keeps it and
+/// installs its hooks. `cockpit-tui accounts` does not list it yet, so the board names no pane for
+/// it, and no trust is copied.
+#[test]
+fn accounts_added_keeps_a_folder_claude_says_is_logged_in_with_no_credentials_json() {
+    let f = fixture("acct-added-key");
+    let env = add_rig(&f);
+    let four = f.0.join(".claude-4");
+    std::fs::create_dir_all(&four).unwrap();
+    let dir = four.display().to_string();
+    let (target, own) = untrusted(&f.0, &four);
+    let (code, out) = accounts_on(&["added", &dir], &env);
+    let why = "the board cannot tell whether a claude runs on account 4, so no trust was copied: account 4 is not listed";
+    assert!(
+        code == Some(1) && out.contains("account 4 is logged in") && out.contains(why),
+        "{code:?} {out}"
+    );
+    assert!(four.is_dir(), "kept");
+    assert_eq!(lines_of(&f.0.join("install.log")), [format!("--hooks {dir}")], "its hooks");
+    assert_eq!(std::fs::read_to_string(&target).ok().as_deref(), Some(own), "not written");
+}
+
+/// #1815: when the accounts cannot be read, the board cannot tell which panes run on the account,
+/// so `accounts added` copies no trust and says why, though it installs the hooks. Here HOME cannot
+/// be listed while each path under it still resolves, and a claude runs on the folder, which the
+/// same call sees once HOME can be listed again.
+#[test]
+fn accounts_added_copies_no_trust_when_the_accounts_cannot_be_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-added-unread");
+    let env = add_rig(&f);
+    let four = logged_in(&f.0, "4");
+    let dir = four.display().to_string();
+    let (target, own) = untrusted(&f.0, &four);
+    let mut r = vec![""; cockpit_tui::data::FIELDS_N];
+    (r[0], r[3], r[4], r[22]) = ("%5", "claude", "idle", dir.as_str());
+    std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
+    std::fs::set_permissions(&f.0, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let (code, out) = accounts_on(&["added", &dir], &env);
+    std::fs::set_permissions(&f.0, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let why = format!(
+        "the board cannot tell whether a claude runs on account 4, so no trust was copied: HOME {} cannot be read",
+        f.0.display()
+    );
+    assert!(code == Some(1) && out.contains(&why), "{code:?} {out}");
+    assert_eq!(std::fs::read_to_string(&target).ok().as_deref(), Some(own), "not written");
+    assert_eq!(lines_of(&f.0.join("install.log")), [format!("--hooks {dir}")], "the hooks still");
+    let (code, out) = accounts_on(&["added", &dir], &env);
+    let busy = "claude runs on account 4 in %5, so no trust was copied";
+    assert!(code == Some(1) && out.contains(busy), "{code:?} {out}");
+}
+
+/// #1815: when tmux gives no list of panes, the board cannot tell whether a claude runs on the
+/// account: `accounts added` copies no trust, says so in tmux's words, and exits 1.
+#[test]
+fn accounts_added_copies_no_trust_when_tmux_gives_no_pane_list() {
+    let f = fixture("acct-added-nolist");
+    let mut env = add_rig(&f);
+    env.push(("STUB_NOLIST", "1".into()));
+    let four = logged_in(&f.0, "4");
+    let (target, own) = untrusted(&f.0, &four);
+    let (code, out) = accounts_on(&["added", &four.display().to_string()], &env);
+    let why = "the board cannot tell whether a claude runs on account 4, so no trust was copied: tmux gave no list of panes: zz no list";
+    assert!(code == Some(1) && out.contains(why), "{code:?} {out}");
+    assert_eq!(std::fs::read_to_string(&target).ok().as_deref(), Some(own), "not written");
+}
+
+/// #1815: a main `~/.claude.json` under `home` that trusts one folder, and the account folder
+/// `dir`'s own `.claude.json`, which trusts none: that file's path and text.
+fn untrusted(home: &Path, dir: &Path) -> (PathBuf, &'static str) {
+    let main = r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true}}}"#;
+    std::fs::write(home.join(".claude.json"), main).unwrap();
+    let own = r#"{"projects":{}}"#;
+    std::fs::write(dir.join(".claude.json"), own).unwrap();
+    (dir.join(".claude.json"), own)
+}
+
+/// #1815: `accounts added` says each step it could not take and exits 1: an install.sh that
+/// fails, no TMUX_COCKPIT_DIR to find install.sh by. With no `.claude.json` in home, or none in
+/// the account, it copies no trust, makes no file, and says so.
+#[test]
+fn accounts_added_says_each_step_it_could_not_take() {
+    let f = fixture("acct-added-steps");
+    let mut env = add_rig(&f);
+    let four = logged_in(&f.0, "4").display().to_string();
+    let said = |env: &[(&str, String)], code: i32, why: &str| {
+        let (c, out) = accounts_on(&["added", &four], env);
+        assert!(c == Some(code) && out.contains(why), "{why}: {c:?} {out}");
+    };
+    let none = format!("{}/.claude.json is not there, so no trust was copied", f.0.display());
+    said(&env, 0, &none);
+    let main = r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true}}}"#;
+    std::fs::write(f.0.join(".claude.json"), main).unwrap();
+    said(&env, 0, &format!("{four}/.claude.json is not there, so no trust was copied"));
+    assert!(!Path::new(&four).join(".claude.json").exists(), "none is made");
+    env.push(("INSTALL_FAIL", "1".into()));
+    said(&env, 1, "install.sh --hooks failed");
+    env.retain(|(k, _)| *k != "TMUX_COCKPIT_DIR");
+    env.push(("TMUX_COCKPIT_DIR", String::new()));
+    said(&env, 1, "TMUX_COCKPIT_DIR is not set, so the hooks were not installed");
+}
+
+/// The text of `f`, or `None` when it cannot be read.
+fn text_of(f: &Path) -> Option<String> {
+    std::fs::read_to_string(f).ok()
+}
+
+/// #1816: `accounts start` on an account other than main first gives it each folder main trusts
+/// and it does not, by Add account's rule, while no claude runs on it, then opens its window. A
+/// copy that went through says nothing. A start that opens no window, here for a pane that is
+/// gone, writes nothing.
+#[test]
+fn accounts_start_copies_mains_new_trust_values_into_an_idle_account() {
+    let f = fixture("acct-start-trust");
+    let env = add_rig(&f);
+    let main = concat!(
+        r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true},"#,
+        r#""/p/new":{"hasTrustDialogAccepted":true}}}"#
+    );
+    std::fs::write(f.0.join(".claude.json"), main).unwrap();
+    let target = f.0.join(".claude-2/.claude.json");
+    let own = r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true}}}"#;
+    std::fs::write(&target, own).unwrap();
+    let (code, out) = accounts_on(&["start", "2", "%7"], &env);
+    assert!(code == Some(1) && out.contains("%7 is not there"), "{code:?} {out}");
+    assert_eq!(text_of(&target).as_deref(), Some(own), "no window, no write");
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
+    let want = r#"{
+  "projects": {
+    "/p/a": {
+      "hasTrustDialogAccepted": true
+    },
+    "/p/new": {
+      "hasTrustDialogAccepted": true
+    }
+  }
+}"#;
+    assert_eq!(text_of(&target).as_deref(), Some(want), "the folder main trusts since");
+    let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    let set = format!("CLAUDE_CONFIG_DIR={}", p2.display());
+    assert!(text_of(&f.0.join("new-window")).is_some_and(|w| w.contains(&set)), "its window");
+    assert_eq!(text_of(&f.0.join(".claude.json")).as_deref(), Some(main), "main's own stays");
+}
+
+/// #1816: while a claude runs on the account as the board sees it, `accounts start` copies no
+/// trust, says why, and opens the window all the same, exit 0. So it does when the board cannot
+/// tell, here as tmux gives no list of panes, in tmux's words.
+#[test]
+fn accounts_start_copies_no_trust_while_a_claude_runs_on_the_account_and_starts_still() {
+    let f = fixture("acct-start-busy");
+    let mut env = add_rig(&f);
+    let two = f.0.join(".claude-2");
+    let dir = two.display().to_string();
+    let (target, own) = untrusted(&f.0, &two);
+    let mut r = vec![""; cockpit_tui::data::FIELDS_N];
+    (r[0], r[3], r[4], r[22]) = ("%5", "claude", "idle", dir.as_str());
+    std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
+    let nw = f.0.join("new-window");
+    let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), busy.to_string()));
+    assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
+    assert!(text_of(&nw).is_some_and(|w| w.contains("CLAUDE_CONFIG_DIR=")), "the window opens");
+    std::fs::remove_file(&nw).unwrap();
+    env.push(("STUB_NOLIST", "1".into()));
+    let (code, out) = accounts_on(&["start", "2", "%5"], &env);
+    let why = "the board cannot tell whether a claude runs on account 2, so no trust was copied: tmux gave no list of panes: zz no list";
+    assert!(code == Some(0) && out.contains(why), "{code:?} {out}");
+    assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
+    assert!(nw.exists(), "the window opens");
+}
+
+/// #1816: main is never written. `accounts start main` asks the board for no pane and copies no
+/// trust, though `~/.claude` holds a `.claude.json` that lacks a folder main trusts. A start on
+/// another account copies from main and never to it, though that account trusts a folder main
+/// does not.
+#[test]
+fn accounts_start_never_writes_main() {
+    let f = fixture("acct-start-main");
+    let env = add_rig(&f);
+    let main = r#"{"projects":{"/p/a":{"hasTrustDialogAccepted":true}}}"#;
+    std::fs::write(f.0.join(".claude.json"), main).unwrap();
+    let inner = f.0.join(".claude/.claude.json");
+    std::fs::write(&inner, r#"{"projects":{}}"#).unwrap();
+    let two = f.0.join(".claude-2/.claude.json");
+    std::fs::write(&two, r#"{"projects":{"/p/b":{"hasTrustDialogAccepted":true}}}"#).unwrap();
+    assert_eq!(accounts_on(&["start", "main", "%5"], &env), (Some(0), String::new()));
+    assert!(text_of(&f.0.join("new-window")).is_some_and(|w| w.contains("env -u CLAUDE_CONFIG_DIR")));
+    assert!(!f.0.join("list-panes").exists(), "no pane asked for");
+    assert_eq!(text_of(&inner).as_deref(), Some(r#"{"projects":{}}"#), "~/.claude's not written");
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(lines_of(&f.0.join("list-panes")).len(), 1, "one ask, for 2");
+    assert!(text_of(&two).is_some_and(|t| t.contains("\"/p/a\"")), "2 takes main's");
+    assert_eq!(text_of(&f.0.join(".claude.json")).as_deref(), Some(main), "main's not written");
+}
+
+/// #1796: the line a window runs to start `words` in `folder`: `/bin/sh` enters the folder first,
+/// or shows `why` and runs nothing.
+fn entered(folder: &str, why: &str, words: &str) -> String {
+    let guard = r#"'cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"'"#;
+    format!("exec /bin/sh -c {guard} sh {} {} {words}", shq(folder), shq(why))
+}
+
+/// #1796: the account's window enters its folder itself before claude starts, so tmux cannot
+/// start claude in another folder. Its command is that line for the account's claude, with a
+/// message that names the account and the folder, its `#` doubled for the draw, and says both
+/// faults, which the window cannot tell apart.
+#[test]
+fn accounts_start_runs_claude_through_a_line_that_enters_its_folder() {
+    let f = fixture("acct-start-enter");
+    let env = start_rig(&f);
+    let dir = f.0.join("w/d #1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.display().to_string();
+    std::fs::write(f.0.join("cwd"), &dir).unwrap();
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
+    let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    let set = format!("env {} '/o p/zz-claude'", shq(&format!("CLAUDE_CONFIG_DIR={}", p2.display())));
+    let fesc = dir.replace('#', "##");
+    let why = format!("cockpit: claude for 2 did not start: {fesc} is gone or can't be entered");
+    let want = format!("new-window\n-a\n-t\n@3\n-c\n{fesc}\n{}\n", entered(&dir, &why, &set));
+    assert_eq!(text_of(&f.0.join("new-window")), Some(want));
+}
+
+/// #1796: `accounts start 2` for a pane in `cwd`, which tmux could not enter. It exits 1 with the
+/// account, the folder, less a control character (`\x07`), and `why`, and opens no window. It
+/// copies no trust, though main trusts a folder that the account, with no claude on it, does not.
+fn start_refused(f: &Fix, cwd: &Path, why: &str) {
+    let env = add_rig(f);
+    let (target, own) = untrusted(&f.0, &f.0.join(".claude-2"));
+    std::fs::write(f.0.join("cwd"), cwd.display().to_string()).unwrap();
+    let shown = cwd.display().to_string().replace('\x07', "");
+    let line = format!("cockpit-tui: accounts: no window opened for 2: {shown} {why}\n");
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(1), line));
+    assert!(!f.0.join("new-window").exists(), "no window opens");
+    assert_eq!(text_of(&target).as_deref(), Some(own), "no trust is copied");
+}
+
+#[test]
+fn accounts_start_opens_no_window_in_a_folder_that_is_gone() {
+    let f = fixture("acct-start-gone");
+    start_refused(&f, &f.0.join("go\x07ne"), "is gone");
+}
+
+#[test]
+fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
+    let f = fixture("acct-start-shut");
+    let dir = f.0.join("shut");
+    std::fs::create_dir(&dir).unwrap();
+    let Some(_shut) = fake::Shut::new(&dir) else {
+        return; // root enters every folder
+    };
+    start_refused(&f, &dir, "can't be entered");
 }

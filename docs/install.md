@@ -73,7 +73,7 @@ too (#1287).
 row per thing that can be wrong (tmux, cockpit-tui, jq, revdiff, `$PATH` order, the
 config, CRLF line endings in a plugin checkout, the hooks, the cockpit-events mod, the
 `Stop` reconcile of the subagent log, truecolor, the popup border, tmux-resurrect and
-tmux-continuum options),
+tmux-continuum options, the last layout save),
 the fix beside it, and the exit is the worst row, 0 ok or skipped, 1 warnings, 2 something
 is broken. Rows it cannot answer from where you ran it, such as truecolor outside tmux,
 come out `skip` and count as 0. `bootstrap.sh --check` runs the same thing.
@@ -86,13 +86,35 @@ Cockpit's own folder is a fail, any other plugin a warn. The fix column gives th
 edits to tracked files.
 Neither script runs it: `bootstrap.sh` only notes each such folder and points here (#188).
 
-The `resurrect` row warns `@continuum-restore on` while the server has it: continuum restores
-resurrect's save as a server starts, before `tm -r` can restore cockpit's own layout save,
-which then finds those windows already there (#1691). The fix is `@continuum-restore off`. It
-warns `tmux-resurrect loaded` while any `@resurrect-*` option is set, as tmux-resurrect sets
-some on itself: its own restore and `tm -r` would make the same windows. It does not ask you
-to remove either plugin, since cockpit saves a layout only by hand until #1691's task 6. With
-no server it is `skip`. `tm -r` prints the same warning before it restores.
+The `resurrect` row is for a tmux.conf that still loads tmux-resurrect or tmux-continuum.
+Cockpit saves and restores the layout itself, so `bootstrap.sh` no longer clones them and
+`examples/full.tmux.conf` no longer loads them (#1691). `bootstrap.sh` leaves a clone of
+either from an earlier run, and your config, as they are. The row warns
+`@continuum-restore on` while the server has it: continuum restores resurrect's save as a
+server starts, before `tm -r` can restore cockpit's own layout save, which then finds those
+windows already there. It warns `tmux-resurrect loaded` while any `@resurrect-*` option is set,
+as tmux-resurrect sets some on itself: its own restore and `tm -r` would make the same windows.
+The fix for both is to remove the two plugins' `@plugin` lines and their options from
+tmux.conf. The row reads the running server, which keeps those options until it restarts.
+With no server it is `skip`. `tm -r` warns of the same before it restores.
+
+The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
+the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the record each
+save leaves in `@cockpit_layout_last` ([Layout saves](tui.md#layout-saves-1691)). A save that
+failed warns, with that line, and `tm --save` shows why. An automatic save that skipped, before
+the restore is decided or while a restore held the saves, is `ok` with its line. A server whose
+`layout pinned` was refused as it started stays undecided past its first client ([The restore
+decision](tm.md#layout-saves) in tm.md), as with a save from before the start that cannot be
+read, such as one 0.8.0 wrote in schema 1. Each automatic save on it skips, and the row stays
+`ok`, until a reload with a client on a session, `tm -r`, or a restore from the saves picker
+decides it. A record `layout last` cannot read, or a tmux it cannot ask, warns with the
+binary's words: `tm --save` writes a new record or says why.
+It is `skip` with no save on the server yet, with no server, and with a `cockpit-tui` that is
+missing or has no `layout last`. The timed saves run in the default agent-poll: with
+`@cockpit_bg_poll off`, or `@cockpit_layout_interval off`, only the event and exit saves run,
+and the row adds `only event and exit saves run: @cockpit_bg_poll is off` (or
+`@cockpit_layout_interval is off`), `ok` still. A `@cockpit_layout_interval` that is neither minutes from 1 to 999999 nor `off`
+runs no timed save, and the row warns, naming the value.
 
 `bootstrap.sh` fetches the pinned revdiff into `${XDG_BIN_HOME:-~/.local/bin}`
 when none at the pinned version is on `PATH`, sha256 verified, with no sudo.

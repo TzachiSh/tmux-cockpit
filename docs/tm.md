@@ -59,8 +59,8 @@ sessions and reads a name.
 
 `tm --save`, `tm --saves`, `tm -r --dry-run <save>` and `tm -r <save>` run `cockpit-tui layout
 save`, `list`, `plan` and `restore` (see [Layout saves](tui.md#layout-saves-1691) in tui.md). A
-save is a name from `tm --saves`, or `latest`. cockpit-tui 0.8.0, the release `scripts/tui-fetch`
-installs, has `layout save` and `list` but no `plan` or `restore`: `tm -r` and `tm -r --dry-run`
+save is a name from `tm --saves`, or `latest`. A cockpit-tui older than the plugin, such as
+0.8.0, has `layout save` and `list` but no `plan` or `restore`: `tm -r` and `tm -r --dry-run`
 then say so and name `make tui`.
 
 **Bare `tm -r`** opens the saves picker, `cockpit-tui layouts` (see [The saves
@@ -94,26 +94,38 @@ A restore that named no session says so with a `✕`, and `tm` exits with the re
 every pane to restore failed), or 1 when that was 0. A refused restore exits 1 with the binary's
 line.
 
-While the server has `@continuum-restore on`, `tm -r` says so first: continuum restores
-tmux-resurrect's save as a server starts, and the restore then finds those windows already
-there. `@continuum-restore off` stops it. While tmux-resurrect is loaded without that (it sets
-some `@resurrect-*` options on itself), `tm -r` says that its own restore would make these
-windows a second time. `install.sh --check` has the same as its `resurrect` row.
+For a tmux.conf that still loads tmux-resurrect or tmux-continuum, `tm -r` warns first. While
+the server has `@continuum-restore on`, it says so: continuum restores tmux-resurrect's save as
+a server starts, and the restore then finds those windows already there. While tmux-resurrect
+is loaded without that (it sets some `@resurrect-*` options on itself), `tm -r` says that its
+own restore would make these windows a second time. Either warning ends with the fix that
+`install.sh --check`'s `resurrect` row gives too, held once in `scripts/lib/resurrect.sh`:
+remove both plugins' `@plugin` lines and their options from tmux.conf, as cockpit saves and
+restores the layout itself (#1691).
 
 With no tmux server, `tm` starts one with a placeholder session, `_restore<pid>`, and removes it
 once the restore is done, or when `tm` ends first. That start sets the server's environment,
 which every pane the restore makes takes, so `CLAUDECODE` is left out of it: a shell inside an
 agent's pane carries it, and the Claude Code a pane resumes would take itself for a nested one.
+`tm` starts that session from `/`, as it does a new session (below), so the placeholder's own
+shell starts in `/`.
 
-**With no session running**, plain `tm` at a terminal offers the newest save by name:
+**With no session running**, plain `tm` at a terminal offers the save `cockpit-tui layout
+pinned` names, by name. Every save counts then, on no server and on a server with no session
+alike, as `exit-empty off` keeps one up once its last session closed: that is the newest save,
+past any exit save that lost panes as a session closed ("What is kept" in [Layout
+saves](tui.md#layout-saves-1691)):
 
 ```
 Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)) [Y/n]
 ```
 
 `↵` or `y` restores it as `tm -r` does; any other answer goes on to the name prompt. Without
-`cockpit-tui`, a terminal or a save, there is no offer. A `cockpit-tui` that cannot restore
-names the save and `make tui` instead of asking.
+`cockpit-tui`, a terminal or a save, there is no offer. A refused `layout pinned` shows the
+binary's line and offers nothing. A `cockpit-tui` whose `layout` usage lacks `--auto exit` has
+no such `layout pinned`, and gets no offer and no line. The offer is a passive path, as the
+first-start line below is, and the owner ruled on #1785 that an old `cockpit-tui` shows no line
+there: `tm -r` names `make tui` when it is used.
 
 **On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain
 `tmux` and an attach to a server started detached never reach the offer. So when the plugin
@@ -127,17 +139,34 @@ tmux-cockpit: 1795951160000-manual.json holds the layout from before this server
 The line names the save, not `latest`: a later save does not hide it, and pruning keeps it. It
 ends with the menu key as the line after a restore does, and with none bound it names the save
 alone.
-`tm` sets `@cockpit_restore_decided` once it has restored or its offer was declined, and the
-client it attaches is then not shown the line. A refused `layout pinned` shows the binary's
-line in its place. So does a save from before the start that cannot be read, such as one 0.8.0
-wrote in schema 1: `tm -r` would refuse it too. A `cockpit-tui` without `layout pinned` (0.8.0,
-or a build from before it) shows none; opening the saves picker names `make tui`.
+
+**The restore decision** is the server option `@cockpit_restore_decided`. `tm` sets it once it
+has restored or its offer was declined, and the client it attaches is then not shown the line.
+On the paths `tm` does not see, the line's one-shot sets it once the first client has been
+shown the line. A load sets it at once when `layout pinned` names no save from before the
+start, or when a client is on a session already (the plugin added to, or reloaded into, a
+running server). A `cockpit-tui` that cannot say (missing, stale, or refusing it) leaves the
+decision to a later load: a reload decides at once, since a client is
+on a session then, and otherwise it is the next server's start. The automatic saves wait for
+the decision: until it is made, each one writes no save and records `skipped: the restore is
+not decided yet` ([Layout saves](tui.md#layout-saves-1691) in tui.md).
+
+A refused `layout pinned` shows the binary's line in its place. So does a save from before the
+start that cannot be read, such as one 0.8.0 wrote in schema 1: `tm -r` would refuse it too.
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
 `my.repo` finds `~/my.repo` while the session is called `my_repo`. A name with a
 `/`, `..`, a leading `-` or a control character never matches. Otherwise the
 session starts in the pane's work folder, the one the board shows for it (#1805).
+When the folder for a new session is gone or can't be entered, `tm` makes no session
+and says why (#1796). It still goes to a session that is there, whatever the folder.
+`tm` makes a new session from `/`, so a tmux server that `tm` starts runs in `/`. In
+tmux 3.8, when the folder a server runs in has been deleted, every later pane starts
+in that folder, whatever `-c` says. `/` is always there, so a server that `tm`
+starts does not have this bug (#1796). A server started another way can still have
+it, and a plain shell then still starts in the wrong folder ("What the folder check
+can't see" in [The plan of a restore](tui.md#the-plan-of-a-restore) in tui.md).
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
 screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"

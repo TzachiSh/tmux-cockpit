@@ -87,8 +87,12 @@ while :; do
     # .expect from the last trip must not stand in for the next action's.
     rm -f -- "$f.expect"
     # The popup closes on exit, so log stderr. CLAUDECODE leaks in from the agent's
-    # environment and must not mark the binary as its child.
-    env -u CLAUDECODE COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" ${glyphs:+"COCKPIT_GLYPHS=$glyphs"} "$BIN" board ${args[@]+"${args[@]}"} 2>>"$LOG" || {
+    # environment and must not mark the binary as its child. A subshell sets the variables
+    # and execs the binary by its path: as env's command, a path holding = is a setting (#1808).
+    (   unset CLAUDECODE
+        export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG"
+        [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+        exec "$BIN" board ${args[@]+"${args[@]}"} 2>>"$LOG" ) || {
         rc=$?
         say "cockpit: the board exited $rc — see $LOG" 2>/dev/null
         exit 0
@@ -184,7 +188,8 @@ while :; do
         # #301: `claude --resume <id>` in a new pane beside an ended agent, in its
         # pane's @cockpit_resume_dir: the folder its session started in, which the
         # session hook saves with a new id (#1691).
-        # A pane with none is refused, never resumed in another folder.
+        # A pane with none, or with one tmux could not enter (folder_fault, #1796), is refused,
+        # never resumed in another folder.
         # $f.expect is the session id the row showed; the pane must hold it
         # still, and it must be a session id (lib/fmt.sh), as it goes on a command line.
         resume)
@@ -219,9 +224,9 @@ while :; do
             elif [ -z "$dir" ]; then
                 printf '✕ cockpit: not resumed: %s has no folder its session started in\n' \
                     "$(label_ask "$target")" > "$note"
-            elif [ ! -d "$dir" ]; then
-                printf '✕ cockpit: not resumed: %s has no directory to start in\n' \
-                    "$(label_ask "$target")" > "$note"
+            elif fault=$(folder_fault "$dir"); then
+                printf "✕ cockpit: not resumed: %s's start folder %s\n" \
+                    "$(label_ask "$target")" "$fault" > "$note"
             elif ! run=$("$BIN" resume command "$want" 2>>"$LOG"); then
                 printf '✕ cockpit: not resumed: cockpit-tui gave no resume command, see %s\n' \
                     "$LOG" > "$note"

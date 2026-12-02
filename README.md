@@ -153,10 +153,10 @@ None is required.
 | `@cockpit_glyphs` | unset | `ascii` for plain glyphs in the board, the panel, info, the branch picker, `tm` and sessions; `nerd` draws the default there, but for the board's subagent badge |
 | `@thm_<role>`, `@thm_<role>_light` | the plugin's palette | the colours; see [docs/status-bar.md](docs/status-bar.md#colours) |
 | `@cockpit_rewake_cap` | `10` | cap on `/goal` rewakes per pane; `0` disables |
-| `@cockpit_accounts` | unset | your Claude Code accounts, `name=dir` pairs such as `p1=~/.claude p2=~/.claude-2`: each tile names its pane's account, and the board reads transcripts under each; see [configuration](docs/configuration.md#accounts) |
 | `@cockpit_warn_5h` | `10` | the share left, in whole percent, at or under which a tile's 5-hour allowance takes the warning colour; see [configuration](docs/configuration.md#allowance-warnings) |
 | `@cockpit_warn_7d` | `3` | the same line for the weekly allowance |
 | `@cockpit_bg_poll` | `10` | seconds between ticks of the poller that gives a pane showing a background job its state (agent view, `claude attach`); `off` disables and the poller never starts; an empty, invalid or `0` value falls back to 10 |
+| `@cockpit_layout_interval` | `15` | minutes between the layout saves that poller makes on a timer, beside the saves on window and pane changes; `off` stops the timer, as `@cockpit_bg_poll off` does. Any other value but 1 to 999999 runs no timed save, and `install.sh --check` warns |
 
 For a bar of your own, `@cockpit_statusbar off` and the
 `#{E:@cockpit_where_path}`, `#{E:@cockpit_where_branch}` and

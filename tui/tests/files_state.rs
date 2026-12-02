@@ -144,6 +144,8 @@ fn a_filter_that_cannot_ride_the_line_is_dropped_from_it() {
     let rows: &[(&str, &str)] = &[
         ("an escape", "a\x1b[2Jb"),
         ("a bidi override", "a\u{202e}b"),
+        ("a line separator", "a\u{2028}b"),
+        ("a paragraph separator", "a\u{2029}b"),
         ("a C1 control", "a\u{85}b"),
         ("over the cap", &long),
     ];
@@ -173,8 +175,9 @@ fn a_cancel_carries_no_state() {
 type Parsed = Result<Args, ()>;
 
 /// The new flags, each row named: any order after the folder, each at most once,
-/// and `--filter` takes one line of up to FILTER_MAX characters with no control
-/// or bidi character. The old forms are the `files_select` table's rows.
+/// and `--filter` takes one line of up to FILTER_MAX characters with no control,
+/// bidi, line separator or paragraph separator character. The old forms are the
+/// `files_select` table's rows.
 #[test]
 fn the_state_flags_table() {
     let at_cap = "x".repeat(files::FILTER_MAX);
@@ -218,6 +221,12 @@ fn the_state_flags_table() {
         ("an escape in the filter", args(&["/d", "--filter", "a\x1bb"]), Err(())),
         ("a newline in the filter", args(&["/d", "--filter", "a\nb"]), Err(())),
         ("a bidi override in the filter", args(&["/d", "--filter", "a\u{202e}b"]), Err(())),
+        ("a line separator in the filter", args(&["/d", "--filter", "a\u{2028}b"]), Err(())),
+        (
+            "a paragraph separator in the filter",
+            args(&["/d", "--filter", "a\u{2029}b"]),
+            Err(()),
+        ),
         ("hidden twice", args(&["/d", "--hidden", "--hidden"]), Err(())),
         ("filter twice", args(&["/d", "--filter", "a", "--filter", "b"]), Err(())),
         ("a flag before the folder", args(&["--hidden", "/d"]), Err(())),
@@ -229,8 +238,12 @@ fn the_state_flags_table() {
     }
 }
 
+/// The refusal names the argument and each kind of character it refuses (#1872).
 #[test]
 fn a_refused_filter_names_the_argument() {
-    let e = files::parse_args(&args(&["/d", "--filter", "a\x1bb"])).unwrap_err();
-    assert!(e.contains("--filter") && e.contains("control"), "{e}");
+    for q in ["a\x1bb", "a\u{2028}b"] {
+        let e = files::parse_args(&args(&["/d", "--filter", q])).unwrap_err();
+        let says = "no control, bidi, line separator or paragraph separator character";
+        assert!(e.contains("--filter") && e.contains(says), "{q:?}: {e}");
+    }
 }

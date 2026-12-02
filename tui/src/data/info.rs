@@ -297,7 +297,8 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     let w = match row {
         Some((mut p, b)) => {
             let b: Vec<&str> = b.iter().map(String::as_str).collect();
-            choose(&super::work_candidates(&mut p, &b))
+            let roots = super::transcript::roots(&super::accounts::listed());
+            choose(&super::work_candidates(&mut p, &b, &roots))
         }
         None => choose(&Candidates {
             pane_cwd: f[3].to_string(),

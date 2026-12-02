@@ -43,7 +43,7 @@ runs:
         sudo apt-get update -qq
         sudo apt-get install -y -qq --no-install-recommends libevent-dev libncurses-dev bison pkg-config
         src=$(mktemp -d)
-        curl -fsSL --retry 3 -o "$src/tmux.tar.gz" \
+        bash "$GITHUB_WORKSPACE/.github/download.sh" "$src/tmux.tar.gz" \
           "https://github.com/tmux/tmux/releases/download/$VERSION/tmux-$VERSION.tar.gz"
         echo "$SHA256  $src/tmux.tar.gz" | sha256sum -c -
         tar -xzf "$src/tmux.tar.gz" -C "$src"

@@ -451,13 +451,46 @@ set*\ @catppuccin_window_current_text\ *)
 
     # Continuum restores resurrect's save as a server starts, before `tm -r` can restore
     # cockpit's own, which then finds those windows already there. Resurrect's own restore would
-    # make the same windows (#1691).
+    # make the same windows. Cockpit saves and restores the layout itself, so the fix for both
+    # drops the two plugins (#1691).
     if ! rstate=$(resurrect_state); then row skip resurrect 'no tmux server'
-    elif [ "$rstate" = continuum ]; then
-        row warn resurrect '@continuum-restore on' 'set -g @continuum-restore off: it restores before tm -r can'
-    elif [ "$rstate" = resurrect ]; then
-        row warn resurrect 'tmux-resurrect loaded' 'restore a layout with tm -r or with tmux-resurrect, not both'
+    elif [ "$rstate" = continuum ]; then row warn resurrect '@continuum-restore on' "$RESURRECT_FIX"
+    elif [ "$rstate" = resurrect ]; then row warn resurrect 'tmux-resurrect loaded' "$RESURRECT_FIX"
     else row ok resurrect 'not loaded'
+    fi
+
+    # The last layout save (#1691 task 6): `cockpit-tui layout last`'s line for the record each
+    # save leaves on the server. A failed save warns. A skipped one is ok, with its line: an
+    # automatic save skips during a restore and before the restore is decided. On a server whose
+    # `layout pinned` was refused as it started, that lasts past the first client, until a
+    # reload with a client on a session, `tm -r` or the saves picker's restore decides it. A
+    # binary without the verb prints its usage, so the usage is asked first. The timed saves run
+    # in the default agent-poll: with @cockpit_bg_poll off, or @cockpit_layout_interval off, only
+    # the event and exit saves run, and the row says so. An interval lib/tui.sh's layout_every
+    # refuses runs no timed save, and the row warns with its words.
+    if [ ! -x "$COCKPIT_TUI_BIN" ]; then row skip layout-save 'no cockpit-tui'
+    elif ! tui_usage_has layout 'cockpit-tui layout last'; then
+        row skip layout-save 'cockpit-tui has no layout last' 'make tui'
+    elif ! lsave=$("$COCKPIT_TUI_BIN" layout last 2>&1); then
+        case $lsave in
+            *': no tmux server running') row skip layout-save 'no tmux server' ;;
+            *) row warn layout-save "${lsave#cockpit-tui: layout: }" 'tm --save writes a new record or says why' ;;
+        esac
+    else
+        lrow=ok lfix=''
+        if [ "$(tmux show -gqv @cockpit_bg_poll 2>/dev/null)" = off ]; then
+            lfix='only event and exit saves run: @cockpit_bg_poll is off'
+        elif ! layout_every "$(tmux show -gqv @cockpit_layout_interval 2>/dev/null)"; then
+            lrow=warn lfix=$REPLY
+        elif [ "$REPLY" = off ]; then
+            lfix='only event and exit saves run: @cockpit_layout_interval is off'
+        fi
+        case $lsave in
+            '') [ "$lrow" = warn ] || lrow=skip
+                row "$lrow" layout-save 'no save on this server yet' "$lfix" ;;
+            *'): failed: '*) row warn layout-save "$lsave" 'tm --save shows why' ;;
+            *) row "$lrow" layout-save "$lsave" "$lfix" ;;
+        esac
     fi
 
     printf '\n'

@@ -388,7 +388,11 @@ fn launch_sends_the_read_only_call() {
     let bin = d.0.join("claude");
     fake::write_exec(
         &bin,
-        &format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}/argv\necho ok\n", d.0.display()),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > {}/argv\ncat <<'EV'\n{}\nEV\n",
+            d.0.display(),
+            fake::result_event("ok")
+        ),
     );
     typ(&mut a, "q");
     key(&mut a, KeyCode::Enter);
@@ -495,13 +499,17 @@ fn a_repo_the_read_check_refuses_cannot_be_asked_about() {
     assert_eq!(why.strip_prefix(shown.as_str()), Some("holds a glob character; refused"), "{why}");
 }
 
-/// A name with a control or bidi character would go out cleaned, naming no file.
+/// A name with a control, bidi, line separator or paragraph separator character would go out
+/// cleaned, naming no file.
 #[test]
-fn a_file_name_with_a_bidi_mark_is_refused() {
+fn a_file_name_with_a_bidi_mark_or_a_separator_is_refused() {
     let (d, _) = repo("bidiname", &lines(3));
-    let f = d.file("src/a\u{202e}b.rs", &lines(3));
-    let why = ask::load(&f, 1, 1).unwrap_err();
-    assert!(why.contains("control or bidi character"), "{why}");
+    for c in ['\u{202e}', '\u{2028}', '\u{2029}'] {
+        let f = d.file(&format!("src/a{c}b.rs"), &lines(3));
+        let why = ask::load(&f, 1, 1).unwrap_err();
+        let says = "control, bidi, line separator or paragraph separator character";
+        assert!(why.contains(says), "{c:?}: {why}");
+    }
 }
 
 /// Redaction runs on each line before any cut: a key straddling the cut never
@@ -606,11 +614,10 @@ fn an_answer_notes_the_files_read_from_the_repo() {
     use cockpit_tui::panel::request::{Call, Effort};
     let (d, mut a) = opened("reads");
     let file = d.0.join("src/x.rs").display().to_string();
-    let events = format!(
-        r#"[{{"type":"assistant","message":{{"content":[{{"type":"tool_use","id":"t1","name":"Read","input":{{"file_path":"{file}"}}}}]}}}},{{"type":"result","subtype":"success","is_error":false,"result":"it is"}}]"#
-    );
+    let read = fake::tool_use("t1", "Read", serde_json::json!({"file_path": file}));
+    let events = format!("{read}\n{}", fake::result_event("it is"));
     let bin = d.0.join("claude");
-    fake::write_exec(&bin, &format!("#!/bin/sh\ncat >/dev/null\necho '{events}'\n"));
+    fake::write_exec(&bin, &format!("#!/bin/sh\ncat >/dev/null\ncat <<'EV'\n{events}\nEV\n"));
     typ(&mut a, "q");
     key(&mut a, KeyCode::Enter);
     let dir = d.0.join("cache");

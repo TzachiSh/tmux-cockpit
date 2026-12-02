@@ -1,6 +1,8 @@
 //! `cockpit-tui layout plan|restore <save>` (#1691): what a restore of a save would do on the
 //! live server, per window and per pane, adding only what is missing, and the restore that does
 //! it. docs/tui.md, "Layout saves".
+use crate::branch::{FolderFault, folder_fault};
+use crate::data::accounts::MAIN;
 use crate::data::{LayoutPane, Runs};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,11 +39,15 @@ pub(super) struct PanePlan {
 #[derive(Debug, PartialEq)]
 pub(super) enum Run {
     Shell,
-    /// `dir` is the folder its session started in.
+    /// `dir` is the folder its session started in. `flags` is the save's `args`, the flags to
+    /// pass again, or its `args_fault`, why they cannot be. `left_out` notes what `args` leave out
+    /// of its launch ([`super::pass_again`]).
     Claude {
         id: Option<String>,
         config: Option<String>,
         dir: Option<String>,
+        flags: Result<Vec<String>, String>,
+        left_out: Vec<String>,
     },
     Ssh(Option<Vec<String>>),
 }
@@ -101,7 +107,7 @@ fn missing(save: &str) -> String {
     if save == "latest" {
         "no save yet".into()
     } else {
-        format!("no save {save}")
+        format!("no save {}", flag_word(save))
     }
 }
 
@@ -123,7 +129,7 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
                 // `@cockpit_session` outlives its claude: only a pane that runs one holds it
                 let held: Vec<&str> = live
                     .iter()
-                    .filter(|p| p.session == win.session && p.window == index && p.runs == Runs::Claude)
+                    .filter(|p| p.session == win.session && p.window == index && matches!(p.runs, Runs::Claude(_)))
                     .map(|p| p.session_id.as_str())
                     .collect();
                 for p in &mut win.panes {
@@ -138,7 +144,7 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
             }
             WindowFate::Add { .. } => {
                 for p in &mut win.panes {
-                    let target = format!("{}:{}.{}", win.session, win.saved_index, p.saved_index);
+                    let target = place(&win.session, win.saved_index, p.saved_index);
                     p.fate = pane_fate(w, p, home.as_deref(), &live, &mut started, target)?;
                 }
             }
@@ -163,9 +169,10 @@ fn read_named(dir: &Path, save: &str) -> Result<(String, Value), String> {
 
 /// The fate of a pane of a window the restore adds: the first check that fails names why it is
 /// not made. Whether its conversation runs already comes first and needs only its id, so a pane
-/// is checked for what its own fate uses: a shell standing in needs no start folder, account or
-/// transcript. No fallback: a folder, an account, a transcript or an ssh command that is not
-/// there fails the pane.
+/// is checked for what its own fate uses: a shell standing in needs no start folder, account,
+/// transcript or flags. No fallback: a folder tmux could not enter ([`folder_fault`], #1796), or
+/// an account, a transcript, a flag to pass again ([`check_flags`]) or an ssh command that is not
+/// there, fails the pane.
 fn pane_fate(
     w: &dyn super::World,
     p: &PanePlan,
@@ -178,7 +185,7 @@ fn pane_fate(
     let role_held_by = live
         .iter()
         .find(|l| !p.role.is_empty() && l.role == p.role)
-        .map(|l| format!("{}:{}.{}", l.session, l.window, l.pane));
+        .map(|l| place(&l.session, l.window, l.pane));
     let mut fate = PaneFate::Restore { role_held_by };
     if let Run::Claude { id, .. } = &p.run {
         let Some(id) = id.as_deref().filter(|id| crate::board::is_session_id(id)) else {
@@ -193,25 +200,36 @@ fn pane_fate(
         Ok(folder) => folder,
         Err(why) => return fail(why.into()),
     };
-    if !Path::new(folder).is_dir() {
-        return fail(format!("folder gone: {folder}"));
+    if let Some(why) = folder_reason(folder) {
+        return fail(why);
     }
     match (&fate, &p.run) {
         (_, Run::Ssh(argv)) if argv.as_ref().is_none_or(Vec::is_empty) => {
             return fail("no ssh command saved".into());
         }
-        (PaneFate::Restore { .. }, Run::Claude { id: Some(id), config, .. }) => {
+        (
+            PaneFate::Restore { .. },
+            Run::Claude {
+                id: Some(id),
+                config,
+                flags,
+                ..
+            },
+        ) => {
             let Some(config) = config else {
                 return fail("account unknown".into());
             };
             let Some(dir) = crate::data::account_dir(config, home) else {
-                return fail("account gone: no HOME for the default account".into());
+                return fail(format!("account gone: no HOME for the {MAIN} account"));
             };
             if !dir.is_dir() {
                 return fail(format!("account gone: {}", dir.display()));
             }
             if !crate::data::transcript::transcript_in(&dir, id, folder).is_some_and(|f| f.is_file()) {
                 return fail(format!("no transcript of {} for {folder}", short(id)));
+            }
+            if let Err(why) = check_flags(flags) {
+                return fail(why);
             }
             started.push((id.clone(), target));
         }
@@ -220,30 +238,160 @@ fn pane_fate(
     Ok(fate)
 }
 
+/// Why a pane fails in `folder`, one tmux could not enter ([`folder_fault`], #1796), or `None`
+/// when it could: the plan's reason, and that of a pane that closed before it ran.
+fn folder_reason(folder: &str) -> Option<String> {
+    Some(match folder_fault(folder)? {
+        FolderFault::Gone => format!("folder gone: {folder}"),
+        FolderFault::NoEntry => format!("folder can't be entered: {folder}"),
+    })
+}
+
+/// Whether the saved flags of a conversation to resume can be passed again now, or why not, and
+/// Claude Code is then not started without them. A save can be edited by hand, so its flags must
+/// be just what the save's own parser keeps: an edit then adds no other option, no bypass and no
+/// prompt that the parser refuses. The parser drops a word for each note, so that leaves none.
+/// Each path must be there, and a settings file may set no permission mode but `default` or
+/// `manual` ([`check_settings`]).
+fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
+    let args = flags.as_ref().map_err(String::clone)?;
+    let pass = super::pass_again(args)
+        .ok()
+        .filter(|pass| pass.args == *args)
+        .ok_or("its saved flags are not ones a save keeps")?;
+    for p in &pass.paths {
+        let at = format!("{} {}", p.flag, p.path);
+        if let Some(none) = p.missing() {
+            return Err(format!("{at}: {none}"));
+        }
+        if p.flag == "--settings" {
+            check_settings(Path::new(p.path)).map_err(|why| format!("{at}: {why}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// The largest settings file Claude Code takes
+/// (<https://code.claude.com/docs/en/cli-reference.md>, `--settings`).
+const SETTINGS_MAX: u64 = 2 << 20;
+
+/// Whether the `--settings` file at `path` sets no permission mode but `default` or `manual`, or
+/// why the pane fails. Claude Code can take the mode it starts in from
+/// `permissions.defaultMode` (<https://code.claude.com/docs/en/permission-modes.md>, "Which mode
+/// a session starts in"). A session that ended in Manual resumes in the `defaultMode` of a
+/// settings file that takes effect (<https://code.claude.com/docs/en/sessions.md>, "Permission
+/// mode on resume"). So a file that is passed again could turn the bypass on, or undo a Shift+Tab
+/// to Manual (#1691). The docs name `--settings` for the bypass, but not for a session that ended
+/// in Manual. JSON that is not an object sets no mode. A file that cannot be read or is no JSON
+/// could set any mode.
+fn check_settings(path: &Path) -> Result<(), String> {
+    let read = || -> Result<Value, String> {
+        // `read_small` refuses a link, so it gets the file the link leads to
+        let file = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
+        let body = crate::board::read_small(&file, SETTINGS_MAX)?;
+        serde_json::from_str(&body).map_err(|e| format!("not JSON: {e}"))
+    };
+    let settings = read().map_err(|why| format!("cannot tell which mode it sets: {why}"))?;
+    let mode = settings.get("permissions").and_then(|p| p.get("defaultMode"));
+    match mode.map(Value::as_str) {
+        None | Some(Some("default" | "manual")) => Ok(()),
+        Some(Some(super::BYPASS)) => Err("it turns on bypassPermissions".into()),
+        Some(Some(mode)) => Err(format!("it sets defaultMode to {}", quoted(mode))),
+        Some(None) => Err("its defaultMode is no mode name".into()),
+    }
+}
+
 /// A session id's first 8 characters, as the board shows one.
 fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
 
-/// What a pane runs, for its line: `shell`, `claude <id8> (<account>)`, the ssh argv.
+/// `s` on a line: each control character, each line or paragraph separator and each character
+/// that reorders text is escaped, as [`quoted`] escapes it, so the line stays one.
+/// [`crate::pick::clean`] would drop them. Nothing else is escaped: `s` can hold text that is
+/// [`quoted`] already.
+pub(crate) fn escaped(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        if crate::pick::breaks_line(c) {
+            out.extend(c.escape_debug());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// `s` in quotes on a line, escaped as [`str::escape_debug`] does, but for `'`. A combining mark
+/// that Unicode lists as Grapheme_Extend is escaped only where it starts `s`
+/// (<https://doc.rust-lang.org/std/primitive.str.html#method.escape_debug>); `{:?}` escapes each.
+/// Any other mark, such as U+093E, stays as it is.
+fn quoted(s: &str) -> String {
+    // each `\'` is a `'` it escaped, as it writes a `\` of `s` as `\\`
+    format!("\"{}\"", s.escape_debug().to_string().replace("\\'", "'"))
+}
+
+/// One word on a line: one of a Claude pane's flags or of an ssh argv, a session name, folder,
+/// account or session id, or the save name the user typed. It is [`quoted`], without the quotes
+/// when it is not empty, holds no space and nothing in it is escaped, so it is always one word
+/// there.
+fn flag_word(s: &str) -> String {
+    let shown = quoted(s);
+    if s.is_empty() || s.contains(' ') || shown[1..shown.len() - 1] != *s {
+        shown
+    } else {
+        s.into()
+    }
+}
+
+/// Where a pane is, on a line: `<session>:<window>.<pane>`, the session a [`flag_word`].
+fn place(session: &str, window: u32, pane: u32) -> String {
+    format!("{}:{window}.{pane}", flag_word(session))
+}
+
+/// An account on a line, by its saved config dir: [`MAIN`] for an empty one, Claude Code's
+/// default, as the accounts list names it, else a [`flag_word`]. A dir that reads [`MAIN`] is
+/// [`quoted`], so this gives [`MAIN`] without quotes only for the default. A reason on the same
+/// line can still show such a dir without quotes.
+fn account(config: &str) -> String {
+    match config {
+        "" => MAIN.into(),
+        MAIN => quoted(MAIN),
+        dir => flag_word(dir),
+    }
+}
+
+/// What a pane runs, for its line: `shell`, `claude <id8> (<account>)` then the flags it passes
+/// again, or the ssh argv. The id, each flag and each word of the argv is a [`flag_word`], and
+/// the account is as [`account`] shows it.
 fn what(run: &Run) -> String {
     match run {
         Run::Shell => "shell".into(),
-        Run::Claude { id: None, .. } => "claude".into(),
-        Run::Claude {
-            id: Some(id),
-            config: None,
-            ..
-        } => format!("claude {}", short(id)),
-        Run::Claude {
-            id: Some(id),
-            config: Some(c),
-            ..
-        } => {
-            format!("claude {} ({})", short(id), if c.is_empty() { "default" } else { c })
+        Run::Claude { id, config, flags, .. } => {
+            let mut s = match (id, config) {
+                (None, _) => "claude".to_string(),
+                (Some(id), None) => format!("claude {}", flag_word(short(id))),
+                (Some(id), Some(c)) => format!("claude {} ({})", flag_word(short(id)), account(c)),
+            };
+            for a in flags.iter().flatten() {
+                s.push(' ');
+                s.push_str(&flag_word(a));
+            }
+            s
         }
-        Run::Ssh(Some(argv)) if !argv.is_empty() => argv.join(" "),
+        Run::Ssh(Some(argv)) if !argv.is_empty() => argv.iter().map(|a| flag_word(a)).collect::<Vec<_>>().join(" "),
         Run::Ssh(_) => "ssh".into(),
+    }
+}
+
+/// What the resume of a Claude pane goes without, for its line: the save's notes on what it
+/// left out.
+fn without(run: &Run) -> String {
+    match run {
+        Run::Claude { left_out, .. } if !left_out.is_empty() => {
+            format!(", without {}", escaped(&left_out.join(" and ")))
+        }
+        _ => String::new(),
     }
 }
 
@@ -303,7 +451,7 @@ pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32),
 fn pass_on(w: &dyn super::World, p: &Plan, file: &str) -> Result<Option<String>, String> {
     let said = w
         .tmux(&["list-sessions", "-F", "#{session_id}\u{1f}#{session_name}"])
-        .map_err(|e| format!("tmux did not list its sessions: {e}"))?;
+        .map_err(|e| format!("tmux did not list its sessions: {}", escaped(&e)))?;
     let live: Vec<(&str, &str)> = said.lines().filter_map(|l| l.split_once('\u{1f}')).collect();
     let found = p.windows.iter().find_map(|win| live.iter().find(|(_, name)| *name == win.session));
     let (Some((id, name)), Some(first)) = (found, p.windows.first()) else {
@@ -316,7 +464,10 @@ fn pass_on(w: &dyn super::World, p: &Plan, file: &str) -> Result<Option<String>,
     };
     crate::sessions::emit(&act, Some(file)).map_err(|e| format!("cannot write {}: {e}", crate::store::shown(Path::new(file))))?;
     let first = &first.session;
-    Ok((name != first).then(|| format!("the save's first session {first:?} is not there: the session to attach to is {name:?}")))
+    Ok((name != first).then(|| {
+        let (first, name) = (quoted(first), quoted(name));
+        format!("the save's first session {first} is not there: the session to attach to is {name}")
+    }))
 }
 
 /// The last restore's report, beside the saves for `tm` and the picker (#1691 tasks 4-5): its
@@ -372,7 +523,7 @@ pub(super) fn report(dir: &Path) -> Result<Option<Report>, String> {
     }))
 }
 
-/// How long a restore waits for a Claude pane's SessionStart before it starts the next one.
+/// How long a restore waits for a Claude or ssh pane to run before it starts the next one.
 const START_WAIT: Duration = Duration::from_secs(30);
 const START_POLL: Duration = Duration::from_millis(250);
 
@@ -400,35 +551,45 @@ fn unstarted(win: &mut WindowPlan, k: usize, why: String, starts: &mut Starts) {
 fn announce(w: &dyn super::World, win: &WindowPlan, k: usize, starts: &mut Starts) {
     if starts_claude(&win.panes[k]) {
         starts.n += 1;
-        let at = format!("{}:{}.{}", win.session, win.saved_index, win.panes[k].saved_index);
+        let at = place(&win.session, win.saved_index, win.panes[k].saved_index);
         w.progress(&format!("starting Claude {} of {}: {at}", starts.n, starts.of));
     }
 }
 
-/// After pane `k` of `win` is made as tmux pane `pane`: when it starts a Claude, wait until its
-/// SessionStart hook marks the pane with its id, so the next one starts after it. A pane that
-/// closes first ended, and fails; one not marked in [`START_WAIT`] is a note. Whether the pane
-/// is still there.
+/// After pane `k` of `win` is made as tmux pane `pane`: when it starts a Claude or ssh, wait until
+/// it runs, so the next one starts after it. A Claude runs once its SessionStart hook marks the
+/// pane with its id, and ssh once tmux names the pane's command ssh, by the rule `layout save`
+/// reads it by ([`crate::data::is_ssh`]). A pane that closes first fails: with the fault of its
+/// folder when [`folder_reason`] finds one, as its own `cd` then stopped it
+/// ([`crate::resume::in_folder`], #1796), else as one that ended. One not running in
+/// [`START_WAIT`] is a note. Whether the pane is still there.
 fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str) -> bool {
     let p = &win.panes[k];
-    let (true, Run::Claude { id: Some(id), .. }) = (starts_claude(p), &p.run) else {
-        return true;
+    // what runs, on the report's lines, and the session id a Claude's pane is marked with
+    let (what, id) = match (&p.fate, &p.run) {
+        (PaneFate::Restore { .. }, Run::Claude { id: Some(id), .. }) => (format!("claude {}", short(id)), Some(id.clone())),
+        (PaneFate::Restore { .. }, Run::Ssh(Some(_))) => ("ssh".to_string(), None),
+        _ => return true,
     };
-    let id = id.clone();
+    // a pane to make has a folder, which the plan checked
+    let folder = p.start_dir(&p.fate).unwrap_or_default().to_string();
     // counted reads, not the clock: a restore runs at boot, when the clock may step
     let reads = START_WAIT.as_millis() / START_POLL.as_millis();
     for read in 0..=reads {
-        match w.pane_session(pane) {
-            Ok(Some(s)) if s == id => return true,
-            Ok(Some(_)) => {}
+        let runs = match &id {
+            Some(id) => w.pane_session(pane).map(|s| s.map(|s| s == *id)),
+            None => w.pane_command(pane).map(|c| c.map(|c| crate::data::is_ssh(&c))),
+        };
+        match runs {
+            Ok(Some(true)) => return true,
+            Ok(Some(false)) => {}
             Ok(None) => {
-                let why = format!("claude {} ended before it started: its pane closed", short(&id));
-                win.panes[k].fate = PaneFate::Fail(why);
+                let ended = || format!("{what} ended before it started: its pane closed");
+                win.panes[k].fate = PaneFate::Fail(folder_reason(&folder).unwrap_or_else(ended));
                 return false;
             }
             Err(said) => {
-                win.notes
-                    .push(format!("claude {} in {pane}: its start could not be read: {said}", short(&id)));
+                win.notes.push(format!("{what} in {pane}: its start could not be read: {said}"));
                 return true;
             }
         }
@@ -437,7 +598,7 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
         }
     }
     let secs = START_WAIT.as_secs();
-    win.notes.push(format!("claude {} in {pane} did not start in {secs} s", short(&id)));
+    win.notes.push(format!("{what} in {pane} did not start in {secs} s"));
     true
 }
 
@@ -457,8 +618,9 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                 command[k] = c;
                 made.push(k);
             }
-            // only the claude program is refused here, so every Claude pane fails alike and no
-            // progress line is printed: the total stays as it is
+            // only the claude program is refused here, as the plan failed a pane with no flags
+            // to pass: every Claude pane fails alike and no progress line is printed, so the
+            // total stays as it is
             Err(why) => pane.fate = PaneFate::Fail(why),
         }
     }
@@ -469,11 +631,12 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
     let dir: Vec<String> = win.panes.iter().map(|p| fesc(p.start_dir(&p.fate).unwrap_or_default())).collect();
     let size = layout_size(&win.layout).filter(|_| new_session);
     if new_session && size.is_none() && !made.is_empty() {
+        let layout = quoted(&win.layout);
         win.notes
-            .push(format!("made at tmux's default size: the saved layout {:?} gives none", win.layout));
+            .push(format!("made at tmux's default size: the saved layout {layout} gives none"));
     }
-    // the window from its first pane, alone in it while its Claude is waited for: one that ends
-    // closes the window (and a new session) with it, so the next pane makes it again
+    // the window from its first pane, alone in it while its Claude or ssh is waited for: one that
+    // ends closes the window (and a new session) with it, so the next pane makes it again
     let (wid, mut panes) = loop {
         let Some(&first) = made.first() else { return false };
         let mut args: Vec<String> = if new_session {
@@ -508,11 +671,12 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         };
         let ids: Vec<&str> = made_window.split_whitespace().collect();
         let (Some(&wid), Some(&pid)) = (ids.first(), ids.get(1)) else {
+            let said = quoted(&made_window);
             for &k in &made[1..] {
-                unstarted(win, k, format!("tmux named no window to split into: {made_window:?}"), starts);
+                unstarted(win, k, format!("tmux named no window to split into: {said}"), starts);
             }
             win.notes.push(format!(
-                "made, but tmux named no window: {made_window:?}, so its layout, place and names are not set"
+                "made, but tmux named no window: {said}, so its layout, place and names are not set"
             ));
             return true;
         };
@@ -539,7 +703,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
                     panes.push((k, id.trim().to_string()));
                 }
             }
-            Ok(id) => win.panes[k].fate = PaneFate::Fail(format!("tmux named no pane: {id:?}")),
+            Ok(id) => win.panes[k].fate = PaneFate::Fail(format!("tmux named no pane: {}", quoted(&id))),
             Err(said) => win.panes[k].fate = PaneFate::Fail(said),
         }
     }
@@ -552,7 +716,7 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
             continue;
         }
         if let Err(said) = write(w, &["set", "-p", "-t", &id, "@cockpit_role", &p.role].map(String::from)) {
-            win.notes.push(format!("role {:?} not set on {id}: {said}", p.role));
+            win.notes.push(format!("role {} not set on {id}: {said}", quoted(&p.role)));
         }
     }
     true
@@ -565,27 +729,34 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
 }
 
 /// What a pane the restore makes runs: the resume of its conversation under its account, as
-/// `accounts start` runs claude (`""` is Claude Code's default), or its ssh argv, each with
-/// `exec`; nothing for a shell, or one standing in for a conversation that runs already.
+/// `accounts start` runs claude (`""` is Claude Code's default), with the flags to pass again,
+/// or its ssh argv, each word quoted. Either enters the folder the pane starts in itself
+/// ([`crate::resume::in_folder`], #1796), with no message: the report says why a pane failed.
+/// Nothing for a shell, or one standing in for a conversation that runs already. `Err` for a
+/// claude program `env` cannot run, and for flags that cannot be passed, never a command without
+/// them.
 fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, String> {
-    Ok(match (&p.fate, &p.run) {
+    let words = match (&p.fate, &p.run) {
         (
             PaneFate::Restore { .. },
             Run::Claude {
                 id: Some(id),
                 config: Some(config),
+                flags,
                 ..
             },
         ) => {
-            let dir = Some(config.as_str()).filter(|c| !c.is_empty());
-            crate::resume::command(id, &crate::data::accounts::run_under(dir, &w.claude())?)
+            let account = Some(config.as_str()).filter(|c| !c.is_empty());
+            let run = crate::data::accounts::run_under(account, &w.claude())?;
+            crate::resume::command(id, &run, flags.as_ref().map_err(String::clone)?)
         }
-        (PaneFate::Restore { .. }, Run::Ssh(Some(argv))) => Some(format!(
-            "exec {}",
-            argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" ")
-        )),
+        (PaneFate::Restore { .. }, Run::Ssh(Some(argv))) => {
+            Some(argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" "))
+        }
         _ => None,
-    })
+    };
+    let Some(words) = words else { return Ok(None) };
+    Ok(Some(crate::resume::in_folder(p.start_dir(&p.fate)?, "", &words)))
 }
 
 /// A window layout's size: `<csum>,<w>x<h>,...` (tmux 3.8 and before), or the `"w"` and `"h"` of
@@ -606,7 +777,11 @@ pub(super) fn plan_lines(p: &Plan) -> String {
     lines(p, false)
 }
 
-/// The plan's lines, or a restore's once `done`, in the past tense with its notes.
+/// The plan's lines, or a restore's once `done`, in the past tense with its notes. Whatever the
+/// save holds, each stays one line. A session name, a folder, one of a Claude pane's flags and a
+/// word of an ssh argv are each a [`flag_word`]. So is a session id, except on an
+/// `already running` line, where [`pane_fate`] has checked it. An account is as [`account`]
+/// shows it, a role or a window's name is [`quoted`], and a reason or a note is [`escaped`].
 fn lines(p: &Plan, done: bool) -> String {
     let word = |plan: &'static str, past: &'static str| if done { past } else { plan };
     let (mut out, mut notes) = (String::new(), String::new());
@@ -615,14 +790,15 @@ fn lines(p: &Plan, done: bool) -> String {
         let mut made = 0;
         for pane in &w.panes {
             total += 1;
-            let folder = pane.start_dir(&pane.fate).unwrap_or_default();
+            let folder = flag_word(pane.start_dir(&pane.fate).unwrap_or_default());
             let line = match &pane.fate {
                 PaneFate::Restore { role_held_by } => {
                     (restore, made) = (restore + 1, made + 1);
                     let held = role_held_by
                         .as_ref()
-                        .map_or(String::new(), |by| format!(", role {:?} held by {by}, left off", pane.role));
-                    format!("{}: {} in {folder}{held}", word("restore", "restored"), what(&pane.run))
+                        .map_or(String::new(), |by| format!(", role {} held by {by}, left off", quoted(&pane.role)));
+                    let without = without(&pane.run);
+                    format!("{}: {} in {folder}{without}{held}", word("restore", "restored"), what(&pane.run))
                 }
                 PaneFate::Running(at) => {
                     (there, made) = (there + 1, made + 1);
@@ -634,19 +810,19 @@ fn lines(p: &Plan, done: bool) -> String {
                 }
                 PaneFate::Fail(why) => {
                     fail += 1;
-                    format!("{}: {why} ({})", word("fail", "failed"), what(&pane.run))
+                    format!("{}: {} ({})", word("fail", "failed"), escaped(why), what(&pane.run))
                 }
                 PaneFate::There { missing } => {
                     there += 1;
-                    missing
-                        .as_ref()
-                        .map_or("already there".into(), |id| format!("already there, no claude {id} in it"))
+                    missing.as_ref().map_or("already there".into(), |id| {
+                        format!("already there, no claude {} in it", flag_word(id))
+                    })
                 }
             };
-            out.push_str(&format!("{}:{}.{}  {line}\n", w.session, w.saved_index, pane.saved_index));
+            out.push_str(&format!("{}  {line}\n", place(&w.session, w.saved_index, pane.saved_index)));
         }
         if let WindowFate::Add { index, held_by, .. } = &w.fate {
-            let at = format!("{}:{}", w.session, w.saved_index);
+            let at = format!("{}:{}", flag_word(&w.session), w.saved_index);
             if made == 0 && !w.panes.is_empty() {
                 let none = word("fails: no pane to restore", "failed: no pane restored");
                 notes.push_str(&format!("{at}    {none}\n"));
@@ -656,14 +832,14 @@ fn lines(p: &Plan, done: bool) -> String {
                 let add = word("add", "added");
                 // whether this restore makes the holder is not known yet when its index is taken
                 let ours = if by.added { ", a window of this save" } else { "" };
-                let (i, name) = (w.saved_index, &by.name);
-                notes.push_str(&format!("{at}    {add} at {index}: index {i} held by {name:?}{ours}\n"));
+                let (i, name) = (w.saved_index, quoted(&by.name));
+                notes.push_str(&format!("{at}    {add} at {index}: index {i} held by {name}{ours}\n"));
             }
             if made < w.panes.len() {
                 notes.push_str(&format!("{at}    layout from the save, {made} of {} panes\n", w.panes.len()));
             }
             for note in &w.notes {
-                notes.push_str(&format!("{at}    {note}\n"));
+                notes.push_str(&format!("{at}    {}\n", escaped(note)));
             }
         }
     }
@@ -702,7 +878,7 @@ pub(super) fn windows(save: &Value, live: &[LayoutPane]) -> Result<Vec<WindowPla
         let session = s["name"].as_str().ok_or("a session of the save has no name")?;
         let saved = s["windows"]
             .as_array()
-            .ok_or_else(|| format!("session {session} of the save holds no windows"))?
+            .ok_or_else(|| format!("session {} of the save holds no windows", flag_word(session)))?
             .iter()
             .map(|w| saved_window(session, w))
             .collect::<Result<Vec<_>, _>>()?;
@@ -769,7 +945,7 @@ struct SavedWindow {
 }
 
 fn saved_window(session: &str, w: &Value) -> Result<SavedWindow, String> {
-    let bad = || format!("a window of session {session} in the save is not a saved window");
+    let bad = || format!("a window of session {} in the save is not a saved window", flag_word(session));
     Ok(SavedWindow {
         index: w["index"].as_u64().and_then(|i| u32::try_from(i).ok()).ok_or_else(bad)?,
         name: w["name"].as_str().ok_or_else(bad)?.to_string(),
@@ -787,16 +963,27 @@ fn saved_window(session: &str, w: &Value) -> Result<SavedWindow, String> {
 /// A saved pane, its fate a restore until [`plan`] checks it.
 fn saved_pane(p: &Value) -> Option<PanePlan> {
     let text = |v: &Value| v.as_str().map(String::from);
+    let list = |v: &Value| -> Option<Vec<String>> { v.as_array()?.iter().map(text).collect() };
     let run = match &p["run"] {
         Value::Null => Run::Shell,
-        r if r.get("claude").is_some() => Run::Claude {
-            id: text(&r["claude"]["session"]),
-            config: text(&r["claude"]["config"]),
-            dir: text(&r["claude"]["dir"]),
-        },
+        r if r.get("claude").is_some() => {
+            let c = &r["claude"];
+            Run::Claude {
+                id: text(&c["session"]),
+                config: text(&c["config"]),
+                dir: text(&c["dir"]),
+                // both are there, and exactly one is not `null`
+                flags: match (c.get("args")?, c.get("args_fault")?) {
+                    (args, Value::Null) => Ok(list(args)?),
+                    (Value::Null, Value::String(why)) => Err(why.clone()),
+                    _ => return None,
+                },
+                left_out: list(&c["left_out"])?,
+            }
+        }
         r if r.get("ssh").is_some() => Run::Ssh(match &r["ssh"]["argv"] {
             Value::Null => None,
-            a => Some(a.as_array()?.iter().map(text).collect::<Option<Vec<_>>>()?),
+            argv => Some(list(argv)?),
         }),
         _ => return None,
     };
@@ -968,7 +1155,23 @@ mod tests {
     }
 
     fn claude_run(id: Option<&str>, config: Option<&str>, dir: Option<&str>) -> Value {
-        json!({ "claude": { "session": id, "config": config, "dir": dir } })
+        json!({ "claude": {
+            "session": id, "config": config, "dir": dir, "args": [], "args_fault": null, "left_out": []
+        } })
+    }
+
+    /// `run` with the flags a restore passes again and the save's notes on what it left out.
+    fn with_flags(mut run: Value, args: Value, left_out: Value) -> Value {
+        run["claude"]["args"] = args;
+        run["claude"]["left_out"] = left_out;
+        run
+    }
+
+    /// `run` with no flags, for the reason `why`.
+    fn with_fault(mut run: Value, why: &str) -> Value {
+        run["claude"]["args"] = Value::Null;
+        run["claude"]["args_fault"] = json!(why);
+        run
     }
 
     fn one_window(panes: Vec<Value>) -> Value {
@@ -993,13 +1196,15 @@ mod tests {
             },
         ]);
         *w.running.borrow_mut() = vec![(ID2.into(), "%7".into())];
+        let api = claude_run(Some(ID), Some(&acct), Some(&b));
+        let api = with_flags(api, json!(["--add-dir", a]), json!(["bypassPermissions"]));
         put(
             &w,
             json!([
                 { "name": "s", "windows": [
                     { "index": 0, "name": "w0", "auto_name": true, "layout": "lay", "panes": [
                         pane_json(0, Some(&a), "", Value::Null),
-                        pane_json(1, Some(&b), "api", claude_run(Some(ID), Some(&acct), Some(&b))) ] },
+                        pane_json(1, Some(&b), "api", api) ] },
                     { "index": 2, "name": "w2", "auto_name": true, "layout": "lay", "panes": [
                         pane_json(0, Some(&b), "", claude_run(Some(ID2), Some(&acct), Some(&b))) ] },
                     { "index": 4, "name": "w4", "auto_name": true, "layout": "lay", "panes": [
@@ -1015,7 +1220,7 @@ mod tests {
         );
         let want = format!(
             "s:0.0  restore: shell in {a}\n\
-             s:0.1  restore: claude 0b5e7c1a ({acct}) in {b}, role \"api\" held by t:0.0, left off\n\
+             s:0.1  restore: claude 0b5e7c1a ({acct}) --add-dir {a} in {b}, without bypassPermissions, role \"api\" held by t:0.0, left off\n\
              s:2.0  already running in %7: claude 1c2d3e4f, a shell in {b}\n\
              s:4.0  fail: folder gone: {r}/c (ssh -p 2222 u@h)\n\
              u:1.0  already there\n\
@@ -1053,7 +1258,16 @@ mod tests {
             ),
             (
                 pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b))),
-                format!("account gone: {home_acct} (claude 0b5e7c1a (default))"),
+                format!("account gone: {home_acct} (claude 0b5e7c1a (main))"),
+            ),
+            // #1842: a config dir named `default` or `main` does not look like the empty one
+            (
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some("default"), Some(&b))),
+                "account gone: default (claude 0b5e7c1a (default))".into(),
+            ),
+            (
+                pane_json(0, Some(&b), "", claude_run(Some(ID), Some("main"), Some(&b))),
+                "account gone: main (claude 0b5e7c1a (\"main\"))".into(),
             ),
             (
                 pane_json(0, Some(&a), "", claude_run(Some(ID), Some(&acct), Some(&a))),
@@ -1102,6 +1316,7 @@ mod tests {
             refused(&["plan", "../1795951160000-manual.json"]),
             "no save ../1795951160000-manual.json"
         );
+        assert_eq!(refused(&["plan", "x\ny"]), r#"no save "x\ny""#, "#1849: one line");
         *w.up.borrow_mut() = Err("no tmux server running".into());
         assert_eq!(refused(&["plan", "latest"]), "no tmux server running");
     }
@@ -1116,6 +1331,13 @@ mod tests {
 
     fn writes(w: &Fake) -> Vec<Vec<String>> {
         w.writes.borrow().clone()
+    }
+
+    /// #1796: what a restored pane runs to start `words` in `folder`: `/bin/sh` enters the folder
+    /// first, with no message.
+    fn entered(folder: &str, words: &str) -> String {
+        let guard = r#"'cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"'"#;
+        format!("exec /bin/sh -c {guard} sh {} '' {words}", crate::msg::sh_quote(folder))
     }
 
     fn argv(a: &[&str]) -> Vec<String> {
@@ -1137,7 +1359,7 @@ mod tests {
         );
         // the program `accounts start` runs too: COCKPIT_CLAUDE when set
         *w.claude.borrow_mut() = "/o p/claude".into();
-        let resume = format!("exec env 'CLAUDE_CONFIG_DIR={acct}' '/o p/claude' --resume '{ID}'");
+        let resume = entered(&b, &format!("env 'CLAUDE_CONFIG_DIR={acct}' '/o p/claude' --resume '{ID}'"));
         let fmt3 = "#{window_id} #{pane_id} #{window_index}";
         let mut first = vec!["new-session", "-d", "-s", "s", "-n", "api", "-c", &b, "-x", "120", "-y", "40"];
         first.extend(["-P", "-F", fmt3, &resume]);
@@ -1156,7 +1378,7 @@ mod tests {
                 "-P",
                 "-F",
                 "#{window_id} #{pane_id}",
-                "exec 'ssh' '-p' '2222' 'u@h'",
+                &entered(&a, "'ssh' '-p' '2222' 'u@h'"),
             ]),
             argv(&["select-layout", "-t", "@5", LAY2]),
         ];
@@ -1237,6 +1459,10 @@ mod tests {
     fn a_save_of_the_wrong_shape_is_refused() {
         let pane = |run: Value| json!({ "index": 0, "cwd": "/a", "role": "", "run": run });
         let window = |panes: Value| json!({ "index": 0, "name": "w", "auto_name": true, "layout": "l", "panes": panes });
+        let running = |run: Value| save(json!([{ "name": "s", "windows": [window(json!([pane(run)]))] }]));
+        let claude = |args: Value, fault: Value, left_out: Value| {
+            running(json!({ "claude": { "args": args, "args_fault": fault, "left_out": left_out } }))
+        };
         let not_a_window = Err("a window of session s in the save is not a saved window".to_string());
         let rows: Vec<(Value, Result<(), String>)> = vec![
             (
@@ -1247,6 +1473,15 @@ mod tests {
             (
                 save(json!([{ "name": "s", "windows": 3 }])),
                 Err("session s of the save holds no windows".into()),
+            ),
+            // #1841: a refusal stays one line
+            (
+                save(json!([{ "name": "s\nt", "windows": 3 }])),
+                Err(r#"session "s\nt" of the save holds no windows"#.into()),
+            ),
+            (
+                save(json!([{ "name": "s\nt", "windows": [{ "index": 0, "name": "w" }] }])),
+                Err(r#"a window of session "s\nt" in the save is not a saved window"#.into()),
             ),
             (
                 save(json!([{ "name": "s", "windows": [{ "index": 0, "name": "w" }] }])),
@@ -1259,8 +1494,20 @@ mod tests {
             ),
             (
                 save(json!([{ "name": "s", "windows": [window(json!([pane(json!({ "ssh": { "argv": [1] } }))]))] }])),
-                not_a_window,
+                not_a_window.clone(),
             ),
+            // flags or notes that are no lists of words are not read as none
+            (claude(json!([1]), Value::Null, json!([])), not_a_window.clone()),
+            (claude(json!([]), Value::Null, Value::Null), not_a_window.clone()),
+            // the flags, or why there are none: not both, neither, or a reason that is no text
+            (claude(json!([]), json!("why"), json!([])), not_a_window.clone()),
+            (claude(Value::Null, Value::Null, json!([])), not_a_window.clone()),
+            (claude(Value::Null, json!(1), json!([])), not_a_window.clone()),
+            // and neither key may be missing
+            (running(json!({ "claude": { "args": [], "left_out": [] } })), not_a_window.clone()),
+            (running(json!({ "claude": { "args_fault": "why", "left_out": [] } })), not_a_window),
+            (claude(json!([]), Value::Null, json!([])), Ok(())),
+            (claude(Value::Null, json!("why"), json!([])), Ok(())),
             (
                 save(json!([{ "name": "s", "windows": [window(json!([pane(Value::Null)]))] }])),
                 Ok(()),
@@ -1389,18 +1636,19 @@ mod tests {
             "{report}"
         );
         std::fs::remove_file(&act).unwrap();
-        w.sessions_unread.set(true);
-        let (report, _) = restore(&w, "latest").unwrap();
-        assert!(
-            report.ends_with(
-                "the session to attach to was not passed on: tmux did not list its sessions: \
-                 no server running on /tmp/fake\n"
-            ),
-            "{report}"
-        );
-        assert!(!std::path::Path::new(&act).exists());
+        // #1841: tmux's words go into the report as one line
+        for (said, shown) in [
+            ("no server running on /tmp/fake", "no server running on /tmp/fake"),
+            ("bad\nsession", "bad\\nsession"),
+        ] {
+            *w.sessions_unread.borrow_mut() = Some(said.into());
+            let (report, _) = restore(&w, "latest").unwrap();
+            let want = format!("the session to attach to was not passed on: tmux did not list its sessions: {shown}\n");
+            assert!(report.ends_with(&want), "{report}");
+            assert!(!std::path::Path::new(&act).exists());
+        }
         // the path goes into the report as one line
-        w.sessions_unread.set(false);
+        *w.sessions_unread.borrow_mut() = None;
         let odd = format!("{r}/a\nb");
         std::fs::write(&odd, "").unwrap();
         *w.action.borrow_mut() = Some(odd);
@@ -1601,7 +1849,7 @@ mod tests {
         restore(&w, "latest").unwrap();
         assert_eq!(
             writes(&w)[0].last().map(String::as_str),
-            Some(format!("exec env -u CLAUDE_CONFIG_DIR 'claude' --resume '{ID}'").as_str())
+            Some(entered(&b, &format!("env -u CLAUDE_CONFIG_DIR 'claude' --resume '{ID}'")).as_str())
         );
     }
 
@@ -1744,6 +1992,99 @@ mod tests {
         assert_eq!(made, ["new-session", "new-session", "split-window", "select-layout"]);
         assert_eq!(ws[2][3], "%2", "the split goes from the window made again");
         assert_eq!(code, 3);
+    }
+
+    /// #1796: the folder `r` and the report of a restore of the pane `pane` makes of `r`, alone in
+    /// window `s:0`, which closes before it runs (tmux answers `%1` with no pane), while its folder
+    /// `b` is removed as tmux makes it: after the plan's check, as a folder can go at any time.
+    fn closed_as_b_goes(name: &str, pane: impl FnOnce(&str) -> Value) -> (String, String) {
+        let (t, w, r) = rig(name, &[ID]);
+        put(&w, one_window(vec![pane(&r)]));
+        let (at, inside) = std::sync::mpsc::channel();
+        let (let_go, go_on) = std::sync::mpsc::channel();
+        let home = t.0.clone();
+        let run = std::thread::spawn(move || {
+            let w = Fake::new(&home);
+            *w.panes.borrow_mut() = Some(Vec::new());
+            w.session_of.borrow_mut().push(("%1".into(), Ok(None)));
+            w.command_read.borrow_mut().push(("%1".into(), Ok(None)));
+            *w.stall.borrow_mut() = Some((at, go_on));
+            restore(&w, "latest").map(|(report, _)| report)
+        });
+        inside.recv_timeout(Duration::from_secs(10)).expect("the restore made no step");
+        std::fs::remove_dir(format!("{r}/b")).unwrap();
+        let_go.send(()).unwrap();
+        let report = run.join().unwrap().unwrap();
+        (r, report)
+    }
+
+    /// #1796: a Claude pane and an ssh pane that close before they run, their folder gone by then,
+    /// fail for the folder, as their own `cd` stopped them, in the plan's words.
+    #[test]
+    fn a_pane_that_closes_first_once_its_folder_is_gone_fails_for_the_folder() {
+        let (r, report) = closed_as_b_goes("goneclaude", |r| {
+            let b = format!("{r}/b");
+            pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&format!("{r}/acct")), Some(&b)))
+        });
+        let failed = |r: &str, what: &str| {
+            format!(
+                "s:0.0  failed: folder gone: {r}/b ({what})\n\
+                 s:0    failed: no pane restored\n\
+                 restored 0 of 1 panes, 0 already there or running, 1 failed\n"
+            )
+        };
+        assert_eq!(report, failed(&r, &format!("claude 0b5e7c1a ({r}/acct)")));
+        let (r, report) = closed_as_b_goes("gonessh", |r| pane_json(0, Some(&format!("{r}/b")), "", ssh_run()));
+        assert_eq!(report, failed(&r, "ssh -p 2222 u@h"));
+    }
+
+    /// #1796: an ssh pane is waited for as a Claude pane is. A first one that closes before tmux
+    /// names it ssh, its folder still there, ended: it fails, and its window, closed with it, is
+    /// made again from the next pane.
+    #[test]
+    fn a_first_ssh_pane_that_ends_makes_its_window_again_from_the_next_pane() {
+        let (_t, w, r) = rig("sshended", &[]);
+        let a = format!("{r}/a");
+        w.command_read.borrow_mut().push(("%1".into(), Ok(None)));
+        put(
+            &w,
+            one_window(vec![pane_json(0, Some(&a), "", ssh_run()), pane_json(1, Some(&a), "", Value::Null)]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            report,
+            format!(
+                "s:0.0  failed: ssh ended before it started: its pane closed (ssh -p 2222 u@h)\n\
+                 s:0.1  restored: shell in {a}\n\
+                 s:0    layout from the save, 1 of 2 panes\n\
+                 restored 1 of 2 panes, 0 already there or running, 1 failed\n"
+            )
+        );
+        let made: Vec<String> = writes(&w).iter().map(|a| a[0].clone()).collect();
+        assert_eq!(made, ["new-session", "new-session", "select-layout"]);
+        assert_eq!(code, 3);
+    }
+
+    /// #1796: an ssh pane that tmux does not name ssh in 30 s is a note, as a Claude that does not
+    /// start is, and so is a read of its command that tmux refuses. The restore goes on.
+    #[test]
+    fn an_ssh_pane_that_does_not_run_ssh_in_30_s_is_a_note() {
+        let (_t, w, r) = rig("sshslow", &[]);
+        let a = format!("{r}/a");
+        w.command_read.borrow_mut().push(("%1".into(), Ok(Some("sh".into()))));
+        w.command_read.borrow_mut().push(("%3".into(), Err("tmux exited 1".into())));
+        let before = w.now();
+        let ssh = |k: u32| json!({ "index": k, "name": "w", "auto_name": true, "layout": LAY2, "panes": [pane_json(0, Some(&a), "", ssh_run())] });
+        put(&w, json!([{ "name": "s", "windows": [ssh(0), ssh(1)] }]));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(report.contains("\ns:0    ssh in %1 did not start in 30 s\n"), "{report}");
+        assert!(
+            report.contains("\ns:1    ssh in %3: its start could not be read: tmux exited 1\n"),
+            "{report}"
+        );
+        let waited = w.now().duration_since(before).unwrap();
+        assert!(waited >= Duration::from_secs(30) && waited < Duration::from_secs(31), "{waited:?}");
+        assert_eq!(code, 0);
     }
 
     /// A read of a pane's start that tmux refuses is a note: the pane may well run its Claude.
@@ -1904,6 +2245,32 @@ mod tests {
         assert_eq!(made, 2, "new-session and select-layout");
     }
 
+    /// #1691 task 6: an automatic save that comes while a restore runs makes no save of the
+    /// half-restored layout. It waits as long as a save does, then records that it skipped.
+    #[test]
+    fn an_automatic_save_while_a_restore_runs_is_skipped_and_recorded() {
+        let (t, w, r) = rig("autorestore", &[]);
+        put(&w, one_window(vec![pane_json(0, Some(&format!("{r}/a")), "", Value::Null)]));
+        let (at, inside) = std::sync::mpsc::channel();
+        let (let_go, go_on) = std::sync::mpsc::channel();
+        let home = t.0.clone();
+        let run = std::thread::spawn(move || {
+            let w = Fake::new(&home);
+            *w.panes.borrow_mut() = Some(Vec::new());
+            *w.stall.borrow_mut() = Some((at, go_on));
+            restore(&w, "latest").map(|(_, code)| code)
+        });
+        inside
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the restore made no step");
+        assert_eq!(go(&w, &["save", "--auto", "event"]), Ok(String::new()));
+        let_go.send(()).unwrap();
+        assert_eq!(run.join().unwrap(), Ok(0));
+        let why = format!("another layout command held {} for 2 s", w.dir().display());
+        assert_eq!(*w.last.borrow(), format!("1795951160\tevent\tskipped: {why}"));
+        assert_eq!(super::super::saves(&w.dir()).unwrap(), ["1795951160000-manual.json"]);
+    }
+
     /// The saved `api` goes to 4, its index held by `build`; the saved automatic window at 4 is
     /// then no window that is there: 4 is the plan's, so it goes to the next free index.
     #[test]
@@ -1954,7 +2321,7 @@ mod tests {
         );
         *w.panes.borrow_mut() = Some(vec![LayoutPane {
             session_id: ID.into(),
-            runs: Runs::Claude,
+            runs: Runs::Claude(None),
             ..live("s", 0, "w0", true)
         }]);
         let lines = go(&w, &["plan", "latest"]).unwrap();
@@ -1980,7 +2347,7 @@ mod tests {
         let rows: Vec<(Value, &str)> = vec![
             (
                 pane_json(0, Some(&b), "", claude_run(Some("x; rm"), None, Some(&b))),
-                "no session id saved (claude x; rm)",
+                "no session id saved (claude \"x; rm\")",
             ),
             (
                 pane_json(0, Some(&b), "", json!({ "ssh": { "argv": [] } })),
@@ -1992,11 +2359,11 @@ mod tests {
             let lines = go(&w, &["plan", "latest"]).unwrap();
             assert_eq!(lines.lines().next(), Some(format!("s:0.0  fail: {why}").as_str()), "{lines}");
         }
-        // the default account with no HOME to find it under
+        // the main account with no HOME to find it under
         let p = saved_pane(&pane_json(0, Some(&b), "", claude_run(Some(ID), Some(""), Some(&b)))).unwrap();
         assert_eq!(
             pane_fate(&w, &p, None, &[], &mut Vec::new(), "s:0.0".into()),
-            Ok(PaneFate::Fail("account gone: no HOME for the default account".into()))
+            Ok(PaneFate::Fail("account gone: no HOME for the main account".into()))
         );
     }
 
@@ -2122,5 +2489,448 @@ mod tests {
         let want = [("new-session", &b), ("new-session", &a)];
         assert_eq!(made_in(&w), want.map(|(cmd, dir)| (cmd.to_string(), dir.clone())));
         assert_eq!(code, 3);
+    }
+
+    /// #1691: a Claude pane's line names the flags a restore passes again, after its account, on
+    /// a line that restores it and on one that fails. Each is one word there: quoted when it
+    /// holds a space or is empty.
+    #[test]
+    fn a_claude_line_names_the_flags_it_passes_again() {
+        let (t, w, r) = rig("passflags", &[ID]);
+        std::fs::create_dir(t.0.join("a b")).unwrap();
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let args = json!(["--add-dir", format!("{r}/a b"), "--tools", "", "--fallback-model", "sonnet"]);
+        let words = format!("--add-dir \"{r}/a b\" --tools \"\" --fallback-model sonnet");
+        let run = |config: Option<&str>| with_flags(claude_run(Some(ID), config, Some(&b)), args.clone(), json!([]));
+        let line = first_line(&w, pane_json(0, Some(&b), "", run(Some(acct.as_str()))));
+        assert_eq!(line, format!("s:0.0  restore: claude 0b5e7c1a ({acct}) {words} in {b}"));
+        let line = first_line(&w, pane_json(0, Some(&b), "", run(None)));
+        assert_eq!(line, format!("s:0.0  fail: account unknown (claude 0b5e7c1a {words})"));
+    }
+
+    /// #1691: a Claude pane's line names what the save left out of its launch, which the restore
+    /// does not pass: an inline JSON value, a bypass of the permissions.
+    #[test]
+    fn a_claude_line_names_what_the_save_left_out() {
+        let (_t, w, r) = rig("leftnotes", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let notes = json!(["--mcp-config: inline JSON", "bypassPermissions"]);
+        let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), json!([]), notes);
+        let line = first_line(&w, pane_json(0, Some(&b), "", run));
+        assert_eq!(
+            line,
+            format!("s:0.0  restore: claude 0b5e7c1a ({acct}) in {b}, without --mcp-config: inline JSON and bypassPermissions")
+        );
+    }
+
+    /// #1691: the restore passes the saved flags to the resumed Claude, each one quoted word, the
+    /// empty one that turns its tools off included.
+    #[test]
+    fn a_restore_passes_the_saved_flags_again() {
+        let (t, w, r) = rig("flagsagain", &[ID]);
+        std::fs::create_dir(t.0.join("a b")).unwrap();
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let args = json!(["--add-dir", format!("{r}/a b"), "--tools", ""]);
+        let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), args, json!([]));
+        put(&w, one_window(vec![pane_json(0, Some(&b), "", run)]));
+        let (report, _) = restore(&w, "latest").unwrap();
+        let flags = format!("'--add-dir' '{r}/a b' '--tools' ''");
+        assert_eq!(
+            writes(&w)[0].last().map(String::as_str),
+            Some(entered(&b, &format!("env 'CLAUDE_CONFIG_DIR={acct}' 'claude' {flags} --resume '{ID}'")).as_str())
+        );
+        let line = format!("s:0.0  restored: claude 0b5e7c1a ({acct}) --add-dir \"{r}/a b\" --tools \"\" in {b}\n");
+        assert!(report.starts_with(&line), "{report}");
+    }
+
+    /// The plan's first line for a pane that resumes [`ID`] under `acct` in `b`, with the saved
+    /// flags `args`, cut before what the pane runs.
+    fn flags_line(w: &Fake, r: &str, args: &Value) -> String {
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), args.clone(), json!([]));
+        let line = first_line(w, pane_json(0, Some(&b), "", run));
+        line.split("claude 0b5e7c1a").next().unwrap_or_default().to_string()
+    }
+
+    /// #1691: a pane whose save has a reason in place of its flags fails with that reason, and no
+    /// Claude is started without them. It started nothing, so a later pane of the same
+    /// conversation does.
+    #[test]
+    fn a_pane_whose_flags_were_not_kept_fails_with_the_saved_reason() {
+        let (_t, w, r) = rig("faultflags", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let run = || claude_run(Some(ID), Some(&acct), Some(&b));
+        let fault = || pane_json(0, Some(&b), "", with_fault(run(), "its flags could not be read"));
+        let why = format!("its flags could not be read (claude 0b5e7c1a ({acct}))");
+        assert_eq!(first_line(&w, fault()), format!("s:0.0  fail: {why}"));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(report.starts_with(&format!("s:0.0  failed: {why}\n")), "{report}");
+        assert_eq!((writes(&w), code), (Vec::new(), 4));
+        // no command is made without the flags, whatever the plan said
+        let pane = saved_pane(&fault()).unwrap();
+        assert_eq!(command_of(&w, &pane), Err("its flags could not be read".into()));
+        put(&w, one_window(vec![fault(), pane_json(1, Some(&b), "", run())]));
+        let lines = go(&w, &["plan", "latest"]).unwrap();
+        let second = format!("\ns:0.1  restore: claude 0b5e7c1a ({acct}) in {b}\n");
+        assert!(lines.contains(&second), "{lines}");
+    }
+
+    /// #1691: a save edited by hand adds no option, bypass or prompt to what Claude is started
+    /// with: flags that a save would not keep just so fail their pane.
+    #[test]
+    fn flags_a_save_would_not_keep_just_so_fail_their_pane() {
+        let (_t, w, r) = rig("edited", &[ID]);
+        let a = format!("{r}/a");
+        let rows = [
+            json!(["--dangerously-skip-permissions"]),
+            json!(["--add-dir", a, "--permission-mode", "bypassPermissions"]),
+            json!(["--allow-dangerously-skip-permissions"]),
+            json!(["fix the login bug"]),
+            json!(["--add-dir", a, "fix the login bug"]),
+            json!(["--tools", "Edit", "fix the login bug"]),
+            json!(["--model", "opus"]),
+            json!(["--add-dir", a, "--resume"]),
+            json!(["--add-dir", a, "-p"]),
+            json!(["--effort", "high"]),
+            json!(["--add-dir", a, "--debug=x"]),
+            json!(["--add-dir", a, "--verbose"]),
+            json!(["--restricted"]),
+            json!(["--add-dir", a, "--new-in-2027"]),
+            json!(["--add-dir", a, "- fix the login bug"]),
+            json!(["--add-dir", a, "--", "fix the login bug"]),
+            json!(["--mcp-config", "{}"]),
+            json!(["--settings", "{}"]),
+            json!(["--strict-mcp-config"]),
+            json!(["--add-dir", "a"]),
+            json!(["--add-dir"]),
+        ];
+        for args in rows {
+            let want = "s:0.0  fail: its saved flags are not ones a save keeps (";
+            assert_eq!(flags_line(&w, &r, &args), want, "{args}");
+        }
+        assert_eq!(flags_line(&w, &r, &json!(["--add-dir", a])), "s:0.0  restore: ");
+    }
+
+    /// #1691: each path that a flag was given, a later one too, must be there: a folder for
+    /// `--add-dir`, a file for `--mcp-config` and `--settings`, anything for `--plugin-dir`.
+    /// The reason names the flag and the path.
+    #[test]
+    fn a_flag_whose_path_is_gone_fails_its_pane() {
+        let (t, w, r) = rig("gonepath", &[ID]);
+        let (dir, file, gone) = (format!("{r}/a"), format!("{r}/f.json"), format!("{r}/gone"));
+        std::fs::write(t.0.join("f.json"), "{}").unwrap();
+        let rows = [
+            (json!(["--add-dir", gone]), format!("--add-dir {gone}: no folder there")),
+            (json!(["--add-dir", file]), format!("--add-dir {file}: no folder there")),
+            (json!(["--add-dir", dir, gone]), format!("--add-dir {gone}: no folder there")),
+            (json!([format!("--add-dir={gone}")]), format!("--add-dir {gone}: no folder there")),
+            (json!(["--mcp-config", gone]), format!("--mcp-config {gone}: no file there")),
+            (json!(["--mcp-config", dir]), format!("--mcp-config {dir}: no file there")),
+            (json!(["--mcp-config", file, gone]), format!("--mcp-config {gone}: no file there")),
+            (json!(["--settings", gone]), format!("--settings {gone}: no file there")),
+            (json!(["--settings", dir]), format!("--settings {dir}: no file there")),
+            (json!(["--plugin-dir", gone]), format!("--plugin-dir {gone}: nothing there")),
+        ];
+        for (args, why) in rows {
+            assert_eq!(flags_line(&w, &r, &args), format!("s:0.0  fail: {why} ("), "{args}");
+        }
+        for args in [
+            json!(["--add-dir", dir, dir, "--mcp-config", file, file, "--settings", file]),
+            json!(["--plugin-dir", dir, "--plugin-dir", file]),
+        ] {
+            assert_eq!(flags_line(&w, &r, &args), "s:0.0  restore: ", "{args}");
+        }
+    }
+
+    /// #1691: a `--settings` file that turns on bypassPermissions fails its pane, as the restore
+    /// passes no bypass again, and so does one that cannot be read as JSON, or is over 2 MiB: it
+    /// could turn it on. A link counts as the file it leads to.
+    #[test]
+    fn a_settings_file_that_could_turn_on_the_bypass_fails_its_pane() {
+        let (t, w, r) = rig("settings", &[ID]);
+        let path = |name: &str| format!("{r}/{name}");
+        let line = |args: Value| flags_line(&w, &r, &args);
+        let on = r#"{"permissions":{"defaultMode":"bypassPermissions"}}"#;
+        let off = r#"{"permissions":{"defaultMode":"default","deny":["Bash"]}}"#;
+        let sized = |len: usize| format!("{{}}{}", " ".repeat(len - 2)).into_bytes();
+        let files: [(&str, Vec<u8>); 6] = [
+            ("on", on.into()),
+            ("off", off.into()),
+            ("text", "bypass".into()),
+            ("bytes", vec![b'"', 0xff, b'"']),
+            ("most", sized(2 << 20)),
+            ("over", sized((2 << 20) + 1)),
+        ];
+        for (name, body) in files {
+            std::fs::write(t.0.join(name), body).unwrap();
+        }
+        for (link, to) in [("to-on", "on"), ("to-off", "off"), ("to-none", "none")] {
+            std::os::unix::fs::symlink(t.0.join(to), t.0.join(link)).unwrap();
+        }
+        for name in ["off", "most", "to-off"] {
+            assert_eq!(line(json!(["--settings", path(name)])), "s:0.0  restore: ", "{name}");
+        }
+        for name in ["on", "to-on"] {
+            let at = path(name);
+            let want = format!("s:0.0  fail: --settings {at}: it turns on bypassPermissions (");
+            assert_eq!(line(json!(["--settings", at])), want);
+            assert_eq!(line(json!([format!("--settings={}", path("off")), "--settings", at])), want);
+        }
+        for (name, why) in [("text", "not JSON: "), ("bytes", ""), ("over", "not a small regular file (")] {
+            let at = path(name);
+            let want = format!("s:0.0  fail: --settings {at}: cannot tell which mode it sets: {why}");
+            let got = line(json!(["--settings", at]));
+            assert!(got.starts_with(&want), "{got}");
+        }
+        let at = path("to-none");
+        let want = format!("s:0.0  fail: --settings {at}: no file there (");
+        assert_eq!(line(json!(["--settings", at])), want);
+    }
+
+    /// #1691: a `--settings` file that sets a permission mode other than `default` or `manual`
+    /// fails its pane, and the reason names the mode. A `defaultMode` that is no string fails it
+    /// too. A file that sets none passes, as does JSON that is not an object.
+    #[test]
+    fn a_settings_file_that_sets_another_mode_fails_its_pane() {
+        let (t, w, r) = rig("modes", &[ID]);
+        let at = format!("{r}/s.json");
+        let line = |body: &str| {
+            std::fs::write(t.0.join("s.json"), body).unwrap();
+            flags_line(&w, &r, &json!(["--settings", at]))
+        };
+        let with = |mode: Value| line(&json!({ "permissions": { "defaultMode": mode } }).to_string());
+        let fail = |why: &str| format!("s:0.0  fail: --settings {at}: {why} (");
+        for mode in ["default", "manual"] {
+            assert_eq!(with(json!(mode)), "s:0.0  restore: ", "{mode}");
+        }
+        for body in [
+            "{}",
+            r#"{"permissions":{"deny":["Bash"]}}"#,
+            r#"{"permissions":"plan"}"#,
+            r#"{"defaultMode":"plan"}"#,
+            r#"["permissions"]"#,
+            r#""bypassPermissions""#,
+            "null",
+            "1",
+        ] {
+            assert_eq!(line(body), "s:0.0  restore: ", "{body}");
+        }
+        for mode in ["plan", "acceptEdits", "auto", "dontAsk", "Default", "", "no such mode", "e\u{301}"] {
+            assert_eq!(with(json!(mode)), fail(&format!("it sets defaultMode to \"{mode}\"")));
+        }
+        assert_eq!(with(json!("bypassPermissions")), fail("it turns on bypassPermissions"));
+        for mode in [Value::Null, json!(1), json!(true), json!(["manual"]), json!({})] {
+            assert_eq!(with(mode.clone()), fail("its defaultMode is no mode name"), "{mode}");
+        }
+    }
+
+    /// #1691: a shell standing in for a conversation that runs, and a window that is there, use
+    /// none of the saved flags, so neither a gone path nor a saved reason fails them.
+    #[test]
+    fn a_pane_that_resumes_nothing_checks_no_flags() {
+        let (_t, w, r) = rig("runflags", &[ID]);
+        let (a, b, acct) = (format!("{r}/a"), format!("{r}/b"), format!("{r}/acct"));
+        let run = || claude_run(Some(ID), Some(&acct), Some(&b));
+        let gone = json!(["--add-dir", format!("{r}/gone")]);
+        let runs = [with_flags(run(), gone, json!([])), with_fault(run(), "why")];
+        *w.running.borrow_mut() = vec![(ID.into(), "%7".into())];
+        for run in &runs {
+            let line = first_line(&w, pane_json(0, Some(&a), "", run.clone()));
+            assert_eq!(line, format!("s:0.0  already running in %7: claude 0b5e7c1a, a shell in {a}"));
+        }
+        w.running.borrow_mut().clear();
+        *w.panes.borrow_mut() = Some(vec![live("s", 0, "w0", true)]);
+        for run in runs {
+            let line = first_line(&w, pane_json(0, Some(&a), "", run));
+            assert_eq!(line, "s:0.0  already there, no claude 0b5e7c1a in it");
+        }
+    }
+
+    /// #1691: a newline in a saved flag, note or reason is shown escaped, once, and so is a
+    /// character that reorders text: one pane stays one line in the plan, the report and
+    /// `last-restore.txt`.
+    #[test]
+    fn a_newline_in_a_flag_a_note_or_a_reason_stays_on_its_line() {
+        let (t, w, r) = rig("newline", &[ID, ID2, ID3]);
+        std::fs::create_dir(t.0.join("n\nl")).unwrap();
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let run = |id: &str| claude_run(Some(id), Some(&acct), Some(&b));
+        let there = with_flags(run(ID), json!(["--add-dir", format!("{r}/n\nl")]), json!(["x\ny"]));
+        let fault = with_fault(run(ID2), "--add-dir ../x\ny\u{202e}z: not an absolute path");
+        let gone = with_flags(run(ID3), json!(["--add-dir", format!("{r}/g\ny")]), json!([]));
+        let pane = |k: u32, run: Value| pane_json(k, Some(&b), "", run);
+        put(&w, one_window(vec![pane(0, there), pane(1, fault), pane(2, gone)]));
+        let text = |restore: &str, fail: &str| {
+            format!(
+                "s:0.0  {restore}: claude 0b5e7c1a ({acct}) --add-dir \"{r}/n\\nl\" in {b}, without x\\ny\n\
+                 s:0.1  {fail}: --add-dir ../x\\ny\\u{{202e}}z: not an absolute path (claude 1c2d3e4f ({acct}))\n\
+                 s:0.2  {fail}: --add-dir {r}/g\\ny: no folder there (claude 2d3e4f50 ({acct}) --add-dir \"{r}/g\\ny\")\n\
+                 s:0    layout from the save, 1 of 3 panes\n\
+                 {restore} 1 of 3 panes, 0 already there or running, 2 {fail}\n"
+            )
+        };
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(text("restore", "fail")));
+        let (report, _) = restore(&w, "latest").unwrap();
+        assert_eq!(report, text("restored", "failed"));
+        assert_eq!(
+            std::fs::read_to_string(w.dir().join("last-restore.txt")).unwrap(),
+            format!("restore of 1795951160000-manual.json\n{report}")
+        );
+    }
+
+    /// #1823: a newline or a tab in an ssh word is shown escaped, in quotes: one pane stays one
+    /// line in the plan and the report, on a line that restores it and on one that fails.
+    #[test]
+    fn a_newline_or_a_tab_in_an_ssh_word_stays_on_its_line() {
+        let (_t, w, r) = rig("sshwords", &[]);
+        let (a, gone) = (format!("{r}/a"), format!("{r}/gone"));
+        let ssh = |word: &str| json!({ "ssh": { "argv": ["ssh", "u@h", word] } });
+        let lines = pane_json(0, Some(&a), "", ssh("x\nrestored 9 of 9 panes, y"));
+        put(&w, one_window(vec![lines, pane_json(1, Some(&gone), "", ssh("x\ty"))]));
+        let text = |restore: &str, fail: &str| {
+            format!(
+                "s:0.0  {restore}: ssh u@h \"x\\nrestored 9 of 9 panes, y\" in {a}\n\
+                 s:0.1  {fail}: folder gone: {gone} (ssh u@h \"x\\ty\")\n\
+                 s:0    layout from the save, 1 of 2 panes\n\
+                 {restore} 1 of 2 panes, 0 already there or running, 1 {fail}\n"
+            )
+        };
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(text("restore", "fail")));
+        assert_eq!(restore(&w, "latest").unwrap().0, text("restored", "failed"));
+    }
+
+    /// #1828: a newline in a session name, a folder, an account, a session id or tmux's words is
+    /// shown escaped: each pane and each note stays one line in the plan and the report, and the
+    /// progress line stays one too. So is U+2028 or U+2029 in tmux's words (#1841).
+    #[test]
+    fn a_newline_in_a_name_stays_on_its_line() {
+        let (t, w, r) = rig("names", &[]);
+        let (dir, acct) = (format!("{r}/n\nl"), format!("{r}/ac\nct"));
+        std::fs::create_dir(&dir).unwrap();
+        let f = crate::data::transcript::transcript_in(&t.0.join("ac\nct"), ID, &dir).unwrap();
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, "").unwrap();
+        *w.panes.borrow_mut() = Some(vec![LayoutPane {
+            role: "api".into(),
+            ..live("t\nu", 0, "w0", true)
+        }]);
+        w.fail_on
+            .borrow_mut()
+            .push(("select-layout".into(), "bad\nlay\u{2028}o\u{2029}ut".into()));
+        let claude =
+            |k: u32, role: &str, id: &str, config: Option<&str>| pane_json(k, Some(&dir), role, claude_run(Some(id), config, Some(&dir)));
+        let window = |panes: Vec<Value>| json!([{ "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": panes }]);
+        let added = vec![
+            claude(0, "api", ID, Some(acct.as_str())),
+            claude(1, "", ID, Some(acct.as_str())),
+            claude(2, "", "x\ny", Some(acct.as_str())),
+            claude(3, "", "x\ny", None),
+        ];
+        put(
+            &w,
+            json!([
+                { "name": "s\nrestored 9 of 9 panes, y", "windows": window(added) },
+                { "name": "t\nu", "windows": window(vec![claude(0, "", "x\ny", None)]) }
+            ]),
+        );
+        let (s, u, x) = (r#""s\nrestored 9 of 9 panes, y""#, r#""t\nu""#, r#""x\ny""#);
+        let text = |restore: &str, fail: &str, note: &str| {
+            format!(
+                "{s}:0.0  {restore}: claude 0b5e7c1a (\"{r}/ac\\nct\") in \"{r}/n\\nl\", role \"api\" held by {u}:0.0, left off\n\
+                 {s}:0.1  already running in {s}:0.0: claude 0b5e7c1a, a shell in \"{r}/n\\nl\"\n\
+                 {s}:0.2  {fail}: no session id saved (claude {x} (\"{r}/ac\\nct\"))\n\
+                 {s}:0.3  {fail}: no session id saved (claude {x})\n\
+                 {u}:0.0  already there, no claude {x} in it\n\
+                 {s}:0    layout from the save, 2 of 4 panes\n\
+                 {note}{restore} 1 of 5 panes, 2 already there or running, 2 {fail}\n"
+            )
+        };
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(text("restore", "fail", "")));
+        let note = format!("{s}:0    layout not applied: tmux: bad\\nlay\\u{{2028}}o\\u{{2029}}ut\n");
+        assert_eq!(restore(&w, "latest").unwrap().0, text("restored", "failed", &note));
+        assert_eq!(*w.progress.borrow(), [format!("starting Claude 1 of 1: {s}:0.0")]);
+    }
+
+    /// #1840: a combining mark that Unicode lists as Grapheme_Extend (a separate accent, a Hebrew
+    /// point, a Thai vowel sign) shows as it is, unless it starts its word. Any other mark, such as
+    /// U+093E, shows as it is there too. What breaks or reorders a line is still escaped.
+    #[test]
+    fn a_combining_mark_shows_as_it_is() {
+        let (_t, w, r) = rig("marks", &[]);
+        let (s, dir, word) = ("cafe\u{301}", format!("{r}/\u{5e9}\u{5b8}"), "\u{e01}\u{e34}");
+        std::fs::create_dir(&dir).unwrap();
+        let pane = pane_json(0, Some(&dir), "", json!({ "ssh": { "argv": ["ssh", "u@h", word] } }));
+        let window = json!({ "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [pane] });
+        put(&w, json!([{ "name": s, "windows": [window] }]));
+        let want = format!(
+            "{s}:0.0  restore: ssh u@h {word} in {dir}\n\
+             restore 1 of 1 panes, 0 already there or running, 0 fail\n"
+        );
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(want));
+        let words = [
+            ("e\u{301} x", "\"e\u{301} x\""),
+            ("e\u{301}\n", "\"e\u{301}\\n\""),
+            ("e\u{301}\t", "\"e\u{301}\\t\""),
+            ("e\u{301}\u{202e}", "\"e\u{301}\\u{202e}\""),
+            ("e\u{301}\u{2028}", "\"e\u{301}\\u{2028}\""),
+            ("e\u{301}\u{2029}", "\"e\u{301}\\u{2029}\""),
+            ("\u{301}e", r#""\u{301}e""#),
+            ("\u{93e}e", "\u{93e}e"),
+            ("it's", "it's"),
+            (r#"\'""#, r#""\\'\"""#),
+        ];
+        for (word, shown) in words {
+            assert_eq!(flag_word(word), shown);
+        }
+    }
+
+    /// #1841: text that is always in quotes shows a combining mark as it is too: the session to
+    /// attach to, a role, a window's name, a saved layout and tmux's answer.
+    #[test]
+    fn a_combining_mark_in_quotes_shows_as_it_is() {
+        let (_t, w, r) = rig("quotedmarks", &[]);
+        let (a, b) = (format!("{r}/a"), format!("{r}/b"));
+        let pane = |k: u32, cwd: &str, role: &str| pane_json(k, Some(cwd), role, Value::Null);
+        let session = |name: &str, index: u32, layout: &str, panes: Vec<Value>| {
+            let window = json!({ "index": index, "name": "w", "auto_name": false, "layout": layout, "panes": panes });
+            json!({ "name": name, "windows": [window] })
+        };
+        *w.action.borrow_mut() = Some(format!("{r}/act"));
+        *w.panes.borrow_mut() = Some(vec![LayoutPane {
+            role: "r\u{301}".into(),
+            ..live("s\u{301}", 3, "h\u{301}", false)
+        }]);
+        w.fail_on.borrow_mut().push(("set -p".into(), "no".into()));
+        w.say_on.borrow_mut().push(("new-session -d -s no".into(), "n\u{301}".into()));
+        w.say_on
+            .borrow_mut()
+            .push((format!("split-window -d -t %1 -c {b}"), "p\u{301}".into()));
+        put(
+            &w,
+            json!([
+                session("g\u{301}", 0, LAY2, vec![pane(0, &format!("{r}/gone"), "")]),
+                session(
+                    "s\u{301}",
+                    3,
+                    LAY2,
+                    vec![pane(0, &a, "r\u{301}"), pane(1, &b, ""), pane(2, &a, "q\u{301}")]
+                ),
+                session("no", 0, "l\u{301}", vec![pane(0, &a, ""), pane(1, &a, "")]),
+            ]),
+        );
+        let (report, _) = restore(&w, "latest").unwrap();
+        for want in [
+            "role \"r\u{301}\" held by ",
+            "tmux named no pane: \"p\u{301}\" (shell)\n",
+            "tmux named no window to split into: \"n\u{301}\" (shell)\n",
+            "index 3 held by \"h\u{301}\"\n",
+            "role \"q\u{301}\" not set on %",
+            "the saved layout \"l\u{301}\" gives none\n",
+            "made, but tmux named no window: \"n\u{301}\", so ",
+            "the save's first session \"g\u{301}\" is not there",
+            "the session to attach to is \"s\u{301}\"\n",
+        ] {
+            assert!(report.contains(want), "{want}\n{report}");
+        }
     }
 }

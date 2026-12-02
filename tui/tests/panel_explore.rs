@@ -643,7 +643,7 @@ fn the_stand_ins_hold_a_folder_with_a_space_a_quote_and_a_dollar() {
     for name in names {
         let d = g.join(name);
         launched_in(&d);
-        let (call, repo) = faked_in(&d.join("f"), &format!("[{OK}]"), 0);
+        let (call, repo) = faked_in(&d.join("f"), OK, 0);
         let a = answered(&call, &repo, true);
         assert_eq!(note(&a).map(|n| n.1), Some("read no files"), "{name}: {:?}", a.view);
     }
@@ -696,7 +696,7 @@ const SPENT: &str = r#"{"type":"result","subtype":"error_max_budget_usd","is_err
 #[test]
 fn an_exploring_result_notes_the_files_it_read() {
     let out = format!(
-        "[{},{},{},{},{OK}]",
+        "{}\n{}\n{}\n{}\n{OK}",
         read("a", "$R/src/a.rs"),
         result("a", false),
         read("b", "$R/lib/b.rs"),
@@ -712,7 +712,7 @@ fn an_exploring_result_notes_the_files_it_read() {
 #[test]
 fn a_refused_read_is_not_counted() {
     let out = format!(
-        "[{},{},{},{},{OK}]",
+        "{}\n{}\n{}\n{}\n{OK}",
         read("a", "/etc/passwd"),
         result("a", true),
         read("b", "$R/src/a.rs"),
@@ -725,7 +725,7 @@ fn a_refused_read_is_not_counted() {
 
 #[test]
 fn an_exploring_call_that_read_nothing_says_so() {
-    let (_g, call, repo) = faked("none", &format!("[{OK}]"), 0);
+    let (_g, call, repo) = faked("none", OK, 0);
     let a = answered(&call, &repo, true);
     assert_eq!(note(&a).map(|n| n.1), Some("read no files"));
 }
@@ -741,7 +741,7 @@ fn a_text_call_gets_no_reads_note() {
 /// A budget stop, in claude's json, after a read: the Error says what was read and how to stop.
 #[test]
 fn a_budget_stop_notes_its_reads_and_hints_the_toggle() {
-    let out = format!("[{},{},{SPENT}]", read("a", "$R/src/a.rs"), result("a", false));
+    let out = format!("{}\n{}\n{SPENT}", read("a", "$R/src/a.rs"), result("a", false));
     let (_g, call, repo) = faked("spent", &out, 1);
     let a = answered(&call, &repo, true);
     let (line, h) = error(&a);
@@ -754,7 +754,7 @@ fn a_budget_stop_notes_its_reads_and_hints_the_toggle() {
 #[test]
 fn the_reads_join_a_warning_and_never_replace_it() {
     let cut = r#"{"type":"result","subtype":"success","is_error":false,"result":"<prompt>Fix @src/a.rs"}"#;
-    let out = format!("[{},{},{cut}]", read("a", "$R/src/a.rs"), result("a", false));
+    let out = format!("{}\n{}\n{cut}", read("a", "$R/src/a.rs"), result("a", false));
     let (_g, call, repo) = faked("cut", &out, 0);
     let a = answered(&call, &repo, true);
     let (lvl, text) = note(&a).expect("a note");
@@ -769,7 +769,7 @@ fn many_reads_list_three_names_and_count_the_rest() {
         ev.push(read(&i.to_string(), &format!("$R/{f}.rs")));
         ev.push(result(&i.to_string(), false));
     }
-    let (_g, call, repo) = faked("many", &format!("[{},{OK}]", ev.join(",")), 0);
+    let (_g, call, repo) = faked("many", &format!("{}\n{OK}", ev.join("\n")), 0);
     let a = answered(&call, &repo, true);
     assert_eq!(note(&a).map(|n| n.1), Some("read 5 files: a.rs, b.rs, c.rs and 2 more"));
 }
@@ -778,7 +778,7 @@ fn many_reads_list_three_names_and_count_the_rest() {
 /// words whatever the exit, and no reads note for a call that read nothing.
 #[test]
 fn an_api_error_marked_success_is_an_error_with_no_reads_note() {
-    let api = r#"[{"type":"result","subtype":"success","is_error":true,"result":"API Error: 400 bad request"}]"#;
+    let api = r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 400 bad request"}"#;
     for code in [1, 0] {
         let (_g, call, repo) = faked(&format!("api{code}"), api, code);
         let a = answered(&call, &repo, true);
@@ -792,7 +792,7 @@ fn an_api_error_marked_success_is_an_error_with_no_reads_note() {
 #[test]
 fn an_api_error_after_a_read_still_notes_it() {
     let api = r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 500 overloaded"}"#;
-    let out = format!("[{},{},{api}]", read("a", "$R/src/a.rs"), result("a", false));
+    let out = format!("{}\n{}\n{api}", read("a", "$R/src/a.rs"), result("a", false));
     let (_g, call, repo) = faked("api-read", &out, 1);
     let a = answered(&call, &repo, true);
     assert!(error(&a).0.contains("API Error: 500"), "{:?}", a.view);
@@ -839,7 +839,7 @@ fn a_pane_in_a_repos_subfolder_explores_the_repo() {
 /// A file name is the model's to report: a bidi or control character in it never reaches the screen.
 #[test]
 fn a_read_path_with_a_bidi_mark_is_noted_clean() {
-    let out = format!("[{},{},{OK}]", read("a", "$R/src/a\\u202eb\\u0007.rs"), result("a", false));
+    let out = format!("{}\n{}\n{OK}", read("a", "$R/src/a\\u202eb\\u0007.rs"), result("a", false));
     let (_g, call, repo) = faked("bidi", &out, 0);
     let a = answered(&call, &repo, true);
     assert_eq!(note(&a).map(|n| n.1), Some("read 1 file: src/ab.rs"));

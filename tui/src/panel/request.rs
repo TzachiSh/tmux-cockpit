@@ -15,10 +15,13 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use super::stream::Events;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fail {
     Timeout,
-    /// claude stopped at `--max-budget-usd`, in text or json: match this, not words.
+    /// claude stopped at `--max-budget-usd`, in text or in its result event: match this,
+    /// not words.
     Budget {
         limit_usd: f64,
     },
@@ -152,13 +155,14 @@ pub struct Profile {
     pub read_dirs: Vec<PathBuf>,
 }
 
-/// `--output-format`: a text call's stdout is its answer; a json one's is its
-/// events (`--verbose`), the answer their result, the rest kept for
-/// [`Request::raw`].
+/// `--output-format`: a text call's stdout is its answer; a stream one's is its
+/// events, `stream-json` (which `-p` gives only with `--verbose`), one json a line,
+/// read as they arrive by [`Events`]: the answer is their result's, the rest kept
+/// for [`Request::events`] (#1881).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Output {
     Text,
-    Json,
+    Stream,
 }
 
 const READ: &[&str] = &["Read", "Grep", "Glob"];
@@ -210,12 +214,13 @@ const GLOB: [char; 7] = ['*', '?', '[', ']', '{', '}', '\\'];
 /// `dir` as the text a call carries, the one rule for a read dir ([`read_dir_ok`])
 /// and for the config dir in a deny rule ([`cfg_rules`]). The error is why not, in
 /// words that follow the quoted path in a refusal: not UTF-8 (a call reaches claude
-/// as text), a control or bidi character (refused, never cleaned, as a cleaned path
-/// names another), or a glob character (a Read rule reads it as a pattern).
+/// as text), a control, bidi, line separator or paragraph separator character
+/// (refused, never cleaned, as a cleaned path names another), or a glob character
+/// (a Read rule reads it as a pattern).
 fn path_text(dir: &Path) -> Result<&str, &'static str> {
     let s = dir.to_str().ok_or("is not UTF-8")?;
     if crate::pick::clean(s) != s {
-        return Err("holds a control or bidi character");
+        return Err("holds a control, bidi, line separator or paragraph separator character");
     }
     if s.contains(GLOB) {
         return Err("holds a glob character");
@@ -362,7 +367,7 @@ impl Profile {
             allow,
             deny: deny_list(),
             permission_mode: Some("dontAsk"),
-            output: Output::Json,
+            output: Output::Stream,
             skills: research,
             no_prompts: true,
             hooks: false,
@@ -374,8 +379,9 @@ impl Profile {
 
     /// What the system prompt adds for a call with read dirs: its cwd is not the
     /// repo, so the model is told where the repo is and how the tools reach it.
-    /// Each path is quoted; one with a control or bidi character never gets here
-    /// (`start` refuses it), as it would put text in the prompt with its trust.
+    /// Each path is quoted; one with a control, bidi, line separator or paragraph
+    /// separator character never gets here (`start` refuses it), as it would put text
+    /// in the prompt with its trust.
     pub fn where_note(&self) -> Option<String> {
         let dirs: Vec<String> = self.read_dirs.iter().map(|d| format!("{:?}", d.display().to_string())).collect();
         (!dirs.is_empty()).then(|| {
@@ -413,8 +419,8 @@ impl Profile {
         if let Some(b) = self.budget_usd {
             a.extend(["--max-budget-usd".into(), b.to_string()]);
         }
-        if self.output == Output::Json {
-            a.extend(["--output-format".into(), "json".into(), "--verbose".into()]);
+        if self.output == Output::Stream {
+            a.extend(["--output-format".into(), "stream-json".into(), "--verbose".into()]);
         }
         a.extend(["--no-session-persistence".into(), "--strict-mcp-config".into()]);
         a.extend(["--setting-sources".into(), String::new()]);
@@ -428,12 +434,12 @@ impl Profile {
 
 type Answer = Result<String, Fail>;
 
-/// An answer, and a json call's stdout.
-type Done = (Answer, Option<String>);
+/// An answer, and a stream call's events.
+type Done = (Answer, Option<Events>);
 
 pub struct Request {
     rx: Receiver<Done>,
-    raw: Option<String>,
+    events: Option<Events>,
     pid: Option<u32>,
     /// True once the child is reaped: from then on its pid may be someone else's.
     reaped: Arc<Mutex<bool>>,
@@ -476,7 +482,7 @@ impl Request {
         };
         Request {
             rx,
-            raw: None,
+            events: None,
             pid,
             reaped,
             done: false,
@@ -488,17 +494,17 @@ impl Request {
         if self.done {
             return None;
         }
-        let (a, raw) = self.rx.try_recv().ok()?;
+        let (a, events) = self.rx.try_recv().ok()?;
         self.done = true;
-        self.raw = raw;
+        self.events = events;
         Some(a)
     }
 
-    /// A json call's stdout, its events, once [`Request::poll`] gave its answer,
-    /// a failed one too: the input to `parse::files_read`. `None` for a text
-    /// call, and for one that timed out or never started.
-    pub fn raw(&self) -> Option<&str> {
-        self.raw.as_deref()
+    /// A stream call's events once [`Request::poll`] gave its answer, a failed one
+    /// too: what it read ([`Events::files_read`]) and spent. `None` for a text call,
+    /// and for one that timed out or never started.
+    pub fn events(&self) -> Option<&Events> {
+        self.events.as_ref()
     }
 
     /// `None` once reaped, when the number may already be someone else's.
@@ -553,10 +559,11 @@ pub fn secret_dir(dir: &Path) -> Option<String> {
 /// name no folder (#966). So no other refusal shows such a name in full.
 ///
 /// A name goes into the system prompt, so one [`path_text`] refuses is refused:
-/// not UTF-8, or with a control or bidi character, as the call would read some
-/// other folder. So is an empty name. `--add-dir` of `/`, home or a folder above
-/// home opens all of home, a link to one included. A glob character is refused
-/// though no rule holds a read dir's path today, in case one does again.
+/// not UTF-8, or with a control, bidi, line separator or paragraph separator
+/// character, as the call would read some other folder. So is an empty name.
+/// `--add-dir` of `/`, home or a folder above home opens all of home, a link to
+/// one included. A glob character is refused though no rule holds a read dir's
+/// path today, in case one does again.
 pub fn read_dir_ok(dir: &Path) -> Result<(), String> {
     if let Some(shown) = secret_dir(dir) {
         return Err(format!(
@@ -687,7 +694,7 @@ pub fn prompt_file(dir: &Path, system: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// What [`answer`] needs of the profile.
+/// What the answer needs of the profile.
 struct Reading {
     output: Output,
     budget_usd: Option<f64>,
@@ -727,8 +734,14 @@ fn run(mut child: std::process::Child, prompt: String, timeout: Duration, readin
             String::from_utf8_lossy(&b).into_owned()
         });
         let mut b = Vec::new();
+        let mut events = (reading.output == Output::Stream).then(Events::default);
         if let Some(mut o) = child.stdout.take() {
-            let _ = o.read_to_end(&mut b);
+            match events.as_mut() {
+                Some(e) => feed(&mut o, e),
+                None => {
+                    let _ = o.read_to_end(&mut b);
+                }
+            }
         }
         let out = String::from_utf8_lossy(&b).into_owned();
         let err = errs.join().unwrap_or_default();
@@ -737,14 +750,28 @@ fn run(mut child: std::process::Child, prompt: String, timeout: Duration, readin
         let status = child.wait();
         *g = true;
         let ok = status.map(|s| s.success()).unwrap_or(false);
-        let done = match reading.output {
-            Output::Json => (answer_json(ok, &out, &err, reading.budget_usd), Some(out)),
-            Output::Text => (answer(ok, out, &err).map_err(|f| budget(f, reading.budget_usd)), None),
+        let done = match events {
+            Some(e) => (e.answer(&err, reading.budget_usd), Some(e)),
+            None => (answer(ok, out, &err).map_err(|f| budget(f, reading.budget_usd)), None),
         };
         let _ = tx.send(done);
         drop(g);
         let _ = done_tx.send(());
     });
+}
+
+/// Feeds `e` from a stream call's stdout as the bytes arrive, to its end.
+fn feed(o: &mut impl Read, e: &mut Events) {
+    let mut buf = [0u8; 8192];
+    loop {
+        match o.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => e.feed(&buf[..n]),
+            Err(x) if x.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    e.end();
 }
 
 /// Blocks until the child exits but leaves it a zombie, so its pid and group
@@ -761,7 +788,7 @@ fn wait_unreaped(pid: u32) {
     }
 }
 
-fn first_line(s: &str) -> Option<String> {
+pub(super) fn first_line(s: &str) -> Option<String> {
     s.trim().lines().next().map(|l| l.trim().to_string()).filter(|l| !l.is_empty())
 }
 
@@ -771,36 +798,6 @@ fn answer(ok: bool, out: String, err: &str) -> Answer {
     }
     let why = first_line(err).or_else(|| first_line(&out)).unwrap_or_else(|| "no answer".into());
     Err(Fail::Failed(why))
-}
-
-/// A json call's answer: its result's text, or its error in claude's words. A
-/// budget stop, `"Reached maximum budget ($0.5)"` (probed), is [`Fail::Budget`].
-/// Output that is not claude's json (a stand-in claude) is read as text.
-fn answer_json(ok: bool, out: &str, err: &str, budget_usd: Option<f64>) -> Answer {
-    use serde_json::Value;
-    let r = match serde_json::from_str::<Value>(out.trim()) {
-        Ok(Value::Array(a)) => a.into_iter().rev().find(|e| e["type"] == "result"),
-        Ok(v @ Value::Object(_)) if v["type"] == "result" => Some(v),
-        _ => None,
-    };
-    let Some(r) = r else {
-        return answer(ok, out.to_string(), err);
-    };
-    if r["subtype"] == "error_max_budget_usd" {
-        let said = r["errors"][0].as_str().and_then(limit_in);
-        if let Some(limit_usd) = said.or(budget_usd) {
-            return Err(Fail::Budget { limit_usd });
-        }
-    }
-    let text = r["result"].as_str().filter(|t| !t.trim().is_empty());
-    match text {
-        Some(t) if r["is_error"] != true => Ok(t.to_string()),
-        _ if r["is_error"] != true => Err(Fail::Failed("no answer".into())),
-        _ => {
-            let first = r["errors"][0].as_str().or(text).or(r["subtype"].as_str());
-            Err(Fail::Failed(first.and_then(first_line).unwrap_or_else(|| "no answer".into())))
-        }
-    }
 }
 
 /// A text call's budget stop, `Error: Exceeded USD budget (0.5)` (probed), as
@@ -815,7 +812,7 @@ fn budget(f: Fail, budget_usd: Option<f64>) -> Fail {
 }
 
 /// The number in the last `(...)` of claude's budget line, `$` or not.
-fn limit_in(line: &str) -> Option<f64> {
+pub(super) fn limit_in(line: &str) -> Option<f64> {
     let (_, tail) = line.rsplit_once('(')?;
     tail.split_once(')')?.0.trim().trim_start_matches('$').parse().ok()
 }

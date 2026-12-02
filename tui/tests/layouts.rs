@@ -259,18 +259,33 @@ fn a_plan_that_was_refused_says_why_and_an_unreadable_save_says_so() {
 
 // --- the header --------------------------------------------------------------
 
+/// The two warnings, with the short form of scripts/lib/resurrect.sh's advice: drop both
+/// plugins from tmux.conf (#1691).
+const WARN_CONTINUUM: &str = "⚠ continuum restores first · drop it and tmux-resurrect from tmux.conf";
+const WARN_RESURRECT: &str = "⚠ tmux-resurrect is loaded · drop it and tmux-continuum from tmux.conf";
+
 #[test]
 fn the_header_warns_while_continuum_restores_or_tmux_resurrect_is_loaded() {
     let v = View::new(fixture(), NOW, &args(Some("continuum")), Glyphs::unicode());
-    assert!(v.header().contains("@continuum-restore is on"), "{}", v.header());
+    assert_eq!(v.header(), WARN_CONTINUUM);
     let mut v = View::new(fixture(), NOW, &args(Some("resurrect")), Glyphs::unicode());
-    assert!(v.header().contains("tmux-resurrect is loaded"), "{}", v.header());
+    assert_eq!(v.header(), WARN_RESURRECT);
     assert_eq!(view().header(), "4 saves");
     // a note, such as what `s` saved, comes first until the next key
     v.note = Some("saved 1795964990000-manual.json".into());
     assert_eq!(v.header(), "saved 1795964990000-manual.json");
     press(&mut v, k(KeyCode::Down));
-    assert!(v.header().contains("tmux-resurrect is loaded"), "{}", v.header());
+    assert_eq!(v.header(), WARN_RESURRECT);
+}
+
+/// The header is one row, cut to fit: each warning fits it whole at 80 columns.
+#[test]
+fn each_warning_is_shown_uncut_at_80_columns() {
+    for (r, want) in [("continuum", WARN_CONTINUUM), ("resurrect", WARN_RESURRECT)] {
+        let mut v = View::new(fixture(), NOW, &args(Some(r)), Glyphs::unicode());
+        let screen = draw_at(&mut v, 80, 12);
+        assert!(screen.lines().nth(1).is_some_and(|l| l.contains(want)), "{r}:\n{screen}");
+    }
 }
 
 #[test]

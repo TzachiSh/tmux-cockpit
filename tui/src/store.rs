@@ -283,8 +283,8 @@ pub fn replace_file(dir: &Path, tmp: &Path, path: &Path, bytes: &[u8]) -> Result
     File::open(dir).and_then(|d| d.sync_all()).map_err(|e| (dir.to_path_buf(), e))
 }
 
-/// A path as a refusal line shows it: [`crate::pick::clean`] drops a newline, a control or a
-/// bidi character, so the line stays one line.
+/// A path as a refusal line shows it: [`crate::pick::clean`] drops a newline and any other
+/// character [`crate::pick::breaks_line`] names, so the line stays one line.
 pub fn shown(p: &Path) -> String {
     crate::pick::clean(&p.display().to_string())
 }

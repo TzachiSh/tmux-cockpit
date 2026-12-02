@@ -2,7 +2,7 @@
 # Sourced, never run. The required cockpit-tui (#199): where it is, how old it
 # may be. Builtins only, like vnum.sh: install.sh's fail rows use it.
 
-TUI_MIN=0.8.0
+TUI_MIN=0.8.2
 # shellcheck disable=SC2034  # read by tui-fetch: the release it installs is the floor
 TUI_TAG=cockpit-tui-v$TUI_MIN
 # Absolute or the plugin's own: a bare name is relative to whatever cwd the
@@ -32,6 +32,33 @@ HOOK_ABI=3
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI.
 hook_abi_ok() {
     [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
+}
+
+# tui_usage_has <screen> <text>: 0 when the usage cockpit-tui prints for a bare <screen> holds
+# <text>, a verb or a flag an older binary lacks (the layout verbs tm and install.sh --check
+# call). Read whole, not piped to a match: the usage exits 2, which pipefail would make the
+# answer.
+tui_usage_has() {
+    local u
+    u=$("$COCKPIT_TUI_BIN" "$1" 2>&1 >/dev/null)
+    [[ $u == *"$2"* ]]
+}
+
+# layout_every <value>: the seconds between agent-poll's timed layout saves (#1691 task 6) for
+# a @cockpit_layout_interval of <value>, in REPLY, or off. The value is minutes, 15 when unset,
+# from 1 to 999999 (six digits at most, so bash's arithmetic never overflows), leading zeros
+# allowed; off turns the timer off. 1 for any other value, with REPLY the words that say so:
+# agent-poll then runs no timed save, and the doctor's layout-save row warns with those words.
+layout_every() {
+    local m=${1#"${1%%[!0]*}"}
+    case $1 in
+        off) REPLY=off; return 0 ;;
+        '') REPLY=900; return 0 ;;
+        *[!0-9]*) ;;
+        *) if [ -n "$m" ] && [ ${#m} -le 6 ]; then REPLY=$((m * 60)); return 0; fi ;;
+    esac
+    REPLY="@cockpit_layout_interval is '$1': minutes from 1 to 999999, or off"
+    return 1
 }
 
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin

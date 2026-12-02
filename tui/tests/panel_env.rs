@@ -3,7 +3,7 @@
 mod fake;
 
 use cockpit_tui::data::gitsafe::PATHSPEC;
-use cockpit_tui::data::subagents;
+use cockpit_tui::data::{subagents, transcript};
 use cockpit_tui::panel::capture::{capture, capture_within, repo_state_within};
 use cockpit_tui::panel::envelope::{Flow, OutType};
 use cockpit_tui::panel::prompts::{self, Ctx};
@@ -764,10 +764,15 @@ fn a_local_explains_profile_follows_the_panel_effort() {
             ("XDG_CACHE_HOME", Some("$D/cache".into())),
         ],
     );
-    // argv renamed in whole, so a row never reads a file half written
+    // argv renamed in whole, so a row never reads a file half written; a reading row's
+    // answer is claude's result event (#1881), a text row's its stdout
+    let ok = fake::result_event("ok");
     e.exec(
         "claude",
-        "cat >/dev/null\nprintf '%s\\n' \"$@\" > \"$D/argv.tmp\"\nmv \"$D/argv.tmp\" \"$D/argv\"\necho ok",
+        &format!(
+            "cat >/dev/null\nprintf '%s\\n' \"$@\" > \"$D/argv.tmp\"\nmv \"$D/argv.tmp\" \"$D/argv\"\n\
+             case \" $* \" in *' stream-json '*) cat <<'EV'\n{ok}\nEV\n;; *) echo ok ;; esac"
+        ),
     );
     let repo = e.dir.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
@@ -1216,7 +1221,7 @@ fn an_empty_or_unset_config_dir_is_homes() {
             assert_eq!(credential_denies(research), want, "{tag}, research {research}");
         }
         let want = e.dir.join(".claude/projects/-w/s1/subagents");
-        assert_eq!(subagents::dir_of("", "s1", "/w"), Some(want), "{tag}");
+        assert_eq!(subagents::dir_of(&transcript::roots(&[]), "", "s1", "/w"), Some(want), "{tag}");
     }
 }
 
@@ -1281,7 +1286,7 @@ fn a_config_dir_with_a_control_character_refuses_a_read_only_call() {
     let cases: [(&str, &[u8]); 2] = [("cfg-newline", b"/c/a\nb"), ("cfg-tab", b"/c/a\tb")];
     for (tag, dir) in cases {
         let line = config_dir_refusal(tag, dir);
-        let end = refused_for("holds a control or bidi character");
+        let end = refused_for("holds a control, bidi, line separator or paragraph separator character");
         assert!(line.starts_with("CLAUDE_CONFIG_DIR ") && line.ends_with(&end), "{tag}: {line}");
         assert!(!line.contains(['\n', '\t']), "{tag}: {line:?}");
     }
@@ -1292,8 +1297,21 @@ fn a_config_dir_with_a_control_character_refuses_a_read_only_call() {
 #[test]
 fn a_config_dir_with_a_bidi_character_refuses_a_read_only_call() {
     let line = config_dir_refusal("cfg-bidi", "/c/a\u{202e}b".as_bytes());
-    let end = refused_for("holds a control or bidi character");
+    let end = refused_for("holds a control, bidi, line separator or paragraph separator character");
     assert!(line.starts_with("CLAUDE_CONFIG_DIR ") && line.ends_with(&end), "{line}");
+}
+
+/// #1850: a CLAUDE_CONFIG_DIR with U+2028 or U+2029 refuses a read-only call, by the read
+/// dir's rule too. No rule is made for such a dir, so the call must not start. The line shows
+/// the character escaped, never raw.
+#[test]
+fn a_config_dir_with_a_line_or_paragraph_separator_refuses_a_read_only_call() {
+    for (tag, c) in [("cfg-ls", '\u{2028}'), ("cfg-ps", '\u{2029}')] {
+        let line = config_dir_refusal(tag, format!("/c/a{c}b").as_bytes());
+        let end = refused_for("holds a control, bidi, line separator or paragraph separator character");
+        assert!(line.starts_with("CLAUDE_CONFIG_DIR ") && line.ends_with(&end), "{tag}: {line}");
+        assert!(!line.contains(c), "{tag}: {line:?}");
+    }
 }
 
 /// Claude Code 2.1.331 split its deny list at a comma or a space after a `)` inside
@@ -1332,7 +1350,7 @@ fn a_config_dir_not_utf8_names_the_transcript_dir() {
     // SAFETY: as above.
     unsafe { fake::set_var(&e.held, "CLAUDE_CONFIG_DIR", dir) };
     let want = Path::new(dir).join("projects/-w/s1/subagents");
-    assert_eq!(subagents::dir_of("", "s1", "/w"), Some(want));
+    assert_eq!(subagents::dir_of(&transcript::roots(&[]), "", "s1", "/w"), Some(want));
 }
 
 /// #1066: this binary reads tmux through the product's plain `tmux`

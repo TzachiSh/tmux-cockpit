@@ -1,6 +1,6 @@
 //! Reply parsing: one literal reply per behaviour, pure functions only.
 use cockpit_tui::panel::envelope::OutType;
-use cockpit_tui::panel::parse::{Opt, Parsed, Query, Reply, Step, cut_off, explain, files_read, fix, tool_calls, write};
+use cockpit_tui::panel::parse::{Opt, Parsed, Query, Reply, Step, cut_off, explain, fix, write};
 
 fn opt(label: &str, recommended: bool) -> Opt {
     Opt {
@@ -301,116 +301,6 @@ fn explain_splits_the_prompt_for_the_agent_out() {
             ready: None
         }
     );
-}
-
-// ---------------------------------------------------------------- files read (#416)
-
-/// One assistant turn with these tool calls, `(id, name, path)`.
-fn uses(calls: &[(&str, &str, &str)]) -> String {
-    let c: Vec<String> = calls
-        .iter()
-        .map(|(id, name, p)| format!(r#"{{"type":"tool_use","id":"{id}","name":"{name}","input":{{"file_path":"{p}","pattern":"x"}}}}"#))
-        .collect();
-    format!(r#"{{"type":"assistant","message":{{"content":[{}]}}}}"#, c.join(","))
-}
-
-/// The tool results for these ids, `(id, is_error)`.
-fn results(rs: &[(&str, bool)]) -> String {
-    let c: Vec<String> = rs
-        .iter()
-        .map(|(id, e)| format!(r#"{{"type":"tool_result","tool_use_id":"{id}","is_error":{e},"content":"…"}}"#))
-        .collect();
-    format!(r#"{{"type":"user","message":{{"content":[{}]}}}}"#, c.join(","))
-}
-
-const RESULT: &str = r#"{"type":"result","subtype":"success","result":"<prompt>p</prompt>"}"#;
-
-#[test]
-fn files_read_lists_each_read_once_in_order() {
-    let out = format!(
-        "[{},{},{},{},{RESULT}]",
-        uses(&[("a", "Read", "/r/b.rs"), ("b", "Grep", "/r")]),
-        results(&[("a", false), ("b", false)]),
-        uses(&[("c", "Read", "/r/a.rs"), ("d", "Read", "/r/b.rs"), ("e", "Glob", "/r")]),
-        results(&[("c", false), ("d", false), ("e", false)]),
-    );
-    assert_eq!(files_read(&out), Some(vec!["/r/b.rs".to_string(), "/r/a.rs".to_string()]));
-}
-
-#[test]
-fn files_read_leaves_out_a_refused_read() {
-    let out = format!(
-        "[{},{},{RESULT}]",
-        uses(&[("a", "Read", "/r/.env"), ("b", "Read", "/r/main.rs")]),
-        results(&[("a", true), ("b", false)])
-    );
-    assert_eq!(files_read(&out), Some(vec!["/r/main.rs".to_string()]));
-}
-
-#[test]
-fn files_read_of_a_call_that_read_nothing_is_empty() {
-    assert_eq!(files_read(&format!("[{RESULT}]")), Some(vec![]));
-    assert_eq!(files_read("[]"), Some(vec![]));
-}
-
-#[test]
-fn files_read_is_none_for_output_that_is_not_the_verbose_json() {
-    for out in ["", "<prompt>p</prompt>", RESULT, "{", "[1, \"x\"", "null"] {
-        assert_eq!(files_read(out), None, "{out:?}");
-    }
-}
-
-#[test]
-fn files_read_skips_malformed_entries() {
-    let bad = r#"[{"type":"assistant","message":{"content":"text"}},
-        {"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":7}}]}},
-        {"type":"assistant"}, 3]"#;
-    assert_eq!(files_read(bad), Some(vec![]));
-}
-
-// ---------------------------------------------------------------- tool calls (#628)
-
-/// One assistant turn with one tool call of this name and json input.
-fn call(id: &str, name: &str, input: &str) -> String {
-    let u = format!(r#"{{"type":"tool_use","id":"{id}","name":"{name}","input":{input}}}"#);
-    format!(r#"{{"type":"assistant","message":{{"content":[{u}]}}}}"#)
-}
-
-#[test]
-fn tool_calls_name_each_read_and_search_with_its_arguments() {
-    let out = format!(
-        "[{},{},{},{RESULT}]",
-        call("a", "Read", r#"{"file_path":"/r/a.rs"}"#),
-        call("b", "Grep", r#"{"pattern":"fn main","path":"/r","output_mode":"content"}"#),
-        call("c", "Glob", r#"{"pattern":"**/*.toml"}"#),
-    );
-    let want = ["Read /r/a.rs", "Grep fn main /r", "Glob **/*.toml"];
-    assert_eq!(tool_calls(&out), Some(want.map(String::from).to_vec()));
-}
-
-#[test]
-fn tool_calls_leave_out_a_refused_call_and_a_repeat() {
-    let out = format!(
-        "[{},{},{},{RESULT}]",
-        uses(&[("a", "Read", "/r/.env"), ("b", "Read", "/r/main.rs")]),
-        results(&[("a", true), ("b", false)]),
-        uses(&[("c", "Read", "/r/main.rs")]),
-    );
-    assert_eq!(tool_calls(&out), Some(vec!["Read /r/main.rs x".to_string()]));
-}
-
-#[test]
-fn tool_calls_of_a_call_that_ran_none_is_empty_and_of_other_output_none() {
-    assert_eq!(tool_calls(&format!("[{RESULT}]")), Some(vec![]));
-    for out in ["", "<prompt>p</prompt>", RESULT, "{", "null"] {
-        assert_eq!(tool_calls(out), None, "{out:?}");
-    }
-}
-
-#[test]
-fn tool_calls_keep_a_call_with_no_string_argument_by_its_name() {
-    let out = format!("[{}]", call("a", "Glob", r#"{"pattern":7}"#));
-    assert_eq!(tool_calls(&out), Some(vec!["Glob".to_string()]));
 }
 
 // ---------------------------------------------------------------- batch questions

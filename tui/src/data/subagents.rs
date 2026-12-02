@@ -432,10 +432,10 @@ fn read_rows(p: &Path, len: u64, old: Option<&Rows>) -> Rows {
 }
 
 /// The session's `subagents/` dir: `<sid>/` beside the transcript the board reads
-/// (`transcript::locate`), else beside where the cwd's transcript would be. None for a
-/// session id that could name another path.
-pub fn dir_of(transcript: &str, sess: &str, cwd: &str) -> Option<PathBuf> {
-    let t = super::transcript::locate(transcript, sess, cwd)
+/// (`transcript::locate` under `roots`), else beside where the cwd's transcript would be. None
+/// for a session id that could name another path.
+pub fn dir_of(roots: &[PathBuf], transcript: &str, sess: &str, cwd: &str) -> Option<PathBuf> {
+    let t = super::transcript::locate(roots, transcript, sess, cwd)
         .or_else(|| plain(sess).then(|| super::transcript::slug_path(sess, cwd)).flatten())?;
     Some(t.with_extension("").join("subagents"))
 }

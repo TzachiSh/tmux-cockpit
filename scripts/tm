@@ -74,29 +74,29 @@ tm — tmux session launcher.
   tm --save        save the layout now
   tm --saves       the saves, newest first
   tm -h            this help
-With no tmux session running, tm offers the newest save: ↵ or y restores it.
+With no tmux session running, tm offers the newest save, past exit saves that lost panes:
+↵ or y restores it.
 In the picker: ↵ switch · alt-↵ creates the typed name even when rows match ·
 ^X twice kills · F2 renames · 1-9 jump while the filter is empty · F1 keys · esc close
 USAGE
 }
 
-# tmux forbids '.' and ':' in session names, and reads a leading '-' as an option.
+# tmux forbids '.' and ':' in session names, and reads a leading '-' as an option. The board's
+# copy is clean_name in tui/src/data/sessions.rs: both drop each control, bidi, line and
+# paragraph separator character, by plain_name's rule here and pick::breaks_line's there (#1888).
 clean() {
   local n="${1//[.: ]/_}"
-  n=${n//[$'\001'-$'\037'$'\177']/}     # an Escape pressed at the prompt is a byte, not a cancel
+  n=$(plain_name "$n")     # an Escape pressed at the prompt is a byte, not a cancel
   while [ "${n#-}" != "$n" ]; do n="${n#-}"; done
   printf '%s' "$n"
 }
 
 list() { tmux list-sessions -F '#{session_name}' 2>/dev/null; }
 
-# 0 when the binary knows `layout VERB`: its layout usage names it. cockpit-tui 0.8.0, the
-# release tui-fetch installs, knows only save and list.
+# 0 when the binary knows `layout VERB`: its layout usage names it. cockpit-tui 0.8.0 knows only
+# save and list.
 layout_knows() {  # layout_knows VERB
-  local u
-  # Read whole, not piped to grep: the usage exits 2, which pipefail would make the answer.
-  u=$("$COCKPIT_TUI_BIN" layout 2>&1 >/dev/null)
-  [[ $u == *"cockpit-tui layout $1 "* ]]
+  tui_usage_has layout "cockpit-tui layout $1 "
 }
 
 # The layout verbs run the binary; without it, or with one that lacks the verb, they refuse.
@@ -142,7 +142,8 @@ restore() {  # restore NAME
   trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"; [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null' EXIT
   trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
   if [ -z "$(list)" ]; then
-    env -u CLAUDECODE tmux new-session -d -s "_restore$$" 2>/dev/null ||
+    # From /, as go's new session, for the reason given there (#1796).
+    (cd / && env -u CLAUDECODE tmux new-session -d -s "_restore$$" 2>/dev/null) ||
       die "cockpit: could not start a tmux server to restore into"
     PH="_restore$$"
   fi
@@ -176,8 +177,8 @@ resurrect_warn() {
   local state
   state=$(resurrect_state) || return 0
   case $state in
-    continuum) printf '%s\n' "cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · set @continuum-restore off in your tmux.conf" >&2 ;;
-    resurrect) printf '%s\n' "cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · restore with one of the two" >&2 ;;
+    continuum) printf '%s\n' "cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · $RESURRECT_FIX" >&2 ;;
+    resurrect) printf '%s\n' "cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · $RESURRECT_FIX" >&2 ;;
   esac
 }
 
@@ -198,10 +199,11 @@ layouts() {
       die "cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded"
   fi
   glyphs=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null)
-  # env, not a bare prefix: an expanded word is no assignment, and would run as the command. Quoted,
-  # so a value with spaces stays one word, as the board's (#293).
-  env COCKPIT_ACTION="$PICK_DIR/act" ${glyphs:+"COCKPIT_GLYPHS=$glyphs"} \
-    "$COCKPIT_TUI_BIN" layouts ${state:+--resurrect "$state"} 2>"$PICK_DIR/err"; rc=$?
+  # A subshell sets the variables and execs the binary by its path: as env's command, a path
+  # holding = is a setting (#1808). The glyphs go quoted, one word with their spaces (#293).
+  ( export COCKPIT_ACTION="$PICK_DIR/act"
+    [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+    exec "$COCKPIT_TUI_BIN" layouts ${state:+--resurrect "$state"} ) 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
   if tui_stale "$rc" "$PICK_DIR/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi
   # 1 cancelled: tm exits 1 too, so a caller tells a cancel from a restore (the board's L). It
@@ -217,21 +219,22 @@ layouts() {
   restore "$arg"
 }
 
-# With no session running, the newest save, offered by name to a person at a terminal (#1691
-# task 4): ↵ or y restores it, and any other answer goes on to the name prompt. A refused list
-# says why on stderr and offers nothing. A binary that cannot restore names the save and says
-# so, rather than offering what it cannot do. A declined offer is the decision too: DECIDED
-# has go mark the server it starts.
+# With no session running, the save `layout pinned` names, offered by name to a person at a
+# terminal (#1691 task 4): ↵ or y restores it, and any other answer goes on to the name prompt.
+# With no session running, on no server or on one `exit-empty off` keeps up, every save counts,
+# and pinned passes over an exit save that lost panes, as a closing session leaves, to the full
+# one (#1691 task 6). A refused
+# pinned says why on stderr and offers nothing. A binary whose layout usage lacks --auto exit
+# has no such pinned, and gets no offer and no line: the offer is a passive path, as the
+# first-start line is, and the owner ruled on #1785 that an old cockpit-tui shows no line there;
+# tm -r names make tui when it is used. A declined offer is the decision too: DECIDED has go
+# mark the server it starts.
 DECIDED=''
 offer() {
   local name age what yn
-  [ -t 0 ] && load_tui || return 0
-  IFS=$'\t' read -r name _ age what < <("$COCKPIT_TUI_BIN" layout list) || return 0
+  [ -t 0 ] && load_tui && tui_usage_has layout '--auto exit' || return 0
+  IFS=$'\t' read -r name _ age what < <("$COCKPIT_TUI_BIN" layout pinned) || return 0
   [ -n "$name" ] || return 0
-  if ! layout_knows restore; then
-    printf 'cockpit: %s is saved, but this cockpit-tui cannot restore it · run make tui\n' "$name" >&2
-    return 0
-  fi
   read -r -p "Restore $name ($age ago: $what) [Y/n] " yn || return 0
   case $yn in ''|y|Y) restore "$name"; exit ;; esac
   DECIDED=1
@@ -306,7 +309,7 @@ home_repo() {
 }
 
 go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work folder) if missing
-  local name=$1 dir=${2:-} id pane=''
+  local name=$1 dir=${2:-} id pane='' fault
   [ -n "$name" ] || exit 0    # a cancelled prompt, or a name clean() emptied
   id=$(sid_of "$name")
   if [ -z "$id" ]; then
@@ -323,8 +326,18 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
       . "$tm_d/lib/workdir.sh" || die "cockpit: tm could not load lib/workdir.sh"
       dir=$(pane_workdir "$pane")
     fi
-    id=$(tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" -c "$(fesc "${dir:-$PWD}")") && [ -n "$id" ] ||
-      die "cockpit: could not create session '$name'"
+    dir=${dir:-$PWD}
+    # tmux reads a relative -c from where it is called, which is / below (#1796). So a relative
+    # folder, as ~/NAME is when HOME is relative, is made absolute from tm's own folder first: the
+    # check and the session then read the same one.
+    case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
+    # tmux would start the session in another folder and report no error (#1796).
+    fault=$(folder_fault "$dir") &&
+      die "cockpit: could not create session '$name': $(plain_name "$dir") $fault"
+    # From /, which is always there: this call can start the tmux server, and tmux 3.8 starts every
+    # later pane in the server's own folder when that folder was deleted, whatever -c says (#1796).
+    id=$(cd / && tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" \
+      -c "$(fesc "$dir")") && [ -n "$id" ] || die "cockpit: could not create session '$name'"
     [ -z "$DECIDED" ] || decided
   fi
   enter "$id"
@@ -458,8 +471,13 @@ pick() {
     a=(sessions)
     [ "${TM_NEEDS:-}" = 1 ] && a+=(--needs)
     [[ ${TM_SID:-} =~ ^\$[0-9]+$ ]] && a+=(--current "$TM_SID")
-    # CLAUDECODE leaks in from an agent's shell and must not mark the binary as its child.
-    env -u CLAUDECODE COCKPIT_ACTION="$d/act" ${glyphs:+COCKPIT_GLYPHS=$glyphs} "$COCKPIT_TUI_BIN" "${a[@]}" 2>"$d/err"; rc=$?
+    # CLAUDECODE leaks in from an agent's shell and must not mark the binary as its child. A
+    # subshell sets the variables and execs the binary by its path: as env's command, a path
+    # holding = is a setting (#1808). The glyphs go quoted, one word with their spaces (#293).
+    ( unset CLAUDECODE
+      export COCKPIT_ACTION="$d/act"
+      [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+      exec "$COCKPIT_TUI_BIN" "${a[@]}" ) 2>"$d/err"; rc=$?
     # The picker's own stderr still reaches the terminal, after it has left the screen.
     [ ! -s "$d/err" ] || cat "$d/err" >&2
     if tui_stale "$rc" "$d/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi

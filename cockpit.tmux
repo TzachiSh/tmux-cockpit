@@ -46,7 +46,9 @@ declare -F own_tmpdir >/dev/null ||
 # (fesc keeps #[ and the draw read it as a style); the option is read as #{...}, which does
 # not expand the value again. A fixed problem leaves nothing behind: each load starts clean.
 tmux set-option -gu @cockpit_load_hint
-lh_hook='client-session-changed[10]'   # [8] and [9] are cockpit's other hooks
+# [8] and [9] are cockpit's other hooks. [10] is also the layout save's, on window-linked,
+# window-unlinked, after-split-window, pane-exited and after-kill-pane.
+lh_hook='client-session-changed[10]'
 # The one-shot shows the hint, then removes itself by the same $lh_hook it is armed under
 # (#1299). The removal is added where the hook is set, on a line of its own, so no shell
 # variable sits on a display-message line (#1096's scan reads the whole line).
@@ -252,8 +254,6 @@ mk=$(key @cockpit_move_key M)
 fsk=$(key @cockpit_fullscreen_key e)
 ak=$(key @cockpit_start_key y)
 # y: stock tmux 3.8 binds g (switch-client -T move), and the example config h j k l v.
-# The accounts menu has nothing to show without @cockpit_accounts (#1724): no key then.
-[ -n "$(tmux show-option -gqv @cockpit_accounts)" ] || ak=""
 
 # A reload that turns a key off or moves it gives the old key back, unless it is
 # no longer ours: the user bound it since. A key another cockpit key takes this
@@ -367,8 +367,10 @@ tmux bind-key -T cockpit l run-shell -b "$Q_TM_POPUP --layouts"
 
 # The info screen is cockpit-tui's own (#252); esc or q closes it, so no `read`.
 # The binary reads $COCKPIT_GLYPHS, not @cockpit_glyphs (#293): read at open, so
-# setting the option needs no reload.
-info_sh='g=$(tmux show-option -gqv @cockpit_glyphs); exec env ${g:+COCKPIT_GLYPHS="$g"} "$1" info '
+# setting the option needs no reload. The binary is exec'd by its path, never as env's
+# command: env reads a path holding = as a setting (#1808).
+info_sh='g=$(tmux show-option -gqv @cockpit_glyphs); [ -z "$g" ] || export COCKPIT_GLYPHS="$g"; '
+info_sh=$info_sh'exec "$1" info '
 [ -z "$ik" ] || ckey info "$ik" "${SRC_SET[@]}" display-popup -E -w "$PW" -h "$PH" -T ' info ' \
     "$(popup_sh "$info_sh$SRC_PANE" "$COCKPIT_TUI_BIN")" \
         || ik=""
@@ -411,19 +413,24 @@ $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
 [ -z "$bk" ] || bind_board board "$bk" @cockpit_board_window || bk=""
 [ -z "$rk" ] || bind_board review "$rk" @cockpit_review_window || rk=""
 
-# The accounts menu (#1724), built when the key is pressed, as each row is an account's newest
-# reading. A row runs `accounts start` with the binary's path from @cockpit_tui_cmd:
+# The accounts menu (#1724) is the cockpit table's y, built when it is pressed, as each row is an
+# account's newest reading. prefix y and the menu's Accounts… row press that y (#1814). So a
+# plugin that binds prefix y after this load, as tpm does with tmux-yank listed after cockpit,
+# leaves the menu one tmux.conf line away: the one examples/full.tmux.conf has after tpm's.
+# A row runs `accounts start` with the binary's path from @cockpit_tui_cmd:
 # display-menu expands the row once and run-shell again, after tmux parsed it, so the path is
 # never parsed as a command (#1071). -E shows the binary's stderr, which run-shell drops without
 # it, and the exit status goes back to run-shell, which shows any that is not 0. The arguments
 # are always valid, so an exit 2 is a board without the menu, which also gets the stale message.
 # It waits in @cockpit_tui_stale, read as a format as the load hint is: ## keeps run-shell from
-# putting it in the shell's text.
+# putting it in the shell's text. Add account's login window runs @cockpit_tui_cmd too, after
+# `exec` in its own shell (#1815), so the value stays one shell word, as shq makes it.
 tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")" \; \
     set-option -g @cockpit_tui_stale "tmux-cockpit: $TUI_STALE_MSG"
-[ -z "$ak" ] || ckey start "$ak" run-shell -b -E "#{@cockpit_tui_cmd} accounts menu \
+tmux bind-key -T cockpit y run-shell -b -E "#{@cockpit_tui_cmd} accounts menu \
 '#{pane_id}' '#{client_name}' || { r=\$?; [ \$r != 2 ] || tmux display-message \
--c '#{client_name}' -d 0 '##{@cockpit_tui_stale}'; exit \$r; }" || ak=""
+-c '#{client_name}' -d 0 '##{@cockpit_tui_stale}'; exit \$r; }"
+[ -z "$ak" ] || ckey start "$ak" switch-client -T cockpit '\;' send-keys -K y || ak=""
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
 # also answers the scripts' hook ABI, one `hook --abi` (#1620).
@@ -551,6 +558,7 @@ row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
 rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}'\\\"\"")
 rows+=('Layouts…' l 'switch-client -T cockpit ; send-keys -K l')
+rows+=('Accounts…' y 'switch-client -T cockpit ; send-keys -K y')
 rows+=('Detach' d detach-client)
 row 'Reload config'               R "$rlk"
 rows+=('Kill session' Q "confirm-before -p 'kill session ##S? (y/n)' kill-session")
@@ -567,18 +575,19 @@ fi
 # none bound drops it. Its one-shot shows it only while @cockpit_restore_decided is unset: tm
 # sets that once it has restored or its offer was declined, and the client it attaches is not
 # told again. On the paths that skip the offer, the first client being shown this line is the
-# restore decision. Nothing reads that before #1691 task 6's saves, so the option is not set
-# there yet. A binary without the verb exits 2, with its usage: 0.8.0, or a build from before
-# the verb. It gets no line, the owner's call on #1785: opening the saves picker says make tui.
+# restore decision: the one-shot sets the option once it has shown it. Every board that meets
+# TUI_MIN has the verb (#1898): an older one set the stale line above, and does not get here.
+lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
     lh_pin=$("$COCKPIT_TUI_BIN" layout pinned 2>&1)
     case $? in
         0) if [ -n "$lh_pin" ]; then
                IFS=$'\t' read -r lh_save _ _ lh_what <<<"$lh_pin"
                lhint "tmux-cockpit: $lh_save holds the layout from before this server started: $lh_what$(cockpit_saves_key)"
-               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\""
+               lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; set-option -g @cockpit_restore_decided 1"
+           else
+               lh_none=1
            fi ;;
-        2) ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
     esac
 fi
@@ -592,6 +601,56 @@ if [ -n "$load_hint" ]; then
         tmux set-hook -g "$lh_hook" "$lh_show ; set-hook -gu $lh_hook"
     fi
 fi
+
+# The restore decision (#1691 task 6), which the automatic saves are to wait for: a save made
+# while the server is still empty must not become the newest one. A load makes it at once when
+# `layout pinned` says there is no save from before the start, or when a client is on a session
+# already, as when the plugin is added to, or reloaded into, a running server. A binary that
+# cannot say (missing, stale, without the verb, or refused) leaves it to a later load: the
+# saves cannot run with it either, and once it is fixed, a load with no client on a session
+# offers the save again.
+if [ -n "$lh_none" ] || [ -n "$lh_clients" ]; then
+    tmux set-option -g @cockpit_restore_decided 1
+fi
+
+# The automatic saves on window and pane changes and on a new Claude session (#1691 task 6).
+# Two bumps, ls_bump's, alike but for their save's trigger. @cockpit_layout_bump_exit is for a
+# pane or window that went away: the [10] hooks on pane-exited, after-kill-pane and
+# window-unlinked run it with `run-shell -C`. @cockpit_layout_bump is for the rest: the
+# window-linked and after-split-window hooks run it, and so does lib/hook.sh's save_session
+# with a new session id (agent-state session, review-gate's Stop). A bump is no fork: it adds
+# one to @cockpit_layout_seq, which both share. The save waits 1 s in the server, and runs
+# `layout save --auto <trigger>` only when no later bump moved the seq since, so a burst makes
+# one save, of the layout it left, by the trigger of its last bump: a closing session's run of
+# exits saves as exit. So does a moved window: tmux links it into its new place first and
+# unlinks it from the old one after. That save holds every pane still, so the offer and the
+# pinned save keep it (layout pinned passes over an exit save that lost panes). tmux puts an
+# option's value into a format as it is, unexpanded, so the levels are the ones the bump had
+# inline: the delayed run-shell's command is expanded as the bump runs, which puts in the seq it
+# set, and ## keeps the rest for after the second. -b, so no client's command waits on it. The
+# last run-shell alone expands @cockpit_tui_cmd, the binary's path shq'd, as the accounts menu's
+# row does. A binary without --auto exit would print its usage and exit 2 in a client on every
+# exit, so then the load unsets both options, and the hooks' `run-shell -C ''` runs nothing. A
+# binary with --auto exit has --auto event too.
+ls_bump() {                   # <trigger> -> the bump whose save is `layout save --auto <trigger>`
+    local i="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
+'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto $1\\\"'"
+    printf '%s' "set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
+run-shell -b -d 1 -C \"$i\""
+}
+if tui_usage_has layout '--auto exit'; then
+    tmux set-option -g @cockpit_layout_bump "$(ls_bump event)"
+    tmux set-option -g @cockpit_layout_bump_exit "$(ls_bump exit)"
+else
+    tmux set-option -gu @cockpit_layout_bump
+    tmux set-option -gu @cockpit_layout_bump_exit
+fi
+for h in window-linked after-split-window; do
+    tmux set-hook -g "${h}[10]" "run-shell -C '#{@cockpit_layout_bump}'"
+done
+for h in pane-exited after-kill-pane window-unlinked; do
+    tmux set-hook -g "${h}[10]" "run-shell -C '#{@cockpit_layout_bump_exit}'"
+done
 
 # Taps act on release: a menu opened on the press is closed by its own release.
 # The border's corner, path and branch are control ranges 0-3 (4-6 stay yours);

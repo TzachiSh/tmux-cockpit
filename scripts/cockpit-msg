@@ -1,13 +1,22 @@
 #!/usr/bin/env bash
-# cockpit-msg: the board's `cockpit-tui msg`, for the cockpit-events mod's send tool and for an
-# agent that lists the sessions it can send to (#1583, docs/mod.md "Send tool").
+# cockpit-msg: the board's `cockpit-tui msg`, for the cockpit-events mod's send tool, for the fetch
+# line a send prints, and for an agent that lists the sessions it can send to (#1583, #1751,
+# docs/mod.md "Send tool").
 #   cockpit-msg who
 #   cockpit-msg send --session <id> <to> <summary-file> <body-file>
-# It finds cockpit-tui by lib/tui.sh's rule. Once that board runs and meets TUI_MIN, it runs
-# `cockpit-tui msg` with its own arguments as given, and the output and the exit are the board's.
-# A board that is missing, will not run or is older than TUI_MIN gets one line on stderr and exit
-# 1, and msg does not run. The line is lib/tui.sh's TUI_STALE_MSG, or for a board that does not
-# run, its remedy.
+#   cockpit-msg read --session <id> <msg_id>
+# It finds cockpit-tui by lib/tui.sh's rule. A board that is missing, will not run or is older
+# than TUI_MIN gets one line on stderr and exit 1, and msg does not run. The line is lib/tui.sh's
+# TUI_STALE_MSG, or for a board that does not run, its remedy.
+# send and read keep the store in the state folder lib/hook.sh's scrub_state leaves: under Claude
+# Code's env scrub the tmux server's, as for the hooks (#1622), so a session under the scrub and
+# one without it keep one store (#1751). With the scrub on and no server answering, they say
+# SCRUB_NO_STATE and exit 1, msg's own code for a refusal, and msg does not run. who keeps nothing.
+# send hands the board this script's resolved path as --launcher, and the board names it in the
+# fetch line, so the receiver's read comes through here too. An argument, not a variable: a
+# variable would reach every child of the board, and one left in a caller's environment would
+# pass a send run as the board itself. Every board that meets TUI_MIN takes --launcher (#1898).
+# The output and the exit are the board's.
 set -u
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 [ -L "$d" ] && d=$(n=0
@@ -15,11 +24,19 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 # shellcheck source=lib/tui.sh
 . "${d%/*}/lib/tui.sh" || exit 1
+# shellcheck source=lib/hook.sh
+. "${d%/*}/lib/hook.sh" || exit 1
 tui_check >/dev/null; rc=$?
 case $rc in
-    0) exec "$COCKPIT_TUI_BIN" msg "$@" ;;
-    2) printf 'cockpit-msg: %s\n' "$TUI_STALE_MSG" >&2 ;;
+    0) ;;
+    2) printf 'cockpit-msg: %s\n' "$TUI_STALE_MSG" >&2; exit 1 ;;
     *) printf 'cockpit-msg: no cockpit-tui runs at %s: %s\n' "$COCKPIT_TUI_BIN" \
-           "${TUI_STALE_MSG#*: }" >&2 ;;
+           "${TUI_STALE_MSG#*: }" >&2; exit 1 ;;
 esac
-exit 1
+case ${1:-} in
+    send|read) scrub_state || { printf 'cockpit-msg: %s\n' "$SCRUB_NO_STATE" >&2; exit 1; } ;;
+esac
+[ "${1:-}" = send ] || exec "$COCKPIT_TUI_BIN" msg "$@"
+self=$(cd -P -- "${d%/*}" && pwd) || exit 1
+shift
+exec "$COCKPIT_TUI_BIN" msg send --launcher "$self/${d##*/}" "$@"

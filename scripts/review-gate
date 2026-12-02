@@ -157,7 +157,8 @@ flag_pane() {
     fi
     # Untrusted strings get a call each: a bare `;` argument splits a tmux command list.
     [ -n "$title" ] && [ "$title" != "$title_cur" ] && tmux set-option -p -t "$pane" @cockpit_title "$title" 2>/dev/null
-    # The UUID test and the transcript drop are agent-state session's (#315).
+    # lib/hook.sh's save_session, shared with agent-state session: the UUID test, the transcript
+    # drop and a new id's layout bump (#315, #1691).
     [ "$whole" = 1 ] && save_session "$pane" "$sid" "$sid_cur"
 }
 

@@ -1207,6 +1207,132 @@ fn the_gate_redraws_when_the_printed_countdown_moves() {
     assert_eq!(extra(&a, &pvs), extra(&sooner, &pvs), "2h10m30s and 2h10m29s both print 2h10m");
 }
 
+/// #1709: a warning line that a later read gives changes a window's colour and not its text, so
+/// the gate takes each window's warning flag. Either flag redraws, and the same flags do not.
+#[test]
+fn the_gate_redraws_when_a_window_starts_or_stops_warning() {
+    use cockpit_tui::data::{Allowance, Window};
+    let pvs = previews();
+    let extra = |five: bool, week: bool| {
+        let mut ps = fixture();
+        ps[0].allow = Some(Allowance {
+            age: 30,
+            five: Some(Window {
+                used: 90,
+                left: 7830,
+                warn: five,
+            }),
+            week: Some(Window {
+                used: 97,
+                left: 597_600,
+                warn: week,
+            }),
+            ahead: false,
+        });
+        board::gate_extra(&ps, &pvs)
+    };
+    let quiet = extra(false, false);
+    assert_ne!(quiet, extra(true, false), "the 5-hour window's colour is visible");
+    assert_ne!(quiet, extra(false, true), "the weekly window's colour is visible");
+    assert_ne!(extra(true, false), extra(false, true), "each flag is its own window's");
+    assert_eq!(quiet, extra(false, false), "neither window warns in both");
+    assert_eq!(extra(true, true), extra(true, true), "both windows warn in both");
+}
+
+/// #1855: the fixture with an allowance on each pane that `on` gives a window: whether it has
+/// the 5-hour window, `5h 58% 2h10m`, and whether it has the weekly one, `7d 82% 3d`.
+fn with_allowances(on: [(bool, bool); 5]) -> Vec<Pane> {
+    use cockpit_tui::data::{Allowance, Window};
+    let five = Window {
+        used: 42,
+        left: 7830,
+        warn: false,
+    };
+    let week = Window {
+        used: 18,
+        left: 259_200,
+        warn: false,
+    };
+    let mut ps = fixture();
+    for (p, (f, w)) in ps.iter_mut().zip(on) {
+        p.allow = (f || w).then_some(Allowance {
+            age: 30,
+            five: f.then_some(five),
+            week: w.then_some(week),
+            ahead: false,
+        });
+    }
+    ps
+}
+
+/// #1855: the rows' hash skips the ages, so the gate keeps each age in its pane's place: the same
+/// age on another pane redraws.
+#[test]
+fn the_gate_redraws_when_an_age_moves_to_another_pane() {
+    use cockpit_tui::data::hash_rows;
+    let pvs = previews();
+    let aged = |i: usize| {
+        let mut ps = fixture();
+        ps[3].since = None;
+        ps[i].since = Some(720);
+        ps
+    };
+    let (fourth, fifth) = (aged(3), aged(4));
+    assert_eq!(hash_rows(&fourth, ""), hash_rows(&fifth, ""), "the ages are not in the hash");
+    assert_ne!(
+        board::gate_extra(&fourth, &pvs),
+        board::gate_extra(&fifth, &pvs),
+        "12m moved from the fourth pane to the fifth"
+    );
+}
+
+/// #1855: the same for the allowance: the same parts on another pane redraw.
+#[test]
+fn the_gate_redraws_when_an_allowance_moves_to_another_pane() {
+    use cockpit_tui::data::hash_rows;
+    let pvs = previews();
+    let no = (false, false);
+    let fourth = with_allowances([no, no, no, (true, false), no]);
+    let fifth = with_allowances([no, no, no, no, (true, false)]);
+    assert_eq!(hash_rows(&fourth, ""), hash_rows(&fifth, ""), "the allowance is not in the hash");
+    assert_ne!(
+        board::gate_extra(&fourth, &pvs),
+        board::gate_extra(&fifth, &pvs),
+        "5h 58% 2h10m moved from the fourth pane to the fifth"
+    );
+}
+
+/// #1855: one pane with both windows and two panes with one window each print the same parts in
+/// the same order, and the gate tells them apart.
+#[test]
+fn the_gate_keeps_each_panes_allowance_parts_apart() {
+    use cockpit_tui::data::hash_rows;
+    let pvs = previews();
+    let no = (false, false);
+    let one = with_allowances([no, no, no, (true, true), no]);
+    let two = with_allowances([no, no, no, (true, false), (false, true)]);
+    assert_eq!(hash_rows(&one, ""), hash_rows(&two, ""), "the allowance is not in the hash");
+    assert_ne!(
+        board::gate_extra(&one, &pvs),
+        board::gate_extra(&two, &pvs),
+        "7d 82% 3d moved from the fourth pane to the fifth"
+    );
+}
+
+/// #1855: the previews are each pane's own too: text that moves from one tile to the next
+/// redraws.
+#[test]
+fn the_gate_keeps_each_panes_preview_apart() {
+    let ps = fixture();
+    let split = |first: &str, second: &str| {
+        let mut pvs = previews();
+        pvs[0] = Some(first.into());
+        pvs[1] = Some(second.into());
+        board::gate_extra(&ps, &pvs)
+    };
+    assert_ne!(split("ab", "c"), split("a", "bc"), "b moved from the first tile to the second");
+}
+
 /// #1601: the rows' hash takes the account, so a pane that moved to another one redraws.
 #[test]
 fn the_rows_hash_takes_the_account() {

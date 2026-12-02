@@ -17,6 +17,21 @@ fesc() {
   printf '%s' "$out${run//#/##}"
 }
 
+# Why tmux could not enter a folder (#1796): "is gone" (missing, or not a folder, after links
+# are followed) or "can't be entered" (no permission to enter it, or to reach it through its
+# parents), and 0. With no fault it prints nothing and returns 1. Read permission is not needed.
+# [ -d ] is false both for a missing folder and for one whose parent can't be searched. The
+# error of cd tells them apart, read in the C locale, where its words are known. Any other
+# error, such as a link loop's, is "can't be entered". folder_fault in tui/src/branch.rs is the
+# same rule.
+folder_fault() {              # <dir>
+  [ -d "$1" ] && [ -x "$1" ] && return 1
+  case $(LC_ALL=C; cd -P -- "$1" 2>&1 || exit) in
+    *': No such file or directory' | *': Not a directory') printf 'is gone' ;;
+    *) printf "can't be entered" ;;
+  esac
+}
+
 # A word for a shell (#1189): the value in single quotes, each ' and \ outside them as \'
 # and \\. tmux runs a window's and a popup's command with the session's default-shell -c,
 # and run-shell's with /bin/sh, so every path in one goes through here. dash, bash and zsh
@@ -66,9 +81,10 @@ dmsg() {                      # [display-message flags...] <text>
 # the review notice reads the jump key's back (#1102), so the text lives here once.
 cockpit_key_note() { printf 'cockpit: %s' "$1"; }    # <name>
 
-# A key as one argument on a tmux command line. tmux cuts an argument that ends in ; there:
-# a lone ; ends the command, and M-; or C-; loses its ;. A \ before that ; keeps it (#1152).
-# One call per parse the argument passes through: a key inside a bound command takes two.
+# A key, or any value, as one argument on a tmux command line. tmux cuts an argument that
+# ends in ; there: a lone ; ends the command, and M-; or C-; loses its ;. A \ before that ;
+# keeps it (#1152). One call per parse the argument passes through: a key inside a bound
+# command takes two.
 cockpit_key_arg() {           # <key>
   [ $# -eq 1 ] || { echo "cockpit_key_arg: one key, got $#" >&2; return 2; }
   case $1 in *';') printf '%s\\;' "${1%;}" ;; *) printf '%s' "$1" ;; esac
@@ -151,15 +167,18 @@ popup_sh() {                  # <sh script> <arg>... -> the command
   popup_cmd /bin/sh -c "$s" sh "$@"
 }
 
-# A file name as a title: no control character and no bidi mark, which would
-# reorder what the eye reads (U+061C, U+200E-F, U+202A-E, U+2066-9, as UTF-8). tmux
-# refuses a window name holding a control character (#366), and a popup border
-# draws its title raw. For the title or the -n only: the editor keeps the real path.
+# A file name as a title: no control character, no bidi mark, which would reorder what
+# the eye reads (U+061C, U+200E-F, U+202A-E, U+2066-9), and no line or paragraph
+# separator (U+2028, U+2029), each as UTF-8. [[:cntrl:]] holds the two separators only in
+# a UTF-8 locale, so the list names them too (#1872). tmux refuses a window name holding a
+# control character (#366), and a popup border draws its title raw. For the title or the
+# -n only: the editor keeps the real path.
 plain_name() {
   local s=$1 b
   s=${s//[[:cntrl:]]/}
   for b in $'\xd8\x9c' $'\xe2\x80\x8e' $'\xe2\x80\x8f' $'\xe2\x80\xaa' $'\xe2\x80\xab' $'\xe2\x80\xac' \
-           $'\xe2\x80\xad' $'\xe2\x80\xae' $'\xe2\x81\xa6' $'\xe2\x81\xa7' $'\xe2\x81\xa8' $'\xe2\x81\xa9'; do
+           $'\xe2\x80\xad' $'\xe2\x80\xae' $'\xe2\x81\xa6' $'\xe2\x81\xa7' $'\xe2\x81\xa8' \
+           $'\xe2\x81\xa9' $'\xe2\x80\xa8' $'\xe2\x80\xa9'; do
     s=${s//"$b"/}
   done
   printf '%s' "$s"

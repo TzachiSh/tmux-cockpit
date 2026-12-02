@@ -22,7 +22,7 @@ as `L` and opens the saves picker, and esc comes back to the board.
 | `prefix s` | the sessions screen (`cockpit-tui sessions`, what `tm` shows), with each session's agents previewed. Replaces stock `choose-tree`. |
 | `prefix w` | the board: every agent pane in a list grouped by session, blocked first; `v` shows them as live tiles, `/` filters the list as you type (`↵` keeps the filter, `esc` clears it). `r` and `f` come back to it (`@cockpit_board_return off` makes them one-way); `L` opens the layout saves in its popup, and a cancel comes back to it too; `i` shows the pane's info over it; `x` kills the agent's pane after a confirm. An agent whose process is gone shows dimmed as `ended`; `o` on it runs `claude --resume` on its session in a new pane. Needs the `cockpit-tui` binary. |
 | `prefix M` | move this window to another session, or a new one. The client follows. |
-| `prefix y` | a menu of your accounts (`@cockpit_accounts`, bound only when it is set), each with its newest reading; the one you pick runs `claude` under that account in a new window here. |
+| `prefix y` | a menu of your accounts, the config folders `~/.claude` and each logged-in `~/.claude-<name>`, each with its newest reading; the one you pick runs `claude` under that account in a new window here, after giving an account other than `main` the folders `main` trusts since. Its last row, Add account, logs a new `~/.claude-<N>` in and gives it the folders `main` trusts. tmux-yank loaded after cockpit takes it: see [tmux-yank and prefix + y](docs/configuration.md#tmux-yank-and-prefix--y). |
 | `prefix R` | reload every config file tmux loaded. |
 
 `M` and `R` are the two Shift keys left: both are rare, and both have a
@@ -52,12 +52,15 @@ the path or the branch, and the two splits are left out on a touch client.
 | Full screen (hide the bar) | `e` |
 | Pane info | `i` |
 | Rename session | `$` |
+| Layouts… (the saves picker: restore a layout save, or save now) | `l` |
+| Accounts… (the `prefix y` menu) | `y` |
 | Detach | `d` |
 | Reload config | `R` |
 | Kill session, with a confirm | `Q` |
 
 The rows for plugin keys press the key they name, so rebinding a key moves its
-row and `off` drops it.
+row and `off` drops it. `Accounts…` presses `y` in cockpit's own key table,
+where `prefix y` sends it too, so it stays whatever `prefix y` is.
 
 ## Mouse and touch
 
@@ -141,6 +144,7 @@ the double click.
 | `prefix v` | toggle stacked / side-by-side |
 | `Alt`+arrows | move between panes, no prefix |
 | copy mode `v` `y` `C-v` | select, copy, rectangle, like vim |
+| `prefix y` | the accounts menu again, after tmux-yank took it: the last line, after tpm's |
 
 `H J K L` are the vim resize convention (tmux-pain-control does the same) and
 stay Shift; the mouse drag does the same job.
@@ -166,5 +170,5 @@ set -g @cockpit_panel_key     f    # the panel; off restores stock find-window
 set -g @cockpit_fullscreen_key e    # hide the chrome; off keeps stock tmux
 set -g @cockpit_move_key      M
 set -g @cockpit_reload_key    R
-set -g @cockpit_start_key     y    # the accounts menu, with @cockpit_accounts set
+set -g @cockpit_start_key     y    # the accounts menu
 ```

@@ -65,8 +65,11 @@ fn the_hook_options_reach_the_pane_through_the_format() {
         .unwrap()
         .as_secs();
     let rl = format!("{now}_42_{}_-_-", now + 7830);
-    // #1601: the pane's claude on the second account, as its hooks recorded it
+    // #1601: the pane's claude on the second account, as its hooks recorded it, beside `main`: the
+    // folders are the accounts, `.claude-2` once it holds a login (#1814)
+    std::fs::create_dir_all(dir.join(".claude")).unwrap();
     std::fs::create_dir_all(dir.join(".claude-2")).unwrap();
+    std::fs::write(dir.join(".claude-2/.credentials.json"), "").unwrap();
     let two = format!("{d}/.claude-2");
     for (k, v) in [
         ("@panestate", "running"),
@@ -83,7 +86,6 @@ fn the_hook_options_reach_the_pane_through_the_format() {
     for (k, v) in [("@panestate", "running"), ("@cockpit_session", "s2"), ("@cockpit_cfg_unseen", "1")] {
         s.tmux(&["set-option", "-p", "-t", &q, k, v]);
     }
-    s.tmux(&["set-option", "-g", "@cockpit_accounts", "p1=~/.claude p2=~/.claude-2"]);
     // The pane has no session, so `list_panes` looks one up: `claude agents --json`,
     // found by PATH. The rig's own answers it, the one `rig_path` writes, which counts
     // its starts beside itself. `tmux` still comes from the rest of PATH (#972).
@@ -106,9 +108,9 @@ fn the_hook_options_reach_the_pane_through_the_format() {
     let one = ps.iter().find(|x| x.id == p).expect("the first pane is listed");
     let subs: Vec<String> = one.subs.iter().map(|s| s.desc.clone()).collect();
     assert_eq!((one.subs_n, subs), (3, vec!["live".to_string()]));
-    // #1601: fields 22 and 23 through the same format, and the option the board reads
+    // #1601: fields 22 and 23 through the same format, and the folders the board reads
     let acct = |id: &str| ps.iter().find(|x| x.id == id).and_then(|x| x.account.clone());
-    assert_eq!((acct(&p), acct(&q)), (Some("p2".to_string()), Some("?".to_string())));
+    assert_eq!((acct(&p), acct(&q)), (Some("2".to_string()), Some("?".to_string())));
     // #1600: FIELDS' field 21 reaches the pane through the same format
     let a = one.allow.expect("no allowance came through the format");
     let five = a.five.expect("no 5-hour window");

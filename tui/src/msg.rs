@@ -11,9 +11,13 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage: cockpit-tui msg send --session <id> <to> <summary-file> <body-file>
+const USAGE: &str = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>
        cockpit-tui msg read --session <id> <msg_id>
        cockpit-tui msg who";
+/// Why a send with no `--launcher` is refused: it was run as the board itself, so its fetch line
+/// would name the board, and the receiver's read would skip scripts/cockpit-msg, which takes the
+/// state folder from the tmux server under Claude Code's env scrub (#1751).
+const DIRECT: &str = "send runs only through scripts/cockpit-msg, which names itself in the fetch line: run cockpit-msg send";
 /// The summary line's bytes, its newline not counted.
 const SUMMARY_MAX: usize = 200;
 /// What a send reads of the summary file: a line at the most, its newline, and one byte more
@@ -42,10 +46,8 @@ trait World {
     fn git(&self, dir: &str, args: &[&str]) -> Said;
     fn now(&self) -> SystemTime;
     fn random(&self) -> io::Result<[u8; 16]>;
-    /// This program's own path, which a send's fetch line names (#1583).
-    fn exe(&self) -> io::Result<PathBuf>;
-    /// Whether `path` is a file, or why it cannot be looked at: the path of a board replaced
-    /// while it ran names no file (#1583, #1677).
+    /// Whether `path` is a file, or why it cannot be looked at: the launcher a send's fetch line
+    /// names (#1751).
     fn is_file(&self, path: &Path) -> io::Result<bool>;
 }
 
@@ -78,10 +80,6 @@ impl World for Os {
         Ok(b)
     }
 
-    fn exe(&self) -> io::Result<PathBuf> {
-        std::env::current_exe()
-    }
-
     fn is_file(&self, path: &Path) -> io::Result<bool> {
         std::fs::metadata(path).map(|m| m.is_file())
     }
@@ -102,6 +100,7 @@ impl From<String> for Fail {
 #[derive(Debug, PartialEq)]
 enum Cmd {
     Send {
+        launcher: String,
         session: String,
         to: String,
         summary: PathBuf,
@@ -135,12 +134,15 @@ fn exit_code(done: Result<(), Fail>, err: &mut dyn Write) -> i32 {
 fn parse(args: &[String]) -> Result<Cmd, Fail> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     match a[..] {
-        ["send", "--session", session, to, summary, body] => Ok(Cmd::Send {
+        ["send", "--launcher", launcher, "--session", session, to, summary, body] => Ok(Cmd::Send {
+            launcher: launcher.into(),
             session: session.into(),
             to: to.into(),
             summary: summary.into(),
             body: body.into(),
         }),
+        // #1751: a send that names no launcher is the board run as itself.
+        ["send", first, ..] if first != "--launcher" => Err(Fail::Refused(DIRECT.into())),
         ["read", "--session", session, id] => Ok(Cmd::Read {
             session: session.into(),
             id: id.into(),
@@ -153,13 +155,14 @@ fn parse(args: &[String]) -> Result<Cmd, Fail> {
 fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> {
     match parse(args)? {
         Cmd::Send {
+            launcher,
             session,
             to,
             summary,
             body,
         } => {
             let me = caller(w, &session)?;
-            let (id, lines) = send(w, &me, &to, &summary, &body)?;
+            let (id, lines) = send(w, &me, &to, &launcher, &summary, &body)?;
             let said = out.write_all(lines.as_bytes()).and_then(|()| out.flush());
             said.map_err(|e| format!("message {id} is stored, but its three lines could not be printed: {e}"))?;
         }
@@ -220,8 +223,8 @@ fn branch_of(dir: &str, said: Said) -> Result<String, String> {
 }
 
 /// One line of who, `<session>\t<branch>\t<folder>`. [`crate::pick::clean`] makes a tab in a
-/// field a space and drops a newline, a control or a bidi character, so no field can start
-/// another field or another line.
+/// field a space and drops a newline and any other character [`crate::pick::breaks_line`] names,
+/// so no field can start another field or another line.
 fn who_line(sid: &str, branch: &str, dir: &str) -> String {
     let clean = crate::pick::clean;
     format!("{}\t{}\t{}\n", clean(sid), clean(branch), clean(dir))
@@ -282,9 +285,9 @@ pub(crate) fn state_root(state: Option<&str>, home: Option<&str>) -> Result<Path
 }
 
 /// One message from `me` to `to`: its msg_id, and the [`sent_lines`] to print. Every check that
-/// needs no folder runs first, so a send refused by one makes none. This program's path is one of
-/// them, so a send that could not print its fetch line stores nothing (#1583).
-fn send(w: &dyn World, me: &str, to: &str, summary: &Path, body: &Path) -> Result<(String, String), String> {
+/// needs no folder runs first, so a send refused by one makes none. The launcher's path is one of
+/// them, so a send that could not print its fetch line stores nothing (#1583, #1751).
+fn send(w: &dyn World, me: &str, to: &str, launcher: &str, summary: &Path, body: &Path) -> Result<(String, String), String> {
     let list = w.tmux(&["list-panes", "-a", "-F", "#{@cockpit_session}"]);
     let list = list.ok_or_else(|| "cannot list the panes of this tmux server: tmux failed".to_string())?;
     if !publishes(&list, to) {
@@ -292,7 +295,7 @@ fn send(w: &dyn World, me: &str, to: &str, summary: &Path, body: &Path) -> Resul
     }
     let line = summary_line(&read_given(summary, "summary", SUMMARY_READ)?)?;
     let body = read_given(body, "body", u64::MAX)?;
-    let exe = exe_word(w)?;
+    let word = launcher_word(w, launcher)?;
     let id = msg_id(w.random().map_err(|e| format!("cannot read 16 random bytes: {e}"))?);
     let since = w
         .now()
@@ -307,7 +310,7 @@ fn send(w: &dyn World, me: &str, to: &str, summary: &Path, body: &Path) -> Resul
         &id,
         [txt.as_bytes(), body.as_slice(), envelope(&id, me, to, &ts).as_bytes()],
     )?;
-    let lines = sent_lines(&id, &line, &exe, to);
+    let lines = sent_lines(&id, &line, &word, to);
     Ok((id, lines))
 }
 
@@ -329,8 +332,8 @@ fn read_given(path: &Path, what: &str, cap: u64) -> Result<Vec<u8>, String> {
 }
 
 /// The summary: one line of UTF-8, a final newline allowed, not empty, at most
-/// [`SUMMARY_MAX`] bytes, and nothing [`unfit`] refuses: no tab, control or bidi character, and
-/// no backtick.
+/// [`SUMMARY_MAX`] bytes, and nothing [`unfit`] refuses: no tab, no control, bidi, line separator
+/// or paragraph separator character, and no backtick.
 fn summary_line(b: &[u8]) -> Result<String, String> {
     let b = b.strip_suffix(b"\n").unwrap_or(b);
     if b.is_empty() {
@@ -347,11 +350,11 @@ fn summary_line(b: &[u8]) -> Result<String, String> {
 }
 
 /// Why `s` cannot stand in the notice line a receiver is woken with (#1583), or `None`. A
-/// character [`crate::pick::clean`] would change (a tab, a control or a bidi character) makes it no
-/// one line of plain text, and so does U+2028 or U+2029, the line and paragraph separators, which
-/// clean keeps and text tools split at (#1677). The notice keeps backticks for the command it names.
+/// character [`crate::pick::clean`] would change makes it no one line of plain text: a tab, or a
+/// control, bidi, line separator or paragraph separator character. Text tools split at the
+/// separators (#1677). The notice keeps backticks for the command it names.
 fn unfit(s: &str) -> Option<&'static str> {
-    if crate::pick::clean(s) != s || s.contains(['\u{2028}', '\u{2029}']) {
+    if crate::pick::clean(s) != s {
         Some("is not one line of plain text")
     } else if s.contains('`') {
         Some("holds a backtick")
@@ -380,28 +383,30 @@ pub(crate) fn sh_quote(s: &str) -> String {
     word
 }
 
-/// This program's path as one shell word, for the fetch line (#1583). It must be UTF-8, pass
-/// [`unfit`] and be a file that can be looked at now. Linux names a binary replaced or removed while
-/// it runs `<path> (deleted)`, which names no file, and the refusal names the error (#1677).
-fn exe_word(w: &dyn World) -> Result<String, String> {
-    let exe = w.exe().map_err(|e| format!("cannot read the path of this program: {e}"))?;
-    let path = exe.to_str().ok_or_else(|| "the path of this program is not UTF-8".to_string())?;
-    if let Some(why) = unfit(path) {
-        return Err(format!("the path of this program {} {why}", shown(&exe)));
+/// The launcher's path as one shell word, for the fetch line (#1583, #1751): scripts/cockpit-msg
+/// hands its own resolved path in `--launcher`, so the receiver's read passes through it and takes
+/// the state folder by its rule. It must be absolute, since the receiver runs it from its own
+/// folder, pass [`unfit`] and be a file that can be looked at now.
+fn launcher_word(w: &dyn World, launcher: &str) -> Result<String, String> {
+    let path = Path::new(launcher);
+    if !path.is_absolute() {
+        return Err(format!("the launcher {} is not an absolute path", shown(path)));
     }
-    let replaced = "as when cockpit-tui was replaced while this send ran";
-    match w.is_file(&exe) {
-        Ok(true) => Ok(sh_quote(path)),
-        Ok(false) => Err(format!("the path of this program {} is not a file", shown(&exe))),
-        Err(e) => Err(format!("cannot stat the path of this program {}: {e}, {replaced}", shown(&exe))),
+    if let Some(why) = unfit(launcher) {
+        return Err(format!("the launcher {} {why}", shown(path)));
+    }
+    match w.is_file(path) {
+        Ok(true) => Ok(sh_quote(launcher)),
+        Ok(false) => Err(format!("the launcher {} is not a file", shown(path))),
+        Err(e) => Err(format!("cannot stat the launcher {}: {e}", shown(path))),
     }
 }
 
 /// What a send prints once the message is stored (#1583): the msg_id, the summary as stored, and
-/// the command that prints the body for the receiver, `exe` being this program's path as one shell
-/// word ([`exe_word`]).
-fn sent_lines(id: &str, summary: &str, exe: &str, to: &str) -> String {
-    format!("{id}\n{summary}\n{exe} msg read --session {to} {id}\n")
+/// the command that prints the body for the receiver, the launcher's read, `launcher` being its
+/// path as one shell word ([`launcher_word`], #1751).
+fn sent_lines(id: &str, summary: &str, launcher: &str, to: &str) -> String {
+    format!("{id}\n{summary}\n{launcher} read --session {to} {id}\n")
 }
 
 /// 16 random bytes as 32 lowercase hex.
@@ -586,8 +591,6 @@ fn mark(dir: &Path, id: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     use std::process::{Command, Stdio};
     use std::time::Duration;
@@ -601,8 +604,8 @@ mod tests {
         0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff,
     ];
     const ID: &str = "00112233445566778899aabbccddeeff";
-    /// The program's path the Fake answers (#1583).
-    const EXE: &str = "/opt/cockpit/bin/cockpit-tui";
+    /// The launcher's path the sends name (#1751).
+    const LAUNCHER: &str = "/opt/cockpit/scripts/cockpit-msg";
     /// 2026-11-28T08:07:05Z: 20785 days and 29225 seconds after the epoch.
     const NOW: u64 = 20_785 * 86_400 + 8 * 3600 + 7 * 60 + 5;
     const ENVELOPE: &str = concat!(
@@ -656,10 +659,8 @@ mod tests {
         random: Option<[u8; 16]>,
         now: SystemTime,
         calls: RefCell<Vec<String>>,
-        /// current_exe's answer, `None` for an error, and is_file's for that path, `Err` holding
-        /// the error's words (#1583, #1677)
-        exe: Option<PathBuf>,
-        exe_file: Result<bool, &'static str>,
+        /// is_file's answer for the launcher, `Err` holding the error's words (#1583, #1751)
+        launcher_file: Result<bool, &'static str>,
     }
 
     impl World for Fake {
@@ -695,12 +696,8 @@ mod tests {
             self.random.ok_or_else(|| io::Error::other("no entropy"))
         }
 
-        fn exe(&self) -> io::Result<PathBuf> {
-            self.exe.clone().ok_or_else(|| io::Error::other("no /proc"))
-        }
-
         fn is_file(&self, _: &Path) -> io::Result<bool> {
-            self.exe_file.map_err(io::Error::other)
+            self.launcher_file.map_err(io::Error::other)
         }
     }
 
@@ -719,8 +716,7 @@ mod tests {
             random: Some(RAND),
             now: UNIX_EPOCH + Duration::from_secs(NOW),
             calls: RefCell::default(),
-            exe: Some(EXE.into()),
-            exe_file: Ok(true),
+            launcher_file: Ok(true),
         }
     }
 
@@ -740,7 +736,7 @@ mod tests {
         std::fs::write(t.join("sum"), summary).unwrap();
         std::fs::write(t.join("body"), body).unwrap();
         let (s, b) = (t.join("sum").display().to_string(), t.join("body").display().to_string());
-        go(w, &["send", "--session", HA, HB, &s, &b])
+        go(w, &["send", "--launcher", LAUNCHER, "--session", HA, HB, &s, &b])
     }
 
     /// The same run from pane %2, which publishes B.
@@ -822,24 +818,37 @@ mod tests {
     fn parse_takes_send_and_read_each_in_its_one_shape() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let send = Cmd::Send {
+            launcher: "/l".into(),
             session: "s".into(),
             to: "t".into(),
             summary: "f".into(),
             body: "b".into(),
         };
-        assert_eq!(parse(&args(&["send", "--session", "s", "t", "f", "b"])), Ok(send));
+        let sent = args(&["send", "--launcher", "/l", "--session", "s", "t", "f", "b"]);
+        assert_eq!(parse(&sent), Ok(send));
         let read = Cmd::Read {
             session: "s".into(),
             id: "i".into(),
         };
         assert_eq!(parse(&args(&["read", "--session", "s", "i"])), Ok(read));
         assert_eq!(parse(&args(&["who"])), Ok(Cmd::Who));
-        let bads: [&[&str]; 10] = [
+        // #1751: a send with no --launcher first is the board run as itself, whatever follows.
+        let directs: [&[&str]; 4] = [
+            &["send", "--session", "s", "t", "f", "b"],
+            &["send", "--session", "s", "t", "f"],
+            &["send", "--sess", "s", "t", "f", "b"],
+            &["send", "s"],
+        ];
+        for direct in directs {
+            assert_eq!(parse(&args(direct)), Err(Fail::Refused(DIRECT.into())), "{direct:?}");
+        }
+        let bads: [&[&str]; 11] = [
             &[],
             &["send"],
-            &["send", "--session", "s", "t", "f"],
-            &["send", "--session", "s", "t", "f", "b", "x"],
-            &["send", "--sess", "s", "t", "f", "b"],
+            &["send", "--launcher"],
+            &["send", "--launcher", "/l", "--session", "s", "t", "f"],
+            &["send", "--launcher", "/l", "--session", "s", "t", "f", "b", "x"],
+            &["send", "--launcher", "/l", "--sess", "s", "t", "f", "b"],
             &["read", "--session", "s"],
             &["read", "--session", "s", "i", "x"],
             &["read", "--sess", "s", "i"],
@@ -859,7 +868,7 @@ mod tests {
         assert_eq!(exit_code(Err(Fail::Usage), &mut err), 2);
         assert_eq!(
             String::from_utf8(std::mem::take(&mut err)).unwrap(),
-            "usage: cockpit-tui msg send --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg who\n"
+            "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg who\n"
         );
         assert_eq!(exit_code(Err(Fail::Refused("why".into())), &mut err), 1);
         assert_eq!(String::from_utf8(err).unwrap(), "cockpit-tui: msg: why\n");
@@ -1063,80 +1072,78 @@ mod tests {
     }
 
     #[test]
-    fn exe_word_is_the_quoted_path_of_a_file_that_is_there() {
+    fn launcher_word_is_the_quoted_absolute_path_of_a_file_that_is_there() {
         let mut w = world(Path::new("/nowhere"));
-        assert_eq!(exe_word(&w), Ok(format!("'{EXE}'")));
-        w.exe = Some("/opt/it's here/cockpit-tui".into());
-        assert_eq!(exe_word(&w), Ok(r"'/opt/it'\''s here/cockpit-tui'".into()));
-        w.exe = None;
-        assert_eq!(exe_word(&w), Err("cannot read the path of this program: no /proc".into()));
-        w.exe = Some(PathBuf::from(OsStr::from_bytes(b"/opt/\xff/cockpit-tui")));
-        assert_eq!(exe_word(&w), Err("the path of this program is not UTF-8".into()));
-        w.exe = Some("/opt/a\nb/cockpit-tui".into());
-        let lines = "the path of this program /opt/ab/cockpit-tui is not one line of plain text";
-        assert_eq!(exe_word(&w), Err(lines.into()));
-        w.exe = Some("/opt/a`b/cockpit-tui".into());
+        assert_eq!(launcher_word(&w, LAUNCHER), Ok(format!("'{LAUNCHER}'")));
+        let quoted = launcher_word(&w, "/opt/it's here/cockpit-msg");
+        assert_eq!(quoted, Ok(r"'/opt/it'\''s here/cockpit-msg'".into()));
+        let relative = "the launcher scripts/cockpit-msg is not an absolute path";
+        assert_eq!(launcher_word(&w, "scripts/cockpit-msg"), Err(relative.into()));
+        let lines = "the launcher /opt/ab/cockpit-msg is not one line of plain text";
+        assert_eq!(launcher_word(&w, "/opt/a\nb/cockpit-msg"), Err(lines.into()));
+        let tick = "the launcher /opt/a`b/cockpit-msg holds a backtick";
+        assert_eq!(launcher_word(&w, "/opt/a`b/cockpit-msg"), Err(tick.into()));
+        w.launcher_file = Ok(false);
+        assert_eq!(launcher_word(&w, LAUNCHER), Err(format!("the launcher {LAUNCHER} is not a file")));
+        w.launcher_file = Err("gone");
         assert_eq!(
-            exe_word(&w),
-            Err("the path of this program /opt/a`b/cockpit-tui holds a backtick".into())
-        );
-        w.exe = Some(EXE.into());
-        w.exe_file = Ok(false);
-        assert_eq!(exe_word(&w), Err(format!("the path of this program {EXE} is not a file")));
-        w.exe = Some(format!("{EXE} (deleted)").into());
-        w.exe_file = Err("gone");
-        let replaced = "gone, as when cockpit-tui was replaced while this send ran";
-        assert_eq!(
-            exe_word(&w),
-            Err(format!("cannot stat the path of this program {EXE} (deleted): {replaced}"))
+            launcher_word(&w, LAUNCHER),
+            Err(format!("cannot stat the launcher {LAUNCHER}: gone"))
         );
     }
 
     #[test]
     fn sent_lines_are_the_msg_id_the_summary_and_the_fetch_command() {
-        let want = format!("{ID}\nhello from A\n'/x y/c' msg read --session {HB} {ID}\n");
+        let want = format!("{ID}\nhello from A\n'/x y/c' read --session {HB} {ID}\n");
         assert_eq!(sent_lines(ID, "hello from A", "'/x y/c'", HB), want);
     }
 
-    /// A send whose fetch line could not name this program refuses before it makes any folder.
+    /// A send whose fetch line could not name its launcher refuses before it makes any folder.
     #[test]
-    fn a_send_that_cannot_name_its_program_stores_nothing() {
-        let t = Tmp::new("noexe");
-        let gone = format!("cannot stat the path of this program {EXE} (deleted): gone, as when ");
-        let cases: [(Option<PathBuf>, Result<bool, &'static str>, String); 4] = [
-            (None, Ok(true), "cannot read the path of this program: no /proc".into()),
-            (
-                Some(PathBuf::from(OsStr::from_bytes(b"/x/\xff"))),
-                Ok(true),
-                "the path of this program is not UTF-8".into(),
-            ),
-            (
-                Some("/x/a`b".into()),
-                Ok(true),
-                "the path of this program /x/a`b holds a backtick".into(),
-            ),
-            (
-                Some(format!("{EXE} (deleted)").into()),
-                Err("gone"),
-                gone + "cockpit-tui was replaced while this send ran",
-            ),
+    fn a_send_whose_launcher_cannot_be_named_stores_nothing() {
+        let t = Tmp::new("nolauncher");
+        std::fs::write(t.join("sum"), "hi\n").unwrap();
+        std::fs::write(t.join("body"), "b\n").unwrap();
+        let (s, b) = (t.join("sum").display().to_string(), t.join("body").display().to_string());
+        let relative = "the launcher cockpit-msg is not an absolute path".to_string();
+        let tick = "the launcher /x/a`b holds a backtick".to_string();
+        let cases: [(&str, Result<bool, &'static str>, String); 3] = [
+            ("cockpit-msg", Ok(true), relative),
+            ("/x/a`b", Ok(true), tick),
+            (LAUNCHER, Err("gone"), format!("cannot stat the launcher {LAUNCHER}: gone")),
         ];
-        for (exe, exe_file, why) in cases {
+        for (launcher, file, why) in cases {
             let mut w = world(&t);
-            (w.exe, w.exe_file) = (exe, exe_file);
-            assert_eq!(send_ab(&w, &t, "hi\n", "b\n"), (no(&why), String::new()));
+            w.launcher_file = file;
+            let sent = go(&w, &["send", "--launcher", launcher, "--session", HA, HB, &s, &b]);
+            assert_eq!(sent, (no(&why), String::new()));
         }
-        // The path is read before the random bytes (#1677): with neither, the path refuses.
+        // The launcher is checked before the random bytes (#1677): with neither, it refuses.
         let mut w = world(&t);
-        (w.exe, w.random) = (None, None);
-        let first = no("cannot read the path of this program: no /proc");
+        (w.launcher_file, w.random) = (Err("gone"), None);
+        let first = no(&format!("cannot stat the launcher {LAUNCHER}: gone"));
         assert_eq!(send_ab(&w, &t, "hi\n", "b\n"), (first, String::new()));
         assert!(!t.join("state").exists());
     }
 
-    /// The real World's two reads for the fetch line need no tmux, so they run on Os itself (#1583).
+    /// A send with no `--launcher` is the board run as itself (#1751): it is refused before it
+    /// asks tmux anything or makes any folder, and its line names scripts/cockpit-msg.
     #[test]
-    fn os_names_a_file_of_its_own_and_tells_a_file_from_a_folder_and_a_gap() {
+    fn a_send_run_as_the_board_itself_is_refused_and_names_cockpit_msg() {
+        let t = Tmp::new("direct");
+        std::fs::write(t.join("sum"), "hi\n").unwrap();
+        std::fs::write(t.join("body"), "b\n").unwrap();
+        let (s, b) = (t.join("sum").display().to_string(), t.join("body").display().to_string());
+        let w = world(&t);
+        assert_eq!(go(&w, &["send", "--session", HA, HB, &s, &b]), (no(DIRECT), String::new()));
+        assert!(DIRECT.contains("scripts/cockpit-msg"), "{DIRECT}");
+        assert!(w.calls.borrow().is_empty(), "{:?}", w.calls.borrow());
+        assert!(!t.join("state").exists());
+    }
+
+    /// The real World's read for the fetch line needs no tmux, so it runs on Os itself (#1583).
+    #[test]
+    fn os_tells_a_file_from_a_folder_and_a_gap() {
         let t = Tmp::new("os");
         let f = t.join("f");
         std::fs::write(&f, "x").unwrap();
@@ -1144,8 +1151,6 @@ mod tests {
         assert_eq!(Os.is_file(&t).ok(), Some(false));
         let gap = Os.is_file(&t.join("gone")).map_err(|e| e.kind());
         assert_eq!(gap, Err(io::ErrorKind::NotFound), "a gap is an error, not a false");
-        let exe = Os.exe().unwrap();
-        assert!(exe.is_absolute() && Os.is_file(&exe).ok() == Some(true), "{}", exe.display());
     }
 
     #[test]
@@ -1260,7 +1265,7 @@ mod tests {
     fn send_stores_the_refs_and_the_envelope_and_prints_three_lines() {
         let t = Tmp::new("send");
         let w = world(&t);
-        let lines = format!("{ID}\nhello from A\n'{EXE}' msg read --session {HB} {ID}\n");
+        let lines = format!("{ID}\nhello from A\n'{LAUNCHER}' read --session {HB} {ID}\n");
         assert_eq!(send_ab(&w, &t, "hello from A\n", "line one\n\tline two\n"), (Ok(()), lines));
         let r = t.root();
         let want = [
@@ -1340,7 +1345,8 @@ mod tests {
         let unknown = no("no pane of this tmux server publishes the session given as <to>");
         assert_eq!(send_ab(&w, &t, "hi\n", "b\n").0, unknown);
         let (s, b) = (t.join("sum").display().to_string(), t.join("body").display().to_string());
-        assert_eq!(go(&w, &["send", "--session", HA, "x\ny", &s, &b]).0, unknown, "<to> is not echoed");
+        let odd = ["send", "--launcher", LAUNCHER, "--session", HA, "x\ny", &s, &b];
+        assert_eq!(go(&w, &odd).0, unknown, "<to> is not echoed");
         let over = no("the summary is over 200 bytes");
         assert_eq!(send_ab(&world(&t), &t, &"y".repeat(201), "b\n").0, over, "the read takes 202 bytes");
         let one_more = format!("{}\nx", "y".repeat(200));
@@ -1348,10 +1354,16 @@ mod tests {
         std::fs::write(t.join("sum"), "hi\n").unwrap();
         let nobody = t.join("nobody").display().to_string();
         let gone = format!("cannot read the body file {nobody}: {}", os_error(libc::ENOENT));
-        assert_eq!(go(&world(&t), &["send", "--session", HA, HB, &s, &nobody]).0, no(&gone));
+        assert_eq!(
+            go(&world(&t), &["send", "--launcher", LAUNCHER, "--session", HA, HB, &s, &nobody]).0,
+            no(&gone)
+        );
         let td = t.display().to_string();
         let folder = no(&format!("the summary file {td} is not a regular file"));
-        assert_eq!(go(&world(&t), &["send", "--session", HA, HB, &td, &b]).0, folder);
+        assert_eq!(
+            go(&world(&t), &["send", "--launcher", LAUNCHER, "--session", HA, HB, &td, &b]).0,
+            folder
+        );
         let mut w = world(&t);
         w.random = None;
         assert_eq!(send_ab(&w, &t, "hi\n", "b\n").0, no("cannot read 16 random bytes: no entropy"));
@@ -1433,7 +1445,8 @@ mod tests {
         std::fs::write(t.join("sum"), "hi\n").unwrap();
         std::fs::write(t.join("body"), "b\n").unwrap();
         let (s, b) = (t.join("sum").display().to_string(), t.join("body").display().to_string());
-        let args: Vec<String> = ["send", "--session", HA, HB, &s, &b].iter().map(|a| a.to_string()).collect();
+        let args = ["send", "--launcher", LAUNCHER, "--session", HA, HB, &s, &b];
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         let why = format!("message {ID} is stored, but its three lines could not be printed: closed");
         assert_eq!(run(&args, &world(&t), &mut Shut), no(&why));
         assert!(t.root().join(format!("msg/{HB}/{ID}.json")).is_file());
