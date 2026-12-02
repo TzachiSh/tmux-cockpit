@@ -8697,10 +8697,16 @@ lt_none() {                   # <row> [NAME=value...]: the tick saved nothing, a
 fresh_server -L "$LTS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$LTD/w" 'exec sleep 300'
 lt_tm set -g @cockpit_restore_decided 1
 lt_saved "no record: a tick saves, by the timer trigger, and the record says so"
-# The record the binary wrote, as the poller reads it: its time is tmux's clock in seconds.
-lt_d=$(( $(lt_tm display -p '%s') - $(lt_last | cut -f1) ))
+# The record the binary wrote, as the poller reads it: its time is tmux's clock in seconds. The
+# field is checked for digits first: arithmetic on an empty one would end the block (#1875).
+lt_t=$(lt_last | cut -f1)
+case $lt_t in
+    ''|*[!0-9]*) lt_d="not a time: [$lt_t]" ;;
+    *) lt_d=$(( $(lt_tm display -p '%s') - lt_t )) ;;
+esac
 is "...and the record's time is tmux's clock, in seconds" "1" \
-   "$([ "$lt_d" -ge 0 ] && [ "$lt_d" -le 5 ] && echo 1 || echo "$lt_d")"
+   "$([ "$lt_d" -ge 0 ] 2>/dev/null && [ "$lt_d" -le 5 ] && echo 1 || echo "$lt_d")"
+unset lt_t
 lt_none "the record that save wrote, seconds old: the next tick saves nothing"
 lt_ago 60
 lt_none "a record a minute old, with the interval unset (15 minutes): no save"
@@ -8709,14 +8715,24 @@ lt_none "a record 14 minutes old: no save"
 lt_ago 100000
 lt_saved "a record from long ago: a tick saves"
 # A record `layout last` refuses is no save: the doctor warns about it until a save by hand or
-# an event writes a good one, and a timed save would write over it.
-for lt_rec in $'x\tevent\tsaved a' $'\tevent\tsaved a' 5; do
+# an event writes a good one, and a timed save would write over it. Two fields, a record of
+# newlines alone, whose $(...) would read as no record, and a time of 2^64, which bash's
+# arithmetic wraps, are refused too (#1875).
+for lt_rec in $'x\tevent\tsaved a' $'\tevent\tsaved a' 5 $'5\tevent' $'\n\n' $'\n' \
+        $'18446744073709551616\tevent\tsaved a'; do
     lt_tm set -g @cockpit_layout_last "$lt_rec"
     lt_none "a record layout last refuses, $(printf %q "$lt_rec"): no save, and it stays"
 done
+# A time of 19 digits that `layout last` reads is in the future: no save, though bash would wrap
+# it negative (#1875).
+lt_tm set -g @cockpit_layout_last $'9999999999999999999\tevent\tsaved a'
+lt_none "a record time of 19 digits, in the future: no save"
 # A leading zero is not octal: 09 is a time in 1970, not an error that ends the poller.
 lt_tm set -g @cockpit_layout_last $'09\tevent\tx'
 lt_saved "a record time of 09 is a time in 1970: a tick saves"
+# Leading zeros do not count as digits: 22 digits that read as 5 are a time in 1970 (#1875).
+lt_tm set -g @cockpit_layout_last $'0000000000000000000005\tevent\tx'
+lt_saved "a record time of 5 behind leading zeros, 22 digits, is a time in 1970: a tick saves"
 lt_tm set -g @cockpit_layout_interval 2
 lt_ago 100
 lt_none "@cockpit_layout_interval 2: a record 100 s old, no save"
