@@ -1677,8 +1677,9 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
     })
 }
 
-/// ssh, the one remote command a layout save keeps the argv of ([`Runs`]).
-fn is_ssh(cmd: &str) -> bool {
+/// ssh, the one remote command a layout save keeps the argv of ([`Runs`]), and the command a
+/// restore waits for an ssh pane to run (#1796).
+pub(crate) fn is_ssh(cmd: &str) -> bool {
     cmd_base(cmd) == "ssh"
 }
 

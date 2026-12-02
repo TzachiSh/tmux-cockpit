@@ -508,11 +508,21 @@ fn accounts_start_opens_the_accounts_window_after_the_panes_in_its_folder() {
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
     let set = format!("env 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", p2.display());
     let cwd = format!("{}/w/a b'c", f.0.display());
-    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{set}\n")));
+    let run = entered(
+        &cwd,
+        &format!("cockpit: claude for 2 did not start: {cwd} is gone or can't be entered"),
+        &set,
+    );
+    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{run}\n")));
     // the default dir runs with the variable unset, as the board names it for a pane with none
     assert_eq!(accounts_on(&["start", "main", "%5"], &env), (Some(0), String::new()));
     let unset = "env -u CLAUDE_CONFIG_DIR '/o p/zz-claude'";
-    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{unset}\n")));
+    let run = entered(
+        &cwd,
+        &format!("cockpit: claude for main did not start: {cwd} is gone or can't be entered"),
+        unset,
+    );
+    assert_eq!(opened(), Some(format!("new-window\n-a\n-t\n@3\n-c\n{cwd}\n{run}\n")));
     let said = |a: &[&str], env: &[(&str, String)], why: &str| {
         let (code, out) = accounts_on(a, env);
         assert!(code == Some(1) && out.contains(why), "{a:?}: {code:?} {out}");
@@ -1189,6 +1199,34 @@ fn accounts_start_never_writes_main() {
     assert_eq!(lines_of(&f.0.join("list-panes")).len(), 1, "one ask, for 2");
     assert!(text_of(&two).is_some_and(|t| t.contains("\"/p/a\"")), "2 takes main's");
     assert_eq!(text_of(&f.0.join(".claude.json")).as_deref(), Some(main), "main's not written");
+}
+
+/// #1796: the line a window runs to start `words` in `folder`: `/bin/sh` enters the folder first,
+/// or shows `why` and runs nothing.
+fn entered(folder: &str, why: &str, words: &str) -> String {
+    let guard = r#"'cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"'"#;
+    format!("exec /bin/sh -c {guard} sh {} {} {words}", shq(folder), shq(why))
+}
+
+/// #1796: the account's window enters its folder itself before claude starts, so tmux cannot
+/// start claude in another folder. Its command is that line for the account's claude, with a
+/// message that names the account and the folder, its `#` doubled for the draw, and says both
+/// faults, which the window cannot tell apart.
+#[test]
+fn accounts_start_runs_claude_through_a_line_that_enters_its_folder() {
+    let f = fixture("acct-start-enter");
+    let env = start_rig(&f);
+    let dir = f.0.join("w/d #1");
+    std::fs::create_dir_all(&dir).unwrap();
+    let dir = dir.display().to_string();
+    std::fs::write(f.0.join("cwd"), &dir).unwrap();
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), String::new()));
+    let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    let set = format!("env {} '/o p/zz-claude'", shq(&format!("CLAUDE_CONFIG_DIR={}", p2.display())));
+    let fesc = dir.replace('#', "##");
+    let why = format!("cockpit: claude for 2 did not start: {fesc} is gone or can't be entered");
+    let want = format!("new-window\n-a\n-t\n@3\n-c\n{fesc}\n{}\n", entered(&dir, &why, &set));
+    assert_eq!(text_of(&f.0.join("new-window")), Some(want));
 }
 
 /// #1796: `accounts start 2` for a pane in `cwd`, which tmux could not enter. It exits 1 with the

@@ -200,10 +200,8 @@ fn pane_fate(
         Ok(folder) => folder,
         Err(why) => return fail(why.into()),
     };
-    match folder_fault(folder) {
-        Some(FolderFault::Gone) => return fail(format!("folder gone: {folder}")),
-        Some(FolderFault::NoEntry) => return fail(format!("folder can't be entered: {folder}")),
-        None => {}
+    if let Some(why) = folder_reason(folder) {
+        return fail(why);
     }
     match (&fate, &p.run) {
         (_, Run::Ssh(argv)) if argv.as_ref().is_none_or(Vec::is_empty) => {
@@ -238,6 +236,15 @@ fn pane_fate(
         _ => {}
     }
     Ok(fate)
+}
+
+/// Why a pane fails in `folder`, one tmux could not enter ([`folder_fault`], #1796), or `None`
+/// when it could: the plan's reason, and that of a pane that closed before it ran.
+fn folder_reason(folder: &str) -> Option<String> {
+    Some(match folder_fault(folder)? {
+        FolderFault::Gone => format!("folder gone: {folder}"),
+        FolderFault::NoEntry => format!("folder can't be entered: {folder}"),
+    })
 }
 
 /// Whether the saved flags of a conversation to resume can be passed again now, or why not, and
@@ -516,7 +523,7 @@ pub(super) fn report(dir: &Path) -> Result<Option<Report>, String> {
     }))
 }
 
-/// How long a restore waits for a Claude pane's SessionStart before it starts the next one.
+/// How long a restore waits for a Claude or ssh pane to run before it starts the next one.
 const START_WAIT: Duration = Duration::from_secs(30);
 const START_POLL: Duration = Duration::from_millis(250);
 
@@ -549,30 +556,40 @@ fn announce(w: &dyn super::World, win: &WindowPlan, k: usize, starts: &mut Start
     }
 }
 
-/// After pane `k` of `win` is made as tmux pane `pane`: when it starts a Claude, wait until its
-/// SessionStart hook marks the pane with its id, so the next one starts after it. A pane that
-/// closes first ended, and fails; one not marked in [`START_WAIT`] is a note. Whether the pane
-/// is still there.
+/// After pane `k` of `win` is made as tmux pane `pane`: when it starts a Claude or ssh, wait until
+/// it runs, so the next one starts after it. A Claude runs once its SessionStart hook marks the
+/// pane with its id, and ssh once tmux names the pane's command ssh, by the rule `layout save`
+/// reads it by ([`crate::data::is_ssh`]). A pane that closes first fails: with the fault of its
+/// folder when [`folder_reason`] finds one, as its own `cd` then stopped it
+/// ([`crate::resume::in_folder`], #1796), else as one that ended. One not running in
+/// [`START_WAIT`] is a note. Whether the pane is still there.
 fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str) -> bool {
     let p = &win.panes[k];
-    let (true, Run::Claude { id: Some(id), .. }) = (starts_claude(p), &p.run) else {
-        return true;
+    // what runs, on the report's lines, and the session id a Claude's pane is marked with
+    let (what, id) = match (&p.fate, &p.run) {
+        (PaneFate::Restore { .. }, Run::Claude { id: Some(id), .. }) => (format!("claude {}", short(id)), Some(id.clone())),
+        (PaneFate::Restore { .. }, Run::Ssh(Some(_))) => ("ssh".to_string(), None),
+        _ => return true,
     };
-    let id = id.clone();
+    // a pane to make has a folder, which the plan checked
+    let folder = p.start_dir(&p.fate).unwrap_or_default().to_string();
     // counted reads, not the clock: a restore runs at boot, when the clock may step
     let reads = START_WAIT.as_millis() / START_POLL.as_millis();
     for read in 0..=reads {
-        match w.pane_session(pane) {
-            Ok(Some(s)) if s == id => return true,
-            Ok(Some(_)) => {}
+        let runs = match &id {
+            Some(id) => w.pane_session(pane).map(|s| s.map(|s| s == *id)),
+            None => w.pane_command(pane).map(|c| c.map(|c| crate::data::is_ssh(&c))),
+        };
+        match runs {
+            Ok(Some(true)) => return true,
+            Ok(Some(false)) => {}
             Ok(None) => {
-                let why = format!("claude {} ended before it started: its pane closed", short(&id));
-                win.panes[k].fate = PaneFate::Fail(why);
+                let ended = || format!("{what} ended before it started: its pane closed");
+                win.panes[k].fate = PaneFate::Fail(folder_reason(&folder).unwrap_or_else(ended));
                 return false;
             }
             Err(said) => {
-                win.notes
-                    .push(format!("claude {} in {pane}: its start could not be read: {said}", short(&id)));
+                win.notes.push(format!("{what} in {pane}: its start could not be read: {said}"));
                 return true;
             }
         }
@@ -581,7 +598,7 @@ fn await_start(w: &dyn super::World, win: &mut WindowPlan, k: usize, pane: &str)
         }
     }
     let secs = START_WAIT.as_secs();
-    win.notes.push(format!("claude {} in {pane} did not start in {secs} s", short(&id)));
+    win.notes.push(format!("{what} in {pane} did not start in {secs} s"));
     true
 }
 
@@ -618,8 +635,8 @@ fn add_window(w: &dyn super::World, win: &mut WindowPlan, new_session: bool, sta
         win.notes
             .push(format!("made at tmux's default size: the saved layout {layout} gives none"));
     }
-    // the window from its first pane, alone in it while its Claude is waited for: one that ends
-    // closes the window (and a new session) with it, so the next pane makes it again
+    // the window from its first pane, alone in it while its Claude or ssh is waited for: one that
+    // ends closes the window (and a new session) with it, so the next pane makes it again
     let (wid, mut panes) = loop {
         let Some(&first) = made.first() else { return false };
         let mut args: Vec<String> = if new_session {
@@ -713,11 +730,13 @@ fn write(w: &dyn super::World, args: &[String]) -> Result<String, String> {
 
 /// What a pane the restore makes runs: the resume of its conversation under its account, as
 /// `accounts start` runs claude (`""` is Claude Code's default), with the flags to pass again,
-/// or its ssh argv, each with `exec`; nothing for a shell, or one standing in for a conversation
-/// that runs already. `Err` for a claude program `env` cannot run, and for flags that cannot be
-/// passed, never a command without them.
+/// or its ssh argv, each word quoted. Either enters the folder the pane starts in itself
+/// ([`crate::resume::in_folder`], #1796), with no message: the report says why a pane failed.
+/// Nothing for a shell, or one standing in for a conversation that runs already. `Err` for a
+/// claude program `env` cannot run, and for flags that cannot be passed, never a command without
+/// them.
 fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, String> {
-    Ok(match (&p.fate, &p.run) {
+    let words = match (&p.fate, &p.run) {
         (
             PaneFate::Restore { .. },
             Run::Claude {
@@ -731,12 +750,13 @@ fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, Stri
             let run = crate::data::accounts::run_under(account, &w.claude())?;
             crate::resume::command(id, &run, flags.as_ref().map_err(String::clone)?)
         }
-        (PaneFate::Restore { .. }, Run::Ssh(Some(argv))) => Some(format!(
-            "exec {}",
-            argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" ")
-        )),
+        (PaneFate::Restore { .. }, Run::Ssh(Some(argv))) => {
+            Some(argv.iter().map(|a| crate::msg::sh_quote(a)).collect::<Vec<_>>().join(" "))
+        }
         _ => None,
-    })
+    };
+    let Some(words) = words else { return Ok(None) };
+    Ok(Some(crate::resume::in_folder(p.start_dir(&p.fate)?, "", &words)))
 }
 
 /// A window layout's size: `<csum>,<w>x<h>,...` (tmux 3.8 and before), or the `"w"` and `"h"` of
@@ -1313,6 +1333,13 @@ mod tests {
         w.writes.borrow().clone()
     }
 
+    /// #1796: what a restored pane runs to start `words` in `folder`: `/bin/sh` enters the folder
+    /// first, with no message.
+    fn entered(folder: &str, words: &str) -> String {
+        let guard = r#"'cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"'"#;
+        format!("exec /bin/sh -c {guard} sh {} '' {words}", crate::msg::sh_quote(folder))
+    }
+
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| s.to_string()).collect()
     }
@@ -1332,7 +1359,7 @@ mod tests {
         );
         // the program `accounts start` runs too: COCKPIT_CLAUDE when set
         *w.claude.borrow_mut() = "/o p/claude".into();
-        let resume = format!("exec env 'CLAUDE_CONFIG_DIR={acct}' '/o p/claude' --resume '{ID}'");
+        let resume = entered(&b, &format!("env 'CLAUDE_CONFIG_DIR={acct}' '/o p/claude' --resume '{ID}'"));
         let fmt3 = "#{window_id} #{pane_id} #{window_index}";
         let mut first = vec!["new-session", "-d", "-s", "s", "-n", "api", "-c", &b, "-x", "120", "-y", "40"];
         first.extend(["-P", "-F", fmt3, &resume]);
@@ -1351,7 +1378,7 @@ mod tests {
                 "-P",
                 "-F",
                 "#{window_id} #{pane_id}",
-                "exec 'ssh' '-p' '2222' 'u@h'",
+                &entered(&a, "'ssh' '-p' '2222' 'u@h'"),
             ]),
             argv(&["select-layout", "-t", "@5", LAY2]),
         ];
@@ -1822,7 +1849,7 @@ mod tests {
         restore(&w, "latest").unwrap();
         assert_eq!(
             writes(&w)[0].last().map(String::as_str),
-            Some(format!("exec env -u CLAUDE_CONFIG_DIR 'claude' --resume '{ID}'").as_str())
+            Some(entered(&b, &format!("env -u CLAUDE_CONFIG_DIR 'claude' --resume '{ID}'")).as_str())
         );
     }
 
@@ -1965,6 +1992,99 @@ mod tests {
         assert_eq!(made, ["new-session", "new-session", "split-window", "select-layout"]);
         assert_eq!(ws[2][3], "%2", "the split goes from the window made again");
         assert_eq!(code, 3);
+    }
+
+    /// #1796: the folder `r` and the report of a restore of the pane `pane` makes of `r`, alone in
+    /// window `s:0`, which closes before it runs (tmux answers `%1` with no pane), while its folder
+    /// `b` is removed as tmux makes it: after the plan's check, as a folder can go at any time.
+    fn closed_as_b_goes(name: &str, pane: impl FnOnce(&str) -> Value) -> (String, String) {
+        let (t, w, r) = rig(name, &[ID]);
+        put(&w, one_window(vec![pane(&r)]));
+        let (at, inside) = std::sync::mpsc::channel();
+        let (let_go, go_on) = std::sync::mpsc::channel();
+        let home = t.0.clone();
+        let run = std::thread::spawn(move || {
+            let w = Fake::new(&home);
+            *w.panes.borrow_mut() = Some(Vec::new());
+            w.session_of.borrow_mut().push(("%1".into(), Ok(None)));
+            w.command_read.borrow_mut().push(("%1".into(), Ok(None)));
+            *w.stall.borrow_mut() = Some((at, go_on));
+            restore(&w, "latest").map(|(report, _)| report)
+        });
+        inside.recv_timeout(Duration::from_secs(10)).expect("the restore made no step");
+        std::fs::remove_dir(format!("{r}/b")).unwrap();
+        let_go.send(()).unwrap();
+        let report = run.join().unwrap().unwrap();
+        (r, report)
+    }
+
+    /// #1796: a Claude pane and an ssh pane that close before they run, their folder gone by then,
+    /// fail for the folder, as their own `cd` stopped them, in the plan's words.
+    #[test]
+    fn a_pane_that_closes_first_once_its_folder_is_gone_fails_for_the_folder() {
+        let (r, report) = closed_as_b_goes("goneclaude", |r| {
+            let b = format!("{r}/b");
+            pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&format!("{r}/acct")), Some(&b)))
+        });
+        let failed = |r: &str, what: &str| {
+            format!(
+                "s:0.0  failed: folder gone: {r}/b ({what})\n\
+                 s:0    failed: no pane restored\n\
+                 restored 0 of 1 panes, 0 already there or running, 1 failed\n"
+            )
+        };
+        assert_eq!(report, failed(&r, &format!("claude 0b5e7c1a ({r}/acct)")));
+        let (r, report) = closed_as_b_goes("gonessh", |r| pane_json(0, Some(&format!("{r}/b")), "", ssh_run()));
+        assert_eq!(report, failed(&r, "ssh -p 2222 u@h"));
+    }
+
+    /// #1796: an ssh pane is waited for as a Claude pane is. A first one that closes before tmux
+    /// names it ssh, its folder still there, ended: it fails, and its window, closed with it, is
+    /// made again from the next pane.
+    #[test]
+    fn a_first_ssh_pane_that_ends_makes_its_window_again_from_the_next_pane() {
+        let (_t, w, r) = rig("sshended", &[]);
+        let a = format!("{r}/a");
+        w.command_read.borrow_mut().push(("%1".into(), Ok(None)));
+        put(
+            &w,
+            one_window(vec![pane_json(0, Some(&a), "", ssh_run()), pane_json(1, Some(&a), "", Value::Null)]),
+        );
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert_eq!(
+            report,
+            format!(
+                "s:0.0  failed: ssh ended before it started: its pane closed (ssh -p 2222 u@h)\n\
+                 s:0.1  restored: shell in {a}\n\
+                 s:0    layout from the save, 1 of 2 panes\n\
+                 restored 1 of 2 panes, 0 already there or running, 1 failed\n"
+            )
+        );
+        let made: Vec<String> = writes(&w).iter().map(|a| a[0].clone()).collect();
+        assert_eq!(made, ["new-session", "new-session", "select-layout"]);
+        assert_eq!(code, 3);
+    }
+
+    /// #1796: an ssh pane that tmux does not name ssh in 30 s is a note, as a Claude that does not
+    /// start is, and so is a read of its command that tmux refuses. The restore goes on.
+    #[test]
+    fn an_ssh_pane_that_does_not_run_ssh_in_30_s_is_a_note() {
+        let (_t, w, r) = rig("sshslow", &[]);
+        let a = format!("{r}/a");
+        w.command_read.borrow_mut().push(("%1".into(), Ok(Some("sh".into()))));
+        w.command_read.borrow_mut().push(("%3".into(), Err("tmux exited 1".into())));
+        let before = w.now();
+        let ssh = |k: u32| json!({ "index": k, "name": "w", "auto_name": true, "layout": LAY2, "panes": [pane_json(0, Some(&a), "", ssh_run())] });
+        put(&w, json!([{ "name": "s", "windows": [ssh(0), ssh(1)] }]));
+        let (report, code) = restore(&w, "latest").unwrap();
+        assert!(report.contains("\ns:0    ssh in %1 did not start in 30 s\n"), "{report}");
+        assert!(
+            report.contains("\ns:1    ssh in %3: its start could not be read: tmux exited 1\n"),
+            "{report}"
+        );
+        let waited = w.now().duration_since(before).unwrap();
+        assert!(waited >= Duration::from_secs(30) && waited < Duration::from_secs(31), "{waited:?}");
+        assert_eq!(code, 0);
     }
 
     /// A read of a pane's start that tmux refuses is a note: the pane may well run its Claude.
@@ -2417,7 +2537,7 @@ mod tests {
         let flags = format!("'--add-dir' '{r}/a b' '--tools' ''");
         assert_eq!(
             writes(&w)[0].last().map(String::as_str),
-            Some(format!("exec env 'CLAUDE_CONFIG_DIR={acct}' 'claude' {flags} --resume '{ID}'").as_str())
+            Some(entered(&b, &format!("env 'CLAUDE_CONFIG_DIR={acct}' 'claude' {flags} --resume '{ID}'")).as_str())
         );
         let line = format!("s:0.0  restored: claude 0b5e7c1a ({acct}) --add-dir \"{r}/a b\" --tools \"\" in {b}\n");
         assert!(report.starts_with(&line), "{report}");

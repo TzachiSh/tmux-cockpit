@@ -568,6 +568,119 @@ fn a_folder_that_cant_be_entered_fails_each_kind_of_pane() {
     assert_eq!(there, "alpha\nalpha", "nothing is made");
 }
 
+/// #1796: a save with a Claude pane and an ssh pane, restored on a server started from a folder
+/// that was removed first, as `tm -r` run from such a folder starts one. tmux 3.8 then starts
+/// each new pane in that removed folder, whatever its `-c` says. Each pane's command enters
+/// its own folder before its program starts, so both start where they were saved: the stand-ins
+/// write the folder they run in.
+#[test]
+fn panes_start_in_their_folders_on_a_server_started_in_a_removed_folder() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+    let Some(mut r) = Rig::start("removed") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, c, s, acct) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("s"), r.dir.join("acct"));
+    let ts = transcript(&acct, &c);
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let (c_s, s_s, acct_s) = (c.display().to_string(), s.display().to_string(), acct.display().to_string());
+    let (claude, _) = r.pane(&["new-session", "-s", "w"], "claude", "c", &[]);
+    for (opt, val) in [
+        ("@panestate", "idle"),
+        ("@cockpit_session", ID),
+        ("@cockpit_cfg", &acct_s),
+        ("@cockpit_resume_dir", &c_s),
+    ] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    // the ssh stand-in: a copy of bash named ssh, so that tmux names the pane ssh, whose script
+    // writes the folder it runs in. The save keeps its argv, and the restore runs that again
+    let (ssh, ssh_ran) = (r.dir.join("ssh"), r.dir.join("ssh.ran"));
+    fake::copy_exec(Path::new("/bin/bash"), &ssh);
+    let ssh_s = ssh.display().to_string();
+    let script = format!("readlink /proc/$$/cwd > \"{}\"; sleep 300; :", ssh_ran.display());
+    let job = format!("exec {ssh_s} -c '{script}' u@h");
+    let pane = r.tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "w:", "-c", &s_s, &job]);
+    fake::settle(&r.sock, &pane, "ssh", &[&ssh_s, "-c", &script, "u@h"]);
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    // what a stand-in wrote, once it has
+    let ran = |f: &Path| {
+        let mut said = String::new();
+        for _ in 0..50 {
+            said = std::fs::read_to_string(f).unwrap_or_default();
+            if !said.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        said
+    };
+    assert_eq!(ran(&ssh_ran), format!("{s_s}\n"), "on a server started in a folder that is there");
+
+    // the Claude stand-in, the restore's COCKPIT_CLAUDE, found on the restore's PATH: it writes the
+    // folder it runs in, marks its pane with its session as the SessionStart hook does, then runs
+    // on as a process named claude
+    let (bin, real, claude_ran) = (r.dir.join("bin"), r.dir.join("real"), r.dir.join("claude.ran"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&real).unwrap();
+    fake::copy_exec(Path::new("/bin/bash"), &real.join("claude"));
+    fake::write_exec(
+        &bin.join("claude-stub"),
+        &format!(
+            "#!/bin/sh\nreadlink /proc/$$/cwd > '{}'\nfor id; do :; done\n\
+             tmux set-option -p -t \"$TMUX_PANE\" @cockpit_session \"$id\"\nexec '{}' -c 'sleep 300; :'\n",
+            claude_ran.display(),
+            real.join("claude").display()
+        ),
+    );
+    // the server again, started in a folder removed before it runs, as probe-1796c's a1 started
+    // one: the folder is entered, then removed in the child before tmux runs
+    r.server.stop();
+    std::fs::remove_file(&ssh_ran).unwrap();
+    let gone = r.dir.join("gone");
+    std::fs::create_dir(&gone).unwrap();
+    let at = std::ffi::CString::new(gone.as_os_str().as_bytes()).unwrap();
+    assert!(r.server.start(|cmd| {
+        cmd.current_dir(&gone);
+        // SAFETY: rmdir is async-signal-safe, and `at` was made before the fork.
+        unsafe {
+            cmd.pre_exec(move || match libc::rmdir(at.as_ptr()) {
+                0 => Ok(()),
+                _ => Err(std::io::Error::last_os_error()),
+            })
+        };
+        cmd.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    let pid = r.tmux(&["display-message", "-p", "#{pid}"]);
+    let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap();
+    let deleted = format!("{} (deleted)", gone.display());
+    assert_eq!(cwd, Path::new(&deleted), "the server runs in the removed folder");
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .env("COCKPIT_CLAUDE", "claude-stub")
+        .output()
+        .unwrap();
+    let report = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}{report}", text(&out.stderr));
+    // each waited for until it ran: the Claude pane marked, and the ssh pane named ssh
+    let claude_line = format!("w:0.0  restored: claude 0b5e7c1a ({acct_s}) in {c_s}\n");
+    assert!(report.contains(&claude_line), "{report}");
+    assert!(!report.contains(" did not start in "), "{report}");
+    let counts = "restored 3 of 3 panes, 0 already there or running, 0 failed\n";
+    assert!(report.ends_with(counts), "{report}");
+    assert_eq!(ran(&claude_ran), format!("{c_s}\n"), "the Claude pane in its folder: {report}");
+    assert_eq!(ran(&ssh_ran), format!("{s_s}\n"), "the ssh pane started in its folder: {report}");
+}
+
 /// A save of window `w:0`: a Claude pane started with `flags`, whose session [`ID`] of account
 /// `acct` started in `c`, beside a shell in `a`.
 fn save_claude_beside_a_shell(r: &Rig, flags: &[&str]) {

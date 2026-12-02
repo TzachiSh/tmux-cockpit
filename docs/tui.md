@@ -2906,6 +2906,11 @@ line separator or paragraph separator character, as `ask::load_in` requires
 - `accounts start` also exits 1 when the folder its window would open in is gone or can't be
   entered: `no window opened for <name>: <dir> is gone`, or `… can't be entered`
   (`branch::folder_fault`, #1796). It checks the folder before it copies any trust.
+- The window enters that folder itself before claude starts (`resume::in_folder`, #1796), as
+  tmux's `-c` alone can start it elsewhere. When the folder is gone by then, or can't be
+  entered, claude does not start, the window closes, and each attached client shows `cockpit:
+  claude for <name> did not start: <dir> is gone or can't be entered` until a key is pressed.
+  The window cannot tell the two faults apart, so the line names both.
 - The plugin's `prefix y` runs `accounts menu` with `run-shell -b -E`, so the binary's stderr
   and any exit but 0 reach the user, and an exit 2 also shows the stale message, from
   `@cockpit_tui_stale`.
@@ -3568,7 +3573,7 @@ workspace, no crate split.
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
-| `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)) |
+| `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux
@@ -4622,7 +4627,11 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   folder the tmux server was started in has been deleted, tmux ignores even a good folder, and
   the new pane starts in the deleted one. #1796 measured this on 3.8. Restarting the tmux
   server from a folder that is there clears it: it lasts until the server restarts (tmux pull
-  request 5658).
+  request 5658). So a Claude pane, an ssh pane and an account's window (`accounts start`) now
+  enter their folder themselves before their program starts ("What a pane runs" below). When
+  they can't, the program does not start and the pane closes, saying why: a restore in its
+  report, an account's window in a message. A plain shell can still start in another folder,
+  in both cases.
 - **The flags of a conversation to resume** (`check_flags`) are checked in this order:
   - A saved `args_fault` is the reason.
   - `its saved flags are not ones a save keeps`: the save's own parser, `layout::pass_again`,
@@ -4680,18 +4689,23 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   is exact (`=<name>:`). tmux reads `-s`, `-n` and `-c` as formats, so the session name, the
   window name and every folder go through `fesc`: a window named `#Sales` would come back as
   `ales`, and a `#(…)` in a name would run.
-- **What a pane runs.** Claude Code: `cockpit-tui resume command`'s line, run under the saved
-  account as `accounts start` runs claude (`data::accounts::run_under`, one rule for both):
-  `exec env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `exec env -u
+- **What a pane runs.** Claude Code: the words that resume its session (`resume::command`),
+  run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
+  rule for both): `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `env -u
   CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for an empty one, `<claude>` being
   `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that `run_under` refuses (one
   that holds `=` or starts with `-`) fails each Claude pane. The save's `args` go before
-  `--resume`, each one quoted word (`resume::command`), an empty one too. ssh: `exec` and its
-  saved argv, each word quoted. A shell, and a pane standing in for a conversation that runs
-  already: nothing, so the default shell. When the program exits, the pane closes, as a pane
-  from the board's `o` does; `restored` means the pane was made with its program started. tmux
-  gives a new session's panes the environment of the client that makes it, so `claude` and
-  `ssh` are looked up on the PATH of whatever runs the restore, the user's shell for `tm`.
+  `--resume`, each one quoted word, an empty one too. ssh: its saved argv, each word quoted.
+  Either goes through `resume::in_folder` (#1796): `exec /bin/sh -c '<guard>' sh '<dir>' ''
+  <words>`, the guard being `cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message
+  -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"`. `/bin/sh` enters the folder the pane starts in,
+  then execs the program, so the pane's process is the program. When the `cd` fails, the
+  program does not start and the pane closes. The restore gives no message, as its report says
+  why. A shell, and a pane standing in for a conversation that runs already: nothing, so the
+  default shell. When the program exits, the pane closes, as a pane from the board's `o` does;
+  `restored` means the pane was made with its program started. tmux gives a new session's panes
+  the environment of the client that makes it, so `claude` and `ssh` are looked up on the PATH
+  of whatever runs the restore, the user's shell for `tm`.
 - **A failed step fails its own pane**, with tmux's words (`tmux: create window failed: index 2
   in use`, `tmux: can't find pane: %4` for a pane whose program ended at once), and the
   restore goes on with the next pane and window. A window made with fewer panes says `layout
@@ -4699,16 +4713,21 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   layout tmux refuses is `layout not applied: tmux: …`. A step after its window is made says
   so on the window: `left at <index>: tmux: …`, `role "<name>" not set on %N: tmux: …`, and a
   new session whose saved layout gives no size is `made at tmux's default size`.
-- **One Claude at a time.** Before each pane that resumes a conversation, a line on stderr,
-  `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until that
-  pane's SessionStart hook marks it with its session (`@cockpit_session`, `hook.sh`
+- **One Claude or ssh at a time.** Before each pane that resumes a conversation, a line on
+  stderr, `starting Claude 4 of 12: s:0.1` (stdout is the report). The restore then waits until
+  that pane's SessionStart hook marks it with its session (`@cockpit_session`, `hook.sh`
   `save_session`): one read, then up to 120 more after 250 ms waits (counted, not timed by the
   clock, which may step at boot), so the next Claude starts once this one has loaded. One not
   marked by then (Claude Code's hooks not installed, or a slow start) is a window note, `claude
-  <id8> in %N did not start in 30 s`, and the restore goes on. A pane that closes first ended: it
-  fails, `claude <id8> ended before it started: its pane closed`. tmux answers `display-message
-  -t` for a pane that is not there with an empty line and exit 0, so the read asks for the pane's
-  own `#{pane_id}` with its session. A first pane is alone in its window while it is waited for,
+  <id8> in %N did not start in 30 s`, and the restore goes on. An ssh pane is waited for the same
+  way, with no progress line, until tmux names its command ssh (`#{pane_current_command}`, by
+  `data::is_ssh`, the rule `layout save` reads it by). Its notes say `ssh in %N` (#1796). A
+  pane that closes first fails. When its folder is gone by then or can't be entered, its own `cd`
+  stopped it, and the reason is the plan's: `folder gone: <dir>` or `folder can't be entered:
+  <dir>`. Otherwise it ended: `claude <id8> ended before it started: its pane closed`, or `ssh
+  ended before it started: its pane closed`. tmux answers `display-message -t` for a pane that
+  is not there with an empty line and exit 0, so the read asks for the pane's own `#{pane_id}`
+  with its session or its command. A first pane is alone in its window while it is waited for,
   so its window (and a new session) closes with it: the window is made again from its next pane,
   and the failure stays on that one pane. A later pane that ends leaves the split chain, which
   goes on from the last pane that is there. A read tmux refuses is a note, `claude <id8> in %N:
@@ -4790,11 +4809,11 @@ the board's `L` in the board's own popup.
 
 ## Resume rules (#1691)
 
-`cockpit-tui resume running <id>`, `cockpit-tui resume live` and `cockpit-tui resume command
-<id>` are the rules of resuming a Claude Code session in a new pane. The board's `o` calls
-`running` and `command`. `live` is the list that `scripts/lib/writes.sh`'s `writes_elsewhere`
-moves onto once a release has it, so a pane's `◆` and the `o` key agree on which sessions run
-(#1719).
+`cockpit-tui resume running <id>`, `cockpit-tui resume live`, `cockpit-tui resume command <id>`
+and `cockpit-tui resume command <id> <folder>` are the rules of resuming a Claude Code session
+in a new pane. The board's `o` calls `running` and `command`. `live` is the list that
+`scripts/lib/writes.sh`'s `writes_elsewhere` moves onto once a release has it, so a pane's `◆`
+and the `o` key agree on which sessions run (#1719).
 
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
   pane that holds the id in `@cockpit_session` and whose command is an agent's by the
@@ -4808,7 +4827,18 @@ moves onto once a release has it, so a pane's `◆` and the `o` key agree on whi
   `exec`, so a default shell that forks (dash) does not stay the pane's process (#895). This
   line passes no flags; a layout restore's line has the saved ones before `--resume`, quoted
   the same way.
-- Exit 2 for usage, and for an id that is not a session id (`board::is_session_id`).
+- **command with a folder** (#1796) prints the line that resumes the session in `<folder>`,
+  through `resume::in_folder`, as a layout restore's panes run: `exec /bin/sh -c '<guard>' sh
+  '<folder>' '<message>' claude --resume '<id>'`. `/bin/sh` enters the folder first. When it
+  can't, claude does not start, the pane closes, and each attached client shows `cockpit: not
+  resumed: <folder> is gone or can't be entered` until a key is pressed. That needs `tmux` on
+  the pane's PATH. The message doubles each `#` for tmux's draw and drops control characters.
+  `<folder>` must be absolute: `cd` finds a relative one from where tmux started the shell, and
+  dash enters `.` for an empty one. Nothing calls this form yet. The board's `o` moves to it in
+  its own PR, once a release has it and `TUI_MIN` requires it. Until then `o` runs the line
+  without a folder.
+- Exit 2 for usage, for an id that is not a session id (`board::is_session_id`), and for a
+  folder that is not absolute.
 
 The split starts in the target's `@cockpit_resume_dir`, the folder its session started in
 ([Session identity](states-and-hooks.md#session-identity)).

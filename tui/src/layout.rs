@@ -98,6 +98,9 @@ trait World {
     /// (`scripts/lib/hook.sh` `save_session`); `None` when the pane is not there ([`pane_answer`]),
     /// `Err` tmux's words when it answered nothing.
     fn pane_session(&self, pane: &str) -> Result<Option<String>, String>;
+    /// Pane `pane`'s command as tmux names it, `#{pane_current_command}` (#1796); `None` when
+    /// the pane is not there ([`pane_answer`]), `Err` tmux's words when it answered nothing.
+    fn pane_command(&self, pane: &str) -> Result<Option<String>, String>;
     fn sleep(&self, d: Duration);
     /// One line on stderr, a restore's progress or a save's record that was not kept: stdout is
     /// the report.
@@ -148,6 +151,11 @@ impl World for Os {
         Ok(pane_answer(pane, &said))
     }
 
+    fn pane_command(&self, pane: &str) -> Result<Option<String>, String> {
+        let said = crate::data::tmux_said(&["display-message", "-p", "-t", pane, "#{pane_id}\u{1f}#{pane_current_command}"])?;
+        Ok(pane_answer(pane, &said))
+    }
+
     fn sleep(&self, d: Duration) {
         std::thread::sleep(d);
     }
@@ -157,10 +165,10 @@ impl World for Os {
     }
 }
 
-/// The `@cockpit_session` in `said`, `display-message`'s `#{pane_id}\037#{@cockpit_session}` for
-/// pane `pane`, or `None` when another pane or none answered: tmux takes `-t` quietly there, so
-/// a pane that closed answers an empty line and exit 0, not an error (`basket.rs`, the same
-/// check).
+/// The value in `said`, `display-message`'s `#{pane_id}\037<value>` for pane `pane`, such as its
+/// `@cockpit_session` or its command, or `None` when another pane or none answered: tmux takes
+/// `-t` quietly there, so a pane that closed answers an empty line and exit 0, not an error
+/// (`basket.rs`, the same check).
 fn pane_answer(pane: &str, said: &str) -> Option<String> {
     let (id, session) = said.trim_end_matches('\n').split_once('\u{1f}')?;
     (id == pane).then(|| session.to_string())
@@ -219,6 +227,9 @@ impl World for Serverless<'_> {
         self.0.claude()
     }
     fn pane_session(&self, _pane: &str) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+    fn pane_command(&self, _pane: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
     fn sleep(&self, d: Duration) {
@@ -1116,7 +1127,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
-    /// What [`World::pane_session`] answers for a pane.
+    /// What [`World::pane_session`] or [`World::pane_command`] answers for a pane.
     type SessionRead = Result<Option<String>, String>;
 
     pub(super) struct Fake {
@@ -1152,6 +1163,9 @@ mod tests {
         pub(super) session_of: RefCell<Vec<(String, SessionRead)>>,
         /// each read of a pane's session: the pane, and how many writes came before it
         pub(super) polls: RefCell<Vec<(String, usize)>>,
+        /// a pane's `#{pane_current_command}` answers, in place of ssh; `None` for a pane that
+        /// is not there
+        pub(super) command_read: RefCell<Vec<(String, SessionRead)>>,
         /// each pane made, and its command
         made: RefCell<Vec<(String, String)>>,
         /// `$COCKPIT_ACTION`, where a restore names the session to attach to
@@ -1191,6 +1205,7 @@ mod tests {
                 progress: RefCell::new(Vec::new()),
                 session_of: RefCell::new(Vec::new()),
                 polls: RefCell::new(Vec::new()),
+                command_read: RefCell::new(Vec::new()),
                 made: RefCell::new(Vec::new()),
                 action: RefCell::new(None),
                 sessions_unread: RefCell::new(None),
@@ -1324,6 +1339,13 @@ mod tests {
             let command = made.iter().find(|(p, _)| p == pane).map_or("", |(_, c)| c.as_str());
             let id = command.split("--resume '").nth(1).and_then(|r| r.split('\'').next());
             Ok(Some(id.unwrap_or("").to_string()))
+        }
+        /// The scripted answer, else ssh, which tmux names a restored ssh pane by once it runs.
+        fn pane_command(&self, pane: &str) -> Result<Option<String>, String> {
+            if let Some((_, said)) = self.command_read.borrow().iter().find(|(p, _)| p == pane) {
+                return said.clone();
+            }
+            Ok(Some("ssh".into()))
         }
         fn sleep(&self, d: Duration) {
             let t = *self.now.borrow() + d;
