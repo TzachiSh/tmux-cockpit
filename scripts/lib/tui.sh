@@ -16,7 +16,8 @@ esac
 # shellcheck source=fmt.sh
 . "${BASH_SOURCE[0]%/*}/fmt.sh" || return 1
 
-# Prints the version it found. 1: missing or will not run; 2: below TUI_MIN.
+# Prints the version it found. 1: missing or will not run; 2: below TUI_MIN. The one answer to
+# whether the board is too old (#1899): a script asks it once, before its first verb.
 tui_check() {
     local v
     v=$("$COCKPIT_TUI_BIN" --version 2>/dev/null); v=${v##* }; v=${v#v}
@@ -32,16 +33,6 @@ HOOK_ABI=3
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI.
 hook_abi_ok() {
     [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
-}
-
-# tui_usage_has <screen> <text>: 0 when the usage cockpit-tui prints for a bare <screen> holds
-# <text>, a verb or a flag an older binary lacks (the layout verbs tm and install.sh --check
-# call). Read whole, not piped to a match: the usage exits 2, which pipefail would make the
-# answer.
-tui_usage_has() {
-    local u
-    u=$("$COCKPIT_TUI_BIN" "$1" 2>&1 >/dev/null)
-    [[ $u == *"$2"* ]]
 }
 
 # layout_every <value>: the seconds between agent-poll's timed layout saves (#1691 task 6) for

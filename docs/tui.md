@@ -4362,7 +4362,7 @@ on top.
   moved window: tmux links it into its new place first (`window-linked`) and unlinks it from the
   old one after (`window-unlinked`). That save holds every pane still, so `layout pinned` keeps
   it ("What is kept" below). The load sets both options only when the
-  binary's `layout` usage has `--auto exit`, and unsets them otherwise: an older binary would
+  binary meets `TUI_MIN` (`tui_check`, #1899), and unsets them otherwise: an older binary would
   print its usage and exit 2 in a client on every exit. The hooks stay set either way; with the
   options unset they run nothing. An automatic
   save writes no save in two cases, and records `skipped: <why>`:
@@ -4392,8 +4392,8 @@ on top.
   `layout-save` row warns, even before any save exists, with
   `@cockpit_layout_interval is '<value>': minutes from 1 to 999999, or off`. The one rule is
   `layout_every` in `scripts/lib/tui.sh`, which the poller and the doctor both call. The poller
-  asks once, as it starts, whether the binary's `layout` usage has `--auto timer`; with an older
-  binary it runs no timer and polls as before. The timer runs only in the poller: with
+  asks once, as it starts, whether the binary meets `TUI_MIN` (`tui_check`, #1899); with an
+  older binary it runs no timer and polls as before. The timer runs only in the poller: with
   `@cockpit_bg_poll off` only the event and exit saves run, as with
   `@cockpit_layout_interval off`, and the doctor's row says so.
 

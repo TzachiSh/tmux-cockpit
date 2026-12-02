@@ -145,8 +145,8 @@ if [ "$check" -eq 1 ]; then
     fi
 
     # Required (#199): the board and the panel run on it.
-    v=$(tui_check)
-    case $? in
+    v=$(tui_check); tui_rc=$?
+    case $tui_rc in
         0) row ok cockpit-tui "$v" ;;
         1) row fail cockpit-tui 'not found' 'install.sh fetches or builds it' ;;
         *) row fail cockpit-tui "$v" "needs $TUI_MIN+; install.sh updates it" ;;
@@ -464,13 +464,14 @@ set*\ @catppuccin_window_current_text\ *)
     # automatic save skips during a restore and before the restore is decided. On a server whose
     # `layout pinned` was refused as it started, that lasts past the first client, until a
     # reload with a client on a session, `tm -r` or the saves picker's restore decides it. A
-    # binary without the verb prints its usage, so the usage is asked first. The timed saves run
-    # in the default agent-poll: with @cockpit_bg_poll off, or @cockpit_layout_interval off, only
-    # the event and exit saves run, and the row says so. An interval lib/tui.sh's layout_every
-    # refuses runs no timed save, and the row warns with its words.
-    if [ ! -x "$COCKPIT_TUI_BIN" ]; then row skip layout-save 'no cockpit-tui'
-    elif ! tui_usage_has layout 'cockpit-tui layout last'; then
-        row skip layout-save 'cockpit-tui has no layout last' 'make tui'
+    # board the cockpit-tui row failed, missing or older than TUI_MIN, runs no verb: the row
+    # skips (#1899). The timed saves run in the default agent-poll: with @cockpit_bg_poll off, or
+    # @cockpit_layout_interval off, only the event and exit saves run, and the row says so. An
+    # interval lib/tui.sh's layout_every refuses runs no timed save, and the row warns with its
+    # words.
+    if [ "$tui_rc" = 1 ]; then row skip layout-save 'no cockpit-tui'
+    elif [ "$tui_rc" != 0 ]; then
+        row skip layout-save "cockpit-tui older than $TUI_MIN" 'install.sh updates it'
     elif ! lsave=$("$COCKPIT_TUI_BIN" layout last 2>&1); then
         case $lsave in
             *': no tmux server running') row skip layout-save 'no tmux server' ;;

@@ -52,24 +52,24 @@ width.
 
 A client under 14 lines high has no room for a popup and its border, so `prefix + s` opens `tm` in a window of the client's session instead; the window closes when `tm` is done. Under 13 lines even that is too short and the screen asks for a larger terminal.
 
-Without a terminal, or without `cockpit-tui` (see `make tui`), `tm` lists the
-sessions and reads a name.
+Without a terminal, `tm` lists the sessions and reads a name. At a terminal the
+picker needs `cockpit-tui`: without one that runs, or with one older than `TUI_MIN`,
+`tm` refuses with a line that names `make tui` and `scripts/tui-fetch` (#1899).
 
 ## Layout saves
 
 `tm --save`, `tm --saves`, `tm -r --dry-run <save>` and `tm -r <save>` run `cockpit-tui layout
 save`, `list`, `plan` and `restore` (see [Layout saves](tui.md#layout-saves-1691) in tui.md). A
-save is a name from `tm --saves`, or `latest`. A cockpit-tui older than the plugin, such as
-0.8.0, has `layout save` and `list` but no `plan` or `restore`: `tm -r` and `tm -r --dry-run`
-then say so and name `make tui`.
+save is a name from `tm --saves`, or `latest`. A `cockpit-tui` older than `TUI_MIN`
+(`scripts/lib/tui.sh`) runs none of them: `tm` checks the board once, before its first verb,
+and refuses with the line that names `make tui` and `scripts/tui-fetch` (#1899).
 
 **Bare `tm -r`** opens the saves picker, `cockpit-tui layouts` (see [The saves
 picker](tui.md#the-saves-picker) in tui.md). `↵` on a save restores it as `tm -r <save>` does,
 and esc leaves it: tm then exits 1, as the picker does, and exits 0 only once a restore has
 attached. The board's `L` reads that to end the board or come back to it. The picker needs a
 terminal: without one, `tm -r` names `tm -r latest` and `tm --saves` instead. A `cockpit-tui`
-that cannot restore, such as 0.8.0, is refused before the picker opens, with `make tui`, as
-`tm -r <save>` is. One that can restore but has no picker is named as older than the plugin.
+older than `TUI_MIN` is refused before the picker opens, as `tm -r <save>` is.
 `tm` tells the picker what of tmux-resurrect's the server has, and the picker warns as `tm -r`
 does. With no server there is nothing to tell it yet, and the restore says so once it has
 started one. The menu's `Layouts…` row (`prefix + a l`) opens the same picker in a popup, and
@@ -122,10 +122,10 @@ Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 cla
 
 `↵` or `y` restores it as `tm -r` does; any other answer goes on to the name prompt. Without
 `cockpit-tui`, a terminal or a save, there is no offer. A refused `layout pinned` shows the
-binary's line and offers nothing. A `cockpit-tui` whose `layout` usage lacks `--auto exit` has
-no such `layout pinned`, and gets no offer and no line. The offer is a passive path, as the
-first-start line below is, and the owner ruled on #1785 that an old `cockpit-tui` shows no line
-there: `tm -r` names `make tui` when it is used.
+binary's line and offers nothing. A `cockpit-tui` older than `TUI_MIN` gets no offer and no
+line (#1899). The offer is a passive path, as the first-start line below is, and the owner ruled
+on #1785 that an old `cockpit-tui` shows no line there: the plugin's load shows its stale hint
+to the first client, and `tm -r` refuses with the stale line.
 
 **On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain
 `tmux` and an attach to a server started detached never reach the offer. So when the plugin

@@ -4761,11 +4761,11 @@ TCR="cockpit-tmroot-$$"; TCRR="cockpit-tmrootr-$$"; SOCKS="$SOCKS $TCR $TCRR"
 is "tm <name> starts the tmux server from /, and a later window starts in its -c folder (#1796)" \
    "/|$tcg" "$(tc_root "$TCR" rootgo)"
 # A cockpit-tui whose restore makes a session, which keeps the server up once tm has removed its
-# placeholder.
+# placeholder. It answers --version as a current one does: tm checks that first (#1899).
 cat > "$TCD/ct" <<'STUB'
 #!/bin/sh
 case "$*" in
-  layout) echo 'usage: cockpit-tui layout restore <save>|latest' >&2; exit 2 ;;
+  --version) echo 'cockpit-tui 9.9.9' ;;
   'layout restore latest')
     id=$(tmux new-session -d -P -F '#{session_id}' -s rootkept 'exec sleep 300') &&
       printf 'switch %s\n' "$id" > "$COCKPIT_ACTION" ;;
@@ -5424,9 +5424,8 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
 # attached client when TM_ATTACHED is set. A new session logs whether CLAUDECODE reached the
 # server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
-# up: TM_SERVER, or a new session logged. A stub cockpit-tui answers the bare `layout` probe
-# with its usage (CT_OLD: 0.8.0's, save and list alone; CT_NOEXIT: a build with the restore but
-# without --auto exit), logs its other words and whether
+# up: TM_SERVER, or a new session logged. A stub cockpit-tui answers --version with TUI_MIN,
+# or with CT_VER, and counts those calls in <log>.v (#1899). It logs its other words and whether
 # COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. The
 # stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
 # TM_MENU is the menu's key: bound with its note, and recorded.
@@ -5452,17 +5451,13 @@ case "$1" in
 esac
 exit 0
 STUB
-cat > "$TMR/ct" <<'STUB'
-#!/usr/bin/env bash
-if [ "$*" = layout ]; then
-  if [ -n "${CT_OLD:-}" ]; then
-    printf 'usage: cockpit-tui layout save\n       cockpit-tui layout list\n' >&2
-  else
-    [ -n "${CT_NOEXIT:-}" ] && auto='--auto event|--auto timer' || auto='--auto event|--auto timer|--auto exit'
-    printf 'usage: cockpit-tui layout save [%s]\n       cockpit-tui layout list\n' "$auto" >&2
-    printf '       cockpit-tui layout plan <save>|latest\n       cockpit-tui layout restore <save>|latest\n' >&2
-  fi
-  exit 2
+{ printf '#!/usr/bin/env bash\nfloor=%s\n' \
+      "$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")"
+  cat <<'STUB'
+if [ "$*" = --version ]; then
+  printf 'v\n' >> "$TM_LOG.v"
+  printf 'cockpit-tui %s\n' "${CT_VER:-$floor}"
+  exit 0
 fi
 printf 'TUI %s action=%s\n' "$*" "${COCKPIT_ACTION:+set}" >> "$TM_LOG"
 if [ "$1" = layouts ]; then
@@ -5499,6 +5494,7 @@ case "$1 $2" in
 esac
 exit 0
 STUB
+} > "$TMR/ct"
 chmod +x "$TMR/tmux" "$TMR/ct"
 tmr() {  # tmr ARGS... -- tm with both stubs, no client, a fresh log; stdout and stderr together
     : > "$TMR/log"
@@ -5531,15 +5527,16 @@ tmr --save >/dev/null
 is "tm --save is the binary's save" "TUI layout save action=" "$(cat "$TMR/log")"
 tmr -r --dry-run latest >/dev/null
 is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action=" "$(cat "$TMR/log")"
-# cockpit-tui 0.8.0 has no layout plan or restore: its usage would be all tm printed.
-out=$(CT_OLD=1 tmr -r latest); rc=$?
-is "a cockpit-tui without layout restore: tm -r says so and runs nothing" \
-   "1|cockpit: tm -r needs cockpit-tui's layout restore, which this one lacks · run make tui|" \
-   "$rc|$out|$(cat "$TMR/log")"
-out=$(CT_OLD=1 tmr -r --dry-run latest); rc=$?
-is "and tm -r --dry-run without layout plan" \
-   "1|cockpit: tm -r --dry-run needs cockpit-tui's layout plan, which this one lacks · run make tui|" \
-   "$rc|$out|$(cat "$TMR/log")"
+# A board older than TUI_MIN runs no verb, whatever verbs it has (#1899): tm checks it once,
+# and refuses with lib/tui.sh's stale line.
+tm_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+for tm_args in '-r latest' '-r --dry-run latest' --save --saves; do
+    read -ra tm_a <<<"$tm_args"
+    out=$(CT_VER=0.8.1 tmr "${tm_a[@]}"); rc=$?
+    is "a cockpit-tui below TUI_MIN: tm $tm_args refuses with the stale line and runs no verb" \
+       "1|✕ $tm_stale|" "$rc|$out|$(cat "$TMR/log")"
+done
+unset tm_args tm_a
 
 # With no server: a placeholder starts one, without CLAUDECODE, as every pane the restore makes
 # takes the server's environment, and goes before the attach. The client shows the counts line,
@@ -5730,18 +5727,29 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
         *'No tmux sessions running.'*) ok "with no save there is no offer" ;;
         *) bad "with no save there is no offer" "the name prompt" "$out" ;;
     esac
-    # A binary whose layout usage lacks --auto exit has no `layout pinned` that answers with no
-    # server and passes over an exit save that lost panes (#1691 task 6). The offer is a passive
-    # path, as the first-start line is: the owner ruled on #1785 that an old cockpit-tui shows no
-    # line there, and tm -r names make tui when it is used. So tm says what it says with no save
-    # at all, and runs no layout verb.
+    # A board older than TUI_MIN gets no offer and no line (#1899). The offer is a passive path,
+    # as the first-start line is: the owner ruled on #1785 that an old cockpit-tui shows no line
+    # there, and tm -r refuses with the stale line when it is used. So tm says what it says with
+    # no save at all, and runs no layout verb.
     tmo_none=$(CT_NOSAVES=1 tmo '\n' | tr -d '\r')
-    for tmo_old in CT_OLD CT_NOEXIT; do
-        out=$(export "$tmo_old=1"; tmo '\n' | tr -d '\r')
-        is "a cockpit-tui without --auto exit ($tmo_old): no offer, no line, no layout verb run" \
-           "$tmo_none|" "$out|$(grep '^TUI layout' "$TMR/log")"
-    done
-    unset tmo_old tmo_none
+    out=$(CT_VER=0.8.1 tmo '\n' | tr -d '\r')
+    is "a cockpit-tui below TUI_MIN: no offer, no line, no layout verb run" \
+       "$tmo_none|" "$out|$(grep '^TUI layout' "$TMR/log")"
+    unset tmo_none
+    # The sessions picker is refused too, before it opens (#1899).
+    out=$(TM_SERVER=1 CT_VER=0.8.1 tmo '' | tr -d '\r')
+    is "a cockpit-tui below TUI_MIN: plain tm refuses the sessions picker with the stale line" \
+       "✕ $tm_stale|" "$out|$(cat "$TMR/log")"
+    # A board that does not run is refused too, with the line that names the fix: an executable
+    # whose --version prints nothing, as a build for another machine (#1899).
+    printf '#!/bin/sh\nexit 126\n' > "$TMR/norun"; chmod +x "$TMR/norun"
+    : > "$TMR/log"
+    out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" TM_SERVER=1 \
+        COCKPIT_TUI_BIN="$TMR/norun" TM_LOG="$TMR/log" SHELL=/bin/sh \
+        script -qec "$DIR/scripts/tm" /dev/null </dev/null 2>&1 | tr -d '\r')
+    is "a cockpit-tui that does not run: plain tm refuses the sessions picker, naming make tui" \
+       "cockpit: the sessions picker needs cockpit-tui · run make tui, or scripts/tui-fetch|" \
+       "$out|$(cat "$TMR/log")"
     # The real binary's offer, with no server running (#1691 task 6): every save is then from
     # before the start, and the newest, an exit save with fewer panes than the save before it,
     # as a closing session leaves, is passed over to that full save.
@@ -5786,7 +5794,7 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
     # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
     tmrt() {  # tmrt -- bare tm -r at a terminal, nothing typed; stdout and stderr together
-        : > "$TMR/log"
+        : > "$TMR/log"; : > "$TMR/log.v"
         env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" COCKPIT_TUI_BIN="$TMR/ct" \
             TM_LOG="$TMR/log" CLAUDECODE=1 SHELL=/bin/sh script -qec "$DIR/scripts/tm -r" /dev/null \
             </dev/null 2>&1
@@ -5800,6 +5808,9 @@ SET set-option -g @cockpit_restore_decided 1
 SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
        "$rc|$(cat "$TMR/log")"
+    # One check of the board (#1899): the picker and the restore it hands the save to share it.
+    is "and tm asked the board's version once, for the picker and the restore" "1" \
+       "$(grep -c . "$TMR/log.v")"
     tmrt >/dev/null
     is "with no server the picker is told nothing, and the restore starts its placeholder" \
        "TUI layouts action=set
@@ -5847,12 +5858,11 @@ TUI layout restore 1795951160000-manual.json action=set" "$(tmlog | sed -n 1,3p)
     is "a glyphs value with spaces reaches the saves picker as one word" "ascii touch $TMR/ran" \
        "$(cat "$TMR/glyphs" 2>/dev/null)"
     [ -e "$TMR/ran" ] && bad "and the value runs nothing" "no $TMR/ran" "it exists" || ok "and the value runs nothing"
-    # A binary that cannot restore, as 0.8.0, is refused before the picker opens, with the line
-    # tm -r <save> gives: tui-fetch would install the same release again.
-    out=$(CT_OLD=1 TM_SERVER=1 tmrt); rc=$?
-    is "a cockpit-tui that cannot restore is refused before the picker, naming make tui" \
-       "1|cockpit: tm -r needs cockpit-tui's layout restore, which this one lacks · run make tui|" \
-       "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
+    # A board older than TUI_MIN is refused before the picker opens, with the line tm -r <save>
+    # gives (#1899).
+    out=$(CT_VER=0.8.1 TM_SERVER=1 tmrt); rc=$?
+    is "a cockpit-tui below TUI_MIN is refused before the saves picker, with the stale line" \
+       "1|✕ $tm_stale|" "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
     # With a server whose options cannot be read, tm says so and opens nothing: whether
     # tmux-resurrect is loaded is not known.
     out=$(TM_OPTS_FAIL=1 TM_SERVER=1 tmrt); rc=$?
@@ -5862,6 +5872,7 @@ TUI layout restore 1795951160000-manual.json action=set" "$(tmlog | sed -n 1,3p)
 else
     skip_ "tm's offer and the saves picker at a terminal (no util-linux script)"
 fi
+unset tm_stale
 rm -rf "$TMR"
 
 echo "== @cockpit_statusbar off leaves your bar alone and still publishes the options =="
@@ -6645,18 +6656,22 @@ dshim cockpit-tui "cockpit-tui 0.8.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail row" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
-# The layout-save row asks the binary (#1691 task 6): a missing one skips it, and so does one
-# whose layout usage has no `last`, as 0.8.0's has not, which exits 2 with that usage.
+# The layout-save row asks the binary (#1691 task 6) only when the cockpit-tui row passed
+# (#1899): a missing one skips it, and so does one older than TUI_MIN, even one whose
+# `layout last` would answer.
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP")
 is "a missing cockpit-tui: layout-save skips, and says so" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no cockpit-tui *$')"
-printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && { echo "cockpit-tui 0.8.0"; exit 0; }' \
-    "printf 'usage: cockpit-tui layout save\\n       cockpit-tui layout list\\n' >&2; exit 2" > "$DC/oldtui"
+printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && { echo "cockpit-tui 0.8.1"; exit 0; }' \
+    "[ \"\$*\" = 'layout last' ] && { echo '5m ago (manual): saved x.json'; exit 0; }" \
+    "printf 'usage: cockpit-tui layout last\\n' >&2; exit 2" > "$DC/oldtui"
 chmod +x "$DC/oldtui"
+dc_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 dcout=$(COCKPIT_TUI_BIN="$DC/oldtui" dc "$DCP")
-is "a cockpit-tui without layout last: layout-save skips, and says so" "1|1" \
+is "a cockpit-tui below TUI_MIN, with layout last: layout-save skips, and runs no verb" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
-      grep -cE '\] layout-save +cockpit-tui has no layout last +make tui$')"
+      grep -cE "\] layout-save +cockpit-tui older than $dc_min +install.sh updates it\$")"
+unset dc_min
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
@@ -8275,12 +8290,16 @@ cat > "$ASB/cockpit-tui" <<STUB
 printf '%s\n' "\$*" >> $(tq "$ASD/log")
 exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 STUB
-# A cockpit-tui from before --auto exit: its layout usage has event and timer alone.
+# A cockpit-tui older than TUI_MIN whose layout usage has --auto exit all the same, as the probe
+# this load asked before #1899 read it.
 cat > "$ASD/old" <<'STUB'
 #!/bin/sh
-[ "$*" = layout ] || exit 0
-printf 'usage: cockpit-tui layout save [--auto event|--auto timer]\n       cockpit-tui layout list\n' >&2
-exit 2
+case $* in
+    --version) echo 'cockpit-tui 0.8.1' ;;
+    layout) printf 'usage: cockpit-tui layout save [--auto event|--auto timer|--auto exit]\n' >&2
+            exit 2 ;;
+esac
+exit 0
 STUB
 chmod +x "$ASB/cockpit-tui" "$ASD/old"
 as_tm() { "$TMUX_REAL" -L "$ASS" "$@"; }
@@ -8491,7 +8510,7 @@ until_out '*skipped*' as_last
 is "before the restore is decided, a change makes no save, and the record says it skipped" \
    "$as_n|event	skipped: the restore is not decided yet" "$(as_saves)|$(as_last)"
 as_tm run-shell "COCKPIT_TUI_BIN=$(tq "$ASD/old") $(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
-is "a load with a cockpit-tui without --auto exit unsets both bumps, and the five hooks stay" \
+is "a cockpit-tui below TUI_MIN with --auto exit: the load unsets both bumps, the hooks stay" \
    "||$as_hooks_want" "$(as_bump)|$(as_bumpx)|$(as_hooks)"
 as_s=$(as_seq)
 as_p=$(as_tm split-window -P -F '#{pane_id}' -t t:0 -c "$ASD/w" 'exec sleep 300')
@@ -8511,8 +8530,8 @@ echo "== agent-poll: the default poller saves the layout every @cockpit_layout_i
 # tick runs `layout save --auto timer` with this tree's binary when @cockpit_layout_last's time
 # is at least @cockpit_layout_interval minutes old (15 when unset), or there is no record, and
 # the binary records what came of it. A record `layout last` refuses is no save, and no tick
-# writes over it. A dir poller never saves, nor does one whose binary's layout usage lacks
-# --auto timer. A window is added before each row, so a save that ran would write a new file.
+# writes over it. A dir poller never saves, nor does one whose board is older than TUI_MIN.
+# A window is added before each row, so a save that ran would write a new file.
 # The saves go to the block's own XDG_STATE_HOME, under the block's own HOME.
 if need_tmux "agent-poll layout timer" || [ ! -d /proc/self ]; then :; else
 LTD=$(mktmpd); LTS="cockpit-lt-$$"; SOCKS="$SOCKS $LTS"; mkdir -p "$LTD/w" "$LTD/h" "$LTD/cfg"
@@ -8580,18 +8599,21 @@ done
 lt_tm set -gu @cockpit_layout_interval
 lt_none "a dir poller (COCKPIT_POLL_KEY set) never saves" COCKPIT_POLL_KEY=1 \
     CLAUDE_CONFIG_DIR="$LTD/cfg"
-# A cockpit-tui from before --auto timer: asked for its layout usage once, never run to save.
+# A cockpit-tui older than TUI_MIN whose layout usage has --auto timer all the same, as the
+# probe the poller asked before #1899 read it: asked its version once, never run to save.
 cat > "$LTD/old" <<STUB
 #!/bin/sh
 printf '%s\n' "\$*" >> $(tq "$LTD/oldlog")
-[ "\$*" = layout ] || exit 0
-printf 'usage: cockpit-tui layout save [--auto event]\n' >&2
-exit 2
+case \$* in
+    --version) echo 'cockpit-tui 0.8.1' ;;
+    layout) printf 'usage: cockpit-tui layout save [--auto event|--auto timer]\n' >&2; exit 2 ;;
+esac
+exit 0
 STUB
 chmod +x "$LTD/old"
-lt_none "a cockpit-tui without --auto timer: no save, and the tick still runs" \
+lt_none "a cockpit-tui below TUI_MIN: no save, and the tick still runs" \
     COCKPIT_TUI_BIN="$LTD/old"
-is "...its layout usage asked once, and no save run" "layout" "$(cat "$LTD/oldlog")"
+is "...its version asked once, and no save run" "--version" "$(cat "$LTD/oldlog")"
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
@@ -14545,7 +14567,11 @@ os_site() {                   # <site> <full|cwd> -> "<kept|gone>|<status or cur
           "$(tq "$o/said")"
       printf 'esac\nexit 0\n'; } > "$o/bin/tmux"
     printf '#!/bin/sh\necho x >> %s\nexit 22\n' "$(tq "$o/curl.log")" > "$o/bin/curl"
-    printf '#!/bin/sh\nexit 1\n' > "$o/bin/gh"; printf '#!/bin/sh\nexit 1\n' > "$o/tui"
+    printf '#!/bin/sh\nexit 1\n' > "$o/bin/gh"
+    # The board fails every verb, and answers --version as a current one: tm checks that before
+    # its picker (#1899).
+    printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\nexit 1\n' \
+        > "$o/tui"
     chmod +x "$o/bin/"* "$o/tui"
     case $s in
         tm)
@@ -25343,7 +25369,7 @@ qbv=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
 { printf '#!/bin/sh\ncase "$1" in\n'
   printf '    --version) echo "cockpit-tui %s"; exit 0 ;;\n' "${qbv% *}"
   printf '    hook) echo %s; exit 0 ;;\n' "${qbv#* }"
-  printf '    layout) echo "usage: cockpit-tui layout restore <save>" >&2; exit 2 ;;\n'
+  printf '    layout) exit 0 ;;\n'
   printf '    workdir) exit 1 ;;\nesac\n'
   printf 'printf "%%s|%%s|%%s" "${COCKPIT_ACTION:+action}" "${COCKPIT_GLYPHS-}"'
   printf ' "${CLAUDECODE-unset}" > %s."$1"\n' "$(tq "$QBD/ran")"
@@ -25472,10 +25498,12 @@ sv_tm() {
         env -u TMUX -u TMUX_PANE -u COCKPIT_ACTION PATH="$d/bin:$PATH" "${ev[@]}" \
             "$DIR/scripts/tm" "$@"
 }
-# sv_stub <dir> -- a picker that prints $SV_LINE, then races $SV_RENAME in before tm acts
+# sv_stub <dir> -- a picker that prints $SV_LINE, then races $SV_RENAME in before tm acts. It
+# answers --version as a current board does: tm checks that first (#1899).
 sv_stub() {
     cat > "$1/picker" <<'STUB'
 #!/bin/sh
+[ "$1" != --version ] || { echo 'cockpit-tui 9.9.9'; exit 0; }
 [ -z "${SV_ONCE:-}" ] || { [ ! -e "$SV_ONCE" ] || exit 1; : > "$SV_ONCE"; }
 [ -z "${SV_EXPECT:-}" ] || printf '%s\n' "$SV_EXPECT" > "$COCKPIT_ACTION.expect"
 [ -z "${SV_TEXT:-}" ] || printf '%s\n' "$SV_TEXT" > "$COCKPIT_ACTION.text"
@@ -26772,14 +26800,17 @@ rm -rf "$BXD" "$BXR" "$BXM"
 fi
 
 echo "== tm: create NAME in the sessions picker starts in ~/NAME when that is a git repo (#304) =="
-# The picker is a stub that answers "new-session -" with NAME; tmux is a stub that logs
-# new-session's argv. A pty on stdin makes tm take the picker path.
+# The picker is a stub that answers "new-session -" with NAME, and --version as a current board
+# (tm checks that first, #1899); tmux is a stub that logs new-session's argv. A pty on stdin
+# makes tm take the picker path.
 HR=$(mktmpd)
 mkdir -p "$HR/home/foo/.git" "$HR/home/plain" "$HR/home/a/b/.git" "$HR/home/#(id)/.git" \
     "$HR/home/my.repo/.git" "$HR/pane" "$HR/.git" "$HR/cwd"
 printf 'x' > "$HR/wt" ; mkdir -p "$HR/home/wt"; cp "$HR/wt" "$HR/home/wt/.git"
 printf '#!/bin/sh\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\0370\\037\\037sh\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
-printf '#!/bin/sh\nprintf "new-session -\\n" > "$COCKPIT_ACTION"\nprintf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n' > "$HR/ct"
+{ printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+  printf 'printf "new-session -\\n" > "$COCKPIT_ACTION"\n'
+  printf 'printf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n'; } > "$HR/ct"
 chmod +x "$HR/tmux" "$HR/ct"
 HR_TENV=(-u TMUX)
 hr_new() {    # hr_new <typed name> -> the new-session argv tm logged
@@ -26823,8 +26854,11 @@ printf '#!/bin/sh\ncase "$1" in list-sessions) echo alpha ;; display-message) pr
 chmod +x "$SD/tmux"
 git -C "$SD" init -q . >/dev/null 2>&1
 sd_has() { case $3 in *"$2"*) ok "$1" ;; *) bad "$1" "contains [$2]" "$3" ;; esac; }
-sd_stub() {   # sd_stub <exit code> <stderr text>: a cockpit-tui that only fails
-    printf '#!/bin/sh\nprintf "%%s\\n" "$SD_ERR" >&2\nexit %s\n' "$1" > "$SD/ct"; chmod +x "$SD/ct"
+# sd_stub <exit code> <stderr text>: a cockpit-tui whose every verb fails. It answers --version
+# as a current one does: tm checks that first (#1899), and the stale line comes from the verb.
+sd_stub() {
+    { printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+      printf 'printf "%%s\\n" "$SD_ERR" >&2\nexit %s\n' "$1"; } > "$SD/ct"; chmod +x "$SD/ct"
     SD_ERR=$2
 }
 sd_tm() {     # a pty on stdin so tm takes the picker path
