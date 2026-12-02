@@ -630,8 +630,8 @@ fi
 # pane or window that went away: the [10] hooks on pane-exited, after-kill-pane and
 # window-unlinked run it with `run-shell -C`. @cockpit_layout_bump is for the rest: the
 # window-linked and after-split-window hooks run it, and so does cockpit-tui's hook with a new
-# session id (agent-state session, review-gate's Stop; tui/src/hook/session.rs). A bump is no fork: it adds
-# one to @cockpit_layout_seq, which both share. The save waits 1 s in the server, and runs
+# session id (agent-state session, review-gate's Stop; tui/src/hook/session.rs). A bump is no fork:
+# it adds one to @cockpit_layout_seq, which both share. The save waits 1 s in the server, and runs
 # `layout save --auto <trigger>` only when no later bump moved the seq since, so a burst makes
 # one save, of the layout it left, by the trigger of its last bump: a closing session's run of
 # exits saves as exit. So does a moved window: tmux links it into its new place first and

@@ -19,7 +19,7 @@ pub fn read() -> Env {
     Env {
         state_home: std::env::var("XDG_STATE_HOME").ok(),
         home: std::env::var("HOME").ok(),
-        pane: std::env::var("TMUX_PANE").ok().filter(|p| !p.is_empty()),
+        pane: std::env::var("TMUX_PANE").ok().filter(|p| crate::board::is_pane_id(p)),
         config: crate::data::config_dir_for(var("CLAUDE_CONFIG_DIR").as_deref(), var("HOME").as_deref()),
     }
 }
@@ -32,7 +32,9 @@ impl Env {
         crate::store::state_root(self.state_home.as_deref(), self.home.as_deref())
     }
 
-    /// The pane the hook runs for: TMUX_PANE, which each thin entry sets to its pane.
+    /// The pane the hook runs for: TMUX_PANE, which each thin entry sets to its pane, when it is a
+    /// pane id ([`crate::board::is_pane_id`]). `-t` takes a session name too, and would write on
+    /// that session's active pane.
     pub fn pane(&self) -> Option<&str> {
         self.pane.as_deref()
     }

@@ -2834,7 +2834,12 @@ note.
   saved, where `agent-state` refused it.
 - An id with a control byte inside is refused on both verbs. `review-gate` dropped control
   bytes from the id before its test, so such an id could be saved.
-- A folder that is not UTF-8 is not saved.
+- A folder or a transcript path that is not UTF-8 is not saved. A hand-set `@cockpit_dir` that
+  is not UTF-8 reads back with U+FFFD for each bad byte, and `@cockpit_dir_before` records it
+  so: the board reads tmux as UTF-8 (`data::tmux`).
+- `TMUX_PANE` is taken only when it is a pane id: `-t` also takes a session name.
+- The verbs call tmux as every board call does: `COCKPIT_READONLY` in a hook's environment stops
+  their writes, and `COCKPIT_TMUX` names the tmux they run.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for trust at each start (#1816, for #61)
@@ -4373,9 +4378,10 @@ on top.
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
   runs from its `[10]` hooks on `window-linked` and `after-split-window`, and cockpit-tui's
   hook when it saves a new session id, `hook session` for `agent-state session` and
-  `hook session-id` for `review-gate`'s `Stop` alike, so a new Claude session is in a save a second later (docs/states-and-hooks.md
-  "Session identity"). `--auto exit` is the one from its `[10]` hooks on a pane or window that
-  went away: `pane-exited`, `after-kill-pane` (as the menu's Kill pane fires no `pane-exited`)
+  `hook session-id` for `review-gate`'s `Stop` alike, so a new Claude session is in a save a second
+  later (docs/states-and-hooks.md "Session identity"). `--auto exit` is the one from its `[10]`
+  hooks on a pane or window that went away: `pane-exited`, `after-kill-pane` (as the menu's Kill
+  pane fires no `pane-exited`)
   and `window-unlinked`. Each of them runs a bump, the server option `@cockpit_layout_bump` or
   `@cockpit_layout_bump_exit`, with `run-shell -C '#{@cockpit_layout_bump}'` or `_exit`'s. The
   two are alike but for their save's trigger. A bump adds one to the server option

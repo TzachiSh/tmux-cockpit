@@ -1,7 +1,7 @@
-# The hook's rule for a transcript path (scripts/agent-state session) and for the config dir
-# (scripts/lib/claudedir.sh). tests/run.sh runs these cases through the hook, and the board's
-# cargo tests run them through transcript::under (tui/src/data/transcript.rs) and
-# data::config_dir_for (tui/src/data.rs), so the two keep one rule (#1623).
+# The rule for a transcript path, transcript::under (tui/src/data/transcript.rs), which the
+# hook's session runs too (#1624), and for the config dir, data::config_dir_for (tui/src/data.rs)
+# and scripts/lib/claudedir.sh. The board's cargo tests run these cases through both functions,
+# and tests/run.sh through the hook and claudedir.sh, so they keep one rule (#1623).
 #
 # Tab-separated. Lines that build the tree come first:
 #   file PATH, dir PATH, link PATH TARGET

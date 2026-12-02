@@ -3713,12 +3713,14 @@ is "#1407: the message names the pane by its label, not its id" "1|0" \
 RG_PRE="PATH=$(printf '%q' "$RGE"):$(printf '%q' "$RGMK"):\$PATH " rg_run "$RGPAY"
 is "the same reason on the next Stop gives no second message" "1" "$(rge_n M)"
 is "and writes the option no second time" "1" "$(rge_n S)"
-# A #707 cut after field 1 empties the reason read back: no whole read, no write (#1312).
+# A #707 cut after field 1 empties the reason read back: no whole read, no write (#1312). The
+# stub finds review-gate's own read by @cockpit_review_err, which hook session-id's read lacks
+# (#1624).
 mkdir "$RGE/cut"
 cat > "$RGE/cut/tmux" <<RGEEOF
 #!/bin/sh
 t=$(printf '%q' "$RGE/tmux")
-case "\$*" in *display-message*cockpit_session*) ;; *) exec "\$t" "\$@" ;; esac
+case "\$*" in *display-message*cockpit_review_err*) ;; *) exec "\$t" "\$@" ;; esac
 "\$t" "\$@" | awk 'BEGIN { FS = OFS = "\037" } { for (i = 2; i <= NF; i++) \$i = ""; print }'
 RGEEOF
 chmod +x "$RGE/cut/tmux"
@@ -25111,7 +25113,8 @@ is "#1795: a start folder whose name ends in ; is the directory, its ; kept" \
 
 # A session id that is no UUID never reaches a command line, whatever the pane
 # holds: the wrapper checks the shape itself, not only the board. One upper-case
-# letter is refused too, by lib/fmt.sh's is_session_id, the hook's rule (#1589).
+# letter is refused too, by lib/fmt.sh's is_session_id, the rule of the hook's
+# board::is_session_id (#1589, #1624).
 for bad in "x'; touch \$RSPWN; '" '$(touch $RSPWN)' "$(printf %s "$SID" | tr a-f A-F)" \
     "${SID%c}C" "$SID; touch \$RSPWN" ""; do
     R=$(rs_agent "$bad")
@@ -27137,7 +27140,8 @@ is "a new session whose transcript is not valid drops the old transcript (/clear
 ss_clear
 # tests/fixtures/transcript-rule.tsv holds the cases of this transcript rule and of
 # lib/claudedir.sh's config dir. The board's cargo tests in tui/src/data/transcript.rs and
-# tui/src/data.rs read the same table, so the board and the hook keep one rule (#1623).
+# tui/src/data.rs read the same table: the hook runs transcript::under itself (#1624), and
+# claudedir.sh is install.sh's and bootstrap.sh's (#1623).
 ss_at() {                     # <table path>: {root}, {out}, \xHH and (empty) filled in
     local p=${1//"{root}"/"$SSROOT"}
     p=${p//"{out}"/"$SSD"}
@@ -27184,9 +27188,9 @@ for bad in sid-123 "../x" "#(touch $SSD/F)" "${SSU1}0" "${SSU1%?}" "" "x$SSU1"; 
 done
 is "and no command in it ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
 ss_clear
-# #1589: the hook saves an id by lib/fmt.sh's is_session_id, the rule the board's resume reads
-# too. Claude writes lower-case hex: an id in upper case, or with one upper-case letter, is
-# not saved, so the board never shows an id its resume refuses.
+# #1589: the hook saves an id by board::is_session_id (#1624), lib/fmt.sh's is_session_id rule,
+# which the board's resume reads too. Claude writes lower-case hex: an id in upper case, or with one
+# upper-case letter, is not saved, so the board never shows an id its resume refuses.
 for bad in AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE "${SSU2%e}E"; do
     ss "$bad" "$SSROOT/-p/$SSU2.jsonl"
     is "session_id '$bad' is not lower-case hex: not saved (#1589)" "" "$(ss_opt session)"
@@ -27304,6 +27308,17 @@ ss_clear
 ss_stop "${SSU1:0:8}$(printf '\001')${SSU1:8}"
 is "review-gate's Stop saves no session_id with a control byte inside: none is stripped (#1624)" \
     "" "$(ss_opt session)"
+ss_clear
+# #1624: session-id saves the id alone. A Stop that carries a folder and a transcript under the
+# projects dir writes neither, nor a record of the folder.
+for o in dir cwd resume_dir dir_before; do tmux set-option -pu -t "$SSP" "@cockpit_$o"; done
+printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","%s":"Stop","%s":false}\n' \
+    $SSU2 "$SSROOT/-p/$SSU2.jsonl" "$SSD" hook_event_name stop_hook_active |
+    env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
+    >/dev/null 2>&1
+is "review-gate's Stop saves the id alone: no folder, record or transcript (#1624)" \
+    "$SSU2|||||" "$(for o in session transcript dir cwd resume_dir dir_before; do
+        printf '%s|' "$(ss_opt "$o")"; done | sed 's/|$//')"
 ss_clear
 tmux set-option -p -t "$SSP" @cockpit_transcript "#(touch $SSD/F)"
 is "set-option -p stores #(...) literally, without running it" "#(touch $SSD/F) none" \

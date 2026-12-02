@@ -46,7 +46,7 @@ pub fn seen(p: &[u8], config: Option<&Path>, full: bool) -> Seen {
         .and_then(text)
         .filter(|d| d.starts_with('/') && !d.bytes().any(|b| b < 32 || b == 127) && Path::new(d).is_dir());
     let tp = json_str(p, "transcript_path").and_then(text).and_then(|t| {
-        let root = config?.join("projects");
+        let root = crate::data::transcript::projects_of(config?);
         crate::data::transcript::under(&root, &t)?.to_str().map(str::to_string)
     });
     Seen { sid, dir, tp }
@@ -343,6 +343,28 @@ mod tests {
             argv(&calls("%1", &at("/x"), &h, true)),
             ["set-option -p -t %1 @cockpit_dir /x", "set-option -p -t %1 @cockpit_cwd /x"]
         );
+    }
+
+    /// #1624: `session-id` sees the id alone in a payload that also holds a folder and a
+    /// transcript under the projects dir: [`calls`] writes whatever [`seen`] holds.
+    #[test]
+    fn session_id_sees_the_id_alone() {
+        let t = std::env::temp_dir().join(format!("hook-session-id-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&t);
+        std::fs::create_dir_all(t.join("projects/-p")).unwrap();
+        let tp = t.join(format!("projects/-p/{ID}.jsonl"));
+        std::fs::write(&tp, "").unwrap();
+        let p = format!(r#"{{"session_id":"{ID}","transcript_path":"{}","cwd":"/"}}"#, tp.display());
+        let all = seen(p.as_bytes(), Some(&t), true);
+        assert_eq!((all.dir.as_deref(), all.tp.is_some()), (Some("/"), true), "session sees all three");
+        assert_eq!(
+            seen(p.as_bytes(), Some(&t), false),
+            Seen {
+                sid: Some(ID.into()),
+                ..Seen::default()
+            }
+        );
+        let _ = std::fs::remove_dir_all(&t);
     }
 
     /// review-gate's Stop: the id alone, with no folder and no record of one.

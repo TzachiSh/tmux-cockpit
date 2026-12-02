@@ -709,8 +709,8 @@ not expand formats:
 | option | from | saved when |
 |--------|------|------------|
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
-| `@cockpit_transcript` | `transcript_path` | it is an absolute path with no `..` component, `#`, control character or backslash, and resolves (`realpath`, symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
-| `@cockpit_dir` | `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
+| `@cockpit_transcript` | `transcript_path` | it is an absolute UTF-8 path with no `..` component, `#`, control character or backslash, and resolves (symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
+| `@cockpit_dir` | `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute UTF-8 path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
 | `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`: the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
@@ -720,9 +720,9 @@ one, so the new folder never sits beside the old id. A new `session_id` also run
 `@cockpit_layout_bump`, the event bump the `window-linked` and `after-split-window` hooks run,
 so the new session is in a layout save a second later (docs/tui.md "Layout saves"); a prompt or
 a cd in the same session runs none. The bump is in cockpit-tui's hook, the one place that
-decides an id is new, and is its last write. It comes after `@cockpit_resume_dir`, so the save keeps that folder
-even when the hook stalls past that second. `review-gate`'s save at `Stop` (below) runs the
-bump too. A missing or refused field leaves the option as it was. A session whose id was saved
+decides an id is new, and is its last write. It comes after `@cockpit_resume_dir`, so the save keeps
+that folder even when the hook stalls past that second. `review-gate`'s save at `Stop` (below) runs
+the bump too. A missing or refused field leaves the option as it was. A session whose id was saved
 before `@cockpit_resume_dir` existed, or whose id `review-gate` saved first (its
 `hook session-id` drops the option and writes none), has no `@cockpit_resume_dir`: `o` then
 refuses it with a note. The reader
