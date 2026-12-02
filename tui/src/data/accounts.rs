@@ -622,13 +622,49 @@ mod tests {
 
     #[test]
     fn a_reading_is_read_whole_and_a_failed_read_says_why() {
+        use std::os::unix::fs::PermissionsExt;
         let h = home("reading");
         std::fs::create_dir_all(h.0.join(DIR).join("dir")).unwrap();
+        // 0700, as the hook makes it, so the folder rule takes it (#1921)
+        std::fs::set_permissions(h.0.join(DIR), std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::write(h.0.join(DIR).join("p1"), "1_2_3_-_-\n").unwrap();
         assert_eq!(reading(&h.0, "p1"), Ok(Some("1_2_3_-_-".to_string())));
         assert_eq!(reading(&h.0, "p2"), Ok(None), "no file");
         let e = reading(&h.0, "dir").unwrap_err();
         assert!(e.contains("accounts/dir: "), "{e}");
+    }
+
+    /// #1921: an `accounts/` folder the store refuses gives the store's refusal for every account:
+    /// one open to others here. Made 0700, the same file is read.
+    #[test]
+    fn a_reading_in_a_folder_open_to_others_is_the_stores_refusal() {
+        use std::os::unix::fs::PermissionsExt;
+        let h = home("reading-wide");
+        let dir = h.0.join(DIR);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("p1"), "1_2_3_-_-\n").unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let why = crate::store::present_dir(&dir, crate::store::euid()).unwrap_err();
+        assert!(why.contains("is not a private folder"), "{why}");
+        assert_eq!(reading(&h.0, "p1"), Err(why));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(reading(&h.0, "p1"), Ok(Some("1_2_3_-_-".to_string())), "the same file, private");
+    }
+
+    /// #1921: an `accounts/` that is a link gives the store's refusal, though the folder it names
+    /// holds the reading.
+    #[test]
+    fn a_reading_through_a_linked_folder_is_the_stores_refusal() {
+        use std::os::unix::fs::PermissionsExt;
+        let h = home("reading-link");
+        let real = h.0.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::write(real.join("p1"), "1_2_3_-_-\n").unwrap();
+        std::os::unix::fs::symlink(&real, h.0.join(DIR)).unwrap();
+        let why = crate::store::present_dir(&h.0.join(DIR), crate::store::euid()).unwrap_err();
+        assert!(why.contains("is not a private folder"), "{why}");
+        assert_eq!(reading(&h.0, "p1"), Err(why));
     }
 
     #[test]

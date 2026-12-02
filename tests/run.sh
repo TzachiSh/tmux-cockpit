@@ -21664,7 +21664,8 @@ if need_tmux "prefix y accounts menu"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
 mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/empty" \
-    "$akd/one/.claude" "$akd/state/tmux-cockpit/accounts"
+    "$akd/one/.claude"
+(umask 077; mkdir -p "$akd/state/tmux-cockpit/accounts")
 : > "$akh/.claude-2/.credentials.json"; : > "$akh/.claude-3/.credentials.json"
 printf '%s\n' '#!/bin/sh' \
     '[ "$*" != "auth status" ] || { echo "{\"authMethod\":\"none\"}"; exit 1; }' \
