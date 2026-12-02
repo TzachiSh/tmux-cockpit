@@ -42,7 +42,10 @@ if [ -n "${TITLE_PANE+x}" ]; then
     # shellcheck source=lib/fmt.sh
     . "${d%/*}/lib/fmt.sh" 2>/dev/null || exit 0
     t=$(folder_title "$(pane_workdir "$TITLE_PANE")")
-    tmux set-option -p -t "$TITLE_PANE" @cockpit_branch_title "$t" >/dev/null 2>&1
+    # A name that ends in ; keeps it through cockpit_key_arg: tmux reads an argument that ends
+    # in ; as the end of its command (#1908).
+    tmux set-option -p -t "$TITLE_PANE" @cockpit_branch_title "$(cockpit_key_arg "$t")" \
+        >/dev/null 2>&1
     exit 0
 fi
 
