@@ -426,9 +426,10 @@ else
     # shellcheck source=lib/workdir.sh
     . "${d%/*}/lib/workdir.sh" || exit 1
     dir=$(pane_workdir "$pane")
-    # popup titles: the folder used, its last part. -T is a format, so each title goes through
-    # fesc whole: a trailing ; is escaped only at the end of an argument (#1795).
-    dirlast=${dir##*/}; dirlast=${dirlast:-/}
+    # popup titles: the folder used, its last part, cleaned by plain_name as the browser's border
+    # is (#1887). A name it empties shows empty: only the root is /. -T is a format, so each title
+    # goes through fesc whole: a trailing ; is escaped only at the end of an argument (#1795).
+    dirlast=${dir##*/}; dirlast=$(plain_name "${dirlast:-/}")
     win=$(tmux display-message -p -t "$pane" '#{window_id}')
     if [ "$FOLDER" -eq 1 ] || [ "$BROWSE" -eq 1 ]; then
         [ -n "$dir" ] || { note "cockpit: the pane has no folder"; exit 1; }
