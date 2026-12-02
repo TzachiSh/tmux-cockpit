@@ -20,9 +20,9 @@ use super::capture::{self, Ran};
 use super::redact::redact_clean;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
-use std::fs::{DirBuilder, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -309,9 +309,9 @@ pub fn mark_seen(store: &Path, key: &str, head: &str, at: u64) -> std::io::Resul
     if !is_sha(head) {
         return Err(bad("head must be a full lowercase sha"));
     }
-    DirBuilder::new().recursive(true).mode(0o700).create(store)?;
-    // the mode above holds only for a folder made here; one found is tightened
-    std::fs::set_permissions(store, std::fs::Permissions::from_mode(0o700))?;
+    // a folder found is taken only when it is private, and never tightened (#1712)
+    let fix = "chmod 700 it if it is your own folder, else remove it";
+    crate::store::own_leaf(store, crate::store::euid()).map_err(|why| std::io::Error::other(format!("{why}: {fix}")))?;
     // Threads of one process share the pid, so the counter keeps their temp names apart.
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);
