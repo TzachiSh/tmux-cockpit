@@ -328,9 +328,10 @@ browse_act() {
 # #574), as the flags that start it that way again, in STATE. A filter that
 # plain_name would change (a control, bidi or separator character, #1916) or one
 # over 200 characters is dropped: the binary never prints one, so it is not the
-# browser's. 1 when the line is not a state line. The locale is for the count:
-# characters, not bytes, as the binary's FILTER_MAX, whatever the caller's
-# locale. With none to be had, a non-ASCII filter counts long and is dropped.
+# browser's. One that is not UTF-8 is the binary's to refuse, which reopens the
+# folder fresh (browse_folder). 1 when the line is not a state line. The locale
+# is for the count: characters, not bytes, as the binary's FILTER_MAX, whatever
+# the caller's locale. With none to be had, a non-ASCII filter counts in bytes.
 browse_state() {
     local re='^state ([01]) ([01]) (.*)$' f u
     for u in C.UTF-8 en_US.UTF-8; do
