@@ -1440,3 +1440,18 @@ fn subs_takes_reconcile_alone() {
     let call = |a: &[&str]| cockpit_tui::data::subagents::main(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
     assert_eq!([call(&[]), call(&["reconcile", "x"]), call(&["list"])], [2, 2, 2]);
 }
+
+/// #407, #1946: the log is append-only, so its last bail is the newest and decides: a bail, a set,
+/// then a newer bail has bailed.
+#[test]
+fn reconcile_takes_each_logs_newest_bail() {
+    let (_f, subs) = private_subs("rec-newest");
+    std::fs::write(subs.join("s1.log"), "3\tbail\tnested\n5\tbail\tbound\n").unwrap();
+    std::fs::write(subs.join("s1.live"), "4\ta1\n").unwrap();
+    let want = Reconcile {
+        sessions: 1,
+        bailed: 1,
+        why: "bound".into(),
+    };
+    assert_eq!(reconcile(&subs), Ok(want));
+}

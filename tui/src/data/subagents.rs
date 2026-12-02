@@ -378,12 +378,13 @@ pub fn reconcile(subs: &Path) -> Result<Reconcile, String> {
             continue;
         };
         r.sessions += 1;
+        // the log is append-only: the last bail row is the newest
         let lines = lines_of(&subs.join(n), LOG_MAX);
-        let bail = lines.iter().filter_map(|l| match Row::parse(l) {
+        let bail = lines.iter().rev().find_map(|l| match Row::parse(l) {
             Some((t, Row::Bail(why))) => Some((t, why)),
             _ => None,
         });
-        let Some((t, why)) = bail.last() else { continue };
+        let Some((t, why)) = bail else { continue };
         let set = fold_live(&lines_of(&subs.join(format!("{sid}.live")), LIVE_MAX)).live;
         if t > set.map_or(0, |l| l.t) {
             r.bailed += 1;
