@@ -13,8 +13,8 @@ An account is a `CLAUDE_CONFIG_DIR`, the way Claude Code keeps several logins ap
 (https://code.claude.com/docs/en/authentication). The usage figures come from the
 `rate_limits` field Claude Code passes to the status line
 (https://code.claude.com/docs/en/statusline). The cockpit holds directory paths and account
-names only. It never reads, copies or logs a token, and never calls Anthropic's usage
-endpoint.
+names, and draws each login's email on the accounts picker, never logging it. It never reads,
+copies or logs a token, and never calls Anthropic's usage endpoint.
 
 The owner's setup, three personal accounts and one work account. The accounts are the config
 folders `~/.claude`, `~/.claude-2`, `~/.claude-3` and `~/.claude-work`, named `main`, `2`, `3`
@@ -50,6 +50,12 @@ caller's environment removed, so the answer is the folder's own. A folder that i
 removed only when the Add account that made it says so, by the folder's device and inode as it made
 it. The cockpit still never opens a `.credentials.json`; to list the accounts it checks only that
 the file is there.
+
+The accounts picker (prefix y) names each account's login by its email, the one more value of a
+global config the cockpit reads (owner, 2026-12-02): `oauthAccount.emailAddress`, in
+`~/.claude.json` for `main` and in `<dir>/.claude.json` for any other account. Only that key is
+parsed, as the trust copy parses only its own, and every other value of the file stays raw. The
+email is drawn on screen, and nothing logs it.
 
 ## The five PRs
 
