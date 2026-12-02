@@ -110,11 +110,14 @@ impl View {
         );
         pick.filter = false;
         pick.list_pct = 50;
+        // The short form of the advice the doctor and tm give, scripts/lib/resurrect.sh's
+        // RESURRECT_FIX: drop both plugins from tmux.conf (#1691). The header is one row, and
+        // each line fits it whole at 80 columns.
         let warn = a.resurrect.as_deref().map(|r| {
-            let w = g.warn;
+            let (w, d) = (g.warn, g.dot);
             match r {
-                "continuum" => format!("{w} @continuum-restore is on: continuum restores first {} set it off", g.dot),
-                _ => format!("{w} tmux-resurrect is loaded: restore with it or with this, not both"),
+                "continuum" => format!("{w} continuum restores first {d} drop it and tmux-resurrect from tmux.conf"),
+                _ => format!("{w} tmux-resurrect is loaded {d} drop it and tmux-continuum from tmux.conf"),
             }
         });
         Self {

@@ -4780,9 +4780,11 @@ the board's `L` in the board's own popup.
   end the layout thread with a save still queued, or half written.
 - **The warning.** `--resurrect continuum` or `--resurrect resurrect`, what
   `scripts/lib/resurrect.sh`'s `resurrect_state` found, puts a line under the prompt:
-  `@continuum-restore is on: continuum restores first · set it off`, or `tmux-resurrect is
-  loaded: restore with it or with this, not both`. The rule stays in the script; the launcher
-  passes its answer.
+  `continuum restores first · drop it and tmux-resurrect from tmux.conf`, or
+  `tmux-resurrect is loaded · drop it and tmux-continuum from tmux.conf`. That is the short
+  form of the advice the doctor and `tm -r` give in full, the script's `RESURRECT_FIX`: the
+  header is one row, and each line fits it whole at 80 columns. The rule stays in the script;
+  the launcher passes its answer.
 - **Exit codes.** 0 with the action written, 1 cancelled, 2 a bad argument, no terminal or
   saves that cannot be listed, 3 an action that could not be written.
 
