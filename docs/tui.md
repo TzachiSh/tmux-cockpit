@@ -1459,8 +1459,9 @@ does its job, except `esc`, which only dismisses it; the note ends with
 ```
 
 The note file is read like the panel's state file: no symlink, a regular file
-of at most 4 KiB, one `\n`-terminated line, control characters dropped. A note
-that fails those rules is logged and not shown.
+of at most 4 KiB, one `\n`-terminated line, cleaned by `pick::clean` (a tab is a
+space, and control, bidi, line separator and paragraph separator characters are
+dropped, #1887). A note that fails those rules is logged and not shown.
 
 The selection is also kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next

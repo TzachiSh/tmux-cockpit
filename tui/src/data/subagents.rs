@@ -207,10 +207,11 @@ pub fn state_dir(xdg: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
 }
 
 /// A description as the hook writes it ([`crate::hook::subs::desc`]), the JSON string's body
-/// with its escapes, decoded and with control characters dropped as `text` drops them.
+/// with its escapes, decoded and cleaned by [`crate::pick::clean`] as `text` cleans the meta's:
+/// the reader matches the two.
 fn unjson(body: &str) -> Option<String> {
     let s: String = serde_json::from_str(&format!("\"{body}\"")).ok()?;
-    Some(s.chars().filter(|c| !c.is_control()).collect())
+    Some(crate::pick::clean(&s))
 }
 
 /// The log's lines folded, each read by [`Row::parse`]:
@@ -340,9 +341,10 @@ fn agent_id(name: &str) -> Option<&str> {
     plain(id).then_some(id)
 }
 
-/// A string field, control characters dropped; empty when absent or not a string.
+/// A string field, cleaned by [`crate::pick::clean`]: a model writes the type and the
+/// description, and the board draws them. Empty when absent or not a string.
 fn text(v: &Value) -> String {
-    v.as_str().unwrap_or_default().chars().filter(|c| !c.is_control()).collect()
+    crate::pick::clean(v.as_str().unwrap_or_default())
 }
 
 fn read_meta(p: &Path, len: u64) -> Option<Meta> {

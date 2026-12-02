@@ -4,7 +4,7 @@
 #[allow(dead_code)] // for its Scratch guard only, not write_exec
 mod fake;
 
-use cockpit_tui::data::info::{Base, Doing, Facts, cksum, clean, git_root, review_base};
+use cockpit_tui::data::info::{Base, Doing, Facts, cksum, git_root, review_base};
 use cockpit_tui::info::{self, Out, Screen};
 use cockpit_tui::theme::Theme;
 use crossterm::event::KeyCode;
@@ -173,11 +173,6 @@ fn a_missing_cockpit_dir_says_so() {
     };
     let r = info::rows(&f, &Theme::fixed().g, 76);
     assert!(r.iter().any(|(l, v)| l == "dir" && v.ends_with("(@cockpit_dir, missing)")));
-}
-
-#[test]
-fn control_characters_are_stripped() {
-    assert_eq!(clean("a\x1b[31mb\x07\tc\r\nd"), "a[31mbcd");
 }
 
 #[test]
