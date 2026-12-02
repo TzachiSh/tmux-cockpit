@@ -3503,9 +3503,9 @@ is "#1908: a title that ends in ; is kept whole, and two Stops write it once" \
    "Fix the parser;|1" "$rgt_t|$(grep -c '^T$' "$RGT/sets")"
 rg_run "$RGPAY"
 unset RGT rgt_t
-# #315: the Stop's session id goes through agent-state session's checks (#308), shared in
-# lib/hook.sh: a UUID only, a new id drops the old transcript, and the ids come from the
-# payload's first 4 KB.
+# #315: the Stop's session id goes through agent-state session's checks (#308), now cockpit-tui's
+# hook session-id (#1624): a UUID only, a new id drops the old transcript, and the ids come from
+# the payload's first 4 KB.
 RGIU1=11111111-2222-4333-8444-555555555555 RGIU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 RGIF=$(mktmpf); RGIPAD=$(printf '%10240s' '' | tr ' ' x)
 RGILOOP="$RGSTATE/tmux-cockpit/review/loop-$(gate_key "$RG" "$RGAP")"
