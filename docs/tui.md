@@ -2790,11 +2790,11 @@ note.
   hook's exit 2 as a block (https://code.claude.com/docs/en/hooks). Nothing goes to stdout but
   `--abi`'s number. Another N, or a verb the binary does not have, exits 3.
 - The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
-  `TUI_STALE_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
-  ABI. A binary on a higher ABI, built from a newer tree, gets the same hint although it is not
-  older. `make tui` from this tree fixes each case.
+  `TUI_ABI_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
+  ABI. It names `make tui` alone (#1949). Unpinned, tui-fetch keeps a binary that meets
+  `TUI_MIN`, whatever ABI it answers, so the fix is a build from this tree.
 - `install.sh --check` asks the same through `hook_abi_ok`, and fails its cockpit-tui row on
-  such a binary, with `make tui` as the fix (#1944).
+  such a binary, with `TUI_ABI_MSG` as the fix (#1944).
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for the subagent hooks (#1621, for #61)
@@ -2813,8 +2813,9 @@ note.
 - `tui/src/hook/subs.rs` holds the log's format. `data::subagents` reads it through the same
   `Row` and `Set`.
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
-  stdout and stderr and returns 0. Any other exit is shown once on the hook's client, with
-  `TUI_STALE_MSG`.
+  stdout and stderr and returns 0. Any other exit is shown once on the hook's client: exit 3
+  from a binary that meets `TUI_MIN` with `TUI_ABI_MSG`, and the rest with `TUI_STALE_MSG`,
+  exit 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for each account's reading (#1603, for #61)

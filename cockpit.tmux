@@ -444,7 +444,7 @@ tmux bind-key -T cockpit y run-shell -b -E "#{@cockpit_tui_cmd} accounts menu \
 # the load runs on the board on its own, the bumps below (#1899).
 tv=$(tui_check); tui_rc=$?
 case $tui_rc in
-    0) hook_abi_ok || lhint "tmux-cockpit: $TUI_STALE_MSG" ;;
+    0) hook_abi_ok || lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
     1) lhint "tmux-cockpit: cockpit-tui is missing; run $DIR/install.sh" ;;
     2) lhint "tmux-cockpit: cockpit-tui $tv is older than $TUI_MIN; run $DIR/install.sh" ;;
 esac

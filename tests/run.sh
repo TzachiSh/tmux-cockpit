@@ -6759,6 +6759,10 @@ is "a cockpit-tui at TUI_MIN on the scripts' hook ABI is an ok row" "1" \
 dc_abi "$((${dc_va#* } + 1))"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+dc_am=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
+is "and its fix is lib/tui.sh's TUI_ABI_MSG, as the load's hint is (#1949)" "1" \
+   "$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
+unset dc_am
 unset dc_va
 unset -f dc_abi
 # The layout-save row asks the binary (#1691 task 6) only when it is at TUI_MIN (#1899): a
@@ -8074,7 +8078,7 @@ fi
 echo "== cockpit-tui hook --abi is the scripts' HOOK_ABI, and a load names a binary without it (#1620) =="
 # The thin hook entries of epic #1618 will call `cockpit-tui hook --abi <N> <verb>` (step 2,
 # #1621). The two numbers are one rule held twice, so this pins them. A binary that meets the
-# version floor but has no `hook`, or is on another ABI, gets the stale hint at load.
+# version floor but has no `hook`, or is on another ABI, gets the hook ABI hint at load (#1949).
 HA=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 case $HA in
     ''|0*|*[!0123456789]*) bad "scripts/lib/tui.sh's HOOK_ABI is a positive whole number" "a number" "[$HA]" ;;
@@ -8083,6 +8087,14 @@ esac
 is "cockpit-tui hook --abi answers scripts/lib/tui.sh's HOOK_ABI" "$HA" "$("$COCKPIT_TUI_BIN" hook --abi)"
 is "hook with another ABI: status 3, nothing on stdout" "3:" \
    "$("$COCKPIT_TUI_BIN" hook --abi "$((HA + 1))" running </dev/null 2>/dev/null; printf '%s:' "$?")"
+# The fix for a binary on another hook ABI names make tui alone: unpinned, tui-fetch keeps a
+# binary that meets TUI_MIN, whatever ABI it answers (#1949).
+hk_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
+case $hk_abi in
+    *tui-fetch*|*install.sh*) bad "TUI_ABI_MSG names make tui alone" "... run make tui" "$hk_abi" ;;
+    *"run make tui") ok "TUI_ABI_MSG names make tui alone" ;;
+    *) bad "TUI_ABI_MSG names make tui alone" "... run make tui" "$hk_abi" ;;
+esac
 if need_tmux "the hook ABI load hint"; then :
 elif ! ( . "$DIR/scripts/lib/vnum.sh"
          v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
@@ -8101,12 +8113,11 @@ hk_load() {                   # <cockpit-tui>: the plugin loaded with it on a fr
         "$TMUX_REAL" -L "$HK" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 }
 hk_hint() { "$TMUX_REAL" -L "$HK" show -gqv @cockpit_load_hint; }
-hk_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
 hk_load "$HKD/nohook"
-is "a load with a 9.9.9 binary that has no hook shows the stale hint" "tmux-cockpit: $hk_stale" \
+is "a load with a 9.9.9 binary that has no hook shows the hook ABI hint" "tmux-cockpit: $hk_abi" \
    "$(hk_hint)"
 hk_load "$HKD/other"
-is "a load with a binary on another hook ABI shows the stale hint" "tmux-cockpit: $hk_stale" \
+is "a load with a binary on another hook ABI shows the hook ABI hint" "tmux-cockpit: $hk_abi" \
    "$(hk_hint)"
 hk_load "$HKD/abi"
 loaded_on "$HK" "a load with a binary on the scripts' hook ABI shows none" &&
@@ -8116,9 +8127,9 @@ loaded_on "$HK" "and neither does one with the binary built from this tree" &&
     is "and neither does one with the binary built from this tree" "" "$(hk_hint)"
 "$TMUX_REAL" -L "$HK" kill-server >/dev/null 2>&1
 unset -f hk_load hk_hint
-unset HK HKD hk_stale
+unset HK HKD
 fi
-unset HA
+unset HA hk_abi
 
 echo "== a load hint at a server's first start reaches the first client once (#1216) =="
 # The cockpit-tui hints went through display-message alone. At a server's first start the
@@ -30545,9 +30556,29 @@ for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' 
     is "a binary that ${hr_r#*:}: exit 0, no stdout, one error shown" "0 0 1 exited ${hr_r%%:*}" \
         "$(hr "$HRD/fake/${hr_c%%:*}" "$HRD/pay") $(grep -o 'exited [0-9]*' "$HRD/tmux.log")"
 done
-hr "$HRD/fake/three" "$HRD/pay" >/dev/null
-is "the error names the verb, its exit and the fix, in one display-message" \
+# Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
+# unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.2 do on
+# ABI 4, keeps the stale fix, since tui-fetch replaces it (#1949).
+hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
+    "$hr_min" > "$HRD/fake/threemin"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 0.0.1"; exit 0; }\nexit 3\n' \
+    > "$HRD/fake/threeold"
+chmod +x "$HRD/fake/threemin" "$HRD/fake/threeold"
+hr "$HRD/fake/threemin" "$HRD/pay" >/dev/null
+is "a board at TUI_MIN that exits 3: the error names the verb, its exit and the hook ABI fix" \
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 3; $(
+        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")" "$(cat "$HRD/tmux.log")"
+hr "$HRD/fake/threeold" "$HRD/pay" >/dev/null
+is "one below TUI_MIN that exits 3 keeps the stale fix, which names tui-fetch" \
+    "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 3; $(
+        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
+unset hr_min
+# Any other exit keeps the stale fix: a board below TUI_MIN, as the 0.5.0 one is, tui-fetch
+# replaces (#1949).
+hr "$HRD/fake/old" "$HRD/pay" >/dev/null
+is "the 0.5.0 board's exit 2 gets the stale fix" \
+    "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 2; $(
         . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
 : > "$HRD/none.in"; head -c 10485760 /dev/zero | tr '\0' x > "$HRD/big.in"
 printf '\377\376{"session_id":"s2","agent_id":"a1"}\n' > "$HRD/bytes.in"
