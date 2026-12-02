@@ -38,9 +38,9 @@ wide, and a padded `≡` and session name on a pane wide enough for them. Taps
 act on release; see [status-bar.md](status-bar.md#what-is-where).
 
 `prefix + e` hides the status line and the pane borders for this session and
-every window in it, and puts them back: a phone shows about 58 rows and the
-chrome is two of them. `@cockpit_fullscreen_key` rebinds it, `off` keeps stock
-tmux.
+every window in it, says which key brings them back, and puts them back: a phone
+shows about 58 rows and the chrome is two of them. `@cockpit_fullscreen_key`
+rebinds it, `off` keeps stock tmux.
 
 Never combine the override with `status-position top`. Either one stops the
 ghosting on its own; together they drop a visible glyph from the bottom pane
