@@ -5,7 +5,7 @@
 //!
 //! `--calibrate FILE.jsonl` runs it on owner-labelled replies and prints TPR,
 //! TNR and Cohen's kappa against the owner's verdicts.
-use super::{claude_command, fnv, unwrap_json, wilson};
+use super::{claude_command, fnv, spent, unwrap_json, wilson};
 use cockpit_tui::panel::envelope::{Closer, Role, Turn, shift_closers};
 use std::ffi::OsString;
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
@@ -446,7 +446,7 @@ pub fn yes_no(out: &str) -> (Result<bool, String>, Option<f64>) {
     let Some(Some(v)) = super::result_event(out) else {
         return (Err(super::NOT_CLAUDE_JSON.into()), None);
     };
-    let usd = super::usage_of(&v).cost_usd;
+    let usd = spent(&v).cost_usd;
     if v["subtype"] == "error_max_structured_output_retries" {
         return (Err("no answer that fits the schema after its retries".into()), usd);
     }

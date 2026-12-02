@@ -266,6 +266,9 @@ fn noted(id: &str, note: &str) -> String {
     good(id).replacen("{", &format!(r#"{{"note": "{note}", "#), 1)
 }
 
+/// Why a rules file with such a character is off.
+const UNSAFE: &str = "the rules file holds a control, bidi, line separator or paragraph separator character";
+
 #[test]
 fn a_bidi_override_in_a_note_is_refused_and_never_printed() {
     let h = Home::new("bidi");
@@ -277,18 +280,19 @@ fn a_bidi_override_in_a_note_is_refused_and_never_printed() {
     h.write(&h.copy(), &fs::read_to_string(h.rules()).unwrap(), 0o600);
     let (code, out) = h.check();
     assert_eq!(code, 1, "{out:?}");
-    assert!(out.contains("the rules file holds a control or bidi character"), "{out:?}");
+    assert!(out.contains(UNSAFE), "{out:?}");
     assert!(!out.contains('\u{202e}'), "{out:?}");
 }
 
 #[test]
-fn a_raw_c1_or_del_is_refused() {
-    for (name, c) in [("c1", '\u{85}'), ("del", '\u{7f}')] {
+fn a_raw_c1_del_or_separator_is_refused() {
+    for (name, c) in [("c1", '\u{85}'), ("del", '\u{7f}'), ("ls", '\u{2028}'), ("ps", '\u{2029}')] {
         let h = Home::new(name);
         h.accepted(&file(&[noted("a", &format!("odd {c} note"))]));
         let (code, out) = h.check();
         assert_eq!(code, 1, "{name}: {out:?}");
-        assert!(out.contains("the rules file holds a control or bidi character"), "{name}: {out:?}");
+        assert!(out.contains(UNSAFE), "{name}: {out:?}");
+        assert!(!out.contains(c), "{name}: {out:?}");
         assert!(!out.contains(" on shadow"), "{name}: {out:?}");
     }
 }

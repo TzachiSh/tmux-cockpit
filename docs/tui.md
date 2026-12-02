@@ -347,8 +347,10 @@ over the runs (3 by default: one run is not enough to judge a change). It also
 prints asking as FPR (asked on a write case) and FNR (no question on an ask
 case), with either cases in neither; `pass^k`, the share of cases that passed
 all k runs, with its Wilson 95% interval, since cases and not runs are the
-independent trials; and the cost of the calls, from `claude -p --output-format
-json`. `--compare A.jsonl B.jsonl` reads two `--out` files and makes no calls:
+independent trials; and the cost of the calls, from each call's result event:
+a reading call's through the panel's own reader (`stream::Events`, #1881), a text
+call's from `claude -p --output-format json`, both counted by `stream::spent`.
+`--compare A.jsonl B.jsonl` reads two `--out` files and makes no calls:
 per case each side's pass count, the cases whose pass rate moved, `pass^k` for
 both sides over the cases both graded in full, and each side's own (unpaired)
 `pass^k` and cost. Every key and section a case takes is in **The case format**
@@ -717,8 +719,8 @@ with earlier rounds it also reads those rounds, after the request, in the
 panel's own shape: a `<conversation>` section with one `<turn role="assistant">`
 or `<turn role="user">` a turn (#628). A first round has no such section, so its
 prompt is the one it was before. For an exploring call it also reads what the
-panel read, in a `<panel_reads>` section: `parse::tool_calls` over the call's
-json events, one line a call the panel was not refused (`Read /r/a.rs`,
+panel read, in a `<panel_reads>` section: `Events::tool_calls` over the call's
+stream-json events, one line a call the panel was not refused (`Read /r/a.rs`,
 `Grep fn main /r`), each once, at most 40 lines of at most 200 chars and then a
 count of the rest. Each line has its control chars made spaces and its `</`
 escaped (`envelope::esc`), and so is a closer with blanks before the `/`, such
@@ -1590,8 +1592,8 @@ is.
   too: where the cleaning drops characters right after the marker the first
   pass left, the key characters behind them go too. Text right after a
   marker, with nothing dropped between, stays. A key that direction controls
-  both join to the word before it and split inside is missed. A file name with
-  a control or bidi character is refused.
+  both join to the word before it and split inside is missed. A file path with
+  a control, bidi, line separator or paragraph separator character is refused.
 - **The call.** `request::Profile::read_only(repo, research = true)`: Read,
   Grep, Glob, WebSearch, WebFetch and skills, with no hooks and the secret
   paths denied, and no read outside the repo (see the rule on actions above).
@@ -1674,7 +1676,7 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   `Profile::read_only(<folder>, false, <budget>, <timeout>)`. That is Read, Grep
   and Glob only, the folder by `--add-dir` and the cwd the cache dir, reads
   stopped at the folder (`dontAsk`, #465), no hooks, `--strict-mcp-config`,
-  and json output. Fix never reads.
+  and stream-json output (**The events**, below). Fix never reads.
 - **Explain needs no toggle (#1647); the effort sets its reading (#1666).**
   `app::explain_caps` maps the panel's effort (`COCKPIT_PANEL_EFFORT`) to its
   caps: `low` reads nothing and sends the plain prompt; `medium` reads under a
@@ -1730,10 +1732,10 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   an agent name (`capture::is_local`, #433's rule). It is also refused when tmux
   gives no folder, and for a folder `request::read_dir_ok` refuses, run on
   that repo root, with its words: `/`, the home folder or one above it, or a
-  path that is empty, not UTF-8, or holds a control, bidi or glob character
-  anywhere in it, a parent folder's name included. A path that holds what
-  looks like a secret is refused first, its note naming it redacted (#966),
-  and the write then reads the screen alone. A shell in `~`, or in a
+  path that is empty, not UTF-8, or holds a control, bidi, line separator,
+  paragraph separator or glob character anywhere in it, a parent folder's name
+  included. A path that holds what looks like a secret is refused first, its
+  note naming it redacted (#966), and the write then reads the screen alone. A shell in `~`, or in a
   folder of a home that is itself a repo, cannot explore: `cd` into a project
   of its own first. The rule reads the command captured when the panel opened:
   `profile_for` checks it again at each call, so a toggle restored from a hidden
@@ -1772,15 +1774,26 @@ folder, then writing`, and tablet mode has an `[ explore ]` button.
   true for a local Explain: reading runs no command and changes nothing.
 - **The files read.** An exploring write's or a local Explain's answer opens its
   view with a note, `read 2 files: src/a.rs, lib/b.rs`, paths under the folder
-  shown relative to it and with every control and bidi character dropped
-  (`pick::clean`), three named and the rest counted; `read no files` when it
-  read none. The
-  count is `parse::files_read` over `Request::raw()`, the call's json events, so
+  shown relative to it and with every control, bidi, line separator and
+  paragraph separator character dropped (`pick::clean`), three named and the
+  rest counted; `read no files` when it read none. The
+  count is `Events::files_read` over `Request::events()`, the call's events, so
   a refused read is left out and a budget stop still says what it read; a failed
   call that read nothing adds nothing to its error. claude's API error, marked
   `is_error` under a `success` subtype, is an error in claude's words. After a
   warning on that view (a reply cut off) the note is added to it, never in its
   place. A text call has no events and gets no note.
+- **The events** (#1881). A reading call runs with `--output-format stream-json
+  --verbose`, so claude prints one json event a line as the call goes, and
+  `stream::Events` reads them as the bytes arrive: it decodes a line only once
+  its newline is in, as a read can end inside an event or a UTF-8 character, and
+  reads a last line with no newline when stdout closes. It keeps the tool calls,
+  the refused ones and the last `result` event, and skips every other event and
+  any line that is not json. The answer and its error come from the `result`
+  alone: a budget stop is `Fail::Budget`, an error result fails in claude's
+  words, and output with no result event fails with stderr's first line, else
+  `no answer`, so a stand-in claude that prints plain text fails. A timed-out
+  call keeps no events.
 - **Accepted risks** (#416):
   - Reads stop at the folder (`dontAsk`, #465), with the deny list as a second
     wall. #465's limit, a user `settings.json` whose broad `Read` allow or
@@ -2383,9 +2396,9 @@ strict: one body line, the pane must be the one opened on, at most 24 h old
 and not more than a minute in the future, every key present and none unknown,
 every cursor on a character boundary of its text, the model and the type
 known, steps 1 to 64 with the selection among them, a Question or Answer
-only with the run it is drawn from, and an Ask's file path with no control or
-bidi character, as `ask::load_in` requires (#936). Any failure opens a fresh
-panel with the reason in a warn note.
+only with the run it is drawn from, and an Ask's file path with no control, bidi,
+line separator or paragraph separator character, as `ask::load_in` requires
+(#936). Any failure opens a fresh panel with the reason in a warn note.
 
 ### Contract changes for tablet mode (for #61)
 
@@ -3489,7 +3502,8 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
   so a user's `defaultMode` cannot approve the rest. No Read, Grep or Glob allow
   rule is passed (a bare Grep or Glob one approved outside reads). One check,
   `request::read_dir_ok`, refuses a read dir that is `/`, home or above it, or
-  whose path is empty, not UTF-8, or holds a control, bidi or glob character.
+  whose path is empty, not UTF-8, or holds a control, bidi, line separator,
+  paragraph separator or glob character.
   Before those, it refuses a path that `request::secret_dir` names: one that
   `redact::redact_clean`, the envelope's own call, would hide any of (#966).
   The system prompt and `--add-dir` carry the path whole, and a redacted one
@@ -3509,8 +3523,8 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
   too: it is the global config of a claude run with `CLAUDE_CONFIG_DIR=~/.claude`,
   which the panel's own environment need not share. A `*` in a rule never crosses
   a `/`, so the rest of `~/.claude` stays readable. A set value that no rule can
-  name exactly (relative, not UTF-8, or holding a control, bidi or glob
-  character or a `)`) refuses a read-only call
+  name exactly (relative, not UTF-8, or holding a control, bidi, line separator,
+  paragraph separator or glob character or a `)`) refuses a read-only call
   before claude starts, in a line that names the variable. Claude Code 2.1.331
   kept the rule whole for a dir holding one comma, `(`, `)`, space, tab, newline
   or U+3000, and split it, so it denied nothing, where a comma or a space came
@@ -3744,8 +3758,9 @@ or `ask <a> <b>` (#365), goes to stdout.
 - **What it refuses.** A file over 1 MB (a `- a` list of that size peaks at
   about 105 MB resident, measured), one with a NUL byte, invalid UTF-8, or anything but
   a regular file (opened non-blocking, so a FIFO never hangs it) is a note in
-  the frame. `e` still opens it in the editor. Control and bidi characters are
-  dropped from everything drawn, the title included, as `pick` drops them.
+  the frame. `e` still opens it in the editor. Control and bidi characters, and
+  U+2028 and U+2029, are dropped from everything drawn, the title included, as
+  `pick` drops them.
 - **NO_COLOR and ascii.** Without colour, inline code keeps its backticks and
   the other kinds lean on bold, italics, underline and the marks. The ascii
   tier draws `-` `*` `+` bullets, `[x]`, `|` bars and `-+-` table rules.
@@ -3815,9 +3830,12 @@ prompt basket of the pane the file came from, and the viewer stays: its note
 says `added src/x.rs:40-72 (3 in the basket)`, or that the ref was there
 already. `y` sends the reference itself (`src/x.rs:40-72`, from the pane's
 folder) to the clipboard by OSC 52, which tmux passes on only under
-`set-clipboard on`, so the note says so. `tmux-open-path` names the pane as
-`COCKPIT_BASKET_PANE=<pane>` on the viewer's command alone; without it `a` is a
-note and `a add` is not on the footer.
+`set-clipboard on`, so the note says so. A file whose whole path, folders
+included, holds a control, bidi, line separator or paragraph separator
+character, or is not UTF-8, is not copied, as the text would name another file
+or none, and the note says why. `?` refuses the same paths. `tmux-open-path`
+names the pane as `COCKPIT_BASKET_PANE=<pane>` on the viewer's command alone;
+without it `a` is a note and `a add` is not on the footer.
 
 The basket is the pane option `@cockpit_basket`, so it goes with the pane: one
 `refs::render` line per ref, each an absolute path that `refs::parse` reads
@@ -4787,9 +4805,11 @@ the board's `L` in the board's own popup.
   end the layout thread with a save still queued, or half written.
 - **The warning.** `--resurrect continuum` or `--resurrect resurrect`, what
   `scripts/lib/resurrect.sh`'s `resurrect_state` found, puts a line under the prompt:
-  `@continuum-restore is on: continuum restores first · set it off`, or `tmux-resurrect is
-  loaded: restore with it or with this, not both`. The rule stays in the script; the launcher
-  passes its answer.
+  `continuum restores first · drop it and tmux-resurrect from tmux.conf`, or
+  `tmux-resurrect is loaded · drop it and tmux-continuum from tmux.conf`. That is the short
+  form of the advice the doctor and `tm -r` give in full, the script's `RESURRECT_FIX`: the
+  header is one row, and each line fits it whole at 80 columns. The rule stays in the script;
+  the launcher passes its answer.
 - **Exit codes.** 0 with the action written, 1 cancelled, 2 a bad argument, no terminal or
   saves that cannot be listed, 3 an action that could not be written.
 

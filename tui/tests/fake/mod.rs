@@ -13,8 +13,9 @@
 //! answers a lookup with ([`rig_path`], #972), the rigs' private tmux servers
 //! ([`Server`], #1066), the waits for a pane's start-up ([`held_pane`],
 //! [`named_pane`] and [`settle`], #1056, #1184), the environment lock every check
-//! reads under ([`env_lock`], #1110), and the canary a row holds set under it
-//! beside a child's start ([`beside_a_held_canary`], #1142).
+//! reads under ([`env_lock`], #1110), the canary a row holds set under it
+//! beside a child's start ([`beside_a_held_canary`], #1142), and the stream-json
+//! events a stand-in claude prints for a reading call ([`result_event`], #1881).
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1755,4 +1756,26 @@ fn pad_row(head: &[&str], n: usize, what: &str) -> String {
     let mut f = head.to_vec();
     f.resize(n, "");
     f.join("\u{1f}")
+}
+
+/// claude's assistant event for one tool call `name` with `input`, one stream-json line
+/// (#1881): what a stand-in prints for a reading call that uses a tool.
+#[allow(dead_code)]
+pub fn tool_use(id: &str, name: &str, input: serde_json::Value) -> String {
+    let call = serde_json::json!({"type": "tool_use", "id": id, "name": name, "input": input});
+    serde_json::json!({"type": "assistant", "message": {"content": [call]}}).to_string()
+}
+
+/// claude's user event with the result of tool call `id`, refused or not, one line.
+#[allow(dead_code)]
+pub fn tool_result(id: &str, refused: bool) -> String {
+    let r = serde_json::json!({"type": "tool_result", "tool_use_id": id, "is_error": refused});
+    serde_json::json!({"type": "user", "message": {"content": [r]}}).to_string()
+}
+
+/// claude's result event for a call that answered `text`, one line: the line a reading
+/// call's answer comes from, as a text call's comes from its whole stdout.
+#[allow(dead_code)]
+pub fn result_event(text: &str) -> String {
+    serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": text}).to_string()
 }

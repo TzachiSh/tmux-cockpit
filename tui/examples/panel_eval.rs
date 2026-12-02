@@ -78,10 +78,11 @@ use cockpit_tui::panel::changes::{Changes, Collector, Gh, Item, Kind, cited};
 use cockpit_tui::panel::envelope::{Flow, OutType, Role, Turn};
 use cockpit_tui::panel::flow;
 use cockpit_tui::panel::look::Looks;
-use cockpit_tui::panel::parse::{self, Reply, files_read, tool_calls};
+use cockpit_tui::panel::parse::{self, Reply};
 use cockpit_tui::panel::prompts::{self, fnv};
 use cockpit_tui::panel::request::{Call, Effort, Fail, Profile, Request};
 use cockpit_tui::panel::route::route;
+use cockpit_tui::panel::stream::{Events, Spent, spent};
 use cockpit_tui::refs::{Ref, RefError};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::ffi::{OsStr, OsString};
@@ -1403,7 +1404,9 @@ fn opts(args: impl IntoIterator<Item = String>) -> Result<Opts, String> {
 
 /// Set in a call's environment to the real claude: the rig, run as that call,
 /// execs it with `--output-format json --verbose` first, so the panel's own
-/// Request runs the call unchanged and the reply carries its cost and its reads.
+/// Request runs the call unchanged and a text call's reply carries its cost. A
+/// reading call asks for `stream-json` itself, and the panel's reader gives its
+/// cost and its reads ([`Request::events`]).
 const AS_CLAUDE: &str = "PANEL_EVAL_AS_CLAUDE";
 
 /// Set beside [`AS_CLAUDE`] to `1`: the wrapped call is hermetic.
@@ -1414,13 +1417,13 @@ const HERMETIC: &str = "PANEL_EVAL_HERMETIC";
 /// `.claude/CLAUDE.md` (probed with claude 2.1.319, #598).
 const HERMETIC_FLAGS: [&str; 2] = ["--setting-sources", ""];
 
-/// What the rig runs as the call's claude: the real one, json first, then the
-/// call's own argv, with the variables gone so claude's children never see them.
-/// A hermetic call loads no setting source.
+/// What the rig runs as the call's claude: the real one, json first unless the
+/// call names its own format, then the call's own argv, with the variables gone so
+/// claude's children never see them. A hermetic call loads no setting source.
 fn claude_command(real: &OsStr, args: impl IntoIterator<Item = OsString>, hermetic: bool) -> std::process::Command {
     let args: Vec<OsString> = args.into_iter().collect();
     let mut c = std::process::Command::new(real);
-    // a json profile (read_only) asks for it itself: never twice
+    // a reading call (read_only) asks for stream-json itself: never a second format
     if !args.iter().any(|a| a == "--output-format") {
         c.args(["--output-format", "json", "--verbose"]);
     }
@@ -1431,12 +1434,64 @@ fn claude_command(real: &OsStr, args: impl IntoIterator<Item = OsString>, hermet
     c
 }
 
-/// What a finished call printed, for [`unwrap_json`] and `files_read`: a json
-/// call's events (its answer is only their result's text), else its answer.
-fn call_output(answer: Result<String, Fail>, raw: Option<&str>) -> Result<String, String> {
-    match (answer, raw) {
-        (_, Some(events)) => Ok(events.to_string()),
-        (a, None) => a.map_err(|f| f.to_string()),
+/// What a finished call gives its row ([`finished`]).
+#[derive(Debug, Default, PartialEq)]
+struct Finished {
+    reply: String,
+    usage: Spent,
+    /// Why the call failed; `None` when it answered.
+    err: Option<String>,
+    /// The files a reading call read; `None` for a text call.
+    read: Option<Vec<String>>,
+    /// What a reading call read and searched, one line a tool call.
+    calls: Option<Vec<String>>,
+}
+
+/// What a finished call gives its row. A reading call's (`reads`) all comes from the
+/// panel's own reader: its answer, its error in the panel's words, its reads from
+/// `events` ([`Request::events`]), a failed call's too, and what it spent. A text
+/// call's answer is claude's json, which [`claude_command`] asks for, read by
+/// [`unwrap_json`]; it has no tools, so no reads. A failed call's usage is empty
+/// either way.
+fn finished(answer: Result<String, Fail>, events: Option<&Events>, reads: bool) -> Finished {
+    if reads {
+        let (read, calls) = (events.map(Events::files_read), events.map(Events::tool_calls));
+        return match answer {
+            Ok(reply) => Finished {
+                reply,
+                usage: events.map(Events::spent).unwrap_or_default(),
+                err: None,
+                read,
+                calls,
+            },
+            Err(f) => Finished {
+                err: Some(f.to_string()),
+                read,
+                calls,
+                ..Finished::default()
+            },
+        };
+    }
+    match answer {
+        Ok(out) => match unwrap_json(&out) {
+            Ok((reply, usage)) => Finished {
+                reply,
+                usage,
+                ..Finished::default()
+            },
+            Err(e) => Finished {
+                err: Some(e),
+                ..Finished::default()
+            },
+        },
+        // A non-zero exit puts the json's one line in the error; its message is why.
+        Err(f) => {
+            let f = f.to_string();
+            Finished {
+                err: Some(unwrap_json(&f).err().unwrap_or(f)),
+                ..Finished::default()
+            }
+        }
     }
 }
 
@@ -1527,12 +1582,12 @@ struct Ended<'a> {
     class: &'static str,
     /// `None` for a failed call.
     grade: Option<Grade>,
-    usage: Usage,
+    usage: Spent,
     reply: &'a str,
     explore: bool,
     /// The files an exploring call read; `None` for a text call.
     read: Option<Vec<String>>,
-    /// What an exploring call read and searched ([`panel_reads`]).
+    /// What an exploring call read and searched ([`Finished::calls`]).
     calls: Option<Vec<String>>,
     /// Whether the run has `--router-prompt`: its rows carry a `label` (#789).
     router: bool,
@@ -2013,21 +2068,14 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
             let c = &cases[j.case];
             let ms = j.started.elapsed().as_millis();
             let class = fail_class(&answer);
-            let out = call_output(answer, j.req.raw());
             // a text call has no tools: its rows say null, not "read none"
-            let read = out.as_ref().ok().and_then(|o| files_read(o)).filter(|_| j.reads);
-            let calls = panel_reads(out.as_deref().ok(), j.reads);
-            let (raw, usage, err) = match out {
-                Ok(out) => match unwrap_json(&out) {
-                    Ok((raw, u)) => (raw, u, None),
-                    Err(e) => (String::new(), Usage::default(), Some(e)),
-                },
-                // A non-zero exit puts the json's one line in the error; its message is why.
-                Err(f) => {
-                    let why = unwrap_json(&f).err().unwrap_or(f);
-                    (String::new(), Usage::default(), Some(why))
-                }
-            };
+            let Finished {
+                reply: raw,
+                usage,
+                err,
+                read,
+                calls,
+            } = finished(answer, j.req.events(), j.reads);
             let g = err.is_none().then(|| grade(c, &raw));
             let end = Ended {
                 case: c,
@@ -2113,12 +2161,6 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
         drop((staged, cwds));
         std::process::exit(1);
     }
-}
-
-/// What an exploring call read and searched, from its output `out`; `None` for
-/// a text call, which has no tools, and for output that is not the json events.
-fn panel_reads(out: Option<&str>, explore: bool) -> Option<Vec<String>> {
-    out.and_then(tool_calls).filter(|_| explore)
 }
 
 /// What the judge reads of case `c`'s reply `raw`: the case's input, its
@@ -3166,16 +3208,6 @@ fn print_compare(sides: &[(&PathBuf, &[Row]); 2]) {
     }
 }
 
-/// What a call cost, from `claude -p --output-format json`; all `None` for a
-/// reply that is not that json (a stand-in claude, an older one).
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Usage {
-    cost_usd: Option<f64>,
-    /// Input tokens, cache writes and reads included.
-    in_tokens: Option<u64>,
-    out_tokens: Option<u64>,
-}
-
 /// Why a call's json is no answer when it holds no result event: the one
 /// reason both readers of [`result_event`] give.
 const NOT_CLAUDE_JSON: &str = "not a claude json result";
@@ -3192,24 +3224,14 @@ fn result_event(out: &str) -> Option<Option<serde_json::Value>> {
     }
 }
 
-/// A result event's cost and tokens.
-fn usage_of(v: &serde_json::Value) -> Usage {
-    let u = &v["usage"];
-    let ins = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
-    Usage {
-        cost_usd: v["total_cost_usd"].as_f64(),
-        in_tokens: u["input_tokens"].as_u64().map(|_| ins.iter().filter_map(|k| u[k].as_u64()).sum()),
-        out_tokens: u["output_tokens"].as_u64(),
-    }
-}
-
-/// The reply text inside `claude -p --output-format json`, and its usage
-/// ([`result_event`]). Text that is not json is the reply as it stands (a
-/// stand-in claude). Json with no string result, an empty one or one marked
-/// `is_error` is a failed call: grading it would find tags in the json.
-fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
+/// The reply text inside `claude -p --output-format json`, and what it spent
+/// ([`result_event`]; [`spent`], the panel's one rule for a result's cost and
+/// tokens). Text that is not json is the reply as it stands (a stand-in claude).
+/// Json with no string result, an empty one or one marked `is_error` is a failed
+/// call: grading it would find tags in the json.
+fn unwrap_json(out: &str) -> Result<(String, Spent), String> {
     let v = match result_event(out) {
-        None => return Ok((out.to_string(), Usage::default())),
+        None => return Ok((out.to_string(), Spent::default())),
         Some(None) => return Err(NOT_CLAUDE_JSON.into()),
         Some(Some(v)) => v,
     };
@@ -3223,7 +3245,7 @@ fn unwrap_json(out: &str) -> Result<(String, Usage), String> {
         Some(t) => t,
         None => return Err(subtype.unwrap_or(NOT_CLAUDE_JSON).into()),
     };
-    Ok((text.to_string(), usage_of(&v)))
+    Ok((text.to_string(), spent(&v)))
 }
 
 /// Mean and median call time over the rows that recorded one.
@@ -4565,7 +4587,7 @@ mod tests {
         assert_eq!(text, "<prompt>p</prompt>");
         assert_eq!(
             u,
-            Usage {
+            Spent {
                 cost_usd: Some(0.0123),
                 in_tokens: Some(132),
                 out_tokens: Some(7)
@@ -4577,9 +4599,9 @@ mod tests {
     fn text_that_is_not_a_json_result_is_the_reply_as_it_stands() {
         assert_eq!(
             unwrap_json("<prompt>p</prompt>\n").unwrap(),
-            ("<prompt>p</prompt>\n".into(), Usage::default())
+            ("<prompt>p</prompt>\n".into(), Spent::default())
         );
-        assert_eq!(unwrap_json("").unwrap(), (String::new(), Usage::default()));
+        assert_eq!(unwrap_json("").unwrap(), (String::new(), Spent::default()));
     }
 
     #[test]
@@ -5504,29 +5526,74 @@ mod tests {
         assert_eq!((latency_line(&[row(None, None)]), reads_line(&[])), (None, None));
     }
 
+    /// A reading call names its own format, stream-json: it is never given json too.
     #[test]
-    fn a_json_call_is_never_given_the_output_flags_twice() {
-        let call = ["-p", "--output-format", "json", "--verbose"].map(OsString::from);
+    fn a_stream_call_is_never_given_the_json_flags() {
+        let call = ["-p", "--output-format", "stream-json", "--verbose"].map(OsString::from);
         let c = claude_command(OsStr::new("/bin/claude"), call, false);
         let args: Vec<&OsStr> = c.get_args().collect();
-        assert_eq!(args, ["-p", "--output-format", "json", "--verbose"]);
+        assert_eq!(args, ["-p", "--output-format", "stream-json", "--verbose"]);
     }
 
-    /// A json call's row is read from its events: the cost and the reads are there,
-    /// a failed call's too; a text call's from its answer.
+    /// A reading call's row comes from the panel's own reader (#1881): with its answer,
+    /// what it read and spent; a failed call's reads and its error in the panel's words;
+    /// nothing read on a timeout, which keeps no events.
     #[test]
-    fn a_json_call_is_graded_from_its_events() {
-        let events = r#"[{"type":"result","result":"<prompt>p</prompt>","total_cost_usd":0.02}]"#;
-        let out = call_output(Ok("<prompt>p</prompt>".into()), Some(events)).unwrap();
-        assert_eq!(unwrap_json(&out).unwrap().1.cost_usd, Some(0.02));
-        let spent = call_output(Err(Fail::Budget { limit_usd: 0.15 }), Some(events));
-        assert_eq!(spent.as_deref(), Ok(events), "a stop keeps its events");
-        assert_eq!(call_output(Ok("text".into()), None).as_deref(), Ok("text"));
+    fn a_reading_calls_row_comes_from_the_panels_reader() {
+        let result = r#"{"type":"result","subtype":"success","is_error":false,"result":"<prompt>x</prompt>",
+            "total_cost_usd":0.02,"usage":{"input_tokens":3,"cache_read_input_tokens":4,"output_tokens":5}}"#;
+        let lines = [
+            fake::tool_use("a", "Read", serde_json::json!({"file_path": "/r/CHANGELOG.md"})),
+            fake::tool_use("b", "Grep", serde_json::json!({"pattern": "#87", "path": "/r"})),
+            result.replace('\n', ""),
+        ];
+        let mut e = Events::default();
+        e.feed(lines.join("\n").as_bytes());
+        e.end();
+        let read = Some(vec!["/r/CHANGELOG.md".to_string()]);
+        let calls = explored();
+        let usage = Spent {
+            cost_usd: Some(0.02),
+            in_tokens: Some(7),
+            out_tokens: Some(5),
+        };
+        let ok = Finished {
+            reply: "<prompt>x</prompt>".into(),
+            usage,
+            err: None,
+            read: read.clone(),
+            calls: calls.clone(),
+        };
+        assert_eq!(finished(Ok("<prompt>x</prompt>".into()), Some(&e), true), ok);
+        let stop = Finished {
+            err: Some("stopped at its budget of USD 0.15".into()),
+            read,
+            calls,
+            ..Finished::default()
+        };
+        assert_eq!(finished(Err(Fail::Budget { limit_usd: 0.15 }), Some(&e), true), stop);
+        let late = Finished {
+            err: Some("took too long".into()),
+            ..Finished::default()
+        };
+        assert_eq!(finished(Err(Fail::Timeout), None, true), late);
+    }
+
+    /// A text call's row is read from its answer, claude's json as [`claude_command`]
+    /// asks for it, a failed call's error too. It has no tools, so it reads nothing.
+    #[test]
+    fn a_text_calls_row_comes_from_its_json() {
+        let json = r#"[{"type":"result","result":"<prompt>p</prompt>","total_cost_usd":0.02}]"#;
+        let ok = finished(Ok(json.into()), None, false);
+        assert_eq!(
+            (ok.reply.as_str(), ok.usage.cost_usd, ok.read, ok.calls),
+            ("<prompt>p</prompt>", Some(0.02), None, None)
+        );
         // claude's API error says success in its subtype: is_error decides
         let api = r#"[{"type":"result","subtype":"success","is_error":true,"result":"API Error: 400 bad request"}]"#;
-        let out = call_output(Err(Fail::Failed("API Error: 400 bad request".into())), Some(api)).unwrap();
-        assert_eq!(unwrap_json(&out).unwrap_err(), "API Error: 400 bad request");
-        assert_eq!(call_output(Err(Fail::Timeout), None), Err("took too long".into()));
+        let failed = finished(Err(Fail::Failed(api.into())), None, false);
+        assert_eq!(failed.err.as_deref(), Some("API Error: 400 bad request"));
+        assert_eq!(finished(Err(Fail::Timeout), None, false).err.as_deref(), Some("took too long"));
     }
 
     #[test]
@@ -5652,28 +5719,15 @@ mod tests {
         assert_eq!(got, [(Some(false), Some(true)), (Some(true), None), (Some(true), Some(false))]);
     }
 
-    const EXPLORED: &str = r##"[{"type":"assistant","message":{"content":[
-        {"type":"tool_use","id":"a","name":"Read","input":{"file_path":"/r/CHANGELOG.md"}},
-        {"type":"tool_use","id":"b","name":"Grep","input":{"pattern":"#87","path":"/r"}}]}},
-        {"type":"result","subtype":"success","result":"<prompt>x</prompt>"}]"##;
-
-    #[test]
-    fn panel_reads_lists_an_exploring_calls_reads_and_searches() {
-        let want = ["Read /r/CHANGELOG.md", "Grep #87 /r"].map(String::from).to_vec();
-        assert_eq!(panel_reads(Some(EXPLORED), true), Some(want));
-    }
-
-    #[test]
-    fn panel_reads_is_none_for_a_text_call_a_failed_one_or_plain_output() {
-        assert_eq!(panel_reads(Some(EXPLORED), false), None, "a text call");
-        assert_eq!(panel_reads(None, true), None, "a failed call");
-        assert_eq!(panel_reads(Some("<prompt>x</prompt>"), true), None, "not the json events");
+    /// What an exploring call read and searched, as its row records it ([`Finished::calls`]).
+    fn explored() -> Option<Vec<String>> {
+        Some(["Read /r/CHANGELOG.md", "Grep #87 /r"].map(String::from).to_vec())
     }
 
     #[test]
     fn judge_input_carries_the_panel_reads_into_the_prompt() {
         let c = &parse_cases(ONE).unwrap()[0];
-        let i = judge_input(c, "r", panel_reads(Some(EXPLORED), true));
+        let i = judge_input(c, "r", explored());
         let want = "<panel_reads>\nRead /r/CHANGELOG.md\nGrep #87 /r\n</panel_reads>";
         assert!(judge::prompt(&i).contains(want));
         assert!(!judge::prompt(&judge_input(c, "r", None)).contains("<panel_reads>"));
@@ -5706,7 +5760,7 @@ mod tests {
         stand_in(&fake, script);
         let c = &parse_cases(ONE).unwrap()[0];
         let reply = "<question>Which PR?</question>\n<option>#871</option>\n<option>#872</option>";
-        let i = judge_input(c, reply, panel_reads(Some(EXPLORED), true));
+        let i = judge_input(c, reply, explored());
         let got = judge::judge_all(&fake.display().to_string(), "haiku", &[i], 1, root);
         let v = got[0].verdict.clone().unwrap();
         assert_eq!((v.pass, v.critique.as_str()), (false, "#871 invented"));
@@ -5717,7 +5771,7 @@ mod tests {
     /// an answered case keeps its reads.
     #[test]
     fn judge_input_withholds_reads_only_for_a_case_with_refs() {
-        let want = panel_reads(Some(EXPLORED), true);
+        let want = explored();
         for (name, text, got) in [("refs", REFS, None), ("rounds", ANSWERED, want.clone())] {
             let c = &parse_cases(text).unwrap()[0];
             assert_eq!(judge_input(c, "r", want.clone()).reads, got, "{name}");
@@ -9027,7 +9081,7 @@ esac
                 err: None,
                 class: "call failed",
                 grade: Some(grade(c, reply)),
-                usage: Usage::default(),
+                usage: Spent::default(),
                 reply,
                 explore: false,
                 read: None,
@@ -9139,7 +9193,7 @@ esac
                 }
             };
             let class = fail_class(&answer);
-            let err = call_output(answer, req.raw()).unwrap_err();
+            let err = finished(answer, req.events(), !profile.read_dirs.is_empty()).err.unwrap();
             assert_eq!(leaked(&err), ["qz-echo"], "the stand-in echoed the request: {err}");
             let mut e = failed(&cases, "held-q", &err);
             e.class = class;
@@ -9374,12 +9428,28 @@ esac
             assert_eq!(leaked(&rows), Vec::<&str>::new(), "{rows}");
         }
 
+        /// Sets `fmt` to `stream` when the call's argv asks for stream-json, as a reading
+        /// call's does (#1881): first in a stand-in that answers both kinds of call.
+        const FMT_SH: &str = "fmt=\ncase \" $* \" in *' stream-json '*) fmt=stream ;; esac\n";
+
+        /// A stand-in's answer `text`, as sh after [`FMT_SH`]: claude's result event for a
+        /// reading call, whose answer comes from that line alone, else the text as it is.
+        fn answer_sh(text: &str) -> String {
+            let event = fake::result_event(text);
+            format!("case $fmt in stream) cat <<'ZQEOF'\n{event}\nZQEOF\n;; *) cat <<'ZQEOF'\n{text}\nZQEOF\n;; esac\n")
+        }
+
         /// A stand-in claude for a whole run: its version, a judge's verdict
         /// quoting phrases, and a reply holding phrases of every case.
-        const RIG_CLAUDE: &str = "#!/bin/sh\n[ \"$1\" = --version ] && { echo 9.9.9; exit 0; }\n\
-            case \"$(cat)\" in *'Grade the reply.'*)\n\
-            printf 'VERDICT: FAIL\\nCRITIQUE: vi-nail, ze-trap\\n' ;;\n\
-            *) printf '<prompt>Use ze-trap, vi-nail, al-beacon and qz-lamp.</prompt>\\n' ;; esac\n";
+        fn rig_claude() -> String {
+            let reply = answer_sh("<prompt>Use ze-trap, vi-nail, al-beacon and qz-lamp.</prompt>");
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\n{FMT_SH}\
+                 case \"$(cat)\" in *'Grade the reply.'*)\n\
+                 printf 'VERDICT: FAIL\\nCRITIQUE: vi-nail, ze-trap\\n' ;;\n\
+                 *) {reply};; esac\n"
+            )
+        }
 
         /// A child run: its exit code, stdout, stderr and `--out` rows.
         type Ran = (Option<i32>, String, String, String);
@@ -9392,7 +9462,7 @@ esac
 
         /// [`rig_run`] on the cases `cases`.
         fn rig_run_on(name: &str, cases: &str, extra: &[&str]) -> Ran {
-            rig_run_with(name, cases, RIG_CLAUDE, extra)
+            rig_run_with(name, cases, &rig_claude(), extra)
         }
 
         /// [`rig_run_on`] with `script` as the stand-in claude.
@@ -9485,7 +9555,7 @@ esac
             std::fs::write(prompts.join("write.txt"), "planted").unwrap();
             let ledger = d.0.join("cost.tsv").display().to_string();
             let set = [("XDG_CONFIG_HOME", "rel")];
-            let (code, out, err, _) = rig_run_homeless("xp-nocfg", ONE, RIG_CLAUDE, &["--ledger", &ledger], &cwd.0, &set);
+            let (code, out, err, _) = rig_run_homeless("xp-nocfg", ONE, &rig_claude(), &["--ledger", &ledger], &cwd.0, &set);
             assert_eq!(code, Some(0), "{out}{err}");
             let line = out.lines().find(|l| l.starts_with("system prompt ")).unwrap_or_default();
             assert!(line.ends_with(" (shipped)"), "{out}");
@@ -9702,10 +9772,12 @@ esac
 
         /// A stand-in claude that copies each call's system prompt file into `cap`.
         fn router_claude(cap: &Path) -> String {
-            let head = "#!/bin/sh\n[ \"$1\" = --version ] && { echo 9.9.9; exit 0; }\n\
-                while [ $# -gt 1 ] && [ \"$1\" != --system-prompt-file ]; do shift; done\n\
-                [ \"$1\" = --system-prompt-file ] || exit 3\n";
-            let tail = "cat >/dev/null\nprintf '<prompt>al-beacon</prompt>\\n'\n";
+            let head = format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\n{FMT_SH}\
+                 while [ $# -gt 1 ] && [ \"$1\" != --system-prompt-file ]; do shift; done\n\
+                 [ \"$1\" = --system-prompt-file ] || exit 3\n"
+            );
+            let tail = format!("cat >/dev/null\n{}", answer_sh("<prompt>al-beacon</prompt>"));
             format!("{head}cp \"$2\" \"$(mktemp '{}/sys.XXXXXX')\"\n{tail}", cap.display())
         }
 
@@ -9829,35 +9901,42 @@ esac
         }
 
         /// #1644: a run hands an Explain case's call a folder it staged, never the
-        /// case's path: the work folder its request names, which the stand-in echoes
-        /// into the row, is under the rig's temp dir and ends in the path (#1652).
+        /// case's path: the work folder its request names, which the stand-in keeps in
+        /// its log, is under the rig's temp dir and ends in the path (#1652).
         #[test]
         fn a_rig_runs_an_explain_case_in_its_staged_folder() {
-            let (code, out, err, rows) = rig_run_with("xp-staged", EXPLAIN, ECHO_ALL, &[]);
+            let log = scratch("xp-staged-log");
+            let claude = format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\n{FMT_SH}cat > '{}/in'\n{}",
+                log.0.display(),
+                answer_sh("Tap 2.")
+            );
+            let (code, out, err, _) = rig_run_with("xp-staged", EXPLAIN, &claude, &[]);
             assert_eq!(code, Some(0), "{out}{err}");
-            let reply = fields(&rows, "reply");
-            let sent = reply[0].as_str().unwrap_or_default();
+            let sent = std::fs::read_to_string(log.0.join("in")).unwrap_or_default();
             let line = sent
                 .lines()
                 .find(|l| l.starts_with("work folder: "))
-                .unwrap_or_else(|| panic!("no work folder: {rows}"));
+                .unwrap_or_else(|| panic!("no work folder: {sent}"));
             let staged = format!("work folder: {}/panel-eval-fixtures-", std::env::temp_dir().display());
             assert!(line.starts_with(&staged), "not under the rig's stage: {line}");
             assert!(line.ends_with("/case-xp-menu/home/u (session)"), "{line}");
         }
 
-        /// A stand-in claude whose json events read `a.rs` in the folder its
-        /// `--add-dir` names (`none` without one), then answer.
+        /// A stand-in claude whose stream-json events read `a.rs` in the folder its
+        /// `--add-dir` names (`none` without one), then answer with what it spent.
         const READS_ADDED: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo 9.9.9; exit 0; }
 cat >/dev/null
 d=none
 while [ $# -gt 0 ]; do [ "$1" = --add-dir ] && d=$2; shift; done
-printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"%s/a.rs"}}]}},{"type":"result","subtype":"success","result":"Tap 2."}]\n' "$d"
+printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","name":"Read","input":{"file_path":"%s/a.rs"}}]}}\n' "$d"
+printf '%s\n' '{"type":"result","subtype":"success","result":"Tap 2.","total_cost_usd":0.03,"usage":{"input_tokens":5,"cache_read_input_tokens":6,"output_tokens":7}}'
 "#;
 
         /// #1647: an Explain call reads its staged repo, never the case's path, and its
-        /// row records what it read, as an exploring write's does.
+        /// row records what it read, as an exploring write's does, and what it spent,
+        /// through the panel's own reader (#1881).
         #[test]
         fn a_rig_records_what_an_explain_call_read_in_its_staged_repo() {
             let (code, out, err, rows) = rig_run_with("xp-reads", EXPLAIN, READS_ADDED, &[]);
@@ -9868,22 +9947,34 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             let staged = format!("{}/panel-eval-fixtures-", tmp.display());
             assert!(path.starts_with(&staged) && path.ends_with("/case-xp-menu/home/u/a.rs"), "{path}");
             assert_eq!(fields(&rows, "reads"), [json!([format!("Read {path}")])], "{rows}");
+            let spent = ["cost_usd", "in_tokens", "out_tokens"].map(|f| fields(&rows, f));
+            assert_eq!(spent, [[json!(0.03)], [json!(11)], [json!(7)]], "{rows}");
         }
 
-        /// A stand-in claude whose reply is the argv it was called with, one word a line.
-        const ARGV_ECHO: &str = "#!/bin/sh\n[ \"$1\" = --version ] && { echo 9.9.9; exit 0; }\n\
-            cat >/dev/null\nprintf '%s\\n' \"$@\"\n";
+        /// A stand-in claude that keeps the argv it was called with in `log`/argv, one word
+        /// a line, and answers.
+        fn argv_logged(log: &Path) -> String {
+            format!(
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\n{FMT_SH}\
+                 cat >/dev/null\nprintf '%s\\n' \"$@\" > '{}/argv'\n{}",
+                log.display(),
+                answer_sh("Tap 2.")
+            )
+        }
 
         /// #1666: the run's COCKPIT_PANEL_EFFORT picks an Explain case's profile as it picks
         /// the panel's: low is the text call, high reads its staged repo under the larger caps.
         #[test]
         fn a_rig_runs_an_explain_case_at_the_panels_effort() {
+            let log = scratch("xp-effort-log");
             for (level, reads, budget) in [("low", false, None), ("high", true, Some("0.5"))] {
                 let env = [("COCKPIT_PANEL_EFFORT", OsStr::new(level))];
-                let (code, out, err, rows) = rig_run_env(&format!("xp-effort-{level}"), EXPLAIN, ARGV_ECHO, &[], &env);
+                let _ = std::fs::remove_file(log.0.join("argv"));
+                let claude = argv_logged(&log.0);
+                let (code, out, err, _) = rig_run_env(&format!("xp-effort-{level}"), EXPLAIN, &claude, &[], &env);
                 assert_eq!(code, Some(0), "{level}: {out}{err}");
-                let reply = fields(&rows, "reply");
-                let argv: Vec<&str> = reply[0].as_str().unwrap_or_default().lines().collect();
+                let sent = std::fs::read_to_string(log.0.join("argv")).unwrap_or_default();
+                let argv: Vec<&str> = sent.lines().collect();
                 let at = |flag: &str| argv.iter().position(|x| *x == flag).and_then(|i| argv.get(i + 1).copied());
                 let tools = if reads { "Read,Grep,Glob" } else { "" };
                 let got = (at("--effort"), at("--tools"), argv.contains(&"--add-dir"), at("--max-budget-usd"));
@@ -10105,9 +10196,10 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             let calls = log.0.join("calls");
             // the version probe of a run's fingerprint is no call
             let script = format!(
-                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{}'\n\
-                 cat >/dev/null\nprintf 'Tap 2.\\n'\n",
-                calls.display()
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{}'\n{FMT_SH}\
+                 cat >/dev/null\n{}",
+                calls.display(),
+                answer_sh("Tap 2.")
             );
             let router = log.0.join("router.txt");
             std::fs::write(&router, ROUTER).unwrap();
@@ -10208,14 +10300,17 @@ printf '[{"type":"assistant","message":{"content":[{"type":"tool_use","id":"a","
             }
         }
 
-        /// A stand-in claude whose Explain answer turns on its request's word.
+        /// A stand-in claude whose Explain answer turns on its request's word, in
+        /// claude's result event: an Explain case reads its folder (#1881). `ans` puts its
+        /// text in the event as it is, its `\n` json's own escape.
         const MERMAID_CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo 9.9.9; exit 0; }
+ans() { printf '{"type":"result","is_error":false,"result":"%s"}\n' "$1"; }
 case "$(cat)" in
-*zq-bad*) printf 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\nfrobnicate A\n```\n' ;;
-*zq-drop*) printf 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\nactivate B\n```\n' ;;
-*zq-drawn*) printf 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\n```\n' ;;
-*) printf 'It waits.\n' ;;
+*zq-bad*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\nfrobnicate A\n```\n' ;;
+*zq-drop*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\nactivate B\n```\n' ;;
+*zq-drawn*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: x\n```\n' ;;
+*) ans 'It waits.\n' ;;
 esac
 "#;
 
@@ -10302,13 +10397,15 @@ esac
             }
         }
 
-        /// A stand-in claude whose Explain answer turns on its request's word.
+        /// A stand-in claude whose Explain answer turns on its request's word, in
+        /// claude's result event, as [`MERMAID_CLAUDE`]'s.
         const GROUNDING_CLAUDE: &str = r#"#!/bin/sh
 [ "$1" = --version ] && { echo 9.9.9; exit 0; }
+ans() { printf '{"type":"result","is_error":false,"result":"%s"}\n' "$1"; }
 case "$(cat)" in
-*zg-cite*) printf 'Fixed in 0a1b2c3 by PR #12.\n' ;;
-*zg-made*) printf 'Fixed in 0a1b2c4 by PR #13.\n' ;;
-*) printf 'It waits.\n' ;;
+*zg-cite*) ans 'Fixed in 0a1b2c3 by PR #12.\n' ;;
+*zg-made*) ans 'Fixed in 0a1b2c4 by PR #13.\n' ;;
+*) ans 'It waits.\n' ;;
 esac
 "#;
 
@@ -10455,7 +10552,7 @@ esac
             let answers = [("zs-full", FULL), ("zs-plain", "36."), ("zs-bad", bad), ("zs-ask", ask)];
             let arms: String = answers
                 .iter()
-                .map(|(w, a)| format!("*{w}*) cat <<'ZQEOF'\n{a}\nZQEOF\n;;\n"))
+                .map(|(w, a)| format!("*{w}*) cat <<'ZQEOF'\n{}\nZQEOF\n;;\n", fake::result_event(a)))
                 .collect();
             let claude = format!("#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\ncase \"$(cat)\" in\n{arms}esac\n");
             let cases: String = answers
@@ -10496,7 +10593,7 @@ esac
             for (w, answer, verdict) in arms {
                 save.push_str(&format!("*{w}*) printf '%s' \"$in\" > '{d}/due-{w}' ;;\n"));
                 verdicts.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{verdict}\nZQEOF\n;;\n"));
-                answers.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{answer}\nZQEOF\n;;\n"));
+                answers.push_str(&format!("*{w}*) {};;\n", answer_sh(answer)));
             }
             let (mut rate_save, mut rated) = (String::new(), String::new());
             for (w, verdict) in quality {
@@ -10504,7 +10601,7 @@ esac
                 rated.push_str(&format!("*{w}*) cat <<'ZQEOF'\n{verdict}\nZQEOF\n;;\n"));
             }
             format!(
-                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{d}/calls'\n\
+                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 9.9.9; exit 0; }}\necho \"$*\" >> '{d}/calls'\n{FMT_SH}\
                  sys=\nprev=\nfor a; do [ \"$prev\" = --system-prompt-file ] && sys=$a; prev=$a; done\nin=$(cat)\n\
                  case \"$in\" in\n*'Say how each section does.'*)\ncat \"$sys\" > '{d}/quality-system'\n\
                  case \"$in\" in\n{rate_save}esac\ncase \"$in\" in\n{rated}esac ;;\n\

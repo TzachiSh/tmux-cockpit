@@ -246,8 +246,6 @@ TPM_PLUGINS=(
     "tpm:https://github.com/tmux-plugins/tpm"
     "tmux-sensible:https://github.com/tmux-plugins/tmux-sensible"
     "tmux-yank:https://github.com/tmux-plugins/tmux-yank"
-    "tmux-resurrect:https://github.com/tmux-plugins/tmux-resurrect"
-    "tmux-continuum:https://github.com/tmux-plugins/tmux-continuum"
 )
 
 # tmux loads each, so the run-shell line in any wires the box. A line that only names

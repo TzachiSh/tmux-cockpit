@@ -223,8 +223,8 @@ fn branch_of(dir: &str, said: Said) -> Result<String, String> {
 }
 
 /// One line of who, `<session>\t<branch>\t<folder>`. [`crate::pick::clean`] makes a tab in a
-/// field a space and drops a newline, a control or a bidi character, so no field can start
-/// another field or another line.
+/// field a space and drops a newline and any other character [`crate::pick::breaks_line`] names,
+/// so no field can start another field or another line.
 fn who_line(sid: &str, branch: &str, dir: &str) -> String {
     let clean = crate::pick::clean;
     format!("{}\t{}\t{}\n", clean(sid), clean(branch), clean(dir))
@@ -332,8 +332,8 @@ fn read_given(path: &Path, what: &str, cap: u64) -> Result<Vec<u8>, String> {
 }
 
 /// The summary: one line of UTF-8, a final newline allowed, not empty, at most
-/// [`SUMMARY_MAX`] bytes, and nothing [`unfit`] refuses: no tab, control or bidi character, and
-/// no backtick.
+/// [`SUMMARY_MAX`] bytes, and nothing [`unfit`] refuses: no tab, no control, bidi, line separator
+/// or paragraph separator character, and no backtick.
 fn summary_line(b: &[u8]) -> Result<String, String> {
     let b = b.strip_suffix(b"\n").unwrap_or(b);
     if b.is_empty() {
@@ -350,11 +350,11 @@ fn summary_line(b: &[u8]) -> Result<String, String> {
 }
 
 /// Why `s` cannot stand in the notice line a receiver is woken with (#1583), or `None`. A
-/// character [`crate::pick::clean`] would change (a tab, a control or a bidi character) makes it no
-/// one line of plain text, and so does U+2028 or U+2029, the line and paragraph separators, which
-/// clean keeps and text tools split at (#1677). The notice keeps backticks for the command it names.
+/// character [`crate::pick::clean`] would change makes it no one line of plain text: a tab, or a
+/// control, bidi, line separator or paragraph separator character. Text tools split at the
+/// separators (#1677). The notice keeps backticks for the command it names.
 fn unfit(s: &str) -> Option<&'static str> {
-    if crate::pick::clean(s) != s || s.contains(['\u{2028}', '\u{2029}']) {
+    if crate::pick::clean(s) != s {
         Some("is not one line of plain text")
     } else if s.contains('`') {
         Some("holds a backtick")
