@@ -6761,8 +6761,8 @@ dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
 unset dc_va
 unset -f dc_abi
-# The layout-save row asks the binary (#1691 task 6) only when the cockpit-tui row passed
-# (#1899): a missing one skips it, and so does one older than TUI_MIN, even one whose
+# The layout-save row asks the binary (#1691 task 6) only when it is at TUI_MIN (#1899): a
+# missing one skips it, and so does one older than TUI_MIN, even one whose
 # `layout last` would answer.
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP")
 is "a missing cockpit-tui: layout-save skips, and says so" "1|1" \
