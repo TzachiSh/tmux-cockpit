@@ -107,6 +107,8 @@ With no tmux server, `tm` starts one with a placeholder session, `_restore<pid>`
 once the restore is done, or when `tm` ends first. That start sets the server's environment,
 which every pane the restore makes takes, so `CLAUDECODE` is left out of it: a shell inside an
 agent's pane carries it, and the Claude Code a pane resumes would take itself for a nested one.
+`tm` starts that session from `/`, as it does a new session (below), so the placeholder's own
+shell starts in `/`.
 
 **With no session running**, plain `tm` at a terminal offers the save `cockpit-tui layout
 pinned` names, by name. Every save counts then, on no server and on a server with no session
@@ -161,6 +163,12 @@ Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 session starts in the pane's work folder, the one the board shows for it (#1805).
 When the folder for a new session is gone or can't be entered, `tm` makes no session
 and says why (#1796). It still goes to a session that is there, whatever the folder.
+`tm` makes a new session from `/`, so a tmux server that `tm` starts runs in `/`. In
+tmux 3.8, when the folder a server runs in has been deleted, every later pane starts
+in that folder, whatever `-c` says. `/` is always there, so a server that `tm`
+starts does not have this bug (#1796). A server started another way can still have
+it, and a plain shell then still starts in the wrong folder ("What the folder check
+can't see" in [The plan of a restore](tui.md#the-plan-of-a-restore) in tui.md).
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
 screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"

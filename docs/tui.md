@@ -4658,11 +4658,13 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   folder the tmux server was started in has been deleted, tmux ignores even a good folder, and
   the new pane starts in the deleted one. #1796 measured this on 3.8. Restarting the tmux
   server from a folder that is there clears it: it lasts until the server restarts (tmux pull
-  request 5658). So a Claude pane, an ssh pane and an account's window (`accounts start`) now
-  enter their folder themselves before their program starts ("What a pane runs" below). When
-  they can't, the program does not start and the pane closes, saying why: a restore in its
-  report, an account's window in a message. A plain shell can still start in another folder,
-  in both cases.
+  request 5658). A server that `tm` starts runs from `/`, which is always there, so it does
+  not have this bug (docs/tm.md). A server started another way can still have it. So a Claude
+  pane, an ssh pane and an account's window (`accounts start`) now enter their folder
+  themselves before their program starts ("What a pane runs" below). When they can't, the
+  program does not start and the pane closes, saying why: a restore in its report, an
+  account's window in a message. A plain shell can still start in another folder when its
+  folder goes away first, and on a server started another way whose folder was deleted.
 - **The flags of a conversation to resume** (`check_flags`) are checked in this order:
   - A saved `args_fault` is the reason.
   - `its saved flags are not ones a save keeps`: the save's own parser, `layout::pass_again`,

@@ -140,7 +140,8 @@ restore() {  # restore NAME
   trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"; [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null' EXIT
   trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
   if [ -z "$(list)" ]; then
-    env -u CLAUDECODE tmux new-session -d -s "_restore$$" 2>/dev/null ||
+    # From /, as go's new session, for the reason given there (#1796).
+    (cd / && env -u CLAUDECODE tmux new-session -d -s "_restore$$" 2>/dev/null) ||
       die "cockpit: could not start a tmux server to restore into"
     PH="_restore$$"
   fi
@@ -324,11 +325,17 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
       dir=$(pane_workdir "$pane")
     fi
     dir=${dir:-$PWD}
+    # tmux reads a relative -c from where it is called, which is / below (#1796). So a relative
+    # folder, as ~/NAME is when HOME is relative, is made absolute from tm's own folder first: the
+    # check and the session then read the same one.
+    case $dir in /*) ;; *) dir=$PWD/$dir ;; esac
     # tmux would start the session in another folder and report no error (#1796).
     fault=$(folder_fault "$dir") &&
       die "cockpit: could not create session '$name': $(plain_name "$dir") $fault"
-    id=$(tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" -c "$(fesc "$dir")") && [ -n "$id" ] ||
-      die "cockpit: could not create session '$name'"
+    # From /, which is always there: this call can start the tmux server, and tmux 3.8 starts every
+    # later pane in the server's own folder when that folder was deleted, whatever -c says (#1796).
+    id=$(cd / && tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" \
+      -c "$(fesc "$dir")") && [ -n "$id" ] || die "cockpit: could not create session '$name'"
     [ -z "$DECIDED" ] || decided
   fi
   enter "$id"
