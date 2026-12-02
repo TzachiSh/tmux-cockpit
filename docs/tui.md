@@ -1616,9 +1616,12 @@ is.
   characters, the `…` included, on whole graphemes, backing off to a space only
   within the last 40; no model is called for it. The ask's lines go in the
   pane's prompt basket, so `^T` sends them as a ref ([the prompt
-  basket](#the-prompt-basket-365-child-5)). Esc there is back at the answer with
-  its thread kept (D3); `^S` or `^F` from there is a run of its own and ends the
-  thread, so esc after it goes to the board. An Explain's answer has the same
+  basket](#the-prompt-basket-365-child-5)). `c` reads the file's path again,
+  through symlinks: if it now holds a character the text cannot carry, the ref
+  stays out of the basket and a warning says why (#1886). Esc there is back at
+  the answer with its thread kept (D3); `^S` or `^F` from there is a run of its
+  own and ends the thread, so esc after it goes to the board. An Explain's
+  answer has the same
   `c` (#1571): its template is the question, then the answer's first
   paragraph, and it puts nothing in the basket. Nothing is pasted or sent. The
   footer's `c` sits after a prompt's `i` and `s` and after `f`, so a narrow

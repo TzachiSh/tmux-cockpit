@@ -384,8 +384,7 @@ fn ask_in(s: &str) -> Result<super::ask::AskCode, String> {
     o.done()?;
     // ask::load_in refuses such a path, its repo's folders included, so a state file that holds
     // one is forged (#936), or a build from before #1850 wrote it, whose load_in took U+2028 and
-    // U+2029. Unchecked, the repo's would reach c's prefill, which puts the ask's ref in the
-    // draft's basket without the basket's round trip (#1886).
+    // U+2029: such a state is refused as its ask would be (#1886).
     let repo = a.repo.to_string_lossy();
     if crate::pick::clean(&a.path) != a.path || crate::pick::clean(&repo) != repo {
         return Err("the ask's path or repo has a control, bidi or separator character".into());

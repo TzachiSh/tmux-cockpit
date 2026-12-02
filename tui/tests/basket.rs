@@ -116,7 +116,7 @@ fn a_gone_file_drops_out_on_read() {
     assert_eq!(basket::from_body(&text), vec![r(&b, Some((1, 1)))]);
 }
 
-/// review-534, #1886: a basket written before the checks, or by hand, can hold a
+/// #534, #1886: a basket written before the checks, or by hand, can hold a
 /// name its text cannot carry, as a send would name another file: the read drops
 /// it, and keeps the others.
 #[test]

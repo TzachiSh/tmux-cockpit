@@ -1118,10 +1118,17 @@ impl App {
         if let Some(rf) = ask_ref
             && !self.basket.contains(&rf)
         {
-            self.basket.push(rf.clone());
-            if let Err(e) = crate::basket::add(&self.pane, rf) {
-                let why = format!("the ref is in this draft's basket, not the pane's: {e}");
-                self.say(Level::Warn, why);
+            // Ref::new followed symlinks just now, so the path can differ from the one the ask
+            // checked: a symlink made or retargeted since the load, or one a restored state names
+            // (#1886)
+            if let Err(e) = rf.text_ok() {
+                self.say(Level::Warn, format!("{e}; the ask's ref is not in the basket"));
+            } else {
+                self.basket.push(rf.clone());
+                if let Err(e) = crate::basket::add(&self.pane, rf) {
+                    let why = format!("the ref is in this draft's basket, not the pane's: {e}");
+                    self.say(Level::Warn, why);
+                }
             }
         }
         self.out = OutType::Prompt;
