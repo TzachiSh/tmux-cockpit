@@ -78,7 +78,8 @@ it." The send tool sends that claim (see Send tool).
 Each point names what holds it: a test in `tests/wakes.test.ts`, the API types
 of Claude Code 2.1.332, the API types and CHANGELOG on Claude Code's GitHub
 repository for `session.load`, the online mods docs it quotes with their
-address and the day they were read, or the real-session runs of 2026-12-02.
+address and the day they were read, or the real-session runs of 2026-12-02 and
+2026-12-03.
 
 - A wake is a delivery to the main conversation whose origin is kind `peer`
   with the plugin `cockpit-events`. A delivery with no claim or another one, one
@@ -215,7 +216,14 @@ address and the day they were read, or the real-session runs of 2026-12-02.
   - A send after the last swap woke the session in every run, its count going
     from 0 to 1. The session read the message in 1 of the 3 runs: running the
     fetch line is the model's choice.
-  - Not run: `/btw` and a plan's swap.
+  - Those runs did not try `/btw` or a plan's swap. One real-session run on
+    2026-12-03, Claude Code 2.1.334 with claude-sonnet-5-5 under the guard,
+    ran `/btw` (#1925,
+    https://github.com/TzachiSh/tmux-cockpit/issues/1925#issuecomment-7361792829).
+    The side question ran, no `SessionStart` hook fired, no new debug line
+    named `session.load`, and the session's id and its count of 3 stayed. So
+    on 2.1.334 a `/btw` is no swap. A plan's swap is the one thing not run
+    (see below).
 - Two wakes at once at a count of 2 cannot both pass: each read of the count
   and the write after it run in one queue (test "two wakes at once at a count
   of 2: one passes and one is taken"). A reload starts a new queue: at a
@@ -268,11 +276,17 @@ address and the day they were read, or the real-session runs of 2026-12-02.
   - The id a `/branch` leaves would keep its count if no `session.end` fired
     for it. On 2.1.334 one fired after every `/branch` the runs made (see
     above).
-  - `/btw` and a plan swap too: `session.load` is "Raised where `/resume`,
-    `/clear`, `/branch`, `/btw`, `/rewind` or a plan swaps this process's
-    own" (API types). Which ids they bind, and whether `session.end` fires for
-    the ids they leave, is not documented, and the real-session runs did not
-    try them.
+  - A plan's swap too: `session.load` is "Raised where `/resume`, `/clear`,
+    `/branch`, `/btw`, `/rewind` or a plan swaps this process's own" (API
+    types). Which id it binds, and whether `session.end` fires for the id it
+    leaves, is not documented, and no real-session run tried it. It stays a
+    documented limit. The plan approval's "clear context" option is hidden
+    unless `showClearContextOnPlanAccept` is true (CHANGELOG 2.1.81, "Changed
+    plan mode to hide the "clear context" option by default", read
+    2026-12-02). Reaching it also takes a model turn in plan mode and keys that
+    no doc names. The hook reads only the id `next` hands up, so it treats
+    every swap alike. `/btw`, which the types name too, is no swap on 2.1.334
+    (see above).
   - A plugin's `$.session.load` whose note a hook denies "rejects after the
     swap, which stands" (API types, `$.session.load`). There `next` rejects
     though an id is bound, so that id keeps no count and its wakes are taken.
@@ -383,9 +397,20 @@ were read.
   start or is still running then". HookFailure's `message` is optional, "absent
   for a timeout with nothing rejected". The kit cannot play such a failure, so
   that test hands the tool's hooks a `$` of its own.
-- Not documented, and not tested: whether a registered tool outlives a `/clear`,
-  for which no `session.start` fires; and a send to the sender's own session,
-  which the board takes.
+- The send tool outlives the sender's own `/clear`, `/resume` and `/branch`,
+  though it is registered at `session.start` and none fires for a `/clear`.
+  The API types do not say so. Of `tool.register` they say only "A name
+  registered again is replaced. Rejects until the session binds, at
+  `session.start`" (API types, read 2026-12-02). One real-session run on
+  2026-12-03 with Claude Code 2.1.334 and claude-sonnet-5-5 under the built-in
+  guard measured it, and no CI test does (#1925,
+  https://github.com/TzachiSh/tmux-cockpit/issues/1925#issuecomment-7361792829).
+  After each of the three swaps the sender's next send called the tool, the
+  board stored the message and the receiver was woken, its count going from 0
+  to 1, then 2, then 3. The run found no way to read the tool list without a
+  model turn, so the proof is those three calls.
+- Not documented, and not tested: a send to the sender's own session, which
+  the board takes.
 - cockpit-msg's run gets the session's `TMUX` and `TMUX_PANE`. The real-session
   run of 2026-11-30 measured it, and no CI test does. The board refuses a send
   unless `TMUX` is set and `TMUX_PANE` names the pane that publishes the
