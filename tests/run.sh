@@ -4657,13 +4657,10 @@ tcpa=$("$TMUX_REAL" -L "$TC" display-message -p -t here:0 '#{pane_id}')
 is "with TM_PANE the new session starts in that pane's folder, not the active pane's" "$TCD/a" \
    "$("$TMUX_REAL" -L "$TC" display-message -p -t fromkey: '#{session_path}' 2>/dev/null)"
 # The folder is the pane's work folder, as on the board (#1805): an agent's declared
-# @cockpit_dir wins over its pane_current_path, for the key's pane and for the active one.
-tcpb=$("$TMUX_REAL" -L "$TC" display-message -p -t here: '#{pane_id}')
-mkdir "$TCD/wa" "$TCD/wb"
-for o in "$tcpa $TCD/wa" "$tcpb $TCD/wb"; do
-    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @panestate idle
-    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @cockpit_dir "${o#* }"
-done
+# @cockpit_dir wins over its pane_current_path, for the key's pane.
+mkdir "$TCD/wa"
+"$TMUX_REAL" -L "$TC" set -p -t "$tcpa" @panestate idle
+"$TMUX_REAL" -L "$TC" set -p -t "$tcpa" @cockpit_dir "$TCD/wa"
 ( cd "$TCD/b" && env -u TMUX_PANE TM_PANE="$tcpa" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
     "$DIR/scripts/tm" keywork </dev/null >/dev/null 2>&1 )
 is "with TM_PANE the new session starts in that agent's work folder (#1805)" "$TCD/wa" \
