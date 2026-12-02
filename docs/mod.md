@@ -152,6 +152,14 @@ address and the day they were read.
   first, so it fails only when `next` rejects: then the swap beneath runs
   once and no count starts (test "a swap that rejects is run once and starts
   nothing"). The docs do not name a failure after `next` rejected.
+  `claude plugin validate` lists the hook as "gating hook without .catch:
+  session.load", an info line and not a warning, as it lists `prompt.submit`.
+  That is "one line for each hook that can refuse an action, such as `gating
+  hook without .catch: tool.call`, which says whether that hook has a `.catch`
+  handler" (Create a mod, Check what Claude Code reads from your mod,
+  https://code.claude.com/docs/en/plugins/mods/create.md, read 2026-12-02).
+  This hook refuses nothing: it only observes and hands up what `next` gave,
+  so it carries none.
 - A swap removes no count. The id it leaves loses its count at that id's
   `session.end` (test "a clear, a resume and a branch each start the new id's
   count at 0"). SessionEndReason has a word for a `/clear`, `clear`, and for a
@@ -467,8 +475,11 @@ field" (https://code.claude.com/docs/en/plugins/manifest-reference.md, read
 install, update or load the mod: the 2.1.323 CHANGELOG says "plugins outside
 their stated Claude Code version range are not installed, updated or loaded".
 What versions from 2.1.76 to 2.1.322 do with the field is not documented. The
-floor itself is not tested. The wake limit's tests, its `session.load` rows
-included, passed on Claude Code 2.1.334 (2026-12-02).
+floor itself is not tested. The wake limit's tests passed on Claude Code 2.1.334
+(2026-12-02). Its rows where a swap binds an id ran through the mod's own hooks,
+not the kit's engine (see "Testing it"). The row "a clear, a resume and a branch
+each start the new id's count at 0" runs one path three times: the hook reads
+only the id `next` hands up, never the kind of swap.
 
 ## Testing it
 
