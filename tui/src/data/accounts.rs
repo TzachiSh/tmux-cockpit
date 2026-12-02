@@ -335,6 +335,50 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
         .max()
 }
 
+/// What an account's kept reading says at `now`, each window held against `lines`: the line
+/// `cockpit-tui accounts` prints for the account, and its row in the accounts picker.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Said {
+    /// The file cannot be read, and why.
+    Unreadable(String),
+    /// No file: no pane on the account has passed its allowance to the status line yet.
+    Nothing,
+    /// The file's text, which is no reading.
+    NotReading(String),
+    /// Every window has reset since the reading.
+    Reset,
+    /// The windows still open, and how long the account stays closed ([`closed_for`]). One of
+    /// the two at least: in its grace a closed account has no window open.
+    Open(Option<super::Allowance>, Option<u64>),
+}
+
+pub(crate) fn said(kept: Kept, now: u64, lines: super::Lines) -> Said {
+    match kept {
+        Err(e) => Said::Unreadable(e),
+        Ok(None) => Said::Nothing,
+        Ok(Some(r)) if super::reading_fields(&r).is_none() => Said::NotReading(r),
+        Ok(Some(r)) => match (super::Allowance::parse(&r, now, lines), closed_for(&r, now)) {
+            (None, None) => Said::Reset,
+            (open, closed) => Said::Open(open, closed),
+        },
+    }
+}
+
+impl Said {
+    /// The words for an account with no window open to show: why there is none, or how long it
+    /// stays closed. `None` while a window is open.
+    pub(crate) fn words(&self) -> Option<String> {
+        match self {
+            Said::Unreadable(e) => Some(format!("cannot read its reading: {e}")),
+            Said::Nothing => Some("no reading".into()),
+            Said::NotReading(r) => Some(format!("not a reading: {r:?}")),
+            Said::Reset => Some("reset since its reading".into()),
+            Said::Open(None, Some(s)) => Some(format!("closed {}", super::fmt_dur(*s))),
+            Said::Open(..) => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{DIR, LOGIN, auth_said, auth_status, closed_for, find, made_mark, made_number, next_folder, reading, run_under};

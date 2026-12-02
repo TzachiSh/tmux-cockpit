@@ -98,7 +98,7 @@ impl Effort {
 }
 
 /// The claude to run: `COCKPIT_CLAUDE` when set, else `claude` on PATH. The panel's call and the
-/// accounts menu's window (#1724) both run this one.
+/// window `accounts start` opens (#1724) both run this one.
 pub(crate) fn claude_path() -> String {
     std::env::var("COCKPIT_CLAUDE")
         .ok()

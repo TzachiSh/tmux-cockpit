@@ -144,7 +144,7 @@ the double click.
 | `prefix v` | toggle stacked / side-by-side |
 | `Alt`+arrows | move between panes, no prefix |
 | copy mode `v` `y` `C-v` | select, copy, rectangle, like vim |
-| `prefix y` | the accounts menu again, after tmux-yank took it: the last line, after tpm's |
+| `prefix y` | the accounts picker again, after tmux-yank took it: the last line, after tpm's |
 
 `H J K L` are the vim resize convention (tmux-pain-control does the same) and
 stay Shift; the mouse drag does the same job.
@@ -170,5 +170,5 @@ set -g @cockpit_panel_key     f    # the panel; off restores stock find-window
 set -g @cockpit_fullscreen_key e    # hide the chrome; off keeps stock tmux
 set -g @cockpit_move_key      M
 set -g @cockpit_reload_key    R
-set -g @cockpit_start_key     y    # the accounts menu
+set -g @cockpit_start_key     y    # the accounts picker
 ```
