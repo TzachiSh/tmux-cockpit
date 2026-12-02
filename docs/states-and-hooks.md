@@ -284,7 +284,7 @@ length), and a pane with no such dir costs one failed `opendir`.
 
 | field | from |
 |-------|------|
-| `ty`, `desc` | `agentType`, `description` (control characters dropped) |
+| `ty`, `desc` | `agentType`, `description`, cleaned by `pick::clean`: a tab is a space, and control, bidi, line separator and paragraph separator characters are dropped (#1887) |
 | `kind` | `isFork: true` is a fork; a `teamName` is a teammate; else a subagent |
 | `state` | `stoppedByUser: true` is stopped, even when the newest assistant row is an API error (the user's action wins). Else a TaskStop the [hook log](#subagent-event-log) recorded after the agent's last `start` is stopped, and so is an agent the log has running (a `start` its newest event) that the newest Stop's in-flight set leaves out. Else, when the hook log has the agent, its newest event: `start` is running, but `end-unknown` when its transcript has not been written for 15 minutes (an agent waiting on a permission prompt or a long tool call reads so too); `stop` is done (failed when the newest assistant row is an API error), but idle for a teammate; `idle` is idle. Else (no log, no `start` in its tail, or a `finished: true` written at or after the last `start`): for a finished agent, failed when the newest assistant row is an API error, done otherwise; for any other, `end-unknown` after the same 15 quiet minutes, else running. Finished is `finished: true` |
 | `started` | the first transcript row's `timestamp` |

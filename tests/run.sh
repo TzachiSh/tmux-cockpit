@@ -4628,14 +4628,16 @@ TC="cockpit-tmcwd-$$"; SOCKS="$SOCKS $TC"; TCD=$(mktmpd); mkdir -p "$TCD/a" "$TC
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$TC" new-window -a -t here -c "$TCD/b" 'exec sleep 300' >/dev/null 2>&1
 tcsid=$("$TMUX_REAL" -L "$TC" display-message -p -t here '#{session_id}')
-# The popup shape: $TMUX names the server and session, $TMUX_PANE is unset,
-# cwd is the session's start dir. attach-session fails without a tty; the
-# session is already made by then.
-( cd "$TCD/a" &&
+# The popup shape with no TM_PANE: $TMUX names the server and session, $TMUX_PANE is unset, and
+# cwd is tm's own folder. With no pane to ask, the session starts there, never in the folder of
+# the session's active pane, which can be another pane (#1885): the key passes TM_PANE, below.
+# attach-session fails without a tty; the session is already made by then.
+mkdir "$TCD/own"
+( cd "$TCD/own" &&
     env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" "$DIR/scripts/tm" made \
     </dev/null >/dev/null 2>&1 )
-is "the new session starts where the pane was, not where the old session began" "$TCD/b" \
-   "$("$TMUX_REAL" -L "$TC" display-message -p -t made: '#{session_path}' 2>/dev/null)"
+is "with no TM_PANE and no pane of its own, the new session starts in tm's folder (#1885)" \
+   "$TCD/own" "$("$TMUX_REAL" -L "$TC" display-message -p -t made: '#{session_path}' 2>/dev/null)"
 # On tmux master the popup is the session's active pane, so the session's active
 # pane is no longer the one prefix+s was pressed in (#494): the key passes it as
 # TM_PANE. Here a pane in a, with b's window active, stands in for that.
@@ -4645,21 +4647,40 @@ tcpa=$("$TMUX_REAL" -L "$TC" display-message -p -t here:0 '#{pane_id}')
 is "with TM_PANE the new session starts in that pane's folder, not the active pane's" "$TCD/a" \
    "$("$TMUX_REAL" -L "$TC" display-message -p -t fromkey: '#{session_path}' 2>/dev/null)"
 # The folder is the pane's work folder, as on the board (#1805): an agent's declared
-# @cockpit_dir wins over its pane_current_path, for the key's pane and for the active one.
-tcpb=$("$TMUX_REAL" -L "$TC" display-message -p -t here: '#{pane_id}')
-mkdir "$TCD/wa" "$TCD/wb"
-for o in "$tcpa $TCD/wa" "$tcpb $TCD/wb"; do
-    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @panestate idle
-    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @cockpit_dir "${o#* }"
-done
+# @cockpit_dir wins over its pane_current_path, for the key's pane.
+mkdir "$TCD/wa"
+"$TMUX_REAL" -L "$TC" set -p -t "$tcpa" @panestate idle
+"$TMUX_REAL" -L "$TC" set -p -t "$tcpa" @cockpit_dir "$TCD/wa"
 ( cd "$TCD/b" && env -u TMUX_PANE TM_PANE="$tcpa" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
     "$DIR/scripts/tm" keywork </dev/null >/dev/null 2>&1 )
 is "with TM_PANE the new session starts in that agent's work folder (#1805)" "$TCD/wa" \
    "$("$TMUX_REAL" -L "$TC" display-message -p -t keywork: '#{session_path}' 2>/dev/null)"
-( cd "$TCD/a" && env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
-    "$DIR/scripts/tm" ownwork </dev/null >/dev/null 2>&1 )
-is "and without TM_PANE in the active pane's work folder (#1805)" "$TCD/wb" \
-   "$("$TMUX_REAL" -L "$TC" display-message -p -t ownwork: '#{session_path}' 2>/dev/null)"
+# Without TM_PANE, the pane tm runs in (#1885). Pane PA is born in srcA and moved to dstB, so its
+# $TMUX still names srcA, whose active pane is another one; dstB's active pane is a third. tm runs
+# in PA once PA has moved, and the session starts in PA's work folder, as above (#1805).
+mkdir "$TCD/ma" "$TCD/sa" "$TCD/mb" "$TCD/wm" "$TCD/lk"
+"$TMUX_REAL" -L "$TC" new-session -d -s srcA -c "$TCD/ma" sh -c \
+    'until [ -e "$1" ]; do sleep 0.1; done; exec "$2" moved' sh "$TCD/moved-go" "$DIR/scripts/tm"
+"$TMUX_REAL" -L "$TC" new-window -t srcA: -c "$TCD/sa" 'exec sleep 300'
+"$TMUX_REAL" -L "$TC" new-session -d -s dstB -c "$TCD/mb" 'exec sleep 300'
+tcmv=$("$TMUX_REAL" -L "$TC" display-message -p -t srcA:0 '#{pane_id}')
+tcpd=$("$TMUX_REAL" -L "$TC" display-message -p -t dstB: '#{pane_id}')
+"$TMUX_REAL" -L "$TC" join-pane -d -s "$tcmv" -t "$tcpd"
+for o in "$tcmv $TCD/wm" "$tcpd $TCD/mb"; do
+    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @panestate idle
+    "$TMUX_REAL" -L "$TC" set -p -t "${o%% *}" @cockpit_dir "${o#* }"
+done
+: > "$TCD/moved-go"
+until_out '?*' "$TMUX_REAL" -L "$TC" display-message -p -t moved: '#{session_path}'
+is "without TM_PANE the new session starts in the work folder of the pane tm runs in (#1885)" \
+   "$TCD/wm" "$("$TMUX_REAL" -L "$TC" display-message -p -t moved: '#{session_path}' 2>/dev/null)"
+# A leaked $TMUX_PANE names another pane, whose tty is not tm's (#212), so tm takes no folder from
+# it: tm runs in a pane of its own with $TMUX_PANE set to dstB's pane, and starts in its own folder.
+"$TMUX_REAL" -L "$TC" new-session -d -s leak -c "$TCD/lk" \
+    env TMUX_PANE="$tcpd" "$DIR/scripts/tm" leaked
+until_out '?*' "$TMUX_REAL" -L "$TC" display-message -p -t leaked: '#{session_path}'
+is "a leaked \$TMUX_PANE that names another pane gives tm no folder (#212, #1885)" "$TCD/lk" \
+   "$("$TMUX_REAL" -L "$TC" display-message -p -t leaked: '#{session_path}' 2>/dev/null)"
 # A tm that cannot load lib/workdir.sh makes no session, so none starts in another folder.
 cp -R "$DIR/scripts" "$TCD/" && rm "$TCD/scripts/lib/workdir.sh"
 out=$(cd "$TCD/a" && env -u TMUX_PANE TM_PANE="$tcpa" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
@@ -6461,6 +6482,9 @@ is "merged hooks are an ok row"             "1" "$(dcrow "$dcout" "ok hooks")"
 # failed in CI over a missing client would be ignored everywhere else.
 is "no client means truecolor skips"        "1" "$(dcrow "$dcout" "skip truecolor")"
 is "no server means popup-border skips"     "1" "$(dcrow "$dcout" "skip popup-border")"
+# Both popup-border skips share the mark, so these two read the found column (#1248).
+dcpb() { printf '%s\n' "$1" | grep -cE "^\[ skip \] popup-border +$2"; }
+is "and its found column says no server"    "1" "$(dcpb "$dcout" 'no tmux server')"
 is "no server means resurrect skips"        "1" "$(dcrow "$dcout" "skip resurrect")"
 is "no server means layout-save skips, by the popup-border row's words" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no tmux server *$')"
@@ -6651,6 +6675,16 @@ for r in next-3.7:fail next-3.8:ok master:ok 3.7:fail v3.7:fail 3.8:ok; do
     dcout=$(dc "$DC/nexttmux:$DBIN:$DSH:$DNO")
     is "tmux $tv: the doctor marks the tmux row ${r#*:}" "1" "$(dcrow "$dcout" "${r#*:} tmux")"
 done
+# tmux master has no popup-border-lines (34cd5da4, #1248): its server answers show -q with
+# nothing and exits 0, where no server fails the call.
+mkdir -p "$DC/nopopup"
+printf '%s\n' '#!/bin/sh' 'case "$*" in' '    -V) echo "tmux next-3.9" ;;' \
+    '    "show -gqv popup-border-lines") ;;' '    *) exit 1 ;;' 'esac' > "$DC/nopopup/tmux"
+chmod +x "$DC/nopopup/tmux"
+dcout=$(dc "$DC/nopopup:$DBIN:$DSH:$DNO")
+is "a server without popup-border-lines skips the row" "1" "$(dcrow "$dcout" "skip popup-border")"
+is "and its found column names the option, not no server" "1" \
+   "$(dcpb "$dcout" 'no popup-border-lines')"
 # tmux loads both files, so the run-shell line in either one wires the box.
 mkdir -p "$DH/.config/tmux"; printf 'set -g @unrelated 1\n' > "$DH/.config/tmux/tmux.conf"
 dcout=$(dc "$DCP")
@@ -24795,9 +24829,14 @@ if [ "\$1" = label ]; then
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
-# resume (#1691): the running check and the command are the real binary's; RS_NOCMD set,
-# the command fails
-[ "\$1 \${2:-} \${RS_NOCMD:-}" != "resume command 1" ] || exit 1
+# resume (#1691): the running check and the command are the real binary's. A resume command's
+# arguments and the line it printed are kept (#1796); RS_NOCMD set, the command fails.
+if [ "\$1 \${2:-}" = "resume command" ]; then
+    shift 2; printf '[%s]' "\$@" > "$RSD/rcargs"
+    [ -z "\${RS_NOCMD:-}" ] || exit 1
+    $(tq "$COCKPIT_TUI_BIN") resume command "\$@" > "$RSD/rcline" || exit
+    exec cat "$RSD/rcline"
+fi
 [ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 printf '%s\n' "\$*" >> "$RSD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$RSD/bargv"
@@ -24824,7 +24863,8 @@ rs_agent() {
 }
 rs_panes() { "$TMUX_REAL" -L "$RS" display -p -t "$1" '#{window_panes}'; }
 rs_run() {                    # <action-line> <expect>: one trip; the note it left
-    rm -f "$RSD/once" "$RSD/done" "$RSD/ran"; : > "$RSD/bargv"
+    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rcargs" "$RSD/rcline" "$RSD/split"
+    : > "$RSD/bargv"
     printf '%s\n' "$1" > "$RSD/line"; printf '%s\n' "$2" > "$RSD/expect"
     # RS_ENV: NAME=value words for the board's environment, a locale for one (#830);
     # RS_STUB and RS_PATH: another stub dir and the PATH after it (#895)
@@ -25037,6 +25077,50 @@ case "$(RS_ENV="RS_NOCMD=1" rs_run "resume $R" "$SID")" in
 esac
 is "and nothing ran for it" "1 " "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
+# #1796: o asks `resume command <id> <folder>`, the start folder its last argument, and the split
+# runs the line that printed, as it is. The stub binary keeps the arguments and the line, and a
+# tmux in front of the real one, on the board's PATH for this row alone, keeps the command
+# split-window was given.
+mkdir -p "$RSD/stub3"; cp "$RSD/stub/claude" "$RSD/stub3/claude"
+{ printf '#!/bin/sh\n[ "$1" != split-window ] || for a; do printf %%s "$a" > %s; done\n' \
+      "$(tq "$RSD/split")"
+  printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")"; } > "$RSD/stub3/tmux"
+chmod +x "$RSD/stub3/tmux"
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
+RS_STUB="$RSD/stub3" rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "#1796: o splits with the line resume command <id> <start folder> printed, as it is" \
+    "[$SID][$RSD/start]|$(cat "$RSD/rcline" 2>/dev/null)|[$RSD/start][--resume][$SID]" \
+    "$(cat "$RSD/rcargs" 2>/dev/null)|$(cat "$RSD/split" 2>/dev/null)|$(cat "$RSD/ran" 2>/dev/null)"
+# #1796: o on a server started from a folder that was removed first. tmux 3.8 then starts every
+# later pane in that removed folder, whatever -c says, so claude starts in its start folder only
+# because the line o runs enters it. The server above runs in a folder that is there, so this
+# row starts its own and swaps it in. tmux master since a8523db8 ("Change to the new working
+# directory even if getcwd fails", GitHub issue 5658), which 3.8 lacks, enters each new pane's
+# folder itself and then goes to /, so its server runs in / from its first pane on. The case
+# can't be made there: the row runs only when the server runs in the removed folder.
+RSG="cockpit-rsg-$$"; SOCKS="$SOCKS $RSG"; rsp=$(cd "$RSD" && pwd -P)
+( mkdir "$RSD/srv" && cd "$RSD/srv" && rmdir "$RSD/srv" &&
+    "$TMUX_REAL" -L "$RSG" -f /dev/null new-session -d -s t -x 120 -y 40 'exec sleep 3600' ) \
+    >/dev/null 2>&1
+rsc=$(readlink "/proc/$("$TMUX_REAL" -L "$RSG" display -p '#{pid}' 2>/dev/null)/cwd" 2>/dev/null)
+if [ "$rsc" != "$rsp/srv (deleted)" ]; then
+    rsk="#1796: this tmux runs its server in [$rsc], not in the removed folder it was started from,"
+    skip_ "$rsk so the case can't be made on it: no row for o on such a server"
+else
+rs_main="$RS $RSHOME"; RS=$RSG
+RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+RN=$("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -vx -- "$R")
+is "#1796: on a server whose own folder was removed, o's claude starts in its start folder" \
+    "$rsp/srv (deleted)|[$RSD/start][--resume][$SID]|$rsp/start" \
+    "$(readlink "/proc/$("$TMUX_REAL" -L "$RS" display -p '#{pid}')/cwd")|$(cat "$RSD/ran" \
+        2>/dev/null)|$("$TMUX_REAL" -L "$RS" display -p -t "${RN:-none}" '#{pane_current_path}' \
+        2>/dev/null)"
+RS=${rs_main% *} RSHOME=${rs_main#* }; unset rs_main RN
+fi
+"$TMUX_REAL" -L "$RSG" kill-server >/dev/null 2>&1
+unset rsp rsc rsk
 is "no format job ran in the whole block" "absent" \
     "$([ -e "$RSD/pwned" ] && echo present || echo absent)"
 # A default shell that forks the last command of a -c string (#895): dash, /bin/sh on Debian
@@ -25066,8 +25150,8 @@ until_file "$RSD/ran" '?*'
 is "under dash the resume runs claude --resume <id>" "[$RSD/work][--resume][$SID]" \
     "$(cat "$RSD/ran" 2>/dev/null)"
 RN=$("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -vx -- "$R")
-# The stub's exec -a claude, on its process: the name reads claude, the first word of the
-# board's "exec claude --resume", inside that exec too (#1079).
+# The stub's exec -a claude, on its process: the name reads claude, the program the board's
+# line execs once it is in the folder, inside that exec too (#1079).
 pane_runs "$RS" "$RN" idle claude -c 'sleep 3600; :'
 is "and the resumed pane reads claude, not the shell" "claude" \
     "$("$TMUX_REAL" -L "$RS" display -p -t "$RN" '#{pane_current_command}')"
@@ -26723,10 +26807,11 @@ hr_is "a name with a slash never reaches ~/a/b" "$HR/cwd" a/b
 hr_is "'..' names no folder (~/.. is a repo here)" "$HR/cwd" ..
 # A name made of format characters: the dir passes through fesc, so # doubles.
 hr_is "a hostile name reaches -c with # doubled" "$HR/home/##(id)" '#(id)'
-# In a client $TMUX is set and the pane's folder is the default; ~/NAME still wins.
+# In a client $TMUX is set, and the stub answers for its session's active pane, in $HR/pane. tm
+# never asks it (#1885): with no pane of its own, as here, the folder is tm's own. ~/NAME wins.
 HR_TENV=("TMUX=x,0,1")
-hr_is "with TMUX set, ~/foo wins over the pane's folder" "$HR/home/foo" foo
-hr_is "with TMUX set, no repo means the pane's folder" "$HR/pane" plain
+hr_is "with TMUX set, ~/foo wins over tm's folder" "$HR/home/foo" foo
+hr_is "with TMUX set and no pane of its own, no repo means tm's folder (#1885)" "$HR/cwd" plain
 HR_TENV=(-u TMUX)
 rm -rf "$HR"
 
@@ -29143,18 +29228,28 @@ PNO=$(mktmpf)
       if [ "$got" = ab.md ]; then echo "ok ${row%%|*}"; else echo "bad ${row%%|*} [$got]"; fi
   done
   [ "$(plain_name 'p#(x) é ‌q.md')" = 'p#(x) é ‌q.md' ] && echo "ok kept" || echo "bad kept"
-  # [[:cntrl:]] holds U+2028 and U+2029 only in a UTF-8 locale: under C the list drops them
-  for row in "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9"; do
+  # [[:cntrl:]] holds C1, U+2028 and U+2029 only in a UTF-8 locale: under C the list drops them
+  for row in "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9" "C1 U+0080|\xc2\x80" "C1 U+0085|\xc2\x85" \
+             "C1 U+009F|\xc2\x9f"; do
       got=$(export LC_ALL=C; plain_name "$(printf %b "a${row#*|}b.md")")
       if [ "$got" = ab.md ]; then echo "ok ${row%%|*} under LC_ALL=C"; else echo "bad ${row%%|*} under LC_ALL=C [$got]"; fi
   done
+  # in a name that is not UTF-8 bash matches [[:cntrl:]] byte by byte, even under C.UTF-8 (#1887)
+  got=$(plain_name "$(printf %b '\xffa\xc2\x85b.md')")
+  [ "$got" = "$(printf %b '\xffab.md')" ] && echo "ok C1 U+0085 after a byte that is not UTF-8" \
+      || echo "bad C1 U+0085 after a byte that is not UTF-8 [$got]"
+  # dropping U+2028 joins the bytes around it into U+202E, which comes earlier in the list, so only
+  # the next pass drops it (#1887)
+  got=$(plain_name "$(printf %b 'a\xe2\x80\xe2\x80\xa8\xaeb.md')")
+  [ "$got" = ab.md ] && echo "ok a removal that rebuilds U+202E" \
+      || echo "bad a removal that rebuilds U+202E [$got]"
 ) > "$PNO" 2>&1
 while IFS= read -r pn; do
     case $pn in ok\ *) ok "plain_name drops/keeps: ${pn#ok }" ;;
         *) bad "plain_name drops/keeps: ${pn#bad }" "ab.md" "$pn" ;;
     esac
 done < "$PNO"
-is "plain_name: twenty-one rows ran" "21" "$(grep -c . "$PNO")"
+is "plain_name: twenty-six rows ran" "26" "$(grep -c . "$PNO")"
 
 echo "== tmux-open-path (#283): the viewer in a real popup, e to the editor, a hostile name runs nothing =="
 # The real binary in a real popup: an outer server's pane is the inner server's
@@ -29622,18 +29717,24 @@ is "view with the viewer off falls back to code" "1|1" \
 # #365 child 5: the browser's alt-a prints `add <abs path>`; only a regular file
 # goes on, to the binary's `basket add <pane> <file>`, with the script's own pane
 FBC="$FBD/c"$'\x1b'"d.txt"; : > "$FBC"
+FBB="$FBD/b"$'\xe2\x80\xae'"d.txt"; : > "$FBB"
 rm -f "$FB/basket.args"; fb off "add $FBD/sub/n.txt\n" 0
 is "add a file: the binary adds it to the pane's basket" "basket add $FBP $FBD/sub/n.txt" \
     "$(cat "$FB/basket.args" 2>/dev/null)"
 is "and says what it did" "1" "$(grep -c 'added it (1 in the basket)' "$FB/calls")"
 for fba in "a folder|add $FBD/sub\n" "a FIFO|add $FBD/fifo\n" "a relative path|add sub/n.txt\n" \
            "a second line|add $FBD/sub/n.txt\nadd $FBD/sub/n.md\n" \
-               "a control-character name|add $FBC\n"; do
+               "a control-character name|add $FBC\n" "a bidi-character name|add $FBB\n"; do
     rm -f "$FB/basket.args"; fb off "${fba#*|}" 0
     is "add refused for ${fba%%|*}: nothing is added" "no" \
         "$([ -e "$FB/basket.args" ] && echo yes || echo no)"
 done
-rm -f "$FBC"
+# under C [[:cntrl:]] misses C1: the add check is plain_name's, under C or a UTF-8 locale (#1887)
+FBK="$FBD/k"$'\xc2\x85'"d.txt"; : > "$FBK"
+rm -f "$FB/basket.args"; fb off "add $FBK\n" 0 LC_ALL=C
+is "add refused for a C1 name under LC_ALL=C: nothing is added" "no" \
+    "$([ -e "$FB/basket.args" ] && echo yes || echo no)"
+rm -f "$FBC" "$FBB" "$FBK"
 "$TMUX_REAL" -L "$FBS" set -gu @cockpit_md_view
 
 # names that are tmux formats: -n and -c expand #(), so term_edit escapes both

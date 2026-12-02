@@ -258,18 +258,13 @@ fn last_lines(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// jq's `clean`: the first line holding a non-blank char, TAB to a space, C0, DEL
-/// and C1 dropped, leading blanks trimmed, 160 chars. Bidi controls are dropped
-/// too (#453), which jq's never did: tool details, `said` and `asked` are model-
-/// or human-written and reach the info screen.
+/// jq's `clean`: the first line holding a non-blank char, cleaned by [`crate::pick::clean`],
+/// leading blanks trimmed, 160 chars. So bidi characters, U+2028 and U+2029 go too (#453,
+/// #1887), which jq's never did: tool details, `said` and `asked` are model- or
+/// human-written and reach the info screen.
 fn clean(s: &str) -> String {
     let line = s.split('\n').find(|l| l.chars().any(|c| !c.is_whitespace())).unwrap_or("");
-    let kept: String = line
-        .chars()
-        .map(|c| if c == '\t' { ' ' } else { c })
-        .filter(|&c| c >= ' ' && !('\u{7f}'..='\u{9f}').contains(&c) && !crate::pick::is_bidi(c))
-        .collect();
-    kept.trim_start().chars().take(160).collect()
+    crate::pick::clean(line).trim_start().chars().take(160).collect()
 }
 
 /// C's isspace: unlike `is_ascii_whitespace` it takes the vertical tab.

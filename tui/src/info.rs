@@ -54,7 +54,7 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
     }
     // #1355: the work dir the board uses (#452), named as `workdir --source` names it
     if !x.work.is_empty() {
-        r.push(("dir", format!("{}  ({})", crate::data::info::clean(&x.work), x.source.as_str())));
+        r.push(("dir", format!("{}  ({})", crate::pick::clean(&x.work), x.source.as_str())));
     }
     r.push(("root", x.root.clone()));
     let msg = if x.msg.is_empty() {

@@ -1109,10 +1109,9 @@ impl App {
             }
         };
         (self.draft, self.cur) = (String::new(), 0);
-        // the model's text: no control, OSC or bidi character goes in the draft (review-510)
-        let bidi = crate::pick::is_bidi;
-        let plain = pasted(&super::action::strip_escapes(&text), true);
-        let clean: String = plain.chars().filter(|&c| !bidi(c)).collect();
+        // the model's text goes in the draft without OSC sequences (#575), and pasted()'s
+        // sanitize drops every character pick::breaks_line names but a tab and a newline
+        let clean = pasted(&super::action::strip_escapes(&text), true);
         let n = put(&mut self.draft, &mut self.cur, &cut_prefill(clean.trim_end()));
         self.cap_note(n);
         if let Some(rf) = ask_ref

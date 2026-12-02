@@ -1459,8 +1459,9 @@ does its job, except `esc`, which only dismisses it; the note ends with
 ```
 
 The note file is read like the panel's state file: no symlink, a regular file
-of at most 4 KiB, one `\n`-terminated line, control characters dropped. A note
-that fails those rules is logged and not shown.
+of at most 4 KiB, one `\n`-terminated line, cleaned by `pick::clean` (a tab is a
+space, and control, bidi, line separator and paragraph separator characters are
+dropped, #1887). A note that fails those rules is logged and not shown.
 
 The selection is also kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
@@ -2594,11 +2595,12 @@ note.
   (`board::{resumable, is_session_id}`). Pressed elsewhere it leaves a 2 s note.
   `Extra` gains `offered` and `not_here`; `board::hints_on` lists the extras
   one agent is offered, and `board::hints` is it on a live agent.
-- `scripts/cockpit-board` gains `resume)`: it splits the target's window with
-  `exec claude --resume '<id>'`, which `cockpit-tui resume command` prints since #1691
-  (`exec` so a default shell that forks, such as dash, does not stay the pane's
-  process, #895), in the target's `@cockpit_resume_dir`, the folder its session
-  started in (#1691, [Resume rules](#resume-rules-1691)).
+- `scripts/cockpit-board` gains `resume)`: it splits the target's window with the line
+  that `cockpit-tui resume command <id> <folder>` prints for the target's
+  `@cockpit_resume_dir`, the folder its session started in (#1691, #1796,
+  [Resume rules](#resume-rules-1691)). The line enters that folder, then execs
+  `claude --resume '<id>'`. It runs `exec` twice, so a default shell that forks, such as
+  dash, does not stay the pane's process (#895).
   The directory goes through `fesc`, as `-c`
   expands formats; then the new pane is selected and the board ends. It
   refuses with a `✕` note a pane that is gone, an id that is not
@@ -3416,7 +3418,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [menu %N <client> | start <name> %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> [<folder>] | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [menu %N <client> | start <name> %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
@@ -3590,7 +3592,7 @@ workspace, no crate split.
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
-| `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the command that resumes one ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
+| `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux
@@ -3864,7 +3866,8 @@ and `COCKPIT_TEST_TMUX_GUARD=0` lifts it by hand.
 
 The file browser's `alt-a` prints `add <path>` for a file (a folder is a note).
 `tmux-open-path` takes it only as it takes `view`: one line, an absolute path to
-an existing regular file, and no control character in it. It then runs
+an existing regular file, and no character `plain_name` drops (control, bidi, line
+separator or paragraph separator, under C or a UTF-8 locale, #1887). It then runs
 `cockpit-tui basket add <pane> <file>` with its own pane, only one that reads
 `%N`, and shows the line that prints (`added sub/n.txt (1 in the basket)`). The
 basket's contents are never logged.
@@ -4046,8 +4049,9 @@ separator character (#1872), else exit 2 naming `--filter`. With
 after its answer, `state <dotfiles 0|1> <ignored 0|1> <filter>`, and leaves out a
 filter the flag would refuse. Without the variable the answer stays one line.
 `tmux-open-path`'s browse loop sets the variable, turns the state line back into
-the flags when it reopens the browser, and drops a filter with a control
-or bidi character or over 200 characters, counted as characters in any locale.
+the flags when it reopens the browser, and drops a filter with a control, bidi,
+line separator or paragraph separator character or over 200 characters, counted
+as characters in any locale.
 A second line that is not a state line is
 refused with the answer. A binary that refuses the flags reopens the folder
 fresh, as one without `--select` does.
@@ -4076,9 +4080,11 @@ their ref rows split on the US byte, so an empty upstream field keeps its
 place and `origin/HEAD` serves as the base when the branch has no upstream,
 ahead of a local `main` or `master`.
 
-Text from outside (a transcript, a title, a path) is stripped of control
-characters before it is drawn. It is not a text-entry screen: `esc` and `q`
-close it, `↑↓` `j` `k` `PgUp` `PgDn` scroll, `?` lists the keys.
+Text from outside (a transcript, a title, a path) is cleaned by `pick::clean`
+before it is drawn (a tab is a space, and control, bidi, line separator and
+paragraph separator characters are dropped, #1887). It is not a text-entry
+screen: `esc` and `q` close it, `↑↓` `j` `k` `PgUp` `PgDn` scroll, `?` lists the
+keys.
 `tmux-review --info` is gone.
 
 **`cockpit-tui info --json %N`** (#452) prints one line,
@@ -4657,8 +4663,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   it. tmux then starts the pane in another folder and reports no error. In tmux 3.8, when the
   folder the tmux server was started in has been deleted, tmux ignores even a good folder, and
   the new pane starts in the deleted one. #1796 measured this on 3.8. Restarting the tmux
-  server from a folder that is there clears it: it lasts until the server restarts (tmux pull
-  request 5658). A server that `tm` starts runs from `/`, which is always there, so it does
+  server from a folder that is there clears it: it lasts until the server restarts. tmux
+  master has the fix and 3.8 does not: commit a8523db8, from GitHub pull request 5658, closed
+  unmerged. A server that `tm` starts runs from `/`, which is always there, so it does
   not have this bug (docs/tm.md). A server started another way can still have it. So a Claude
   pane, an ssh pane and an account's window (`accounts start`) now enter their folder
   themselves before their program starts ("What a pane runs" below). When they can't, the
@@ -4842,8 +4849,8 @@ the board's `L` in the board's own popup.
 
 ## Resume rules (#1691)
 
-`cockpit-tui resume running <id>`, `cockpit-tui resume live`, `cockpit-tui resume command <id>`
-and `cockpit-tui resume command <id> <folder>` are the rules of resuming a Claude Code session
+`cockpit-tui resume running <id>`, `cockpit-tui resume live` and
+`cockpit-tui resume command <id> <folder>` are the rules of resuming a Claude Code session
 in a new pane. The board's `o` calls `running` and `command`. `live` is the list that
 `scripts/lib/writes.sh`'s `writes_elsewhere` moves onto once a release has it, so a pane's `◆`
 and the `o` key agree on which sessions run (#1719).
@@ -4856,20 +4863,18 @@ and the `o` key agree on which sessions run (#1719).
   it refuses, exit 1 with one line on stderr: no answer is no "not running".
 - **live** prints, one per line, each session id that `running` would name a pane for, once,
   in the order of its first pane. It refuses as `running` does.
-- **command** prints `exec claude --resume '<id>'`, the id quoted by `msg::sh_quote`.
-  `exec`, so a default shell that forks (dash) does not stay the pane's process (#895). This
-  line passes no flags; a layout restore's line has the saved ones before `--resume`, quoted
-  the same way.
-- **command with a folder** (#1796) prints the line that resumes the session in `<folder>`,
+- **command** (#1796) prints the line that resumes the session in `<folder>`,
   through `resume::in_folder`, as a layout restore's panes run: `exec /bin/sh -c '<guard>' sh
-  '<folder>' '<message>' claude --resume '<id>'`. `/bin/sh` enters the folder first. When it
+  '<folder>' '<message>' claude --resume '<id>'`, each value quoted by `msg::sh_quote`.
+  `/bin/sh` enters the folder first. When it
   can't, claude does not start, the pane closes, and each attached client shows `cockpit: not
   resumed: <folder> is gone or can't be entered` until a key is pressed. That needs `tmux` on
   the pane's PATH. The message doubles each `#` for tmux's draw and drops control characters.
   `<folder>` must be absolute: `cd` finds a relative one from where tmux started the shell, and
-  dash enters `.` for an empty one. Nothing calls this form yet. The board's `o` moves to it in
-  its own PR, once a release has it and `TUI_MIN` requires it. Until then `o` runs the line
-  without a folder.
+  dash enters `.` for an empty one. It runs `exec` twice, so a default shell that forks (dash)
+  does not stay the pane's process (#895). This line passes no flags; a layout restore's line
+  has the saved ones before `--resume`, quoted the same way. The form with no folder,
+  `resume command <id>`, is gone: it is usage now (#1796).
 - Exit 2 for usage, for an id that is not a session id (`board::is_session_id`), and for a
   folder that is not absolute.
 
@@ -4881,11 +4886,19 @@ started in`. One whose folder is gone: `✕ cockpit: not resumed: <label>'s star
 gone`. One whose folder can't be entered (`folder_fault` in `scripts/lib/fmt.sh`, #1796):
 `✕ cockpit: not resumed: <label>'s start folder can't be entered`.
 
+The split runs the line that `command` prints for that folder, so the new pane enters the
+folder itself before claude starts (#1796). That covers what the check can't see: a folder
+that goes away after it, and a tmux 3.8 server whose own folder was deleted, which starts the
+pane there whatever `-c` says. Then claude does not start, the pane closes, and the line's
+message shows: `cockpit: not resumed: <folder> is gone or can't be entered`. `o` writes no
+note of its own for it.
+
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
 it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
-the id> is running, see <log>`. It asks `command` for the split, and with none it splits
-nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`. Both need
-a cockpit-tui that has `resume`, 0.8.0 or newer, which `TUI_MIN` requires.
+the id> is running, see <log>`. It asks `command <id> <folder>` for the split, and with
+none it splits nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see
+<log>`. `running` needs a cockpit-tui that has `resume`, 0.8.0 or newer, and `command` with
+a folder needs 0.8.2 or newer, which `TUI_MIN` requires.
 The wrapper's own glob test
 and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
 test:

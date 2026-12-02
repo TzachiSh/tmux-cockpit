@@ -188,8 +188,8 @@ while :; do
         # #301: `claude --resume <id>` in a new pane beside an ended agent, in its
         # pane's @cockpit_resume_dir: the folder its session started in, which the
         # session hook saves with a new id (#1691).
-        # A pane with none, or with one tmux could not enter (folder_fault, #1796), is refused,
-        # never resumed in another folder.
+        # A pane with none, or with one tmux could not enter (folder_fault, #1796), is refused
+        # with a note and no pane: never resumed in another folder.
         # $f.expect is the session id the row showed; the pane must hold it
         # still, and it must be a session id (lib/fmt.sh), as it goes on a command line.
         resume)
@@ -227,12 +227,17 @@ while :; do
             elif fault=$(folder_fault "$dir"); then
                 printf "✕ cockpit: not resumed: %s's start folder %s\n" \
                     "$(label_ask "$target")" "$fault" > "$note"
-            elif ! run=$("$BIN" resume command "$want" 2>>"$LOG"); then
+            elif ! run=$("$BIN" resume command "$want" "$dir" 2>>"$LOG"); then
                 printf '✕ cockpit: not resumed: cockpit-tui gave no resume command, see %s\n' \
                     "$LOG" > "$note"
             else
+                # The line enters the start folder before claude starts (#1796). It covers what
+                # folder_fault can't see: a folder that goes away after the check, and a tmux 3.8
+                # server whose own folder was deleted, which starts the pane there whatever -c
+                # says. When the line can't enter it, claude does not start, the pane closes,
+                # and the line's own message says why, so no note is written for it.
                 # -c expands formats, so the directory goes through fesc; the command does
-                # not, and cockpit-tui quotes the id in it (#1691).
+                # not, and cockpit-tui quotes the id and the folder in it (#1691).
                 new=$(tmux split-window -P -F '#{pane_id}' -t "$target" -c "$(fesc "$dir")" \
                     "$run" 2>/dev/null)
                 if is_pane "$new"; then

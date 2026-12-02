@@ -3406,7 +3406,7 @@ pub fn write_state(path: &std::path::Path, s: &Saved) -> std::io::Result<()> {
     r
 }
 
-/// The note file's one line, control characters out; `Ok(None)` when empty.
+/// The note file's one line, cleaned by [`crate::pick::clean`]; `Ok(None)` when empty.
 pub fn read_note(path: &std::path::Path) -> Result<Option<String>, String> {
     let body = read_small(path, NOTE_MAX)?;
     let line = match body.split_once('\n') {
@@ -3415,7 +3415,7 @@ pub fn read_note(path: &std::path::Path) -> Result<Option<String>, String> {
         None if body.is_empty() => "",
         None => return Err("cut short".into()),
     };
-    let line: String = line.chars().filter(|c| !c.is_control()).collect();
+    let line = crate::pick::clean(line);
     let line = line.trim();
     Ok((!line.is_empty()).then(|| line.to_string()))
 }
