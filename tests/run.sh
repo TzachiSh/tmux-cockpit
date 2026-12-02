@@ -29491,6 +29491,12 @@ if [ "\$1" = files ]; then
     printf '[%s]' "\$@" >> "$FB/argv"; echo >> "$FB/argv"
     printf '%s\n' "\${COCKPIT_FILES_STATE-unset}" >> "$FB/fstate"
 fi
+# #1916: the binary refuses an argument that is not UTF-8, with exit 2. "refuse" holds the bytes
+# of one such argument.
+if [ -s "$FB/refuse" ]; then
+    for a in "\$@"; do case \$a in *"\$(cat "$FB/refuse")"*)
+        echo 'cockpit-tui: argument is not UTF-8' >&2; exit 2 ;; esac; done
+fi
 # a binary from #569 (the file "old569") has --select but not the state flags
 if [ -e "$FB/old569" ]; then
     for a in "\$@"; do case \$a in --hidden|--ignored|--filter)
@@ -29544,6 +29550,7 @@ fb() {
     : > "$FB/argv"; : > "$FB/fstate"
     rm -f "$FB/answer.2" "$FB/vonce"; [ -z "${FBA2:-}" ] || printf %b "$FBA2" > "$FB/answer.2"
     [ -z "${FBVONCE:-}" ] || : > "$FB/vonce"; printf '%s' "${FBRM:-}" > "$FB/rmdir"
+    printf %b "${FBREFUSE:-}" > "$FB/refuse"
     ( cd "$FB" &&
         env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" "$@" \
         "${FBSCRIPT:-$DIR/scripts/tmux-open-path}" --browse "$FBP" </dev/null >"$FB/out" 2>&1 )
@@ -29738,6 +29745,20 @@ is "a filter of 200 characters is kept" \
 FBE=$(printf 'é%.0s' $(seq 150))
 LC_ALL=C fb off "view $FBD/sub/n.txt\nstate 0 0 $FBE\n" 0
 is "under LC_ALL=C a filter of 150 é is kept" "${FBSEL}[--filter][$FBE]" "$(fbargv 2)"
+# #1916: a filter that is not UTF-8 is the binary's to refuse. One the state regex takes, an
+# encoded surrogate, reaches the browser, whose exit 2 reopens the folder fresh, toggles gone.
+FBREFUSE='\xed\xa0\x80' fb off "view $FBD/sub/n.txt\nstate 1 0 a\\xed\\xa0\\x80b\n" 0
+is "a filter that is not UTF-8 reaches the browser, which refuses it: the folder reopens fresh" \
+    "${FBSEL}[--hidden][--filter][a"$'\xed\xa0\x80'"b]|[files][$FBD/sub]" "$(fbargv 2)|$(fbargv 3)"
+# #1916: with no UTF-8 locale (a copy whose loop names only one that is not there), é is kept.
+# The old byte list dropped any filter holding one of its bytes, as é's \xa9.
+mkdir -p "$FB/nl"; ln -sfn "$DIR/scripts/lib" "$FB/nl/lib"
+sed 's/^    for u in C\.UTF-8 en_US\.UTF-8; do$/    for u in xx_NONE.UTF-8; do/' \
+    "$DIR/scripts/tmux-open-path" > "$FB/nl/tmux-open-path"; chmod +x "$FB/nl/tmux-open-path"
+FBSCRIPT="$FB/nl/tmux-open-path" LC_ALL=C fb off "view $FBD/sub/n.txt\nstate 0 0 é\n" 0
+is "with no UTF-8 locale a filter é is kept (the copy names no locale that exists)" \
+    "1|${FBSEL}[--filter][é]" \
+    "$(grep -c '^    for u in xx_NONE.UTF-8; do$' "$FB/nl/tmux-open-path")|$(fbargv 2)"
 for row in "a toggle that is not 0 or 1|state 2 0 x" "no state word|hidden 1 0 x" \
            "a prefix before the state word|xstate 1 0 x" "a third line|state 1 0 x\njunk"; do
     fb off "view $FBD/sub/n.txt\n${row#*|}\n" 0
