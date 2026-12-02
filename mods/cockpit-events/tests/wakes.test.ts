@@ -45,15 +45,6 @@ const ENDED_KEY = 'wakes/3b3b3b3b000040008000000000000005'
 // person, which rejects in next as the engine's hold does, or pending until the test lets it go.
 type Beneath = 'queue' | 'take' | 'hold' | 'pend'
 
-// wakes()'s own hooks, by event, as it registers them. The rows where a swap binds an id call them
-// with a $ and a next of the world's own (`direct`), as send.test.ts calls serve's hook.
-type Hook = (...args: unknown[]) => Promise<unknown>
-const own = new Map<string, Hook>()
-wakes((event: string, ...rest: unknown[]) => {
-  own.set(event, rest[rest.length - 1] as Hook)
-  return { catch: () => undefined }
-})
-
 // The world beneath the mod: one session, a store whose answers come a tick later (so two wakes
 // at once interleave), the session's start, swaps and end, the delivery queue and the prompt.
 // `ids.now` is the id $.session.id() answers, which a swap moves to the id it binds. `answers`
@@ -118,10 +109,7 @@ function world($: Engine, on: On, start?: unknown) {
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   // Core beneath a swap answers as the test set it: it refuses with { skip }, or 'reject' throws,
   // as core rejects a swap whose ask the person dismissed (API types, session.load). `ran.load`
-  // counts the swaps it ran. A swap that binds an id is not played here: "`{ id }` is core's
-  // alone: hand up what `next` gave" (API types, SessionLoadResult), and the kit skips a test's
-  // hook that answers one, "test's session.load hook was skipped: test: returned neither { skip }
-  // nor the { id } next() answered" (Claude Code 2.1.334). Those rows go through `direct`.
+  // counts the swaps it ran. A swap that binds an id goes through `direct` below.
   on('session.load', () => {
     ran.load += 1
     const swap = swaps.shift() ?? { skip: 'no swap was set' }
@@ -166,18 +154,36 @@ function world($: Engine, on: On, start?: unknown) {
     swaps.push(answer)
     return $.session.load(input)
   }
-  // A wake, an end and a swap that binds `id`, each through wakes()'s own hook, with a $ of the
-  // session's id and the store above. The swap's next binds `id`, which $.session.id() answers
-  // from then on, and answers { id } as core does. A row makes every call this way, so the swap's
-  // start and the other steps share one queue.
+  // The rows where a swap binds an id run wakes()'s own hooks through `direct`, with a $ and a
+  // next of the test's own, as send.test.ts's "a failure that names no reason says so" runs
+  // serve's hook. The kit cannot play that swap: "`{ id }` is core's alone: hand up what `next`
+  // gave" (API types, SessionLoadResult), the test's hooks sit beneath every plugin with only the
+  // bottom hook beneath them, and the kit skips a test's hook that answers an id: "test's
+  // session.load hook was skipped: test: returned neither { skip } nor the { id } next()
+  // answered" (Claude Code 2.1.334). The $ holds the session's id and the store above. A swap's
+  // next binds `id`, which $.session.id() answers from then on, and answers { id } as core does.
+  // Such a row makes every call through `direct`, so the swap's start and its other steps share
+  // one queue. `registered` gives what wakes() handed its on for an event: a matcher if it named
+  // one, then the hook.
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  const own = new Map<string, unknown[]>()
+  wakes((event: string, ...rest: unknown[]) => {
+    own.set(event, rest)
+    return { catch: () => undefined }
+  })
   const mod = { session: { id: async () => ids.now }, store: { get, set, delete: remove } }
+  const run = (event: string, e: unknown, next: unknown) => {
+    const rest = own.get(event)!
+    return (rest[rest.length - 1] as Hook)(mod, e, next)
+  }
   const direct = {
-    wake: () => own.get('session.receive')!(mod, { origin: CLAIM, text: LINE }, deliver),
+    registered: (event: string) => own.get(event),
+    wake: () => run('session.receive', { origin: CLAIM, text: LINE }, deliver),
     ended: (reason: SessionEndReason) =>
-      own.get('session.end')!(mod, { reason, sessionId: SID, resume: { id: SID } },
+      run('session.end', { reason, sessionId: SID, resume: { id: SID } },
         async (e: { sessionId: string }) => ({ sessionId: e.sessionId })),
     loaded: (input: SessionLoadInput, id: string) =>
-      own.get('session.load')!(mod, input, async () => {
+      run('session.load', input, async () => {
         ids.now = id
         return { id }
       }),
@@ -319,6 +325,15 @@ test('a rewind keeps the count that is there', async ($, on) => {
   expect(await w.direct.loaded(REWIND, SID)).toEqual({ id: SID })
   expect(await w.direct.wake()).toEqual({ text: LINE })
   expect(w.sets).toEqual([[KEY, 3]])
+})
+
+// wakes() hooks session.load by that name with no matcher, so the engine runs the hook for every
+// swap, the person's and a plugin's. On a skip or a rejection the hook does nothing a test can
+// see, so no row on the kit can show that it ran: the registration is read from what wakes()
+// handed its on. What the engine does on a real swap is measured in a real session (#1583).
+test('the swap hook is registered on session.load, with no matcher', async ($, on) => {
+  const w = world($, on)
+  expect(w.direct.registered('session.load')).toHaveLength(1)
 })
 
 // A swap refused with { skip } binds nothing, so no count starts: not for the id it named, nor

@@ -481,10 +481,13 @@ claude plugin validate mods/cockpit-events   # what the module hooks, calls and 
 lines it hands to a stub `process.run`. `tests/map.test.ts` checks `map.js`
 alone. `tests/wakes.test.ts` runs the wake limit against a stub store, a stub
 delivery queue and the session's start and end, which each test raises itself.
-Its rows where a swap binds an id call the mod's own hooks with a `next` of
-their own, since the kit skips a test's hook that answers `session.load` with
-an id: "test's session.load hook was skipped: test: returned neither { skip }
-nor the { id } next() answered" (Claude Code 2.1.334).
+Five of its rows, those where a swap binds an id, run outside the kit's engine:
+they call the mod's own hooks with a `$` and a `next` of their own, because the
+kit skips a test's hook that answers `session.load` with an id ("test's
+session.load hook was skipped: test: returned neither { skip } nor the { id }
+next() answered", Claude Code 2.1.334). The engine's side of those swaps, that
+it runs the hook and binds the id the hook hands up, is what the real-session
+slot for #1583 measures.
 `tests/send.test.ts` runs the send tool against a stub registration, store,
 process run and delivery.
 CI does not run these, since it has no Claude Code. They run by hand, and after
