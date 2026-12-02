@@ -88,6 +88,9 @@ pub enum PutError {
     TooLarge,
     /// `path` is the file or folder the call failed on.
     Io { path: PathBuf, error: io::Error },
+    /// The store's folder could not be made, or is no private folder of the user's
+    /// ([`own_leaf`]): the line says why. A root that cannot be made lands here, not in `Io`.
+    Refused(String),
 }
 
 impl std::fmt::Display for PutError {
@@ -98,6 +101,7 @@ impl std::fmt::Display for PutError {
             PutError::Busy => write!(f, "busy: another writer holds the key"),
             PutError::TooLarge => write!(f, "too large: the value's file passes {FILE_MAX} bytes"),
             PutError::Io { path, error } => write!(f, "{}: {error}", path.display()),
+            PutError::Refused(why) => f.write_str(why),
         }
     }
 }
@@ -529,11 +533,7 @@ impl Store for LocalStore {
     }
 
     fn put_if_revision(&self, key: &Key, value: &Value, expected: Option<Revision>) -> Result<Revision, PutError> {
-        DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&self.root)
-            .map_err(at(&self.root))?;
+        own_leaf(&self.root, euid()).map_err(PutError::Refused)?;
         let (lock, lock_path) = self.lock(key)?;
         let current = read_entry(&self.path(key)).map(|(_, r)| r);
         if current != expected {

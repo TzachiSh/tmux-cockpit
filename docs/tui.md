@@ -1022,7 +1022,9 @@ the prompt files alone are the known text, and that is where such pairs count.
 **The panel's cache.** `claude -p` reads its system prompt from a file, so each
 distinct prompt is written once to
 `${XDG_CACHE_HOME:-$HOME/.cache}/tmux-cockpit/panel/prompts/<hash>.txt`, mode
-0600 in a 0700 directory. `tmux-cockpit/panel` is also the call's working
+0600 in a 0700 directory. A `prompts` folder found that is a link, another
+user's or open to others refuses the call with that reason, and nothing is
+written there (`store::own_leaf`, #1712). `tmux-cockpit/panel` is also the call's working
 directory. Nothing prunes it; a new file appears only when a prompt's text
 changes. With no cache folder (`HOME` and `XDG_CACHE_HOME` both unset or
 relative) the panel still opens, and each call is refused with that reason and
@@ -2712,7 +2714,9 @@ note.
   `serde_json::Value`, already a dependency: the schemas describe JSON, so no
   caller parses bytes, and a NATS backend serialises at its edge.
   `PutError` is `Conflict { current }`, `Busy` (the lock wait ran out),
-  `TooLarge` or `Io { path, error }`, which names the file it failed on.
+  `TooLarge` or `Io { path, error }`, which names the file it failed on. #1712
+  adds `Refused(why)`: the store's folder could not be made, or is a link,
+  another user's or open to others (`store::own_leaf`).
 - `LocalStore` keeps one file per key under `$XDG_STATE_HOME/tmux-cockpit/store`
   (folder 0700): `cockpit-store 1`, `rev <n>`, the value as one line of JSON.
   A put takes `<key>~lock` with `LOCK_NB` retries for up to a second, checks

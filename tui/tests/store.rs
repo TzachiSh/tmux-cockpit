@@ -539,3 +539,38 @@ fn own_dir_refuses_a_link_a_file_and_a_folder_others_can_enter() {
         ))
     );
 }
+
+/// One put of `agent.a` in a store rooted at `root`, an error as its line.
+fn put_at(root: &Path) -> Result<Revision, String> {
+    let s = LocalStore::new(root).unwrap();
+    s.put_if_revision(&key("agent.a"), &json!(1), None).map_err(|e| e.to_string())
+}
+
+/// #1712: a put holds the store's folder to `store::own_leaf`. A link there is refused, with
+/// why, before anything is written through it. Another uid is the `own_dir` row with `me + 1`.
+#[test]
+fn a_put_refuses_a_store_folder_that_is_a_link() {
+    let t = scratch("putlink");
+    let (real, link) = (t.join("real"), t.join("link"));
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let why = format!("{} is not a private folder: it is a symbolic link", link.display());
+    assert_eq!(put_at(&link), Err(why));
+    assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0, "nothing is written through the link");
+}
+
+/// #1712: a store folder others can enter is refused, with why, before anything is written in it.
+#[test]
+fn a_put_refuses_a_store_folder_open_to_others() {
+    let t = scratch("putwide");
+    let wide = t.join("wide");
+    std::fs::create_dir(&wide).unwrap();
+    std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let why = format!("{} is not a private folder: it has mode 755", wide.display());
+    assert_eq!(put_at(&wide), Err(why));
+    assert_eq!(
+        std::fs::read_dir(&wide).unwrap().count(),
+        0,
+        "nothing is written in the open folder"
+    );
+}
