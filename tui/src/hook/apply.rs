@@ -124,6 +124,12 @@ mod tests {
         Fix(d)
     }
 
+    /// `p` and its parents made, then set 0700: a private folder, as the hook makes it (#1921).
+    fn own(p: &Path) {
+        fs::create_dir_all(p).unwrap();
+        fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
     fn mode(p: &Path) -> u32 {
         fs::metadata(p).unwrap().permissions().mode() & 0o777
     }
@@ -163,7 +169,7 @@ mod tests {
         let f = fixture("links");
         let victim = f.0.join("victim");
         fs::write(&victim, "keep").unwrap();
-        fs::create_dir(f.0.join("subs")).unwrap();
+        own(&f.0.join("subs"));
         symlink(&victim, f.0.join("subs/s.log")).unwrap();
         apply(&f.0, &[row("s.log", "1\tstart\ta1\n")]);
         assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
@@ -180,7 +186,7 @@ mod tests {
         let target = f.0.join("target");
         fs::write(&target, "keep").unwrap();
         let dir = f.0.join("subs");
-        fs::create_dir(&dir).unwrap();
+        own(&dir);
         symlink(&target, dir.join("s.live")).unwrap();
         let text = "1\ta1\n".to_string();
         apply(
@@ -200,8 +206,8 @@ mod tests {
     fn the_sweep_takes_old_hook_files_in_subs_and_old_lists_in_writes() {
         let f = fixture("sweep");
         let now = 1_793_700_000;
-        fs::create_dir_all(f.0.join("subs")).unwrap();
-        fs::create_dir_all(f.0.join("writes")).unwrap();
+        own(&f.0.join("subs"));
+        own(&f.0.join("writes"));
         for (name, days) in [("old.log", 9), ("old.live", 9), (".s.live.42", 9), ("old.keep", 9), ("new.log", 5)] {
             aged(&f.0.join("subs").join(name), now, days);
         }
@@ -230,7 +236,7 @@ mod tests {
     #[test]
     fn a_remove_takes_its_files_and_neither_it_nor_the_sweep_follows_a_link_to_the_folder() {
         let f = fixture("remove");
-        fs::create_dir_all(f.0.join("writes")).unwrap();
+        own(&f.0.join("writes"));
         fs::write(f.0.join("writes/s1"), "").unwrap();
         fs::write(f.0.join("writes/s2"), "").unwrap();
         apply(
@@ -261,5 +267,44 @@ mod tests {
             ],
         );
         assert!(linked.join("target/s2").exists() && linked.join("target/old").exists());
+    }
+
+    /// #1921: a hook folder found open to others is refused as `store::own_leaf` refuses it: an
+    /// append and a replace write nothing in it, and its mode is left as it is.
+    #[test]
+    fn a_folder_open_to_others_gets_no_write() {
+        let f = fixture("wide");
+        let dir = f.0.join("subs");
+        fs::create_dir(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let live = Op::Replace {
+            dir: Dir::Subs,
+            name: "s.live".into(),
+            text: "1\ta1\n".into(),
+        };
+        apply(&f.0, &[row("s.log", "1\tstart\ta1\n"), live]);
+        assert_eq!((mode(&dir), fs::read_dir(&dir).unwrap().count()), (0o755, 0));
+    }
+
+    /// #1921: a hook folder found open to others is neither removed from nor swept.
+    #[test]
+    fn a_folder_open_to_others_is_neither_removed_from_nor_swept() {
+        let f = fixture("wide-sweep");
+        let now = 1_793_700_000;
+        let dir = f.0.join("writes");
+        fs::create_dir(&dir).unwrap();
+        aged(&dir.join("old"), now, 9);
+        fs::write(dir.join("s1"), "").unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+        let remove = Op::Remove {
+            dir: Dir::Writes,
+            names: vec!["s1".into()],
+        };
+        let sweep = Op::Sweep {
+            dir: Dir::Writes,
+            before: now - 7 * 24 * 3600,
+        };
+        apply(&f.0, &[remove, sweep]);
+        assert!(dir.join("s1").exists() && dir.join("old").exists(), "nothing taken");
     }
 }
