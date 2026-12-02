@@ -504,8 +504,13 @@ fi
 # The status line is the session's and a border is a window's, so each switch sets the border
 # of every window in the session, by id: run-shell -C expands #{W:} once and runs the result
 # as commands, with no shell. It goes first: run-shell waits a turn of the server, and the
-# status change after it marks the whole switch done.
+# status change after it marks the whole switch done. Going in says how to get out, since the
+# bar that would show it is gone. The text waits in an option, as the load hint does, so no
+# shell variable sits on the display-message line. #{@...} does not expand the value again,
+# so the key goes in as written, and a key of # draws as #.
 if [ -n "$fsk" ]; then
+    tmux set-option -g @cockpit_fs_hint \
+        "tmux-cockpit: full screen · prefix $fsk brings the status line back"
     {
         printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: fullscreen')" "$(shq "$fsk")"
         cat <<'EOF'
@@ -517,11 +522,13 @@ if [ -n "$fsk" ]; then
         run-shell -C "#{W:set -w -t #{window_id} pane-border-status off ;}"
         set @cockpit_fs 1
         set status off
+        display-message "#{@cockpit_fs_hint}"
     }
 }
 EOF
     } | skey fullscreen "$fsk" || fsk=""
 fi
+[ -n "$fsk" ] || tmux set-option -gu @cockpit_fs_hint     # off or refused: nothing reads it
 
 # --- the menu and the taps ---------------------------------------------------------
 # One menu: prefix a (centred), ≡ on the border and a right-click on the bar (at

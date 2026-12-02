@@ -21555,15 +21555,20 @@ echo "== prefix e hides and restores the borders of every window in the session 
 # window it was pressed in alone: the other windows kept theirs with the bar gone, and leaving
 # from another window left the first one bare for good. A second session's windows stay as they
 # were. The names then take a # and a ;, which a loop that pasted a name into its commands
-# trips on: a word that starts with # reads as a comment.
+# trips on: a word that starts with # reads as a comment. Going in says which key brings the
+# bar back, and leaving says nothing: both are read on the client's bottom line as drawn. A
+# load with the key off, or with a key tmux refuses, leaves no text behind. The message goes
+# after the user's display-time.
 if need_tmux "prefix e every window"; then :; else
 FV="cockpit-fsw-$$"; FVO="cockpit-fswo-$$"; SOCKS="$SOCKS $FV $FVO"; FVD=$(mktmpd)
-fv_up() {                     # a server with sessions t (4 windows) and u (2), a client on t
+fv_up() {                     # [key]: a server with sessions t (4 windows) and u (2), a client on t
     fresh_server -L "$FV" -f /dev/null -- -d -s t -x 100 -y 30 -c "$FVD"
     "$TMUX_REAL" -L "$FV" new-window -d -t t: -c "$FVD" \; new-window -d -t t: -c "$FVD" \; \
         new-window -d -t t: -c "$FVD" \; new-session -d -s u -c "$FVD" \; \
         new-window -d -t u: -c "$FVD" \; set -g pane-border-status bottom \; \
-        set -g @cockpit_statusbar off >/dev/null 2>&1
+        set -g @cockpit_statusbar off \; set -g display-time 0 \; \
+        set -g 'status-format[0]' 'the status line' >/dev/null 2>&1
+    [ -z "${1:-}" ] || "$TMUX_REAL" -L "$FV" set -g @cockpit_fullscreen_key "$1" >/dev/null 2>&1
     "$TMUX_REAL" -L "$FV" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
     FVS=$("$TMUX_REAL" -L "$FV" display-message -p -t t: '#{session_id}')
     fresh_server -L "$FVO" -f /dev/null -- -d -s o -x 100 -y 32 -c "$FVD" \
@@ -21578,29 +21583,65 @@ fv_own() {                    # <session> -> each window's own pane-border-statu
     done
     printf '%s' "${out% }"
 }
-fv_press() {                  # <window index> <the session's status after>
+fv_press() {                  # <window index> <key> <the session's status after>
     "$TMUX_REAL" -L "$FV" select-window -t "$FVS:$1" >/dev/null 2>&1
-    "$TMUX_REAL" -L "$FVO" send-keys -t o C-b e
-    until_out "$2" "$TMUX_REAL" -L "$FV" show-options -t "$FVS" -v status
+    "$TMUX_REAL" -L "$FVO" send-keys -t o C-b "$2"
+    until_out "$3" "$TMUX_REAL" -L "$FV" show-options -t "$FVS" -v status
 }
+# The user reads a message as drawn, on the client's bottom line, the outer pane's last: the
+# message log keeps the text as stored, and the draw reads ## as #. display-time 0 holds a
+# message there until a key, so a message on leaving would keep the status line off that line.
+fv_last() {                   # -> the client's bottom line as drawn
+    local l; l=$("$TMUX_REAL" -L "$FVO" capture-pane -p -t o 2>/dev/null | tail -1)
+    printf '%s' "${l%"${l##*[! ]}"}"
+}
+fv_drawn() { until_out "$1" fv_last; fv_last; }   # <text> -> the bottom line, once it is <text>
 fv_up
-fv_press 1 off
+fv_press 1 e off
 is "full screen from window 1 hides the border of every window in the session" \
    "off off off off" "$(fv_own "$FVS")"
 is "and leaves the windows of another session as they were" "- -" "$(fv_own u)"
-fv_press 3 on
+FVT='tmux-cockpit: full screen · prefix e brings the status line back'
+is "going in says which key brings the status line back" "$FVT" "$(fv_drawn "$FVT")"
+fv_press 3 e on
 is "leaving from window 3 leaves no window a border of its own" "- - - -" "$(fv_own "$FVS")"
 is "so window 1 draws the config's border again" "bottom" \
    "$("$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:1" '#{pane-border-status}')"
+is "and leaving says nothing: the bottom line draws the status line" "the status line" \
+   "$(fv_drawn 'the status line')"
 "$TMUX_REAL" -L "$FV" rename-session -t "$FVS" '#a;b' \; \
     rename-window -t "$FVS:0" '#w;x' \; rename-window -t "$FVS:2" 'w;#y' >/dev/null 2>&1
 is "the session is named #a;b, two of its windows #w;x and w;#y" "#a;b|#w;x|w;#y" \
    "$("$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:0" '#{session_name}|#{window_name}')|$(
       "$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:2" '#{window_name}')"
-fv_press 2 off
+fv_press 2 e off
 is "with those names every border is hidden" "off off off off" "$(fv_own "$FVS")"
-fv_press 0 on
+fv_press 0 e on
 is "and every one comes back" "- - - -" "$(fv_own "$FVS")"
+# Off, the text goes with the key: no option is left that nothing reads.
+"$TMUX_REAL" -L "$FV" set -g @cockpit_fullscreen_key off >/dev/null 2>&1
+reload_on "$FV" &&
+    is "a reload with @cockpit_fullscreen_key off leaves no @cockpit_fs_hint" "" \
+       "$("$TMUX_REAL" -L "$FV" show-options -gqv @cockpit_fs_hint)"
+# Another key: the message names the key bound, as written.
+fv_up '#'
+fv_press 0 '#' off
+FVT='tmux-cockpit: full screen · prefix # brings the status line back'
+is "with @cockpit_fullscreen_key #, going in names prefix #" "$FVT" "$(fv_drawn "$FVT")"
+# A key tmux refuses binds nothing, as off does, and the text goes with it too.
+"$TMUX_REAL" -L "$FV" set -g @cockpit_fullscreen_key 'a b' >/dev/null 2>&1
+reload_on "$FV" &&
+    is "a reload whose @cockpit_fullscreen_key tmux refuses (a b) leaves no @cockpit_fs_hint" "" \
+       "$("$TMUX_REAL" -L "$FV" show-options -gqv @cockpit_fs_hint)"
+# The message keeps the user's display-time. The rows above hold it with display-time 0, which
+# a message with a time of its own, -d 0 among them, would pass too. With the bar off, the
+# bottom line goes back to the pane's last row, so the pane shows a line on every row.
+fv_up
+"$TMUX_REAL" -L "$FV" set -g display-time 300 \; respawn-pane -k -t "$FVS:1" -c "$FVD" \
+    "yes 'the pane' | head -n 99; printf 'the pane'; exec cat" >/dev/null 2>&1
+fv_press 1 e off
+is "with display-time 300 the message goes, and the bottom line draws the pane again" \
+   "the pane" "$(fv_drawn 'the pane')"
 "$TMUX_REAL" -L "$FVO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$FV" kill-server >/dev/null 2>&1
 fi
