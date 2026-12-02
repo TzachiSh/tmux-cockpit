@@ -29238,8 +29238,9 @@ PNO=$(mktmpf)
   got=$(plain_name "$(printf %b '\xffa\xc2\x85b.md')")
   [ "$got" = "$(printf %b '\xffab.md')" ] && echo "ok C1 U+0085 after a byte that is not UTF-8" \
       || echo "bad C1 U+0085 after a byte that is not UTF-8 [$got]"
-  # dropping the BEL joins the bytes around it into U+202E, which the next pass drops (#1887)
-  got=$(plain_name "$(printf %b 'a\xe2\x80\x07\xaeb.md')")
+  # dropping U+2028 joins the bytes around it into U+202E, which comes earlier in the list, so only
+  # the next pass drops it (#1887)
+  got=$(plain_name "$(printf %b 'a\xe2\x80\xe2\x80\xa8\xaeb.md')")
   [ "$got" = ab.md ] && echo "ok a removal that rebuilds U+202E" \
       || echo "bad a removal that rebuilds U+202E [$got]"
 ) > "$PNO" 2>&1
@@ -29728,7 +29729,7 @@ for fba in "a folder|add $FBD/sub\n" "a FIFO|add $FBD/fifo\n" "a relative path|a
     is "add refused for ${fba%%|*}: nothing is added" "no" \
         "$([ -e "$FB/basket.args" ] && echo yes || echo no)"
 done
-# under C [[:cntrl:]] misses C1: the add check is plain_name's, in any locale (#1887)
+# under C [[:cntrl:]] misses C1: the add check is plain_name's, under C or a UTF-8 locale (#1887)
 FBK="$FBD/k"$'\xc2\x85'"d.txt"; : > "$FBK"
 rm -f "$FB/basket.args"; fb off "add $FBK\n" 0 LC_ALL=C
 is "add refused for a C1 name under LC_ALL=C: nothing is added" "no" \

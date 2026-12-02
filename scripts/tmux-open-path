@@ -289,8 +289,8 @@ term_edit() {
 
 # The one line cockpit-tui files printed. It lists names anyone can create, so
 # nothing is trusted until checked: one line, a known verb, an existing abs path.
-# An add takes only a name plain_name keeps whole, in any locale, as the browser's
-# leaf sends only such a path (#1887).
+# An add takes only a name plain_name keeps whole, under C or a UTF-8 locale, as the
+# browser's leaf sends only such a path (#1887).
 browse_act() {
     local line=$1 verb path
     case $line in *$'\n'*) note "cockpit: the browser printed something that is not one line"; return 1 ;; esac
