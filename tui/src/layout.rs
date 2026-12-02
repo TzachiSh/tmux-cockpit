@@ -195,9 +195,10 @@ fn down(said: String) -> String {
     }
 }
 
-/// A tmux server with nothing on it, for the picker's plan when no server runs (#1691 task 5): no
-/// pane, and no conversation running. A restore then makes every pane, as it does once `tm`
-/// has started the server. The rest is the world it wraps.
+/// A tmux server with nothing on it, for the picker's plan when no server runs (#1691 task 5),
+/// and for a plan on a server with no session (#1893): no pane, and no conversation running. A
+/// restore then makes every pane, as it does once `tm` has started the server. The rest is the
+/// world it wraps.
 struct Serverless<'a>(&'a dyn World);
 
 impl World for Serverless<'_> {
@@ -262,7 +263,7 @@ pub fn listed() -> Result<(Vec<Listed>, u64), String> {
 }
 
 /// What the picker's preview shows for save `name`: `layout plan`'s lines for it on the live
-/// server, or with no server running, against none.
+/// server, or against none when it has no session or no server runs.
 pub fn plan_text(name: &str) -> Result<String, String> {
     plan_text_in(&Os, name)
 }

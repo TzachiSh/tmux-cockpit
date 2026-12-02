@@ -87,11 +87,17 @@ pub(super) struct Plan {
 }
 
 /// The plan of save `save` (a name from `layout list`, or `latest`) against the live server.
+/// A server `exit-empty off` keeps up with no session has no pane and runs nothing, so the plan
+/// is against none (#1893): tmux refuses its live read, `list-panes -a`, with "no current target".
 pub(super) fn plan(w: &dyn super::World, save: &str) -> Result<Plan, String> {
-    w.server_up()?;
+    let up = w.server_up()?;
     let dir = saves_dir(w, save)?;
     let _held = super::lock(&dir, libc::LOCK_SH)?;
-    plan_under(w, &dir, save)
+    if up {
+        plan_under(w, &dir, save)
+    } else {
+        plan_under(&super::Serverless(w), &dir, save)
+    }
 }
 
 /// The saves folder, when there is one.
