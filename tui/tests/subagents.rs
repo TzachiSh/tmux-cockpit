@@ -4,6 +4,7 @@
 use cockpit_tui::data::subagents::{END_UNKNOWN_AFTER, Sub, SubKind, SubState, read_in, reads, state_dir};
 use std::fs::{FileTimes, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// A fixture dir, removed when the test ends, pass or fail.
@@ -334,6 +335,8 @@ fn session(name: &str) -> Sess {
     std::fs::create_dir_all(&dir).unwrap();
     let subs = root.join("state").join("tmux-cockpit").join("subs");
     std::fs::create_dir_all(&subs).unwrap();
+    // 0700, as the hook makes it, so the folder rule takes it (#1921)
+    std::fs::set_permissions(&subs, std::fs::Permissions::from_mode(0o700)).unwrap();
     let log = subs.join(format!("{SID}.log"));
     Sess {
         _root: root,
@@ -592,6 +595,8 @@ fn a_session_id_that_is_not_plain_names_no_log() {
     std::fs::create_dir_all(&dir).unwrap();
     let subs = root.join("state").join("tmux-cockpit").join("subs");
     std::fs::create_dir_all(&subs).unwrap();
+    // 0700, as the hook makes it, so the session id is what names no log (#1921)
+    std::fs::set_permissions(&subs, std::fs::Permissions::from_mode(0o700)).unwrap();
     // a kill the reader would act on, and a meta that leaves the state to it (#387)
     let rows = [ev(0, "start", "a"), ev(9, "kill", "a")].join("\n") + "\n";
     std::fs::write(subs.join("bad id.log"), &rows).unwrap();
@@ -600,6 +605,36 @@ fn a_session_id_that_is_not_plain_names_no_log() {
     let before = reads();
     let got = read_in(&dir, T0 + 60, &subs);
     assert_eq!((got[0].state, reads() - before), (SubState::Running, 1), "the meta only");
+}
+
+/// #1921: a hook log in a folder the store refuses, one open to others here, is no hook data, as a
+/// missing log is: the meta and the transcript alone decide. Made 0700, the same log is read.
+#[test]
+fn a_hook_log_in_a_folder_open_to_others_is_no_hook_data() {
+    let s = session("log-wide");
+    meta(&s.dir, "a", PLAIN);
+    rows(&s.dir, "a", &[FIRST, &tick(5)]);
+    s.log(&[ev(0, "start", "a"), ev(5, "stop", "a")]);
+    std::fs::set_permissions(&s.subs, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(s.one(T0 + 60).state, SubState::Running, "open to others: no hook data");
+    std::fs::set_permissions(&s.subs, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(s.one(T0 + 60).state, SubState::Done, "the same log, private");
+}
+
+/// #1921: a hook log reached through a linked folder is no hook data. Read in the folder the link
+/// names, the same log is read.
+#[test]
+fn a_hook_log_through_a_linked_folder_is_no_hook_data() {
+    let s = session("log-linked");
+    meta(&s.dir, "a", PLAIN);
+    rows(&s.dir, "a", &[FIRST, &tick(5)]);
+    s.log(&[ev(0, "start", "a"), ev(5, "stop", "a")]);
+    let real = s.subs.with_file_name("real");
+    std::fs::rename(&s.subs, &real).unwrap();
+    std::os::unix::fs::symlink(&real, &s.subs).unwrap();
+    assert_eq!(s.one(T0 + 60).state, SubState::Running, "through a link: no hook data");
+    let got = read_in(&s.dir, T0 + 60, &real);
+    assert_eq!(got[0].state, SubState::Done, "the same log, in the real folder");
 }
 
 #[test]
