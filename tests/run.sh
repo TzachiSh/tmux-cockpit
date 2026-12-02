@@ -21470,6 +21470,61 @@ loaded_on "$FI" "@cockpit_fullscreen_key off binds nothing" &&
 "$TMUX_REAL" -L "$FI" kill-server >/dev/null 2>&1
 fi
 
+echo "== prefix e hides and restores the borders of every window in the session (#99) =="
+# The status line is the session's, a border each window's. The toggle set the border of the
+# window it was pressed in alone: the other windows kept theirs with the bar gone, and leaving
+# from another window left the first one bare for good. A second session's windows stay as they
+# were. The names then take a # and a ;, which a loop that pasted a name into its commands
+# trips on: a word that starts with # reads as a comment.
+if need_tmux "prefix e every window"; then :; else
+FV="cockpit-fsw-$$"; FVO="cockpit-fswo-$$"; SOCKS="$SOCKS $FV $FVO"; FVD=$(mktmpd)
+fv_up() {                     # a server with sessions t (4 windows) and u (2), a client on t
+    fresh_server -L "$FV" -f /dev/null -- -d -s t -x 100 -y 30 -c "$FVD"
+    "$TMUX_REAL" -L "$FV" new-window -d -t t: -c "$FVD" \; new-window -d -t t: -c "$FVD" \; \
+        new-window -d -t t: -c "$FVD" \; new-session -d -s u -c "$FVD" \; \
+        new-window -d -t u: -c "$FVD" \; set -g pane-border-status bottom \; \
+        set -g @cockpit_statusbar off >/dev/null 2>&1
+    "$TMUX_REAL" -L "$FV" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+    FVS=$("$TMUX_REAL" -L "$FV" display-message -p -t t: '#{session_id}')
+    fresh_server -L "$FVO" -f /dev/null -- -d -s o -x 100 -y 32 -c "$FVD" \
+        "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $FV attach -t t"
+    until_out '?*' "$TMUX_REAL" -L "$FV" list-clients -F '#{client_name}'
+}
+fv_own() {                    # <session> -> each window's own pane-border-status, - for none
+    local w v out=''
+    for w in $("$TMUX_REAL" -L "$FV" list-windows -t "$1" -F '#{window_id}' 2>/dev/null); do
+        v=$("$TMUX_REAL" -L "$FV" show-options -w -t "$w" -v pane-border-status 2>/dev/null)
+        out+="${v:--} "
+    done
+    printf '%s' "${out% }"
+}
+fv_press() {                  # <window index> <the session's status after>
+    "$TMUX_REAL" -L "$FV" select-window -t "$FVS:$1" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$FVO" send-keys -t o C-b e
+    until_out "$2" "$TMUX_REAL" -L "$FV" show-options -t "$FVS" -v status
+}
+fv_up
+fv_press 1 off
+is "full screen from window 1 hides the border of every window in the session" \
+   "off off off off" "$(fv_own "$FVS")"
+is "and leaves the windows of another session as they were" "- -" "$(fv_own u)"
+fv_press 3 on
+is "leaving from window 3 leaves no window a border of its own" "- - - -" "$(fv_own "$FVS")"
+is "so window 1 draws the config's border again" "bottom" \
+   "$("$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:1" '#{pane-border-status}')"
+"$TMUX_REAL" -L "$FV" rename-session -t "$FVS" '#a;b' \; \
+    rename-window -t "$FVS:0" '#w;x' \; rename-window -t "$FVS:2" 'w;#y' >/dev/null 2>&1
+is "the session is named #a;b, two of its windows #w;x and w;#y" "#a;b|#w;x|w;#y" \
+   "$("$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:0" '#{session_name}|#{window_name}')|$(
+      "$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:2" '#{window_name}')"
+fv_press 2 off
+is "with those names every border is hidden" "off off off off" "$(fv_own "$FVS")"
+fv_press 0 on
+is "and every one comes back" "- - - -" "$(fv_own "$FVS")"
+"$TMUX_REAL" -L "$FVO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$FV" kill-server >/dev/null 2>&1
+fi
+
 echo "== prefix y starts claude under an account, one of the config folders (#1724, #1814) =="
 # The menu is built when the key is pressed, from `cockpit-tui accounts`: a row per account with
 # its folder and its line, a closed one too. The accounts are the config folders under HOME

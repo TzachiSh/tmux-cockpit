@@ -635,8 +635,10 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     writes, or takes back another message in `@cockpit_poll_err` that its writer sets again.
   - `scripts/lib/review-deliver.sh:181`, paste or queue: a cut reads false, so the review is
     queued, as its notice says, and lands when the agent stops.
-  - `cockpit.tmux:476`, the fullscreen key, and `:560-563`, the status bar clicks: a cut
-    takes the wrong branch of one press.
+  - `cockpit.tmux:505`, the fullscreen key, and `:560-563`, the status bar clicks: a cut
+    takes the wrong branch of one press. A cut in the fullscreen key's walk over the
+    session's windows (`:506` and `:510`) leaves some of their borders as they were for that
+    press.
   - `cockpit.tmux:116`, the sweep sequence: a cut in the bump's value writes an empty value
     or 0, or leaves the number as it was. That event's sweep still walks
     (`scripts/agent-state:143-145`), older sweeps skip, and the next event counts on from
@@ -682,7 +684,7 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     window. A fix would need a client in its test, and the cut is rare.
   - `cockpit.tmux:99`, `NO_COLOR` at load: a cut leaves the later slots in colour until the
     next load.
-  - `cockpit.tmux:344`, `:388`, `:420`, `:465`, `:476`, `:527-535` and `:571`, the keys, the
+  - `cockpit.tmux:344`, `:388`, `:420`, `:465`, `:505`, `:527-535` and `:571`, the keys, the
     prompts and the load hint: a cut loses one press or prompt, or shows the hint once more.
   - `tui/src/push.rs:124-129` and `:266-271`, a board's wake listing: a cut leaves that board
     on its 1 s tick, or a gone board listed until the next board starts.
@@ -690,6 +692,10 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     again without the client's theme, so that board draws dark.
   - `scripts/lib/pane.sh:18` and `tui/src/data.rs:905` read with `-q`, so a cut name reads
     as empty for that one call.
+- `prefix e` sets each window's border at the press. A window made, or moved into the
+  session, while full screen is on keeps its border until `prefix e` is pressed twice.
+  Leaving full screen unsets every window's own `pane-border-status`, so a value set by
+  hand on one window goes back to the config's.
 
 ## Session identity
 
