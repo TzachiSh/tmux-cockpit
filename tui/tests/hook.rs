@@ -224,6 +224,7 @@ fn acct_note_keeps_a_reading_for_its_panes_account_where_accounts_reads_it() {
 
 #[test]
 fn acct_note_keeps_no_older_reading_over_a_fuller_one() {
+    use std::os::unix::fs::PermissionsExt;
     let f = fixture("acct-older");
     let state = f.0.join("state");
     let env = acct_rig(&f, "");
@@ -232,6 +233,8 @@ fn acct_note_keeps_no_older_reading_over_a_fuller_one() {
     let (full, older) = (reading_at(now, 100), reading_at(now, 40));
     let kept = state.join("tmux-cockpit/accounts/2");
     std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    // 0700, as the hook makes it, so the folder is no reason to keep nothing (#1921)
+    std::fs::set_permissions(kept.parent().unwrap(), std::fs::Permissions::from_mode(0o700)).unwrap();
     std::fs::write(&kept, format!("{full}\n")).unwrap();
     assert_eq!(verb_on(&state, "acct-note", &format!("%5 {older}"), &env), (Some(0), String::new()));
     assert_eq!(

@@ -30383,7 +30383,8 @@ sl sub-start "{\"session_id\" : \"$SLS\",\"agent_id\":  \"sp1\"}" >/dev/null
 is "JSON spaced around its colons is read: the start row is written (#1621)" "start sp1" \
     "$(awk -F'\t' '{ print $2, $3 }' "$SLDIR/$SLS.log" 2>/dev/null)"
 # A symlink where the log goes is never followed.
-rm -rf "$SLD/state"; mkdir -p "$SLDIR"; : > "$SLD/victim"; ln -s "$SLD/victim" "$SLDIR/$SLS.log"
+rm -rf "$SLD/state"; (umask 077; mkdir -p "$SLDIR")
+: > "$SLD/victim"; ln -s "$SLD/victim" "$SLDIR/$SLS.log"
 is "a symlinked log: exit 0" "rc=0" "$(sl sub-start "$(slp $SLS SubagentStart a1)")"
 is "and the link target is untouched" "0" "$(wc -c < "$SLD/victim" | tr -d ' ')"
 # A symlink where the dir goes is never followed, by the record or by the sweep.
@@ -30863,7 +30864,7 @@ ts sub-start "{\"session_id\":\"$TSS\",\"agent_id\":\"a1\"}" >/dev/null
 ts sub-stop "{\"session_id\":\"$TSS\",\"agent_id\":\"a1\"}" >/dev/null
 for i in $(seq 1 30); do ts sub-reconcile "$(tsfin "${TSMATES%,}")" >/dev/null; done
 is "30 Stops of 25 teammates leave the event log as it was" "start a1|stop a1" "$(tsrows)"
-rm -rf "$TSD/state"; mkdir -p "${TSLIVE%/*}"; printf keep > "$TSD/target"
+rm -rf "$TSD/state"; (umask 077; mkdir -p "${TSLIVE%/*}"); printf keep > "$TSD/target"
 ln -s "$TSD/target" "$TSLIVE"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "a link at the .live name is replaced, never written through" "keep set=[a1]" \
@@ -30997,14 +30998,14 @@ tsdoc() {                     # [VAR=value...]: the doctor, on the block's state
 tsmark() { sed -n 's/^\[ *\([a-z]*\) *\] *reconcile .*/\1/p'; }
 rm -rf "$TSD/state"
 is "--check: no session logs is a skip reconcile row (#407)" "skip" "$(tsdoc | tsmark)"
-mkdir -p "${TSLIVE%/*}"; printf '1\ta1\n' > "$TSLIVE"
+(umask 077; mkdir -p "${TSLIVE%/*}"); printf '1\ta1\n' > "$TSLIVE"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent","m":{"k":1}}')" >/dev/null
 ts sub-reconcile "$(TSS=$TSS2 tsfin '')" >/dev/null
 is "--check: a session whose newest Stop bailed, after an older set, is a warn reconcile row" \
     "warn" "$(tsdoc | tsmark)"
 is "and the row counts it among the two sessions, with its bail's word" "1" \
     "$(tsdoc | grep -cE '\] reconcile +1 of 2 sessions: nested')"
-rm -rf "$TSD/state"; mkdir -p "${TSLOG%/*}"; printf '1\tbail\tnested\n' > "$TSLOG"
+rm -rf "$TSD/state"; (umask 077; mkdir -p "${TSLOG%/*}"); printf '1\tbail\tnested\n' > "$TSLOG"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "--check: a bail with a newer set after it is an ok reconcile row" "ok" "$(tsdoc | tsmark)"
 # Claude Code's env scrub takes XDG_STATE_HOME from its hooks, which take the tmux server's
@@ -31017,7 +31018,7 @@ TSVS=""; sock_path "$TSV" TSVS
 mkdir -p "$TSD/tvbin"
 printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$TSVS")" > "$TSD/tvbin/tmux"
 chmod +x "$TSD/tvbin/tmux"
-rm -rf "$TSD/state"; mkdir -p "$TSD/srv/tmux-cockpit/subs"
+rm -rf "$TSD/state"; (umask 077; mkdir -p "$TSD/srv/tmux-cockpit/subs")
 printf '1\ta1\n' > "$TSD/srv/tmux-cockpit/subs/$TSS.live"
 printf '%s\n' "$(tsfin '{"id":"a1","type":"local_agent"}')" |
     env XDG_STATE_HOME="$TSD/srv" "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
