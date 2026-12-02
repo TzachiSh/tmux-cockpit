@@ -86,14 +86,17 @@ Cockpit's own folder is a fail, any other plugin a warn. The fix column gives th
 edits to tracked files.
 Neither script runs it: `bootstrap.sh` only notes each such folder and points here (#188).
 
-The `resurrect` row warns `@continuum-restore on` while the server has it: continuum restores
-resurrect's save as a server starts, before `tm -r` can restore cockpit's own layout save,
-which then finds those windows already there (#1691). The fix is `@continuum-restore off`. It
-warns `tmux-resurrect loaded` while any `@resurrect-*` option is set, as tmux-resurrect sets
-some on itself: its own restore and `tm -r` would make the same windows. It does not ask you
-to remove either plugin, since cockpit saves a layout on its own only after window and pane
-changes and a new Claude session. With no server it is `skip`. `tm -r` prints the same warning
-before it restores.
+The `resurrect` row is for a tmux.conf that still loads tmux-resurrect or tmux-continuum.
+Cockpit saves and restores the layout itself, so `bootstrap.sh` no longer clones them and
+`examples/full.tmux.conf` no longer loads them (#1691). `bootstrap.sh` leaves a clone of
+either from an earlier run, and your config, as they are. The row warns
+`@continuum-restore on` while the server has it: continuum restores resurrect's save as a
+server starts, before `tm -r` can restore cockpit's own layout save, which then finds those
+windows already there. It warns `tmux-resurrect loaded` while any `@resurrect-*` option is set,
+as tmux-resurrect sets some on itself: its own restore and `tm -r` would make the same windows.
+The fix for both is to remove the two plugins' `@plugin` lines and their options from
+tmux.conf. The row reads the running server, which keeps those options until it restarts.
+With no server it is `skip`. `tm -r` warns of the same before it restores.
 
 The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
 the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the record each

@@ -214,12 +214,13 @@ const GLOB: [char; 7] = ['*', '?', '[', ']', '{', '}', '\\'];
 /// `dir` as the text a call carries, the one rule for a read dir ([`read_dir_ok`])
 /// and for the config dir in a deny rule ([`cfg_rules`]). The error is why not, in
 /// words that follow the quoted path in a refusal: not UTF-8 (a call reaches claude
-/// as text), a control or bidi character (refused, never cleaned, as a cleaned path
-/// names another), or a glob character (a Read rule reads it as a pattern).
+/// as text), a control, bidi, line separator or paragraph separator character
+/// (refused, never cleaned, as a cleaned path names another), or a glob character
+/// (a Read rule reads it as a pattern).
 fn path_text(dir: &Path) -> Result<&str, &'static str> {
     let s = dir.to_str().ok_or("is not UTF-8")?;
     if crate::pick::clean(s) != s {
-        return Err("holds a control or bidi character");
+        return Err("holds a control, bidi, line separator or paragraph separator character");
     }
     if s.contains(GLOB) {
         return Err("holds a glob character");
@@ -378,8 +379,9 @@ impl Profile {
 
     /// What the system prompt adds for a call with read dirs: its cwd is not the
     /// repo, so the model is told where the repo is and how the tools reach it.
-    /// Each path is quoted; one with a control or bidi character never gets here
-    /// (`start` refuses it), as it would put text in the prompt with its trust.
+    /// Each path is quoted; one with a control, bidi, line separator or paragraph
+    /// separator character never gets here (`start` refuses it), as it would put text
+    /// in the prompt with its trust.
     pub fn where_note(&self) -> Option<String> {
         let dirs: Vec<String> = self.read_dirs.iter().map(|d| format!("{:?}", d.display().to_string())).collect();
         (!dirs.is_empty()).then(|| {
@@ -557,10 +559,11 @@ pub fn secret_dir(dir: &Path) -> Option<String> {
 /// name no folder (#966). So no other refusal shows such a name in full.
 ///
 /// A name goes into the system prompt, so one [`path_text`] refuses is refused:
-/// not UTF-8, or with a control or bidi character, as the call would read some
-/// other folder. So is an empty name. `--add-dir` of `/`, home or a folder above
-/// home opens all of home, a link to one included. A glob character is refused
-/// though no rule holds a read dir's path today, in case one does again.
+/// not UTF-8, or with a control, bidi, line separator or paragraph separator
+/// character, as the call would read some other folder. So is an empty name.
+/// `--add-dir` of `/`, home or a folder above home opens all of home, a link to
+/// one included. A glob character is refused though no rule holds a read dir's
+/// path today, in case one does again.
 pub fn read_dir_ok(dir: &Path) -> Result<(), String> {
     if let Some(shown) = secret_dir(dir) {
         return Err(format!(

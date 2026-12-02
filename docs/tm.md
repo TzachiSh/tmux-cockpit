@@ -94,11 +94,14 @@ A restore that named no session says so with a `✕`, and `tm` exits with the re
 every pane to restore failed), or 1 when that was 0. A refused restore exits 1 with the binary's
 line.
 
-While the server has `@continuum-restore on`, `tm -r` says so first: continuum restores
-tmux-resurrect's save as a server starts, and the restore then finds those windows already
-there. `@continuum-restore off` stops it. While tmux-resurrect is loaded without that (it sets
-some `@resurrect-*` options on itself), `tm -r` says that its own restore would make these
-windows a second time. `install.sh --check` has the same as its `resurrect` row.
+For a tmux.conf that still loads tmux-resurrect or tmux-continuum, `tm -r` warns first. While
+the server has `@continuum-restore on`, it says so: continuum restores tmux-resurrect's save as
+a server starts, and the restore then finds those windows already there. While tmux-resurrect
+is loaded without that (it sets some `@resurrect-*` options on itself), `tm -r` says that its
+own restore would make these windows a second time. Either warning ends with the fix that
+`install.sh --check`'s `resurrect` row gives too, held once in `scripts/lib/resurrect.sh`:
+remove both plugins' `@plugin` lines and their options from tmux.conf, as cockpit saves and
+restores the layout itself (#1691).
 
 With no tmux server, `tm` starts one with a placeholder session, `_restore<pid>`, and removes it
 once the restore is done, or when `tm` ends first. That start sets the server's environment,
@@ -154,6 +157,8 @@ Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `my.repo` finds `~/my.repo` while the session is called `my_repo`. A name with a
 `/`, `..`, a leading `-` or a control character never matches. Otherwise the
 session starts in the pane's work folder, the one the board shows for it (#1805).
+When the folder for a new session is gone or can't be entered, `tm` makes no session
+and says why (#1796). It still goes to a session that is there, whatever the folder.
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
 screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"

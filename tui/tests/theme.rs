@@ -5,23 +5,33 @@ mod fake;
 
 use cockpit_tui::theme::Theme;
 use ratatui::style::Color;
-fn load(options: &str) -> Theme {
+
+/// `Theme::load` through a fake tmux that prints `options` and then runs `then` in sh,
+/// and what the load wrote to the log (`COCKPIT_LOG`).
+fn run(options: &str, then: &str) -> (Theme, String) {
     let held = fake::env_lock();
-    let dir = std::env::temp_dir().join(format!("cockpit-theme-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-theme-{}", std::process::id())));
     let out = dir.join("options");
     std::fs::write(&out, options).unwrap();
     let bin = dir.join("tmux");
-    fake::write_exec(&bin, &format!("#!/bin/sh\ncat '{}'\n", out.display()));
+    fake::write_exec(&bin, &format!("#!/bin/sh\ncat '{}'\n{then}", out.display()));
+    let log = dir.join("log");
     // SAFETY: every test here takes fake's environment lock first, so no other thread reads these.
     unsafe {
         fake::remove_var(&held, "NO_COLOR");
         fake::set_var(&held, "COCKPIT_TMUX", &bin);
+        fake::set_var(&held, "COCKPIT_LOG", &log);
     }
     let th = Theme::load();
-    unsafe { fake::remove_var(&held, "COCKPIT_TMUX") };
-    std::fs::remove_dir_all(&dir).ok();
-    th
+    unsafe {
+        fake::remove_var(&held, "COCKPIT_TMUX");
+        fake::remove_var(&held, "COCKPIT_LOG");
+    }
+    (th, std::fs::read_to_string(&log).unwrap_or_default())
+}
+
+fn load(options: &str) -> Theme {
+    run(options, "").0
 }
 
 #[test]
@@ -93,40 +103,49 @@ fn the_theme_option_overrides_the_client() {
 #[test]
 fn no_color_ignores_a_light_client() {
     let held = fake::env_lock();
+    let dir = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-theme-nc-{}", std::process::id())));
+    let log = dir.join("log");
     // SAFETY: the lock is held, so no other test thread reads these.
     unsafe {
         fake::set_var(&held, "NO_COLOR", "1");
         fake::set_var(&held, "COCKPIT_TMUX", "/nonexistent/tmux");
+        fake::set_var(&held, "COCKPIT_LOG", &log);
     }
     let th = Theme::load();
     unsafe {
         fake::remove_var(&held, "NO_COLOR");
         fake::remove_var(&held, "COCKPIT_TMUX");
+        fake::remove_var(&held, "COCKPIT_LOG");
     }
     assert_eq!(th.needs, Color::Reset);
+    // no tmux read, so no failed read is logged (#1854)
+    assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "");
 }
 
 #[test]
 fn a_failed_client_theme_read_keeps_the_roles() {
-    let held = fake::env_lock();
-    let dir = std::env::temp_dir().join(format!("cockpit-theme-fail-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let out = dir.join("options");
-    std::fs::write(&out, format!("{OPTS}theme detect\n")).unwrap();
     // tmux prints what ran before the failing command, then exits 1.
-    let bin = dir.join("tmux");
-    let script = format!(
-        "#!/bin/sh\ncat '{}'\ncase \"$*\" in *display-message*) exit 1 ;; esac\n",
-        out.display()
-    );
-    fake::write_exec(&bin, &script);
-    // SAFETY: the lock is held, so no other test thread reads these.
-    unsafe {
-        fake::remove_var(&held, "NO_COLOR");
-        fake::set_var(&held, "COCKPIT_TMUX", &bin);
-    }
-    let th = Theme::load();
-    unsafe { fake::remove_var(&held, "COCKPIT_TMUX") };
-    std::fs::remove_dir_all(&dir).ok();
-    assert_eq!(th.needs, DARK);
+    let fails = "case \"$*\" in *display-message*) exit 1 ;; esac\n";
+    let (th, log) = run(&format!("{OPTS}theme detect\n"), fails);
+    // the roles were read, so no failed read is logged (#1854)
+    assert_eq!((th.needs, log.as_str()), (DARK, ""));
+}
+
+/// #1854: a read tmux answers logs nothing.
+#[test]
+fn a_theme_read_tmux_answers_logs_nothing() {
+    let (th, log) = run(&format!("{OPTS}theme detect\nclient_theme=light\n"), "");
+    assert_eq!((th.needs, log.as_str()), (LIGHT, ""));
+}
+
+/// #1854: when tmux answers neither read, with the client part or without it, every role
+/// takes its shipped dark colour, never one the failed calls printed, and the log says so
+/// once.
+#[test]
+fn a_theme_read_tmux_never_answers_draws_the_shipped_colours_and_logs_once() {
+    let (th, log) = run(&format!("{OPTS}theme light\n"), "exit 1\n");
+    let shipped = Theme::fixed();
+    assert!(Theme { g: shipped.g, ..th } == shipped, "not the shipped dark colours");
+    let line = " tmux gave no theme options: tmux exited 1; the shipped colours are in use";
+    assert_eq!(log.lines().filter(|l| l.ends_with(line)).count(), 1, "{log:?}");
 }

@@ -1286,7 +1286,7 @@ fn a_config_dir_with_a_control_character_refuses_a_read_only_call() {
     let cases: [(&str, &[u8]); 2] = [("cfg-newline", b"/c/a\nb"), ("cfg-tab", b"/c/a\tb")];
     for (tag, dir) in cases {
         let line = config_dir_refusal(tag, dir);
-        let end = refused_for("holds a control or bidi character");
+        let end = refused_for("holds a control, bidi, line separator or paragraph separator character");
         assert!(line.starts_with("CLAUDE_CONFIG_DIR ") && line.ends_with(&end), "{tag}: {line}");
         assert!(!line.contains(['\n', '\t']), "{tag}: {line:?}");
     }
@@ -1297,8 +1297,21 @@ fn a_config_dir_with_a_control_character_refuses_a_read_only_call() {
 #[test]
 fn a_config_dir_with_a_bidi_character_refuses_a_read_only_call() {
     let line = config_dir_refusal("cfg-bidi", "/c/a\u{202e}b".as_bytes());
-    let end = refused_for("holds a control or bidi character");
+    let end = refused_for("holds a control, bidi, line separator or paragraph separator character");
     assert!(line.starts_with("CLAUDE_CONFIG_DIR ") && line.ends_with(&end), "{line}");
+}
+
+/// #1850: a CLAUDE_CONFIG_DIR with U+2028 or U+2029 refuses a read-only call, by the read
+/// dir's rule too. No rule is made for such a dir, so the call must not start. The line shows
+/// the character escaped, never raw.
+#[test]
+fn a_config_dir_with_a_line_or_paragraph_separator_refuses_a_read_only_call() {
+    for (tag, c) in [("cfg-ls", '\u{2028}'), ("cfg-ps", '\u{2029}')] {
+        let line = config_dir_refusal(tag, format!("/c/a{c}b").as_bytes());
+        let end = refused_for("holds a control, bidi, line separator or paragraph separator character");
+        assert!(line.starts_with("CLAUDE_CONFIG_DIR ") && line.ends_with(&end), "{tag}: {line}");
+        assert!(!line.contains(c), "{tag}: {line:?}");
+    }
 }
 
 /// Claude Code 2.1.331 split its deny list at a comma or a space after a `)` inside

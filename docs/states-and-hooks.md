@@ -825,19 +825,19 @@ The exit code decides, so a trace variable that writes on stderr changes neither
 not an absolute path to a directory prints `(no folder)`, and git does not run there. A ref name
 holds no space, so no branch prints as one of the three. Any other git failure is a refusal with
 the first line git wrote, or its exit code when that line is empty, or the signal that ended it. A
-tab in a field prints as a space, and a newline, control or bidi character is dropped. The list is
-written once every line is known, so a refusal before that write prints none of it. A write that
-fails partway, on a full disk say, can leave part of the list out, and exits 1 with
-`cannot print the list`.
+tab in a field prints as a space, and a newline or other control, bidi, line separator or paragraph
+separator character is dropped. The list is written once every line is known, so a refusal before
+that write prints none of it. A write that fails partway, on a full disk say, can leave part of the
+list out, and exits 1 with `cannot print the list`.
 
 Exit 0 is done. A refusal exits 1 with one line on stderr, `cockpit-tui: msg: <reason>`. The line
 never repeats an id that failed its check: `<to>` shows only in a path under `msg/<to>/`, once it
-passed as a session id. A path in the line has its control and bidi characters dropped. When
-tmux fails, that line says tmux failed, never that no session is there. A usage error exits 2. A
-send that cannot print its three lines exits 1 too, and its line names the `msg_id` of the
-message it stored. A read writes its marker only after the body is printed. A read that cannot
-print the body exits 1 and leaves no marker, and one that cannot write the marker exits 1 after
-the body.
+passed as a session id. A path in the line has its control, bidi, line separator and paragraph
+separator characters dropped. When tmux fails, that line says tmux failed, never that no session is
+there. A usage error exits 2. A send that cannot print its three lines exits 1 too, and its line
+names the `msg_id` of the message it stored. A read writes its marker only after the body is
+printed. A read that cannot print the body exits 1 and leaves no marker, and one that cannot write
+the marker exits 1 after the body.
 
 The store is `tmux-cockpit` in the state folder: `$XDG_STATE_HOME/tmux-cockpit`, else
 `$HOME/.local/state/tmux-cockpit`. As in `store::xdg_dir` (#1508), a relative value is ignored,

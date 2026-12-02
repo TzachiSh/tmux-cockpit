@@ -174,8 +174,8 @@ resurrect_warn() {
   local state
   state=$(resurrect_state) || return 0
   case $state in
-    continuum) printf '%s\n' "cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · set @continuum-restore off in your tmux.conf" >&2 ;;
-    resurrect) printf '%s\n' "cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · restore with one of the two" >&2 ;;
+    continuum) printf '%s\n' "cockpit: @continuum-restore is on: continuum restores tmux-resurrect's save as a server starts, and this restore then finds those windows already there · $RESURRECT_FIX" >&2 ;;
+    resurrect) printf '%s\n' "cockpit: tmux-resurrect is loaded: its own restore would make these windows a second time · $RESURRECT_FIX" >&2 ;;
   esac
 }
 
@@ -305,7 +305,7 @@ home_repo() {
 }
 
 go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work folder) if missing
-  local name=$1 dir=${2:-} id pane=''
+  local name=$1 dir=${2:-} id pane='' fault
   [ -n "$name" ] || exit 0    # a cancelled prompt, or a name clean() emptied
   id=$(sid_of "$name")
   if [ -z "$id" ]; then
@@ -322,7 +322,11 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
       . "$tm_d/lib/workdir.sh" || die "cockpit: tm could not load lib/workdir.sh"
       dir=$(pane_workdir "$pane")
     fi
-    id=$(tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" -c "$(fesc "${dir:-$PWD}")") && [ -n "$id" ] ||
+    dir=${dir:-$PWD}
+    # tmux would start the session in another folder and report no error (#1796).
+    fault=$(folder_fault "$dir") &&
+      die "cockpit: could not create session '$name': $(plain_name "$dir") $fault"
+    id=$(tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" -c "$(fesc "$dir")") && [ -n "$id" ] ||
       die "cockpit: could not create session '$name'"
     [ -z "$DECIDED" ] || decided
   fi

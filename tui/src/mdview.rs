@@ -1140,12 +1140,17 @@ fn add_note(path: &Path, lines: Lines, pane: Option<&str>) -> String {
     }
 }
 
-/// `y`: the ref's text to the clipboard, and the note.
+/// `y`: the ref's text to the clipboard, and the note. A file that text cannot name is not
+/// copied, as the text would name another file or none.
 fn copy_note(path: &Path, lines: Lines, pane: Option<&str>, copy: Copier) -> String {
-    let text = match ref_of(path, lines) {
-        Ok(r) => crate::basket::shown(pane, &r),
+    let r = match ref_of(path, lines) {
+        Ok(r) => r,
         Err(e) => return e,
     };
+    if let Err(why) = r.text_ok() {
+        return format!("not copied: {why}");
+    }
+    let text = crate::basket::shown(pane, &r);
     match copy(&text) {
         // tmux passes OSC 52 on only under set-clipboard on, and says nothing either way
         Ok(()) => format!("sent {text} to the clipboard (needs tmux set-clipboard on)"),

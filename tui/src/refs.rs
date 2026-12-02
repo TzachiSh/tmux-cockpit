@@ -5,8 +5,9 @@
 //!   non-UTF-8 name is fine. Lines are 1-based and inclusive, `1 <= a <= b`.
 //! - `render` writes one line per ref: `path`, `path:40` (a == b), `path:40-72`, each with
 //!   an optional ` (symbol)`. The path is relative to `base` when inside it, absolute
-//!   otherwise. Control and bidi characters are dropped from the text only; a `)` in a
-//!   symbol becomes `]` and a line break a space. The text is lossy for a non-UTF-8 path.
+//!   otherwise. Control and bidi characters, and U+2028 and U+2029 in a path, are dropped
+//!   from the text only; a `)` in a symbol becomes `]` and a line break, U+2028 or U+2029
+//!   a space. The text is lossy for a non-UTF-8 path.
 //! - `parse` is the reverse for text that `render` wrote (or a person typed): relative or
 //!   absolute paths, and a line that is no reference, names a missing path or has bad
 //!   lines, or a non-UTF-8 path, is skipped. Paths are not confined to `base`: `../x` and
@@ -82,6 +83,15 @@ impl Ref {
 
     pub fn symbol(&self) -> Option<&str> {
         self.symbol.as_deref()
+    }
+
+    /// Whether text can name this file, or why not: [`clean`] would change its path, and the
+    /// cleaned one names another file or none, or the path is not UTF-8.
+    pub fn text_ok(&self) -> Result<(), &'static str> {
+        match self.path.to_str() {
+            Some(p) if clean(p) == p => Ok(()),
+            _ => Err("a control, bidi, line separator or paragraph separator character, or no UTF-8, in the file's path"),
+        }
     }
 }
 

@@ -107,6 +107,30 @@ impl Drop for Scratch {
     }
 }
 
+/// A folder at mode 0000 (#1796). It gets 0755 back when the guard drops, on a failing assert's
+/// unwind too, so that the scratch it is in can be removed: the guard is made after that scratch.
+#[allow(dead_code)]
+pub struct Shut(PathBuf);
+
+impl Shut {
+    /// `None`, and no mode changed, for root, who enters every folder.
+    #[allow(dead_code)]
+    pub fn new(dir: &Path) -> Option<Self> {
+        // SAFETY: a plain syscall.
+        if unsafe { libc::geteuid() } == 0 {
+            return None;
+        }
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        Some(Shut(dir.to_path_buf()))
+    }
+}
+
+impl Drop for Shut {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
 /// HOME and XDG_CONFIG_HOME for a test binary that calls [`fixed_env`]. Nothing
 /// is ever made at it: sysfs takes no entry from a user, and a box without /sys
 /// has no such folder.
