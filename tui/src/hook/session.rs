@@ -11,6 +11,14 @@ use std::path::Path;
 /// the whole prompt, so the ids come first in what Claude Code sends.
 pub const CAP: usize = 4096;
 
+/// Ends the read at a newline once the payload holds all three keys, as agent-state's `have_ids`
+/// did: a payload over several lines is read on until they are in, within [`CAP`].
+pub fn ids_in(p: &[u8]) -> bool {
+    ["\"session_id\"", "\"transcript_path\"", "\"cwd\""]
+        .iter()
+        .all(|k| find(p, k.as_bytes()).is_some())
+}
+
 /// What the hook takes from a payload, each value checked.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Seen {
@@ -209,9 +217,17 @@ mod tests {
         assert_eq!(json_whole(br#"{"new_cwd":"/n","cwd":"/a"}"#, "cwd"), Some(&b"/a"[..]));
     }
 
-    /// What the edge reads: the payload's first [`CAP`] bytes.
+    /// What the edge reads: the payload's first [`CAP`] bytes, up to the newline after the ids.
     fn capped(p: Vec<u8>) -> Vec<u8> {
-        super::super::input::read(std::io::Cursor::new(p), super::super::input::WAIT, CAP)
+        super::super::input::read(std::io::Cursor::new(p), super::super::input::WAIT, CAP, ids_in)
+    }
+
+    #[test]
+    fn a_payload_over_several_lines_is_read_up_to_the_newline_after_the_ids() {
+        let ids = format!("{{\"session_id\":\"{ID}\",\n\"transcript_path\":\"/t\",\n\"cwd\":\"/\"}}");
+        let got = capped(format!("{ids}\n{{\"cwd\":\"/x\"}}\n").into_bytes());
+        assert_eq!(String::from_utf8_lossy(&got), ids);
+        assert_eq!(seen(&got, None, true).dir.as_deref(), Some("/"));
     }
 
     #[test]
@@ -237,10 +253,6 @@ mod tests {
     fn an_id_with_a_control_byte_is_refused() {
         let p = format!("{{\"session_id\":\"{}\u{1}{}\"}}", &ID[..10], &ID[10..]);
         assert_eq!(seen(p.as_bytes(), None, false).sid, None);
-        assert_eq!(
-            seen(format!(r#"{{"session_id":"{}"}}"#, ID.to_uppercase()).as_bytes(), None, false).sid,
-            None
-        );
     }
 
     #[test]

@@ -153,12 +153,12 @@ fn refuse(why: &str) -> Exit {
 /// `session-id` read and write the pane's options ([`session::run`]), with no state folder and
 /// no clock. The others plan their writes and make them in the hook's folders ([`files`]).
 fn edge(c: Call) {
-    let max = if matches!(c, Call::Session | Call::SessionId) {
-        session::CAP
+    let (max, done): (usize, input::Done) = if matches!(c, Call::Session | Call::SessionId) {
+        (session::CAP, session::ids_in)
     } else {
-        input::MAX
+        (input::MAX, input::first_line)
     };
-    let payload = input::read(std::io::stdin(), input::WAIT, max);
+    let payload = input::read(input::stdin(), input::WAIT, max, done);
     let env = env::read();
     match c {
         Call::Session => session::run(&payload, env.pane(), env.config(), true),

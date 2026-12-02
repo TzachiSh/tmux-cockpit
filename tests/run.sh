@@ -3503,8 +3503,8 @@ is "a Stop with a 10 KB final message still saves the session id and flags ◆" 
 is "and still counts the rewake" "1" "$(cat "$RGILOOP" 2>/dev/null)"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 # A #707 cut empties every expansion after it, the \037s kept. This tmux keeps the first
-# RG_CUT fields of the hook's one display-message read: a read not whole saves no session,
-# so it drops no transcript either.
+# RG_CUT fields of hook session-id's display-message read, whose fourth and last is its
+# whole-read test (#1624): a read not whole saves no session, so it drops no transcript either.
 RGIKD=$(mktmpd)
 cat > "$RGIKD/tmux" <<RGIKEOF
 #!/bin/sh
@@ -3514,7 +3514,7 @@ case "\$*" in *display-message*cockpit_session*) ;; *) exec "$SHIM/tmux" "\$@" ;
         { for (i = k + 1; i <= NF; i++) \$i = ""; print }'
 RGIKEOF
 chmod +x "$RGIKD/tmux"
-for rgi_k in 1 2 3 4; do
+for rgi_k in 1 2 3; do
     rgi_set "$RGIU1" T1; rgi_pay "$RGIU2"
     RG_PRE="PATH=$(printf '%q' "$RGIKD"):\$PATH RG_CUT=$rgi_k " rg_run "$RGIF"
     is "a Stop whose read is cut after field $rgi_k saves no session, keeps the transcript" \

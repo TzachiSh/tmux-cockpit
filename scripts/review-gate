@@ -101,7 +101,7 @@ flag_pane() {
 
     # One read, and a write only per changed value: every set-option redraws. A #707 cut
     # empties every expansion after it, so the last field reads 1 only on a whole read, and
-    # only then are the reason and the session written (#1312, #707).
+    # only then is the reason written (#1312, #707).
     # The title is the one field read by elimination, since a hand-set title may hold any byte.
     sep=$'\037'
     f="#{@cockpit_review}$sep#{@cockpit_review_err}$sep#{@cockpit_title}"
@@ -139,8 +139,8 @@ flag_pane() {
         "$here/agent-state" recount "$pane"
     fi
     # Written and said only on a change: the option is what remembers the last reason, since
-    # each Stop is a new process (agent-poll's poll_err shape). Only after a whole read, as the
-    # session is: a #707 cut empties err_cur, and the next whole read settles it (#1312).
+    # each Stop is a new process (agent-poll's poll_err shape). Only after a whole read: a #707
+    # cut empties err_cur, and the next whole read settles it (#1312).
     if [ "$whole" = 1 ] && [ "$err" != "$err_cur" ]; then
         if [ -n "$err" ]; then
             tmux set-option -p -t "$pane" @cockpit_review_err "$err" 2>/dev/null
@@ -157,9 +157,10 @@ flag_pane() {
     [ -n "$title" ] && [ "$title" != "$title_cur" ] && tmux set-option -p -t "$pane" @cockpit_title "$title" 2>/dev/null
     # The session id, by agent-state session's rule in cockpit-tui's hook (tui/src/hook/session.rs,
     # #1624): the UUID test, the transcript drop and a new id's layout bump (#315, #1691). The hook
-    # reads the pane's id itself, from the payload's first 4096 bytes, with the pane in TMUX_PANE.
+    # reads the pane's options itself and saves only on a whole read (#707), from the payload's
+    # first 4096 bytes, with the pane in TMUX_PANE.
     # shellcheck source=lib/tui.sh
-    [ "$whole" = 1 ] && . "${d%/*}/lib/tui.sh" 2>/dev/null &&
+    . "${d%/*}/lib/tui.sh" 2>/dev/null &&
         printf '%s\n' "$payload" | TMUX_PANE=$pane hook_run session-id
 }
 

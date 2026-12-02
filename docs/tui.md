@@ -2821,8 +2821,9 @@ note.
 ### Contract changes for the session's pane options (#1624, epic #1618)
 
 - The hook ABI is 4, from 3. `cockpit-tui hook --abi 4 session` and `--abi 4 session-id` read
-  the payload's first line, at most 256 KiB within 2 s, and take the ids from its first 4096
-  bytes. The pane is `TMUX_PANE`: neither verb takes an argument. Each exits 0 and prints
+  at most the payload's first 4096 bytes within 2 s, across lines, and stop at the first newline
+  once `session_id`, `transcript_path` and `cwd` have all come, as agent-state's capped read
+  did. The pane is `TMUX_PANE`: neither verb takes an argument. Each exits 0 and prints
   nothing, as the `sub-*` verbs do.
 - `session` is `agent-state session`'s work, moved: the session id, the folder and the
   transcript as pane options, with the same tmux calls in the same order

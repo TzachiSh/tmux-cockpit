@@ -724,14 +724,15 @@ refuses it with a note. The reader
 projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assistant_message`
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes
 `@cockpit_session` through `review-gate`, with the same UUID test and transcript drop
-(#315), and only when its read of the pane's options is whole (#707): it pipes the payload's
-first 4 KB to `hook session-id`, which reads the pane's id again for itself. An id with a
-control byte inside is refused there as on `session` (#1624).
+(#315): it pipes the payload's first 4 KB to `hook session-id`, which reads the pane's
+options for itself and saves only when that read is whole (#707). An id with a control byte
+inside is refused there as on `session` (#1624).
 
-The ids come from the payload's first 4 KB: `UserPromptSubmit` carries the whole prompt. `review-gate` reads the `Stop` payload's whole line with `head`, for the
-`background_tasks` after the final message, and takes its ids from the first 4 KB of it
-(#315). Claude sends the ids
-first; one past the cap, or cut by it, is skipped and the old value stays. The hook checks
+The ids come from the payload's first 4 KB, read across lines up to the newline after
+`session_id`, `transcript_path` and `cwd`: `UserPromptSubmit` carries the whole prompt.
+`review-gate` reads the `Stop` payload's whole line with `head`, for the `background_tasks`
+after the final message, and takes its ids from the first 4 KB of it (#315). Claude sends the
+ids first; one past the cap, or cut by it, is skipped and the old value stays. The hook checks
 the path against the projects tree of the `CLAUDE_CONFIG_DIR` claude runs with, else
 `~/.claude` under its HOME, by the reader's rule (#1623). With `CLAUDE_CONFIG_DIR` set the hook
 needs no HOME (#1624). The reader
