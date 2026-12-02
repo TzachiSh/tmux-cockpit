@@ -2871,14 +2871,16 @@ note.
   header names the columns.
 - `1` to `9`, or ↵ on a row, writes `start <name>`, and `a` writes `add`, to `COCKPIT_ACTION`'s
   file as the saves picker does, else to stdout. Exit 0 with an action written, 1 for a cancel,
-  2 with no account, no state folder or no terminal, 3 when the action cannot be written.
+  2 with no account, no state folder, an `accounts/` folder the store refuses (#1941), or no
+  terminal, 3 when the action cannot be written. The refusal is said once and whole: on each row
+  it would refuse that row's reading, and a row has no room for it.
 - `scripts/tm --popup … --accounts` opens it, sized as the other pickers, and `tm --accounts`
   runs it there. tm then runs `accounts start <name> <pane>` or `accounts add <pane>` itself, on
   the pane the key was pressed in, and keeps what that said, or a failure's reason, until a key.
   `prefix y` and the cockpit table's `y` run `tm --popup … --accounts`, and cockpit.tmux sets no
-  option for the menu's stale message any more. `tui_stale` (scripts/lib/tui.sh) reads an older
-  board's answer, 0.8.0's `accounts takes no argument` or the usage that names `menu`, as a board
-  older than the plugin.
+  option for the menu's stale message any more. `tui_stale` (scripts/lib/tui.sh) reads the answer
+  of 0.8.3, the menu's board, a usage that names `menu`, as a board older than the plugin. tm
+  refuses a board below TUI_MIN before `accounts pick` runs (#1899).
 - `cockpit-tui accounts` prints what it printed: `data::accounts::Said` reads a reading for both.
 - Goldens: `accounts-100`, `accounts-60` and `accounts-help` are new.
 
@@ -2915,11 +2917,10 @@ note.
   copies (`data::accounts::trust::copy_trust`) or says why not. Each caller prints what it did.
 - `main`, the account whose dir is Claude Code's default `~/.claude`, is never written, and no
   pane is asked for on it.
-- A copy that went through, or found nothing to copy, prints nothing. Under the menu's
-  `run-shell -b -E`, any line, on exit 0 too, opens a view over the active pane of the client's
-  current window, which is the new claude window by then. When it copied none, because a claude
-  runs on the account, the board cannot tell, or the write failed, it says why on stderr. It
-  opens the window all the same and exits 0. It exits 1, as before, only when no window opens.
+- A copy that went through, or found nothing to copy, prints nothing. When it copied none,
+  because a claude runs on the account, the board cannot tell, or the write failed, it says why
+  on stderr. It opens the window all the same and exits 0. It exits 1, as before, only when no
+  window opens.
 - Add account's lines and exit status are unchanged.
 
 ### Contract changes for Add account (#1815, for #61)

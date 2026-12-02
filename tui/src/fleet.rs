@@ -267,7 +267,9 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 /// The accounts picker ([`accounts_pick`](mod@accounts_pick)) on the accounts and their kept
 /// readings and each login's email ([`account_config`](crate::data::accounts::account_config)), as
 /// the popup scripts/tm opens on prefix y runs it. Its exit and its action line are
-/// the picker's. Exit 2, the reason on stderr, when there is no account or no state folder.
+/// the picker's. Exit 2, the reason on stderr, when there is no account, no state folder, or an
+/// `accounts/` folder the store refuses (#1941). That refusal would refuse each row's reading, and
+/// a row has no room for it: it is said once and whole, as the board's footer says it.
 fn picker() -> i32 {
     use crate::data::accounts;
     let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f.accounts)));
@@ -278,6 +280,10 @@ fn picker() -> i32 {
             return 2;
         }
     };
+    if let Err(why) = crate::store::present_dir(&root.join(crate::data::accounts::DIR), crate::store::euid()) {
+        eprintln!("cockpit-tui: accounts: {why}");
+        return 2;
+    }
     let home = accounts::home().ok();
     let rows = listed
         .into_iter()

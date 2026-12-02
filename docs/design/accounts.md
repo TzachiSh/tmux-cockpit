@@ -39,7 +39,7 @@ The work account is never in the pool. The switch is a key by default
 
 ## Trust from main (#1815, #1816)
 
-The menu's Add account logs a new folder in and gives it the folders `main` trusts, and each
+The picker's Add account, `a`, logs a new folder in and gives it the folders `main` trusts, and each
 `accounts start` of another account gives it, the same way, the folders `main` trusts since
 (#1816). That copy is the one read of a global config the cockpit makes: in `~/.claude.json`,
 each `projects["<path>"].hasTrustDialogAccepted` that is `true`, under its exact key, and only

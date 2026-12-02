@@ -243,7 +243,7 @@ accounts() {
     [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
     exec "$COCKPIT_TUI_BIN" accounts pick ) 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
-  if tui_stale "$rc" "$PICK_DIR/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi
+  ! tui_stale "$rc" "$PICK_DIR/err" || stale_exit
   case $rc in 0) ;; 1) exit 1 ;; *) die "cockpit: the accounts picker exited $rc · see the lines above" ;; esac
   act_line "$PICK_DIR/act" "the accounts picker"
   case $verb in
