@@ -76,8 +76,9 @@ trustworthy as the sender's name: name it in a log line, never key a guard on
 it." The send tool sends that claim (see Send tool).
 
 Each point names what holds it: a test in `tests/wakes.test.ts`, the API types
-of Claude Code 2.1.332, or the online mods docs it quotes with their address and
-the day they were read.
+of Claude Code 2.1.332, the API types and CHANGELOG on Claude Code's GitHub
+repository for `session.load`, or the online mods docs it quotes with their
+address and the day they were read.
 
 - A wake is a delivery to the main conversation whose origin is kind `peer`
   with the plugin `cockpit-events`. A delivery with no claim or another one, one
@@ -118,18 +119,41 @@ the day they were read.
 - A `/clear`, a `/resume` or a `/branch` goes on under a new session id. The API
   types say "`clear` is how a hook sees a `/clear`: the conversation ends, the
   process goes on under a new session id, and no `session.start` fires for it."
-  The new id's count starts at `classic.SessionStart` with the source `clear`,
-  `resume` or `fork`, and the sources `startup` and `compact` make none
-  (tests "a clear ends the old session's count and starts the new one's" and "a
-  resume or a branch starts the new session's count, and a start or compact
-  makes none"). The online mods docs hook those three sources in their own
-  example, "Runs again after /clear, /resume, and /branch, which reports fork"
-  (Load a saved value again after `/clear`,
-  https://code.claude.com/docs/en/plugins/mods/interface.md, read 2026-11-29).
-  That start does not wait for its write either (test "a clear while a wake
-  waits: the end waits behind it, and the new start does not"), and the write
-  joins the queue (test "a wake that comes as a cleared session goes on waits
-  for its count of 0").
+  The count of the id a swap binds starts at `session.load`, which "Fires when
+  the conversation is about to be swapped: a resume, a clear, a branch or a
+  rewind, the person's or a plugin's `$.session.load`", and there "`next(e)`
+  resolves `{ id }` once the new one is bound", the id being "The session bound
+  now, as `$.session.id()` answers." (API types, `session.load` and
+  SessionLoadResult, `mods/types/claude-code.d.ts` on the main branch of
+  https://github.com/anthropics/claude-code, read 2026-12-02). The CHANGELOG
+  there adds the event in 2.1.333: "Added a `session.load` event for
+  `/resume`, `/clear`, `/branch` and `/rewind` that a mod can veto". No page
+  of the online mods docs names `session.load` (read 2026-12-02). Each bound
+  id's count starts at 0 (tests "a clear, a resume and a branch each start the
+  new id's count at 0" and "a clear ends the old session's count and starts the
+  new one's"). A rewind binds the id the session had, and its count stays (test
+  "a rewind keeps the count that is there"). A swap refused with `{ skip }`, or
+  one whose `next` rejects, starts no count (tests "a skipped swap starts
+  nothing" and "a swap that rejects starts nothing"). That start does not wait
+  for its write either (test "a clear while a wake waits: the end waits behind
+  it, and the new start does not"), and the write joins the queue (test "a
+  wake that comes as a cleared session goes on waits for its count of 0").
+- The `session.load` hook observes and never vetoes a swap. Its `.catch`
+  answers `next(e)` whether or not the hook had called `next`: there "when
+  `called`, `next(e)` resolves to what the hook's last call settled to,
+  nothing beneath running again", and "when not, it runs the hooks beneath
+  once" (API types, Caught). The types' remark on `session.load` gives
+  `next.called ? next(e) : { skip: "no" }`, a guard's `.catch`: a guard must
+  "refuse where `next` was not called" (API types, Registration). Here that
+  skip would refuse the person's `/clear` because the count failed. The hook
+  calls `next` first, so no test can make it fail before that, and no test
+  covers the `.catch`.
+- A swap removes no count. The id it leaves loses its count at that id's
+  `session.end` (test "a clear, a resume and a branch each start the new id's
+  count at 0"). SessionEndReason has a word for a `/clear`, `clear`, and for a
+  resume, `resume` ("another took its place"), and none for a `/branch`
+  (API types). Whether `session.end` fires for the id a `/branch` leaves is
+  not documented and not yet measured.
 - The count goes when the session ends, for any reason, and the end waits for
   the delete (tests "the end of a session waits until its count is removed" and
   "a clear ends the old session's count and starts the new one's"). The delete
@@ -143,30 +167,21 @@ the day they were read.
   SessionEndInput).
 - A wake that finds no count is taken, with `the session keeps no wake count`
   (test "a wake that finds no count is taken").
-- Where Claude Code's built-in guard loads, `classic.SessionStart` never runs
-  in this mod. The online mods docs say "Where the built-in guard loads, a hook
-  on these events in a mod you install doesn't run." (Handle the settings hook
-  events, https://code.claude.com/docs/en/plugins/mods/events.md, read
-  2026-11-29). The guard loads when "The machine has managed settings or a
-  `managed-mcp.json` file" or "The session runs on `/login` credentials for a
-  Team or Enterprise plan" (Know what happens by default,
-  https://code.claude.com/docs/en/plugins/mods/admin.md, read 2026-11-29). There
-  a session after a `/clear`, a `/resume` or a `/branch` keeps no count, so
-  every wake to it is taken (test "a wake that finds no count is taken"). A
-  taken wake shows the person nothing. What they see is the note the admin page
-  describes: such a hook "never runs, and `/plugin` tells that user so in a
-  note", "The note appears in the plugin's details and in the **Errors** tab of
-  `/plugin`.", and "It names each hook from the table as the mod registered it"
-  (Know which hooks of a user's mod don't run, same page, read 2026-11-29), so
-  it names `classic.SessionStart`. The mod does nothing more for that case. It
-  lasts until `session.start` fires again in that process (the API types name
-  "an enable, a worker respawn, or a reload", a reload for changed modules
-  only), or the session is resumed in a new one. One real-session run on
-  2026-11-30 with Claude Code 2.1.332 showed this case, with a debug line that
-  opens with
+- Claude Code's built-in guard loads when "The machine has managed settings or
+  a `managed-mcp.json` file" or "The session runs on `/login` credentials for
+  a Team or Enterprise plan" (Know what happens by default,
+  https://code.claude.com/docs/en/plugins/mods/admin.md, read 2026-11-29).
+  Where it loads, a user's mod's hooks on the events of that page's table never
+  run (Know which hooks of a user's mod don't run, same page). The table, read
+  2026-12-02, does not name `session.load`. The mod used
+  `classic.SessionStart` for this count until 2.1.333 gave `session.load`, and
+  the table names `classic.<Event>`: one real-session run on 2026-11-30 with
+  Claude Code 2.1.332 showed the debug line
   "cockpit-events: classic.SessionStart bypassed by cc-plugin-sec-default (tier user)",
-  and the guard's own debug line gave its reason, "this machine has managed settings";
-  `/status` listed "Enterprise managed settings (remote)" among its setting sources.
+  the guard's reason "this machine has managed settings", and after a `/clear`
+  a session that kept no count. Not yet measured: whether the `session.load`
+  hook runs under the guard in a real session, and whether the id it is told of
+  is the one the settings `SessionStart` hook reports.
 - Two wakes at once at a count of 2 cannot both pass: each read of the count
   and the write after it run in one queue (test "two wakes at once at a count
   of 2: one passes and one is taken"). A reload starts a new queue: at a
@@ -216,6 +231,15 @@ the day they were read.
     then takes every wake.
   - A session resumed after a crash starts from the count the crash left, since
     a start keeps any count it finds.
+  - The id a `/branch` leaves keeps its count if no `session.end` fires for it
+    (see above).
+  - `/btw` and a plan swap too: `session.load` is "Raised where `/resume`,
+    `/clear`, `/branch`, `/btw`, `/rewind` or a plan swaps this process's
+    own" (API types). Which ids they bind, and whether `session.end` fires for
+    the ids they leave, is not documented.
+  - A plugin's `$.session.load` whose note a hook denies "rejects after the
+    swap, which stands" (API types, `$.session.load`). There `next` rejects
+    though an id is bound, so that id keeps no count and its wakes are taken.
 
 ## Send tool
 
@@ -355,7 +379,7 @@ were read.
   matcher is refused at load, "a repeat throws" (API types, On). That hook
   starts the wake count through `wakes.js` and registers the send tool through
   `send.js`. `wakes.js` adds the wake limit's other hooks, on `session.receive`,
-  `prompt.submit`, `classic.SessionStart` and `session.end`, and keeps its queue
+  `prompt.submit`, `session.load` and `session.end`, and keeps its queue
   in a module variable. `send.js` adds the send tool's hook on `tool.run`,
   matched on that tool's name alone: Claude Code's API types say a hook that may
   match a tool turns off for that tool the move to the background and its live
@@ -426,8 +450,10 @@ reports nothing.
 
 The settings hooks work the same with or without the mod.
 
-Tested with Claude Code 2.1.330. The floor, 2.1.299, is inferred from the
-CHANGELOG and not tested. The wake limit's tests ran on Claude Code 2.1.332.
+Tested with Claude Code 2.1.330. The floor, 2.1.333, is inferred from the
+CHANGELOG, which adds the `session.load` event in that release, and not
+tested. The wake limit's tests ran on Claude Code 2.1.332, and its
+`session.load` rows have not run yet.
 
 ## Testing it
 
