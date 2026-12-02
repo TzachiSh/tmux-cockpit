@@ -281,9 +281,14 @@ fn is_key(key: &str) -> bool {
 /// The last-seen record for `key` under `store`; `None` for a missing,
 /// unreadable or malformed file, and for anything there that is no file: a
 /// FIFO, a device, a folder. Reads at most 200 bytes and never waits: a FIFO
-/// opened without O_NONBLOCK waits for a writer (#1003).
+/// opened without O_NONBLOCK waits for a writer (#1003). `store` is held to
+/// the rule [`mark_seen`] writes by ([`crate::store::present_dir`]): a link,
+/// another user's folder or one others can enter is read as nothing seen (#1934).
 pub fn read_seen(store: &Path, key: &str) -> Option<Seen> {
     if !is_key(key) {
+        return None;
+    }
+    if !matches!(crate::store::present_dir(store, crate::store::euid()), Ok(true)) {
         return None;
     }
     let mut opts = OpenOptions::new();

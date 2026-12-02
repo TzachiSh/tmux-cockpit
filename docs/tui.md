@@ -2045,6 +2045,9 @@ Explain draws it (#935, "Explain shows it" below).
   (`store::own_leaf`), and refuses one it finds that is a link, another user's or
   open to others, rather than tighten it (#1712). The refusal goes to the panel's
   log with what to do: chmod 700 a folder of your own, else remove it.
+  `read_seen` holds the folder to the same rule and reads nothing from one that
+  fails it (#1934). It logs nothing: the next mark meets the same folder and
+  logs its refusal.
   `<key>` is 16 hex digits, FNV-1a 64 of the repo's canonical top-level path,
   so the file name and its body hold no path, no subject and no title. A
   missing, unreadable or malformed file is "nothing seen", and so is anything
