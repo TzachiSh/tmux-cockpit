@@ -65,8 +65,6 @@ esac; done
 . "$DIR/scripts/lib/tmpdir.sh" || exit 1
 # shellcheck source=scripts/lib/hook.sh
 . "$DIR/scripts/lib/hook.sh" || exit 1
-# shellcheck source=scripts/lib/subslog.sh
-. "$DIR/scripts/lib/subslog.sh" || exit 1
 # shellcheck source=scripts/lib/resurrect.sh
 . "$DIR/scripts/lib/resurrect.sh" || exit 1
 
@@ -82,6 +80,19 @@ row() {                       # row <ok|skip|warn|fail> <what> <found> [fix]
         *)    m=' fail '; worst=2 ;;
     esac
     printf '[%s] %-14s %-24s %s\n' "$m" "$2" "$3" "${4:-}"
+}
+
+# The #1899 gate for a row that asks the board a verb, once the cockpit-tui row has set tui_rc:
+# 0 when the row may ask it. A board missing or older than TUI_MIN runs no verb: the row skips
+# and says why. One on another hook ABI still runs it. A caller writes
+# `if ! tui_gate <row>; then :` and goes on with its own elif.
+tui_gate() {                  # tui_gate <row>
+    case $tui_rc in
+        0) return 0 ;;
+        1) row skip "$1" 'no cockpit-tui' ;;
+        *) row skip "$1" "cockpit-tui older than $TUI_MIN" 'install.sh updates it' ;;
+    esac
+    return 1
 }
 
 # The cockpit-events mod (docs/mod.md), for --hooks and --check alike. mod_names sets mf, the
@@ -386,39 +397,37 @@ set*\ @catppuccin_window_current_text\ *)
 
     # The Stop reconcile (#407). A Stop whose background_tasks sub-reconcile cannot take leaves
     # a bail row in the session's log, and the last set stands: a session whose newest bail is
-    # newer than its .live set, or has none, has stopped agents that can read end-unknown. Read
-    # in the hooks' dir: under Claude Code's env scrub the tmux server's state folder
-    # (lib/hook.sh's scrub_state, #1622), in a subshell, so the rest of the check keeps its own.
-    # The check sees only the scrub this shell sets.
-    rn=0 rk=0 rnew=0 rwhy=''
-    rsd=$(scrub_state && subs_dir && printf '%s' "$REPLY")
-    if [ -n "$rsd" ]; then
-        for rf in "$rsd"/*.log "$rsd"/*.live; do
-            [ -f "$rf" ] || continue
-            # A session is its log, or its .live when it has no log, and with no log no bail.
-            case $rf in *.live) [ -e "${rf%.live}.log" ] || rn=$((rn + 1)); continue ;; esac
-            rn=$((rn + 1)) rb=0 rbw=''
-            # The log is append-only: the last bail row is the newest.
-            while IFS=$'\t' read -r rtm rev rwd; do
-                case $rev:$rtm in bail:|bail:*[!0-9]*) ;; bail:*) rb=$rtm rbw=$rwd ;; esac
-            done < "$rf"
-            # A .live that is no "<epoch>\t..." line is no set, as the board reads it.
-            rlv=0; [ -f "${rf%.log}.live" ] && IFS=$'\t' read -r rlv _ < "${rf%.log}.live"
-            case $rlv in ''|*[!0-9]*) rlv=0 ;; esac
-            [ "$rb" -gt "$rlv" ] || continue
-            rk=$((rk + 1))
-            [ "$rb" -lt "$rnew" ] || rnew=$rb rwhy=$rbw
-        done
-    fi
-    if [ "$rn" -eq 1 ]; then rs=session; else rs=sessions; fi
-    rfix="read ${rsd:-nothing: no state folder, or the scrub is on and no tmux server answered};"
-    rfix="$rfix the check sees CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which moves the hooks' dir to"
+    # newer than its .live set, or has none, has stopped agents that can read end-unknown.
+    # `cockpit-tui subs reconcile` reads the hooks' subs/, held to the store's private-folder
+    # rule, and prints the row as <level>\t<found>\t<folder read>, the level ok, warn or skip
+    # (#1946). It reads the hooks' state folder: under Claude Code's env scrub the tmux server's
+    # (lib/hook.sh's scrub_state, #1622), taken in a subshell so the rest of the check keeps its
+    # own. The check sees only the scrub this shell sets. Exit 1 is the store's refusal or a read
+    # error, with its line; 2, a board without the verb (0.8.3) that make tui replaces. Any other
+    # exit or level is a fail row that quotes the line. A board missing or older than TUI_MIN
+    # runs no verb (tui_gate, #1899). One on another hook ABI still runs it.
+    rfix="the check sees CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which moves the hooks' dir to"
     rfix="$rfix the tmux server's XDG_STATE_HOME, only when this shell sets it"
     rwarn="their newest Stop's background_tasks did not parse, so stopped agents can read"
     rwarn="$rwarn end-unknown; report it with claude --version: tmux-cockpit issue"
-    if [ "$rn" -eq 0 ]; then row skip reconcile 'no session logs' "$rfix"
-    elif [ "$rk" -eq 0 ]; then row ok reconcile "$rn $rs read"
-    else row warn reconcile "$rk of $rn $rs: $rwhy" "$rwarn"
+    rbug='report it: tmux-cockpit issue'
+    if ! tui_gate reconcile; then :
+    elif ! rst=$(scrub_state && printf '%s' "${XDG_STATE_HOME-}"); then
+        row skip reconcile 'no session logs' \
+            "read nothing: the scrub is on and no tmux server answered; $rfix"
+    else
+        rout=$(XDG_STATE_HOME=$rst "$COCKPIT_TUI_BIN" subs reconcile 2>&1); rrc=$?
+        IFS=$'\t' read -r rlv rfound rdir <<< "$rout"
+        rone=${rout%%$'\n'*}
+        case $rrc:$rlv in
+            0:ok) row ok reconcile "$rfound" ;;
+            0:warn) row warn reconcile "$rfound" "$rwarn" ;;
+            0:skip) row skip reconcile "$rfound" "read ${rdir:-nothing: no state folder}; $rfix" ;;
+            0:*) row fail reconcile "cockpit-tui subs reconcile printed: $rone" "$rbug" ;;
+            1:*) row warn reconcile "$rone" ;;
+            2:*) row warn reconcile "$rone" 'make tui builds it' ;;
+            *) row fail reconcile "cockpit-tui subs reconcile exited $rrc: $rone" "$rbug" ;;
+        esac
     fi
 
     if [ -z "${TMUX:-}" ]; then row skip truecolor 'run inside tmux to check'
@@ -461,9 +470,7 @@ set*\ @catppuccin_window_current_text\ *)
     # @cockpit_bg_poll off, or @cockpit_layout_interval off, only the event and exit saves run,
     # and the row says so. An interval lib/tui.sh's layout_every refuses runs no timed save, and
     # the row warns with its words.
-    if [ "$tui_rc" = 1 ]; then row skip layout-save 'no cockpit-tui'
-    elif [ "$tui_rc" != 0 ]; then
-        row skip layout-save "cockpit-tui older than $TUI_MIN" 'install.sh updates it'
+    if ! tui_gate layout-save; then :
     elif ! lsave=$("$COCKPIT_TUI_BIN" layout last 2>&1); then
         case $lsave in
             *': no tmux server running') row skip layout-save 'no tmux server' ;;

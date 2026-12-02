@@ -195,9 +195,10 @@ fn down(said: String) -> String {
     }
 }
 
-/// A tmux server with nothing on it, for the picker's plan when no server runs (#1691 task 5): no
-/// pane, and no conversation running. A restore then makes every pane, as it does once `tm`
-/// has started the server. The rest is the world it wraps.
+/// A tmux server with nothing on it, for the picker's plan when no server runs (#1691 task 5),
+/// and for a plan on a server with no session (#1893): no pane, and no conversation running. A
+/// restore then makes every pane, as it does once `tm` has started the server. The rest is the
+/// world it wraps.
 struct Serverless<'a>(&'a dyn World);
 
 impl World for Serverless<'_> {
@@ -262,7 +263,7 @@ pub fn listed() -> Result<(Vec<Listed>, u64), String> {
 }
 
 /// What the picker's preview shows for save `name`: `layout plan`'s lines for it on the live
-/// server, or with no server running, against none.
+/// server, or against none when it has no session or no server runs.
 pub fn plan_text(name: &str) -> Result<String, String> {
     plan_text_in(&Os, name)
 }
@@ -2579,6 +2580,24 @@ mod tests {
         let far = format!("{}: no route", crate::data::UNREACHABLE);
         *w.up.borrow_mut() = Err(far.clone());
         assert_eq!(plan_text_in(&w, "latest"), Err(far));
+    }
+
+    /// A server `exit-empty off` keeps up with no session has no pane and runs nothing (#1893):
+    /// `layout plan`, which `tm -r --dry-run` runs, and the picker's preview plan against none,
+    /// though tmux refuses the live read there. Red when the plan reads the live panes.
+    #[test]
+    fn with_no_session_the_plan_and_the_preview_are_against_none() {
+        let t = Tmp::new("nosession");
+        let w = Fake::new(&t.0);
+        go(&w, &["save"]).unwrap();
+        *w.panes.borrow_mut() = Some(Vec::new());
+        let empty = plan_text_in(&w, "latest").unwrap();
+        // list-panes -a answers "no current target" there, and a running read is not believed
+        *w.up.borrow_mut() = Ok(false);
+        *w.panes.borrow_mut() = None;
+        *w.running.borrow_mut() = vec![(ID.into(), "%9".into())];
+        assert_eq!(plan_text_in(&w, "latest"), Ok(empty.clone()));
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(empty));
     }
 
     /// The last restore's report, as the restore keeps it: the save it was of, and its lines.
