@@ -1,4 +1,4 @@
-//! `cockpit-tui resume running|live|command` (#1691 task 2, #1719) on a real tmux, a private
+//! `cockpit-tui resume running|live|command` (#1691 task 2, #1719, #1796) on a real tmux, a private
 //! `-L` server, never the user's: the binary reads the server through `COCKPIT_TMUX`.
 mod fake;
 
@@ -185,7 +185,7 @@ fn command_prints_the_resume_of_a_session_id_and_refuses_anything_else() {
         (code, said.as_str()),
         (Some(0), "exec claude --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'\n")
     );
-    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id>\n";
+    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> [<folder>]\n";
     for args in [
         &["command", "x; rm"][..],
         &["running", "x"],
@@ -195,6 +195,45 @@ fn command_prints_the_resume_of_a_session_id_and_refuses_anything_else() {
     ] {
         assert_eq!(run(args), (Some(2), String::new(), usage.to_string()), "{args:?}");
     }
+}
+
+/// #1796: `resume command <id> <folder>` prints what a pane runs to resume the session in that
+/// folder: `/bin/sh` enters it, or shows the message and runs nothing. The message drops the
+/// control character and doubles the `#` that the folder holds. An id that is no session id, a
+/// folder that is not absolute, and an argument too many are usage. The old form is as it was.
+#[test]
+fn command_with_a_folder_prints_a_line_that_enters_it_first() {
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .arg("resume")
+            .args(args)
+            .output()
+            .unwrap();
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    let guard = r#"cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@""#;
+    let folder = "/w/a b'c #x\u{7}";
+    let why = "cockpit: not resumed: /w/a b'c ##x is gone or can't be entered";
+    let want = format!(
+        "exec /bin/sh -c {} sh {} {} claude --resume {}\n",
+        q(guard),
+        q(folder),
+        q(why),
+        q(ID)
+    );
+    assert_eq!(run(&["command", ID, folder]), (Some(0), want, String::new()));
+    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> [<folder>]\n";
+    for args in [
+        &["command", "x; rm", "/w"][..],
+        &["command", ID, "w"],
+        &["command", ID, ""],
+        &["command", ID, "/w", "/v"],
+    ] {
+        assert_eq!(run(args), (Some(2), String::new(), usage.to_string()), "{args:?}");
+    }
+    let old = format!("exec claude --resume {}\n", q(ID));
+    assert_eq!(run(&["command", ID]), (Some(0), old, String::new()), "the form the board's o runs");
 }
 
 /// A stdout that takes no write, `/dev/full`: the line is not printed, so the exit is 1 and
