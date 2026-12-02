@@ -23095,14 +23095,14 @@ is "poll off clears the state and keeps the pending review" " pending" \
 # the ask lost the ;, never read back the same, and each poll wrote it again. The shim logs them.
 av_n="$(printf '%119s' '' | tr ' ' x);"
 : > "$AVLOG"
-for av_i in 1 2; do
+for _ in 1 2; do
     env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC:$PATH" "$DIR/scripts/agent-state" poll \
         needs-input "$AVP" "$av_n needs you" </dev/null >/dev/null 2>&1
 done
 av_w=$(grep -c '^set-option -p -t [^ ]* @panestate_msg ' "$AVLOG")
 is "#1908: poll keeps an ask cut to end in ; whole, and the same ask again writes nothing" \
    "$av_n|1" "$(avo @panestate_msg)|$av_w"
-unset av_n av_i av_w
+unset av_n av_w
 av_tm kill-server >/dev/null 2>&1
 fi
 
