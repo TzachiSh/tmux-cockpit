@@ -420,23 +420,15 @@ $(shq "$(fesc "$Q_BOARD") -p '#{pane_id}' -c '#{client_name}'")"
 [ -z "$bk" ] || bind_board board "$bk" @cockpit_board_window || bk=""
 [ -z "$rk" ] || bind_board review "$rk" @cockpit_review_window || rk=""
 
-# The accounts menu (#1724) is the cockpit table's y, built when it is pressed, as each row is an
-# account's newest reading. prefix y and the menu's Accounts… row press that y (#1814). So a
-# plugin that binds prefix y after this load, as tpm does with tmux-yank listed after cockpit,
-# leaves the menu one tmux.conf line away: the one examples/full.tmux.conf has after tpm's.
-# A row runs `accounts start` with the binary's path from @cockpit_tui_cmd:
-# display-menu expands the row once and run-shell again, after tmux parsed it, so the path is
-# never parsed as a command (#1071). -E shows the binary's stderr, which run-shell drops without
-# it, and the exit status goes back to run-shell, which shows any that is not 0. The arguments
-# are always valid, so an exit 2 is a board without the menu, which also gets the stale message.
-# It waits in @cockpit_tui_stale, read as a format as the load hint is: ## keeps run-shell from
-# putting it in the shell's text. Add account's login window runs @cockpit_tui_cmd too, after
-# `exec` in its own shell (#1815), so the value stays one shell word, as shq makes it.
-tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")" \; \
-    set-option -g @cockpit_tui_stale "tmux-cockpit: $TUI_STALE_MSG"
-tmux bind-key -T cockpit y run-shell -b -E "#{@cockpit_tui_cmd} accounts menu \
-'#{pane_id}' '#{client_name}' || { r=\$?; [ \$r != 2 ] || tmux display-message \
--c '#{client_name}' -d 0 '##{@cockpit_tui_stale}'; exit \$r; }"
+# The accounts picker (#1724) is the cockpit table's y: tm's popup, drawn when it opens, as each
+# row is an account's newest reading. prefix y and the menu's Accounts… row press that y (#1814).
+# So a plugin that binds prefix y after this load, as tpm does with tmux-yank listed after
+# cockpit, leaves the picker one tmux.conf line away: the one examples/full.tmux.conf has after
+# tpm's. tm runs the row's `accounts start` on the pane, and says so when the board is older
+# than the plugin. Add account's login window runs @cockpit_tui_cmd, after `exec` in its own
+# shell (#1815), so the value stays one shell word, as shq makes it.
+tmux set-option -g @cockpit_tui_cmd "$(shq "$COCKPIT_TUI_BIN")"
+tmux bind-key -T cockpit y run-shell -b "$Q_TM_POPUP --accounts"
 [ -z "$ak" ] || ckey start "$ak" switch-client -T cockpit '\;' send-keys -K y || ak=""
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
@@ -647,10 +639,10 @@ fi
 # option's value into a format as it is, unexpanded, so the levels are the ones the bump had
 # inline: the delayed run-shell's command is expanded as the bump runs, which puts in the seq it
 # set, and ## keeps the rest for after the second. -b, so no client's command waits on it. The
-# last run-shell alone expands @cockpit_tui_cmd, the binary's path shq'd, as the accounts menu's
-# row does. A board that is missing or older than TUI_MIN gets no bumps (#1899): the load unsets
-# both options, and the hooks' `run-shell -C ''` runs nothing, where an old one would print its
-# usage and exit 2 in a client on every exit.
+# last run-shell alone expands @cockpit_tui_cmd, the binary's path shq'd, as one shell word. A
+# board that is missing or older than TUI_MIN gets no bumps (#1899): the load unsets both
+# options, and the hooks' `run-shell -C ''` runs nothing, where an old one would print its usage
+# and exit 2 in a client on every exit.
 ls_bump() {                   # <trigger> -> the bump whose save is `layout save --auto <trigger>`
     local i="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
 'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto $1\\\"'"

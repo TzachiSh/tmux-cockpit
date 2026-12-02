@@ -2846,6 +2846,32 @@ note.
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for the accounts picker (for #61)
+
+- `cockpit-tui accounts pick` takes the place of `accounts menu %N <client>`, which is gone. It
+  draws the accounts picker on the terminal, pick.rs's screen with no filter
+  (`fleet::accounts_pick`): a row per account, its name, then for the 5-hour and the weekly window
+  a bar of the share left, the share and the time to the window's reset, from the account's kept
+  reading held against `@cockpit_warn_5h` and `@cockpit_warn_7d` (`data::warn_lines`). A window
+  takes `@thm_done` above its line, `@thm_error` at or under it, and `@thm_needs` while it is
+  the full window of a closed account. A reading 5 minutes old draws dim. As the row narrows the
+  bars take 10 cells, then 5, then none, then the resets go (`fleet::accounts_pick::fit`). The
+  header names the columns.
+- `1` to `9`, or ↵ on a row, writes `start <name>`, and `a` writes `add`, to `COCKPIT_ACTION`'s
+  file as the saves picker does, else to stdout. Exit 0 with an action written, 1 for a cancel,
+  2 with no account, no state folder, an `accounts/` folder the store refuses (#1941), or no
+  terminal, 3 when the action cannot be written. The refusal is said once and whole: on each row
+  it would refuse that row's reading, and a row has no room for it.
+- `scripts/tm --popup … --accounts` opens it, sized as the other pickers, and `tm --accounts`
+  runs it there. tm then runs `accounts start <name> <pane>` or `accounts add <pane>` itself, on
+  the pane the key was pressed in, and keeps what that said, or a failure's reason, until a key.
+  `prefix y` and the cockpit table's `y` run `tm --popup … --accounts`, and cockpit.tmux sets no
+  option for the menu's stale message any more. `tui_stale` (scripts/lib/tui.sh) reads the answer
+  of 0.8.3, the menu's board, a usage that names `menu`, as a board older than the plugin. tm
+  refuses a board below TUI_MIN before `accounts pick` runs (#1899).
+- `cockpit-tui accounts` prints what it printed: `data::accounts::Said` reads a reading for both.
+- Goldens: `accounts-100`, `accounts-60` and `accounts-help` are new.
+
 ### Contract changes for the session's pane options (#1624, epic #1618)
 
 - The hook ABI is 4, from 3. `cockpit-tui hook --abi 4 session` and `--abi 4 session-id` read
@@ -2879,23 +2905,19 @@ note.
   copies (`data::accounts::trust::copy_trust`) or says why not. Each caller prints what it did.
 - `main`, the account whose dir is Claude Code's default `~/.claude`, is never written, and no
   pane is asked for on it.
-- A copy that went through, or found nothing to copy, prints nothing. Under the menu's
-  `run-shell -b -E`, any line, on exit 0 too, opens a view over the active pane of the client's
-  current window, which is the new claude window by then. When it copied none, because a claude
-  runs on the account, the board cannot tell, or the write failed, it says why on stderr. It
-  opens the window all the same and exits 0. It exits 1, as before, only when no window opens.
+- A copy that went through, or found nothing to copy, prints nothing. When it copied none,
+  because a claude runs on the account, the board cannot tell, or the write failed, it says why
+  on stderr. It opens the window all the same and exits 0. It exits 1, as before, only when no
+  window opens.
 - Add account's lines and exit status are unchanged.
 
 ### Contract changes for Add account (#1815, for #61)
 
-- `cockpit-tui accounts menu` ends the menu with a separator, an item with an empty name, then
-  `Add account`, keyed `a`, which runs `accounts add %N` as an account's row runs `accounts
-  start`.
 - `cockpit-tui accounts add %N` makes `~/.claude-<N>`, mode 0700, for the smallest `N` from 2 up
   that no entry holds (`data::accounts::next_folder`). It opens a window after `%N`'s window,
   named `add account <N>`, in `HOME`, running `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' auth
   login; exec <@cockpit_tui_cmd> accounts added '<dir>' '<dev>:<ino>'`, each word quoted. The
-  board's command is the one the plugin keeps for the menu's rows, and `<dev>:<ino>` is the
+  board's command is the one the plugin keeps in `@cockpit_tui_cmd`, and `<dev>:<ino>` is the
   folder's mark as it was made, its own entry's device and inode (`data::accounts::made_mark`).
   It exits 1 when `HOME` is not absolute, `%N` is not there, tmux gives no `@cockpit_tui_cmd` or
   an empty one, the claude path is refused, or tmux opens no window. In the last two cases it
@@ -2940,7 +2962,7 @@ note.
   named at the next. It reads a transcript under the board's own `projects` dir, then under each
   other account's, and no dir twice (`data::transcript::roots`).
 - `data::Pane::account` is `None` with fewer than two accounts: there is none to tell apart. The
-  hook's `acct-note` still names the one account, so the menu shows its reading.
+  hook's `acct-note` still names the one account, so the accounts picker shows its reading.
 - `cockpit-tui accounts` puts each account's folder after its name, both padded to the longest:
   `2     /home/u/.claude-2  5h 60% 1h00m`. It exits 1 when there is no account, `HOME` not being
   absolute included, and `accounts start` names an unknown one `"9" is not an account`.
@@ -2953,28 +2975,22 @@ note.
   for .credentials.json, <the OS error>`, `bad name, a name is letters, digits, - and _`,
   `clashes with main, the name of ~/.claude`, `not a folder`, `cannot be resolved, <the OS error>`
   and `same folder as <name>`. A `.claude` that is not there is nothing to skip. With no account
-  they come before the reason. stdout holds the accounts alone. The menu and the board show no
+  they come before the reason. stdout holds the accounts alone. The picker and the board show no
   skipped entry.
-- The accounts menu key is bound with one account or none.
+- The accounts key is bound with one account or none.
 - `--json` and `--rows` are unchanged.
 
-### Contract changes for the accounts menu (#1724, for #61)
+### Contract changes for starting an account (#1724, for #61)
 
-- `cockpit-tui accounts menu %N <client>` shows `accounts`'s lines as a `display-menu` on
-  `<client>`, over pane `%N`, each after a space (tmux draws an item that starts with `-` dim
-  and runs nothing for it), keyed `1` to `9`. Each row runs `accounts start <name> %N` through
-  `run-shell -b -E`, so a start that fails shows its reason as well as its exit status. The
-  binary's path comes from `@cockpit_tui_cmd`, which the plugin sets at load. tmux shows the
-  menu and answers at once.
 - `cockpit-tui accounts start <name> %N` opens a window after `%N`'s window, in the folder `%N`
   works in by the board's rule (`data::pane_work`, the panel's too), running `claude`, or
   `COCKPIT_CLAUDE` when set, through `env`: with `CLAUDE_CONFIG_DIR` set to the account's dir,
   or unset for the account whose dir is Claude Code's default `~/.claude`.
-- Both exit 1, the reason on stderr, when the account list cannot be had, when the name is not
+- It exits 1, the reason on stderr, when the account list cannot be had, when the name is not
   listed, the pane is not there, `COCKPIT_CLAUDE` holds `=`, which `env` would read as a
   setting, or starts with `-`, which `env -u` and a script's interpreter would read as an option,
-  or when tmux refuses the menu or the window, and 2 for arguments that are not one of the three
-  forms. `accounts` with an argument now says the usage instead of "takes no argument".
+  or when tmux refuses the window, and 2 for arguments that are not one of its forms. `accounts`
+  with an argument now says the usage instead of "takes no argument".
 - `accounts start` also exits 1 when the folder its window would open in is gone or can't be
   entered: `no window opened for <name>: <dir> is gone`, or `… can't be entered`
   (`branch::folder_fault`, #1796). It checks the folder before it copies any trust.
@@ -2983,9 +2999,6 @@ note.
   entered, claude does not start, the window closes, and each attached client shows `cockpit:
   claude for <name> did not start: <dir> is gone or can't be entered` until a key is pressed.
   The window cannot tell the two faults apart, so the line names both.
-- The plugin's `prefix y` runs `accounts menu` with `run-shell -b -E`, so the binary's stderr
-  and any exit but 0 reach the user, and an exit 2 also shows the stale message, from
-  `@cockpit_tui_stale`.
 
 ### Contract changes for pane names (#1408, for #61)
 
@@ -3474,7 +3487,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [menu %N <client> | start <name> %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> | subs reconcile | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
@@ -3632,7 +3645,7 @@ workspace, no crate split.
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |
-| `fleet` | the headless `--rows` / `--json` formatters and the list widths |
+| `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), and the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
@@ -3654,8 +3667,8 @@ Every action the user takes on a pane, a session or a repository stays a shell s
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux
 themselves, through the one write path (`data::tmux_write`, or `tmux_write_said` for tmux's
 words): `cockpit-tui branch` goes to a worktree's pane or opens a window there (#303),
-`cockpit-tui accounts menu` shows the accounts menu and `accounts start` opens a window running
-claude under an account (#1724), `accounts add` opens one that logs a new account in (#1815),
+`cockpit-tui accounts start` opens a window running claude under an account (#1724),
+`accounts add` opens one that logs a new account in (#1815),
 and `cockpit-tui layout restore` makes a save's
 sessions, windows and panes (#1691), as its report needs each step's outcome
 ([The restore](#the-restore)). The binary still writes its

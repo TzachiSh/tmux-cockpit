@@ -291,7 +291,7 @@ fn accounts_says_why_when_it_lists_none() {
 }
 
 /// The `accounts` verbs as `cockpit-tui accounts` and `cockpit-tui -h` both give them.
-const VERBS: &str = "accounts [menu %N <client> | start <name> %N | add %N | added <dir> [<dev>:<ino>]]";
+const VERBS: &str = "accounts [pick | start <name> %N | add %N | added <dir> [<dev>:<ino>]]";
 
 /// #1815: `cockpit-tui -h` gives the `accounts` verbs as `accounts` gives them.
 #[test]
@@ -453,8 +453,8 @@ fn accounts_says_why_it_cannot_look_in_home_or_a_folder() {
 /// #1724: a home with the accounts `main`, the default `~/.claude`, and `2` (#1814), and a stub
 /// tmux. It answers `%5`'s window and folder, the one `cwd` names (`w/a b'c`, which is there,
 /// #1796), and `%7` with nothing, as tmux does for a pane that is gone; and the board's FIELDS
-/// read with `row` when that file is there. Each display-menu and new-window it gets goes to a
-/// file named for it, one argument a line, and fails under `STUB_FAIL`.
+/// read with `row` when that file is there. Each new-window it gets goes to a file named for it,
+/// one argument a line, and fails under `STUB_FAIL`.
 fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
     logged_in(&f.0, "2");
@@ -468,7 +468,7 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
            *' #{{window_id}}'*) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
            *) cat '{d}/row' 2>/dev/null ;;\n\
          esac ;;\n\
-         display-menu|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
+         new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
          esac\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
@@ -553,28 +553,44 @@ fn accounts_start_takes_the_folder_the_board_shows_for_an_agents_pane() {
     assert_eq!(got.lines().nth(5), Some(tree.as_str()), "{got}");
 }
 
+/// The accounts picker reads the accounts before it opens its screen: with none it says why and
+/// exits 2, which scripts/tm shows. The menu's verb is gone, so a board asked for it answers with
+/// its usage.
 #[test]
-fn accounts_menu_shows_each_accounts_line_on_the_client_over_the_pane() {
-    let f = fixture("acct-menu");
+fn accounts_pick_with_no_account_says_why_and_the_menu_verb_is_gone() {
+    let f = fixture("acct-pick");
     let mut env = start_rig(&f);
-    assert_eq!(accounts_on(&["menu", "%5", "/dev/pts/9"], &env), (Some(0), String::new()));
-    let row = |n: &str, k: &str, line: &str| format!(" {line}\n{k}\nrun-shell -b -E \"##{{@cockpit_tui_cmd}} accounts start {n} %5\"\n");
-    let real = |d: &str| std::fs::canonicalize(f.0.join(d)).unwrap().display().to_string();
-    let (main, two) = (real(".claude"), real(".claude-2"));
-    let w = two.len();
-    let want = "display-menu\n-c\n/dev/pts/9\n-t\n%5\n-T\n#[align=centre] start claude as \n-x\nC\n-y\nC\n".to_string()
-        + &row("main", "1", &format!("main  {main:<w$}  no reading"))
-        + &row("2", "2", &format!("2     {two:<w$}  no reading"))
-        // #1815: a separator, an empty name, then the row that adds an account
-        + "\nAdd account\na\nrun-shell -b -E \"##{@cockpit_tui_cmd} accounts add %5\"\n";
-    assert_eq!(std::fs::read_to_string(f.0.join("display-menu")).ok(), Some(want));
-    for client in ["", "a\u{7}b"] {
-        assert_eq!(accounts_on(&["menu", "%5", client], &env).0, Some(2), "client {client:?}");
-    }
-    assert_eq!(accounts_on(&["menu", "5", "/dev/pts/9"], &env).0, Some(2), "not a pane");
-    env.push(("STUB_FAIL", "1".into()));
     let (code, out) = accounts_on(&["menu", "%5", "/dev/pts/9"], &env);
-    assert!(code == Some(1) && out.contains("tmux showed no menu"), "{code:?} {out}");
+    assert!(
+        code == Some(2) && out.contains("usage: cockpit-tui accounts [pick | start"),
+        "{code:?} {out}"
+    );
+    assert_eq!(accounts_on(&["pick", "%5"], &env).0, Some(2), "pick takes no argument");
+    let empty = f.0.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    env.retain(|(k, _)| *k != "HOME");
+    env.push(("HOME", empty.display().to_string()));
+    let (code, out) = accounts_on(&["pick"], &env);
+    assert!(code == Some(2) && out.contains("no account: no ~/.claude folder"), "{code:?} {out}");
+}
+
+/// #1941: an `accounts/` folder open to others would refuse every row's reading, and a row has no
+/// room for the reason. The picker says it once, whole with its fix, and exits 2 before it opens
+/// its screen, which scripts/tm shows until a key.
+#[test]
+fn accounts_pick_says_once_and_whole_why_it_refuses_an_open_accounts_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-pick-open");
+    let env = start_rig(&f);
+    let dir = f.0.join("state/tmux-cockpit/accounts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, out, err) = accounts_out(&["pick"], &env);
+    let want = "tmux-cockpit/accounts is not a private folder: it has mode 755: chmod 700 it\n";
+    assert!(
+        code == Some(2) && out.is_empty() && err.lines().count() == 1 && err.ends_with(want),
+        "{code:?} {out} {err}"
+    );
 }
 
 #[test]

@@ -612,7 +612,7 @@ fn ctx_text(p: &Pane, g: &Glyphs) -> Option<String> {
 
 /// A reading this old says its age on the card (#1600). The status line runs at each
 /// answer, so an older reading is a quiet agent's, and its account may have moved since.
-const AGED: u64 = 5 * 60;
+pub(crate) const AGED: u64 = 5 * 60;
 
 /// #1600: `5h 58% 2h10m` and `7d 82% 3d`, what is left of each open window and the time to
 /// its reset, the weekly one with `ahead` when it runs ahead of its pace (#1602), and

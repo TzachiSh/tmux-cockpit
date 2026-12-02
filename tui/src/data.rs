@@ -515,13 +515,18 @@ fn allowance(v: &str) -> Option<Allowance> {
     if v.is_empty() {
         return None;
     }
-    // unread or refused, the window has no line
+    Allowance::parse(v, sessions::now(), warn_lines())
+}
+
+/// #1602: the warning lines, each read at the first call and at each later one until tmux
+/// answers (#1709). Unread or refused, a window has no line. The board's fetch and the accounts
+/// picker hold a reading against them.
+pub(crate) fn warn_lines() -> Lines {
     let line = |l: Option<&Option<u8>>| l.copied().flatten();
-    let lines = Lines {
+    Lines {
         five: WARN_5H.with(|o| o.with_value(line)),
         week: WARN_7D.with(|o| o.with_value(line)),
-    };
-    Allowance::parse(v, sessions::now(), lines)
+    }
 }
 
 /// Skips the three ages and the whole allowance (#1600), whose countdown and age change every
@@ -1547,8 +1552,8 @@ pub struct AgentFacts {
 }
 
 /// The folder a pane works in: [`workdir_agent`]'s for an agent's pane, else `cwd`, the pane's
-/// `pane_current_path`, through the same rule. The panel's capture and the accounts menu's
-/// window (#1724) both take it so.
+/// `pane_current_path`, through the same rule. The panel's capture and the window `accounts
+/// start` opens (#1724) both take it so.
 pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
     let (work, agent) = workdir_agent(pane).unzip();
     let work = work.unwrap_or_else(|| {
@@ -1833,7 +1838,7 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
 
 /// #1603: one pane's account by its id, by [`account_of`] off [`one_row`]'s read, for the hook
 /// that keeps each account's newest reading. One account is named too, unlike on a tile: the
-/// accounts menu shows its reading (#1814). `None` for a pane that is not there or not an
+/// accounts picker shows its reading (#1814). `None` for a pane that is not there or not an
 /// agent's, or one the rule names no account for.
 pub fn account_at(pane: &str) -> Option<String> {
     let (_, f) = one_row(pane)?;

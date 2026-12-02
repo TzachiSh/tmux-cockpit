@@ -4,6 +4,8 @@ use crate::branch::{FolderFault, folder_fault};
 use crate::data::{Pane, State, fmt_dur};
 use crate::theme::Theme;
 
+pub mod accounts_pick;
+
 /// The glyph pair: status glyph + review mark, the two leading columns.
 pub const MARK: u16 = 2;
 
@@ -193,27 +195,24 @@ pub fn label_main(args: &[String]) -> i32 {
 }
 
 /// `cockpit-tui accounts` (#1603): each account, its config folder (#1814), in their order, as
-/// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts menu %N
-/// <client>` shows those lines as a menu on the client, and `accounts start <name> %N` opens the
-/// account's window (#1724). `accounts add %N` makes a new account's folder and opens a window
+/// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts pick` is
+/// the accounts picker ([`picker`]), and `accounts start <name> %N` opens the account's
+/// window (#1724). `accounts add %N` makes a new account's folder and opens a window
 /// that logs in under it, which then runs `accounts added <dir> <dev>:<ino>` (#1815). Exit 1, the
 /// reason on stderr, when there is no account, when `HOME` cannot be read, when the claude path
 /// holds `=` or starts with `-`, when the folder `accounts start` would open in is gone or can't
-/// be entered (#1796), or when tmux refuses the menu or the window, and 2 for any other
-/// arguments. `accounts added` says each step it could not take and exits 1 then.
+/// be entered (#1796), or when tmux refuses the window, and 2 for any other arguments.
+/// `accounts added` says each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
-    let ok_client = |c: &str| !c.is_empty() && !c.chars().any(char::is_control);
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => accounts_list(),
-        ["menu", pane, client] if crate::panel::is_pane(pane) && ok_client(client) => accounts_menu(pane, client),
+        ["pick"] => return picker(),
         ["start", name, pane] if crate::panel::is_pane(pane) => accounts_start(name, pane),
         ["add", pane] if crate::panel::is_pane(pane) => accounts_add(pane),
         ["added", dir] => return accounts_added(dir, None),
         ["added", dir, mark] => return accounts_added(dir, Some(*mark)),
         _ => {
-            eprintln!(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [menu %N <client> | start <name> %N | add %N | added <dir> [<dev>:<ino>]]"
-            );
+            eprintln!("cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | add %N | added <dir> [<dev>:<ino>]]");
             return 2;
         }
     };
@@ -233,7 +232,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
 fn accounts_list() -> Result<(), String> {
     let found = crate::data::accounts::read()?;
     let lines = listed_lines(found.accounts);
-    if let Ok((_, lines)) = &lines {
+    if let Ok(lines) = &lines {
         lines.iter().for_each(|l| println!("{l}"));
     }
     for (p, why) in &found.skipped {
@@ -242,13 +241,9 @@ fn accounts_list() -> Result<(), String> {
     lines.map(drop)
 }
 
-/// The names of `listed`, the accounts, with [`account_lines`] for them, or why there are none.
-fn listed_lines(listed: Vec<(String, std::path::PathBuf)>) -> Result<(Vec<String>, Vec<String>), String> {
-    if listed.is_empty() {
-        return Err("no account: no ~/.claude folder, and no ~/.claude-<name> holding a login".into());
-    }
-    let var = |k: &str| std::env::var(k).ok();
-    let root = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?;
+/// [`account_lines`] for `listed`, the accounts, or why there are none ([`kept_root`]).
+fn listed_lines(listed: Vec<(String, std::path::PathBuf)>) -> Result<Vec<String>, String> {
+    let root = kept_root(&listed)?;
     let shown: Vec<(&str, String)> = listed.iter().map(|(n, d)| (n.as_str(), crate::store::shown(d))).collect();
     let read = |n: &str| crate::data::accounts::reading(&root, n);
     let lines = account_lines(
@@ -256,71 +251,45 @@ fn listed_lines(listed: Vec<(String, std::path::PathBuf)>) -> Result<(Vec<String
         read,
         crate::data::sessions::now(),
     );
-    Ok((listed.into_iter().map(|(n, _)| n).collect(), lines))
+    Ok(lines)
 }
 
-/// #1724: [`menu_rows`] as a menu on `client`, over `pane`. tmux shows it and answers at once, so
-/// an exit 1 here is tmux refusing the menu's arguments or target, not the user's choice.
-fn accounts_menu(pane: &str, client: &str) -> Result<(), String> {
-    let (names, lines) = listed_lines(crate::data::accounts::read()?.accounts)?;
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    let rows = menu_rows(&names, &lines, pane);
-    let mut args = vec![
-        "display-menu",
-        "-c",
-        client,
-        "-t",
-        pane,
-        "-T",
-        "#[align=centre] start claude as ",
-        "-x",
-        "C",
-        "-y",
-        "C",
-    ];
-    args.extend(rows.iter().flatten().map(String::as_str));
-    // #1815: an empty name is a separator, which takes no key and no command
-    let add = add_row(pane);
-    args.push("");
-    args.extend(add.iter().map(String::as_str));
-    crate::data::tmux_write(&args)
-        .map(drop)
-        .ok_or_else(|| "tmux showed no menu".to_string())
+/// Where `listed`'s readings are kept, the state folder's `tmux-cockpit/`, or why there is none:
+/// no account, or no state folder.
+fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathBuf, String> {
+    if listed.is_empty() {
+        return Err("no account: no ~/.claude folder, and no ~/.claude-<name> holding a login".into());
+    }
+    let var = |k: &str| std::env::var(k).ok();
+    crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())
 }
 
-/// #1724: the menu's rows, one per account in `names`: its line after a space (tmux draws an item
-/// whose name starts with `-` dim and runs nothing for it, and a name may start so), `#` doubled
-/// as tmux reads the name as a format; `1` to `9` for the first nine and no key after; and
-/// `accounts start` on the account and `pane`, run with `-E` so a start that fails shows its
-/// reason as well as its exit status. The command holds the name and the pane id, which
-/// hold nothing tmux or sh reads, and the binary's path, which waits in `@cockpit_tui_cmd`:
-/// display-menu expands the command once, `##` to `#`, and run-shell expands it again after
-/// tmux parsed it, so no path is parsed as a command (#1071).
-pub fn menu_rows(names: &[&str], lines: &[String], pane: &str) -> Vec<[String; 3]> {
-    let key = |i: usize| if i < 9 { (i + 1).to_string() } else { String::new() };
-    names
-        .iter()
-        .zip(lines)
-        .enumerate()
-        .map(|(i, (n, l))| {
-            [
-                format!(" {}", crate::branch::fesc(l)),
-                key(i),
-                menu_cmd(&format!("start {n} {pane}")),
-            ]
+/// The accounts picker ([`accounts_pick`](mod@accounts_pick)) on the accounts and their kept
+/// readings, as the popup scripts/tm opens on prefix y runs it. Its exit and its action line are
+/// the picker's. Exit 2, the reason on stderr, when there is no account, no state folder, or an
+/// `accounts/` folder the store refuses (#1941). That refusal would refuse each row's reading, and
+/// a row has no room for it: it is said once and whole, as the board's footer says it.
+fn picker() -> i32 {
+    let found = crate::data::accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f.accounts)));
+    let (root, listed) = match found {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("cockpit-tui: accounts: {e}");
+            return 2;
+        }
+    };
+    if let Err(why) = crate::store::present_dir(&root.join(crate::data::accounts::DIR), crate::store::euid()) {
+        eprintln!("cockpit-tui: accounts: {why}");
+        return 2;
+    }
+    let accounts = listed
+        .into_iter()
+        .map(|(name, _)| {
+            let reading = crate::data::accounts::reading(&root, &name);
+            accounts_pick::Account { name, reading }
         })
-        .collect()
-}
-
-/// #1815: the menu's last row, after a separator: `a` adds an account ([`accounts_add`]) on
-/// `pane`.
-pub fn add_row(pane: &str) -> [String; 3] {
-    ["Add account".into(), "a".into(), menu_cmd(&format!("add {pane}"))]
-}
-
-/// A menu row's command: `accounts <args>`, as [`menu_rows`] says it is run.
-fn menu_cmd(args: &str) -> String {
-    format!("run-shell -b -E \"##{{@cockpit_tui_cmd}} accounts {args}\"")
+        .collect();
+    accounts_pick::run(accounts)
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
@@ -377,7 +346,7 @@ fn pane_at(pane: &str) -> Result<(String, String), String> {
 /// #1815: a new account. The next `~/.claude-<N>` is made
 /// ([`next_folder`](crate::data::accounts::next_folder)), and a window after `pane`'s that logs
 /// claude in under it ([`add_args`]), then runs the board's command, which the plugin keeps in
-/// `@cockpit_tui_cmd` for the menu's rows, with the folder's mark
+/// `@cockpit_tui_cmd`, with the folder's mark
 /// ([`made_mark`](crate::data::accounts::made_mark)) as it was made. When tmux opens no window the
 /// folder, still empty, goes again.
 fn accounts_add(pane: &str) -> Result<(), String> {
@@ -587,26 +556,19 @@ pub fn start_args(win: &str, name: &str, path: &str, dir: Option<&str>, claude: 
 /// whose every window has reset since. A file that cannot be read, or whose text is not a
 /// reading, says so with the text.
 pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate::data::accounts::Kept, now: u64) -> Vec<String> {
-    use crate::data::{Allowance, Lines, accounts::closed_for, reading_fields};
+    use crate::data::{Lines, accounts::Said, accounts::said};
     let w = accounts.iter().map(|(n, _)| n.chars().count()).max().unwrap_or(0);
     let dw = accounts.iter().map(|(_, d)| d.chars().count()).max().unwrap_or(0);
     accounts
         .iter()
         .map(|&(n, d)| {
-            let text = match reading(n) {
-                Err(e) => format!("cannot read its reading: {e}"),
-                Ok(None) => "no reading".to_string(),
-                Ok(Some(r)) if reading_fields(&r).is_none() => format!("not a reading: {r:?}"),
-                Ok(Some(r)) => {
-                    let closed = closed_for(&r, now).map(|s| format!("closed {}", fmt_dur(s)));
-                    let drawn = Allowance::parse(&r, now, Lines::NONE).map(|a| crate::board::allow_parts(&a));
-                    let parts: Vec<String> = closed.into_iter().chain(drawn.into_iter().flatten().map(|(s, _)| s)).collect();
-                    if parts.is_empty() {
-                        "reset since its reading".to_string()
-                    } else {
-                        parts.join(" · ")
-                    }
+            let text = match said(reading(n), now, Lines::NONE) {
+                Said::Open(Some(open), closed) => {
+                    let closed = closed.map(|s| format!("closed {}", fmt_dur(s)));
+                    let parts = crate::board::allow_parts(&open).into_iter().map(|(s, _)| s);
+                    closed.into_iter().chain(parts).collect::<Vec<String>>().join(" · ")
                 }
+                s => s.words().unwrap_or_default(),
             };
             format!("{n:<w$}  {d:<dw$}  {text}")
         })
@@ -615,7 +577,7 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 
 #[cfg(test)]
 mod tests {
-    use super::{account_lines, add_args, add_row, menu_rows, start_args};
+    use super::{account_lines, add_args, start_args};
 
     const T: u64 = 1_793_700_000;
 
@@ -651,42 +613,6 @@ mod tests {
                 "w    /h/.claude-w   no reading",
             ]
         );
-    }
-
-    #[test]
-    fn a_menu_row_shows_each_accounts_line_and_starts_it_on_the_pane() {
-        let full = format!("{}_100_{}_-_-", T - 60, T + 600);
-        let read = |n: &str| if n == "p1" { Ok(Some(full.clone())) } else { Ok(None) };
-        let names: Vec<String> = (1..=10).map(|i| format!("p{i}")).collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        let dirs: Vec<String> = (1..=10).map(|i| format!("/h/.claude-{i}")).collect();
-        let accounts: Vec<(&str, &str)> = names.iter().zip(&dirs).map(|(n, d)| (*n, d.as_str())).collect();
-        let rows = menu_rows(&names, &account_lines(&accounts, read, T), "%5");
-        assert_eq!(
-            rows[0],
-            [
-                " p1   /h/.claude-1   closed 11m · 5h 0% 10m",
-                "1",
-                "run-shell -b -E \"##{@cockpit_tui_cmd} accounts start p1 %5\""
-            ]
-        );
-        assert_eq!(rows[1][..2], [" p2   /h/.claude-2   no reading", "2"]);
-        assert_eq!(
-            (rows.len(), rows[8][1].as_str(), rows[9][1].as_str()),
-            (10, "9", ""),
-            "a key for the first nine"
-        );
-        let named = menu_rows(&["p1"], &["p1  #(rm -rf ~)".to_string()], "%5");
-        assert_eq!(named[0][0], " p1  ##(rm -rf ~)", "a line is a format");
-        let dash = menu_rows(&["-w"], &["-w  no reading".to_string()], "%5");
-        assert_eq!(dash[0][0], " -w  no reading", "a name may start with -, which tmux draws dim");
-    }
-
-    /// #1815: the menu's last row adds an account on the pane, run as an account's row is.
-    #[test]
-    fn the_add_row_adds_an_account_on_the_pane() {
-        let want = ["Add account", "a", "run-shell -b -E \"##{@cockpit_tui_cmd} accounts add %5\""];
-        assert_eq!(add_row("%5"), want);
     }
 
     /// #1815: the login window: after the pane's, named for the account, in home, `claude auth

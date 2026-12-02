@@ -76,15 +76,19 @@ hook_run() {
 # on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
 # is old but the flag is new (tui/src/pick.rs). Exit 2 alone is not enough: pick also exits 2
 # when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here.
-# shellcheck disable=SC2034  # read by cockpit.tmux, cockpit-msg, tm, tmux-branch and tmux-open-path
+# shellcheck disable=SC2034  # read by cockpit-msg, tm, tmux-branch and tmux-open-path
 TUI_STALE_MSG="cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
-# tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line.
+# tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line, or the answer of
+# the accounts menu's board (#1724), 0.8.3, to `accounts pick`: its usage, which names no pick. A
+# board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899). The case goes
+# once TUI_MIN names a board that has `accounts pick`.
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
     while IFS= read -r l || [ -n "$l" ]; do
         case $l in
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
+            "cockpit-tui: accounts: usage: cockpit-tui accounts [menu "*) return 0 ;;
         esac
     done < "$2"
     return 1
