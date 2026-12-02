@@ -21557,7 +21557,8 @@ echo "== prefix e hides and restores the borders of every window in the session 
 # were. The names then take a # and a ;, which a loop that pasted a name into its commands
 # trips on: a word that starts with # reads as a comment. Going in says which key brings the
 # bar back, and leaving says nothing: both are read on the client's bottom line as drawn. A
-# load with the key off, or with a key tmux refuses, leaves no text behind.
+# load with the key off, or with a key tmux refuses, leaves no text behind. The message goes
+# after the user's display-time.
 if need_tmux "prefix e every window"; then :; else
 FV="cockpit-fsw-$$"; FVO="cockpit-fswo-$$"; SOCKS="$SOCKS $FV $FVO"; FVD=$(mktmpd)
 fv_up() {                     # [key]: a server with sessions t (4 windows) and u (2), a client on t
@@ -21632,6 +21633,15 @@ is "with @cockpit_fullscreen_key #, going in names prefix #" "$FVT" "$(fv_drawn 
 reload_on "$FV" &&
     is "a reload whose @cockpit_fullscreen_key tmux refuses (a b) leaves no @cockpit_fs_hint" "" \
        "$("$TMUX_REAL" -L "$FV" show-options -gqv @cockpit_fs_hint)"
+# The message keeps the user's display-time. The rows above hold it with display-time 0, which
+# a message with a time of its own, -d 0 among them, would pass too. With the bar off, the
+# bottom line goes back to the pane's last row, so the pane shows a line on every row.
+fv_up
+"$TMUX_REAL" -L "$FV" set -g display-time 300 \; respawn-pane -k -t "$FVS:1" -c "$FVD" \
+    "yes 'the pane' | head -n 99; printf 'the pane'; exec cat" >/dev/null 2>&1
+fv_press 1 e off
+is "with display-time 300 the message goes, and the bottom line draws the pane again" \
+   "the pane" "$(fv_drawn 'the pane')"
 "$TMUX_REAL" -L "$FVO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$FV" kill-server >/dev/null 2>&1
 fi
