@@ -2581,6 +2581,24 @@ mod tests {
         assert_eq!(plan_text_in(&w, "latest"), Err(far));
     }
 
+    /// A server `exit-empty off` keeps up with no session has no pane and runs nothing (#1893):
+    /// `layout plan`, which `tm -r --dry-run` runs, and the picker's preview plan against none,
+    /// though tmux refuses the live read there. Red when the plan reads the live panes.
+    #[test]
+    fn with_no_session_the_plan_and_the_preview_are_against_none() {
+        let t = Tmp::new("nosession");
+        let w = Fake::new(&t.0);
+        go(&w, &["save"]).unwrap();
+        *w.panes.borrow_mut() = Some(Vec::new());
+        let empty = plan_text_in(&w, "latest").unwrap();
+        // list-panes -a answers "no current target" there, and a running read is not believed
+        *w.up.borrow_mut() = Ok(false);
+        *w.panes.borrow_mut() = None;
+        *w.running.borrow_mut() = vec![(ID.into(), "%9".into())];
+        assert_eq!(plan_text_in(&w, "latest"), Ok(empty.clone()));
+        assert_eq!(go(&w, &["plan", "latest"]), Ok(empty));
+    }
+
     /// The last restore's report, as the restore keeps it: the save it was of, and its lines.
     #[test]
     fn the_last_report_names_its_save_and_its_lines() {
