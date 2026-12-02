@@ -142,10 +142,13 @@ if [ "$check" -eq 1 ]; then
     else row ok tmux "$v"
     fi
 
-    # Required (#199): the board and the panel run on it.
+    # Required (#199): the board and the panel run on it. One at the floor answers the scripts'
+    # hook ABI too, which the load asks as well (#1944).
     v=$(tui_check); tui_rc=$?
     case $tui_rc in
-        0) row ok cockpit-tui "$v" ;;
+        0) if hook_abi_ok; then row ok cockpit-tui "$v"
+           else row fail cockpit-tui "$v" "not on hook ABI $HOOK_ABI; make tui builds it"
+           fi ;;
         1) row fail cockpit-tui 'not found' 'install.sh fetches or builds it' ;;
         *) row fail cockpit-tui "$v" "needs $TUI_MIN+; install.sh updates it" ;;
     esac
@@ -463,11 +466,11 @@ set*\ @catppuccin_window_current_text\ *)
     # automatic save skips during a restore and before the restore is decided. On a server whose
     # `layout pinned` was refused as it started, that lasts past the first client, until a
     # reload with a client on a session, `tm -r` or the saves picker's restore decides it. A
-    # board the cockpit-tui row failed, missing or older than TUI_MIN, runs no verb: the row
-    # skips (#1899). The timed saves run in the default agent-poll: with @cockpit_bg_poll off, or
-    # @cockpit_layout_interval off, only the event and exit saves run, and the row says so. An
-    # interval lib/tui.sh's layout_every refuses runs no timed save, and the row warns with its
-    # words.
+    # board missing or older than TUI_MIN runs no verb: the row skips (#1899). One on another
+    # hook ABI still answers `layout last`. The timed saves run in the default agent-poll: with
+    # @cockpit_bg_poll off, or @cockpit_layout_interval off, only the event and exit saves run,
+    # and the row says so. An interval lib/tui.sh's layout_every refuses runs no timed save, and
+    # the row warns with its words.
     if [ "$tui_rc" = 1 ]; then row skip layout-save 'no cockpit-tui'
     elif [ "$tui_rc" != 0 ]; then
         row skip layout-save "cockpit-tui older than $TUI_MIN" 'install.sh updates it'
