@@ -707,7 +707,7 @@ not expand formats:
 | option | from | saved when |
 |--------|------|------------|
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
-| `@cockpit_transcript` | `transcript_path` | it is an absolute path with no `..` and no `#`, and resolves (`realpath`, symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects` |
+| `@cockpit_transcript` | `transcript_path` | it is an absolute path with no `..` component, `#`, control character or backslash, and resolves (`realpath`, symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
 | `@cockpit_dir` | `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
 | `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`: the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
@@ -724,7 +724,7 @@ bump too. A missing or refused field leaves the option as it was. A session whos
 before `@cockpit_resume_dir` existed, or whose id `review-gate` saved first (its
 `save_session` drops the option and writes none), has no `@cockpit_resume_dir`: `o` then
 refuses it with a note. The reader
-(`data::transcript::file`) takes `@cockpit_transcript` if it still resolves under a
+(`data::transcript::file`) takes `@cockpit_transcript` if it still passes that test under a
 projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assistant_message`
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes
 `@cockpit_session` through `review-gate`, with the same UUID test and transcript drop
