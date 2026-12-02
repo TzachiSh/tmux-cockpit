@@ -4317,7 +4317,8 @@ on top.
   saved, found the newest save the same, skipped or failed:
   `<seconds since 1970>\t<trigger>\t<outcome>`, the outcome `saved <name>`, `same as <name>`,
   `skipped: <why>` (an automatic save alone, below) or `failed: <why>`, the save's refusal, which
-  is one line. The time is the record's own, taken after the save. It is written while the save
+  is one line. A save whose prune kept every save from before the start ("What is kept" below)
+  records `saved <name>; the saves from before the start are kept: <why>`. The time is the record's own, taken after the save. It is written while the save
   still holds the saves folder's lock, so of two saves at once the later record is the later
   save's. It is written through `data::tmux_write_said`, the one write path, so under
   `COCKPIT_READONLY` it is not kept. When tmux does not take it, the save's line, refusal and
@@ -4341,8 +4342,10 @@ on top.
   two are alike but for their save's trigger. A bump adds one to the server option
   `@cockpit_layout_seq`, which both share, and a delayed `run-shell -b -d 1` runs the save only
   when no later bump moved it again, so a burst of changes makes one save, a second after the
-  last, by the last one's trigger: a session that closes pane by pane saves as `exit`, and a
-  window moved (unlinked, then linked) as `event`. The load sets both options only when the
+  last, by the last one's trigger: a session that closes pane by pane saves as `exit`. So does a
+  moved window: tmux links it into its new place first (`window-linked`) and unlinks it from the
+  old one after (`window-unlinked`). That save holds every pane still, so `layout pinned` keeps
+  it ("What is kept" below). The load sets both options only when the
   binary's `layout` usage has `--auto exit`, and unsets them otherwise: an older binary would
   print its usage and exit 2 in a client on every exit. The hooks stay set either way; with the
   options unset they run nothing. An automatic
@@ -4535,11 +4538,20 @@ on top.
   another trigger never is. Were the save just before a pinned exit save removed, the next prune
   would weigh the exit save against an older save, which may hold more panes, and pin that one
   in its place. Only those exit saves and the save before each are read. One that
-  cannot be read refuses `layout pinned`, by name, and the prune of a save past the kept count,
-  whose line says the save landed. `cockpit-tui layout pinned` prints that save's `layout list`
-  line, or nothing when every save is from the server's start on. With no server running, every
-  save is from before the start. On a load with no client on a session, `cockpit.tmux` names it
-  to the first client, and with no server `tm` offers it ([docs/tm.md](tm.md#layout-saves)).
+  cannot be read refuses `layout pinned`, by name. A prune past the kept count then cannot tell
+  which save from before the start is the last of the server that crashed, so it keeps every
+  one of them, and thins the saves made since the start as ever. The save's line ends `; the
+  saves from before the start are kept: <why>`, and so does its record, why in the refusal's
+  words. A schema bump leaves every older save unreadable, so on the first server after one
+  whose newest save from before its start is an exit save, those saves stay, and its own are
+  thinned. `cockpit-tui layout pinned` prints that save's `layout list` line, or nothing when
+  every save is from the server's start on. With no server running, or a server with no
+  session, every save counts as from before the start: `exit-empty off` keeps a server up once
+  its last session closed, and that server's own saves hold the layout that closed. A load from
+  the config file, as tpm's run is, comes before the server's first session, and a fresh server
+  has made no save of its own, so the answer is the same. On a load with no client on a
+  session, `cockpit.tmux` names it to the first client, and with no session `tm` offers it
+  ([docs/tm.md](tm.md#layout-saves)).
   `layout list` and the saves picker list every save, the `exit` ones too.
 - **One tmux per save.** tmux master writes `#{window_layout}` as JSON (`{"V":2,...}`),
   tmux 3.8 as `<checksum>,<w>x<h>,...`: a save is for the tmux that wrote it.
@@ -4552,8 +4564,8 @@ on top.
   no state folder, a folder that is no private one, a folder another layout command (a save,
   a list, a plan or a restore) held past the wait,
   a bad `@cockpit_layout_keep`, a `@cockpit_layout_last` of another shape, a clock before 1970,
-  a save name taken, an old save that cannot be removed or an exit save that cannot be weighed,
-  where the line says the new save landed; 2 usage. On a refusal's line, tmux's words, its
+  a save name taken or an old save that cannot be removed, where the line says the new save
+  landed; 2 usage. On a refusal's line, tmux's words, its
   answers for the server's start and for the restore decision, and the value of
   `@cockpit_layout_keep` are escaped as a restore's notes are.
   The name of a save that is not there is escaped as a session name is. Both are under "One line

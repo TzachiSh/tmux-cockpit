@@ -34,8 +34,9 @@ const SAVE_MAX: u64 = 4 << 20;
 enum Trigger {
     /// `cockpit-tui layout save`, by hand or the saves picker's `s`
     Manual,
-    /// `layout save --auto event`: the debounced bump that cockpit.tmux's window and pane hooks
-    /// and a new Claude session (`scripts/lib/hook.sh` `save_session`) run
+    /// `layout save --auto event`: the debounced bump that cockpit.tmux's `window-linked` and
+    /// `after-split-window` hooks and a new Claude session (`scripts/lib/hook.sh` `save_session`)
+    /// run
     Event,
     /// `layout save --auto timer`: the default agent-poll, every `@cockpit_layout_interval`
     /// minutes
@@ -85,8 +86,9 @@ trait World {
     fn now(&self) -> SystemTime;
     /// The pane that runs Claude Code session `id` now ([`crate::resume::running`]).
     fn running(&self, id: &str) -> Result<Option<String>, String>;
-    /// `Ok` when a tmux server answers; `Err` says no server runs, or what tmux said.
-    fn server_up(&self) -> Result<(), String>;
+    /// Whether the tmux server that answers has a session: `exit-empty off` keeps one up with
+    /// none. `Err` says no server runs, or what tmux said.
+    fn server_up(&self) -> Result<bool, String>;
     /// A tmux write ([`crate::data::tmux_write_said`]): its output, or tmux's words.
     fn write(&self, args: &[&str]) -> Result<String, String>;
     /// `COCKPIT_READONLY` ([`crate::data::readonly`]).
@@ -127,7 +129,7 @@ impl World for Os {
         crate::resume::running(id).map_err(String::from)
     }
 
-    fn server_up(&self) -> Result<(), String> {
+    fn server_up(&self) -> Result<bool, String> {
         up(crate::data::tmux_said(&["list-sessions", "-F", "#{session_id}"]))
     }
 
@@ -169,9 +171,10 @@ fn pane_answer(pane: &str, said: &str) -> Option<String> {
 /// What [`World::server_up`] says when no tmux server runs.
 const NO_SERVER: &str = "no tmux server running";
 
-/// What a `list-sessions` that answered `said` tells of the server: up, none, or what tmux said.
-fn up(said: Result<String, String>) -> Result<(), String> {
-    said.map(|_| ()).map_err(down)
+/// What a `list-sessions` that answered `said` tells of the server: up with a session or with
+/// none, no server, or what tmux said.
+fn up(said: Result<String, String>) -> Result<bool, String> {
+    said.map(|ids| !ids.is_empty()).map_err(down)
 }
 
 /// What a tmux read that failed with `said` tells of the server: none runs, or what tmux said,
@@ -206,8 +209,8 @@ impl World for Serverless<'_> {
     fn running(&self, _id: &str) -> Result<Option<String>, String> {
         Ok(None)
     }
-    fn server_up(&self) -> Result<(), String> {
-        Ok(())
+    fn server_up(&self) -> Result<bool, String> {
+        Ok(false)
     }
     fn write(&self, args: &[&str]) -> Result<String, String> {
         self.0.write(args)
@@ -885,14 +888,14 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
             restore::escaped(&why)
         ));
     }
-    said.map(|(outcome, rest)| format!("{outcome}{rest}"))
+    said.map(|(_, line)| line)
 }
 
-/// One save of the live layout, unless it is the newest save's: what came of it, `saved <name>`
-/// or `same as <name>`, and the rest of its line. An automatic save skips before the restore is
-/// decided, as a save of a server still empty must not become the newest one, and when another
-/// layout command held the folder past the wait, as a restore does from its plan to its last
-/// step: `skipped: <why>`. The folder's lock is left in `held`, for the record.
+/// One save of the live layout, unless it is the newest save's: what came of it, which its record
+/// keeps, `saved <name>` or `same as <name>`, and its line. An automatic save skips before the
+/// restore is decided, as a save of a server still empty must not become the newest one, and
+/// when another layout command held the folder past the wait, as a restore does from its plan to
+/// its last step: `skipped: <why>`. The folder's lock is left in `held`, for the record.
 fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(String, String), String> {
     let dir = dir(w)?;
     if let Some(parent) = dir.parent() {
@@ -902,12 +905,16 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
     own_dir(&dir, euid())?;
     *held = match lock(&dir, libc::LOCK_EX) {
         Ok(h) => Some(h),
-        Err(Unlocked::Waited(why)) if trigger != Trigger::Manual => return Ok((format!("skipped: {why}"), String::new())),
+        Err(Unlocked::Waited(why)) if trigger != Trigger::Manual => {
+            let skipped = format!("skipped: {why}");
+            return Ok((skipped.clone(), skipped));
+        }
         Err(u) => return Err(u.into()),
     };
     let (start, decided, keep) = server(w)?;
     if trigger != Trigger::Manual && !decided {
-        return Ok(("skipped: the restore is not decided yet".into(), String::new()));
+        let skipped = String::from("skipped: the restore is not decided yet");
+        return Ok((skipped.clone(), skipped));
     }
     let (panes, left_out) = w.panes()?;
     // never left out quietly: each outcome names them
@@ -922,7 +929,9 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
     let mut note = String::new();
     if let Some(newest) = saves(&dir)?.last() {
         match read_save(&dir.join(newest)) {
-            Ok(v) if v["sessions"] == sessions => return Ok((format!("same as {newest}"), format!("{left}\n"))),
+            Ok(v) if v["sessions"] == sessions => {
+                return Ok((format!("same as {newest}"), format!("same as {newest}{left}\n")));
+            }
             Ok(_) => {}
             // never a reason to skip: the new save is the one that can be read
             Err(why) => note = format!(" (the newest save, {newest}, cannot be read: {why})"),
@@ -943,33 +952,45 @@ fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(Str
         Ok(false) => return Err(format!("a save named {name} is there already")),
         Err((p, e)) => return Err(format!("cannot write {}: {e}", shown(&p))),
     }
-    let pruned = prune(&dir, keep, start).map_err(|why| format!("saved {name}, but {why}"))?;
+    let (pruned, unsure) = prune(&dir, keep, start).map_err(|why| format!("saved {name}, but {why}"))?;
     let pruned = if pruned > 0 {
         format!("; {pruned} older removed")
     } else {
         String::new()
     };
-    let rest = format!(": {}{pruned}{left}{note}\n", summary(&doc["sessions"]));
-    Ok((format!("saved {name}"), rest))
+    // never kept quietly: the line and the record say why
+    let kept = unsure
+        .map(|why| format!("; the saves from before the start are kept: {why}"))
+        .unwrap_or_default();
+    let line = format!("saved {name}: {}{pruned}{kept}{left}{note}\n", summary(&doc["sessions"]));
+    Ok((format!("saved {name}{kept}"), line))
 }
 
 /// Removes the saves [`thinned_out`] names, never the save [`pinned`] names for the server started
 /// at `start` (seconds), nor the save just before it: after a crash, the saves of a half-restored
-/// server must not push out the last save of the one that crashed. How many it removed. With none
+/// server must not push out the last save of the one that crashed. When `pinned` cannot tell
+/// which save that is, every save from before the start stays, and only the saves since are
+/// thinned. How many it removed, and why the saves from before the start all stayed. With none
 /// past `keep`, it reads no save.
-fn prune(dir: &Path, keep: usize, start: u64) -> Result<usize, String> {
+fn prune(dir: &Path, keep: usize, start: u64) -> Result<(usize, Option<String>), String> {
     let names = saves(dir)?;
     let old = names.len().saturating_sub(keep);
     if old == 0 {
-        return Ok(0);
+        return Ok((0, None));
     }
-    let pinned = pinned(dir, &names, start)?.map(|(name, ..)| name);
-    let gone = thinned_out(&names, keep, pinned);
+    let (pinned, unsure) = match pinned(dir, &names, start) {
+        Ok(pinned) => (pinned.map(|(name, ..)| name), None),
+        Err(why) => (None, Some(why)),
+    };
+    let gone: Vec<&str> = thinned_out(&names, keep, pinned)
+        .into_iter()
+        .filter(|n| unsure.is_none() || save_name(n).is_some_and(|(ms, _)| !before(ms, start)))
+        .collect();
     for name in &gone {
         let path = dir.join(name);
         std::fs::remove_file(&path).map_err(|e| format!("cannot remove {}: {e}", shown(&path)))?;
     }
-    Ok(gone.len())
+    Ok((gone.len(), unsure))
 }
 
 /// The saves of `names` (oldest first) a prune removes. It keeps the newest `keep`, the newest in
@@ -1007,7 +1028,7 @@ fn thinned_out<'a>(names: &'a [String], keep: usize, pinned: Option<&str>) -> Ve
 fn pinned<'a>(dir: &Path, names: &'a [String], start: u64) -> Result<Option<(&'a str, u64, &'a str)>, String> {
     for (i, name) in names.iter().enumerate().rev() {
         let Some((ms, trigger)) = save_name(name) else { continue };
-        if ms / 1000 >= start {
+        if !before(ms, start) {
             continue;
         }
         if trigger == Trigger::Exit.word() && i > 0 {
@@ -1022,6 +1043,12 @@ fn pinned<'a>(dir: &Path, names: &'a [String], start: u64) -> Result<Option<(&'a
         return Ok(Some((name, ms, trigger)));
     }
     Ok(None)
+}
+
+/// Whether a save made at `ms` is from before the server started at `start` (seconds): one made
+/// in the server's own second is not.
+fn before(ms: u64, start: u64) -> bool {
+    ms / 1000 < start
 }
 
 /// One line per save, newest first: its name, trigger, age and what it holds. Nothing when
@@ -1041,15 +1068,20 @@ fn list(w: &dyn World) -> Result<String, String> {
 }
 
 /// `layout pinned`: list's line for the save a prune keeps ([`pinned`]), which tmux-cockpit's
-/// first-start line names, and tm's offer with no server running: every save is then from
-/// before the start, the one tm is about to make. Nothing when there is none. Refused when it
-/// cannot be read, as a restore of it would be: 0.8.0 wrote schema 1 under the same names.
+/// first-start line names, and tm's offer with no session running. With no server, or a server
+/// with no session, every save counts as from before the start: tm is about to start the server
+/// or its session, and a server `exit-empty off` keeps up once its last session closed holds the
+/// layout that closed in its own saves. A load from the config file comes before the first
+/// session, on a server that has made no save of its own, so its answer is the same. Nothing
+/// when there is none. Refused when it cannot be read, as a restore of it would be: 0.8.0 wrote
+/// schema 1 under the same names.
 fn pinned_line(w: &dyn World) -> Result<String, String> {
     let dir = dir(w)?;
     if !present_dir(&dir, euid())? {
         return Ok(String::new());
     }
     let start = match w.server_up() {
+        Ok(false) => u64::MAX,
         Err(why) if why == NO_SERVER => u64::MAX,
         _ => server(w)?.0,
     };
@@ -1132,7 +1164,7 @@ mod tests {
         now: RefCell<SystemTime>,
         /// the sessions [`World::running`] finds, and the pane each runs in
         pub(super) running: RefCell<Vec<(String, String)>>,
-        pub(super) up: RefCell<Result<(), String>>,
+        pub(super) up: RefCell<Result<bool, String>>,
         /// every write, in order
         pub(super) writes: RefCell<Vec<Vec<String>>>,
         /// a write whose words start so fails with these words of tmux's
@@ -1180,7 +1212,7 @@ mod tests {
                 server: RefCell::new(Some("1795900000\u{1f}1\u{1f}\n".into())),
                 now: RefCell::new(UNIX_EPOCH + Duration::from_secs(1_795_951_160)),
                 running: RefCell::new(Vec::new()),
-                up: RefCell::new(Ok(())),
+                up: RefCell::new(Ok(true)),
                 writes: RefCell::new(Vec::new()),
                 fail_on: RefCell::new(Vec::new()),
                 say_on: RefCell::new(Vec::new()),
@@ -1263,7 +1295,7 @@ mod tests {
         fn running(&self, id: &str) -> Result<Option<String>, String> {
             Ok(self.running.borrow().iter().find(|(s, _)| s == id).map(|(_, p)| p.clone()))
         }
-        fn server_up(&self) -> Result<(), String> {
+        fn server_up(&self) -> Result<bool, String> {
             self.up.borrow().clone()
         }
         /// New windows and panes get ids `@n` and `%n`, n counting the writes.
@@ -1432,7 +1464,9 @@ mod tests {
 
     #[test]
     fn a_server_is_up_none_or_what_tmux_said() {
-        assert_eq!(up(Ok("$0\n".into())), Ok(()));
+        assert_eq!(up(Ok("$0\n".into())), Ok(true));
+        // `exit-empty off` keeps a server up with no session: list-sessions answers nothing
+        assert_eq!(up(Ok(String::new())), Ok(false));
         assert_eq!(
             up(Err("no server running on /tmp/t/default".into())),
             Err("no tmux server running".into())
@@ -2873,6 +2907,23 @@ mod tests {
         assert_eq!(go(&w, &["pinned"]).unwrap(), full);
     }
 
+    /// An exit save with no save before it, the oldest in the folder, is weighed against none and
+    /// kept: `pinned` names it, and a prune past the kept count keeps it. A prune that keeps an
+    /// exit save pinned leaves it the oldest once the saves before it are thinned out. Red, a
+    /// panic, when the walk weighs it against a save before it all the same.
+    #[test]
+    fn an_exit_save_with_no_save_before_it_is_kept() {
+        let t = Tmp::new("exitfirst");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}1\n".into());
+        private(&w);
+        put_panes(&w, "1795950000000-exit.json", &[&[2]]);
+        let exit = list_line_of(&w, "1795950000000-exit.json");
+        assert_eq!(go(&w, &["pinned"]).unwrap(), exit);
+        go(&w, &["save"]).unwrap();
+        assert_eq!(names(&w), ["1795950000000-exit.json", "1795951160000-manual.json"]);
+    }
+
     /// Only an exit save is passed over: a save by hand, an event's or the timer's with fewer
     /// panes is the layout someone left, and kept. Red when the skip ignores the trigger.
     #[test]
@@ -2895,7 +2946,9 @@ mod tests {
     /// The skip works on the saves from before the server started alone: an exit save is weighed
     /// against the save just before it, and the saves from the start on are none of `pinned`'s.
     /// With no server running, as tm's offer asks, every save is from before the start, the one
-    /// tm is about to make. Red when `pinned` skips nothing, or with no server refuses.
+    /// tm is about to make. A server with no session, as `exit-empty off` keeps once its last
+    /// session closed, counts every save too: its own saves hold the layout that closed. Red when
+    /// `pinned` skips nothing, with no server refuses, or with no session counts from the start.
     #[test]
     fn the_skip_works_inside_the_saves_from_before_the_start_and_with_no_server_on_them_all() {
         let t = Tmp::new("exitstart");
@@ -2908,9 +2961,11 @@ mod tests {
         put_panes(&w, "1795951120000-exit.json", &[&[3]]);
         let before = list_line_of(&w, "1795950000000-manual.json");
         assert_eq!(go(&w, &["pinned"]).unwrap(), before);
+        let newest_full = list_line_of(&w, "1795951100000-timer.json");
+        *w.up.borrow_mut() = Ok(false);
+        assert_eq!(go(&w, &["pinned"]).unwrap(), newest_full);
         *w.up.borrow_mut() = Err(NO_SERVER.into());
         *w.server.borrow_mut() = None;
-        let newest_full = list_line_of(&w, "1795951100000-timer.json");
         assert_eq!(go(&w, &["pinned"]).unwrap(), newest_full);
         // a tmux that answers with something else is no server's absence
         *w.up.borrow_mut() = Err("tmux is not reachable: tmux exited 1".into());
@@ -2918,10 +2973,8 @@ mod tests {
     }
 
     /// An exit save, or the save before it, that cannot be read refuses `pinned` by its name and
-    /// why: which save to offer is not known. So does a save's prune, after the save is written,
-    /// as which save to keep is not known; a save with nothing past the kept count weighs
-    /// nothing. A save that is neither is never read. Red when a save that cannot be read is
-    /// taken as a count, or the walk reads more.
+    /// why: which save to offer is not known. A save that is neither is never read. Red when a
+    /// save that cannot be read is taken as a count, or the walk reads more.
     #[test]
     fn an_exit_save_or_the_one_before_it_that_cannot_be_read_refuses_by_name() {
         let t = Tmp::new("exitbad");
@@ -2941,15 +2994,6 @@ mod tests {
         let said = "cannot tell whether exit save 1795950950000-exit.json lost panes: \
                     1795950950000-exit.json cannot be read: not JSON: ";
         assert!(why.starts_with(said), "{why}");
-        let line = go(&w, &["save"]).unwrap();
-        assert!(line.starts_with("saved 1795951160000-manual.json: "), "{line}");
-        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}1\n".into());
-        *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/a")]);
-        w.tick(1);
-        let Err(Fail::Refused(why)) = go(&w, &["save"]) else {
-            panic!("a prune past the kept count went on")
-        };
-        assert!(why.starts_with(&format!("saved 1795951161000-manual.json, but {said}")), "{why}");
         // the save before an exit save: 0.8.0 wrote schema 1 under the same names
         std::fs::remove_file(w.dir().join("1795950950000-exit.json")).unwrap();
         std::fs::write(w.dir().join("1795950000000-manual.json"), "{\"schema_version\":1,\"sessions\":[]}").unwrap();
@@ -2958,6 +3002,50 @@ mod tests {
              1795950000000-manual.json cannot be read: schema_version 1 is not {SCHEMA}"
         );
         assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused(why)));
+    }
+
+    /// A prune whose [`pinned`] cannot tell which save from before the start to keep, as an exit
+    /// save there cannot be read, keeps every save from before the start: the crashed server's
+    /// last is one of them. It thins the saves made since the start as ever, and the save's line
+    /// and its record say why the others stay (#1691 task 6). With none past the kept count it
+    /// reads no save. Red when the prune refuses or removes nothing, as before, or removes a save
+    /// from before the start.
+    #[test]
+    fn a_prune_that_cannot_tell_which_save_to_pin_keeps_every_save_from_before_the_start() {
+        let t = Tmp::new("exitbadprune");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}\n".into());
+        private(&w);
+        let before = ["1795949000000-manual.json", "1795950000000-manual.json", "1795950900000-exit.json"];
+        put_panes(&w, before[0], &[&[2]]);
+        put_panes(&w, before[1], &[&[2, 2]]);
+        std::fs::write(w.dir().join(before[2]), "{").unwrap();
+        // made since the start, all in the clock hour of the saves below
+        for (n, name) in ["1795951010000-timer.json", "1795951020000-timer.json", "1795951030000-timer.json"]
+            .iter()
+            .enumerate()
+        {
+            put_panes(&w, name, &[&[n + 1]]);
+        }
+        let line = go(&w, &["save"]).unwrap();
+        assert!(
+            line.starts_with("saved 1795951160000-manual.json: ") && !line.contains(';'),
+            "{line}"
+        );
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}2\n".into());
+        *w.panes.borrow_mut() = Some(vec![shell("s", 0, 0, "/a")]);
+        w.tick(1);
+        let line = go(&w, &["save"]).unwrap();
+        let why = "cannot tell whether exit save 1795950900000-exit.json lost panes: \
+                   1795950900000-exit.json cannot be read: not JSON: ";
+        let kept = format!("the saves from before the start are kept: {why}");
+        assert!(line.starts_with("saved 1795951161000-manual.json: "), "{line}");
+        assert!(line.contains(&format!("; 3 older removed; {kept}")), "{line}");
+        let record = format!("1795951161\tmanual\tsaved 1795951161000-manual.json; {kept}");
+        assert!(w.last.borrow().starts_with(&record), "{}", w.last.borrow());
+        let mut left = before.map(String::from).to_vec();
+        left.extend(["1795951160000-manual.json".into(), "1795951161000-manual.json".into()]);
+        assert_eq!(names(&w), left);
     }
 
     #[test]
