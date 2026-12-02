@@ -4661,8 +4661,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   it. tmux then starts the pane in another folder and reports no error. In tmux 3.8, when the
   folder the tmux server was started in has been deleted, tmux ignores even a good folder, and
   the new pane starts in the deleted one. #1796 measured this on 3.8. Restarting the tmux
-  server from a folder that is there clears it: it lasts until the server restarts (tmux pull
-  request 5658). A server that `tm` starts runs from `/`, which is always there, so it does
+  server from a folder that is there clears it: it lasts until the server restarts. tmux
+  master has the fix and 3.8 does not: commit a8523db8, from GitHub pull request 5658, closed
+  unmerged. A server that `tm` starts runs from `/`, which is always there, so it does
   not have this bug (docs/tm.md). A server started another way can still have it. So a Claude
   pane, an ssh pane and an account's window (`accounts start`) now enter their folder
   themselves before their program starts ("What a pane runs" below). When they can't, the
