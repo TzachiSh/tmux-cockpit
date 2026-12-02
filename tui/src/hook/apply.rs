@@ -1,13 +1,15 @@
 //! The only file writes of a hook verb: the [`Op`]s of [`super::plan`], each in its folder of the
 //! hook's own. A write that cannot happen is skipped, silently, as a hook's must be: the next
-//! event writes again. A folder is 0700 and each file 0600 whatever the umask, and no link is
-//! followed: a link at a folder or at a log name gets no write, and the rename replaces a link
-//! at the `.live` name rather than write through it.
+//! event writes again. A folder is held to the store's private-folder rule
+//! ([`crate::store::own_leaf`]): one made is 0700, and one found that is a link, another user's
+//! or open to others gets no write and no sweep (#1921). Each file is 0600 whatever the umask, a
+//! link at a log name gets no write, and the rename replaces a link at the `.live` name rather
+//! than write through it.
 use super::plan::{Dir, Op};
-use std::fs::{self, DirBuilder, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -23,7 +25,7 @@ pub fn apply(root: &Path, ops: &[Op]) {
             }
             Op::Remove { dir, names } => {
                 let d = root.join(dir.name());
-                if real_dir(&d) {
+                if private(&d) {
                     for n in names {
                         let _ = fs::remove_file(d.join(n));
                     }
@@ -31,7 +33,7 @@ pub fn apply(root: &Path, ops: &[Op]) {
             }
             Op::Sweep { dir, before } => {
                 let d = root.join(dir.name());
-                if real_dir(&d) {
+                if private(&d) {
                     sweep(&d, *dir, *before);
                 }
             }
@@ -39,17 +41,16 @@ pub fn apply(root: &Path, ops: &[Op]) {
     }
 }
 
-/// `dir` is a directory, not a link to one.
-fn real_dir(dir: &Path) -> bool {
-    fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir())
+/// `dir` is there and private ([`crate::store::present_dir`]): a remove or a sweep acts only in
+/// such a folder (#1921).
+fn private(dir: &Path) -> bool {
+    matches!(crate::store::present_dir(dir, crate::store::euid()), Ok(true))
 }
 
-/// `dir` made, its missing parents too, 0700: true when it is then a directory of its own.
+/// `dir` made 0700 with its missing parents, or found private ([`crate::store::own_leaf`]): true
+/// when a write may go in it. A refusal is skipped as any write that cannot happen is (#1921).
 fn made(dir: &Path) -> bool {
-    match fs::symlink_metadata(dir) {
-        Ok(m) => m.is_dir(),
-        Err(_) => DirBuilder::new().recursive(true).mode(0o700).create(dir).is_ok() && real_dir(dir),
-    }
+    crate::store::own_leaf(dir, crate::store::euid()).is_ok()
 }
 
 /// One write: under PIPE_BUF a row lands whole beside another hook's.
