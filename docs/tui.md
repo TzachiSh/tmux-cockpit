@@ -2396,9 +2396,10 @@ strict: one body line, the pane must be the one opened on, at most 24 h old
 and not more than a minute in the future, every key present and none unknown,
 every cursor on a character boundary of its text, the model and the type
 known, steps 1 to 64 with the selection among them, a Question or Answer
-only with the run it is drawn from, and an Ask's file path with no control, bidi,
-line separator or paragraph separator character, as `ask::load_in` requires
-(#936). Any failure opens a fresh panel with the reason in a warn note.
+only with the run it is drawn from, and an Ask's file path and repo with no
+control, bidi, line separator or paragraph separator character, as `ask::load_in`
+requires (#936, #1886). Any failure opens a fresh panel with the reason in a warn
+note.
 
 ### Contract changes for tablet mode (for #61)
 
@@ -3840,9 +3841,10 @@ without it `a` is a note and `a add` is not on the footer.
 The basket is the pane option `@cockpit_basket`, so it goes with the pane: one
 `refs::render` line per ref, each an absolute path that `refs::parse` reads
 back, each ref once, at most 32 refs and 12 KiB (tmux 3.8 takes one command of
-about 16 KB). A name the text cannot carry, a line break, a control character,
-or a line or paragraph separator (U+2028, U+2029) in it, is refused, and a file
-gone since it was added drops out when the basket is read. `tui/src/basket.rs`
+about 16 KB). A name the text cannot carry, a line break, a control or bidi
+character, or a line or paragraph separator (U+2028, U+2029) in it, is refused.
+Such a name already in the option, set by hand or by an older build, drops out
+when the basket is read, as a file gone since it was added does (#1886). `tui/src/basket.rs`
 writes it through `data::tmux_set`, so `COCKPIT_READONLY` keeps it unchanged,
 and reads each write back. The value ends in a newline: tmux strips a trailing
 `;` off a command's last argument, and a file named `x;` would read back as `x`.

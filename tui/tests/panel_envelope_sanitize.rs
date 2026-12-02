@@ -394,8 +394,31 @@ fn a_restored_ask_with_a_direction_control_or_a_separator_in_its_path_is_refused
     for c in ['\u{202E}', '\u{2028}', '\u{2029}'] {
         let forged = good.replace(path, &format!("\\\"path\\\":\\\"src/{c}x.rs\\\""));
         let why = refused(&r.0, &forged).unwrap_or_else(|| "accepted".into());
-        let says = "a control, bidi, line separator or paragraph separator character in the ask's path";
-        assert!(why.contains(says), "{c:?}: {why}");
+        assert!(why.contains(ASK_REFUSED), "{c:?}: {why}");
+    }
+}
+
+/// What a restored Ask with such a path or repo is refused with.
+const ASK_REFUSED: &str = "the ask's path or repo has a control, bidi or separator character";
+
+/// #1886: a build before #1850 could write U+2028 or U+2029 into the Ask's repo
+/// too, as `ask::load_in` took them there. Such a state is refused whole, so `c`
+/// never puts a ref in the draft's basket that its text cannot carry.
+#[test]
+fn a_restored_ask_with_a_separator_in_its_repo_is_refused() {
+    let (r, f) = Repo::new("staterepo", "let a = 1;\n");
+    let mut a = App::new("%3", Capture::default());
+    a.ask_open(ask::load(&f, 1, 1).unwrap());
+    let good = action::hide_body(&a, 0).unwrap();
+    let key = r#"\"repo\":\""#;
+    assert_eq!(good.matches(key).count(), 1, "{good}");
+    let at = good.find(key).unwrap() + key.len();
+    let end = at + good[at..].find(r#"\""#).unwrap();
+    assert!(end > at, "{good}");
+    for c in ['\u{2028}', '\u{2029}'] {
+        let forged = format!("{}{c}{}", &good[..end], &good[end..]);
+        let why = refused(&r.0, &forged).unwrap_or_else(|| "accepted".into());
+        assert!(why.contains(ASK_REFUSED), "{c:?}: {why}");
     }
 }
 

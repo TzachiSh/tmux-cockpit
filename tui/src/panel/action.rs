@@ -382,10 +382,13 @@ fn ask_in(s: &str) -> Result<super::ask::AskCode, String> {
         shown: pair(o.take("shown")?)?,
     };
     o.done()?;
-    // ask::load_in refuses such a path, so a state file that holds one is forged (#936), or a
-    // build from before #1850 wrote it, whose load_in took U+2028 and U+2029
-    if crate::pick::clean(&a.path) != a.path {
-        return Err("a control, bidi, line separator or paragraph separator character in the ask's path".into());
+    // ask::load_in refuses such a path, its repo's folders included, so a state file that holds
+    // one is forged (#936), or a build from before #1850 wrote it, whose load_in took U+2028 and
+    // U+2029. Unchecked, the repo's would reach c's prefill, which puts the ask's ref in the
+    // draft's basket without the basket's round trip (#1886).
+    let repo = a.repo.to_string_lossy();
+    if crate::pick::clean(&a.path) != a.path || crate::pick::clean(&repo) != repo {
+        return Err("the ask's path or repo has a control, bidi or separator character".into());
     }
     Ok(a)
 }

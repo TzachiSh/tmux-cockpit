@@ -32,20 +32,14 @@ pub fn body(refs: &[Ref]) -> Result<String, String> {
     Ok(text)
 }
 
-/// A line or paragraph separator (U+2028, U+2029: Unicode's Zl and Zp, the
-/// whole of both) in a name: [`refs::render`] drops it, so the ref's line would
-/// name another file. Kept, it would read as a line break inside an `@"…"`
-/// mention (review-534). Such a name never goes in the basket.
-fn has_separator(r: &Ref) -> bool {
-    r.path().to_string_lossy().contains(['\u{2028}', '\u{2029}'])
-}
-
 /// The refs the option's text holds, each once; a file gone since is dropped,
-/// and so is a name [`has_separator`] refuses.
+/// and so is a ref whose path its text cannot carry ([`Ref::text_ok`]), as a
+/// send would name another file: an option set by hand or by an older build can
+/// hold one (#1886).
 pub fn from_body(text: &str) -> Vec<Ref> {
     let mut out: Vec<Ref> = vec![];
     for r in refs::parse(text, Path::new("/")) {
-        if !out.contains(&r) && !has_separator(&r) {
+        if !out.contains(&r) && r.text_ok().is_ok() {
             out.push(r);
         }
     }
@@ -53,13 +47,14 @@ pub fn from_body(text: &str) -> Vec<Ref> {
 }
 
 /// `refs` with `r` added at the end, and whether it was new. A ref the text
-/// would not read back as itself (a line break or control character in its
-/// name) is refused, as are an add past [`MAX_REFS`] or [`MAX_BYTES`].
+/// would not read back as itself (a line break in its name, or a path
+/// [`from_body`] drops) is refused, as are an add past [`MAX_REFS`] or
+/// [`MAX_BYTES`].
 pub fn with_ref(refs: &[Ref], r: Ref) -> Result<(Vec<Ref>, bool), String> {
     if refs.contains(&r) {
         return Ok((refs.to_vec(), false));
     }
-    if has_separator(&r) || from_body(&line(&r)) != [r.clone()] {
+    if from_body(&line(&r)) != [r.clone()] {
         return Err("its name cannot be kept as text; not added".into());
     }
     if refs.len() >= MAX_REFS {
