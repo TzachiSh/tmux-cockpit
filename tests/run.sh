@@ -5502,7 +5502,8 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
 # up: TM_SERVER, or a new session logged. A stub cockpit-tui answers --version with TUI_MIN,
 # or with CT_VER, and counts those calls in <log>.v (#1899). It logs its other words and whether
-# COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. The
+# COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. It
+# cancels the accounts picker. Both pickers write the COCKPIT_GLYPHS they got to CT_GLYPHS_OUT. The
 # stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
 # TM_MENU is the menu's key: bound with its note, and recorded.
 TMR=$(mktmpd)
@@ -5536,6 +5537,10 @@ if [ "$*" = --version ]; then
   exit 0
 fi
 printf 'TUI %s action=%s\n' "$*" "${COCKPIT_ACTION:+set}" >> "$TM_LOG"
+if [ "$1 $2" = 'accounts pick' ]; then
+  [ -z "${CT_GLYPHS_OUT:-}" ] || printf '%s' "${COCKPIT_GLYPHS-unset}" > "$CT_GLYPHS_OUT"
+  exit 1
+fi
 if [ "$1" = layouts ]; then
   [ -z "${CT_GLYPHS_OUT:-}" ] || printf '%s' "${COCKPIT_GLYPHS-unset}" > "$CT_GLYPHS_OUT"
   case ${CT_PICK:-restore} in
@@ -5613,6 +5618,20 @@ for tm_args in '-r latest' '-r --dry-run latest' --save --saves --accounts; do
        "1|✕ $tm_stale|" "$rc|$out|$(cat "$TMR/log")"
 done
 unset tm_args tm_a
+# @cockpit_glyphs reaches the accounts picker as COCKPIT_GLYPHS, one word with its spaces, as it
+# does the saves picker (#293). Run from $TMR, so a split word could write nowhere else.
+rm -f "$TMR/glyphs"; TM_GLYPHS=ascii CT_GLYPHS_OUT="$TMR/glyphs" tmr --accounts >/dev/null
+is "@cockpit_glyphs ascii reaches the accounts picker as COCKPIT_GLYPHS" "ascii" \
+   "$(cat "$TMR/glyphs" 2>/dev/null)"
+rm -f "$TMR/glyphs"; CT_GLYPHS_OUT="$TMR/glyphs" tmr --accounts >/dev/null
+is "and with the option unset, the accounts picker gets no COCKPIT_GLYPHS" "unset" \
+   "$(cat "$TMR/glyphs" 2>/dev/null)"
+rm -f "$TMR/glyphs"
+(cd "$TMR" && TM_GLYPHS="ascii touch $TMR/ran" CT_GLYPHS_OUT="$TMR/glyphs" \
+    tmr --accounts >/dev/null)
+is "a glyphs value with spaces reaches the accounts picker as one word" "ascii touch $TMR/ran" \
+   "$(cat "$TMR/glyphs" 2>/dev/null)"
+rm -f "$TMR/glyphs"
 
 # With no server: a placeholder starts one, without CLAUDECODE, as every pane the restore makes
 # takes the server's environment, and goes before the attach. The client shows the counts line,
@@ -21797,6 +21816,41 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
                "the window says the login did not finish, and no .claude-4" "$akl" ;;
     esac
     "$TMUX_REAL" -L "$AK" kill-window -t t:1 >/dev/null 2>&1
+    # The picker holds each reading against @cockpit_warn_5h and @cockpit_warn_7d, read from tmux
+    # as the board reads them (#1602): 2's 5h window, 40% left, takes another colour under a line
+    # of 50 than under the default 10. akw prints the escape that colours 2's share.
+    printf '%s_60_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
+        > "$akd/state/tmux-cockpit/accounts/2"
+    akw() {
+        local l
+        "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+        until_cap "$AKO" o '*2     5h *40%*'
+        l=$("$TMUX_REAL" -L "$AKO" capture-pane -p -e -t o 2>/dev/null | grep -F '40%')
+        l=${l%%40%*}
+        [ "$l" = "${l##*$'\e'}" ] || printf '%s' "${l##*$'\e'}"
+        "$TMUX_REAL" -L "$AKO" send-keys -t o q
+        until_out shut akshut
+    }
+    akshut() {                # shut once the picker's popup has closed
+        case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
+            *"start claude as"*) ;;
+            *) echo shut ;;
+        esac
+    }
+    akw0=$(akw)
+    "$TMUX_REAL" -L "$AK" set -g @cockpit_warn_5h 50 >/dev/null 2>&1
+    akw1=$(akw)
+    "$TMUX_REAL" -L "$AK" set -gu @cockpit_warn_5h >/dev/null 2>&1
+    rm -f "$akd/state/tmux-cockpit/accounts/2"
+    akn="the picker reads @cockpit_warn_5h from tmux: 40% left changes colour under 50 (#1602)"
+    if [ -n "$akw0" ] && [ -n "$akw1" ] && [ "$akw0" != "$akw1" ]; then
+        ok "$akn"
+    else
+        bad "$akn" \
+            "two escapes that differ" "under 10 [${akw0//$'\e'/ESC}] under 50 [${akw1//$'\e'/ESC}]"
+    fi
+    unset -f akw akshut
+    unset akw0 akw1 akn
     # A board older than the picker: 0.8.3, the accounts menu's board, meets TUI_MIN, and its
     # `accounts pick` gives the usage that names menu and exits 2. tm says on the status line that
     # the board is older than the plugin. tm finds the binary as the key is pressed.

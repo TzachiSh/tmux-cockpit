@@ -574,6 +574,25 @@ fn accounts_pick_with_no_account_says_why_and_the_menu_verb_is_gone() {
     assert!(code == Some(2) && out.contains("no account: no ~/.claude folder"), "{code:?} {out}");
 }
 
+/// #1941: an `accounts/` folder open to others would refuse every row's reading, and a row has no
+/// room for the reason. The picker says it once, whole with its fix, and exits 2 before it opens
+/// its screen, which scripts/tm shows until a key.
+#[test]
+fn accounts_pick_says_once_and_whole_why_it_refuses_an_open_accounts_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-pick-open");
+    let env = start_rig(&f);
+    let dir = f.0.join("state/tmux-cockpit/accounts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (code, out, err) = accounts_out(&["pick"], &env);
+    let want = "tmux-cockpit/accounts is not a private folder: it has mode 755: chmod 700 it\n";
+    assert!(
+        code == Some(2) && out.is_empty() && err.lines().count() == 1 && err.ends_with(want),
+        "{code:?} {out} {err}"
+    );
+}
+
 #[test]
 fn accounts_start_refuses_a_claude_path_that_holds_an_equals_sign() {
     let f = fixture("acct-start-eq");

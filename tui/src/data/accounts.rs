@@ -6,7 +6,7 @@
 //! read again at each refresh, so one made while the board runs is listed at its next one. Each
 //! account's newest status-line reading is kept in the state folder's [`DIR`], and [`closed_for`]
 //! says how long it keeps the account closed (#1603). [`next_folder`] makes a new account's
-//! folder for the menu's Add account, [`auth_status`] asks claude whether its login finished, and
+//! folder for the picker's Add account, [`auth_status`] asks claude whether its login finished, and
 //! [`trust`] gives it main's trust values (#1815).
 use std::path::{Path, PathBuf};
 
