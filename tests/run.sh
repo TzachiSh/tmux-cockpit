@@ -24752,9 +24752,14 @@ if [ "\$1" = label ]; then
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
-# resume (#1691): the running check and the command are the real binary's; RS_NOCMD set,
-# the command fails
-[ "\$1 \${2:-} \${RS_NOCMD:-}" != "resume command 1" ] || exit 1
+# resume (#1691): the running check and the command are the real binary's. A resume command's
+# arguments and the line it printed are kept (#1796); RS_NOCMD set, the command fails.
+if [ "\$1 \${2:-}" = "resume command" ]; then
+    shift 2; printf '[%s]' "\$@" > "$RSD/rcargs"
+    [ -z "\${RS_NOCMD:-}" ] || exit 1
+    $(tq "$COCKPIT_TUI_BIN") resume command "\$@" > "$RSD/rcline" || exit
+    exec cat "$RSD/rcline"
+fi
 [ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 printf '%s\n' "\$*" >> "$RSD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$RSD/bargv"
@@ -24781,7 +24786,8 @@ rs_agent() {
 }
 rs_panes() { "$TMUX_REAL" -L "$RS" display -p -t "$1" '#{window_panes}'; }
 rs_run() {                    # <action-line> <expect>: one trip; the note it left
-    rm -f "$RSD/once" "$RSD/done" "$RSD/ran"; : > "$RSD/bargv"
+    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rcargs" "$RSD/rcline" "$RSD/split"
+    : > "$RSD/bargv"
     printf '%s\n' "$1" > "$RSD/line"; printf '%s\n' "$2" > "$RSD/expect"
     # RS_ENV: NAME=value words for the board's environment, a locale for one (#830);
     # RS_STUB and RS_PATH: another stub dir and the PATH after it (#895)
@@ -24994,6 +25000,50 @@ case "$(RS_ENV="RS_NOCMD=1" rs_run "resume $R" "$SID")" in
 esac
 is "and nothing ran for it" "1 " "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
+# #1796: o asks `resume command <id> <folder>`, the start folder its last argument, and the split
+# runs the line that printed, as it is. The stub binary keeps the arguments and the line, and a
+# tmux in front of the real one, on the board's PATH for this row alone, keeps the command
+# split-window was given.
+mkdir -p "$RSD/stub3"; cp "$RSD/stub/claude" "$RSD/stub3/claude"
+{ printf '#!/bin/sh\n[ "$1" != split-window ] || for a; do printf %%s "$a" > %s; done\n' \
+      "$(tq "$RSD/split")"
+  printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")"; } > "$RSD/stub3/tmux"
+chmod +x "$RSD/stub3/tmux"
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
+RS_STUB="$RSD/stub3" rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "#1796: o splits with the line resume command <id> <start folder> printed, as it is" \
+    "[$SID][$RSD/start]|$(cat "$RSD/rcline" 2>/dev/null)|[$RSD/start][--resume][$SID]" \
+    "$(cat "$RSD/rcargs" 2>/dev/null)|$(cat "$RSD/split" 2>/dev/null)|$(cat "$RSD/ran" 2>/dev/null)"
+# #1796: a start folder that is not absolute, which only an option set by hand holds, is refused
+# before folder_fault reads it from the board's own folder. "." is there, whatever that folder.
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir .
+is "#1796: a pane whose start folder is not absolute is not resumed, and the note says so" \
+    "✕ cockpit: not resumed: lbl${R#%}'s start folder is not an absolute path" \
+    "$(rs_run "resume $R" "$SID")"
+is "#1796: and with its start folder not absolute nothing is split, nothing ran" "1 " \
+    "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
+# #1796: o on a server started from a folder that was removed first. tmux 3.8 then starts every
+# later pane in that removed folder, whatever -c says, so claude starts in its start folder only
+# because the line o runs enters it. The server above runs in a folder that is there, so this
+# row starts its own and swaps it in. The server's folder is read too: the row holds only on a
+# server that does run in the removed one.
+RSG="cockpit-rsg-$$"; SOCKS="$SOCKS $RSG"; rsp=$(cd "$RSD" && pwd -P)
+( mkdir "$RSD/srv" && cd "$RSD/srv" && rmdir "$RSD/srv" &&
+    "$TMUX_REAL" -L "$RSG" -f /dev/null new-session -d -s t -x 120 -y 40 'exec sleep 3600' ) \
+    >/dev/null 2>&1
+rs_main="$RS $RSHOME"; RS=$RSG
+RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+RN=$("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -vx -- "$R")
+is "#1796: on a server whose own folder was removed, o's claude starts in its start folder" \
+    "$rsp/srv (deleted)|[$RSD/start][--resume][$SID]|$rsp/start" \
+    "$(readlink "/proc/$("$TMUX_REAL" -L "$RS" display -p '#{pid}')/cwd")|$(cat "$RSD/ran" \
+        2>/dev/null)|$("$TMUX_REAL" -L "$RS" display -p -t "${RN:-none}" '#{pane_current_path}' \
+        2>/dev/null)"
+"$TMUX_REAL" -L "$RS" kill-server >/dev/null 2>&1
+RS=${rs_main% *} RSHOME=${rs_main#* }; unset rs_main rsp RN
 is "no format job ran in the whole block" "absent" \
     "$([ -e "$RSD/pwned" ] && echo present || echo absent)"
 # A default shell that forks the last command of a -c string (#895): dash, /bin/sh on Debian
@@ -25023,8 +25073,8 @@ until_file "$RSD/ran" '?*'
 is "under dash the resume runs claude --resume <id>" "[$RSD/work][--resume][$SID]" \
     "$(cat "$RSD/ran" 2>/dev/null)"
 RN=$("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -vx -- "$R")
-# The stub's exec -a claude, on its process: the name reads claude, the first word of the
-# board's "exec claude --resume", inside that exec too (#1079).
+# The stub's exec -a claude, on its process: the name reads claude, the program the board's
+# line execs once it is in the folder, inside that exec too (#1079).
 pane_runs "$RS" "$RN" idle claude -c 'sleep 3600; :'
 is "and the resumed pane reads claude, not the shell" "claude" \
     "$("$TMUX_REAL" -L "$RS" display -p -t "$RN" '#{pane_current_command}')"
