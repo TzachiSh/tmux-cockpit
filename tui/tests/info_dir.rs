@@ -367,6 +367,21 @@ fn gather_reads_the_bound_job_cleaned() {
     assert_eq!(gather("%1").unwrap().job, None);
 }
 
+/// #1887: gather cleans each field by `pick::clean`, as it cleans the bound job's name: the
+/// message, the spool and the title lose a bidi character, U+2028 and U+2029 as they lose a
+/// control character.
+#[test]
+fn gather_cleans_its_fields_by_pick_clean() {
+    let g = fake::env_lock();
+    let t = Tmp::new("clean");
+    let cwd = t.sub("cwd");
+    set(&g, &t, &rig(&t, &cwd, "", ""));
+    let bad = "a\u{202e}b\u{2028}c\u{2029}d\u{7}";
+    set_fields(&t, "display", &[(6, bad), (8, bad), (10, bad)]);
+    let x = gather("%1").unwrap();
+    assert_eq!((x.msg.as_str(), x.spool.as_str(), x.title.as_str()), ("abcd", "abcd", "abcd"));
+}
+
 /// #448: a viewer pane bound to a background job has no @cockpit_session or
 /// @cockpit_transcript; info finds the job's transcript, under the job's own project
 /// dir, by @cockpit_job_session, as the board does, and works in its cwd.

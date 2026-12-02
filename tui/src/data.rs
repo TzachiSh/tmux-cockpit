@@ -650,17 +650,13 @@ fn tail(f: &mut File, len: u64, cap: u64) -> Vec<String> {
     lines
 }
 
-/// The one place doing/said/asked are built, so the one place to sanitise them:
-/// a control character such as TAB would split a `--rows` record, and a bidi
-/// control in model-written text would reorder the row (#453).
+/// The one place doing/said/asked are built, so the one place to clean them, by
+/// [`crate::pick::clean`]: a TAB would split a `--rows` record, U+2028 or U+2029 would split
+/// it for a reader that splits at every line break, and a bidi control in model-written text
+/// would reorder the row (#453, #1887).
 fn first_line(s: &str) -> String {
     let one = s.trim().lines().next().unwrap_or("");
-    one.chars()
-        .filter(|&c| !crate::pick::is_bidi(c))
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect::<String>()
-        .trim()
-        .to_string()
+    crate::pick::clean(one).trim().to_string()
 }
 
 /// What the tail says, held as timestamps rather than ages: the ages move every

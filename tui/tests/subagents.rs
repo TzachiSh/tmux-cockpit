@@ -710,6 +710,20 @@ fn strings_lose_control_characters_and_a_wrong_type_reads_empty() {
     assert_eq!((s.ty.as_str(), s.desc.as_str()), ("Ex[31mplore", ""));
 }
 
+/// #1887: a model writes a subagent's type and description, so both lose a bidi character,
+/// U+2028 and U+2029 as they lose a control character (`pick::clean`).
+#[test]
+fn type_and_description_lose_bidi_and_line_separators() {
+    let d = fixture("bidi");
+    meta(
+        &d,
+        "a",
+        "{\"agentType\":\"Ex\u{202e}plore\",\"description\":\"fix\u{2028} the\u{2029} build\"}",
+    );
+    let s = one(&d);
+    assert_eq!((s.ty.as_str(), s.desc.as_str()), ("Explore", "fix the build"));
+}
+
 #[test]
 fn an_unchanged_dir_is_served_from_the_cache() {
     let d = fixture("cache");
@@ -943,6 +957,22 @@ fn a_teammate_stopped_by_name_or_by_description_is_stopped() {
         s.log(&[ev(0, "start", "a"), row, ev(10, "stop", "a")]);
         assert_eq!(s.one(T0 + 60).state, SubState::Stopped, "{name}");
     }
+}
+
+/// #1887: the log's description and the meta's are cleaned by one rule, so a teammate stopped
+/// by a description holding a bidi character, U+2028 and U+2029 still reads stopped.
+#[test]
+fn a_teammate_stopped_by_a_description_with_bidi_and_line_separators_is_stopped() {
+    let desc = "i1\u{202e} na\u{2028}med\u{2029}";
+    let s = session("kill-tm-bidi");
+    meta(
+        &s.dir,
+        "a",
+        &format!("{{\"agentType\":\"tm1\",\"description\":\"{desc}\",\"name\":\"tm1\",\"teamName\":\"crew\"}}"),
+    );
+    rows(&s.dir, "a", &[FIRST, &tick(5)]);
+    s.log(&[ev(0, "start", "a"), kill_tm(9, "", desc), ev(10, "stop", "a")]);
+    assert_eq!(s.one(T0 + 60).state, SubState::Stopped);
 }
 
 #[test]
