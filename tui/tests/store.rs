@@ -3,7 +3,7 @@
 //! RLIMIT_FSIZE) runs in a child of this binary, so it cannot touch the others.
 mod fake;
 
-use cockpit_tui::store::{FILE_MAX, Key, LocalStore, PutError, Revision, Store, own_dir, root_from};
+use cockpit_tui::store::{FILE_MAX, Key, LocalStore, PutError, Revision, Store, euid, own_dir, root_from};
 use serde_json::json;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
@@ -340,8 +340,7 @@ fn a_malformed_or_empty_file_reads_as_none() {
 
 #[test]
 fn an_unreadable_file_reads_as_none_and_a_create_continues_its_revisions() {
-    // SAFETY: a plain syscall.
-    if unsafe { libc::geteuid() } == 0 {
+    if euid() == 0 {
         return; // root reads a mode 000 file
     }
     let d = scratch("unreadable");

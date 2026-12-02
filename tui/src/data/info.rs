@@ -321,7 +321,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
     }
     if let Some(sess) = sess.filter(|s| s.is_dir()) {
         let n = (count(&sess.join("comments.md")), count(&sess.join("delivered.md")));
-        x.rev_dir = Some((clean(&sess.display().to_string()), n.0, n.1));
+        x.rev_dir = Some((crate::store::shown(&sess), n.0, n.1));
     }
     Ok(x)
 }

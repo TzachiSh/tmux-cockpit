@@ -3,11 +3,11 @@
 //! docs/states-and-hooks.md, "Messages between sessions".
 use crate::data::PaneDir;
 use crate::data::gitsafe::Said;
-use crate::store::{FILE_MAX, create_file, euid, own_dir, present_dir, shown};
+use crate::store::{FILE_MAX, create_file, euid, own_dir, own_leaf, present_dir, shown};
 use serde_json::{Value, json};
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -434,13 +434,11 @@ fn envelope(id: &str, from: &str, to: &str, ts: &str) -> String {
 /// refs are in place. A refusal takes back the files this call linked, and only those, and its
 /// line names a file it could not take back.
 fn store(root: &Path, to: &str, id: &str, [txt, md, json]: [&[u8]; 3]) -> Result<(), String> {
-    let made = DirBuilder::new().recursive(true).mode(0o700).create(root);
-    made.map_err(|e| format!("cannot make {}: {e}", shown(root)))?;
     let (refs, msg) = (root.join("refs"), root.join("msg"));
     let inbox = msg.join(to);
     let me = euid();
     for dir in [&refs, &msg, &inbox] {
-        own_dir(dir, me)?;
+        own_leaf(dir, me)?;
     }
     let files = [
         (&refs, format!("{id}.txt"), txt),
@@ -1240,8 +1238,7 @@ mod tests {
 
     #[test]
     fn create_file_takes_back_a_new_file_whose_folder_it_cannot_sync() {
-        // SAFETY: a plain syscall.
-        if unsafe { libc::geteuid() } == 0 {
+        if euid() == 0 {
             return; // root opens a mode 0300 folder
         }
         // 0300: link(2) and unlink work in the folder, and opening it to sync it fails
@@ -1584,8 +1581,7 @@ mod tests {
         std::fs::remove_file(&env).unwrap();
         stored(&t, ENVELOPE, "b\n");
         std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o000)).unwrap();
-        // SAFETY: a plain syscall.
-        if unsafe { libc::geteuid() } == 0 {
+        if euid() == 0 {
             return; // root opens a mode 000 file
         }
         assert_eq!(read_b(&t).0, no(&format!("cannot read message {ID}: {}", os_error(libc::EACCES))));
@@ -1630,8 +1626,7 @@ mod tests {
         std::fs::remove_file(&body).unwrap();
         std::fs::write(&body, "b\n").unwrap();
         std::fs::set_permissions(&body, std::fs::Permissions::from_mode(0o000)).unwrap();
-        // SAFETY: a plain syscall.
-        if unsafe { libc::geteuid() } == 0 {
+        if euid() == 0 {
             return; // root opens a mode 000 file
         }
         let why = format!("cannot read the body of message {ID}: {}", os_error(libc::EACCES));
@@ -1666,8 +1661,7 @@ mod tests {
 
     #[test]
     fn read_says_when_it_cannot_look_at_a_folder_of_the_store() {
-        // SAFETY: a plain syscall.
-        if unsafe { libc::geteuid() } == 0 {
+        if euid() == 0 {
             return; // root looks into a mode 0600 folder
         }
         let t = Tmp::new("readlook");
