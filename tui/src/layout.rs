@@ -5,11 +5,10 @@
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/tui.md, "Layout saves".
 use crate::data::{LayoutPane, Runs};
-use crate::store::{Held, create_file, euid, hold, own_dir, present_dir, shown, xdg_dir};
+use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
-use std::fs::{DirBuilder, File};
+use std::fs::File;
 use std::io::{self, Write};
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -909,11 +908,7 @@ fn save_recorded(w: &dyn World, trigger: Trigger) -> Result<String, String> {
 /// its last step: `skipped: <why>`. The folder's lock is left in `held`, for the record.
 fn save(w: &dyn World, trigger: Trigger, held: &mut Option<Held>) -> Result<(String, String), String> {
     let dir = dir(w)?;
-    if let Some(parent) = dir.parent() {
-        let made = DirBuilder::new().recursive(true).mode(0o700).create(parent);
-        made.map_err(|e| format!("cannot make {}: {e}", shown(parent)))?;
-    }
-    own_dir(&dir, euid())?;
+    own_leaf(&dir, euid())?;
     *held = match lock(&dir, libc::LOCK_EX) {
         Ok(h) => Some(h),
         Err(Unlocked::Waited(why)) if trigger != Trigger::Manual => {
