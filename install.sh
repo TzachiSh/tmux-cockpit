@@ -439,8 +439,11 @@ set*\ @catppuccin_window_current_text\ *)
         esac
     fi
 
-    pb=$(tmux show -gv popup-border-lines 2>/dev/null) || pb=''
-    if [ -z "$pb" ]; then row skip popup-border 'no tmux server'
+    # -q: a server without the option, tmux master since 34cd5da4 (#1248), prints nothing and
+    # exits 0; only a failed connection fails the call.
+    if ! pb=$(tmux show -gqv popup-border-lines 2>/dev/null); then
+        row skip popup-border 'no tmux server'
+    elif [ -z "$pb" ]; then row skip popup-border 'no popup-border-lines in this tmux'
     elif [ "$pb" = single ]; then
         row warn popup-border single 'set -g popup-border-lines rounded'
     else row ok popup-border "$pb"

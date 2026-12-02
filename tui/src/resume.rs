@@ -8,25 +8,19 @@
 use crate::data::{self, SEP};
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> [<folder>]";
+const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder>";
 /// One row per pane: its id, `@cockpit_session` and command, the command last as the free-form
 /// field.
 const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{pane_current_command}";
 
-/// `cockpit-tui resume running|command <id>`, `resume command <id> <folder>` and `resume live`:
-/// exit 0 done, 1 refused with one line on stderr, 2 usage, which an id that is no session id is
-/// too, and a folder that is not absolute ([`in_folder`] says why).
+/// `cockpit-tui resume running <id>`, `resume command <id> <folder>` and `resume live`: exit 0
+/// done, 1 refused with one line on stderr, 2 usage, which an id that is no session id is too,
+/// and a folder that is not absolute ([`in_folder`] says why).
 pub fn main(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let said = match a[..] {
         ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))),
         ["live"] => live().map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect())),
-        // the board's `o` runs this line as the pane's command, with its own `exec` (#895), until
-        // it moves to the form below (#1796)
-        ["command", id] => match command(id, "claude", &[]) {
-            Some(c) => Ok(Some(format!("exec {c}\n"))),
-            None => return usage(),
-        },
         ["command", id, folder] if std::path::Path::new(folder).is_absolute() => match command(id, "claude", &[]) {
             Some(c) => {
                 let why = format!("cockpit: not resumed: {folder} is gone or can't be entered");
@@ -108,10 +102,10 @@ fn live_in(out: &str) -> Vec<String> {
 }
 
 /// The words that resume session `id`: `run`, its `flags`, then `--resume` and the id, with no
-/// `exec`: [`in_folder`] adds it, and so does `resume command <id>`. `None` for anything but a
-/// session id ([`crate::board::is_session_id`]), as they go on a command line. The id is hex and
-/// dashes, quoted anyway. `run` is the words that run claude: `claude` in the pane's own
-/// environment (`resume command`, the board's `o`), or
+/// `exec`: [`in_folder`] adds it. `None` for anything but a session id
+/// ([`crate::board::is_session_id`]), as they go on a command line. The id is hex and dashes,
+/// quoted anyway. `run` is the words that run claude: `claude` in the pane's own environment
+/// (`resume command`, the board's `o`), or
 /// [`run_under`](crate::data::accounts::run_under) an account (a layout restore, #1691), whose
 /// `env` execs claude in turn. `flags` are claude's own flags to pass again (a layout restore;
 /// none for `o`), each one quoted word, before `--resume`, which ends a flag's list of values.

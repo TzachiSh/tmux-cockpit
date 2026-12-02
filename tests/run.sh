@@ -6483,6 +6483,9 @@ is "merged hooks are an ok row"             "1" "$(dcrow "$dcout" "ok hooks")"
 # failed in CI over a missing client would be ignored everywhere else.
 is "no client means truecolor skips"        "1" "$(dcrow "$dcout" "skip truecolor")"
 is "no server means popup-border skips"     "1" "$(dcrow "$dcout" "skip popup-border")"
+# Both popup-border skips share the mark, so these two read the found column (#1248).
+dcpb() { printf '%s\n' "$1" | grep -cE "^\[ skip \] popup-border +$2"; }
+is "and its found column says no server"    "1" "$(dcpb "$dcout" 'no tmux server')"
 is "no server means resurrect skips"        "1" "$(dcrow "$dcout" "skip resurrect")"
 is "no server means layout-save skips, by the popup-border row's words" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no tmux server *$')"
@@ -6677,6 +6680,16 @@ for r in next-3.7:fail next-3.8:ok master:ok 3.7:fail v3.7:fail 3.8:ok; do
     dcout=$(dc "$DC/nexttmux:$DBIN:$DSH:$DNO")
     is "tmux $tv: the doctor marks the tmux row ${r#*:}" "1" "$(dcrow "$dcout" "${r#*:} tmux")"
 done
+# tmux master has no popup-border-lines (34cd5da4, #1248): its server answers show -q with
+# nothing and exits 0, where no server fails the call.
+mkdir -p "$DC/nopopup"
+printf '%s\n' '#!/bin/sh' 'case "$*" in' '    -V) echo "tmux next-3.9" ;;' \
+    '    "show -gqv popup-border-lines") ;;' '    *) exit 1 ;;' 'esac' > "$DC/nopopup/tmux"
+chmod +x "$DC/nopopup/tmux"
+dcout=$(dc "$DC/nopopup:$DBIN:$DSH:$DNO")
+is "a server without popup-border-lines skips the row" "1" "$(dcrow "$dcout" "skip popup-border")"
+is "and its found column names the option, not no server" "1" \
+   "$(dcpb "$dcout" 'no popup-border-lines')"
 # tmux loads both files, so the run-shell line in either one wires the box.
 mkdir -p "$DH/.config/tmux"; printf 'set -g @unrelated 1\n' > "$DH/.config/tmux/tmux.conf"
 dcout=$(dc "$DCP")
@@ -24832,9 +24845,14 @@ if [ "\$1" = label ]; then
     [ "\$(tmux display -p -t "\$2" '#{pane_id}' 2>/dev/null)" = "\$2" ] || exit 1
     printf 'lbl%s\n' "\${2#%}"; exit 0
 fi
-# resume (#1691): the running check and the command are the real binary's; RS_NOCMD set,
-# the command fails
-[ "\$1 \${2:-} \${RS_NOCMD:-}" != "resume command 1" ] || exit 1
+# resume (#1691): the running check and the command are the real binary's. A resume command's
+# arguments and the line it printed are kept (#1796); RS_NOCMD set, the command fails.
+if [ "\$1 \${2:-}" = "resume command" ]; then
+    shift 2; printf '[%s]' "\$@" > "$RSD/rcargs"
+    [ -z "\${RS_NOCMD:-}" ] || exit 1
+    $(tq "$COCKPIT_TUI_BIN") resume command "\$@" > "$RSD/rcline" || exit
+    exec cat "$RSD/rcline"
+fi
 [ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 printf '%s\n' "\$*" >> "$RSD/bargv"
 [ "\${5:-}" = "" ] || cat "\$5" >> "$RSD/bargv"
@@ -24861,7 +24879,8 @@ rs_agent() {
 }
 rs_panes() { "$TMUX_REAL" -L "$RS" display -p -t "$1" '#{window_panes}'; }
 rs_run() {                    # <action-line> <expect>: one trip; the note it left
-    rm -f "$RSD/once" "$RSD/done" "$RSD/ran"; : > "$RSD/bargv"
+    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rcargs" "$RSD/rcline" "$RSD/split"
+    : > "$RSD/bargv"
     printf '%s\n' "$1" > "$RSD/line"; printf '%s\n' "$2" > "$RSD/expect"
     # RS_ENV: NAME=value words for the board's environment, a locale for one (#830);
     # RS_STUB and RS_PATH: another stub dir and the PATH after it (#895)
@@ -25074,6 +25093,50 @@ case "$(RS_ENV="RS_NOCMD=1" rs_run "resume $R" "$SID")" in
 esac
 is "and nothing ran for it" "1 " "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
+# #1796: o asks `resume command <id> <folder>`, the start folder its last argument, and the split
+# runs the line that printed, as it is. The stub binary keeps the arguments and the line, and a
+# tmux in front of the real one, on the board's PATH for this row alone, keeps the command
+# split-window was given.
+mkdir -p "$RSD/stub3"; cp "$RSD/stub/claude" "$RSD/stub3/claude"
+{ printf '#!/bin/sh\n[ "$1" != split-window ] || for a; do printf %%s "$a" > %s; done\n' \
+      "$(tq "$RSD/split")"
+  printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")"; } > "$RSD/stub3/tmux"
+chmod +x "$RSD/stub3/tmux"
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
+RS_STUB="$RSD/stub3" rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "#1796: o splits with the line resume command <id> <start folder> printed, as it is" \
+    "[$SID][$RSD/start]|$(cat "$RSD/rcline" 2>/dev/null)|[$RSD/start][--resume][$SID]" \
+    "$(cat "$RSD/rcargs" 2>/dev/null)|$(cat "$RSD/split" 2>/dev/null)|$(cat "$RSD/ran" 2>/dev/null)"
+# #1796: o on a server started from a folder that was removed first. tmux 3.8 then starts every
+# later pane in that removed folder, whatever -c says, so claude starts in its start folder only
+# because the line o runs enters it. The server above runs in a folder that is there, so this
+# row starts its own and swaps it in. tmux master since a8523db8 ("Change to the new working
+# directory even if getcwd fails", GitHub issue 5658), which 3.8 lacks, enters each new pane's
+# folder itself and then goes to /, so its server runs in / from its first pane on. The case
+# can't be made there: the row runs only when the server runs in the removed folder.
+RSG="cockpit-rsg-$$"; SOCKS="$SOCKS $RSG"; rsp=$(cd "$RSD" && pwd -P)
+( mkdir "$RSD/srv" && cd "$RSD/srv" && rmdir "$RSD/srv" &&
+    "$TMUX_REAL" -L "$RSG" -f /dev/null new-session -d -s t -x 120 -y 40 'exec sleep 3600' ) \
+    >/dev/null 2>&1
+rsc=$(readlink "/proc/$("$TMUX_REAL" -L "$RSG" display -p '#{pid}' 2>/dev/null)/cwd" 2>/dev/null)
+if [ "$rsc" != "$rsp/srv (deleted)" ]; then
+    rsk="#1796: this tmux runs its server in [$rsc], not in the removed folder it was started from,"
+    skip_ "$rsk so the case can't be made on it: no row for o on such a server"
+else
+rs_main="$RS $RSHOME"; RS=$RSG
+RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+RN=$("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -vx -- "$R")
+is "#1796: on a server whose own folder was removed, o's claude starts in its start folder" \
+    "$rsp/srv (deleted)|[$RSD/start][--resume][$SID]|$rsp/start" \
+    "$(readlink "/proc/$("$TMUX_REAL" -L "$RS" display -p '#{pid}')/cwd")|$(cat "$RSD/ran" \
+        2>/dev/null)|$("$TMUX_REAL" -L "$RS" display -p -t "${RN:-none}" '#{pane_current_path}' \
+        2>/dev/null)"
+RS=${rs_main% *} RSHOME=${rs_main#* }; unset rs_main RN
+fi
+"$TMUX_REAL" -L "$RSG" kill-server >/dev/null 2>&1
+unset rsp rsc rsk
 is "no format job ran in the whole block" "absent" \
     "$([ -e "$RSD/pwned" ] && echo present || echo absent)"
 # A default shell that forks the last command of a -c string (#895): dash, /bin/sh on Debian
@@ -25103,8 +25166,8 @@ until_file "$RSD/ran" '?*'
 is "under dash the resume runs claude --resume <id>" "[$RSD/work][--resume][$SID]" \
     "$(cat "$RSD/ran" 2>/dev/null)"
 RN=$("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -vx -- "$R")
-# The stub's exec -a claude, on its process: the name reads claude, the first word of the
-# board's "exec claude --resume", inside that exec too (#1079).
+# The stub's exec -a claude, on its process: the name reads claude, the program the board's
+# line execs once it is in the folder, inside that exec too (#1079).
 pane_runs "$RS" "$RN" idle claude -c 'sleep 3600; :'
 is "and the resumed pane reads claude, not the shell" "claude" \
     "$("$TMUX_REAL" -L "$RS" display -p -t "$RN" '#{pane_current_command}')"
