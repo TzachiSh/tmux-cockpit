@@ -3866,7 +3866,8 @@ and `COCKPIT_TEST_TMUX_GUARD=0` lifts it by hand.
 
 The file browser's `alt-a` prints `add <path>` for a file (a folder is a note).
 `tmux-open-path` takes it only as it takes `view`: one line, an absolute path to
-an existing regular file, and no control character in it. It then runs
+an existing regular file, and no character `plain_name` drops (control, bidi, line
+separator or paragraph separator, in any locale, #1887). It then runs
 `cockpit-tui basket add <pane> <file>` with its own pane, only one that reads
 `%N`, and shows the line that prints (`added sub/n.txt (1 in the basket)`). The
 basket's contents are never logged.
@@ -4048,8 +4049,9 @@ separator character (#1872), else exit 2 naming `--filter`. With
 after its answer, `state <dotfiles 0|1> <ignored 0|1> <filter>`, and leaves out a
 filter the flag would refuse. Without the variable the answer stays one line.
 `tmux-open-path`'s browse loop sets the variable, turns the state line back into
-the flags when it reopens the browser, and drops a filter with a control
-or bidi character or over 200 characters, counted as characters in any locale.
+the flags when it reopens the browser, and drops a filter with a control, bidi,
+line separator or paragraph separator character or over 200 characters, counted
+as characters in any locale.
 A second line that is not a state line is
 refused with the answer. A binary that refuses the flags reopens the folder
 fresh, as one without `--select` does.

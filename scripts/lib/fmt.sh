@@ -167,20 +167,28 @@ popup_sh() {                  # <sh script> <arg>... -> the command
   popup_cmd /bin/sh -c "$s" sh "$@"
 }
 
-# A file name as a title: no control character, no bidi mark, which would reorder what
-# the eye reads (U+061C, U+200E-F, U+202A-E, U+2066-9), and no line or paragraph
-# separator (U+2028, U+2029), each as UTF-8. [[:cntrl:]] holds the two separators only in
-# a UTF-8 locale, so the list names them too (#1872). tmux refuses a window name holding a
+# A file name as a title: no control character (C0, DEL and C1, U+0080-U+009F), no bidi mark,
+# which would reorder what the eye reads (U+061C, U+200E-F, U+202A-E, U+2066-9), and no line or
+# paragraph separator (U+2028, U+2029): what pick::breaks_line names. The list holds each as
+# UTF-8 bytes, as [[:cntrl:]] covers C1 and the two separators only in a UTF-8 locale and only
+# in a name that is valid UTF-8 (#1872, #1887). A removal can join the bytes around it into one
+# of them, so the pass repeats until nothing changes. tmux refuses a window name holding a
 # control character (#366), and a popup border draws its title raw. The editor keeps the real
 # path: this is for the title or the -n, and for tm's clean(), whose session name drops what
 # pick::breaks_line drops from the board's clean_name (#1888).
 plain_name() {
-  local s=$1 b
-  s=${s//[[:cntrl:]]/}
-  for b in $'\xd8\x9c' $'\xe2\x80\x8e' $'\xe2\x80\x8f' $'\xe2\x80\xaa' $'\xe2\x80\xab' $'\xe2\x80\xac' \
-           $'\xe2\x80\xad' $'\xe2\x80\xae' $'\xe2\x81\xa6' $'\xe2\x81\xa7' $'\xe2\x81\xa8' \
-           $'\xe2\x81\xa9' $'\xe2\x80\xa8' $'\xe2\x80\xa9'; do
-    s=${s//"$b"/}
+  local s=$1 t b h l
+  local -a gone=($'\xd8\x9c' $'\xe2\x80\x8e' $'\xe2\x80\x8f' $'\xe2\x80\xaa' $'\xe2\x80\xab'
+                 $'\xe2\x80\xac' $'\xe2\x80\xad' $'\xe2\x80\xae' $'\xe2\x81\xa6' $'\xe2\x81\xa7'
+                 $'\xe2\x81\xa8' $'\xe2\x81\xa9' $'\xe2\x80\xa8' $'\xe2\x80\xa9')
+  for h in 8 9; do
+    for l in 0 1 2 3 4 5 6 7 8 9 a b c d e f; do printf -v b %b "\\xc2\\x$h$l"; gone+=("$b"); done
+  done
+  while :; do
+    t=${s//[[:cntrl:]]/}
+    for b in "${gone[@]}"; do t=${t//"$b"/}; done
+    [ "$t" = "$s" ] && break
+    s=$t
   done
   printf '%s' "$s"
 }
