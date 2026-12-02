@@ -313,13 +313,14 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
   [ -n "$name" ] || exit 0    # a cancelled prompt, or a name clean() emptied
   id=$(sid_of "$name")
   if [ -z "$id" ]; then
-    # In a popup $PWD is the session's start dir, not the active pane's (#41). The
-    # key passes its pane as TM_PANE: on tmux master the popup is the active pane (#494).
-    # The pane's folder is pane_workdir's, the one the board shows for it (#1805).
+    # In a popup $PWD is the session's start dir, not the pane's (#41): the key passes its pane
+    # as TM_PANE, as on tmux master the popup is the session's active pane (#494). Else the pane
+    # tm runs in, never a session's active pane, which can be another pane (#1885). The pane's
+    # folder is pane_workdir's, the one the board shows for it (#1805).
     if [ -z "$dir" ] && [[ ${TM_PANE:-} =~ ^%[0-9]+$ ]]; then
       pane=$TM_PANE
-    elif [ -z "$dir" ] && [ -n "${TMUX:-}" ]; then
-      pane=$(tmux display-message -p -t "\$${TMUX##*,}" '#{pane_id}' 2>/dev/null)
+    elif [ -z "$dir" ]; then
+      pane=$(here_pane)
     fi
     if [ -n "$pane" ]; then
       # shellcheck source=lib/workdir.sh
@@ -350,15 +351,22 @@ kill_one() {  # kill_one NAME
   [ -n "$id" ] && tmux kill-session -t "$id" 2>/dev/null && printf 'killed: %s\n' "$1" >&2
 }
 
-# Yours: the popup's, else $TMUX_PANE's when its tty is ours (a moved pane keeps
-# its birth $TMUX; a popup inherits a leaked $TMUX_PANE, #212), else $TMUX's.
+# The pane tm runs in: $TMUX_PANE when that pane's tty is ours, else none. A moved pane keeps
+# its birth $TMUX, and a popup inherits a leaked $TMUX_PANE that names another pane (#212).
+here_pane() {
+  local t p
+  [ -n "${TMUX_PANE:-}" ] && t=$(tty 2>/dev/null) || return 0
+  p=$(tmux display-message -p -t "$TMUX_PANE" '#{pane_tty}' 2>/dev/null)
+  [ "$p" = "$t" ] && printf '%s' "$TMUX_PANE"
+  return 0
+}
+
+# Yours: the popup's, else the session of the pane tm runs in (here_pane), else $TMUX's.
 own() {
   [ -n "${TM_SID:-}" ] && return 0
-  local t p s
-  if [ -n "${TMUX_PANE:-}" ] && t=$(tty 2>/dev/null); then
-    read -r p s < <(tmux display-message -p -t "$TMUX_PANE" '#{pane_tty} #{session_id}' 2>/dev/null)
-    [ "${p:-}" = "$t" ] && TM_SID=$s
-  fi
+  local p
+  p=$(here_pane)
+  [ -z "$p" ] || TM_SID=$(tmux display-message -p -t "$p" '#{session_id}' 2>/dev/null)
   [ -n "${TM_SID:-}" ] || { [ -n "${TMUX:-}" ] && TM_SID="\$${TMUX##*,}"; }
   export TM_SID=${TM_SID:-}
 }

@@ -158,7 +158,10 @@ Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so
 `my.repo` finds `~/my.repo` while the session is called `my_repo`. A name with a
 `/`, `..`, a leading `-` or a control character never matches. Otherwise the
-session starts in the pane's work folder, the one the board shows for it (#1805).
+session starts in the pane's work folder, the one the board shows for it (#1805): the pane the
+key was pressed in, else the pane `tm` runs in, never a session's active pane (#1885). With
+neither, as in a popup a binding of your own opens without `TM_PANE`, it starts in `tm`'s own
+folder.
 When the folder for a new session is gone or can't be entered, `tm` makes no session
 and says why (#1796). It still goes to a session that is there, whatever the folder.
 `tm` makes a new session from `/`, so a tmux server that `tm` starts runs in `/`. In
