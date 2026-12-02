@@ -509,25 +509,31 @@ fn own_dir_refuses_a_link_a_file_and_a_folder_others_can_enter() {
     let me = std::fs::metadata(&*t).unwrap().uid();
     own_dir(&t.join("real"), me).unwrap();
     let real = Err(format!(
-        "{} is not a private folder: it belongs to uid {me}",
+        "{} is not a private folder: it belongs to uid {me}: pick another path",
         t.join("real").display()
     ));
     assert_eq!(own_dir(&t.join("real"), me + 1), real);
     std::os::unix::fs::symlink(t.join("real"), &link).unwrap();
     assert_eq!(
         own_dir(&link, me),
-        Err(format!("{} is not a private folder: it is a symbolic link", link.display()))
+        Err(format!(
+            "{} is not a private folder: it is a symbolic link: remove it or pick another path",
+            link.display()
+        ))
     );
     std::fs::write(&f, "").unwrap();
     assert_eq!(
         own_dir(&f, me),
-        Err(format!("{} is not a private folder: it is not a folder", f.display()))
+        Err(format!(
+            "{} is not a private folder: it is not a folder: remove it or pick another path",
+            f.display()
+        ))
     );
     std::fs::create_dir(&wide).unwrap();
     std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(
         own_dir(&wide, me),
-        Err(format!("{} is not a private folder: it has mode 755", wide.display()))
+        Err(format!("{} is not a private folder: it has mode 755: chmod 700 it", wide.display()))
     );
     let under = f.join("x");
     assert_eq!(
@@ -554,7 +560,10 @@ fn a_put_refuses_a_store_folder_that_is_a_link() {
     let (real, link) = (t.join("real"), t.join("link"));
     std::fs::create_dir(&real).unwrap();
     std::os::unix::fs::symlink(&real, &link).unwrap();
-    let why = format!("{} is not a private folder: it is a symbolic link", link.display());
+    let why = format!(
+        "{} is not a private folder: it is a symbolic link: remove it or pick another path",
+        link.display()
+    );
     assert_eq!(put_at(&link), Err(why));
     assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0, "nothing is written through the link");
 }
@@ -566,7 +575,7 @@ fn a_put_refuses_a_store_folder_open_to_others() {
     let wide = t.join("wide");
     std::fs::create_dir(&wide).unwrap();
     std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let why = format!("{} is not a private folder: it has mode 755", wide.display());
+    let why = format!("{} is not a private folder: it has mode 755: chmod 700 it", wide.display());
     assert_eq!(put_at(&wide), Err(why));
     assert_eq!(
         std::fs::read_dir(&wide).unwrap().count(),

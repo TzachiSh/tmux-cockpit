@@ -288,7 +288,7 @@ fn a_prompts_folder_that_is_a_link_is_refused() {
     std::os::unix::fs::symlink(&real, linked.join("prompts")).unwrap();
     let got = prompt_file(&linked, "one").map_err(|e| e.to_string());
     let why = format!(
-        "{} is not a private folder: it is a symbolic link",
+        "{} is not a private folder: it is a symbolic link: remove it or pick another path",
         linked.join("prompts").display()
     );
     assert_eq!(got, Err(why));
@@ -303,7 +303,10 @@ fn a_prompts_folder_open_to_others_is_refused() {
     std::fs::create_dir_all(wide.join("prompts")).unwrap();
     std::fs::set_permissions(wide.join("prompts"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let got = prompt_file(&wide, "one").map_err(|e| e.to_string());
-    let why = format!("{} is not a private folder: it has mode 755", wide.join("prompts").display());
+    let why = format!(
+        "{} is not a private folder: it has mode 755: chmod 700 it",
+        wide.join("prompts").display()
+    );
     assert_eq!(got, Err(why));
     assert_eq!(std::fs::read_dir(wide.join("prompts")).unwrap().count(), 0, "nothing is written");
 }
