@@ -1315,7 +1315,7 @@ mod tests {
         let refs = t.root().join("refs");
         std::fs::create_dir_all(&refs).unwrap();
         std::fs::set_permissions(&refs, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let why = format!("{} is not a private folder: it has mode 755", refs.display());
+        let why = format!("{} is not a private folder: it has mode 755: chmod 700 it", refs.display());
         assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n"), (no(&why), String::new()));
         assert_eq!(tree(&t.root()), ["refs"]);
         let root = t.join("file");
@@ -1642,14 +1642,14 @@ mod tests {
             let dir = r.join(&d);
             let not = |why: &str| (no(&format!("{} is not a private folder: it {why}", dir.display())), String::new());
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o750)).unwrap();
-            assert_eq!(read_b(&t), not("has mode 750"), "{d}");
+            assert_eq!(read_b(&t), not("has mode 750: chmod 700 it"), "{d}");
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
             std::fs::rename(&dir, &away).unwrap();
             symlink(&away, &dir).unwrap();
-            assert_eq!(read_b(&t), not("is a symbolic link"), "{d}");
+            assert_eq!(read_b(&t), not("is a symbolic link: remove it or pick another path"), "{d}");
             std::fs::remove_file(&dir).unwrap();
             std::fs::write(&dir, "").unwrap();
-            assert_eq!(read_b(&t), not("is not a folder"), "{d}");
+            assert_eq!(read_b(&t), not("is not a folder: remove it or pick another path"), "{d}");
             std::fs::remove_file(&dir).unwrap();
             let none = no(&format!("no message {ID} for session {HB}"));
             assert_eq!(read_b(&t), (none, String::new()), "{d} missing");
@@ -1685,7 +1685,7 @@ mod tests {
         assert!(!read.exists(), "no marker for a body not printed");
         std::fs::write(&read, "").unwrap();
         let why = format!(
-            "cannot mark message {ID} read: {} is not a private folder: it is not a folder",
+            "cannot mark message {ID} read: {} is not a private folder: it is not a folder: remove it or pick another path",
             read.display()
         );
         assert_eq!(read_b(&t), (no(&why), "b\n".into()));

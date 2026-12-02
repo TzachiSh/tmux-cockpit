@@ -315,8 +315,7 @@ pub fn mark_seen(store: &Path, key: &str, head: &str, at: u64) -> std::io::Resul
         return Err(bad("head must be a full lowercase sha"));
     }
     // a folder found is taken only when it is private, and never tightened (#1712)
-    let fix = "chmod 700 it if it is your own folder, else remove it";
-    crate::store::own_leaf(store, crate::store::euid()).map_err(|why| std::io::Error::other(format!("{why}: {fix}")))?;
+    crate::store::own_leaf(store, crate::store::euid()).map_err(std::io::Error::other)?;
     // Threads of one process share the pid, so the counter keeps their temp names apart.
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);

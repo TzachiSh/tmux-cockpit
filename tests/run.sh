@@ -8244,7 +8244,7 @@ PRED=$(mktmpd); PREL="cockpit-pre-$$"; PREO="cockpit-preo-$$"; SOCKS="$SOCKS $PR
     [ "$2" = pinned ] || exit 9
     case $(cat "${0%/*}/mode") in
       save) printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
-      refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755\n' >&2; exit 1 ;;
+      refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755: chmod 700 it\n' >&2; exit 1 ;;
     esac ;;
 esac
 exit 0
@@ -8308,7 +8308,7 @@ is "no save from before the start: no line, nothing armed" "|0" "$(pre_hint)|$(p
 is "and the restore is decided at once" "1" "$(pre_dec)"
 pre_load refused
 is "a refused layout pinned: the hint is the binary's line" \
-   "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755|1" \
+   "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755: chmod 700 it|1" \
    "$(pre_hint)|$(pre_hook)"
 is "and the restore stays undecided, as a refused layout pinned cannot say" "" "$(pre_dec)"
 # Fixed, the next load with no client on a session still offers the save, and the first client
