@@ -26959,14 +26959,9 @@ rm -rf "$SD"
 echo "== agent-state session: the payload's session_id and transcript_path become pane options (#302) =="
 if need_tmux "agent-state session"; then :; else
 SSD=$(mktmpd); SSH="$SSD/h"; SSROOT="$SSH/.claude/projects"
-mkdir -p "$SSROOT/-p" "$SSROOT/-q/#(touch $SSD/F)"
+mkdir -p "$SSROOT/-p"
 SSU1=11111111-2222-4333-8444-555555555555; SSU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 for u in $SSU1 $SSU2; do : > "$SSROOT/-p/$u.jsonl"; done
-: > "$SSD/out.jsonl"; : > "$SSROOT/-q/#(touch $SSD/F)/x.jsonl"
-ln -s "$SSD/out.jsonl" "$SSROOT/-p/link.jsonl"
-ln -s "$SSROOT/-q/#(touch $SSD/F)/x.jsonl" "$SSROOT/-p/viaq.jsonl"
-SSTAB=$(printf '%s/-p/t\tab.jsonl' "$SSROOT"); : > "$SSTAB"; SSBS="$SSROOT/-p/b\\s.jsonl"
-: > "$SSBS"
 SSP=$(tmux new-window -d -P -F '#{pane_id}' 'exec -a claude sleep 600')
 ss_opt() { tmux show-option -pqv -t "$SSP" "@cockpit_$1"; }
 ss_clear() { tmux set-option -pu -t "$SSP" @cockpit_session
@@ -26989,33 +26984,41 @@ ss $SSU1 "$SSD/gone.jsonl"
 is "a new session whose transcript is not valid drops the old transcript (/clear)" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
-ss $SSU1 "$SSD/out.jsonl"
-is "a path outside the projects tree is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-p/../-p/$SSU1.jsonl"
-is "a path with .. is not saved, even when it resolves inside the tree" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-p/link.jsonl"
-is "a symlink out of the tree is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-q/#(touch $SSD/F)/x.jsonl"
-is "a path with a #(...) component is not saved" "" "$(ss_opt transcript)"
-is "and no command in it ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
-ss_clear
-ss $SSU1 "$SSROOT/-p/viaq.jsonl"
-is "a symlink inside the tree to a path with #(...) is not saved either" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSTAB"
-is "a path with a control character is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSBS"
-is "a path with a backslash is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-p"
-is "a directory is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "relative/$SSU1.jsonl"
-is "a relative path is not saved" "" "$(ss_opt transcript)"
+# tests/fixtures/transcript-rule.tsv holds the cases of this transcript rule and of
+# lib/claudedir.sh's config dir. The board's cargo tests in tui/src/data/transcript.rs and
+# tui/src/data.rs read the same table, so the board and the hook keep one rule (#1623).
+ss_at() {                     # <table path>: {root}, {out}, \xHH and (empty) filled in
+    local p=${1//"{root}"/"$SSROOT"}
+    p=${p//"{out}"/"$SSD"}
+    [ "$p" = "(empty)" ] || printf '%b' "$p"
+}
+ss_cfg() {                    # <CLAUDE_CONFIG_DIR> <HOME>, each unset, empty or a value
+    ( case $1 in unset) unset CLAUDE_CONFIG_DIR ;; empty) CLAUDE_CONFIG_DIR= ;;
+          *) CLAUDE_CONFIG_DIR=$1 ;; esac
+      case $2 in unset) unset HOME ;; empty) HOME= ;; *) HOME=$2 ;; esac
+      . "$DIR/scripts/lib/claudedir.sh"
+      if claude_cfg_dir; then printf '%s' "$claude_cfg"; else printf none; fi )
+}
+ss_wrong=; ss_n=0
+while IFS=$'\t' read -r ss_k ss_a ss_b ss_c <&3 || [ -n "$ss_k" ]; do
+    case $ss_k in
+        ''|'#'*) ;;
+        file) ss_p=$(ss_at "$ss_a"); mkdir -p "${ss_p%/*}"; : > "$ss_p" ;;
+        dir) mkdir -p "$(ss_at "$ss_a")" ;;
+        link) ss_p=$(ss_at "$ss_a"); mkdir -p "${ss_p%/*}"; ln -s "$(ss_at "$ss_b")" "$ss_p" ;;
+        ok|refused) ss_n=$((ss_n + 1)); ss_clear; ss $SSU1 "$(ss_at "$ss_a")"
+            if [ -n "$(ss_opt transcript)" ]; then ss_got=ok; else ss_got=refused; fi
+            [ "$ss_got" = "$ss_k" ] || ss_wrong+=" $ss_k:$ss_a" ;;
+        cfg) ss_n=$((ss_n + 1))
+            [ "$(ss_cfg "$ss_a" "$ss_b")" = "$ss_c" ] || ss_wrong+=" cfg:$ss_a:$ss_b" ;;
+        *) ss_wrong+=" kind:$ss_k" ;;
+    esac
+done 3< "$DIR/tests/fixtures/transcript-rule.tsv"
+ss_want=$(grep -cE $'^(ok|refused|cfg)\t' "$DIR/tests/fixtures/transcript-rule.tsv")
+if [ "$ss_n" -lt 20 ] || [ "$ss_n" != "$ss_want" ]; then ss_wrong+=" ran $ss_n of $ss_want cases"; fi
+is "agent-state session and lib/claudedir.sh take each case of transcript-rule.tsv (#1623)" "" \
+    "$ss_wrong"
+is "no command in a #(...) path ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
 ss_clear
 printf '{"transcript_path":"%s"}\n' "$SSROOT/-p/$SSU1.jsonl" |
     env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"

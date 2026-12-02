@@ -3237,10 +3237,13 @@ pane's and never count. A call pushed out of the 256 KB window by a bigger
 stretch with an assistant row in it is not seen until the next one.
 
 **Which transcript (#500):** the board, `workdir %N` and the info screen share one
-lookup, `transcript::locate`: `@cockpit_transcript` when it resolves to a regular
-file under the projects dir (`$CLAUDE_CONFIG_DIR/projects`, else
-`~/.claude/projects`; no `..`, no symlink out, since an agent can set the option),
-else `<projects>/<cwd's slug>/<session>.jsonl`, else the first
+lookup, `transcript::locate`: `@cockpit_transcript` when it passes the hook's test
+(docs/states-and-hooks.md "Session identity"), since an agent can set the option: an
+absolute path with no `..` component, `#`, control character or backslash, resolving
+to a regular file below the projects dir (`$CLAUDE_CONFIG_DIR/projects`, else
+`~/.claude/projects`, and none with neither it nor HOME set) by a path that passes
+the same test. `tests/fixtures/transcript-rule.tsv` holds the cases for both (#1623).
+Else `<projects>/<cwd's slug>/<session>.jsonl`, else the first
 `<projects>/*/<session>.jsonl`, sorted. The board polls, so it keeps that last step's
 find until the file is gone and a miss for 10 s; the info screen looks once. How the
 session id is found is each one's own: `@cockpit_session`, else a bound viewer's
