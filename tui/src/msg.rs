@@ -1240,7 +1240,7 @@ mod tests {
 
     #[test]
     fn create_file_takes_back_a_new_file_whose_folder_it_cannot_sync() {
-        if crate::store::euid() == 0 {
+        if euid() == 0 {
             return; // root opens a mode 0300 folder
         }
         // 0300: link(2) and unlink work in the folder, and opening it to sync it fails
@@ -1583,7 +1583,7 @@ mod tests {
         std::fs::remove_file(&env).unwrap();
         stored(&t, ENVELOPE, "b\n");
         std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if crate::store::euid() == 0 {
+        if euid() == 0 {
             return; // root opens a mode 000 file
         }
         assert_eq!(read_b(&t).0, no(&format!("cannot read message {ID}: {}", os_error(libc::EACCES))));
@@ -1628,7 +1628,7 @@ mod tests {
         std::fs::remove_file(&body).unwrap();
         std::fs::write(&body, "b\n").unwrap();
         std::fs::set_permissions(&body, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if crate::store::euid() == 0 {
+        if euid() == 0 {
             return; // root opens a mode 000 file
         }
         let why = format!("cannot read the body of message {ID}: {}", os_error(libc::EACCES));
@@ -1663,7 +1663,7 @@ mod tests {
 
     #[test]
     fn read_says_when_it_cannot_look_at_a_folder_of_the_store() {
-        if crate::store::euid() == 0 {
+        if euid() == 0 {
             return; // root looks into a mode 0600 folder
         }
         let t = Tmp::new("readlook");
