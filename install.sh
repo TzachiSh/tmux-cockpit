@@ -149,7 +149,7 @@ if [ "$check" -eq 1 ]; then
     v=$(tui_check); tui_rc=$?
     case $tui_rc in
         0) if hook_abi_ok; then row ok cockpit-tui "$v"
-           else row fail cockpit-tui "$v" "not on hook ABI $HOOK_ABI; make tui builds it"
+           else row fail cockpit-tui "$v" "$TUI_ABI_MSG"
            fi ;;
         1) row fail cockpit-tui 'not found' 'install.sh fetches or builds it' ;;
         *) row fail cockpit-tui "$v" "needs $TUI_MIN+; install.sh updates it" ;;

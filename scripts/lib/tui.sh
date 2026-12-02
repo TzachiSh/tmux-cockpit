@@ -34,6 +34,10 @@ HOOK_ABI=4
 hook_abi_ok() {
     [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
 }
+# The fix for a binary that refuses HOOK_ABI (#1949), which the load, hook_run's exit 3 and the
+# doctor give. tui-fetch keeps a binary that meets TUI_MIN, whatever ABI it answers, so only a
+# build from this tree replaces it.
+TUI_ABI_MSG="cockpit-tui is not on the plugin's hook ABI $HOOK_ABI: run make tui"
 
 # layout_every <value>: the seconds between agent-poll's timed layout saves (#1691 task 6) for
 # a @cockpit_layout_interval of <value>, in REPLY, or off. The value is minutes, 15 when unset,
@@ -56,12 +60,14 @@ layout_every() {
 # entry: never an exec, and the binary's stdout and stderr dropped, so nothing it prints reaches
 # Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's exit 2 as a block.
 # Any exit but 0 is shown once on the hook's client, with the fix: until it is made the verb
-# writes nothing. No tmux call otherwise.
+# writes nothing. Exit 3, another ABI or verb, gets TUI_ABI_MSG and any other TUI_STALE_MSG
+# (#1949). No tmux call otherwise.
 hook_run() {
-    local rc
+    local rc msg=$TUI_STALE_MSG
     "$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" >/dev/null 2>&1 && return 0
     rc=$?
-    dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 exited $rc; $TUI_STALE_MSG" >/dev/null 2>&1
+    [ "$rc" != 3 ] || msg=$TUI_ABI_MSG
+    dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 exited $rc; $msg" >/dev/null 2>&1
     return 0
 }
 
