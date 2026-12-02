@@ -290,11 +290,16 @@ fn fold_live(lines: &[String]) -> Log {
 }
 
 /// `<subs>/<sid>.log` and `<subs>/<sid>.live`, each cached on (mtime, len); a session id that
-/// is not plain names no file. A missing or malformed `.live` is no set.
+/// is not plain names no file. A missing or malformed `.live` is no set. A `subs` the store
+/// refuses ([`crate::store::present_dir`]: a link, another user's folder or one open to others)
+/// is read as no hook data, as a missing log is: the hook writes nothing there (#1921).
 fn log_of(subs: &Path, sid: Option<&str>) -> Log {
     let Some(sid) = sid.filter(|s| plain(s)) else {
         return Log::default();
     };
+    if !matches!(crate::store::present_dir(subs, crate::store::euid()), Ok(true)) {
+        return Log::default();
+    }
     let mut log = cached(&subs.join(format!("{sid}.log")), LOG_MAX, fold_log);
     log.live = cached(&subs.join(format!("{sid}.live")), LIVE_MAX, fold_live).live;
     log

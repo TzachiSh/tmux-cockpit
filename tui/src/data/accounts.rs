@@ -304,14 +304,20 @@ pub const GRACE: u64 = 60;
 const READ_MAX: u64 = 256;
 
 /// #1603: an account's kept reading as [`reading`] reads it: `None` with no file, and why for a
-/// file that cannot be read.
+/// file that cannot be read or a folder the store refuses.
 pub(crate) type Kept = Result<Option<String>, String>;
 
 /// #1603: the newest reading kept for `name` under `root`, the state folder's `tmux-cockpit/`,
-/// without its newline: `None` with no file, and why for a file that cannot be read.
+/// without its newline: `None` with no file, and why for a file that cannot be read. An
+/// `accounts/` folder that [`crate::store::present_dir`] refuses gives its refusal as the why, for
+/// every account: the hook writes nothing there (#1921).
 pub fn reading(root: &Path, name: &str) -> Kept {
     use std::io::Read;
-    let path = root.join(DIR).join(name);
+    let dir = root.join(DIR);
+    if !crate::store::present_dir(&dir, crate::store::euid())? {
+        return Ok(None);
+    }
+    let path = dir.join(name);
     let mut s = String::new();
     match std::fs::File::open(&path).and_then(|f| f.take(READ_MAX).read_to_string(&mut s)) {
         Ok(_) => Ok(Some(s.trim_end_matches('\n').to_string())),

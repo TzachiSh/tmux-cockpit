@@ -382,7 +382,9 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   one of those: the reader ignores it.
 - **A missing log is missing data.** `SessionEnd` also fires on `/clear` and on an interactive
   `/resume`, which deletes the log of the session left behind, so the reader treats a missing
-  log as "no hook data", never as "no subagents".
+  log as "no hook data", never as "no subagents". So is a log in a folder the store refuses, a
+  link, another user's or one open to others (`store::present_dir`, #1921): the hook writes
+  nothing there.
 - **Safe to run anywhere.** Only a plain id (`[A-Za-z0-9_-]`, 1 to 81 bytes, the longest agent
   id Claude Code 2.1.331 builds) is written; a malformed or missing id drops the event. The
   dir is made 0700, and one found that is a link, another user's or open to others gets no
