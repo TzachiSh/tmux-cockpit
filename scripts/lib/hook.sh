@@ -251,7 +251,11 @@ start_poller() {              # <scripts dir> [<config dir>]
             tmux set-option -g @cockpit_poll_err "config dirs share a poller key: $key" 2>/dev/null
             return 0
         fi
-        [ -n "$have" ] || tmux set-option -g "@cockpit_poll_dir_$key" "$dir" 2>/dev/null
+        # A dir that ends in ; keeps it through cockpit_key_arg: tmux reads an argument that ends
+        # in ; as the end of its command, and the dir's own poller then found another dir in its
+        # slot and refused it (#1908).
+        [ -n "$have" ] ||
+            tmux set-option -g "@cockpit_poll_dir_$key" "$(cockpit_key_arg "$dir")" 2>/dev/null
         cmd="export CLAUDE_CONFIG_DIR=$(shq "$dir") COCKPIT_POLL_KEY=$(shq "$key")"
         cmd="$cmd; exec $(shq "$1/agent-poll")"
     fi

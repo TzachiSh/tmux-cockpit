@@ -558,6 +558,42 @@ fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
     );
 }
 
+/// #1908: tmux reads an argument that ends in `;` as the end of its command, and the restore hands
+/// it a pane's name as the value of `set -p @cockpit_role`. The menu's Name this pane allows no `;`,
+/// but a user's own set-option can put one last, and that name comes back whole.
+#[test]
+fn a_pane_name_that_ends_in_a_semicolon_comes_back() {
+    let Some(mut r) = Rig::start("role-semi") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a = r.dir.join("a");
+    let a_s = a.display().to_string();
+    r.tmux(&["new-session", "-d", "-s", "n", "-c", &a_s, "sleep 300"]);
+    // this test's own tmux call writes the trailing `;` as `\;`, which tmux reads as `;`
+    r.tmux(&["set-option", "-p", "-t", "=n:0.0", "@cockpit_role", r"api\;"]);
+    let role = |r: &Rig| r.tmux(&["display-message", "-p", "-t", "=n:0.0", "#{@cockpit_role}"]);
+    assert_eq!(role(&r), "api;", "the server the save reads");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+
+    r.server.stop();
+    assert!(r.server.start(|c| {
+        c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stderr), text(&out.stdout));
+    assert_eq!(role(&r), "api;", "the restored pane's name");
+}
+
 /// #1796: a folder that can't be entered fails each kind of pane that would start in it, with
 /// that reason: a shell, an ssh pane, a conversation to resume, whose account and transcript are
 /// there, and the shell that stands in for a conversation that runs. Nothing is made for them.

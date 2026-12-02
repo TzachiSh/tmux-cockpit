@@ -1267,6 +1267,17 @@ case "$wt" in
     *)                              bad "an agent with no title shows its window name" \
             "buildwin" "$wt" ;;
 esac
+# #1908: a status-format[0] of the user's own that holds the stock overflow markers and ends in
+# a ;. tmux reads an argument that ends in ; as the end of its command, so the markers' rewrite
+# dropped that ;.
+tmux -L "$SOCK4" set -g 'status-format[0]' 'x#[list=left-marker]<#[list=right-marker]>y\;' \
+    >/dev/null 2>&1
+"$TMUX_REAL" -L "$SOCK4" unbind-key -q -n C-MouseDown3Pane >/dev/null 2>&1
+tmux -L "$SOCK4" source-file "$DIR/examples/tmux.conf" >/dev/null 2>&1
+sf4=$(tmux -L "$SOCK4" show-option -gqv 'status-format[0]')
+sf4r="#1908: a status-format[0] that ends in ; keeps it through the markers' rewrite"
+loaded_on "$SOCK4" "$sf4r" && is "$sf4r" "x|y;" "${sf4%%#*}|${sf4##*\}}"
+unset sf4 sf4r
 tmux -L "$SOCK4" kill-server >/dev/null 2>&1
 fi
 
@@ -1975,6 +1986,13 @@ printf '{"message":"Claude needs your permission to use Bash"}' \
     | "$DIR/scripts/agent-state" notify "$PANE"
 is "the ask text is stored beside the alert" \
    "Claude needs your permission to use Bash" \
+   "$(tmux show-option -pqv -t "$PANE" @panestate_msg)"
+# #1908: an ask whose text ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so the stored ask lost its ;.
+printf '{"message":"Claude needs your permission to run: make;"}' \
+    | "$DIR/scripts/agent-state" notify "$PANE"
+is "#1908: an ask text that ends in ; is stored whole" \
+   "Claude needs your permission to run: make;" \
    "$(tmux show-option -pqv -t "$PANE" @panestate_msg)"
 st running "$PANE"
 is "resuming work clears the stale ask" "" \
@@ -3464,6 +3482,27 @@ is "the newest ai-title becomes the pane's title" "Fix the parser" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_title)"
 is "the session id is stashed for prefix i" "11111111-2222-4333-8444-555555555555" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_session)"
+# #1908: a title that ends in ;. tmux reads an argument that ends in ; as the end of its command,
+# so @cockpit_title lost the ;, never read back the same, and each Stop wrote it again. A tmux on
+# PATH logs each write; the transcript's own title comes back after.
+RGT=$(mktmpd); : > "$RGT/sets"
+printf '{"type":"ai-title","aiTitle":"Fix the parser;"}\n' > "$RGT/tx.jsonl"
+printf '{"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s",%s}\n' \
+    11111111-2222-4333-8444-555555555555 "$RGT" "$RGDIR" \
+    '"hook_event_name":"Stop","stop_hook_active":false' > "$RGT/pay"
+cat > "$RGT/tmux" <<RGTEOF
+#!/bin/sh
+case "\$*" in *set-option*@cockpit_title*) echo T >> $(printf '%q' "$RGT/sets") ;; esac
+exec "$SHIM/tmux" "\$@"
+RGTEOF
+chmod +x "$RGT/tmux"
+RG_PRE="PATH=$(printf '%q' "$RGT"):\$PATH " rg_run "$RGT/pay"
+RG_PRE="PATH=$(printf '%q' "$RGT"):\$PATH " rg_run "$RGT/pay"
+rgt_t=$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_title)
+is "#1908: a title that ends in ; is kept whole, and two Stops write it once" \
+   "Fix the parser;|1" "$rgt_t|$(grep -c '^T$' "$RGT/sets")"
+rg_run "$RGPAY"
+unset RGT rgt_t
 # #315: the Stop's session id goes through agent-state session's checks (#308), shared in
 # lib/hook.sh: a UUID only, a new id drops the old transcript, and the ids come from the
 # payload's first 4 KB.
@@ -4264,6 +4303,15 @@ for h in "$HBD/al" "$HBD/al/"; do
     loaded_on "$HB" "$hbr" &&
         is "$hbr" "$HBD/alice|~/b|~" "$(hb_path alice)|$(hb_path b)|$(hb_path home)"
 done
+# #1908: a HOME whose name ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so @cockpit_home_re lost the ;: the bar put ~ on the sibling without it, and showed
+# HOME's own subfolder whole.
+mkdir -p "$HBD/s;/b" "$HBD/s/b"
+"$TMUX_REAL" -L "$HB" new-window -d -n semi -c "$HBD/s;/b" >/dev/null 2>&1
+"$TMUX_REAL" -L "$HB" new-window -d -n plain -c "$HBD/s/b" >/dev/null 2>&1
+reload_on "$HB" "HOME='$HBD/s;' '$DIR/cockpit.tmux'"
+hbr="#1908: a HOME that ends in ;: its subfolder shows ~, and the sibling without the ; does not"
+loaded_on "$HB" "$hbr" && is "$hbr" "~/b|$HBD/s/b" "$(hb_path semi)|$(hb_path plain)"
 unset -f hb_path
 "$TMUX_REAL" -L "$HB" kill-server >/dev/null 2>&1
 rm -rf "$HBD"
@@ -6201,6 +6249,13 @@ if need_tmux "cockpit.tmux through a relative link to the file"; then :; else
     "$TMUX_REAL" -L "$RLKS" run-shell "$RLK/a/b/bin/cockpit.tmux" >/dev/null 2>&1
     is "a relative link to cockpit.tmux: TMUX_COCKPIT_DIR names the real plugin folder" \
         "TMUX_COCKPIT_DIR=$(cd -P "$DIR" && pwd)" \
+        "$("$TMUX_REAL" -L "$RLKS" show-environment -g TMUX_COCKPIT_DIR 2>/dev/null)"
+    # #1908: a plugin folder whose name ends in ;. tmux reads an argument that ends in ; as the
+    # end of its command, so TMUX_COCKPIT_DIR lost the ; and named a folder that is not there.
+    mkdir -p "$RLK/plug;"; cp -R "$DIR/cockpit.tmux" "$DIR/scripts" "$RLK/plug;/"
+    "$TMUX_REAL" -L "$RLKS" run-shell "$(tq "$RLK/plug;/cockpit.tmux")" >/dev/null 2>&1
+    is "#1908: a plugin folder that ends in ;: TMUX_COCKPIT_DIR names it whole" \
+        "TMUX_COCKPIT_DIR=$(cd -P "$RLK/plug;" && pwd)" \
         "$("$TMUX_REAL" -L "$RLKS" show-environment -g TMUX_COCKPIT_DIR 2>/dev/null)"
     "$TMUX_REAL" -L "$RLKS" kill-server >/dev/null 2>&1
 fi
@@ -9207,6 +9262,15 @@ for dm_f in "${dm_names[@]}"; do
     is "tmux-rename's refusal draws the name [$dm_f] as written" "1" \
        "$(dm_drawn 1 "cockpit: could not rename window @999 to $dm_f")"
 done
+# #1908: a name that ends in ;. tmux reads an argument that ends in ; as the end of its command,
+# so dmsg's text lost the ; and the refusal named a name other than the one typed.
+"$TMUX_REAL" -L "cockpit-dm-$$-1" set -g @cockpit_rename_to 'semi\;' >/dev/null 2>&1
+dm_tmux 1 "$DIR/scripts/tmux-rename" window @999
+dm_f='cockpit: could not rename window @999 to semi;'
+dm_line 1 "$dm_f" >/dev/null
+dm_d=$("$TMUX_REAL" -L "cockpit-dmo-$$-1" capture-pane -p -t o | tail -1)
+is "#1908: tmux-rename's refusal draws a name that ends in ; whole" "$dm_f" \
+   "${dm_d%"${dm_d##*[! ]}"}"
 dm_down 1
 # 2. dmsg with -t: cockpit-board's "needs cockpit-tui", from a plugin copy in a folder
 # holding the name, cockpit-tui pointed at nothing.
@@ -23010,6 +23074,19 @@ is "an unknown poll state, an empty one and no pane at all are ignored" "running
 av_st poll off "$AVP"
 is "poll off clears the state and keeps the pending review" " pending" \
    "$(avo @panestate) $(avo @cockpit_review)"
+# #1908: the ask agent-poll hands over, "<name> needs you" cut at 120 bytes, ends in ; when the
+# name's 120th byte is one. tmux reads an argument that ends in ; as the end of its command, so
+# the ask lost the ;, never read back the same, and each poll wrote it again. The shim logs them.
+av_n="$(printf '%119s' '' | tr ' ' x);"
+: > "$AVLOG"
+for av_i in 1 2; do
+    env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC:$PATH" "$DIR/scripts/agent-state" poll \
+        needs-input "$AVP" "$av_n needs you" </dev/null >/dev/null 2>&1
+done
+av_w=$(grep -c '^set-option -p -t [^ ]* @panestate_msg ' "$AVLOG")
+is "#1908: poll keeps an ask cut to end in ; whole, and the same ask again writes nothing" \
+   "$av_n|1" "$(avo @panestate_msg)|$av_w"
+unset av_n av_i av_w
 av_tm kill-server >/dev/null 2>&1
 fi
 
@@ -31317,6 +31394,18 @@ env -u TMUX_PANE TMUX="$PDT" PATH="$PD/bin:$AVBIN:$PATH" COCKPIT_POLL_KEY=7 \
 is "...and a poller for it refuses the slot at its claim" "|config dirs share a poller key: 7" \
    "$(pd_opt @cockpit_poll_pid_7)|$(pd_opt @cockpit_poll_err)"
 rm -f "$PD/cks/cksum"
+# #1908: a dir whose name ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so @cockpit_poll_dir_<key> lost the ;, and the dir's own poller found another dir in
+# its slot and refused it: "config dirs share a poller key".
+PDC="$PD/cfg c;"; mkdir -p "$PDC"; cp "$AVF/working.json" "$PDC/agents.json"
+PDKC=$(pd_key "$PDC")
+PD3=$(pd_tm new-window -d -P -F '#{pane_id}' -c "$PD" 'exec -a claude bash')
+pd_tm set -gu @cockpit_poll_err
+pd_hook "$PD3" CLAUDE_CONFIG_DIR="$PDC"
+av_wait 'pd_live "@cockpit_poll_pid_$PDKC"'
+PDNOW="$(pd_opt "@cockpit_poll_dir_$PDKC")|$(pd_yn pd_live "@cockpit_poll_pid_$PDKC")"
+is "#1908: a dir that ends in ; is recorded whole beside its slot, and its poller holds the slot" \
+   "$PDC|yes|" "$PDNOW|$(pd_opt @cockpit_poll_err)"
 pd_tm kill-server
 pd_polls() { polls_on "$PDS" /proc/[0-9]*; }   # live agent-poll processes on this block's server
 av_wait '[ "$(pd_polls)" = 0 ]'
@@ -33206,6 +33295,11 @@ done
 wr_run tmux-open-path "$WRT"
 is "#1795: the click picker's -T names a declared folder that ends in ; as written" \
    " open path · semi; " "$(wr_rec title)"
+# #1908: tmux-branch --title on that pane. tmux reads an argument that ends in ; as the end of its
+# command, so @cockpit_branch_title lost the ; and prefix b's popup named another folder.
+wr_run tmux-branch --title "$WRT"
+is "#1908: the branch title keeps a declared folder's name that ends in ;" "semi;" \
+   "$(wr_bt "$WRT")"
 "$TMUX_REAL" -L "$WRS" kill-server >/dev/null 2>&1
 unset -f wr_run wr_rec wr_shown wr_ran wr_bt
 fi
