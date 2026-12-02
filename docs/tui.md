@@ -4688,6 +4688,9 @@ t:4    add at 5: index 4 held by "logs", a window of this save
 restore 4 of 8 panes, 3 already there or running, 1 fail
 ```
 
+- **A server with no session**, as `exit-empty off` keeps once its last session closed, has no
+  pane and runs nothing, so the plan is against none (#1893): every saved pane is one a restore
+  makes. tmux refuses `list-panes -a` there, with `no current target`.
 - **A session** matches by its name. Into a live server a restore only adds: a window that is
   there is not changed, and its panes are `already there`. A saved conversation that no pane
   of that window runs now is named, `no claude <id8> in it`: a pane's `@cockpit_session`
@@ -4902,8 +4905,9 @@ the board's `L` in the board's own popup.
   save waits for the plan being read, never for a lock the screen holds. It reads each save's
   plan once, and of the plans asked for while it was busy only the newest, so scrolling past a
   row reads none for it. Until a plan is read the preview says
-  `reading what a restore would do…`. With no tmux server running, the plan is against none,
-  so every pane is one the restore makes, as it would be after `tm` starts the server. A plan
+  `reading what a restore would do…`. With no tmux server running, or one with no session, the
+  plan is against none, so every pane is one the restore makes, as it would be after `tm`
+  starts the server. A plan
   the restore refuses shows its reason. When `last-restore.txt` was of this save, its report
   follows, under `–– last restore, <age> ago ––`; a report whose time cannot be read is a note
   in the header. Each line wraps to the preview's width, its continued parts indented, so a

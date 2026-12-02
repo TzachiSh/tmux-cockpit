@@ -5864,8 +5864,26 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
             *) bad "on a server with no session, tm's offer counts every save and names the one that server made" \
                    "Restore $tmy_save" "$out" ;;
         esac
+        # The plan there (#1893): with no session the server has no pane and runs nothing, so
+        # layout plan, and tm -r --dry-run, which runs it, plan against none, though list-panes -a
+        # refuses there ("no current target"). Every saved pane is one a restore makes.
+        tmy_plan="${tmy_save%-event.json}-manual.json"
+        printf '%s\n' '{"schema_version":4,"sessions":[{"name":"s","windows":[
+{"index":0,"name":"w","auto_name":true,"layout":"",
+"panes":[{"index":0,"cwd":"/","role":"","run":null}]}]}]}' \
+            > "$TMR/xstate/tmux-cockpit/layouts/$tmy_plan"
+        tmy_want='s:0.0  restore: shell in /
+restore 1 of 1 panes, 0 already there or running, 0 fail'
+        out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" XDG_STATE_HOME="$TMR/xstate" \
+            COCKPIT_TMUX="$TMUX_REAL -L $TMY" "$DIR/bin/cockpit-tui" layout plan "$tmy_plan" 2>&1)
+        is "on a server with no session, layout plan plans against none" "0|$tmy_want" "$?|$out"
+        out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
+            COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_TMUX="$TMUX_REAL -L $TMY" \
+            XDG_STATE_HOME="$TMR/xstate" TM_LOG="$TMR/log" \
+            "$DIR/scripts/tm" -r --dry-run "$tmy_plan" 2>&1)
+        is "and so does tm -r --dry-run" "0|$tmy_want" "$?|$out"
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
-        unset TMY tmy_save
+        unset TMY tmy_save tmy_plan tmy_want
     fi
     # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
