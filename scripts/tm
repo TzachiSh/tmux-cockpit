@@ -81,10 +81,12 @@ In the picker: ↵ switch · alt-↵ creates the typed name even when rows match
 USAGE
 }
 
-# tmux forbids '.' and ':' in session names, and reads a leading '-' as an option.
+# tmux forbids '.' and ':' in session names, and reads a leading '-' as an option. The board's
+# copy is clean_name in tui/src/data/sessions.rs: both drop each control, bidi, line and
+# paragraph separator character, by plain_name's rule here and pick::breaks_line's there (#1888).
 clean() {
   local n="${1//[.: ]/_}"
-  n=${n//[$'\001'-$'\037'$'\177']/}     # an Escape pressed at the prompt is a byte, not a cancel
+  n=$(plain_name "$n")     # an Escape pressed at the prompt is a byte, not a cancel
   while [ "${n#-}" != "$n" ]; do n="${n#-}"; done
   printf '%s' "$n"
 }
