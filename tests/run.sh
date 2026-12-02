@@ -20457,8 +20457,8 @@ HFA=$("$TMUX_REAL" -L "$HF" new-window -d -P -F '#{pane_id}' -t t: -c "$HFD" \
 "$TMUX_REAL" -L "$HF" set -p -t "$HFA" @panestate running >/dev/null 2>&1
 hf_open() {                   # <state folder> -> HFW, a board in its own window
     HFW=$("$TMUX_REAL" -L "$HF" new-window -d -P -F '#{pane_id}' -t t: -c "$HFD" \
-        "env -u COCKPIT_GLYPHS XDG_STATE_HOME=$(tq "$1") COCKPIT_LOG=$(tq "$HFD/tui.log") \
-$(tq "$COCKPIT_TUI_BIN") board")
+        "env -u COCKPIT_GLYPHS XDG_STATE_HOME=$(tq "$1") CLAUDE_CONFIG_DIR=$(tq "$HFD/cfg") \
+COCKPIT_LOG=$(tq "$HFD/tui.log") $(tq "$COCKPIT_TUI_BIN") board")
 }
 hf_cap() { "$TMUX_REAL" -L "$HF" capture-pane -p -J -t "$HFW"; }
 hf_want="✕ hooks: $HFD/wide/tmux-cockpit/subs is not a private folder:"
@@ -20480,6 +20480,27 @@ if until_cap "$HF" "$HFW" '*board · 1 agent*'; then
 else bad "a board on private hook folders draws its agent and no hooks note" "board · 1 agent" \
     "$(hf_cap)"
 fi
+# A hook log the board cannot read goes on the footer the same way (#1954): the claude pane's
+# session has its subagents/ dir where the board looks for one with no transcript (the cwd's
+# slug in the config dir), and its log in a private subs/ is at mode 000. The board read it as
+# no hook data and said nothing.
+hf_sid=hf1954
+"$TMUX_REAL" -L "$HF" set -p -t "$HFA" @cockpit_session "$hf_sid" >/dev/null 2>&1
+hf_cwd=$("$TMUX_REAL" -L "$HF" display -p -t "$HFA" '#{pane_current_path}')
+hf_slug=$(printf '%s' "$hf_cwd" | LC_ALL=C tr -c 'A-Za-z0-9-' '-')
+mkdir -p "$HFD/cfg/projects/$hf_slug/$hf_sid/subagents"
+(umask 077; mkdir -p "$HFD/unread/tmux-cockpit/subs")
+hf_log="$HFD/unread/tmux-cockpit/subs/$hf_sid.log"
+printf '5\tbail\tnested\n' > "$hf_log"; chmod 000 "$hf_log"
+hf_want="✕ hooks: cannot read $hf_log: Permission denied (os error 13)"
+hf_open "$HFD/unread"
+if until_cap "$HF" "$HFW" "*$hf_want*"; then
+    ok "a board whose session log it cannot read puts the path and the error on its footer"
+else bad "a board whose session log it cannot read puts the path and the error on its footer" \
+    "$hf_want" "$(hf_cap)"
+fi
+chmod 600 "$hf_log"
+unset hf_sid hf_cwd hf_slug hf_log
 "$TMUX_REAL" -L "$HF" kill-server >/dev/null 2>&1
 fi
 
