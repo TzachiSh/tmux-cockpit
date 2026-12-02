@@ -264,8 +264,8 @@ impl Origin {
 }
 
 /// tmux reads `new-window -c` as a format, where `#(cmd)` runs cmd: `##` is a literal `#`.
-/// A run of `#` before a `[` goes as it is, since tmux keeps `#[` and `##[` verbatim.
-/// `scripts/lib/fmt.sh`'s `fesc`.
+/// A run of `#` before a `[` goes as it is, since tmux keeps `#[` and `##[` verbatim. Then a
+/// trailing `;` goes as `\;` ([`semi_esc`], #1795). `scripts/lib/fmt.sh`'s `fesc`.
 pub fn fesc(s: &str) -> String {
     let (mut out, mut run) = (String::new(), 0usize);
     for c in s.chars() {
@@ -277,7 +277,19 @@ pub fn fesc(s: &str) -> String {
         out.push(c);
         run = 0;
     }
-    out + &"#".repeat(2 * run)
+    semi_esc(out + &"#".repeat(2 * run))
+}
+
+/// tmux reads an argument whose last character is `;` as the end of its command, so a folder or
+/// a name that ends in `;` would end it there; a `\` before that `;` keeps it (#1795). Nothing
+/// else changes. `scripts/lib/fmt.sh`'s `cockpit_key_arg`. `pub(crate)`: the layout restore
+/// writes a pane's name with it alone, as `set -p` reads no format in a value (#1908), and the
+/// hook's `session` writes a folder with it (#1624).
+pub(crate) fn semi_esc(mut s: String) -> String {
+    if s.ends_with(';') {
+        s.insert(s.len() - 1, '\\');
+    }
+    s
 }
 
 /// Why tmux could not enter a folder, as [`folder_fault`] tells it.
@@ -578,12 +590,27 @@ mod tests {
         ] {
             assert_eq!(fault(name), want, "{name:?}");
         }
-        // SAFETY: a plain syscall.
-        if unsafe { libc::geteuid() } == 0 {
+        if crate::store::euid() == 0 {
             return; // root enters every folder
         }
         for name in ["0000", "0666", "shut/good", "shutlink"] {
             assert_eq!(fault(name), Some(NoEntry), "{name}");
+        }
+    }
+
+    /// #1795: a `\` goes before a trailing `;`, and nothing else changes. tmux reads `x\\;` back
+    /// as `x\;`, its last `\` taken by the `;`.
+    #[test]
+    fn semi_esc_puts_a_backslash_before_a_trailing_semicolon_alone() {
+        for (s, want) in [
+            ("x;", r"x\;"),
+            (r"x\;", r"x\\;"),
+            (";", r"\;"),
+            ("a;b", "a;b"),
+            ("", ""),
+            ("x", "x"),
+        ] {
+            assert_eq!(super::semi_esc(s.to_string()), want, "{s:?}");
         }
     }
 }

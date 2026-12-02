@@ -2,7 +2,7 @@
 # Sourced, never run. The required cockpit-tui (#199): where it is, how old it
 # may be. Builtins only, like vnum.sh: install.sh's fail rows use it.
 
-TUI_MIN=0.8.2
+TUI_MIN=0.8.3
 # shellcheck disable=SC2034  # read by tui-fetch: the release it installs is the floor
 TUI_TAG=cockpit-tui-v$TUI_MIN
 # Absolute or the plugin's own: a bare name is relative to whatever cwd the
@@ -16,7 +16,8 @@ esac
 # shellcheck source=fmt.sh
 . "${BASH_SOURCE[0]%/*}/fmt.sh" || return 1
 
-# Prints the version it found. 1: missing or will not run; 2: below TUI_MIN.
+# Prints the version it found. 1: missing or will not run; 2: below TUI_MIN. The one answer to
+# whether the board is too old (#1899): a script asks it once, before its first verb.
 tui_check() {
     local v
     v=$("$COCKPIT_TUI_BIN" --version 2>/dev/null); v=${v##* }; v=${v#v}
@@ -27,22 +28,16 @@ tui_check() {
 
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and a run.sh row pins the two. A binary with no `hook`, or with another
-# number, refuses every hook verb the scripts move to it.
-HOOK_ABI=3
+# number, refuses every hook verb the scripts move to it. 4 since session and session-id (#1624).
+HOOK_ABI=4
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI.
 hook_abi_ok() {
     [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
 }
-
-# tui_usage_has <screen> <text>: 0 when the usage cockpit-tui prints for a bare <screen> holds
-# <text>, a verb or a flag an older binary lacks (the layout verbs tm and install.sh --check
-# call). Read whole, not piped to a match: the usage exits 2, which pipefail would make the
-# answer.
-tui_usage_has() {
-    local u
-    u=$("$COCKPIT_TUI_BIN" "$1" 2>&1 >/dev/null)
-    [[ $u == *"$2"* ]]
-}
+# The fix for a binary that meets TUI_MIN and refuses HOOK_ABI (#1949), which the load, hook_run's
+# exit 3 and the doctor give. Unpinned, tui-fetch keeps a binary that meets TUI_MIN, whatever ABI
+# it answers, so the fix is a build from this tree.
+TUI_ABI_MSG="cockpit-tui is not on the plugin's hook ABI $HOOK_ABI: run make tui"
 
 # layout_every <value>: the seconds between agent-poll's timed layout saves (#1691 task 6) for
 # a @cockpit_layout_interval of <value>, in REPLY, or off. The value is minutes, 15 when unset,
@@ -65,12 +60,15 @@ layout_every() {
 # entry: never an exec, and the binary's stdout and stderr dropped, so nothing it prints reaches
 # Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's exit 2 as a block.
 # Any exit but 0 is shown once on the hook's client, with the fix: until it is made the verb
-# writes nothing. No tmux call otherwise.
+# writes nothing. Exit 3, another ABI or verb, from a binary that meets TUI_MIN gets TUI_ABI_MSG.
+# Any other exit, or exit 3 from one below TUI_MIN (0.6.0 to 0.8.2 on ABI 4), which tui-fetch
+# replaces, gets TUI_STALE_MSG (#1949). No tmux call otherwise.
 hook_run() {
-    local rc
+    local rc msg=$TUI_STALE_MSG
     "$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" >/dev/null 2>&1 && return 0
     rc=$?
-    dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 exited $rc; $TUI_STALE_MSG" >/dev/null 2>&1
+    if [ "$rc" = 3 ] && tui_check >/dev/null; then msg=$TUI_ABI_MSG; fi
+    dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 exited $rc; $msg" >/dev/null 2>&1
     return 0
 }
 

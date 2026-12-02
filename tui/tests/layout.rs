@@ -380,8 +380,8 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     assert!(saved.status.success(), "{}", text(&saved.stderr));
 
     // a fresh server; `claude-stub`, the restore's COCKPIT_CLAUDE, says what it ran with, marks
-    // its pane with its session, its last word, as the SessionStart hook does (`hook.sh`
-    // `save_session`), which the restore waits for, then runs on as a process named claude, as
+    // its pane with its session, its last word, as the SessionStart hook does (`cockpit-tui hook
+    // session`), which the restore waits for, then runs on as a process named claude, as
     // the board's agent test reads a pane. It is found on the PATH of the restore: a new
     // session's panes get the environment of the client that makes it, as `tm` run from the
     // user's shell gives them its PATH
@@ -503,6 +503,95 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
         lines.ends_with("restored 3 of 4 panes, 0 already there or running, 1 failed\n"),
         "{lines}"
     );
+}
+
+/// #1795: tmux reads an argument that ends in `;` as the end of its command, and the restore hands
+/// it a session's name with `-s`, a window's with `-n` and a folder with `-c`. A session, a window
+/// and a folder named so come back whole: new-session, split-window and new-window each start
+/// their pane in that folder, and the names are the saved ones.
+#[test]
+fn a_session_window_and_folder_that_end_in_a_semicolon_come_back() {
+    let Some(mut r) = Rig::start("semi") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let x = r.dir.join("x;");
+    std::fs::create_dir_all(&x).unwrap();
+    let (a, x_s) = (r.dir.join("a"), x.display().to_string());
+    // this test's own tmux calls write each trailing `;` as `\;`, which tmux reads as `;`
+    let at = format!("{}\\;", r.dir.join("x").display());
+    r.tmux(&["new-session", "-d", "-s", r"s\;", "-n", r"w\;", "-c", &at, "sleep 300"]);
+    r.tmux(&["split-window", "-d", "-t", "=s;:0", "-c", &at, "sleep 300"]);
+    r.tmux(&["new-window", "-d", "-t", "=s;:1", "-c", &at, "sleep 300"]);
+    let panes = |r: &Rig| {
+        let f = "#{window_index}.#{pane_index} #{pane_current_path}";
+        r.tmux(&["list-panes", "-s", "-t", r"=s\;", "-F", f])
+    };
+    let want = format!("0.0 {x_s}\n0.1 {x_s}\n1.0 {x_s}");
+    assert_eq!(panes(&r), want, "the server the save reads");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+
+    r.server.stop();
+    assert!(r.server.start(|c| {
+        c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap();
+    let said = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}{said}", text(&out.stderr));
+    assert!(
+        said.ends_with("restored 4 of 4 panes, 0 already there or running, 0 failed\n"),
+        "{said}"
+    );
+    assert_eq!(panes(&r), want);
+    assert_eq!(
+        r.tmux(&["display-message", "-p", "-t", "=s;:0", "#{window_name} #{automatic-rename}"]),
+        "w; 0"
+    );
+}
+
+/// #1908: tmux reads an argument that ends in `;` as the end of its command, and the restore hands
+/// it a pane's name as the value of `set -p @cockpit_role`. The menu's Name this pane allows no `;`,
+/// but a user's own set-option can put one last, and that name comes back whole.
+#[test]
+fn a_pane_name_that_ends_in_a_semicolon_comes_back() {
+    let Some(mut r) = Rig::start("role-semi") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let a = r.dir.join("a");
+    let a_s = a.display().to_string();
+    r.tmux(&["new-session", "-d", "-s", "n", "-c", &a_s, "sleep 300"]);
+    // this test's own tmux call writes the trailing `;` as `\;`, which tmux reads as `;`
+    r.tmux(&["set-option", "-p", "-t", "=n:0.0", "@cockpit_role", r"api\;"]);
+    let role = |r: &Rig| r.tmux(&["display-message", "-p", "-t", "=n:0.0", "#{@cockpit_role}"]);
+    assert_eq!(role(&r), "api;", "the server the save reads");
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+
+    r.server.stop();
+    assert!(r.server.start(|c| {
+        c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}{}", text(&out.stderr), text(&out.stdout));
+    assert_eq!(role(&r), "api;", "the restored pane's name");
 }
 
 /// #1796: a folder that can't be entered fails each kind of pane that would start in it, with
@@ -778,6 +867,40 @@ fn a_claude_pane_started_with_a_flag_not_listed_fails_alone() {
     let saved = (&run["args"], &run["args_fault"], &run["left_out"]);
     assert_eq!(saved, (&Value::Null, &json!(why), &json!([])), "{v}");
     the_claude_pane_fails_alone(&mut r, why, "");
+}
+
+/// #1797: a `-` alone after a value of a flag that takes many words is one more value, as Claude
+/// Code may read it, so a deny rule after it is never lost. Between two values and as the last,
+/// the save keeps none of the pane's flags and has the reason. So does a second word after
+/// `--tools`, while one word with its names joined by commas is kept.
+#[test]
+fn a_dash_alone_among_a_flags_values_and_a_second_tools_word_fail_the_pane() {
+    let Some(r) = Rig::start("dash") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (s, c) = (r.dir.join("s").display().to_string(), r.dir.join("c").display().to_string());
+    let deny = json!("a value of --disallowedTools is no tool name or rule");
+    let later = json!("a later value of --add-dir: not an absolute path");
+    // the flags, then the args and the reason the save has
+    let rows: [(&[&str], Value, Value); 6] = [
+        (&["--disallowedTools", "Edit", "-", "Bash"], Value::Null, deny.clone()),
+        (&["--disallowedTools", "Edit", "-"], Value::Null, deny),
+        (&["--add-dir", s.as_str(), "-", c.as_str()], Value::Null, later.clone()),
+        (&["--add-dir", s.as_str(), "-"], Value::Null, later),
+        (&["--tools", "Edit", "Bash"], Value::Null, json!("--tools has more than one value")),
+        (&["--tools", "Edit,Bash"], json!(["--tools", "Edit,Bash"]), Value::Null),
+    ];
+    for (flags, _, _) in &rows {
+        r.pane(&["new-window", "-t", "alpha:"], "claude", "c", flags);
+    }
+    let out = r.layout(&["save"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&r.saves()[0]).unwrap()).unwrap();
+    for (i, (flags, args, fault)) in rows.iter().enumerate() {
+        let run = &v["sessions"][0]["windows"][i + 1]["panes"][0]["run"]["claude"];
+        assert_eq!((&run["args"], &run["args_fault"]), (args, fault), "{flags:?}: {v}");
+    }
 }
 
 /// On a real tmux a closed pane answers `display-message` with an empty line and exit 0, not an

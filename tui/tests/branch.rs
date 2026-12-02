@@ -631,3 +631,20 @@ fn a_failed_actions_message_outlasts_a_late_graph_and_the_mouse_until_a_key() {
     press(&mut u, KeyCode::Home, KeyModifiers::NONE);
     assert_eq!(u.pick.preview.as_deref(), Some("* abc init"), "a key brings the graph back");
 }
+
+/// #1795: fesc doubles each `#` first, then puts a `\` before a trailing `;`, so tmux reads the
+/// name back whole: through its parse, then as a format.
+#[test]
+fn fesc_escapes_a_trailing_semicolon_after_it_doubles_each_hash() {
+    for (s, want) in [
+        ("#;", r"##\;"),
+        ("x;", r"x\;"),
+        (";", r"\;"),
+        (r"x\;", r"x\\;"),
+        ("a;b", "a;b"),
+        ("#[;", r"#[\;"),
+        ("", ""),
+    ] {
+        assert_eq!(branch::fesc(s), want, "{s:?}");
+    }
+}

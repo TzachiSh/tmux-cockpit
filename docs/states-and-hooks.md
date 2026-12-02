@@ -114,15 +114,20 @@ in `@panestate_rl`, which the board draws on the tile (docs/tui.md, `allow`,
 #1600). The value is `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`: the
 minute it was read, then each window's used share in whole percent rounded up, from
 0 to 100, and its `resets_at`, all times in epoch seconds. A window the payload lacks is `-_-`.
-Claude Code sends `rate_limits` to subscribers only, after the session's first
-answer, and a payload without it unsets the option. The minute is part of the
-value, so figures that stay the same are written once a minute at most.
+Claude Code sends `rate_limits` only after the session's first answer, and only on some
+plans. The status line page says it "appears only for claude.ai Pro, Max, and Ultra
+subscribers, or behind a Claude apps gateway that sets a spend limit for you"
+(https://code.claude.com/docs/en/statusline, "Fields that may be absent"). The shim reads its
+`five_hour` and `seven_day` windows, not the gateway's `spend_limit`. A payload that carries a
+context figure and neither window unsets the option. The minute is part of the value, so
+figures that stay the same are written once a minute at most.
 
 A reading that moved is also kept for the pane's account (#1603), in
 `tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
 The account is the one the board names for the pane, from `@cockpit_cfg` and the config
 folders the accounts are (docs/configuration.md, "Accounts"). A pane on no account keeps
-nothing there.
+nothing there. Nor does any pane while `accounts/` is a link, another user's folder or one open
+to others (`store::own_leaf`, #1921).
 
 Claude Code runs one `statusLine`, so `install.sh --hooks` sets cockpit's (the
 `statusLine` key of `examples/claude-hooks.json`) only in a `settings.json` that has
@@ -377,13 +382,17 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   one of those: the reader ignores it.
 - **A missing log is missing data.** `SessionEnd` also fires on `/clear` and on an interactive
   `/resume`, which deletes the log of the session left behind, so the reader treats a missing
-  log as "no hook data", never as "no subagents".
+  log as "no hook data", never as "no subagents". So is a log in a folder the store refuses, a
+  link, another user's or one open to others (`store::present_dir`, #1921): the hook writes
+  nothing there.
 - **Safe to run anywhere.** Only a plain id (`[A-Za-z0-9_-]`, 1 to 81 bytes, the longest agent
   id Claude Code 2.1.331 builds) is written; a malformed or missing id drops the event. The
-  dir is 0700 and the log 0600 whatever the umask, a symlink in the way is never followed,
-  the payload is read for 2 s and 256 KB at most, and the hook always exits 0. A
-  `cockpit-tui` that cannot run the verb (missing, or older than the scripts) writes nothing,
-  and the hook says so once on the client.
+  dir is made 0700, and one found that is a link, another user's or open to others gets no
+  write (`store::own_leaf`, #1921), and the board puts the first such folder on its footer,
+  once per run (`hook::refused_dir`). The log is 0600 whatever the umask, a symlink in the
+  way is never followed, the payload is read for 2 s and 256 KB at most, and the hook always
+  exits 0. A `cockpit-tui` that cannot run the verb (missing, or older than the scripts)
+  writes nothing, and the hook says so once on the client.
 - **Install.** The six entries come with `install.sh --hooks`; an update needs it rerun
   (`sub-taskstop` and `sub-reconcile` came with #403), and `install.sh --check` warns
   (`subhooks`, "re-run install.sh --hooks") when any is missing. `--hooks` adds the
@@ -631,8 +640,10 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     writes, or takes back another message in `@cockpit_poll_err` that its writer sets again.
   - `scripts/lib/review-deliver.sh:181`, paste or queue: a cut reads false, so the review is
     queued, as its notice says, and lands when the agent stops.
-  - `cockpit.tmux:476`, the fullscreen key, and `:560-563`, the status bar clicks: a cut
-    takes the wrong branch of one press.
+  - `cockpit.tmux:517`, the fullscreen key, and `:690-693`, the status bar clicks: a cut
+    takes the wrong branch of one press. A cut in the fullscreen key's walk over the
+    session's windows (`:518` and `:522`) leaves some of their borders as they were for that
+    press.
   - `cockpit.tmux:116`, the sweep sequence: a cut in the bump's value writes an empty value
     or 0, or leaves the number as it was. That event's sweep still walks
     (`scripts/agent-state:143-145`), older sweeps skip, and the next event counts on from
@@ -678,7 +689,7 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     window. A fix would need a client in its test, and the cut is rare.
   - `cockpit.tmux:99`, `NO_COLOR` at load: a cut leaves the later slots in colour until the
     next load.
-  - `cockpit.tmux:344`, `:388`, `:420`, `:465`, `:476`, `:527-535` and `:571`, the keys, the
+  - `cockpit.tmux:355`, `:404`, `:497`, `:517`, `:570-578`, `:620` and `:701`, the keys, the
     prompts and the load hint: a cut loses one press or prompt, or shows the hint once more.
   - `tui/src/push.rs:124-129` and `:266-271`, a board's wake listing: a cut leaves that board
     on its 1 s tick, or a gone board listed until the next board starts.
@@ -686,19 +697,27 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     again without the client's theme, so that board draws dark.
   - `scripts/lib/pane.sh:18` and `tui/src/data.rs:905` read with `-q`, so a cut name reads
     as empty for that one call.
+- `prefix e` sets each window's border at the press. A window made, or moved into the
+  session, while full screen is on keeps its border until `prefix e` is pressed twice. A
+  window moved out of it keeps its border off, in a session that is not in full screen,
+  until `prefix e` is pressed twice there. cockpit's own `prefix M` does that: it moves the
+  current window to another session. Leaving full screen unsets every window's own
+  `pane-border-status`, so a value set by hand on one window goes back to the config's.
 
 ## Session identity
 
 `agent-state session` runs at `SessionStart` (`startup|resume|clear|fork`: each can start a
 new `session_id`; not `compact`, which keeps it), at `UserPromptSubmit` and at `CwdChanged`. It changes no
-state. It reads these fields of the hook payload and writes them with `set-option -p`, which does
+state. cockpit-tui's hook does the work (`hook session`, `tui/src/hook/session.rs`, #1624), which
+`agent-state` calls through `hook_run` with the pane in `TMUX_PANE`. It reads these fields of the
+hook payload and writes them with `set-option -p`, which does
 not expand formats:
 
 | option | from | saved when |
 |--------|------|------------|
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
-| `@cockpit_transcript` | `transcript_path` | it is an absolute path with no `..` and no `#`, and resolves (`realpath`, symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects` |
-| `@cockpit_dir` | `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
+| `@cockpit_transcript` | `transcript_path` | it is an absolute UTF-8 path with no `..` component, `#`, control character or backslash, and resolves (symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
+| `@cockpit_dir` | `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute UTF-8 path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
 | `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`: the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
@@ -707,25 +726,29 @@ writes the folder the session started in as `@cockpit_resume_dir`, when the hook
 one, so the new folder never sits beside the old id. A new `session_id` also runs
 `@cockpit_layout_bump`, the event bump the `window-linked` and `after-split-window` hooks run,
 so the new session is in a layout save a second later (docs/tui.md "Layout saves"); a prompt or
-a cd in the same session runs none. The bump is in `lib/hook.sh`'s `save_session`, the one place that decides an id is
-new, and is its last write. It comes after `@cockpit_resume_dir`, so the save keeps that folder
-even when the hook stalls past that second. `review-gate`'s save at `Stop` (below) runs the
-bump too. A missing or refused field leaves the option as it was. A session whose id was saved
+a cd in the same session runs none. The bump is in cockpit-tui's hook, the one place that
+decides an id is new, and is its last write. It comes after `@cockpit_resume_dir`, so the save keeps
+that folder even when the hook stalls past that second. `review-gate`'s save at `Stop` (below) runs
+the bump too. A missing or refused field leaves the option as it was. A session whose id was saved
 before `@cockpit_resume_dir` existed, or whose id `review-gate` saved first (its
-`save_session` drops the option and writes none), has no `@cockpit_resume_dir`: `o` then
+`hook session-id` drops the option and writes none), has no `@cockpit_resume_dir`: `o` then
 refuses it with a note. The reader
-(`data::transcript::file`) takes `@cockpit_transcript` if it still resolves under a
+(`data::transcript::file`) takes `@cockpit_transcript` if it still passes that test under a
 projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assistant_message`
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes
 `@cockpit_session` through `review-gate`, with the same UUID test and transcript drop
-(#315), and only when its read of the pane's options is whole (#707).
+(#315): it pipes the payload's first 4 KB to `hook session-id`, which reads the pane's
+options for itself and saves only when that read is whole (#707). An id with a control byte
+inside is refused there as on `session` (#1624).
 
-The read is capped at 4 KB: `UserPromptSubmit` carries the whole prompt, and bash reads a pipe
-a byte at a time. `review-gate` reads the `Stop` payload's whole line with `head`, for the
-`background_tasks` after the final message, and takes its ids from the first 4 KB of it
-(#315). Claude sends the ids
-first; one past the cap, or cut by it, is skipped and the old value stays. The hook checks
-the path against the projects tree of the `CLAUDE_CONFIG_DIR` claude runs with; the reader
+The ids come from the payload's first 4 KB, read across lines up to the newline after
+`session_id`, `transcript_path` and `cwd`: `UserPromptSubmit` carries the whole prompt.
+`review-gate` reads the `Stop` payload's whole line with `head`, for the `background_tasks`
+after the final message, and takes its ids from the first 4 KB of it (#315). Claude sends the
+ids first; one past the cap, or cut by it, is skipped and the old value stays. The hook checks
+the path against the projects tree of the `CLAUDE_CONFIG_DIR` claude runs with, else
+`~/.claude` under its HOME, by the reader's rule (#1623). With `CLAUDE_CONFIG_DIR` set the hook
+needs no HOME (#1624). The reader
 uses its own environment's (usually the tmux server's), then each account's (#1601,
 #1814). With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hook sees no
 `CLAUDE_CONFIG_DIR` and checks against `~/.claude/projects`, so it refuses a transcript under

@@ -49,15 +49,21 @@ case $tm_d in */*) tm_d=${tm_d%/*} ;; *) tm_d=. ;; esac
 # collapse.
 US=$'\037'
 
-# lib/ sits beside the real script, not the install symlink. Loaded when the picker opens.
-# `tm -l` never needs it, and a new session's folder loads it through lib/workdir.sh.
+# lib/ sits beside the real script, not the install symlink. Loaded when tm first needs the
+# board. `tm -l` never needs it, and a new session's folder loads it through lib/workdir.sh.
+# The board is checked once, here (#1899): lib/tui.sh's tui_check, its code kept in TUI_RC. 0
+# runs and meets TUI_MIN, 1 missing or will not run, 2 older than TUI_MIN.
+TUI_RC=''
 load_tui() {
+  [ -z "$TUI_RC" ] || return "$TUI_RC"
   local d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
   [ -L "$d" ] && d=$(n=0
       while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
           case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
   # shellcheck source=lib/tui.sh
-  . "$(cd -P "$(dirname "$d")" && pwd)/lib/tui.sh" 2>/dev/null && [ -x "$COCKPIT_TUI_BIN" ]
+  . "$(cd -P "$(dirname "$d")" && pwd)/lib/tui.sh" 2>/dev/null && tui_check >/dev/null
+  TUI_RC=$?
+  return "$TUI_RC"
 }
 
 usage() {
@@ -93,17 +99,16 @@ clean() {
 
 list() { tmux list-sessions -F '#{session_name}' 2>/dev/null; }
 
-# 0 when the binary knows `layout VERB`: its layout usage names it. cockpit-tui 0.8.0 knows only
-# save and list.
-layout_knows() {  # layout_knows VERB
-  tui_usage_has layout "cockpit-tui layout $1 "
-}
+# The one refusal of a stale board: before a verb the person asked for runs on one older than
+# TUI_MIN (#1899), and after a verb exits as tui_stale reads it.
+stale_exit() { refuse "$TUI_STALE_MSG"; exit 1; }
 
-# The layout verbs run the binary; without it, or with one that lacks the verb, they refuse.
-need_tui() {  # need_tui WHAT [LAYOUT_VERB]
-  load_tui || die "cockpit: $1 needs cockpit-tui · run make tui, or scripts/tui-fetch"
-  [ -z "${2:-}" ] || layout_knows "$2" ||
-    die "cockpit: $1 needs cockpit-tui's layout $2, which this one lacks · run make tui"
+# Every verb and picker the person asks for needs a board that runs and meets TUI_MIN (#1899):
+# one older is refused with the stale line, and none that runs with WHAT's line.
+need_tui() {  # need_tui WHAT
+  load_tui && return 0
+  [ "$TUI_RC" != 2 ] || stale_exit
+  die "cockpit: $1 needs cockpit-tui · run make tui, or scripts/tui-fetch"
 }
 
 # The one action line a picker or a restore wrote to FILE, into the caller's verb and arg; no
@@ -136,7 +141,7 @@ decided() { tmux set-option -g @cockpit_restore_decided 1; }
 PH=''
 restore() {  # restore NAME
   local name=$1 rc verb arg line
-  need_tui "tm -r" restore
+  need_tui "tm -r"
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the restore (own_tmpdir: $own_tmpdir_why)"
   trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"; [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null' EXIT
@@ -184,12 +189,12 @@ resurrect_warn() {
 
 # The saves picker (#1691 task 5): `cockpit-tui layouts`, told what of tmux-resurrect's the server
 # has, so it can warn. ↵ on a save writes `restore <save>`, which goes through restore(), as
-# `tm -r <save>` does, so a binary that cannot restore is refused first, as there. With no server
+# `tm -r <save>` does, so a board older than TUI_MIN is refused first, as there. With no server
 # there is nothing to warn of yet: restore() says so once its placeholder has started one.
 layouts() {
   local rc state='' glyphs
   [ -t 0 ] || die "cockpit: tm -r with no save opens the saves picker, which needs a terminal · tm -r latest, or a save from tm --saves"
-  need_tui "tm -r" restore
+  need_tui "tm -r"
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the saves picker (own_tmpdir: $own_tmpdir_why)"
   trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT
@@ -205,7 +210,7 @@ layouts() {
     [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
     exec "$COCKPIT_TUI_BIN" layouts ${state:+--resurrect "$state"} ) 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
-  if tui_stale "$rc" "$PICK_DIR/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi
+  ! tui_stale "$rc" "$PICK_DIR/err" || stale_exit
   # 1 cancelled: tm exits 1 too, so a caller tells a cancel from a restore (the board's L). It
   # exits 0 only once a restore has attached.
   case $rc in 0) ;; 1) exit 1 ;; *) die "cockpit: the saves picker exited $rc · see the lines above" ;; esac
@@ -263,15 +268,15 @@ accounts() {
 # With no session running, on no server or on one `exit-empty off` keeps up, every save counts,
 # and pinned passes over an exit save that lost panes, as a closing session leaves, to the full
 # one (#1691 task 6). A refused
-# pinned says why on stderr and offers nothing. A binary whose layout usage lacks --auto exit
-# has no such pinned, and gets no offer and no line: the offer is a passive path, as the
-# first-start line is, and the owner ruled on #1785 that an old cockpit-tui shows no line there;
-# tm -r names make tui when it is used. A declined offer is the decision too: DECIDED has go
-# mark the server it starts.
+# pinned says why on stderr and offers nothing. A board older than TUI_MIN gets no offer and no
+# line (#1899): the offer is a passive path, as the first-start line is, and the owner ruled on
+# #1785 that an old cockpit-tui shows no line there. The load's stale hint is shown to the
+# first client, and tm -r refuses with the stale line. A declined offer is the decision too:
+# DECIDED has go mark the server it starts.
 DECIDED=''
 offer() {
   local name age what yn
-  [ -t 0 ] && load_tui && tui_usage_has layout '--auto exit' || return 0
+  [ -t 0 ] && load_tui || return 0
   IFS=$'\t' read -r name _ age what < <("$COCKPIT_TUI_BIN" layout pinned) || return 0
   [ -n "$name" ] || return 0
   read -r -p "Restore $name ($age ago: $what) [Y/n] " yn || return 0
@@ -530,7 +535,7 @@ pick() {
       exec "$COCKPIT_TUI_BIN" "${a[@]}" ) 2>"$d/err"; rc=$?
     # The picker's own stderr still reaches the terminal, after it has left the screen.
     [ ! -s "$d/err" ] || cat "$d/err" >&2
-    if tui_stale "$rc" "$d/err"; then refuse "$TUI_STALE_MSG"; exit 1; fi
+    ! tui_stale "$rc" "$d/err" || stale_exit
     case $rc in 0) ;; 1) return 0 ;; *) die "cockpit: the sessions picker exited $rc · see the lines above" ;; esac
     act_line "$d/act" "the picker"
     case $verb in
@@ -558,8 +563,9 @@ pick() {
   done
 }
 
-# The picker needs a terminal and the binary; without either, list and ask.
-can_pick() { [ -t 0 ] && load_tui; }
+# The picker needs a terminal: without one, list and ask. At a terminal it needs the board, as
+# every verb does (#1899).
+can_pick() { [ -t 0 ] || return 1; need_tui "the sessions picker"; }
 
 case "${1:-}" in
   -h|--help) usage; exit 0 ;;
@@ -574,7 +580,7 @@ case "${1:-}" in
     if [ "${1:-}" = --dry-run ]; then
       shift
       [ $# -eq 1 ] && [ -n "$1" ] || die "cockpit: tm -r --dry-run takes one save: latest, or a name from tm --saves"
-      need_tui "tm -r --dry-run" plan
+      need_tui "tm -r --dry-run"
       exec "$COCKPIT_TUI_BIN" layout plan "$1"
     fi
     [ $# -gt 0 ] || { layouts; exit; }

@@ -16,9 +16,19 @@ An account is a `CLAUDE_CONFIG_DIR`, the way Claude Code keeps several logins ap
 names, and draws each login's email on the accounts picker, never logging it. It never reads,
 copies or logs a token, and never calls Anthropic's usage endpoint.
 
-The owner's setup, three personal accounts and one work account. The accounts are the config
-folders `~/.claude`, `~/.claude-2`, `~/.claude-3` and `~/.claude-work`, named `main`, `2`, `3`
-and `work` (#1814):
+Claude Code sends `rate_limits` only on some plans. The status line page, under "Fields that may
+be absent", says it "appears only for claude.ai Pro, Max, and Ultra subscribers, or behind a
+Claude apps gateway that sets a spend limit for you", and only after the first API response.
+Each window may be absent on its own. Team and seat-based Enterprise seats have "a per-seat
+allowance that resets on a rolling five-hour window and a weekly window"
+(https://code.claude.com/docs/en/costs, "Claude for Teams and Enterprise"), and no one has
+measured whether a Team seat's status line carries them. A usage-based Enterprise plan has "no
+per-seat usage limits" (https://support.claude.com/en/articles/11845131). A missing window is
+no reading, whatever the plan.
+
+The owner's setup, two personal accounts, one Team seat and one work account. The accounts are
+the config folders `~/.claude`, `~/.claude-2`, `~/.claude-3` and `~/.claude-work`, named `main`,
+`2`, `3` and `work` (#1814), and `2` is the Team seat:
 
 ```
 set -g @cockpit_pool "main 2 3"
@@ -110,7 +120,7 @@ email is drawn on screen, and nothing logs it.
 - **Switching a busy agent.** Restarting a running or asking pane loses the turn in flight,
   so no mode does it.
 - **Out of scope:** logging in for the owner, moving a conversation between the work account
-  and the personal ones, the list view, the status bar and `--json`.
+  and the pool accounts, the list view, the status bar and `--json`.
 
 ## The transcript gap PR 2 fixes
 

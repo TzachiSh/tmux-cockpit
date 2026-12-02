@@ -79,15 +79,20 @@ if [ -z "$(tmux show-option -gqv @cockpit_agents_glob)" ]; then
     tmux set-option -gq @cockpit_agents_glob "|$inner|"
 fi
 
-# The Claude Code hooks find agent-state through this, not a hardcoded path.
-tmux set-environment -g TMUX_COCKPIT_DIR "$DIR"
+# The Claude Code hooks find agent-state through this, not a hardcoded path. A folder that ends
+# in ; keeps it through cockpit_key_arg: tmux reads an argument that ends in ; as the end of its
+# command (#1908).
+tmux set-environment -g TMUX_COCKPIT_DIR "$(cockpit_key_arg "$DIR")"
 tmux set-environment -gu TMUX_PANESTATE_DIR 2>/dev/null
 
 # $HOME as a regex, held in an option so no character in it can break the format.
-# Trailing slashes off: statusbar.conf matches it whole or followed by a / (#296).
+# Trailing slashes off: statusbar.conf matches it whole or followed by a / (#296). A HOME that
+# ends in ; keeps it through cockpit_key_arg: tmux reads an argument that ends in ; as the end of
+# its command (#1908).
 home=${HOME:-/nonexistent}
 while [ "$home" != / ] && [ "${home%/}" != "$home" ]; do home=${home%/}; done
-tmux set-option -gq @cockpit_home_re "$(printf '%s' "$home" | sed 's/[][\\.*^$+?(){}|]/\\&/g')"
+home_re=$(printf '%s' "$home" | sed 's/[][\\.*^$+?(){}|]/\\&/g')
+tmux set-option -gq @cockpit_home_re "$(cockpit_key_arg "$home_re")"
 
 # --- status line and borders -----------------------------------------------------
 # The script's path, shell-quoted, for the formats and hooks to expand: a format's
@@ -134,13 +139,15 @@ tmux set-hook -g 'window-pane-changed[8]' "if -F '$ct' {} { $cs ; if -F '$ct' {}
     done
 } >/dev/null 2>&1 &
 # Stock overflow markers, rewritten: "< " and " >" on desktop; touch has ‹ › instead.
-# Skipped when status-format[0] is not stock's (yours, or already rewritten).
+# Skipped when status-format[0] is not stock's (yours, or already rewritten). A format of yours
+# that holds them and ends in ; keeps that ; through cockpit_key_arg: tmux reads an argument that
+# ends in ; as the end of its command (#1908).
 if [ "$(tmux show-option -gqv @cockpit_statusbar)" != off ]; then
     sf=$(tmux show-option -gv 'status-format[0]' 2>/dev/null)
     stock='#[list=left-marker]<#[list=right-marker]>'
     case "$sf" in *"$stock"*)
         mark='#[list=left-marker]#{?#{E:@cockpit_is_touch},,< }#[list=right-marker]#{?#{E:@cockpit_is_touch},, >}'
-        tmux set-option -g 'status-format[0]' "${sf/"$stock"/"$mark"}" ;;
+        tmux set-option -g 'status-format[0]' "$(cockpit_key_arg "${sf/"$stock"/"$mark"}")" ;;
     esac
 fi
 
@@ -425,10 +432,11 @@ tmux bind-key -T cockpit y run-shell -b "$Q_TM_POPUP --accounts"
 [ -z "$ak" ] || ckey start "$ak" switch-client -T cockpit '\;' send-keys -K y || ak=""
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
-# also answers the scripts' hook ABI, one `hook --abi` (#1620).
-tv=$(tui_check)
-case $? in
-    0) hook_abi_ok || lhint "tmux-cockpit: $TUI_STALE_MSG" ;;
+# also answers the scripts' hook ABI, one `hook --abi` (#1620). tui_rc keeps the answer for what
+# the load runs on the board on its own, the bumps below (#1899).
+tv=$(tui_check); tui_rc=$?
+case $tui_rc in
+    0) hook_abi_ok || lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
     1) lhint "tmux-cockpit: cockpit-tui is missing; run $DIR/install.sh" ;;
     2) lhint "tmux-cockpit: cockpit-tui $tv is older than $TUI_MIN; run $DIR/install.sh" ;;
 esac
@@ -485,23 +493,34 @@ EOF
 fi
 
 # The flag is the state, and unsetting inherits the config's value, so nothing is stashed.
+# The status line is the session's and a border is a window's, so each switch sets the border
+# of every window in the session, by id: run-shell -C expands #{W:} once and runs the result
+# as commands, with no shell. It goes first: run-shell waits a turn of the server, and the
+# status change after it marks the whole switch done. Going in says how to get out, since the
+# bar that would show it is gone. The text waits in an option, as the load hint does, so no
+# shell variable sits on the display-message line. #{@...} does not expand the value again,
+# so the key goes in as written, and a key of # draws as #.
 if [ -n "$fsk" ]; then
+    tmux set-option -g @cockpit_fs_hint \
+        "tmux-cockpit: full screen · prefix $fsk brings the status line back"
     {
         printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: fullscreen')" "$(shq "$fsk")"
         cat <<'EOF'
     if -F "#{@cockpit_fs}" {
+        run-shell -C "#{W:set -uw -t #{window_id} pane-border-status ;}"
         set -u @cockpit_fs
         set -u status
-        set -uw pane-border-status
     } {
+        run-shell -C "#{W:set -w -t #{window_id} pane-border-status off ;}"
         set @cockpit_fs 1
         set status off
-        set -w pane-border-status off
+        display-message "#{@cockpit_fs_hint}"
     }
 }
 EOF
     } | skey fullscreen "$fsk" || fsk=""
 fi
+[ -n "$fsk" ] || tmux set-option -gu @cockpit_fs_hint     # off or refused: nothing reads it
 
 # --- the menu and the taps ---------------------------------------------------------
 # One menu: prefix a (centred), ≡ on the border and a right-click on the bar (at
@@ -598,7 +617,7 @@ fi
 # while the server is still empty must not become the newest one. A load makes it at once when
 # `layout pinned` says there is no save from before the start, or when a client is on a session
 # already, as when the plugin is added to, or reloaded into, a running server. A binary that
-# cannot say (missing, stale, without the verb, or refused) leaves it to a later load: the
+# cannot say (missing, stale, or refused) leaves it to a later load: the
 # saves cannot run with it either, and once it is fixed, a load with no client on a session
 # offers the save again.
 if [ -n "$lh_none" ] || [ -n "$lh_clients" ]; then
@@ -609,9 +628,9 @@ fi
 # Two bumps, ls_bump's, alike but for their save's trigger. @cockpit_layout_bump_exit is for a
 # pane or window that went away: the [10] hooks on pane-exited, after-kill-pane and
 # window-unlinked run it with `run-shell -C`. @cockpit_layout_bump is for the rest: the
-# window-linked and after-split-window hooks run it, and so does lib/hook.sh's save_session
-# with a new session id (agent-state session, review-gate's Stop). A bump is no fork: it adds
-# one to @cockpit_layout_seq, which both share. The save waits 1 s in the server, and runs
+# window-linked and after-split-window hooks run it, and so does cockpit-tui's hook with a new
+# session id (agent-state session, review-gate's Stop; tui/src/hook/session.rs). A bump is no fork:
+# it adds one to @cockpit_layout_seq, which both share. The save waits 1 s in the server, and runs
 # `layout save --auto <trigger>` only when no later bump moved the seq since, so a burst makes
 # one save, of the layout it left, by the trigger of its last bump: a closing session's run of
 # exits saves as exit. So does a moved window: tmux links it into its new place first and
@@ -620,17 +639,17 @@ fi
 # option's value into a format as it is, unexpanded, so the levels are the ones the bump had
 # inline: the delayed run-shell's command is expanded as the bump runs, which puts in the seq it
 # set, and ## keeps the rest for after the second. -b, so no client's command waits on it. The
-# last run-shell alone expands @cockpit_tui_cmd, the binary's path shq'd, as one shell
-# word. A binary without --auto exit would print its usage and exit 2 in a client on every
-# exit, so then the load unsets both options, and the hooks' `run-shell -C ''` runs nothing. A
-# binary with --auto exit has --auto event too.
+# last run-shell alone expands @cockpit_tui_cmd, the binary's path shq'd, as one shell word. A
+# board that is missing or older than TUI_MIN gets no bumps (#1899): the load unsets both
+# options, and the hooks' `run-shell -C ''` runs nothing, where an old one would print its usage
+# and exit 2 in a client on every exit.
 ls_bump() {                   # <trigger> -> the bump whose save is `layout save --auto <trigger>`
     local i="if -F '##{==:##{@cockpit_layout_seq},#{@cockpit_layout_seq}}' \
 'run-shell -b \\\"exec ##{@cockpit_tui_cmd} layout save --auto $1\\\"'"
     printf '%s' "set-option -gF @cockpit_layout_seq \"#{e|+:#{@cockpit_layout_seq},1}\" ; \
 run-shell -b -d 1 -C \"$i\""
 }
-if tui_usage_has layout '--auto exit'; then
+if [ "$tui_rc" = 0 ]; then
     tmux set-option -g @cockpit_layout_bump "$(ls_bump event)"
     tmux set-option -g @cockpit_layout_bump_exit "$(ls_bump exit)"
 else

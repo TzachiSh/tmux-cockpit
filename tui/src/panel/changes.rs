@@ -20,9 +20,9 @@ use super::capture::{self, Ran};
 use super::redact::redact_clean;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
-use std::fs::{DirBuilder, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -281,9 +281,14 @@ fn is_key(key: &str) -> bool {
 /// The last-seen record for `key` under `store`; `None` for a missing,
 /// unreadable or malformed file, and for anything there that is no file: a
 /// FIFO, a device, a folder. Reads at most 200 bytes and never waits: a FIFO
-/// opened without O_NONBLOCK waits for a writer (#1003).
+/// opened without O_NONBLOCK waits for a writer (#1003). `store` is held to
+/// the rule [`mark_seen`] writes by ([`crate::store::present_dir`]): a link,
+/// another user's folder or one others can enter is read as nothing seen (#1934).
 pub fn read_seen(store: &Path, key: &str) -> Option<Seen> {
     if !is_key(key) {
+        return None;
+    }
+    if !matches!(crate::store::present_dir(store, crate::store::euid()), Ok(true)) {
         return None;
     }
     let mut opts = OpenOptions::new();
@@ -309,9 +314,8 @@ pub fn mark_seen(store: &Path, key: &str, head: &str, at: u64) -> std::io::Resul
     if !is_sha(head) {
         return Err(bad("head must be a full lowercase sha"));
     }
-    DirBuilder::new().recursive(true).mode(0o700).create(store)?;
-    // the mode above holds only for a folder made here; one found is tightened
-    std::fs::set_permissions(store, std::fs::Permissions::from_mode(0o700))?;
+    // a folder found is taken only when it is private, and never tightened (#1712)
+    crate::store::own_leaf(store, crate::store::euid()).map_err(std::io::Error::other)?;
     // Threads of one process share the pid, so the counter keeps their temp names apart.
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let seq = SEQ.fetch_add(1, Ordering::Relaxed);

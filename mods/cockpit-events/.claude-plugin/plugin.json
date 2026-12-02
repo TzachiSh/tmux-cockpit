@@ -1,5 +1,8 @@
 {
   "name": "cockpit-events",
   "version": "0.1.0",
-  "description": "Reports an interrupted or failed turn, and an ask left with Esc, to tmux-cockpit as an agent-event line, takes a cockpit wake from another session once 3 came since its person typed, or while it keeps no wake count, and gives Claude a send tool that messages and wakes another session"
+  "description": "Reports an interrupted or failed turn, and an ask left with Esc, to tmux-cockpit as an agent-event line, takes a cockpit wake from another session once 3 came since its person typed, or while it keeps no wake count, and gives Claude a send tool that messages and wakes another session",
+  "engines": {
+    "claude-code": ">=2.1.333"
+  }
 }

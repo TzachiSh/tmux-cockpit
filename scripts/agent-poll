@@ -46,9 +46,10 @@ SLOT=@cockpit_poll_pid${KEY:+_$KEY}
 MYDIR=${CLAUDE_CONFIG_DIR:-}
 idle=0                        # ticks in a row with no pane of this dir; a dir poller leaves at 3
 # The timed layout save (#1691 task 6) is the default poller's alone, as a dir poller comes and
-# goes, and runs only with a cockpit-tui whose layout usage has --auto timer, asked once here.
+# goes, and runs only with a cockpit-tui that meets TUI_MIN, lib/tui.sh's tui_check, asked once
+# here (#1899).
 timer=""
-[ -n "$KEY" ] || ! tui_usage_has layout '--auto timer' || timer=1
+[ -n "$KEY" ] || ! tui_check >/dev/null || timer=1
 US=$'\037'
 
 # One tmux read a tick, for all it needs. Sets every, the seconds to the next tick or "off"
@@ -354,7 +355,7 @@ EOT
         if [ "$row_job" != "$bid" ] || [ "$row_name" != "$bname" ] \
             || [ "$row_jstate" != "$st" ] || [ "$row_jsess" != "$bsid" ]; then
             # tmux takes an argument's trailing `;` for a separator; `\;` is a literal one.
-            arg=$bname; case "$arg" in *\;) arg="${arg%;}\;" ;; esac
+            arg=$(cockpit_key_arg "$bname")
             # The job's session, the board's way to its transcript (#448); none is unset.
             sess=(set-option -pu -t "$bpane" @cockpit_job_session)
             [ -z "$bsid" ] || sess=(set-option -p -t "$bpane" @cockpit_job_session "$bsid")

@@ -1,0 +1,44 @@
+# The rule for a transcript path, transcript::under (tui/src/data/transcript.rs), which the
+# hook's session runs too (#1624), and for the config dir, data::config_dir_for (tui/src/data.rs)
+# and scripts/lib/claudedir.sh. The board's cargo tests run these cases through both functions,
+# and tests/run.sh through the hook and claudedir.sh, so they keep one rule (#1623).
+#
+# Tab-separated. Lines that build the tree come first:
+#   file PATH, dir PATH, link PATH TARGET
+# Then the cases:
+#   ok PATH, refused PATH: whether the hook saves PATH as the pane's transcript
+#   cfg CLAUDE_CONFIG_DIR HOME DIR: each var unset, empty or a value; DIR is none for no dir
+# {root} is HOME/.claude/projects, {out} the folder that holds HOME, \xHH one byte, and
+# (empty) an empty path.
+file	{root}/-p/a.jsonl
+file	{out}/out.jsonl
+file	{root}/-q/#(touch {out}/F)/x.jsonl
+file	{root}/-p/h#ash.jsonl
+file	{root}/-p/t\x09ab.jsonl
+file	{root}/-p/d\x7fel.jsonl
+file	{root}/-p/b\x5cs.jsonl
+dir	{root}/-p/sub
+link	{root}/-p/in.jsonl	{root}/-p/a.jsonl
+link	{root}/-p/link.jsonl	{out}/out.jsonl
+link	{root}/-p/viaq.jsonl	{root}/-q/#(touch {out}/F)/x.jsonl
+ok	{root}/-p/a.jsonl
+ok	{root}/-p/in.jsonl
+refused	{out}/out.jsonl
+refused	{root}/-p/../-p/a.jsonl
+refused	{root}/-p/link.jsonl
+refused	{root}/-q/#(touch {out}/F)/x.jsonl
+refused	{root}/-p/viaq.jsonl
+refused	{root}/-p/h#ash.jsonl
+refused	{root}/-p/t\x09ab.jsonl
+refused	{root}/-p/d\x7fel.jsonl
+refused	{root}/-p/b\x5cs.jsonl
+refused	{root}/-p/sub
+refused	{root}/-p/gone.jsonl
+refused	-p/a.jsonl
+refused	(empty)
+cfg	unset	unset	none
+cfg	empty	empty	none
+cfg	unset	/h	/h/.claude
+cfg	/c	unset	/c
+cfg	empty	/h	/h/.claude
+cfg	/c	/h	/c

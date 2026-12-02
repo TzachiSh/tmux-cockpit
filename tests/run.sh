@@ -1267,6 +1267,17 @@ case "$wt" in
     *)                              bad "an agent with no title shows its window name" \
             "buildwin" "$wt" ;;
 esac
+# #1908: a status-format[0] of the user's own that holds the stock overflow markers and ends in
+# a ;. tmux reads an argument that ends in ; as the end of its command, so the markers' rewrite
+# dropped that ;.
+tmux -L "$SOCK4" set -g 'status-format[0]' 'x#[list=left-marker]<#[list=right-marker]>y\;' \
+    >/dev/null 2>&1
+"$TMUX_REAL" -L "$SOCK4" unbind-key -q -n C-MouseDown3Pane >/dev/null 2>&1
+tmux -L "$SOCK4" source-file "$DIR/examples/tmux.conf" >/dev/null 2>&1
+sf4=$(tmux -L "$SOCK4" show-option -gqv 'status-format[0]')
+sf4r="#1908: a status-format[0] that ends in ; keeps it through the markers' rewrite"
+loaded_on "$SOCK4" "$sf4r" && is "$sf4r" "x|y;" "${sf4%%#*}|${sf4##*\}}"
+unset sf4 sf4r
 tmux -L "$SOCK4" kill-server >/dev/null 2>&1
 fi
 
@@ -1975,6 +1986,13 @@ printf '{"message":"Claude needs your permission to use Bash"}' \
     | "$DIR/scripts/agent-state" notify "$PANE"
 is "the ask text is stored beside the alert" \
    "Claude needs your permission to use Bash" \
+   "$(tmux show-option -pqv -t "$PANE" @panestate_msg)"
+# #1908: an ask whose text ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so the stored ask lost its ;.
+printf '{"message":"Claude needs your permission to run: make;"}' \
+    | "$DIR/scripts/agent-state" notify "$PANE"
+is "#1908: an ask text that ends in ; is stored whole" \
+   "Claude needs your permission to run: make;" \
    "$(tmux show-option -pqv -t "$PANE" @panestate_msg)"
 st running "$PANE"
 is "resuming work clears the stale ask" "" \
@@ -3464,9 +3482,30 @@ is "the newest ai-title becomes the pane's title" "Fix the parser" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_title)"
 is "the session id is stashed for prefix i" "11111111-2222-4333-8444-555555555555" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_session)"
-# #315: the Stop's session id goes through agent-state session's checks (#308), shared in
-# lib/hook.sh: a UUID only, a new id drops the old transcript, and the ids come from the
-# payload's first 4 KB.
+# #1908: a title that ends in ;. tmux reads an argument that ends in ; as the end of its command,
+# so @cockpit_title lost the ;, never read back the same, and each Stop wrote it again. A tmux on
+# PATH logs each write; the transcript's own title comes back after.
+RGT=$(mktmpd); : > "$RGT/sets"
+printf '{"type":"ai-title","aiTitle":"Fix the parser;"}\n' > "$RGT/tx.jsonl"
+printf '{"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s",%s}\n' \
+    11111111-2222-4333-8444-555555555555 "$RGT" "$RGDIR" \
+    '"hook_event_name":"Stop","stop_hook_active":false' > "$RGT/pay"
+cat > "$RGT/tmux" <<RGTEOF
+#!/bin/sh
+case "\$*" in *set-option*@cockpit_title*) echo T >> $(printf '%q' "$RGT/sets") ;; esac
+exec "$SHIM/tmux" "\$@"
+RGTEOF
+chmod +x "$RGT/tmux"
+RG_PRE="PATH=$(printf '%q' "$RGT"):\$PATH " rg_run "$RGT/pay"
+RG_PRE="PATH=$(printf '%q' "$RGT"):\$PATH " rg_run "$RGT/pay"
+rgt_t=$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_title)
+is "#1908: a title that ends in ; is kept whole, and two Stops write it once" \
+   "Fix the parser;|1" "$rgt_t|$(grep -c '^T$' "$RGT/sets")"
+rg_run "$RGPAY"
+unset RGT rgt_t
+# #315: the Stop's session id goes through agent-state session's checks (#308), now cockpit-tui's
+# hook session-id (#1624): a UUID only, a new id drops the old transcript, and the ids come from
+# the payload's first 4 KB.
 RGIU1=11111111-2222-4333-8444-555555555555 RGIU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 RGIF=$(mktmpf); RGIPAD=$(printf '%10240s' '' | tr ' ' x)
 RGILOOP="$RGSTATE/tmux-cockpit/review/loop-$(gate_key "$RG" "$RGAP")"
@@ -3503,8 +3542,8 @@ is "a Stop with a 10 KB final message still saves the session id and flags ◆" 
 is "and still counts the rewake" "1" "$(cat "$RGILOOP" 2>/dev/null)"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 # A #707 cut empties every expansion after it, the \037s kept. This tmux keeps the first
-# RG_CUT fields of the hook's one display-message read: a read not whole saves no session,
-# so it drops no transcript either.
+# RG_CUT fields of hook session-id's display-message read, whose fourth and last is its
+# whole-read test (#1624): a read not whole saves no session, so it drops no transcript either.
 RGIKD=$(mktmpd)
 cat > "$RGIKD/tmux" <<RGIKEOF
 #!/bin/sh
@@ -3514,7 +3553,7 @@ case "\$*" in *display-message*cockpit_session*) ;; *) exec "$SHIM/tmux" "\$@" ;
         { for (i = k + 1; i <= NF; i++) \$i = ""; print }'
 RGIKEOF
 chmod +x "$RGIKD/tmux"
-for rgi_k in 1 2 3 4; do
+for rgi_k in 1 2 3; do
     rgi_set "$RGIU1" T1; rgi_pay "$RGIU2"
     RG_PRE="PATH=$(printf '%q' "$RGIKD"):\$PATH RG_CUT=$rgi_k " rg_run "$RGIF"
     is "a Stop whose read is cut after field $rgi_k saves no session, keeps the transcript" \
@@ -3674,12 +3713,14 @@ is "#1407: the message names the pane by its label, not its id" "1|0" \
 RG_PRE="PATH=$(printf '%q' "$RGE"):$(printf '%q' "$RGMK"):\$PATH " rg_run "$RGPAY"
 is "the same reason on the next Stop gives no second message" "1" "$(rge_n M)"
 is "and writes the option no second time" "1" "$(rge_n S)"
-# A #707 cut after field 1 empties the reason read back: no whole read, no write (#1312).
+# A #707 cut after field 1 empties the reason read back: no whole read, no write (#1312). The
+# stub finds review-gate's own read by @cockpit_review_err, which hook session-id's read lacks
+# (#1624).
 mkdir "$RGE/cut"
 cat > "$RGE/cut/tmux" <<RGEEOF
 #!/bin/sh
 t=$(printf '%q' "$RGE/tmux")
-case "\$*" in *display-message*cockpit_session*) ;; *) exec "\$t" "\$@" ;; esac
+case "\$*" in *display-message*cockpit_review_err*) ;; *) exec "\$t" "\$@" ;; esac
 "\$t" "\$@" | awk 'BEGIN { FS = OFS = "\037" } { for (i = 2; i <= NF; i++) \$i = ""; print }'
 RGEEOF
 chmod +x "$RGE/cut/tmux"
@@ -4264,6 +4305,15 @@ for h in "$HBD/al" "$HBD/al/"; do
     loaded_on "$HB" "$hbr" &&
         is "$hbr" "$HBD/alice|~/b|~" "$(hb_path alice)|$(hb_path b)|$(hb_path home)"
 done
+# #1908: a HOME whose name ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so @cockpit_home_re lost the ;: the bar put ~ on the sibling without it, and showed
+# HOME's own subfolder whole.
+mkdir -p "$HBD/s;/b" "$HBD/s/b"
+"$TMUX_REAL" -L "$HB" new-window -d -n semi -c "$HBD/s;/b" >/dev/null 2>&1
+"$TMUX_REAL" -L "$HB" new-window -d -n plain -c "$HBD/s/b" >/dev/null 2>&1
+reload_on "$HB" "HOME='$HBD/s;' '$DIR/cockpit.tmux'"
+hbr="#1908: a HOME that ends in ;: its subfolder shows ~, and the sibling without the ; does not"
+loaded_on "$HB" "$hbr" && is "$hbr" "~/b|$HBD/s/b" "$(hb_path semi)|$(hb_path plain)"
 unset -f hb_path
 "$TMUX_REAL" -L "$HB" kill-server >/dev/null 2>&1
 rm -rf "$HBD"
@@ -4322,6 +4372,22 @@ if command -v timeout >/dev/null 2>&1; then
 else
     skip_ "a relative @cockpit_dir returns (no timeout)"
 fi
+# #1908: a branch that ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so @cockpit_branch lost the ;, never read back the same, and each --set wrote it
+# again. A tmux on PATH logs the second --set's writes.
+"$TMUX_REAL" -L "$WS" set-option -pu -t "$WSR" @cockpit_dir >/dev/null 2>&1
+printf 'ref: refs/heads/fix;\n' > "$WSD/repo/.git/HEAD"
+wset "$WSR"
+mkdir -p "$WSD/bin"; : > "$WSD/semi.sets"
+cat > "$WSD/bin/tmux" <<WSEOF
+#!/bin/sh
+case "\$*" in *set-option*@cockpit_branch*) echo S >> $(tq "$WSD/semi.sets") ;; esac
+exec "$SHIM/tmux" "\$@"
+WSEOF
+chmod +x "$WSD/bin/tmux"
+PATH="$WSD/bin:$PATH" wset "$WSR"
+is "#1908: a branch that ends in ; is stored whole, and a second --set writes nothing" \
+   "fix;|0" "$(wsb "$WSR")|$(grep -c '^S$' "$WSD/semi.sets")"
 "$TMUX_REAL" -L "$WS" kill-server >/dev/null 2>&1
 fi
 
@@ -4638,6 +4704,16 @@ mkdir "$TCD/own"
     </dev/null >/dev/null 2>&1 )
 is "with no TM_PANE and no pane of its own, the new session starts in tm's folder (#1885)" \
    "$TCD/own" "$("$TMUX_REAL" -L "$TC" display-message -p -t made: '#{session_path}' 2>/dev/null)"
+# #1795: a name and a folder that end in ;. tmux reads an argument that ends in ; as the end of
+# its command, so tm's -s cut new-session there and no session was made.
+mkdir "$TCD/semi;"
+( cd "$TCD/semi;" &&
+    env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" "$DIR/scripts/tm" 'semi;' \
+    </dev/null >/dev/null 2>&1 )
+is "#1795: tm makes the session semi; and starts it in the folder semi;" "semi;|$TCD/semi;" \
+   "$("$TMUX_REAL" -L "$TC" list-sessions -F '#{session_name}|#{session_path}' 2>/dev/null |
+      grep -F 'semi;|')"
+"$TMUX_REAL" -L "$TC" kill-session -t '=semi\;' >/dev/null 2>&1
 # On tmux master the popup is the session's active pane, so the session's active
 # pane is no longer the one prefix+s was pressed in (#494): the key passes it as
 # TM_PANE. Here a pane in a, with b's window active, stands in for that.
@@ -4761,11 +4837,11 @@ TCR="cockpit-tmroot-$$"; TCRR="cockpit-tmrootr-$$"; SOCKS="$SOCKS $TCR $TCRR"
 is "tm <name> starts the tmux server from /, and a later window starts in its -c folder (#1796)" \
    "/|$tcg" "$(tc_root "$TCR" rootgo)"
 # A cockpit-tui whose restore makes a session, which keeps the server up once tm has removed its
-# placeholder.
+# placeholder. It answers --version as a current one does: tm checks that first (#1899).
 cat > "$TCD/ct" <<'STUB'
 #!/bin/sh
 case "$*" in
-  layout) echo 'usage: cockpit-tui layout restore <save>|latest' >&2; exit 2 ;;
+  --version) echo 'cockpit-tui 9.9.9' ;;
   'layout restore latest')
     id=$(tmux new-session -d -P -F '#{session_id}' -s rootkept 'exec sleep 300') &&
       printf 'switch %s\n' "$id" > "$COCKPIT_ACTION" ;;
@@ -5424,9 +5500,8 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # A stub tmux logs what tm asks of it: no server until TM_SERVER is set, then alpha, and an
 # attached client when TM_ATTACHED is set. A new session logs whether CLAUDECODE reached the
 # server it starts, and prints $9 for go's -P. show-options -g answers TM_OPTS once a server is
-# up: TM_SERVER, or a new session logged. A stub cockpit-tui answers the bare `layout` probe
-# with its usage (CT_OLD: 0.8.0's, save and list alone; CT_NOEXIT: a build with the restore but
-# without --auto exit), logs its other words and whether
+# up: TM_SERVER, or a new session logged. A stub cockpit-tui answers --version with TUI_MIN,
+# or with CT_VER, and counts those calls in <log>.v (#1899). It logs its other words and whether
 # COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. The
 # stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
 # TM_MENU is the menu's key: bound with its note, and recorded.
@@ -5452,17 +5527,13 @@ case "$1" in
 esac
 exit 0
 STUB
-cat > "$TMR/ct" <<'STUB'
-#!/usr/bin/env bash
-if [ "$*" = layout ]; then
-  if [ -n "${CT_OLD:-}" ]; then
-    printf 'usage: cockpit-tui layout save\n       cockpit-tui layout list\n' >&2
-  else
-    [ -n "${CT_NOEXIT:-}" ] && auto='--auto event|--auto timer' || auto='--auto event|--auto timer|--auto exit'
-    printf 'usage: cockpit-tui layout save [%s]\n       cockpit-tui layout list\n' "$auto" >&2
-    printf '       cockpit-tui layout plan <save>|latest\n       cockpit-tui layout restore <save>|latest\n' >&2
-  fi
-  exit 2
+{ printf '#!/usr/bin/env bash\nfloor=%s\n' \
+      "$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")"
+  cat <<'STUB'
+if [ "$*" = --version ]; then
+  printf 'v\n' >> "$TM_LOG.v"
+  printf 'cockpit-tui %s\n' "${CT_VER:-$floor}"
+  exit 0
 fi
 printf 'TUI %s action=%s\n' "$*" "${COCKPIT_ACTION:+set}" >> "$TM_LOG"
 if [ "$1" = layouts ]; then
@@ -5499,6 +5570,7 @@ case "$1 $2" in
 esac
 exit 0
 STUB
+} > "$TMR/ct"
 chmod +x "$TMR/tmux" "$TMR/ct"
 tmr() {  # tmr ARGS... -- tm with both stubs, no client, a fresh log; stdout and stderr together
     : > "$TMR/log"
@@ -5531,15 +5603,16 @@ tmr --save >/dev/null
 is "tm --save is the binary's save" "TUI layout save action=" "$(cat "$TMR/log")"
 tmr -r --dry-run latest >/dev/null
 is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action=" "$(cat "$TMR/log")"
-# cockpit-tui 0.8.0 has no layout plan or restore: its usage would be all tm printed.
-out=$(CT_OLD=1 tmr -r latest); rc=$?
-is "a cockpit-tui without layout restore: tm -r says so and runs nothing" \
-   "1|cockpit: tm -r needs cockpit-tui's layout restore, which this one lacks · run make tui|" \
-   "$rc|$out|$(cat "$TMR/log")"
-out=$(CT_OLD=1 tmr -r --dry-run latest); rc=$?
-is "and tm -r --dry-run without layout plan" \
-   "1|cockpit: tm -r --dry-run needs cockpit-tui's layout plan, which this one lacks · run make tui|" \
-   "$rc|$out|$(cat "$TMR/log")"
+# A board older than TUI_MIN runs no verb, whatever verbs it has (#1899): tm checks it once,
+# and refuses with lib/tui.sh's stale line.
+tm_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+for tm_args in '-r latest' '-r --dry-run latest' --save --saves; do
+    read -ra tm_a <<<"$tm_args"
+    out=$(CT_VER=0.8.1 tmr "${tm_a[@]}"); rc=$?
+    is "a cockpit-tui below TUI_MIN: tm $tm_args refuses with the stale line and runs no verb" \
+       "1|✕ $tm_stale|" "$rc|$out|$(cat "$TMR/log")"
+done
+unset tm_args tm_a
 
 # With no server: a placeholder starts one, without CLAUDECODE, as every pane the restore makes
 # takes the server's environment, and goes before the attach. The client shows the counts line,
@@ -5730,18 +5803,29 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
         *'No tmux sessions running.'*) ok "with no save there is no offer" ;;
         *) bad "with no save there is no offer" "the name prompt" "$out" ;;
     esac
-    # A binary whose layout usage lacks --auto exit has no `layout pinned` that answers with no
-    # server and passes over an exit save that lost panes (#1691 task 6). The offer is a passive
-    # path, as the first-start line is: the owner ruled on #1785 that an old cockpit-tui shows no
-    # line there, and tm -r names make tui when it is used. So tm says what it says with no save
-    # at all, and runs no layout verb.
+    # A board older than TUI_MIN gets no offer and no line (#1899). The offer is a passive path,
+    # as the first-start line is: the owner ruled on #1785 that an old cockpit-tui shows no line
+    # there, and tm -r refuses with the stale line when it is used. So tm says what it says with
+    # no save at all, and runs no layout verb.
     tmo_none=$(CT_NOSAVES=1 tmo '\n' | tr -d '\r')
-    for tmo_old in CT_OLD CT_NOEXIT; do
-        out=$(export "$tmo_old=1"; tmo '\n' | tr -d '\r')
-        is "a cockpit-tui without --auto exit ($tmo_old): no offer, no line, no layout verb run" \
-           "$tmo_none|" "$out|$(grep '^TUI layout' "$TMR/log")"
-    done
-    unset tmo_old tmo_none
+    out=$(CT_VER=0.8.1 tmo '\n' | tr -d '\r')
+    is "a cockpit-tui below TUI_MIN: no offer, no line, no layout verb run" \
+       "$tmo_none|" "$out|$(grep '^TUI layout' "$TMR/log")"
+    unset tmo_none
+    # The sessions picker is refused too, before it opens (#1899).
+    out=$(TM_SERVER=1 CT_VER=0.8.1 tmo '' | tr -d '\r')
+    is "a cockpit-tui below TUI_MIN: plain tm refuses the sessions picker with the stale line" \
+       "✕ $tm_stale|" "$out|$(cat "$TMR/log")"
+    # A board that does not run is refused too, with the line that names the fix: an executable
+    # whose --version prints nothing, as a build for another machine (#1899).
+    printf '#!/bin/sh\nexit 126\n' > "$TMR/norun"; chmod +x "$TMR/norun"
+    : > "$TMR/log"
+    out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" TM_SERVER=1 \
+        COCKPIT_TUI_BIN="$TMR/norun" TM_LOG="$TMR/log" SHELL=/bin/sh \
+        script -qec "$DIR/scripts/tm" /dev/null </dev/null 2>&1 | tr -d '\r')
+    is "a cockpit-tui that does not run: plain tm refuses the sessions picker, naming make tui" \
+       "cockpit: the sessions picker needs cockpit-tui · run make tui, or scripts/tui-fetch|" \
+       "$out|$(cat "$TMR/log")"
     # The real binary's offer, with no server running (#1691 task 6): every save is then from
     # before the start, and the newest, an exit save with fewer panes than the save before it,
     # as a closing session leaves, is passed over to that full save.
@@ -5786,7 +5870,7 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
     # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
     tmrt() {  # tmrt -- bare tm -r at a terminal, nothing typed; stdout and stderr together
-        : > "$TMR/log"
+        : > "$TMR/log"; : > "$TMR/log.v"
         env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" COCKPIT_TUI_BIN="$TMR/ct" \
             TM_LOG="$TMR/log" CLAUDECODE=1 SHELL=/bin/sh script -qec "$DIR/scripts/tm -r" /dev/null \
             </dev/null 2>&1
@@ -5800,6 +5884,9 @@ SET set-option -g @cockpit_restore_decided 1
 SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
 ATTACH attach-session -d -t \$7 ; display-message -d 0 #{@cockpit_attach_line} ; set-option -gu @cockpit_attach_line" \
        "$rc|$(cat "$TMR/log")"
+    # One check of the board (#1899): the picker and the restore it hands the save to share it.
+    is "and tm asked the board's version once, for the picker and the restore" "1" \
+       "$(grep -c . "$TMR/log.v")"
     tmrt >/dev/null
     is "with no server the picker is told nothing, and the restore starts its placeholder" \
        "TUI layouts action=set
@@ -5847,12 +5934,11 @@ TUI layout restore 1795951160000-manual.json action=set" "$(tmlog | sed -n 1,3p)
     is "a glyphs value with spaces reaches the saves picker as one word" "ascii touch $TMR/ran" \
        "$(cat "$TMR/glyphs" 2>/dev/null)"
     [ -e "$TMR/ran" ] && bad "and the value runs nothing" "no $TMR/ran" "it exists" || ok "and the value runs nothing"
-    # A binary that cannot restore, as 0.8.0, is refused before the picker opens, with the line
-    # tm -r <save> gives: tui-fetch would install the same release again.
-    out=$(CT_OLD=1 TM_SERVER=1 tmrt); rc=$?
-    is "a cockpit-tui that cannot restore is refused before the picker, naming make tui" \
-       "1|cockpit: tm -r needs cockpit-tui's layout restore, which this one lacks · run make tui|" \
-       "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
+    # A board older than TUI_MIN is refused before the picker opens, with the line tm -r <save>
+    # gives (#1899).
+    out=$(CT_VER=0.8.1 TM_SERVER=1 tmrt); rc=$?
+    is "a cockpit-tui below TUI_MIN is refused before the saves picker, with the stale line" \
+       "1|✕ $tm_stale|" "$rc|$(printf '%s' "$out" | tr -d '\r')|$(cat "$TMR/log")"
     # With a server whose options cannot be read, tm says so and opens nothing: whether
     # tmux-resurrect is loaded is not known.
     out=$(TM_OPTS_FAIL=1 TM_SERVER=1 tmrt); rc=$?
@@ -5862,6 +5948,7 @@ TUI layout restore 1795951160000-manual.json action=set" "$(tmlog | sed -n 1,3p)
 else
     skip_ "tm's offer and the saves picker at a terminal (no util-linux script)"
 fi
+unset tm_stale
 rm -rf "$TMR"
 
 echo "== @cockpit_statusbar off leaves your bar alone and still publishes the options =="
@@ -6180,6 +6267,13 @@ if need_tmux "cockpit.tmux through a relative link to the file"; then :; else
     "$TMUX_REAL" -L "$RLKS" run-shell "$RLK/a/b/bin/cockpit.tmux" >/dev/null 2>&1
     is "a relative link to cockpit.tmux: TMUX_COCKPIT_DIR names the real plugin folder" \
         "TMUX_COCKPIT_DIR=$(cd -P "$DIR" && pwd)" \
+        "$("$TMUX_REAL" -L "$RLKS" show-environment -g TMUX_COCKPIT_DIR 2>/dev/null)"
+    # #1908: a plugin folder whose name ends in ;. tmux reads an argument that ends in ; as the
+    # end of its command, so TMUX_COCKPIT_DIR lost the ; and named a folder that is not there.
+    mkdir -p "$RLK/plug;"; cp -R "$DIR/cockpit.tmux" "$DIR/scripts" "$RLK/plug;/"
+    "$TMUX_REAL" -L "$RLKS" run-shell "$(tq "$RLK/plug;/cockpit.tmux")" >/dev/null 2>&1
+    is "#1908: a plugin folder that ends in ;: TMUX_COCKPIT_DIR names it whole" \
+        "TMUX_COCKPIT_DIR=$(cd -P "$RLK/plug;" && pwd)" \
         "$("$TMUX_REAL" -L "$RLKS" show-environment -g TMUX_COCKPIT_DIR 2>/dev/null)"
     "$TMUX_REAL" -L "$RLKS" kill-server >/dev/null 2>&1
 fi
@@ -6630,11 +6724,11 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 3 (#1603).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 4 (#1624).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.7.0 answers hook --abi 2, and the scripts call ABI 3 (#1603).
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 4 (#1624).
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -6645,18 +6739,48 @@ dshim cockpit-tui "cockpit-tui 0.8.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail row" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
-# The layout-save row asks the binary (#1691 task 6): a missing one skips it, and so does one
-# whose layout usage has no `last`, as 0.8.0's has not, which exits 2 with that usage.
+# 0.8.2 answers hook --abi 3, and the scripts call ABI 4 (#1624).
+dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+# A board at TUI_MIN on another hook ABI fails too, as the load warns on it (#1944). A stand-in
+# at the floor answers hook --abi with HOOK_ABI, then with the next number.
+dc_va=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
+dc_abi() {                    # <abi> -> $DC/cockpit-tui at TUI_MIN, answering hook --abi with it
+    printf '#!/bin/sh\ncase "$1" in\n    --version) echo "cockpit-tui %s" ;;\n' "${dc_va% *}" \
+        > "$DC/cockpit-tui"
+    printf '    hook) echo %s ;;\nesac\n' "$1" >> "$DC/cockpit-tui"
+    chmod +x "$DC/cockpit-tui"
+}
+dc_abi "${dc_va#* }"
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a cockpit-tui at TUI_MIN on the scripts' hook ABI is an ok row" "1" \
+   "$(dcrow "$dcout" "ok cockpit-tui")"
+dc_abi "$((${dc_va#* } + 1))"
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+dc_am=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
+is "and its fix is lib/tui.sh's TUI_ABI_MSG, as the load's hint is (#1949)" "1" \
+   "$(printf '%s\n' "$dcout" | grep -cF -e "$dc_am")"
+unset dc_am
+unset dc_va
+unset -f dc_abi
+# The layout-save row asks the binary (#1691 task 6) only when it is at TUI_MIN (#1899): a
+# missing one skips it, and so does one older than TUI_MIN, even one whose
+# `layout last` would answer.
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP")
 is "a missing cockpit-tui: layout-save skips, and says so" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no cockpit-tui *$')"
-printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && { echo "cockpit-tui 0.8.0"; exit 0; }' \
-    "printf 'usage: cockpit-tui layout save\\n       cockpit-tui layout list\\n' >&2; exit 2" > "$DC/oldtui"
+printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && { echo "cockpit-tui 0.8.1"; exit 0; }' \
+    "[ \"\$*\" = 'layout last' ] && { echo '5m ago (manual): saved x.json'; exit 0; }" \
+    "printf 'usage: cockpit-tui layout last\\n' >&2; exit 2" > "$DC/oldtui"
 chmod +x "$DC/oldtui"
+dc_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 dcout=$(COCKPIT_TUI_BIN="$DC/oldtui" dc "$DCP")
-is "a cockpit-tui without layout last: layout-save skips, and says so" "1|1" \
+is "a cockpit-tui below TUI_MIN, with layout last: layout-save skips, and runs no verb" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
-      grep -cE '\] layout-save +cockpit-tui has no layout last +make tui$')"
+      grep -cE "\] layout-save +cockpit-tui older than $dc_min +install.sh updates it\$")"
+unset dc_min
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
@@ -7954,7 +8078,7 @@ fi
 echo "== cockpit-tui hook --abi is the scripts' HOOK_ABI, and a load names a binary without it (#1620) =="
 # The thin hook entries of epic #1618 will call `cockpit-tui hook --abi <N> <verb>` (step 2,
 # #1621). The two numbers are one rule held twice, so this pins them. A binary that meets the
-# version floor but has no `hook`, or is on another ABI, gets the stale hint at load.
+# version floor but has no `hook`, or is on another ABI, gets the hook ABI hint at load (#1949).
 HA=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 case $HA in
     ''|0*|*[!0123456789]*) bad "scripts/lib/tui.sh's HOOK_ABI is a positive whole number" "a number" "[$HA]" ;;
@@ -7963,6 +8087,14 @@ esac
 is "cockpit-tui hook --abi answers scripts/lib/tui.sh's HOOK_ABI" "$HA" "$("$COCKPIT_TUI_BIN" hook --abi)"
 is "hook with another ABI: status 3, nothing on stdout" "3:" \
    "$("$COCKPIT_TUI_BIN" hook --abi "$((HA + 1))" running </dev/null 2>/dev/null; printf '%s:' "$?")"
+# The fix for a binary on another hook ABI names make tui alone: unpinned, tui-fetch keeps a
+# binary that meets TUI_MIN, whatever ABI it answers (#1949).
+hk_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")
+case $hk_abi in
+    *tui-fetch*|*install.sh*) bad "TUI_ABI_MSG names make tui alone" "... run make tui" "$hk_abi" ;;
+    *"run make tui") ok "TUI_ABI_MSG names make tui alone" ;;
+    *) bad "TUI_ABI_MSG names make tui alone" "... run make tui" "$hk_abi" ;;
+esac
 if need_tmux "the hook ABI load hint"; then :
 elif ! ( . "$DIR/scripts/lib/vnum.sh"
          v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
@@ -7981,12 +8113,11 @@ hk_load() {                   # <cockpit-tui>: the plugin loaded with it on a fr
         "$TMUX_REAL" -L "$HK" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 }
 hk_hint() { "$TMUX_REAL" -L "$HK" show -gqv @cockpit_load_hint; }
-hk_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
 hk_load "$HKD/nohook"
-is "a load with a 9.9.9 binary that has no hook shows the stale hint" "tmux-cockpit: $hk_stale" \
+is "a load with a 9.9.9 binary that has no hook shows the hook ABI hint" "tmux-cockpit: $hk_abi" \
    "$(hk_hint)"
 hk_load "$HKD/other"
-is "a load with a binary on another hook ABI shows the stale hint" "tmux-cockpit: $hk_stale" \
+is "a load with a binary on another hook ABI shows the hook ABI hint" "tmux-cockpit: $hk_abi" \
    "$(hk_hint)"
 hk_load "$HKD/abi"
 loaded_on "$HK" "a load with a binary on the scripts' hook ABI shows none" &&
@@ -7996,9 +8127,9 @@ loaded_on "$HK" "and neither does one with the binary built from this tree" &&
     is "and neither does one with the binary built from this tree" "" "$(hk_hint)"
 "$TMUX_REAL" -L "$HK" kill-server >/dev/null 2>&1
 unset -f hk_load hk_hint
-unset HK HKD hk_stale
+unset HK HKD
 fi
-unset HA
+unset HA hk_abi
 
 echo "== a load hint at a server's first start reaches the first client once (#1216) =="
 # The cockpit-tui hints went through display-message alone. At a server's first start the
@@ -8146,7 +8277,7 @@ PRED=$(mktmpd); PREL="cockpit-pre-$$"; PREO="cockpit-preo-$$"; SOCKS="$SOCKS $PR
     [ "$2" = pinned ] || exit 9
     case $(cat "${0%/*}/mode") in
       save) printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
-      refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755\n' >&2; exit 1 ;;
+      refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755: chmod 700 it\n' >&2; exit 1 ;;
     esac ;;
 esac
 exit 0
@@ -8210,7 +8341,7 @@ is "no save from before the start: no line, nothing armed" "|0" "$(pre_hint)|$(p
 is "and the restore is decided at once" "1" "$(pre_dec)"
 pre_load refused
 is "a refused layout pinned: the hint is the binary's line" \
-   "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755|1" \
+   "tmux-cockpit: cockpit-tui: layout: /x is not a private folder: it has mode 755: chmod 700 it|1" \
    "$(pre_hint)|$(pre_hook)"
 is "and the restore stays undecided, as a refused layout pinned cannot say" "" "$(pre_dec)"
 # Fixed, the next load with no client on a session still offers the save, and the first client
@@ -8258,8 +8389,8 @@ unset PRED PREL PREO pre_line pre_want
 fi
 
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
-# cockpit.tmux's [10] hooks on window-linked and after-split-window, and lib/hook.sh's
-# save_session with a new session id (agent-state session and review-gate's Stop), run
+# cockpit.tmux's [10] hooks on window-linked and after-split-window, and cockpit-tui's hook
+# with a new session id (agent-state session and review-gate's Stop, #1624), run
 # @cockpit_layout_bump; its hooks on window-unlinked, pane-exited and after-kill-pane run
 # @cockpit_layout_bump_exit. Each bumps @cockpit_layout_seq, and a second later runs
 # `layout save --auto event`, or `--auto exit`, when no later bump moved it again: a burst
@@ -8275,12 +8406,16 @@ cat > "$ASB/cockpit-tui" <<STUB
 printf '%s\n' "\$*" >> $(tq "$ASD/log")
 exec $(tq "$COCKPIT_TUI_BIN") "\$@"
 STUB
-# A cockpit-tui from before --auto exit: its layout usage has event and timer alone.
+# A cockpit-tui older than TUI_MIN whose layout usage has --auto exit all the same, as the probe
+# this load asked before #1899 read it.
 cat > "$ASD/old" <<'STUB'
 #!/bin/sh
-[ "$*" = layout ] || exit 0
-printf 'usage: cockpit-tui layout save [--auto event|--auto timer]\n       cockpit-tui layout list\n' >&2
-exit 2
+case $* in
+    --version) echo 'cockpit-tui 0.8.1' ;;
+    layout) printf 'usage: cockpit-tui layout save [--auto event|--auto timer|--auto exit]\n' >&2
+            exit 2 ;;
+esac
+exit 0
 STUB
 chmod +x "$ASB/cockpit-tui" "$ASD/old"
 as_tm() { "$TMUX_REAL" -L "$ASS" "$@"; }
@@ -8434,7 +8569,7 @@ sleep 1.5
 is "the same id again, a prompt and a cd: the cd's folder written, no bump, no save run" \
    "rc=0|rc=0|$ASD/w2|$as_s|0" \
    "$as_out|$as_out2|$(as_tm show -pqv -t "$as_pane" @cockpit_dir)|$(as_seq)|$(as_runs)"
-# review-gate's Stop saves an id the pane has not saved through the same save_session, as for a
+# review-gate's Stop saves an id the pane has not saved by the same rule (hook session-id), as for a
 # session whose SessionStart and UserPromptSubmit both missed: the same bump. A new role gives
 # the save something new to write.
 as_tm set-option -p -t "$as_pane" @cockpit_role s2
@@ -8447,7 +8582,7 @@ is "a new session id at Stop (review-gate): the id saved, one bump, one save run
    "rc=0|$as_u3|$((as_s + 1))|1|$((as_n + 1))|event	saved $as_save" \
    "$as_out|$(as_tm show -pqv -t "$as_pane" @cockpit_session)|$(as_seq)|$(as_runs)|$(as_saves)|$(as_last)"
 is "the Stop's save comes one to five seconds after its hook" "1" "$(as_gap "$as_save" 5000)"
-# A new id's start folder is in the save its bump runs: save_session writes @cockpit_resume_dir
+# A new id's start folder is in the save its bump runs: the hook writes @cockpit_resume_dir
 # before the bump (reviewer-1863 on #1863). It drops the old folder before it saves the id, and
 # writes the new one after, so the pane never has one session's folder with another's id
 # (reviewer-1869 on #1869). A shim ahead of the suite's logs agent-state's tmux calls, and after
@@ -8458,11 +8593,14 @@ as_n=$(as_saves)
 as_cp=$(as_settle new-window -d -P -F '#{pane_id}' -t t: -c "$ASD/w" 'exec -a claude sleep 300')
 until_out "$((as_n + 1))" as_saves
 mkdir -p "$ASD/sh"
+# cockpit-tui's hook calls tmux with -u first (data::tmux_argv, #1624): the log and the hold
+# read the call without it.
 cat > "$ASD/sh/tmux" <<STUB
 #!/bin/sh
-printf '%s\n' "\$*" >> $(tq "$ASD/calls")
+a="\$*"; a=\${a#-u }
+printf '%s\n' "\$a" >> $(tq "$ASD/calls")
 "$TMUX_REAL" "\$@" || exit
-case "\$*" in 'run-shell -C '*) ;; *) exit 0 ;; esac
+case "\$a" in 'run-shell -C '*) ;; *) exit 0 ;; esac
 i=0
 while [ "\$(ls $(tq "$ASD/state/tmux-cockpit/layouts") | grep '\.json\$' | tail -1)" = "\$AS_HOLD" ] &&
     [ "\$i" -lt 100 ]; do sleep 0.1; i=\$((i + 1)); done
@@ -8491,7 +8629,7 @@ until_out '*skipped*' as_last
 is "before the restore is decided, a change makes no save, and the record says it skipped" \
    "$as_n|event	skipped: the restore is not decided yet" "$(as_saves)|$(as_last)"
 as_tm run-shell "COCKPIT_TUI_BIN=$(tq "$ASD/old") $(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
-is "a load with a cockpit-tui without --auto exit unsets both bumps, and the five hooks stay" \
+is "a cockpit-tui below TUI_MIN with --auto exit: the load unsets both bumps, the hooks stay" \
    "||$as_hooks_want" "$(as_bump)|$(as_bumpx)|$(as_hooks)"
 as_s=$(as_seq)
 as_p=$(as_tm split-window -P -F '#{pane_id}' -t t:0 -c "$ASD/w" 'exec sleep 300')
@@ -8511,8 +8649,8 @@ echo "== agent-poll: the default poller saves the layout every @cockpit_layout_i
 # tick runs `layout save --auto timer` with this tree's binary when @cockpit_layout_last's time
 # is at least @cockpit_layout_interval minutes old (15 when unset), or there is no record, and
 # the binary records what came of it. A record `layout last` refuses is no save, and no tick
-# writes over it. A dir poller never saves, nor does one whose binary's layout usage lacks
-# --auto timer. A window is added before each row, so a save that ran would write a new file.
+# writes over it. A dir poller never saves, nor does one whose board is older than TUI_MIN.
+# A window is added before each row, so a save that ran would write a new file.
 # The saves go to the block's own XDG_STATE_HOME, under the block's own HOME.
 if need_tmux "agent-poll layout timer" || [ ! -d /proc/self ]; then :; else
 LTD=$(mktmpd); LTS="cockpit-lt-$$"; SOCKS="$SOCKS $LTS"; mkdir -p "$LTD/w" "$LTD/h" "$LTD/cfg"
@@ -8580,18 +8718,21 @@ done
 lt_tm set -gu @cockpit_layout_interval
 lt_none "a dir poller (COCKPIT_POLL_KEY set) never saves" COCKPIT_POLL_KEY=1 \
     CLAUDE_CONFIG_DIR="$LTD/cfg"
-# A cockpit-tui from before --auto timer: asked for its layout usage once, never run to save.
+# A cockpit-tui older than TUI_MIN whose layout usage has --auto timer all the same, as the
+# probe the poller asked before #1899 read it: asked its version once, never run to save.
 cat > "$LTD/old" <<STUB
 #!/bin/sh
 printf '%s\n' "\$*" >> $(tq "$LTD/oldlog")
-[ "\$*" = layout ] || exit 0
-printf 'usage: cockpit-tui layout save [--auto event]\n' >&2
-exit 2
+case \$* in
+    --version) echo 'cockpit-tui 0.8.1' ;;
+    layout) printf 'usage: cockpit-tui layout save [--auto event|--auto timer]\n' >&2; exit 2 ;;
+esac
+exit 0
 STUB
 chmod +x "$LTD/old"
-lt_none "a cockpit-tui without --auto timer: no save, and the tick still runs" \
+lt_none "a cockpit-tui below TUI_MIN: no save, and the tick still runs" \
     COCKPIT_TUI_BIN="$LTD/old"
-is "...its layout usage asked once, and no save run" "layout" "$(cat "$LTD/oldlog")"
+is "...its version asked once, and no save run" "--version" "$(cat "$LTD/oldlog")"
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
@@ -8617,7 +8758,8 @@ echo "== a cockpit key on ;, M-; or C-; is bound, recorded, and keeps the menu (
 # tmux cuts a command-line argument that ends in ;: a lone ; ends the command, and M-; or C-;
 # loses its ; (#1152). A key on ; was never bound nor recorded, and a menu row replaying it
 # cut the menu's bind-key short, so prefix a went with it.
-# cockpit_key_arg: <key>|<its status and what it prints>.
+# cockpit_key_arg: <key>|<its status and what it prints>. The last three are values, as fesc
+# hands it a folder or a name (#1795).
 while IFS='|' read -r semi_k semi_w; do
     is "cockpit_key_arg [$semi_k]: $semi_w" "$semi_w" \
        "$(. "$DIR/scripts/lib/fmt.sh"; semi_o=$(cockpit_key_arg "$semi_k")
@@ -8630,6 +8772,9 @@ C-M-;|0 [C-M-\;]
 a|0 [a]
 |0 []
 \;|0 [\\;]
+x;|0 [x\;]
+x\;|0 [x\\;]
+a;b|0 [a;b]
 KAROWS
 is "cockpit_key_arg twice, for a key inside a bound command: [;] prints [\\;]" '\\;' \
    "$(. "$DIR/scripts/lib/fmt.sh"; cockpit_key_arg "$(cockpit_key_arg ';')")"
@@ -9171,6 +9316,15 @@ for dm_f in "${dm_names[@]}"; do
     is "tmux-rename's refusal draws the name [$dm_f] as written" "1" \
        "$(dm_drawn 1 "cockpit: could not rename window @999 to $dm_f")"
 done
+# #1908: a name that ends in ;. tmux reads an argument that ends in ; as the end of its command,
+# so dmsg's text lost the ; and the refusal named a name other than the one typed.
+"$TMUX_REAL" -L "cockpit-dm-$$-1" set -g @cockpit_rename_to 'semi\;' >/dev/null 2>&1
+dm_tmux 1 "$DIR/scripts/tmux-rename" window @999
+dm_f='cockpit: could not rename window @999 to semi;'
+dm_line 1 "$dm_f" >/dev/null
+dm_d=$("$TMUX_REAL" -L "cockpit-dmo-$$-1" capture-pane -p -t o | tail -1)
+is "#1908: tmux-rename's refusal draws a name that ends in ; whole" "$dm_f" \
+   "${dm_d%"${dm_d##*[! ]}"}"
 dm_down 1
 # 2. dmsg with -t: cockpit-board's "needs cockpit-tui", from a plugin copy in a folder
 # holding the name, cockpit-tui pointed at nothing.
@@ -14545,7 +14699,11 @@ os_site() {                   # <site> <full|cwd> -> "<kept|gone>|<status or cur
           "$(tq "$o/said")"
       printf 'esac\nexit 0\n'; } > "$o/bin/tmux"
     printf '#!/bin/sh\necho x >> %s\nexit 22\n' "$(tq "$o/curl.log")" > "$o/bin/curl"
-    printf '#!/bin/sh\nexit 1\n' > "$o/bin/gh"; printf '#!/bin/sh\nexit 1\n' > "$o/tui"
+    printf '#!/bin/sh\nexit 1\n' > "$o/bin/gh"
+    # The board fails every verb, and answers --version as a current one: tm checks that before
+    # its picker (#1899).
+    printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\nexit 1\n' \
+        > "$o/tui"
     chmod +x "$o/bin/"* "$o/tui"
     case $s in
         tm)
@@ -17561,26 +17719,26 @@ esac
 
 # Deleting the binary after a good install must reinstall it, not report a
 # marker left over from the install that worked.
-tf_release cockpit-tui-v0.8.2 0.8.2
-tfout=$(tf "$TFR" --version cockpit-tui-v0.8.2)
-is "a new version installs over the old one" "cockpit-tui 0.8.2" "$(tf_ver)"
+tf_release cockpit-tui-v0.8.3 0.8.3
+tfout=$(tf "$TFR" --version cockpit-tui-v0.8.3)
+is "a new version installs over the old one" "cockpit-tui 0.8.3" "$(tf_ver)"
 rm -f "$TFB"
-tfout=$(tf "$TFR" --version cockpit-tui-v0.8.2)
-is "and deleting the binary refetches it" "cockpit-tui 0.8.2" "$(tf_ver)"
+tfout=$(tf "$TFR" --version cockpit-tui-v0.8.3)
+is "and deleting the binary refetches it" "cockpit-tui 0.8.3" "$(tf_ver)"
 
 # The source fallback. The floor is READ from tui/Cargo.toml, never pinned
 # twice: Debian 13 ships rustc 1.85 against ratatui's 1.88, so this refusal is
 # the common case and it must not turn into a page of compiler errors.
 mkdir -p "$TF/plugin/tui"
 printf 'rust-version = "1.88"\n' > "$TF/plugin/tui/Cargo.toml"
-tf_release cockpit-tui-v0.8.3 - noasset
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.3); tfrc=$?
+tf_release cockpit-tui-v0.8.4 - noasset
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.4); tfrc=$?
 case "$tfout" in
     *"no binary for this platform"*) ok "a manifest without this platform is a settled answer" ;;
     *) bad "a manifest without this platform is a settled answer" \
             "no binary for this platform" "$tfout" ;;
 esac
-is "and it is remembered, so the next press does not re-ask" "cockpit-tui-v0.8.3" "$(tf_mark)"
+is "and it is remembered, so the next press does not re-ask" "cockpit-tui-v0.8.4" "$(tf_mark)"
 is "a rustc below the floor still exits 0" "0" "$tfrc"
 case "$tfout" in
     *"needs Rust >= 1.88"*"found 1.85.0"*) ok "and names the floor and the rustc it found" ;;
@@ -17591,12 +17749,12 @@ case "$tfout" in
     *CARGO_RAN*) bad "and never reaches the compiler" "no cargo invocation" "$tfout" ;;
     *) ok "and never reaches the compiler" ;;
 esac
-is "and leaves the working binary in place" "cockpit-tui 0.8.2" "$(tf_ver)"
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.3)
+is "and leaves the working binary in place" "cockpit-tui 0.8.3" "$(tf_ver)"
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.4)
 case "$tfout" in
     *"has no release build for"*) ok "the marker skips the download on the next press" ;;
     *) bad "the marker skips the download on the next press" \
-            "cockpit-tui-v0.8.3 has no release build for" "$tfout" ;;
+            "cockpit-tui-v0.8.4 has no release build for" "$tfout" ;;
 esac
 case "$tfout" in
     *"needs Rust >= 1.88"*) \
@@ -17605,8 +17763,8 @@ case "$tfout" in
             "needs Rust >= 1.88" "$tfout" ;;
 esac
 printf 'rust-version = "1.99"\n' > "$TF/plugin/tui/Cargo.toml"
-tf_release cockpit-tui-v0.8.4 - noasset
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.4)
+tf_release cockpit-tui-v0.8.5 - noasset
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.5)
 case "$tfout" in
     *"needs Rust >= 1.99"*) ok "the floor comes from Cargo.toml, not a second pin in the script" ;;
     *) bad "the floor comes from Cargo.toml, not a second pin in the script" \
@@ -17614,10 +17772,10 @@ case "$tfout" in
 esac
 # --required is the install path (#199): a binary that runs is success, and
 # none at all is exit 1 naming both ways out, whether settled or offline.
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.4); tfrc=$?
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.5); tfrc=$?
 is "--required with a working binary left exits 0" "0" "$tfrc"
 mv "$TFB" "$TF/keep"
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.4); tfrc=$?
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.5); tfrc=$?
 is "--required with no binary and no way to build one exits 1" "1" "$tfrc"
 case "$tfout" in
     *"cockpit-tui is required"*"no Rust >= 1.99"*"gh auth login"*rustup*) \
@@ -17674,29 +17832,29 @@ mv "$TF/keep" "$TFB"
 
 # A verified binary that will not execute here is this box's problem, not a
 # broken release: source is the way out, so it must not exit 1 like a refusal.
-tf_release cockpit-tui-v0.8.5 0.8.5 broken
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.5); tfrc=$?
+tf_release cockpit-tui-v0.8.6 0.8.6 broken
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.6); tfrc=$?
 is "a verified binary that cannot run here exits 0" "0" "$tfrc"
 case "$tfout" in
     *"does not run here"*"needs Rust >= 1.99"*) ok "and falls through to the source build" ;;
     *) bad "and falls through to the source build" \
             "does not run here ... needs Rust >= 1.99" "$tfout" ;;
 esac
-is "and leaves the working binary in place" "cockpit-tui 0.8.2" "$(tf_ver)"
+is "and leaves the working binary in place" "cockpit-tui 0.8.3" "$(tf_ver)"
 
 # Releases list the Linux x86_64 asset alone (dist-workspace.toml). A Mac keeps its target,
 # so it is told there is none and goes to the source build, as Linux aarch64 does: never the
 # uname `*)` arm, which only prints a hint and builds nothing.
-mkdir -p "$TF/un" "$TF/r el/cockpit-tui-v0.8.6"
+mkdir -p "$TF/un" "$TF/r el/cockpit-tui-v0.8.7"
 printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exec %s "$@" ;; esac\n' \
     /usr/bin/uname > "$TF/un/uname"
 chmod +x "$TF/un/uname"
 printf '%s  cockpit-tui-x86_64-unknown-linux-musl.tar.gz\n' 0000 \
-    > "$TF/r el/cockpit-tui-v0.8.6/sha256.sum"
-tfout=$(PATH="$TF/un:$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.6)
+    > "$TF/r el/cockpit-tui-v0.8.7/sha256.sum"
+tfout=$(PATH="$TF/un:$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.7)
 is "a Mac against a Linux-only release is told its target has no binary" "1" \
     "$(printf '%s\n' "$tfout" | grep -cxF \
-        'tui-fetch: no binary for this platform in cockpit-tui-v0.8.6 (aarch64-apple-darwin)')"
+        'tui-fetch: no binary for this platform in cockpit-tui-v0.8.7 (aarch64-apple-darwin)')"
 case "$tfout" in
     *"needs Rust >= 1.99"*) ok "and goes on to the source build" ;;
     *) bad "and goes on to the source build" "needs Rust >= 1.99" "$tfout" ;;
@@ -17742,14 +17900,14 @@ case "$tfout" in
             "cockpit-tui 0.9.0 already current" "$tfout" ;;
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
-# Unpinned with no binary, the fetch asks for the floor's release. v0.8.1 has neither msg send
-# --launcher nor the layout verbs the scripts call (#1897), so the floor is v0.8.2.
+# Unpinned with no binary, the fetch asks for the floor's release. v0.8.2 answers hook ABI 3,
+# and the scripts call ABI 4 (#1624), so the floor is v0.8.3.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
-tfl="unpinned with no binary, it asks for v0.8.2, the floor"
+tfl="unpinned with no binary, it asks for v0.8.3, the floor"
 case "$tfout" in
-    *"no release cockpit-tui-v0.8.2 ("*) ok "$tfl" ;;
-    *) bad "$tfl" "skip: no release cockpit-tui-v0.8.2 (...)" "$tfout" ;;
+    *"no release cockpit-tui-v0.8.3 ("*) ok "$tfl" ;;
+    *) bad "$tfl" "skip: no release cockpit-tui-v0.8.3 (...)" "$tfout" ;;
 esac
 mv "$TF/keep9" "$TFB"
 # @cockpit_tui_version below TUI_MIN would reinstall a binary the scripts refuse.
@@ -20251,6 +20409,48 @@ else bad "with the guard lifted the same wrapper sees its calls" "a call" "$(tg_
 "$TMUX_REAL" -L "$TG" kill-server >/dev/null 2>&1
 fi
 
+echo "== cockpit-tui board: a hook folder the store refuses goes on the footer (#1921) =="
+# The hooks write nothing in a folder of their own that is a link, another user's or open to
+# others, and the board's readers take nothing from it (#1921). The board says so: the first such
+# folder, in the store's words with what to do, goes on its footer until a key. A board on
+# private folders draws its agent, and no such note.
+if need_tmux "the board's hook folder note"; then :; else
+HF="cockpit-hf-$$"; SOCKS="$SOCKS $HF"; HFD=$(mktmpd)
+(umask 077; mkdir -p "$HFD/wide/tmux-cockpit/subs" "$HFD/tight/tmux-cockpit/subs")
+chmod 755 "$HFD/wide/tmux-cockpit/subs"
+"$TMUX_REAL" -L "$HF" -f /dev/null new-session -d -s t -x 220 -y 30 -c "$HFD" \
+    'exec sleep 3600' >/dev/null 2>&1
+HFA=$("$TMUX_REAL" -L "$HF" new-window -d -P -F '#{pane_id}' -t t: -c "$HFD" \
+    "exec -a claude sleep 3600")
+"$TMUX_REAL" -L "$HF" set -p -t "$HFA" @panestate running >/dev/null 2>&1
+hf_open() {                   # <state folder> -> HFW, a board in its own window
+    HFW=$("$TMUX_REAL" -L "$HF" new-window -d -P -F '#{pane_id}' -t t: -c "$HFD" \
+        "env -u COCKPIT_GLYPHS XDG_STATE_HOME=$(tq "$1") COCKPIT_LOG=$(tq "$HFD/tui.log") \
+$(tq "$COCKPIT_TUI_BIN") board")
+}
+hf_cap() { "$TMUX_REAL" -L "$HF" capture-pane -p -J -t "$HFW"; }
+hf_want="✕ hooks: $HFD/wide/tmux-cockpit/subs is not a private folder:"
+hf_want="$hf_want it has mode 755: chmod 700 it"
+hf_open "$HFD/wide"
+if until_cap "$HF" "$HFW" "*$hf_want*"; then
+    ok "a board on a subs folder open to others puts the store's line on its footer"
+else bad "a board on a subs folder open to others puts the store's line on its footer" \
+    "$hf_want" "$(hf_cap)"
+fi
+"$TMUX_REAL" -L "$HF" kill-pane -t "$HFW" >/dev/null 2>&1
+hf_open "$HFD/tight"
+if until_cap "$HF" "$HFW" '*board · 1 agent*'; then
+    case "$(hf_cap)" in
+        *"✕ hooks:"*) bad "a board on private hook folders draws its agent and no hooks note" \
+            "no ✕ hooks note" "$(hf_cap)" ;;
+        *) ok "a board on private hook folders draws its agent and no hooks note" ;;
+    esac
+else bad "a board on private hook folders draws its agent and no hooks note" "board · 1 agent" \
+    "$(hf_cap)"
+fi
+"$TMUX_REAL" -L "$HF" kill-server >/dev/null 2>&1
+fi
+
 echo "== cockpit-tui board: a blank first capture replaces reading the screen (#284) =="
 # A pane no capture has reached and a blank capture both draw as empty, so the
 # redraw gate must carry whether the pick was read (read_gate). Its own fresh
@@ -21430,6 +21630,102 @@ loaded_on "$FI" "@cockpit_fullscreen_key off binds nothing" &&
 "$TMUX_REAL" -L "$FI" kill-server >/dev/null 2>&1
 fi
 
+echo "== prefix e hides and restores the borders of every window in the session (#99) =="
+# The status line is the session's, a border each window's. The toggle set the border of the
+# window it was pressed in alone: the other windows kept theirs with the bar gone, and leaving
+# from another window left the first one bare for good. A second session's windows stay as they
+# were. The names then take a # and a ;, which a loop that pasted a name into its commands
+# trips on: a word that starts with # reads as a comment. Going in says which key brings the
+# bar back, and leaving says nothing: both are read on the client's bottom line as drawn. A
+# load with the key off, or with a key tmux refuses, leaves no text behind. The message goes
+# after the user's display-time.
+if need_tmux "prefix e every window"; then :; else
+FV="cockpit-fsw-$$"; FVO="cockpit-fswo-$$"; SOCKS="$SOCKS $FV $FVO"; FVD=$(mktmpd)
+fv_up() {                     # [key]: a server with sessions t (4 windows) and u (2), a client on t
+    fresh_server -L "$FV" -f /dev/null -- -d -s t -x 100 -y 30 -c "$FVD"
+    "$TMUX_REAL" -L "$FV" new-window -d -t t: -c "$FVD" \; new-window -d -t t: -c "$FVD" \; \
+        new-window -d -t t: -c "$FVD" \; new-session -d -s u -c "$FVD" \; \
+        new-window -d -t u: -c "$FVD" \; set -g pane-border-status bottom \; \
+        set -g @cockpit_statusbar off \; set -g display-time 0 \; \
+        set -g 'status-format[0]' 'the status line' >/dev/null 2>&1
+    [ -z "${1:-}" ] || "$TMUX_REAL" -L "$FV" set -g @cockpit_fullscreen_key "$1" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$FV" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+    FVS=$("$TMUX_REAL" -L "$FV" display-message -p -t t: '#{session_id}')
+    fresh_server -L "$FVO" -f /dev/null -- -d -s o -x 100 -y 32 -c "$FVD" \
+        "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $FV attach -t t"
+    until_out '?*' "$TMUX_REAL" -L "$FV" list-clients -F '#{client_name}'
+}
+fv_own() {                    # <session> -> each window's own pane-border-status, - for none
+    local w v out=''
+    for w in $("$TMUX_REAL" -L "$FV" list-windows -t "$1" -F '#{window_id}' 2>/dev/null); do
+        v=$("$TMUX_REAL" -L "$FV" show-options -w -t "$w" -v pane-border-status 2>/dev/null)
+        out+="${v:--} "
+    done
+    printf '%s' "${out% }"
+}
+fv_press() {                  # <window index> <key> <the session's status after>
+    "$TMUX_REAL" -L "$FV" select-window -t "$FVS:$1" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$FVO" send-keys -t o C-b "$2"
+    until_out "$3" "$TMUX_REAL" -L "$FV" show-options -t "$FVS" -v status
+}
+# The user reads a message as drawn, on the client's bottom line, the outer pane's last: the
+# message log keeps the text as stored, and the draw reads ## as #. display-time 0 holds a
+# message there until a key, so a message on leaving would keep the status line off that line.
+fv_last() {                   # -> the client's bottom line as drawn
+    local l; l=$("$TMUX_REAL" -L "$FVO" capture-pane -p -t o 2>/dev/null | tail -1)
+    printf '%s' "${l%"${l##*[! ]}"}"
+}
+fv_drawn() { until_out "$1" fv_last; fv_last; }   # <text> -> the bottom line, once it is <text>
+fv_up
+fv_press 1 e off
+is "full screen from window 1 hides the border of every window in the session" \
+   "off off off off" "$(fv_own "$FVS")"
+is "and leaves the windows of another session as they were" "- -" "$(fv_own u)"
+FVT='tmux-cockpit: full screen · prefix e brings the status line back'
+is "going in says which key brings the status line back" "$FVT" "$(fv_drawn "$FVT")"
+fv_press 3 e on
+is "leaving from window 3 leaves no window a border of its own" "- - - -" "$(fv_own "$FVS")"
+is "so window 1 draws the config's border again" "bottom" \
+   "$("$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:1" '#{pane-border-status}')"
+is "and leaving says nothing: the bottom line draws the status line" "the status line" \
+   "$(fv_drawn 'the status line')"
+"$TMUX_REAL" -L "$FV" rename-session -t "$FVS" '#a;b' \; \
+    rename-window -t "$FVS:0" '#w;x' \; rename-window -t "$FVS:2" 'w;#y' >/dev/null 2>&1
+is "the session is named #a;b, two of its windows #w;x and w;#y" "#a;b|#w;x|w;#y" \
+   "$("$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:0" '#{session_name}|#{window_name}')|$(
+      "$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:2" '#{window_name}')"
+fv_press 2 e off
+is "with those names every border is hidden" "off off off off" "$(fv_own "$FVS")"
+fv_press 0 e on
+is "and every one comes back" "- - - -" "$(fv_own "$FVS")"
+# Off, the text goes with the key: no option is left that nothing reads.
+"$TMUX_REAL" -L "$FV" set -g @cockpit_fullscreen_key off >/dev/null 2>&1
+reload_on "$FV" &&
+    is "a reload with @cockpit_fullscreen_key off leaves no @cockpit_fs_hint" "" \
+       "$("$TMUX_REAL" -L "$FV" show-options -gqv @cockpit_fs_hint)"
+# Another key: the message names the key bound, as written.
+fv_up '#'
+fv_press 0 '#' off
+FVT='tmux-cockpit: full screen · prefix # brings the status line back'
+is "with @cockpit_fullscreen_key #, going in names prefix #" "$FVT" "$(fv_drawn "$FVT")"
+# A key tmux refuses binds nothing, as off does, and the text goes with it too.
+"$TMUX_REAL" -L "$FV" set -g @cockpit_fullscreen_key 'a b' >/dev/null 2>&1
+reload_on "$FV" &&
+    is "a reload whose @cockpit_fullscreen_key tmux refuses (a b) leaves no @cockpit_fs_hint" "" \
+       "$("$TMUX_REAL" -L "$FV" show-options -gqv @cockpit_fs_hint)"
+# The message keeps the user's display-time. The rows above hold it with display-time 0, which
+# a message with a time of its own, -d 0 among them, would pass too. With the bar off, the
+# bottom line goes back to the pane's last row, so the pane shows a line on every row.
+fv_up
+"$TMUX_REAL" -L "$FV" set -g display-time 300 \; respawn-pane -k -t "$FVS:1" -c "$FVD" \
+    "yes 'the pane' | head -n 99; printf 'the pane'; exec cat" >/dev/null 2>&1
+fv_press 1 e off
+is "with display-time 300 the message goes, and the bottom line draws the pane again" \
+   "the pane" "$(fv_drawn 'the pane')"
+"$TMUX_REAL" -L "$FVO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$FV" kill-server >/dev/null 2>&1
+fi
+
 echo "== prefix y starts claude under an account, one of the config folders (#1724, #1814) =="
 # prefix y opens tm's accounts picker, drawn as it opens by `cockpit-tui accounts pick`: a row per
 # account with what is left of each window, a closed one too. The accounts are the config folders
@@ -21444,7 +21740,8 @@ if need_tmux "prefix y accounts picker"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
 mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/empty" \
-    "$akd/one/.claude" "$akd/state/tmux-cockpit/accounts"
+    "$akd/one/.claude"
+(umask 077; mkdir -p "$akd/state/tmux-cockpit/accounts")
 : > "$akh/.claude-2/.credentials.json"; : > "$akh/.claude-3/.credentials.json"
 printf '%s\n' '#!/bin/sh' \
     '[ "$*" != "auth status" ] || { echo "{\"authMethod\":\"none\"}"; exit 1; }' \
@@ -22976,6 +23273,19 @@ is "an unknown poll state, an empty one and no pane at all are ignored" "running
 av_st poll off "$AVP"
 is "poll off clears the state and keeps the pending review" " pending" \
    "$(avo @panestate) $(avo @cockpit_review)"
+# #1908: the ask agent-poll hands over, "<name> needs you" cut at 120 bytes, ends in ; when the
+# name's 120th byte is one. tmux reads an argument that ends in ; as the end of its command, so
+# the ask lost the ;, never read back the same, and each poll wrote it again. The shim logs them.
+av_n="$(printf '%119s' '' | tr ' ' x);"
+: > "$AVLOG"
+for _ in 1 2; do
+    env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC:$PATH" "$DIR/scripts/agent-state" poll \
+        needs-input "$AVP" "$av_n needs you" </dev/null >/dev/null 2>&1
+done
+av_w=$(grep -c '^set-option -p -t [^ ]* @panestate_msg ' "$AVLOG")
+is "#1908: poll keeps an ask cut to end in ; whole, and the same ask again writes nothing" \
+   "$av_n|1" "$(avo @panestate_msg)|$av_w"
+unset av_n av_w
 av_tm kill-server >/dev/null 2>&1
 fi
 
@@ -24915,9 +25225,19 @@ rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
 is "a start folder named with #(...) is the directory, not a format" \
     "[$RSD/d#(touch \$RSPWN)][--resume][$SID]" "$(cat "$RSD/ran" 2>/dev/null)"
 
+# #1795: a start folder whose name ends in ;. tmux reads an argument that ends in ; as the end
+# of its command, so the split's -c cut it there and nothing ran. This set writes it as \;.
+mkdir -p "$RSD/s;"
+R=$(rs_agent "$SID")
+"$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/s\\;"
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "#1795: a start folder whose name ends in ; is the directory, its ; kept" \
+    "[$RSD/s;][--resume][$SID]" "$(cat "$RSD/ran" 2>/dev/null)"
+
 # A session id that is no UUID never reaches a command line, whatever the pane
 # holds: the wrapper checks the shape itself, not only the board. One upper-case
-# letter is refused too, by lib/fmt.sh's is_session_id, the hook's rule (#1589).
+# letter is refused too, by lib/fmt.sh's is_session_id, the rule of the hook's
+# board::is_session_id (#1589, #1624).
 for bad in "x'; touch \$RSPWN; '" '$(touch $RSPWN)' "$(printf %s "$SID" | tr a-f A-F)" \
     "${SID%c}C" "$SID; touch \$RSPWN" ""; do
     R=$(rs_agent "$bad")
@@ -25349,7 +25669,7 @@ qbv=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
 { printf '#!/bin/sh\ncase "$1" in\n'
   printf '    --version) echo "cockpit-tui %s"; exit 0 ;;\n' "${qbv% *}"
   printf '    hook) echo %s; exit 0 ;;\n' "${qbv#* }"
-  printf '    layout) echo "usage: cockpit-tui layout restore <save>" >&2; exit 2 ;;\n'
+  printf '    layout) exit 0 ;;\n'
   printf '    workdir) exit 1 ;;\nesac\n'
   printf 'printf "%%s|%%s|%%s" "${COCKPIT_ACTION:+action}" "${COCKPIT_GLYPHS-}"'
   printf ' "${CLAUDECODE-unset}" > %s."$1"\n' "$(tq "$QBD/ran")"
@@ -25478,10 +25798,12 @@ sv_tm() {
         env -u TMUX -u TMUX_PANE -u COCKPIT_ACTION PATH="$d/bin:$PATH" "${ev[@]}" \
             "$DIR/scripts/tm" "$@"
 }
-# sv_stub <dir> -- a picker that prints $SV_LINE, then races $SV_RENAME in before tm acts
+# sv_stub <dir> -- a picker that prints $SV_LINE, then races $SV_RENAME in before tm acts. It
+# answers --version as a current board does: tm checks that first (#1899).
 sv_stub() {
     cat > "$1/picker" <<'STUB'
 #!/bin/sh
+[ "$1" != --version ] || { echo 'cockpit-tui 9.9.9'; exit 0; }
 [ -z "${SV_ONCE:-}" ] || { [ ! -e "$SV_ONCE" ] || exit 1; : > "$SV_ONCE"; }
 [ -z "${SV_EXPECT:-}" ] || printf '%s\n' "$SV_EXPECT" > "$COCKPIT_ACTION.expect"
 [ -z "${SV_TEXT:-}" ] || printf '%s\n' "$SV_TEXT" > "$COCKPIT_ACTION.text"
@@ -26764,6 +27086,12 @@ is "and no window opened" "1" "$(bj_wins)"
 # An older script's [any key] would take the first esc and draw the picker again.
 "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" Escape
 bj_done || { "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" Escape; bj_done; }
+# #1795: a worktree whose folder name ends in ;. tmux reads an argument that ends in ; as the
+# end of its command, so the goto's -c lost its ; and the window started elsewhere.
+BJC="$BJD/wt;"; git -C "$BJR" worktree add -q -b semi1795 "$BJC" >/dev/null 2>&1
+bj_run semi1795; "$TMUX_REAL" -L "$BJS" send-keys -t "$BJP" Enter; bj_done
+until_out "$(printf '%q' "$BJC")" bj_win1
+is "#1795: a worktree whose folder ends in ; gets a window that starts there" "$BJC" "$(bj_win1)"
 "$TMUX_REAL" -L "$BJS" kill-server >/dev/null 2>&1
 unset -f bj_run bj_done bj_cap bj_wins bj_active bj_win1
 git -C "$BJR" worktree remove --force "$BJW" >/dev/null 2>&1
@@ -26828,14 +27156,17 @@ rm -rf "$BXD" "$BXR" "$BXM"
 fi
 
 echo "== tm: create NAME in the sessions picker starts in ~/NAME when that is a git repo (#304) =="
-# The picker is a stub that answers "new-session -" with NAME; tmux is a stub that logs
-# new-session's argv. A pty on stdin makes tm take the picker path.
+# The picker is a stub that answers "new-session -" with NAME, and --version as a current board
+# (tm checks that first, #1899); tmux is a stub that logs new-session's argv. A pty on stdin
+# makes tm take the picker path.
 HR=$(mktmpd)
 mkdir -p "$HR/home/foo/.git" "$HR/home/plain" "$HR/home/a/b/.git" "$HR/home/#(id)/.git" \
     "$HR/home/my.repo/.git" "$HR/pane" "$HR/.git" "$HR/cwd"
 printf 'x' > "$HR/wt" ; mkdir -p "$HR/home/wt"; cp "$HR/wt" "$HR/home/wt/.git"
 printf '#!/bin/sh\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\0370\\037\\037sh\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
-printf '#!/bin/sh\nprintf "new-session -\\n" > "$COCKPIT_ACTION"\nprintf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n' > "$HR/ct"
+{ printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+  printf 'printf "new-session -\\n" > "$COCKPIT_ACTION"\n'
+  printf 'printf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n'; } > "$HR/ct"
 chmod +x "$HR/tmux" "$HR/ct"
 HR_TENV=(-u TMUX)
 hr_new() {    # hr_new <typed name> -> the new-session argv tm logged
@@ -26879,8 +27210,11 @@ printf '#!/bin/sh\ncase "$1" in list-sessions) echo alpha ;; display-message) pr
 chmod +x "$SD/tmux"
 git -C "$SD" init -q . >/dev/null 2>&1
 sd_has() { case $3 in *"$2"*) ok "$1" ;; *) bad "$1" "contains [$2]" "$3" ;; esac; }
-sd_stub() {   # sd_stub <exit code> <stderr text>: a cockpit-tui that only fails
-    printf '#!/bin/sh\nprintf "%%s\\n" "$SD_ERR" >&2\nexit %s\n' "$1" > "$SD/ct"; chmod +x "$SD/ct"
+# sd_stub <exit code> <stderr text>: a cockpit-tui whose every verb fails. It answers --version
+# as a current one does: tm checks that first (#1899), and the stale line comes from the verb.
+sd_stub() {
+    { printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
+      printf 'printf "%%s\\n" "$SD_ERR" >&2\nexit %s\n' "$1"; } > "$SD/ct"; chmod +x "$SD/ct"
     SD_ERR=$2
 }
 sd_tm() {     # a pty on stdin so tm takes the picker path
@@ -26952,14 +27286,9 @@ rm -rf "$SD"
 echo "== agent-state session: the payload's session_id and transcript_path become pane options (#302) =="
 if need_tmux "agent-state session"; then :; else
 SSD=$(mktmpd); SSH="$SSD/h"; SSROOT="$SSH/.claude/projects"
-mkdir -p "$SSROOT/-p" "$SSROOT/-q/#(touch $SSD/F)"
+mkdir -p "$SSROOT/-p"
 SSU1=11111111-2222-4333-8444-555555555555; SSU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 for u in $SSU1 $SSU2; do : > "$SSROOT/-p/$u.jsonl"; done
-: > "$SSD/out.jsonl"; : > "$SSROOT/-q/#(touch $SSD/F)/x.jsonl"
-ln -s "$SSD/out.jsonl" "$SSROOT/-p/link.jsonl"
-ln -s "$SSROOT/-q/#(touch $SSD/F)/x.jsonl" "$SSROOT/-p/viaq.jsonl"
-SSTAB=$(printf '%s/-p/t\tab.jsonl' "$SSROOT"); : > "$SSTAB"; SSBS="$SSROOT/-p/b\\s.jsonl"
-: > "$SSBS"
 SSP=$(tmux new-window -d -P -F '#{pane_id}' 'exec -a claude sleep 600')
 ss_opt() { tmux show-option -pqv -t "$SSP" "@cockpit_$1"; }
 ss_clear() { tmux set-option -pu -t "$SSP" @cockpit_session
@@ -26982,33 +27311,42 @@ ss $SSU1 "$SSD/gone.jsonl"
 is "a new session whose transcript is not valid drops the old transcript (/clear)" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
-ss $SSU1 "$SSD/out.jsonl"
-is "a path outside the projects tree is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-p/../-p/$SSU1.jsonl"
-is "a path with .. is not saved, even when it resolves inside the tree" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-p/link.jsonl"
-is "a symlink out of the tree is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-q/#(touch $SSD/F)/x.jsonl"
-is "a path with a #(...) component is not saved" "" "$(ss_opt transcript)"
-is "and no command in it ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
-ss_clear
-ss $SSU1 "$SSROOT/-p/viaq.jsonl"
-is "a symlink inside the tree to a path with #(...) is not saved either" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSTAB"
-is "a path with a control character is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSBS"
-is "a path with a backslash is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-p"
-is "a directory is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "relative/$SSU1.jsonl"
-is "a relative path is not saved" "" "$(ss_opt transcript)"
+# tests/fixtures/transcript-rule.tsv holds the cases of this transcript rule and of
+# lib/claudedir.sh's config dir. The board's cargo tests in tui/src/data/transcript.rs and
+# tui/src/data.rs read the same table: the hook runs transcript::under itself (#1624), and
+# claudedir.sh is install.sh's and bootstrap.sh's (#1623).
+ss_at() {                     # <table path>: {root}, {out}, \xHH and (empty) filled in
+    local p=${1//"{root}"/"$SSROOT"}
+    p=${p//"{out}"/"$SSD"}
+    [ "$p" = "(empty)" ] || printf '%b' "$p"
+}
+ss_cfg() {                    # <CLAUDE_CONFIG_DIR> <HOME>, each unset, empty or a value
+    ( case $1 in unset) unset CLAUDE_CONFIG_DIR ;; empty) CLAUDE_CONFIG_DIR= ;;
+          *) CLAUDE_CONFIG_DIR=$1 ;; esac
+      case $2 in unset) unset HOME ;; empty) HOME= ;; *) HOME=$2 ;; esac
+      . "$DIR/scripts/lib/claudedir.sh"
+      if claude_cfg_dir; then printf '%s' "$claude_cfg"; else printf none; fi )
+}
+ss_wrong=; ss_n=0
+while IFS=$'\t' read -r ss_k ss_a ss_b ss_c <&3 || [ -n "$ss_k" ]; do
+    case $ss_k in
+        ''|'#'*) ;;
+        file) ss_p=$(ss_at "$ss_a"); mkdir -p "${ss_p%/*}"; : > "$ss_p" ;;
+        dir) mkdir -p "$(ss_at "$ss_a")" ;;
+        link) ss_p=$(ss_at "$ss_a"); mkdir -p "${ss_p%/*}"; ln -s "$(ss_at "$ss_b")" "$ss_p" ;;
+        ok|refused) ss_n=$((ss_n + 1)); ss_clear; ss $SSU1 "$(ss_at "$ss_a")"
+            if [ -n "$(ss_opt transcript)" ]; then ss_got=ok; else ss_got=refused; fi
+            [ "$ss_got" = "$ss_k" ] || ss_wrong+=" $ss_k:$ss_a" ;;
+        cfg) ss_n=$((ss_n + 1))
+            [ "$(ss_cfg "$ss_a" "$ss_b")" = "$ss_c" ] || ss_wrong+=" cfg:$ss_a:$ss_b" ;;
+        *) ss_wrong+=" kind:$ss_k" ;;
+    esac
+done 3< "$DIR/tests/fixtures/transcript-rule.tsv"
+ss_want=$(grep -cE $'^(ok|refused|cfg)\t' "$DIR/tests/fixtures/transcript-rule.tsv")
+if [ "$ss_n" -lt 20 ] || [ "$ss_n" != "$ss_want" ]; then ss_wrong+=" ran $ss_n of $ss_want cases"; fi
+is "agent-state session and lib/claudedir.sh take each case of transcript-rule.tsv (#1623)" "" \
+    "$ss_wrong"
+is "no command in a #(...) path ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
 ss_clear
 printf '{"transcript_path":"%s"}\n' "$SSROOT/-p/$SSU1.jsonl" |
     env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
@@ -27023,9 +27361,9 @@ for bad in sid-123 "../x" "#(touch $SSD/F)" "${SSU1}0" "${SSU1%?}" "" "x$SSU1"; 
 done
 is "and no command in it ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
 ss_clear
-# #1589: the hook saves an id by lib/fmt.sh's is_session_id, the rule the board's resume reads
-# too. Claude writes lower-case hex: an id in upper case, or with one upper-case letter, is
-# not saved, so the board never shows an id its resume refuses.
+# #1589: the hook saves an id by board::is_session_id (#1624), lib/fmt.sh's is_session_id rule,
+# which the board's resume reads too. Claude writes lower-case hex: an id in upper case, or with one
+# upper-case letter, is not saved, so the board never shows an id its resume refuses.
 for bad in AAAAAAAA-BBBB-4CCC-8DDD-EEEEEEEEEEEE "${SSU2%e}E"; do
     ss "$bad" "$SSROOT/-p/$SSU2.jsonl"
     is "session_id '$bad' is not lower-case hex: not saved (#1589)" "" "$(ss_opt session)"
@@ -27114,6 +27452,47 @@ printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.js
     | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
 is "and ~/.claude/projects is then outside it" "" "$(ss_opt transcript)"
 ss_clear
+# #1624: the hook takes the board's rule for the config dir (#1623), so CLAUDE_CONFIG_DIR needs
+# no HOME.
+printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU2 "$SSCFG/projects/-p/$SSU2.jsonl" \
+    | env -u HOME CLAUDE_CONFIG_DIR="$SSCFG" "$DIR/scripts/agent-state" session "$SSP"
+is "CLAUDE_CONFIG_DIR set and no HOME: the transcript under its projects dir is saved (#1624)" \
+    "$SSU2 $SSCFG/projects/-p/$SSU2.jsonl" "$(ss_opt session) $(ss_opt transcript)"
+ss_clear
+# #1624: the work is cockpit-tui's hook, through hook_run with the pane in TMUX_PANE, and
+# review-gate's Stop saves the id by the same rule. A stub board logs each call.
+ss_stop() {                   # <session_id>: one Stop payload through review-gate, on $SSP
+    printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' "$1" |
+        env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
+        >/dev/null 2>&1
+}
+printf '#!/bin/sh\nprintf "%%s %%s\\n" "$*" "$TMUX_PANE" >> "${0%%/*}/tui.log"\n' > "$SSD/tui"
+chmod +x "$SSD/tui"
+printf '{"session_id":"%s"}\n' $SSU1 | env -u TMUX_PANE COCKPIT_TUI_BIN="$SSD/tui" HOME="$SSH" \
+    "$DIR/scripts/agent-state" session "$SSP"
+COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1
+SSABI=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
+is "agent-state session and review-gate's Stop run cockpit-tui's hook, the pane in TMUX_PANE (#1624)" \
+    "hook --abi $SSABI session $SSP
+hook --abi $SSABI session-id $SSP" "$(grep '^hook ' "$SSD/tui.log")"
+ss_stop $SSU1
+is "review-gate's Stop saves a session id the pane has not saved" "$SSU1" "$(ss_opt session)"
+ss_clear
+ss_stop "${SSU1:0:8}$(printf '\001')${SSU1:8}"
+is "review-gate's Stop saves no session_id with a control byte inside: none is stripped (#1624)" \
+    "" "$(ss_opt session)"
+ss_clear
+# #1624: session-id saves the id alone. A Stop that carries a folder and a transcript under the
+# projects dir writes neither, nor a record of the folder.
+for o in dir cwd resume_dir dir_before; do tmux set-option -pu -t "$SSP" "@cockpit_$o"; done
+printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","%s":"Stop","%s":false}\n' \
+    $SSU2 "$SSROOT/-p/$SSU2.jsonl" "$SSD" hook_event_name stop_hook_active |
+    env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
+    >/dev/null 2>&1
+is "review-gate's Stop saves the id alone: no folder, record or transcript (#1624)" \
+    "$SSU2|||||" "$(for o in session transcript dir cwd resume_dir dir_before; do
+        printf '%s|' "$(ss_opt "$o")"; done | sed 's/|$//')"
+ss_clear
 tmux set-option -p -t "$SSP" @cockpit_transcript "#(touch $SSD/F)"
 is "set-option -p stores #(...) literally, without running it" "#(touch $SSD/F) none" \
    "$(ss_opt transcript) $([ -e "$SSD/F" ] && echo ran || echo none)"
@@ -27168,6 +27547,19 @@ is "fesc doubles # before { and (, keeps #[ and a lone # as tmux reads them" \
 fe_lit='x#(touch $FEMK) #{session_name} ##{y} #[fg=red] # end'
 is "and tmux renders the escaped text as written" "$fe_lit" \
     "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(fesc "$fe_lit")")"
+# #1795: then a trailing ; goes as \;, which tmux reads back as ;. <text>|<what fesc prints>.
+while IFS='|' read -r fe_in fe_want; do
+    is "#1795: fesc [$fe_in] prints [$fe_want]" "$fe_want" "$(fesc "$fe_in")"
+done <<'FESEMI'
+#;|##\;
+x;|x\;
+;|\;
+x\;|x\\;
+a;b|a;b
+|
+FESEMI
+is "#1795: and tmux renders a fesc'd text that ends in ; as written" 'x#{y};' \
+    "$("$TMUX_REAL" -L "$FE" display-message -p -t t: "$(fesc 'x#{y};')")"
 # The escaped one, holding its client the same way (2 s): nothing may land.
 "$TMUX_REAL" -L "$FE" \
     run-shell "printf '%s' '$(fesc 'rs#(touch $FEMK)')'; i=0; while [ ! -e '$FED/pwned' ] && [ \$i -lt 20 ]; do sleep 0.1; i=\$((i+1)); done" >/dev/null 2>&1
@@ -28426,6 +28818,17 @@ fi
 HXHOME="$HW*" hxgo 3
 is "under a HOME of [$(basename "$HW")*] the opened note shows the path whole" "1" \
    "$(grep -c -F "cockpit: opened ${HW//#/##}/a##(touch\${IFS}F)##{pid}##S.txt" "$HXL")"
+# #1795: a folder whose name ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so the editor window's -c cut new-window there and no window opened.
+mkdir "$HXD/w/s;"; : > "$HXD/w/s;/f1795.txt"
+"$TMUX_REAL" -L "$HX" send-keys -t "$HXP" "cd '../s;'" Enter
+until_out "*/s;" "$TMUX_REAL" -L "$HX" display-message -p -t "$HXP" '#{pane_current_path}'
+"$TMUX_REAL" -L "$HX" set-option -p -t "$HXP" @cockpit_click_line "see f1795.txt" >/dev/null 2>&1
+"$TMUX_REAL" -L "$HX" set -g @cockpit_editor "$(tq "$HXED")" >/dev/null 2>&1
+hxgo 4
+is "#1795: the editor window starts in a folder whose name ends in ;" "f1795.txt|$HXD/w/s;" \
+   "$("$TMUX_REAL" -L "$HX" list-windows -t t -F '#{window_name}|#{pane_start_path}' |
+      grep -F 'f1795.txt|')"
 "$TMUX_REAL" -L "$HX" kill-server >/dev/null 2>&1
 fi
 
@@ -29284,18 +29687,28 @@ PNO=$(mktmpf)
       if [ "$got" = ab.md ]; then echo "ok ${row%%|*}"; else echo "bad ${row%%|*} [$got]"; fi
   done
   [ "$(plain_name 'p#(x) é ‌q.md')" = 'p#(x) é ‌q.md' ] && echo "ok kept" || echo "bad kept"
-  # [[:cntrl:]] holds U+2028 and U+2029 only in a UTF-8 locale: under C the list drops them
-  for row in "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9"; do
+  # [[:cntrl:]] holds C1, U+2028 and U+2029 only in a UTF-8 locale: under C the list drops them
+  for row in "U+2028|\xe2\x80\xa8" "U+2029|\xe2\x80\xa9" "C1 U+0080|\xc2\x80" "C1 U+0085|\xc2\x85" \
+             "C1 U+009F|\xc2\x9f"; do
       got=$(export LC_ALL=C; plain_name "$(printf %b "a${row#*|}b.md")")
       if [ "$got" = ab.md ]; then echo "ok ${row%%|*} under LC_ALL=C"; else echo "bad ${row%%|*} under LC_ALL=C [$got]"; fi
   done
+  # in a name that is not UTF-8 bash matches [[:cntrl:]] byte by byte, even under C.UTF-8 (#1887)
+  got=$(plain_name "$(printf %b '\xffa\xc2\x85b.md')")
+  [ "$got" = "$(printf %b '\xffab.md')" ] && echo "ok C1 U+0085 after a byte that is not UTF-8" \
+      || echo "bad C1 U+0085 after a byte that is not UTF-8 [$got]"
+  # dropping U+2028 joins the bytes around it into U+202E, which comes earlier in the list, so only
+  # the next pass drops it (#1887)
+  got=$(plain_name "$(printf %b 'a\xe2\x80\xe2\x80\xa8\xaeb.md')")
+  [ "$got" = ab.md ] && echo "ok a removal that rebuilds U+202E" \
+      || echo "bad a removal that rebuilds U+202E [$got]"
 ) > "$PNO" 2>&1
 while IFS= read -r pn; do
     case $pn in ok\ *) ok "plain_name drops/keeps: ${pn#ok }" ;;
         *) bad "plain_name drops/keeps: ${pn#bad }" "ab.md" "$pn" ;;
     esac
 done < "$PNO"
-is "plain_name: twenty-one rows ran" "21" "$(grep -c . "$PNO")"
+is "plain_name: twenty-six rows ran" "26" "$(grep -c . "$PNO")"
 
 echo "== tmux-open-path (#283): the viewer in a real popup, e to the editor, a hostile name runs nothing =="
 # The real binary in a real popup: an outer server's pane is the inner server's
@@ -29450,6 +29863,12 @@ if [ "\$1" = files ]; then
     printf '[%s]' "\$@" >> "$FB/argv"; echo >> "$FB/argv"
     printf '%s\n' "\${COCKPIT_FILES_STATE-unset}" >> "$FB/fstate"
 fi
+# #1916: the binary refuses an argument that is not UTF-8, with exit 2. "refuse" holds the bytes
+# of one such argument.
+if [ -s "$FB/refuse" ]; then
+    for a in "\$@"; do case \$a in *"\$(cat "$FB/refuse")"*)
+        echo 'cockpit-tui: argument is not UTF-8' >&2; exit 2 ;; esac; done
+fi
 # a binary from #569 (the file "old569") has --select but not the state flags
 if [ -e "$FB/old569" ]; then
     for a in "\$@"; do case \$a in --hidden|--ignored|--filter)
@@ -29503,6 +29922,7 @@ fb() {
     : > "$FB/argv"; : > "$FB/fstate"
     rm -f "$FB/answer.2" "$FB/vonce"; [ -z "${FBA2:-}" ] || printf %b "$FBA2" > "$FB/answer.2"
     [ -z "${FBVONCE:-}" ] || : > "$FB/vonce"; printf '%s' "${FBRM:-}" > "$FB/rmdir"
+    printf %b "${FBREFUSE:-}" > "$FB/refuse"
     ( cd "$FB" &&
         env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" "$@" \
         "${FBSCRIPT:-$DIR/scripts/tmux-open-path}" --browse "$FBP" </dev/null >"$FB/out" 2>&1 )
@@ -29697,6 +30117,20 @@ is "a filter of 200 characters is kept" \
 FBE=$(printf 'é%.0s' $(seq 150))
 LC_ALL=C fb off "view $FBD/sub/n.txt\nstate 0 0 $FBE\n" 0
 is "under LC_ALL=C a filter of 150 é is kept" "${FBSEL}[--filter][$FBE]" "$(fbargv 2)"
+# #1916: a filter that is not UTF-8 is the binary's to refuse. One the state regex takes, an
+# encoded surrogate, reaches the browser, whose exit 2 reopens the folder fresh, toggles gone.
+FBREFUSE='\xed\xa0\x80' fb off "view $FBD/sub/n.txt\nstate 1 0 a\\xed\\xa0\\x80b\n" 0
+is "a filter that is not UTF-8 reaches the browser, which refuses it: the folder reopens fresh" \
+    "${FBSEL}[--hidden][--filter][a"$'\xed\xa0\x80'"b]|[files][$FBD/sub]" "$(fbargv 2)|$(fbargv 3)"
+# #1916: with no UTF-8 locale (a copy whose loop names only one that is not there), é is kept.
+# The old byte list dropped any filter holding one of its bytes, as é's \xa9.
+mkdir -p "$FB/nl"; ln -sfn "$DIR/scripts/lib" "$FB/nl/lib"
+sed 's/^    for u in C\.UTF-8 en_US\.UTF-8; do$/    for u in xx_NONE.UTF-8; do/' \
+    "$DIR/scripts/tmux-open-path" > "$FB/nl/tmux-open-path"; chmod +x "$FB/nl/tmux-open-path"
+FBSCRIPT="$FB/nl/tmux-open-path" LC_ALL=C fb off "view $FBD/sub/n.txt\nstate 0 0 é\n" 0
+is "with no UTF-8 locale a filter é is kept (the copy names no locale that exists)" \
+    "1|${FBSEL}[--filter][é]" \
+    "$(grep -c '^    for u in xx_NONE.UTF-8; do$' "$FB/nl/tmux-open-path")|$(fbargv 2)"
 for row in "a toggle that is not 0 or 1|state 2 0 x" "no state word|hidden 1 0 x" \
            "a prefix before the state word|xstate 1 0 x" "a third line|state 1 0 x\njunk"; do
     fb off "view $FBD/sub/n.txt\n${row#*|}\n" 0
@@ -29763,18 +30197,24 @@ is "view with the viewer off falls back to code" "1|1" \
 # #365 child 5: the browser's alt-a prints `add <abs path>`; only a regular file
 # goes on, to the binary's `basket add <pane> <file>`, with the script's own pane
 FBC="$FBD/c"$'\x1b'"d.txt"; : > "$FBC"
+FBB="$FBD/b"$'\xe2\x80\xae'"d.txt"; : > "$FBB"
 rm -f "$FB/basket.args"; fb off "add $FBD/sub/n.txt\n" 0
 is "add a file: the binary adds it to the pane's basket" "basket add $FBP $FBD/sub/n.txt" \
     "$(cat "$FB/basket.args" 2>/dev/null)"
 is "and says what it did" "1" "$(grep -c 'added it (1 in the basket)' "$FB/calls")"
 for fba in "a folder|add $FBD/sub\n" "a FIFO|add $FBD/fifo\n" "a relative path|add sub/n.txt\n" \
            "a second line|add $FBD/sub/n.txt\nadd $FBD/sub/n.md\n" \
-               "a control-character name|add $FBC\n"; do
+               "a control-character name|add $FBC\n" "a bidi-character name|add $FBB\n"; do
     rm -f "$FB/basket.args"; fb off "${fba#*|}" 0
     is "add refused for ${fba%%|*}: nothing is added" "no" \
         "$([ -e "$FB/basket.args" ] && echo yes || echo no)"
 done
-rm -f "$FBC"
+# under C [[:cntrl:]] misses C1: the add check is plain_name's, under C or a UTF-8 locale (#1887)
+FBK="$FBD/k"$'\xc2\x85'"d.txt"; : > "$FBK"
+rm -f "$FB/basket.args"; fb off "add $FBK\n" 0 LC_ALL=C
+is "add refused for a C1 name under LC_ALL=C: nothing is added" "no" \
+    "$([ -e "$FB/basket.args" ] && echo yes || echo no)"
+rm -f "$FBC" "$FBB" "$FBK"
 "$TMUX_REAL" -L "$FBS" set -gu @cockpit_md_view
 
 # names that are tmux formats: -n and -c expand #(), so term_edit escapes both
@@ -29858,6 +30298,27 @@ printf 'cockpit-tui: unknown screen files\n' > "$FB/errtext"; echo 1 > "$FB/reps
 env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" \
     "$DIR/scripts/tmux-open-path" --browse "$FBP" </dev/null >"$FB/out" 2>&1
 is "a stale cockpit-tui is told apart" "1" "$(grep -c 'older than the plugin' "$FB/calls")"
+# #1795: a folder whose name ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so the touch client's editor window cut new-window at its -c: no window opened.
+FBSC="$FBD/semi;"; mkdir -p "$FBSC"; : > "$FBSC/f1795.txt"
+fb on "open $FBSC/f1795.txt\n" 0 "VISUAL=$FBEV" "EDITOR=$FBEE"
+fbwait "$FB/ed.log"
+is "#1795: touch: the editor window starts in the file's folder, whose name ends in ;" \
+   "f1795.txt|$FBSC" "$("$TMUX_REAL" -L "$FBS" list-windows -t t \
+       -F '#{window_name}|#{pane_start_path}' | grep -F 'f1795.txt|')"
+# The popup's title names that folder's last part as written: the title goes through fesc whole,
+# so no \ lands before a ; inside it (#1795).
+FBP2=$("$TMUX_REAL" -L "$FBS" new-window -d -P -F '#{pane_id}' -t t: -c "${FBSC%;}\\;" \
+    'exec sleep 3600')
+: > "$FB/calls"
+env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" \
+    "$DIR/scripts/tmux-open-path" --folder "$FBP2" </dev/null >"$FB/out" 2>&1
+case "$(grep '^display-popup' "$FB/calls")" in
+    *"[-T] [ files · semi; ]"*)
+        ok "#1795: --folder's title names a folder that ends in ; as written" ;;
+    *) bad "#1795: --folder's title names a folder that ends in ; as written" \
+            "[-T] [ files · semi; ]" "$(grep '^display-popup' "$FB/calls")" ;;
+esac
 "$TMUX_REAL" -L "$FBS" kill-server >/dev/null 2>&1
 fi
 
@@ -30054,7 +30515,8 @@ sl sub-start "{\"session_id\" : \"$SLS\",\"agent_id\":  \"sp1\"}" >/dev/null
 is "JSON spaced around its colons is read: the start row is written (#1621)" "start sp1" \
     "$(awk -F'\t' '{ print $2, $3 }' "$SLDIR/$SLS.log" 2>/dev/null)"
 # A symlink where the log goes is never followed.
-rm -rf "$SLD/state"; mkdir -p "$SLDIR"; : > "$SLD/victim"; ln -s "$SLD/victim" "$SLDIR/$SLS.log"
+rm -rf "$SLD/state"; (umask 077; mkdir -p "$SLDIR")
+: > "$SLD/victim"; ln -s "$SLD/victim" "$SLDIR/$SLS.log"
 is "a symlinked log: exit 0" "rc=0" "$(sl sub-start "$(slp $SLS SubagentStart a1)")"
 is "and the link target is untouched" "0" "$(wc -c < "$SLD/victim" | tr -d ' ')"
 # A symlink where the dir goes is never followed, by the record or by the sweep.
@@ -30150,9 +30612,29 @@ for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' 
     is "a binary that ${hr_r#*:}: exit 0, no stdout, one error shown" "0 0 1 exited ${hr_r%%:*}" \
         "$(hr "$HRD/fake/${hr_c%%:*}" "$HRD/pay") $(grep -o 'exited [0-9]*' "$HRD/tmux.log")"
 done
-hr "$HRD/fake/three" "$HRD/pay" >/dev/null
-is "the error names the verb, its exit and the fix, in one display-message" \
+# Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
+# unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.2 do on
+# ABI 4, keeps the stale fix, since tui-fetch replaces it (#1949).
+hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
+    "$hr_min" > "$HRD/fake/threemin"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 0.0.1"; exit 0; }\nexit 3\n' \
+    > "$HRD/fake/threeold"
+chmod +x "$HRD/fake/threemin" "$HRD/fake/threeold"
+hr "$HRD/fake/threemin" "$HRD/pay" >/dev/null
+is "a board at TUI_MIN that exits 3: the error names the verb, its exit and the hook ABI fix" \
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 3; $(
+        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_ABI_MSG")" "$(cat "$HRD/tmux.log")"
+hr "$HRD/fake/threeold" "$HRD/pay" >/dev/null
+is "one below TUI_MIN that exits 3 keeps the stale fix, which names tui-fetch" \
+    "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 3; $(
+        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
+unset hr_min
+# Any other exit keeps the stale fix: a board below TUI_MIN, as the 0.5.0 one is, tui-fetch
+# replaces (#1949).
+hr "$HRD/fake/old" "$HRD/pay" >/dev/null
+is "the 0.5.0 board's exit 2 gets the stale fix" \
+    "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 2; $(
         . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
 : > "$HRD/none.in"; head -c 10485760 /dev/zero | tr '\0' x > "$HRD/big.in"
 printf '\377\376{"session_id":"s2","agent_id":"a1"}\n' > "$HRD/bytes.in"
@@ -30534,7 +31016,7 @@ ts sub-start "{\"session_id\":\"$TSS\",\"agent_id\":\"a1\"}" >/dev/null
 ts sub-stop "{\"session_id\":\"$TSS\",\"agent_id\":\"a1\"}" >/dev/null
 for i in $(seq 1 30); do ts sub-reconcile "$(tsfin "${TSMATES%,}")" >/dev/null; done
 is "30 Stops of 25 teammates leave the event log as it was" "start a1|stop a1" "$(tsrows)"
-rm -rf "$TSD/state"; mkdir -p "${TSLIVE%/*}"; printf keep > "$TSD/target"
+rm -rf "$TSD/state"; (umask 077; mkdir -p "${TSLIVE%/*}"); printf keep > "$TSD/target"
 ln -s "$TSD/target" "$TSLIVE"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "a link at the .live name is replaced, never written through" "keep set=[a1]" \
@@ -30668,14 +31150,14 @@ tsdoc() {                     # [VAR=value...]: the doctor, on the block's state
 tsmark() { sed -n 's/^\[ *\([a-z]*\) *\] *reconcile .*/\1/p'; }
 rm -rf "$TSD/state"
 is "--check: no session logs is a skip reconcile row (#407)" "skip" "$(tsdoc | tsmark)"
-mkdir -p "${TSLIVE%/*}"; printf '1\ta1\n' > "$TSLIVE"
+(umask 077; mkdir -p "${TSLIVE%/*}"); printf '1\ta1\n' > "$TSLIVE"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent","m":{"k":1}}')" >/dev/null
 ts sub-reconcile "$(TSS=$TSS2 tsfin '')" >/dev/null
 is "--check: a session whose newest Stop bailed, after an older set, is a warn reconcile row" \
     "warn" "$(tsdoc | tsmark)"
 is "and the row counts it among the two sessions, with its bail's word" "1" \
     "$(tsdoc | grep -cE '\] reconcile +1 of 2 sessions: nested')"
-rm -rf "$TSD/state"; mkdir -p "${TSLOG%/*}"; printf '1\tbail\tnested\n' > "$TSLOG"
+rm -rf "$TSD/state"; (umask 077; mkdir -p "${TSLOG%/*}"); printf '1\tbail\tnested\n' > "$TSLOG"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "--check: a bail with a newer set after it is an ok reconcile row" "ok" "$(tsdoc | tsmark)"
 # Claude Code's env scrub takes XDG_STATE_HOME from its hooks, which take the tmux server's
@@ -30688,7 +31170,7 @@ TSVS=""; sock_path "$TSV" TSVS
 mkdir -p "$TSD/tvbin"
 printf '#!/bin/sh\nexec %s -S %s "$@"\n' "$(tq "$TMUX_REAL")" "$(tq "$TSVS")" > "$TSD/tvbin/tmux"
 chmod +x "$TSD/tvbin/tmux"
-rm -rf "$TSD/state"; mkdir -p "$TSD/srv/tmux-cockpit/subs"
+rm -rf "$TSD/state"; (umask 077; mkdir -p "$TSD/srv/tmux-cockpit/subs")
 printf '1\ta1\n' > "$TSD/srv/tmux-cockpit/subs/$TSS.live"
 printf '%s\n' "$(tsfin '{"id":"a1","type":"local_agent"}')" |
     env XDG_STATE_HOME="$TSD/srv" "$DIR/scripts/agent-state" sub-reconcile >/dev/null 2>&1
@@ -31249,6 +31731,18 @@ env -u TMUX_PANE TMUX="$PDT" PATH="$PD/bin:$AVBIN:$PATH" COCKPIT_POLL_KEY=7 \
 is "...and a poller for it refuses the slot at its claim" "|config dirs share a poller key: 7" \
    "$(pd_opt @cockpit_poll_pid_7)|$(pd_opt @cockpit_poll_err)"
 rm -f "$PD/cks/cksum"
+# #1908: a dir whose name ends in ;. tmux reads an argument that ends in ; as the end of its
+# command, so @cockpit_poll_dir_<key> lost the ;, and the dir's own poller found another dir in
+# its slot and refused it: "config dirs share a poller key".
+PDC="$PD/cfg c;"; mkdir -p "$PDC"; cp "$AVF/working.json" "$PDC/agents.json"
+PDKC=$(pd_key "$PDC")
+PD3=$(pd_tm new-window -d -P -F '#{pane_id}' -c "$PD" 'exec -a claude bash')
+pd_tm set -gu @cockpit_poll_err
+pd_hook "$PD3" CLAUDE_CONFIG_DIR="$PDC"
+av_wait 'pd_live "@cockpit_poll_pid_$PDKC"'
+PDNOW="$(pd_opt "@cockpit_poll_dir_$PDKC")|$(pd_yn pd_live "@cockpit_poll_pid_$PDKC")"
+is "#1908: a dir that ends in ; is recorded whole beside its slot, and its poller holds the slot" \
+   "$PDC|yes|" "$PDNOW|$(pd_opt @cockpit_poll_err)"
 pd_tm kill-server
 pd_polls() { polls_on "$PDS" /proc/[0-9]*; }   # live agent-poll processes on this block's server
 av_wait '[ "$(pd_polls)" = 0 ]'
@@ -33121,6 +33615,54 @@ case "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null)" in
            "run-shell --title, display-popup -T '... #{@cockpit_branch_title} '" \
            "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null | cut -c1-300)" ;;
 esac
+# #1887: folder_title names the folder in each popup title: its last part, a trailing / dropped,
+# through plain_name, so a bidi override or a line separator cannot reorder or break the title.
+# cockpit-tui's answer names the folder, so its bytes reach the script as they are.
+WRU="$WR/w$(printf '\342\200\256')x$(printf '\342\200\250')y"; WRZ="$WR/$(printf '\342\200\256')"
+mkdir -p "$WRU" "$WRZ"; : > "$WRU/x.txt"; : > "$WRU/y.txt"
+WRV=$("$TMUX_REAL" -L "$WRS" new-window -d -P -F '#{pane_id}' -t t: -c "$WRA" 'exec sleep 300')
+for o in "@panestate idle" "@cockpit_click_line x.txt y.txt"; do
+    "$TMUX_REAL" -L "$WRS" set -p -t "$WRV" "${o%% *}" "${o#* }"
+done
+printf '%s\n' "$WRU" > "$WR/wd.$WRV"
+wr_run tmux-open-path --folder "$WRV"
+is "#1887: the files popup's -T drops a bidi override and a line separator from the folder's name" \
+   " files · wxy " "$(wr_rec title)"
+wr_run tmux-open-path "$WRV"
+is "#1887: the click picker's -T drops them from the folder's name too" \
+   " open path · wxy " "$(wr_rec title)"
+wr_run tmux-branch --title "$WRV"
+is "#1887: prefix b's branch title drops them from the folder's name too" "wxy" "$(wr_bt "$WRV")"
+printf '%s\n' "$WRZ" > "$WR/wd.$WRV"
+wr_run tmux-open-path --folder "$WRV"
+is "#1887: a folder named only by dropped characters shows an empty name in the title, not /" \
+   " files ·  " "$(wr_rec title)"
+printf '%s\n' "$WRB/" > "$WR/wd.$WRV"
+wr_run tmux-open-path --folder "$WRV"
+is "#1887: a folder path that ends in / names its last part in the title, not /" \
+   " files · work b " "$(wr_rec title)"
+# #1795: the click picker's -T goes through fesc whole. A declared folder whose last part holds
+# #( shows as written and runs nothing, and one that ends in ; keeps it with no \ before it: only
+# the end of an argument takes one. Last in the block, as a #() that ran would leave wr-canary.
+: > "$WRH/x.txt"; : > "$WRH/y.txt"
+"$TMUX_REAL" -L "$WRS" set -p -t "$WRR" @cockpit_click_line 'x.txt y.txt'
+wr_run tmux-open-path "$WRR"
+is "#1795: the click picker's -T shows a declared folder's # name as text and runs nothing" \
+   " open path · w#(touch wr-canary)#{y} |none" "$(wr_shown "$WRR" "$(wr_rec title)")|$(wr_ran)"
+WRE="$WR/semi;"; mkdir -p "$WRE"; : > "$WRE/x.txt"; : > "$WRE/y.txt"
+WRT=$("$TMUX_REAL" -L "$WRS" new-window -d -P -F '#{pane_id}' -t t: -c "$WRA" 'exec sleep 300')
+for o in "@cockpit_dir ${WRE%;}\\;" "@cockpit_cwd $WRA" "@panestate idle" \
+    "@cockpit_click_line x.txt y.txt"; do
+    "$TMUX_REAL" -L "$WRS" set -p -t "$WRT" "${o%% *}" "${o#* }"
+done
+wr_run tmux-open-path "$WRT"
+is "#1795: the click picker's -T names a declared folder that ends in ; as written" \
+   " open path · semi; " "$(wr_rec title)"
+# #1908: tmux-branch --title on that pane. tmux reads an argument that ends in ; as the end of its
+# command, so @cockpit_branch_title lost the ; and prefix b's popup named another folder.
+wr_run tmux-branch --title "$WRT"
+is "#1908: the branch title keeps a declared folder's name that ends in ;" "semi;" \
+   "$(wr_bt "$WRT")"
 "$TMUX_REAL" -L "$WRS" kill-server >/dev/null 2>&1
 unset -f wr_run wr_rec wr_shown wr_ran wr_bt
 fi

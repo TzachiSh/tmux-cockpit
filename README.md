@@ -124,7 +124,7 @@ until they restart.
 | `prefix + s` | the sessions screen, `cockpit-tui sessions` (needs `cockpit-tui`) |
 | `prefix + b` | switch branch (`cockpit-tui branch`; needs `cockpit-tui`) |
 | `prefix + M` | move this window to another session |
-| `prefix + e` | hide the status line and borders (full screen) |
+| `prefix + e` | hide the status line and every window's borders (full screen); again brings them back |
 | Ctrl+double-click | pick a file path off a line of output and open it |
 
 Every key, one line each: [KEYS.md](KEYS.md). What each key replaces and how

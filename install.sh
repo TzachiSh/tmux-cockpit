@@ -70,17 +70,6 @@ esac; done
 # shellcheck source=scripts/lib/resurrect.sh
 . "$DIR/scripts/lib/resurrect.sh" || exit 1
 
-# A builtin, not awk: the fail rows must still be right on an empty PATH.
-fld() {                       # fld <field> <version line>
-    local n=$1 i=1 w
-    # shellcheck disable=SC2086  # splitting on whitespace is the point
-    set -- $2
-    for w in "$@"; do
-        [ "$i" -eq "$n" ] && { printf '%s\n' "$w"; return 0; }
-        i=$((i+1))
-    done
-}
-
 # The exit is the worst row: 0 ok or skip, 1 warn, 2 fail. skip is 0 because a
 # bare shell cannot answer some rows.
 worst=0
@@ -144,10 +133,13 @@ if [ "$check" -eq 1 ]; then
     else row ok tmux "$v"
     fi
 
-    # Required (#199): the board and the panel run on it.
-    v=$(tui_check)
-    case $? in
-        0) row ok cockpit-tui "$v" ;;
+    # Required (#199): the board and the panel run on it. One at the floor answers the scripts'
+    # hook ABI too, which the load asks as well (#1944).
+    v=$(tui_check); tui_rc=$?
+    case $tui_rc in
+        0) if hook_abi_ok; then row ok cockpit-tui "$v"
+           else row fail cockpit-tui "$v" "$TUI_ABI_MSG"
+           fi ;;
         1) row fail cockpit-tui 'not found' 'install.sh fetches or builds it' ;;
         *) row fail cockpit-tui "$v" "needs $TUI_MIN+; install.sh updates it" ;;
     esac
@@ -464,13 +456,14 @@ set*\ @catppuccin_window_current_text\ *)
     # automatic save skips during a restore and before the restore is decided. On a server whose
     # `layout pinned` was refused as it started, that lasts past the first client, until a
     # reload with a client on a session, `tm -r` or the saves picker's restore decides it. A
-    # binary without the verb prints its usage, so the usage is asked first. The timed saves run
-    # in the default agent-poll: with @cockpit_bg_poll off, or @cockpit_layout_interval off, only
-    # the event and exit saves run, and the row says so. An interval lib/tui.sh's layout_every
-    # refuses runs no timed save, and the row warns with its words.
-    if [ ! -x "$COCKPIT_TUI_BIN" ]; then row skip layout-save 'no cockpit-tui'
-    elif ! tui_usage_has layout 'cockpit-tui layout last'; then
-        row skip layout-save 'cockpit-tui has no layout last' 'make tui'
+    # board missing or older than TUI_MIN runs no verb: the row skips (#1899). One on another
+    # hook ABI still answers `layout last`. The timed saves run in the default agent-poll: with
+    # @cockpit_bg_poll off, or @cockpit_layout_interval off, only the event and exit saves run,
+    # and the row says so. An interval lib/tui.sh's layout_every refuses runs no timed save, and
+    # the row warns with its words.
+    if [ "$tui_rc" = 1 ]; then row skip layout-save 'no cockpit-tui'
+    elif [ "$tui_rc" != 0 ]; then
+        row skip layout-save "cockpit-tui older than $TUI_MIN" 'install.sh updates it'
     elif ! lsave=$("$COCKPIT_TUI_BIN" layout last 2>&1); then
         case $lsave in
             *': no tmux server running') row skip layout-save 'no tmux server' ;;
