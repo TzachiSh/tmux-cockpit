@@ -467,8 +467,8 @@ field" (https://code.claude.com/docs/en/plugins/manifest-reference.md, read
 install, update or load the mod: the 2.1.323 CHANGELOG says "plugins outside
 their stated Claude Code version range are not installed, updated or loaded".
 What versions from 2.1.76 to 2.1.322 do with the field is not documented. The
-floor itself is not tested. The wake limit's tests ran on Claude Code 2.1.332,
-and its `session.load` rows have not run yet.
+floor itself is not tested. The wake limit's tests, its `session.load` rows
+included, passed on Claude Code 2.1.334 (2026-12-02).
 
 ## Testing it
 
@@ -481,6 +481,10 @@ claude plugin validate mods/cockpit-events   # what the module hooks, calls and 
 lines it hands to a stub `process.run`. `tests/map.test.ts` checks `map.js`
 alone. `tests/wakes.test.ts` runs the wake limit against a stub store, a stub
 delivery queue and the session's start and end, which each test raises itself.
+Its rows where a swap binds an id call the mod's own hooks with a `next` of
+their own, since the kit skips a test's hook that answers `session.load` with
+an id: "test's session.load hook was skipped: test: returned neither { skip }
+nor the { id } next() answered" (Claude Code 2.1.334).
 `tests/send.test.ts` runs the send tool against a stub registration, store,
 process run and delivery.
 CI does not run these, since it has no Claude Code. They run by hand, and after

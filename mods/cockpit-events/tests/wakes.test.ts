@@ -1,18 +1,19 @@
 // The wake limit's receiving half (hooks/wakes.js, #1583): which deliveries it counts, which it
 // takes, and the count it keeps in $.store from the session's start to its end. Each hook a test
 // registers stands for the engine beneath the mod: the session's id, its store, its start, swaps
-// and end, the delivery queue and the prompt.
+// and end, the delivery queue and the prompt. The rows where a swap binds an id call wakes()'s own
+// hooks with a next of their own, since the kit skips a test's hook that answers that id (world).
 import type {
   On,
   PromptOrigin,
   SessionEndReason,
   SessionLoadInput,
-  SessionLoadResult,
   SessionMessage,
   SessionReceiveInput,
 } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
+import { wakes } from '../hooks/wakes.js'
 
 const SID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 const KEY = 'wakes/0f1e2d3c4b5a69788796a5b4c3d2e1f0'
@@ -44,6 +45,15 @@ const ENDED_KEY = 'wakes/3b3b3b3b000040008000000000000005'
 // person, which rejects in next as the engine's hold does, or pending until the test lets it go.
 type Beneath = 'queue' | 'take' | 'hold' | 'pend'
 
+// wakes()'s own hooks, by event, as it registers them. The rows where a swap binds an id call them
+// with a $ and a next of the world's own (`direct`), as send.test.ts calls serve's hook.
+type Hook = (...args: unknown[]) => Promise<unknown>
+const own = new Map<string, Hook>()
+wakes((event: string, ...rest: unknown[]) => {
+  own.set(event, rest[rest.length - 1] as Hook)
+  return { catch: () => undefined }
+})
+
 // The world beneath the mod: one session, a store whose answers come a tick later (so two wakes
 // at once interleave), the session's start, swaps and end, the delivery queue and the prompt.
 // `ids.now` is the id $.session.id() answers, which a swap moves to the id it binds. `answers`
@@ -60,7 +70,7 @@ function world($: Engine, on: On, start?: unknown) {
   const queued: string[] = []
   const prompts: string[] = []
   const answers: Beneath[] = []
-  const swaps: (SessionLoadResult | 'reject')[] = []
+  const swaps: ({ skip: string } | 'reject')[] = []
   const ran = { load: 0 }
   const fail = { get: false, set: false }
   let release = () => {}
@@ -75,12 +85,13 @@ function world($: Engine, on: On, start?: unknown) {
   let reachSet = () => {}
   const setReached = new Promise<void>(done => (reachSet = done))
   on('session.id', () => ({ value: ids.now }))
-  on('store.get', async (_, e) => {
+  // The store, which the kit's hooks below and `direct`'s $ both use.
+  const get = async (key: string) => {
     await Promise.resolve()
     if (fail.get) throw new Error('the store cannot be read')
-    return { value: store.get(e.key) }
-  })
-  on('store.set', async (_, e) => {
+    return store.get(key)
+  }
+  const set = async (key: string, value: unknown) => {
     await Promise.resolve()
     if (fail.set) throw new Error('the store cannot be written')
     if (hold.set) {
@@ -88,41 +99,39 @@ function world($: Engine, on: On, start?: unknown) {
       reachSet()
       await new Promise<void>(done => (letSet = done))
     }
-    store.set(e.key, e.value)
-    sets.push([e.key, e.value])
-    return { value: undefined }
-  })
-  on('store.delete', async (_, e) => {
+    store.set(key, value)
+    sets.push([key, value])
+  }
+  const remove = async (key: string) => {
     await Promise.resolve()
     if (hold.delete) {
       reachDelete()
       await new Promise<void>(done => (letDelete = done))
     }
-    store.delete(e.key)
-    deletes.push(e.key)
-    return { value: undefined }
-  })
+    store.delete(key)
+    deletes.push(key)
+  }
+  on('store.get', async (_, e) => ({ value: await get(e.key) }))
+  on('store.set', async (_, e) => ({ value: await set(e.key, e.value) }))
+  on('store.delete', async (_, e) => ({ value: await remove(e.key) }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
-  // Core beneath a swap answers as the test set it: it binds an id, which $.session.id() answers
-  // from then on, or refuses with { skip }. 'reject' throws, as core rejects a swap whose ask the
-  // person dismissed (API types, session.load). `ran.load` counts the swaps it ran.
-  // The test's hooks sit beneath the plugin, and a hook may not answer an { id } of its own:
-  // "`{ id }` is core's alone: hand up what `next` gave" (API types, SessionLoadResult). The
-  // kit takes core's answer to the test's $.session.load from a { value }: "a test answers it
-  // with on('session.load', ...): { value: ... } for a call on $" (the kit's own message,
-  // Claude Code 2.1.334). The hook's type does not list that form.
+  // Core beneath a swap answers as the test set it: it refuses with { skip }, or 'reject' throws,
+  // as core rejects a swap whose ask the person dismissed (API types, session.load). `ran.load`
+  // counts the swaps it ran. A swap that binds an id is not played here: "`{ id }` is core's
+  // alone: hand up what `next` gave" (API types, SessionLoadResult), and the kit skips a test's
+  // hook that answers one, "test's session.load hook was skipped: test: returned neither { skip }
+  // nor the { id } next() answered" (Claude Code 2.1.334). Those rows go through `direct`.
   on('session.load', () => {
     ran.load += 1
     const swap = swaps.shift() ?? { skip: 'no swap was set' }
     if (swap === 'reject') throw new Error('the person dismissed it')
-    if (swap.skip !== undefined) return swap
-    ids.now = swap.id
-    return { value: swap } as unknown as SessionLoadResult
+    return swap
   })
   // The send tool's registration at the session's start (send.js), which these tests leave alone.
   on('tool.register', (_, e) => ({ value: { tool: `mcp__cockpit-events__${e.name}` } }))
-  on('session.receive', (_, e) => {
+  // The queue beneath a delivery, which `direct` hands wakes()'s hook as its next.
+  const deliver = (e: SessionReceiveInput) => {
     const how = answers.shift() ?? 'queue'
     if (how === 'hold') throw new Error('held for the person')
     if (how === 'take') return { consumed: 'taken beneath' }
@@ -137,7 +146,8 @@ function world($: Engine, on: On, start?: unknown) {
     }
     queued.push(e.text)
     return { text: e.text }
-  })
+  }
+  on('session.receive', (_, e) => deliver(e))
   on('prompt.submit', (_, e) => {
     prompts.push(e.text)
     return { text: e.text }
@@ -151,10 +161,26 @@ function world($: Engine, on: On, start?: unknown) {
   const started = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ended = (reason: SessionEndReason = 'prompt_input_exit', sessionId = SID) =>
     $.session.end({ reason, sessionId, resume: { id: sessionId } })
-  // A swap of the kind `input` asks for, which core answers with `answer`.
-  const loaded = (input: SessionLoadInput, answer: SessionLoadResult | 'reject') => {
+  // A swap of the kind `input` asks for, which core refuses with `answer`.
+  const loaded = (input: SessionLoadInput, answer: { skip: string } | 'reject') => {
     swaps.push(answer)
     return $.session.load(input)
+  }
+  // A wake, an end and a swap that binds `id`, each through wakes()'s own hook, with a $ of the
+  // session's id and the store above. The swap's next binds `id`, which $.session.id() answers
+  // from then on, and answers { id } as core does. A row makes every call this way, so the swap's
+  // start and the other steps share one queue.
+  const mod = { session: { id: async () => ids.now }, store: { get, set, delete: remove } }
+  const direct = {
+    wake: () => own.get('session.receive')!(mod, { origin: CLAIM, text: LINE }, deliver),
+    ended: (reason: SessionEndReason) =>
+      own.get('session.end')!(mod, { reason, sessionId: SID, resume: { id: SID } },
+        async (e: { sessionId: string }) => ({ sessionId: e.sessionId })),
+    loaded: (input: SessionLoadInput, id: string) =>
+      own.get('session.load')!(mod, input, async () => {
+        ids.now = id
+        return { id }
+      }),
   }
   return {
     store,
@@ -172,6 +198,7 @@ function world($: Engine, on: On, start?: unknown) {
     started,
     ended,
     loaded,
+    direct,
     reached,
     deleteReached,
     setReached,
@@ -256,9 +283,9 @@ test('a wake that finds no count is taken', async ($, on) => {
 // removes the old count, and the id the swap binds gets a count of 0, which the next wake raises.
 test("a clear ends the old session's count and starts the new one's", async ($, on) => {
   const w = world($, on, 2)
-  expect(await w.ended('clear')).toEqual({ sessionId: SID })
-  expect(await w.loaded(CLEAR, { id: CLEARED })).toEqual({ id: CLEARED })
-  expect(await w.wake()).toEqual({ text: LINE })
+  expect(await w.direct.ended('clear')).toEqual({ sessionId: SID })
+  expect(await w.direct.loaded(CLEAR, CLEARED)).toEqual({ id: CLEARED })
+  expect(await w.direct.wake()).toEqual({ text: LINE })
   expect([...w.store]).toEqual([[CLEARED_KEY, 1]])
   expect(w.deletes).toEqual([KEY])
 })
@@ -267,12 +294,12 @@ test("a clear ends the old session's count and starts the new one's", async ($, 
 // test session's own id keeps its 2, since a count goes only at its id's session.end.
 test("a clear, a resume and a branch each start the new id's count at 0", async ($, on) => {
   const w = world($, on, 2)
-  expect(await w.loaded(CLEAR, { id: CLEARED })).toEqual({ id: CLEARED })
-  expect(await w.wake()).toEqual({ text: LINE })
-  expect(await w.loaded(RESUME, { id: RESUMED })).toEqual({ id: RESUMED })
-  expect(await w.wake()).toEqual({ text: LINE })
-  expect(await w.loaded(BRANCH, { id: BRANCHED })).toEqual({ id: BRANCHED })
-  expect(await w.wake()).toEqual({ text: LINE })
+  expect(await w.direct.loaded(CLEAR, CLEARED)).toEqual({ id: CLEARED })
+  expect(await w.direct.wake()).toEqual({ text: LINE })
+  expect(await w.direct.loaded(RESUME, RESUMED)).toEqual({ id: RESUMED })
+  expect(await w.direct.wake()).toEqual({ text: LINE })
+  expect(await w.direct.loaded(BRANCH, BRANCHED)).toEqual({ id: BRANCHED })
+  expect(await w.direct.wake()).toEqual({ text: LINE })
   expect(w.sets).toEqual([
     [CLEARED_KEY, 0],
     [CLEARED_KEY, 1],
@@ -289,8 +316,8 @@ test("a clear, a resume and a branch each start the new id's count at 0", async 
 // types, SessionLoadInput), and the count there stays.
 test('a rewind keeps the count that is there', async ($, on) => {
   const w = world($, on, 2)
-  expect(await w.loaded(REWIND, { id: SID })).toEqual({ id: SID })
-  expect(await w.wake()).toEqual({ text: LINE })
+  expect(await w.direct.loaded(REWIND, SID)).toEqual({ id: SID })
+  expect(await w.direct.wake()).toEqual({ text: LINE })
   expect(w.sets).toEqual([[KEY, 3]])
 })
 
@@ -363,22 +390,22 @@ test('a clear while a wake waits: the end waits behind it, and the new start doe
     const w = world($, on, 1)
     const clock = mock.clock(on)
     w.answers.push('pend')
-    const stuck = w.wake()
+    const stuck = w.direct.wake()
     // Handled at once, for the reason the prompt's test below gives, as is the end.
     void stuck.catch(() => undefined)
-    let end: ReturnType<typeof w.ended> | undefined
+    let end: ReturnType<typeof w.direct.ended> | undefined
     try {
       await w.reached
-      end = w.ended('clear')
+      end = w.direct.ended('clear')
       void end.catch(() => undefined)
-      expect(await w.loaded(CLEAR, { id: CLEARED })).toEqual({ id: CLEARED })
+      expect(await w.direct.loaded(CLEAR, CLEARED)).toEqual({ id: CLEARED })
       await clock.settle()
     } finally {
       w.release()
     }
     expect(await stuck).toEqual({ text: LINE })
     expect(await end).toEqual({ sessionId: SID })
-    expect(await w.wake()).toEqual({ text: LINE })
+    expect(await w.direct.wake()).toEqual({ text: LINE })
     expect(w.sets).toEqual([
       [KEY, 2],
       [CLEARED_KEY, 0],
@@ -419,8 +446,8 @@ test('a wake that comes as a cleared session goes on waits for its count of 0',
     const w = world($, on)
     const clock = mock.clock(on)
     w.hold.set = true
-    expect(await w.loaded(CLEAR, { id: CLEARED })).toEqual({ id: CLEARED })
-    const woke = w.wake()
+    expect(await w.direct.loaded(CLEAR, CLEARED)).toEqual({ id: CLEARED })
+    const woke = w.direct.wake()
     void woke.catch(() => undefined)
     try {
       await w.setReached
