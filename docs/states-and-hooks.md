@@ -114,9 +114,13 @@ in `@panestate_rl`, which the board draws on the tile (docs/tui.md, `allow`,
 #1600). The value is `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`: the
 minute it was read, then each window's used share in whole percent rounded up, from
 0 to 100, and its `resets_at`, all times in epoch seconds. A window the payload lacks is `-_-`.
-Claude Code sends `rate_limits` to subscribers only, after the session's first
-answer, and a payload without it unsets the option. The minute is part of the
-value, so figures that stay the same are written once a minute at most.
+Claude Code sends `rate_limits` only after the session's first answer, and only on some
+plans. The status line page says it "appears only for claude.ai Pro, Max, and Ultra
+subscribers, or behind a Claude apps gateway that sets a spend limit for you"
+(https://code.claude.com/docs/en/statusline, "Fields that may be absent"). The shim reads its
+`five_hour` and `seven_day` windows, not the gateway's `spend_limit`. A payload that carries a
+context figure and neither window unsets the option. The minute is part of the value, so
+figures that stay the same are written once a minute at most.
 
 A reading that moved is also kept for the pane's account (#1603), in
 `tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
@@ -631,8 +635,10 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     writes, or takes back another message in `@cockpit_poll_err` that its writer sets again.
   - `scripts/lib/review-deliver.sh:181`, paste or queue: a cut reads false, so the review is
     queued, as its notice says, and lands when the agent stops.
-  - `cockpit.tmux:476`, the fullscreen key, and `:560-563`, the status bar clicks: a cut
-    takes the wrong branch of one press.
+  - `cockpit.tmux:505`, the fullscreen key, and `:560-563`, the status bar clicks: a cut
+    takes the wrong branch of one press. A cut in the fullscreen key's walk over the
+    session's windows (`:506` and `:510`) leaves some of their borders as they were for that
+    press.
   - `cockpit.tmux:116`, the sweep sequence: a cut in the bump's value writes an empty value
     or 0, or leaves the number as it was. That event's sweep still walks
     (`scripts/agent-state:143-145`), older sweeps skip, and the next event counts on from
@@ -678,7 +684,7 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     window. A fix would need a client in its test, and the cut is rare.
   - `cockpit.tmux:99`, `NO_COLOR` at load: a cut leaves the later slots in colour until the
     next load.
-  - `cockpit.tmux:344`, `:388`, `:420`, `:465`, `:476`, `:527-535` and `:571`, the keys, the
+  - `cockpit.tmux:344`, `:388`, `:420`, `:465`, `:505`, `:527-535` and `:571`, the keys, the
     prompts and the load hint: a cut loses one press or prompt, or shows the hint once more.
   - `tui/src/push.rs:124-129` and `:266-271`, a board's wake listing: a cut leaves that board
     on its 1 s tick, or a gone board listed until the next board starts.
@@ -686,6 +692,10 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     again without the client's theme, so that board draws dark.
   - `scripts/lib/pane.sh:18` and `tui/src/data.rs:905` read with `-q`, so a cut name reads
     as empty for that one call.
+- `prefix e` sets each window's border at the press. A window made, or moved into the
+  session, while full screen is on keeps its border until `prefix e` is pressed twice.
+  Leaving full screen unsets every window's own `pane-border-status`, so a value set by
+  hand on one window goes back to the config's.
 
 ## Session identity
 
@@ -697,7 +707,7 @@ not expand formats:
 | option | from | saved when |
 |--------|------|------------|
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
-| `@cockpit_transcript` | `transcript_path` | it is an absolute path with no `..` and no `#`, and resolves (`realpath`, symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects` |
+| `@cockpit_transcript` | `transcript_path` | it is an absolute path with no `..` component, `#`, control character or backslash, and resolves (`realpath`, symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
 | `@cockpit_dir` | `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
 | `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`: the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
@@ -714,7 +724,7 @@ bump too. A missing or refused field leaves the option as it was. A session whos
 before `@cockpit_resume_dir` existed, or whose id `review-gate` saved first (its
 `save_session` drops the option and writes none), has no `@cockpit_resume_dir`: `o` then
 refuses it with a note. The reader
-(`data::transcript::file`) takes `@cockpit_transcript` if it still resolves under a
+(`data::transcript::file`) takes `@cockpit_transcript` if it still passes that test under a
 projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assistant_message`
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes
 `@cockpit_session` through `review-gate`, with the same UUID test and transcript drop

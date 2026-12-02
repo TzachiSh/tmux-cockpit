@@ -325,29 +325,27 @@ browse_act() {
 }
 
 # The browser's second line, `state <h> <i> <filter>` (COCKPIT_FILES_STATE=1,
-# #574), as the flags that start it that way again, in STATE. A filter with a
-# control or bidi character or over 200 characters is dropped: the binary never
-# prints one, so it is not the browser's. 1 when the line is not a state line.
-# Characters, not bytes: a UTF-8 locale for the checks, whatever the caller's.
-# There [[:cntrl:]] also holds U+2028 and U+2029 (#1872).
-# With none to be had, a non-ASCII filter counts long and is dropped.
+# #574), as the flags that start it that way again, in STATE. A filter that
+# plain_name would change (a control, bidi or separator character, #1916) or one
+# over 200 characters is dropped: the binary never prints one, so it is not the
+# browser's. One that is not UTF-8 but that the regex takes (an encoded surrogate)
+# is the binary's to refuse, which reopens the folder fresh (browse_folder). 1 when
+# the line is not a state line, as one the regex does not take. The locale is for
+# the count: characters, not bytes, as the binary's FILTER_MAX, whatever the
+# caller's locale. With none to be had, a non-ASCII filter counts in bytes.
 browse_state() {
-    local re='^state ([01]) ([01]) (.*)$' f u bidi
+    local re='^state ([01]) ([01]) (.*)$' f u
     for u in C.UTF-8 en_US.UTF-8; do
         { local LC_ALL=$u; } 2>/dev/null
         f=$'\xc3\xa9'; [ "${#f}" != 1 ] || break     # é, one character
     done
-    # U+061C, U+200E-200F, U+202A-202E, U+2066-2069 as UTF-8 bytes: $'\u' would
-    # be turned into text in the locale the script was read in
-    bidi=$'\xd8\x9c\xe2\x80\x8e\xe2\x80\x8f\xe2\x80\xaa\xe2\x80\xab\xe2\x80\xac'
-    bidi+=$'\xe2\x80\xad\xe2\x80\xae\xe2\x81\xa6\xe2\x81\xa7\xe2\x81\xa8\xe2\x81\xa9'
     STATE=()
     case $1 in *$'\n'*) return 1 ;; esac
     [[ $1 =~ $re ]] || return 1
     [ "${BASH_REMATCH[1]}" = 0 ] || STATE+=(--hidden)
     [ "${BASH_REMATCH[2]}" = 0 ] || STATE+=(--ignored)
     f=${BASH_REMATCH[3]}
-    [ -z "$f" ] || [[ $f == *[[:cntrl:]]* || $f == *["$bidi"]* ]] || [ "${#f}" -gt 200 ] \
+    [ -z "$f" ] || [ "$(plain_name "$f")" != "$f" ] || [ "${#f}" -gt 200 ] \
         || STATE+=(--filter "$f")
 }
 
@@ -426,9 +424,9 @@ else
     # shellcheck source=lib/workdir.sh
     . "${d%/*}/lib/workdir.sh" || exit 1
     dir=$(pane_workdir "$pane")
-    # popup titles: the folder used, its last part. -T is a format, so each title goes through
-    # fesc whole: a trailing ; is escaped only at the end of an argument (#1795).
-    dirlast=${dir##*/}; dirlast=${dirlast:-/}
+    # popup titles name the folder used through folder_title (#1887). -T is a format, so each
+    # title goes through fesc whole: a trailing ; is escaped only at the end of an argument (#1795).
+    dirlast=$(folder_title "$dir")
     win=$(tmux display-message -p -t "$pane" '#{window_id}')
     if [ "$FOLDER" -eq 1 ] || [ "$BROWSE" -eq 1 ]; then
         [ -n "$dir" ] || { note "cockpit: the pane has no folder"; exit 1; }

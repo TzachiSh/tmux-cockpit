@@ -217,6 +217,24 @@ fn roots_list_the_boards_own_account_folder_once() {
     assert_eq!(roots(&accounts), want);
 }
 
+/// #1623, the child half of the row below: no HOME and an empty CLAUDE_CONFIG_DIR, so the
+/// board has no config dir of its own and lists no projects dir for itself.
+#[test]
+fn no_own_config_dir_child() {
+    if std::env::var_os(fake::HOMELESS).is_some() {
+        assert_eq!(roots(&[]), Vec::<PathBuf>::new());
+    }
+}
+
+/// #1623: with no HOME the board reads under no projects dir of its own, as the hook finds
+/// none, where it used to build `/.claude/projects`.
+#[test]
+fn with_no_home_the_board_has_no_projects_dir_of_its_own() {
+    let held = fake::env_lock();
+    let s = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-tr-homeless-{}", std::process::id())));
+    fake::passes_homeless(&held, "no_own_config_dir_child", &s, &[("CLAUDE_CONFIG_DIR", "")]);
+}
+
 #[test]
 fn file_refuses_a_session_id_that_is_a_glob_or_a_path() {
     for sid in ["sid-*", "../outside", "a b"] {

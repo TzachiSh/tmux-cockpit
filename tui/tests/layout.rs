@@ -869,6 +869,40 @@ fn a_claude_pane_started_with_a_flag_not_listed_fails_alone() {
     the_claude_pane_fails_alone(&mut r, why, "");
 }
 
+/// #1797: a `-` alone after a value of a flag that takes many words is one more value, as Claude
+/// Code may read it, so a deny rule after it is never lost. Between two values and as the last,
+/// the save keeps none of the pane's flags and has the reason. So does a second word after
+/// `--tools`, while one word with its names joined by commas is kept.
+#[test]
+fn a_dash_alone_among_a_flags_values_and_a_second_tools_word_fail_the_pane() {
+    let Some(r) = Rig::start("dash") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (s, c) = (r.dir.join("s").display().to_string(), r.dir.join("c").display().to_string());
+    let deny = json!("a value of --disallowedTools is no tool name or rule");
+    let later = json!("a later value of --add-dir: not an absolute path");
+    // the flags, then the args and the reason the save has
+    let rows: [(&[&str], Value, Value); 6] = [
+        (&["--disallowedTools", "Edit", "-", "Bash"], Value::Null, deny.clone()),
+        (&["--disallowedTools", "Edit", "-"], Value::Null, deny),
+        (&["--add-dir", s.as_str(), "-", c.as_str()], Value::Null, later.clone()),
+        (&["--add-dir", s.as_str(), "-"], Value::Null, later),
+        (&["--tools", "Edit", "Bash"], Value::Null, json!("--tools has more than one value")),
+        (&["--tools", "Edit,Bash"], json!(["--tools", "Edit,Bash"]), Value::Null),
+    ];
+    for (flags, _, _) in &rows {
+        r.pane(&["new-window", "-t", "alpha:"], "claude", "c", flags);
+    }
+    let out = r.layout(&["save"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&r.saves()[0]).unwrap()).unwrap();
+    for (i, (flags, args, fault)) in rows.iter().enumerate() {
+        let run = &v["sessions"][0]["windows"][i + 1]["panes"][0]["run"]["claude"];
+        assert_eq!((&run["args"], &run["args_fault"]), (args, fault), "{flags:?}: {v}");
+    }
+}
+
 /// On a real tmux a closed pane answers `display-message` with an empty line and exit 0, not an
 /// error. A Claude that ends at once fails its pane alone, with no 30 s wait, and its window,
 /// closed with that first pane, comes back from the next one.

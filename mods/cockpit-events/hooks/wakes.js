@@ -3,8 +3,9 @@
 //
 // A wake is a delivery to the main conversation whose origin says the cockpit-events mod of
 // another session sent it. The count is one $.store key, wakeKey(the session's id), which only
-// this session writes. It is made at 0 when the session starts and removed when it ends. A prompt
-// the person types sets it back to 0, and a wake that finds no count is taken.
+// this session writes. It is made at 0 when the session starts or a swap binds its id, and removed
+// when it ends. A prompt the person types sets it back to 0, and a wake that finds no count is
+// taken.
 import { sessionHex } from './map.js'
 
 // send.js names it in the tool's description.
@@ -61,13 +62,21 @@ export const wakes = on => {
     void inTurn(() => reset($)).catch(() => {})
     return next(e)
   })
-  // A /clear, a /resume or a /branch goes on under a new id, and no session.start fires for it: its
-  // count starts here, through the queue as the session's does, and nothing waits for it. Where
-  // Claude Code's built-in guard loads, this hook never runs, and that session keeps no count
-  // (docs/mod.md, "Wake limit").
-  on('classic.SessionStart', { source: ['clear', 'resume', 'fork'] }, async ($, e, next) => {
-    void inTurn(() => start($, e.session_id))
-    return next(e)
+  // A /clear, a /resume, a /branch or a rewind swaps the conversation, and no session.start fires
+  // for it. session.load "Fires when the conversation is about to be swapped", and "`next(e)`
+  // resolves `{ id }` once the new one is bound" (API types): that id's count starts then,
+  // through the queue as the session's does, and nothing waits for it. A rewind binds the id the
+  // session had, and start keeps the count there. A swap refused with `{ skip }`, or one whose
+  // next rejects, binds no id this hook is told of, and no count starts. The swap removes no
+  // count: the id it leaves loses its count at its session.end.
+  // The hook observes, and has no .catch: a registration "without it a failed hook is absent"
+  // (API types, Registration), and a hook that "failed after `next` resolved: that result
+  // stands, and nothing runs a second time" (online mods docs, Handle a hook that fails). So it
+  // can neither veto nor repeat the person's swap.
+  on('session.load', async ($, e, next) => {
+    const done = await next(e)
+    if (done.id !== undefined) void inTurn(() => start($, done.id))
+    return done
   })
   // The session ends, for any reason, a /clear's old id included: its count goes. The delete
   // waits in the queue behind a wake in flight, so that wake's write cannot land after it and
@@ -114,7 +123,8 @@ async function reset($) {
 }
 
 // A session's count starts at 0 where it has none. One already there stays, as a reload's
-// session.start finds the count of the wakes before it.
+// session.start finds the count of the wakes before it, and a rewind's session.load the count of
+// the id it binds again.
 async function start($, id) {
   const key = wakeKey(id)
   if ((await $.store.get(key)) === undefined) await $.store.set(key, 0)

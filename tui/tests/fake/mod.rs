@@ -116,8 +116,7 @@ impl Shut {
     /// `None`, and no mode changed, for root, who enters every folder.
     #[allow(dead_code)]
     pub fn new(dir: &Path) -> Option<Self> {
-        // SAFETY: a plain syscall.
-        if unsafe { libc::geteuid() } == 0 {
+        if cockpit_tui::store::euid() == 0 {
             return None;
         }
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();

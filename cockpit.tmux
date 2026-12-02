@@ -501,18 +501,22 @@ EOF
 fi
 
 # The flag is the state, and unsetting inherits the config's value, so nothing is stashed.
+# The status line is the session's and a border is a window's, so each switch sets the border
+# of every window in the session, by id: run-shell -C expands #{W:} once and runs the result
+# as commands, with no shell. It goes first: run-shell waits a turn of the server, and the
+# status change after it marks the whole switch done.
 if [ -n "$fsk" ]; then
     {
         printf 'bind-key -N %s %s {\n' "$(shq 'cockpit: fullscreen')" "$(shq "$fsk")"
         cat <<'EOF'
     if -F "#{@cockpit_fs}" {
+        run-shell -C "#{W:set -uw -t #{window_id} pane-border-status ;}"
         set -u @cockpit_fs
         set -u status
-        set -uw pane-border-status
     } {
+        run-shell -C "#{W:set -w -t #{window_id} pane-border-status off ;}"
         set @cockpit_fs 1
         set status off
-        set -w pane-border-status off
     }
 }
 EOF

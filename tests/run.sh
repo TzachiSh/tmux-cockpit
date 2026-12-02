@@ -21550,6 +21550,61 @@ loaded_on "$FI" "@cockpit_fullscreen_key off binds nothing" &&
 "$TMUX_REAL" -L "$FI" kill-server >/dev/null 2>&1
 fi
 
+echo "== prefix e hides and restores the borders of every window in the session (#99) =="
+# The status line is the session's, a border each window's. The toggle set the border of the
+# window it was pressed in alone: the other windows kept theirs with the bar gone, and leaving
+# from another window left the first one bare for good. A second session's windows stay as they
+# were. The names then take a # and a ;, which a loop that pasted a name into its commands
+# trips on: a word that starts with # reads as a comment.
+if need_tmux "prefix e every window"; then :; else
+FV="cockpit-fsw-$$"; FVO="cockpit-fswo-$$"; SOCKS="$SOCKS $FV $FVO"; FVD=$(mktmpd)
+fv_up() {                     # a server with sessions t (4 windows) and u (2), a client on t
+    fresh_server -L "$FV" -f /dev/null -- -d -s t -x 100 -y 30 -c "$FVD"
+    "$TMUX_REAL" -L "$FV" new-window -d -t t: -c "$FVD" \; new-window -d -t t: -c "$FVD" \; \
+        new-window -d -t t: -c "$FVD" \; new-session -d -s u -c "$FVD" \; \
+        new-window -d -t u: -c "$FVD" \; set -g pane-border-status bottom \; \
+        set -g @cockpit_statusbar off >/dev/null 2>&1
+    "$TMUX_REAL" -L "$FV" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+    FVS=$("$TMUX_REAL" -L "$FV" display-message -p -t t: '#{session_id}')
+    fresh_server -L "$FVO" -f /dev/null -- -d -s o -x 100 -y 32 -c "$FVD" \
+        "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $FV attach -t t"
+    until_out '?*' "$TMUX_REAL" -L "$FV" list-clients -F '#{client_name}'
+}
+fv_own() {                    # <session> -> each window's own pane-border-status, - for none
+    local w v out=''
+    for w in $("$TMUX_REAL" -L "$FV" list-windows -t "$1" -F '#{window_id}' 2>/dev/null); do
+        v=$("$TMUX_REAL" -L "$FV" show-options -w -t "$w" -v pane-border-status 2>/dev/null)
+        out+="${v:--} "
+    done
+    printf '%s' "${out% }"
+}
+fv_press() {                  # <window index> <the session's status after>
+    "$TMUX_REAL" -L "$FV" select-window -t "$FVS:$1" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$FVO" send-keys -t o C-b e
+    until_out "$2" "$TMUX_REAL" -L "$FV" show-options -t "$FVS" -v status
+}
+fv_up
+fv_press 1 off
+is "full screen from window 1 hides the border of every window in the session" \
+   "off off off off" "$(fv_own "$FVS")"
+is "and leaves the windows of another session as they were" "- -" "$(fv_own u)"
+fv_press 3 on
+is "leaving from window 3 leaves no window a border of its own" "- - - -" "$(fv_own "$FVS")"
+is "so window 1 draws the config's border again" "bottom" \
+   "$("$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:1" '#{pane-border-status}')"
+"$TMUX_REAL" -L "$FV" rename-session -t "$FVS" '#a;b' \; \
+    rename-window -t "$FVS:0" '#w;x' \; rename-window -t "$FVS:2" 'w;#y' >/dev/null 2>&1
+is "the session is named #a;b, two of its windows #w;x and w;#y" "#a;b|#w;x|w;#y" \
+   "$("$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:0" '#{session_name}|#{window_name}')|$(
+      "$TMUX_REAL" -L "$FV" display-message -p -t "$FVS:2" '#{window_name}')"
+fv_press 2 off
+is "with those names every border is hidden" "off off off off" "$(fv_own "$FVS")"
+fv_press 0 on
+is "and every one comes back" "- - - -" "$(fv_own "$FVS")"
+"$TMUX_REAL" -L "$FVO" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$FV" kill-server >/dev/null 2>&1
+fi
+
 echo "== prefix y starts claude under an account, one of the config folders (#1724, #1814) =="
 # The menu is built when the key is pressed, from `cockpit-tui accounts`: a row per account with
 # its folder and its line, a closed one too. The accounts are the config folders under HOME
@@ -27052,14 +27107,9 @@ rm -rf "$SD"
 echo "== agent-state session: the payload's session_id and transcript_path become pane options (#302) =="
 if need_tmux "agent-state session"; then :; else
 SSD=$(mktmpd); SSH="$SSD/h"; SSROOT="$SSH/.claude/projects"
-mkdir -p "$SSROOT/-p" "$SSROOT/-q/#(touch $SSD/F)"
+mkdir -p "$SSROOT/-p"
 SSU1=11111111-2222-4333-8444-555555555555; SSU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 for u in $SSU1 $SSU2; do : > "$SSROOT/-p/$u.jsonl"; done
-: > "$SSD/out.jsonl"; : > "$SSROOT/-q/#(touch $SSD/F)/x.jsonl"
-ln -s "$SSD/out.jsonl" "$SSROOT/-p/link.jsonl"
-ln -s "$SSROOT/-q/#(touch $SSD/F)/x.jsonl" "$SSROOT/-p/viaq.jsonl"
-SSTAB=$(printf '%s/-p/t\tab.jsonl' "$SSROOT"); : > "$SSTAB"; SSBS="$SSROOT/-p/b\\s.jsonl"
-: > "$SSBS"
 SSP=$(tmux new-window -d -P -F '#{pane_id}' 'exec -a claude sleep 600')
 ss_opt() { tmux show-option -pqv -t "$SSP" "@cockpit_$1"; }
 ss_clear() { tmux set-option -pu -t "$SSP" @cockpit_session
@@ -27082,33 +27132,41 @@ ss $SSU1 "$SSD/gone.jsonl"
 is "a new session whose transcript is not valid drops the old transcript (/clear)" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
-ss $SSU1 "$SSD/out.jsonl"
-is "a path outside the projects tree is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-p/../-p/$SSU1.jsonl"
-is "a path with .. is not saved, even when it resolves inside the tree" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-p/link.jsonl"
-is "a symlink out of the tree is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-q/#(touch $SSD/F)/x.jsonl"
-is "a path with a #(...) component is not saved" "" "$(ss_opt transcript)"
-is "and no command in it ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
-ss_clear
-ss $SSU1 "$SSROOT/-p/viaq.jsonl"
-is "a symlink inside the tree to a path with #(...) is not saved either" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSTAB"
-is "a path with a control character is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSBS"
-is "a path with a backslash is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "$SSROOT/-p"
-is "a directory is not saved" "" "$(ss_opt transcript)"
-ss_clear
-ss $SSU1 "relative/$SSU1.jsonl"
-is "a relative path is not saved" "" "$(ss_opt transcript)"
+# tests/fixtures/transcript-rule.tsv holds the cases of this transcript rule and of
+# lib/claudedir.sh's config dir. The board's cargo tests in tui/src/data/transcript.rs and
+# tui/src/data.rs read the same table, so the board and the hook keep one rule (#1623).
+ss_at() {                     # <table path>: {root}, {out}, \xHH and (empty) filled in
+    local p=${1//"{root}"/"$SSROOT"}
+    p=${p//"{out}"/"$SSD"}
+    [ "$p" = "(empty)" ] || printf '%b' "$p"
+}
+ss_cfg() {                    # <CLAUDE_CONFIG_DIR> <HOME>, each unset, empty or a value
+    ( case $1 in unset) unset CLAUDE_CONFIG_DIR ;; empty) CLAUDE_CONFIG_DIR= ;;
+          *) CLAUDE_CONFIG_DIR=$1 ;; esac
+      case $2 in unset) unset HOME ;; empty) HOME= ;; *) HOME=$2 ;; esac
+      . "$DIR/scripts/lib/claudedir.sh"
+      if claude_cfg_dir; then printf '%s' "$claude_cfg"; else printf none; fi )
+}
+ss_wrong=; ss_n=0
+while IFS=$'\t' read -r ss_k ss_a ss_b ss_c <&3 || [ -n "$ss_k" ]; do
+    case $ss_k in
+        ''|'#'*) ;;
+        file) ss_p=$(ss_at "$ss_a"); mkdir -p "${ss_p%/*}"; : > "$ss_p" ;;
+        dir) mkdir -p "$(ss_at "$ss_a")" ;;
+        link) ss_p=$(ss_at "$ss_a"); mkdir -p "${ss_p%/*}"; ln -s "$(ss_at "$ss_b")" "$ss_p" ;;
+        ok|refused) ss_n=$((ss_n + 1)); ss_clear; ss $SSU1 "$(ss_at "$ss_a")"
+            if [ -n "$(ss_opt transcript)" ]; then ss_got=ok; else ss_got=refused; fi
+            [ "$ss_got" = "$ss_k" ] || ss_wrong+=" $ss_k:$ss_a" ;;
+        cfg) ss_n=$((ss_n + 1))
+            [ "$(ss_cfg "$ss_a" "$ss_b")" = "$ss_c" ] || ss_wrong+=" cfg:$ss_a:$ss_b" ;;
+        *) ss_wrong+=" kind:$ss_k" ;;
+    esac
+done 3< "$DIR/tests/fixtures/transcript-rule.tsv"
+ss_want=$(grep -cE $'^(ok|refused|cfg)\t' "$DIR/tests/fixtures/transcript-rule.tsv")
+if [ "$ss_n" -lt 20 ] || [ "$ss_n" != "$ss_want" ]; then ss_wrong+=" ran $ss_n of $ss_want cases"; fi
+is "agent-state session and lib/claudedir.sh take each case of transcript-rule.tsv (#1623)" "" \
+    "$ss_wrong"
+is "no command in a #(...) path ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
 ss_clear
 printf '{"transcript_path":"%s"}\n' "$SSROOT/-p/$SSU1.jsonl" |
     env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
@@ -29584,6 +29642,12 @@ if [ "\$1" = files ]; then
     printf '[%s]' "\$@" >> "$FB/argv"; echo >> "$FB/argv"
     printf '%s\n' "\${COCKPIT_FILES_STATE-unset}" >> "$FB/fstate"
 fi
+# #1916: the binary refuses an argument that is not UTF-8, with exit 2. "refuse" holds the bytes
+# of one such argument.
+if [ -s "$FB/refuse" ]; then
+    for a in "\$@"; do case \$a in *"\$(cat "$FB/refuse")"*)
+        echo 'cockpit-tui: argument is not UTF-8' >&2; exit 2 ;; esac; done
+fi
 # a binary from #569 (the file "old569") has --select but not the state flags
 if [ -e "$FB/old569" ]; then
     for a in "\$@"; do case \$a in --hidden|--ignored|--filter)
@@ -29637,6 +29701,7 @@ fb() {
     : > "$FB/argv"; : > "$FB/fstate"
     rm -f "$FB/answer.2" "$FB/vonce"; [ -z "${FBA2:-}" ] || printf %b "$FBA2" > "$FB/answer.2"
     [ -z "${FBVONCE:-}" ] || : > "$FB/vonce"; printf '%s' "${FBRM:-}" > "$FB/rmdir"
+    printf %b "${FBREFUSE:-}" > "$FB/refuse"
     ( cd "$FB" &&
         env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" "$@" \
         "${FBSCRIPT:-$DIR/scripts/tmux-open-path}" --browse "$FBP" </dev/null >"$FB/out" 2>&1 )
@@ -29831,6 +29896,20 @@ is "a filter of 200 characters is kept" \
 FBE=$(printf 'é%.0s' $(seq 150))
 LC_ALL=C fb off "view $FBD/sub/n.txt\nstate 0 0 $FBE\n" 0
 is "under LC_ALL=C a filter of 150 é is kept" "${FBSEL}[--filter][$FBE]" "$(fbargv 2)"
+# #1916: a filter that is not UTF-8 is the binary's to refuse. One the state regex takes, an
+# encoded surrogate, reaches the browser, whose exit 2 reopens the folder fresh, toggles gone.
+FBREFUSE='\xed\xa0\x80' fb off "view $FBD/sub/n.txt\nstate 1 0 a\\xed\\xa0\\x80b\n" 0
+is "a filter that is not UTF-8 reaches the browser, which refuses it: the folder reopens fresh" \
+    "${FBSEL}[--hidden][--filter][a"$'\xed\xa0\x80'"b]|[files][$FBD/sub]" "$(fbargv 2)|$(fbargv 3)"
+# #1916: with no UTF-8 locale (a copy whose loop names only one that is not there), é is kept.
+# The old byte list dropped any filter holding one of its bytes, as é's \xa9.
+mkdir -p "$FB/nl"; ln -sfn "$DIR/scripts/lib" "$FB/nl/lib"
+sed 's/^    for u in C\.UTF-8 en_US\.UTF-8; do$/    for u in xx_NONE.UTF-8; do/' \
+    "$DIR/scripts/tmux-open-path" > "$FB/nl/tmux-open-path"; chmod +x "$FB/nl/tmux-open-path"
+FBSCRIPT="$FB/nl/tmux-open-path" LC_ALL=C fb off "view $FBD/sub/n.txt\nstate 0 0 é\n" 0
+is "with no UTF-8 locale a filter é is kept (the copy names no locale that exists)" \
+    "1|${FBSEL}[--filter][é]" \
+    "$(grep -c '^    for u in xx_NONE.UTF-8; do$' "$FB/nl/tmux-open-path")|$(fbargv 2)"
 for row in "a toggle that is not 0 or 1|state 2 0 x" "no state word|hidden 1 0 x" \
            "a prefix before the state word|xstate 1 0 x" "a third line|state 1 0 x\njunk"; do
     fb off "view $FBD/sub/n.txt\n${row#*|}\n" 0
@@ -33294,6 +33373,32 @@ case "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null)" in
            "run-shell --title, display-popup -T '... #{@cockpit_branch_title} '" \
            "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null | cut -c1-300)" ;;
 esac
+# #1887: folder_title names the folder in each popup title: its last part, a trailing / dropped,
+# through plain_name, so a bidi override or a line separator cannot reorder or break the title.
+# cockpit-tui's answer names the folder, so its bytes reach the script as they are.
+WRU="$WR/w$(printf '\342\200\256')x$(printf '\342\200\250')y"; WRZ="$WR/$(printf '\342\200\256')"
+mkdir -p "$WRU" "$WRZ"; : > "$WRU/x.txt"; : > "$WRU/y.txt"
+WRV=$("$TMUX_REAL" -L "$WRS" new-window -d -P -F '#{pane_id}' -t t: -c "$WRA" 'exec sleep 300')
+for o in "@panestate idle" "@cockpit_click_line x.txt y.txt"; do
+    "$TMUX_REAL" -L "$WRS" set -p -t "$WRV" "${o%% *}" "${o#* }"
+done
+printf '%s\n' "$WRU" > "$WR/wd.$WRV"
+wr_run tmux-open-path --folder "$WRV"
+is "#1887: the files popup's -T drops a bidi override and a line separator from the folder's name" \
+   " files · wxy " "$(wr_rec title)"
+wr_run tmux-open-path "$WRV"
+is "#1887: the click picker's -T drops them from the folder's name too" \
+   " open path · wxy " "$(wr_rec title)"
+wr_run tmux-branch --title "$WRV"
+is "#1887: prefix b's branch title drops them from the folder's name too" "wxy" "$(wr_bt "$WRV")"
+printf '%s\n' "$WRZ" > "$WR/wd.$WRV"
+wr_run tmux-open-path --folder "$WRV"
+is "#1887: a folder named only by dropped characters shows an empty name in the title, not /" \
+   " files ·  " "$(wr_rec title)"
+printf '%s\n' "$WRB/" > "$WR/wd.$WRV"
+wr_run tmux-open-path --folder "$WRV"
+is "#1887: a folder path that ends in / names its last part in the title, not /" \
+   " files · work b " "$(wr_rec title)"
 # #1795: the click picker's -T goes through fesc whole. A declared folder whose last part holds
 # #( shows as written and runs nothing, and one that ends in ; keeps it with no \ before it: only
 # the end of an argument takes one. Last in the block, as a #() that ran would leave wr-canary.
