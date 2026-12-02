@@ -324,7 +324,8 @@ fn menu_cmd(args: &str) -> String {
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
-/// the folder the pane works in ([`pane_work`](crate::data::pane_work)). The account whose dir is
+/// the folder the pane works in ([`pane_work`](crate::data::pane_work)), which its claude enters
+/// itself (#1796). The account whose dir is
 /// Claude Code's default, `~/.claude`, runs with `CLAUDE_CONFIG_DIR` unset, as the board names
 /// that account for a pane whose hooks saw none: set, Claude Code would look for its global config
 /// in that dir and not in home. [`run_under`](crate::data::accounts::run_under) builds the command
@@ -351,7 +352,7 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
         let shown = crate::store::shown(std::path::Path::new(&work.dir));
         return Err(format!("no window opened for {name}: {shown} {why}"));
     }
-    let args = start_args(&win, &work.dir, set, &crate::panel::request::claude_path())?;
+    let args = start_args(&win, name, &work.dir, set, &crate::panel::request::claude_path())?;
     if set.is_some()
         && let Err(e) = trust_from_main(name, dir).copy
     {
@@ -563,11 +564,16 @@ fn install_hooks(dir: &std::path::Path) -> Result<(), String> {
     }
 }
 
-/// #1724: new-window's arguments for an account: after window `win`, in `path` (`#` doubled, as
-/// tmux reads `-c` as a format), running `claude` under `dir`, or Claude Code's default for
-/// `None` ([`run_under`](crate::data::accounts::run_under)).
-pub fn start_args(win: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<Vec<String>, String> {
+/// #1724: new-window's arguments for account `name`: after window `win`, in `path` (`#` doubled,
+/// as tmux reads `-c` as a format), running `claude` under `dir`, or Claude Code's default for
+/// `None` ([`run_under`](crate::data::accounts::run_under)). The window enters `path` itself
+/// before claude starts ([`in_folder`](crate::resume::in_folder), #1796). When it can't, it
+/// closes, and its message names the account and the folder: the pane cannot tell a folder that
+/// is gone from one it can't enter, so it says both.
+pub fn start_args(win: &str, name: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<Vec<String>, String> {
     let run = crate::data::accounts::run_under(dir, claude)?;
+    let why = format!("cockpit: claude for {name} did not start: {path} is gone or can't be entered");
+    let run = crate::resume::in_folder(path, &why, &run);
     let at = crate::branch::fesc(path);
     Ok(["new-window", "-a", "-t", win, "-c", at.as_str(), run.as_str()]
         .map(String::from)
@@ -703,10 +709,20 @@ mod tests {
 
     #[test]
     fn a_window_for_an_account_sets_its_dir_and_runs_claude_in_the_folder() {
-        let args = start_args("@3", "/w/a b's #x", Some("/h/.claude-2's"), "/o p/claude").unwrap();
-        let run = "env 'CLAUDE_CONFIG_DIR=/h/.claude-2'\\''s' '/o p/claude'";
-        assert_eq!(args, ["new-window", "-a", "-t", "@3", "-c", "/w/a b's ##x", run]);
-        let default = start_args("@3", "/w", None, "claude").unwrap();
-        assert_eq!(default[6], "env -u CLAUDE_CONFIG_DIR 'claude'", "the default dir runs unset");
+        let args = start_args("@3", "2", "/w/a b's #x", Some("/h/.claude-2's"), "/o p/claude").unwrap();
+        let guard = r#"'cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"'"#;
+        let run = format!(
+            "exec /bin/sh -c {guard} sh '/w/a b'\\''s #x' {} {}",
+            r"'cockpit: claude for 2 did not start: /w/a b'\''s ##x is gone or can'\''t be entered'",
+            r"env 'CLAUDE_CONFIG_DIR=/h/.claude-2'\''s' '/o p/claude'"
+        );
+        assert_eq!(args, ["new-window", "-a", "-t", "@3", "-c", "/w/a b's ##x", run.as_str()]);
+        let default = start_args("@3", "main", "/w", None, "claude").unwrap();
+        let unset = r"'cockpit: claude for main did not start: /w is gone or can'\''t be entered' env -u CLAUDE_CONFIG_DIR 'claude'";
+        assert_eq!(
+            default[6],
+            format!("exec /bin/sh -c {guard} sh '/w' {unset}"),
+            "the default dir runs unset"
+        );
     }
 }
