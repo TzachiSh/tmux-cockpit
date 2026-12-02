@@ -40,11 +40,18 @@ changes `CARGO_RELEASE_VERSION` and that sha256 together.
 ## The steps
 
 1. A release PR runs `make tui-version` and commits `tui/Cargo.toml` and `tui/Cargo.lock`.
-2. Once the owner OKs the release and the PR is merged, the merge commit gets an annotated
-   tag, and the tag is pushed:
+2. Once the owner OKs the release and the PR is merged, master's tip gets an annotated tag,
+   and the tag is pushed:
 
-       git tag -a cockpit-tui-v0.8.1 -m 'cockpit-tui 0.8.1: <what it brings>' <merge sha>
+       git fetch origin master
+       git tag -a cockpit-tui-v0.8.1 -m 'cockpit-tui 0.8.1: <what it brings>' origin/master
        git push origin cockpit-tui-v0.8.1
+
+   Never tag a commit behind master. dist's host job creates the release on the tagged commit,
+   and GitHub refuses that when the commit's `.github/workflows` differ from master's: the
+   call then needs the Workflows permission, which the workflow's GITHUB_TOKEN cannot hold
+   (https://docs.github.com/en/rest/releases/releases#create-a-release). v0.8.1, tagged on its
+   PR's merge commit after master had changed its workflows, failed to publish that way.
 
 3. The tag starts `.github/workflows/cockpit-tui-release.yml`: cargo-dist builds the binary
    and publishes the GitHub release. Its plan job refuses a tag whose version
