@@ -3,11 +3,11 @@
 //! docs/states-and-hooks.md, "Messages between sessions".
 use crate::data::PaneDir;
 use crate::data::gitsafe::Said;
-use crate::store::{FILE_MAX, create_file, euid, own_dir, present_dir, shown};
+use crate::store::{FILE_MAX, create_file, euid, own_dir, own_leaf, present_dir, shown};
 use serde_json::{Value, json};
-use std::fs::{DirBuilder, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -434,13 +434,11 @@ fn envelope(id: &str, from: &str, to: &str, ts: &str) -> String {
 /// refs are in place. A refusal takes back the files this call linked, and only those, and its
 /// line names a file it could not take back.
 fn store(root: &Path, to: &str, id: &str, [txt, md, json]: [&[u8]; 3]) -> Result<(), String> {
-    let made = DirBuilder::new().recursive(true).mode(0o700).create(root);
-    made.map_err(|e| format!("cannot make {}: {e}", shown(root)))?;
     let (refs, msg) = (root.join("refs"), root.join("msg"));
     let inbox = msg.join(to);
     let me = euid();
     for dir in [&refs, &msg, &inbox] {
-        own_dir(dir, me)?;
+        own_leaf(dir, me)?;
     }
     let files = [
         (&refs, format!("{id}.txt"), txt),
