@@ -114,7 +114,7 @@ the file is there.
 - **Switching a busy agent.** Restarting a running or asking pane loses the turn in flight,
   so no mode does it.
 - **Out of scope:** logging in for the owner, moving a conversation between the work account
-  and the personal ones, the list view, the status bar and `--json`.
+  and the pool accounts, the list view, the status bar and `--json`.
 
 ## The transcript gap PR 2 fixes
 
