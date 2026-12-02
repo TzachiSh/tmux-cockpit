@@ -2791,8 +2791,8 @@ note.
   `--abi`'s number. Another N, or a verb the binary does not have, exits 3.
 - The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
   `TUI_ABI_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
-  ABI. It names `make tui` alone (#1949). tui-fetch keeps a binary that meets `TUI_MIN`,
-  whatever ABI it answers, so only a build from this tree replaces it.
+  ABI. It names `make tui` alone (#1949). Unpinned, tui-fetch keeps a binary that meets
+  `TUI_MIN`, whatever ABI it answers, so the fix is a build from this tree.
 - `install.sh --check` asks the same through `hook_abi_ok`, and fails its cockpit-tui row on
   such a binary, with `TUI_ABI_MSG` as the fix (#1944).
 - `--json` and `--rows` are unchanged.
@@ -2814,7 +2814,8 @@ note.
   `Row` and `Set`.
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
   stdout and stderr and returns 0. Any other exit is shown once on the hook's client: exit 3
-  with `TUI_ABI_MSG`, and the rest with `TUI_STALE_MSG` (#1949).
+  from a binary that meets `TUI_MIN` with `TUI_ABI_MSG`, and the rest with `TUI_STALE_MSG`,
+  exit 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for each account's reading (#1603, for #61)
