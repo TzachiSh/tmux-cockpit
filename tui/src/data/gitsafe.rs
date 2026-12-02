@@ -271,7 +271,7 @@ const STALE: std::time::Duration = std::time::Duration::from_secs(3600);
 /// only the user's own, and a symlink is never followed or removed.
 pub fn sweep_stale(tmp: &Path) {
     let Ok(entries) = std::fs::read_dir(tmp) else { return };
-    let uid = unsafe { libc::geteuid() };
+    let uid = crate::store::euid();
     let now = std::time::SystemTime::now();
     for e in entries.flatten() {
         if !e.file_name().to_str().is_some_and(scratch_name) {

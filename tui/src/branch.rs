@@ -578,8 +578,7 @@ mod tests {
         ] {
             assert_eq!(fault(name), want, "{name:?}");
         }
-        // SAFETY: a plain syscall.
-        if unsafe { libc::geteuid() } == 0 {
+        if crate::store::euid() == 0 {
             return; // root enters every folder
         }
         for name in ["0000", "0666", "shut/good", "shutlink"] {
