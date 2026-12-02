@@ -118,9 +118,9 @@ Claude Code sends `rate_limits` only after the session's first answer, and only 
 plans. The status line page says it "appears only for claude.ai Pro, Max, and Ultra
 subscribers, or behind a Claude apps gateway that sets a spend limit for you"
 (https://code.claude.com/docs/en/statusline, "Fields that may be absent"). The shim reads its
-`five_hour` and `seven_day` windows, not the gateway's `spend_limit`, and a payload with
-neither of the two unsets the option. The minute is part of the value, so figures that stay
-the same are written once a minute at most.
+`five_hour` and `seven_day` windows, not the gateway's `spend_limit`. A payload that carries a
+context figure and neither window unsets the option. The minute is part of the value, so
+figures that stay the same are written once a minute at most.
 
 A reading that moved is also kept for the pane's account (#1603), in
 `tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
