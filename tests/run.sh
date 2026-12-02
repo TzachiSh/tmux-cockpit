@@ -31055,6 +31055,55 @@ is "and the row counts it among the two sessions, with its bail's word" "1" \
 rm -rf "$TSD/state"; (umask 077; mkdir -p "${TSLOG%/*}"); printf '1\tbail\tnested\n' > "$TSLOG"
 ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "--check: a bail with a newer set after it is an ok reconcile row" "ok" "$(tsdoc | tsmark)"
+# #1946: the row reads subs/ through cockpit-tui's `subs reconcile`, which holds the folder to the
+# store's private-folder rule. A subs/ open to others, or a link, is a warn row with the store's
+# line, and no log in it is read. A board without the verb (0.8.3 exits 2) warns with its first
+# line and the way out. Any other exit, or a line whose level the doctor does not know, is a fail
+# row that quotes it. The skip row names the folder the verb read.
+tsline() { grep -F '] reconcile'; }
+TSSUBS=${TSLOG%/*}
+TSWIDE="$TSSUBS is not a private folder: it has mode 755: chmod 700 it"
+TSLINK="$TSSUBS is not a private folder: it is a symbolic link: remove it or pick another path"
+rm -rf "$TSD/state"; mkdir -p "$TSSUBS"; chmod 755 "$TSSUBS"; printf '1\tbail\tnested\n' > "$TSLOG"
+TSOUT=$(tsdoc)
+is "--check: a subs/ open to others warns with the store's line and reads no log in it (#1946)" \
+    "warn 1 0" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF "$TSWIDE") $(printf '%s\n' "$TSOUT" | tsline | grep -c 'of 1 session')"
+rm -rf "$TSD/state" "$TSD/held"; (umask 077; mkdir -p "${TSSUBS%/*}" "$TSD/held")
+ln -s "$TSD/held" "$TSSUBS"; printf '1\tbail\tnested\n' > "$TSD/held/$TSS.log"
+TSOUT=$(tsdoc)
+is "--check: a linked subs/ warns with the store's line and reads no log through it" \
+    "warn 1 0" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF "$TSLINK") $(printf '%s\n' "$TSOUT" | tsline | grep -c 'of 1 session')"
+rm -rf "$TSD/state" "$TSD/held"
+is "--check: no session logs is a skip reconcile row that names the folder it read" "skip 1" \
+    "$(tsdoc | tsmark) $(tsdoc | tsline | grep -cF "read $TSSUBS;")"
+# Stand-ins at TUI_MIN, one answer each to `subs reconcile`, over a log the old loop warned on.
+(umask 077; mkdir -p "$TSSUBS"); printf '1\tbail\tnested\n' > "$TSLOG"
+TSMIN=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+mkdir -p "$TSD/stub"
+tsstub() {                    # <name> <its subs arm>: a cockpit-tui stand-in at TUI_MIN
+    printf '%s\n' '#!/bin/sh' 'case $1 in' "--version) echo 'cockpit-tui $TSMIN' ;;" \
+        "subs) $2 ;;" '*) echo "cockpit-tui: unknown screen $1" >&2; echo "usage-of-$1" >&2; exit 2 ;;' \
+        'esac' > "$TSD/stub/$1"
+    chmod +x "$TSD/stub/$1"
+}
+tsstub old 'echo "cockpit-tui: unknown screen subs" >&2; echo usage-of-subs >&2; exit 2'
+tsstub odd 'echo maybe; exit 0'
+tsstub crash 'echo "thread main panicked at src/main.rs:1:1" >&2; exit 101'
+TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/old")
+is "--check: a board without subs reconcile warns with its first line and make tui" "warn 1 0" \
+    "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -F 'cockpit-tui: unknown screen subs' | grep -cF 'make tui builds it') $(
+        printf '%s\n' "$TSOUT" | grep -c 'usage-of-subs')"
+TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/odd")
+is "--check: a line whose level the doctor does not know is a fail reconcile row that quotes it" \
+    "fail 1" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF 'printed: maybe')"
+TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/crash")
+is "--check: any other exit is a fail reconcile row with its code and first line" "fail 1" \
+    "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -F 'exited 101' | grep -cF 'panicked')"
 # Claude Code's env scrub takes XDG_STATE_HOME from its hooks, which take the tmux server's
 # (#1622): the check reads there when this shell sets the scrub, and with it off its own.
 if need_tmux "the doctor under the scrub"; then :; else
