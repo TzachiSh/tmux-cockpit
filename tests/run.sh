@@ -33126,6 +33126,23 @@ case "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null)" in
            "run-shell --title, display-popup -T '... #{@cockpit_branch_title} '" \
            "$("$TMUX_REAL" -L "$WRS" list-keys -T prefix b 2>/dev/null | cut -c1-300)" ;;
 esac
+# #1795: the click picker's -T goes through fesc whole. A declared folder whose last part holds
+# #( shows as written and runs nothing, and one that ends in ; keeps it with no \ before it: only
+# the end of an argument takes one. Last in the block, as a #() that ran would leave wr-canary.
+: > "$WRH/x.txt"; : > "$WRH/y.txt"
+"$TMUX_REAL" -L "$WRS" set -p -t "$WRR" @cockpit_click_line 'x.txt y.txt'
+wr_run tmux-open-path "$WRR"
+is "#1795: the click picker's -T shows a declared folder's # name as text and runs nothing" \
+   " open path · w#(touch wr-canary)#{y} |none" "$(wr_shown "$WRR" "$(wr_rec title)")|$(wr_ran)"
+WRE="$WR/semi;"; mkdir -p "$WRE"; : > "$WRE/x.txt"; : > "$WRE/y.txt"
+WRT=$("$TMUX_REAL" -L "$WRS" new-window -d -P -F '#{pane_id}' -t t: -c "$WRA" 'exec sleep 300')
+for o in "@cockpit_dir ${WRE%;}\\;" "@cockpit_cwd $WRA" "@panestate idle" \
+    "@cockpit_click_line x.txt y.txt"; do
+    "$TMUX_REAL" -L "$WRS" set -p -t "$WRT" "${o%% *}" "${o#* }"
+done
+wr_run tmux-open-path "$WRT"
+is "#1795: the click picker's -T names a declared folder that ends in ; as written" \
+   " open path · semi; " "$(wr_rec title)"
 "$TMUX_REAL" -L "$WRS" kill-server >/dev/null 2>&1
 unset -f wr_run wr_rec wr_shown wr_ran wr_bt
 fi
