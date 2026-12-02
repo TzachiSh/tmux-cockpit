@@ -276,6 +276,27 @@ fn the_system_prompt_is_written_once_per_text_and_private() {
     assert!(left.is_empty(), "no temp file is left behind");
 }
 
+/// #1712: the prompts folder is held to `store::own_leaf`: a link there or a folder others can
+/// enter is refused, with why, and nothing is written. Another uid is tests/store.rs's
+/// `own_dir` row with `me + 1`.
+#[test]
+fn a_prompts_folder_that_is_a_link_or_open_to_others_is_refused() {
+    let rig = Rig::new("prompt-priv", "true");
+    let (real, linked, wide) = (rig.dir.join("real"), rig.dir.join("linked"), rig.dir.join("wide"));
+    std::fs::create_dir(&real).unwrap();
+    std::fs::create_dir(&linked).unwrap();
+    std::os::unix::fs::symlink(&real, linked.join("prompts")).unwrap();
+    let why = |d: &Path, it: &str| format!("{} is not a private folder: it {it}", d.join("prompts").display());
+    let got = prompt_file(&linked, "one").map_err(|e| e.to_string());
+    assert_eq!(got, Err(why(&linked, "is a symbolic link")));
+    assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0, "nothing is written through the link");
+    std::fs::create_dir_all(wide.join("prompts")).unwrap();
+    std::fs::set_permissions(wide.join("prompts"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let got = prompt_file(&wide, "one").map_err(|e| e.to_string());
+    assert_eq!(got, Err(why(&wide, "has mode 755")));
+    assert_eq!(std::fs::read_dir(wide.join("prompts")).unwrap().count(), 0, "nothing is written");
+}
+
 #[test]
 fn threads_writing_one_prompt_do_not_collide() {
     let rig = Rig::new("prompt-race", "true");

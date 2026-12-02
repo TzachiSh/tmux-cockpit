@@ -539,3 +539,32 @@ fn own_dir_refuses_a_link_a_file_and_a_folder_others_can_enter() {
         ))
     );
 }
+
+/// #1712: a put holds the store's folder to `store::own_leaf`: a link there or a folder others
+/// can enter is refused, with why, before anything is written. Another uid is the row above,
+/// `own_dir` with `me + 1`.
+#[test]
+fn a_put_refuses_a_store_folder_that_is_a_link_or_open_to_others() {
+    let t = scratch("putpriv");
+    let (real, link, wide) = (t.join("real"), t.join("link"), t.join("wide"));
+    let put = |root: &Path| {
+        let s = LocalStore::new(root).unwrap();
+        s.put_if_revision(&key("agent.a"), &json!(1), None).map_err(|e| e.to_string())
+    };
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let linked = format!("{} is not a private folder: it is a symbolic link", link.display());
+    assert_eq!(put(&link), Err(linked));
+    assert_eq!(std::fs::read_dir(&real).unwrap().count(), 0, "nothing is written through the link");
+    std::fs::create_dir(&wide).unwrap();
+    std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(
+        put(&wide),
+        Err(format!("{} is not a private folder: it has mode 755", wide.display()))
+    );
+    assert_eq!(
+        std::fs::read_dir(&wide).unwrap().count(),
+        0,
+        "nothing is written in the open folder"
+    );
+}
