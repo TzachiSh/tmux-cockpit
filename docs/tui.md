@@ -4576,10 +4576,15 @@ on top.
   `--` ends the flags. A `--flag=value` is one word with one value.
   - **Passed again**, in `args`, as typed and in order: the flags Claude Code lists under
     "Flags to pass again when you resume" (<https://code.claude.com/docs/en/sessions.md>).
-    `--mcp-config`, `--add-dir`, `--allowedTools`, `--allowed-tools`, `--disallowedTools` and
-    `--disallowed-tools` take each word after them up to the next flag. A `-` alone is one of
-    those words, and it fails the pane (below). `--tools`, `--plugin-dir`, `--settings` and
-    `--fallback-model` take one word. A second word after `--tools` fails the pane too.
+    `--mcp-config`, `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`,
+    `--disallowedTools` and `--disallowed-tools` take each word after them up to the next flag.
+    Claude Code reads them the same way. Its code declares each one as a variadic option, which
+    it reads as Commander does (<https://github.com/tj/commander.js#variadic-option>). This was
+    read in Claude Code 2.1.334, not tested (#1973). The CLI reference shows the value of
+    `--tools` as one word, its names joined by commas, and does not say that it takes no more
+    (<https://code.claude.com/docs/en/cli-reference.md>). A `-` alone is one of those words, and
+    it fails the pane (below). `--plugin-dir`, `--settings` and `--fallback-model` take one
+    word.
   - **Dropped with no note**: `--model`, `--permission-mode`, `--session-id`, `--name` and `-n`,
     each with one value. `--resume`, `-r` and `--from-pr`, whose value is optional. Nobody has
     verified that for `--from-pr`: the CLI reference shows it with a value and does not say
@@ -4632,10 +4637,6 @@ on top.
     (`mcp__…`) does, or is `*` (<https://code.claude.com/docs/en/permissions.md>). `--tools`
     also takes `default` and the empty value, which turns its tools off
     (<https://code.claude.com/docs/en/cli-reference.md>).
-  - `--tools has more than one value`: a second word after its value, before the next flag.
-    The CLI reference shows its value as one word, its names joined by commas, such as
-    `Bash,Edit,Read`. Nobody has verified that it takes no more. So a second word could be a
-    prompt, which Claude Code would then send.
   - A `-` alone after a value of a flag that takes many words is one more value. So it fails
     as `a value of <flag> is no tool name or rule`, or as
     `a later value of <flag>: not an absolute path`. Claude Code may read it and the words
@@ -4651,15 +4652,16 @@ on top.
     passed again or dropped. `<flag> has an empty value`, for a path or a model that is passed
     again. Nobody has verified how Claude Code reads these.
   - `its flags could not be read`, as above.
-- **Prompt text that a save can still hold.** A prompt after the values of a tool flag other
-  than `--tools` is kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
-  `Fix(the login bug)`. After the values of `--add-dir` or `--mcp-config` it is kept when it is
-  the absolute path of a folder or a file that is there. The first value of a path flag and the
-  value of `--fallback-model` count as values whatever they say, and are saved, in `args` or in
-  the reason. Only inline JSON is not: a value of `--settings` or `--mcp-config` that starts
-  with `{`, after any spaces. A prompt with no spaces can read as a flag's name, such as
-  `--fix-the-login-bug` or `-fix`, and is then shown in the reason. What comes after a flag that
-  is not listed is never read, so its value is not saved, whatever it says.
+- **Prompt text that a save can still hold.** A prompt after the values of any tool flag is
+  kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
+  `Fix(the login bug)`. Claude Code reads such a word as a value too. After the values of
+  `--add-dir` or `--mcp-config` it is kept when it is the absolute path of a folder or a file
+  that is there. The first value of a path flag and the value of `--fallback-model` count as
+  values whatever they say, and are saved, in `args` or in the reason. Only inline JSON is not:
+  a value of `--settings` or `--mcp-config` that starts with `{`, after any spaces. A prompt
+  with no spaces can read as a flag's name, such as `--fix-the-login-bug` or `-fix`, and is then
+  shown in the reason. What comes after a flag that is not listed is never read, so its value is
+  not saved, whatever it says.
 - **What a save cannot tell.** A Claude Code that replaced its argv with a title, with no NULs
   after it, is saved as one started with no flags. A live one keeps its flags there (checked
   2026-11-30, #1691). The session id and the argv are read one after the other. If a new
