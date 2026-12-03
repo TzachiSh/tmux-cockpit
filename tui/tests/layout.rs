@@ -874,6 +874,63 @@ fn a_claude_pane_started_with_a_flag_not_listed_fails_alone() {
     the_claude_pane_fails_alone(&mut r, why, "");
 }
 
+/// #2003: agent-state unsets @panestate while a session lives on: at its start, after a turn that
+/// was interrupted or an ask that ended unanswered, and at an idle prompt. The config dir the hooks
+/// recorded for the session stays. A save of a Claude pane with no @panestate is the same as one
+/// with it, and a restore resumes the session under that dir. The stand-in claude writes the
+/// CLAUDE_CONFIG_DIR it runs under and its words.
+#[test]
+fn a_claude_pane_with_no_panestate_is_saved_and_resumed_under_its_account() {
+    let Some(mut r) = Rig::start("nostate") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    save_claude_beside_a_shell(&r, &[]);
+    let name = r.saves()[0].file_name().unwrap().to_string_lossy().into_owned();
+    let (a, c, acct) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("acct"));
+    let (c_s, acct_s) = (c.display().to_string(), acct.display().to_string());
+    r.tmux(&["set-option", "-p", "-u", "-t", "=w:0.0", "@panestate"]);
+    let marks = "#{@panestate}|#{@cockpit_session}|#{@cockpit_cfg}";
+    assert_eq!(r.tmux(&["display-message", "-p", "-t", "=w:0.0", marks]), format!("|{ID}|{acct_s}"));
+    let again = r.layout(&["save"]);
+    assert_eq!(text(&again.stdout), format!("same as {name}\n"), "{}", text(&again.stderr));
+    assert_eq!(r.saves().len(), 1);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&r.saves()[0]).unwrap()).unwrap();
+    let run = &v["sessions"][1]["windows"][0]["panes"][0]["run"]["claude"];
+    assert_eq!((&run["session"], &run["config"]), (&json!(ID), &json!(acct_s)), "{v}");
+
+    // a fresh server, and a stand-in that marks its pane as the SessionStart hook does
+    let (bin, ran) = (r.dir.join("bin"), r.dir.join("claude.ran"));
+    std::fs::create_dir_all(&bin).unwrap();
+    fake::write_exec(
+        &bin.join("claude-stub"),
+        &format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" > '{}'\nfor id; do :; done\n\
+             tmux set-option -p -t \"$TMUX_PANE\" @cockpit_session \"$id\"\nexec sleep 300\n",
+            ran.display()
+        ),
+    );
+    r.server.stop();
+    assert!(r.server.start(|cmd| {
+        cmd.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .env("COCKPIT_CLAUDE", "claude-stub")
+        .output()
+        .unwrap();
+    let report = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}{report}", text(&out.stderr));
+    let restored = format!("w:0.0  restored: claude 0b5e7c1a ({acct_s}) in {c_s}\n");
+    assert!(report.contains(&restored), "{report}");
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), format!("{acct_s}|--resume {ID}\n"));
+}
+
 /// #1988: Claude panes started with inline JSON and a file for `--mcp-config`, in one use and in
 /// two. Claude Code adds up the uses, and a later config wins for a server name that two have.
 /// JSON before the file is left out with a note, and the file is kept. JSON after the file fails

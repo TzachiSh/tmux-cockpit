@@ -2796,9 +2796,10 @@ mod tests {
 
     /// #1691: a layout save's row. The session and window off field 1, the window's name and
     /// layout, the pane's index (24), the name as the board cleans it; the folder only whole
-    /// (mark 26), the config dir only as the hooks recorded it (@panestate, 4, set and not
-    /// @cockpit_cfg_unseen, 23); the folder the session started in (28), none when empty; what
-    /// runs by the window kind, ssh alone of its ssh-like ones.
+    /// (mark 26), the config dir only as the hooks recorded it for the pane's session (a session
+    /// id, 7, and not @cockpit_cfg_unseen, 23), whatever @panestate (4) says (#2003); the folder
+    /// the session started in (28), none when empty; what runs by the window kind, ssh alone of
+    /// its ssh-like ones.
     #[test]
     fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
         let mut f = ["-"; FIELDS_N];
@@ -2813,13 +2814,20 @@ mod tests {
         f[28] = "";
         assert_eq!(layout_pane(&f).unwrap().resume_dir, None, "no start folder recorded");
         let cfg = |f: &[&str]| layout_pane(f).unwrap().cfg;
-        assert_eq!(cfg(&f), None, "the hooks never marked the pane");
+        assert_eq!(cfg(&f), None, "no session id");
         f[4] = "idle";
+        assert_eq!(cfg(&f), None, "no session id, though @panestate is set");
+        f[7] = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
         assert_eq!(cfg(&f).as_deref(), Some("/c"));
-        f[22] = "";
-        assert_eq!(cfg(&f).as_deref(), Some(""), "the default dir");
+        // #2003: agent-state unsets @panestate while the session lives on, and the dir stays
+        f[4] = "-";
+        assert_eq!(cfg(&f).as_deref(), Some("/c"), "@panestate unset");
         f[23] = "1";
         assert_eq!(cfg(&f), None, "marked unseen");
+        (f[4], f[22], f[23]) = ("idle", "", "");
+        assert_eq!(cfg(&f).as_deref(), Some(""), "the default dir");
+        f[23] = "1";
+        assert_eq!(cfg(&f), None, "marked unseen, @panestate set");
         f[26] = "1";
         assert_eq!(layout_pane(&f).unwrap().cwd, None, "a folder the read spaced");
         // no /proc/999999999: no argv to read
