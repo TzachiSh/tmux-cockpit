@@ -6893,11 +6893,11 @@ is "a 0.4.0 binary, without screens the scripts call, is a fail row" "1" \
 dshim cockpit-tui "cockpit-tui 0.5.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.5.0 binary, without hook, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.6.0 answers hook --abi 1, and the scripts call ABI 4 (#1624).
+# 0.6.0 answers hook --abi 1, and the scripts call ABI 5 (#1992).
 dshim cockpit-tui "cockpit-tui 0.6.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.6.0 binary, on hook ABI 1, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.7.0 answers hook --abi 2, and the scripts call ABI 4 (#1624).
+# 0.7.0 answers hook --abi 2, and the scripts call ABI 5 (#1992).
 dshim cockpit-tui "cockpit-tui 0.7.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.7.0 binary, on hook ABI 2, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -6908,7 +6908,7 @@ dshim cockpit-tui "cockpit-tui 0.8.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail row" "1" \
    "$(dcrow "$dcout" "fail cockpit-tui")"
-# 0.8.2 answers hook --abi 3, and the scripts call ABI 4 (#1624).
+# 0.8.2 answers hook --abi 3, and the scripts call ABI 5 (#1992).
 dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -18157,8 +18157,8 @@ case "$tfout" in
             "cockpit-tui 0.9.0 already current" "$tfout" ;;
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
-# Unpinned with no binary, the fetch asks for the floor's release. v0.8.2 answers hook ABI 3,
-# and the scripts call ABI 4 (#1624), so the floor is v0.8.3.
+# Unpinned with no binary, the fetch asks for the floor's release, TUI_MIN's: v0.8.3, the release
+# on hook ABI 4 (#1942). The scripts call ABI 5 since #1992, until a release on it is the floor.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
 tfl="unpinned with no binary, it asks for v0.8.3, the floor"
@@ -27872,7 +27872,8 @@ is "CLAUDE_CONFIG_DIR set and no HOME: the transcript under its projects dir is 
     "$SSU2 $SSCFG/projects/-p/$SSU2.jsonl" "$(ss_opt session) $(ss_opt transcript)"
 ss_clear
 # #1624: the work is cockpit-tui's hook, through hook_run with the pane in TMUX_PANE, and
-# review-gate's Stop saves the id by the same rule. A stub board logs each call.
+# review-gate's Stop saves the id by the same rule, once its gate (launch, #1992) let it run. A
+# stub board logs each call. agent-state's call names its pane, so it has no gate.
 ss_stop() {                   # <session_id>: one Stop payload through review-gate, on $SSP
     printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' "$1" |
         env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
@@ -27886,6 +27887,7 @@ COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1
 SSABI=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 is "agent-state session and review-gate's Stop run cockpit-tui's hook, the pane in TMUX_PANE (#1624)" \
     "hook --abi $SSABI session $SSP
+hook --abi $SSABI launch $SSP
 hook --abi $SSABI session-id $SSP" "$(grep '^hook ' "$SSD/tui.log")"
 ss_stop $SSU1
 is "review-gate's Stop saves a session id the pane has not saved" "$SSU1" "$(ss_opt session)"
@@ -31175,7 +31177,7 @@ is "a binary that exits 4, a nested claude's hook: status 1, no stdout, nothing 
     "1 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.2 do on
-# ABI 4, keeps the stale fix, since tui-fetch replaces it (#1949).
+# ABI 5, keeps the stale fix, since tui-fetch replaces it (#1949).
 hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
     "$hr_min" > "$HRD/fake/threemin"

@@ -2800,9 +2800,10 @@ note.
 - `cockpit-tui hook --abi` prints the hook ABI, one number, and exits 0. `HOOK_ABI` in
   `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two.
 - `cockpit-tui hook --abi <N> <verb>` is the call the thin entry in `scripts/` makes for each
-  verb that moved here (epic #1618). Its exits are 0, 1 or 3, never 2: Claude Code reads a
+  verb that moved here (epic #1618). Its exits are 0, 1, 3 or 4, never 2: Claude Code reads a
   hook's exit 2 as a block (https://code.claude.com/docs/en/hooks). Nothing goes to stdout but
-  `--abi`'s number. Another N, or a verb the binary does not have, exits 3.
+  `--abi`'s number. Another N, or a verb the binary does not have, exits 3, and a nested
+  claude's hook exits 4 (#1992).
 - The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
   `TUI_ABI_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
   ABI. It names `make tui` alone (#1949). Unpinned, tui-fetch keeps a binary that meets
@@ -2828,7 +2829,8 @@ note.
   `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
   row (#1946).
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
-  stdout, reads its stderr and returns 0. Any exit but 0 is shown once on the hook's client.
+  stdout and reads its stderr. It returns 0 when the binary exits 0, else 1, and its callers exit
+  0 (#1992). Any exit but 0 or 4 is shown once on the hook's client.
   From a binary that meets `TUI_MIN`, exit 1 is the verb's own failure, shown with the first
   line of its stderr (#1986), and exit 3 gets `TUI_ABI_MSG`. The rest get `TUI_STALE_MSG`,
   exit 1 or 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
@@ -2922,6 +2924,21 @@ note.
 - `TMUX_PANE` is taken only when it is a pane id: `-t` also takes a session name.
 - The verbs call tmux as every board call does: `COCKPIT_READONLY` in a hook's environment stops
   their writes, and `COCKPIT_TMUX` names the tmux they run.
+- `--json` and `--rows` are unchanged.
+
+### Contract changes for a nested claude's hooks (#1992, epic #1618)
+
+- The hook ABI is 5, from 4. Every verb but `acct-note` first asks how the claude above the hook was
+  started (`data::launch`, #1750): a nested claude's hook, one whose claude has
+  `CLAUDE_CODE_CHILD_SESSION=1` in its own environment and another claude above it, does nothing and
+  exits 4. A walk that cannot read a process on its way exits 1, the reason on stderr. `acct-note`
+  is agent-context's, the status line's, and asks nothing.
+- `cockpit-tui hook --abi 5 launch` is that question alone. It reads no stdin, prints nothing and
+  exits 0, 1 or 4. `scripts/agent-state`, before it writes on its own pane, and
+  `scripts/review-gate`, at its top, run it through `hook_run`, and write nothing unless it exits 0.
+  The poller's writes and a call for another pane ask nothing.
+- `hook_run` returns 0 when the binary exits 0 and 1 otherwise, and shows nothing for exit 4. Each
+  caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for trust at each start (#1816, for #61)
@@ -3710,7 +3727,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), and the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state and review-gate run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |

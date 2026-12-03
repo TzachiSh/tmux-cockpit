@@ -28,8 +28,8 @@ tui_check() {
 
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI
 # holds the same number, and a run.sh row pins the two. A binary with no `hook`, or with another
-# number, refuses every hook verb the scripts move to it. 4 since session and session-id (#1624).
-HOOK_ABI=4
+# number, refuses every hook verb the scripts move to it. 5 since launch (#1992).
+HOOK_ABI=5
 # hook_abi_ok: 0 when the binary answers `hook --abi` with HOOK_ABI.
 hook_abi_ok() {
     [ "$("$COCKPIT_TUI_BIN" hook --abi 2>/dev/null)" = "$HOOK_ABI" ]
@@ -77,17 +77,20 @@ pinned_fields() {
 
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
 # entry: never an exec, the binary's stdout dropped and its stderr read into a variable, so nothing
-# it prints reaches Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's
-# exit 2 as a block. Any exit but 0 is shown once on the hook's client: until it is dealt with the
-# verb writes nothing. From a binary that meets TUI_MIN, exit 1 is the verb's own failure
-# (Exit::Failed), shown with its reason, the first line of its stderr (#1986), and exit 3, another
-# ABI or verb, gets TUI_ABI_MSG. Any other exit gets TUI_STALE_MSG (#1949), and so do exit 1 and 3
-# from a binary tui_check fails: one whose --version fails, or one below TUI_MIN (0.6.0 to 0.8.2
-# on ABI 4), which tui-fetch replaces. No tmux call otherwise.
+# it prints reaches Claude Code. 0 when the verb did its work, else 1. Each caller exits 0 whatever
+# it gets, since Claude Code reads a hook's exit 2 as a block. Exit 4 is a nested claude's hook
+# (#1992): the verb did nothing, nothing is shown, and the caller writes nothing on the pane. Any
+# other exit but 0 is shown once on the hook's client: until it is dealt with the verb writes
+# nothing. From a binary that meets TUI_MIN, exit 1 is the verb's own failure (Exit::Failed), shown
+# with its reason, the first line of its stderr (#1986), and exit 3, another ABI or verb, gets
+# TUI_ABI_MSG. Any other exit gets TUI_STALE_MSG (#1949), and so do exit 1 and 3 from a binary
+# tui_check fails: one whose --version fails, or one below TUI_MIN (0.6.0 to 0.8.2 on ABI 5),
+# which tui-fetch replaces. No tmux call otherwise.
 hook_run() {
     local rc err msg
     err=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
     rc=$?
+    [ "$rc" != 4 ] || return 1
     msg="exited $rc; $TUI_STALE_MSG"
     if [ "$rc" = 1 ] && tui_check >/dev/null; then
         err=${err%%$'\n'*}
@@ -96,7 +99,7 @@ hook_run() {
         msg="exited 3; $TUI_ABI_MSG"
     fi
     dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 $msg" >/dev/null 2>&1
-    return 0
+    return 1
 }
 
 # The fix for a cockpit-tui that is missing or older than TUI_MIN (#1739). The load hint and the

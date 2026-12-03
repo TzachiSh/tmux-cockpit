@@ -48,6 +48,10 @@ if [ "${1:-}" = --concede ]; then
     exit 0
 fi
 case "$pane" in %[0-9]*) ;; *) exit 0 ;; esac
+# A claude -p that the pane's claude runs stops on this pane too (#1992), so agent-state's gate
+# comes first (lib/tui.sh's hook_run, launch): its Stop flags, titles, drains and counts nothing.
+# shellcheck source=lib/tui.sh
+if ! . "${d%/*}/lib/tui.sh" 2>/dev/null || ! hook_run launch < /dev/null; then exit 0; fi
 gate_state
 
 field() {
@@ -163,10 +167,8 @@ flag_pane() {
     # The session id, by agent-state session's rule in cockpit-tui's hook (tui/src/hook/session.rs,
     # #1624): the UUID test, the transcript drop and a new id's layout bump (#315, #1691). The hook
     # reads the pane's options itself and saves only on a whole read (#707), from the payload's
-    # first 4096 bytes, with the pane in TMUX_PANE.
-    # shellcheck source=lib/tui.sh
-    . "${d%/*}/lib/tui.sh" 2>/dev/null &&
-        printf '%s\n' "$payload" | TMUX_PANE=$pane hook_run session-id
+    # first 4096 bytes, with the pane in TMUX_PANE. lib/tui.sh is in since the gate above.
+    printf '%s\n' "$payload" | TMUX_PANE=$pane hook_run session-id
 }
 
 # --- the rewake cap ------------------------------------------------------------
