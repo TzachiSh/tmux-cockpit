@@ -205,6 +205,10 @@ version no longer ships. It also sets cockpit's `statusLine`, which writes the
 context fill and the usage reading, in a `settings.json` that has none; one that
 is there stays, and the run says so (#1813). A `settings.json.bak`
 is written before the first change (an existing `.bak` is never overwritten).
+When `settings.json` is a link, as a dotfiles manager or a second config folder
+makes, the write goes to the file it leads to and the link stays. The merged
+line, and the removed line of either removal below, name that file after the
+link: `(a link to <file>)` (#1819).
 `--hooks --dry-run` previews the merge without writing or creating anything,
 even on a fresh install with no config dir yet. Requires `jq`; without it, or
 without Claude Code's settings.json at that path, merge the `hooks` object
