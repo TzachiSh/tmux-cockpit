@@ -3232,8 +3232,8 @@ pub fn note_guard(note: &mut Option<Note>, now: Instant) -> bool {
 /// A hook problem, `why`'s line, goes on the footer as `✕ hooks:` until a key, once per run and
 /// never over another note; `why` is asked only while it may go. The board has two, each with its
 /// own `told`: the first hook folder the store refuses ([`crate::hook::refused_dir`], #1921) and
-/// the first hook log or `.live` a fetch could not read ([`Snapshot::unread`], #1954). `told`:
-/// whether it went. Whether it went now.
+/// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) a fetch could
+/// not read ([`Snapshot::unread`]). `told`: whether it went. Whether it went now.
 pub fn note_hooks(note: &mut Option<Note>, told: &mut bool, why: impl FnOnce() -> Option<String>, now: Instant) -> bool {
     if *told || note.is_some() {
         return false;
@@ -3533,7 +3533,7 @@ pub static EXTRAS: &[Extra] = &[
         // `accounts switch` reads the pane's state, account and pool again at the key
         expect: None,
         offered: switchable,
-        not_here: "switch is for a claude whose hooks say its turn is over, done or error",
+        not_here: "switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running",
     },
 ];
 
@@ -3933,7 +3933,8 @@ pub struct Snapshot {
     pub sessions: BTreeSet<String>,
     /// a fetch read tmux for it; else a capture on the last fetch's panes
     pub fresh: bool,
-    /// the first hook log or `.live` the job could not read, in the reader's words (#1954)
+    /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) the job
+    /// could not read, in the reader's words
     pub unread: Option<String>,
 }
 
@@ -4381,7 +4382,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
         std::env::var("HOME").ok().as_deref(),
     );
     let mut hooks_told = false;
-    // #1954: whether a hook log or .live a fetch could not read went on the footer
+    // #1954, #1984: whether a hook file, subagents/ folder or meta file a fetch could not read
+    // went on the footer
     let mut reads_told = false;
 
     loop {

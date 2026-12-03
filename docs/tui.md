@@ -1487,10 +1487,12 @@ store's line, with what to do, once per run and never over another note (`hook::
 
 A session's log or `.live` in a private `subs/` that the board cannot read is no hook data, and
 the first one a fetch meets goes on the footer the same way, once per run, in the words the doctor
-uses for it (#1954). A missing file is no hook data and no note. A FIFO or a folder there is one
-it cannot read, and it is not opened. The board tries each such file again at every fetch: one
-stat for a FIFO or a folder, and one failed open for a regular file it cannot read. It reads the
-file once it can:
+uses for it (#1954). So does a session's `subagents/` folder that is there and cannot be listed,
+which is no subagent, and a subagent's meta file that is there and cannot be opened or read, which
+leaves that subagent out (#1984). A missing file is no hook data and no note. A FIFO or a folder
+there is one it cannot read, and it is not opened. The board tries each such file again at every
+fetch: one stat for a FIFO or a folder, and one failed open for a regular file it cannot read. It
+reads the file once it can:
 
 ```
  ✕ hooks: cannot read /st/tmux-cockpit/subs/<sid>.log: Permission denied (os error 13) · esc dismiss
@@ -3022,11 +3024,12 @@ note.
   `.expect`. It is offered, and the footer lists `m switch`, only on a claude whose hooks say
   its turn is over (`board::switchable`: `agentid::is_claude` and `Pane::turn_over`, `done` or
   `error`, with no background subagent running, #1984). Anywhere else the key leaves the note
-  `switch is for a claude whose hooks say its turn is over, done or error`, and nothing exits.
+  `switch is for a claude whose hooks say its turn is over, done or error, with no background
+  subagent running`, and nothing exits.
 - `Pane::turn_over` is the one rule for which states move. `accounts switch` and the board both
   call it, and the switch keeps its refusal text for each other state. A state the transcript
   gave a pane whose hooks set none (`Pane::state_from_transcript`) does not count, as the switch
-  reads no transcript.
+  does not read the pane's own session transcript.
 - A done or error claude whose background subagents still run does not count either (#1984), by
   the rule the badge counts running subagents by, `Pane::subs_running`: none once the pane has
   ended, else the files in its session's `subagents/` folder that say one runs, or, with no files
@@ -3059,7 +3062,11 @@ note.
   refuses a pane that is not there or runs no claude, and one running a turn, waiting for an
   answer, or with no state from its hooks yet. It refuses a done or error one whose background
   subagents still run (`<pane> has background subagents still running, which a restart would
-  end: switch it once they are done`, #1984). It refuses a pane the board names no account for,
+  end: switch it once they are done`, #1984), and one whose subagent files it cannot all read: a
+  hook log or `.live`, the `subagents/` folder or a meta file that is there and cannot be read.
+  That reason names the first such file, as the board's footer does (`<pane> was not restarted,
+  as the switch cannot tell whether its background subagents still run: cannot read <path>:
+  <error>`). It refuses a pane the board names no account for,
   or `?`. It refuses a read of `@cockpit_pool` that tmux does not answer (`tmux gave no
   @cockpit_pool: <why>`), an unset or blank pool, a pool name that is no account or comes twice,
   and a pool that leaves the pane's account out. It refuses when no other account is open, naming

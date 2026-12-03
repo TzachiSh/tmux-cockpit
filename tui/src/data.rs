@@ -320,7 +320,8 @@ pub struct Pane {
     pub cmd: String,
     pub state: State,
     /// #1725: `state` is the transcript's, as the hooks set no `@panestate` (`read_transcript`).
-    /// `accounts switch` reads no transcript, so [`Pane::turn_over`] counts only the hooks' own.
+    /// `accounts switch` does not read the pane's own session transcript, so [`Pane::turn_over`]
+    /// counts only the hooks' own.
     pub state_from_transcript: bool,
     pub title: String,
     pub msg: String,
@@ -594,8 +595,8 @@ impl Pane {
     /// limit leaves, and none of its background subagents runs ([`Pane::subs_running`], #1984): a
     /// Stop with subagents in flight is a pause, and a restart would end them. A state the
     /// transcript filled in ([`Pane::state_from_transcript`]) does not count, as `accounts switch`
-    /// reads no transcript. The switch moves only such a claude, and the board offers its `m` only
-    /// there.
+    /// does not read the pane's own session transcript. The switch moves only such a claude, and
+    /// the board offers its `m` only there.
     pub fn turn_over(&self) -> bool {
         !self.state_from_transcript && matches!(self.state, State::Done | State::Error) && self.subs_running() == 0
     }

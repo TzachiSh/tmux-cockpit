@@ -193,7 +193,8 @@ thread_local! {
     static LOGS: RefCell<HashMap<PathBuf, (FileKey, Log)>> = RefCell::default();
     static CACHE: RefCell<HashMap<PathBuf, HashMap<String, Cached>>> = RefCell::default();
     static READS: Cell<u64> = const { Cell::new(0) };
-    /// The first hook log or `.live` this thread could not read since [`take_unread`] (#1954).
+    /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) this
+    /// thread could not read since [`take_unread`].
     static UNREAD: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
@@ -202,19 +203,26 @@ pub fn reads() -> u64 {
     READS.with(Cell::get)
 }
 
-/// The first hook log or `.live` this thread could not read since the last call, in
-/// [`lines_of`]'s words, and none from then on until another: the board's footer note (#1954).
+/// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) this thread
+/// could not read since the last call, in [`cannot_read`]'s words, and none from then on until
+/// another: the board's footer note, and `accounts switch`'s refusal (#1984).
 pub fn take_unread() -> Option<String> {
     UNREAD.with(|u| u.borrow_mut().take())
 }
 
-/// `e`, a hook file [`lines_of`] could not read, kept unless one came first ([`take_unread`]),
-/// and no hook data from it.
-fn unread(e: String) -> Log {
+/// `e`, a file the reader could not read, kept unless one came first ([`take_unread`]): a hook
+/// file [`lines_of`] could not read, which is no hook data (#1954), or a `subagents/` folder or
+/// a meta file, which is no subagent (#1984).
+fn unread(e: String) {
     UNREAD.with(|u| {
         u.borrow_mut().get_or_insert(e);
     });
-    Log::default()
+}
+
+/// How the reader words a file it could not read, `cannot read <path>: <error>`, as the store
+/// words one (#1946, #1954).
+fn cannot_read(p: &Path, e: std::io::Error) -> String {
+    format!("cannot read {}: {e}", crate::store::shown(p))
 }
 
 /// The hooks' log dir, [`crate::hook::subs::DIR`] in [`crate::store::state_root`] (#1588).
@@ -333,7 +341,10 @@ fn cached(p: &Path, max: u64, fold: fn(&[String]) -> Log) -> Log {
     let Some(st) = st.map(|m| ((m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()), m.ino())) else {
         LOGS.with(|c| c.borrow_mut().remove(p));
         // no regular file: a missing one is no hook data, and lines_of says what else it is
-        return lines_of(p, max).map_or_else(unread, |_| Log::default());
+        if let Err(e) = lines_of(p, max) {
+            unread(e);
+        }
+        return Log::default();
     };
     LOGS.with(|c| {
         let mut c = c.borrow_mut();
@@ -345,7 +356,10 @@ fn cached(p: &Path, max: u64, fold: fn(&[String]) -> Log) -> Log {
         }
         let log = match lines_of(p, max) {
             Ok(lines) => fold(&lines),
-            Err(e) => return unread(e),
+            Err(e) => {
+                unread(e);
+                return Log::default();
+            }
         };
         c.insert(p.to_path_buf(), (st, log.clone()));
         log
@@ -473,9 +487,9 @@ pub fn main(args: &[String]) -> i32 {
 /// ([`cached`]) and the doctor's ([`reconcile`]), so both say the same of one file. Only a
 /// regular file is read. A missing file has none. Anything else, a FIFO or a folder, is the `Err`
 /// without opening it, since opening a FIFO waits for a writer, and so is any other open or read
-/// error: `cannot read <path>: <error>`, as the store words one (#1946, #1954).
+/// error, in [`cannot_read`]'s words.
 fn lines_of(p: &Path, max: u64) -> Result<Vec<String>, String> {
-    let why = |e: std::io::Error| format!("cannot read {}: {e}", crate::store::shown(p));
+    let why = |e: std::io::Error| cannot_read(p, e);
     match std::fs::metadata(p) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(why(e)),
@@ -507,7 +521,13 @@ fn read_meta(p: &Path, len: u64) -> Option<Meta> {
         return None;
     }
     let mut s = String::new();
-    open(p)?.take(META_MAX).read_to_string(&mut s).ok()?;
+    // #1984: one that is there and cannot be opened or read is kept, as a hook file is (#1954)
+    if let Err(e) = try_open(p).and_then(|f| f.take(META_MAX).read_to_string(&mut s)) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            unread(cannot_read(p, e));
+        }
+        return None;
+    }
     let v: Value = serde_json::from_str(&s).ok()?;
     v.as_object()?;
     let kind = if v["isFork"] == true {
@@ -681,9 +701,17 @@ pub fn read(dir: &Path, now: u64) -> Vec<Sub> {
 /// `read` with the hooks' log dir (`.../tmux-cockpit/subs`) given. The session id is `dir`'s
 /// parent's name (`<sid>/subagents`).
 pub fn read_in(dir: &Path, now: u64, subs: &Path) -> Vec<Sub> {
-    let Ok(rd) = std::fs::read_dir(dir) else {
-        CACHE.with(|c| c.borrow_mut().remove(dir));
-        return vec![];
+    let rd = match std::fs::read_dir(dir) {
+        Ok(rd) => rd,
+        Err(e) => {
+            // #1984: a folder that is there and cannot be listed is kept, as a hook file is
+            // (#1954). One that is not there is a session with no subagent files.
+            if e.kind() != std::io::ErrorKind::NotFound {
+                unread(cannot_read(dir, e));
+            }
+            CACHE.with(|c| c.borrow_mut().remove(dir));
+            return vec![];
+        }
     };
     let mut ids: Vec<String> = rd
         .flatten()
