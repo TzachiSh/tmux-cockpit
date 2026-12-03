@@ -4727,7 +4727,11 @@ on top.
     (<https://code.claude.com/docs/en/permissions.md>), and it may be another folder than the
     one the live session read it from.
   - A token typed in JSON of `--mcp-config` or `--settings` is kept in each save that holds the
-    pane, until the keep rules remove that save, which can take 7 days ("What is kept" below). A
+    pane until a prune removes that save. A prune keeps the newest `@cockpit_layout_keep` saves,
+    50 when unset, however old they are, and never removes the save `layout pinned` names or the
+    one just before it ("What is kept" below). So no time limit applies. The user can delete a
+    save's file, `<ms>-<trigger>.json` in the layouts folder (above), the name `layout list`
+    prints. No layout command removes a save. A
     save is 0600 in a 0700 folder, the mode Claude Code gives `~/.claude.json`: Claude Code
     2.1.334 writes it with `mode:384`, near byte 344543242 (read as text, not run). A restore
     passes the JSON in the command that starts the pane, and tmux keeps each command it runs in
