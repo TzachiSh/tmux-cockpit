@@ -328,34 +328,31 @@ set*\ @catppuccin_window_current_text\ *)
         # jq exits 3 when it cannot compile a filter. Counted as 0, that read as "not
         # merged" (#481); it is cockpit's bug, so it gets a fail row of its own. A hook is
         # cockpit's by ours_jq's mine, the rule --uninstall --hooks takes hooks out by (#1740).
-        # objects walks only what can hold a hook: an entry, or a file, that is no object holds
-        # none, and jq reads it as JSON. mine fails on a command that is no string, and its ?
-        # skips that hook (#2031). The same run names, sorted, each event of the example that
-        # lacks one of its (event, command) pairs, what --hooks would add: ours_jq's lacks, which
-        # took the subhooks row's place (#1740). jq prints one line per JSON value in the file,
-        # and read takes the first (#2035).
+        # hooks_at walks only the shapes Claude Code runs: anything else holds no hook, and jq
+        # reads it as JSON. mine fails on a command that is no string, and its ? skips that hook
+        # (#2031). The same run names, sorted, each event of the example with a command that
+        # settings.json does not hold under that event, matchers not compared: ours_jq's lacks,
+        # which took the subhooks row's place (#1740). A run that fails names the example when jq
+        # cannot read it, else settings.json. jq prints one line per JSON value in the file, and
+        # read takes the first (#2035).
         jqv=$(jq --version 2>/dev/null)
         hex="$DIR/examples/claude-hooks.json"
-        if [ -r "$hex" ]; then
-            hk=$(cset_jq -r --arg dir "$DIR" --arg pre "$pre" --slurpfile ex "$hex" "$ours_jq"'
-                    ([objects | .hooks[]?[]? | objects | .hooks[]? | objects | select(mine)?]
-                     | length | tostring) + " " + (lacks($ex[0]) | join(", "))'); nrc=$?
-            read -r n lack <<<"$hk"
-            case "$nrc:${n:-0}" in
-                3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
-                0:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
-                0:*) if [ -z "$lack" ]; then row ok hooks "$n cockpit hooks merged"
-                     else row warn hooks "$n cockpit hooks merged, none for: $lack" \
-                              're-run install.sh --hooks'
-                     fi ;;
-                *) row fail hooks "cannot read $cset" "jq . $cset says why" ;;
-            esac
-        else
-            # The example is what the row reads settings.json against: a checkout without it
-            # gets no count, and the mod row waits, as on a failed read.
-            nrc=1 n=
-            row fail hooks "cannot read $hex" 'restore the checkout from git'
-        fi
+        hk=$(cset_jq -r --arg dir "$DIR" --arg pre "$pre" --slurpfile ex "$hex" "$ours_jq"'
+                ([hooks_at(.[]) | select(mine)?] | length | tostring) + " "
+                + (lacks($ex[0]) | join(", "))'); nrc=$?
+        read -r n lack <<<"$hk"
+        case "$nrc:${n:-0}" in
+            3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
+            0:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
+            0:*) if [ -z "$lack" ]; then row ok hooks "$n cockpit hooks merged"
+                 else row warn hooks "$n cockpit hooks merged, none for: $lack" \
+                          're-run install.sh --hooks'
+                 fi ;;
+            *) if jq -e '.hooks | objects' "$hex" >/dev/null 2>&1; then
+                   row fail hooks "cannot read $cset" "jq . $cset says why"
+               else row fail hooks "cannot read $hex" 'restore the checkout from git'
+               fi ;;
+        esac
         # Cockpit's statusLine writes the usage reading an account is closed by (#1603). --hooks
         # sets it only where there is none, so the user's own is kept, and is no fault (#1813).
         # A missing file has none. One that jq cannot read says so: --hooks would stop on it.

@@ -20,11 +20,15 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # quotes: $pre or this checkout. runs tests a hook's command, and ours its tail after root. mine is
 # a hook command of cockpit's: one of this plugin's scripts at root, or the unslop skill's jq line,
 # anchored at both ends. sl_state is the statusLine: none, ours (scripts/agent-context at root,
-# matched whole, as a hook's command is) or theirs. norm puts root, wherever a command spells
-# it, in one form, so a command reads the same at the shipped root and the checkout's. lacks($ex)
-# gives, sorted, each event of the example $ex with an (event, command) pair that the file does
-# not hold under that event, the commands compared by norm. --check's hooks row counts the hooks
-# mine names and names the events lacks gives (#1740).
+# matched whole, as a hook's command is) or theirs. hooks_at(f) gives the hooks of a settings.json
+# under the events f picks, through the shapes Claude Code runs only: hooks an object, an event a
+# list of entries, an entry's hooks a list of objects. unroot puts root, wherever a command spells
+# it, as a NUL, which no command a shell runs holds, so a command reads the same at the shipped
+# root and the checkout's. cmds($e) is the file's commands under $e, unrooted. lacks($ex) gives,
+# sorted, each event of the example $ex with a command the file does not hold under that event.
+# Matchers are not compared, and lacks prints event names only, so the NUL never leaves jq.
+# --check's hooks row counts the hooks of hooks_at that mine names, and names the events lacks
+# gives (#1740).
 # shellcheck disable=SC2034  # install.sh's jq programs start with it
 ours_jq='def esc: gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)");
 def root: "\"?(" + $pre + "|" + ($dir | esc) + ")\"?";
@@ -32,11 +36,12 @@ def runs($re): (.command // "") | test($re);
 def ours($tail): runs("^" + root + $tail);
 def mine: ours("/scripts/(agent-state( [a-z-]+)?|review-gate|worktree-(create|remove))$")
     or runs("^jq -Rs .* " + root + "/skills/unslop/SKILL\\.md 2>/dev/null$");
-def norm: gsub(root; "@");
-def cmds($e): [(objects | .hooks | objects | .[$e]) // [] | arrays | .[] | objects | .hooks
-    | arrays | .[] | objects | .command | strings | norm];
+def hooks_at(f): objects | .hooks | objects | f | arrays | .[] | objects | .hooks | arrays | .[]
+    | objects;
+def unroot: gsub(root; "\u0000");
+def cmds($e): [hooks_at(.[$e]) | .command | strings | unroot];
 def lacks($ex): . as $s | [$ex.hooks | to_entries[] | .key as $e | ($s | cmds($e)) as $have
-    | .value[].hooks[].command | norm | select(. as $c | $have | any(. == $c) | not) | $e]
+    | .value[].hooks[].command | unroot | select(. as $c | $have | any(. == $c) | not) | $e]
     | unique;
 def sl_state: if (.statusLine? // null) == null then "none"
     elif ((.statusLine | objects | .command) // "") | test("^" + root + "/scripts/agent-context$")
