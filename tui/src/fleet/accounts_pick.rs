@@ -1,9 +1,9 @@
 //! `cockpit-tui accounts pick`: the accounts picker, in the popup scripts/tm opens on prefix y. A
 //! row per account: its name, its login's email, then what is left of its 5-hour and its weekly
 //! window, each as a bar, the share left and the time to the window's reset, from the account's
-//! kept reading (data/accounts.rs). The screen is pick.rs's with no filter, since its keys are commands. Like
-//! the saves picker it writes one action line and the caller (`scripts/tm`) acts on it:
-//! `start <name>` or `add`.
+//! kept reading (data/accounts.rs). The screen is pick.rs's with no filter, since its keys are
+//! commands. Like the saves picker it writes one action line and the caller (`scripts/tm`) acts
+//! on it: `start <name>` or `add`.
 use crate::board::AGED;
 use crate::data::accounts::{Said, said};
 use crate::data::{Lines, Window, fmt_dur};
