@@ -252,8 +252,8 @@ while :; do
             fi
             ;;
         # Version skew: a verb from a board built from another tree. tui-fetch keeps an unpinned
-        # board at or above TUI_MIN, so the fix is make tui: it builds this tree's board, which
-        # knows every verb the plugin does (#1739).
+        # board at or above TUI_MIN, so the fix is make tui: it builds the board from this tree,
+        # the plugin's own version (#1739).
         *)
             log "unknown verb [$verb $target]"
             unk="cockpit: the board sent \"$verb\", which this plugin does not know"

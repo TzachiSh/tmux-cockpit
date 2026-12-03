@@ -93,9 +93,9 @@ hook_run() {
 
 # The fix for a cockpit-tui that is missing or older than TUI_MIN (#1739). The load hint and the
 # board's and the panel's notes for a missing one name it in the plugin's folder.
-# tmux-open-path's notes for a missing one and cockpit-msg print it. tui-fetch keeps a binary
-# that meets TUI_MIN, so one on another hook ABI gets TUI_ABI_MSG's fix instead (#1951), and a
-# board that sends a verb the plugin does not know gets make tui (cockpit-board).
+# tmux-open-path's notes for a missing one and cockpit-msg print it. Unpinned, tui-fetch keeps a
+# binary that meets TUI_MIN, so one on another hook ABI gets TUI_ABI_MSG's fix instead (#1951),
+# and a board that sends a verb the plugin does not know gets make tui (cockpit-board).
 TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
 
 # A cockpit-tui older than the plugin exits 2 and says "unknown screen <name>"
