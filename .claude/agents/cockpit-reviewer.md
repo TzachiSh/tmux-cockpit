@@ -152,9 +152,10 @@ reviewer's.
    Reword each line it names until it prints `prose ok`. Change only how
    a line is worded. The verdict, the sha, each finding's severity, mark,
    path, line and evidence, and the checklist marks stay as they are. A
-   named line that quotes evidence (code, a command or its output) stays
-   as it is too: once only such lines are left, add "prose lint: <n> lines
-   of quoted evidence left" under "Could not check" and go on. With no
+   hit inside quoted evidence (code, a command or its output) stays as it
+   is too, while a hit in your own words on the same line is reworded.
+   Once only hits inside quoted evidence are left, add "prose lint: <n>
+   hits in quoted evidence left" under "Could not check" and go on. With no
    linter path from the caller, write "prose lint: no linter given" there
    instead. If the linter does not run, write "prose lint: <linter> did
    not run" there.
