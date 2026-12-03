@@ -3008,6 +3008,35 @@ note.
 - The accounts key is bound with one account or none.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for the account switch (#1725, for #61)
+
+- `cockpit-tui accounts switch %N` restarts `%N`'s claude under the next open account of
+  `@cockpit_pool`, fill-first: the first in the pool's order that is not `%N`'s own account and
+  that its kept reading does not keep closed (`data::accounts::next_open`). An account with no
+  reading, or whose windows have all reset since, is open.
+- It runs `tmux respawn-pane -k -t %N -c <dir>` with the line an `accounts start` window runs
+  (`fleet::start_line`). The pane enters `<dir>`, the folder it works in by the board's rule,
+  and runs claude through `env` under the account's dir, each login variable removed. The pane
+  keeps its id. The claude is a new session, with no `--resume` and no transcript copied, as the
+  owner decided on 2026-12-03 (#1599). An account other than `main` first takes main's trust
+  values, as `accounts start` gives them.
+- A switched pane runs claude directly, as an `accounts start` window does, so whatever ran in
+  that pane before ends with the restart, a shell included. When that claude exits, the pane
+  closes.
+- Only a claude whose turn is over moves: `@panestate` `done`, or `error`, which a turn that
+  hit a limit leaves. Each refusal exits 1 with the reason on stderr and restarts nothing. It
+  refuses a pane that is not there or runs no claude, and one running a turn, waiting for an
+  answer, or with no state from its hooks yet. It refuses a pane the board names no account for,
+  or `?`. It refuses a read of `@cockpit_pool` that tmux does not answer (`tmux gave no
+  @cockpit_pool: <why>`), an unset or blank pool, a pool name that is no account or comes twice,
+  and a pool that leaves the pane's account out. It refuses when no other account is open, naming
+  each with how long it stays closed, and when a reading cannot be read or is no reading. It
+  refuses a folder that is gone or can't be entered (`<pane> was not restarted under <name>:
+  <dir> is gone`), a `COCKPIT_CLAUDE` that `run_under` refuses, and a respawn tmux refuses.
+  It prints nothing when the pane restarts.
+- The tile names the new account once that claude's hooks set `@cockpit_cfg`. The switch sets
+  no pane option itself.
+
 ### Contract changes for starting an account (#1724, for #61)
 
 - `cockpit-tui accounts start <name> %N` opens a window after `%N`'s window, in the folder `%N`
@@ -3518,7 +3547,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
@@ -3699,6 +3728,7 @@ the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tm
 themselves, through the one write path (`data::tmux_write`, or `tmux_write_said` for tmux's
 words): `cockpit-tui branch` goes to a worktree's pane or opens a window there (#303),
 `cockpit-tui accounts start` opens a window running claude under an account (#1724),
+`accounts switch` restarts a pane's claude under the next open account (#1725),
 `accounts add` opens one that logs a new account in (#1815),
 and `cockpit-tui layout restore` makes a save's
 sessions, windows and panes (#1691), as its report needs each step's outcome
@@ -4484,10 +4514,13 @@ on top.
   `@cockpit_layout_last` and tmux's own clock (`%s`) in one `display-message`, so the check
   forks nothing more and needs no clock builtin, which bash 3.2 lacks. The save is due when the
   interval is not `off` and the record's time is at least that many minutes old, or there is no
-  record. A record `layout last` refuses, such as one whose time is not a number, is no save:
-  the doctor's row warns about it, and it stays until a save by hand or an event writes a good
-  one. A time with a leading zero is decimal, as `layout last` reads it. The save records what
-  came of it, a skip or a failure too, so the next one comes a whole interval later.
+  record. A record `layout last` refuses, such as one of newlines alone, or one whose time is
+  not a number or is past 2^64 - 1, is no save: the doctor's row warns about it, and it stays
+  until a save by hand or an event writes a good one. A time with a leading zero is decimal, as
+  `layout last` reads it, and one of zeros alone is 0. A time of more than 18 digits without
+  its leading zeros is never due: `layout last` reads it as in the future up to 2^64 - 1, and
+  refuses it past that (#1875). The save records what came of it, a skip or a failure too, so
+  the next one comes a whole interval later.
   `@cockpit_layout_interval` is minutes, 15 when unset, from 1 to 999999, leading zeros
   allowed, and `off` turns the timer off. Any other value runs no timed save, and the doctor's
   `layout-save` row warns, even before any save exists, with
@@ -4736,7 +4769,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
 
 - **A server with no session**, as `exit-empty off` keeps once its last session closed, has no
   pane and runs nothing, so the plan is against none (#1893): every saved pane is one a restore
-  makes. tmux refuses `list-panes -a` there, with `no current target`.
+  makes. tmux refuses `list-panes -a` there, with `no current target`. `layout restore` plans
+  so too, and makes them, every saved session with `new-session` (#1957).
 - **A session** matches by its name. Into a live server a restore only adds: a window that is
   there is not changed, and its panes are `already there`. A saved conversation that no pane
   of that window runs now is named, `no claude <id8> in it`: a pane's `@cockpit_session`

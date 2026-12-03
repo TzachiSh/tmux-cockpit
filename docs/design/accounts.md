@@ -85,8 +85,13 @@ email is drawn on screen, and nothing logs it.
      grace of 60 s.
    - **4b, #1724: a start key** that opens a new window under any listed account.
    - **4c, #1725: a switch key** with fill-first order (the first account in `@cockpit_pool`
-     order that is not closed). It switches only an idle or done pane, restarting and resuming
-     in the same pane, and runs the resume spike first, each account keeping its own history.
+     order that is not closed). It switches only a done or error pane and restarts its claude in
+     the same pane under the next account, as a new session with no resume and no transcript
+     copy, each account keeping its own history. The owner decided so on 2026-12-03:
+     https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7360911901. A switched
+     pane runs claude directly, as an `accounts start` window does, so whatever ran in that pane
+     before ends with the restart, a shell included. `cockpit-tui accounts switch %N` comes
+     first, then the board's key.
 5. **PR 5, #1604: auto mode,** off by default.
 
 ## Not taken, and why

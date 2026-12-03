@@ -5901,8 +5901,21 @@ restore 1 of 1 panes, 0 already there or running, 0 fail'
             XDG_STATE_HOME="$TMR/xstate" TM_LOG="$TMR/log" \
             "$DIR/scripts/tm" -r --dry-run "$tmy_plan" 2>&1)
         is "and so does tm -r --dry-run" "0|$tmy_want" "$?|$out"
+        # layout restore there takes the plan's rule (#1957): it makes every saved pane, where it
+        # refused with "tmux is not reachable". The report's first line and its count line; the
+        # save's empty layout adds notes of its own between them. The one session there
+        # afterwards, s, is one only new-session makes: a server with no session has no window
+        # to add one to.
+        out=$(env -u TMUX -u TMUX_PANE -u COCKPIT_READONLY HOME="$TMR" \
+            XDG_STATE_HOME="$TMR/xstate" COCKPIT_TMUX="$TMUX_REAL -L $TMY" \
+            "$DIR/bin/cockpit-tui" layout restore "$tmy_plan" 2>/dev/null); tmy_rc=$?
+        tmy_live=$("$TMUX_REAL" -L "$TMY" list-sessions -F '#{session_name}' 2>&1)
+        tmy_done='restored 1 of 1 panes, 0 already there or running, 0 failed'
+        is "on a server with no session, layout restore makes every saved pane, from new-session" \
+            "0|s:0.0  restored: shell in /|$tmy_done|s" \
+            "$tmy_rc|${out%%$'\n'*}|${out##*$'\n'}|$tmy_live"
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
-        unset TMY tmy_save tmy_plan tmy_want
+        unset TMY tmy_save tmy_plan tmy_want tmy_rc tmy_live tmy_done
     fi
     # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
@@ -8730,10 +8743,16 @@ lt_none() {                   # <row> [NAME=value...]: the tick saved nothing, a
 fresh_server -L "$LTS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$LTD/w" 'exec sleep 300'
 lt_tm set -g @cockpit_restore_decided 1
 lt_saved "no record: a tick saves, by the timer trigger, and the record says so"
-# The record the binary wrote, as the poller reads it: its time is tmux's clock in seconds.
-lt_d=$(( $(lt_tm display -p '%s') - $(lt_last | cut -f1) ))
+# The record the binary wrote, as the poller reads it: its time is tmux's clock in seconds. The
+# field is checked for digits first: arithmetic on an empty one would end the block (#1875).
+lt_t=$(lt_last | cut -f1)
+case $lt_t in
+    ''|*[!0-9]*) lt_d="not a time: [$lt_t]" ;;
+    *) lt_d=$(( $(lt_tm display -p '%s') - lt_t )) ;;
+esac
 is "...and the record's time is tmux's clock, in seconds" "1" \
-   "$([ "$lt_d" -ge 0 ] && [ "$lt_d" -le 5 ] && echo 1 || echo "$lt_d")"
+   "$([ "$lt_d" -ge 0 ] 2>/dev/null && [ "$lt_d" -le 5 ] && echo 1 || echo "$lt_d")"
+unset lt_t
 lt_none "the record that save wrote, seconds old: the next tick saves nothing"
 lt_ago 60
 lt_none "a record a minute old, with the interval unset (15 minutes): no save"
@@ -8742,14 +8761,27 @@ lt_none "a record 14 minutes old: no save"
 lt_ago 100000
 lt_saved "a record from long ago: a tick saves"
 # A record `layout last` refuses is no save: the doctor warns about it until a save by hand or
-# an event writes a good one, and a timed save would write over it.
-for lt_rec in $'x\tevent\tsaved a' $'\tevent\tsaved a' 5; do
+# an event writes a good one, and a timed save would write over it. Two fields, a record of
+# newlines alone, whose $(...) would read as no record, and a time of 2^64, which bash's
+# arithmetic wraps, are refused too (#1875).
+for lt_rec in $'x\tevent\tsaved a' $'\tevent\tsaved a' 5 $'5\tevent' $'\n\n' $'\n' \
+        $'18446744073709551616\tevent\tsaved a'; do
     lt_tm set -g @cockpit_layout_last "$lt_rec"
     lt_none "a record layout last refuses, $(printf %q "$lt_rec"): no save, and it stays"
 done
+# A time of 19 digits that `layout last` reads is in the future: no save, though bash would wrap
+# it negative (#1875).
+lt_tm set -g @cockpit_layout_last $'9999999999999999999\tevent\tsaved a'
+lt_none "a record time of 19 digits, in the future: no save"
 # A leading zero is not octal: 09 is a time in 1970, not an error that ends the poller.
 lt_tm set -g @cockpit_layout_last $'09\tevent\tx'
 lt_saved "a record time of 09 is a time in 1970: a tick saves"
+# Leading zeros do not count as digits: 22 digits that read as 5 are a time in 1970 (#1875).
+lt_tm set -g @cockpit_layout_last $'0000000000000000000005\tevent\tx'
+lt_saved "a record time of 5 behind leading zeros, 22 digits, is a time in 1970: a tick saves"
+# Zeros alone are 0: nothing is left once they are stripped.
+lt_tm set -g @cockpit_layout_last $'0\tevent\tx'
+lt_saved "a record time of 0 is a time in 1970: a tick saves"
 lt_tm set -g @cockpit_layout_interval 2
 lt_ago 100
 lt_none "@cockpit_layout_interval 2: a record 100 s old, no save"
@@ -22013,6 +22045,58 @@ if loaded_on "$AK" "with one account, main, prefix y is bound, its note cockpit:
 fi
 "$TMUX_REAL" -L "$AK" kill-server >/dev/null 2>&1
 rm -rf "$akd"
+fi
+
+echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="
+# `cockpit-tui accounts switch %N` respawns pane %N with claude under the first account of
+# @cockpit_pool, in its order, that is open and is not the pane's own. Each pane is a fake claude
+# in a folder holding a space, a quote and a #: one done on main, as its hooks would mark it, and
+# one running a turn. The pool is main 2 3, and 2's 5h window is full: closed. The running pane is
+# refused and keeps its process. The done pane then runs the stub claude, by full path through
+# COCKPIT_CLAUDE, in the same pane, under .claude-3, in its folder, with no --resume, so a new
+# session, and without the login variable tmux's environment holds. The stub then waits, so the
+# pane stays to be counted.
+if need_tmux "accounts switch"; then :; else
+ASW="cockpit-asw-$$"; SOCKS="$SOCKS $ASW"
+aswd=$(cd -P "$(mktmpd)" && pwd); aswh="$aswd/h"; aswf="$aswd/a b'c #d"
+mkdir -p "$aswf" "$aswh/.claude" "$aswh/.claude-2" "$aswh/.claude-3"
+(umask 077; mkdir -p "$aswd/state/tmux-cockpit/accounts")
+: > "$aswh/.claude-2/.credentials.json"; : > "$aswh/.claude-3/.credentials.json"
+printf '%s\n' '#!/bin/sh' 'k=${ANTHROPIC_API_KEY-none}' \
+    'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
+    'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
+chmod +x "$aswd/zzclaude"
+printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
+    > "$aswd/state/tmux-cockpit/accounts/2"
+# The folder reaches each pane's shell in the server's environment, never in its command string.
+ASWF="$aswf" SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$ASW" -f /dev/null -- -d -s t -x 120 \
+    -y 30 -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE"
+aswp=$("$TMUX_REAL" -L "$ASW" display -p -t t: '#{pane_id}' 2>/dev/null)
+aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" \
+    "cd \"\$ASWF\" && $SUITE_PANE" 2>/dev/null)
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate done \; \
+    set -p -t "$aswr" @panestate running \; set -g @cockpit_pool "main 2 3" \; \
+    set-environment -g ASWOUT "$aswd/out" \; set-environment -g ASWPID "$$" \; \
+    set-environment -g ANTHROPIC_API_KEY not-a-token >/dev/null 2>&1
+asw_run() {
+    HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+        TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$1" 2>&1
+}
+aswpid=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswr" '#{pane_pid}' 2>/dev/null)
+aswwhy="cockpit-tui: accounts: $aswr is running a turn, which a restart would lose:"
+is "accounts switch leaves a pane that is running a turn (#1725)" \
+    "$aswwhy switch it once it is done" "$(asw_run "$aswr")"
+is "the pane it left keeps its process (#1725)" \
+    "$aswpid" "$("$TMUX_REAL" -L "$ASW" display -p -t "$aswr" '#{pane_pid}' 2>/dev/null)"
+is "accounts switch on a done pane says nothing (#1725)" "" "$(asw_run "$aswp")"
+until_file "$aswd/out" '?*'
+is "the switch runs a new claude under 3, in the pane's folder, with no login variable (#1725)" \
+    "$aswh/.claude-3|$aswf||none" "$(cat "$aswd/out" 2>/dev/null)"
+is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" \
+    "$("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null | paste -sd' ')"
+"$TMUX_REAL" -L "$ASW" kill-server >/dev/null 2>&1
+rm -rf "$aswd"
+unset -f asw_run
 fi
 
 echo "== tmux-yank after cockpit takes prefix y; the line after tpm's gives it back (#1814) =="

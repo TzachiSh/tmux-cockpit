@@ -129,8 +129,8 @@ is_sid() { [[ ${1:-} =~ ^\$[0123456789]+$ ]]; }
 # session to attach to, or on the report not kept, can follow it.
 counts() { grep -m1 -E '^restored [0123456789]+ of [0123456789]+ panes, ' "$1"; }
 
-# The restore decision on this server is made (#1691 task 4): cockpit.tmux's line about a save
-# from before the server's start is not shown to the client tm attaches.
+# The restore decision on this server is made (#1691 task 4): cockpit.tmux's line naming the
+# save to restore is not shown to the client tm attaches.
 decided() { tmux set-option -g @cockpit_restore_decided 1; }
 
 # Restores save NAME with the binary, prints its report, then attaches to the session it names

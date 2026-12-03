@@ -291,7 +291,7 @@ fn accounts_says_why_when_it_lists_none() {
 }
 
 /// The `accounts` verbs as `cockpit-tui accounts` and `cockpit-tui -h` both give them.
-const VERBS: &str = "accounts [pick | start <name> %N | add %N | added <dir> [<dev>:<ino>]]";
+const VERBS: &str = "accounts [pick | start <name> %N | switch %N | add %N | added <dir> [<dev>:<ino>]]";
 
 /// #1815: `cockpit-tui -h` gives the `accounts` verbs as `accounts` gives them.
 #[test]
@@ -1297,6 +1297,165 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
         return; // root enters every folder
     };
     start_refused(&f, &dir, "can't be entered");
+}
+
+/// #1725: [`start_rig`]'s home, `main` and `2`, with `3` logged in too, and a stub tmux for
+/// `accounts switch`. `display-message` gives `%7` nothing, as tmux does for a pane that is gone,
+/// another pane window `@3` and the folder `cwd` holds, and the board's FIELDS read the file
+/// `row`. `show-option` gives `@cockpit_pool`, the file `pool`, and the agent list `|claude|`.
+/// Each respawn-pane or new-window goes to a file named for it, one argument a line, and fails
+/// under `STUB_FAIL`. The row is pane %5's: claude, `done`, in that folder, on `main`, and the
+/// pool is `main 2 3`. The env, and the row's fields, to change one and [`put_row`] it.
+fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
+    let env = start_rig(f);
+    logged_in(&f.0, "3");
+    let d = f.0.display();
+    let body = format!(
+        "case \"$1\" in\n\
+         display-message) case \"$*\" in\n\
+           *'-t %7 '*) printf '\\n' ;;\n\
+           *' #{{window_id}}'*) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
+           *) cat '{d}/row' ;;\n\
+         esac ;;\n\
+         show-option) case \"$*\" in\n\
+           *@cockpit_pool*) cat '{d}/pool' ;;\n\
+           *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
+         esac ;;\n\
+         respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
+         esac\n"
+    );
+    fake::stub_tmux(&f.0.join("stub-tmux"), &body);
+    std::fs::write(f.0.join("pool"), "main 2 3\n").unwrap();
+    let mut row = vec![String::new(); cockpit_tui::data::FIELDS_N];
+    (row[0], row[3], row[4], row[8]) = ("%5".into(), "claude".into(), "done".into(), format!("{d}/w/a b'c"));
+    put_row(f, &row);
+    (env, row)
+}
+
+/// #1725: `row` as the switch stub's FIELDS row for %5.
+fn put_row(f: &Fix, row: &[String]) {
+    std::fs::write(f.0.join("row"), row.join("\u{1f}") + "\n").unwrap();
+}
+
+/// #1725: `r` as account `name`'s kept reading, in the rig's state folder, private as the store
+/// wants it.
+fn keep_reading(f: &Fix, name: &str, r: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = f.0.join("state/tmux-cockpit/accounts");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(dir.join(name), format!("{r}\n")).unwrap();
+}
+
+/// #1725: `accounts switch %5` on `env` exits 1 with `why` and restarts nothing.
+fn switch_refused(f: &Fix, env: &[(&str, String)], why: &str) {
+    let line = format!("cockpit-tui: accounts: {why}\n");
+    assert_eq!(accounts_on(&["switch", "%5"], env), (Some(1), line));
+    assert!(!f.0.join("respawn-pane").exists(), "{why}: nothing restarts");
+}
+
+/// #1725: `accounts switch %5` restarts the pane's claude, done on `main`, under the first open
+/// account of the pool after it, `3`, as `2` is closed: respawn-pane on %5 itself, in its folder,
+/// with the line an account's window runs, and no window. A turn that ended on an error moves too.
+#[test]
+fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
+    let f = fixture("acct-switch");
+    let (env, mut row) = switch_rig(&f);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    keep_reading(&f, "2", &reading_at(now, 100));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), String::new()));
+    let p3 = std::fs::canonicalize(f.0.join(".claude-3")).unwrap();
+    let set = format!("env {} 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", stripped(), p3.display());
+    let cwd = format!("{}/w/a b'c", f.0.display());
+    let why = format!("cockpit: claude for 3 did not start: {cwd} is gone or can't be entered");
+    let respawn = f.0.join("respawn-pane");
+    let want = format!("respawn-pane\n-k\n-t\n%5\n-c\n{cwd}\n{}\n", entered(&cwd, &why, &set));
+    assert_eq!(text_of(&respawn), Some(want));
+    assert!(!f.0.join("new-window").exists(), "no window opens");
+    std::fs::remove_file(&respawn).unwrap();
+    row[4] = "error".into();
+    put_row(&f, &row);
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), String::new()));
+    assert!(respawn.exists(), "an error state moves");
+}
+
+/// #1725: a claude whose turn may still run is not restarted, as that would lose the turn: one
+/// running, one waiting on an answer, and one whose hooks have set no state yet.
+#[test]
+fn accounts_switch_leaves_a_turn_that_may_run() {
+    let f = fixture("acct-switch-busy");
+    let (env, mut row) = switch_rig(&f);
+    for (state, why) in [
+        ("running", "is running a turn, which a restart would lose"),
+        ("needs-input", "waits for an answer, and a restart would lose its turn"),
+        ("-", "has no state from its hooks yet, so a turn may be running"),
+    ] {
+        row[4] = state.into();
+        put_row(&f, &row);
+        switch_refused(&f, &env, &format!("%5 {why}: switch it once it is done"));
+    }
+}
+
+/// #1725: what the switch cannot move is refused with why, and nothing restarts: a pane that is
+/// gone, one that runs no claude, one the board names no account for (`?`), no pool, a pool that
+/// leaves the pane's account out, no other account open, a reading that is no reading, and a folder
+/// that is gone. When tmux refuses the restart, it says so.
+#[test]
+fn accounts_switch_refuses_what_it_cannot_move() {
+    let f = fixture("acct-switch-no");
+    let (mut env, mut row) = switch_rig(&f);
+    let gone = "cockpit-tui: accounts: %7 is not there\n".to_string();
+    assert_eq!(accounts_on(&["switch", "%7"], &env), (Some(1), gone));
+    row[3] = "bash".into();
+    put_row(&f, &row);
+    switch_refused(&f, &env, "%5 runs no claude, so there is nothing to switch");
+    (row[3], row[23]) = ("claude".into(), "1".into());
+    put_row(&f, &row);
+    switch_refused(
+        &f,
+        &env,
+        "the board names no account for %5, so the switch cannot tell which one it leaves",
+    );
+    row[23] = String::new();
+    put_row(&f, &row);
+    std::fs::write(f.0.join("pool"), "\n").unwrap();
+    let unset = r#"no @cockpit_pool: set it to the accounts the switch may use, in order, as in set -g @cockpit_pool "main 2 3""#;
+    switch_refused(&f, &env, unset);
+    std::fs::write(f.0.join("pool"), "2 3\n").unwrap();
+    switch_refused(
+        &f,
+        &env,
+        "%5 runs on account main, which @cockpit_pool leaves out, so it stays there",
+    );
+    std::fs::write(f.0.join("pool"), "main 2 3\n").unwrap();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    // 2h01m30s ahead, read 60 s back for the grace: it says 2h01m for the first 30 s
+    let closed = format!("{}_100_{}_12_{}", now / 60 * 60, now + 7230, now + 86400);
+    keep_reading(&f, "2", &closed);
+    keep_reading(&f, "3", &closed);
+    switch_refused(
+        &f,
+        &env,
+        "no other account in @cockpit_pool is open: 2 closed 2h01m, 3 closed 2h01m",
+    );
+    keep_reading(&f, "2", "junk");
+    switch_refused(
+        &f,
+        &env,
+        r#"account 2: not a reading: "junk", so the switch cannot tell whether it is open"#,
+    );
+    keep_reading(&f, "2", &open_reading());
+    let away = f.0.join("away");
+    row[8] = away.display().to_string();
+    put_row(&f, &row);
+    std::fs::write(f.0.join("cwd"), &row[8]).unwrap();
+    switch_refused(&f, &env, &format!("%5 was not restarted under 2: {} is gone", away.display()));
+    row[8] = format!("{}/w/a b'c", f.0.display());
+    put_row(&f, &row);
+    std::fs::write(f.0.join("cwd"), &row[8]).unwrap();
+    env.push(("STUB_FAIL", "1".into()));
+    let refused = "cockpit-tui: accounts: tmux did not restart %5 under 2\n".to_string();
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(1), refused));
 }
 
 /// #1624: `session` calls no tmux for a TMUX_PANE that is no pane id: `-t` takes a session name
