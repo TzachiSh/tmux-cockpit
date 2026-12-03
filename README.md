@@ -108,8 +108,10 @@ missing or misconfigured and writes nothing. More detail, including
    the agents work.
 4. Press `prefix + u` to jump to the pane that needs you.
 
-Sessions that were already running before step 2 do not fire the new hooks
-until they restart.
+A session that was already running picks up the merged hooks: Claude Code
+watches its settings files and reloads them when they change
+([settings docs](https://code.claude.com/docs/en/settings.md), "When edits take
+effect").
 
 ## Usage
 
@@ -206,8 +208,12 @@ Details: [docs/states-and-hooks.md](docs/states-and-hooks.md).
   were removed. Use the options in the
   [migration table](docs/status-bar.md#moving-from-the-agent_-tokens);
   `install.sh --check` lists the lines that still carry one.
-- **A pane stays grey while its agent works.** The session started before the
-  hooks were installed; restart it.
+- **A pane stays grey while its agent works.** Its session has no cockpit
+  hooks. `install.sh --check` says whether they are merged, and
+  `install.sh --hooks` merges them. A running session picks them up, except
+  one whose config folder did not exist when it started: restart that one
+  ([settings docs](https://code.claude.com/docs/en/settings.md), "When edits
+  take effect").
 - **Ctrl+double-click opens a GUI editor instead of the picker.** The terminal
   is following an OSC 8 link. Use `Ctrl`+right-click on agent output; see
   [docs/path-picker.md](docs/path-picker.md#when-the-terminal-opens-the-file-itself).
