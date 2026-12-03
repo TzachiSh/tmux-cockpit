@@ -24353,8 +24353,8 @@ av_tm set-option -gu @cockpit_poll_err
 env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
     "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
 AVCP=$!; AVCPS=$(pid_start "$AVCP")
-AVJSON="claude agents gave unreadable json"
-av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVJSON" ]' && AVR=yes || AVR=no
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "claude agents gave unreadable json" ]' \
+    && AVR=yes || AVR=no
 av_tm set-option -g @cockpit_poll_err "$AVCFGMSG"
 cp "$AVF/blocked.json" "$AVJ.tmp" && mv "$AVJ.tmp" "$AVJ"
 AVN=$(wc -l < "$AVCL")
