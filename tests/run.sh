@@ -22312,12 +22312,11 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         >/dev/null 2>&1
     unset -f akw akshut akauthn aklog
     unset akw0 akw1 akn aknone akmsg akbare
-    # A board older than the picker: 0.8.3, the accounts menu's board, meets TUI_MIN, and its
-    # `accounts pick` gives the usage that names menu and exits 2. tm says on the status line that
-    # the board is older than the plugin. tm finds the binary as the key is pressed.
+    # A board older than the picker: 0.8.3, the accounts menu's board, is below TUI_MIN, so tm
+    # refuses it before `accounts pick` runs (#1899) and says on the status line that the board is
+    # older than the plugin. tm finds the binary as the key is pressed.
     printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
-        "echo 'cockpit-tui: accounts: usage: cockpit-tui accounts [menu %N <client> | start <name> \
-%N | add %N | added <dir> [<dev>:<ino>]]' >&2" 'exit 2' > "$akd/oldtui"
+        'exit 2' > "$akd/oldtui"
     chmod +x "$akd/oldtui"
     "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$akd/oldtui" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
@@ -27167,25 +27166,23 @@ env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '7\0373\037\03
     "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 'x;y' >/dev/null 2>&1
 is "a pane that is not a pane id opens no popup" "" "$(cat "$TP/log")"
 
-echo "== tm --accounts: it takes no argument, and a board older than the picker is stale (#1724) =="
+echo "== tm --accounts: it takes no argument, and a board older than the picker is refused (#1724) =="
 # tm runs `cockpit-tui accounts pick` as prefix y's popup opens. The accounts menu's board, 0.8.3,
-# meets TUI_MIN, and its `accounts pick` exits 2 with a usage that names no pick, so tm says, with
-# its exit 1, that the board is older than the plugin. tui-fetch keeps a board that meets TUI_MIN,
-# so the line names make tui alone (#1987). A board below TUI_MIN runs no verb: the tm
-# block's rows refuse it, --accounts among them (#1899). A fake tmux answers tm's reads with
-# nothing.
+# is below TUI_MIN, so tm's tui_check refuses it before any verb runs (#1899): tm says, with its
+# exit 1, that the board is older than the plugin, with tui-fetch's fix, since tui-fetch replaces
+# a board below TUI_MIN (#1987), and the stand-in is asked only --version. A fake tmux answers
+# tm's reads with nothing.
 TAS=$(mktmpd)
 printf '#!/bin/sh\nexit 0\n' > "$TAS/tmux"
-printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
-    "echo 'cockpit-tui: accounts: usage: cockpit-tui accounts [menu %N <client> | start <name> \
-%N | add %N | added <dir> [<dev>:<ino>]]' >&2" 'exit 2' > "$TAS/oldmenu"
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "${0%/*}/calls"' \
+    '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' 'exit 2' > "$TAS/oldmenu"
 chmod +x "$TAS/tmux" "$TAS/oldmenu"
 tasout=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/oldmenu" TM_PANE=%7 \
     "$DIR/scripts/tm" --accounts </dev/null 2>&1); tasrc=$?
-tas_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
-is "tm --accounts calls the menu's board stale, with make tui alone: its usage names no pick" \
-   "rc=1 ✕ $tas_build" "rc=$tasrc ${tasout##*$'\n'}"
-unset tas_build
+tas_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+is "tm --accounts refuses the accounts menu's board, below TUI_MIN, before any verb (#1899)" \
+   "rc=1 ✕ $tas_stale|" "rc=$tasrc ${tasout##*$'\n'}|$(grep -vx -e --version "$TAS/calls")"
+unset tas_stale
 # An argument is refused before any board runs: the stand-in here would say it is stale.
 tasout=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/oldmenu" TM_PANE=%7 \
     "$DIR/scripts/tm" --accounts x </dev/null 2>&1); tasrc=$?

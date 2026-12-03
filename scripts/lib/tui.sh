@@ -127,17 +127,14 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 stale_fix() {
     if tui_check >/dev/null; then REPLY=$TUI_BUILD_MSG; else REPLY=$TUI_STALE_MSG; fi
 }
-# tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line, or the answer of
-# the accounts menu's board (#1724), 0.8.3, to `accounts pick`: its usage, which names no pick. A
-# board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899). The case goes
-# once TUI_MIN names a board that has `accounts pick`.
+# tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line. A board below
+# TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
     while IFS= read -r l || [ -n "$l" ]; do
         case $l in
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
-            "cockpit-tui: accounts: usage: cockpit-tui accounts [menu "*) return 0 ;;
         esac
     done < "$2"
     return 1
