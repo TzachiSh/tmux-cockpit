@@ -524,6 +524,11 @@ test('a Slack ping sets the count to 0, and the next wake passes', async ($, on)
   ])
 })
 
+// Every origin kind of the API types (PromptOrigin) but the person's three, composer, bridge and
+// slack-ping: 13 kinds (#1985). A kind added to the matcher turns this row red. Among them
+// auto-continuation, "A programmatic follow-up to a user's UI action, user-initiated but not typed
+// this turn", and a plugin's prompt sent asUser, whose origin "is still the plugin's for every hook
+// and provenance gate" (API types).
 test('a prompt from any other origin leaves the count', async ($, on) => {
   const w = world($, on, 3)
   const others: PromptOrigin[] = [
@@ -532,6 +537,14 @@ test('a prompt from any other origin leaves the count', async ($, on) => {
     { kind: 'scheduled-trigger' },
     { kind: 'peer' },
     { kind: 'peer-send-message' },
+    { kind: 'projects-relay' },
+    { kind: 'channel', server: 'slack' },
+    { kind: 'coordinator' },
+    { kind: 'observer' },
+    { kind: 'observer-activity' },
+    { kind: 'auto-continuation' },
+    { kind: 'unclassified' },
+    { kind: 'plugin', name: 'other', asUser: true },
   ]
   for (const origin of others) await w.typed(origin)
   expect(w.prompts).toHaveLength(others.length)
