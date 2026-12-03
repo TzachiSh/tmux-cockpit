@@ -4765,14 +4765,15 @@ is "without lib/workdir.sh tm says so, exits 1 and makes no session (#1805)" \
    "1|cockpit: tm could not load lib/workdir.sh|none" "$rc|${out##*$'\n'}|$(
        "$TMUX_REAL" -L "$TC" has-session -t =nolib 2>/dev/null && echo made || echo none)"
 # tmux starts a new session whose folder it can't enter in another one, and reports no error, so
-# tm makes none there (#1796). With no pane to ask (%99999 is none), the folder is tm's own: one
+# tm makes none there (#1796). With no pane to ask (no TM_PANE, and no pane of its own), the
+# folder is tm's own: one
 # removed under it, whose name has a control character that tm's line leaves out. The next one is
 # an agent's of mode 0000, which root enters.
 tc_gone() {                   # <command...>, run from a folder that is removed first
     ( mkdir "$TCD/go"$'\a'ne && cd "$TCD/go"$'\a'ne && rmdir "$TCD/go"$'\a'ne && "$@" )
 }
 tc_has() { "$TMUX_REAL" -L "$TC" has-session -t "=$1" 2>/dev/null && echo made || echo none; }
-out=$(tc_gone env -u TMUX_PANE TM_PANE=%99999 TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
+out=$(tc_gone env -u TMUX_PANE TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
     "$DIR/scripts/tm" nogone </dev/null 2>&1); rc=$?
 is "a new session in a folder that is gone is not made, and tm says why (#1796)" \
    "1|cockpit: could not create session 'nogone': $TCD/gone is gone|none" \
@@ -4789,6 +4790,34 @@ else
        "1|cockpit: could not create session 'noshut': $TCD/shut can't be entered|none" \
        "$rc|${out##*$'\n'}|$(tc_has noshut)"
 fi
+# A pane tm cannot take a folder from stops it, with the reason, and it makes no session, where
+# $PWD would start one in the popup's start folder (#1810): a pane that is gone, a dead pane,
+# which tmux gives no folder, and a tmux that fails pane_workdir's read (a stand-in that refuses
+# that display-message, by its format).
+tc_no() {                     # <name> <TM_PANE> [PATH] -> rc|its last line|made or none
+    local out rc
+    out=$(cd "$TCD/a" && env -u TMUX_PANE TM_PANE="$2" TMUX="$SOCKDIR/$TC,0,${tcsid#\$}" \
+        PATH="${3:-$PATH}" "$DIR/scripts/tm" "$1" </dev/null 2>&1); rc=$?
+    printf '%s|%s|%s' "$rc" "${out##*$'\n'}" "$(tc_has "$1")"
+}
+mkdir "$TCD/ft"
+printf '%s\n' '#!/bin/sh' 'case "$*" in *display-message*cockpit_agents_glob*) exit 1 ;; esac' \
+    "exec $(tq "$(command -v tmux)") \"\$@\"" > "$TCD/ft/tmux"
+chmod +x "$TCD/ft/tmux"
+"$TMUX_REAL" -L "$TC" set -g remain-on-exit on
+tcdead=$("$TMUX_REAL" -L "$TC" new-window -d -P -F '#{pane_id}' -t here: 'exit 0')
+until_out 1 "$TMUX_REAL" -L "$TC" display-message -p -t "$tcdead" '#{pane_dead}'
+"$TMUX_REAL" -L "$TC" set -g remain-on-exit off
+is "a TM_PANE that is gone: tm makes no session and says so (#1810)" \
+   "1|cockpit: could not create session 'nopane': the pane %99999 is gone|none" \
+   "$(tc_no nopane %99999)"
+is "a dead TM_PANE: tmux gives it no folder, so tm makes no session and says so (#1810)" \
+   "1|cockpit: could not create session 'nodead': tmux gives no folder for the pane $tcdead|none" \
+   "$(tc_no nodead "$tcdead")"
+is "a tmux that fails to read TM_PANE: tm makes no session and says so (#1810)" \
+   "1|cockpit: could not create session 'noread': tmux could not read the pane $tcpa|none" \
+   "$(tc_no noread "$tcpa" "$TCD/ft:$PATH")"
+"$TMUX_REAL" -L "$TC" kill-pane -t "$tcdead" >/dev/null 2>&1
 # With a real client on "here", popup-shaped tm must switch THAT client, not
 # attach a second one inside the popup (#45): in_client() wanted $TMUX_PANE,
 # which a popup never has.
@@ -5428,6 +5457,38 @@ case "$fixout" in
     *"$DA"*) ok "-p pane_id resolves the pane the popup was opened from" ;;
     *) bad "-p pane_id resolves the pane the popup was opened from" "$DA" "$fixout" ;;
 esac
+# A pane it cannot take a folder from stops the popup, with the reason, where $PWD would be the
+# popup's start folder (#1810): a pane that is gone, a dead pane, which tmux gives no folder, a
+# tmux that fails pane_workdir's read (a stand-in that refuses that display-message, by its
+# format), and, with no -p, one that fails every display-message, so the pane is not named.
+BPF=$(mktmpd); BPA=$(mktmpd)
+bp_no() {                     # <PATH> <tmux-branch args...> -> rc|its first line
+    local p=$1 out rc
+    shift
+    out=$(cd "$BPF" && env PATH="$p" COCKPIT_TUI_BIN="$NOCOLD/cockpit-tui" TMUX="$SOCKPATH,0,0" \
+        "$DIR/scripts/tmux-branch" "$@" </dev/null 2>&1); rc=$?
+    printf '%s|%s' "$rc" "${out%%$'\n'*}"
+}
+for c in git bash; do ln -s "$(command -v $c)" "$BPF/$c"; ln -s "$(command -v $c)" "$BPA/$c"; done
+printf '%s\n' '#!/bin/sh' 'case "$*" in *display-message*cockpit_agents_glob*) exit 1 ;; esac' \
+    "exec $(tq "$(command -v tmux)") \"\$@\"" > "$BPF/tmux"
+printf '%s\n' '#!/bin/sh' 'case "$*" in *display-message*) exit 1 ;; esac' \
+    "exec $(tq "$(command -v tmux)") \"\$@\"" > "$BPA/tmux"
+chmod +x "$BPF/tmux" "$BPA/tmux"
+"$TMUX_REAL" -L "$INNER" set -g remain-on-exit on
+bpdead=$("$TMUX_REAL" -L "$INNER" new-window -d -P -F '#{pane_id}' -t cliA: 'exit 0')
+until_out 1 "$TMUX_REAL" -L "$INNER" display-message -p -t "$bpdead" '#{pane_dead}'
+"$TMUX_REAL" -L "$INNER" set -g remain-on-exit off
+is "tmux-branch -p a pane that is gone says so and exits 1 (#1810)" \
+   "1|cockpit: the pane %99999 is gone" "$(bp_no "$NOCOLD" -p %99999)"
+is "tmux-branch -p a dead pane says tmux gives it no folder (#1810)" \
+   "1|cockpit: tmux gives no folder for the pane $bpdead" "$(bp_no "$NOCOLD" -p "$bpdead")"
+is "tmux-branch -p a pane tmux fails to read says so (#1810)" \
+   "1|cockpit: tmux could not read the pane $paneA" "$(bp_no "$BPF" -p "$paneA")"
+is "tmux-branch with no -p and a tmux that fails every read says it cannot name the pane (#1810)" \
+   "1|cockpit: tmux could not name the pane the popup came from" "$(bp_no "$BPA")"
+"$TMUX_REAL" -L "$INNER" kill-pane -t "$bpdead" >/dev/null 2>&1
+rm -rf "$BPF" "$BPA"; unset -f bp_no
 tmux -L "$OUTERA" kill-server >/dev/null 2>&1
 tmux -L "$OUTERB" kill-server >/dev/null 2>&1
 tmux -L "$INNER" kill-server >/dev/null 2>&1
@@ -14153,6 +14214,10 @@ is "with the stub, then with no binary at all: its dir, then the launch dir" \
    "$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=ok wd --dir \
        "$WDP") $(COCKPIT_TUI_BIN="$WD/none" wd --dir "$WDP")"
 is "a pane that is gone prints nothing and asks nothing" "0 " "$(wd_ct ok %99999)"
+# pane_workdir answers 1 for a pane that is gone and for an id that is no pane (#1810), and
+# tmux-review --dir exits with it.
+is "tmux-review --dir exits 1, printing nothing, for a pane that is gone and an id that is none" \
+   "1| 1|" "$(wd --dir %99999; printf '%s|' "$?") $(wd --dir nopane; printf '%s|' "$?")"
 is "a shell pane is not asked: the board does not count it" "0 $WD/launch" \
    "$(wd_ct ok "$WDSH")"
 # The board's live test, without its ps walk: a live Claude renames itself to its version, and
