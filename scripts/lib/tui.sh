@@ -76,18 +76,25 @@ pinned_fields() {
 }
 
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
-# entry: never an exec, and the binary's stdout and stderr dropped, so nothing it prints reaches
-# Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's exit 2 as a block.
-# Any exit but 0 is shown once on the hook's client, with the fix: until it is made the verb
-# writes nothing. Exit 3, another ABI or verb, from a binary that meets TUI_MIN gets TUI_ABI_MSG.
-# Any other exit, or exit 3 from one below TUI_MIN (0.6.0 to 0.8.2 on ABI 4), which tui-fetch
-# replaces, gets TUI_STALE_MSG (#1949). No tmux call otherwise.
+# entry: never an exec, the binary's stdout dropped and its stderr read into a variable, so nothing
+# it prints reaches Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's
+# exit 2 as a block. Any exit but 0 is shown once on the hook's client: until it is dealt with the
+# verb writes nothing. From a binary that meets TUI_MIN, exit 1 is the verb's own failure
+# (Exit::Failed), shown with its reason, the first line of its stderr (#1986), and exit 3, another
+# ABI or verb, gets TUI_ABI_MSG. Any other exit, or exit 1 or 3 from one below TUI_MIN (0.6.0 to
+# 0.8.2 on ABI 4), which tui-fetch replaces, gets TUI_STALE_MSG (#1949). No tmux call otherwise.
 hook_run() {
-    local rc msg=$TUI_STALE_MSG
-    "$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" >/dev/null 2>&1 && return 0
+    local rc err msg
+    err=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
     rc=$?
-    if [ "$rc" = 3 ] && tui_check >/dev/null; then msg=$TUI_ABI_MSG; fi
-    dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 exited $rc; $msg" >/dev/null 2>&1
+    msg="exited $rc; $TUI_STALE_MSG"
+    if [ "$rc" = 1 ] && tui_check >/dev/null; then
+        err=${err%%$'\n'*}
+        msg="exited 1: ${err//[[:cntrl:]]/ }"
+    elif [ "$rc" = 3 ] && tui_check >/dev/null; then
+        msg="exited 3; $TUI_ABI_MSG"
+    fi
+    dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 $msg" >/dev/null 2>&1
     return 0
 }
 
