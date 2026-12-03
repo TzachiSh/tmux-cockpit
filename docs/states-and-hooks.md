@@ -395,7 +395,11 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   writes nothing, and the hook says so once on the client.
 - **Install.** The six entries come with `install.sh --hooks`; an update needs it rerun
   (`sub-taskstop` and `sub-reconcile` came with #403), and `install.sh --check` warns
-  (`subhooks`, "re-run install.sh --hooks") when any is missing. `--hooks` adds the
+  (`subhooks`, "re-run install.sh --hooks") when any is missing. It counts a hook as cockpit's,
+  there and in the `hooks` row, only when its command is one of this plugin's scripts at
+  cockpit's root, the shipped path or the checkout's, as `--uninstall --hooks` takes them out
+  (`mine` in scripts/lib/claudedir.sh, #1740). A lookalike elsewhere does not count. `--hooks`
+  adds the
   `sub-reconcile` entry beside your own `Stop` hooks, never in place of them. Each of the six is an
   entry of its own, as every other event's handler is, so an upgrade over master's
   `--hooks` adds them beside the old entries and duplicates nothing. The doctor's `reconcile`

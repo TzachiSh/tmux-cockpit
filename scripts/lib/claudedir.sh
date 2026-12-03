@@ -20,7 +20,8 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # quotes: $pre or this checkout. runs tests a hook's command, and ours its tail after root. mine is
 # a hook command of cockpit's: one of this plugin's scripts at root, or the unslop skill's jq line,
 # anchored at both ends. sl_state is the statusLine: none, ours (scripts/agent-context at root,
-# matched whole, as a hook's command is) or theirs.
+# matched whole, as a hook's command is) or theirs. --check's hooks and subhooks rows count the
+# hooks mine names (#1740).
 # shellcheck disable=SC2034  # install.sh's jq programs start with it
 ours_jq='def esc: gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)");
 def root: "\"?(" + $pre + "|" + ($dir | esc) + ")\"?";
