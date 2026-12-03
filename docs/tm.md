@@ -122,11 +122,11 @@ Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 cla
 
 `↵` or `y` restores it as `tm -r` does; any other answer goes on to the name prompt. Without
 `cockpit-tui`, a terminal or a save, there is no offer. A refused `layout pinned` shows the
-binary's line and offers nothing, and so does an answer that is not a save line (below). A
-`cockpit-tui` older than `TUI_MIN` gets no offer and no line (#1899). The offer is a passive
-path, as the first-start line below is, and the owner ruled on #1785 that an old `cockpit-tui`
-shows no line there: the plugin's load shows its stale hint to the first client, and `tm -r`
-refuses with the stale line.
+binary's line and offers nothing. An answer that is not a save line offers nothing too, and `tm`
+says why (below). A `cockpit-tui` older than `TUI_MIN` gets no offer and no line (#1899). The
+offer is a passive path, as the first-start line below is, and the owner ruled on #1785 that an
+old `cockpit-tui` shows no line there: the plugin's load shows its stale hint to the first
+client, and `tm -r` refuses with the stale line.
 
 **On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain
 `tmux` and an attach to a server started detached never reach the offer. So when the plugin
