@@ -25869,7 +25869,8 @@ chmod +x "$SWD/bin"
 SWP=$("$TMUX_REAL" -L "$SWB" list-panes -t t -F '#{pane_id}')
 sw_run() {                    # one trip with switch $SWP: the board's second argv, then its note
     rm -f "$SWD/once" "$SWD/done" "$SWD/sargv"; : > "$SWD/bargv"
-    local cmd="env SW_PANE=$SWP ${SW_ENV:-} COCKPIT_TUI_BIN=$(tq "$SWD/bin")"
+    local cmd
+    cmd="env SW_PANE=$SWP ${SW_ENV:-} COCKPIT_TUI_BIN=$(tq "$SWD/bin")"
     cmd+=" XDG_STATE_HOME=$(tq "$SWD/state") COCKPIT_LOG=$(tq "$SWD/tui.log")"
     cmd+=" $(tq "$DIR/scripts/cockpit-board") -p $SWP; echo x > $(tq "$SWD/done")"
     "$TMUX_REAL" -L "$SWB" new-window -d -c "$SWD" -t t: "$cmd"
