@@ -417,10 +417,10 @@ own() {
   export TM_SID=${TM_SID:-}
 }
 
-# prefix+s runs this, and with --layouts the menu's Layouts… row (the cockpit table's l), as
-# display-popup takes a size, not a format. The client
-# and its session come from the binding: the popup itself knows neither. Nor the
-# pane: on tmux master the popup is the session's active pane (#494).
+# prefix+s runs this, and with --layouts the menu's Layouts… row (the cockpit table's
+# COCKPIT_SAVES_LETTER), as display-popup takes a size, not a format. The client and its session
+# come from the binding: the popup itself knows neither. Nor the pane: on tmux master the popup is
+# the session's active pane (#494).
 popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts|--accounts]
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
   local n nneed touch pw ph t=0 rows w h hmax
