@@ -5006,18 +5006,19 @@ and the `o` key agree on which sessions run (#1719).
   has the saved ones before `--resume`, quoted the same way. The forms with no folder and
   with no pane, `resume command <id>` and `resume command <id> <folder>`, are usage (#1796,
   #1746).
-- **The account** (#1746): `command` reads `<pane>`'s `@cockpit_session`, `@cockpit_cfg_unseen`
-  and `@cockpit_cfg` in one tmux read, so the account is that of the session it checks, and
-  resumes under the dir the hooks recorded, as a layout restore does (`resume::account`,
-  `resume::run_as`): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>'`, or
-  `-u CLAUDE_CONFIG_DIR` for an empty one, Claude Code's default, `~/.claude`. Each `<name>` is
-  one of the variables that log claude in from the environment (#1958). `<claude>` is
+- **The account** (#1746): `command` reads `<pane>`'s `pane_id`, `@cockpit_session`,
+  `@cockpit_cfg_unseen` and `@cockpit_cfg` in one tmux read, so the account is that of the
+  session it checks, and resumes under the dir the hooks recorded, as a layout restore does
+  (`resume::account`, `resume::run_as`): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>'`,
+  or `-u CLAUDE_CONFIG_DIR` for an empty one, Claude Code's default, `~/.claude`. Each `<name>`
+  is one of the variables that log claude in from the environment (#1958). `<claude>` is
   `COCKPIT_CLAUDE` when set, else `claude`, as `accounts start` and a restore run it. It does
   not read `@panestate`, which the session's end clears. It refuses, exit 1 with one line on
   stderr: a pane that no longer holds the id (`the pane no longer holds session <id>`), one
   whose hooks did not see its dir (`account unknown`), a dir that is not there (`account gone:
-  <dir>`), a claude program `env` cannot run, and a pane tmux gives no answer for (`cannot
-  read <pane>: <tmux's words>`).
+  <dir>`), a claude program `env` cannot run, a pane that is gone (`<pane> is gone`:
+  `display-message` reads a gone pane's fields empty and does not fail), and a tmux that gives
+  no answer (`cannot read <pane>: <tmux's words>`).
 - Exit 2 for usage, for an id that is not a session id (`board::is_session_id`), for a
   folder that is not absolute, and for a pane that is no pane id (`%N`).
 

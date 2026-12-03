@@ -139,9 +139,10 @@ pub(crate) fn run_as(config: &str, claude: &str) -> Result<String, String> {
 }
 
 /// #1746: what `resume command` reads of the pane it resumes from, in one read, so the account is
-/// that of the session it checks: `@cockpit_session`, `@cockpit_cfg_unseen`, then `@cockpit_cfg`,
-/// the config dir last as the free-form field.
-const ACCOUNT: &str = "#{@cockpit_session}\u{1f}#{@cockpit_cfg_unseen}\u{1f}#{@cockpit_cfg}";
+/// that of the session it checks: `pane_id`, `@cockpit_session`, `@cockpit_cfg_unseen`, then
+/// `@cockpit_cfg`, the config dir last as the free-form field. `display-message -t` does not fail on
+/// a pane that is gone: it reads each field empty, so `pane_id` says whether the pane is there.
+const ACCOUNT: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@cockpit_cfg_unseen}\u{1f}#{@cockpit_cfg}";
 
 /// #1746: the line a new pane runs to resume session `id` in `folder` ([`in_folder`]), under the
 /// account the session ran under, read off `pane`, the pane it ran in ([`pane_words`]). `Err`
@@ -149,25 +150,29 @@ const ACCOUNT: &str = "#{@cockpit_session}\u{1f}#{@cockpit_cfg_unseen}\u{1f}#{@c
 fn pane_command(id: &str, folder: &str, pane: &str) -> Result<String, String> {
     let read = data::tmux_said(&["display-message", "-p", "-t", pane, ACCOUNT]).map_err(|said| format!("cannot read {pane}: {said}"))?;
     let home = std::env::var("HOME").ok();
-    let words = pane_words(id, &read, home.as_deref(), &crate::panel::request::claude_path())?;
+    let words = pane_words(id, pane, &read, home.as_deref(), &crate::panel::request::claude_path())?;
     let why = format!("cockpit: not resumed: {folder} is gone or can't be entered");
     Ok(in_folder(folder, &why, &words))
 }
 
-/// #1746: the words that resume session `id` off `read`, the pane's [`ACCOUNT`]: under the account
+/// #1746: the words that resume session `id` off `read`, `pane`'s [`ACCOUNT`]: under the account
 /// its hooks recorded, `@cockpit_cfg` (empty for Claude Code's default), by [`account`] and
 /// [`run_as`], with `claude` the program. Not the layout save's test of @panestate: the session's
-/// end clears it, and a pane that holds the session id has had its hooks run. `Err` when the pane
-/// no longer holds `id`, when its hooks marked the dir unseen, or as [`account`] and [`run_as`]
-/// refuse.
-fn pane_words(id: &str, read: &str, home: Option<&str>, claude: &str) -> Result<String, String> {
+/// end clears it, and a pane that holds the session id has had its hooks run. `Err` when `pane`
+/// is gone, when it no longer holds `id`, when its hooks marked the dir unseen, or as [`account`]
+/// and [`run_as`] refuse.
+fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, claude: &str) -> Result<String, String> {
     let read = read.strip_suffix('\n').unwrap_or(read);
-    let mut f = read.splitn(3, SEP);
-    let (session, unseen, cfg) = (
+    let mut f = read.splitn(4, SEP);
+    let (at, session, unseen, cfg) = (
+        f.next().unwrap_or_default(),
         f.next().unwrap_or_default(),
         f.next().unwrap_or_default(),
         f.next().unwrap_or_default(),
     );
+    if at != pane {
+        return Err(format!("{pane} is gone"));
+    }
     if session != id {
         return Err(format!("the pane no longer holds session {id}"));
     }
@@ -291,15 +296,15 @@ mod tests {
         assert_eq!(run_as("", "claude"), Ok(format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'")));
     }
 
-    /// #1746: the words `o` resumes with, off the pane's session id, unseen mark and config dir, the
-    /// dir last and whole. Only a pane that still holds the id resumes; a mark of unseen, a dir
-    /// that is gone and a claude program `env` cannot run each say why not.
+    /// #1746: the words `o` resumes with, off the pane's id, session id, unseen mark and config dir,
+    /// the dir last and whole. Only a pane that is there and still holds the id resumes; a mark of
+    /// unseen, a dir that is gone and a claude program `env` cannot run each say why not.
     #[test]
     fn o_resumes_under_the_pane_s_recorded_account_and_says_why_not() {
         let s = Scratch::new("pane");
         let home = s.0.display().to_string();
-        let read = |session: &str, unseen: &str, cfg: &str| format!("{session}\u{1f}{unseen}\u{1f}{cfg}\n");
-        let words = |r: &str, claude: &str| pane_words(ID, r, Some(&home), claude);
+        let read = |session: &str, unseen: &str, cfg: &str| format!("%5\u{1f}{session}\u{1f}{unseen}\u{1f}{cfg}\n");
+        let words = |r: &str, claude: &str| pane_words(ID, "%5", r, Some(&home), claude);
         let resume = format!("--resume '{ID}'");
         let main = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude' {resume}");
         assert_eq!(words(&read(ID, "", ""), "claude"), Ok(main));
@@ -310,14 +315,17 @@ mod tests {
         assert_eq!(words(&read(ID, "1", ""), "claude"), Err("account unknown".into()));
         let other = "1b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
         let held = format!("the pane no longer holds session {ID}");
-        assert_eq!(words(&read(other, "", ""), "claude"), Err(held.clone()));
-        assert_eq!(words("", "claude"), Err(held));
+        assert_eq!(words(&read(other, "", ""), "claude"), Err(held));
+        let away = "%5 is gone".to_string();
+        assert_eq!(words(&format!("\u{1f}{ID}\u{1f}\u{1f}\n"), "claude"), Err(away.clone()));
+        assert_eq!(words(&format!("%6\u{1f}{ID}\u{1f}\u{1f}\n"), "claude"), Err(away.clone()));
+        assert_eq!(words("", "claude"), Err(away));
         let gone = s.at(".claude-9");
         assert_eq!(words(&read(ID, "", &gone), "claude"), Err(format!("account gone: {gone}")));
         let bad = "COCKPIT_CLAUDE \"/o=p/claude\" holds =, which env reads as a setting";
         assert_eq!(words(&read(ID, "", ""), "/o=p/claude"), Err(bad.into()));
         assert_eq!(
-            pane_words("x", &read("x", "", ""), Some(&home), "claude"),
+            pane_words("x", "%5", &read("x", "", ""), Some(&home), "claude"),
             Err("\"x\" is no session id".into())
         );
     }

@@ -171,7 +171,8 @@ fn with_tmux_or_the_agent_list_unread_running_and_live_refuse() {
 }
 
 /// `resume command` takes a session id, an absolute folder and a pane id, and nothing else. The
-/// old forms, with no folder or with no pane (#1746), are usage too. None of these reads tmux.
+/// old forms, with no folder or with no pane (#1746), are usage too. None of these reads tmux. A
+/// call it takes, with no tmux to read, says so.
 #[test]
 fn command_refuses_anything_but_a_session_id_a_folder_and_a_pane() {
     let run = |args: &[&str]| {
@@ -200,6 +201,8 @@ fn command_refuses_anything_but_a_session_id_a_folder_and_a_pane() {
     ] {
         assert_eq!(run(args), (Some(2), String::new(), usage.to_string()), "{args:?}");
     }
+    let unread = "cockpit-tui: resume: cannot read %1: tmux is not reachable\n";
+    assert_eq!(run(&["command", ID, "/w", "%1"]), (Some(1), String::new(), unread.to_string()));
 }
 
 /// #1796, #1746: `resume command <id> <folder> <pane>` prints what a new pane runs to resume the
@@ -207,7 +210,8 @@ fn command_refuses_anything_but_a_session_id_a_folder_and_a_pane() {
 /// claude starts under the account the pane's hooks recorded, read with the session id. The
 /// message drops the control character and doubles the `#` that the folder holds. The claude is
 /// `COCKPIT_CLAUDE` when set, as `accounts start` and a restore run it. It refuses a pane that no
-/// longer holds the id, one whose dir the hooks did not see, and one tmux does not have.
+/// longer holds the id, one whose dir the hooks did not see, and one tmux does not have, which
+/// `display-message` reads with every field empty.
 #[test]
 fn command_resumes_under_the_account_the_pane_recorded_in_a_line_that_enters_the_folder() {
     let Some(r) = Rig::start("command") else {
@@ -274,11 +278,7 @@ fn command_resumes_under_the_account_the_pane_recorded_in_a_line_that_enters_the
         run(&["command", ID, "/w", &p]),
         refused(&format!("the pane no longer holds session {ID}"))
     );
-    let (code, line, err) = run(&["command", ID, "/w", "%999999"]);
-    assert!(
-        code == Some(1) && line.is_empty() && err.starts_with("cockpit-tui: resume: cannot read %999999: "),
-        "{err}"
-    );
+    assert_eq!(run(&["command", ID, "/w", "%999999"]), refused("%999999 is gone"));
 }
 
 /// A stdout that takes no write, `/dev/full`: the line is not printed, so the exit is 1 and
