@@ -6043,12 +6043,14 @@ TUI layout restore 1795951160000-manual.json action=set" "$(tmlog | sed -n 1,3p)
     # 1, as the picker's own: tm exits 0 only once a restore has attached, which the board reads.
     is "a cancelled picker restores nothing and exits 1" "1|TUI layouts action=set" "$rc|$(cat "$TMR/log")"
     out=$(CT_PICK=stale TM_SERVER=1 tmrt); rc=$?
-    tr_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
-    case "$rc|$out" in
-        1\|*"unknown screen layouts"*"✕ $tr_stale"*) ok "a cockpit-tui without the saves picker is named stale, after its own line" ;;
-        *) bad "a cockpit-tui without the saves picker is named stale, after its own line" "1|... ✕ $tr_stale" "$rc|$out" ;;
+    # A board at TUI_MIN, which tui-fetch keeps: the line names make tui alone (#1987).
+    tr_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
+    tr_row="a cockpit-tui at TUI_MIN without the saves picker is named stale, after its own line"
+    case "$rc|$out"$'\n' in
+        1\|*"unknown screen layouts"*$'\n'"✕ $tr_build"$'\n'*) ok "$tr_row" ;;
+        *) bad "$tr_row" "1|... ✕ $tr_build" "$rc|$out" ;;
     esac
-    unset tr_stale
+    unset tr_build tr_row
     out=$(CT_PICK=broken TM_SERVER=1 tmrt); rc=$?
     case "$rc|$out" in
         *older\ than*) bad "any other exit 2 is the picker's own, not a stale binary" "exited 2" "$rc|$out" ;;
@@ -26740,7 +26742,8 @@ is "a pane that is not a pane id opens no popup" "" "$(cat "$TP/log")"
 echo "== tm --accounts: it takes no argument, and a board older than the picker is stale (#1724) =="
 # tm runs `cockpit-tui accounts pick` as prefix y's popup opens. The accounts menu's board, 0.8.3,
 # meets TUI_MIN, and its `accounts pick` exits 2 with a usage that names no pick, so tm says, with
-# its exit 1, that the board is older than the plugin. A board below TUI_MIN runs no verb: the tm
+# its exit 1, that the board is older than the plugin. tui-fetch keeps a board that meets TUI_MIN,
+# so the line names make tui alone (#1987). A board below TUI_MIN runs no verb: the tm
 # block's rows refuse it, --accounts among them (#1899). A fake tmux answers tm's reads with
 # nothing.
 TAS=$(mktmpd)
@@ -26751,12 +26754,10 @@ printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; 
 chmod +x "$TAS/tmux" "$TAS/oldmenu"
 tasout=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/oldmenu" TM_PANE=%7 \
     "$DIR/scripts/tm" --accounts </dev/null 2>&1); tasrc=$?
-case "rc=$tasrc ${tasout##*$'\n'}" in
-    "rc=1 ✕ cockpit-tui is older than the plugin"*)
-        ok "tm --accounts calls the accounts menu's board stale: its usage names no pick" ;;
-    *) bad "tm --accounts calls the accounts menu's board stale: its usage names no pick" \
-           "rc=1 ✕ cockpit-tui is older than the plugin ..." "rc=$tasrc $tasout" ;;
-esac
+tas_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
+is "tm --accounts calls the menu's board stale, with make tui alone: its usage names no pick" \
+   "rc=1 ✕ $tas_build" "rc=$tasrc ${tasout##*$'\n'}"
+unset tas_build
 # An argument is refused before any board runs: the stand-in here would say it is stale.
 tasout=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/oldmenu" TM_PANE=%7 \
     "$DIR/scripts/tm" --accounts x </dev/null 2>&1); tasrc=$?
@@ -27181,7 +27182,8 @@ BRX=$(mktmpd)
 cat > "$BRX/cockpit-tui" <<'EOS'
 #!/bin/sh
 # prints BR_STUB_OUT once, then leaves like esc, so a script that drew the picker again would
-# end there; each run is a line in BR_STUB_OUT.runs
+# end there; each run is a line in BR_STUB_OUT.runs. --version answers BR_VER, else 0.0.1.
+[ "$1" != --version ] || { echo "cockpit-tui ${BR_VER:-0.0.1}"; exit 0; }
 echo x >> "$BR_STUB_OUT.runs"
 [ -e "$BR_STUB_OUT.used" ] && exit 1
 : > "$BR_STUB_OUT.used"; cat "$BR_STUB_OUT"
@@ -27189,7 +27191,7 @@ EOS
 chmod +x "$BRX/cockpit-tui"
 br_stub() {                   # br_stub <answer> -> the script's output; the repo is left on main
     rm -f "$BRX/out.used"; printf '%s\n' "$1" > "$BRX/out"
-    env -u TMUX COCKPIT_TUI_BIN="$BRX/cockpit-tui" BR_STUB_OUT="$BRX/out" \
+    env -u TMUX COCKPIT_TUI_BIN="$BRX/cockpit-tui" BR_STUB_OUT="$BRX/out" BR_VER="${BR_VER:-}" \
         "$DIR/scripts/tmux-branch" "$BRR" </dev/null 2>&1
 }
 br_want() {                   # br_want <label> <answer> <expected text>
@@ -27204,6 +27206,16 @@ br_want() {                   # br_want <label> <answer> <expected text>
 # stdout comes from a binary older than the plugin: the script acts on none (#1271).
 br_want "an unknown answer is refused" 'rm -rf /' "unexpected answer"
 br_want "an unknown answer names the stale binary" 'rm -rf /' "older than the plugin"
+# The board's version picks the fix (#1987): tui-fetch replaces one below TUI_MIN, and keeps one
+# that meets it, whose line names make tui alone.
+br_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+br_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+br_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
+br_want "an unknown answer from a board below TUI_MIN names tui-fetch" 'rm -rf /' \
+    $'\n'"cockpit: $br_stale"$'\n'
+BR_VER=$br_min br_want "an unknown answer from a board at TUI_MIN names make tui alone" 'rm -rf /' \
+    $'\n'"cockpit: $br_build"$'\n'
+unset br_min br_stale br_build
 # The script says nothing and acts on nothing when the answer is empty.
 is "an empty answer prints nothing and switches nothing" "0 main|" \
     "$(bre=$(br_stub ''); echo "$? $(br_cur "$BRR")|$bre")"
@@ -27638,6 +27650,11 @@ sd_stub 2 $'cockpit-tui: unknown screen sessions\nusage: cockpit-tui <screen>'
 sdo=$(sd_tm)
 sd_has "tm names the stale binary" "$SDMSG" "$sdo"
 sd_has "tm names make tui" "make tui" "$sdo"
+# The stub answers 9.9.9, which meets TUI_MIN: tui-fetch keeps it, so the line names make tui
+# alone (#1987). script(1) ends tm's lines with a carriage return.
+sd_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
+sd_has "tm names make tui alone for a board that meets TUI_MIN" $'\n'"✕ $sd_build"$'\n' \
+    "$(printf '%s\n' "$sdo" | tr -d '\r')"
 sd_has "tm still shows the tui's own stderr" "unknown screen sessions" "$sdo"
 case $sdo in *"exited 2"*) bad "tm no longer says 'exited 2'" "no 'exited 2'" "$sdo" ;;
     *) ok "tm no longer says 'exited 2'" ;;
@@ -27645,6 +27662,9 @@ esac
 sdo=$(sd_br)
 sd_has "tmux-branch names the stale binary" "$SDMSG" "$sdo"
 sd_has "tmux-branch names make tui" "make tui" "$sdo"
+sd_has "tmux-branch names make tui alone for a board that meets TUI_MIN" \
+    $'\n'"cockpit: $sd_build"$'\n' "$sdo"
+unset sd_build
 # One stderr holding the exempt line and a real one: still stale, and both reach the terminal.
 sd_stub 2 $'cockpit-tui: warning: something else\ncockpit-tui: unknown screen branch'
 sd_has "stale is found among other stderr lines (tm)" "$SDMSG" "$(sd_tm)"
@@ -29140,6 +29160,25 @@ case "$(okrun 0 "$OKT/old-tui")" in
     *) bad "a cockpit-tui without --copy is called stale, exit 1" "rc=1 and the stale message" \
             "$(okrun 0 "$OKT/old-tui")" ;;
 esac
+# The board's version picks the fix (#1987): tui-fetch replaces one below TUI_MIN, and keeps one
+# that meets it, whose line names make tui alone.
+ok_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+ok_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+ok_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
+ok_old() {                    # ok_old <version>: a cockpit-tui at <version> that predates --copy
+    printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui %s"; exit 0; }\n' "$1" \
+        > "$OKT/old-tui-v"
+    printf 'while read -r _; do :; done\necho "cockpit-tui: pick: unknown argument --copy" >&2\n' \
+        >> "$OKT/old-tui-v"
+    printf 'exit 2\n' >> "$OKT/old-tui-v"; chmod +x "$OKT/old-tui-v"
+}
+ok_old 0.0.1
+is "a cockpit-tui below TUI_MIN without --copy names tui-fetch" "MSG cockpit: $ok_stale" \
+   "$(okrun 0 "$OKT/old-tui-v" | grep -F 'older than the plugin')"
+ok_old "$ok_min"
+is "a cockpit-tui at TUI_MIN without --copy names make tui alone" "MSG cockpit: $ok_build" \
+   "$(okrun 0 "$OKT/old-tui-v" | grep -F 'older than the plugin')"
+unset ok_min ok_stale ok_build
 # Missing is said before the popup opens, so the user never sees it flash.
 case "$(OKARG='' okrun 0 "$OKT/no-such-tui")" in
     *POPUP*) bad "no cockpit-tui: no popup opens to say so" "no display-popup" "a popup" ;;
@@ -29521,6 +29560,7 @@ exit 0
 STUB
 cat > "$MV/bin/cockpit-tui" <<'STUB'
 #!/bin/sh
+[ "$1" != --version ] || { echo "cockpit-tui ${MV_VER:-0.0.1}"; exit 0; }   # #1987
 if [ "$1" = view ]; then
     { printf 'VIEW'; for a in "$@"; do printf ' [%s]' "$a"; done; echo; } >> "$TMUX_LOG"
     [ -z "${VIEW_ERR:-}" ] || { printf '%s\n' "$VIEW_ERR" >&2; exit "${VIEW_RC:-2}"; }
@@ -29544,7 +29584,7 @@ mvrun() {                     # mvrun <click line> <args...> -- the log after on
     : > "$MVL"; rm -f "$MVL".once*
     env -i ${MVLC:+"LOCPATH=$MVLC"} ${MVLC:+LC_ALL=en_US.UTF-8} \
         PATH="$MV/bin" HOME="$MV" TMUX_LOG="$MVL" CLICK_DIR="$MV/w" CLICK_LINE="$1" \
-        OPEN_EDITOR="${MV_ED-ed}" TOUCH="${TOUCH:-}" \
+        OPEN_EDITOR="${MV_ED-ed}" TOUCH="${TOUCH:-}" MV_VER="${MV_VER:-}" \
         COCKPIT_TUI_BIN="${MV_BIN:-$MV/bin/cockpit-tui}" MD_VIEW="${MD_VIEW:-}" \
             VIEW_OUT="${VIEW_OUT-}" \
         VIEW_ERR="${VIEW_ERR:-}" VIEW_RC="${VIEW_RC:-}" PICK_KEY="${PICK_KEY:-0}" \
@@ -29626,6 +29666,13 @@ case "$(VIEW_ERR='cockpit-tui: unknown screen view' mvrun '' --view %1 "$MV/w/a.
             "the stale note and the editor" \
          "$(VIEW_ERR='cockpit-tui: unknown screen view' mvrun '' --view %1 "$MV/w/a.md" '')" ;;
 esac
+# The board's version picks the fix (#1987): one that meets TUI_MIN gets make tui alone.
+mv_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+mv_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
+mv_got=$(MV_VER=$mv_min VIEW_ERR='cockpit-tui: unknown screen view' \
+    mvrun '' --view %1 "$MV/w/a.md" '' | grep -F 'older than the plugin')
+is "a cockpit-tui at TUI_MIN without view names make tui alone" "MSG cockpit: $mv_build" "$mv_got"
+unset mv_min mv_build mv_got
 case "$(VIEW_ERR=boom VIEW_RC=3 mvrun '' --view %1 "$MV/w/a.md" '')" in
     *"viewer exited 3"*"NEWWIN ed $MVQA"*|*"NEWWIN ed $MVQA"*"viewer exited 3"*)
         ok "a viewer that fails says so, and the editor opens" ;;
@@ -30265,6 +30312,8 @@ STUB
 # the stub picker: what the browser would print, and how it exits
 cat > "$FB/bin/cockpit-tui" <<STUB
 #!/bin/sh
+# #1987: --version answers what "ver" holds (FBVER, else 0.0.1)
+[ "\$1" != --version ] || { printf 'cockpit-tui %s\n' "\$(cat "$FB/ver")"; exit 0; }
 printf '%s\n' "\$*" > "$FB/tui.args"
 printf '%s\n' "\$*" >> "$FB/tui.calls"
 cat "$FB/errtext" >&2
@@ -30329,7 +30378,7 @@ fb() {
     printf %b "$ans" > "$FB/answer"; echo "$rc" > "$FB/rc"; : > "$FB/errtext"
     : > "$FB/calls"; : > "$FB/code.log"; : > "$FB/ed.log"; printf %b "${FBV:-}" > "$FB/vout"
     : > "$FB/tui.calls"; : > "$FB/vback"; echo "${FBR:-1}" > "$FB/reps"; echo 0 > "$FB/nfiles"
-    : > "$FB/argv"; : > "$FB/fstate"
+    : > "$FB/argv"; : > "$FB/fstate"; printf '%s' "${FBVER:-0.0.1}" > "$FB/ver"
     rm -f "$FB/answer.2" "$FB/vonce"; [ -z "${FBA2:-}" ] || printf %b "$FBA2" > "$FB/answer.2"
     [ -z "${FBVONCE:-}" ] || : > "$FB/vonce"; printf '%s' "${FBRM:-}" > "$FB/rmdir"
     printf %b "${FBREFUSE:-}" > "$FB/refuse"
@@ -30711,6 +30760,15 @@ printf 'cockpit-tui: unknown screen files\n' > "$FB/errtext"; echo 1 > "$FB/reps
 env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" \
     "$DIR/scripts/tmux-open-path" --browse "$FBP" </dev/null >"$FB/out" 2>&1
 is "a stale cockpit-tui is told apart" "1" "$(grep -c 'older than the plugin' "$FB/calls")"
+# The board's version picks the fix (#1987): one that meets TUI_MIN gets make tui alone.
+fb_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
+FBVER=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN") fb on "" 2
+printf 'cockpit-tui: unknown screen files\n' > "$FB/errtext"; echo 1 > "$FB/reps"
+env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" \
+    "$DIR/scripts/tmux-open-path" --browse "$FBP" </dev/null >"$FB/out" 2>&1
+is "a stale cockpit-tui at TUI_MIN names make tui alone" "1" \
+    "$(grep -cF "[cockpit: $fb_build]" "$FB/calls")"
+unset fb_build
 # #1795: a folder whose name ends in ;. tmux reads an argument that ends in ; as the end of its
 # command, so the touch client's editor window cut new-window at its -c: no window opened.
 FBSC="$FBD/semi;"; mkdir -p "$FBSC"; : > "$FBSC/f1795.txt"
