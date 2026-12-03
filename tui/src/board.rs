@@ -3541,7 +3541,7 @@ pub static EXTRAS: &[Extra] = &[
         // `accounts switch` reads the pane's state, account and pool again at the key
         expect: None,
         offered: switchable,
-        not_here: "switch is for a claude whose turn is over, done or error",
+        not_here: "switch is for a claude whose hooks say its turn is over, done or error",
     },
 ];
 
@@ -3551,11 +3551,10 @@ pub fn resumable(p: &Pane) -> bool {
     p.ended && p.job.is_empty() && is_session_id(&p.sess)
 }
 
-/// #1725: `m` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) whose turn
-/// is over ([`State::turn_over`](crate::data::State::turn_over)), the one rule `accounts switch`
-/// moves a pane by.
+/// #1725: `m` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) whose hooks
+/// say its turn is over ([`Pane::turn_over`]), the one rule `accounts switch` moves a pane by.
 pub fn switchable(p: &Pane) -> bool {
-    crate::data::agentid::is_claude(&p.cmd, true) && p.state.turn_over()
+    crate::data::agentid::is_claude(&p.cmd, true) && p.turn_over()
 }
 
 /// A Claude session id as the hooks publish it: a UUID, lowercase hex in

@@ -284,12 +284,6 @@ impl State {
             State::Unknown => "",
         }
     }
-
-    /// #1725: a turn that is over, `done`, or `error`, which a turn that hit a limit leaves.
-    /// `accounts switch` moves only such a claude, and the board offers its `m` only there.
-    pub fn turn_over(self) -> bool {
-        matches!(self, State::Done | State::Error)
-    }
 }
 
 impl std::str::FromStr for State {
@@ -325,6 +319,9 @@ pub struct Pane {
     pub name: String,
     pub cmd: String,
     pub state: State,
+    /// #1725: `state` is the transcript's, as the hooks set no `@panestate` (`read_transcript`).
+    /// `accounts switch` reads no transcript, so [`Pane::turn_over`] counts only the hooks' own.
+    pub state_from_transcript: bool,
     pub title: String,
     pub msg: String,
     pub sess: String,
@@ -578,6 +575,7 @@ impl Hash for Pane {
             role,
             allow: _,
             account,
+            state_from_transcript,
         } = self;
         [
             id, wher, name, cmd, title, msg, sess, path, dir, root, spool, pid, review, doing, said, asked, loc, pm, win, job, topic,
@@ -585,12 +583,21 @@ impl Hash for Pane {
         ]
         .hash(h);
         (state, pinned, delivered, subs_n, ended, doing_failed, ctx, account).hash(h);
+        state_from_transcript.hash(h);
         // Sub hashes only what changes its drawing: never `started`, tokens by the thousand.
         subs.hash(h);
     }
 }
 
 impl Pane {
+    /// #1725: the hooks say this pane's turn is over, `done`, or `error`, which a turn that hit a
+    /// limit leaves. A state the transcript filled in ([`Pane::state_from_transcript`]) does not
+    /// count, as `accounts switch` reads no transcript. The switch moves only such a claude, and
+    /// the board offers its `m` only there.
+    pub fn turn_over(&self) -> bool {
+        !self.state_from_transcript && matches!(self.state, State::Done | State::Error)
+    }
+
     pub fn label(&self) -> &str {
         // @cockpit_title, else the pane's own title (#454), else the window name
         [&self.title, &self.topic, &self.name]
@@ -829,6 +836,7 @@ fn read_transcript(p: &mut Pane, opt: &str, roots: &[std::path::PathBuf]) -> (St
     // unknown, and the transcript never overrides its state (#448).
     if p.state == State::Unknown && p.job.is_empty() {
         p.state = fa.state;
+        p.state_from_transcript = true;
     }
     // #1330 A3: Esc fires no hook (#1332), so the hooks' running outlives an interrupted
     // turn. The interrupt as the newest turn row shows the pane idle, as an unset state

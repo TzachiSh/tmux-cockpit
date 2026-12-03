@@ -184,7 +184,8 @@ open, a reading it cannot read, a pane that is busy, runs no claude or has no ac
 a folder tmux could not enter.
 
 The board's `m` runs the same switch on the selected agent. Its footer lists the key only
-on a claude whose turn is over, and a refusal stays on the footer until a key.
+on a claude whose hooks say its turn is over, as the switch reads no transcript, and a refusal
+stays on the footer until a key.
 
 ## Allowance warnings
 

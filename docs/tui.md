@@ -192,7 +192,7 @@ In the tiles (`v`):
 | `a` | answer a `▲` agent, ask any other; the footer says which. Phase 1 jumps on a `▲` and notes it on the rest; phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`); the window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir` (`resume %N`). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
-| `m` | on a claude whose turn is over, `done` or `error`: restart it in the same pane under the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`. A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
+| `m` | on a claude whose hooks say its turn is over, `done` or `error`: restart it in the same pane under the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`. A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -210,7 +210,7 @@ priority order, and drops one whole hint at a time from the right as the width
 shrinks; `?` and `q` always stay. On an agent: `↵ jump`, `a answer` or `a ask`,
 `r review`, `f panel`, `i info`, then `space fold` and `/ find` in the list,
 then `x kill`, `o resume` on an ended agent that has a session id, and
-`m switch` on a claude whose turn is over; the cut drops those first. On a list
+`m switch` on a claude whose hooks say its turn is over; the cut drops those first. On a list
 header: `space fold` or `space unfold`, `l open`, `- fold all`, `= open all`,
 `n p sessions`, `/ find`. With a kept filter, `esc clear filter` comes before
 `? keys`. In the find field the bar is the field's:
@@ -3013,12 +3013,14 @@ note.
 ### Contract changes for the board's switch key (#1725, for #61)
 
 - The board's `m` on an agent exits with `switch %N` at once, with no confirm and no
-  `.expect`. It is offered, and the footer lists `m switch`, only on a claude whose turn
-  is over (`board::switchable`: `agentid::is_claude` and `State::turn_over`, `done` or
-  `error`). Anywhere else the key leaves the note `switch is for a claude whose turn is over,
-  done or error`, and nothing exits.
-- `State::turn_over` is the one rule for which states move. `accounts switch` and the board both
-  call it, and the switch keeps its refusal text for each other state.
+  `.expect`. It is offered, and the footer lists `m switch`, only on a claude whose hooks say
+  its turn is over (`board::switchable`: `agentid::is_claude` and `Pane::turn_over`, `done` or
+  `error`). Anywhere else the key leaves the note `switch is for a claude whose hooks say its
+  turn is over, done or error`, and nothing exits.
+- `Pane::turn_over` is the one rule for which states move. `accounts switch` and the board both
+  call it, and the switch keeps its refusal text for each other state. A state the transcript
+  gave a pane whose hooks set none (`Pane::state_from_transcript`) does not count, as the switch
+  reads no transcript.
 - `cockpit-board`'s `switch` arm runs `cockpit-tui accounts switch %N`. The board comes back on
   the pane, which keeps its id, with `✓ cockpit: <label> restarts under the next open account`,
   or with `✕ cockpit: not switched: <reason>`, the last line the switch wrote on stderr, which

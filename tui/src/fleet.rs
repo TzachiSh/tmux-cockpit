@@ -326,12 +326,12 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 /// ([`next_open`](crate::data::accounts::next_open), fill-first), as a new session with no resume.
 /// [`switch_args`] respawns the pane, so it keeps its id and runs claude directly, as an
 /// `accounts start` window does: whatever ran in the pane before ends with the restart, a shell
-/// included. Only a claude whose turn is over moves ([`State::turn_over`]), as a restart would
-/// lose a turn in flight. Refused, with why: a pane that runs
-/// no claude ([`is_claude`](crate::data::agentid::is_claude)), one in any other state, one the
-/// board names no account for, no pool or one that leaves the pane's account out, no other open
-/// account or a reading it cannot read, and a folder tmux could not enter ([`folder_refused`]).
-/// The tile names the new account once that claude's hooks run. [`launch`] restarts it.
+/// included. Only a claude whose hooks say its turn is over moves ([`Pane::turn_over`]), as a
+/// restart would lose a turn in flight. Refused, with why: a pane that runs no claude
+/// ([`is_claude`](crate::data::agentid::is_claude)), one in any other state, one the board names
+/// no account for, no pool or one that leaves the pane's account out, no other open account or a
+/// reading it cannot read, and a folder tmux could not enter ([`folder_refused`]). The tile names
+/// the new account once that claude's hooks run. [`launch`] restarts it.
 fn accounts_switch(pane: &str) -> Result<(), String> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
@@ -340,7 +340,7 @@ fn accounts_switch(pane: &str) -> Result<(), String> {
     let (p, on) = crate::data::agent_at(pane, &listed)
         .filter(|(p, _)| crate::data::agentid::is_claude(&p.cmd, true))
         .ok_or_else(|| format!("{pane} runs no claude, so there is nothing to switch"))?;
-    if !p.state.turn_over() {
+    if !p.turn_over() {
         let busy = match p.state {
             State::Running => "is running a turn, which a restart would lose",
             State::NeedsInput => "waits for an answer, and a restart would lose its turn",

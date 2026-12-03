@@ -558,6 +558,9 @@ fn the_transcript_lifecycle_drives_state_when_the_hooks_are_silent() {
     assert_eq!(get(&ps, "%4").state, "done", "the interrupt ended the turn");
     assert_eq!(get(&ps, "%5").state, "needs-input", "the interrupt left the question open");
     assert_eq!(get(&ps, "%6").state, "running", "@panestate outranks the transcript");
+    // #1725: the board offers the switch only on the hooks' own state
+    assert!(get(&ps, "%3").state_from_transcript, "the transcript gave %3 its done");
+    assert!(!get(&ps, "%6").state_from_transcript, "%6's running is the hooks'");
 
     let done = get(&ps, "%3");
     assert_eq!(done.said, "all set");
