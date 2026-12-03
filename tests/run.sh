@@ -5901,8 +5901,21 @@ restore 1 of 1 panes, 0 already there or running, 0 fail'
             XDG_STATE_HOME="$TMR/xstate" TM_LOG="$TMR/log" \
             "$DIR/scripts/tm" -r --dry-run "$tmy_plan" 2>&1)
         is "and so does tm -r --dry-run" "0|$tmy_want" "$?|$out"
+        # layout restore there takes the plan's rule (#1957): it makes every saved pane, where it
+        # refused with "tmux is not reachable". The report's first line and its count line; the
+        # save's empty layout adds notes of its own between them. The one session there
+        # afterwards, s, is one only new-session makes: a server with no session has no window
+        # to add one to.
+        out=$(env -u TMUX -u TMUX_PANE -u COCKPIT_READONLY HOME="$TMR" \
+            XDG_STATE_HOME="$TMR/xstate" COCKPIT_TMUX="$TMUX_REAL -L $TMY" \
+            "$DIR/bin/cockpit-tui" layout restore "$tmy_plan" 2>/dev/null); tmy_rc=$?
+        tmy_live=$("$TMUX_REAL" -L "$TMY" list-sessions -F '#{session_name}' 2>&1)
+        tmy_done='restored 1 of 1 panes, 0 already there or running, 0 failed'
+        is "on a server with no session, layout restore makes every saved pane, from new-session" \
+            "0|s:0.0  restored: shell in /|$tmy_done|s" \
+            "$tmy_rc|${out%%$'\n'*}|${out##*$'\n'}|$tmy_live"
         "$TMUX_REAL" -L "$TMY" kill-server >/dev/null 2>&1
-        unset TMY tmy_save tmy_plan tmy_want
+        unset TMY tmy_save tmy_plan tmy_want tmy_rc tmy_live tmy_done
     fi
     # Bare tm -r: the saves picker, told what of tmux-resurrect's the server has. ↵ on a save
     # writes `restore <save>`, and tm restores it as tm -r <save> does.
