@@ -90,8 +90,8 @@ email is drawn on screen, and nothing logs it.
      copy, each account keeping its own history. The owner decided so on 2026-12-03:
      https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7360911901. A switched
      pane runs claude directly, as an `accounts start` window does, so whatever ran in that pane
-     before ends with the restart, a shell included. `cockpit-tui accounts switch %N` comes
-     first, then the board's key.
+     before ends with the restart, a shell included. `cockpit-tui accounts switch %N` does it,
+     and the board's `m` runs it on the selected agent.
 5. **PR 5, #1604: auto mode,** off by default.
 
 ## Not taken, and why

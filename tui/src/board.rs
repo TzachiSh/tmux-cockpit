@@ -3532,12 +3532,29 @@ pub static EXTRAS: &[Extra] = &[
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
     },
+    Extra {
+        key: 'm',
+        label: "switch",
+        help: "restart its claude under the next open account of @cockpit_pool, a new session",
+        verb: "switch",
+        confirm: None,
+        // `accounts switch` reads the pane's state, account and pool again at the key
+        expect: None,
+        offered: switchable,
+        not_here: "switch is for a claude whose hooks say its turn is over, done or error",
+    },
 ];
 
 /// #301: `o` is offered on an ended agent whose @cockpit_session is a session id. Not
 /// while the pane is bound to a job (#448): its session is then the job's, not the pane's.
 pub fn resumable(p: &Pane) -> bool {
     p.ended && p.job.is_empty() && is_session_id(&p.sess)
+}
+
+/// #1725: `m` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) whose hooks
+/// say its turn is over ([`Pane::turn_over`]), the one rule `accounts switch` moves a pane by.
+pub fn switchable(p: &Pane) -> bool {
+    crate::data::agentid::is_claude(&p.cmd, true) && p.turn_over()
 }
 
 /// A Claude session id as the hooks publish it: a UUID, lowercase hex in
@@ -3675,9 +3692,9 @@ pub fn confirm_help_rows() -> Vec<(String, String)> {
 }
 
 /// D18 on a refresh while the confirm is open: no row moves, folds or goes,
-/// so each pane keeps its state and its place and takes the rest of its row
-/// (the age, the message) from `new`. A target that is gone closes the confirm:
-/// `Err` is the note to show.
+/// so each pane keeps its state, with where it came from (#1725), and its
+/// place and takes the rest of its row (the age, the message) from `new`. A
+/// target that is gone closes the confirm: `Err` is the note to show.
 pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String> {
     if !new.iter().any(|p| p.id == c.id) {
         let who = old.iter().find(|p| p.id == c.id).map_or(c.id.as_str(), |p| p.wher.as_str());
@@ -3689,6 +3706,7 @@ pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String
             // ended moves a row as a state does (#301), so it is held too
             Some(n) => Pane {
                 state: o.state,
+                state_from_transcript: o.state_from_transcript,
                 wher: o.wher.clone(),
                 ended: o.ended,
                 ..n.clone()

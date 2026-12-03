@@ -2243,7 +2243,7 @@ fn every_extra_has_a_key_of_its_own() {
     }
     assert_eq!(
         EXTRAS.iter().map(|e| (e.key, e.verb)).collect::<Vec<_>>(),
-        [('x', "kill"), ('o', "resume")]
+        [('x', "kill"), ('o', "resume"), ('m', "switch")]
     );
 }
 
@@ -2252,11 +2252,17 @@ fn every_extra_has_a_key_of_its_own() {
 fn the_footer_and_the_help_list_the_extras() {
     let g = Glyphs::unicode();
     for list in [false, true] {
-        // an ended agent with a session id is offered every entry (#301)
+        // an ended agent with a session id is offered `x` and `o` (#301), and a claude whose turn
+        // is over the switch (#1725)
         let ks = board::hints_on(&g, list, Focus::Agent(false), &ended("%3", SID));
         let help = board::help_rows(&g, list);
         for e in EXTRAS {
-            assert!(ks.contains(&(e.key.to_string(), e.label.to_string())), "{ks:?}");
+            let on = if (e.offered)(&ended("%3", SID)) {
+                ks.clone()
+            } else {
+                board::hints_on(&g, list, Focus::Agent(false), &pane("%3", "api:0", "server", "done"))
+            };
+            assert!(on.contains(&(e.key.to_string(), e.label.to_string())), "{on:?}");
             assert!(help.contains(&(e.key.to_string(), e.help.to_string())), "{help:?}");
         }
         // after the act keys, before `?`: the cut drops them first
@@ -2268,6 +2274,39 @@ fn the_footer_and_the_help_list_the_extras() {
         EXTRAS.iter().all(|e| !head.iter().any(|(k, _)| *k == e.key.to_string())),
         "{head:?}"
     );
+}
+
+/// #1725: the switch is offered, and on the footer, only on a claude whose turn is over, done or
+/// error, the rule `accounts switch` moves a pane by. It exits at once with `switch %N`, with no
+/// confirm and nothing for the wrapper to check: the switch reads the pane again at the key.
+/// Anywhere else it is not listed, and the key leaves its note.
+#[test]
+fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
+    let e = EXTRAS.iter().find(|e| e.verb == "switch").unwrap();
+    let g = Glyphs::unicode();
+    let listed = |p: &Pane| board::hints_on(&g, false, Focus::Agent(false), p).contains(&(e.key.to_string(), e.label.to_string()));
+    for state in ["done", "error"] {
+        let p = pane("%5", "api:0", "server", state);
+        assert!((e.offered)(&p) && listed(&p), "{state}");
+        assert!(board::Confirm::open(e, &p).is_none(), "{state}: no confirm");
+        let want = board::Exit {
+            line: "switch %5".into(),
+            expect: None,
+        };
+        assert_eq!(board::at_once(e, &p), want, "{state}");
+    }
+    for state in ["running", "needs-input", ""] {
+        let p = pane("%5", "api:0", "server", state);
+        assert!(!(e.offered)(&p) && !listed(&p), "{state:?}");
+    }
+    let mut shell = pane("%5", "api:0", "server", "done");
+    shell.cmd = "bash".into();
+    assert!(!(e.offered)(&shell) && !listed(&shell), "a pane whose claude is gone");
+    // the transcript gave this done, not the hooks: `accounts switch` reads no transcript
+    let mut guessed = pane("%5", "api:0", "server", "done");
+    guessed.state_from_transcript = true;
+    assert!(!(e.offered)(&guessed) && !listed(&guessed), "a done the hooks did not set");
+    assert_eq!(e.not_here, "switch is for a claude whose hooks say its turn is over, done or error");
 }
 
 /// D18: `y n esc ? q ^C` and nothing else; `↵` never sends.
@@ -3028,6 +3067,30 @@ fn a_refresh_while_asked_holds_ended() {
     new.iter_mut().find(|p| p.id == "%4").unwrap().ended = true;
     let held = board::held(&c, &old, &new).unwrap();
     assert!(!held.iter().find(|p| p.id == "%4").unwrap().ended);
+}
+
+/// #1725: D18 holds where a state came from with the state. A `done` the transcript gave stays the
+/// transcript's when the hooks set `running` under the confirm, so the held row is not offered `m`,
+/// which `accounts switch` would refuse, while it shows after `n` or esc.
+#[test]
+fn a_refresh_while_asked_holds_where_the_state_came_from() {
+    let mut old = named();
+    let guessed = old.iter_mut().find(|p| p.id == "%4").unwrap();
+    guessed.state = "done".into();
+    guessed.state_from_transcript = true;
+    let c = board::Confirm::open(kill(), &id(&old, "%4")).unwrap();
+    // named()'s %4 runs a turn, a state its hooks set
+    let new = named();
+    let held = id(&board::held(&c, &old, &new).unwrap(), "%4");
+    let hooks = Pane {
+        state_from_transcript: false,
+        ..held.clone()
+    };
+    assert!(board::switchable(&hooks), "the held row is a claude whose turn is over");
+    assert!(
+        !board::switchable(&held),
+        "the held done is the transcript's, which the switch refuses"
+    );
 }
 
 /// `o` is in the footer only on an ended agent whose session is a UUID.
