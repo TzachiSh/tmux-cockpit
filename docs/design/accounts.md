@@ -40,27 +40,28 @@ The work account is never in the pool. The switch is a key by default
 ## Trust from main (#1815, #1816)
 
 The picker's Add account, `a`, logs a new folder in and gives it the folders `main` trusts, and each
-`accounts start` of another account gives it, the same way, the folders `main` trusts since
-(#1816). The copy reads, in `~/.claude.json`, each `projects["<path>"].hasTrustDialogAccepted`
-that is `true`, under its exact key, and writes only that key into the account's
-`.claude.json`. That key and the email below are the only values of a global config the cockpit
-reads. It goes one way only: main's file is never
-written, as its sessions almost always run. Every other value of main's file stays raw and
-is never parsed or copied: a project can hold MCP servers with their secrets, and the file holds
-the account's identity. The write is skipped, with the reason, while the board sees a claude on
-the folder, or cannot tell: the accounts cannot be read, tmux gives no list of panes, or the
-folder is not listed. A claude started outside tmux, or in a pane whose cockpit hooks have not run
-on the folder, is not seen.
+`accounts start` of another account gives it, the same way, each folder `main` trusts that it does
+not trust yet (#1816). The copy reads, in `~/.claude.json`, each
+`projects["<path>"].hasTrustDialogAccepted` that is `true`, under its exact key, and writes only
+that key into the account's `.claude.json`. That key and the email below are the only values of a
+global config the cockpit reads. It goes one way only: main's file is never written, as its sessions
+almost always run. Every other value of main's file stays raw and is never parsed or copied: a
+project can hold MCP servers with their secrets, and the file holds the account's identity. The
+write is skipped, with the reason, while the board sees a claude on the folder, or cannot tell: the
+accounts cannot be read, tmux gives no list of panes, or the folder is not listed. A claude started
+outside tmux, or in a pane whose cockpit hooks have not run on the folder, is not seen.
 
 Whether the login finished is what `claude auth status` says, the documented check
 (https://code.claude.com/docs/en/cli-reference): exit 0 logged in, exit 1 with JSON whose
 `authMethod` is `none` not. A crash of claude also exits 1, so exit 1 with anything else is no
-answer, and the folder stays (#1862). Only `authMethod` is read: the JSON can name the account. It
-runs with `CLAUDE_CONFIG_DIR` set to the folder and with the variables that log claude in from the
-caller's environment removed, so the answer is the folder's own. A folder that is not logged in is
-removed only when the Add account that made it says so, by the folder's device and inode as it made
-it. The cockpit never opens or looks for a `.credentials.json`: each `~/.claude-<name>` folder is
-an account whether or not it is logged in (#1846).
+answer, and the folder stays (#1862). Of JSON that parses, only `authMethod` is read or shown, as
+the JSON can name the account. Output that does not parse, such as JSON with more text after it, is
+shown escaped and cut, whatever it holds. It runs with `CLAUDE_CONFIG_DIR` set to the folder and
+with the variables that log claude in from the caller's environment removed, so the answer is the
+folder's own. A folder that is not logged in is removed only when the Add account that made it says
+so, by the folder's device and inode as it made it. The cockpit never opens or looks for a
+`.credentials.json`: each `~/.claude-<name>` folder is an account whether or not it is logged in
+(#1846).
 
 The accounts picker asks the same of each listed folder as it opens (#1846), main's with
 `CLAUDE_CONFIG_DIR` removed, as its claude runs, all at once and for up to 10 s each. It marks a

@@ -1,9 +1,10 @@
-//! #1815: the trust a new account takes from `main`. Claude Code keeps each folder's answer to its
-//! trust dialog as `projects["<path>"].hasTrustDialogAccepted` in its global config: for `main`,
-//! which runs with CLAUDE_CONFIG_DIR unset, `~/.claude.json`, and for an account whose dir is set,
+//! #1815, #1816: the trust an account takes from `main`, when Add account makes it and at each
+//! `accounts start` on it. Claude Code keeps each folder's answer to its trust dialog as
+//! `projects["<path>"].hasTrustDialogAccepted` in its global config: for `main`, which runs with
+//! CLAUDE_CONFIG_DIR unset, `~/.claude.json`, and for an account whose dir is set,
 //! `<dir>/.claude.json`. Only those `true` values move, under their exact keys. A project can hold
-//! MCP servers with their secrets and the file holds the account's identity, so main's other
-//! values are left raw here, never parsed or copied (docs/design/accounts.md).
+//! MCP servers with their secrets and the file holds the account's identity, so main's other values
+//! are left raw here, never parsed or copied (docs/design/accounts.md).
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;

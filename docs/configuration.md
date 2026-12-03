@@ -157,8 +157,10 @@ started on it before its hooks were installed.
 
 Each start from the picker on an account other than `main` copies the same way, before claude
 starts, so a folder you trust under `main` later does not ask again under the others. While the
-board sees a claude on that account, or cannot tell, the start copies nothing, and the popup shows
-why until you press a key. claude starts either way. `main`'s own files are never written.
+board sees a claude on that account, or cannot tell, the start copies nothing. Nor does it when
+`~/.claude.json` or the account's `.claude.json` cannot be read or parsed, or the account's is not a
+file. The popup shows why until you press a key. claude starts either way. `main`'s own files are
+never written.
 
 The window waits for Enter, so you can read what it did. With no account at all the key lists
 none, so start `claude` once to make `~/.claude` first.
