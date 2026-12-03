@@ -47,10 +47,9 @@ done
 . "$DIR/scripts/lib/label.sh" || exit 1
 # shellcheck source=lib/xdg.sh
 . "$DIR/scripts/lib/xdg.sh" || exit 1
-# COCKPIT_LOG, else tui.log in the state folder (#1588). With neither the board refuses below,
-# once it can say so.
-LOG=${COCKPIT_LOG:-}
-[ -n "$LOG" ] || ! state_home || LOG=$REPLY/tmux-cockpit/tui.log
+# The log, by lib/xdg.sh's tui_log (#2004). With none the board refuses below, once it can say so.
+LOG=''
+! tui_log || LOG=$REPLY
 BIN=$COCKPIT_TUI_BIN
 # In a popup a bare display-message picks the most recently active client.
 say() { if is_pane "$PANE"; then dmsg -t "$PANE" "$1"; else dmsg "$1"; fi; }
