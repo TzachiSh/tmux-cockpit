@@ -222,8 +222,10 @@ pub fn log(s: &str) {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
         .as_micros();
-    // one write(2) on an O_APPEND fd: lines from several processes never interleave
-    let _ = f.write_all(format!("{us} {s}\n").as_bytes());
+    // one write(2) on an O_APPEND fd: lines from several processes never interleave. The text is
+    // escaped as restore::escaped escapes it, so a path or a reason that breaks a line stays on its
+    // event's line (#2024).
+    let _ = f.write_all(format!("{us} {}\n", crate::layout::restore::escaped(s)).as_bytes());
 }
 
 /// A server option that a thread keeps once a read answered (#1709). A read that failed keeps

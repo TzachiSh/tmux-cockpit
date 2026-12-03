@@ -3667,7 +3667,10 @@ Every failure is `None`.
   repo, the diff fails or the base starts with `-`; 2 on a usage error.
 
 **Log format:** one line per event, `<unix_micros> <text>`, append-only, only
-when `COCKPIT_LOG` is set. No rotation.
+when `COCKPIT_LOG` is set. The text is escaped as `layout::restore::escaped` escapes it: each
+character `pick::breaks_line` names is written as `escape_debug` writes it (`\n`, `\r`,
+`\u{2028}`), so an event stays one line whatever a path or a reason holds (#2024). Past
+`LOG_CAP`, 1 MiB, the file moves to its name with `.1` added, and one generation is kept (#291).
 
 **Exit codes:** `0` normal (an action was written, or none), `1` runtime failure
 (tmux unreachable, terminal not a tty), `2` usage error (unknown subcommand, bad

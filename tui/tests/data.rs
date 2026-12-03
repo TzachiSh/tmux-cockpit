@@ -1231,6 +1231,23 @@ fn the_log_rotates_past_its_cap() {
     assert_eq!(std::fs::metadata(&rot).unwrap().len(), full.len() as u64);
 }
 
+/// #2024: the logged text is escaped as `layout::restore::escaped` escapes it, so a newline, a carriage
+/// return or a U+2028 in it stays on its event's line, written as `escape_debug` writes it. The log
+/// is one line, `<unix_micros> <text>`.
+#[test]
+fn a_line_break_in_the_logged_text_stays_on_its_events_line() {
+    let r = Rig::new("logbreak");
+    let log = r.dir.join("tui.log");
+    let _env = Env::set(fake::Held::Lent(r.held()), &[("COCKPIT_LOG", log.display().to_string())]);
+    cockpit_tui::data::log("zz2024 a\nb\rc\u{2028}d end");
+    let now = std::fs::read_to_string(&log).unwrap();
+    let us = now.strip_suffix(" zz2024 a\\nb\\rc\\u{2028}d end\n").unwrap_or_default();
+    assert!(
+        now.matches('\n').count() == 1 && !us.is_empty() && us.bytes().all(|b| b.is_ascii_digit()),
+        "{now:?}"
+    );
+}
+
 /// #294: `claude agents --json` runs on the fetch thread, so one that hangs
 /// (here a script whose child holds stdout open) is killed at the deadline
 /// and the read goes on without it, instead of never returning.
