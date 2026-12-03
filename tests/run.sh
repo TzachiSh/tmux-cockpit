@@ -6708,6 +6708,9 @@ is "and its found column says no server"    "1" "$(dcpb "$dcout" 'no tmux server
 is "no server means resurrect skips"        "1" "$(dcrow "$dcout" "skip resurrect")"
 is "no server means layout-save skips, by the popup-border row's words" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no tmux server *$')"
+is "no server means poller skips, by the popup-border row's words (#1738)" "1|1" \
+   "$(dcrow "$dcout" "skip poller")|$(printf '%s\n' "$dcout" |
+      grep -cE '\] poller +no tmux server *$')"
 is "the suite's cockpit-tui is an ok row"   "1" "$(dcrow "$dcout" "ok cockpit-tui")"
 dctv=$(tmux -V 2>/dev/null); dctv=${dctv#tmux }
 if ! vnum_ge "$dctv" 3.8; then
@@ -6742,6 +6745,19 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     "$TMUX_REAL" -S "$DCSP" set -gu @resurrect-dir
     dcout=$(dc "$DCP")
     is "with neither the row is ok" "1" "$(dcrow "$dcout" "ok resurrect")"
+    # Why the agent view cannot poll, in @cockpit_poll_err (#1738): with none the poller row is ok,
+    # and while it is set the row warns with its words and the one place that explains them.
+    is "a server with no poller error: an ok poller row (#1738)" "1" "$(dcrow "$dcout" "ok poller")"
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_poll_err 'no claude on PATH'
+    dcout=$(dc "$DCP")
+    is "a poller error warns, with its words in the found column (#1738)" "1|1" \
+       "$(dcrow "$dcout" "warn poller")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] poller +no claude on PATH ')"
+    dcpfix='docs/states-and-hooks.md, "Agent view and background jobs", says what it means'
+    is "and its fix names the docs that explain each one (#1738)" "$dcpfix and what clears it" \
+       "$(printf '%s\n' "$dcout" | sed -n 's/^\[ warn \] poller  *no claude on PATH  *//p')"
+    "$TMUX_REAL" -S "$DCSP" set -gu @cockpit_poll_err
+    dcout=$(dc "$DCP")
     # The last layout save's record (#1691 task 6): none on the server skips, a save is an ok
     # row with `layout last`'s line, and a failed one warns with it. The time is long past, so
     # the age is in days whenever the row runs.
