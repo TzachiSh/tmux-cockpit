@@ -31836,6 +31836,31 @@ is "--check: cockpit hooks without the four are a warn subhooks row" "warn" "$(s
 printf '{}' > "$SLH/.claude/settings.json"
 is "--check: no cockpit hooks at all is a skip subhooks row (the hooks row speaks)" \
     "skip" "$(slhooks_dc)"
+# #1740: --check counts a hook as cockpit's by ours_jq's mine (lib/claudedir.sh), the rule
+# --uninstall --hooks takes hooks out by: one of this plugin's scripts at cockpit's root, the
+# shipped one or the checkout's. A lookalike at another root counts in no row.
+slrow() { slrun --check | sed -n "s/^\[ *\([a-z]*\) *\] *$1 *\(.*\)/\1 \2/p" | sed 's/  */ /g; s/ $//'; }
+cp "$SLH/orig.json" "$SLH/.claude/settings.json"
+is "--check: a lookalike agent-state at another root is no cockpit hook (#1740)" \
+    "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+jq 'del(.. | objects | select((.command // "") | test("TMUX_COCKPIT_DIR.*/scripts/agent-state sub-idle$")))' \
+    "$SLH/wired.json" > "$SLH/.claude/settings.json"
+is "--check: a lookalike sub-idle at another root is not one of the six (#1740)" \
+    "warn 5 of 6 subagent hooks merged re-run install.sh --hooks" "$(slrow subhooks)"
+# A checkout's own root counts, whatever its path holds: a copy at a path that names neither
+# tmux-cockpit nor agent-state, so only the root can make its review-gate cockpit's.
+SLC=$(mktmpd)
+cp -R "$DIR/install.sh" "$DIR/cockpit.tmux" "$DIR/scripts" "$DIR/.claude-plugin" "$SLC/"
+jq -n --arg c "$SLC/scripts/review-gate" '{hooks: {Stop: [{hooks: [{type: "command", command: $c}]}]}}' \
+    > "$SLH/.claude/settings.json"
+case $SLC in
+    *tmux-cockpit*|*agent-state*) slck="the copy's path names one: $SLC" ;;
+    *) slck=$(env -u TMUX -u TMUX_PANE HOME="$SLH" XDG_BIN_HOME="$SLH/bin" XDG_CONFIG_HOME="$SLH/cfg" \
+           TMUX_TMPDIR="$SLH" "$SLC/install.sh" --check 2>&1 |
+           sed -n 's/^\[ *\([a-z]*\) *\] *hooks *\(.*\)/\1 \2/p' | sed 's/  */ /g; s/ $//') ;;
+esac
+is "--check: review-gate at this checkout's root is a cockpit hook, whatever the path holds (#1740)" \
+    "ok 1 cockpit hooks merged" "$slck"
 cp "$SLH/wired.json" "$SLH/.claude/settings.json"
 slrun --uninstall --hooks >/dev/null
 is "--uninstall --hooks removes every cockpit command and nothing foreign" "0 1 1" \
