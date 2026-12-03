@@ -329,9 +329,7 @@ set*\ @catppuccin_window_current_text\ *)
         # jq exits 3 when it cannot compile a filter. Counted as 0, that read as "not
         # merged" (#481); it is cockpit's bug, so it gets a fail row of its own.
         jqv=$(jq --version 2>/dev/null)
-        n=$(jq '[.hooks[]?[]?.hooks[]?.command? // ""
-                 | select(test("tmux-cockpit|agent-state"))] | length' \
-               "$cset" 2>/dev/null); nrc=$?
+        cockpit_hooks_count "$cset"; nrc=$?; n=$REPLY
         case "$nrc:${n:-0}" in
             3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             *:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
