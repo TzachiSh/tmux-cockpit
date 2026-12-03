@@ -638,13 +638,14 @@ it is set, and points here (#1738).
 cause end, and only while the option holds that exact text, so no writer takes back another's
 (#1978):
 
-- A read error goes at the next good read of a poller that holds it: the one that said it, or one
-  that started while it was set and took it on, so as not to say it again. A poller whose read
-  still fails puts its read error back, not said again, at its next failing tick if the slot is
-  empty then, and never over another writer's message (#1997). So a read error whose cause lasts
-  comes back at the next failing tick when another poller takes the same text back, a dir poller
-  that took on the default poller's at its start among them. One said by a dir poller that then
-  leaves stays until a poller started later reads well.
+- A read error goes at the next good read of a poller that holds it, the one that said it or one
+  that started while it was set and took it on so as not to say it again, and when that poller
+  leaves while the slot is still its own (#2009). A poller whose read still fails puts its read
+  error back, not said again, at its next failing tick if the slot is empty then, and never over
+  another writer's message (#1997). So a read error whose cause lasts comes back at the next
+  failing tick when another poller takes the same text back, by a good read or by leaving, a dir
+  poller that took on the default poller's at its start among them. One left by a poller killed
+  with no release stays until a poller started later takes it on and reads well.
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
   the refused dir may then take the slot. A refused poller keeps the one it wrote.
 - The control character's and the scrub's messages go at the first sweep that finds no pane
@@ -679,19 +680,19 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     clears them (`:565`).
   - `scripts/agent-state:643-645`, the unmark guards: a cut leaves the agent view mark, or
     `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd (`:642`) it keeps
-    `@cockpit_fg`, which only the poller's job binding reads (`scripts/agent-poll:290`).
-    The poller drops it once the pane runs no agent (`scripts/agent-poll:278-280`), and the
+    `@cockpit_fg`, which only the poller's job binding reads (`scripts/agent-poll:295`).
+    The poller drops it once the pane runs no agent (`scripts/agent-poll:283-285`), and the
     next session's start writes a new one (`scripts/agent-state:625`).
-  - `scripts/agent-poll:113` and `:124`, the poller slot's claim and release: a cut skips the
+  - `scripts/agent-poll:113` and `:128`, the poller slot's claim and release: a cut skips the
     claim, leaves a dead pid that the next claim clears, or takes or drops a live poller's
-    slot. That poller exits at its next tick (`:414`), and the next hook starts one if none
+    slot. That poller exits at its next tick (`:419`), and the next hook starts one if none
     runs.
   - `scripts/lib/hook.sh:308`, the stale poller sweep, and `:202` and `:192`, `POLL_ERR_EMPTY`
     and `poll_err_is`, the empty slot's test and the compare of every take-back of
     `@cockpit_poll_err`: a cut skips an unset that the next sweep makes, or a scrub message that
     the next hook writes, or takes back another message in `@cockpit_poll_err` that its writer
     sets again. A read error taken back so comes back at its poller's next failing tick, through
-    its put-back (`scripts/agent-poll:146`), which a cut skips until the tick after.
+    its put-back (`scripts/agent-poll:151`), which a cut skips until the tick after.
   - `scripts/lib/review-deliver.sh:181`, paste or queue: a cut reads false, so the review is
     queued, as its notice says, and lands when the agent stops.
   - `cockpit.tmux:517`, the fullscreen key, and `:690-693`, the status bar clicks: a cut
@@ -729,8 +730,8 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     the pane's next Stop.
   - `scripts/agent-state:637-639`, the fg mark's list: a cut after the mark keeps the pane's
     job bind. The poller binds such a pane only to a job that started after the mark
-    (`scripts/agent-poll:204`), so its next tick takes the bind off.
-  - `scripts/agent-poll:124` and `:385`, the slot's release and a job's bind: the next claim
+    (`scripts/agent-poll:209`), so its next tick takes the bind off.
+  - `scripts/agent-poll:128` and `:390`, the slot's release and a job's bind: the next claim
     clears a dead pid, and the next tick compares the bind and sets it again.
   - `scripts/lib/hook.sh:308` and `:339`: the next sweep or hook runs them again.
   - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
