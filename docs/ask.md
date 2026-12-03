@@ -72,9 +72,10 @@ The hook entry, `scripts/ask-hook`, the `install.sh` change and their rows land 
 here. The entry is one `PermissionRequest` group with matcher `AskUserQuestion` and one
 handler. Its `timeout` is set in that first landing and never changed afterwards. `install.sh
 --hooks` appends any entry that is not deep-equal to one already there, and replaces only
-review-gate and SessionStart `off` (install.sh:668-692). So a later change of shape would leave
-two ask-hooks on every box that merged the first one. #1507 also adds `ask-hook` to the
-anchored script pattern at install.sh:596, or `--hooks --remove` leaves the entry behind.
+review-gate and SessionStart `off` (the merge in install.sh). So a later change of shape would
+leave two ask-hooks on every box that merged the first one. #1507 also adds `ask-hook` to `mine`,
+the anchored script pattern in scripts/lib/claudedir.sh's `ours_jq`, or `--hooks --remove` leaves
+the entry behind.
 
 ### What the payload holds
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sourced, never run. Claude Code's config dir, where it keeps settings.json, skills/, plugins/
-# and projects/ (#1425). Builtins only and bash 3.2 safe: install.sh's rows and the hooks use it.
+# and projects/ (#1425), and the jq defs that say what in that settings.json is cockpit's (#1813,
+# #1740). install.sh and bootstrap.sh source it. claude_cfg_dir is builtins only and bash 3.2 safe.
 
 # CLAUDE_CONFIG_DIR when set and not empty, else ~/.claude: Claude Code's own documented
 # default (https://code.claude.com/docs/en/env-vars). Sets claude_cfg; 1 when neither names one.
@@ -8,3 +9,25 @@ claude_cfg_dir() {
     claude_cfg=${CLAUDE_CONFIG_DIR:-${HOME:+$HOME/.claude}}
     [ -n "$claude_cfg" ]
 }
+
+# cockpit's own root in a command: the shipped ${TMUX_COCKPIT_DIR:-...} form (as a regex)
+# or this checkout's path, so a foreign .../scripts/review-gate is never ours.
+# shellcheck disable=SC2034  # install.sh hands it to jq
+pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
+# The jq defs that say what in a settings.json is cockpit's, one copy (#1813, #1740): install.sh's
+# --hooks, its removal and --check's statusLine row start a jq program with them and pass $pre and
+# $dir. esc escapes a path for a regex. root is cockpit's root as a command spells it, maybe in
+# quotes: $pre or this checkout. runs tests a hook's command, and ours its tail after root. mine is
+# a hook command of cockpit's: one of this plugin's scripts at root, or the unslop skill's jq line,
+# anchored at both ends. sl_state is the statusLine: none, ours (scripts/agent-context at root,
+# matched whole, as a hook's command is) or theirs.
+# shellcheck disable=SC2034  # install.sh's jq programs start with it
+ours_jq='def esc: gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)");
+def root: "\"?(" + $pre + "|" + ($dir | esc) + ")\"?";
+def runs($re): (.command // "") | test($re);
+def ours($tail): runs("^" + root + $tail);
+def mine: ours("/scripts/(agent-state( [a-z-]+)?|review-gate|worktree-(create|remove))$")
+    or runs("^jq -Rs .* " + root + "/skills/unslop/SKILL\\.md 2>/dev/null$");
+def sl_state: if (.statusLine? // null) == null then "none"
+    elif ((.statusLine | objects | .command) // "") | test("^" + root + "/scripts/agent-context$")
+    then "ours" else "theirs" end;'
