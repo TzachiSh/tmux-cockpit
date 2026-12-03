@@ -1,8 +1,9 @@
 // The wake limit's receiving half (hooks/wakes.js, #1583): which deliveries it counts, which it
 // takes, and the count it keeps in $.store from the session's start to its end. Each hook a test
 // registers stands for the engine beneath the mod: the session's id, its store, its start, swaps
-// and end, the delivery queue and the prompt. The rows where a swap binds an id call wakes()'s own
-// hooks with a next of their own, since the kit skips a test's hook that answers that id (world).
+// and end, the delivery queue, the prompt and the debug log. The rows where a swap binds an id
+// call wakes()'s own hooks with a next of their own, since the kit skips a test's hook that
+// answers that id (world).
 import type {
   On,
   PromptOrigin,
@@ -21,6 +22,7 @@ const TAKEN = 'woken 3 times since its person last typed (limit 3)'
 const NO_COUNT = 'the session keeps no wake count'
 const NOT_A_COUNT = 'the wake count in the store is not a count'
 const UNREAD = 'the wake count could not be read'
+const NOT_RESET = 'the wake count could not be set back to 0'
 const CLAIM = { kind: 'peer', plugin: 'cockpit-events' } as const
 const LINE = 'Message from a: hi. To read it, run the shell command `x`.'
 // The sessions a /clear, a resume and a /branch go on under, and their keys.
@@ -46,13 +48,15 @@ const ENDED_KEY = 'wakes/3b3b3b3b000040008000000000000005'
 type Beneath = 'queue' | 'take' | 'hold' | 'pend'
 
 // The world beneath the mod: one session, a store whose answers come a tick later (so two wakes
-// at once interleave), the session's start, swaps and end, the delivery queue and the prompt.
+// at once interleave), the session's start, swaps and end, the delivery queue, the prompt and the
+// debug log.
 // `ids.now` is the id $.session.id() answers, which a swap moves to the id it binds. `answers`
 // says how the queue answers the next deliveries, and it queues once they run out. `sets` and
 // `deletes` list every write and delete in the store: a wake queues behind the count's other
 // steps, so once a wake has answered, the steps before it are all in. `fail` makes the store's
 // reads or writes throw, as a store that cannot be read or written. `hold.delete` keeps a delete,
-// and `hold.set` the next write, from finishing until the test lets it go.
+// and `hold.set` the next write, from finishing until the test lets it go. `logs` lists each line
+// the mod writes with $.ui.log, as its ui.log event carries it.
 function world($: Engine, on: On, start?: unknown) {
   const store = new Map<string, unknown>()
   if (start !== undefined) store.set(KEY, start)
@@ -60,6 +64,7 @@ function world($: Engine, on: On, start?: unknown) {
   const deletes: string[] = []
   const queued: string[] = []
   const prompts: string[] = []
+  const logs: unknown[] = []
   const answers: Beneath[] = []
   const swaps: ({ skip: string } | 'reject')[] = []
   const ran = { load: 0 }
@@ -140,6 +145,10 @@ function world($: Engine, on: On, start?: unknown) {
     prompts.push(e.text)
     return { text: e.text }
   })
+  on('ui.log', (_, e) => {
+    logs.push(e)
+    return { value: undefined }
+  })
   const wake = (more: Partial<SessionReceiveInput> = {}) =>
     $.session.receive({ origin: CLAIM, text: LINE, ...more })
   const typed = (origin: PromptOrigin = { kind: 'composer' }) =>
@@ -194,6 +203,7 @@ function world($: Engine, on: On, start?: unknown) {
     deletes,
     queued,
     prompts,
+    logs,
     answers,
     fail,
     ids,
@@ -488,15 +498,53 @@ test('a typed prompt sets the count to 0, and the next wake passes', async ($, o
   ])
 })
 
+// A prompt the person sends through Remote Control, from a phone or a web client (#1924). The
+// test's $ is the engine's: it raises prompt.submit with the origin the test gives.
+test('a Remote Control prompt sets the count to 0, and the next wake passes', async ($, on) => {
+  const w = world($, on, 3)
+  await w.typed({ kind: 'bridge' })
+  expect(w.prompts).toEqual(['go on'])
+  expect(await w.wake()).toEqual({ text: LINE })
+  expect(w.sets).toEqual([
+    [KEY, 0],
+    [KEY, 1],
+  ])
+})
+
+// A Slack ping from the session's owner (#1985), of which the API types say "The session's owner
+// pinging it from Slack." (PromptOrigin).
+test('a Slack ping sets the count to 0, and the next wake passes', async ($, on) => {
+  const w = world($, on, 3)
+  await w.typed({ kind: 'slack-ping' })
+  expect(w.prompts).toEqual(['go on'])
+  expect(await w.wake()).toEqual({ text: LINE })
+  expect(w.sets).toEqual([
+    [KEY, 0],
+    [KEY, 1],
+  ])
+})
+
+// Every origin kind of the API types (PromptOrigin) but the person's three, composer, bridge and
+// slack-ping: 13 kinds (#1985). A kind added to the matcher turns this row red. Among them
+// auto-continuation, "A programmatic follow-up to a user's UI action, user-initiated but not typed
+// this turn", and a plugin's prompt sent asUser, whose origin "is still the plugin's for every hook
+// and provenance gate" (API types).
 test('a prompt from any other origin leaves the count', async ($, on) => {
   const w = world($, on, 3)
   const others: PromptOrigin[] = [
-    { kind: 'bridge' },
     { kind: 'sdk' },
     { kind: 'task-notification' },
     { kind: 'scheduled-trigger' },
     { kind: 'peer' },
     { kind: 'peer-send-message' },
+    { kind: 'projects-relay' },
+    { kind: 'channel', server: 'slack' },
+    { kind: 'coordinator' },
+    { kind: 'observer' },
+    { kind: 'observer-activity' },
+    { kind: 'auto-continuation' },
+    { kind: 'unclassified' },
+    { kind: 'plugin', name: 'other', asUser: true },
   ]
   for (const origin of others) await w.typed(origin)
   expect(w.prompts).toHaveLength(others.length)
@@ -544,6 +592,21 @@ test('a typed prompt enters while a wake waits, and its reset waits behind it', 
       [KEY, 1],
     ])
   })
+
+// A reset that fails (#1985): the store cannot be written. The prompt enters and the count stays,
+// and the reset says so in the debug log alone: $.ui.log with `to` "debug", "the debug log alone,
+// nothing on screen" (API types, UiLogSink). Once the prompt is in, the mock clock's settle lets
+// the reset in the queue run.
+test('a reset that fails says so in the debug log, and the prompt enters', async ($, on) => {
+  const w = world($, on, 3)
+  const clock = mock.clock(on)
+  w.fail.set = true
+  expect(await w.typed()).toMatchObject({ text: 'go on' })
+  await clock.settle()
+  expect(w.prompts).toEqual(['go on'])
+  expect(w.store.get(KEY)).toBe(3)
+  expect(w.logs).toEqual([{ text: NOT_RESET, to: 'debug' }])
+})
 
 // More deliveries than LIMIT of each kind: none is taken, and no count is written.
 test('a delivery without the claim is neither counted nor taken', async ($, on) => {

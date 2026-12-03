@@ -127,7 +127,9 @@ runs `scripts/tui-fetch --required` and exits 1 when no working binary is
 left; `install.sh --check` fails when it is missing or older than `TUI_MIN`
 (`scripts/lib/tui.sh`). `COCKPIT_TUI_BIN` points every script at another
 binary. Loading the plugin runs one offline `--version` and says when the
-binary is missing or too old.
+binary is missing or too old. The plugin's scripts name one fix for that,
+`TUI_FIX` in `scripts/lib/tui.sh`: run `make tui` or `scripts/tui-fetch` in
+the plugin's folder (#1739).
 
 `@cockpit_board_window on` parks the board in a window instead of the popup.
 
@@ -150,7 +152,7 @@ Inside the board, the list (the default layout):
 | `u` | the next `▲` agent, wrapping; unfolds its group |
 | `[` `]` `PgUp` `PgDn` | scroll a screenful; the selection only moves to stay on screen |
 | `↵` | jump to the selected pane, close the board; on a header, fold / unfold |
-| `a` `r` `f` `i` `x` `o` | as in the tiles, on an agent; a header does not take them |
+| `a` `r` `f` `i` `x` `o` `m` | as in the tiles, on an agent; a header does not take them |
 | `L` | as in the tiles; a header takes it too, and the board comes back to its first agent |
 | `/` | find: open the field and filter as you type (see [Find](#the-board)) |
 | `v` | the tiles |
@@ -192,6 +194,7 @@ In the tiles (`v`):
 | `a` | answer a `▲` agent, ask any other; the footer says which. Phase 1 jumps on a `▲` and notes it on the rest; phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`); the window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`, #1746). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
+| `m` | on a claude whose hooks say its turn is over, `done` or `error`: restart it in the same pane under the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`. A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -208,8 +211,8 @@ frame carries a hint. It lists only keys that work on what is selected, in
 priority order, and drops one whole hint at a time from the right as the width
 shrinks; `?` and `q` always stay. On an agent: `↵ jump`, `a answer` or `a ask`,
 `r review`, `f panel`, `i info`, then `space fold` and `/ find` in the list,
-then `x kill`, and `o resume` on an ended agent that has a session id; the
-cut drops those first. On a list
+then `x kill`, `o resume` on an ended agent that has a session id, and
+`m switch` on a claude whose hooks say its turn is over; the cut drops those first. On a list
 header: `space fold` or `space unfold`, `l open`, `- fold all`, `= open all`,
 `n p sessions`, `/ find`. With a kept filter, `esc clear filter` comes before
 `? keys`. In the find field the bar is the field's:
@@ -228,7 +231,9 @@ Each entry is in the footer on an agent it is offered on (never a header), in
 one the table, D6, D7's `/` or D8's `a` takes. `x` → `kill`, with a confirm and
 `%N @W` (the pane and its window's id) as `.expect`, is #228's, scoped to the
 pane by #301; `o` → `resume`, with no confirm and the session id as `.expect`,
-is #301's (#288 removed `R` → `request`). An entry with no `confirm` exits at once.
+is #301's (#288 removed `R` → `request`). `m` → `switch`, with no confirm and no
+`.expect`, is #1725's: `cockpit-tui accounts switch` reads the pane again at the key. An entry
+with no `confirm` exits at once.
 
 **The confirm.** An entry with a `confirm` opens one frame, the focus frame,
 over the foot of the list or the tiles: the action and the target in its title,
@@ -1272,7 +1277,7 @@ stay shut, only the badges show.
 
 No key selects a tree line. `↑` `↓` step over a tree, `⇥`, the digits, `u`,
 `n` `p`, `g` `G`, the page keys and find's moves land on headers and agents
-only, so `↵` `a` `r` `f` `i` `x` `o` act on the agent the tree hangs from. The
+only, so `↵` `a` `r` `f` `i` `x` `o` `m` act on the agent the tree hangs from. The
 top of the list is never a tree line: the viewport moves up to the agent, or
 down past its tree when the selection would leave the screen.
 
@@ -2827,9 +2832,10 @@ note.
   `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
   row (#1946).
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
-  stdout and stderr and returns 0. Any other exit is shown once on the hook's client: exit 3
-  from a binary that meets `TUI_MIN` with `TUI_ABI_MSG`, and the rest with `TUI_STALE_MSG`,
-  exit 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
+  stdout, reads its stderr and returns 0. Any exit but 0 is shown once on the hook's client.
+  From a binary that meets `TUI_MIN`, exit 1 is the verb's own failure, shown with the first
+  line of its stderr (#1986), and exit 3 gets `TUI_ABI_MSG`. The rest get `TUI_STALE_MSG`,
+  exit 1 or 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for each account's reading (#1603, for #61)
@@ -3006,6 +3012,24 @@ note.
   they come before the reason. stdout holds the accounts alone. The picker and the board show no
   skipped entry.
 - The accounts key is bound with one account or none.
+- `--json` and `--rows` are unchanged.
+
+### Contract changes for the board's switch key (#1725, for #61)
+
+- The board's `m` on an agent exits with `switch %N` at once, with no confirm and no
+  `.expect`. It is offered, and the footer lists `m switch`, only on a claude whose hooks say
+  its turn is over (`board::switchable`: `agentid::is_claude` and `Pane::turn_over`, `done` or
+  `error`). Anywhere else the key leaves the note `switch is for a claude whose hooks say its
+  turn is over, done or error`, and nothing exits.
+- `Pane::turn_over` is the one rule for which states move. `accounts switch` and the board both
+  call it, and the switch keeps its refusal text for each other state. A state the transcript
+  gave a pane whose hooks set none (`Pane::state_from_transcript`) does not count, as the switch
+  reads no transcript.
+- `cockpit-board`'s `switch` arm runs `cockpit-tui accounts switch %N`. The board comes back on
+  the pane, which keeps its id, with `✓ cockpit: <label> restarts under the next open account`,
+  or with `✕ cockpit: not switched: <reason>`, which stays until a key. The reason is the last
+  line the switch wrote on stderr, with the pane's label in place of its `%N` (#1407). A line on
+  stderr after a restart, such as why no trust was copied, goes to the log.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for the account switch (#1725, for #61)
@@ -3464,7 +3488,7 @@ glyph \t id \t where \t title \t (msg if needs-input else doing) \t since \t loc
 
 ```
 jump %N · review %N · panel %N · deliver %N            (deliver reserved for phase 2)
-kill %N · resume %N                                     (the board's EXTRAS, #228's arm, #301)
+kill %N · resume %N · switch %N                         (the board's EXTRAS, #228, #301, #1725)
 paste %N · send %N                                      (the panel)
 ```
 
@@ -4547,7 +4571,8 @@ on top.
     `@cockpit_resume_dir`, the folder the session started in, which `agent-state session`
     writes with a new id, and `null` when the pane has none: a restore resumes the session
     there, not in the pane's folder, which follows the shell and Claude's own `cd`. `args` is
-    the flags a restore passes again, and `args_fault` is why it cannot pass them. Exactly one
+    the flags a restore passes again, as typed, but with a flag written again before each value
+    after its first ("Passed again" below). `args_fault` is why it cannot pass them. Exactly one
     of the two is set, and the other is `null`. `left_out` has the notes on what `args` leave
     out, and is `[]` with an `args_fault`. All three come from the argv of the job in the
     pane's foreground, read from /proc as for ssh, when that job is Claude Code. Its name in
@@ -4575,12 +4600,23 @@ on top.
   save and again for the restore, and `layout::flag_rule` has each flag in one group. A word
   that starts with `-` and is longer than one character is a flag (`layout::is_flag`). A bare
   `--` ends the flags. A `--flag=value` is one word with one value.
-  - **Passed again**, in `args`, as typed and in order: the flags Claude Code lists under
-    "Flags to pass again when you resume" (<https://code.claude.com/docs/en/sessions.md>).
-    `--mcp-config`, `--add-dir`, `--allowedTools`, `--allowed-tools`, `--disallowedTools` and
-    `--disallowed-tools` take each word after them up to the next flag. A `-` alone is one of
-    those words, and it fails the pane (below). `--tools`, `--plugin-dir`, `--settings` and
-    `--fallback-model` take one word. A second word after `--tools` fails the pane too.
+  - **Passed again**, in `args`, in order: the flags Claude Code lists under "Flags to pass
+    again when you resume" (<https://code.claude.com/docs/en/sessions.md>). `--mcp-config`,
+    `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`, `--disallowedTools` and
+    `--disallowed-tools` take each word after them up to the next flag. Claude Code reads them
+    the same way. Its parser takes the first word as a value whatever it is. After that it ends
+    the list at a word longer than one character that starts with `-`, `--` too. A
+    `--flag=value` takes no other word. So it reads a `-` alone as one of the values, and that
+    fails the pane (below). The CLI reference shows the value of `--tools` as one word, its
+    names joined by commas, and does not say that it takes no more
+    (<https://code.claude.com/docs/en/cli-reference.md>). `--plugin-dir`, `--settings` and
+    `--fallback-model` take one word. When a flag that takes many words has two or more values
+    after it, `args` has the flag again before each value after the first, spelled as typed. So
+    `--allowed-tools Edit Bash` is saved as `--allowed-tools Edit --allowed-tools Bash`. A
+    restore has no prompt, and Claude Code stops a launch that has none when a later value of
+    `--tools`, `--allowedTools` or `--allowed-tools` reads as a prompt. A repeated flag adds to
+    the values before it, so Claude Code gets the same list. Inline JSON of `--mcp-config` is
+    left out with no flag word. This was read in Claude Code 2.1.334, not tested (#1973, #1980).
   - **Dropped with no note**: `--model`, `--permission-mode`, `--session-id`, `--name` and `-n`,
     each with one value. `--resume`, `-r` and `--from-pr`, whose value is optional. Nobody has
     verified that for `--from-pr`: the CLI reference shows it with a value and does not say
@@ -4620,10 +4656,10 @@ on top.
     as `- fix the login bug`, so the reason has none of its text.
   - `--settings: inline JSON`: it can hold limits, such as permission deny rules. The JSON is
     never saved or shown.
-  - `--mcp-config is used more than once, with inline JSON`, and a file is kept too: the docs
-    do not say which use wins, so that file could add servers that the session did not have.
-    This one is checked after all the flags. Any other repeated flag that is passed again is
-    kept whole.
+  - `--mcp-config is used more than once, with inline JSON`, and a file is kept too. This one
+    is checked after all the flags. Claude Code adds up the uses (above), so the file adds no
+    server that the session did not have. The board keeps this reason until #1988 removes it.
+    Any other repeated flag that is passed again is kept whole.
   - `a value of <flag> is no tool name or rule`, for `--tools`, `--allowedTools` and
     `--disallowedTools`, in both spellings. A value is names or rules joined by commas, such as
     `Edit` or `Bash(git log *)`. It has no space outside parentheses, its parentheses
@@ -4633,14 +4669,10 @@ on top.
     (`mcp__…`) does, or is `*` (<https://code.claude.com/docs/en/permissions.md>). `--tools`
     also takes `default` and the empty value, which turns its tools off
     (<https://code.claude.com/docs/en/cli-reference.md>).
-  - `--tools has more than one value`: a second word after its value, before the next flag.
-    The CLI reference shows its value as one word, its names joined by commas, such as
-    `Bash,Edit,Read`. Nobody has verified that it takes no more. So a second word could be a
-    prompt, which Claude Code would then send.
   - A `-` alone after a value of a flag that takes many words is one more value. So it fails
     as `a value of <flag> is no tool name or rule`, or as
-    `a later value of <flag>: not an absolute path`. Claude Code may read it and the words
-    after it as values, and these can hold a deny rule. Nobody has verified how it reads them.
+    `a later value of <flag>: not an absolute path`. Claude Code reads it and the words after
+    it as values too (above), and these can hold a deny rule.
   - `<flag> <path>: not an absolute path`, for the first value of `--add-dir`, `--mcp-config`,
     `--plugin-dir` or `--settings`: the docs do not say which folder a relative path starts
     from.
@@ -4652,15 +4684,16 @@ on top.
     passed again or dropped. `<flag> has an empty value`, for a path or a model that is passed
     again. Nobody has verified how Claude Code reads these.
   - `its flags could not be read`, as above.
-- **Prompt text that a save can still hold.** A prompt after the values of a tool flag other
-  than `--tools` is kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
-  `Fix(the login bug)`. After the values of `--add-dir` or `--mcp-config` it is kept when it is
-  the absolute path of a folder or a file that is there. The first value of a path flag and the
-  value of `--fallback-model` count as values whatever they say, and are saved, in `args` or in
-  the reason. Only inline JSON is not: a value of `--settings` or `--mcp-config` that starts
-  with `{`, after any spaces. A prompt with no spaces can read as a flag's name, such as
-  `--fix-the-login-bug` or `-fix`, and is then shown in the reason. What comes after a flag that
-  is not listed is never read, so its value is not saved, whatever it says.
+- **Prompt text that a save can still hold.** A prompt after the values of any tool flag is
+  kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
+  `Fix(the login bug)`. Claude Code reads such a word as a value too. After the values of
+  `--add-dir` or `--mcp-config` it is kept when it is the absolute path of a folder or a file
+  that is there. The first value of a path flag and the value of `--fallback-model` count as
+  values whatever they say, and are saved, in `args` or in the reason. Only inline JSON is not:
+  a value of `--settings` or `--mcp-config` that starts with `{`, after any spaces. A prompt
+  with no spaces can read as a flag's name, such as `--fix-the-login-bug` or `-fix`, and is then
+  shown in the reason. What comes after a flag that is not listed is never read, so its value is
+  not saved, whatever it says.
 - **What a save cannot tell.** A Claude Code that replaced its argv with a title, with no NULs
   after it, is saved as one started with no flags. A live one keeps its flags there (checked
   2026-11-30, #1691). The session id and the argv are read one after the other. If a new
@@ -4836,9 +4869,10 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   - A saved `args_fault` is the reason.
   - `its saved flags are not ones a save keeps`: the save's own parser, `layout::pass_again`,
     must keep the saved `args` just as they are. A save edited by hand can then not add another
-    option, a bypass or a prompt that the parser refuses.
+    option, a bypass or a prompt that the parser refuses. Two values after one flag word fail
+    here too, as a save writes the flag again before the second (#1980).
   - `<flag> <path>: no folder there` for `--add-dir`, `: no file there` for `--mcp-config` and
-    `--settings`, or `: nothing there` for `--plugin-dir`. A later value is checked too. A link
+    `--settings`, or `: nothing there` for `--plugin-dir`. Each use of a flag is checked. A link
     counts as what it leads to, here and in the next check.
   - `--settings <path>: it turns on bypassPermissions`, when `permissions.defaultMode` in that
     file says so. There is no opt-in. Any other mode but `default` and `manual` is `it sets

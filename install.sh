@@ -90,7 +90,7 @@ tui_gate() {                  # tui_gate <row>
     case $tui_rc in
         0) return 0 ;;
         1) row skip "$1" 'no cockpit-tui' ;;
-        *) row skip "$1" "cockpit-tui older than $TUI_MIN" 'install.sh updates it' ;;
+        *) row skip "$1" "cockpit-tui older than $TUI_MIN" "$TUI_FIX" ;;
     esac
     return 1
 }
@@ -151,8 +151,8 @@ if [ "$check" -eq 1 ]; then
         0) if hook_abi_ok; then row ok cockpit-tui "$v"
            else row fail cockpit-tui "$v" "$TUI_ABI_MSG"
            fi ;;
-        1) row fail cockpit-tui 'not found' 'install.sh fetches or builds it' ;;
-        *) row fail cockpit-tui "$v" "needs $TUI_MIN+; install.sh updates it" ;;
+        1) row fail cockpit-tui 'not found' "$TUI_FIX" ;;
+        *) row fail cockpit-tui "$v" "needs $TUI_MIN+; $TUI_FIX" ;;
     esac
 
     # A warning, not a failure: the status bar and the pickers work without jq.
@@ -460,6 +460,19 @@ set*\ @catppuccin_window_current_text\ *)
     else row ok resurrect 'not loaded'
     fi
 
+    # Why the agent view cannot poll (#1738): agent-poll and the hooks keep it in
+    # @cockpit_poll_err. Only the poller's failed reads are said, once, in a message, so after that
+    # a broken poller looks like a quiet one. While it is set the row warns with it: the board and
+    # the hooks still work. One fix line for every message, the docs that say what each means and
+    # what clears it, as a fix per message here would be a second copy of its writer's. -q as
+    # popup-border's: only a failed connection fails.
+    pfix='docs/states-and-hooks.md, "Agent view and background jobs", says what it means'
+    pfix="$pfix and what clears it"
+    if ! perr=$(tmux show -gqv @cockpit_poll_err 2>/dev/null); then row skip poller 'no tmux server'
+    elif [ -n "$perr" ]; then row warn poller "$perr" "$pfix"
+    else row ok poller 'no error'
+    fi
+
     # The last layout save (#1691 task 6): `cockpit-tui layout last`'s line for the record each
     # save leaves on the server. A failed save warns. A skipped one is ok, with its line: an
     # automatic save skips during a restore and before the restore is decided. On a server whose
@@ -589,6 +602,11 @@ resolve_link() {
         case "$b" in /*) p="$b" ;; *) p="$d/$b" ;; esac
     done
     printf '%s/%s\n' "$(cd -P "$(dirname "$p")" && pwd)" "$(basename "$p")"
+}
+# settings.json as the merged and removed lines name it: the path given, and when that is a link,
+# the file the write went to after it (#1819).
+settings_name() {             # <path given> <path written>
+    if [ -L "$1" ]; then printf '%s (a link to %s)' "$1" "$2"; else printf '%s' "$1"; fi
 }
 cycle_msg() {                 # <link>
     printf 'refusing: %s is a symlink cycle (or a chain of more than 40 links)\n' "$1" >&2
@@ -721,7 +739,8 @@ if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
         cp -p -- "$real" "$tmp" && printf '%s\n' "$stripped" > "$tmp" && mv -- "$tmp" "$real" \
             || { printf 'write failed; %s untouched\n' "$settings" >&2; exit 1; }
         tmp=''
-        printf 'removed   %s from %s (backup: %s)\n' "$what" "$settings" "$bak"
+        printf 'removed   %s from %s (backup: %s)\n' "$what" \
+            "$(settings_name "$settings" "$real")" "$bak"
     fi
     mod_step remove
     exit "$rc"
@@ -835,7 +854,8 @@ if [ "$hooks" -eq 1 ]; then
         cp -p -- "$real" "$tmp" && printf '%s\n' "$merged" > "$tmp" && mv -- "$tmp" "$real" \
             || { printf 'write failed; %s untouched\n' "$settings" >&2; exit 1; }
         tmp=''
-        printf 'merged    %s into %s%s\n' "$what" "$settings" "$bak_note"
+        printf 'merged    %s into %s%s\n' "$what" \
+            "$(settings_name "$settings" "$real")" "$bak_note"
     fi
     [ "$sl" != theirs ] ||
         printf 'status    your own statusLine in %s is kept: it is not cockpit'"'"'s agent-context\n' \

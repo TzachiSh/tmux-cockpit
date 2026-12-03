@@ -157,6 +157,8 @@ scrub_on() {
 }
 SCRUB_MSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their"
 SCRUB_MSG="$SCRUB_MSG panes are polled on the default dir"
+# A config dir refused a poller, as its key's slot holds another dir (#194): "$KEY_CLASH <key>".
+KEY_CLASH="config dirs share a poller key:"
 
 # The state folder under the scrub (#1622): the hook's own XDG_STATE_HOME is gone, so it takes
 # the tmux server's global one, the folder a board started there reads (#1619's E4a). Only the
@@ -181,6 +183,19 @@ EOF
 SCRUB_NO_STATE="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the state folder is the tmux server's and"
 SCRUB_NO_STATE="$SCRUB_NO_STATE no server answered"
 
+# @cockpit_poll_err's one take-back (#1978). poll_err_is sets REPLY to a format that reads 1 while
+# the option holds exactly <message>, and poll_err_back unsets the option only then: a writer takes
+# back its own message and never another's. The server compares, so a message written since the
+# caller looked stays. <guard>, a format, must read 1 as well. Each message is one of ours, with no
+# , # or }, which a format would read.
+POLL_ERR_UNSET='set-option -gu @cockpit_poll_err'
+poll_err_is() { REPLY="#{==:#{@cockpit_poll_err},$1}"; }    # <message>
+poll_err_back() {             # <message> [<guard>]
+    poll_err_is "$1"
+    [ -z "${2:-}" ] || REPLY="#{?$2,$REPLY,0}"
+    tmux if-shell -F "$REPLY" "$POLL_ERR_UNSET" 2>/dev/null
+}
+
 # What this hook does to @cockpit_poll_err for the scrub: SCRUB_IF, a format that reads 1 when
 # the write is due, and SCRUB_DO, the write, for if-shell -F. The scrub on and no dir seen: the
 # message, only into an empty slot, so it replaces no other. Else that message is taken back, and
@@ -194,8 +209,8 @@ scrub_note() {
         SCRUB_DO="set-option -g @cockpit_poll_err '$SCRUB_MSG'"
     else
         SCRUB_UNSEEN=""
-        SCRUB_IF="#{==:#{@cockpit_poll_err},$SCRUB_MSG}"
-        SCRUB_DO='set-option -gu @cockpit_poll_err'
+        poll_err_is "$SCRUB_MSG"; SCRUB_IF=$REPLY
+        SCRUB_DO=$POLL_ERR_UNSET
     fi
 }
 
@@ -221,7 +236,7 @@ start_poller() {              # <scripts dir> [<config dir>]
         # Two dirs on one cksum share no slot: the second is refused, and said (#194).
         have=$(tmux show-option -gqv "@cockpit_poll_dir_$key" 2>/dev/null)
         if [ -n "$have" ] && [ "$have" != "$dir" ]; then
-            tmux set-option -g @cockpit_poll_err "config dirs share a poller key: $key" 2>/dev/null
+            tmux set-option -g @cockpit_poll_err "$KEY_CLASH $key" 2>/dev/null
             return 0
         fi
         # A dir that ends in ; keeps it through cockpit_key_arg: tmux reads an argument that ends
@@ -242,14 +257,24 @@ start_poller() {              # <scripts dir> [<config dir>]
 # (#174), so nothing from a job can start it later: the sweeps (the load, and every window or
 # pane change) do. Costs one tmux read and, with the poller alive, one /proc read; a server
 # where a hook has seen a config dir (@cockpit_cfg_any) pays a list-panes for the dirs.
+# The same read gives @cockpit_poll_err. A hook's message for a pane whose dir is not known, the
+# control character's or the scrub's, is taken back once no pane is marked @cockpit_cfg_unseen:
+# the pane that caused it has gone, and this sweep runs when a pane or window goes (#1978). The
+# take-back's own if-shell reads every pane's mark, #{S:#{W:#{P:...}}} (tmux(1) FORMATS), so a
+# hook that marks a pane meanwhile keeps its message. One more call, only while one is set.
 ensure_poller() {             # <scripts dir>
-    local info pid any
+    local info pid every any err
     # COCKPIT_NO_AUTOSTART: start_poller refuses it (#1111); this return also skips the reads.
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
-    info=$(tmux display-message -p '#{@cockpit_poll_pid}|#{@cockpit_bg_poll}|#{@cockpit_cfg_any}' \
-        2>/dev/null) || return 0
-    pid=${info%%|*}; info=${info#*|}; any=${info#*|}
-    [ "${info%%|*}" = off ] && return 0
+    info='#{@cockpit_poll_pid}|#{@cockpit_bg_poll}|#{@cockpit_cfg_any}|#{@cockpit_poll_err}'
+    info=$(tmux display-message -p "$info" 2>/dev/null) || return 0
+    pid=${info%%|*}; info=${info#*|}; every=${info%%|*}; info=${info#*|}
+    any=${info%%|*}; err=${info#*|}
+    case "$err" in
+        "$CFG_BAD"|"$SCRUB_MSG")
+            poll_err_back "$err" '#{==:#{S:#{W:#{P:#{@cockpit_cfg_unseen}}}},}' ;;
+    esac
+    [ "$every" = off ] && return 0
     poll_alive "$pid" || start_poller "$1"
     [ -n "$any" ] && ensure_dir_pollers "$1"
     return 0

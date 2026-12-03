@@ -2559,17 +2559,18 @@ mod tests {
     }
 
     /// #1691: the restore passes the saved flags to the resumed Claude, each one quoted word, the
-    /// empty one that turns its tools off included.
+    /// empty one that turns its tools off included, and a flag written again before each value
+    /// after the first, as a save writes it (#1980).
     #[test]
     fn a_restore_passes_the_saved_flags_again() {
         let (t, w, r) = rig("flagsagain", &[ID]);
         std::fs::create_dir(t.0.join("a b")).unwrap();
         let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
-        let args = json!(["--add-dir", format!("{r}/a b"), "--tools", ""]);
+        let args = json!(["--add-dir", format!("{r}/a b"), "--add-dir", r, "--tools", ""]);
         let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), args, json!([]));
         put(&w, one_window(vec![pane_json(0, Some(&b), "", run)]));
         let (report, _) = restore(&w, "latest").unwrap();
-        let flags = format!("'--add-dir' '{r}/a b' '--tools' ''");
+        let flags = format!("'--add-dir' '{r}/a b' '--add-dir' '{r}' '--tools' ''");
         assert_eq!(
             writes(&w)[0].last().map(String::as_str),
             Some(
@@ -2580,7 +2581,7 @@ mod tests {
                 .as_str()
             )
         );
-        let line = format!("s:0.0  restored: claude 0b5e7c1a ({acct}) --add-dir \"{r}/a b\" --tools \"\" in {b}\n");
+        let line = format!("s:0.0  restored: claude 0b5e7c1a ({acct}) --add-dir \"{r}/a b\" --add-dir {r} --tools \"\" in {b}\n");
         assert!(report.starts_with(&line), "{report}");
     }
 
@@ -2617,7 +2618,8 @@ mod tests {
     }
 
     /// #1691: a save edited by hand adds no option, bypass or prompt to what Claude is started
-    /// with: flags that a save would not keep just so fail their pane.
+    /// with: flags that a save would not keep just so fail their pane. So do two values after one
+    /// flag word, which a save writes with the flag again before the second (#1980).
     #[test]
     fn flags_a_save_would_not_keep_just_so_fail_their_pane() {
         let (_t, w, r) = rig("edited", &[ID]);
@@ -2629,6 +2631,8 @@ mod tests {
             json!(["fix the login bug"]),
             json!(["--add-dir", a, "fix the login bug"]),
             json!(["--tools", "Edit", "fix the login bug"]),
+            json!(["--tools", "Edit", "Bash"]),
+            json!(["--add-dir", a, a]),
             json!(["--model", "opus"]),
             json!(["--add-dir", a, "--resume"]),
             json!(["--add-dir", a, "-p"]),
@@ -2652,7 +2656,7 @@ mod tests {
         assert_eq!(flags_line(&w, &r, &json!(["--add-dir", a])), "s:0.0  restore: ");
     }
 
-    /// #1691: each path that a flag was given, a later one too, must be there: a folder for
+    /// #1691: each path that a flag was given, in each use of it, must be there: a folder for
     /// `--add-dir`, a file for `--mcp-config` and `--settings`, anything for `--plugin-dir`.
     /// The reason names the flag and the path.
     #[test]
@@ -2663,11 +2667,17 @@ mod tests {
         let rows = [
             (json!(["--add-dir", gone]), format!("--add-dir {gone}: no folder there")),
             (json!(["--add-dir", file]), format!("--add-dir {file}: no folder there")),
-            (json!(["--add-dir", dir, gone]), format!("--add-dir {gone}: no folder there")),
+            (
+                json!(["--add-dir", dir, "--add-dir", gone]),
+                format!("--add-dir {gone}: no folder there"),
+            ),
             (json!([format!("--add-dir={gone}")]), format!("--add-dir {gone}: no folder there")),
             (json!(["--mcp-config", gone]), format!("--mcp-config {gone}: no file there")),
             (json!(["--mcp-config", dir]), format!("--mcp-config {dir}: no file there")),
-            (json!(["--mcp-config", file, gone]), format!("--mcp-config {gone}: no file there")),
+            (
+                json!(["--mcp-config", file, "--mcp-config", gone]),
+                format!("--mcp-config {gone}: no file there"),
+            ),
             (json!(["--settings", gone]), format!("--settings {gone}: no file there")),
             (json!(["--settings", dir]), format!("--settings {dir}: no file there")),
             (json!(["--plugin-dir", gone]), format!("--plugin-dir {gone}: nothing there")),
@@ -2676,7 +2686,8 @@ mod tests {
             assert_eq!(flags_line(&w, &r, &args), format!("s:0.0  fail: {why} ("), "{args}");
         }
         for args in [
-            json!(["--add-dir", dir, dir, "--mcp-config", file, file, "--settings", file]),
+            json!(["--add-dir", dir, "--add-dir", dir, "--settings", file]),
+            json!(["--mcp-config", file, "--mcp-config", file]),
             json!(["--plugin-dir", dir, "--plugin-dir", file]),
         ] {
             assert_eq!(flags_line(&w, &r, &args), "s:0.0  restore: ", "{args}");

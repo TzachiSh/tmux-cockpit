@@ -56,28 +56,64 @@ layout_every() {
     return 1
 }
 
+# pinned_fields <answer>: cockpit-tui layout pinned's answer, its save's layout list line, as
+# $(...) leaves it (#1827): one line of four tab-separated fields, none empty. Sets PIN_SAVE,
+# PIN_AGE and PIN_WHAT from the first, third and fourth. 1 for any other answer, with REPLY the
+# words that name it, its control characters as spaces so the words stay one line: cockpit.tmux's
+# first-start line is then those words, and tm's offer says them and offers nothing.
+pinned_fields() {
+    local r
+    case $1 in
+        *$'\n'*|*$'\t'*$'\t'*$'\t'*$'\t'*) ;;
+        ?*$'\t'?*$'\t'?*$'\t'?*)
+            r=${1#*$'\t'}; r=${r#*$'\t'}
+            # shellcheck disable=SC2034  # read by cockpit.tmux and scripts/tm
+            PIN_SAVE=${1%%$'\t'*} PIN_AGE=${r%%$'\t'*} PIN_WHAT=${r#*$'\t'}
+            return 0 ;;
+    esac
+    REPLY="cockpit-tui layout pinned's answer is not a save line: ${1//[[:cntrl:]]/ }"
+    return 1
+}
+
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
-# entry: never an exec, and the binary's stdout and stderr dropped, so nothing it prints reaches
-# Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's exit 2 as a block.
-# Any exit but 0 is shown once on the hook's client, with the fix: until it is made the verb
-# writes nothing. Exit 3, another ABI or verb, from a binary that meets TUI_MIN gets TUI_ABI_MSG.
-# Any other exit, or exit 3 from one below TUI_MIN (0.6.0 to 0.8.2 on ABI 4), which tui-fetch
-# replaces, gets TUI_STALE_MSG (#1949). No tmux call otherwise.
+# entry: never an exec, the binary's stdout dropped and its stderr read into a variable, so nothing
+# it prints reaches Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's
+# exit 2 as a block. Any exit but 0 is shown once on the hook's client: until it is dealt with the
+# verb writes nothing. From a binary that meets TUI_MIN, exit 1 is the verb's own failure
+# (Exit::Failed), shown with its reason, the first line of its stderr (#1986), and exit 3, another
+# ABI or verb, gets TUI_ABI_MSG. Any other exit gets TUI_STALE_MSG (#1949), and so do exit 1 and 3
+# from a binary tui_check fails: one whose --version fails, or one below TUI_MIN (0.6.0 to 0.8.2
+# on ABI 4), which tui-fetch replaces. No tmux call otherwise.
 hook_run() {
-    local rc msg=$TUI_STALE_MSG
-    "$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" >/dev/null 2>&1 && return 0
+    local rc err msg
+    err=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
     rc=$?
-    if [ "$rc" = 3 ] && tui_check >/dev/null; then msg=$TUI_ABI_MSG; fi
-    dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 exited $rc; $msg" >/dev/null 2>&1
+    msg="exited $rc; $TUI_STALE_MSG"
+    if [ "$rc" = 1 ] && tui_check >/dev/null; then
+        err=${err%%$'\n'*}
+        msg="exited 1: ${err//[[:cntrl:]]/ }"
+    elif [ "$rc" = 3 ] && tui_check >/dev/null; then
+        msg="exited 3; $TUI_ABI_MSG"
+    fi
+    dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 $msg" >/dev/null 2>&1
     return 0
 }
+
+# The fix for a cockpit-tui that is missing or older than TUI_MIN (#1739). The load hint and the
+# board's and the panel's notes for a missing one name it in the plugin's folder. tmux-open-path's
+# and tmux-branch's notes for a missing one, tm's refusal, install.sh --check's fail rows and its
+# skip rows for an old one, and cockpit-msg print it. Unpinned, tui-fetch keeps a binary that
+# meets TUI_MIN, so one on another hook ABI gets TUI_ABI_MSG's fix instead (#1951), and a board
+# that sends a verb the plugin does not know gets make tui (cockpit-board), as does --check's
+# reconcile row for one without it.
+TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
 
 # A cockpit-tui older than the plugin exits 2 and says "unknown screen <name>"
 # on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
 # is old but the flag is new (tui/src/pick.rs). Exit 2 alone is not enough: pick also exits 2
 # when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here.
 # shellcheck disable=SC2034  # read by cockpit-msg, tm, tmux-branch and tmux-open-path
-TUI_STALE_MSG="cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
+TUI_STALE_MSG="cockpit-tui is older than the plugin: $TUI_FIX"
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line, or the answer of
 # the accounts menu's board (#1724), 0.8.3, to `accounts pick`: its usage, which names no pick. A
 # board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899). The case goes

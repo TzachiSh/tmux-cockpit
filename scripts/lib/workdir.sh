@@ -71,16 +71,31 @@ workdir_row() {               # <row>
     if workdir_agent "$glob" "$st" "$cmd"; then WD_AGENT=1; else WD_AGENT=0; fi
 }
 
-pane_workdir() {              # <pane> -> a directory; nothing when the pane is gone
+# Status 0 and the pane's folder, which is empty when nothing names one: tmux gives a dead pane
+# no cwd, so one with no @cockpit_dir has none. 1 and nothing for a pane that is gone or an id
+# that is no pane, and 2 and nothing when tmux fails the read (#1810). tmux's own words stay
+# out: callers run under run-shell, where any output shows.
+pane_workdir() {              # <pane>
     local out dir=''
-    is_pane "${1-}" || return 0
-    # display-message can exit 0 and expand to nothing for a missing pane: the id tells
-    out=$(tmux display-message -p -t "$1" "$WORKDIR_FMT" 2>/dev/null)
+    is_pane "${1-}" || return 1
+    # display-message exits 0 and expands every field to nothing for a pane that is gone: the id
+    # tells
+    out=$(tmux display-message -p -t "$1" "$WORKDIR_FMT" 2>/dev/null) || return 2
     workdir_row "$out"
-    [ -n "$WD_ID" ] || return 0
+    [ -n "$WD_ID" ] || return 1
     # Every agent pane asks, @cockpit_dir holding or not: a tree its tool calls reached
     # outranks a hook-written one (#462). A shell pane has no transcript: the binary
     # answers none for it (exit 1), so it is not asked.
     [ "$WD_AGENT" = 1 ] && dir=$(workdir_ask "$1")
     workdir_pick "$dir" "$WD_OPT" "$WD_CWD"; printf '%s\n' "$WORKDIR"
+}
+
+# Why pane_workdir gave no folder, from its status: the reason tm and tmux-branch stop with
+# (#1810).
+pane_no_dir() {               # <status> <pane>
+    case $1 in
+        1) printf 'the pane %s is gone' "$2" ;;
+        2) printf 'tmux could not read the pane %s' "$2" ;;
+        *) printf 'tmux gives no folder for the pane %s' "$2" ;;
+    esac
 }

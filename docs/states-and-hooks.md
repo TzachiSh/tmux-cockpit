@@ -608,7 +608,47 @@ runs only when it can matter:
 A box with no background job, or with `claude` panes whose titles do not change,
 pays the two reads and nothing else. A read nobody waits on that cannot run, with no
 `claude` or `jq` on the server's PATH, says nothing; one a marked pane waits on is
-said once in `@cockpit_poll_err`.
+said once in `@cockpit_poll_err`. `install.sh --check` warns with it on its `poller` row while
+it is set, and points here (#1738).
+
+**What `@cockpit_poll_err` holds.** One message at a time, from these writers:
+
+- `no jq on PATH`, `no claude on PATH`: a read a pane waits on (the list above) found no `jq` or
+  no `claude` on the tmux server's PATH. The poller also says it once in a message.
+- `claude agents failed`: `claude agents --json --all` failed or ran past 5 s, on a read a pane
+  waits on. The poller also says it once in a message.
+- `claude agents gave unreadable json`: its output was not a list the poller could read. The
+  poller also says it once in a message.
+- `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
+  poller (above). A poller refused at its start writes it, and so does a hook that would start one.
+- `a config dir with a control character is not used: ...`: a hook saw such a dir and left its
+  pane on the default dir (above).
+- `with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR ...`: the scrub
+  hid the dirs from a hook (above).
+
+**What clears it.** Each message goes when its cause does, taken back by the code that sees the
+cause end, and only while the option holds that exact text, so no writer takes back another's
+(#1978):
+
+- A read error goes at the next good read of a poller that holds it: the one that said it, or one
+  that started while it was set and took it on, so as not to say it again. So a dir poller that
+  starts while the default poller's read error is set takes it on, and takes it back at its own
+  good read while the default poller may still fail. The default poller holds that text already,
+  so it says it again only after it reads well or fails another way. One said by a dir poller
+  that then leaves stays until a poller started later reads well. The default poller may fail the
+  same way, with no `jq` or no `claude` on the server's PATH, and a take-back as the dir poller
+  left would lose that message while its cause lasts.
+- `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
+  the refused dir may then take the slot. A refused poller keeps the one it wrote.
+- The control character's and the scrub's messages go at the first sweep that finds no pane
+  marked `@cockpit_cfg_unseen`. A sweep runs at the plugin's load, and when a window is linked or
+  unlinked, a pane exits or is killed, or a session closes. The take-back reads every pane's mark
+  in its own server command, so a hook that marks a pane meanwhile keeps its message. A hook that
+  takes its own pane's mark back leaves the message to that sweep. The scrub also marks its panes,
+  so the control character's message lasts while a pane the scrub hid is open. The scrub message
+  also goes when a later hook in any pane sees the scrub off or a dir (above).
+
+Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`.
 
 Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at the next one.
 
@@ -631,16 +671,18 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     clears them (`:565`).
   - `scripts/agent-state:643-645`, the unmark guards: a cut leaves the agent view mark, or
     `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd (`:642`) it keeps
-    `@cockpit_fg`, which only the poller's job binding reads (`scripts/agent-poll:229`).
-    The poller drops it once the pane runs no agent (`scripts/agent-poll:217-219`), and the
+    `@cockpit_fg`, which only the poller's job binding reads (`scripts/agent-poll:282`).
+    The poller drops it once the pane runs no agent (`scripts/agent-poll:270-272`), and the
     next session's start writes a new one (`scripts/agent-state:625`).
-  - `scripts/agent-poll:68` and `:75`, the poller slot's claim and release: a cut skips the
+  - `scripts/agent-poll:113` and `:124`, the poller slot's claim and release: a cut skips the
     claim, leaves a dead pid that the next claim clears, or takes or drops a live poller's
-    slot. That poller exits at its next tick (`:353`), and the next hook starts one if none
+    slot. That poller exits at its next tick (`:406`), and the next hook starts one if none
     runs.
-  - `scripts/lib/hook.sh:207`, the stale poller sweep, and `:132` and `:135`, `SCRUB_IF`: a
-    cut skips an unset that the next sweep makes, or a scrub message that the next hook
-    writes, or takes back another message in `@cockpit_poll_err` that its writer sets again.
+  - `scripts/lib/hook.sh:302`, the stale poller sweep, and `:208` and `:192`, `SCRUB_IF` and
+    `poll_err_is`, the compare of every take-back of `@cockpit_poll_err`: a cut skips an unset
+    that the next sweep makes, or a scrub message that the next hook writes, or takes back
+    another message in `@cockpit_poll_err` that its writer sets again. A read error taken back
+    so comes back only after its poller reads well or fails another way.
   - `scripts/lib/review-deliver.sh:181`, paste or queue: a cut reads false, so the review is
     queued, as its notice says, and lands when the agent stops.
   - `cockpit.tmux:517`, the fullscreen key, and `:690-693`, the status bar clicks: a cut
@@ -678,10 +720,10 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     the pane's next Stop.
   - `scripts/agent-state:637-639`, the fg mark's list: a cut after the mark keeps the pane's
     job bind. The poller binds such a pane only to a job that started after the mark
-    (`scripts/agent-poll:143`), so its next tick takes the bind off.
-  - `scripts/agent-poll:75` and `:324`, the slot's release and a job's bind: the next claim
+    (`scripts/agent-poll:196`), so its next tick takes the bind off.
+  - `scripts/agent-poll:124` and `:377`, the slot's release and a job's bind: the next claim
     clears a dead pid, and the next tick compares the bind and sets it again.
-  - `scripts/lib/hook.sh:207` and `:238`: the next sweep or hook runs them again.
+  - `scripts/lib/hook.sh:302` and `:333`: the next sweep or hook runs them again.
   - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
   - `scripts/lib/review-deliver.sh:178-180`, the paste: a cut on the spool's name queues the
     review for the agent's next stop, and one on the `sent` mark's name delivers nothing.
@@ -743,6 +785,27 @@ is never stored: free text in an option is the #289 hazard. `Stop` still refresh
 (#315): it pipes the payload's first 4 KB to `hook session-id`, which reads the pane's
 options for itself and saves only when that read is whole (#707). An id with a control byte
 inside is refused there as on `session` (#1624).
+
+A `claude -p` that a pane's claude runs, from its Bash tool or a `!` line, inherits the pane's
+`TMUX_PANE`, and its hooks run as an interactive session's do: `claude -p` loads them "as an
+interactive session would" ([headless](https://code.claude.com/docs/en/headless), "Start faster with
+bare mode"), and "A hook process inherits the parent environment"
+([hooks](https://code.claude.com/docs/en/hooks), "Common input fields"). Its `SessionStart` and its
+`Stop` would put its id on the pane, so `hook session` and `hook session-id` save nothing for it
+(#1750). They tell it by `CLAUDE_CODE_CHILD_SESSION`, which Claude Code sets to `1` "in subprocesses
+Claude Code spawns via the Bash, PowerShell, and Monitor tools, hook commands, and status line
+commands", and which "reliably distinguishes a nested session from a top-level `claude` launched in
+an IDE-integrated terminal" ([env-vars](https://code.claude.com/docs/en/env-vars), "Variables"). A
+hook always has it, so the hook walks up to the nearest process the board takes for Claude Code
+(`agentid::claude_cmd`) and reads that claude's own environment. A claude can also inherit the
+variable with no Claude Code above it, "for example from a `screen` session or a background launcher
+first started by Claude Code's Bash tool", or from a tmux server started there, a case Claude Code
+itself ignores "As of v2.1.178" (the same page, `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE`). So a
+claude counts as nested only when another claude is above it too. With no claude above the hook, as
+for a hook run by hand, it saves as before. A `claude -p` whose launching shell has exited, one
+started with `nohup` and `&` for instance, has no claude above it either, and saves too. A process
+on the way that cannot be read saves nothing, and the hook exits 1 with the reason on stderr. The
+variable needs Claude Code 2.1.172 or later: before that, a nested claude's hooks still save its id.
 
 The ids come from the payload's first 4 KB, read across lines up to the newline after
 `session_id`, `transcript_path` and `cwd`: `UserPromptSubmit` carries the whole prompt.

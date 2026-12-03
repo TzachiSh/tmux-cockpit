@@ -94,7 +94,7 @@ tell() {
 # said, not tell: with no state folder there may be no log to tell it to
 [ -n "$STATE" ] || { said fail "cockpit: $NO_STATE_HOME"; exit 0; }
 if [ ! -x "$BIN" ]; then
-    tell "cockpit: the panel needs cockpit-tui: run $DIR/install.sh"
+    tell "cockpit: the panel needs cockpit-tui: in $DIR, $TUI_FIX"
     exit 0
 fi
 is_pane "$PANE" || { tell "cockpit: the panel needs a pane id, not [$PANE]"; exit 0; }

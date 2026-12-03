@@ -52,7 +52,8 @@ US=$'\037'
 # lib/ sits beside the real script, not the install symlink. Loaded when tm first needs the
 # board. `tm -l` never needs it, and a new session's folder loads it through lib/workdir.sh.
 # The board is checked once, here (#1899): lib/tui.sh's tui_check, its code kept in TUI_RC. 0
-# runs and meets TUI_MIN, 1 missing or will not run, 2 older than TUI_MIN.
+# runs and meets TUI_MIN, 1 missing or will not run, 2 older than TUI_MIN. A lib/tui.sh that
+# does not load stops tm, as its other libs do, since need_tui's refusal reads TUI_FIX (#1739).
 TUI_RC=''
 load_tui() {
   [ -z "$TUI_RC" ] || return "$TUI_RC"
@@ -61,7 +62,8 @@ load_tui() {
       while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
           case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
   # shellcheck source=lib/tui.sh
-  . "$(cd -P "$(dirname "$d")" && pwd)/lib/tui.sh" 2>/dev/null && tui_check >/dev/null
+  . "$(cd -P "$(dirname "$d")" && pwd)/lib/tui.sh" || die "cockpit: tm could not load lib/tui.sh"
+  tui_check >/dev/null
   TUI_RC=$?
   return "$TUI_RC"
 }
@@ -108,7 +110,7 @@ stale_exit() { refuse "$TUI_STALE_MSG"; exit 1; }
 need_tui() {  # need_tui WHAT
   load_tui && return 0
   [ "$TUI_RC" != 2 ] || stale_exit
-  die "cockpit: $1 needs cockpit-tui · run make tui, or scripts/tui-fetch"
+  die "cockpit: $1 needs cockpit-tui · $TUI_FIX"
 }
 
 # The one action line a picker or a restore wrote to FILE, into the caller's verb and arg; no
@@ -268,19 +270,21 @@ accounts() {
 # With no session running, on no server or on one `exit-empty off` keeps up, every save counts,
 # and pinned passes over an exit save that lost panes, as a closing session leaves, to the full
 # one (#1691 task 6). A refused
-# pinned says why on stderr and offers nothing. A board older than TUI_MIN gets no offer and no
+# pinned says why on stderr and offers nothing, and so does an answer that is not a save line,
+# in pinned_fields' words (#1827). A board older than TUI_MIN gets no offer and no
 # line (#1899): the offer is a passive path, as the first-start line is, and the owner ruled on
 # #1785 that an old cockpit-tui shows no line there. The load's stale hint is shown to the
 # first client, and tm -r refuses with the stale line. A declined offer is the decision too:
 # DECIDED has go mark the server it starts.
 DECIDED=''
 offer() {
-  local name age what yn
+  local pin yn
   [ -t 0 ] && load_tui || return 0
-  IFS=$'\t' read -r name _ age what < <("$COCKPIT_TUI_BIN" layout pinned) || return 0
-  [ -n "$name" ] || return 0
-  read -r -p "Restore $name ($age ago: $what) [Y/n] " yn || return 0
-  case $yn in ''|y|Y) restore "$name"; exit ;; esac
+  pin=$("$COCKPIT_TUI_BIN" layout pinned) || return 0
+  [ -n "$pin" ] || return 0
+  pinned_fields "$pin" || { printf 'cockpit: %s\n' "$REPLY" >&2; return 0; }
+  read -r -p "Restore $PIN_SAVE ($PIN_AGE ago: $PIN_WHAT) [Y/n] " yn || return 0
+  case $yn in ''|y|Y) restore "$PIN_SAVE"; exit ;; esac
   DECIDED=1
 }
 
@@ -353,7 +357,7 @@ home_repo() {
 }
 
 go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work folder) if missing
-  local name=$1 dir=${2:-} id pane='' fault
+  local name=$1 dir=${2:-} id pane='' fault rc
   [ -n "$name" ] || exit 0    # a cancelled prompt, or a name clean() emptied
   id=$(sid_of "$name")
   if [ -z "$id" ]; then
@@ -369,7 +373,13 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     if [ -n "$pane" ]; then
       # shellcheck source=lib/workdir.sh
       . "$tm_d/lib/workdir.sh" || die "cockpit: tm could not load lib/workdir.sh"
-      dir=$(pane_workdir "$pane")
+      # Its folder or no session: a pane that is gone, a dead one with no folder of its own (no
+      # @cockpit_dir), and a tmux that fails the read each stop tm, where $PWD would start the
+      # session in the popup's start folder (#1810). With no pane at all, the folder is tm's own.
+      dir=$(pane_workdir "$pane"); rc=$?
+      if [ "$rc" != 0 ] || [ -z "$dir" ]; then
+        die "cockpit: could not create session '$name': $(pane_no_dir "$rc" "$pane")"
+      fi
     fi
     dir=${dir:-$PWD}
     # tmux reads a relative -c from where it is called, which is / below (#1796). So a relative
@@ -415,10 +425,10 @@ own() {
   export TM_SID=${TM_SID:-}
 }
 
-# prefix+s runs this, and with --layouts the menu's Layouts… row (the cockpit table's l), as
-# display-popup takes a size, not a format. The client
-# and its session come from the binding: the popup itself knows neither. Nor the
-# pane: on tmux master the popup is the session's active pane (#494).
+# prefix+s runs this, and with --layouts the menu's Layouts… row (the cockpit table's
+# COCKPIT_SAVES_LETTER), as display-popup takes a size, not a format. The client and its session
+# come from the binding: the popup itself knows neither. Nor the pane: on tmux master the popup is
+# the session's active pane (#494).
 popup() {  # popup CLIENT SESSION_ID CLIENT_WIDTH CLIENT_HEIGHT PANE [--needs|--layouts|--accounts]
   local client=$1 sid=$2 cw=$3 ch=$4 pane=${5:-} mode=${6:-} st='#{W:#{@cockpit_win_state} }'
   local n nneed touch pw ph t=0 rows w h hmax

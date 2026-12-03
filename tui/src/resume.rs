@@ -245,10 +245,10 @@ mod tests {
     /// `--resume`, so no flag's list of values takes it or the id.
     #[test]
     fn the_resume_command_quotes_each_flag_before_resume() {
-        let flags = ["--add-dir", "/a b", "/it's", "--tools", ""].map(String::from);
+        let flags = ["--add-dir", "/a b", "--add-dir", "/it's", "--tools", ""].map(String::from);
         assert_eq!(
             command(ID, "claude", &flags).as_deref(),
-            Some(r"claude '--add-dir' '/a b' '/it'\''s' '--tools' '' --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
+            Some(r"claude '--add-dir' '/a b' '--add-dir' '/it'\''s' '--tools' '' --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
         );
     }
 

@@ -57,7 +57,7 @@ say() { if is_pane "$PANE"; then dmsg -t "$PANE" "$1"; else dmsg "$1"; fi; }
 
 # Required, but a broken install gets a message rather than a dead key.
 if [ ! -x "$BIN" ]; then
-    say "cockpit: board needs cockpit-tui: run $DIR/install.sh" 2>/dev/null
+    say "cockpit: board needs cockpit-tui: in $DIR, $TUI_FIX" 2>/dev/null
     exit 0
 fi
 [ -n "$LOG" ] || { say "cockpit: $NO_STATE_HOME" 2>/dev/null; exit 1; }
@@ -260,11 +260,29 @@ while :; do
                     "$(label_ask "$target")" > "$note"
             fi
             ;;
-        # Version skew: a verb from an older or a newer binary than this plugin.
+        # #1725: the board's `m`. `cockpit-tui accounts switch` restarts the pane's claude under
+        # the next open account of @cockpit_pool, in the same pane, which keeps its id. It checks
+        # the pane, its account and the pool itself, and the last line of its stderr is why it
+        # moved nothing. A line on stderr when it did, such as why it copied no trust, is logged.
+        # Its reason names the pane by its id, and the note puts the label in for it (#1407).
+        switch)
+            lbl=$(label_ask "$target")
+            if why=$("$BIN" accounts switch "$target" 2>&1 >/dev/null); then
+                printf '✓ cockpit: %s restarts under the next open account\n' "$lbl" > "$note"
+                log "switched $target ($lbl) to the next open account${why:+: $why}"
+            else
+                why=${why##*$'\n'}
+                why=${why//"$target"/"$lbl"}
+                printf '✕ cockpit: not switched: %s\n' "${why#cockpit-tui: accounts: }" > "$note"
+            fi
+            ;;
+        # Version skew: a verb from a board built from another tree. tui-fetch keeps an unpinned
+        # board at or above TUI_MIN, so the fix is make tui: it builds the board from this tree,
+        # the plugin's own version (#1739).
         *)
             log "unknown verb [$verb $target]"
             unk="cockpit: the board sent \"$verb\", which this plugin does not know"
-            say "$unk; prefix U updates the plugin and cockpit-tui" 2>/dev/null
+            say "$unk; run make tui in $DIR" 2>/dev/null
             exit 0
             ;;
     esac

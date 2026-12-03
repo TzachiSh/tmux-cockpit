@@ -348,7 +348,8 @@ fn transcript(account: &Path, cwd: &Path) -> PathBuf {
 /// A save, the server killed, a fresh one: under `COCKPIT_READONLY` the restore makes nothing;
 /// then it brings back each session, window and pane, its folder, name (one tmux would read as
 /// a format) and role, and Claude Code resumed under its account, in the folder its session
-/// started in and not the pane's own, with the flag it was started with. A second restore finds
+/// started in and not the pane's own, with the flags it was started with, a flag of many values
+/// written again before each value after the first (#1980). A second restore finds
 /// everything there; a folder gone since the save fails its pane alone.
 #[test]
 fn a_saved_layout_comes_back_into_a_fresh_server() {
@@ -363,8 +364,12 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     let (a_s, s_s, acct_s) = (a.display().to_string(), s.display().to_string(), acct.display().to_string());
     // in c, after a session that started in s. tmux reads -n as a format: `##api` names the
     // window `#api`
-    let flag = ["--add-dir", a_s.as_str()];
-    let (claude, _) = r.pane(&["new-session", "-s", "w", "-n", "##api"], "claude", "c", &flag);
+    let mut flags = vec!["--add-dir", a_s.as_str()];
+    flags.extend("--tools Edit Foo-bar Baz-qux --allowedTools Read Foo-bar Baz-qux".split(' '));
+    let words = format!(
+        "--add-dir {a_s} --tools Edit --tools Foo-bar --tools Baz-qux --allowedTools Read --allowedTools Foo-bar --allowedTools Baz-qux"
+    );
+    let (claude, _) = r.pane(&["new-session", "-s", "w", "-n", "##api"], "claude", "c", &flags);
     for (opt, val) in [
         ("@panestate", "idle"),
         ("@cockpit_session", ID),
@@ -440,7 +445,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
         text(&out.stdout),
         format!(
             "alpha:0.0  restored: shell in {a_s}\n\
-             w:0.0  restored: claude 0b5e7c1a ({acct_s}) --add-dir {a_s} in {s_s}\n\
+             w:0.0  restored: claude 0b5e7c1a ({acct_s}) {words} in {s_s}\n\
              w:1.0  restored: shell in {a_s}\n\
              w:1.1  restored: shell in {a_s}\n\
              restored 4 of 4 panes, 0 already there or running, 0 failed\n"
@@ -470,7 +475,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    assert_eq!(said, format!("{acct_s}|--add-dir {a_s} --resume {ID}\n"));
+    assert_eq!(said, format!("{acct_s}|{words} --resume {ID}\n"));
     let mut runs = String::new();
     for _ in 0..50 {
         runs = pane("=w:0.0", "#{pane_current_command}");
@@ -496,7 +501,7 @@ fn a_saved_layout_comes_back_into_a_fresh_server() {
     let part = restore(&r);
     assert_eq!(part.status.code(), Some(3), "{}", text(&part.stderr));
     let lines = text(&part.stdout);
-    let gone = format!("w:0.0  failed: folder gone: {s_s} (claude 0b5e7c1a ({acct_s}) --add-dir {a_s})\n");
+    let gone = format!("w:0.0  failed: folder gone: {s_s} (claude 0b5e7c1a ({acct_s}) {words})\n");
     assert!(lines.contains(&gone), "{lines}");
     assert!(lines.contains("w:0    failed: no pane restored\n"), "{lines}");
     assert!(
@@ -870,11 +875,14 @@ fn a_claude_pane_started_with_a_flag_not_listed_fails_alone() {
 }
 
 /// #1797: a `-` alone after a value of a flag that takes many words is one more value, as Claude
-/// Code may read it, so a deny rule after it is never lost. Between two values and as the last,
-/// the save keeps none of the pane's flags and has the reason. So does a second word after
-/// `--tools`, while one word with its names joined by commas is kept.
+/// Code reads it, so a deny rule after it is never lost. Between two values and as the last,
+/// the save keeps none of the pane's flags and has the reason. #1973: `--tools` takes each word
+/// up to the next flag, as Claude Code reads it, and a `--tools=value` no other word. A word that
+/// reads as no tool name or rule, such as a prompt, fails the pane. #1980: the save writes each
+/// flag that takes many words again before each value after the first, as typed, also after a
+/// prompt typed first, and writes none for inline JSON.
 #[test]
-fn a_dash_alone_among_a_flags_values_and_a_second_tools_word_fail_the_pane() {
+fn a_dash_alone_among_a_flags_values_fails_the_pane_and_tools_takes_several_words() {
     let Some(r) = Rig::start("dash") else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
@@ -882,14 +890,57 @@ fn a_dash_alone_among_a_flags_values_and_a_second_tools_word_fail_the_pane() {
     let (s, c) = (r.dir.join("s").display().to_string(), r.dir.join("c").display().to_string());
     let deny = json!("a value of --disallowedTools is no tool name or rule");
     let later = json!("a later value of --add-dir: not an absolute path");
+    let tool = json!("a value of --tools is no tool name or rule");
+    let [m, n] = ["m.json", "n.json"].map(|f| r.dir.join(f).display().to_string());
+    for f in [&m, &n] {
+        std::fs::write(f, "{}").unwrap();
+    }
     // the flags, then the args and the reason the save has
-    let rows: [(&[&str], Value, Value); 6] = [
+    let rows: [(&[&str], Value, Value); 16] = [
         (&["--disallowedTools", "Edit", "-", "Bash"], Value::Null, deny.clone()),
         (&["--disallowedTools", "Edit", "-"], Value::Null, deny),
         (&["--add-dir", s.as_str(), "-", c.as_str()], Value::Null, later.clone()),
         (&["--add-dir", s.as_str(), "-"], Value::Null, later),
-        (&["--tools", "Edit", "Bash"], Value::Null, json!("--tools has more than one value")),
+        (
+            &["--tools", "Edit", "Bash"],
+            json!(["--tools", "Edit", "--tools", "Bash"]),
+            Value::Null,
+        ),
         (&["--tools", "Edit,Bash"], json!(["--tools", "Edit,Bash"]), Value::Null),
+        (
+            &["--tools", "Edit,Read", "Bash", "-c"],
+            json!(["--tools", "Edit,Read", "--tools", "Bash"]),
+            Value::Null,
+        ),
+        (&["--tools=Edit,Bash"], json!(["--tools=Edit,Bash"]), Value::Null),
+        (&["--tools=Edit", "Bash"], json!(["--tools=Edit"]), Value::Null),
+        (&["--tools", "Edit", "continue"], Value::Null, tool),
+        (
+            &["--tools", "Edit", "Continue"],
+            json!(["--tools", "Edit", "--tools", "Continue"]),
+            Value::Null,
+        ),
+        (&["--tools", "Edit", "--", "Bash"], json!(["--tools", "Edit"]), Value::Null),
+        (
+            &["--allowed-tools", "Edit", "Bash"],
+            json!(["--allowed-tools", "Edit", "--allowed-tools", "Bash"]),
+            Value::Null,
+        ),
+        (
+            &["--add-dir", s.as_str(), c.as_str()],
+            json!(["--add-dir", s, "--add-dir", c]),
+            Value::Null,
+        ),
+        (
+            &["--mcp-config", "{}", m.as_str(), n.as_str()],
+            json!(["--mcp-config", m, "--mcp-config", n]),
+            Value::Null,
+        ),
+        (
+            &["go", "--tools", "Edit", "Foo-bar", "Baz-qux"],
+            json!(["--tools", "Edit", "--tools", "Foo-bar", "--tools", "Baz-qux"]),
+            Value::Null,
+        ),
     ];
     for (flags, _, _) in &rows {
         r.pane(&["new-window", "-t", "alpha:"], "claude", "c", flags);
