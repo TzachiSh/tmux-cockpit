@@ -243,12 +243,20 @@ while :; do
                 # The line enters the start folder before claude starts (#1796). It covers what
                 # folder_fault can't see: a folder that goes away after the check, and a tmux 3.8
                 # server whose own folder was deleted, which starts the pane there whatever -c
-                # says. When the line can't enter it, claude does not start, the pane closes,
-                # and the line's own message says why, so no note is written for it.
+                # says. When the line can't enter it, claude does not start, and the line's own
+                # message says why, so no note is written for it.
                 # -c expands formats, so the directory goes through fesc; the command does
                 # not, and cockpit-tui quotes the id and the folder in it (#1691).
+                # #1737: a resume that ends with a non-zero status, claude's or the line's, keeps
+                # its pane: its words stay, -m's line is drawn at its bottom, and a key closes it.
+                # Status 0, a normal /exit, closes it. -m sets the pane's remain-on-exit to key, and
+                # the set-option narrows it to failed-key (tmux 3.8). It is in the same command
+                # sequence, which tmux runs in one pass before it handles any pane's exit, and it
+                # has no -t, as split-window makes the new pane the current one.
+                keep="cockpit: the resume of ${want:0:8} ended with status #{pane_dead_status}."
                 new=$(tmux split-window -P -F '#{pane_id}' -t "$target" -c "$(fesc "$dir")" \
-                    "$run" 2>/dev/null)
+                    -m "$keep A key closes this pane." "$run" \; \
+                    set-option -p remain-on-exit failed-key 2>/dev/null)
                 if is_pane "$new"; then
                     log "resumed session $want in $new beside $target"
                     tmux switch-client ${CLIENT:+-c "$CLIENT"} -t "$new" 2>/dev/null || true
