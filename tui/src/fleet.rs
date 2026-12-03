@@ -356,7 +356,8 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 /// restart would lose a turn in flight or end its background subagents (#1984). Refused, with
 /// why: a pane that runs no claude ([`is_claude`](crate::data::agentid::is_claude)), one in any
 /// other state, a done or error one whose subagents still run ([`Pane::subs_running`]) or whose
-/// subagent files it cannot all read ([`take_unread`](crate::data::subagents::take_unread)), one
+/// subagent files it cannot all read or whose `@cockpit_subs` is not a count (#2029)
+/// ([`take_unread`](crate::data::subagents::take_unread)), one
 /// the board names no account for, no pool or one that leaves the pane's account out, no other
 /// open account or a reading it cannot read, and a folder tmux could not enter
 /// ([`folder_refused`]). The tile names the new account once that claude's hooks run. [`launch`]
@@ -369,8 +370,9 @@ fn accounts_switch(pane: &str) -> Result<(), String> {
     let (p, on) = crate::data::agent_at(pane, &listed)
         .filter(|(p, _)| crate::data::agentid::is_claude(&p.cmd, true))
         .ok_or_else(|| format!("{pane} runs no claude, so there is nothing to switch"))?;
-    // #1984: a subagent file the read could not read leaves whether one runs unknown. Nothing in
-    // this process reads subagents before `agent_at`, so the reason is that read's first.
+    // #1984: a subagent file the read could not read leaves whether one runs unknown, and so does
+    // a `@cockpit_subs` that is not a count (#2029). Nothing in this process reads subagents
+    // before `agent_at`, so the reason is that read's first.
     if let Some(why) = crate::data::subagents::take_unread() {
         return Err(format!(
             "{pane} was not restarted, as the switch cannot tell whether its background subagents still run: {why}"

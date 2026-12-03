@@ -3233,7 +3233,8 @@ pub fn note_guard(note: &mut Option<Note>, now: Instant) -> bool {
 /// never over another note; `why` is asked only while it may go. The board has two, each with its
 /// own `told`: the first hook folder the store refuses ([`crate::hook::refused_dir`], #1921) and
 /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) a fetch could
-/// not read ([`Snapshot::unread`]). `told`: whether it went. Whether it went now.
+/// not read, or `@cockpit_subs` that is not a count (#2029) ([`Snapshot::unread`]). `told`:
+/// whether it went. Whether it went now.
 pub fn note_hooks(note: &mut Option<Note>, told: &mut bool, why: impl FnOnce() -> Option<String>, now: Instant) -> bool {
     if *told || note.is_some() {
         return false;
@@ -3934,7 +3935,7 @@ pub struct Snapshot {
     /// a fetch read tmux for it; else a capture on the last fetch's panes
     pub fresh: bool,
     /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) the job
-    /// could not read, in the reader's words
+    /// could not read, or `@cockpit_subs` that is not a count (#2029), in the reader's words
     pub unread: Option<String>,
 }
 

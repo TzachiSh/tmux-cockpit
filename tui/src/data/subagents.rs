@@ -194,7 +194,7 @@ thread_local! {
     static CACHE: RefCell<HashMap<PathBuf, HashMap<String, Cached>>> = RefCell::default();
     static READS: Cell<u64> = const { Cell::new(0) };
     /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) this
-    /// thread could not read since [`take_unread`].
+    /// thread could not read since [`take_unread`], or `@cockpit_subs` that is not a count (#2029).
     static UNREAD: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
@@ -204,25 +204,51 @@ pub fn reads() -> u64 {
 }
 
 /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) this thread
-/// could not read since the last call, in [`cannot_read`]'s words, and none from then on until
-/// another: the board's footer note, and `accounts switch`'s refusal (#1984).
+/// could not read since the last call, in [`cannot_read`]'s words, or `@cockpit_subs` that is not
+/// a count, in [`not_a_count`]'s (#2029), and none from then on until another: the board's footer
+/// note, and `accounts switch`'s refusal (#1984).
 pub fn take_unread() -> Option<String> {
     UNREAD.with(|u| u.borrow_mut().take())
 }
 
 /// `e`, a file the reader could not read, kept unless one came first ([`take_unread`]): a hook
-/// file [`lines_of`] could not read, which is no hook data (#1954), or a `subagents/` folder or
-/// a meta file, which is no subagent (#1984).
+/// file [`lines_of`] could not read, which is no hook data (#1954), a `subagents/` folder or a
+/// meta file, which is no subagent (#1984), or a `@cockpit_subs` that is not a count
+/// ([`hook_count`], #2029).
 fn unread(e: String) {
     UNREAD.with(|u| {
         u.borrow_mut().get_or_insert(e);
     });
 }
 
+/// #2029: `raw`, `@cockpit_subs` off `pane`'s FIELDS row, the hook's count of the background
+/// subagents in flight at the pane's last Stop. Unset, the empty string, is 0 and keeps nothing. A
+/// `u32`, as `str::parse` reads it, is itself. Anything else, such as `x`, ` 2`, `2.0`, `-1` or a
+/// number past `u32::MAX`, is 0 and kept ([`unread`]) in [`not_a_count`]'s words, also when the
+/// pane's subagent files decide: `accounts switch` refuses the pane, and the board's footer names
+/// it.
+pub(crate) fn hook_count(pane: &str, raw: &str) -> u32 {
+    if raw.is_empty() {
+        return 0;
+    }
+    raw.parse().unwrap_or_else(|_| {
+        unread(not_a_count(pane, raw));
+        0
+    })
+}
+
 /// How the reader words a file it could not read, `cannot read <path>: <error>`, as the store
 /// words one (#1946, #1954).
 fn cannot_read(p: &Path, e: std::io::Error) -> String {
     format!("cannot read {}: {e}", crate::store::shown(p))
+}
+
+/// How the reader words a `@cockpit_subs` that is not a count (#2029), in [`cannot_read`]'s
+/// shape: `cannot read @cockpit_subs of <pane>: "<value>" is not a count`. The value is cleaned by
+/// [`crate::pick::clean`], as [`text`] cleans what the board draws, and quoted as `{:?}` quotes
+/// it, so a space at either end shows.
+fn not_a_count(pane: &str, raw: &str) -> String {
+    format!("cannot read @cockpit_subs of {pane}: {:?} is not a count", crate::pick::clean(raw))
 }
 
 /// The hooks' log dir, [`crate::hook::subs::DIR`] in [`crate::store::state_root`] (#1588).

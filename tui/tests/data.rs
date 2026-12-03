@@ -4,7 +4,7 @@
 mod fake;
 
 use cockpit_tui::data::gitsafe::{SAFE, no_filters, tree_stat};
-use cockpit_tui::data::{Pane, State, git_facts, list_fleet, list_panes, preview, screen, split_cursor, view};
+use cockpit_tui::data::{Pane, State, git_facts, list_fleet, list_panes, preview, screen, split_cursor, subagents::take_unread, view};
 use fake::write_exec;
 use ratatui::style::Color;
 use std::fs::{FileTimes, OpenOptions};
@@ -3392,4 +3392,45 @@ fn the_confirm_title_cleans_its_place_and_its_title() {
     let c = board::Confirm::open(board::extra('x').unwrap(), get(&ps, "%1")).unwrap();
     assert_eq!(c.title, "kill · a b:0 · fix the tests");
     assert_eq!(c.ask, "kill pane a b:0 · fix the tests?");
+}
+
+// ------------------------------------------------ a hook count that is not a count (#2029)
+
+/// #2029: `v` as the `@cockpit_subs` (field 14) of a done claude's row `%1`, read by the fetch:
+/// the pane's count, and what the fetch kept for the board's footer and the switch
+/// ([`take_unread`]).
+fn hook_count_read(r: &Rig, v: &str) -> (u32, Option<String>) {
+    r.rows(&[set_fields(&row("%1", "claude", "done", "s1", "100"), &[(14, v)])]);
+    (get(&list_panes().unwrap(), "%1").subs_n, take_unread())
+}
+
+/// #2029: a pane's `@cockpit_subs` (field 14) that is set and is not a count reads 0, and the fetch
+/// keeps it for the board's footer and the switch ([`take_unread`]) as it keeps a file the reader
+/// cannot read (#1954), naming the pane and the value, cleaned and quoted. Nothing is trimmed: a
+/// space, a fraction, a minus and a number past `u32::MAX` are no count. A count is itself and
+/// keeps nothing.
+#[test]
+fn a_hook_count_that_is_not_a_count_reads_0_and_is_kept_with_the_pane_and_the_value() {
+    let r = Rig::new("subs-nan");
+    let fetch = |v: &str| hook_count_read(&r, v);
+    for (v, shown) in [
+        ("x", "x"),
+        (" 2", " 2"),
+        ("2.0", "2.0"),
+        ("-1", "-1"),
+        ("4294967296", "4294967296"),
+        ("x\u{7}", "x"),
+    ] {
+        let want = format!("cannot read @cockpit_subs of %1: \"{shown}\" is not a count");
+        assert_eq!(fetch(v), (0, Some(want)), "{v:?}");
+    }
+    assert_eq!(fetch("7"), (7, None), "a count");
+}
+
+/// #2029: `+2` is a count, 2, and keeps nothing: what counts is what `str::parse::<u32>` reads,
+/// and Rust's `u32` parse takes one leading `+`.
+#[test]
+fn a_hook_count_with_a_plus_sign_reads_as_its_number_and_keeps_nothing() {
+    let r = Rig::new("subs-plus");
+    assert_eq!(hook_count_read(&r, "+2"), (2, None));
 }
