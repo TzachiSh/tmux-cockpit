@@ -578,7 +578,7 @@ if [ -n "$menuk" ]; then
     ckey menu "$menuk" display-menu -T '#[align=centre]#{session_name}' -x C -y C "${rows[@]}"
 fi
 
-# A save from before this server started (#1691 task 4). tm offers one only on a server it starts
+# The save to restore (#1691 task 4). tm offers it only on a server it starts
 # itself, and tm <name>, a plain tmux or an attach to a server started detached never reach that
 # offer. So with the binary sound and no client on a session yet, the hint names the save
 # `layout pinned` answers, and the menu key whose l row is the saves picker (#1691 task 5). It
@@ -617,7 +617,7 @@ fi
 
 # The restore decision (#1691 task 6), which the automatic saves are to wait for: a save made
 # while the server is still empty must not become the newest one. A load makes it at once when
-# `layout pinned` says there is no save from before the start, or when a client is on a session
+# `layout pinned` names no save, or when a client is on a session
 # already, as when the plugin is added to, or reloaded into, a running server. A binary that
 # cannot say (missing, stale, or refused) leaves it to a later load: the
 # saves cannot run with it either, and once it is fixed, a load with no client on a session

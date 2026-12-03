@@ -1120,7 +1120,7 @@ fn pinned_line(w: &dyn World) -> Result<String, String> {
     };
     match read_save(&dir.join(name)) {
         Ok(save) => Ok(list_line(name, ms, trigger, &summary(&save["sessions"]), now)),
-        Err(why) => Err(format!("the save from before this server started, {name}, cannot be read: {why}")),
+        Err(why) => Err(format!("the save to restore, {name}, cannot be read: {why}")),
     }
 }
 
