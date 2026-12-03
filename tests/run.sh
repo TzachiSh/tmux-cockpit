@@ -6983,8 +6983,7 @@ dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.3 binary, on hook ABI 4, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
 # A board at TUI_MIN on another hook ABI fails too, as the load warns on it (#1944). A stand-in
 # at the floor answers hook --abi with HOOK_ABI, then with the next number. Any other verb it
-# lacks, as a board does: unknown screen, exit 2. The reconcile row asks it subs reconcile, and
-# warns with that line and the way out (#1946).
+# lacks, as a board does: unknown screen, exit 2.
 dc_va=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
 dc_abi() {                    # <abi> -> $DC/cockpit-tui at TUI_MIN, answering hook --abi with it
     printf '#!/bin/sh\ncase "$1" in\n    --version) echo "cockpit-tui %s" ;;\n' "${dc_va% *}" \
@@ -7000,9 +6999,6 @@ dc_abi "${dc_va#* }"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on the scripts' hook ABI is an ok row" "1" \
    "$(dcrow "$dcout" "ok cockpit-tui")"
-is "and with no subs reconcile it is a warn reconcile row with its line and make tui (#1946)" \
-   "[ warn ] reconcile      cockpit-tui: unknown screen subs make tui builds it" \
-   "$(printf '%s\n' "$dcout" | grep -F '] reconcile')"
 dc_abi "$((${dc_va#* } + 1))"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -32283,9 +32279,9 @@ ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "--check: a bail with a newer set after it is an ok reconcile row" "ok" "$(tsdoc | tsmark)"
 # #1946: the row reads subs/ through cockpit-tui's `subs reconcile`, which holds the folder to the
 # store's private-folder rule. A subs/ open to others, or a link, is a warn row with the store's
-# line, and no log in it is read. A board without the verb (0.8.3 exits 2) warns with its first
-# line and the way out. Any other exit, or a line whose level the doctor does not know, is a fail
-# row that quotes it. The skip row names the folder the verb read.
+# line, and no log in it is read. The board without the verb, 0.8.3, is below TUI_MIN, so the
+# row skips and runs no verb (#1899). Any other exit, or a line whose level the doctor does not
+# know, is a fail row that quotes it. The skip row names the folder the verb read.
 tsline() { grep -F '] reconcile'; }
 TSSUBS=${TSLOG%/*}
 TSWIDE="$TSSUBS is not a private folder: it has mode 755: chmod 700 it"
@@ -32314,14 +32310,16 @@ tsstub() {                    # <name> <its subs arm>: a cockpit-tui stand-in at
         'esac' > "$TSD/stub/$1"
     chmod +x "$TSD/stub/$1"
 }
-tsstub old 'echo "cockpit-tui: unknown screen subs" >&2; echo usage-of-subs >&2; exit 2'
 tsstub odd 'echo maybe; exit 0'
 tsstub crash 'echo "thread main panicked at src/main.rs:1:1" >&2; exit 101'
+printf '%s\n' '#!/bin/sh' 'case $1 in' "--version) echo 'cockpit-tui 0.8.3' ;;" \
+    '*) echo "cockpit-tui: unknown screen $1" >&2; echo "usage-of-$1" >&2; exit 2 ;;' 'esac' \
+    > "$TSD/stub/old"
+chmod +x "$TSD/stub/old"
 TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/old")
-is "--check: a board without subs reconcile warns with its first line and make tui" "warn 1 0" \
-    "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
-        grep -F 'cockpit-tui: unknown screen subs' | grep -cF 'make tui builds it') $(
-        printf '%s\n' "$TSOUT" | grep -c 'usage-of-subs')"
+is "--check: the board without subs reconcile, 0.8.3, is a skip reconcile row that runs no verb" \
+    "skip 1 0" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF "cockpit-tui older than $TSMIN") $(printf '%s\n' "$TSOUT" | grep -c 'usage-of-subs')"
 TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/odd")
 is "--check: a line whose level the doctor does not know is a fail reconcile row that quotes it" \
     "fail 1" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |

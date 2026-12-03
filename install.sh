@@ -403,9 +403,9 @@ set*\ @catppuccin_window_current_text\ *)
     # (#1946). It reads the hooks' state folder: under Claude Code's env scrub the tmux server's
     # (lib/hook.sh's scrub_state, #1622), taken in a subshell so the rest of the check keeps its
     # own. The check sees only the scrub this shell sets. Exit 1 is the store's refusal or a read
-    # error, with its line; 2, a board without the verb (0.8.3) that make tui replaces. Any other
-    # exit or level is a fail row that quotes the line. A board missing or older than TUI_MIN
-    # runs no verb (tui_gate, #1899). One on another hook ABI still runs it.
+    # error, with its line. Any other exit or level is a fail row that quotes the line. A board
+    # missing or older than TUI_MIN runs no verb (tui_gate, #1899), as 0.8.3, the board without
+    # the verb, is. One on another hook ABI still runs it.
     rfix="the check sees CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, which moves the hooks' dir to"
     rfix="$rfix the tmux server's XDG_STATE_HOME, only when this shell sets it"
     rwarn="their newest Stop's background_tasks did not parse, so stopped agents can read"
@@ -425,7 +425,6 @@ set*\ @catppuccin_window_current_text\ *)
             0:skip) row skip reconcile "$rfound" "read ${rdir:-nothing: no state folder}; $rfix" ;;
             0:*) row fail reconcile "cockpit-tui subs reconcile printed: $rone" "$rbug" ;;
             1:*) row warn reconcile "$rone" ;;
-            2:*) row warn reconcile "$rone" 'make tui builds it' ;;
             *) row fail reconcile "cockpit-tui subs reconcile exited $rrc: $rone" "$rbug" ;;
         esac
     fi
