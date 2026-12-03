@@ -47,7 +47,8 @@ done
 . "$DIR/scripts/lib/label.sh" || exit 1
 # shellcheck source=lib/xdg.sh
 . "$DIR/scripts/lib/xdg.sh" || exit 1
-# The log, by lib/xdg.sh's tui_log (#2004). With none the board refuses below, once it can say so.
+# The log, by lib/xdg.sh's tui_log, which makes its folder (#2004, #2017). With none the board
+# refuses below, once it can say so.
 LOG=''
 ! tui_log || LOG=$REPLY
 BIN=$COCKPIT_TUI_BIN
@@ -61,7 +62,6 @@ if [ ! -x "$BIN" ]; then
 fi
 [ -n "$LOG" ] || { say "cockpit: $NO_STATE_HOME" 2>/dev/null; exit 1; }
 
-mkdir -p "$(dirname "$LOG")" 2>/dev/null
 # A private 0700 directory: the note is shown on the board, so no other user
 # may get to write it first. Taken only when it is a fresh dir of the user's own, as the
 # trap removes it: a refusal ends the board as a failed mktemp does (#947), and says which

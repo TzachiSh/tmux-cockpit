@@ -17,8 +17,9 @@ me=${BASH_SOURCE[0]}; case $me in (*/*) ;; (*) me=./$me ;; esac
 DIR="$(cd -P "$(dirname "$me")/.." && pwd)" || exit 1
 # shellcheck source=lib/xdg.sh
 . "$DIR/scripts/lib/xdg.sh" || exit 1
-# The state folder (#1588), the hidden panels' folder, and the log, by lib/xdg.sh's tui_log
-# (#2004). With no state folder the panel refuses below, once it can say so.
+# The state folder (#1588), the hidden panels' folder, and the log, by lib/xdg.sh's tui_log,
+# which makes its folder (#2004, #2017). With no state folder the panel refuses below, once it
+# can say so.
 STATE='' LOG=''
 ! state_home || STATE=$REPLY
 ! tui_log || LOG=$REPLY
@@ -99,8 +100,6 @@ if [ ! -x "$BIN" ]; then
     exit 0
 fi
 is_pane "$PANE" || { tell "cockpit: the panel needs a pane id, not [$PANE]"; exit 0; }
-
-mkdir -p "$(dirname "$LOG")" 2>/dev/null
 
 # A hidden panel is one file per pane, keyed on the server's pid too: a new
 # server hands out %0 again, and other -L servers share this directory. One the
