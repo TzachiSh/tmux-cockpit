@@ -553,11 +553,15 @@ enum Takes {
     Maybe,
     /// One, and a word after it is left as an ordinary one.
     One,
-    /// Each word up to the next flag ([`is_flag`]). So a `-` alone is one of them, as Claude Code
-    /// may read it, and is refused: it is no absolute path and no tool rule (#1797). Claude Code
-    /// declares each flag of this kind, `--tools` too, as a variadic option, and reads it as
-    /// Commander does (<https://github.com/tj/commander.js#variadic-option>): a `--flag=value`
-    /// takes no other word, and a `--` ends the flags (#1973).
+    /// Each word up to the next flag ([`is_flag`]), as Claude Code 2.1.334 reads it: its parser
+    /// ends the list at a word longer than one character that starts with `-`, `--` too, and a
+    /// `--flag=value` takes no other word. So Claude Code reads a `-` alone as one of them, and
+    /// the board refuses it: it is no absolute path and no tool rule (#1797). Claude Code declares
+    /// each flag of this kind, `--tools` too, as a variadic option with no parse function, so a
+    /// repeated one adds to the values before it (#1973, #1980). A save writes the flag again
+    /// before each value after the first, so a restore, which has no prompt, is not stopped by a
+    /// later value that Claude Code reads as a prompt ([`pass_again`]). This was read in Claude
+    /// Code's code, not tested.
     Many,
 }
 
@@ -634,7 +638,9 @@ fn is_flag(word: &str) -> bool {
 /// What a restore passes again of a Claude pane's flags ([`pass_again`]).
 #[derive(Debug, Default, PartialEq)]
 struct PassAgain<'a> {
-    /// The words to pass, as they were typed.
+    /// The words to pass, as they were typed, but with a flag written again before each value
+    /// after its first, so a restore, which has no prompt, is not stopped by a later value that
+    /// Claude Code reads as a prompt ([`pass_again`], #1980).
     args: Vec<&'a str>,
     /// A note for each thing left out that changed the session.
     left_out: Vec<String>,
@@ -682,9 +688,18 @@ fn flags_to_save(argv: Option<&[String]>) -> Result<PassAgain<'_>, String> {
 
 /// What a restore passes again of `flags`, the words after the program, up to a bare `--`. The
 /// save reads a live argv with it, and the restore its saved `args`. A word is a flag by
-/// [`is_flag`], and [`flag_rule`] says what happens to it. The flags passed again are kept whole
-/// and in order. A `--flag=value` is one word. Each other word that is no flag's value is dropped
-/// with no note, as a live argv can hold a whole prompt.
+/// [`is_flag`], and [`flag_rule`] says what happens to it. The flags passed again are kept in
+/// order, each with all its values. A `--flag=value` is one word. Each other word that is no
+/// flag's value is dropped with no note, as a live argv can hold a whole prompt.
+///
+/// A flag in its own word is written again before each value after its first, in the spelling
+/// typed: `--allowed-tools Edit Bash` is passed as `--allowed-tools Edit --allowed-tools Bash`
+/// (#1980). A save drops the prompt, so a restore has none, and Claude Code 2.1.334 stops a
+/// launch with no prompt when a later value of `--tools`, `--allowedTools` or `--allowed-tools`
+/// reads as a prompt. Each flag that takes many values is a variadic option there, with no parse
+/// function, so a repeated one adds to the values before it, and Claude Code gets the list the
+/// live session had. This was read in Claude Code's code, not tested. A value left out, inline
+/// JSON, gets no flag word.
 ///
 /// A note names each dropped flag that has one, once, and each inline JSON value of
 /// `--mcp-config`. Its files are kept.
@@ -759,8 +774,7 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
         if inline.is_some() {
             pass.args.push(tok);
         } else {
-            pass.args.push(flag);
-            pass.args.extend(kept);
+            pass.args.extend(kept.into_iter().flat_map(|v| [flag, v]));
         }
     }
     if mcp_uses > 1 && mcp_json && pass.paths.iter().any(|p| p.flag == "--mcp-config") {
