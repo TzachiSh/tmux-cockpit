@@ -129,7 +129,9 @@ left; `install.sh --check` fails when it is missing or older than `TUI_MIN`
 binary. Loading the plugin runs one offline `--version` and says when the
 binary is missing or too old. The plugin's scripts name one fix for that,
 `TUI_FIX` in `scripts/lib/tui.sh`: run `make tui` or `scripts/tui-fetch` in
-the plugin's folder (#1739).
+the plugin's folder (#1739). A binary that meets `TUI_MIN` but lacks a screen
+or a flag the plugin uses gets `make tui` alone, since tui-fetch keeps it
+(`stale_fix`, #1987).
 
 `@cockpit_board_window on` parks the board in a window instead of the popup.
 
@@ -193,7 +195,7 @@ In the tiles (`v`):
 | `i` | info for the selected pane; any key comes back to the board |
 | `a` | answer a `▲` agent, ask any other; the footer says which. Phase 1 jumps on a `▲` and notes it on the rest; phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`); the window's other panes stay. On an ended agent it closes the pane left behind |
-| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir` (`resume %N`). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
+| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`, #1746). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
 | `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running (#1984): restart it in the same pane under the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`. A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
@@ -2632,18 +2634,19 @@ note.
   `Extra` gains `offered` and `not_here`; `board::hints_on` lists the extras
   one agent is offered, and `board::hints` is it on a live agent.
 - `scripts/cockpit-board` gains `resume)`: it splits the target's window with the line
-  that `cockpit-tui resume command <id> <folder>` prints for the target's
-  `@cockpit_resume_dir`, the folder its session started in (#1691, #1796,
+  that `cockpit-tui resume command <id> <folder> <pane>` prints for the target's
+  `@cockpit_resume_dir`, the folder its session started in, and the target (#1691, #1796,
   [Resume rules](#resume-rules-1691)). The line enters that folder, then execs
-  `claude --resume '<id>'`. It runs `exec` twice, so a default shell that forks, such as
-  dash, does not stay the pane's process (#895).
+  `claude --resume '<id>'` under the account the session ran under (#1746). It runs `exec`
+  twice, so a default shell that forks, such as dash, does not stay the pane's process (#895).
   The directory goes through `fesc`, as `-c`
   expands formats. `fesc` also escapes a trailing `;`, which tmux would read as the end of
   the command (#1795). Then the new pane is selected and the board ends. It
   refuses with a `✕` note a pane that is gone, an id that is not
   a lowercase UUID, an id the pane no longer holds, a pane with no
   `@cockpit_resume_dir` (`✕ cockpit: not resumed: <label> has no folder its session
-  started in`), or a start folder that is gone or can't be entered (#1796); and a
+  started in`), a start folder that is gone or can't be entered (#1796), or an account
+  that `command` refuses (`✕ cockpit: not resumed: <label>: account unknown`, #1746); and a
   second copy, `✕ cockpit: <first 8 of the id> is already running in <label>`, when
   any pane, the target included, holds the id and runs an agent (its command
   in `@cockpit_agents_glob`, or version-shaped), with or without `@panestate`
@@ -3577,7 +3580,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> | subs reconcile | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
@@ -3751,7 +3754,7 @@ workspace, no crate split.
 | `ask` | an agent's open AskUserQuestion (epic #1500, [docs/ask.md](ask.md)): `ask::model` holds every question, header, option label, description, preview and multiSelect of its input, and `data::transcript::open_ask` reads it from the transcript (#1504); `ask::rules` loads and checks the owner's auto-answer rules file and `cockpit-tui ask-rules accept` accepts it (#1508) |
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
-| `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
+| `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux
@@ -4647,9 +4650,8 @@ on top.
     that word is never read as a flag. After a flag whose value is optional, the next word is
     left as an ordinary one. Every word that is no flag and no flag's value is dropped with no
     note, as it can be a prompt. Dropped values and words are never saved or shown.
-  - `left_out` also has `--mcp-config: inline JSON` for each inline JSON value of that flag.
-    The files beside it are kept. With only inline JSON, that is so for a repeated
-    `--mcp-config` too.
+  - `left_out` also has `--mcp-config: inline JSON` for each inline JSON value of that flag
+    before its first file. The files are kept. Inline JSON after a file fails the pane (below).
 - **Flags that fail their pane.** In these cases the save keeps none of the pane's flags and no
   notes: a restore could not be sure to pass each one as the session had it, or could give
   Claude Code more access. `args_fault` is the reason, and the restore fails the pane with it.
@@ -4662,10 +4664,13 @@ on top.
     as `- fix the login bug`, so the reason has none of its text.
   - `--settings: inline JSON`: it can hold limits, such as permission deny rules. The JSON is
     never saved or shown.
-  - `--mcp-config is used more than once, with inline JSON`, and a file is kept too. This one
-    is checked after all the flags. Claude Code adds up the uses (above), so the file adds no
-    server that the session did not have. The board keeps this reason until #1988 removes it.
-    Any other repeated flag that is passed again is kept whole.
+  - `--mcp-config: inline JSON after a file`: an inline JSON value of `--mcp-config` after one
+    of its files, in the same use or a later one. Claude Code merges the configs in order, and
+    for a server name that two of them have, the later one wins. So the live session may have
+    run a server of the JSON, and a restore with the file alone would run the file's. The board
+    reads neither the JSON nor the file, so it cannot tell. JSON before every file is left out
+    with its note, as a file after it wins in the live session too. This was read in Claude
+    Code 2.1.334, not tested (#1988).
   - `a value of <flag> is no tool name or rule`, for `--tools`, `--allowedTools` and
     `--disallowedTools`, in both spellings. A value is names or rules joined by commas, such as
     `Edit` or `Bash(git log *)`. It has no space outside parentheses, its parentheses
@@ -4688,7 +4693,13 @@ on top.
     or file is there as the save is made. The reason never has the value.
   - `<flag> has no value, or one that starts with -`, for a flag whose value is not optional,
     passed again or dropped. `<flag> has an empty value`, for a path or a model that is passed
-    again. Nobody has verified how Claude Code reads these.
+    again. Claude Code's parser takes the next word as the value of such a flag whatever it is,
+    an empty word too, and stops with an "argument missing" error when there is no next word.
+    This was read in Claude Code 2.1.334, not tested (#1980). The board still refuses these. To
+    the board a word longer than one character that starts with `-` is a flag, so past it the
+    board would read the words differently from Claude Code. A `-` alone is a value to both, and
+    it is no path, tool rule or model that the board can check. An empty value is no path or
+    model that it can check either. And Claude Code does not start with a flag that has no value.
   - `its flags could not be read`, as above.
 - **Prompt text that a save can still hold.** A prompt after the values of any tool flag is
   kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
@@ -4717,6 +4728,13 @@ on top.
     Claude Code reads such a path from a folder
     (<https://code.claude.com/docs/en/permissions.md>), and it may be another folder than the
     one the live session read it from.
+  - Inline JSON of `--mcp-config` that a save leaves out can have replaced a server that a
+    user, project, local or managed config defines. Unless a `managed-mcp.json` takes exclusive
+    control, Claude Code loads the user, project, local and managed servers first and the
+    `--mcp-config` ones last, and for a server name that two of them have, the later one wins.
+    So the live session may have run a server of the JSON, and a restore without the JSON runs
+    the configured server of that name. This was read in Claude Code 2.1.334, not tested
+    (#1994).
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
@@ -5053,8 +5071,8 @@ the board's `L` in the board's own popup.
 ## Resume rules (#1691)
 
 `cockpit-tui resume running <id>`, `cockpit-tui resume live` and
-`cockpit-tui resume command <id> <folder>` are the rules of resuming a Claude Code session
-in a new pane. The board's `o` calls `running` and `command`. `live` is the list that
+`cockpit-tui resume command <id> <folder> <pane>` are the rules of resuming a Claude Code
+session in a new pane. The board's `o` calls `running` and `command`. `live` is the list that
 `scripts/lib/writes.sh`'s `writes_elsewhere` moves onto once a release has it, so a pane's `◆`
 and the `o` key agree on which sessions run (#1719).
 
@@ -5068,7 +5086,8 @@ and the `o` key agree on which sessions run (#1719).
   in the order of its first pane. It refuses as `running` does.
 - **command** (#1796) prints the line that resumes the session in `<folder>`,
   through `resume::in_folder`, as a layout restore's panes run: `exec /bin/sh -c '<guard>' sh
-  '<folder>' '<message>' claude --resume '<id>'`, each value quoted by `msg::sh_quote`.
+  '<folder>' '<message>' env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`,
+  each value quoted by `msg::sh_quote`.
   `/bin/sh` enters the folder first. When it
   can't, claude does not start, the pane closes, and each attached client shows `cockpit: not
   resumed: <folder> is gone or can't be entered` until a key is pressed. That needs `tmux` on
@@ -5076,10 +5095,24 @@ and the `o` key agree on which sessions run (#1719).
   `<folder>` must be absolute: `cd` finds a relative one from where tmux started the shell, and
   dash enters `.` for an empty one. It runs `exec` twice, so a default shell that forks (dash)
   does not stay the pane's process (#895). This line passes no flags; a layout restore's line
-  has the saved ones before `--resume`, quoted the same way. The form with no folder,
-  `resume command <id>`, is gone: it is usage now (#1796).
-- Exit 2 for usage, for an id that is not a session id (`board::is_session_id`), and for a
-  folder that is not absolute.
+  has the saved ones before `--resume`, quoted the same way. The forms with no folder and
+  with no pane, `resume command <id>` and `resume command <id> <folder>`, are usage (#1796,
+  #1746).
+- **The account** (#1746): `command` reads `<pane>`'s `pane_id`, `@cockpit_session`,
+  `@cockpit_cfg_unseen` and `@cockpit_cfg` in one tmux read, so the account is that of the
+  session it checks, and resumes under the dir the hooks recorded, as a layout restore does
+  (`resume::account`, `resume::run_as`): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>'`,
+  or `-u CLAUDE_CONFIG_DIR` for an empty one, Claude Code's default, `~/.claude`. Each `<name>`
+  is one of the variables that log claude in from the environment (#1958). `<claude>` is
+  `COCKPIT_CLAUDE` when set, else `claude`, as `accounts start` and a restore run it. It does
+  not read `@panestate`, which the session's end clears. It refuses, exit 1 with one line on
+  stderr: a pane that no longer holds the id (`the pane no longer holds session <id>`), one
+  whose hooks did not see its dir (`account unknown`), a dir that is not there (`account gone:
+  <dir>`), a claude program `env` cannot run, a pane that is gone (`<pane> is gone`:
+  `display-message` reads a gone pane's fields empty and does not fail), and a tmux that gives
+  no answer (`cannot read <pane>: <tmux's words>`).
+- Exit 2 for usage, for an id that is not a session id (`board::is_session_id`), for a
+  folder that is not absolute, and for a pane that is no pane id (`%N`).
 
 The split starts in the target's `@cockpit_resume_dir`, the folder its session started in
 ([Session identity](states-and-hooks.md#session-identity)).
@@ -5098,10 +5131,13 @@ note of its own for it.
 
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
 it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
-the id> is running, see <log>`. It asks `command <id> <folder>` for the split, and with
-none it splits nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see
-<log>`. `running` needs a cockpit-tui that has `resume`, 0.8.0 or newer, and `command` with
-a folder needs 0.8.2 or newer, which `TUI_MIN` requires.
+the id> is running, see <log>`. It asks `command <id> <folder> <pane>` for the split. When
+that refuses, the note is its line after the pane's label, such as `✕ cockpit: not resumed:
+<label>: account unknown` (#1746). With no line, or usage from an older cockpit-tui, it
+splits nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`.
+`running` needs a cockpit-tui that has `resume`, 0.8.0 or newer, and `command` with a folder
+needs 0.8.2 or newer, which `TUI_MIN` requires. `command` with a pane needs one newer than
+0.8.3.
 The wrapper's own glob test
 and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
 test:

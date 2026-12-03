@@ -874,6 +874,40 @@ fn a_claude_pane_started_with_a_flag_not_listed_fails_alone() {
     the_claude_pane_fails_alone(&mut r, why, "");
 }
 
+/// #1988: Claude panes started with inline JSON and a file for `--mcp-config`, in one use and in
+/// two. Claude Code adds up the uses, and a later config wins for a server name that two have.
+/// JSON before the file is left out with a note, and the file is kept. JSON after the file fails
+/// the pane, as the board reads neither and the live session may have run the JSON's server.
+#[test]
+fn inline_json_of_mcp_config_is_left_out_before_a_file_and_fails_the_pane_after_one() {
+    let Some(r) = Rig::start("mcpjson") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let m = r.dir.join("m.json").display().to_string();
+    std::fs::write(&m, "{}").unwrap();
+    let (kept, note) = (json!(["--mcp-config", m]), json!(["--mcp-config: inline JSON"]));
+    let after = json!("--mcp-config: inline JSON after a file");
+    // the flags, then the args, the reason and the notes the save has
+    let rows: [(&[&str], Value, Value, Value); 4] = [
+        (&["--mcp-config", "{}", m.as_str()], kept.clone(), Value::Null, note.clone()),
+        (&["--mcp-config", "{}", "--mcp-config", m.as_str()], kept, Value::Null, note),
+        (&["--mcp-config", m.as_str(), "{}"], Value::Null, after.clone(), json!([])),
+        (&["--mcp-config", m.as_str(), "--mcp-config", "{}"], Value::Null, after, json!([])),
+    ];
+    for (flags, ..) in &rows {
+        r.pane(&["new-window", "-t", "alpha:"], "claude", "c", flags);
+    }
+    let out = r.layout(&["save"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&r.saves()[0]).unwrap()).unwrap();
+    for (i, (flags, args, fault, notes)) in rows.iter().enumerate() {
+        let run = &v["sessions"][0]["windows"][i + 1]["panes"][0]["run"]["claude"];
+        let saved = (&run["args"], &run["args_fault"], &run["left_out"]);
+        assert_eq!(saved, (args, fault, notes), "{flags:?}: {v}");
+    }
+}
+
 /// #1797: a `-` alone after a value of a flag that takes many words is one more value, as Claude
 /// Code reads it, so a deny rule after it is never lost. Between two values and as the last,
 /// the save keeps none of the pane's flags and has the reason. #1973: `--tools` takes each word

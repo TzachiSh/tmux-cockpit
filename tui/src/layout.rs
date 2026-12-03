@@ -703,17 +703,21 @@ fn flags_to_save(argv: Option<&[String]>) -> Result<PassAgain<'_>, String> {
 /// JSON, gets no flag word.
 ///
 /// A note names each dropped flag that has one, once, and each inline JSON value of
-/// `--mcp-config`. Its files are kept.
+/// `--mcp-config` before its first file. The files are kept.
 ///
 /// `Err` is the first reason why none of the flags can be passed, and no word after it is read: a
-/// flag that is not listed ([`unlisted`]), or a value that is missing, starts with `-` or is
-/// refused ([`refused_value`]). So the value of a flag that is not listed is never read as a listed
-/// one. At the end, a repeated `--mcp-config` with both inline JSON and a file is a reason too
-/// (#1691). Claude Code adds up its uses, as for every flag of this kind, so the file adds no
-/// server the session did not have. The board keeps this reason until #1988 removes it.
+/// flag that is not listed ([`unlisted`]), a value that is missing, starts with `-` or is refused
+/// ([`refused_value`]), or inline JSON of `--mcp-config` after one of its files, in the same use
+/// or a later one. So the value of a flag that is not listed is never read as a listed one.
+///
+/// Claude Code 2.1.334 merges the configs of `--mcp-config` in order, and for a server name that
+/// two of them have, the later one wins. So inline JSON after a file can replace a server of the
+/// file, and a restore with the file alone would run the file's. The board reads neither the JSON
+/// nor the file, so it fails the pane. JSON before every file is left out with its note, as a
+/// file after it wins in the live session too. This was read in Claude Code's code, not tested
+/// (#1988).
 fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
     let mut pass = PassAgain::default();
-    let (mut mcp_uses, mut mcp_json) = (0, false);
     let mut it = flags.iter().map(String::as_str).peekable();
     while let Some(tok) = it.next() {
         if tok == "--" {
@@ -752,11 +756,12 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
                 continue;
             }
         };
-        mcp_uses += usize::from(flag == "--mcp-config");
         let mut kept = Vec::new();
         for (i, v) in values.into_iter().enumerate() {
             if flag == "--mcp-config" && inline_json(v) {
-                mcp_json = true;
+                if pass.paths.iter().any(|p| p.flag == flag) {
+                    return Err(format!("{flag}: inline JSON after a file"));
+                }
                 pass.left_out.push(format!("{flag}: inline JSON"));
                 continue;
             }
@@ -777,9 +782,6 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
         } else {
             pass.args.extend(kept.into_iter().flat_map(|v| [flag, v]));
         }
-    }
-    if mcp_uses > 1 && mcp_json && pass.paths.iter().any(|p| p.flag == "--mcp-config") {
-        return Err("--mcp-config is used more than once, with inline JSON".into());
     }
     Ok(pass)
 }
@@ -1864,12 +1866,21 @@ mod tests {
         let empty = "--fallback-model=a,b|--tools||--allowedTools|Bash|Read";
         row(empty, "--fallback-model=a,b|--tools||--allowedTools|Bash|--allowedTools|Read", &[]);
         const M: &str = "--mcp-config: inline JSON";
-        row("--mcp-config|{}|/m.json| \t{\"x\":1}", "--mcp-config|/m.json", &[M, M]);
+        row("--mcp-config|{}|/m.json", "--mcp-config|/m.json", &[M]);
         row("--mcp-config={}|--add-dir|/a", "--add-dir|/a", &[M]);
         row("--mcp-config={}|--mcp-config={}", "", &[M, M]);
         row("--mcp-config|{}|{}|--add-dir|/a|--mcp-config|{}", "--add-dir|/a", &[M, M, M]);
         // inline JSON gets no flag word, and each file after it gets its own (#1980)
         row("--mcp-config|{}|/m.json|/n.json", "--mcp-config|/m.json|--mcp-config|/n.json", &[M]);
+        // inline JSON before every file, in one use or several, is left out and the files are
+        // kept: Claude Code adds up the uses, and a file after the JSON wins for a server name
+        // that both have (#1988)
+        row("--mcp-config|{}|--mcp-config|/m.json", "--mcp-config|/m.json", &[M]);
+        row(
+            "--mcp-config={}|--mcp-config={}|--mcp-config|{}|/m.json",
+            "--mcp-config|/m.json",
+            &[M, M, M],
+        );
         const B: &str = "bypassPermissions";
         row("--dangerously-skip-permissions", "", &[B]);
         row("--permission-mode|bypassPermissions", "", &[B]);
@@ -1951,12 +1962,16 @@ mod tests {
                 row(&given, &format!("{flag} has an empty value"));
             }
         }
+        // inline JSON after a file, in one use or a later one, can replace a server of the file,
+        // as Claude Code's later config wins for a server name that both have (#1988)
         for given in [
-            "--mcp-config|{}|--mcp-config|/m.json",
+            "--mcp-config|/m.json|{}",
+            "--mcp-config|{}|/m.json| \t{\"x\":1}",
+            "--mcp-config|/m.json|--mcp-config|{}",
             "--mcp-config=/m.json|--mcp-config={}",
-            "--mcp-config={}|--mcp-config={}|--mcp-config|{}|/m.json",
+            "--mcp-config|{}|--mcp-config|/m.json|--add-dir|/a|--mcp-config|{}",
         ] {
-            row(given, "--mcp-config is used more than once, with inline JSON");
+            row(given, "--mcp-config: inline JSON after a file");
         }
     }
 
