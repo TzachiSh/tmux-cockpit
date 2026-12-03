@@ -1465,6 +1465,70 @@ fn accounts_switch_finds_the_subagents_by_the_session_as_the_board_does() {
     switch_refused(&f, &env, SUBS_RUN);
 }
 
+/// #1984: the refusal for a claude whose subagent files the switch cannot all read, before the
+/// reader's words.
+const SUBS_UNREAD: &str = "%5 was not restarted, as the switch cannot tell whether its background subagents still run";
+
+/// #1984: a claude whose session's hook log is there but cannot be read, a folder at `<sid>.log`
+/// in the hooks' private `subs/`, is not restarted, though its one subagent's meta says it
+/// finished: a resume after that meta is in the log alone. The refusal names the file in the
+/// reader's words (#1954).
+#[test]
+fn accounts_switch_leaves_a_claude_whose_hook_log_it_cannot_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("acct-switch-log");
+    let (env, mut row) = switch_rig(&f);
+    row[15] = session_with_subagent(&f.0.join(".claude/projects/-w"), true);
+    put_row(&f, &row);
+    let subs = f.0.join("state/tmux-cockpit/subs");
+    std::fs::create_dir_all(subs.join("s1.log")).unwrap();
+    std::fs::set_permissions(&subs, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let log = cockpit_tui::store::shown(&subs.join("s1.log"));
+    switch_refused(&f, &env, &format!("{SUBS_UNREAD}: cannot read {log}: not a regular file"));
+}
+
+/// #1984: a claude whose session's `subagents/` folder is there but cannot be listed is not
+/// restarted, as no subagent of it can be read. The refusal names the folder.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_subagents_folder_it_cannot_list() {
+    let f = fixture("acct-switch-ls");
+    let (env, mut row) = switch_rig(&f);
+    let pj = f.0.join(".claude/projects/-w");
+    row[15] = session_with_subagent(&pj, true);
+    put_row(&f, &row);
+    let dir = pj.join("s1/subagents");
+    let Some(_shut) = fake::Shut::new(&dir) else {
+        return; // root lists every folder
+    };
+    let why = format!(
+        "{SUBS_UNREAD}: cannot read {}: Permission denied (os error 13)",
+        cockpit_tui::store::shown(&dir)
+    );
+    switch_refused(&f, &env, &why);
+}
+
+/// #1984: a claude whose subagent's meta file is there but cannot be read is not restarted, as
+/// that subagent may run. The refusal names the file.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_subagent_meta_it_cannot_read() {
+    use std::os::unix::fs::PermissionsExt;
+    if cockpit_tui::store::euid() == 0 {
+        return; // root reads a mode 000 file
+    }
+    let f = fixture("acct-switch-meta");
+    let (env, mut row) = switch_rig(&f);
+    let pj = f.0.join(".claude/projects/-w");
+    row[15] = session_with_subagent(&pj, false);
+    put_row(&f, &row);
+    let meta = pj.join("s1/subagents/agent-a1.meta.json");
+    std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let why = format!(
+        "{SUBS_UNREAD}: cannot read {}: Permission denied (os error 13)",
+        cockpit_tui::store::shown(&meta)
+    );
+    switch_refused(&f, &env, &why);
+}
+
 /// #1725: what the switch cannot move is refused with why, and nothing restarts: a pane that is
 /// gone, one that runs no claude, one the board names no account for (`?`), no pool, a pool that
 /// leaves the pane's account out, no other account open, a reading that is no reading, and a folder

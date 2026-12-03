@@ -2303,11 +2303,15 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     let mut shell = pane("%5", "api:0", "server", "done");
     shell.cmd = "bash".into();
     assert!(!(e.offered)(&shell) && !listed(&shell), "a pane whose claude is gone");
-    // the transcript gave this done, not the hooks: `accounts switch` reads no transcript
+    // the transcript gave this done, not the hooks: `accounts switch` does not read the pane's own
+    // session transcript
     let mut guessed = pane("%5", "api:0", "server", "done");
     guessed.state_from_transcript = true;
     assert!(!(e.offered)(&guessed) && !listed(&guessed), "a done the hooks did not set");
-    assert_eq!(e.not_here, "switch is for a claude whose hooks say its turn is over, done or error");
+    assert_eq!(
+        e.not_here,
+        "switch is for a claude whose hooks say its turn is over, done or error, with no background subagent running"
+    );
 }
 
 /// #1984: `m` is not offered on a claude whose background subagents still run, which a restart
