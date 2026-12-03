@@ -86,17 +86,24 @@ pub(super) struct Plan {
     pub windows: Vec<WindowPlan>,
 }
 
-/// The plan of save `save` (a name from `layout list`, or `latest`) against the live server.
-/// A server `exit-empty off` keeps up with no session has no pane and runs nothing, so the plan
-/// is against none (#1893): tmux refuses its live read, `list-panes -a`, with "no current target".
+/// The plan of save `save` (a name from `layout list`, or `latest`) against the live server
+/// ([`plan_on`]).
 pub(super) fn plan(w: &dyn super::World, save: &str) -> Result<Plan, String> {
     let up = w.server_up()?;
     let dir = saves_dir(w, save)?;
     let _held = super::lock(&dir, libc::LOCK_SH)?;
+    plan_on(w, up, &dir, save)
+}
+
+/// The plan, with the folder's lock held by the caller, against what the server has: `up` is
+/// [`super::World::server_up`]'s answer. A server `exit-empty off` keeps up with no session has
+/// no pane and runs nothing, so the plan is against none (#1893): tmux refuses its live read,
+/// `list-panes -a`, with "no current target". `layout plan` and a restore both plan so (#1957).
+fn plan_on(w: &dyn super::World, up: bool, dir: &Path, save: &str) -> Result<Plan, String> {
     if up {
-        plan_under(w, &dir, save)
+        plan_under(w, dir, save)
     } else {
-        plan_under(&super::Serverless(w), &dir, save)
+        plan_under(&super::Serverless(w), dir, save)
     }
 }
 
@@ -401,18 +408,20 @@ fn without(run: &Run) -> String {
     }
 }
 
-/// Restore `save` into the live server: its plan, then its steps one by one, each failure on
-/// its own pane or window. The report, and the exit code: 0 no pane failed, 3 some did, 4
-/// every pane to restore did.
+/// Restore `save` into the live server: its plan ([`plan_on`]), then its steps one by one, each
+/// failure on its own pane or window. On a server with no session every saved pane is one to
+/// make, and its first session comes from new-session (#1957). The steps write to the server
+/// `w` names, whatever the plan read. The report, and the exit code: 0 no pane failed, 3 some
+/// did, 4 every pane to restore did.
 pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32), String> {
     if w.readonly() {
         return Err("COCKPIT_READONLY is set: nothing restored".into());
     }
-    w.server_up()?;
+    let up = w.server_up()?;
     let dir = saves_dir(w, save)?;
     // the whole run: no save is made while the layout is half restored
     let _held = super::lock(&dir, libc::LOCK_EX)?;
-    let mut p = plan_under(w, &dir, save)?;
+    let mut p = plan_on(w, up, &dir, save)?;
     let to_make: BTreeSet<String> = p
         .windows
         .iter()
@@ -1557,6 +1566,26 @@ mod tests {
     fn session_json(name: &str, cwd: &str) -> Value {
         json!({ "name": name, "windows": [
             { "index": 0, "name": "w0", "auto_name": true, "layout": LAY2, "panes": [pane_json(0, Some(cwd), "", Value::Null)] } ] })
+    }
+
+    /// A server `exit-empty off` keeps up with no session has no pane (#1957): a restore plans
+    /// against none, as `layout plan` does (#1893), though tmux refuses the live read there, and
+    /// makes every saved pane. Its first write is new-session's: there is no window to add to.
+    #[test]
+    fn with_no_session_a_restore_makes_every_pane_from_new_session() {
+        let (_t, w, r) = rig("nosession", &[]);
+        put(&w, json!([session_json("s", &format!("{r}/a"))]));
+        // list-panes -a answers "no current target" there
+        *w.up.borrow_mut() = Ok(false);
+        *w.panes.borrow_mut() = None;
+        let (report, code) = restore(&w, "latest").unwrap();
+        let made: Vec<String> = writes(&w).iter().map(|a| a[0].clone()).collect();
+        assert_eq!(made.first().map(String::as_str), Some("new-session"), "{made:?}");
+        assert!(!made.iter().any(|m| m == "new-window"), "{made:?}");
+        assert_eq!(
+            (report.lines().last(), code),
+            (Some("restored 1 of 1 panes, 0 already there or running, 0 failed"), 0)
+        );
     }
 
     /// With `$COCKPIT_ACTION` set, a restore writes `switch $<id>` there, the line `tm` reads
