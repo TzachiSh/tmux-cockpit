@@ -1212,6 +1212,23 @@ fn accounts_start_copies_no_trust_while_a_claude_runs_on_the_account_and_starts_
     assert!(nw.exists(), "the window opens");
 }
 
+/// #2013: so it does while a claude whose @panestate agent-state unset runs on the account: the
+/// pane runs claude and holds a session id, and its hooks recorded the account's dir.
+#[test]
+fn accounts_start_copies_no_trust_while_a_claude_with_no_panestate_runs_on_the_account() {
+    let f = fixture("acct-start-unset");
+    let env = add_rig(&f);
+    let two = f.0.join(".claude-2");
+    let dir = two.display().to_string();
+    let (target, own) = untrusted(&f.0, &two);
+    let mut r = vec![""; cockpit_tui::data::FIELDS_N];
+    (r[0], r[3], r[7], r[22]) = ("%5", "claude", "s1", dir.as_str());
+    std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
+    let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), busy.to_string()));
+    assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
+}
+
 /// #1816: main is never written. `accounts start main` asks the board for no pane and copies no
 /// trust, though `~/.claude` holds a `.claude.json` that lacks a folder main trusts. A start on
 /// another account copies from main and never to it, though that account trusts a folder main
