@@ -259,10 +259,11 @@ start_poller() {              # <scripts dir> [<config dir>]
 # where a hook has seen a config dir (@cockpit_cfg_any) pays a list-panes for the dirs.
 # The same read gives @cockpit_poll_err. A hook's message for a pane whose dir is not known, the
 # control character's or the scrub's, is taken back once no pane is marked @cockpit_cfg_unseen:
-# the pane that caused it has gone, and this sweep runs when a pane or window goes (#1978). That
-# costs a list-panes, only while such a message is set.
+# the pane that caused it has gone, and this sweep runs when a pane or window goes (#1978). The
+# take-back's own if-shell reads every pane's mark, #{S:#{W:#{P:...}}} (tmux(1) FORMATS), so a
+# hook that marks a pane meanwhile keeps its message. One more call, only while one is set.
 ensure_poller() {             # <scripts dir>
-    local info pid every any err rows
+    local info pid every any err
     # COCKPIT_NO_AUTOSTART: start_poller refuses it (#1111); this return also skips the reads.
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
     info='#{@cockpit_poll_pid}|#{@cockpit_bg_poll}|#{@cockpit_cfg_any}|#{@cockpit_poll_err}'
@@ -271,8 +272,7 @@ ensure_poller() {             # <scripts dir>
     any=${info%%|*}; err=${info#*|}
     case "$err" in
         "$CFG_BAD"|"$SCRUB_MSG")
-            rows=$(tmux list-panes -a -F '#{@cockpit_cfg_unseen}' 2>/dev/null) &&
-                case "$rows" in *1*) ;; *) poll_err_back "$err" ;; esac ;;
+            poll_err_back "$err" '#{==:#{S:#{W:#{P:#{@cockpit_cfg_unseen}}}},}' ;;
     esac
     [ "$every" = off ] && return 0
     poll_alive "$pid" || start_poller "$1"

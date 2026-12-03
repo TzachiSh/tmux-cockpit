@@ -630,19 +630,23 @@ it is set, and points here (#1738).
 cause end, and only while the option holds that exact text, so no writer takes back another's
 (#1978):
 
-- A read error goes at the next good read of the poller that said it. A poller that starts with a
-  read error set takes it on as its own, so it does not say it again. One said by a dir poller
-  that then leaves stays until a poller started later reads well. The default poller may
-  fail the same way, with no `jq` or no `claude` on the server's PATH, and a take-back as the dir
-  poller left would lose that message while its cause lasts.
+- A read error goes at the next good read of a poller that holds it: the one that said it, or one
+  that started while it was set and took it on, so as not to say it again. So a dir poller that
+  starts while the default poller's read error is set takes it on, and takes it back at its own
+  good read while the default poller may still fail. The default poller holds that text already,
+  so it says it again only after it reads well or fails another way. One said by a dir poller
+  that then leaves stays until a poller started later reads well. The default poller may fail the
+  same way, with no `jq` or no `claude` on the server's PATH, and a take-back as the dir poller
+  left would lose that message while its cause lasts.
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
   the refused dir may then take the slot. A refused poller keeps the one it wrote.
 - The control character's and the scrub's messages go at the first sweep that finds no pane
   marked `@cockpit_cfg_unseen`. A sweep runs at the plugin's load, and when a window is linked or
-  unlinked, a pane exits or is killed, or a session closes. A hook that takes its own pane's mark
-  back leaves the message to that sweep. The scrub also marks its panes, so the control
-  character's message lasts while a pane the scrub hid is left. The scrub message also goes when
-  a later hook in any pane sees the scrub off or a dir (above).
+  unlinked, a pane exits or is killed, or a session closes. The take-back reads every pane's mark
+  in its own server command, so a hook that marks a pane meanwhile keeps its message. A hook that
+  takes its own pane's mark back leaves the message to that sweep. The scrub also marks its panes,
+  so the control character's message lasts while a pane the scrub hid is open. The scrub message
+  also goes when a later hook in any pane sees the scrub off or a dir (above).
 
 Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`.
 
