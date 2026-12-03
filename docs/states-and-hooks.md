@@ -613,12 +613,12 @@ it is set, and points here (#1738).
 
 **What `@cockpit_poll_err` holds.** One message at a time, from these writers:
 
-- `no jq on PATH`, `no claude on PATH`: a read a marked pane waits on found no `jq` or no
-  `claude` on the tmux server's PATH. The poller also says it once in a message.
-- `claude agents failed`: `claude agents --json --all` failed or ran past 5 s, on a read a marked
-  pane waits on. The poller also says it once in a message.
-- `claude agents gave unreadable json`: its output was not the list the poller reads, or named no
-  state it knows. The poller also says it once in a message.
+- `no jq on PATH`, `no claude on PATH`: a read a pane waits on (the list above) found no `jq` or
+  no `claude` on the tmux server's PATH. The poller also says it once in a message.
+- `claude agents failed`: `claude agents --json --all` failed or ran past 5 s, on a read a pane
+  waits on. The poller also says it once in a message.
+- `claude agents gave unreadable json`: its output was not a list the poller could read. The
+  poller also says it once in a message.
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
   poller (above). A poller refused at its start writes it, and so does a hook that would start one.
 - `a config dir with a control character is not used: ...`: a hook saw such a dir and left its
