@@ -77,9 +77,9 @@ interval() {
     rec=${rec%%$'\t'*}
     case "$rec" in ''|*[!0-9]*) return 0 ;; esac
     # The time without its leading zeros, as `layout last` reads it: as octal, 09 would be an
-    # arithmetic error, which ends the poller's loop. More than 18 digits is never due: `layout
-    # last` refuses a time past 2^64 - 1 and reads the rest as in the future, and bash's
-    # arithmetic wraps past 2^63 - 1 with no error (#1875).
+    # arithmetic error, which ends the poller's loop. Zeros alone leave nothing, which is 0. More
+    # than 18 digits is never due: `layout last` refuses a time past 2^64 - 1 and reads the rest
+    # as in the future, and bash's arithmetic wraps past 2^63 - 1 with no error (#1875).
     rec=${rec#"${rec%%[!0]*}"}
     [ "${#rec}" -le 18 ] || return 0
     [ $((now - ${rec:-0})) -lt "$REPLY" ] || due=1
