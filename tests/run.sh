@@ -31924,6 +31924,38 @@ jq 'del(.. | objects | select((.command // "") | test("/skills/unslop/SKILL")))'
 is "--check: a box without the unslop line names SessionStart in the hooks row (#1740)" \
     "warn $((slall - 1)) cockpit hooks merged, none for: SessionStart re-run install.sh --hooks" \
     "$(slrow hooks)"
+# One walk reads settings.json for the count and for what is lacking, through the shapes Claude
+# Code runs only: hooks an object, an event a list of entries, an entry's hooks a list of objects.
+# Anything else holds no hook (#1740).
+slstop=$(jq '[.hooks.Stop[].hooks[]] | length' "$SLEX")
+printf '{"hooks":"x"}\n' > "$SLSET"
+is "--check: hooks that are no object hold no hook, a warn hooks row of 0 (#1740)" \
+    "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+jq '.hooks.Stop |= (to_entries | map({key: (.key | tostring), value: .value}) | from_entries)' \
+    "$SLH/wired.json" > "$SLSET"
+is "--check: Stop written as an object of its entries holds no hook, and Stop lacks (#1740)" \
+    "warn $((slall - slstop)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
+    "$(slrow hooks)"
+jq '.hooks.Stop[].hooks |= (to_entries | map({key: (.key | tostring), value: .value})
+    | from_entries)' "$SLH/wired.json" > "$SLSET"
+is "--check: Stop entries whose hooks are an object hold no hook, and Stop lacks (#1740)" \
+    "warn $((slall - slstop)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
+    "$(slrow hooks)"
+jq '.hooks.Stop += [{hooks: [5]}]' "$SLH/wired.json" > "$SLSET"
+is "--check: a hook that is no object is skipped, none lacking (#1740)" \
+    "ok $slall cockpit hooks merged" "$(slrow hooks)"
+jq 'del(.. | objects
+    | select((.command // "") | test("/scripts/(review-gate|agent-state done)$")))' \
+    "$SLH/wired.json" > "$SLSET"
+is "--check: a box without done and review-gate names Stop once (#1740)" \
+    "warn $((slall - 2)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
+    "$(slrow hooks)"
+# A command at either root is compared with the root put as a stand-in no command holds.
+jq --arg c "$sldone" '(.hooks.Stop[].hooks[] | select(.command == $c) | .command)
+    |= "@/scripts/agent-state done"' "$SLH/wired.json" > "$SLSET"
+is "--check: a command that spells cockpit's root as @ is not the example's (#1740)" \
+    "warn $((slall - 1)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
+    "$(slrow hooks)"
 # A checkout's own root counts, whatever its path holds: a copy at a path that names neither
 # tmux-cockpit nor agent-state, so only the root can make its hooks cockpit's. Every command of
 # the wired box is written at the copy's root, and the hooks row reads each as the example's.
@@ -31944,15 +31976,25 @@ case $SLC in
 esac
 is "--check: hooks at this checkout's root count, whatever the path holds, none lacking (#1740)" \
     "ok $slall cockpit hooks merged" "$slck"
-# The example is what the hooks row checks against: a checkout without it says so (#1740).
+# The example is what the hooks row checks against: a checkout without it, or with one jq cannot
+# read, says so, and the mod row waits as on a failed read (#1740).
 SLNX=$(cd -P "$(mktmpd)" && pwd)
 cp -R "$DIR/install.sh" "$DIR/cockpit.tmux" "$DIR/scripts" "$DIR/.claude-plugin" "$SLNX/"
 cp "$SLH/wired.json" "$SLH/.claude/settings.json"
-slex=$(env -u TMUX -u TMUX_PANE HOME="$SLH" XDG_BIN_HOME="$SLH/bin" XDG_CONFIG_HOME="$SLH/cfg" \
-    TMUX_TMPDIR="$SLH" "$SLNX/install.sh" --check 2>&1 |
-    sed -n 's/^\[ *\([a-z]*\) *\] *hooks *\(.*\)/\1 \2/p' | sed 's/  */ /g; s/ $//')
-is "--check: no examples/claude-hooks.json in the checkout is a fail hooks row naming it (#1740)" \
-    "fail cannot read $SLNX/examples/claude-hooks.json restore the checkout from git" "$slex"
+slnx() {                      # the copy's hooks and mod rows, as "<mark> <row> <found>;"
+    env -u TMUX -u TMUX_PANE HOME="$SLH" XDG_BIN_HOME="$SLH/bin" XDG_CONFIG_HOME="$SLH/cfg" \
+        TMUX_TMPDIR="$SLH" "$SLNX/install.sh" --check 2>&1 |
+        sed -n 's/^\[ *\([a-z]*\) *\] *\(hooks\|mod\)  *\(.*\)/\1 \2 \3/p' |
+        sed 's/  */ /g; s/ $//' | tr '\n' ';'
+}
+slnxw="fail hooks cannot read $SLNX/examples/claude-hooks.json restore the checkout from git;$(:
+    )skip mod hooks count unreadable;"
+is "--check: no examples/claude-hooks.json fails the hooks row by name, the mod row waits (#1740)" \
+    "$slnxw" "$(slnx)"
+mkdir "$SLNX/examples"; printf 'not json\n' > "$SLNX/examples/claude-hooks.json"
+is "--check: an examples/claude-hooks.json jq cannot read is a fail hooks row naming it (#1740)" \
+    "$slnxw" "$(slnx)"
+unset -f slnx
 cp "$SLH/wired.json" "$SLH/.claude/settings.json"
 slrun --uninstall --hooks >/dev/null
 is "--uninstall --hooks removes every cockpit command and nothing foreign" "0 1 1" \
