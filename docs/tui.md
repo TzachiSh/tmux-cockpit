@@ -2829,8 +2829,9 @@ note.
   `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
   row (#1946).
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
-  stdout and reads its stderr. It returns 0 when the binary exits 0, else 1, and its callers exit
-  0 (#1992). Any exit but 0 or 4 is shown once on the hook's client.
+  stdout and reads its stderr. It returns 0 when the binary exits 0, 4 when it exits 4, a nested
+  claude's hook, and 1 on any other exit, and its callers exit 0 (#1992). Any exit but 0 or 4 is
+  shown once on the hook's client.
   From a binary that meets `TUI_MIN`, exit 1 is the verb's own failure, shown with the first
   line of its stderr (#1986), and exit 3 gets `TUI_ABI_MSG`. The rest get `TUI_STALE_MSG`,
   exit 1 or 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
@@ -2934,11 +2935,13 @@ note.
   exits 4. A walk that cannot read a process on its way exits 1, the reason on stderr. `acct-note`
   is agent-context's, the status line's, and asks nothing.
 - `cockpit-tui hook --abi 5 launch` is that question alone. It reads no stdin, prints nothing and
-  exits 0, 1 or 4. `scripts/agent-state`, before it writes on its own pane, and
-  `scripts/review-gate`, at its top, run it through `hook_run`, and write nothing unless it exits 0.
-  The poller's writes and a call for another pane ask nothing.
-- `hook_run` returns 0 when the binary exits 0 and 1 otherwise, and shows nothing for exit 4. Each
-  caller exits 0 whatever it gets.
+  exits 0, 1 or 4. `scripts/agent-state` runs it through `hook_run` before it writes on its own
+  pane, and writes nothing unless it exits 0. The poller's writes and a call for another pane ask
+  nothing. `scripts/review-gate` runs it at its top. On 4 its Stop runs nothing. On a fault the
+  concession and the `/goal` rewake cap still run, and the drain and the ◆, title and session id
+  wait for a Stop whose launch answers.
+- `hook_run` returns 0 when the binary exits 0, 4 when it exits 4, shown nowhere, and 1 on any
+  other exit, shown once. Each caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for trust at each start (#1816, for #61)

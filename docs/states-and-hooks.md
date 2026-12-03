@@ -469,6 +469,14 @@ installed before it has none. That skill tells the agent when to concede. The
 goal itself stays set either way, since only Claude Code can clear it: your
 next prompt resumes it, `/goal clear` ends it.
 
+Neither needs cockpit-tui. `review-gate` asks cockpit-tui's `launch` first (#1992), and a
+nested `claude -p`'s Stop runs neither. When the board cannot answer (missing, too old or on
+another hook ABI), or its walk cannot read a process, `hook_run` shows that once, and the count
+and the concession still run. Only the drain and the ◆, title and session id wait for a Stop
+whose launch answers. A nested `claude -p` whose walk faults is then taken for the pane's own:
+its Stop counts toward the cap, or resets the count with `stop_hook_active:false`, and reads a
+concession.
+
 ## Agent view and background jobs
 
 A pane that shows a background job, in the agent view or by `claude attach`, fires no
