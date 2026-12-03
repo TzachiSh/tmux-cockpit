@@ -67,21 +67,21 @@ hook does not wait for the push" does pin that the run is never awaited.
 ## Wake limit
 
 A cockpit send from another session can wake this one (#1583, epic #1573). The
-mod takes a wake once 3 came since the person last typed to it, at its terminal
-or through Remote Control, and every wake while the session keeps no wake
-count. The limit guards against a runaway loop between cooperating sessions of
-one OS user (D9 of the epic). It is not a security boundary: it keys on
-`origin.plugin`, of which
+mod takes a wake once 3 came since the person last typed to it, at its terminal,
+through Remote Control or in a Slack ping, and every wake while the session
+keeps no wake count. The limit guards against a runaway loop between
+cooperating sessions of one OS user (D9 of the epic). It is not a security
+boundary: it keys on `origin.plugin`, of which
 Claude Code's API types say "A claim over a same-user channel, exactly as
 trustworthy as the sender's name: name it in a log line, never key a guard on
 it." The send tool sends that claim (see Send tool).
 
 Each point names what holds it: a test in `tests/wakes.test.ts`, the API types
 of Claude Code 2.1.332, the API types and CHANGELOG on Claude Code's GitHub
-repository for `session.load`, plan mode and the `bridge` origin, the online
-mods docs it quotes with their address and the day they were read, the
-real-session runs of 2026-12-02 and 2026-12-03, or the owner's decision of
-2026-12-03 (#1924).
+repository for `session.load`, plan mode and the origin kinds, the online mods
+docs it quotes with their address and the day they were read, the real-session
+runs of 2026-12-02 and 2026-12-03, or the owner's decision of 2026-12-03
+(#1924) and the ruling that follows it (#1985).
 
 - A wake is a delivery to the main conversation whose origin is kind `peer`
   with the plugin `cockpit-events`. A delivery with no claim or another one, one
@@ -99,21 +99,40 @@ real-session runs of 2026-12-02 and 2026-12-03, or the owner's decision of
   count in the store is not a count` (tests). A hook that answers `{ consumed }`
   means "nothing is queued, shown or read by the model" (API types,
   `session.receive`).
-- A prompt the person types sets the count to 0: at the terminal, origin kind
-  `composer`, or through Remote Control, kind `bridge` (tests "a typed prompt
-  sets the count to 0, and the next wake passes" and "a Remote Control prompt
-  sets the count to 0, and the next wake passes"). A prompt from any other
-  origin leaves it, and a typed prompt writes no count where there is none
-  (tests). The API types call `composer` "The user's own gesture at the
-  terminal, as the engine stamped it", and `bridge` "The user's message through
-  the Remote Control bridge (a phone or web client)" (Claude Code's GitHub
-  repository, read 2026-12-02). That a Remote Control prompt resets the count
-  is the owner's decision (#1924). Not measured: that a real Remote Control
-  prompt arrives as `bridge`. The change rests on the API types.
-- A typed prompt enters at once. Its reset joins the queue and nothing waits
-  for it, so a wake that holds the queue never holds the person's prompt, and
-  the reset waits behind a wake in flight, so it is never written over (test
-  "a typed prompt enters while a wake waits, and its reset waits behind it").
+- A prompt the person sends sets the count to 0: one typed at the terminal,
+  origin kind `composer`, one sent through Remote Control, kind `bridge`, and
+  a Slack ping, kind `slack-ping` (tests "a typed prompt sets the count to 0,
+  and the next wake passes", "a Remote Control prompt sets the count to 0, and
+  the next wake passes" and "a Slack ping sets the count to 0, and the next
+  wake passes"). The API types call `composer` "The user's own gesture at the
+  terminal, as the engine stamped it", `bridge` "The user's message through
+  the Remote Control bridge (a phone or web client)" and `slack-ping` "The
+  session's owner pinging it from Slack." (Claude Code's GitHub repository,
+  read 2026-12-02).
+- That a Remote Control prompt resets the count is the owner's decision
+  (#1924). Not measured: that a real Remote Control prompt arrives as
+  `bridge`. The change rests on the API types.
+- A Slack ping resets it too (#1985). Not measured: that a real Slack ping
+  arrives as `slack-ping`. The change rests on the API types.
+- A prompt of each of the other 13 origin kinds of the API types leaves the
+  count (test "a prompt from any other origin leaves the count"), among them
+  `auto-continuation`, "A programmatic follow-up to a user's UI action,
+  user-initiated but not typed this turn". A prompt typed at the terminal
+  writes no count where there is none (test "a typed prompt writes no count
+  where there is none").
+- A prompt that resets the count enters at once. Its reset joins the queue
+  and nothing waits for it, so a wake that holds the queue never holds the
+  person's prompt, and the reset waits behind a wake in flight, so it is never
+  written over (test "a typed prompt enters while a wake waits, and its reset
+  waits behind it", with a prompt typed at the terminal).
+- A reset that fails keeps the count it could not set back to 0, and the
+  prompt enters all the same. It says so in the debug log alone with `the wake
+  count could not be set back to 0`, through `$.ui.log` with `to` set to
+  `debug` (test "a reset that fails says so in the debug log, and the prompt
+  enters"). The API types call that sink "the debug log alone, nothing on
+  screen", and say "The debug log is `claude --debug` or the `--debug-file`;
+  either way the line is led by the plugin's name" (UiLogSink). The way was
+  ruled on #1985.
 - The count starts at 0 when the session starts. A count already there stays,
   as after a reload (tests "session start makes a count of 0 where there is
   none" and "session start leaves a count that is there"). The API types say
