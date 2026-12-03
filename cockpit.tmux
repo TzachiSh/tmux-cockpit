@@ -438,8 +438,8 @@ tmux bind-key -T cockpit y run-shell -b "$Q_TM_POPUP --accounts"
 tv=$(tui_check); tui_rc=$?
 case $tui_rc in
     0) hook_abi_ok || lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
-    1) lhint "tmux-cockpit: cockpit-tui is missing; run $DIR/install.sh" ;;
-    2) lhint "tmux-cockpit: cockpit-tui $tv is older than $TUI_MIN; run $DIR/install.sh" ;;
+    1) lhint "tmux-cockpit: cockpit-tui is missing: in $DIR, $TUI_FIX" ;;
+    2) lhint "tmux-cockpit: cockpit-tui $tv is older than $TUI_MIN: in $DIR, $TUI_FIX" ;;
 esac
 
 # No client has a session (list-clients skips the rest): a server's first start, or a load on a

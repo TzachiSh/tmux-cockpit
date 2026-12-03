@@ -25,6 +25,9 @@ say the name was missing.
   nothing else.
 - `grep`, `sed -n`, `head`, `tail`, `wc`, `cut`, `cat`, `ls`, `cd`, with
   pipes between them. No redirect into a file.
+- `python3 -I <linter> --body`, reading the comment on stdin from a quoted
+  heredoc, with `<linter>` the prose linter's path the caller gives, as
+  "Posting" says.
 - `gh pr comment <N> --body-file -` once, as "Posting" says.
 
 Never run tmux, claude, cargo, make, the test suite or any repo script. A
@@ -140,15 +143,32 @@ author's GitHub account, which cannot approve its own PR. Never edit a
 comment or use `--edit-last`; on a shared account it may be another
 reviewer's.
 
-1. Read `headRefOid` again. If it is no longer `H`, post nothing, and
+1. Lint the comment you will post in step 4, the same text, on stdin:
+
+       python3 -I <linter> --body <<'EOF'
+       <the comment>
+       EOF
+
+   Reword each line it names until it prints `prose ok`. Change only how
+   a line is worded. The verdict, the sha, each finding's severity, mark,
+   path, line and evidence, and the checklist marks stay as they are. A
+   hit inside quoted evidence (code, a command or its output) stays as it
+   is too, while a hit in your own words on the same line is reworded.
+   Once only hits inside quoted evidence are left, add "prose lint: <n>
+   hits in quoted evidence left" under "Could not check" and go on. With no
+   linter path from the caller, write "prose lint: no linter given" there
+   instead. If the linter does not run, write "prose lint: <linter> did
+   not run" there.
+2. Read `headRefOid` again. If it is no longer `H`, post nothing, and
    return the report with a line saying the head moved to the new sha.
-2. Check for an earlier post of this verdict (a retry may follow one that
+3. Check for an earlier post of this verdict (a retry may follow one that
    landed):
 
        gh pr view <N> --json comments --jq '.comments[].body' | grep -F 'cockpit-review pr=<N> sha=<H> by=<name> '
 
    If it prints a line, do not post again; give that comment's URL.
-3. Otherwise post, with a quoted heredoc so nothing in it expands:
+4. Otherwise post the text step 1 linted, with a quoted heredoc so nothing
+   in it expands:
 
        gh pr comment <N> --body-file - <<'EOF'
        <name>, reviewer for #<N>
@@ -158,7 +178,7 @@ reviewer's.
        <!-- cockpit-review pr=<N> sha=<H> by=<name> -->
        EOF
 
-4. Find your comment by its marker and end your reply with its URL:
+5. Find your comment by its marker and end your reply with its URL:
 
        gh pr view <N> --json comments --jq '.comments[] | select(.body | contains("cockpit-review pr=<N> sha=<H> by=<name> ")) | .url'
 

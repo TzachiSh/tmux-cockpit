@@ -6708,6 +6708,9 @@ is "and its found column says no server"    "1" "$(dcpb "$dcout" 'no tmux server
 is "no server means resurrect skips"        "1" "$(dcrow "$dcout" "skip resurrect")"
 is "no server means layout-save skips, by the popup-border row's words" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no tmux server *$')"
+is "no server means poller skips, by the popup-border row's words (#1738)" "1|1" \
+   "$(dcrow "$dcout" "skip poller")|$(printf '%s\n' "$dcout" |
+      grep -cE '\] poller +no tmux server *$')"
 is "the suite's cockpit-tui is an ok row"   "1" "$(dcrow "$dcout" "ok cockpit-tui")"
 dctv=$(tmux -V 2>/dev/null); dctv=${dctv#tmux }
 if ! vnum_ge "$dctv" 3.8; then
@@ -6742,6 +6745,19 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
     "$TMUX_REAL" -S "$DCSP" set -gu @resurrect-dir
     dcout=$(dc "$DCP")
     is "with neither the row is ok" "1" "$(dcrow "$dcout" "ok resurrect")"
+    # Why the agent view cannot poll, in @cockpit_poll_err (#1738): with none the poller row is ok,
+    # and while it is set the row warns with its words and the one place that explains them.
+    is "a server with no poller error: an ok poller row (#1738)" "1" "$(dcrow "$dcout" "ok poller")"
+    "$TMUX_REAL" -S "$DCSP" set -g @cockpit_poll_err 'no claude on PATH'
+    dcout=$(dc "$DCP")
+    is "a poller error warns, with its words in the found column (#1738)" "1|1" \
+       "$(dcrow "$dcout" "warn poller")|$(printf '%s\n' "$dcout" |
+          grep -cE '\] poller +no claude on PATH ')"
+    dcpfix='docs/states-and-hooks.md, "Agent view and background jobs", says what it means'
+    is "and its fix names the docs that explain each one (#1738)" "$dcpfix and what clears it" \
+       "$(printf '%s\n' "$dcout" | sed -n 's/^\[ warn \] poller  *no claude on PATH  *//p')"
+    "$TMUX_REAL" -S "$DCSP" set -gu @cockpit_poll_err
+    dcout=$(dc "$DCP")
     # The last layout save's record (#1691 task 6): none on the server skips, a save is an ok
     # row with `layout last`'s line, and a failed one warns with it. The time is long past, so
     # the age is in days whenever the row runs.
@@ -8185,25 +8201,27 @@ unset oh_b
 # only when a client is attached to be shown it; ' command: ' lines hold the text as typed.
 # The log keeps the text as sent, unexpanded, each # doubled for the draw; the status line
 # draws one # of each ##, and it stays drawn (display-time 0) until it is captured.
+# The fix is lib/tui.sh's one line, in the folder it names (#1739).
+oh_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
 for oh_f in 'a#Sb' 'a#{pane_id}b' 'a#[fg=red]b' 'a##x' 'a#(touch pwned)b'; do
     for oh_arm in missing older; do
         oh_n=$((oh_n + 1)); oh_s="cockpit-oh-$$-$oh_n"; oh_box "$oh_n" "$oh_f"
         oh_p=$(cd -P "$OH/p/$oh_f" && pwd)
         if [ "$oh_arm" = missing ]; then
             oh_server "$oh_s" "$OH/none/cockpit-tui"
-            oh_want="tmux-cockpit: cockpit-tui is missing; run $oh_p/install.sh"
+            oh_want="tmux-cockpit: cockpit-tui is missing: in $oh_p, $oh_fix"
         else
             oh_server "$oh_s" "$OH/old/cockpit-tui"
-            oh_want="tmux-cockpit: cockpit-tui 0.0.1 is older than $oh_min; run $oh_p/install.sh"
+            oh_want="tmux-cockpit: cockpit-tui 0.0.1 is older than $oh_min: in $oh_p, $oh_fix"
         fi
         "$TMUX_REAL" -L "$oh_s" set -g display-time 0
         oh_attach "$oh_s" "cockpit-ohc-$$-$oh_n"; oh_load "$oh_s" "$oh_n"
-        until_out '*install.sh*' sh -c "$(tq "$TMUX_REAL") -L $oh_s show-messages |
+        until_out '*tui-fetch*' sh -c "$(tq "$TMUX_REAL") -L $oh_s show-messages |
             grep -v ' command: '"
         is "a folder named [$oh_f], cockpit-tui $oh_arm: the hint is logged unexpanded" \
            "1" "$("$TMUX_REAL" -L "$oh_s" show-messages 2>/dev/null | grep -v ' command: ' |
                   grep -cF -- " ${oh_want//#/##}")"
-        oh_c="cockpit-ohc-$$-$oh_n"; until_cap "$oh_c" o '*install.sh*'
+        oh_c="cockpit-ohc-$$-$oh_n"; until_cap "$oh_c" o '*tui-fetch*'
         is "a folder named [$oh_f], cockpit-tui $oh_arm: the status line draws it whole" "1" \
            "$("$TMUX_REAL" -L "$oh_c" capture-pane -p -t o | grep -cF -- "$oh_want")"
         "$TMUX_REAL" -L "$oh_c" kill-server >/dev/null 2>&1
@@ -8212,7 +8230,7 @@ for oh_f in 'a#Sb' 'a#{pane_id}b' 'a#[fg=red]b' 'a##x' 'a#(touch pwned)b'; do
 done
 is "and no hint ran a #( ) from the folder's name" "" "$(find "$OH" -name pwned)"
 unset -f oh_box oh_server oh_attach oh_load
-unset OH oh_n oh_s oh_c oh_f oh_p oh_arm oh_want oh_min oh_src
+unset OH oh_n oh_s oh_c oh_f oh_p oh_arm oh_want oh_min oh_src oh_fix
 fi
 
 echo "== cockpit-tui hook --abi is the scripts' HOOK_ABI, and a load names a binary without it (#1620) =="
@@ -8318,7 +8336,9 @@ fh_hook() {                   # <n> -> 1 while the one-shot is armed, 0 once it 
     "$TMUX_REAL" -L "cockpit-fh-$$-$1" show-hooks -g 2>/dev/null |
         grep -c '^client-session-changed\[10\]'
 }
-fh_p=$(fh_box plain); fh_want="tmux-cockpit: cockpit-tui is missing; run $fh_p/install.sh"
+# The fix is lib/tui.sh's one line, in the folder it names (#1739).
+fh_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
+fh_p=$(fh_box plain); fh_want="tmux-cockpit: cockpit-tui is missing: in $fh_p, $fh_fix"
 fh_conf 1 "$fh_p"
 # 1: the first client of a new-session start.
 fh_outer "cockpit-fho-$$-1" "$(fh_in 1) -f $(tq "$FH/conf1") new-session -s t -c $(tq "$FH/wd")"
@@ -8362,7 +8382,7 @@ is "a new-session -d start, then an attach: the client is shown the hint once" "
    "$(fh_cap "cockpit-fho-$$-2" "$fh_want")|$(fh_log 2 "$fh_want")|$(fh_hook 2)"
 # 3: a plugin folder holding # shapes. The hint is drawn as written, and nothing in it runs.
 fh_p=$(fh_box 'h#Sh#{pane_id}h#[fg=red]h##h#(touch pwned)h')
-fh_w3="tmux-cockpit: cockpit-tui is missing; run $fh_p/install.sh"
+fh_w3="tmux-cockpit: cockpit-tui is missing: in $fh_p, $fh_fix"
 fh_conf 3 "$fh_p"
 fh_outer "cockpit-fho-$$-3" "$(fh_in 3) -f $(tq "$FH/conf3") new-session -s t -c $(tq "$FH/wd")"
 until_out '?*' "$TMUX_REAL" -L "cockpit-fh-$$-3" list-clients -F '#{client_name}'
@@ -8393,7 +8413,7 @@ for fh_n in 1 2 3 4; do
     done
 done
 unset -f fh_box fh_conf fh_outer fh_in fh_cap fh_log fh_reloaded fh_hook
-unset FH fh_n fh_s fh_p fh_want fh_w3 fh_r1 fh_r4
+unset FH fh_n fh_s fh_p fh_want fh_w3 fh_r1 fh_r4 fh_fix
 fi
 
 echo "== a save from before a server's start: its first client is told how to restore it (#1691 task 4) =="
@@ -9449,8 +9469,9 @@ for dm_n in 1 2 3 4 5 6; do SOCKS="$SOCKS cockpit-dm-$$-$dm_n cockpit-dmo-$$-$dm
 dm_names=('a##x' 'a#[fg=red]b' 'a#Sb' 'a#(touch pwned)b')
 dm_up() {                     # <n> [new-session command] -> a server, a client on it
     # Wide enough by construction: a message wider than the client is cut. The longest
-    # text here is a sentence and a name past the scratch folder's own path.
-    local s="cockpit-dm-$$-$1" o="cockpit-dmo-$$-$1" w=$(( ${#DM} + 150 ))
+    # text here is the board's note for a missing binary: a sentence, a name past the
+    # scratch folder's own path, and lib/tui.sh's fix (#1739).
+    local s="cockpit-dm-$$-$1" o="cockpit-dmo-$$-$1" w=$(( ${#DM} + 200 ))
     ( cd "$DM/wd" && exec env -u TMUX_COCKPIT_DIR -u TMUX -u TMUX_PANE "$TMUX_REAL" -L "$s" \
         -f /dev/null new-session -d -s t -x "$w" -y 10 -c "$DM/wd" "${2:-exec sleep 300}" \
         ) >/dev/null 2>&1
@@ -9509,7 +9530,8 @@ is "#1908: tmux-rename's refusal draws a name that ends in ; whole" "$dm_f" \
    "${dm_d%"${dm_d##*[! ]}"}"
 dm_down 1
 # 2. dmsg with -t: cockpit-board's "needs cockpit-tui", from a plugin copy in a folder
-# holding the name, cockpit-tui pointed at nothing.
+# holding the name, cockpit-tui pointed at nothing. The note names lib/tui.sh's fix (#1739).
+dm_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
 dm_up 2
 dm_p=$("$TMUX_REAL" -L "cockpit-dm-$$-2" display-message -p -t t: '#{pane_id}')
 for dm_f in "${dm_names[@]}"; do
@@ -9518,7 +9540,7 @@ for dm_f in "${dm_names[@]}"; do
     # Not env VAR=...: a folder holding a = would read as one more assignment.
     COCKPIT_TUI_BIN="$DM/none/cockpit-tui" dm_tmux 2 "$dm_d/scripts/cockpit-board" -p "$dm_p"
     is "cockpit-board's message draws the folder [$dm_f] as written" "1" \
-       "$(dm_drawn 2 "cockpit: board needs cockpit-tui: run $dm_d/install.sh")"
+       "$(dm_drawn 2 "cockpit: board needs cockpit-tui: in $dm_d, $dm_fix")"
 done
 dm_down 2
 # 3. The delivery notice: the agent window named with each shape, stored literally:
@@ -9785,7 +9807,7 @@ is "and names nothing in dmsg, a -p read, a fixed text or an exception in its ow
    "$(for dm_f in ok-version:cockpit.tmux ok-dmsg:scripts/lib/fmt.sh ok-other:scripts/x; do
           (cd "$DM/pl/${dm_f%%:*}" && dm_scan "${dm_f#*:}"); done)"
 unset -f dm_up dm_drawn dm_line dm_down dm_tmux dm_scan dm_note dm_plant dm_vp
-unset DM dm_n dm_f dm_p dm_d dm_k dm_names dm_files dm_s dm_jn dm_v
+unset DM dm_n dm_f dm_p dm_d dm_k dm_names dm_files dm_s dm_jn dm_v dm_fix
 fi
 
 echo "== HOME unset must not kill the path picker =="
@@ -19751,12 +19773,20 @@ loaded_on "$B" "the menu replays no r beside the board's w" &&
         *) ok "the menu replays no r beside the board's w" ;;
     esac
 is "and a plain load fetches nothing" "no" "$([ -e "$BD/fetched" ] && echo yes || echo no)"
-# Required since #199: the load says so, offline, and names the fix.
+# Required since #199: the load says so, offline, and names the fix: lib/tui.sh's one line, in
+# the plugin's folder (#1739).
+pw_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
+# A verb the plugin does not know comes from a board built from another tree, which tui-fetch
+# keeps: the note names make tui in the plugin's folder (#1739).
+pw_unk() {                    # <verb> -> the wrapper's note for a verb it does not know
+    printf 'display-message -t %%3 -l cockpit: the board sent "%s", %s; run make tui in %s;' \
+        "$1" 'which this plugin does not know' "$(cd -P "$BD/p" && pwd)"
+}
 case "$(grep 'display-message -l tmux-cockpit: cockpit-tui' "$BD/argv" 2>/dev/null)" in
-    *"cockpit-tui is missing; run "*/install.sh) \
-            ok "a load with no binary says it is missing and names install.sh" ;;
-    *) bad "a load with no binary says it is missing and names install.sh" \
-            "cockpit-tui is missing; run .../install.sh" \
+    *"cockpit-tui is missing: in "*", $pw_fix") \
+            ok "a load with no binary says it is missing and names the fix in its folder" ;;
+    *) bad "a load with no binary says it is missing and names the fix in its folder" \
+            "cockpit-tui is missing: in ..., $pw_fix" \
          "$(grep display-message "$BD/argv" 2>/dev/null)" ;;
 esac
 "$TMUX_REAL" -L "$B" kill-server >/dev/null 2>&1
@@ -19781,10 +19811,10 @@ bver() {                      # <version> -> the load's cockpit-tui message, if 
 }
 bmsg=$(bver 0.0.1)
 case "$bmsg" in
-    *"cockpit-tui 0.0.1 is older than "*"; run "*/install.sh) \
-            ok "a binary below TUI_MIN is named on load, with install.sh as the fix" ;;
-    *) bad "a binary below TUI_MIN is named on load, with install.sh as the fix" \
-            "cockpit-tui 0.0.1 is older than ...; run .../install.sh" "$bmsg" ;;
+    *"cockpit-tui 0.0.1 is older than "*": in "*", $pw_fix") \
+            ok "a binary below TUI_MIN is named on load, with the fix in its folder" ;;
+    *) bad "a binary below TUI_MIN is named on load, with the fix in its folder" \
+            "cockpit-tui 0.0.1 is older than ...: in ..., $pw_fix" "$bmsg" ;;
 esac
 is "a current binary loads without a word" "" "$(bver 99.0.0)"
 unset -f bver
@@ -19932,9 +19962,9 @@ is "jump %9 goes to that pane and runs nothing else" \
 is "review %1 runs tmux-review on it and nothing else" "tmux-review -p %1;" "$(wact 'review %1')"
 is "panel %1 runs cockpit-panel on it and nothing else" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 case "$(wact 'zzverb %1')" in
-    'display-message -t %3 -l cockpit: the board sent "zzverb", which this plugin does not know; prefix U updates the plugin and cockpit-tui;') \
-            ok "zzverb %1, an unknown verb, runs nothing and says prefix U updates the binary" ;;
-    *) bad "zzverb %1, an unknown verb, runs nothing and says prefix U updates the binary" \
+    "$(pw_unk zzverb)") \
+            ok "zzverb %1, an unknown verb, runs nothing and names make tui in its folder" ;;
+    *) bad "zzverb %1, an unknown verb, runs nothing and names make tui in its folder" \
             "one display-message" "$(wact 'zzverb %1')" ;;
 esac
 case "$(tail -1 "$BD/tui.log" 2>/dev/null)" in
@@ -20005,7 +20035,7 @@ is "a verb written as a command substitution runs nothing"   "" "$(inject '$(tou
 is "a third field on the action line runs nothing"           "" "$(inject 'jump %9 extra')"
 is "a target that is not %<digits> runs nothing"             "" "$(inject 'jump %9x')"
 is "an upper-case verb runs nothing"                         "" "$(inject 'JUMP %9')"
-is "a verb from a newer binary runs nothing, and says so"    "display-message -t %3 -l cockpit: the board sent \"frobnicate\", which this plugin does not know; prefix U updates the plugin and cockpit-tui;" \
+is "a verb from a newer binary runs nothing, and says so" "$(pw_unk frobnicate)" \
     "$(inject 'frobnicate %9')"
 # The log is the assertion, not the argv: an ordinary q and a rejected line both
 # run nothing, and only the log tells a version skew from a normal close.
@@ -20037,9 +20067,19 @@ esac
 PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
     "$BD/p/scripts/cockpit-board" -p %3 </dev/null >/dev/null 2>&1
 brc=$?
+pw_bm="cockpit: board needs cockpit-tui: in $(cd -P "$BD/p" && pwd)"
 is "a missing binary says so once, on the pane the key was pressed in, and exits 0" \
-   "0 display-message -t %3 -l cockpit: board needs cockpit-tui: run $(cd -P "$BD/p" && pwd)/install.sh" \
+   "0 display-message -t %3 -l $pw_bm, $pw_fix" \
    "$brc $(cat "$BD/wargv" 2>/dev/null)"
+# The panel's note for a missing binary names the same fix in its folder (#1739).
+: > "$BD/wargv"
+PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$BD/p/bin/cockpit-tui" \
+    "$DIR/scripts/cockpit-panel" -p %3 </dev/null >/dev/null 2>&1
+prc=$? pw_pm="cockpit: the panel needs cockpit-tui: in $(cd -P "$DIR" && pwd)"
+is "the panel's missing binary names lib/tui.sh's fix in its folder, on the pane" \
+   "0 display-message -t %3 -l $pw_pm, $pw_fix" \
+   "$prc $(cat "$BD/wargv" 2>/dev/null)"
+unset -f pw_unk; unset pw_fix pw_bm pw_pm prc
 
 # --- a plugin directory that is shell syntax -----------------------------------
 # shq() quotes $DIR into the bind, so pressing the key runs the wrapper and not
@@ -29087,12 +29127,15 @@ else
     bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
         "loaded" "none"
 fi
+# The message names lib/tui.sh's one fix (#1739).
+ok_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
 case "$(okrun 0 "$OKT/no-such-tui")" in
     *NEWWIN*) bad "no cockpit-tui: nothing opens" "no new window" "opened" ;;
-    *"cockpit-tui is missing"*) ok "no cockpit-tui: the message names it, nothing opens" ;;
-    *) bad "no cockpit-tui: the message names it, nothing opens" "cockpit-tui is missing" \
-            "$(okrun 0 "$OKT/no-such-tui")" ;;
+    *"cockpit-tui is missing · $ok_fix"*) ok "no cockpit-tui: the message names it and the fix" ;;
+    *) bad "no cockpit-tui: the message names it and the fix" \
+            "cockpit-tui is missing · $ok_fix" "$(okrun 0 "$OKT/no-such-tui")" ;;
 esac
+unset ok_fix
 # alt-c (pick's exit 10) copies the absolute path and opens nothing.
 is "alt-c copies the chosen candidate's path and opens nothing" \
    "rc=0"$'\n'"LOADBUF $OKT/w/b.txt"$'\n'"MSG cockpit: copied ~/w/b.txt" "$(PICK_RC=10 okrun 1)"
@@ -30363,8 +30406,11 @@ esac
 : > "$FB/calls"
 env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/nope/cockpit-tui" TMUX="$FBSOCK,0,0" \
     "$DIR/scripts/tmux-open-path" --folder "$FBP" </dev/null >"$FB/out" 2>&1
-is "--folder without cockpit-tui says so and opens no popup" "1|0" \
-   "$(grep -c 'cockpit-tui is missing' "$FB/calls")|$(fbn display-popup)"
+# The message names lib/tui.sh's one fix (#1739).
+fb_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
+is "--folder without cockpit-tui says so, names the fix and opens no popup" "1|0" \
+   "$(grep -cF "cockpit-tui is missing · $fb_fix" "$FB/calls")|$(fbn display-popup)"
+unset fb_fix
 
 # --browse hands the browser the pane's folder
 fb off "open $FBF\n" 0
