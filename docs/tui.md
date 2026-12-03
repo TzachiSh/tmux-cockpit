@@ -4548,7 +4548,8 @@ on top.
     `@cockpit_resume_dir`, the folder the session started in, which `agent-state session`
     writes with a new id, and `null` when the pane has none: a restore resumes the session
     there, not in the pane's folder, which follows the shell and Claude's own `cd`. `args` is
-    the flags a restore passes again, and `args_fault` is why it cannot pass them. Exactly one
+    the flags a restore passes again, as typed, but with a flag written again before each value
+    after its first ("Passed again" below). `args_fault` is why it cannot pass them. Exactly one
     of the two is set, and the other is `null`. `left_out` has the notes on what `args` leave
     out, and is `[]` with an `args_fault`. All three come from the argv of the job in the
     pane's foreground, read from /proc as for ssh, when that job is Claude Code. Its name in
@@ -4576,17 +4577,23 @@ on top.
   save and again for the restore, and `layout::flag_rule` has each flag in one group. A word
   that starts with `-` and is longer than one character is a flag (`layout::is_flag`). A bare
   `--` ends the flags. A `--flag=value` is one word with one value.
-  - **Passed again**, in `args`, as typed and in order: the flags Claude Code lists under
-    "Flags to pass again when you resume" (<https://code.claude.com/docs/en/sessions.md>).
-    `--mcp-config`, `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`,
-    `--disallowedTools` and `--disallowed-tools` take each word after them up to the next flag.
-    Claude Code reads them the same way. Its code declares each one as a variadic option, which
-    it reads as Commander does (<https://github.com/tj/commander.js#variadic-option>). This was
-    read in Claude Code 2.1.334, not tested (#1973). The CLI reference shows the value of
-    `--tools` as one word, its names joined by commas, and does not say that it takes no more
-    (<https://code.claude.com/docs/en/cli-reference.md>). A `-` alone is one of those words, and
-    it fails the pane (below). `--plugin-dir`, `--settings` and `--fallback-model` take one
-    word.
+  - **Passed again**, in `args`, in order: the flags Claude Code lists under "Flags to pass
+    again when you resume" (<https://code.claude.com/docs/en/sessions.md>). `--mcp-config`,
+    `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`, `--disallowedTools` and
+    `--disallowed-tools` take each word after them up to the next flag. Claude Code reads them
+    the same way. Its parser takes the first word as a value whatever it is. After that it ends
+    the list at a word longer than one character that starts with `-`, `--` too. A
+    `--flag=value` takes no other word. So it reads a `-` alone as one of the values, and that
+    fails the pane (below). The CLI reference shows the value of `--tools` as one word, its
+    names joined by commas, and does not say that it takes no more
+    (<https://code.claude.com/docs/en/cli-reference.md>). `--plugin-dir`, `--settings` and
+    `--fallback-model` take one word. When a flag that takes many words has two or more values
+    after it, `args` has the flag again before each value after the first, spelled as typed. So
+    `--allowed-tools Edit Bash` is saved as `--allowed-tools Edit --allowed-tools Bash`. A
+    restore has no prompt, and Claude Code stops a launch that has none when a later value of
+    `--tools`, `--allowedTools` or `--allowed-tools` reads as a prompt. A repeated flag adds to
+    the values before it, so Claude Code gets the same list. Inline JSON of `--mcp-config` is
+    left out with no flag word. This was read in Claude Code 2.1.334, not tested (#1973, #1980).
   - **Dropped with no note**: `--model`, `--permission-mode`, `--session-id`, `--name` and `-n`,
     each with one value. `--resume`, `-r` and `--from-pr`, whose value is optional. Nobody has
     verified that for `--from-pr`: the CLI reference shows it with a value and does not say
@@ -4626,10 +4633,10 @@ on top.
     as `- fix the login bug`, so the reason has none of its text.
   - `--settings: inline JSON`: it can hold limits, such as permission deny rules. The JSON is
     never saved or shown.
-  - `--mcp-config is used more than once, with inline JSON`, and a file is kept too: the docs
-    do not say which use wins, so that file could add servers that the session did not have.
-    This one is checked after all the flags. Any other repeated flag that is passed again is
-    kept whole.
+  - `--mcp-config is used more than once, with inline JSON`, and a file is kept too. This one
+    is checked after all the flags. Claude Code adds up the uses (above), so the file adds no
+    server that the session did not have. The board keeps this reason until #1988 removes it.
+    Any other repeated flag that is passed again is kept whole.
   - `a value of <flag> is no tool name or rule`, for `--tools`, `--allowedTools` and
     `--disallowedTools`, in both spellings. A value is names or rules joined by commas, such as
     `Edit` or `Bash(git log *)`. It has no space outside parentheses, its parentheses
@@ -4641,8 +4648,8 @@ on top.
     (<https://code.claude.com/docs/en/cli-reference.md>).
   - A `-` alone after a value of a flag that takes many words is one more value. So it fails
     as `a value of <flag> is no tool name or rule`, or as
-    `a later value of <flag>: not an absolute path`. Claude Code may read it and the words
-    after it as values, and these can hold a deny rule. Nobody has verified how it reads them.
+    `a later value of <flag>: not an absolute path`. Claude Code reads it and the words after
+    it as values too (above), and these can hold a deny rule.
   - `<flag> <path>: not an absolute path`, for the first value of `--add-dir`, `--mcp-config`,
     `--plugin-dir` or `--settings`: the docs do not say which folder a relative path starts
     from.
@@ -4839,9 +4846,10 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   - A saved `args_fault` is the reason.
   - `its saved flags are not ones a save keeps`: the save's own parser, `layout::pass_again`,
     must keep the saved `args` just as they are. A save edited by hand can then not add another
-    option, a bypass or a prompt that the parser refuses.
+    option, a bypass or a prompt that the parser refuses. Two values after one flag word fail
+    here too, as a save writes the flag again before the second (#1980).
   - `<flag> <path>: no folder there` for `--add-dir`, `: no file there` for `--mcp-config` and
-    `--settings`, or `: nothing there` for `--plugin-dir`. A later value is checked too. A link
+    `--settings`, or `: nothing there` for `--plugin-dir`. Each use of a flag is checked. A link
     counts as what it leads to, here and in the next check.
   - `--settings <path>: it turns on bypassPermissions`, when `permissions.defaultMode` in that
     file says so. There is no opt-in. Any other mode but `default` and `manual` is `it sets
