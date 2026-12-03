@@ -2,7 +2,7 @@
 # Sourced, never run. The required cockpit-tui (#199): where it is, how old it
 # may be. Builtins only, like vnum.sh: install.sh's fail rows use it.
 
-TUI_MIN=0.8.3
+TUI_MIN=0.8.4
 # shellcheck disable=SC2034  # read by tui-fetch: the release it installs is the floor
 TUI_TAG=cockpit-tui-v$TUI_MIN
 # Absolute or the plugin's own: a bare name is relative to whatever cwd the
@@ -86,7 +86,7 @@ pinned_fields() {
 # failure (Exit::Failed), shown with its reason, the first line of its stderr (#1986), and exit 3,
 # another ABI or verb, gets TUI_ABI_MSG. Any other exit gets TUI_STALE_MSG (#1949), and so do exit
 # 1 and 3 from a binary tui_check fails: one whose --version fails, or one below TUI_MIN (0.6.0 to
-# 0.8.2 on ABI 5), which tui-fetch replaces. No tmux call otherwise.
+# 0.8.3 on ABI 5), which tui-fetch replaces. No tmux call otherwise.
 hook_run() {
     local rc err msg
     err=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
@@ -108,8 +108,7 @@ hook_run() {
 # and tmux-branch's notes for a missing one, tm's refusal, install.sh --check's fail rows and its
 # skip rows for an old one, and cockpit-msg print it. Unpinned, tui-fetch keeps a binary that
 # meets TUI_MIN, so one on another hook ABI gets TUI_ABI_MSG's fix instead (#1951), and a board
-# that sends a verb the plugin does not know gets make tui (cockpit-board), as does --check's
-# reconcile row for one without it.
+# that sends a verb the plugin does not know gets make tui (cockpit-board).
 TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
 
 # A cockpit-tui older than the plugin exits 2 and says "unknown screen <name>"
@@ -127,17 +126,14 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 stale_fix() {
     if tui_check >/dev/null; then REPLY=$TUI_BUILD_MSG; else REPLY=$TUI_STALE_MSG; fi
 }
-# tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line, or the answer of
-# the accounts menu's board (#1724), 0.8.3, to `accounts pick`: its usage, which names no pick. A
-# board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899). The case goes
-# once TUI_MIN names a board that has `accounts pick`.
+# tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line. A board below
+# TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
     while IFS= read -r l || [ -n "$l" ]; do
         case $l in
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
-            "cockpit-tui: accounts: usage: cockpit-tui accounts [menu "*) return 0 ;;
         esac
     done < "$2"
     return 1

@@ -2927,10 +2927,10 @@ note.
   runs it there. tm then runs `accounts start <name> <pane>` or `accounts add <pane>` itself, on
   the pane the key was pressed in, and keeps what that said, or a failure's reason, until a key.
   `prefix y` and the cockpit table's `y` run `tm --popup … --accounts`, and cockpit.tmux sets no
-  option for the menu's stale message any more. `tui_stale` (scripts/lib/tui.sh) reads the answer
-  of 0.8.3, the menu's board, a usage that names `menu`, as a board older than the plugin. tm
-  refuses a board below TUI_MIN before `accounts pick` runs (#1899). With no state folder and no
-  `COCKPIT_LOG`, it says `NO_STATE_HOME` (`scripts/lib/xdg.sh`) and runs no picker (#2017).
+  option for the menu's stale message any more. tm refuses a board below TUI_MIN before
+  `accounts pick` runs (#1899), as 0.8.3, the menu's board, is since TUI_MIN 0.8.4. With no state
+  folder and no `COCKPIT_LOG`, it says `NO_STATE_HOME` (`scripts/lib/xdg.sh`) and runs no picker
+  (#2017).
 - `cockpit-tui accounts` prints what it printed: `data::accounts::Said` reads a reading for both.
 - Goldens: `accounts-100`, `accounts-60` and `accounts-help` are new.
 
@@ -5221,8 +5221,7 @@ that refuses, the note is its line after the pane's label, such as `✕ cockpit:
 <label>: account unknown` (#1746). With no line, or usage from an older cockpit-tui, it
 splits nothing: `✕ cockpit: not resumed: cockpit-tui gave no resume command, see <log>`.
 `running` needs a cockpit-tui that has `resume`, 0.8.0 or newer, and `command` with a folder
-needs 0.8.2 or newer, which `TUI_MIN` requires. `command` with a pane needs one newer than
-0.8.3.
+and a pane needs 0.8.4 or newer. `TUI_MIN` requires both.
 The wrapper's own glob test
 and its call of `lib/cmdname.sh`'s `version_cmd` are gone. Two things differ from that
 test:

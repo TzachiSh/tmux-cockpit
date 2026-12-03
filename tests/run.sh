@@ -4024,10 +4024,10 @@ case "$(cat "$RGSTATE/out")" in
             "$(cat "$RGSTATE/out")" ;;
 esac
 # #1992: review-gate asks cockpit-tui's launch first. A stub board answers it with exit 3, a fault
-# (another hook ABI, as a 0.8.3 board's in the TUI_MIN window), or with exit 4, a nested claude's
-# Stop, and logs each hook call. On a fault the concession and the /goal cap still run, since they
-# need no board, and the drain and flag_pane, which write the ◆, the title and the session id, do
-# not. A nested Stop runs none of them.
+# (another hook ABI), or with exit 4, a nested claude's Stop, and logs each hook call. On a fault
+# the concession and the /goal cap still run, since they need no board, and the drain and
+# flag_pane, which write the ◆, the title and the session id, do not. A nested Stop runs none of
+# them.
 RGB=$(mktmpd)
 RGL="hook --abi $(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI") launch"
 rg_board() {                  # <launch's exit>: the stub answering with it, and a fresh call log
@@ -6977,10 +6977,13 @@ is "a 0.8.1 binary, without msg send --launcher or the layout verbs, is a fail r
 dshim cockpit-tui "cockpit-tui 0.8.2" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a 0.8.2 binary, on hook ABI 3, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+# 0.8.3 answers hook --abi 4, and the scripts call ABI 5 (#1992).
+dshim cockpit-tui "cockpit-tui 0.8.3" "$DC"
+dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
+is "a 0.8.3 binary, on hook ABI 4, is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
 # A board at TUI_MIN on another hook ABI fails too, as the load warns on it (#1944). A stand-in
 # at the floor answers hook --abi with HOOK_ABI, then with the next number. Any other verb it
-# lacks, as a board does: unknown screen, exit 2. The reconcile row asks it subs reconcile, and
-# warns with that line and the way out (#1946).
+# lacks, as a board does: unknown screen, exit 2.
 dc_va=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
 dc_abi() {                    # <abi> -> $DC/cockpit-tui at TUI_MIN, answering hook --abi with it
     printf '#!/bin/sh\ncase "$1" in\n    --version) echo "cockpit-tui %s" ;;\n' "${dc_va% *}" \
@@ -6996,9 +6999,6 @@ dc_abi "${dc_va#* }"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "a cockpit-tui at TUI_MIN on the scripts' hook ABI is an ok row" "1" \
    "$(dcrow "$dcout" "ok cockpit-tui")"
-is "and with no subs reconcile it is a warn reconcile row with its line and make tui (#1946)" \
-   "[ warn ] reconcile      cockpit-tui: unknown screen subs make tui builds it" \
-   "$(printf '%s\n' "$dcout" | grep -F '] reconcile')"
 dc_abi "$((${dc_va#* } + 1))"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "one at TUI_MIN on another hook ABI is a fail row" "1" "$(dcrow "$dcout" "fail cockpit-tui")"
@@ -18041,26 +18041,26 @@ esac
 
 # Deleting the binary after a good install must reinstall it, not report a
 # marker left over from the install that worked.
-tf_release cockpit-tui-v0.8.3 0.8.3
-tfout=$(tf "$TFR" --version cockpit-tui-v0.8.3)
-is "a new version installs over the old one" "cockpit-tui 0.8.3" "$(tf_ver)"
+tf_release cockpit-tui-v0.8.4 0.8.4
+tfout=$(tf "$TFR" --version cockpit-tui-v0.8.4)
+is "a new version installs over the old one" "cockpit-tui 0.8.4" "$(tf_ver)"
 rm -f "$TFB"
-tfout=$(tf "$TFR" --version cockpit-tui-v0.8.3)
-is "and deleting the binary refetches it" "cockpit-tui 0.8.3" "$(tf_ver)"
+tfout=$(tf "$TFR" --version cockpit-tui-v0.8.4)
+is "and deleting the binary refetches it" "cockpit-tui 0.8.4" "$(tf_ver)"
 
 # The source fallback. The floor is READ from tui/Cargo.toml, never pinned
 # twice: Debian 13 ships rustc 1.85 against ratatui's 1.88, so this refusal is
 # the common case and it must not turn into a page of compiler errors.
 mkdir -p "$TF/plugin/tui"
 printf 'rust-version = "1.88"\n' > "$TF/plugin/tui/Cargo.toml"
-tf_release cockpit-tui-v0.8.4 - noasset
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.4); tfrc=$?
+tf_release cockpit-tui-v0.8.5 - noasset
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.5); tfrc=$?
 case "$tfout" in
     *"no binary for this platform"*) ok "a manifest without this platform is a settled answer" ;;
     *) bad "a manifest without this platform is a settled answer" \
             "no binary for this platform" "$tfout" ;;
 esac
-is "and it is remembered, so the next press does not re-ask" "cockpit-tui-v0.8.4" "$(tf_mark)"
+is "and it is remembered, so the next press does not re-ask" "cockpit-tui-v0.8.5" "$(tf_mark)"
 is "a rustc below the floor still exits 0" "0" "$tfrc"
 case "$tfout" in
     *"needs Rust >= 1.88"*"found 1.85.0"*) ok "and names the floor and the rustc it found" ;;
@@ -18071,12 +18071,12 @@ case "$tfout" in
     *CARGO_RAN*) bad "and never reaches the compiler" "no cargo invocation" "$tfout" ;;
     *) ok "and never reaches the compiler" ;;
 esac
-is "and leaves the working binary in place" "cockpit-tui 0.8.3" "$(tf_ver)"
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.4)
+is "and leaves the working binary in place" "cockpit-tui 0.8.4" "$(tf_ver)"
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.5)
 case "$tfout" in
     *"has no release build for"*) ok "the marker skips the download on the next press" ;;
     *) bad "the marker skips the download on the next press" \
-            "cockpit-tui-v0.8.4 has no release build for" "$tfout" ;;
+            "cockpit-tui-v0.8.5 has no release build for" "$tfout" ;;
 esac
 case "$tfout" in
     *"needs Rust >= 1.88"*) \
@@ -18085,8 +18085,8 @@ case "$tfout" in
             "needs Rust >= 1.88" "$tfout" ;;
 esac
 printf 'rust-version = "1.99"\n' > "$TF/plugin/tui/Cargo.toml"
-tf_release cockpit-tui-v0.8.5 - noasset
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.5)
+tf_release cockpit-tui-v0.8.6 - noasset
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.6)
 case "$tfout" in
     *"needs Rust >= 1.99"*) ok "the floor comes from Cargo.toml, not a second pin in the script" ;;
     *) bad "the floor comes from Cargo.toml, not a second pin in the script" \
@@ -18094,10 +18094,10 @@ case "$tfout" in
 esac
 # --required is the install path (#199): a binary that runs is success, and
 # none at all is exit 1 naming both ways out, whether settled or offline.
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.5); tfrc=$?
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.6); tfrc=$?
 is "--required with a working binary left exits 0" "0" "$tfrc"
 mv "$TFB" "$TF/keep"
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.5); tfrc=$?
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.6); tfrc=$?
 is "--required with no binary and no way to build one exits 1" "1" "$tfrc"
 case "$tfout" in
     *"cockpit-tui is required"*"no Rust >= 1.99"*"gh auth login"*rustup*) \
@@ -18154,29 +18154,29 @@ mv "$TF/keep" "$TFB"
 
 # A verified binary that will not execute here is this box's problem, not a
 # broken release: source is the way out, so it must not exit 1 like a refusal.
-tf_release cockpit-tui-v0.8.6 0.8.6 broken
-tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.6); tfrc=$?
+tf_release cockpit-tui-v0.8.7 0.8.7 broken
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.7); tfrc=$?
 is "a verified binary that cannot run here exits 0" "0" "$tfrc"
 case "$tfout" in
     *"does not run here"*"needs Rust >= 1.99"*) ok "and falls through to the source build" ;;
     *) bad "and falls through to the source build" \
             "does not run here ... needs Rust >= 1.99" "$tfout" ;;
 esac
-is "and leaves the working binary in place" "cockpit-tui 0.8.3" "$(tf_ver)"
+is "and leaves the working binary in place" "cockpit-tui 0.8.4" "$(tf_ver)"
 
 # Releases list the Linux x86_64 asset alone (dist-workspace.toml). A Mac keeps its target,
 # so it is told there is none and goes to the source build, as Linux aarch64 does: never the
 # uname `*)` arm, which only prints a hint and builds nothing.
-mkdir -p "$TF/un" "$TF/r el/cockpit-tui-v0.8.7"
+mkdir -p "$TF/un" "$TF/r el/cockpit-tui-v0.8.8"
 printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exec %s "$@" ;; esac\n' \
     /usr/bin/uname > "$TF/un/uname"
 chmod +x "$TF/un/uname"
 printf '%s  cockpit-tui-x86_64-unknown-linux-musl.tar.gz\n' 0000 \
-    > "$TF/r el/cockpit-tui-v0.8.7/sha256.sum"
-tfout=$(PATH="$TF/un:$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.7)
+    > "$TF/r el/cockpit-tui-v0.8.8/sha256.sum"
+tfout=$(PATH="$TF/un:$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.8)
 is "a Mac against a Linux-only release is told its target has no binary" "1" \
     "$(printf '%s\n' "$tfout" | grep -cxF \
-        'tui-fetch: no binary for this platform in cockpit-tui-v0.8.7 (aarch64-apple-darwin)')"
+        'tui-fetch: no binary for this platform in cockpit-tui-v0.8.8 (aarch64-apple-darwin)')"
 case "$tfout" in
     *"needs Rust >= 1.99"*) ok "and goes on to the source build" ;;
     *) bad "and goes on to the source build" "needs Rust >= 1.99" "$tfout" ;;
@@ -18222,14 +18222,14 @@ case "$tfout" in
             "cockpit-tui 0.9.0 already current" "$tfout" ;;
 esac
 is "and exits 0 with it in place" "0 cockpit-tui 0.9.0" "$tfrc $(tf_ver)"
-# Unpinned with no binary, the fetch asks for the floor's release, TUI_MIN's: v0.8.3, the release
-# on hook ABI 4 (#1942). The scripts call ABI 5 since #1992, until a release on it is the floor.
+# Unpinned with no binary, the fetch asks for the floor's release. v0.8.3 answers hook ABI 4,
+# and the scripts call ABI 5 (#1992), so the floor is v0.8.4.
 mv "$TFB" "$TF/keep9"
 tfout=$(PATH="$TF/tmuxnone:$PATH"; tf "$TFGONE")
-tfl="unpinned with no binary, it asks for v0.8.3, the floor"
+tfl="unpinned with no binary, it asks for v0.8.4, the floor"
 case "$tfout" in
-    *"no release cockpit-tui-v0.8.3 ("*) ok "$tfl" ;;
-    *) bad "$tfl" "skip: no release cockpit-tui-v0.8.3 (...)" "$tfout" ;;
+    *"no release cockpit-tui-v0.8.4 ("*) ok "$tfl" ;;
+    *) bad "$tfl" "skip: no release cockpit-tui-v0.8.4 (...)" "$tfout" ;;
 esac
 mv "$TF/keep9" "$TFB"
 # @cockpit_tui_version below TUI_MIN would reinstall a binary the scripts refuse.
@@ -22330,12 +22330,11 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         >/dev/null 2>&1
     unset -f akw akshut akauthn aklog
     unset akw0 akw1 akn aknone akmsg akbare
-    # A board older than the picker: 0.8.3, the accounts menu's board, meets TUI_MIN, and its
-    # `accounts pick` gives the usage that names menu and exits 2. tm says on the status line that
-    # the board is older than the plugin. tm finds the binary as the key is pressed.
+    # A board older than the picker: 0.8.3, the accounts menu's board, is below TUI_MIN, so tm
+    # refuses it before `accounts pick` runs (#1899) and says on the status line that the board is
+    # older than the plugin. tm finds the binary as the key is pressed.
     printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
-        "echo 'cockpit-tui: accounts: usage: cockpit-tui accounts [menu %N <client> | start <name> \
-%N | add %N | added <dir> [<dev>:<ino>]]' >&2" 'exit 2' > "$akd/oldtui"
+        'exit 2' > "$akd/oldtui"
     chmod +x "$akd/oldtui"
     "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_TUI_BIN "$akd/oldtui" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
@@ -27185,25 +27184,23 @@ env -u TMUX PATH="$TP:$PATH" TP_LOG="$TP/log" TP_ANSWER="$(printf '7\0373\037\03
     "$DIR/scripts/tm" --popup /dev/pts/9 '$3' 200 50 'x;y' >/dev/null 2>&1
 is "a pane that is not a pane id opens no popup" "" "$(cat "$TP/log")"
 
-echo "== tm --accounts: it takes no argument, and a board older than the picker is stale (#1724) =="
+echo "== tm --accounts: it takes no argument, and a board older than the picker is refused (#1724) =="
 # tm runs `cockpit-tui accounts pick` as prefix y's popup opens. The accounts menu's board, 0.8.3,
-# meets TUI_MIN, and its `accounts pick` exits 2 with a usage that names no pick, so tm says, with
-# its exit 1, that the board is older than the plugin. tui-fetch keeps a board that meets TUI_MIN,
-# so the line names make tui alone (#1987). A board below TUI_MIN runs no verb: the tm
-# block's rows refuse it, --accounts among them (#1899). A fake tmux answers tm's reads with
-# nothing.
+# is below TUI_MIN, so tm's tui_check refuses it before any verb runs (#1899): tm says, with its
+# exit 1, that the board is older than the plugin, with tui-fetch's fix, since tui-fetch replaces
+# a board below TUI_MIN (#1987), and the stand-in is asked only --version. A fake tmux answers
+# tm's reads with nothing.
 TAS=$(mktmpd)
 printf '#!/bin/sh\nexit 0\n' > "$TAS/tmux"
-printf '%s\n' '#!/bin/sh' '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' \
-    "echo 'cockpit-tui: accounts: usage: cockpit-tui accounts [menu %N <client> | start <name> \
-%N | add %N | added <dir> [<dev>:<ino>]]' >&2" 'exit 2' > "$TAS/oldmenu"
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "${0%/*}/calls"' \
+    '[ "$1" != --version ] || { echo "cockpit-tui 0.8.3"; exit 0; }' 'exit 2' > "$TAS/oldmenu"
 chmod +x "$TAS/tmux" "$TAS/oldmenu"
 tasout=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/oldmenu" TM_PANE=%7 \
     "$DIR/scripts/tm" --accounts </dev/null 2>&1); tasrc=$?
-tas_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
-is "tm --accounts calls the menu's board stale, with make tui alone: its usage names no pick" \
-   "rc=1 ✕ $tas_build" "rc=$tasrc ${tasout##*$'\n'}"
-unset tas_build
+tas_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+is "tm --accounts refuses the accounts menu's board, below TUI_MIN, before any verb (#1899)" \
+   "rc=1 ✕ $tas_stale|" "rc=$tasrc ${tasout##*$'\n'}|$(grep -vx -e --version "$TAS/calls")"
+unset tas_stale
 # An argument is refused before any board runs: the stand-in here would say it is stale.
 tasout=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/oldmenu" TM_PANE=%7 \
     "$DIR/scripts/tm" --accounts x </dev/null 2>&1); tasrc=$?
@@ -31736,7 +31733,7 @@ done
 is "a binary that exits 4, a nested claude's hook: status 4, no stdout, nothing shown (#1992)" \
     "4 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
-# unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.2 do on
+# unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.3 do on
 # ABI 5, keeps the stale fix, since tui-fetch replaces it (#1949).
 hr_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 3\n' \
@@ -32304,9 +32301,9 @@ ts sub-reconcile "$(tsfin '{"id":"a1","type":"subagent"}')" >/dev/null
 is "--check: a bail with a newer set after it is an ok reconcile row" "ok" "$(tsdoc | tsmark)"
 # #1946: the row reads subs/ through cockpit-tui's `subs reconcile`, which holds the folder to the
 # store's private-folder rule. A subs/ open to others, or a link, is a warn row with the store's
-# line, and no log in it is read. A board without the verb (0.8.3 exits 2) warns with its first
-# line and the way out. Any other exit, or a line whose level the doctor does not know, is a fail
-# row that quotes it. The skip row names the folder the verb read.
+# line, and no log in it is read. The board without the verb, 0.8.3, is below TUI_MIN, so the
+# row skips and runs no verb (#1899). Any other exit, or a line whose level the doctor does not
+# know, is a fail row that quotes it. The skip row names the folder the verb read.
 tsline() { grep -F '] reconcile'; }
 TSSUBS=${TSLOG%/*}
 TSWIDE="$TSSUBS is not a private folder: it has mode 755: chmod 700 it"
@@ -32335,14 +32332,16 @@ tsstub() {                    # <name> <its subs arm>: a cockpit-tui stand-in at
         'esac' > "$TSD/stub/$1"
     chmod +x "$TSD/stub/$1"
 }
-tsstub old 'echo "cockpit-tui: unknown screen subs" >&2; echo usage-of-subs >&2; exit 2'
 tsstub odd 'echo maybe; exit 0'
 tsstub crash 'echo "thread main panicked at src/main.rs:1:1" >&2; exit 101'
+printf '%s\n' '#!/bin/sh' 'case $1 in' "--version) echo 'cockpit-tui 0.8.3' ;;" \
+    '*) echo "cockpit-tui: unknown screen $1" >&2; echo "usage-of-$1" >&2; exit 2 ;;' 'esac' \
+    > "$TSD/stub/old"
+chmod +x "$TSD/stub/old"
 TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/old")
-is "--check: a board without subs reconcile warns with its first line and make tui" "warn 1 0" \
-    "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
-        grep -F 'cockpit-tui: unknown screen subs' | grep -cF 'make tui builds it') $(
-        printf '%s\n' "$TSOUT" | grep -c 'usage-of-subs')"
+is "--check: the board without subs reconcile, 0.8.3, is a skip reconcile row that runs no verb" \
+    "skip 1 0" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
+        grep -cF "cockpit-tui older than $TSMIN") $(printf '%s\n' "$TSOUT" | grep -c 'usage-of-subs')"
 TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/odd")
 is "--check: a line whose level the doctor does not know is a fail reconcile row that quotes it" \
     "fail 1" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
