@@ -708,12 +708,9 @@ fn flags_to_save(argv: Option<&[String]>) -> Result<PassAgain<'_>, String> {
 /// `Err` is the first reason why none of the flags can be passed, and no word after it is read: a
 /// flag that is not listed ([`unlisted`]), or a value that is missing, starts with `-` or is
 /// refused ([`refused_value`]). So the value of a flag that is not listed is never read as a listed
-/// one. At the end, a repeated `--mcp-config` with both inline JSON and a file is a reason too
-/// (#1691). Claude Code adds up its uses, as for every flag of this kind, so the file adds no
-/// server the session did not have. The board keeps this reason until #1988 removes it.
+/// one.
 fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
     let mut pass = PassAgain::default();
-    let (mut mcp_uses, mut mcp_json) = (0, false);
     let mut it = flags.iter().map(String::as_str).peekable();
     while let Some(tok) = it.next() {
         if tok == "--" {
@@ -752,11 +749,9 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
                 continue;
             }
         };
-        mcp_uses += usize::from(flag == "--mcp-config");
         let mut kept = Vec::new();
         for (i, v) in values.into_iter().enumerate() {
             if flag == "--mcp-config" && inline_json(v) {
-                mcp_json = true;
                 pass.left_out.push(format!("{flag}: inline JSON"));
                 continue;
             }
@@ -777,9 +772,6 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
         } else {
             pass.args.extend(kept.into_iter().flat_map(|v| [flag, v]));
         }
-    }
-    if mcp_uses > 1 && mcp_json && pass.paths.iter().any(|p| p.flag == "--mcp-config") {
-        return Err("--mcp-config is used more than once, with inline JSON".into());
     }
     Ok(pass)
 }

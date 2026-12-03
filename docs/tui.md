@@ -4619,8 +4619,7 @@ on top.
     left as an ordinary one. Every word that is no flag and no flag's value is dropped with no
     note, as it can be a prompt. Dropped values and words are never saved or shown.
   - `left_out` also has `--mcp-config: inline JSON` for each inline JSON value of that flag.
-    The files beside it are kept. With only inline JSON, that is so for a repeated
-    `--mcp-config` too.
+    The files beside it are kept.
 - **Flags that fail their pane.** In these cases the save keeps none of the pane's flags and no
   notes: a restore could not be sure to pass each one as the session had it, or could give
   Claude Code more access. `args_fault` is the reason, and the restore fails the pane with it.
@@ -4633,10 +4632,6 @@ on top.
     as `- fix the login bug`, so the reason has none of its text.
   - `--settings: inline JSON`: it can hold limits, such as permission deny rules. The JSON is
     never saved or shown.
-  - `--mcp-config is used more than once, with inline JSON`, and a file is kept too. This one
-    is checked after all the flags. Claude Code adds up the uses (above), so the file adds no
-    server that the session did not have. The board keeps this reason until #1988 removes it.
-    Any other repeated flag that is passed again is kept whole.
   - `a value of <flag> is no tool name or rule`, for `--tools`, `--allowedTools` and
     `--disallowedTools`, in both spellings. A value is names or rules joined by commas, such as
     `Edit` or `Bash(git log *)`. It has no space outside parentheses, its parentheses
@@ -4659,7 +4654,11 @@ on top.
     or file is there as the save is made. The reason never has the value.
   - `<flag> has no value, or one that starts with -`, for a flag whose value is not optional,
     passed again or dropped. `<flag> has an empty value`, for a path or a model that is passed
-    again. Nobody has verified how Claude Code reads these.
+    again. Claude Code's parser takes the next word as the value of such a flag whatever it is,
+    an empty word too, and stops with an "argument missing" error when there is no next word.
+    This was read in Claude Code 2.1.334, not tested (#1980). The board still refuses these:
+    such a value is no path, tool rule or model that it can check, and Claude Code does not
+    start with a flag that has no value.
   - `its flags could not be read`, as above.
 - **Prompt text that a save can still hold.** A prompt after the values of any tool flag is
   kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
