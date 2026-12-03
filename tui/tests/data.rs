@@ -3058,6 +3058,42 @@ fn the_tile_names_the_account_its_hooks_saw() {
     assert!(foot.contains(" 2 · opus · 84k "), "{foot}");
 }
 
+/// #2013: agent-state unsets @panestate (field 4) for `off` (SessionStart, SessionEnd,
+/// idle_prompt), `interrupted` and `input-ended` while the claude runs on. A pane that runs claude,
+/// by its name or its version title, and holds a session id (field 7) is named the account its
+/// hooks saw all the same.
+#[test]
+fn a_claude_with_no_panestate_is_named_the_account_its_hooks_saw() {
+    for cmd in ["claude", "2.1.318"] {
+        let foot = acct_foot("acctunset", &["2"], &[(3, cmd), (4, "-"), (22, "$HOME/.claude-2")]);
+        assert!(foot.contains(" 2 · opus · 84k "), "{cmd}: {foot}");
+    }
+}
+
+/// #2013: a claude with @panestate unset and a session id whose hooks recorded no dir, field 22
+/// empty and no unseen mark in field 23, runs on Claude Code's default, `~/.claude`: `main`.
+#[test]
+fn a_claude_with_no_panestate_and_no_recorded_dir_is_named_the_default_account() {
+    let foot = acct_foot("acctunsetmain", &["2"], &[(4, "-")]);
+    assert!(foot.contains(" main · opus · 84k "), "{foot}");
+}
+
+/// #2013: SessionEnd unsets @panestate and leaves @cockpit_session and @cockpit_cfg on the pane. A
+/// pane that holds them and now runs another agent is named nothing: its claude ended.
+#[test]
+fn a_pane_whose_claude_ended_and_that_runs_another_agent_is_named_nothing() {
+    let foot = acct_foot("acctended", &["2"], &[(3, "codex"), (4, "-"), (22, "$HOME/.claude-2")]);
+    assert!(unnamed(&foot), "{foot}");
+}
+
+/// #2013: a claude with @panestate unset whose hooks marked its dir unseen (field 23) is named `?`,
+/// as a marked one is: its dir is not known to be the default.
+#[test]
+fn a_claude_with_no_panestate_and_an_unseen_dir_is_named_unseen() {
+    let foot = acct_foot("acctunsetq", &["2"], &[(4, "-"), (23, "1")]);
+    assert!(foot.contains(" ? · opus · 84k ") && !foot.contains("main"), "{foot}");
+}
+
 /// #1601: a pane whose hooks recorded no dir runs on Claude Code's default, `~/.claude`, `main`.
 #[test]
 fn a_pane_with_no_recorded_dir_is_named_the_default_account() {
@@ -3095,14 +3131,14 @@ fn no_account_is_named_with_one_account() {
 }
 
 /// #1601: a pane the hooks never marked, an agent by its command alone, has no record of its
-/// dir: no name, not the default account's.
+/// dir: no name, not the default account's. No hook saved a session id on it either (#2013), so a
+/// claude with @panestate unset and an empty @cockpit_cfg is not taken for one on the default.
 #[test]
 fn a_pane_the_hooks_never_marked_is_named_nothing() {
     let r = Rig::new("acctnohook");
     r.accounts(&["2"]);
-    r.transcript("s1", &opus_84k());
-    let foot = foot_of(&r, row("%1", "claude", "-", "s1", "100"), 60);
-    assert!(unnamed(&foot), "{foot}");
+    r.rows(&[row("%1", "claude", "-", "-", "100")]);
+    assert_eq!(get(&list_panes().unwrap(), "%1").account, None);
 }
 
 /// #1814: the board reads the folders at each refresh, so a folder logged in while it runs names
