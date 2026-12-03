@@ -4024,10 +4024,10 @@ case "$(cat "$RGSTATE/out")" in
             "$(cat "$RGSTATE/out")" ;;
 esac
 # #1992: review-gate asks cockpit-tui's launch first. A stub board answers it with exit 3, a fault
-# (another hook ABI, as a 0.8.3 board's in the TUI_MIN window), or with exit 4, a nested claude's
-# Stop, and logs each hook call. On a fault the concession and the /goal cap still run, since they
-# need no board, and the drain and flag_pane, which write the ◆, the title and the session id, do
-# not. A nested Stop runs none of them.
+# (another hook ABI), or with exit 4, a nested claude's Stop, and logs each hook call. On a fault
+# the concession and the /goal cap still run, since they need no board, and the drain and
+# flag_pane, which write the ◆, the title and the session id, do not. A nested Stop runs none of
+# them.
 RGB=$(mktmpd)
 RGL="hook --abi $(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI") launch"
 rg_board() {                  # <launch's exit>: the stub answering with it, and a fresh call log
