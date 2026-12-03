@@ -4656,9 +4656,10 @@ on top.
     passed again or dropped. `<flag> has an empty value`, for a path or a model that is passed
     again. Claude Code's parser takes the next word as the value of such a flag whatever it is,
     an empty word too, and stops with an "argument missing" error when there is no next word.
-    This was read in Claude Code 2.1.334, not tested (#1980). The board still refuses these:
-    such a value is no path, tool rule or model that it can check, and Claude Code does not
-    start with a flag that has no value.
+    This was read in Claude Code 2.1.334, not tested (#1980). The board still refuses these. It
+    reads a word that starts with `-` as a flag, not as a value, so past that word it would read
+    the words differently from Claude Code. An empty value is no path or model that it can
+    check. And Claude Code does not start with a flag that has no value.
   - `its flags could not be read`, as above.
 - **Prompt text that a save can still hold.** A prompt after the values of any tool flag is
   kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
