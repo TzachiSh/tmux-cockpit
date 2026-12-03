@@ -61,7 +61,7 @@ picker needs `cockpit-tui`: without one that runs, or with one older than `TUI_M
 `tm --save`, `tm --saves`, `tm -r --dry-run <save>` and `tm -r <save>` run `cockpit-tui layout
 save`, `list`, `plan` and `restore` (see [Layout saves](tui.md#layout-saves-1691) in tui.md). A
 save is a name from `tm --saves`, or `latest`. A `cockpit-tui` older than `TUI_MIN`
-(`scripts/lib/tui.sh`) runs none of them: `tm` checks the board once, before its first verb,
+(`scripts/lib/tui.sh`) runs none of them: `tm` checks the board before its first verb,
 and refuses with the line that names `make tui` and `scripts/tui-fetch` (#1899).
 
 **Bare `tm -r`** opens the saves picker, `cockpit-tui layouts` (see [The saves
@@ -185,5 +185,6 @@ can't see" in [The plan of a restore](tui.md#the-plan-of-a-restore) in tui.md).
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
 screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"
-and names `make tui` and `scripts/tui-fetch`; `prefix U` fixes it only with
-`@cockpit_tui_fetch on`. Exit 2 without that line keeps the plain "exited 2".
+and names `make tui` alone: `tm` refuses a board below `TUI_MIN` before any
+verb, and tui-fetch keeps one that meets it (#1987). Exit 2 without that line
+keeps the plain "exited 2".

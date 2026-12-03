@@ -129,7 +129,9 @@ left; `install.sh --check` fails when it is missing or older than `TUI_MIN`
 binary. Loading the plugin runs one offline `--version` and says when the
 binary is missing or too old. The plugin's scripts name one fix for that,
 `TUI_FIX` in `scripts/lib/tui.sh`: run `make tui` or `scripts/tui-fetch` in
-the plugin's folder (#1739).
+the plugin's folder (#1739). A binary that meets `TUI_MIN` but lacks a screen
+or a flag the plugin uses gets `make tui` alone, since tui-fetch keeps it
+(`stale_fix`, #1987).
 
 `@cockpit_board_window on` parks the board in a window instead of the popup.
 
