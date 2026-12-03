@@ -1,9 +1,9 @@
 //! `cockpit-tui accounts pick`: the accounts picker, in the popup scripts/tm opens on prefix y. A
-//! row per account: its name, then what is left of its 5-hour and its weekly window, each as a
-//! bar, the share left and the time to the window's reset, from the account's kept reading
-//! (data/accounts.rs). The screen is pick.rs's with no filter, since its keys are commands. Like
-//! the saves picker it writes one action line and the caller (`scripts/tm`) acts on it:
-//! `start <name>` or `add`.
+//! row per account: its name, its login's email, then what is left of its 5-hour and its weekly
+//! window, each as a bar, the share left and the time to the window's reset, from the account's
+//! kept reading (data/accounts.rs). The screen is pick.rs's with no filter, since its keys are
+//! commands. Like the saves picker it writes one action line and the caller (`scripts/tm`) acts
+//! on it: `start <name>` or `add`.
 use crate::board::AGED;
 use crate::data::accounts::{Said, said};
 use crate::data::{Lines, Window, fmt_dur};
@@ -17,10 +17,12 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
-/// One account as the picker gets it: its name, and its kept reading as
+/// One account as the picker gets it: its name, the email of its login
+/// ([`email`](crate::data::accounts::email)), and its kept reading as
 /// [`reading`](crate::data::accounts::reading) reads it.
 pub struct Account {
     pub name: String,
+    pub email: Option<String>,
     pub reading: Result<Option<String>, String>,
 }
 
@@ -38,6 +40,10 @@ pub enum Step {
 /// The widest a name is drawn: a longer one is cut with an ellipsis.
 pub const NAME_MAX: usize = 12;
 
+/// The narrowest the email column is drawn, cut in the middle: narrower, the email moves to the
+/// header.
+pub const EMAIL_MIN: usize = 20;
+
 /// The selection mark and the blank after it, before the name.
 const LEAD: usize = 2;
 
@@ -47,10 +53,11 @@ const GAP: &str = "  ";
 /// After the weekly window, when the row has room: it runs ahead of its pace (#1602).
 const AHEAD: &str = " ahead";
 
-/// What a row has room for: the cells of each bar, none for no bar, and whether each window shows
-/// the time to its reset.
+/// What a row has room for: the email's cells, none when the email is in the header, the cells of
+/// each bar, none for no bar, and whether each window shows the time to its reset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Fit {
+    pub email: usize,
     pub bar: usize,
     pub resets: bool,
 }
@@ -63,9 +70,14 @@ impl Fit {
         3 + bar + 4 + if self.resets { 6 } else { 0 }
     }
 
+    /// The cells before the windows: the mark, the name `name_w` wide, and the email's column.
+    fn lead(self, name_w: usize) -> usize {
+        LEAD + name_w + GAP.len() + if self.email > 0 { self.email + GAP.len() } else { 0 }
+    }
+
     /// The cells a row with names `name_w` wide has.
     fn cells(self, name_w: usize) -> usize {
-        LEAD + name_w + 2 * (GAP.len() + self.window())
+        self.lead(name_w) + 2 * self.window() + GAP.len()
     }
 
     /// The cells such a row needs: one more while the windows show their reset, as the header's
@@ -75,16 +87,27 @@ impl Fit {
     }
 }
 
-/// The widest layout whose row fits `w` cells, with names `name_w` wide: bars of 10 cells, then
-/// of 5, then no bar, then no reset. The last is the floor, whatever `w` is.
-pub fn fit(w: usize, name_w: usize) -> Fit {
-    const STEPS: [Fit; 4] = [
-        Fit { bar: 10, resets: true },
-        Fit { bar: 5, resets: true },
-        Fit { bar: 0, resets: true },
-        Fit { bar: 0, resets: false },
-    ];
-    STEPS.into_iter().find(|f| f.need(name_w) <= w).unwrap_or(STEPS[3])
+/// The widest layout whose row fits `w` cells, with names `name_w` wide and the longest email
+/// `email_w`: the email's column, cut in the middle to fit but [`EMAIL_MIN`] wide at least, with
+/// bars of 10 cells, then of 5. Then, the email in the header, bars of 10, of 5, none, and no
+/// reset, the floor, whatever `w` is.
+pub fn fit(w: usize, name_w: usize, email_w: usize) -> Fit {
+    const BARS: [(usize, bool); 4] = [(10, true), (5, true), (0, true), (0, false)];
+    let column = BARS[..2].iter().filter(|_| email_w > 0).find_map(|&(bar, resets)| {
+        let f = Fit { email: 0, bar, resets };
+        let email = email_w.min(w.saturating_sub(f.need(name_w) + GAP.len()));
+        (email >= email_w.min(EMAIL_MIN)).then_some(Fit { email, ..f })
+    });
+    column.unwrap_or_else(|| {
+        BARS.into_iter()
+            .map(|(bar, resets)| Fit { email: 0, bar, resets })
+            .find(|f| f.need(name_w) <= w)
+            .unwrap_or(Fit {
+                email: 0,
+                bar: 0,
+                resets: false,
+            })
+    })
 }
 
 /// `left`, the share left in percent, as `w` cells: how many are whole, and whether a half cell
@@ -117,6 +140,14 @@ pub struct View {
 impl View {
     /// `accounts` in their order, each reading read at `now` and held against `lines`.
     pub fn new(accounts: Vec<Account>, now: u64, lines: Lines, g: Glyphs) -> Self {
+        // the email is the file's text: no character that breaks a line or reorders it
+        let accounts: Vec<Account> = accounts
+            .into_iter()
+            .map(|a| Account {
+                email: a.email.map(|e| pick::clean(&e)).filter(|e| !e.is_empty()),
+                ..a
+            })
+            .collect();
         let rows = accounts
             .iter()
             .map(|a| pick::Row {
@@ -147,6 +178,15 @@ impl View {
 
     fn name_w(&self) -> usize {
         self.accounts.iter().map(|a| a.name.width()).max().unwrap_or(0).min(NAME_MAX)
+    }
+
+    fn email_w(&self) -> usize {
+        self.accounts
+            .iter()
+            .filter_map(|a| a.email.as_deref())
+            .map(|e| e.width())
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn selected(&self) -> Option<&Account> {
@@ -198,11 +238,29 @@ impl View {
         }
     }
 
-    /// The line under the prompt: each column's name over the columns a row of `w` cells has.
-    /// pick.rs draws it one cell in, where a row has the blank after its mark.
+    /// The line under the prompt: each column's name over the columns a row of `w` cells has. When
+    /// the email has no column, the selected account's name and email. pick.rs draws it one cell
+    /// in, where a row has the blank after its mark.
     pub fn header(&self, w: usize) -> String {
-        let nw = self.name_w();
-        let f = fit(w, nw);
+        let (nw, ew) = (self.name_w(), self.email_w());
+        let f = fit(w, nw, ew);
+        if f.email == 0
+            && ew > 0
+            && let Some(a) = self.selected()
+        {
+            let name = self.g.trunc(&a.name, NAME_MAX);
+            let room = w.saturating_sub(name.width() + 3);
+            let email = a
+                .email
+                .as_deref()
+                .map_or_else(|| "no email".into(), |e| self.g.trunc_middle(e, room));
+            return format!("{name} {} {email}", self.g.dot);
+        }
+        let email = if f.email > 0 {
+            format!("{:<w$}{gap}", "email", w = f.email, gap = GAP)
+        } else {
+            String::new()
+        };
         let title = |t: &str| {
             if f.resets {
                 format!("{t:<w$}resets", w = f.window() - 5)
@@ -211,7 +269,7 @@ impl View {
             }
         };
         let lead = " ".repeat(LEAD - 1 + nw);
-        format!("{lead}{gap}{}{gap}{}", title("5h left"), title("7d left"), gap = GAP)
+        format!("{lead}{gap}{email}{}{gap}{}", title("5h left"), title("7d left"), gap = GAP)
             .trim_end()
             .to_string()
     }
@@ -222,7 +280,7 @@ impl View {
             return Line::default();
         };
         let nw = self.name_w();
-        let f = fit(w, nw);
+        let f = fit(w, nw, self.email_w());
         let value = Style::new().fg(th.value);
         let mut spans = vec![
             if sel {
@@ -237,6 +295,14 @@ impl View {
             ),
             Span::raw(GAP),
         ];
+        if f.email > 0 {
+            let (email, c) = match a.email.as_deref() {
+                Some(e) => (self.g.trunc_middle(e, f.email), th.value),
+                None => (self.g.dash.to_string(), th.meta),
+            };
+            spans.push(Span::styled(padded(email, f.email), Style::new().fg(c)));
+            spans.push(Span::raw(GAP));
+        }
         match said(a.reading.clone(), self.now, self.lines) {
             Said::Open(Some(open), closed) => {
                 let (closed, dim) = (closed.is_some(), open.age >= AGED);
@@ -254,7 +320,7 @@ impl View {
                     th.meta
                 };
                 let words = pick::clean(&s.words().unwrap_or_default());
-                let room = w.saturating_sub(LEAD + nw + GAP.len());
+                let room = w.saturating_sub(f.lead(nw));
                 spans.push(Span::styled(self.g.trunc(&words, room), Style::new().fg(c)));
             }
         }

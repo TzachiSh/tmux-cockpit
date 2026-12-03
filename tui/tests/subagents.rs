@@ -2,7 +2,7 @@
 //! figure off `agent-<id>.jsonl`. Its own test binary: the reader keeps a thread-local
 //! cache and a read counter, and each test runs on a thread of its own.
 use cockpit_tui::data::subagents::{
-    END_UNKNOWN_AFTER, Reconcile, Sub, SubKind, SubState, read_in, reads, reconcile, reconcile_line, state_dir,
+    END_UNKNOWN_AFTER, Reconcile, Sub, SubKind, SubState, read_in, reads, reconcile, reconcile_line, state_dir, take_unread,
 };
 use std::fs::{FileTimes, OpenOptions};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -1545,4 +1545,74 @@ fn reconcile_gives_the_error_for_a_folder_live() {
     std::fs::remove_dir(&live).unwrap();
     std::fs::write(&live, "6\ta1\n").unwrap();
     assert_eq!(reconcile(&subs).map(|r| r.bailed), Ok(0), "a regular file");
+}
+
+/// #1954: a log or `.live` the board cannot read is no hook data, and the first such file of a
+/// read is kept for the footer in the reader's words, once: taken, it is gone. The error is not
+/// cached, so each read tries the file again, and once it reads, it is read. A missing `.live` is
+/// nothing. Of two it cannot read, the first it read, the log, is the one kept.
+#[test]
+fn a_hook_file_the_board_cannot_read_is_its_first_unread_file() {
+    if cockpit_tui::store::euid() == 0 {
+        return; // root reads a mode 000 file
+    }
+    let (f, subs) = private_subs("unread");
+    let dir = f.join("s1").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (log, live) = (subs.join("s1.log"), subs.join("s1.live"));
+    let mode = |p: &Path, m: u32| std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap();
+    let named = |p: &Path| {
+        let says = format!("cannot read {}: ", cockpit_tui::store::shown(p));
+        take_unread().is_some_and(|e| e.starts_with(&says))
+    };
+    std::fs::write(&log, "5\tbail\tnested\n").unwrap();
+    mode(&log, 0o000);
+    read_in(&dir, T0, &subs);
+    assert!(named(&log), "the log");
+    assert_eq!(take_unread(), None, "taken");
+    read_in(&dir, T0, &subs);
+    assert!(named(&log), "tried again");
+    mode(&log, 0o600);
+    let before = reads();
+    read_in(&dir, T0, &subs);
+    assert_eq!((take_unread(), reads() - before), (None, 1), "read once it reads");
+    std::fs::write(&live, "6\ta1\n").unwrap();
+    mode(&live, 0o000);
+    read_in(&dir, T0, &subs);
+    assert!(named(&live), "the .live");
+    std::fs::write(&log, "5\tbail\tnested\n7\tbail\tbound\n").unwrap();
+    mode(&log, 0o000);
+    read_in(&dir, T0, &subs);
+    assert!(named(&log), "the first of two");
+    mode(&log, 0o600);
+    mode(&live, 0o600);
+}
+
+/// #1954: a FIFO or a folder named for a `.live` is a file the board cannot read too, in the
+/// doctor's words. The board does not open it: the FIFO's read runs on a thread under a timeout,
+/// so a hang fails the row.
+#[test]
+fn a_fifo_or_a_folder_named_for_a_live_is_an_unread_file_too() {
+    let (f, subs) = private_subs("unread-kind");
+    let dir = f.join("s1").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    let live = subs.join("s1.live");
+    let want = Some(format!("cannot read {}: not a regular file", cockpit_tui::store::shown(&live)));
+    assert!(
+        std::process::Command::new("mkfifo").arg(&live).status().unwrap().success(),
+        "mkfifo"
+    );
+    let (d, s) = (dir.clone(), subs.clone());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        read_in(&d, T0, &s);
+        tx.send(take_unread()).unwrap();
+    });
+    let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the FIFO hung the read");
+    assert_eq!(got, want, "a FIFO");
+    std::fs::remove_file(&live).unwrap();
+    std::fs::create_dir(&live).unwrap();
+    read_in(&dir, T0, &subs);
+    assert_eq!(take_unread(), want, "a folder");
 }

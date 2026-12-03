@@ -1478,6 +1478,17 @@ store's line, with what to do, once per run and never over another note (`hook::
  ✕ hooks: /st/tmux-cockpit/subs is not a private folder: it has mode 755: chmod 700 it · esc dismiss
 ```
 
+A session's log or `.live` in a private `subs/` that the board cannot read is no hook data, and
+the first one a fetch meets goes on the footer the same way, once per run, in the words the doctor
+uses for it (#1954). A missing file is no hook data and no note. A FIFO or a folder there is one
+it cannot read, and it is not opened. The board tries each such file again at every fetch: one
+stat for a FIFO or a folder, and one failed open for a regular file it cannot read. It reads the
+file once it can:
+
+```
+ ✕ hooks: cannot read /st/tmux-cockpit/subs/<sid>.log: Permission denied (os error 13) · esc dismiss
+```
+
 The selection is also kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 plain `prefix w` opens on the same pane while it exists. Without one, or when
@@ -2845,6 +2856,20 @@ note.
   plus 60 s (`data::accounts::GRACE`), is still ahead. The shim rounds a share up, so a window
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
+
+### Contract changes for the email on the accounts picker (for #61)
+
+- `data::accounts::email` reads `oauthAccount.emailAddress` of an account's global config,
+  `data::accounts::account_config`: `~/.claude.json` for `main` and `<dir>/.claude.json` for any
+  other, the path `data::accounts::global_config` builds. Only that key is parsed, and every other
+  value stays raw. The trust copy (`data::accounts::trust::copy_trust`) takes its two paths from
+  `global_config` too.
+- `fleet::accounts_pick::Account` has the email. A row has its column after the name, cut in the
+  middle to fit and 20 cells wide at least (`EMAIL_MIN`); with less room the header names the
+  selected account and its email, or `no email`, instead of the columns. An account with no email,
+  or one with nothing left once its control and bidi characters are dropped (`pick::clean`), has a
+  dash.
+- Goldens: `accounts-100` and `accounts-60` change.
 
 ### Contract changes for the accounts picker (for #61)
 

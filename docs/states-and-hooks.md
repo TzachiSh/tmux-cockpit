@@ -408,7 +408,8 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
 
 The reader (`data::subagents`) reads the log once per session, from its last 64 KB, and the
 `.live` file, each cached on (mtime, len) like every other file; a missing or malformed `.live`
-is no set: `<sid>` is the name of the `subagents/` dir's parent.
+is no set: `<sid>` is the name of the `subagents/` dir's parent. A log or `.live` it cannot
+read is no hook data too, and the board's footer names the first one (#1954).
 Per agent the newest event decides, as the `state` row says, and `stoppedByUser` still wins.
 A `stop` or `idle` counts only after a `start` of the same agent (Claude Code's internal agents
 send a stop with no start), so an agent whose `start` fell out of the tail has no record and

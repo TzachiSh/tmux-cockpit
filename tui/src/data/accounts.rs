@@ -352,6 +352,37 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
         .max()
 }
 
+/// An account's global config, where Claude Code keeps its login's identity and each folder's
+/// trust: `<home>/.claude.json` for [`MAIN`], `dir` `None`, which runs with CLAUDE_CONFIG_DIR
+/// unset, and `<dir>/.claude.json` for any other.
+pub(crate) fn global_config(home: &Path, dir: Option<&Path>) -> PathBuf {
+    dir.unwrap_or(home).join(".claude.json")
+}
+
+/// The [`global_config`] of the account `name`, whose folder is `dir`: [`MAIN`] runs with
+/// CLAUDE_CONFIG_DIR unset, so its global config is in home.
+pub(crate) fn account_config(home: &Path, name: &str, dir: &Path) -> PathBuf {
+    global_config(home, (name != MAIN).then_some(dir))
+}
+
+/// The email of the login a global config's text `config` names, its `oauthAccount.emailAddress`:
+/// the one value of the file read besides the trust (docs/design/accounts.md). The other values
+/// stay raw, never parsed: a project can hold MCP servers with their secrets. `None` for a text
+/// that is not a JSON object, or holds no such string. The accounts picker draws it; nothing logs
+/// it.
+pub(crate) fn email_in(config: &str) -> Option<String> {
+    type Raw<'a> = std::collections::BTreeMap<String, &'a serde_json::value::RawValue>;
+    let top: Raw<'_> = serde_json::from_str(config).ok()?;
+    let account: Raw<'_> = serde_json::from_str(top.get("oauthAccount")?.get()).ok()?;
+    serde_json::from_str(account.get("emailAddress")?.get()).ok()
+}
+
+/// [`email_in`] of the file at `path`, an account's [`global_config`]: `None` when it cannot be
+/// read.
+pub(crate) fn email(path: &Path) -> Option<String> {
+    email_in(&std::fs::read_to_string(path).ok()?)
+}
+
 /// What an account's kept reading says at `now`, each window held against `lines`: the line
 /// `cockpit-tui accounts` prints for the account, and its row in the accounts picker.
 #[derive(Debug, PartialEq)]
@@ -398,7 +429,46 @@ impl Said {
 
 #[cfg(test)]
 mod tests {
-    use super::{DIR, LOGIN, STRIPPED, auth_said, auth_status, closed_for, find, made_mark, made_number, next_folder, reading, run_under};
+    use super::{
+        DIR, LOGIN, MAIN, STRIPPED, account_config, auth_said, auth_status, closed_for, email_in, find, global_config, made_mark,
+        made_number, next_folder, reading, run_under,
+    };
+
+    /// main runs with CLAUDE_CONFIG_DIR unset, so its global config is in home; another account's is
+    /// in its folder.
+    #[test]
+    fn an_accounts_global_config_is_in_home_for_main_and_in_its_folder_else() {
+        let home = std::path::Path::new("/h");
+        assert_eq!(global_config(home, None), std::path::Path::new("/h/.claude.json"));
+        let dir = std::path::Path::new("/h/.claude-2");
+        assert_eq!(global_config(home, Some(dir)), std::path::Path::new("/h/.claude-2/.claude.json"));
+        let main = std::path::Path::new("/h/.claude");
+        assert_eq!(account_config(home, MAIN, main), std::path::Path::new("/h/.claude.json"));
+        assert_eq!(account_config(home, "2", dir), std::path::Path::new("/h/.claude-2/.claude.json"));
+    }
+
+    /// Only `oauthAccount.emailAddress` comes back, from a file whose projects hold MCP servers
+    /// with a secret in their env. Every address here is made up.
+    #[test]
+    fn the_email_is_oauth_accounts_email_address_and_nothing_else() {
+        let config = r#"{"numStartups":3,"projects":{"/w":{"mcpServers":{"x":{"env":{"TOKEN":"zz-not-a-secret"}}},"hasTrustDialogAccepted":true}},"oauthAccount":{"accountUuid":"u-1","emailAddress":"alex@example.com","organizationName":"Example"}}"#;
+        assert_eq!(email_in(config), Some("alex@example.com".into()));
+        assert_eq!(
+            email_in(r#"{"oauthAccount":{"emailAddress":"a\u0040b.example"}}"#),
+            Some("a@b.example".into()),
+            "JSON's escapes"
+        );
+        assert_eq!(email_in(r#"{"projects":{}}"#), None, "no oauthAccount, as an API-key login leaves");
+        assert_eq!(email_in(r#"{"oauthAccount":{"accountUuid":"u-1"}}"#), None, "no emailAddress");
+        assert_eq!(email_in(r#"{"oauthAccount":{"emailAddress":7}}"#), None, "not a string");
+        assert_eq!(
+            email_in(r#"{"oauthAccount":"alex@example.com"}"#),
+            None,
+            "oauthAccount not an object"
+        );
+        assert_eq!(email_in("[1]"), None, "not an object");
+        assert_eq!(email_in(""), None, "empty");
+    }
 
     /// One rule for running claude under an account (#1724, #1691): each login variable removed
     /// (#1958), then the dir set, or Claude Code's default with the variable unset, the program
