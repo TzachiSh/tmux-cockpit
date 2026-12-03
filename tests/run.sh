@@ -6046,7 +6046,8 @@ TUI layout restore 1795951160000-manual.json action=set" "$(tmlog | sed -n 1,3p)
     # A board at TUI_MIN, which tui-fetch keeps: the line names make tui alone (#1987).
     tr_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
     tr_row="a cockpit-tui at TUI_MIN without the saves picker is named stale, after its own line"
-    case "$rc|$out"$'\n' in
+    # tmrt runs tm under script(1), which ends each line with a carriage return.
+    case "$rc|${out//$'\r'/}"$'\n' in
         1\|*"unknown screen layouts"*$'\n'"✕ $tr_build"$'\n'*) ok "$tr_row" ;;
         *) bad "$tr_row" "1|... ✕ $tr_build" "$rc|$out" ;;
     esac
@@ -27654,7 +27655,7 @@ sd_has "tm names make tui" "make tui" "$sdo"
 # alone (#1987). script(1) ends tm's lines with a carriage return.
 sd_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 sd_has "tm names make tui alone for a board that meets TUI_MIN" $'\n'"✕ $sd_build"$'\n' \
-    "$(printf '%s\n' "$sdo" | tr -d '\r')"
+    "$(printf '%s' "$sdo" | tr -d '\r')"$'\n'
 sd_has "tm still shows the tui's own stderr" "unknown screen sessions" "$sdo"
 case $sdo in *"exited 2"*) bad "tm no longer says 'exited 2'" "no 'exited 2'" "$sdo" ;;
     *) ok "tm no longer says 'exited 2'" ;;
