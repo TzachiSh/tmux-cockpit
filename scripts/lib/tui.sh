@@ -95,8 +95,14 @@ hook_run() {
 # on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
 # is old but the flag is new (tui/src/pick.rs). Exit 2 alone is not enough: pick also exits 2
 # when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here.
+# The fix for a cockpit-tui that is missing or older than TUI_MIN (#1739). The load hint and the
+# board's and the panel's notes for a missing one name it in the plugin's folder. The board's
+# note for a verb it does not know, tmux-open-path's notes for a missing one and cockpit-msg
+# print it. A binary that meets TUI_MIN on another hook ABI has TUI_ABI_MSG's fix instead:
+# tui-fetch keeps it (#1951).
+TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
 # shellcheck disable=SC2034  # read by cockpit-msg, tm, tmux-branch and tmux-open-path
-TUI_STALE_MSG="cockpit-tui is older than the plugin: run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
+TUI_STALE_MSG="cockpit-tui is older than the plugin: $TUI_FIX"
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line, or the answer of
 # the accounts menu's board (#1724), 0.8.3, to `accounts pick`: its usage, which names no pick. A
 # board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899). The case goes
