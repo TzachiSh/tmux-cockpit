@@ -488,6 +488,19 @@ test('a typed prompt sets the count to 0, and the next wake passes', async ($, o
   ])
 })
 
+// A prompt the person sends through Remote Control, from a phone or a web client (#1924). The
+// test's $ is the engine's: it raises prompt.submit with the origin the test gives.
+test('a Remote Control prompt sets the count to 0, and the next wake passes', async ($, on) => {
+  const w = world($, on, 3)
+  await w.typed({ kind: 'bridge' })
+  expect(w.prompts).toEqual(['go on'])
+  expect(await w.wake()).toEqual({ text: LINE })
+  expect(w.sets).toEqual([
+    [KEY, 0],
+    [KEY, 1],
+  ])
+})
+
 test('a prompt from any other origin leaves the count', async ($, on) => {
   const w = world($, on, 3)
   const others: PromptOrigin[] = [
