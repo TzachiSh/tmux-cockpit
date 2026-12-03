@@ -25262,7 +25262,8 @@ echo "== cockpit-board: resume %N runs claude --resume <id> in a new pane at the
 # RSPWN is the file a format job would create.
 if need_tmux "the board's resume verb"; then :; else
 RS="cockpit-rs-$$"; SOCKS="$SOCKS $RS"; RSD=$(mktmpd)
-mkdir -p "$RSD/stub" "$RSD/state" "$RSD/work" "$RSD/wt" "$RSD/start" "$RSD/d#(touch \$RSPWN)"
+mkdir -p "$RSD/stub" "$RSD/state" "$RSD/work" "$RSD/wt" "$RSD/start" "$RSD/d#(touch \$RSPWN)" \
+    "$RSD/home/.claude"
 { printf '#!/bin/sh\nprintf %%s "${CLAUDE_CONFIG_DIR-unset}" > %s\n' "$(tq "$RSD/rancfg")"
   printf 'printf "[%%s]" "$PWD" "$@" > %s\nexec sleep 3600\n' "$(tq "$RSD/ran")"; } \
     > "$RSD/stub/claude"
@@ -25317,6 +25318,9 @@ rs_run() {                    # <action-line> <expect>: one trip; the note it le
     local cmd="env ${RS_ENV:-} PATH=\"${RS_STUB:-$RSD/stub}:${RS_PATH:-\$PATH}\""
     cmd+=" COCKPIT_TUI_BIN=$(tq "$RSD/bin")"
     cmd+=" XDG_STATE_HOME=$(tq "$RSD/state") COCKPIT_LOG=$(tq "$RSD/tui.log")"
+    # a home whose .claude is Claude Code's default account, which o resumes a session under when
+    # its hooks recorded no config dir (#1746)
+    cmd+=" HOME=$(tq "$RSD/home")"
     cmd+=" $(tq "$DIR/scripts/cockpit-board") -p $RSHOME; echo x > $(tq "$RSD/done")"
     "$TMUX_REAL" -L "$RS" new-window -d -t t: "$cmd"
     until_file "$RSD/done" 'x'
@@ -25533,10 +25537,10 @@ case "$(RS_ENV="RS_NOCMD=1" rs_run "resume $R" "$SID")" in
 esac
 is "and nothing ran for it" "1 " "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
-# #1796: o asks `resume command <id> <folder>`, the start folder its last argument, and the split
-# runs the line that printed, as it is. The stub binary keeps the arguments and the line, and a
-# tmux in front of the real one, on the board's PATH for this row alone, keeps the command
-# split-window was given.
+# #1796: o asks `resume command <id> <folder> <pane>`, the start folder, then the target pane
+# whose account it resumes under (#1746), and the split runs the line that printed, as it is.
+# The stub binary keeps the arguments and the line, and a tmux in front of the real one, on the
+# board's PATH for this row alone, keeps the command split-window was given.
 mkdir -p "$RSD/stub3"; cp "$RSD/stub/claude" "$RSD/stub3/claude"
 { printf '#!/bin/sh\n[ "$1" != split-window ] || for a; do printf %%s "$a" > %s; done\n' \
       "$(tq "$RSD/split")"
@@ -25544,8 +25548,8 @@ mkdir -p "$RSD/stub3"; cp "$RSD/stub/claude" "$RSD/stub3/claude"
 chmod +x "$RSD/stub3/tmux"
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
 RS_STUB="$RSD/stub3" rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
-is "#1796: o splits with the line resume command <id> <start folder> printed, as it is" \
-    "[$SID][$RSD/start]|$(cat "$RSD/rcline" 2>/dev/null)|[$RSD/start][--resume][$SID]" \
+is "#1796: o splits with the line resume command <id> <start folder> <pane> printed, as it is" \
+    "[$SID][$RSD/start][$R]|$(cat "$RSD/rcline" 2>/dev/null)|[$RSD/start][--resume][$SID]" \
     "$(cat "$RSD/rcargs" 2>/dev/null)|$(cat "$RSD/split" 2>/dev/null)|$(cat "$RSD/ran" 2>/dev/null)"
 # #1746: o resumes a session under the account it ran under, the config dir its hooks saw
 # (@cockpit_cfg), not under the server's environment, which names another dir here. The pane
@@ -25565,6 +25569,18 @@ is "#1746: a session under Claude Code's default resumes with no CLAUDE_CONFIG_D
     "[$RSD/work][--resume][$SID] unset" \
     "$(cat "$RSD/ran" 2>/dev/null) $(cat "$RSD/rancfg" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" set-environment -gu CLAUDE_CONFIG_DIR
+# #1746: a pane whose hooks did not see its config dir, or whose account's dir is gone, resumes
+# nothing, and the note names the pane and says why, in cockpit-tui's words
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_cfg_unseen 1
+is "#1746: a pane whose hooks did not see its config dir is not resumed, and the note says so" \
+    "✕ cockpit: not resumed: lbl${R#%}: account unknown|1 " \
+    "$(rs_run "resume $R" "$SID")|$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_cfg "$RSD/gone"
+is "#1746: a pane whose account's config dir is gone is not resumed, and the note says so" \
+    "✕ cockpit: not resumed: lbl${R#%}: account gone: $RSD/gone|1 " \
+    "$(rs_run "resume $R" "$SID")|$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
 # #1796: o on a server started from a folder that was removed first. tmux 3.8 then starts every
 # later pane in that removed folder, whatever -c says, so claude starts in its start folder only
 # because the line o runs enters it. The server above runs in a folder that is there, so this

@@ -4,30 +4,31 @@
 //! and keeps its own checks on the pane, the split and the notes. `live` is the list that
 //! `scripts/lib/writes.sh`'s `writes_elsewhere` moves onto once a release has it, so "a session
 //! runs" is one rule (#1719). [`in_folder`] is what a pane runs to start a program in a folder
-//! (#1796).
+//! (#1796). [`account`] and [`run_as`] are the account a session resumes under, for the board's
+//! `o` and a layout restore alike (#1746).
 use crate::data::{self, SEP};
 use std::io::{self, Write};
 
-const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder>";
+const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane>";
 /// One row per pane: its id, `@cockpit_session` and command, the command last as the free-form
 /// field.
 const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{pane_current_command}";
 
-/// `cockpit-tui resume running <id>`, `resume command <id> <folder>` and `resume live`: exit 0
-/// done, 1 refused with one line on stderr, 2 usage, which an id that is no session id is too,
-/// and a folder that is not absolute ([`in_folder`] says why).
+/// `cockpit-tui resume running <id>`, `resume command <id> <folder> <pane>` and `resume live`:
+/// exit 0 done, 1 refused with one line on stderr, 2 usage, which an id that is no session id is
+/// too, a folder that is not absolute ([`in_folder`] says why), and a pane that is no pane id.
 pub fn main(args: &[String]) -> i32 {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let said = match a[..] {
-        ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))),
-        ["live"] => live().map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect())),
-        ["command", id, folder] if std::path::Path::new(folder).is_absolute() => match command(id, "claude", &[]) {
-            Some(c) => {
-                let why = format!("cockpit: not resumed: {folder} is gone or can't be entered");
-                Ok(Some(format!("{}\n", in_folder(folder, &why, &c))))
-            }
-            None => return usage(),
-        },
+        ["running", id] if crate::board::is_session_id(id) => running(id).map(|p| p.map(|p| format!("{p}\n"))).map_err(String::from),
+        ["live"] => live()
+            .map(|ids| Some(ids.iter().map(|i| format!("{i}\n")).collect()))
+            .map_err(String::from),
+        ["command", id, folder, pane]
+            if crate::board::is_session_id(id) && std::path::Path::new(folder).is_absolute() && crate::board::is_pane_id(pane) =>
+        {
+            pane_command(id, folder, pane).map(|line| Some(format!("{line}\n")))
+        }
         _ => return usage(),
     };
     let printed = match said {
@@ -104,15 +105,75 @@ fn live_in(out: &str) -> Vec<String> {
 /// The words that resume session `id`: `run`, its `flags`, then `--resume` and the id, with no
 /// `exec`: [`in_folder`] adds it. `None` for anything but a session id
 /// ([`crate::board::is_session_id`]), as they go on a command line. The id is hex and dashes,
-/// quoted anyway. `run` is the words that run claude: `claude` in the pane's own environment
-/// (`resume command`, the board's `o`), or
-/// [`run_under`](crate::data::accounts::run_under) an account (a layout restore, #1691), whose
-/// `env` execs claude in turn. `flags` are claude's own flags to pass again (a layout restore;
-/// none for `o`), each one quoted word, before `--resume`, which ends a flag's list of values.
+/// quoted anyway. `run` is the words that run claude under the session's account, [`run_as`],
+/// whose `env` execs claude in turn. `flags` are claude's own flags to pass again (a layout
+/// restore; none for `o`), each one quoted word, before `--resume`, which ends a flag's list of
+/// values.
 pub(crate) fn command(id: &str, run: &str, flags: &[String]) -> Option<String> {
     let q = crate::msg::sh_quote;
     let flags: String = flags.iter().map(|f| format!(" {}", q(f))).collect();
     crate::board::is_session_id(id).then(|| format!("{run}{flags} --resume {}", q(id)))
+}
+
+/// #1746: the config dir of the account a session ran under, `config` as its pane's hooks
+/// recorded it: `@cockpit_cfg`, empty for Claude Code's default under `home`. `Err` says why the
+/// session can't resume under it: `account unknown` for `None`, the hooks having recorded no dir,
+/// and `account gone` for a dir that is not there. The one rule for the board's `o` and a layout
+/// restore (#1691).
+pub(crate) fn account(config: Option<&str>, home: Option<&str>) -> Result<std::path::PathBuf, String> {
+    let config = config.ok_or("account unknown")?;
+    let Some(dir) = data::account_dir(config, home) else {
+        return Err(format!("account gone: no HOME for the {} account", data::accounts::MAIN));
+    };
+    if !dir.is_dir() {
+        return Err(format!("account gone: {}", dir.display()));
+    }
+    Ok(dir)
+}
+
+/// #1746: the words that run `claude` under the account whose recorded config dir is `config`,
+/// empty for Claude Code's default: [`run_under`](data::accounts::run_under), which says which
+/// claude programs it refuses. The one rule for the board's `o` and a layout restore (#1691).
+pub(crate) fn run_as(config: &str, claude: &str) -> Result<String, String> {
+    data::accounts::run_under(Some(config).filter(|c| !c.is_empty()), claude)
+}
+
+/// #1746: what `resume command` reads of the pane it resumes from, in one read, so the account is
+/// that of the session it checks: `@cockpit_session`, `@cockpit_cfg_unseen`, then `@cockpit_cfg`,
+/// the config dir last as the free-form field.
+const ACCOUNT: &str = "#{@cockpit_session}\u{1f}#{@cockpit_cfg_unseen}\u{1f}#{@cockpit_cfg}";
+
+/// #1746: the line a new pane runs to resume session `id` in `folder` ([`in_folder`]), under the
+/// account the session ran under, read off `pane`, the pane it ran in ([`pane_words`]). `Err`
+/// says why not, with tmux's words when it gives no answer.
+fn pane_command(id: &str, folder: &str, pane: &str) -> Result<String, String> {
+    let read = data::tmux_said(&["display-message", "-p", "-t", pane, ACCOUNT]).map_err(|said| format!("cannot read {pane}: {said}"))?;
+    let home = std::env::var("HOME").ok();
+    let words = pane_words(id, &read, home.as_deref(), &crate::panel::request::claude_path())?;
+    let why = format!("cockpit: not resumed: {folder} is gone or can't be entered");
+    Ok(in_folder(folder, &why, &words))
+}
+
+/// #1746: the words that resume session `id` off `read`, the pane's [`ACCOUNT`]: under the account
+/// its hooks recorded, `@cockpit_cfg` (empty for Claude Code's default), by [`account`] and
+/// [`run_as`], with `claude` the program. Not the layout save's test of @panestate: the session's
+/// end clears it, and a pane that holds the session id has had its hooks run. `Err` when the pane
+/// no longer holds `id`, when its hooks marked the dir unseen, or as [`account`] and [`run_as`]
+/// refuse.
+fn pane_words(id: &str, read: &str, home: Option<&str>, claude: &str) -> Result<String, String> {
+    let read = read.strip_suffix('\n').unwrap_or(read);
+    let mut f = read.splitn(3, SEP);
+    let (session, unseen, cfg) = (
+        f.next().unwrap_or_default(),
+        f.next().unwrap_or_default(),
+        f.next().unwrap_or_default(),
+    );
+    if session != id {
+        return Err(format!("the pane no longer holds session {id}"));
+    }
+    account((unseen != "1").then_some(cfg), home)?;
+    let run = run_as(cfg, claude)?;
+    command(id, &run, &[]).ok_or_else(|| format!("{id:?} is no session id"))
 }
 
 /// What a pane runs to start the program `words` in `folder` (#1796): `/bin/sh` enters the
@@ -183,6 +244,81 @@ mod tests {
         assert_eq!(
             command(ID, "claude", &flags).as_deref(),
             Some(r"claude '--add-dir' '/a b' '/it'\''s' '--tools' '' --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
+        );
+    }
+
+    /// A folder of its own under the temp dir, removed when it drops.
+    struct Scratch(std::path::PathBuf);
+
+    impl Scratch {
+        fn new(tag: &str) -> Scratch {
+            let d = std::env::temp_dir().join(format!("cockpit-resume-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::fs::create_dir_all(d.join(".claude")).unwrap();
+            std::fs::create_dir_all(d.join(".claude-2")).unwrap();
+            Scratch(d)
+        }
+
+        fn at(&self, name: &str) -> String {
+            self.0.join(name).display().to_string()
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// #1746: a session resumes under the dir its hooks recorded, an empty one being Claude Code's
+    /// default under HOME. None recorded is an unknown account, and a dir that is not there, or a
+    /// default with no HOME, is a gone one.
+    #[test]
+    fn a_session_resumes_under_the_account_its_hooks_recorded_or_says_why_not() {
+        let s = Scratch::new("account");
+        let home = s.0.display().to_string();
+        let h = Some(home.as_str());
+        assert_eq!(account(Some(""), h), Ok(s.0.join(".claude")));
+        assert_eq!(account(Some(&s.at(".claude-2")), h), Ok(s.0.join(".claude-2")));
+        assert_eq!(account(None, h), Err("account unknown".into()));
+        assert_eq!(
+            account(Some(&s.at(".claude-9")), h),
+            Err(format!("account gone: {}", s.at(".claude-9")))
+        );
+        assert_eq!(account(Some(""), None), Err("account gone: no HOME for the main account".into()));
+        let set = format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR=/h/.claude-2' 'claude'");
+        assert_eq!(run_as("/h/.claude-2", "claude"), Ok(set));
+        assert_eq!(run_as("", "claude"), Ok(format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'")));
+    }
+
+    /// #1746: the words `o` resumes with, off the pane's session id, unseen mark and config dir, the
+    /// dir last and whole. Only a pane that still holds the id resumes; a mark of unseen, a dir
+    /// that is gone and a claude program `env` cannot run each say why not.
+    #[test]
+    fn o_resumes_under_the_pane_s_recorded_account_and_says_why_not() {
+        let s = Scratch::new("pane");
+        let home = s.0.display().to_string();
+        let read = |session: &str, unseen: &str, cfg: &str| format!("{session}\u{1f}{unseen}\u{1f}{cfg}\n");
+        let words = |r: &str, claude: &str| pane_words(ID, r, Some(&home), claude);
+        let resume = format!("--resume '{ID}'");
+        let main = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude' {resume}");
+        assert_eq!(words(&read(ID, "", ""), "claude"), Ok(main));
+        let two = s.at(".claude-2");
+        let set = format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR={two}' 'claude' {resume}");
+        assert_eq!(words(&read(ID, "", &two), "claude"), Ok(set));
+        assert_eq!(words(&read(ID, "1", &two), "claude"), Err("account unknown".into()));
+        assert_eq!(words(&read(ID, "1", ""), "claude"), Err("account unknown".into()));
+        let other = "1b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+        let held = format!("the pane no longer holds session {ID}");
+        assert_eq!(words(&read(other, "", ""), "claude"), Err(held.clone()));
+        assert_eq!(words("", "claude"), Err(held));
+        let gone = s.at(".claude-9");
+        assert_eq!(words(&read(ID, "", &gone), "claude"), Err(format!("account gone: {gone}")));
+        let bad = "COCKPIT_CLAUDE \"/o=p/claude\" holds =, which env reads as a setting";
+        assert_eq!(words(&read(ID, "", ""), "/o=p/claude"), Err(bad.into()));
+        assert_eq!(
+            pane_words("x", &read("x", "", ""), Some(&home), "claude"),
+            Err("\"x\" is no session id".into())
         );
     }
 

@@ -1,4 +1,4 @@
-//! `cockpit-tui resume running|live|command` (#1691 task 2, #1719, #1796) on a real tmux, a private
+//! `cockpit-tui resume running|live|command` (#1691 task 2, #1719, #1796, #1746) on a real tmux, a private
 //! `-L` server, never the user's: the binary reads the server through `COCKPIT_TMUX`.
 mod fake;
 
@@ -170,33 +170,31 @@ fn with_tmux_or_the_agent_list_unread_running_and_live_refuse() {
     }
 }
 
+/// `resume command` takes a session id, an absolute folder and a pane id, and nothing else. The
+/// old forms, with no folder or with no pane (#1746), are usage too. None of these reads tmux.
 #[test]
-fn command_prints_the_resume_of_a_session_id_and_refuses_anything_else() {
+fn command_refuses_anything_but_a_session_id_a_folder_and_a_pane() {
     let run = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
             .arg("resume")
             .args(args)
+            .env("COCKPIT_TMUX", "/nonexistent/zz-tmux")
             .output()
             .unwrap();
         (out.status.code(), text(&out.stdout), text(&out.stderr))
     };
-    let (code, said, _) = run(&["command", ID, "/w"]);
-    assert_eq!(
-        (code, said.as_str()),
-        (
-            Some(0),
-            concat!(
-                r#"exec /bin/sh -c 'cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"'"#,
-                r" sh '/w' 'cockpit: not resumed: /w is gone or can'\''t be entered'",
-                " claude --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'\n"
-            )
-        )
-    );
-    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder>\n";
+    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane>\n";
     for args in [
-        &["command", "x; rm"][..],
-        &["running", "x"],
+        &["command", "x; rm", "/w", "%1"][..],
+        &["command", ID, "w", "%1"],
+        &["command", ID, "", "%1"],
+        &["command", ID, "/w", "1"],
+        &["command", ID, "/w", "%"],
+        &["command", ID, "/w", "%1", "/v"],
+        &["command", ID, "/w"],
+        &["command", ID],
         &["command"],
+        &["running", "x"],
         &["stop", ID],
         &["live", ID],
     ] {
@@ -204,17 +202,30 @@ fn command_prints_the_resume_of_a_session_id_and_refuses_anything_else() {
     }
 }
 
-/// #1796: `resume command <id> <folder>` prints what a pane runs to resume the session in that
-/// folder: `/bin/sh` enters it, or shows the message and runs nothing. The message drops the
-/// control character and doubles the `#` that the folder holds. An id that is no session id, a
-/// folder that is not absolute, an argument too many, and the old form with no folder (#1796) are
-/// usage.
+/// #1796, #1746: `resume command <id> <folder> <pane>` prints what a new pane runs to resume the
+/// session in that folder: `/bin/sh` enters it, or shows the message and runs nothing, then
+/// claude starts under the account the pane's hooks recorded, read with the session id. The
+/// message drops the control character and doubles the `#` that the folder holds. The claude is
+/// `COCKPIT_CLAUDE` when set, as `accounts start` and a restore run it. It refuses a pane that no
+/// longer holds the id, one whose dir the hooks did not see, and one tmux does not have.
 #[test]
-fn command_with_a_folder_prints_a_line_that_enters_it_first() {
+fn command_resumes_under_the_account_the_pane_recorded_in_a_line_that_enters_the_folder() {
+    let Some(r) = Rig::start("command") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    for d in [".claude", ".claude-2"] {
+        std::fs::create_dir_all(r.dir.join(d)).unwrap();
+    }
+    let p = r.pane("zsh", ID);
     let run = |args: &[&str]| {
         let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
             .arg("resume")
             .args(args)
+            .env("COCKPIT_TMUX", r.own())
+            .env("HOME", &r.dir)
+            .env_remove("COCKPIT_CLAUDE")
+            .env_remove("TMUX")
             .output()
             .unwrap();
         (out.status.code(), text(&out.stdout), text(&out.stderr))
@@ -223,24 +234,51 @@ fn command_with_a_folder_prints_a_line_that_enters_it_first() {
     let guard = r#"cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message -d 0 -l "$2"; exit 1; }; shift 2; exec "$@""#;
     let folder = "/w/a b'c #x\u{7}";
     let why = "cockpit: not resumed: /w/a b'c ##x is gone or can't be entered";
-    let want = format!(
-        "exec /bin/sh -c {} sh {} {} claude --resume {}\n",
-        q(guard),
-        q(folder),
-        q(why),
-        q(ID)
+    let head = format!("exec /bin/sh -c {} sh {} {} env ", q(guard), q(folder), q(why));
+    let (code, line, err) = run(&["command", ID, folder, &p]);
+    let main = format!(" -u CLAUDE_CONFIG_DIR 'claude' --resume {}\n", q(ID));
+    assert!(
+        code == Some(0) && err.is_empty() && line.starts_with(&head) && line.ends_with(&main),
+        "{line}{err}"
     );
-    assert_eq!(run(&["command", ID, folder]), (Some(0), want, String::new()));
-    let usage = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder>\n";
-    for args in [
-        &["command", "x; rm", "/w"][..],
-        &["command", ID, "w"],
-        &["command", ID, ""],
-        &["command", ID, "/w", "/v"],
-        &["command", ID],
-    ] {
-        assert_eq!(run(args), (Some(2), String::new(), usage.to_string()), "{args:?}");
-    }
+    let two = r.dir.join(".claude-2").display().to_string();
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_cfg", &two]);
+    let (code, line, err) = run(&["command", ID, folder, &p]);
+    let set = format!(" {} 'claude' --resume {}\n", q(&format!("CLAUDE_CONFIG_DIR={two}")), q(ID));
+    assert!(
+        code == Some(0) && err.is_empty() && line.starts_with(&head) && line.ends_with(&set),
+        "{line}{err}"
+    );
+    let mine = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["resume", "command", ID, "/w", &p])
+        .env("COCKPIT_TMUX", r.own())
+        .env("HOME", &r.dir)
+        .env("COCKPIT_CLAUDE", "/o p/zz-claude")
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    let named = format!(" '/o p/zz-claude' --resume {}\n", q(ID));
+    assert!(text(&mine.stdout).ends_with(&named), "{}", text(&mine.stdout));
+    let refused = |why: &str| (Some(1), String::new(), format!("cockpit-tui: resume: {why}\n"));
+    r.tmux(&["set-option", "-p", "-t", &p, "@cockpit_cfg_unseen", "1"]);
+    assert_eq!(run(&["command", ID, "/w", &p]), refused("account unknown"));
+    r.tmux(&[
+        "set-option",
+        "-p",
+        "-t",
+        &p,
+        "@cockpit_session",
+        "1b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c",
+    ]);
+    assert_eq!(
+        run(&["command", ID, "/w", &p]),
+        refused(&format!("the pane no longer holds session {ID}"))
+    );
+    let (code, line, err) = run(&["command", ID, "/w", "%999999"]);
+    assert!(
+        code == Some(1) && line.is_empty() && err.starts_with("cockpit-tui: resume: cannot read %999999: "),
+        "{err}"
+    );
 }
 
 /// A stdout that takes no write, `/dev/full`: the line is not printed, so the exit is 1 and
@@ -251,8 +289,17 @@ fn command_says_when_it_cannot_print() {
         eprintln!("SKIP: no /dev/full");
         return;
     };
+    let Some(r) = Rig::start("full") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    std::fs::create_dir_all(r.dir.join(".claude")).unwrap();
+    let p = r.pane("zsh", ID);
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-        .args(["resume", "command", ID, "/w"])
+        .args(["resume", "command", ID, "/w", &p])
+        .env("COCKPIT_TMUX", r.own())
+        .env("HOME", &r.dir)
+        .env_remove("TMUX")
         .stdout(full)
         .output()
         .unwrap();
