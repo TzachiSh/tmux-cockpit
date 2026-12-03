@@ -1552,8 +1552,8 @@ pub struct AgentFacts {
 }
 
 /// The folder a pane works in: [`workdir_agent`]'s for an agent's pane, else `cwd`, the pane's
-/// `pane_current_path`, through the same rule. The panel's capture and the window `accounts
-/// start` opens (#1724) both take it so.
+/// `pane_current_path`, through the same rule. The panel's capture, the window `accounts start`
+/// opens (#1724) and the pane `accounts switch` restarts (#1725) take it so.
 pub fn pane_work(pane: &str, cwd: &str) -> (workdir::WorkDir, Option<AgentFacts>) {
     let (work, agent) = workdir_agent(pane).unzip();
     let work = work.unwrap_or_else(|| {

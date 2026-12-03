@@ -3026,8 +3026,9 @@ note.
   hit a limit leaves. Each refusal exits 1 with the reason on stderr and restarts nothing. It
   refuses a pane that is not there or runs no claude, and one running a turn, waiting for an
   answer, or with no state from its hooks yet. It refuses a pane the board names no account for,
-  or `?`, an unset or blank `@cockpit_pool`, a pool name that is no account or comes twice, and
-  a pool that leaves the pane's account out. It refuses when no other account is open, naming
+  or `?`. It refuses a read of `@cockpit_pool` that tmux does not answer (`tmux gave no
+  @cockpit_pool: <why>`), an unset or blank pool, a pool name that is no account or comes twice,
+  and a pool that leaves the pane's account out. It refuses when no other account is open, naming
   each with how long it stays closed, and when a reading cannot be read or is no reading. It
   refuses a folder that is gone or can't be entered (`<pane> was not restarted under <name>:
   <dir> is gone`), a `COCKPIT_CLAUDE` that `run_under` refuses, and a respawn tmux refuses.

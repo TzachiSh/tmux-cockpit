@@ -179,8 +179,9 @@ claude exits. An account left out of the pool, such as a work login, never takes
 
 It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
 hits its limit ends, since a restart would lose a turn still running. Otherwise it moves nothing
-and says why: no pool, the pane's account left out of it, no other account open, a reading it
-cannot read, or a pane that is busy or runs no claude.
+and says why. The reasons include no pool, the pane's account left out of it, no other account
+open, a reading it cannot read, a pane that is busy, runs no claude or has no account (`?`), and
+a folder tmux could not enter.
 
 ## Allowance warnings
 
