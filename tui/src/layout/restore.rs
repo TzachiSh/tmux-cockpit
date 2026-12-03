@@ -410,7 +410,7 @@ fn without(run: &Run) -> String {
 
 /// Restore `save` into the live server: its plan ([`plan_on`]), then its steps one by one, each
 /// failure on its own pane or window. On a server with no session every saved pane is one to
-/// make, and its first session comes from new-session (#1957). The steps write to the server
+/// make, and every saved session comes from new-session (#1957). The steps write to the server
 /// `w` names, whatever the plan read. The report, and the exit code: 0 no pane failed, 3 some
 /// did, 4 every pane to restore did.
 pub(super) fn restore(w: &dyn super::World, save: &str) -> Result<(String, i32), String> {
