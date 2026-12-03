@@ -62,6 +62,11 @@ removed only when the Add account that made it says so, by the folder's device a
 it. The cockpit still never opens a `.credentials.json`; to list the accounts it checks only that
 the file is there.
 
+The accounts picker asks the same of each listed folder as it opens (#1846), main's with
+`CLAUDE_CONFIG_DIR` removed, as its claude runs, all at once and for up to 10 s each. It marks a
+folder that is not logged in, or whose login it cannot tell, and still starts claude on it. A board
+refresh asks nothing.
+
 The accounts picker (prefix y) names each account's login by its email, the one more value of a
 global config the cockpit reads (owner, 2026-12-02): `oauthAccount.emailAddress`, in
 `~/.claude.json` for `main` and in `<dir>/.claude.json` for any other account. Only that key is

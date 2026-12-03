@@ -39,6 +39,7 @@ fn account(name: &str, reading: Option<String>) -> Account {
         name: name.into(),
         email: None,
         reading: Ok(reading),
+        login: Some(Ok(true)),
     }
 }
 
@@ -239,6 +240,36 @@ fn an_account_in_its_grace_says_closed() {
     let v = one(&format!("{}_100_{}_-_-", NOW - 600, NOW - 30));
     let l = v.line(0, false, 86, &th);
     assert_eq!(style_of(&l, "closed 30s").fg, Some(th.needs));
+}
+
+/// #1846: a row's name is faint until its folder's claude says whether it is logged in, then drawn
+/// as any. A folder that is not logged in says so in place of its windows, in the needs colour,
+/// and one whose claude gave no answer says its login is unknown. Its digit still starts it.
+#[test]
+fn a_row_shows_its_folders_login_as_its_claude_answers() {
+    let th = Theme::fixed();
+    let due = |name: &str| Account {
+        login: None,
+        ..account(name, None)
+    };
+    let mut v = view_of(vec![due("main"), due("2"), due("3")]);
+    assert!(v.checking());
+    assert_eq!(style_of(&v.line(0, false, 86, &th), "main").fg, Some(th.faint));
+    assert_eq!(text(&v.line(0, false, 86, &th)), "  main  no reading");
+    assert_eq!(v.logged(0, Ok(true)), Some("main"));
+    assert_eq!(v.logged(1, Ok(false)), Some("2"));
+    assert!(v.checking(), "3 has not answered");
+    assert_eq!(v.logged(2, Err("zz-claude auth status exited 3".into())), Some("3"));
+    assert!(!v.checking());
+    assert_eq!(v.logged(3, Ok(true)), None, "no fourth account");
+    let (main, two, three) = (v.line(0, false, 86, &th), v.line(1, false, 86, &th), v.line(2, false, 86, &th));
+    assert_eq!(style_of(&main, "main").fg, Some(th.value));
+    assert_eq!(text(&main), "  main  no reading");
+    assert_eq!(text(&two), "  2     not logged in");
+    assert_eq!(style_of(&two, "not logged in").fg, Some(th.needs));
+    assert_eq!(text(&three), "  3     login unknown");
+    assert_eq!(style_of(&three, "login unknown").fg, Some(th.meta));
+    assert_eq!(v.key(k(KeyCode::Char('2')), BIG), Step::Start("2".into()));
 }
 
 #[test]
