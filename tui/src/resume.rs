@@ -184,7 +184,8 @@ fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, claude: &str
 /// What a pane runs to start the program `words` in `folder` (#1796): `/bin/sh` enters the
 /// folder, then execs the program. tmux's `-c` alone can start a pane elsewhere and say nothing:
 /// in HOME for a folder it can't enter, and in tmux 3.8 in the server's own folder, when that was
-/// deleted, whatever `-c` says. When the `cd` fails, the program never runs and the pane closes.
+/// deleted, whatever `-c` says. When the `cd` fails, the program never runs and the line exits 1,
+/// which closes the pane. The board's `o` keeps its pane until a key closes it (#1737).
 /// A `message` that is not empty is then drawn on each attached client until a key is pressed,
 /// by `tmux display-message -d 0 -l`. That needs `tmux` on the pane's PATH, and TMUX, which tmux
 /// sets in every pane, so it reaches the pane's own server. `-l` still draws `##` as `#`, so each
