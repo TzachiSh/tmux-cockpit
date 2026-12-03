@@ -3374,7 +3374,7 @@ pub fn parse_state(body: &str) -> Result<Saved, String> {
 
 /// The panel's state-file rules: no symlink, a small regular file, checked
 /// before the open (a FIFO would block it) and again on the open file. A layout save
-/// reads its saves and its /proc files so too (#1691).
+/// reads its saves so too (#1691).
 pub(crate) fn read_small(path: &std::path::Path, max: u64) -> Result<String, String> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;

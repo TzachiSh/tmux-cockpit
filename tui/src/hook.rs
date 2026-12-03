@@ -38,7 +38,9 @@ pub enum Exit {
     /// The work is done. A verb's write that cannot happen is no failure: a hook drops it
     /// and the next event writes again ([`apply`]).
     Done,
-    /// The work failed: so far only `--abi`, when it cannot write its number.
+    /// The work failed, and why on stderr: `--abi`, when it cannot write its number, and
+    /// `session` and `session-id`, when the walk to the claude above the hook cannot read a
+    /// process on its way (#1750).
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
@@ -146,10 +148,7 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
                 Err(format!("no verb {verb} in this binary"))
             };
             match v {
-                Ok(v) => {
-                    edge(v);
-                    Exit::Done
-                }
+                Ok(v) => ends(edge(v)),
                 Err(why) => refuse(&why),
             }
         }
@@ -162,10 +161,21 @@ fn refuse(why: &str) -> Exit {
     Exit::Refused
 }
 
+/// How a verb's work ends: done, or failed with why on stderr.
+fn ends(done: Result<(), String>) -> Exit {
+    match done {
+        Ok(()) => Exit::Done,
+        Err(why) => {
+            let _ = writeln!(std::io::stderr(), "cockpit-tui: hook: {why}");
+            Exit::Failed
+        }
+    }
+}
+
 /// A verb at the edge: stdin and the environment read once, then its work. `session` and
 /// `session-id` read and write the pane's options ([`session::run`]), with no state folder and
 /// no clock. The others plan their writes and make them in the hook's folders ([`files`]).
-fn edge(c: Call) {
+fn edge(c: Call) -> Result<(), String> {
     let (max, done): (usize, input::Done) = if matches!(c, Call::Session | Call::SessionId) {
         (session::CAP, session::ids_in)
     } else {
@@ -174,13 +184,19 @@ fn edge(c: Call) {
     let payload = input::read(input::stdin(), input::WAIT, max, done);
     let env = env::read();
     match c {
-        Call::Session => session::run(&payload, env.pane(), env.config(), true),
-        Call::SessionId => session::run(&payload, env.pane(), env.config(), false),
-        Call::Sub(v) => files(&env, |_, now| plan::plan(v, &payload, now)),
-        Call::AcctNote => files(&env, |root, now| {
-            let kept = |n: &str| crate::data::accounts::reading(root, n);
-            plan::note(&payload, now, &crate::data::account_at, &kept).into_iter().collect()
-        }),
+        Call::Session => session::run(&payload, env.pane(), env.config(), true, crate::data::launch()),
+        Call::SessionId => session::run(&payload, env.pane(), env.config(), false, crate::data::launch()),
+        Call::Sub(v) => {
+            files(&env, |_, now| plan::plan(v, &payload, now));
+            Ok(())
+        }
+        Call::AcctNote => {
+            files(&env, |root, now| {
+                let kept = |n: &str| crate::data::accounts::reading(root, n);
+                plan::note(&payload, now, &crate::data::account_at, &kept).into_iter().collect()
+            });
+            Ok(())
+        }
     }
 }
 
@@ -197,4 +213,18 @@ fn files(env: &env::Env, ops: impl FnOnce(&std::path::Path, u64) -> Vec<plan::Op
         return;
     };
     apply::apply(&root, &ops(&root, now.as_secs()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #1750: a verb's failure ends in exit 1, with its reason on stderr: never 0, which reads as
+    /// done, and never 2, which Claude Code reads as a block.
+    #[test]
+    fn a_verbs_failure_exits_1() {
+        assert_eq!(ends(Ok(())), Exit::Done);
+        assert_eq!(ends(Err("cannot read the environment of claude 8".into())), Exit::Failed);
+        assert_eq!(Exit::Failed.code(), 1);
+    }
 }

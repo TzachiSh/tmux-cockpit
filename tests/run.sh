@@ -302,6 +302,11 @@ unset TMUX TMUX_PANE
 unset CLAUDE_CONFIG_DIR
 # The hooks say when Claude Code's scrub hides that dir from them (#1429).
 unset CLAUDE_CODE_SUBPROCESS_ENV_SCRUB
+# Claude Code sets both in what its tools and hooks start (code.claude.com/docs/en/env-vars,
+# "Variables"), so a run from an agent's shell has them and CI has neither. The session hook reads
+# CLAUDE_CODE_CHILD_SESSION in the environment of the claude above it (#1750): every server and
+# stand-in starts without them, as in CI.
+unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION
 # The owner's live VS Code socket must not reach a block (#350).
 unset VSCODE_IPC_HOOK_CLI
 # A pane of a session that loaded the plugin has the live plugin's folder in this variable
@@ -28028,6 +28033,74 @@ is "and no payload ran" "none" "$(fe_ran)"
 "$TMUX_REAL" -L "$FEO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$FE" kill-server >/dev/null 2>&1
 rm -rf "$FED" "$FEBIN"
+fi
+
+echo "== agent-state session: a nested claude -p leaves the pane's session id (#1750) =="
+# A claude -p that a Claude pane's claude runs, from its Bash tool or a ! line, inherits TMUX_PANE,
+# so its hooks name that pane too. A copy of bash named claude stands in for Claude Code, so its
+# comm is claude, and ns.sh fires the hooks as Claude Code does: the payload on stdin, the pane in
+# TMUX_PANE from the pane's own environment, and CLAUDECODE=1 and CLAUDE_CODE_CHILD_SESSION=1 set
+# for the hook (code.claude.com/docs/en/env-vars, "Variables"). A tool of the pane's claude starts
+# the claude -p with both set too. The pane's own claude has neither, as one started in a shell:
+# the suite unsets both before its server starts. In the second and third panes the pane's claude
+# saves its id first, then the claude -p it runs fires SessionStart, or its Stop, with its own. The
+# fourth pane's claude inherited CLAUDE_CODE_CHILD_SESSION=1 from its pane, as from a server that a
+# tool started, with no claude above it. The fifth's environment holds a byte that is not UTF-8.
+if need_tmux "agent-state session under a nested claude -p"; then :; else
+NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h"
+cp "$(command -v bash)" "$NSD/bin/claude"
+cat > "$NSD/ns.sh" <<'EOF_NS'
+fire() {                      # <SessionStart|Stop> <session_id>: the hook Claude Code runs for it
+    local p
+    p=$(printf '{"session_id":"%s","hook_event_name":"%s","stop_hook_active":false}' "$2" "$1")
+    if [ "$1" = Stop ]; then
+        printf '%s\n' "$p" | CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/review-gate"
+    else
+        printf '%s\n' "$p" |
+            CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_DIR/scripts/agent-state" session
+    fi
+}
+case $1 in
+    own) fire SessionStart "$2"; echo ok > "$NS_MARK" ;;
+    nest) fire SessionStart "$2"
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -p "$3" "$4" ;;
+    -p) fire "$3" "$2"; echo ok > "$NS_MARK"; exit 0 ;;
+    raw) exec env "NS_RAW=$(printf '\377')" "$NS_CL" "$NS_SH" own "$2" ;;
+esac
+exec sleep 600
+EOF_NS
+NSU1=11111111-2222-4333-8444-555555555555; NSU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+ns_pane() {                   # <mark> <NAME=value for the pane, or -> <ns.sh args...> -> its id
+    local m=$1 x=$2; shift 2
+    [ "$x" != - ] || x=NS_NONE=
+    tmux new-window -d -P -F '#{pane_id}' -c "$NSD" -e "NS_DIR=$DIR" -e "NS_CL=$NSD/bin/claude" \
+        -e "NS_SH=$NSD/ns.sh" -e "NS_MARK=$m" -e "HOME=$NSD/h" -e "$x" \
+        "exec \"\$NS_CL\" \"\$NS_SH\" $*"
+}
+ns_sess() { tmux show-option -pqv -t "$1" @cockpit_session; }
+is "the suite's server has no CLAUDECODE or CLAUDE_CODE_CHILD_SESSION, as in CI (#1750)" "read:" \
+    "$(e=$(tmux show-environment -g) && printf 'read:%s' "$(printf '%s\n' "$e" |
+        grep -E '^(CLAUDECODE|CLAUDE_CODE_CHILD_SESSION)=')")"
+NSP1=$(ns_pane "$NSD/m1" - own "$NSU1")
+until_file "$NSD/m1" ok
+is "the pane's own claude saves its session id (#1750)" "$NSU1" "$(ns_sess "$NSP1")"
+NSP2=$(ns_pane "$NSD/m2" - nest "$NSU1" "$NSU2" SessionStart)
+until_file "$NSD/m2" ok
+is "a claude -p that the pane's claude runs leaves the pane's session id (#1750)" "$NSU1" \
+    "$(ns_sess "$NSP2")"
+NSP3=$(ns_pane "$NSD/m3" - nest "$NSU1" "$NSU2" Stop)
+until_file "$NSD/m3" ok
+is "and so does its Stop, through review-gate's session-id (#1750)" "$NSU1" "$(ns_sess "$NSP3")"
+NSP4=$(ns_pane "$NSD/m4" CLAUDE_CODE_CHILD_SESSION=1 own "$NSU1")
+until_file "$NSD/m4" ok
+is "a pane's claude that inherited the marker, no claude above it, saves its session id (#1750)" \
+    "$NSU1" "$(ns_sess "$NSP4")"
+NSP5=$(ns_pane "$NSD/m5" - raw "$NSU1")
+until_file "$NSD/m5" ok
+is "a pane's claude with a byte that is not UTF-8 in its environment saves its session id (#1750)" \
+    "$NSU1" "$(ns_sess "$NSP5")"
+for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5"; do tmux kill-window -t "$ns_p"; done
+rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
 
 echo "== agent-state session: the payload's cwd becomes @cockpit_dir, the tree the board reads (#312) =="
