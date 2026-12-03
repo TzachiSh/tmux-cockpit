@@ -71,25 +71,32 @@ CLIENT=""
 # shellcheck source=lib/tmpdir.sh
 . "${d%/*}/lib/tmpdir.sh" || exit 1
 
+# The popup closes when this script exits, taking any error with it.
+pause() { printf '\n[any key]'; read -rsn1; }
+fail()  { printf '%s\n' "$*" >&2; pause; exit 1; }
+
 DIR="${1:-}"
 # A popup's $PWD is the session's start dir, and a bare display-message picks
 # the most recently active client. -p pins the pane the popup came from.
 # The folder is the tree the board's row shows: an agent's declared @cockpit_dir,
-# else pane_current_path (#1345).
+# else pane_current_path (#1345). Its folder or a reason: a pane that is gone, a dead one with
+# no folder of its own (no @cockpit_dir), and a tmux that fails a read each stop here, where
+# $PWD would be the popup's start folder (#1810). Outside tmux the folder is $PWD, as the usage
+# says. Without -p the read names only the folder's pane, in from: PANE_ID stays -p's, goto's
+# origin, since a bare display-message can name another client's pane.
 if [ -z "$DIR" ] && [ -n "${TMUX:-}" ]; then
-    if [ -n "$PANE_ID" ]; then
-        DIR=$(pane_workdir "$PANE_ID")
-        [ -n "$PANE_CMD" ] || PANE_CMD=$(tmux display-message -p -t "$PANE_ID" '#{pane_current_command}' 2>/dev/null)
-    else
-        DIR=$(pane_workdir "$(tmux display-message -p '#{pane_id}' 2>/dev/null)")
-        [ -n "$PANE_CMD" ] || PANE_CMD=$(tmux display-message -p '#{pane_current_command}' 2>/dev/null)
+    from=$PANE_ID
+    if [ -z "$from" ]; then
+        if ! from=$(tmux display-message -p '#{pane_id}' 2>/dev/null) || [ -z "$from" ]; then
+            fail "cockpit: tmux could not name the pane the popup came from"
+        fi
     fi
+    DIR=$(pane_workdir "$from"); rc=$?
+    if [ "$rc" != 0 ] || [ -z "$DIR" ]; then fail "cockpit: $(pane_no_dir "$rc" "$from")"; fi
+    [ -n "$PANE_CMD" ] ||
+        PANE_CMD=$(tmux display-message -p -t "$from" '#{pane_current_command}' 2>/dev/null)
 fi
 DIR="${DIR:-$PWD}"
-
-# The popup closes when this script exits, taking any error with it.
-pause() { printf '\n[any key]'; read -rsn1; }
-fail()  { printf '%s\n' "$*" >&2; pause; exit 1; }
 
 cd "$DIR" 2>/dev/null || fail "cockpit: no such directory: $DIR"
 
