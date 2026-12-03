@@ -229,15 +229,10 @@ fn pane_fate(
                 ..
             },
         ) => {
-            let Some(config) = config else {
-                return fail("account unknown".into());
+            let dir = match crate::resume::account(config.as_deref(), home) {
+                Ok(dir) => dir,
+                Err(why) => return fail(why),
             };
-            let Some(dir) = crate::data::account_dir(config, home) else {
-                return fail(format!("account gone: no HOME for the {MAIN} account"));
-            };
-            if !dir.is_dir() {
-                return fail(format!("account gone: {}", dir.display()));
-            }
             if !crate::data::transcript::transcript_in(&dir, id, folder).is_some_and(|f| f.is_file()) {
                 return fail(format!("no transcript of {} for {folder}", short(id)));
             }
@@ -763,8 +758,7 @@ fn command_of(w: &dyn super::World, p: &PanePlan) -> Result<Option<String>, Stri
                 ..
             },
         ) => {
-            let account = Some(config.as_str()).filter(|c| !c.is_empty());
-            let run = crate::data::accounts::run_under(account, &w.claude())?;
+            let run = crate::resume::run_as(config, &w.claude())?;
             crate::resume::command(id, &run, flags.as_ref().map_err(String::clone)?)
         }
         (PaneFate::Restore { .. }, Run::Ssh(Some(argv))) => {

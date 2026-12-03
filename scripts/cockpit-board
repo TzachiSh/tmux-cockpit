@@ -227,9 +227,18 @@ while :; do
             elif fault=$(folder_fault "$dir"); then
                 printf "✕ cockpit: not resumed: %s's start folder %s\n" \
                     "$(label_ask "$target")" "$fault" > "$note"
-            elif ! run=$("$BIN" resume command "$want" "$dir" 2>>"$LOG"); then
-                printf '✕ cockpit: not resumed: cockpit-tui gave no resume command, see %s\n' \
-                    "$LOG" > "$note"
+            # cockpit-tui reads the target's account itself, with its session id, and a refusal is
+            # exit 1 with one line on stderr (#1746), which goes in the note. Any other failure,
+            # usage from an older binary included, is left to the log.
+            elif ! run=$("$BIN" resume command "$want" "$dir" "$target" 2>"$d/why"); then
+                why=$(head -n 1 -- "$d/why" 2>/dev/null)
+                cat -- "$d/why" >> "$LOG" 2>/dev/null
+                case $why in
+                    "cockpit-tui: resume: "?*)
+                        why="$(label_ask "$target"): ${why#cockpit-tui: resume: }" ;;
+                    *) why="cockpit-tui gave no resume command, see $LOG" ;;
+                esac
+                printf '✕ cockpit: not resumed: %s\n' "$why" > "$note"
             else
                 # The line enters the start folder before claude starts (#1796). It covers what
                 # folder_fault can't see: a folder that goes away after the check, and a tmux 3.8
