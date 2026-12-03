@@ -31870,6 +31870,52 @@ jq '.hooks.Stop += [{hooks: [{type: "command", command: 7}]}]' "$SLH/wired.json"
     > "$SLH/.claude/settings.json"
 is "--check: a hook whose command is no string leaves the six counted (#1740)" \
     "ok all 6 subagent hooks merged" "$(slrow subhooks)"
+# #2031: the hooks row skips that hook too, so both rows read one file one way. A settings.json
+# that jq cannot read, with no JSON or not this user's to open, is a failed read in each row that
+# reads it, as in the statusline row, never a count of 0, and the mod row waits as on jq's exit 3.
+# A missing one holds no hooks, as one with none does.
+is "--check: a hook whose command is no string leaves the hooks row's count (#2031)" \
+    "ok $(jq '[.hooks[][].hooks[]] | length' "$SLEX") cockpit hooks merged" "$(slrow hooks)"
+SLSET="$SLH/.claude/settings.json"
+slbad="cannot read $SLSET jq . $SLSET says why"
+printf 'no json\n' > "$SLSET"
+is "--check: a settings.json with no JSON is a fail hooks row that names it (#2031)" \
+    "fail $slbad" "$(slrow hooks)"
+is "--check: a settings.json with no JSON is a fail subhooks row that names it (#2031)" \
+    "fail $slbad" "$(slrow subhooks)"
+is "--check: a settings.json with no JSON is a skip mod row, its hooks count unreadable (#2031)" \
+    "skip hooks count unreadable" "$(slrow mod)"
+cp "$SLH/wired.json" "$SLSET"; chmod 000 "$SLSET"
+is "--check: an unreadable settings.json is a fail hooks row that names it (#2031)" \
+    "fail $slbad" "$(slrow hooks)"
+is "--check: an unreadable settings.json is a fail subhooks row that names it (#2031)" \
+    "fail $slbad" "$(slrow subhooks)"
+rm -f "$SLSET"
+is "--check: no settings.json is a warn hooks row of 0, no failed read (#2031)" \
+    "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+is "--check: no settings.json is a skip subhooks row, as one with no hooks (#2031)" \
+    "skip no cockpit hooks yet" "$(slrow subhooks)"
+# An entry or a whole file that is no object is still JSON that jq reads: it holds no hook, and no
+# row says "cannot read" for it. A link that leads nowhere, or a Claude dir this user cannot
+# search, is a file jq cannot open, never a missing one (#2031).
+jq '.hooks.Stop += ["x"]' "$SLH/wired.json" > "$SLSET"
+is "--check: an entry that is no object leaves the hooks row's count (#2031)" \
+    "ok $(jq '[.hooks[][].hooks[]] | length' "$SLEX") cockpit hooks merged" "$(slrow hooks)"
+is "--check: an entry that is no object leaves the six counted (#2031)" \
+    "ok all 6 subagent hooks merged" "$(slrow subhooks)"
+printf '[]\n' > "$SLSET"
+is "--check: a settings.json that is no object is a warn hooks row of 0 (#2031)" \
+    "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+is "--check: a settings.json that is no object is a skip subhooks row (#2031)" \
+    "skip no cockpit hooks yet" "$(slrow subhooks)"
+rm -f "$SLSET"; ln -s "$SLH/nowhere.json" "$SLSET"
+is "--check: a settings.json link that leads nowhere is a fail hooks row that names it (#2031)" \
+    "fail $slbad" "$(slrow hooks)"
+rm -f "$SLSET"; cp "$SLH/wired.json" "$SLSET"
+sldm=$(stat -c %a "$SLH/.claude"); chmod 000 "$SLH/.claude"
+is "--check: a Claude dir this user cannot search is a fail hooks row that names the file (#2031)" \
+    "fail $slbad" "$(slrow hooks)"
+chmod "$sldm" "$SLH/.claude"
 # A checkout's own root counts, whatever its path holds: a copy at a path that names neither
 # tmux-cockpit nor agent-state, so only the root can make its review-gate cockpit's.
 # cd -P, as install.sh takes its root by cd -P: a TMPDIR through a link would else differ.
@@ -32647,15 +32693,22 @@ J3=$(mktmpd); mkdir -p "$J3/home/.claude" "$J3/shim"
 echo '{"hooks":{}}' > "$J3/home/.claude/settings.json"
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo jq-9.9; exit 0; }\nexit 3\n' > "$J3/shim/jq"
 chmod +x "$J3/shim/jq"
-j3rows=$(env -u TMUX -u TMUX_PANE PATH="$J3/shim:$PATH" HOME="$J3/home" \
+j3rows() {                    # the hooks, statusline and subhooks rows, as "<mark> <row> <found>;"
+    env -u TMUX -u TMUX_PANE PATH="$J3/shim:$PATH" HOME="$J3/home" \
         XDG_BIN_HOME="$J3/home/bin" XDG_CONFIG_HOME="$J3/home/cfg" TMUX_TMPDIR="$J3" \
         "$DIR/install.sh" --check 2>&1 \
     | sed -n 's/^\[ *\([a-z]*\) *\] *\(hooks\|statusline\|subhooks\) *\(.*\)/\1 \2 \3/p' \
-    | sed 's/  */ /g; s/ $//' | tr '\n' ';')
+    | sed 's/  */ /g; s/ $//' | tr '\n' ';'
+}
 j3msg='jq-9.9 rejected the filter report it: tmux-cockpit issue'
 is "a jq compile error is a fail row, named, for the hooks, statusline and subhooks rows" \
-   "fail hooks $j3msg;fail statusline $j3msg;fail subhooks $j3msg;" "$j3rows"
+   "fail hooks $j3msg;fail statusline $j3msg;fail subhooks $j3msg;" "$(j3rows)"
+# A missing settings.json is read as null, so the filter is still compiled (#2031).
+rm "$J3/home/.claude/settings.json"
+is "with no settings.json, a jq compile error is still a fail row in the same three (#2031)" \
+   "fail hooks $j3msg;fail statusline $j3msg;fail subhooks $j3msg;" "$(j3rows)"
 rm -rf "$J3"
+unset -f j3rows
 
 echo "== install.sh --check: the mod row, read from settings.json with no claude started (#1424) =="
 # The doctor reports the cockpit-events mod (docs/mod.md) from ~/.claude/settings.json with jq
