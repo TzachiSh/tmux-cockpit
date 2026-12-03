@@ -20808,7 +20808,29 @@ else bad "a board whose session log it cannot read puts the path and the error o
     "$hf_want" "$(hf_cap)"
 fi
 chmod 600 "$hf_log"
-unset hf_sid hf_cwd hf_slug hf_log
+# A subagents/ folder of that session the board cannot list, and a meta file in it the board
+# cannot read, go on the footer the same way (#1984). The board read either as no subagent and
+# said nothing.
+"$TMUX_REAL" -L "$HF" kill-pane -t "$HFW" >/dev/null 2>&1
+hf_sub="$HFD/cfg/projects/$hf_slug/$hf_sid/subagents"
+chmod 000 "$hf_sub"
+hf_want="✕ hooks: cannot read $hf_sub: Permission denied (os error 13)"
+hf_row="a board whose subagents folder it cannot list puts the path and the error on its footer"
+hf_open "$HFD/unread"
+if until_cap "$HF" "$HFW" "*$hf_want*"; then ok "$hf_row"
+else bad "$hf_row" "$hf_want" "$(hf_cap)"
+fi
+chmod 700 "$hf_sub"
+"$TMUX_REAL" -L "$HF" kill-pane -t "$HFW" >/dev/null 2>&1
+printf '{}\n' > "$hf_sub/agent-a.meta.json"; chmod 000 "$hf_sub/agent-a.meta.json"
+hf_want="✕ hooks: cannot read $hf_sub/agent-a.meta.json: Permission denied (os error 13)"
+hf_row="a board whose subagent meta file it cannot read puts the path and the error on its footer"
+hf_open "$HFD/unread"
+if until_cap "$HF" "$HFW" "*$hf_want*"; then ok "$hf_row"
+else bad "$hf_row" "$hf_want" "$(hf_cap)"
+fi
+chmod 600 "$hf_sub/agent-a.meta.json"
+unset hf_sid hf_cwd hf_slug hf_log hf_sub hf_row
 "$TMUX_REAL" -L "$HF" kill-server >/dev/null 2>&1
 fi
 

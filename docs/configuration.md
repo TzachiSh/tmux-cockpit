@@ -183,14 +183,15 @@ picker does, so a shell you had in that pane ends with the restart, and the pane
 claude exits. An account left out of the pool, such as a work login, never takes a pane.
 
 It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
-hits its limit ends, since a restart would lose a turn still running. Otherwise it moves nothing
-and says why. The reasons include no pool, the pane's account left out of it, no other account
-open, a reading it cannot read, a pane that is busy, runs no claude or has no account (`?`), and
-a folder tmux could not enter.
+hits its limit ends, and none of whose background subagents still runs, since a restart would
+lose a turn still running and end those subagents. Otherwise it moves nothing and says why. The
+reasons include no pool, the pane's account left out of it, no other account open, a reading it
+cannot read, a pane that is busy, still runs background subagents or has subagent files it cannot
+read, runs no claude or has no account (`?`), and a folder tmux could not enter.
 
 The board's `m` runs the same switch on the selected agent. Its footer lists the key only
-on a claude whose hooks say its turn is over, as the switch reads no transcript, and a refusal
-stays on the footer until a key.
+on a claude whose hooks say its turn is over, as the switch does not read the pane's own session
+transcript, and a refusal stays on the footer until a key.
 
 ## Allowance warnings
 

@@ -1588,6 +1588,90 @@ fn a_hook_file_the_board_cannot_read_is_its_first_unread_file() {
     mode(&live, 0o600);
 }
 
+/// #1984: a `subagents/` folder that is there but cannot be listed is no subagents, and it is
+/// kept as an unreadable hook log is (#1954), for the footer and for `accounts switch`, in the
+/// reader's words. A folder that is not there is no subagents and nothing kept.
+#[test]
+fn a_subagents_folder_the_board_cannot_list_is_its_unread_file() {
+    if cockpit_tui::store::euid() == 0 {
+        return; // root lists a mode 000 folder
+    }
+    let (f, subs) = private_subs("unread-dir");
+    let dir = f.join("s1").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    meta(&dir, "a", r#"{"agentType":"Explore","description":"d"}"#);
+    let mode = |m: u32| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+    mode(0o000);
+    let got = (read_in(&dir, T0, &subs), take_unread());
+    mode(0o755);
+    let want = format!("cannot read {}: Permission denied (os error 13)", cockpit_tui::store::shown(&dir));
+    assert_eq!(got, (vec![], Some(want)), "a folder it cannot list");
+    let gone = f.join("s2").join("subagents");
+    let none = (read_in(&gone, T0, &subs), take_unread());
+    assert_eq!(none, (vec![], None), "a folder that is not there");
+}
+
+/// #1984: a meta file that is there but cannot be read leaves its subagent out, and it is kept as
+/// an unreadable hook log is (#1954), for the footer and for `accounts switch`, in the reader's
+/// words. The next read tries it again, and once it reads, its subagent is back and nothing is
+/// kept.
+#[test]
+fn a_meta_file_the_board_cannot_read_is_its_unread_file() {
+    if cockpit_tui::store::euid() == 0 {
+        return; // root reads a mode 000 file
+    }
+    let (f, subs) = private_subs("unread-meta");
+    let dir = f.join("s1").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    meta(&dir, "a", r#"{"agentType":"Explore","description":"d"}"#);
+    let p = dir.join("agent-a.meta.json");
+    let mode = |m: u32| std::fs::set_permissions(&p, std::fs::Permissions::from_mode(m)).unwrap();
+    let ids = |v: Vec<Sub>| v.into_iter().map(|s| s.id).collect::<Vec<_>>();
+    mode(0o000);
+    let want = format!("cannot read {}: Permission denied (os error 13)", cockpit_tui::store::shown(&p));
+    let kept = (ids(read_in(&dir, T0, &subs)), take_unread());
+    assert_eq!(kept, (vec![], Some(want)), "left out and kept");
+    mode(0o600);
+    let back = (ids(read_in(&dir, T0, &subs)), take_unread());
+    assert_eq!(back, (vec!["a".to_string()], None), "read once it reads");
+}
+
+/// #1984: a meta file the listing names and the stat cannot reach, in a `subagents/` folder at
+/// mode 0444 that lists its files and lets none be looked up, leaves its subagent out, and it is
+/// kept as a meta file it cannot open is. Once the folder opens, its subagent is back and nothing
+/// is kept.
+#[test]
+fn a_meta_file_the_board_cannot_stat_is_its_unread_file() {
+    if cockpit_tui::store::euid() == 0 {
+        return; // root looks up a file in a mode 0444 folder
+    }
+    let (f, subs) = private_subs("unstat-meta");
+    let dir = f.join("s1").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    meta(&dir, "a", r#"{"agentType":"Explore","description":"d"}"#);
+    let mode = |m: u32| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+    let ids = |v: Vec<Sub>| v.into_iter().map(|s| s.id).collect::<Vec<_>>();
+    mode(0o444);
+    let kept = (ids(read_in(&dir, T0, &subs)), take_unread());
+    mode(0o755);
+    let p = dir.join("agent-a.meta.json");
+    let want = format!("cannot read {}: Permission denied (os error 13)", cockpit_tui::store::shown(&p));
+    assert_eq!(kept, (vec![], Some(want)), "left out and kept when its stat fails");
+    let back = (ids(read_in(&dir, T0, &subs)), take_unread());
+    assert_eq!(back, (vec!["a".to_string()], None), "back once the folder opens");
+}
+
+/// #1984: a meta file the listing names and the stat finds nothing at, a link to nothing as one
+/// that went between the listing and the stat, is no subagent and nothing kept.
+#[test]
+fn a_meta_link_to_nothing_is_no_subagent_and_nothing_kept() {
+    let (f, subs) = private_subs("gone-meta");
+    let dir = f.join("s1").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(dir.join("gone"), dir.join("agent-a.meta.json")).unwrap();
+    assert_eq!((read_in(&dir, T0, &subs), take_unread()), (vec![], None), "a link to nothing");
+}
+
 /// #1954: a FIFO or a folder named for a `.live` is a file the board cannot read too, in the
 /// doctor's words. The board does not open it: the FIFO's read runs on a thread under a timeout,
 /// so a hang fails the row.

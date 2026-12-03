@@ -353,11 +353,14 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 /// [`switch_args`] respawns the pane, so it keeps its id and runs claude directly, as an
 /// `accounts start` window does: whatever ran in the pane before ends with the restart, a shell
 /// included. Only a claude whose hooks say its turn is over moves ([`Pane::turn_over`]), as a
-/// restart would lose a turn in flight. Refused, with why: a pane that runs no claude
-/// ([`is_claude`](crate::data::agentid::is_claude)), one in any other state, one the board names
-/// no account for, no pool or one that leaves the pane's account out, no other open account or a
-/// reading it cannot read, and a folder tmux could not enter ([`folder_refused`]). The tile names
-/// the new account once that claude's hooks run. [`launch`] restarts it.
+/// restart would lose a turn in flight or end its background subagents (#1984). Refused, with
+/// why: a pane that runs no claude ([`is_claude`](crate::data::agentid::is_claude)), one in any
+/// other state, a done or error one whose subagents still run ([`Pane::subs_running`]) or whose
+/// subagent files it cannot all read ([`take_unread`](crate::data::subagents::take_unread)), one
+/// the board names no account for, no pool or one that leaves the pane's account out, no other
+/// open account or a reading it cannot read, and a folder tmux could not enter
+/// ([`folder_refused`]). The tile names the new account once that claude's hooks run. [`launch`]
+/// restarts it.
 fn accounts_switch(pane: &str) -> Result<(), String> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
@@ -366,13 +369,25 @@ fn accounts_switch(pane: &str) -> Result<(), String> {
     let (p, on) = crate::data::agent_at(pane, &listed)
         .filter(|(p, _)| crate::data::agentid::is_claude(&p.cmd, true))
         .ok_or_else(|| format!("{pane} runs no claude, so there is nothing to switch"))?;
+    // #1984: a subagent file the read could not read leaves whether one runs unknown. Nothing in
+    // this process reads subagents before `agent_at`, so the reason is that read's first.
+    if let Some(why) = crate::data::subagents::take_unread() {
+        return Err(format!(
+            "{pane} was not restarted, as the switch cannot tell whether its background subagents still run: {why}"
+        ));
+    }
     if !p.turn_over() {
         let busy = match p.state {
-            State::Running => "is running a turn, which a restart would lose",
-            State::NeedsInput => "waits for an answer, and a restart would lose its turn",
-            State::Unknown | State::Done | State::Error => "has no state from its hooks yet, so a turn may be running",
+            State::Running => "is running a turn, which a restart would lose: switch it once it is done",
+            State::NeedsInput => "waits for an answer, and a restart would lose its turn: switch it once it is done",
+            State::Done | State::Error if p.subs_running() > 0 => {
+                "has background subagents still running, which a restart would end: switch it once they are done"
+            }
+            State::Unknown | State::Done | State::Error => {
+                "has no state from its hooks yet, so a turn may be running: switch it once it is done"
+            }
         };
-        return Err(format!("{pane} {busy}: switch it once it is done"));
+        return Err(format!("{pane} {busy}"));
     }
     let on = on
         .filter(|n| n != accounts::UNSEEN)
