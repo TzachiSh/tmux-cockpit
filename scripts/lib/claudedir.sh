@@ -20,8 +20,11 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # quotes: $pre or this checkout. runs tests a hook's command, and ours its tail after root. mine is
 # a hook command of cockpit's: one of this plugin's scripts at root, or the unslop skill's jq line,
 # anchored at both ends. sl_state is the statusLine: none, ours (scripts/agent-context at root,
-# matched whole, as a hook's command is) or theirs. --check's hooks and subhooks rows count the
-# hooks mine names (#1740).
+# matched whole, as a hook's command is) or theirs. norm puts root, wherever a command spells
+# it, in one form, so a command reads the same at the shipped root and the checkout's. lacks($ex)
+# gives, sorted, each event of the example $ex with an (event, command) pair that the file does
+# not hold under that event, the commands compared by norm. --check's hooks row counts the hooks
+# mine names and names the events lacks gives (#1740).
 # shellcheck disable=SC2034  # install.sh's jq programs start with it
 ours_jq='def esc: gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)");
 def root: "\"?(" + $pre + "|" + ($dir | esc) + ")\"?";
@@ -29,6 +32,12 @@ def runs($re): (.command // "") | test($re);
 def ours($tail): runs("^" + root + $tail);
 def mine: ours("/scripts/(agent-state( [a-z-]+)?|review-gate|worktree-(create|remove))$")
     or runs("^jq -Rs .* " + root + "/skills/unslop/SKILL\\.md 2>/dev/null$");
+def norm: gsub(root; "@");
+def cmds($e): [(objects | .hooks | objects | .[$e]) // [] | arrays | .[] | objects | .hooks
+    | arrays | .[] | objects | .command | strings | norm];
+def lacks($ex): . as $s | [$ex.hooks | to_entries[] | .key as $e | ($s | cmds($e)) as $have
+    | .value[].hooks[].command | norm | select(. as $c | $have | any(. == $c) | not) | $e]
+    | unique;
 def sl_state: if (.statusLine? // null) == null then "none"
     elif ((.statusLine | objects | .command) // "") | test("^" + root + "/scripts/agent-context$")
     then "ours" else "theirs" end;'
