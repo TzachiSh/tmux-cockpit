@@ -1120,7 +1120,7 @@ fn pinned_line(w: &dyn World) -> Result<String, String> {
     };
     match read_save(&dir.join(name)) {
         Ok(save) => Ok(list_line(name, ms, trigger, &summary(&save["sessions"]), now)),
-        Err(why) => Err(format!("the save from before this server started, {name}, cannot be read: {why}")),
+        Err(why) => Err(format!("the save to restore, {name}, cannot be read: {why}")),
     }
 }
 
@@ -2526,12 +2526,33 @@ mod tests {
         let old = w.dir().join("1795950950000-manual.json");
         std::fs::write(&old, "{\"schema_version\":1,\"sessions\":[]}").unwrap();
         let why = format!(
-            "the save from before this server started, 1795950950000-manual.json, cannot be read: {}",
+            "the save to restore, 1795950950000-manual.json, cannot be read: {}",
             read_save(&old).unwrap_err()
         );
         assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused(why)));
         *w.server.borrow_mut() = None;
         assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused("tmux is not reachable".into())));
+    }
+
+    /// On a server with no session, `layout pinned` counts the server's own saves too (#1891),
+    /// so the save it refuses may be one of them: the refusal names it as the save to restore,
+    /// never as one from before the start. Red when it says when the save was made.
+    #[test]
+    fn with_no_session_an_own_save_that_cannot_be_read_is_refused_as_the_save_to_restore() {
+        let t = Tmp::new("pinnedown");
+        let w = Fake::new(&t.0);
+        *w.server.borrow_mut() = Some("1795951000\u{1f}1\u{1f}\n".into());
+        private(&w);
+        // the server's own: made after its start at 1795951000
+        let own = w.dir().join("1795951100000-manual.json");
+        std::fs::write(&own, "{\"schema_version\":1,\"sessions\":[]}").unwrap();
+        assert_eq!(go(&w, &["pinned"]).unwrap(), "");
+        *w.up.borrow_mut() = Ok(false);
+        let why = format!(
+            "the save to restore, 1795951100000-manual.json, cannot be read: {}",
+            read_save(&own).unwrap_err()
+        );
+        assert_eq!(go(&w, &["pinned"]), Err(Fail::Refused(why)));
     }
 
     /// The picker's list (#1691 task 5) is the read `layout list` prints: newest first, each
