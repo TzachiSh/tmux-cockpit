@@ -3070,6 +3070,14 @@ fn a_claude_with_no_panestate_is_named_the_account_its_hooks_saw() {
     }
 }
 
+/// #2013: a claude with @panestate unset and a session id whose hooks recorded no dir, field 22
+/// empty and no unseen mark in field 23, runs on Claude Code's default, `~/.claude`: `main`.
+#[test]
+fn a_claude_with_no_panestate_and_no_recorded_dir_is_named_the_default_account() {
+    let foot = acct_foot("acctunsetmain", &["2"], &[(4, "-")]);
+    assert!(foot.contains(" main · opus · 84k "), "{foot}");
+}
+
 /// #2013: SessionEnd unsets @panestate and leaves @cockpit_session and @cockpit_cfg on the pane. A
 /// pane that holds them and now runs another agent is named nothing: its claude ended.
 #[test]
