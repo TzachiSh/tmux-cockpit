@@ -1672,6 +1672,107 @@ fn a_meta_link_to_nothing_is_no_subagent_and_nothing_kept() {
     assert_eq!((read_in(&dir, T0, &subs), take_unread()), (vec![], None), "a link to nothing");
 }
 
+/// #2026: the ids `read_in` lists in `dir`, and what it kept for the footer and the switch.
+fn ids_and_kept(dir: &Path, subs: &Path) -> (Vec<String>, Option<String>) {
+    (read_in(dir, T0, subs).into_iter().map(|s| s.id).collect(), take_unread())
+}
+
+/// #2026: a folder at a meta file's path is no meta. It leaves its subagent out and is kept, for
+/// the footer and for `accounts switch`, as a hook file that is not a regular file is (#1954), and
+/// it is not opened. Once a meta is there, its subagent is back and nothing is kept.
+#[test]
+fn a_meta_path_that_is_not_a_file_is_its_unread_file() {
+    let (f, subs) = private_subs("meta-dir");
+    let dir = f.join("s1").join("subagents");
+    let p = dir.join("agent-a.meta.json");
+    std::fs::create_dir_all(&p).unwrap();
+    let want = format!("cannot read {}: not a regular file", cockpit_tui::store::shown(&p));
+    assert_eq!(ids_and_kept(&dir, &subs), (vec![], Some(want)), "left out and kept");
+    std::fs::remove_dir(&p).unwrap();
+    meta(&dir, "a", r#"{"agentType":"Explore","description":"d"}"#);
+    assert_eq!(ids_and_kept(&dir, &subs), (vec!["a".to_string()], None), "back once it is a meta");
+}
+
+/// #2026: a meta file over 64 KB is no meta claude writes. It leaves its subagent out and is kept
+/// for the footer and the switch, off its stat: it is not opened. Once it is a meta, its subagent
+/// is back and nothing is kept.
+#[test]
+fn a_meta_file_over_64_kb_is_its_unread_file() {
+    let (f, subs) = private_subs("meta-long");
+    let dir = f.join("s1").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    meta(
+        &dir,
+        "a",
+        &format!(r#"{{"agentType":"Explore","description":"{}"}}"#, "d".repeat(64 * 1024)),
+    );
+    let want = format!(
+        "cannot read {}: over 64 KB",
+        cockpit_tui::store::shown(&dir.join("agent-a.meta.json"))
+    );
+    let before = reads();
+    assert_eq!(
+        (ids_and_kept(&dir, &subs), reads() - before),
+        ((vec![], Some(want)), 0),
+        "kept, not opened"
+    );
+    meta(&dir, "a", r#"{"agentType":"Explore","description":"d"}"#);
+    assert_eq!(ids_and_kept(&dir, &subs), (vec!["a".to_string()], None), "back once it is a meta");
+}
+
+/// #2026: a meta file whose text is not a JSON object is no meta: text that does not parse, an
+/// empty file, and JSON that is an array or a string. Each leaves its subagent out and is kept for
+/// the footer and the switch. Once it is a meta, its subagent is back and nothing is kept.
+#[test]
+fn a_meta_file_that_is_not_a_json_object_is_its_unread_file() {
+    let (f, subs) = private_subs("meta-text");
+    let dir = f.join("s1").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    let want = format!(
+        "cannot read {}: not a JSON object",
+        cockpit_tui::store::shown(&dir.join("agent-a.meta.json"))
+    );
+    for text in ["nope", "", "[1]", "\"a\""] {
+        meta(&dir, "a", text);
+        assert_eq!(ids_and_kept(&dir, &subs), (vec![], Some(want.clone())), "{text:?}");
+    }
+    meta(&dir, "a", r#"{"agentType":"Explore","description":"d"}"#);
+    assert_eq!(ids_and_kept(&dir, &subs), (vec!["a".to_string()], None), "back once it is a meta");
+}
+
+/// #2026: a transcript the stat cannot reach, a link loop here, is kept for the footer and the
+/// switch, as a meta file it cannot stat is (#1984): with no last write, a subagent that runs could
+/// read as end-unknown. Its subagent stays, off its meta. A transcript that is not there has
+/// written nothing yet, and nothing is kept.
+#[test]
+fn a_transcript_the_board_cannot_stat_is_its_unread_file() {
+    let (f, subs) = private_subs("rows-loop");
+    let dir = f.join("s1").join("subagents");
+    std::fs::create_dir_all(&dir).unwrap();
+    meta(&dir, "a", r#"{"agentType":"Explore","description":"d"}"#);
+    assert_eq!(ids_and_kept(&dir, &subs), (vec!["a".to_string()], None), "no transcript yet");
+    let p = dir.join("agent-a.jsonl");
+    std::os::unix::fs::symlink(&p, &p).unwrap();
+    let want = format!(
+        "cannot read {}: Too many levels of symbolic links (os error 40)",
+        cockpit_tui::store::shown(&p)
+    );
+    assert_eq!(ids_and_kept(&dir, &subs), (vec!["a".to_string()], Some(want)), "a link loop");
+}
+
+/// #2026: a folder at a transcript's path is kept for the footer and the switch, as a meta path
+/// that is not a regular file is, and it is not opened. Its subagent stays, off its meta.
+#[test]
+fn a_transcript_path_that_is_not_a_file_is_its_unread_file() {
+    let (f, subs) = private_subs("rows-dir");
+    let dir = f.join("s1").join("subagents");
+    let p = dir.join("agent-a.jsonl");
+    std::fs::create_dir_all(&p).unwrap();
+    meta(&dir, "a", r#"{"agentType":"Explore","description":"d"}"#);
+    let want = format!("cannot read {}: not a regular file", cockpit_tui::store::shown(&p));
+    assert_eq!(ids_and_kept(&dir, &subs), (vec!["a".to_string()], Some(want)), "a folder");
+}
+
 /// #1954: a FIFO or a folder named for a `.live` is a file the board cannot read too, in the
 /// doctor's words. The board does not open it: the FIFO's read runs on a thread under a timeout,
 /// so a hang fails the row.
