@@ -4023,6 +4023,68 @@ case "$(cat "$RGSTATE/out")" in
     *) bad "and the Stop after the human's next prompt hands it over" "SPOOL-SURVIVES" \
             "$(cat "$RGSTATE/out")" ;;
 esac
+# #1992: review-gate asks cockpit-tui's launch first. A stub board answers it with exit 3, a fault
+# (another hook ABI, as a 0.8.3 board's in the TUI_MIN window), or with exit 4, a nested claude's
+# Stop, and logs each hook call. On a fault the concession and the /goal cap still run, since they
+# need no board, and the drain and flag_pane, which write the ◆, the title and the session id, do
+# not. A nested Stop runs none of them.
+RGB=$(mktmpd)
+RGL="hook --abi $(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI") launch"
+rg_board() {                  # <launch's exit>: the stub answering with it, and a fresh call log
+    printf '#!/bin/sh\n[ "$1" != hook ] || echo "$*" >> "${0%%/*}/calls"\n' > "$RGB/tui"
+    printf '[ "$4" != launch ] || exit %s\nexit 3\n' "$1" >> "$RGB/tui"
+    chmod +x "$RGB/tui"; : > "$RGB/calls"
+}
+rg_marks() {                  # the ◆, the title and the queued spool on the pane, then the calls
+    printf '◆[%s] title[%s] spool[%s] %s' \
+        "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)" \
+        "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_title)" \
+        "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_spool)" \
+        "$(paste -sd'|' "$RGB/calls")"
+}
+rg_unmark() {                 # no ◆ and no title, a review queued, the cap at 2, no count
+    printf 'Code review from the human\n\nSPOOL-HELD\n' > "$RGB/spool.md"
+    "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review \; \
+        set-option -pu -t "$RGAP" @cockpit_title \; \
+        set-option -p -t "$RGAP" @cockpit_review_spool "$RGB/spool.md" \; \
+        set -g @cockpit_rewake_cap 2 >/dev/null 2>&1
+    rm -f "$RGLOOP" "$RGCF"
+}
+RG_PRE="COCKPIT_TUI_BIN=$(printf '%q' "$RGB/tui") "
+rg_board 3; rg_unmark
+rg_run "$RGACT"; rg_run "$RGACT"
+case "$(cat "$RGSTATE/out")" in
+    *'"continue":false'*'2 stop-hook rewakes'*) rg_cap=capped ;;
+    *) rg_cap="not capped: $(cat "$RGSTATE/out")" ;;
+esac
+is "a Stop whose launch faults still caps a /goal chain, with no ◆, title or session id (#1992)" \
+    "capped ◆[] title[] spool[$RGB/spool.md] $RGL|$RGL" "$rg_cap $(rg_marks)"
+TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede \
+    'FAULT-CONCEDE' >/dev/null
+rg_run "$RGPAY"
+case "$(cat "$RGSTATE/out")" in
+    *'"continue":false'*FAULT-CONCEDE*) ok "and still ends the turn on a concession (#1992)" ;;
+    *) bad "and still ends the turn on a concession (#1992)" 'continue:false + FAULT-CONCEDE' \
+            "$(cat "$RGSTATE/out")" ;;
+esac
+: > "$RGB/calls"
+rg_run "$RGPAY"
+is "and leaves a queued review armed, with no ◆ or title: a fault runs no drain or flag (#1992)" \
+    "out[] ◆[] title[] spool[$RGB/spool.md] $RGL" "out[$(cat "$RGSTATE/out")] $(rg_marks)"
+rg_board 4; rg_unmark
+printf 1 > "$RGLOOP"
+TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede \
+    'NESTED-CONCEDE' >/dev/null
+rg_run "$RGACT"
+is "a nested claude's Stop runs none of it: no count, concession, drain or ◆ (#1992)" \
+    "out[] count[1] concession[kept] ◆[] title[] spool[$RGB/spool.md] $RGL" \
+    "out[$(cat "$RGSTATE/out")] count[$(cat "$RGLOOP" 2>/dev/null)] concession[$(
+        [ -e "$RGCF" ] && echo kept || echo gone)] $(rg_marks)"
+unset RG_PRE rg_cap RGL
+rm -f "$RGLOOP" "$RGCF"
+"$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review_spool \; \
+    set -gu @cockpit_rewake_cap >/dev/null 2>&1
+unset -f rg_board rg_marks rg_unmark
 rg_run "$RGPAY"                 # a fresh turn: resets the count for the stdin cases below
 # The two stdin cases, both driven by a background writer on a FIFO. A pipeline
 # (`sleep N | review-gate`) would measure bash waiting for the WHOLE pipeline,
@@ -27915,6 +27977,13 @@ is "a Stop that sets the pane's ◆ recounts it, and agent-state's gate asks lau
 hook --abi $SSABI launch $SSQ
 hook --abi $SSABI launch $SSQ
 hook --abi $SSABI session-id $SSQ" "$(ss_hooks)"
+# The poller writes the pane as its own call, with no payload: it asks no launch, even with the
+# pane in TMUX_PANE (#1992).
+: > "$SSD/tui.log"
+env TMUX_PANE="$SSQ" COCKPIT_TUI_BIN="$SSD/tui" HOME="$SSH" "$DIR/scripts/agent-state" poll done \
+    "$SSQ" < /dev/null > /dev/null 2>&1
+is "the poller's write for the pane in TMUX_PANE asks no launch (#1992)" "" \
+    "$(grep '^hook ' "$SSD/tui.log")"
 tmux kill-pane -t "$SSQ"
 unset -f ss_hooks
 ss_stop $SSU1
@@ -28076,6 +28145,8 @@ echo "== agent-state session: a nested claude -p leaves the pane's session id (#
 # saves its id first, then the claude -p it runs fires SessionStart, or its Stop, with its own. The
 # fourth pane's claude inherited CLAUDE_CODE_CHILD_SESSION=1 from its pane, as from a server that a
 # tool started, with no claude above it. The fifth's environment holds a byte that is not UTF-8.
+# Since #1992 a nested claude -p's hooks stop at the shell's launch gate, before session or
+# session-id runs: the Rust gate inside those verbs is hook::tests' unit test.
 if need_tmux "agent-state session under a nested claude -p"; then :; else
 NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h"
 cp "$(command -v bash)" "$NSD/bin/claude"
@@ -28120,7 +28191,8 @@ is "a claude -p that the pane's claude runs leaves the pane's session id (#1750)
     "$(ns_sess "$NSP2")"
 NSP3=$(ns_pane "$NSD/m3" - nest "$NSU1" "$NSU2" Stop)
 until_file "$NSD/m3" ok
-is "and so does its Stop, through review-gate's session-id (#1750)" "$NSU1" "$(ns_sess "$NSP3")"
+is "and so does its Stop: review-gate's launch answers 4 before session-id runs (#1992)" "$NSU1" \
+    "$(ns_sess "$NSP3")"
 NSP4=$(ns_pane "$NSD/m4" CLAUDE_CODE_CHILD_SESSION=1 own "$NSU1")
 until_file "$NSD/m4" ok
 is "a pane's claude that inherited the marker, no claude above it, saves its session id (#1750)" \
@@ -31163,11 +31235,11 @@ is "none of the four commands calls tmux" "" "$(ls "$SLD/tmux-ran" 2>/dev/null)"
 
 echo "== hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621) =="
 # The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout,
-# reads its stderr and returns 0 only when the binary exits 0, so its caller writes nothing on a
-# fault (#1992). Each caller exits 0 whatever it gets: Claude Code reads a hook's exit 2 as a
-# block, and a UserPromptSubmit's stdout as context. An exit but 0 or 4 is shown once, by one
-# display-message, and exit 1 from a binary that meets TUI_MIN with its stderr's first line.
-# Exit 4, a nested claude's hook, shows nothing (#1992).
+# reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
+# a nested claude's hook, which shows nothing, and 1 on any fault. Each caller exits 0 whatever it
+# gets: Claude Code reads a hook's exit 2 as a block, and a UserPromptSubmit's stdout as context.
+# An exit but 0 or 4 is shown once, by one display-message, and exit 1 from a binary that meets
+# TUI_MIN with its stderr's first line.
 # Each case is hook_run sub-start in a child bash, a start row's payload on its stdin, under a
 # tmux that logs each call.
 HRD=$(mktmpd); mkdir -p "$HRD/bin" "$HRD/fake" "$HRD/empty" "$HRD/real" "$HRD/tt"
@@ -31201,8 +31273,8 @@ for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' 
     is "a binary that ${hr_r#*:}: status 1, no stdout, one error shown" "1 0 1 exited ${hr_r%%:*}" \
         "$(hr "$HRD/fake/${hr_c%%:*}" "$HRD/pay") $(grep -o 'exited [0-9]*' "$HRD/tmux.log")"
 done
-is "a binary that exits 4, a nested claude's hook: status 1, no stdout, nothing shown (#1992)" \
-    "1 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
+is "a binary that exits 4, a nested claude's hook: status 4, no stdout, nothing shown (#1992)" \
+    "4 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.2 do on
 # ABI 5, keeps the stale fix, since tui-fetch replaces it (#1949).
