@@ -115,12 +115,21 @@ pub(crate) const STRIPPED: &str = "-u ANTHROPIC_API_KEY -u ANTHROPIC_AUTH_TOKEN 
 /// #1815: how long `accounts added` waits for [`auth_status`]'s answer.
 pub(crate) const STATUS_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// #1815: `claude auth status` for the folder `dir`, the documented login check
+/// #1846: how long the accounts picker waits for each folder's [`auth_status`] before its row
+/// says the login is unknown.
+pub(crate) const PICK_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// #1815, #1846: `claude auth status` for the folder `dir`, the documented login check
 /// (<https://code.claude.com/docs/en/cli-reference>): `claude` the program the login window
-/// runs, with `CLAUDE_CONFIG_DIR` set to `dir` and none of [`LOGIN_ENV`].
-pub(crate) fn auth_status(dir: &Path, claude: &str) -> std::process::Command {
+/// runs, with `CLAUDE_CONFIG_DIR` set to `dir`, or removed for `None`, Claude Code's default
+/// `~/.claude`, as that account's claude runs, and none of [`LOGIN_ENV`].
+pub(crate) fn auth_status(dir: Option<&Path>, claude: &str) -> std::process::Command {
     let mut c = std::process::Command::new(claude);
-    c.args(["auth", "status"]).env("CLAUDE_CONFIG_DIR", dir);
+    c.args(["auth", "status"]);
+    match dir {
+        Some(d) => c.env("CLAUDE_CONFIG_DIR", d),
+        None => c.env_remove("CLAUDE_CONFIG_DIR"),
+    };
     for v in LOGIN_ENV {
         c.env_remove(v);
     }
@@ -698,10 +707,14 @@ mod tests {
     }
 
     /// #1815: the login check is `claude auth status`, the program given, under the folder, with
-    /// no login the caller's environment holds: each of those variables is removed.
+    /// no login the caller's environment holds: each of those variables is removed. #1846: for
+    /// Claude Code's default, `None`, `CLAUDE_CONFIG_DIR` is removed too.
     #[test]
     fn claude_auth_status_runs_under_the_folder_with_no_login_from_the_env() {
-        let c = auth_status(Path::new("/h/.claude-4"), "/o p/claude");
+        let main = auth_status(None, "claude");
+        let cfg = main.get_envs().find(|(k, _)| *k == "CLAUDE_CONFIG_DIR").map(|(_, v)| v);
+        assert_eq!(cfg, Some(None), "removed for Claude Code's default");
+        let c = auth_status(Some(Path::new("/h/.claude-4")), "/o p/claude");
         assert_eq!(c.get_program(), "/o p/claude");
         assert_eq!(c.get_args().collect::<Vec<_>>(), ["auth", "status"]);
         let mut envs: Vec<(String, Option<String>)> = c

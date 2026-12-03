@@ -931,37 +931,224 @@ fn a_claude_pane_with_no_panestate_is_saved_and_resumed_under_its_account() {
     assert_eq!(std::fs::read_to_string(&ran).unwrap(), format!("{acct_s}|--resume {ID}\n"));
 }
 
-/// #1988: Claude panes started with inline JSON and a file for `--mcp-config`, in one use and in
-/// two. Claude Code adds up the uses, and a later config wins for a server name that two have.
-/// JSON before the file is left out with a note, and the file is kept. JSON after the file fails
-/// the pane, as the board reads neither and the live session may have run the JSON's server.
+/// #2008: a Claude pane started with JSON typed as a value of `--mcp-config`, between two of its
+/// files, and of `--settings`. Each JSON holds `'`, `"`, `$`, a backtick, `\` and characters
+/// that are not ASCII. The save keeps each value as typed, in its place, and a restore on a fresh
+/// server passes the saved words again, byte for byte. No output shows the JSON: not the save's line,
+/// notes or reason, the plan's or the restore's lines, the report the picker shows, stderr or the
+/// log `COCKPIT_LOG` names. tmux keeps each command it runs for `show-messages`, so the JSON is
+/// there only on the restore's own command that starts the pane.
 #[test]
-fn inline_json_of_mcp_config_is_left_out_before_a_file_and_fails_the_pane_after_one() {
-    let Some(r) = Rig::start("mcpjson") else {
+fn a_json_value_comes_back_as_typed_and_no_output_shows_it() {
+    const MARK: &str = "zz2008marker";
+    let Some(mut r) = Rig::start("json") else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
     };
-    let m = r.dir.join("m.json").display().to_string();
-    std::fs::write(&m, "{}").unwrap();
-    let (kept, note) = (json!(["--mcp-config", m]), json!(["--mcp-config: inline JSON"]));
-    let after = json!("--mcp-config: inline JSON after a file");
-    // the flags, then the args, the reason and the notes the save has
-    let rows: [(&[&str], Value, Value, Value); 4] = [
-        (&["--mcp-config", "{}", m.as_str()], kept.clone(), Value::Null, note.clone()),
-        (&["--mcp-config", "{}", "--mcp-config", m.as_str()], kept, Value::Null, note),
-        (&["--mcp-config", m.as_str(), "{}"], Value::Null, after.clone(), json!([])),
-        (&["--mcp-config", m.as_str(), "--mcp-config", "{}"], Value::Null, after, json!([])),
-    ];
-    for (flags, ..) in &rows {
-        r.pane(&["new-window", "-t", "alpha:"], "claude", "c", flags);
+    let (a, c, acct) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("acct"));
+    let ts = transcript(&acct, &c);
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let (c_s, acct_s) = (c.display().to_string(), acct.display().to_string());
+    let [m, n] = ["m.json", "n.json"].map(|f| r.dir.join(f).display().to_string());
+    for f in [&m, &n] {
+        std::fs::write(f, "{}").unwrap();
     }
-    let out = r.layout(&["save"]);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(&r.saves()[0]).unwrap()).unwrap();
-    for (i, (flags, args, fault, notes)) in rows.iter().enumerate() {
-        let run = &v["sessions"][0]["windows"][i + 1]["panes"][0]["run"]["claude"];
-        let saved = (&run["args"], &run["args_fault"], &run["left_out"]);
-        assert_eq!(saved, (args, fault, notes), "{flags:?}: {v}");
+    let mcp = r#"{"mcpServers":{"zz2008marker":{"command":"/bin/true","args":["it's \"$HOME\" `id` \\ é ☃"]}}}"#;
+    let settings = r#"{"env":{"ZZ":"zz2008marker $PATH 'q' \"d\" `x` \\ ü"}}"#;
+    // the live pane runs these words as they are: tmux execs a command of several words with no
+    // shell. A copy of bash named claude, so the save reads it as Claude Code
+    let live = r.dir.join("claude");
+    fake::copy_exec(Path::new("/bin/bash"), &live);
+    let mut argv = fake::started(&live);
+    argv.extend(["--mcp-config", m.as_str(), mcp, n.as_str(), "--settings", settings].map(String::from));
+    let mut new = vec!["new-session", "-d", "-s", "w", "-P", "-F", "#{pane_id}", "-c", c_s.as_str()];
+    new.extend(argv.iter().map(String::as_str));
+    let pane = r.tmux(&new);
+    fake::settle(&r.sock, &pane, "claude", &argv.iter().map(String::as_str).collect::<Vec<_>>());
+    for (opt, val) in [("@cockpit_session", ID), ("@cockpit_cfg", &acct_s), ("@cockpit_resume_dir", &c_s)] {
+        r.tmux(&["set-option", "-p", "-t", &pane, opt, val]);
+    }
+    // the restore's stand-in claude writes its words, each ended by a NUL, and marks its pane as
+    // the SessionStart hook does
+    let (bin, real, ran) = (r.dir.join("bin"), r.dir.join("real"), r.dir.join("claude.ran"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&real).unwrap();
+    fake::copy_exec(Path::new("/bin/bash"), &real.join("claude"));
+    fake::write_exec(
+        &bin.join("claude-stub"),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\0' \"$@\" > '{}'\nfor id; do :; done\n\
+             tmux set-option -p -t \"$TMUX_PANE\" @cockpit_session \"$id\"\nexec '{}' -c 'sleep 300; :'\n",
+            ran.display(),
+            real.join("claude").display()
+        ),
+    );
+    let (log, path) = (
+        r.dir.join("cockpit.log"),
+        format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()),
+    );
+    let layout = |r: &Rig, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .arg("layout")
+            .args(args)
+            .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+            .env("XDG_STATE_HOME", r.dir.join("state"))
+            .env("COCKPIT_LOG", &log)
+            .env("PATH", &path)
+            .env("COCKPIT_CLAUDE", "claude-stub")
+            .env_remove("TMUX")
+            .env_remove("COCKPIT_READONLY")
+            .output()
+            .unwrap()
+    };
+    let saved = layout(&r, &["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    let body = std::fs::read_to_string(&r.saves()[0]).unwrap();
+    let mut v: Value = serde_json::from_str(&body).unwrap();
+    let args = ["--mcp-config", &m, "--mcp-config", mcp, "--mcp-config", &n, "--settings", settings];
+    let run = &mut v["sessions"][1]["windows"][0]["panes"][0]["run"]["claude"];
+    let kept = (&run["args"], &run["args_fault"], &run["left_out"]);
+    assert_eq!(kept, (&json!(args), &Value::Null, &json!([])), "{body}");
+    // the JSON is in the save's args alone
+    run["args"] = Value::Null;
+    assert!(!v.to_string().contains(MARK), "{body}");
+
+    r.server.stop();
+    assert!(r.server.start(|cmd| {
+        cmd.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
+    let plan = layout(&r, &["plan", "latest"]);
+    assert_eq!(plan.status.code(), Some(0), "{}", text(&plan.stderr));
+    let restored = layout(&r, &["restore", "latest"]);
+    assert_eq!(
+        restored.status.code(),
+        Some(0),
+        "{}{}",
+        text(&restored.stderr),
+        text(&restored.stdout)
+    );
+    let words = format!("--mcp-config {m} --mcp-config {{...}} --mcp-config {n} --settings {{...}}");
+    let line = |done: &str| format!("w:0.0  {done}: claude 0b5e7c1a ({acct_s}) {words} in {c_s}\n");
+    assert!(text(&plan.stdout).contains(&line("restore")), "{}", text(&plan.stdout));
+    assert!(text(&restored.stdout).contains(&line("restored")), "{}", text(&restored.stdout));
+    let kept = std::fs::read_to_string(r.dir.join("state/tmux-cockpit/layouts/last-restore.txt")).unwrap();
+    assert!(kept.contains(&line("restored")), "{kept}");
+    let mut said = Vec::new();
+    for _ in 0..50 {
+        said = std::fs::read(&ran).unwrap_or_default();
+        if !said.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let mut want = Vec::new();
+    for word in args.iter().chain(&["--resume", ID]) {
+        want.extend_from_slice(word.as_bytes());
+        want.push(0);
+    }
+    assert_eq!(said, want, "the stand-in's words, byte for byte");
+    let logged = std::fs::read_to_string(&log).unwrap_or_default();
+    for (what, out) in [
+        ("the save", text(&saved.stdout) + &text(&saved.stderr)),
+        ("the plan", text(&plan.stdout) + &text(&plan.stderr)),
+        ("the restore", text(&restored.stdout) + &text(&restored.stderr)),
+        ("last-restore.txt", kept),
+        ("COCKPIT_LOG", logged),
+    ] {
+        assert!(!out.contains(MARK), "{what}: {out}");
+    }
+    // tmux keeps each command it runs, and the restore's that starts the pane holds the JSON
+    let spawn = [" command: new-session ", " command: new-window ", " command: split-window "];
+    for l in r.tmux(&["show-messages"]).lines().filter(|l| l.contains(MARK)) {
+        assert!(spawn.iter().any(|s| l.contains(s)), "{l}");
+    }
+}
+
+/// #2008: tmux's client refuses a command whose words pass 16 KB with "command too long", and a
+/// restore passes a saved JSON value in the command that starts its pane. The save is edited by
+/// hand, as no live pane can be started with such a JSON through tmux either. In window w:0 a
+/// plain Claude pane comes first, then one whose JSON passes the limit: that one fails alone with
+/// tmux's words, and the first comes back. In window w:1 such a pane comes first: tmux makes no
+/// window, so the shell after it fails with the same words. Window w:2 comes back.
+#[test]
+fn a_command_past_tmuxs_limit_fails_its_pane_with_tmuxs_words() {
+    const ID2: &str = "1c2d3e4f-0000-4000-8000-000000000002";
+    const ID3: &str = "2d3e4f50-0000-4000-8000-000000000003";
+    let Some(mut r) = Rig::start("toolong") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, c, acct) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("acct"));
+    let ts = transcript(&acct, &c);
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    for id in [ID, ID2, ID3] {
+        std::fs::write(ts.with_file_name(format!("{id}.jsonl")), "").unwrap();
+    }
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    // that save, with session w in place of its sessions
+    let file = r.saves().remove(0);
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let layout = v["sessions"][0]["windows"][0]["layout"].clone();
+    let big = format!(r#"{{"mcpServers":{{"big":{{"command":"{}"}}}}}}"#, "x".repeat(17 << 10));
+    let claude = |id: &str, args: Value| {
+        json!({ "claude": { "session": id, "config": acct, "dir": c,
+                            "args": args, "args_fault": null, "left_out": [] } })
+    };
+    let window = |index: u32, runs: Vec<Value>| {
+        let panes: Vec<Value> = runs
+            .into_iter()
+            .enumerate()
+            .map(|(i, run)| json!({ "index": i, "cwd": a, "role": "", "run": run }))
+            .collect();
+        json!({ "index": index, "name": format!("w{index}"), "auto_name": false, "layout": layout, "panes": panes })
+    };
+    let wide = || json!(["--mcp-config", big]);
+    let windows = [
+        window(0, vec![claude(ID, json!([])), claude(ID2, wide())]),
+        window(1, vec![claude(ID3, wide()), Value::Null]),
+        window(2, vec![Value::Null]),
+    ];
+    v["sessions"] = json!([{ "name": "w", "windows": windows }]);
+    std::fs::write(&file, v.to_string()).unwrap();
+
+    // a stand-in claude that marks its pane as the SessionStart hook does
+    let bin = r.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    fake::write_exec(
+        &bin.join("claude-stub"),
+        "#!/bin/sh\nfor id; do :; done\ntmux set-option -p -t \"$TMUX_PANE\" @cockpit_session \"$id\"\nexec sleep 300\n",
+    );
+    r.server.stop();
+    assert!(r.server.start(|cmd| {
+        cmd.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .env("COCKPIT_CLAUDE", "claude-stub")
+        .output()
+        .unwrap();
+    let report = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(3), "{}{report}", text(&out.stderr));
+    let (a_s, c_s, acct_s) = (a.display().to_string(), c.display().to_string(), acct.display().to_string());
+    let too_long = |id8: &str| format!("failed: tmux: command too long (claude {id8} ({acct_s}) --mcp-config {{...}})");
+    for line in [
+        format!("w:0.0  restored: claude 0b5e7c1a ({acct_s}) in {c_s}\n"),
+        format!("w:0.1  {}\n", too_long("1c2d3e4f")),
+        format!("w:1.0  {}\n", too_long("2d3e4f50")),
+        "w:1.1  failed: tmux: command too long (shell)\n".to_string(),
+        format!("w:2.0  restored: shell in {a_s}\n"),
+        "w:1    failed: no pane restored\n".to_string(),
+        "restored 2 of 5 panes, 0 already there or running, 3 failed\n".to_string(),
+    ] {
+        assert!(report.contains(&line), "{line}{report}");
     }
 }
 
@@ -971,7 +1158,7 @@ fn inline_json_of_mcp_config_is_left_out_before_a_file_and_fails_the_pane_after_
 /// up to the next flag, as Claude Code reads it, and a `--tools=value` no other word. A word that
 /// reads as no tool name or rule, such as a prompt, fails the pane. #1980: the save writes each
 /// flag that takes many words again before each value after the first, as typed, also after a
-/// prompt typed first, and writes none for inline JSON.
+/// prompt typed first. #2008: JSON typed as a value is one of those values.
 #[test]
 fn a_dash_alone_among_a_flags_values_fails_the_pane_and_tools_takes_several_words() {
     let Some(r) = Rig::start("dash") else {
@@ -1024,7 +1211,7 @@ fn a_dash_alone_among_a_flags_values_fails_the_pane_and_tools_takes_several_word
         ),
         (
             &["--mcp-config", "{}", m.as_str(), n.as_str()],
-            json!(["--mcp-config", m, "--mcp-config", n]),
+            json!(["--mcp-config", "{}", "--mcp-config", m, "--mcp-config", n]),
             Value::Null,
         ),
         (

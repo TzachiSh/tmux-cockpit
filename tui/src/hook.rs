@@ -1,21 +1,27 @@
 //! The Claude Code hooks' verbs (epic #1618). `hook_run` in `scripts/lib/tui.sh`, the thin entry,
 //! calls `cockpit-tui hook --abi <N> <verb>` with the hook's payload on stdin. The verbs so far
 //! are agent-state's six `sub-*`, the subagent log's writers (#1621, [`subs`]), agent-context's
-//! `acct-note`, which keeps each account's newest reading (#1603), and the session's id, folder
-//! and transcript as pane options: agent-state's `session` and review-gate's `session-id`
-//! ([`session`], #1624). `--abi` alone is what the config load asks.
+//! `acct-note`, which keeps each account's newest reading (#1603), the session's id, folder and
+//! transcript as pane options: agent-state's `session` and review-gate's `session-id`
+//! ([`session`], #1624), and `launch`, which agent-state and review-gate run before they write on
+//! the pane (#1992). `--abi` alone is what the config load asks.
 //!
-//! The exit set is closed: 0, 1 or 3, never 2. Claude Code reads a hook's exit 2 as a block on
+//! Every verb but `acct-note` first asks how the claude above the hook was started (`gate`): a
+//! nested claude's hook does nothing and exits 4 (#1750, #1992).
+//!
+//! The exit set is closed: 0, 1, 3 or 4, never 2. Claude Code reads a hook's exit 2 as a block on
 //! PreToolUse, UserPromptSubmit and Stop (<https://code.claude.com/docs/en/hooks>, "Exit code 2
 //! behavior per event"). `hook_run` drops this binary's stdout, shows its stderr's first line on
-//! an exit 1 (#1986), and exits 0 whatever it gets, and this side never offers it a 2. Nothing
-//! goes to stdout but `--abi`'s number.
+//! an exit 1 (#1986), says nothing on an exit 4, and returns 0 on an exit 0 alone. Its callers exit
+//! 0 whatever it returns, and this side never offers it a 2. Nothing goes to stdout but `--abi`'s
+//! number.
 //!
 //! A verb runs in four steps, a module each: [`input`] reads the payload under its bounds,
 //! [`mod@env`] reads the environment once, [`plan`] turns the payload and the time into the
 //! writes with no IO, and [`apply`] makes them, the only file writes. `acct-note`'s edge also
 //! reads the file of the pane's account, after tmux names that account. `session` and
 //! `session-id` write tmux options, not files: [`session`] holds their read, plan and writes.
+use crate::data::Launch;
 use std::io::Write;
 use std::time::SystemTime;
 
@@ -28,9 +34,9 @@ pub mod subs;
 
 /// The hook ABI: the number the thin entries and this binary agree on. `HOOK_ABI` in
 /// `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two. A change to how a
-/// verb is called, its arguments or what it writes raises both in one PR: 4 since `session` and
-/// `session-id` came (#1624).
-pub const ABI: u32 = 4;
+/// verb is called, its arguments or what it writes raises both in one PR: 5 since `launch` came
+/// and every verb but `acct-note` exits 4 for a nested claude (#1992).
+pub const ABI: u32 = 5;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,13 +44,17 @@ pub enum Exit {
     /// The work is done. A verb's write that cannot happen is no failure: a hook drops it
     /// and the next event writes again ([`apply`]).
     Done,
-    /// The work failed, and why on stderr: `--abi`, when it cannot write its number, and
-    /// `session` and `session-id`, when the walk to the claude above the hook cannot read a
-    /// process on its way (#1750).
+    /// The work failed, and why on stderr: `--abi`, when it cannot write its number, and every
+    /// verb but `acct-note`, when the walk to the claude above the hook cannot read a process on
+    /// its way (#1750, #1992).
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
     Refused,
+    /// The hook is a nested claude's: one that another Claude Code started, as a claude -p that
+    /// the pane's claude runs from its Bash tool, whose hooks name the pane too (#1750, #1992). The
+    /// verb did nothing, and the thin entry writes nothing on the pane.
+    Nested,
 }
 
 impl Exit {
@@ -54,6 +64,7 @@ impl Exit {
             Exit::Done => 0,
             Exit::Failed => 1,
             Exit::Refused => 3,
+            Exit::Nested => 4,
         }
     }
 }
@@ -92,13 +103,16 @@ impl Verb {
 
 /// What `--abi <N> <name>` runs: one of agent-state's [`Verb`]s, agent-context's `acct-note`,
 /// which keeps a pane's reading for its account (#1603), agent-state's `session` or
-/// review-gate's `session-id` (#1624). None takes an argument: the pane comes in TMUX_PANE.
+/// review-gate's `session-id` (#1624), or `launch`, the gate alone, which agent-state and
+/// review-gate run before they write on the pane (#1992). None takes an argument: the pane comes
+/// in TMUX_PANE.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Call {
     Sub(Verb),
     AcctNote,
     Session,
     SessionId,
+    Launch,
 }
 
 impl Call {
@@ -107,6 +121,7 @@ impl Call {
             "acct-note" => Some(Call::AcctNote),
             "session" => Some(Call::Session),
             "session-id" => Some(Call::SessionId),
+            "launch" => Some(Call::Launch),
             _ => Verb::of(name).map(Call::Sub),
         }
     }
@@ -148,7 +163,7 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
                 Err(format!("no verb {verb} in this binary"))
             };
             match v {
-                Ok(v) => ends(edge(v)),
+                Ok(v) => gate(v, crate::data::launch).unwrap_or_else(|| ends(edge(v))),
                 Err(why) => refuse(&why),
             }
         }
@@ -159,6 +174,21 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
 fn refuse(why: &str) -> Exit {
     let _ = writeln!(std::io::stderr(), "cockpit-tui: hook: {why}");
     Exit::Refused
+}
+
+/// Whether the hook may act for the claude above it ([`crate::data::launch`], #1750, #1992).
+/// `None` lets the verb run. A nested claude's hook ends in [`Exit::Nested`], and one whose walk
+/// cannot read a process fails with why. `acct-note` is agent-context's, the status line's, no
+/// hook's, and asks nothing. `launch` is the walk, a function for the test.
+fn gate(c: Call, launch: impl FnOnce() -> Launch) -> Option<Exit> {
+    if matches!(c, Call::AcctNote) {
+        return None;
+    }
+    match launch() {
+        Launch::Nested => Some(Exit::Nested),
+        Launch::Unread(why) => Some(ends(Err(why))),
+        Launch::NoClaude | Launch::Top => None,
+    }
 }
 
 /// How a verb's work ends: done, or failed with why on stderr.
@@ -172,20 +202,20 @@ fn ends(done: Result<(), String>) -> Exit {
     }
 }
 
-/// A verb at the edge: stdin and the environment read once, then its work. `session` and
+/// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its
+/// work. `launch` has none and reads no stdin: its answer is the gate's. `session` and
 /// `session-id` read and write the pane's options ([`session::run`]), with no state folder and
 /// no clock. The others plan their writes and make them in the hook's folders ([`files`]).
 fn edge(c: Call) -> Result<(), String> {
-    let (max, done): (usize, input::Done) = if matches!(c, Call::Session | Call::SessionId) {
-        (session::CAP, session::ids_in)
-    } else {
-        (input::MAX, input::first_line)
+    let (max, done): (usize, input::Done) = match c {
+        Call::Launch => return Ok(()),
+        Call::Session | Call::SessionId => (session::CAP, session::ids_in),
+        Call::Sub(_) | Call::AcctNote => (input::MAX, input::first_line),
     };
     let payload = input::read(input::stdin(), input::WAIT, max, done);
     let env = env::read();
     match c {
-        Call::Session => session::run(&payload, env.pane(), env.config(), true, crate::data::launch()),
-        Call::SessionId => session::run(&payload, env.pane(), env.config(), false, crate::data::launch()),
+        Call::Session | Call::SessionId => session::run(&payload, env.pane(), env.config(), c == Call::Session),
         Call::Sub(v) => {
             files(&env, |_, now| plan::plan(v, &payload, now));
             Ok(())
@@ -197,6 +227,7 @@ fn edge(c: Call) -> Result<(), String> {
             });
             Ok(())
         }
+        Call::Launch => Ok(()),
     }
 }
 
@@ -226,5 +257,21 @@ mod tests {
         assert_eq!(ends(Ok(())), Exit::Done);
         assert_eq!(ends(Err("cannot read the environment of claude 8".into())), Exit::Failed);
         assert_eq!(Exit::Failed.code(), 1);
+    }
+
+    /// #1992: the claude above the hook decides for every verb but `acct-note`, which never asks.
+    /// A nested claude's hook ends in exit 4 with nothing done, an unread walk in exit 1, and a
+    /// hook with a top claude above it, or none, runs its verb.
+    #[test]
+    fn a_nested_claudes_hook_exits_4_and_acct_note_never_asks() {
+        let why = "cannot read the environment of claude 8";
+        for c in [Call::Launch, Call::Session, Call::SessionId, Call::Sub(Verb::SubStart)] {
+            assert_eq!(gate(c, || Launch::Nested), Some(Exit::Nested), "{c:?}");
+            assert_eq!(gate(c, || Launch::Unread(why.into())), Some(Exit::Failed), "{c:?}");
+            assert_eq!(gate(c, || Launch::Top), None, "{c:?}");
+            assert_eq!(gate(c, || Launch::NoClaude), None, "{c:?}");
+        }
+        assert_eq!(gate(Call::AcctNote, || unreachable!("acct-note asks nothing")), None);
+        assert_eq!(Exit::Nested.code(), 4);
     }
 }

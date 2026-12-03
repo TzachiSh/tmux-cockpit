@@ -185,6 +185,15 @@ case "$pane" in
     %[0-9]*) ;;
     *) exit 0 ;;
 esac
+# A claude -p that the pane's claude runs fires its hooks on this pane too (#1992). cockpit-tui's
+# hook asks how the claude above this hook was started (lib/tui.sh's hook_run, launch): a nested
+# claude's hook (4) writes nothing here, and neither does a fault (1), such as a walk that cannot
+# read a process, which hook_run shows. The poller's writes and a call for another pane, as tmux's
+# hooks make, ask nothing.
+if [ -z "$poll" ] && [ "$pane" = "${TMUX_PANE:-}" ]; then
+    # shellcheck source=lib/tui.sh
+    if ! . "${d%/*}/lib/tui.sh" 2>/dev/null || ! hook_run launch < /dev/null; then exit 0; fi
+fi
 
 # subs_cmd <- the tmux command for @cockpit_subs <- SUBS, compare-then-set, and the fleet's
 # ✦ sum with it: a Stop that holds the pane, or meets a sticky state, writes no state and so

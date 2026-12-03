@@ -195,7 +195,7 @@ In the tiles (`v`):
 | `i` | info for the selected pane; any key comes back to the board |
 | `a` | answer a `▲` agent, ask any other; the footer says which. Phase 1 jumps on a `▲` and notes it on the rest; phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`); the window's other panes stay. On an ended agent it closes the pane left behind |
-| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`, #1746). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
+| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`, #1746). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it (#1737). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
 | `m` | on a claude whose hooks say its turn is over, `done` or `error`: restart it in the same pane under the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`. A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
@@ -2806,9 +2806,10 @@ note.
 - `cockpit-tui hook --abi` prints the hook ABI, one number, and exits 0. `HOOK_ABI` in
   `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two.
 - `cockpit-tui hook --abi <N> <verb>` is the call the thin entry in `scripts/` makes for each
-  verb that moved here (epic #1618). Its exits are 0, 1 or 3, never 2: Claude Code reads a
+  verb that moved here (epic #1618). Its exits are 0, 1, 3 or 4, never 2: Claude Code reads a
   hook's exit 2 as a block (https://code.claude.com/docs/en/hooks). Nothing goes to stdout but
-  `--abi`'s number. Another N, or a verb the binary does not have, exits 3.
+  `--abi`'s number. Another N, or a verb the binary does not have, exits 3, and a nested
+  claude's hook exits 4 (#1992).
 - The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
   `TUI_ABI_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
   ABI. It names `make tui` alone (#1949). Unpinned, tui-fetch keeps a binary that meets
@@ -2834,7 +2835,9 @@ note.
   `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
   row (#1946).
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
-  stdout, reads its stderr and returns 0. Any exit but 0 is shown once on the hook's client.
+  stdout and reads its stderr. It returns 0 when the binary exits 0, 4 when it exits 4, a nested
+  claude's hook, and 1 on any other exit, and its callers exit 0 (#1992). Any exit but 0 or 4 is
+  shown once on the hook's client.
   From a binary that meets `TUI_MIN`, exit 1 is the verb's own failure, shown with the first
   line of its stderr (#1986), and exit 3 gets `TUI_ABI_MSG`. The rest get `TUI_STALE_MSG`,
   exit 1 or 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
@@ -2865,6 +2868,25 @@ note.
   plus 60 s (`data::accounts::GRACE`), is still ahead. The shim rounds a share up, so a window
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
+
+### Contract changes for the login on the accounts picker (#1846)
+
+- `cockpit-tui accounts pick` asks each listed folder's claude whether it is logged in as it
+  opens, all at once: `data::accounts::auth_status`, `claude auth status` (`COCKPIT_CLAUDE` when
+  set) with `CLAUDE_CONFIG_DIR` set to the folder, or removed for the account whose dir is
+  `~/.claude` (`fleet::account_run`), and with the variables that log claude in from the
+  environment removed. Each runs for up to 10 s (`data::accounts::PICK_WAIT`) and is read by
+  `data::accounts::auth_said`, the rule `accounts added` uses. A check still running when the
+  picker exits dies with it.
+- `fleet::accounts_pick::Account` has the login, `None` until its answer comes. The popup draws
+  at once and again as each answer comes. A row's name is drawn faint until then. A folder that is
+  not logged in says `not logged in` in place of its windows, in `@thm_needs`, and one whose claude
+  gives no answer, exits otherwise or cannot run says `login unknown`. The picker keeps no reason:
+  `claude auth status` under that folder gives it. Every row still starts claude, which asks for the
+  login itself.
+- `data::accounts::auth_status` takes the dir as an `Option`: `None` removes
+  `CLAUDE_CONFIG_DIR`.
+- A board refresh, `cockpit-tui accounts` and `accounts switch` ask nothing.
 
 ### Contract changes for the email on the accounts picker (for #61)
 
@@ -2928,6 +2950,23 @@ note.
 - `TMUX_PANE` is taken only when it is a pane id: `-t` also takes a session name.
 - The verbs call tmux as every board call does: `COCKPIT_READONLY` in a hook's environment stops
   their writes, and `COCKPIT_TMUX` names the tmux they run.
+- `--json` and `--rows` are unchanged.
+
+### Contract changes for a nested claude's hooks (#1992, epic #1618)
+
+- The hook ABI is 5, from 4. Every verb but `acct-note` first asks how the claude above the hook was
+  started (`data::launch`, #1750): a nested claude's hook, one whose claude has
+  `CLAUDE_CODE_CHILD_SESSION=1` in its own environment and another claude above it, does nothing and
+  exits 4. A walk that cannot read a process on its way exits 1, the reason on stderr. `acct-note`
+  is agent-context's, the status line's, and asks nothing.
+- `cockpit-tui hook --abi 5 launch` is that question alone. It reads no stdin, prints nothing and
+  exits 0, 1 or 4. `scripts/agent-state` runs it through `hook_run` before it writes on its own
+  pane, and writes nothing unless it exits 0. The poller's writes and a call for another pane ask
+  nothing. `scripts/review-gate` runs it at its top. On 4 its Stop runs nothing. On a fault the
+  concession and the `/goal` rewake cap still run, and the drain and the ◆, title and session id
+  wait for a Stop whose launch answers.
+- `hook_run` returns 0 when the binary exits 0, 4 when it exits 4, shown nowhere, and 1 on any
+  other exit, shown once. Each caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for trust at each start (#1816, for #61)
@@ -3734,7 +3773,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), and the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state and review-gate run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
@@ -4620,8 +4659,8 @@ on top.
     `--allowed-tools Edit Bash` is saved as `--allowed-tools Edit --allowed-tools Bash`. A
     restore has no prompt, and Claude Code stops a launch that has none when a later value of
     `--tools`, `--allowedTools` or `--allowed-tools` reads as a prompt. A repeated flag adds to
-    the values before it, so Claude Code gets the same list. Inline JSON of `--mcp-config` is
-    left out with no flag word. This was read in Claude Code 2.1.334, not tested (#1973, #1980).
+    the values before it, so Claude Code gets the same list. This was read in Claude Code 2.1.334,
+    not tested (#1973, #1980).
   - **Dropped with no note**: `--model`, `--permission-mode`, `--session-id`, `--name` and `-n`,
     each with one value. `--resume`, `-r` and `--from-pr`, whose value is optional. Nobody has
     verified that for `--from-pr`: the CLI reference shows it with a value and does not say
@@ -4646,8 +4685,18 @@ on top.
     that word is never read as a flag. After a flag whose value is optional, the next word is
     left as an ordinary one. Every word that is no flag and no flag's value is dropped with no
     note, as it can be a prompt. Dropped values and words are never saved or shown.
-  - `left_out` also has `--mcp-config: inline JSON` for each inline JSON value of that flag
-    before its first file. The files are kept. Inline JSON after a file fails the pane (below).
+  - **JSON typed as a value** of `--mcp-config` or `--settings`, a value that starts with `{`
+    after any spaces (`layout::inline_json`), is kept as typed, in its place, as any other value
+    is, and a restore passes it again there (#2008). Claude Code takes the value of either flag as
+    a file or as JSON (<https://code.claude.com/docs/en/cli-reference.md>), and merges the configs
+    of `--mcp-config` in order, the later one winning for a server name that two of them have.
+    So the restored session gets the configs the live one had, in the same order. This was read
+    in Claude Code 2.1.334, not tested. Such a value is no path: it is not checked for one, and
+    nothing is looked up for it. A restore tests the mode that `--settings` JSON sets as it tests
+    a settings file's ("The flags of a conversation to resume" below). The JSON can hold a token,
+    so no output shows it. The plan's and the restore's lines show it as `{...}`, or
+    `--settings={...}` for a `=value`, and no reason or note holds it. A value of `--add-dir`
+    or `--plugin-dir` that starts with `{` is a relative path, as before.
 - **Flags that fail their pane.** In these cases the save keeps none of the pane's flags and no
   notes: a restore could not be sure to pass each one as the session had it, or could give
   Claude Code more access. `args_fault` is the reason, and the restore fails the pane with it.
@@ -4658,15 +4707,6 @@ on top.
     two dashes, then an ASCII letter, then only ASCII letters, digits and dashes.
   - `a restore does not know one of its flags`: any other such word. It can be a prompt, such
     as `- fix the login bug`, so the reason has none of its text.
-  - `--settings: inline JSON`: it can hold limits, such as permission deny rules. The JSON is
-    never saved or shown.
-  - `--mcp-config: inline JSON after a file`: an inline JSON value of `--mcp-config` after one
-    of its files, in the same use or a later one. Claude Code merges the configs in order, and
-    for a server name that two of them have, the later one wins. So the live session may have
-    run a server of the JSON, and a restore with the file alone would run the file's. The board
-    reads neither the JSON nor the file, so it cannot tell. JSON before every file is left out
-    with its note, as a file after it wins in the live session too. This was read in Claude
-    Code 2.1.334, not tested (#1988).
   - `a value of <flag> is no tool name or rule`, for `--tools`, `--allowedTools` and
     `--disallowedTools`, in both spellings. A value is names or rules joined by commas, such as
     `Edit` or `Bash(git log *)`. It has no space outside parentheses, its parentheses
@@ -4702,8 +4742,9 @@ on top.
   `Fix(the login bug)`. Claude Code reads such a word as a value too. After the values of
   `--add-dir` or `--mcp-config` it is kept when it is the absolute path of a folder or a file
   that is there. The first value of a path flag and the value of `--fallback-model` count as
-  values whatever they say, and are saved, in `args` or in the reason. Only inline JSON is not:
-  a value of `--settings` or `--mcp-config` that starts with `{`, after any spaces. A prompt
+  values whatever they say, and are saved, in `args` or in the reason. A value of `--mcp-config`
+  or `--settings` that starts with `{`, after any spaces, is JSON, first or later, and is kept in
+  `args`. So is a prompt that starts so after the values of `--mcp-config`. A prompt
   with no spaces can read as a flag's name, such as `--fix-the-login-bug` or `-fix`, and is then
   shown in the reason. What comes after a flag that is not listed is never read, so its value is
   not saved, whatever it says.
@@ -4724,13 +4765,22 @@ on top.
     Claude Code reads such a path from a folder
     (<https://code.claude.com/docs/en/permissions.md>), and it may be another folder than the
     one the live session read it from.
-  - Inline JSON of `--mcp-config` that a save leaves out can have replaced a server that a
-    user, project, local or managed config defines. Unless a `managed-mcp.json` takes exclusive
-    control, Claude Code loads the user, project, local and managed servers first and the
-    `--mcp-config` ones last, and for a server name that two of them have, the later one wins.
-    So the live session may have run a server of the JSON, and a restore without the JSON runs
-    the configured server of that name. This was read in Claude Code 2.1.334, not tested
-    (#1994).
+  - A token typed in JSON of `--mcp-config` or `--settings` is kept in each save that holds the
+    pane until a prune removes that save. A prune keeps the newest `@cockpit_layout_keep` saves,
+    50 when unset, however old they are, and never removes the save `layout pinned` names or the
+    one just before it ("What is kept" below). So no time limit applies. No layout command
+    removes a save the user names, so the user deletes its file, `<ms>-<trigger>.json` in the
+    layouts folder (above), the name `layout list` prints. A
+    save is 0600 in a 0700 folder, the mode Claude Code gives `~/.claude.json`: Claude Code
+    2.1.334 writes it with `mode:384`, near byte 344543242 (read as text, not run). A restore
+    passes the JSON in the command that starts the pane, and tmux keeps each command it runs in
+    its message log (`show-messages`) and as the pane's `#{pane_start_command}`. Both stay in
+    the tmux server's memory, which only the owner of its socket can read, and `message-limit`
+    (1000 by default in tmux 3.8) rolls the log over (#2008).
+  - tmux's client refuses a command whose words pass 16 KB (`MAX_IMSGSIZE`, 16384 bytes, in its
+    `client.c`). So JSON that pushes the command that starts a pane past that fails the pane
+    with `tmux: command too long`, and the restore goes on. When that pane is the first of its
+    window, tmux makes no window, so the other panes of that window fail with the same words.
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
@@ -4842,8 +4892,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   pane's `cwd`, which follows a `cd`, is not read. A shell standing in for a conversation that
   runs already, and every other pane, starts in its `cwd`, where the pane was.
 - **A Claude pane's flags.** Its line names the ones the restore passes again, the save's
-  `args`, after the account. When it is to be resumed, the line also says `without <note> and
-  <note>` for what the save left out of the launch, its `left_out`.
+  `args`, after the account, a JSON value as `{...}` (#2008). When it is to be resumed, the
+  line also says `without <note> and <note>` for what the save left out of the launch, its
+  `left_out`.
 - **One line for each pane**, here, in the restore's report, in `last-restore.txt` and in the
   picker, and one for each note on a window, whatever the save holds. Each word of a Claude
   pane's flags and of an ssh pane's argv, and each session name, folder, account and session id,
@@ -4853,8 +4904,8 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   Code's default `~/.claude`, shows as `main`, its name in the accounts list. In the brackets
   after the session id, a saved config dir that reads `main` is quoted, so it cannot look like that
   account there. A reason shows it bare, as in `account gone: main`. A role, a window's name, a
-  saved layout, a settings file's mode, tmux's answer when it names no window or pane, and the
-  names in the line on the session to attach to are escaped the same way and always quoted. A
+  saved layout, tmux's answer when it names no window or pane, and the names in the line on
+  the session to attach to are escaped the same way and always quoted. A
   combining mark that Unicode lists as Grapheme_Extend, such as a separate accent or a Hebrew
   point, is escaped only where it starts the text. Any other mark, such as U+093E, stays as it is.
   In the notes and the reasons, tmux's words included, and in tmux's words after `tmux did not
@@ -4895,18 +4946,23 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
     `--settings`, or `: nothing there` for `--plugin-dir`. Each use of a flag is checked. A link
     counts as what it leads to, here and in the next check.
   - `--settings <path>: it turns on bypassPermissions`, when `permissions.defaultMode` in that
-    file says so. There is no opt-in. Any other mode but `default` and `manual` is `it sets
-    defaultMode to "<mode>"`, and a value that is no string, `null` included, is `its
-    defaultMode is no mode name`. A file that sets no `defaultMode` passes, and so does JSON
-    that is not an object, which cannot set one. Claude Code can start in the mode that a
-    settings file sets (<https://code.claude.com/docs/en/permission-modes.md>, "Which mode a
-    session starts in"). A session that ended in Manual resumes in the `defaultMode` of a
-    settings file that takes effect (<https://code.claude.com/docs/en/sessions.md>, "Permission
-    mode on resume"), so the file could undo a Shift+Tab to Manual. The docs name `--settings`
-    as a source of bypassPermissions, but not for a session that ended in Manual.
+    file says so. There is no opt-in. Any other mode but `default` and `manual` is `its
+    defaultMode is not default or manual`, and a value that is no string, `null` included, is
+    `its defaultMode is no mode name`. The reason never shows the mode. A file that sets no
+    `defaultMode` passes, and so does JSON that is not an object, which cannot set one. Claude
+    Code can start in the mode that a settings file sets
+    (<https://code.claude.com/docs/en/permission-modes.md>, "Which mode a session starts in"). A
+    session that ended in Manual resumes in the `defaultMode` of a settings file that takes
+    effect (<https://code.claude.com/docs/en/sessions.md>, "Permission mode on resume"), so the
+    file could undo a Shift+Tab to Manual. The docs name `--settings` as a source of
+    bypassPermissions, but not for a session that ended in Manual.
   - `--settings <path>: cannot tell which mode it sets: <why>`, for a file
     that cannot be read, is not JSON (comments or a byte order mark included), or is over
     2 MiB, the most Claude Code takes (<https://code.claude.com/docs/en/cli-reference.md>).
+  - `--settings: <why>`, after every path, for JSON typed as the value of `--settings`: the
+    same test as a file's (`layout::restore::settings_mode`), with the same reasons, and `cannot
+    tell which mode it sets: not JSON: <why>` for JSON that does not parse. The reason never
+    shows the JSON (#2008).
 
   They are checked once, as the plan is made. A path or a settings file can still change
   before its Claude Code starts.
@@ -4951,15 +5007,16 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   `<name>` a login variable `env` removes (#1958), `<claude>` being
   `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that `run_under` refuses (one
   that holds `=` or starts with `-`) fails each Claude pane. The save's `args` go before
-  `--resume`, each one quoted word, an empty one too. ssh: its saved argv, each word quoted.
+  `--resume`, each one quoted word, JSON and an empty one too. ssh: its saved argv, each quoted.
   Either goes through `resume::in_folder` (#1796): `exec /bin/sh -c '<guard>' sh '<dir>' ''
   <words>`, the guard being `cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-message
   -d 0 -l "$2"; exit 1; }; shift 2; exec "$@"`. `/bin/sh` enters the folder the pane starts in,
   then execs the program, so the pane's process is the program. When the `cd` fails, the
   program does not start and the pane closes. The restore gives no message, as its report says
   why. A shell, and a pane standing in for a conversation that runs already: nothing, so the
-  default shell. When the program exits, the pane closes, as a pane from the board's `o` does;
-  `restored` means the pane was made with its program started. tmux gives a new session's panes
+  default shell. When the program exits, the pane closes. The board's `o` keeps a pane whose
+  program fails, until a key closes it (#1737). `restored` means the pane was made with its
+  program started. tmux gives a new session's panes
   the environment of the client that makes it, so `claude` and `ssh` are looked up on the PATH
   of whatever runs the restore, the user's shell for `tm`.
 - **A failed step fails its own pane**, with tmux's words (`tmux: create window failed: index 2
@@ -5085,9 +5142,10 @@ and the `o` key agree on which sessions run (#1719).
   '<folder>' '<message>' env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`,
   each value quoted by `msg::sh_quote`.
   `/bin/sh` enters the folder first. When it
-  can't, claude does not start, the pane closes, and each attached client shows `cockpit: not
-  resumed: <folder> is gone or can't be entered` until a key is pressed. That needs `tmux` on
-  the pane's PATH. The message doubles each `#` for tmux's draw and drops control characters.
+  can't, claude does not start, and each attached client shows `cockpit: not resumed: <folder>
+  is gone or can't be entered` until a key is pressed. That needs `tmux` on the pane's PATH.
+  The line then exits 1, and the board's `o` keeps its pane until a key closes it (#1737).
+  The message doubles each `#` for tmux's draw and drops control characters.
   `<folder>` must be absolute: `cd` finds a relative one from where tmux started the shell, and
   dash enters `.` for an empty one. It runs `exec` twice, so a default shell that forks (dash)
   does not stay the pane's process (#895). This line passes no flags; a layout restore's line
@@ -5121,9 +5179,19 @@ gone`. One whose folder can't be entered (`folder_fault` in `scripts/lib/fmt.sh`
 The split runs the line that `command` prints for that folder, so the new pane enters the
 folder itself before claude starts (#1796). That covers what the check can't see: a folder
 that goes away after it, and a tmux 3.8 server whose own folder was deleted, which starts the
-pane there whatever `-c` says. Then claude does not start, the pane closes, and the line's
-message shows: `cockpit: not resumed: <folder> is gone or can't be entered`. `o` writes no
-note of its own for it.
+pane there whatever `-c` says. Then claude does not start, and the line's message shows:
+`cockpit: not resumed: <folder> is gone or can't be entered`. `o` writes no note of its own
+for it.
+
+The split keeps a pane whose program fails (#1737): claude's exit, or the line's own when it
+can't enter the folder. `-m` draws `cockpit: the resume of <first 8 of the id> ended with
+status <N>. A key closes this pane.` at the pane's bottom, under its words, with `signal <N>`
+for a signal, and sets its `remain-on-exit` to `key`. A `set-option -p remain-on-exit
+failed-key` in the same command sequence narrows that, so status 0, a normal `/exit`, closes
+the pane. The plugin's `after-split-window` hook (`cockpit.tmux`) runs `run-shell -C` between
+the two, without `-b`, so the queue waits there for a turn of the server loop. A pane that
+ends in that turn keeps `key` whatever its status, and closes on a key: tmux 3.8 has no hook
+that acts on a dead pane when `remain-on-exit` changes.
 
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
 it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of

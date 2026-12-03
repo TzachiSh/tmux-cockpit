@@ -124,8 +124,12 @@ else of the file, and only draws it. A long email is cut in the middle, and on a
 moves to the line above the rows, for the selected account. A window takes
 `@thm_done` above its warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at
 or under it, and `@thm_needs` while it is the full window that keeps its account closed. A reading
-5 minutes old or more is drawn dim, and an account no pane has read yet says `no reading`. On a
-narrow client the bars shrink, then go, then the reset times go too. `1` to `9`, or ↵ on a row,
+5 minutes old or more is drawn dim, and an account no pane has read yet says `no reading`. As
+the picker opens it asks each account's `claude auth status` whether that folder is logged in: a
+name is faint until its answer comes, a folder that is not logged in says `not logged in` in place
+of its windows, and one whose claude gives no answer says `login unknown`: `claude auth status` with
+that folder's `CLAUDE_CONFIG_DIR` says why. On a narrow client the bars shrink, then go, then the
+reset times go too. `1` to `9`, or ↵ on a row,
 opens a new window in the folder this pane works in, the one the board shows, running `claude`
 (`COCKPIT_CLAUDE` when set) under that account. The account whose dir is `~/.claude` starts with
 `CLAUDE_CONFIG_DIR` unset, as you logged it in, since with it set Claude Code would look for its
