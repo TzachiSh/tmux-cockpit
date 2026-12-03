@@ -1190,26 +1190,67 @@ fn idle_teammates_list_newest_active_first() {
     assert_eq!(tree_of(&ps, &n, "%4"), ["%4/i3", "%4/i2", "%4/i4", "%4/i1", "%4/i0"]);
 }
 
+/// The lead's frame title, where the glyph sits beside the name: its cells, and the name's
+/// foreground, the value role undimmed and meta dimmed.
+fn lead_title(ps: &[Pane], th: &Theme) -> (Vec<ratatui::buffer::Cell>, ratatui::style::Color) {
+    let c = cells_of(ps, th, "api:1 · tests");
+    let at = text(&c).find("tests").unwrap();
+    let name = c
+        .iter()
+        .filter(|c| !c.symbol().is_empty())
+        .nth(text(&c)[..at].chars().count())
+        .unwrap()
+        .fg;
+    (c, name)
+}
+
 /// #454 item 9: a lead whose turn is done while a teammate or subagent still runs
 /// draws `●` and undimmed, as the work goes on; with none running it is `✓`, dimmed.
-/// Display only: its @panestate stays done. Read off the pane's frame title, where
-/// the glyph sits beside the name, in the value role undimmed and meta dimmed.
+/// Display only: its @panestate stays done. Read off the pane's frame title.
 #[test]
 fn a_done_lead_with_running_work_draws_running() {
     let th = Theme::fixed();
     for (st, want, name_c) in [(SubState::Running, th.g.running, th.value), (SubState::Idle, th.g.done, th.meta)] {
         let mut ps = one(vec![sub("mate", "lane-313", st, 600, 1)]);
         ps[0].state = "done".into();
-        let c = cells_of(&ps, &th, "api:1 · tests");
+        let (c, name) = lead_title(&ps, &th);
         assert!(c.iter().any(|c| c.symbol() == want), "{st:?}: {}", text(&c));
-        let at = text(&c).find("tests").unwrap();
-        let name = c
-            .iter()
-            .filter(|c| !c.symbol().is_empty())
-            .nth(text(&c)[..at].chars().count())
-            .unwrap();
-        assert_eq!(name.fg, name_c, "{st:?}: {}", text(&c));
+        assert_eq!(name, name_c, "{st:?}: {}", text(&c));
         assert_eq!(ps[0].state, "done", "{st:?}");
+    }
+}
+
+/// #1999: with no subagent files to read, the badge counts the hook's `@cockpit_subs` as
+/// running, and the row goes by the same count: a done lead whose hook counts 2 draws `●`
+/// and undimmed.
+#[test]
+fn a_done_lead_whose_hook_counts_subagents_draws_running() {
+    let th = Theme::fixed();
+    let mut ps = one(vec![]);
+    (ps[0].state, ps[0].subs_n) = ("done".into(), 2);
+    let (c, name) = lead_title(&ps, &th);
+    assert!(c.iter().any(|c| c.symbol() == th.g.running), "no running glyph: {}", text(&c));
+    assert_eq!(name, th.value, "the name is dimmed: {}", text(&c));
+}
+
+/// #1999: only a done lead draws its running work. An error lead draws `✕`, whether a
+/// subagent file says one runs or, with no files to read, the hook counts 2.
+#[test]
+fn an_error_lead_with_running_work_draws_error() {
+    let th = Theme::fixed();
+    for (why, subs, n) in [
+        (
+            "a subagent file says it runs",
+            vec![sub("Explore", "q", SubState::Running, 60, 1)],
+            0,
+        ),
+        ("no files, the hook counts 2", vec![], 2),
+    ] {
+        let mut ps = one(subs);
+        (ps[0].state, ps[0].subs_n) = ("error".into(), n);
+        let (c, _) = lead_title(&ps, &th);
+        assert!(c.iter().any(|c| c.symbol() == th.g.error), "{why}: {}", text(&c));
+        assert!(c.iter().all(|c| c.symbol() != th.g.running), "{why}: {}", text(&c));
     }
 }
 
