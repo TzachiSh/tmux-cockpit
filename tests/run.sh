@@ -24369,9 +24369,9 @@ pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
 av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
 is "#1978: a poller that said a read error leaves a hook's message written over it" \
    "yes yes|$AVCFGMSG" "$AVR|$AVUC"
-# #1997: a running poller whose read still fails puts its read error back into an empty slot,
-# within a failing tick, and says nothing more: another poller's take-back of the same text left it
-# said nowhere. Into an empty slot only: a hook's message written there next stays.
+# #1997: a running poller whose read still fails puts its read error back into an empty slot at
+# its next failing tick, and says nothing more: another poller's take-back of the same text left
+# it said nowhere. Into an empty slot only: a hook's message written there next stays.
 cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
 av_tm set-option -gu @cockpit_poll_err
 AVS0=$(av_said 'claude agents gave unreadable json')

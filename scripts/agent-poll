@@ -61,17 +61,14 @@ US=$'\037'
 # writes a good one. Now is tmux's own %s, in the same read, as bash 3.2 has no clock builtin.
 # The record is last: its outcome may hold anything. A $US ends the read, so $(...) strips
 # none of the record's own trailing newlines: one of newlines alone is refused, not taken for
-# no record (#1875). The same read sets seen_err, @cockpit_poll_err as it stood, for poll_err's
-# put-back (#1997).
-seen_err=""
+# no record (#1875).
 interval() {
     local v now poll ival rec
-    v="%s$US#{@cockpit_bg_poll}$US#{@cockpit_layout_interval}$US#{@cockpit_poll_err}$US"
-    v=$(tmux display-message -p "$v#{@cockpit_layout_last}$US" 2>/dev/null)
+    v="%s$US#{@cockpit_bg_poll}$US#{@cockpit_layout_interval}$US#{@cockpit_layout_last}$US"
+    v=$(tmux display-message -p "$v" 2>/dev/null)
     now=${v%%"$US"*}; v=${v#*"$US"}
     poll=${v%%"$US"*}; v=${v#*"$US"}
-    ival=${v%%"$US"*}; v=${v#*"$US"}
-    seen_err=${v%%"$US"*}; rec=${v#*"$US"}; rec=${rec%"$US"}
+    ival=${v%%"$US"*}; rec=${v#*"$US"}; rec=${rec%"$US"}
     case "$poll" in off) every=off ;; ''|*[!0-9]*|0) every=10 ;; *) every=$poll ;; esac
     due=""
     [ -n "$timer" ] && layout_every "$ival" && [ "$REPLY" != off ] || return 0
@@ -139,14 +136,14 @@ release() {
 # that read error on at its start (below) and does not say it again. A read that fails as the last
 # did puts its read error back, unsaid, while the slot is empty: another poller's take-back of the
 # same text, or a cut, would otherwise leave it said nowhere while it lasts (#1997). Only into an
-# empty slot, so another writer's message stays. seen_err is the slot as interval() last read it,
-# and the server tests it again.
+# empty slot, which the server tests in the same command, so another writer's message stays. One
+# call a tick, only while a read keeps failing the same way.
 E_JQ="no jq on PATH" E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
 E_JSON="claude agents gave unreadable json"
 poll_err() {                  # <reason> | ""
     if [ "$1" = "$lasterr" ]; then
-        [ -n "$1" ] && [ -z "$seen_err" ] &&
-            tmux if-shell -F "$POLL_ERR_EMPTY" "set-option -g @cockpit_poll_err '$1'" 2>/dev/null
+        [ -n "$1" ] && poll_err_write "$1" &&
+            tmux if-shell -F "$POLL_ERR_EMPTY" "$REPLY" 2>/dev/null
         return 0
     fi
     if [ -n "$1" ]; then
