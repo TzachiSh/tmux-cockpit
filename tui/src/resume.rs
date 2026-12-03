@@ -72,17 +72,19 @@ fn panes() -> Result<String, &'static str> {
     Ok(out)
 }
 
-/// The one rule of "a session runs", off list-panes' `out`: each pane that holds a session id
-/// in `@cockpit_session` and whose command is an agent's by the board's own test,
-/// [`data::agentish`], as (pane, id). Not @panestate: SessionStart and idle run `agent-state
-/// off`, so a live claude (the one `o` just opened, too) often has none. The command only, not
-/// the process tree the board reads: a live agent under a foreground editor is not seen here.
+/// Each pane of list-panes' `out` whose session runs by [`data::session_runs`], the one rule of
+/// "a session runs", as (pane, id): it holds a session id in `@cockpit_session` and its command is
+/// Claude Code's, the agent test being the board's test on the command alone, [`data::agentish`].
+/// So a claude the agent list leaves out runs none, and a pane whose claude ended and that runs
+/// codex runs none either (#2039). Not @panestate: SessionStart and idle run `agent-state off`, so
+/// a live claude (the one `o` just opened, too) often has none. The command only, not the process
+/// tree the board reads: a live claude under a foreground editor is not seen here.
 fn live_rows(out: &str) -> impl Iterator<Item = (&str, &str)> {
     // split, not lines: lines would take a command's trailing \r off with the newline
     out.split('\n').filter_map(|l| {
         let mut f = l.splitn(3, SEP);
         let (pane, session, cmd) = (f.next()?, f.next()?, f.next()?);
-        (crate::board::is_session_id(session) && data::agentish(cmd)).then_some((pane, session))
+        data::session_runs(cmd, data::agentish(cmd), session).then_some((pane, session))
     })
 }
 
@@ -323,9 +325,10 @@ mod tests {
         assert_eq!(words(&read(ID, "", &gone), "claude"), Err(format!("account gone: {gone}")));
         let bad = "COCKPIT_CLAUDE \"/o=p/claude\" holds =, which env reads as a setting";
         assert_eq!(words(&read(ID, "", ""), "/o=p/claude"), Err(bad.into()));
+        // #2039: "x" is no session id, so session_cfg gives it no dir and its account is unknown
         assert_eq!(
             pane_words("x", "%5", &read("x", "", ""), Some(&home), "claude"),
-            Err("\"x\" is no session id".into())
+            Err("account unknown".into())
         );
     }
 

@@ -1549,16 +1549,17 @@ fn row_options(f: &[&str]) -> Candidates {
 /// #1601: the pane's account in `listed` off a FIELDS row's @cockpit_cfg (22) and
 /// @cockpit_cfg_unseen (23), for a pane whose hooks recorded them: one @panestate (4) marks, or,
 /// with @panestate unset as agent-state leaves it for `off` (SessionStart, SessionEnd,
-/// idle_prompt), `interrupted` and `input-ended`, a claude whose pane holds a session id (7,
-/// [`holds_session`], #2013). Each row here passed [`row_pane`], the board's agent test, so
-/// [`agentid::is_claude`] is asked with `agent` true. None for any other pane: one whose claude
-/// ended and that runs another agent, as SessionEnd leaves the session id and the dir behind, or a
-/// claude whose hooks never ran, which has no dir on record, not the default. A claude started
-/// where an older one ended is named by the ended session's account until its SessionStart hook
-/// records its own dir. A claude behind a wrapper, whose pane runs a shell, is named none while
-/// @panestate is unset. The fetch reads it to draw it, and [`account_at`] for the hook (#1603).
+/// idle_prompt), `interrupted` and `input-ended`, a pane whose claude session runs (3 and 7,
+/// [`session_runs`], #2013, #2039). Each row here passed [`row_pane`], the board's agent test,
+/// so [`session_runs`] is asked with `agent` true. None for any other pane: one whose claude
+/// ended and that runs another agent, as SessionEnd leaves the session id and the dir behind, one
+/// whose @cockpit_session is no session id, or a claude whose hooks never ran, which has no dir on
+/// record, not the default. A claude started where an older one ended is named by the ended
+/// session's account until its SessionStart hook records its own dir. A claude behind a wrapper,
+/// whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to draw
+/// it, and [`account_at`] for the hook (#1603).
 fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
-    let live = agentid::is_claude(f[3], true) && holds_session(&unsentinel(f[7]));
+    let live = session_runs(f[3], true, &unsentinel(f[7]));
     if unsentinel(f[4]).is_empty() && !live {
         None
     } else {
@@ -1575,19 +1576,22 @@ fn cfg_unseen(mark: &str) -> bool {
 /// #2003: the config dir of the pane's last claude session, off its session id `session`
 /// (@cockpit_session), the hooks' mark `unseen` (@cockpit_cfg_unseen) and the dir they recorded,
 /// `cfg` (@cockpit_cfg, empty for Claude Code's default). That is `cfg` when the pane holds a
-/// session id ([`holds_session`]) and the dir is not marked unseen, else `None`. The test is not
-/// @panestate: agent-state unsets it for `off` (SessionStart, SessionEnd, idle_prompt),
-/// `interrupted` and `input-ended`, while the dir stays the session's. The layout save's
-/// ([`LayoutPane::cfg`]) and the board's `o` (`resume::pane_words`).
+/// session id ([`crate::board::is_session_id`], #2039) and the dir is not marked unseen, else
+/// `None`. The test is not @panestate: agent-state unsets it for `off` (SessionStart, SessionEnd,
+/// idle_prompt), `interrupted` and `input-ended`, while the dir stays the session's. The layout
+/// save's ([`LayoutPane::cfg`]) and the board's `o` (`resume::pane_words`).
 pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Option<&'a str> {
-    (holds_session(session) && !cfg_unseen(unseen)).then_some(cfg)
+    (crate::board::is_session_id(session) && !cfg_unseen(unseen)).then_some(cfg)
 }
 
-/// #2013: whether the pane holds a session id, `session` being its @cockpit_session (FIELDS' 7)
-/// with the sentinel taken off. Claude Code's SessionStart hook saves it, and SessionEnd leaves it.
-/// [`session_cfg`]'s and [`account_of`]'s.
-fn holds_session(session: &str) -> bool {
-    !session.is_empty()
+/// #2039: whether the claude session a pane's hooks recorded still runs in it, the one rule of "a
+/// session runs". Its command `cmd` is Claude Code's by [`agentid::is_claude`], with `agent` the
+/// caller's agent test, and its @cockpit_session, `session`, is a session id by
+/// [`crate::board::is_session_id`]. Claude Code's SessionStart hook saves the id and SessionEnd
+/// leaves it, so a pane whose claude ended and that runs codex holds the id but runs no session.
+/// [`account_of`]'s, with `agent` true, and `resume::live_rows`', with [`agentish`].
+pub(crate) fn session_runs(cmd: &str, agent: bool, session: &str) -> bool {
+    agentid::is_claude(cmd, agent) && crate::board::is_session_id(session)
 }
 
 /// A row's agent test with no process tree, so no `ps` per shell pane: @panestate (4) or an

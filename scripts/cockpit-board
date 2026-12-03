@@ -201,7 +201,7 @@ while :; do
                 head -n 1)
             have=${info%%"$sep"*} dir=${info#*"$sep"}
             # A second copy of a live session: `cockpit-tui resume running` names a pane, this
-            # one included, that holds the id and runs an agent by the board's own test (#1691).
+            # one included, that holds the id and runs claude, by the board's rule (#1691, #2039).
             # Checked here, at the key, so a stale board cannot skip it. When it cannot read
             # tmux or the agent list it says so in the log, and nothing is resumed.
             live='' unread=''

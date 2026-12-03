@@ -26055,13 +26055,14 @@ is "#1691: and with no @cockpit_resume_dir nothing is split, nothing ran" "1 " \
     "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
 unset rsnd
-# A second copy of a live session is refused: a pane whose command is an
-# agent (by @cockpit_agents_glob, or a claude renamed to its version) holding
+# A second copy of a live session is refused: a pane whose command is Claude
+# Code's (claude on @cockpit_agents_glob, or a claude renamed to its version) holding
 # the id. The ended panes above held it too and never blocked a resume.
 "$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
-# The test is the board's agentish, which `cockpit-tui resume running` calls (#1691, #830): no
-# digit is needed between separators, and a relative path and leading dashes are cut. tmux
-# shows /x/-2.1.318 as -2.1.318 (it drops dashes first, then a path only after a leading /).
+# The test is the board's data::session_runs, which `cockpit-tui resume running` calls (#1691,
+# #830, #2039): no digit is needed between separators, and a relative path and leading dashes
+# are cut. tmux shows /x/-2.1.318 as -2.1.318 (it drops dashes first, then a path only after a
+# leading /).
 for argv0 in claude 2.1.246 2..1 2.1.318. 2_1_318_ ./2.1.318 /x/-2.1.318; do
     RL=$("$TMUX_REAL" -L "$RS" new-window -d -P -F '#{pane_id}' -t t: "exec -a $argv0 sleep 3600")
     "$TMUX_REAL" -L "$RS" set -p -t "$RL" @panestate running
