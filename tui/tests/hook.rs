@@ -1529,6 +1529,102 @@ fn accounts_switch_leaves_a_claude_whose_subagent_meta_it_cannot_read() {
     switch_refused(&f, &env, &why);
 }
 
+/// #2026: `accounts switch %5` refused for its subagent's `file`, which is there and cannot be
+/// used: `why`, in the reader's words.
+fn switch_refused_on(f: &Fix, env: &[(&str, String)], file: &Path, why: &str) {
+    switch_refused(
+        f,
+        env,
+        &format!("{SUBS_UNREAD}: cannot read {}: {why}", cockpit_tui::store::shown(file)),
+    );
+}
+
+/// #2026: a claude whose one subagent's meta file is a folder is not restarted, though the meta
+/// said finished before: that subagent may run. The refusal names the path, as for a meta it
+/// cannot read (#1984).
+#[test]
+fn accounts_switch_leaves_a_claude_whose_subagent_meta_is_not_a_file() {
+    let f = fixture("acct-switch-metadir");
+    let (env, mut row) = switch_rig(&f);
+    let pj = f.0.join(".claude/projects/-w");
+    row[15] = session_with_subagent(&pj, true);
+    put_row(&f, &row);
+    let meta = pj.join("s1/subagents/agent-a1.meta.json");
+    std::fs::remove_file(&meta).unwrap();
+    std::fs::create_dir(&meta).unwrap();
+    switch_refused_on(&f, &env, &meta, "not a regular file");
+}
+
+/// #2026: a claude whose one subagent's meta file is over 64 KB is not restarted, though that text
+/// says finished: no meta claude writes is that long. The refusal names the file.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_subagent_meta_is_over_64_kb() {
+    let f = fixture("acct-switch-metalong");
+    let (env, mut row) = switch_rig(&f);
+    let pj = f.0.join(".claude/projects/-w");
+    row[15] = session_with_subagent(&pj, true);
+    put_row(&f, &row);
+    let meta = pj.join("s1/subagents/agent-a1.meta.json");
+    let long = format!(
+        r#"{{"agentType":"Explore","description":"{}","finished":true}}"#,
+        "d".repeat(64 * 1024)
+    );
+    std::fs::write(&meta, long).unwrap();
+    switch_refused_on(&f, &env, &meta, "over 64 KB");
+}
+
+/// #2026: a claude whose one subagent's meta file is not a JSON object is not restarted: that
+/// subagent may run. The refusal names the file.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_subagent_meta_is_not_a_json_object() {
+    let f = fixture("acct-switch-metatext");
+    let (env, mut row) = switch_rig(&f);
+    let pj = f.0.join(".claude/projects/-w");
+    row[15] = session_with_subagent(&pj, true);
+    put_row(&f, &row);
+    let meta = pj.join("s1/subagents/agent-a1.meta.json");
+    std::fs::write(&meta, "[1]").unwrap();
+    switch_refused_on(&f, &env, &meta, "not a JSON object");
+}
+
+/// #2026: a claude whose one subagent's transcript the stat cannot reach, a link loop, is not
+/// restarted. Its meta never says finished and was last written an hour ago, so with no last
+/// write off the transcript that subagent reads as end-unknown, which the switch would take for
+/// ended. The refusal names the transcript.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_subagent_transcript_it_cannot_stat() {
+    let f = fixture("acct-switch-rowsloop");
+    let (env, mut row) = switch_rig(&f);
+    let pj = f.0.join(".claude/projects/-w");
+    row[15] = session_with_subagent(&pj, false);
+    put_row(&f, &row);
+    let meta = pj.join("s1/subagents/agent-a1.meta.json");
+    let hour_ago = SystemTime::now() - std::time::Duration::from_secs(3600);
+    std::fs::File::options()
+        .write(true)
+        .open(&meta)
+        .unwrap()
+        .set_modified(hour_ago)
+        .unwrap();
+    let rows = pj.join("s1/subagents/agent-a1.jsonl");
+    std::os::unix::fs::symlink(&rows, &rows).unwrap();
+    switch_refused_on(&f, &env, &rows, "Too many levels of symbolic links (os error 40)");
+}
+
+/// #2026: a claude whose one subagent's transcript path is a folder is not restarted, though its
+/// meta says finished. The refusal names the path, as for a meta path that is not a regular file.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_subagent_transcript_is_not_a_file() {
+    let f = fixture("acct-switch-rowsdir");
+    let (env, mut row) = switch_rig(&f);
+    let pj = f.0.join(".claude/projects/-w");
+    row[15] = session_with_subagent(&pj, true);
+    put_row(&f, &row);
+    let rows = pj.join("s1/subagents/agent-a1.jsonl");
+    std::fs::create_dir(&rows).unwrap();
+    switch_refused_on(&f, &env, &rows, "not a regular file");
+}
+
 /// #1984: a claude whose session's `subagents/` folder is at mode 0444, which lists its files and
 /// lets none be looked up, is not restarted, though its one subagent's meta says it finished and
 /// `@cockpit_subs` is 0: the files cannot say whether a subagent runs. The refusal names the meta.

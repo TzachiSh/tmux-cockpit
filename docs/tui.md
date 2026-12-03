@@ -1491,10 +1491,13 @@ uses for it (#1954). A missing log or `.live` is no hook data and no note, and a
 at a log's or `.live`'s path is one it cannot read, which it does not open. A session's
 `subagents/` folder that is there and cannot be listed goes on the footer too, as no subagent, and
 so does a subagent's meta file that is there and cannot be looked up, opened or read, which leaves
-that subagent out (#1984). A meta file that is not a regular file, is over 64 KB, or is text that
-is not a JSON object leaves its subagent out with no note. The board tries each such file again at
-every fetch: one stat for a FIFO or a folder, and one failed stat or open for a file it cannot
-reach or read. It reads the file once it can:
+that subagent out (#1984). So does a meta file that is there and is no meta, which leaves its
+subagent out too: a FIFO or a folder at its path, which it does not open, one over 64 KB, and text
+that is not a JSON object. A subagent's transcript that is there and that the stat cannot reach,
+or a FIFO or a folder at its path, goes on the footer the same way, and keeps its subagent with no
+last write (#2026). The board tries each such file again at every fetch: one stat for a FIFO, a
+folder or a meta over 64 KB, one read for a meta that is not a JSON object, and one failed stat or
+open for a file it cannot reach or read. It reads the file once it can:
 
 ```
  ✕ hooks: cannot read /st/tmux-cockpit/subs/<sid>.log: Permission denied (os error 13) · esc dismiss
@@ -3116,7 +3119,8 @@ note.
   subagents still run (`<pane> has background subagents still running, which a restart would
   end: switch it once they are done`, #1984), and one whose subagent files it cannot all read: a
   hook log or `.live` that is there and cannot be read, the `subagents/` folder it cannot list,
-  or a meta file it cannot look up, open or read. It refuses one whose `@cockpit_subs` is set and
+  a meta file it cannot look up, open or read, or one that is no meta, and a transcript it cannot
+  look up or that is not a regular file (#2026). It refuses one whose `@cockpit_subs` is set and
   is not a count too, even when its files alone would decide (#2029). That reason comes before
   the state ones, and it names the first such file or the value, as the board's footer does
   (`<pane> was not restarted, as the switch cannot tell whether its background subagents still

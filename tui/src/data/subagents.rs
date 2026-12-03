@@ -193,8 +193,9 @@ thread_local! {
     static LOGS: RefCell<HashMap<PathBuf, (FileKey, Log)>> = RefCell::default();
     static CACHE: RefCell<HashMap<PathBuf, HashMap<String, Cached>>> = RefCell::default();
     static READS: Cell<u64> = const { Cell::new(0) };
-    /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) this
-    /// thread could not read since [`take_unread`], or `@cockpit_subs` that is not a count (#2029).
+    /// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984), or meta
+    /// file or transcript that is there and of no use (#2026), this thread could not read since
+    /// [`take_unread`], or `@cockpit_subs` that is not a count (#2029).
     static UNREAD: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
@@ -203,18 +204,21 @@ pub fn reads() -> u64 {
     READS.with(Cell::get)
 }
 
-/// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) this thread
-/// could not read since the last call, in [`cannot_read`]'s words, or `@cockpit_subs` that is not
-/// a count, in [`not_a_count`]'s (#2029), and none from then on until another: the board's footer
-/// note, and `accounts switch`'s refusal (#1984).
+/// The first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984), or meta file or
+/// transcript that is there and of no use (#2026), this thread could not read since the last call,
+/// in [`cannot_read`]'s words, or `@cockpit_subs` that is not a count, in [`not_a_count`]'s (#2029),
+/// and none from then on until another: the board's footer note, and `accounts switch`'s refusal
+/// (#1984).
 pub fn take_unread() -> Option<String> {
     UNREAD.with(|u| u.borrow_mut().take())
 }
 
 /// `e`, a file the reader could not read, kept unless one came first ([`take_unread`]): a hook
 /// file [`lines_of`] could not read, which is no hook data (#1954), a `subagents/` folder or a
-/// meta file, which is no subagent (#1984), or a `@cockpit_subs` that is not a count
-/// ([`hook_count`], #2029).
+/// meta file, which is no subagent (#1984), a meta file that is no meta, which is no subagent
+/// either, or a transcript the stat cannot reach or that is not a regular file, which leaves its
+/// subagent no last write (#2026), or a `@cockpit_subs` that is not a count ([`hook_count`],
+/// #2029).
 fn unread(e: String) {
     UNREAD.with(|u| {
         u.borrow_mut().get_or_insert(e);
@@ -241,6 +245,12 @@ pub(crate) fn hook_count(pane: &str, raw: &str) -> u32 {
 /// words one (#1946, #1954).
 fn cannot_read(p: &Path, e: std::io::Error) -> String {
     format!("cannot read {}: {e}", crate::store::shown(p))
+}
+
+/// [`cannot_read`]'s words for a path that is there and is not a regular file, a FIFO or a folder,
+/// which the reader does not open (#1954, #2026).
+fn not_a_file(p: &Path) -> String {
+    cannot_read(p, std::io::Error::other("not a regular file"))
 }
 
 /// How the reader words a `@cockpit_subs` that is not a count (#2029), in [`cannot_read`]'s
@@ -521,7 +531,7 @@ fn lines_of(p: &Path, max: u64) -> Result<Vec<String>, String> {
     match std::fs::metadata(p) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(why(e)),
-        Ok(m) if !m.is_file() => return Err(why(std::io::Error::other("not a regular file"))),
+        Ok(m) if !m.is_file() => return Err(not_a_file(p)),
         Ok(_) => {}
     }
     let mut f = try_open(p).map_err(why)?;
@@ -545,7 +555,10 @@ fn text(v: &Value) -> String {
 }
 
 fn read_meta(p: &Path, len: u64) -> Option<Meta> {
+    // #2026: a meta file that is there and is no meta, too long or not a JSON object, is kept as
+    // one it cannot read is (#1984): its subagent may run
     if len > META_MAX {
+        unread(cannot_read(p, std::io::Error::other(format!("over {} KB", META_MAX / 1024))));
         return None;
     }
     let mut s = String::new();
@@ -555,8 +568,10 @@ fn read_meta(p: &Path, len: u64) -> Option<Meta> {
         unread(cannot_read(p, e));
         return None;
     }
-    let v: Value = serde_json::from_str(&s).ok()?;
-    v.as_object()?;
+    let Some(v) = serde_json::from_str::<Value>(&s).ok().filter(Value::is_object) else {
+        unread(cannot_read(p, std::io::Error::other("not a JSON object")));
+        return None;
+    };
     let kind = if v["isFork"] == true {
         SubKind::Fork
     } else if v["teamName"].as_str().is_some_and(|t| !t.is_empty()) {
@@ -763,7 +778,12 @@ pub fn read_in(dir: &Path, now: u64, subs: &Path) -> Vec<Sub> {
             let mp = dir.join(format!("agent-{id}.meta.json"));
             let ms = match stamp(&mp) {
                 Ok(Some(ms)) => ms,
-                Ok(None) => continue,
+                // #2026: a FIFO or a folder at its path is no meta, kept as a hook file that is not
+                // a regular file is (#1954), and not opened
+                Ok(None) => {
+                    unread(not_a_file(&mp));
+                    continue;
+                }
                 Err(err) => {
                     // #1984: one the listing names and the stat cannot reach, in a folder
                     // that lists its files and lets none be looked up, is kept as one it
@@ -806,7 +826,18 @@ pub fn read_in(dir: &Path, now: u64, subs: &Path) -> Vec<Sub> {
                     e.rows = Some((rs, read_rows(&rp, rs.1, keep)));
                 }
                 Ok(Some(_)) => {}
-                Ok(None) | Err(_) => e.rows = None,
+                // #2026: a transcript that is there and is a FIFO or a folder, or that the stat cannot
+                // reach, is kept as such a meta file is: with no last write, a subagent that runs
+                // could read as end-unknown. One that is not there has written nothing yet.
+                Ok(None) => {
+                    unread(not_a_file(&rp));
+                    e.rows = None;
+                }
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                    unread(cannot_read(&rp, err));
+                    e.rows = None;
+                }
+                Err(_) => e.rows = None,
             }
             let r = e.rows.as_ref().map(|(_, r)| r.clone()).unwrap_or_default();
             let secs = |t: SystemTime| t.duration_since(SystemTime::UNIX_EPOCH).ok().map(|d| d.as_secs());

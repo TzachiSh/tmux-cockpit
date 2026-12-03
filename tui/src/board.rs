@@ -3232,9 +3232,9 @@ pub fn note_guard(note: &mut Option<Note>, now: Instant) -> bool {
 /// A hook problem, `why`'s line, goes on the footer as `✕ hooks:` until a key, once per run and
 /// never over another note; `why` is asked only while it may go. The board has two, each with its
 /// own `told`: the first hook folder the store refuses ([`crate::hook::refused_dir`], #1921) and
-/// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) a fetch could
-/// not read, or `@cockpit_subs` that is not a count (#2029) ([`Snapshot::unread`]). `told`:
-/// whether it went. Whether it went now.
+/// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) or transcript
+/// (#2026) a fetch could not read, or `@cockpit_subs` that is not a count (#2029)
+/// ([`Snapshot::unread`]). `told`: whether it went. Whether it went now.
 pub fn note_hooks(note: &mut Option<Note>, told: &mut bool, why: impl FnOnce() -> Option<String>, now: Instant) -> bool {
     if *told || note.is_some() {
         return false;
@@ -3934,8 +3934,9 @@ pub struct Snapshot {
     pub sessions: BTreeSet<String>,
     /// a fetch read tmux for it; else a capture on the last fetch's panes
     pub fresh: bool,
-    /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) the job
-    /// could not read, or `@cockpit_subs` that is not a count (#2029), in the reader's words
+    /// the first hook log or `.live` (#1954), `subagents/` folder or meta file (#1984) or
+    /// transcript (#2026) the job could not read, or `@cockpit_subs` that is not a count
+    /// (#2029), in the reader's words
     pub unread: Option<String>,
 }
 
@@ -4383,8 +4384,8 @@ pub fn run(o: &Opts) -> Option<Exit> {
         std::env::var("HOME").ok().as_deref(),
     );
     let mut hooks_told = false;
-    // #1954, #1984: whether a hook file, subagents/ folder or meta file a fetch could not read
-    // went on the footer
+    // #1954, #1984, #2026, #2029: whether a hook file, subagents/ folder, meta file or transcript a
+    // fetch could not read, or a @cockpit_subs that is not a count, went on the footer
     let mut reads_told = false;
 
     loop {
