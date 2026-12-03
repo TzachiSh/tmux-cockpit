@@ -110,19 +110,6 @@ mod_where_jq='def mod_where($n; $d): [.[] | select(.name == $n)]
       elif .[0].source == "directory" and .[0].path == $d then "ours"
       else "\(.[0].source) \(.[0].path // .[0].repo // .[0].url // "")" end;'
 
-# cockpit's own root in a command: the shipped ${TMUX_COCKPIT_DIR:-...} form (as a regex)
-# or this checkout's path, so a foreign .../scripts/review-gate is never ours.
-pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
-# The jq defs that say what in a settings.json is cockpit's, one copy for --hooks, its removal and
-# --check (#1813). Each program starts with them and passes $pre and $dir. esc escapes a path for
-# a regex. root is cockpit's root as a command spells it, maybe in quotes: $pre or this checkout.
-# sl_state is the statusLine: none, ours (scripts/agent-context at root, matched whole, as a
-# hook's command is) or theirs.
-ours_jq='def esc: gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)");
-def root: "\"?(" + $pre + "|" + ($dir | esc) + ")\"?";
-def sl_state: if (.statusLine? // null) == null then "none"
-    elif ((.statusLine | objects | .command) // "") | test("^" + root + "/scripts/agent-context$")
-    then "ours" else "theirs" end;'
 # The line a merge or a removal prints names what it changed (#1813).
 changed() {                   # <hooks changed: 0|1> <statusLine changed: 0|1>
     case $1$2 in
@@ -329,7 +316,9 @@ set*\ @catppuccin_window_current_text\ *)
         # jq exits 3 when it cannot compile a filter. Counted as 0, that read as "not
         # merged" (#481); it is cockpit's bug, so it gets a fail row of its own.
         jqv=$(jq --version 2>/dev/null)
-        cockpit_hooks_count "$cset"; nrc=$?; n=$REPLY
+        n=$(jq '[.hooks[]?[]?.hooks[]?.command? // ""
+                 | select(test("tmux-cockpit|agent-state"))] | length' \
+               "$cset" 2>/dev/null); nrc=$?
         case "$nrc:${n:-0}" in
             3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             *:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
@@ -687,13 +676,10 @@ if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
     orig=$(cat "$real") || { printf 'cannot read %s\n' "$settings" >&2; exit 1; }
     printf '%s' "$orig" | jq -e . >/dev/null 2>&1 \
         || { printf '%s is not valid JSON; refusing to touch it\n' "$settings" >&2; exit 1; }
-    # A hook is cockpit's only when its command is one of this plugin's scripts at
-    # the path the shipped examples use (or this checkout's), anchored at both ends. So is the
-    # statusLine, which goes too (#1813).
+    # A hook is cockpit's when ours_jq's mine says so (lib/claudedir.sh): its command is one of
+    # this plugin's scripts at the path the shipped examples use (or this checkout's), anchored at
+    # both ends. So is the statusLine, which goes too (#1813).
     stripped=$(printf '%s' "$orig" | jq --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
-        ("^" + root + "/scripts/(agent-state( [a-z-]+)?|review-gate|worktree-(create|remove))$") as $script
-        | ("^jq -Rs .* " + root + "/skills/unslop/SKILL\\.md 2>/dev/null$") as $unslop
-        | def mine: (.command // "") | (test($script) or test($unslop));
         if (.hooks | type) == "object" then
             .hooks |= (with_entries(
                 .value |= (if type == "array" then
@@ -779,8 +765,6 @@ if [ "$hooks" -eq 1 ]; then
     # The example's statusLine goes in only where there is none: Claude Code runs one (#1813).
     merged=$(jq -s "$ours_jq"'
         def norm: if type == "object" then . + {matcher: (.matcher // "")} else . end;
-        def runs($re): (.command // "") | test($re);
-        def ours($tail): runs("^" + root + $tail);
         .[0].hooks as $mine | .[1] as $theirs
         | (.[0].statusLine // error("examples/claude-hooks.json holds no statusLine")) as $line
         | ([$mine.SessionStart[]? | select(any(.hooks[]?; ours("/scripts/agent-state off$"))) | .matcher // ""] | first) as $offm
