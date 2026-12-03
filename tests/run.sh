@@ -25882,7 +25882,8 @@ echo "== cockpit-board: switch %N runs accounts switch on the pane, its answer t
 # file, as the resume block does. The stub's accounts switch keeps its arguments. With SW_NO set
 # it refuses as the real one does, its reason on stderr's last line and exit 1, after a line the
 # arm must not show. The board comes back on the pane with the answer as its note: ✓ on a
-# restart, ✕ and the switch's reason on a refusal, which the board keeps until a key.
+# restart, ✕ and the switch's reason on a refusal, the pane named by its label (#1407), which
+# the board keeps until a key.
 if need_tmux "the board's switch verb"; then :; else
 SWB="cockpit-swb-$$"; SOCKS="$SOCKS $SWB"; SWD=$(mktmpd)
 mkdir -p "$SWD/state"
@@ -25927,7 +25928,7 @@ case $swo in
 esac
 is "switch %N runs accounts switch on the pane the board named (#1725)" \
     "accounts switch $SWP" "$(cat "$SWD/sargv" 2>/dev/null)"
-swno="✕ cockpit: not switched: $SWP is running a turn, which a restart would lose"
+swno="✕ cockpit: not switched: lbl${SWP#%} is running a turn, which a restart would lose"
 swo=$(SW_ENV=SW_NO=1 sw_run)
 case $swo in
     "board --select $SWP --note "*$'\n'"$swno")

@@ -3069,6 +3069,30 @@ fn a_refresh_while_asked_holds_ended() {
     assert!(!held.iter().find(|p| p.id == "%4").unwrap().ended);
 }
 
+/// #1725: D18 holds where a state came from with the state. A `done` the transcript gave stays the
+/// transcript's when the hooks set `running` under the confirm, so the held row is not offered `m`,
+/// which `accounts switch` would refuse, while it shows after `n` or esc.
+#[test]
+fn a_refresh_while_asked_holds_where_the_state_came_from() {
+    let mut old = named();
+    let guessed = old.iter_mut().find(|p| p.id == "%4").unwrap();
+    guessed.state = "done".into();
+    guessed.state_from_transcript = true;
+    let c = board::Confirm::open(kill(), &id(&old, "%4")).unwrap();
+    // named()'s %4 runs a turn, a state its hooks set
+    let new = named();
+    let held = id(&board::held(&c, &old, &new).unwrap(), "%4");
+    let hooks = Pane {
+        state_from_transcript: false,
+        ..held.clone()
+    };
+    assert!(board::switchable(&hooks), "the held row is a claude whose turn is over");
+    assert!(
+        !board::switchable(&held),
+        "the held done is the transcript's, which the switch refuses"
+    );
+}
+
 /// `o` is in the footer only on an ended agent whose session is a UUID.
 #[test]
 fn resume_is_offered_only_on_an_ended_agent_with_a_session_id() {
