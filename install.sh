@@ -314,10 +314,11 @@ set*\ @catppuccin_window_current_text\ *)
     else
         cset="$claude_cfg/settings.json"
         # jq exits 3 when it cannot compile a filter. Counted as 0, that read as "not
-        # merged" (#481); it is cockpit's bug, so it gets a fail row of its own.
+        # merged" (#481); it is cockpit's bug, so it gets a fail row of its own. A hook is
+        # cockpit's by ours_jq's mine, the rule --uninstall --hooks takes hooks out by (#1740).
         jqv=$(jq --version 2>/dev/null)
-        n=$(jq '[.hooks[]?[]?.hooks[]?.command? // ""
-                 | select(test("tmux-cockpit|agent-state"))] | length' \
+        n=$(jq --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
+                [.hooks[]?[]?.hooks[]? | objects | select(mine)] | length' \
                "$cset" 2>/dev/null); nrc=$?
         case "$nrc:${n:-0}" in
             3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
@@ -340,8 +341,11 @@ set*\ @catppuccin_window_current_text\ *)
         # `capture(...)? | .c`: jq 1.7.x (Ubuntu 24.04 ships 1.7.1) rejects any postfix
         # written straight after the `?` of a call; 1.8 accepts it (#481).
         # The board's subagent tree reads what these six append (#361); sub-taskstop and
-        # sub-reconcile came later (#403), so a box set up before them has 4 of 6.
-        subs=$(jq '[.hooks[]?[]?.hooks[]?.command? // ""
+        # sub-reconcile came later (#403), so a box set up before them has 4 of 6. Only the hooks
+        # mine says are cockpit's count, as in the hooks row (#1740). mine fails on a command that
+        # is no string, and its ? skips that hook, as capture's ? did before.
+        subs=$(jq --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
+                   [.hooks[]?[]?.hooks[]? | objects | select(mine)? | .command
                     | capture("agent-state (?<c>sub-(start|stop|idle|end|taskstop|reconcile))$")? |
                     .c]
                    | unique | length' \
