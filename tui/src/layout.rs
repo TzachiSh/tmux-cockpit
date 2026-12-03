@@ -1805,18 +1805,27 @@ mod tests {
             assert_eq!(again.args, args, "{flags:?}");
             assert!(again.left_out.is_empty(), "{flags:?}");
         };
-        // the docs' list: a many-value flag takes each word up to the next flag, --tools one word
-        // with its names joined by commas, and a one-value flag exactly one
+        // the docs' list: a many-value flag takes each word up to the next flag, and a one-value
+        // flag exactly one
         for flag in ["--mcp-config", "--add-dir"] {
             row(&format!("{flag}|/a|/b|-c|/c"), &format!("{flag}|/a|/b"), &[]);
         }
-        for flag in TOOL_FLAGS.into_iter().filter(|flag| *flag != "--tools") {
+        for flag in TOOL_FLAGS {
             row(&format!("{flag}|Edit|Read|-c|Bash"), &format!("{flag}|Edit|Read"), &[]);
         }
-        row("--tools|Edit,Read|-c|Bash", "--tools|Edit,Read", &[]);
         for flag in ["--plugin-dir", "--settings", "--fallback-model"] {
             row(&format!("{flag}|/a|/b"), &format!("{flag}|/a"), &[]);
         }
+        // --tools as Claude Code reads it (#1973): each word up to the next flag, one that reads as
+        // a name too, while a --tools=value takes no other word and a -- ends the flags
+        row("--tools|Edit|Bash", "--tools|Edit|Bash", &[]);
+        row("--tools|Edit,Read|Bash|-c", "--tools|Edit,Read|Bash", &[]);
+        row("--tools|Edit,Bash|Read|--add-dir|/a", "--tools|Edit,Bash|Read|--add-dir|/a", &[]);
+        row("--tools|Edit|Continue", "--tools|Edit|Continue", &[]);
+        row("--tools||Continue", "--tools||Continue", &[]);
+        row("--tools=Edit,Bash", "--tools=Edit,Bash", &[]);
+        row("--tools=Edit|Bash", "--tools=Edit", &[]);
+        row("--tools|Edit|--|Bash", "--tools|Edit", &[]);
         row("", "", &[]);
         row("--add-dir=/a|/b|--settings=/s.json", "--add-dir=/a|--settings=/s.json", &[]);
         row("--add-dir|/a|--|--add-dir|/b|--strict-mcp-config", "--add-dir|/a", &[]);
@@ -1887,21 +1896,16 @@ mod tests {
                 row(&format!("{flag}|{first}|{rest}"), &why);
             }
         }
-        for flag in TOOL_FLAGS.into_iter().filter(|flag| *flag != "--tools") {
+        for flag in TOOL_FLAGS {
             let why = format!("a value of {flag} is no tool name or rule");
             for rest in ["-|Bash", "-", "-|--verbose"] {
                 row(&format!("{flag}|Edit|{rest}"), &why);
             }
         }
-        // --tools takes one word, and nobody has verified that it takes no more (#1797)
-        for given in [
-            "--tools|Edit|Bash",
-            "--tools|Edit,Bash|Read|--add-dir|/a",
-            "--tools||Continue",
-            "--tools|default|-",
-            "--tools|Edit|fix the login bug",
-        ] {
-            row(given, "--tools has more than one value");
+        // a later word of --tools that reads as no tool name or rule, such as a prompt, is refused
+        // as a first one is (#1973)
+        for given in ["--tools|Edit|fix the login bug", "--tools|default|-"] {
+            row(given, "a value of --tools is no tool name or rule");
         }
         for flag in PATH_FLAGS.iter().chain(&TOOL_FLAGS).chain(&["--fallback-model"]) {
             for given in [
