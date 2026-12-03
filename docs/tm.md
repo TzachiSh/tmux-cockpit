@@ -173,7 +173,9 @@ key was pressed in, else the pane `tm` runs in, never a session's active pane (#
 neither, as in a popup a binding of your own opens without `TM_PANE`, it starts in `tm`'s own
 folder.
 When the folder for a new session is gone or can't be entered, `tm` makes no session
-and says why (#1796). It still goes to a session that is there, whatever the folder.
+and says why (#1796). It does the same when the pane it takes the folder from is gone or
+dead (tmux gives a dead pane no folder), or tmux fails to read it (#1810). It still goes to a
+session that is there, whatever the folder.
 `tm` makes a new session from `/`, so a tmux server that `tm` starts runs in `/`. In
 tmux 3.8, when the folder a server runs in has been deleted, every later pane starts
 in that folder, whatever `-c` says. `/` is always there, so a server that `tm`

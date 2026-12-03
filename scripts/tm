@@ -355,7 +355,7 @@ home_repo() {
 }
 
 go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work folder) if missing
-  local name=$1 dir=${2:-} id pane='' fault
+  local name=$1 dir=${2:-} id pane='' fault rc
   [ -n "$name" ] || exit 0    # a cancelled prompt, or a name clean() emptied
   id=$(sid_of "$name")
   if [ -z "$id" ]; then
@@ -371,7 +371,13 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     if [ -n "$pane" ]; then
       # shellcheck source=lib/workdir.sh
       . "$tm_d/lib/workdir.sh" || die "cockpit: tm could not load lib/workdir.sh"
-      dir=$(pane_workdir "$pane")
+      # Its folder or no session: a pane that is gone, a dead one, which tmux gives no folder, and
+      # a tmux that fails the read each stop tm, where $PWD would start the session in the popup's
+      # start folder (#1810). With no pane at all, the folder is tm's own.
+      dir=$(pane_workdir "$pane"); rc=$?
+      if [ "$rc" != 0 ] || [ -z "$dir" ]; then
+        die "cockpit: could not create session '$name': $(pane_no_dir "$rc" "$pane")"
+      fi
     fi
     dir=${dir:-$PWD}
     # tmux reads a relative -c from where it is called, which is / below (#1796). So a relative
