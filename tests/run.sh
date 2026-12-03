@@ -24372,6 +24372,30 @@ pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
 av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
 is "#1978: a poller that said a read error leaves a hook's message written over it" \
    "yes yes|$AVCFGMSG" "$AVR|$AVUC"
+# #1997: a running poller whose read still fails puts its read error back into an empty slot at
+# its next failing tick, and says nothing more: another poller's take-back of the same text left
+# it said nowhere. Into an empty slot only: a hook's message written there next stays.
+cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
+av_tm set-option -gu @cockpit_poll_err
+AVS0=$(av_said 'claude agents gave unreadable json')
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
+    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+AVCP=$!; AVCPS=$(pid_start "$AVCP")
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "claude agents gave unreadable json" ]' \
+    && AVR=yes || AVR=no
+av_tm set-option -gu @cockpit_poll_err
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "claude agents gave unreadable json" ]' \
+    && AVR="$AVR yes" || AVR="$AVR no"
+is "#1997: a poller whose read still fails puts its read error back into an empty slot, said once" \
+   "yes yes|1" "$AVR|$(( $(av_said 'claude agents gave unreadable json') - AVS0 ))"
+av_tm set-option -g @cockpit_poll_err "$AVCFGMSG"
+AVN=$(wc -l < "$AVCL")
+av_wait "[ \$(wc -l < \"\$AVCL\") -ge $((AVN + 3)) ]" && AVR=yes || AVR=no
+AVUC=$(av_tm show-option -gqv @cockpit_poll_err)
+pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
+av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
+is "#1997: ...and leaves a hook's message written over it while its read fails" "yes|$AVCFGMSG" \
+   "$AVR|$AVUC"
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_bg_poll \; \
     set-option -gu @cockpit_layout_interval
 unset -f av_said

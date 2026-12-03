@@ -133,11 +133,19 @@ release() {
 # that cannot run claude or jq is silent, and the stuck pane looks like #174 again. A good read
 # takes back the read error this poller holds in lasterr, and only that text: a message another
 # writer put there since stays (#1978). The option outlives this poller, so the next one takes
-# that read error on at its start (below) and does not say it again.
+# that read error on at its start (below) and does not say it again. A read that fails as the last
+# did puts its read error back, unsaid, while the slot is empty: another poller's take-back of the
+# same text, or a cut, would otherwise leave it said nowhere while it lasts (#1997). Only into an
+# empty slot, which the server tests in the same command, so another writer's message stays. One
+# call a tick, only while a read keeps failing the same way.
 E_JQ="no jq on PATH" E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
 E_JSON="claude agents gave unreadable json"
-poll_err() {                  # <reason> | "" ; only when it changes
-    [ "$1" = "$lasterr" ] && return 0
+poll_err() {                  # <reason> | ""
+    if [ "$1" = "$lasterr" ]; then
+        [ -n "$1" ] && poll_err_write "$1" &&
+            tmux if-shell -F "$POLL_ERR_EMPTY" "$REPLY" 2>/dev/null
+        return 0
+    fi
     if [ -n "$1" ]; then
         tmux set-option -g @cockpit_poll_err "$1" 2>/dev/null
         dmsg "tmux-cockpit: the agent view cannot poll: $1" 2>/dev/null
