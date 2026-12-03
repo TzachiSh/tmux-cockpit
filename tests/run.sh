@@ -27366,6 +27366,13 @@ rm -f "$BJD/env"
 env -u TMUX COCKPIT_BRANCH_PANE=%7 COCKPIT_BRANCH_CLIENT=forged COCKPIT_TUI_BIN="$BJD/rec" \
     timeout 30 "$DIR/scripts/tmux-branch" "$BJR" </dev/null >/dev/null 2>&1
 is "and never its caller's: outside tmux both are empty" "|" "$(cat "$BJD/env" 2>/dev/null)"
+# Inside tmux with no -p the script reads a pane for the folder, which a bare display-message can
+# take from another client: it names the folder only, and the binary still gets no origin pane.
+rm -f "$BJD/env"
+env TMUX="$BJK,0,0" COCKPIT_TUI_BIN="$BJD/rec" timeout 30 "$DIR/scripts/tmux-branch" \
+    </dev/null >/dev/null 2>&1
+is "with no -p the pane read for the folder is no origin pane: the binary gets none (#1810)" \
+   "|" "$(cat "$BJD/env" 2>/dev/null)"
 # The binary under test, run by the script in the pane; its stdout is kept in $BJD/out.
 printf '#!/bin/sh\n%s "$@" > %s; r=$?\ncat %s; exit $r\n' "$(tq "$COCKPIT_TUI_BIN")" \
     "$(tq "$BJD/out")" "$(tq "$BJD/out")" > "$BJD/ct"
