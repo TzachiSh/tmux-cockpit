@@ -703,12 +703,19 @@ fn flags_to_save(argv: Option<&[String]>) -> Result<PassAgain<'_>, String> {
 /// JSON, gets no flag word.
 ///
 /// A note names each dropped flag that has one, once, and each inline JSON value of
-/// `--mcp-config`. Its files are kept.
+/// `--mcp-config` before its first file. The files are kept.
 ///
 /// `Err` is the first reason why none of the flags can be passed, and no word after it is read: a
-/// flag that is not listed ([`unlisted`]), or a value that is missing, starts with `-` or is
-/// refused ([`refused_value`]). So the value of a flag that is not listed is never read as a listed
-/// one.
+/// flag that is not listed ([`unlisted`]), a value that is missing, starts with `-` or is refused
+/// ([`refused_value`]), or inline JSON of `--mcp-config` after one of its files, in the same use
+/// or a later one. So the value of a flag that is not listed is never read as a listed one.
+///
+/// Claude Code 2.1.334 merges the configs of `--mcp-config` in order, and for a server name that
+/// two of them have, the later one wins. So inline JSON after a file can replace a server of the
+/// file, and a restore with the file alone would run the file's. The board reads neither the JSON
+/// nor the file, so it fails the pane. JSON before every file is left out with its note, as a
+/// file after it wins in the live session too. This was read in Claude Code's code, not tested
+/// (#1988).
 fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
     let mut pass = PassAgain::default();
     let mut it = flags.iter().map(String::as_str).peekable();
@@ -752,6 +759,9 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
         let mut kept = Vec::new();
         for (i, v) in values.into_iter().enumerate() {
             if flag == "--mcp-config" && inline_json(v) {
+                if pass.paths.iter().any(|p| p.flag == flag) {
+                    return Err(format!("{flag}: inline JSON after a file"));
+                }
                 pass.left_out.push(format!("{flag}: inline JSON"));
                 continue;
             }
