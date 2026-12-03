@@ -1753,6 +1753,64 @@ fn claude_argv_of(first: &str, comm: &str, again: &str) -> Option<Vec<String>> {
     (whole && !titled && agentid::claude_cmd(comm.trim_end_matches('\n'))).then_some(argv)
 }
 
+/// #1750: how the Claude Code nearest above this process was started. A claude -p that a pane's
+/// claude runs from its Bash tool inherits the pane's TMUX_PANE, so its hooks name that pane too,
+/// and its session is not the pane's.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Launch {
+    /// No Claude Code above: a hook run by hand or by a test.
+    NoClaude,
+    /// One that no Claude Code started, as the pane's own, started in its shell.
+    Top,
+    /// One that another Claude Code started from a tool.
+    Nested,
+    /// One whose environment cannot be read, and why.
+    Unread(String),
+}
+
+/// What Claude Code sets in what its Bash, PowerShell and Monitor tools, its hooks and its status
+/// line start, and an IDE's terminal does not: "it reliably distinguishes a nested session from a
+/// top-level claude" (<https://code.claude.com/docs/en/env-vars>, "Variables", Claude Code 2.1.172
+/// or later). A hook's own environment always holds it, so [`launch`] reads the claude's.
+const CHILD_SESSION: &str = "CLAUDE_CODE_CHILD_SESSION=1";
+
+/// [`Launch`] of the claude nearest above this process: its parents in /proc, the first whose
+/// comm is Claude Code's ([`agentid::claude_cmd`]), and that claude's own environment.
+pub(crate) fn launch() -> Launch {
+    launch_by(&std::process::id().to_string(), |pid, name| proc_file(pid, name, CMDLINE_MAX))
+}
+
+/// [`launch`] over the /proc files `read` gives, by pid and name. The walk ends with no claude at
+/// pid 1 or at a parent it cannot read, and is bounded, since a parent chain read across a reused
+/// pid could loop. An environment as long as the cap may be cut, so it counts as unread.
+fn launch_by(me: &str, read: impl Fn(&str, &str) -> Option<String>) -> Launch {
+    let mut pid = me.to_string();
+    for _ in 0..64 {
+        let parent = read(&pid, "stat").and_then(|s| {
+            agents::stat_field(&s, 1)
+                .filter(|p| agents::all_digits(p) && *p != "0" && *p != "1")
+                .map(String::from)
+        });
+        let Some(parent) = parent else {
+            return Launch::NoClaude;
+        };
+        if read(&parent, "comm").is_some_and(|c| agentid::claude_cmd(c.trim_end_matches('\n'))) {
+            return match read(&parent, "environ") {
+                Some(e) if (e.len() as u64) < CMDLINE_MAX => {
+                    if e.split('\0').any(|v| v == CHILD_SESSION) {
+                        Launch::Nested
+                    } else {
+                        Launch::Top
+                    }
+                }
+                _ => Launch::Unread(format!("cannot read the environment of claude {parent}")),
+            };
+        }
+        pid = parent;
+    }
+    Launch::NoClaude
+}
+
 /// One pane as the branch popup's goto reads it (#303, #470).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneDir {
@@ -2165,6 +2223,83 @@ pub mod branches;
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    /// A process table for [`launch_by`]: pid, parent, comm and environment, None where it cannot
+    /// be read.
+    type ProcRow = (&'static str, &'static str, &'static str, Option<&'static str>);
+
+    fn proc_table(rows: &'static [ProcRow]) -> impl Fn(&str, &str) -> Option<String> {
+        move |pid: &str, name: &str| {
+            let &(_, parent, comm, env) = rows.iter().find(|r| r.0 == pid)?;
+            match name {
+                "stat" => Some(format!("{pid} ({comm}) S {parent} {pid} {pid} 0 {pid}")),
+                "comm" => Some(format!("{comm}\n")),
+                "environ" => env.map(String::from),
+                _ => None,
+            }
+        }
+    }
+
+    /// What Claude Code gives every hook it runs, the nested one's and the top one's alike.
+    const HOOK_ENV: Option<&str> = Some("CLAUDECODE=1\0CLAUDE_CODE_CHILD_SESSION=1\0TMUX_PANE=%1\0");
+
+    /// #1750: the claude nearest above the hook decides, by CLAUDE_CODE_CHILD_SESSION in its own
+    /// environment, never the hook's. No claude above is no answer, and one whose environment
+    /// cannot be read is said.
+    #[test]
+    fn the_claude_above_a_hook_is_nested_when_its_own_environment_has_child_session() {
+        // 9 the hook, 8 agent-state, 7 the claude that ran it, 6 a shell, 5 a claude above that
+        static TOP: [ProcRow; 4] = [
+            ("9", "8", "cockpit-tui", HOOK_ENV),
+            ("8", "7", "agent-state", HOOK_ENV),
+            ("7", "6", "claude", Some("HOME=/h\0TMUX_PANE=%1\0")),
+            ("6", "1", "bash", Some("")),
+        ];
+        static NESTED: [ProcRow; 5] = [
+            ("9", "8", "cockpit-tui", HOOK_ENV),
+            ("8", "7", "agent-state", HOOK_ENV),
+            ("7", "6", "2.1.318", Some("TMUX_PANE=%1\0CLAUDE_CODE_CHILD_SESSION=1\0")),
+            ("6", "5", "bash", Some("CLAUDE_CODE_CHILD_SESSION=1\0")),
+            ("5", "1", "claude", Some("TMUX_PANE=%1\0")),
+        ];
+        static OTHER_VALUE: [ProcRow; 2] = [
+            ("9", "8", "cockpit-tui", HOOK_ENV),
+            (
+                "8",
+                "1",
+                "claude",
+                Some("CLAUDE_CODE_CHILD_SESSION=0\0XCLAUDE_CODE_CHILD_SESSION=1\0"),
+            ),
+        ];
+        static NONE: [ProcRow; 3] = [
+            ("9", "8", "cockpit-tui", HOOK_ENV),
+            ("8", "2", "agent-state", HOOK_ENV),
+            ("2", "1", "bash", Some("CLAUDE_CODE_CHILD_SESSION=1\0")),
+        ];
+        static UNREAD: [ProcRow; 2] = [("9", "8", "cockpit-tui", HOOK_ENV), ("8", "1", "claude", None)];
+        static LOOP: [ProcRow; 2] = [("9", "8", "cockpit-tui", HOOK_ENV), ("8", "8", "bash", Some(""))];
+        assert_eq!(launch_by("9", proc_table(&TOP)), Launch::Top, "the pane's own claude");
+        assert_eq!(launch_by("9", proc_table(&NESTED)), Launch::Nested, "a claude -p from a tool");
+        assert_eq!(launch_by("9", proc_table(&OTHER_VALUE)), Launch::Top, "only =1, a whole entry");
+        assert_eq!(launch_by("9", proc_table(&NONE)), Launch::NoClaude, "no claude up to pid 1");
+        assert_eq!(launch_by("9", proc_table(&LOOP)), Launch::NoClaude, "a looping chain ends");
+        assert_eq!(
+            launch_by("9", proc_table(&UNREAD)),
+            Launch::Unread("cannot read the environment of claude 8".into())
+        );
+        let cut = "x".repeat(CMDLINE_MAX as usize);
+        let read = |pid: &str, name: &str| match (pid, name) {
+            ("9", "stat") => Some("9 (cockpit-tui) S 8".to_string()),
+            ("8", "comm") => Some("claude\n".to_string()),
+            ("8", "environ") => Some(cut.clone()),
+            _ => None,
+        };
+        assert_eq!(
+            launch_by("9", read),
+            Launch::Unread("cannot read the environment of claude 8".into()),
+            "an environment the cap may have cut"
+        );
+    }
 
     /// #1602: a warning line is a whole number from 0 to 100, and unset is its default. Anything
     /// else is refused.

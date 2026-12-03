@@ -767,6 +767,23 @@ is never stored: free text in an option is the #289 hazard. `Stop` still refresh
 options for itself and saves only when that read is whole (#707). An id with a control byte
 inside is refused there as on `session` (#1624).
 
+A `claude -p` that a pane's claude runs, from its Bash tool or a `!` line, inherits the pane's
+`TMUX_PANE`, and its hooks run as an interactive session's do: `claude -p` loads them "as an
+interactive session would" ([headless](https://code.claude.com/docs/en/headless), "Start faster
+with bare mode"), and "A hook process inherits the parent environment"
+([hooks](https://code.claude.com/docs/en/hooks), "Common input fields"). Its `SessionStart` and
+its `Stop` would put its id on the pane, so `hook session` and `hook session-id` save nothing
+for it (#1750). They tell it by `CLAUDE_CODE_CHILD_SESSION`, which Claude Code sets to `1` in
+what its Bash, PowerShell and Monitor tools, its hooks and its status line start, and which
+"reliably distinguishes a nested session from a top-level `claude`"
+([env-vars](https://code.claude.com/docs/en/env-vars), "Variables"). A hook always has it, so the
+hook reads it in the environment of the nearest process above it that the board takes for Claude
+Code (`agentid::claude_cmd`). With no such process, a hook run by hand, it saves as before. One
+whose environment cannot be read saves nothing, and the hook exits 1 with the reason on stderr.
+Two limits: the variable needs Claude Code 2.1.172 or later, and a tmux server started from
+inside a Claude Code tool passes it to every pane, so each pane's `claude` reads as nested and
+saves no id. Start tmux from a terminal.
+
 The ids come from the payload's first 4 KB, read across lines up to the newline after
 `session_id`, `transcript_path` and `cwd`: `UserPromptSubmit` carries the whole prompt.
 `review-gate` reads the `Stop` payload's whole line with `head`, for the `background_tasks`

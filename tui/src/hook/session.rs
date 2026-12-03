@@ -3,7 +3,7 @@
 //! the payload of SessionStart, UserPromptSubmit and CwdChanged. `session-id` takes the id
 //! alone, from review-gate's Stop. Every value is untrusted: each is checked, then set with
 //! `set-option -p`, which expands no format, in a call of its own. The pane comes in TMUX_PANE,
-//! which each thin entry sets ([`super::env`]).
+//! which each thin entry sets ([`super::env`]). A nested claude's hooks write nothing (#1750).
 use std::path::Path;
 
 /// The payload bytes the edge reads for `session` and `session-id` ([`super::input::read`]'s
@@ -176,19 +176,30 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool) -> Vec<Vec<String>>
 }
 
 /// A verb at the edge: the read, then the writes. No pane, a failed or cut read, writes nothing:
-/// the next hook does. A write that fails is dropped, as a hook's write always was.
-pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool) {
-    let Some(pane) = pane else { return };
+/// the next hook does. A write that fails is dropped, as a hook's write always was. A hook of a
+/// claude that another Claude Code started writes nothing either: a claude -p that the pane's
+/// claude runs from its Bash tool inherits the pane's TMUX_PANE, and its session is not the
+/// pane's (#1750, [`crate::data::launch`]). One whose claude's environment cannot be read writes
+/// nothing and says why.
+pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool) -> Result<(), String> {
+    use crate::data::Launch;
+    let Some(pane) = pane else { return Ok(()) };
+    match crate::data::launch() {
+        Launch::Nested => return Ok(()),
+        Launch::Unread(why) => return Err(why),
+        Launch::NoClaude | Launch::Top => {}
+    }
     let s = seen(payload, config, full);
     let Some(h) = crate::data::tmux(&["display-message", "-p", "-t", pane, READ])
         .as_deref()
         .and_then(had)
     else {
-        return;
+        return Ok(());
     };
     for c in calls(pane, &s, &h, full) {
         crate::data::tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
     }
+    Ok(())
 }
 
 #[cfg(test)]
