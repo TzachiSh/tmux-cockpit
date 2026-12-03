@@ -417,7 +417,8 @@ own() {
   export TM_SID=${TM_SID:-}
 }
 
-# prefix+s runs this, and with --layouts the menu's Layouts… row (the cockpit table's l), as
+# prefix+s runs this, and with --layouts the menu's Layouts… row (the cockpit table's
+# COCKPIT_SAVES_LETTER), as
 # display-popup takes a size, not a format. The client
 # and its session come from the binding: the popup itself knows neither. Nor the
 # pane: on tmux master the popup is the session's active pane (#494).

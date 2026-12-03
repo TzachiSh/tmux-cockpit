@@ -364,9 +364,10 @@ tmux bind-key b "${SRC_SET[@]}" set-option -pF @cockpit_branch_client '#{client_
 Q_TM=$(shq "$DIR/scripts/tm")
 Q_TM_POPUP="$(fesc "$Q_TM") --popup '#{client_name}' '#{session_id}' '#{client_width}' '#{client_height}' '#{pane_id}'"
 [ -z "$sk" ] || ckey sessions "$sk" run-shell -b "$Q_TM_POPUP" || sk=""
-# The saves picker is the menu's l row (#1691 task 5), in a popup tm opens as it does the
-# sessions'. The row replays l in the cockpit table, as the t and o rows do.
-tmux bind-key -T cockpit l run-shell -b "$Q_TM_POPUP --layouts"
+# The saves picker is the menu's COCKPIT_SAVES_LETTER row (#1691 task 5), in a popup tm opens as
+# it does the sessions'. The row replays the letter in the cockpit table, as the t and o rows do,
+# and cockpit_saves_key names it: fmt.sh writes it once (#1826).
+tmux bind-key -T cockpit "$COCKPIT_SAVES_LETTER" run-shell -b "$Q_TM_POPUP --layouts"
 
 # run-shell sets no $TMUX_PANE, so the pane goes in as an argument (#45).
 [ -z "$jk" ] || ckey jump "$jk" run-shell "$(fesc "$(shq "$DIR/scripts/tmux-jump")") '#{pane_id}' '#{client_name}'" \
@@ -568,7 +569,8 @@ rows+=('')
 row 'Full screen (hide the bar)'  e "$fsk"
 row 'Pane info'                   i "$ik"
 rows+=('Rename session' '$' "command-prompt -p '(rename-session)' -I '##S' \"set -g @cockpit_rename_to \\\"%%%\\\" ; run-shell \\\"$Q_REN session '#{session_id}'\\\"\"")
-rows+=('Layouts…' l 'switch-client -T cockpit ; send-keys -K l')
+rows+=('Layouts…' "$COCKPIT_SAVES_LETTER" \
+       "switch-client -T cockpit ; send-keys -K $COCKPIT_SAVES_LETTER")
 rows+=('Accounts…' y 'switch-client -T cockpit ; send-keys -K y')
 rows+=('Detach' d detach-client)
 row 'Reload config'               R "$rlk"
@@ -581,7 +583,8 @@ fi
 # The save to restore (#1691 task 4). tm offers it only on a server it starts
 # itself, and tm <name>, a plain tmux or an attach to a server started detached never reach that
 # offer. So with the binary sound and no client on a session yet, the hint names the save
-# `layout pinned` answers, and the menu key whose l row is the saves picker (#1691 task 5). It
+# `layout pinned` answers, and the menu key whose COCKPIT_SAVES_LETTER row is the saves picker
+# (#1691 task 5). It
 # comes after the menu is bound: the key is the one this load bound, read from its binding, and
 # none bound drops it. Its one-shot shows it only while @cockpit_restore_decided is unset: tm
 # sets that once it has restored or its offer was declined, and the client it attaches is not

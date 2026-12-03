@@ -128,13 +128,18 @@ cockpit_noted_key() {         # <name> <record option> -> the key
   printf '%s' "$first"
 }
 
-# The way to the saves picker, as a line's last clause (#1691 task 5): the menu's l row, behind
-# the prefix key noted as the menu. No menu key bound (off, or one tmux refused) drops the
-# clause, as the review notice drops its jump (#1102).
+# The cockpit table's key for the saves picker (#1691 task 5), the menu's Layouts… row: cockpit.tmux
+# binds it and the row replays it, and cockpit_saves_key names it. The one place it is written
+# (#1826).
+COCKPIT_SAVES_LETTER=l
+
+# The way to the saves picker, as a line's last clause (#1691 task 5): the menu's
+# COCKPIT_SAVES_LETTER row, behind the prefix key noted as the menu. No menu key bound (off, or
+# one tmux refused) drops the clause, as the review notice drops its jump (#1102).
 cockpit_saves_key() {
   local k
   k=$(cockpit_noted_key menu @cockpit_menu_bound)
-  [ -z "$k" ] || printf ' · prefix %s l' "$k"
+  [ -z "$k" ] || printf ' · prefix %s %s' "$k" "$COCKPIT_SAVES_LETTER"
 }
 
 # Cockpit's own popups (#1248). tmux next-3.9 makes display-popup a modal floating pane, so a
