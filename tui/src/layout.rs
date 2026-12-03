@@ -1856,16 +1856,16 @@ mod tests {
         let empty = "--fallback-model=a,b|--tools||--allowedTools|Bash|Read";
         row(empty, "--fallback-model=a,b|--tools||--allowedTools|Bash|--allowedTools|Read", &[]);
         const M: &str = "--mcp-config: inline JSON";
-        row("--mcp-config|{}|/m.json| \t{\"x\":1}", "--mcp-config|/m.json", &[M, M]);
+        row("--mcp-config|{}|/m.json", "--mcp-config|/m.json", &[M]);
         row("--mcp-config={}|--add-dir|/a", "--add-dir|/a", &[M]);
         row("--mcp-config={}|--mcp-config={}", "", &[M, M]);
         row("--mcp-config|{}|{}|--add-dir|/a|--mcp-config|{}", "--add-dir|/a", &[M, M, M]);
         // inline JSON gets no flag word, and each file after it gets its own (#1980)
         row("--mcp-config|{}|/m.json|/n.json", "--mcp-config|/m.json|--mcp-config|/n.json", &[M]);
-        // a use with inline JSON beside one with a file keeps the file, as Claude Code adds up the
-        // uses of --mcp-config (#1988)
+        // inline JSON before every file, in one use or several, is left out and the files are
+        // kept: Claude Code adds up the uses, and a file after the JSON wins for a server name
+        // that both have (#1988)
         row("--mcp-config|{}|--mcp-config|/m.json", "--mcp-config|/m.json", &[M]);
-        row("--mcp-config=/m.json|--mcp-config={}", "--mcp-config=/m.json", &[M]);
         row(
             "--mcp-config={}|--mcp-config={}|--mcp-config|{}|/m.json",
             "--mcp-config|/m.json",
@@ -1951,6 +1951,17 @@ mod tests {
             for given in [format!("{flag}|"), format!("{flag}=")] {
                 row(&given, &format!("{flag} has an empty value"));
             }
+        }
+        // inline JSON after a file, in one use or a later one, can replace a server of the file,
+        // as Claude Code's later config wins for a server name that both have (#1988)
+        for given in [
+            "--mcp-config|/m.json|{}",
+            "--mcp-config|{}|/m.json| \t{\"x\":1}",
+            "--mcp-config|/m.json|--mcp-config|{}",
+            "--mcp-config=/m.json|--mcp-config={}",
+            "--mcp-config|{}|--mcp-config|/m.json|--add-dir|/a|--mcp-config|{}",
+        ] {
+            row(given, "--mcp-config: inline JSON after a file");
         }
     }
 
