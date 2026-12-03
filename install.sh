@@ -460,6 +460,19 @@ set*\ @catppuccin_window_current_text\ *)
     else row ok resurrect 'not loaded'
     fi
 
+    # Why the agent view cannot poll (#1738): agent-poll and the hooks keep it in
+    # @cockpit_poll_err. Only the poller's failed reads are said, once, in a message, so after that
+    # a broken poller looks like a quiet one. While it is set the row warns with it: the board and
+    # the hooks still work. One fix line for every message, the docs that say what each means and
+    # what clears it, as a fix per message here would be a second copy of its writer's. -q as
+    # popup-border's: only a failed connection fails.
+    pfix='docs/states-and-hooks.md, "Agent view and background jobs", says what it means'
+    pfix="$pfix and what clears it"
+    if ! perr=$(tmux show -gqv @cockpit_poll_err 2>/dev/null); then row skip poller 'no tmux server'
+    elif [ -n "$perr" ]; then row warn poller "$perr" "$pfix"
+    else row ok poller 'no error'
+    fi
+
     # The last layout save (#1691 task 6): `cockpit-tui layout last`'s line for the record each
     # save leaves on the server. A failed save warns. A skipped one is ok, with its line: an
     # automatic save skips during a restore and before the restore is decided. On a server whose

@@ -608,7 +608,30 @@ runs only when it can matter:
 A box with no background job, or with `claude` panes whose titles do not change,
 pays the two reads and nothing else. A read nobody waits on that cannot run, with no
 `claude` or `jq` on the server's PATH, says nothing; one a marked pane waits on is
-said once in `@cockpit_poll_err`.
+said once in `@cockpit_poll_err`. `install.sh --check` warns with it on its `poller` row while
+it is set, and points here (#1738).
+
+**What `@cockpit_poll_err` holds.** One message at a time, from these writers:
+
+- `no jq on PATH`, `no claude on PATH`: a read a pane waits on (the list above) found no `jq` or
+  no `claude` on the tmux server's PATH. The poller also says it once in a message.
+- `claude agents failed`: `claude agents --json --all` failed or ran past 5 s, on a read a pane
+  waits on. The poller also says it once in a message.
+- `claude agents gave unreadable json`: its output was not a list the poller could read. The
+  poller also says it once in a message.
+- `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
+  poller (above). A poller refused at its start writes it, and so does a hook that would start one.
+- `a config dir with a control character is not used: ...`: a hook saw such a dir and left its
+  pane on the default dir (above).
+- `with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR ...`: the scrub
+  hid the dirs from a hook (above).
+
+**What clears it.** A poller unsets the option after a good read of `claude agents` only while it
+remembers a message: one it said itself, or the one it found set when it started. So a message
+written while a poller runs that remembers none stays, a hook's or a refused poller's. It goes when
+a poller started later reads well, when the server ends, or by hand with
+`tmux set -gu @cockpit_poll_err`. The scrub message also goes when a later hook in any pane sees
+the scrub off or a dir (above).
 
 Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at the next one.
 
