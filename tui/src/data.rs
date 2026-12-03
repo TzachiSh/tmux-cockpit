@@ -348,7 +348,8 @@ pub struct Pane {
     /// `#{window_id}`, `@N`, as tmux gave it; the board checks it before use
     pub win: String,
     /// `@cockpit_subs` (#313): background subagents in flight at the agent's last Stop, the
-    /// count of `type: "subagent"` in its `background_tasks`; 0 when unset or not a number
+    /// count of `type: "subagent"` in its `background_tasks`; 0 when unset, and 0 when set and
+    /// not a count, which [`subagents::hook_count`] keeps for the footer and the switch (#2029)
     pub subs_n: u32,
     /// every subagent in the session's `subagents/` dir, oldest first (data::subagents)
     pub subs: Vec<subagents::Sub>,
@@ -1526,12 +1527,13 @@ fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Ca
     }
 }
 
-/// #1984: `p`'s subagents off its FIELDS row `f`: the hook's count, `@cockpit_subs` (14), and
-/// the files of its session's `subagents/` dir, which [`subagents::dir_of`] finds under `roots`
-/// ([`transcript::roots`]) by `@cockpit_transcript` (15), the session and the cwd, read now. The
-/// fetch and [`agent_at`], `accounts switch`'s read, fill them so, for [`Pane::subs_running`].
+/// #1984: `p`'s subagents off its FIELDS row `f`: the hook's count, `@cockpit_subs` (14), read by
+/// [`subagents::hook_count`] (#2029), and the files of its session's `subagents/` dir, which
+/// [`subagents::dir_of`] finds under `roots` ([`transcript::roots`]) by `@cockpit_transcript` (15),
+/// the session and the cwd, read now. The fetch and [`agent_at`], `accounts switch`'s read, fill
+/// them so, for [`Pane::subs_running`].
 fn fill_subs(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) {
-    p.subs_n = f[14].parse().unwrap_or(0);
+    p.subs_n = subagents::hook_count(&p.id, f[14]);
     if let Some(d) = subagents::dir_of(roots, f[15], &p.sess, &p.path) {
         p.subs = subagents::read(&d, sessions::now());
     }

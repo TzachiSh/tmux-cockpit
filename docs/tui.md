@@ -1500,6 +1500,15 @@ reach or read. It reads the file once it can:
  ✕ hooks: cannot read /st/tmux-cockpit/subs/<sid>.log: Permission denied (os error 13) · esc dismiss
 ```
 
+A pane's `@cockpit_subs` that is set and is not a count, such as `x`, ` 2`, `2.0`, `-1` or a
+number past 4294967295, goes on the footer the same way, with the pane and the value, cleaned as
+the board cleans text it draws and quoted (#2029). The pane's count is 0, so its row draws as one
+whose hook counts none:
+
+```
+ ✕ hooks: cannot read @cockpit_subs of %3: "x" is not a count · esc dismiss
+```
+
 The selection is also kept in
 `$XDG_STATE_HOME/tmux-cockpit/board.state` (`~/.local/state` if not absolute), so the next
 plain `prefix w` opens on the same pane while it exists. Without one, or when
@@ -3107,10 +3116,12 @@ note.
   subagents still run (`<pane> has background subagents still running, which a restart would
   end: switch it once they are done`, #1984), and one whose subagent files it cannot all read: a
   hook log or `.live` that is there and cannot be read, the `subagents/` folder it cannot list,
-  or a meta file it cannot look up, open or read. That reason comes before the state ones, and
-  it names the first such file, as the board's footer does (`<pane> was not restarted,
-  as the switch cannot tell whether its background subagents still run: cannot read <path>:
-  <error>`). It refuses a pane the board names no account for,
+  or a meta file it cannot look up, open or read. It refuses one whose `@cockpit_subs` is set and
+  is not a count too, even when its files alone would decide (#2029). That reason comes before
+  the state ones, and it names the first such file or the value, as the board's footer does
+  (`<pane> was not restarted, as the switch cannot tell whether its background subagents still
+  run: <reason>`, the reason `cannot read <path>: <error>` or `cannot read @cockpit_subs of
+  <pane>: "<value>" is not a count`). It refuses a pane the board names no account for,
   or `?`. It refuses a read of `@cockpit_pool` that tmux does not answer (`tmux gave no
   @cockpit_pool: <why>`), an unset or blank pool, a pool name that is no account or comes twice,
   and a pool that leaves the pane's account out. It refuses when no other account is open, naming

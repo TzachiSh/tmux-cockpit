@@ -413,7 +413,9 @@ The reader (`data::subagents`) reads the log once per session, from its last 64 
 is no set: `<sid>` is the name of the `subagents/` dir's parent. A log or `.live` it cannot
 read is no hook data too, and the board's footer names the first one (#1954). So does a
 `subagents/` folder it cannot list and a meta file it cannot look up, open or read, and
-`accounts switch` refuses a pane with any of them (#1984).
+`accounts switch` refuses a pane with any of them (#1984). A `@cockpit_subs` that is set and is
+not a count, such as `x` or `-1`, counts 0 and is named the same way, with the pane and the value,
+and `accounts switch` refuses that pane even when its files alone would decide (#2029).
 Per agent the newest event decides, as the `state` row says, and `stoppedByUser` still wins.
 A `stop` or `idle` counts only after a `start` of the same agent (Claude Code's internal agents
 send a stop with no start), so an agent whose `start` fell out of the tail has no record and
