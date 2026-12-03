@@ -1804,24 +1804,37 @@ mod tests {
             assert_eq!(again.args, args, "{flags:?}");
             assert!(again.left_out.is_empty(), "{flags:?}");
         };
-        // the docs' list: a many-value flag takes each word up to the next flag, and a one-value
-        // flag exactly one
+        // the docs' list: a many-value flag takes each word up to the next flag, and is written
+        // again before each value after the first, as typed (#1980), and a one-value flag takes
+        // exactly one
         for flag in ["--mcp-config", "--add-dir"] {
-            row(&format!("{flag}|/a|/b|-c|/c"), &format!("{flag}|/a|/b"), &[]);
+            row(&format!("{flag}|/a|/b|-c|/c"), &format!("{flag}|/a|{flag}|/b"), &[]);
         }
         for flag in TOOL_FLAGS {
-            row(&format!("{flag}|Edit|Read|-c|Bash"), &format!("{flag}|Edit|Read"), &[]);
+            row(&format!("{flag}|Edit|Read|-c|Bash"), &format!("{flag}|Edit|{flag}|Read"), &[]);
         }
         for flag in ["--plugin-dir", "--settings", "--fallback-model"] {
             row(&format!("{flag}|/a|/b"), &format!("{flag}|/a"), &[]);
         }
         // --tools as Claude Code reads it (#1973): each word up to the next flag, one that reads as
-        // a name too, while a --tools=value takes no other word and a -- ends the flags
-        row("--tools|Edit|Bash", "--tools|Edit|Bash", &[]);
-        row("--tools|Edit,Read|Bash|-c", "--tools|Edit,Read|Bash", &[]);
-        row("--tools|Edit,Bash|Read|--add-dir|/a", "--tools|Edit,Bash|Read|--add-dir|/a", &[]);
-        row("--tools|Edit|Continue", "--tools|Edit|Continue", &[]);
-        row("--tools||Continue", "--tools||Continue", &[]);
+        // a name too, while a --tools=value takes no other word and a -- ends the flags. The save
+        // writes --tools again before each value after the first, after a prompt typed first too,
+        // and keeps one value as it is (#1980)
+        row("--tools|Edit|Bash", "--tools|Edit|--tools|Bash", &[]);
+        row("--tools|Edit,Read|Bash|-c", "--tools|Edit,Read|--tools|Bash", &[]);
+        row(
+            "--tools|Edit,Bash|Read|--add-dir|/a",
+            "--tools|Edit,Bash|--tools|Read|--add-dir|/a",
+            &[],
+        );
+        row("--tools|Edit|Continue", "--tools|Edit|--tools|Continue", &[]);
+        row("--tools||Continue", "--tools||--tools|Continue", &[]);
+        row(
+            "do it|--tools|Edit|Foo-bar|Baz-qux",
+            "--tools|Edit|--tools|Foo-bar|--tools|Baz-qux",
+            &[],
+        );
+        row("--tools|Edit,Bash", "--tools|Edit,Bash", &[]);
         row("--tools=Edit,Bash", "--tools=Edit,Bash", &[]);
         row("--tools=Edit|Bash", "--tools=Edit", &[]);
         row("--tools|Edit|--|Bash", "--tools|Edit", &[]);
@@ -1834,12 +1847,14 @@ mod tests {
         let twice = "--add-dir|/b|--add-dir|/a|--settings|/2|--settings|/1|--mcp-config|/m|--mcp-config=/n";
         row(twice, twice, &[]);
         let empty = "--fallback-model=a,b|--tools||--allowedTools|Bash|Read";
-        row(empty, empty, &[]);
+        row(empty, "--fallback-model=a,b|--tools||--allowedTools|Bash|--allowedTools|Read", &[]);
         const M: &str = "--mcp-config: inline JSON";
         row("--mcp-config|{}|/m.json| \t{\"x\":1}", "--mcp-config|/m.json", &[M, M]);
         row("--mcp-config={}|--add-dir|/a", "--add-dir|/a", &[M]);
         row("--mcp-config={}|--mcp-config={}", "", &[M, M]);
         row("--mcp-config|{}|{}|--add-dir|/a|--mcp-config|{}", "--add-dir|/a", &[M, M, M]);
+        // inline JSON gets no flag word, and each file after it gets its own (#1980)
+        row("--mcp-config|{}|/m.json|/n.json", "--mcp-config|/m.json|--mcp-config|/n.json", &[M]);
         const B: &str = "bypassPermissions";
         row("--dangerously-skip-permissions", "", &[B]);
         row("--permission-mode|bypassPermissions", "", &[B]);
@@ -1887,7 +1902,7 @@ mod tests {
         }
         // JSON is the first value, so the next one is a later one
         row("--mcp-config|{}|m.json", "a later value of --mcp-config: not an absolute path");
-        // a dash alone after a value is one more value, as Claude Code may read it, so a deny rule
+        // a dash alone after a value is one more value, as Claude Code reads it, so a deny rule
         // after it is never lost (#1797)
         for (flag, first) in [("--add-dir", "/a"), ("--mcp-config", "/m.json")] {
             let why = format!("a later value of {flag}: not an absolute path");
@@ -2197,7 +2212,7 @@ mod tests {
 
     /// #1691: a later value of `--add-dir` or `--mcp-config` is kept only when it is there as the
     /// save is made, a folder for the one and a file for the other. A first value is not looked
-    /// up: a restore does that.
+    /// up: a restore does that. A kept later value has the flag again before it (#1980).
     #[test]
     fn a_later_path_is_kept_only_when_it_is_there() {
         let t = Tmp::new("later");
@@ -2209,9 +2224,12 @@ mod tests {
         };
         let no_folder: Result<String, String> = Err("a later value of --add-dir: no folder there".into());
         let no_file: Result<String, String> = Err("a later value of --mcp-config: no file there".into());
-        assert_eq!(read("--add-dir", "/gone", &dir), Ok(format!("--add-dir|/gone|{dir}")));
+        assert_eq!(read("--add-dir", "/gone", &dir), Ok(format!("--add-dir|/gone|--add-dir|{dir}")));
         assert_eq!(read("--add-dir", "/gone", &file), no_folder);
-        assert_eq!(read("--mcp-config", "/gone", &file), Ok(format!("--mcp-config|/gone|{file}")));
+        assert_eq!(
+            read("--mcp-config", "/gone", &file),
+            Ok(format!("--mcp-config|/gone|--mcp-config|{file}"))
+        );
         assert_eq!(read("--mcp-config", "/gone", &dir), no_file);
         assert_eq!(read("--mcp-config", "{}", &file), Ok(format!("--mcp-config|{file}")));
         assert_eq!(read("--mcp-config", "{}", &dir), no_file);
