@@ -122,10 +122,11 @@ Restore 1795951160000-manual.json (2h ago: 2 sessions, 5 windows, 9 panes (3 cla
 
 `↵` or `y` restores it as `tm -r` does; any other answer goes on to the name prompt. Without
 `cockpit-tui`, a terminal or a save, there is no offer. A refused `layout pinned` shows the
-binary's line and offers nothing. A `cockpit-tui` older than `TUI_MIN` gets no offer and no
-line (#1899). The offer is a passive path, as the first-start line below is, and the owner ruled
-on #1785 that an old `cockpit-tui` shows no line there: the plugin's load shows its stale hint
-to the first client, and `tm -r` refuses with the stale line.
+binary's line and offers nothing, and so does an answer that is not a save line (below). A
+`cockpit-tui` older than `TUI_MIN` gets no offer and no line (#1899). The offer is a passive
+path, as the first-start line below is, and the owner ruled on #1785 that an old `cockpit-tui`
+shows no line there: the plugin's load shows its stale hint to the first client, and `tm -r`
+refuses with the stale line.
 
 **On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain
 `tmux` and an attach to a server started detached never reach the offer. So when the plugin
@@ -156,8 +157,12 @@ on a session then, and otherwise it is the next server's start. The automatic sa
 the decision: until it is made, each one writes no save and records `skipped: the restore is
 not decided yet` ([Layout saves](tui.md#layout-saves-1691) in tui.md).
 
-A refused `layout pinned` shows the binary's line in its place, such as `the save to restore,
-<name>, cannot be read: <why>` for one 0.8.0 wrote in schema 1, which `tm -r` would refuse too.
+A refused `layout pinned` shows the binary's line in its place, such as `tmux-cockpit:
+cockpit-tui: layout: the save to restore, <name>, cannot be read: <why>` for a save 0.8.0 wrote
+in schema 1, which `tm -r` would refuse too. An answer with exit 0 that is not a save line, one
+line of `layout list`'s four tab-separated fields with none empty, is refused the same way, by
+`tmux-cockpit: cockpit-tui layout pinned's answer is not a save line: <answer>`, its control
+characters shown as spaces (#1827). `tm` prints the same words after `cockpit:`.
 
 Creating `foo` from the sessions picker starts it in `~/foo` when that holds a
 `.git` (a repo or a linked worktree). The name as typed is looked up, so

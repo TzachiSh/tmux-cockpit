@@ -590,16 +590,20 @@ fi
 # TUI_MIN has the verb (#1898): an older one set the stale line above, and does not get here.
 # The line does not say the save is from before the start: on a server with no session
 # `layout pinned` counts the server's own saves too (#1891), and the newest may be one of them.
+# An answer that is not a save line is refused by pinned_fields' words, as a refused one is by
+# the binary's (#1827).
 lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
     lh_pin=$("$COCKPIT_TUI_BIN" layout pinned 2>&1)
     case $? in
-        0) if [ -n "$lh_pin" ]; then
-               IFS=$'\t' read -r lh_save _ _ lh_what <<<"$lh_pin"
-               lhint "tmux-cockpit: $lh_save holds the layout to restore: $lh_what$(cockpit_saves_key)"
+        0) if [ -z "$lh_pin" ]; then
+               lh_none=1
+           elif pinned_fields "$lh_pin"; then
+               lh_line="tmux-cockpit: $PIN_SAVE holds the layout to restore: $PIN_WHAT"
+               lhint "$lh_line$(cockpit_saves_key)"
                lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; set-option -g @cockpit_restore_decided 1"
            else
-               lh_none=1
+               lhint "tmux-cockpit: $REPLY"
            fi ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
     esac
