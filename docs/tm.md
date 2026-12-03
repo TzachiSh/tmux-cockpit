@@ -61,7 +61,7 @@ picker needs `cockpit-tui`: without one that runs, or with one older than `TUI_M
 `tm --save`, `tm --saves`, `tm -r --dry-run <save>` and `tm -r <save>` run `cockpit-tui layout
 save`, `list`, `plan` and `restore` (see [Layout saves](tui.md#layout-saves-1691) in tui.md). A
 save is a name from `tm --saves`, or `latest`. A `cockpit-tui` older than `TUI_MIN`
-(`scripts/lib/tui.sh`) runs none of them: `tm` checks the board once, before its first verb,
+(`scripts/lib/tui.sh`) runs none of them: `tm` checks the board before its first verb,
 and refuses with the line that names `make tui` and `scripts/tui-fetch` (#1899).
 
 **Bare `tm -r`** opens the saves picker, `cockpit-tui layouts` (see [The saves

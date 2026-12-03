@@ -86,7 +86,7 @@ Rows keep their line numbers — a clicked `src/app.ts:31` reads as
 
 A `cockpit-tui` older than the plugin does not know `alt-c`'s flag: the click says
 so, naming `make tui`, instead of failing quietly. It names `scripts/tui-fetch`
-too for a binary below `TUI_MIN`, the only one tui-fetch replaces (#1987).
+too for a binary below `TUI_MIN`, the only one an unpinned tui-fetch replaces (#1987).
 
 It reads the whole clicked **line**, not `#{mouse_word}`: tmux's
 `word-separators` include `/ . : -`, so the word under `src/foo-bar.ts:31` is
