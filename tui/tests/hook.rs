@@ -1575,6 +1575,19 @@ fn accounts_switch_names_a_file_it_cannot_read_before_a_running_turn() {
     switch_refused(&f, &env, &why);
 }
 
+/// #2029: a done claude with no subagent files whose `@cockpit_subs` (field 14) is set and is not a
+/// count is not restarted: the hook's count is unknown, not 0. The refusal names the pane and the
+/// value, in the reader's words.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_hook_count_is_not_a_count() {
+    let f = fixture("acct-switch-subs-x");
+    let (env, mut row) = switch_rig(&f);
+    row[14] = "x".into();
+    put_row(&f, &row);
+    let why = format!("{SUBS_UNREAD}: cannot read @cockpit_subs of %5: \"x\" is not a count");
+    switch_refused(&f, &env, &why);
+}
+
 /// #1725: what the switch cannot move is refused with why, and nothing restarts: a pane that is
 /// gone, one that runs no claude, one the board names no account for (`?`), no pool, a pool that
 /// leaves the pane's account out, no other account open, a reading that is no reading, and a folder
