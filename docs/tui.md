@@ -127,7 +127,9 @@ runs `scripts/tui-fetch --required` and exits 1 when no working binary is
 left; `install.sh --check` fails when it is missing or older than `TUI_MIN`
 (`scripts/lib/tui.sh`). `COCKPIT_TUI_BIN` points every script at another
 binary. Loading the plugin runs one offline `--version` and says when the
-binary is missing or too old.
+binary is missing or too old. The plugin's scripts name one fix for that,
+`TUI_FIX` in `scripts/lib/tui.sh`: run `make tui` or `scripts/tui-fetch` in
+the plugin's folder (#1739).
 
 `@cockpit_board_window on` parks the board in a window instead of the popup.
 
