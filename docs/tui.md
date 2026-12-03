@@ -4640,9 +4640,8 @@ on top.
     that word is never read as a flag. After a flag whose value is optional, the next word is
     left as an ordinary one. Every word that is no flag and no flag's value is dropped with no
     note, as it can be a prompt. Dropped values and words are never saved or shown.
-  - `left_out` also has `--mcp-config: inline JSON` for each inline JSON value of that flag.
-    The files beside it are kept. With only inline JSON, that is so for a repeated
-    `--mcp-config` too.
+  - `left_out` also has `--mcp-config: inline JSON` for each inline JSON value of that flag
+    before its first file. The files are kept. Inline JSON after a file fails the pane (below).
 - **Flags that fail their pane.** In these cases the save keeps none of the pane's flags and no
   notes: a restore could not be sure to pass each one as the session had it, or could give
   Claude Code more access. `args_fault` is the reason, and the restore fails the pane with it.
@@ -4655,10 +4654,13 @@ on top.
     as `- fix the login bug`, so the reason has none of its text.
   - `--settings: inline JSON`: it can hold limits, such as permission deny rules. The JSON is
     never saved or shown.
-  - `--mcp-config is used more than once, with inline JSON`, and a file is kept too. This one
-    is checked after all the flags. Claude Code adds up the uses (above), so the file adds no
-    server that the session did not have. The board keeps this reason until #1988 removes it.
-    Any other repeated flag that is passed again is kept whole.
+  - `--mcp-config: inline JSON after a file`: an inline JSON value of `--mcp-config` after one
+    of its files, in the same use or a later one. Claude Code merges the configs in order, and
+    for a server name that two of them have, the later one wins. So the live session may have
+    run a server of the JSON, and a restore with the file alone would run the file's. The board
+    reads neither the JSON nor the file, so it cannot tell. JSON before every file is left out
+    with its note, as a file after it wins in the live session too. This was read in Claude
+    Code 2.1.334, not tested (#1988).
   - `a value of <flag> is no tool name or rule`, for `--tools`, `--allowedTools` and
     `--disallowedTools`, in both spellings. A value is names or rules joined by commas, such as
     `Edit` or `Bash(git log *)`. It has no space outside parentheses, its parentheses
@@ -4681,7 +4683,13 @@ on top.
     or file is there as the save is made. The reason never has the value.
   - `<flag> has no value, or one that starts with -`, for a flag whose value is not optional,
     passed again or dropped. `<flag> has an empty value`, for a path or a model that is passed
-    again. Nobody has verified how Claude Code reads these.
+    again. Claude Code's parser takes the next word as the value of such a flag whatever it is,
+    an empty word too, and stops with an "argument missing" error when there is no next word.
+    This was read in Claude Code 2.1.334, not tested (#1980). The board still refuses these. To
+    the board a word longer than one character that starts with `-` is a flag, so past it the
+    board would read the words differently from Claude Code. A `-` alone is a value to both, and
+    it is no path, tool rule or model that the board can check. An empty value is no path or
+    model that it can check either. And Claude Code does not start with a flag that has no value.
   - `its flags could not be read`, as above.
 - **Prompt text that a save can still hold.** A prompt after the values of any tool flag is
   kept when it reads as a tool name or a rule, such as `Continue`, `fix_it` or
