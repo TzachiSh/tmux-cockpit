@@ -27873,7 +27873,9 @@ is "CLAUDE_CONFIG_DIR set and no HOME: the transcript under its projects dir is 
 ss_clear
 # #1624: the work is cockpit-tui's hook, through hook_run with the pane in TMUX_PANE, and
 # review-gate's Stop saves the id by the same rule, once its gate (launch, #1992) let it run. A
-# stub board logs each call. agent-state's call names its pane, so it has no gate.
+# stub board logs each call. agent-state's call here names its pane with no TMUX_PANE, so it asks
+# no launch. This Stop changes the pane's ◆, so review-gate recounts the pane through agent-state,
+# whose own gate asks launch again for its pane (#1992).
 ss_stop() {                   # <session_id>: one Stop payload through review-gate, on $SSP
     printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' "$1" |
         env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
@@ -27887,6 +27889,7 @@ COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1
 SSABI=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 is "agent-state session and review-gate's Stop run cockpit-tui's hook, the pane in TMUX_PANE (#1624)" \
     "hook --abi $SSABI session $SSP
+hook --abi $SSABI launch $SSP
 hook --abi $SSABI launch $SSP
 hook --abi $SSABI session-id $SSP" "$(grep '^hook ' "$SSD/tui.log")"
 ss_stop $SSU1
