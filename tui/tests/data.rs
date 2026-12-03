@@ -3379,6 +3379,14 @@ fn the_confirm_title_cleans_its_place_and_its_title() {
 
 // ------------------------------------------------ a hook count that is not a count (#2029)
 
+/// #2029: `v` as the `@cockpit_subs` (field 14) of a done claude's row `%1`, read by the fetch:
+/// the pane's count, and what the fetch kept for the board's footer and the switch
+/// ([`take_unread`]).
+fn hook_count_read(r: &Rig, v: &str) -> (u32, Option<String>) {
+    r.rows(&[set_fields(&row("%1", "claude", "done", "s1", "100"), &[(14, v)])]);
+    (get(&list_panes().unwrap(), "%1").subs_n, take_unread())
+}
+
 /// #2029: a pane's `@cockpit_subs` (field 14) that is set and is not a count reads 0, and the fetch
 /// keeps it for the board's footer and the switch ([`take_unread`]) as it keeps a file the reader
 /// cannot read (#1954), naming the pane and the value, cleaned and quoted. Nothing is trimmed: a
@@ -3387,10 +3395,7 @@ fn the_confirm_title_cleans_its_place_and_its_title() {
 #[test]
 fn a_hook_count_that_is_not_a_count_reads_0_and_is_kept_with_the_pane_and_the_value() {
     let r = Rig::new("subs-nan");
-    let fetch = |v: &str| {
-        r.rows(&[set_fields(&row("%1", "claude", "done", "s1", "100"), &[(14, v)])]);
-        (get(&list_panes().unwrap(), "%1").subs_n, take_unread())
-    };
+    let fetch = |v: &str| hook_count_read(&r, v);
     for (v, shown) in [
         ("x", "x"),
         (" 2", " 2"),
@@ -3403,4 +3408,12 @@ fn a_hook_count_that_is_not_a_count_reads_0_and_is_kept_with_the_pane_and_the_va
         assert_eq!(fetch(v), (0, Some(want)), "{v:?}");
     }
     assert_eq!(fetch("7"), (7, None), "a count");
+}
+
+/// #2029: `+2` is a count, 2, and keeps nothing: what counts is what `str::parse::<u32>` reads,
+/// and Rust's `u32` parse takes one leading `+`.
+#[test]
+fn a_hook_count_with_a_plus_sign_reads_as_its_number_and_keeps_nothing() {
+    let r = Rig::new("subs-plus");
+    assert_eq!(hook_count_read(&r, "+2"), (2, None));
 }

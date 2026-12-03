@@ -1588,6 +1588,21 @@ fn accounts_switch_leaves_a_claude_whose_hook_count_is_not_a_count() {
     switch_refused(&f, &env, &why);
 }
 
+/// #2029: a `@cockpit_subs` that is not a count is kept also when the subagent files decide. A
+/// done claude whose one subagent file says it finished, so the files count none running and the
+/// hook's count is not asked, and whose field 14 is `x`, is not restarted. The refusal names the
+/// pane and the value.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_hook_count_is_not_a_count_though_its_files_decide() {
+    let f = fixture("acct-switch-subs-x-files");
+    let (env, mut row) = switch_rig(&f);
+    row[15] = session_with_subagent(&f.0.join(".claude/projects/-w"), true);
+    row[14] = "x".into();
+    put_row(&f, &row);
+    let why = format!("{SUBS_UNREAD}: cannot read @cockpit_subs of %5: \"x\" is not a count");
+    switch_refused(&f, &env, &why);
+}
+
 /// #1725: what the switch cannot move is refused with why, and nothing restarts: a pane that is
 /// gone, one that runs no claude, one the board names no account for (`?`), no pool, a pool that
 /// leaves the pane's account out, no other account open, a reading that is no reading, and a folder
