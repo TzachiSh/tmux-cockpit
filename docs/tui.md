@@ -3531,7 +3531,10 @@ claude uses. That dir is the hooks' `@cockpit_cfg` (FIELDS' field 22), or `~/.cl
 none, and both sides are resolved, symlinks followed, before they are compared. `?` when the
 hooks marked the pane `@cockpit_cfg_unseen` (field 23): they could not record its dir, as Claude
 Code's env scrub hid it or it holds a control character, so the default is not assumed. `None`
-with fewer than two accounts, none with that dir, or no `@panestate` on the pane. Only the fetch sets
+with fewer than two accounts or none with that dir, and for a pane with no `@panestate` unless it
+runs Claude Code and holds a session id in `@cockpit_session` (field 7, #2013): `agent-state`
+unsets `@panestate` for `off`, `interrupted` and `input-ended` while the claude runs on, and a
+pane whose claude ended keeps the id while it runs another agent. Only the fetch sets
 it. The tile's bottom border draws it first, and the rows' hash takes it. `--json` and `--rows`
 do not carry it.
 
