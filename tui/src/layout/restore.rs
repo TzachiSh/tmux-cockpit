@@ -1035,6 +1035,7 @@ mod tests {
     use super::super::tests::{Fake, ID, Tmp, go, private, shell};
     use super::super::{Fail, SCHEMA, World};
     use super::*;
+    use crate::data::accounts::STRIPPED;
     use serde_json::json;
 
     fn live(s: &str, w: u32, name: &str, auto_name: bool) -> LayoutPane {
@@ -1367,7 +1368,10 @@ mod tests {
         );
         // the program `accounts start` runs too: COCKPIT_CLAUDE when set
         *w.claude.borrow_mut() = "/o p/claude".into();
-        let resume = entered(&b, &format!("env 'CLAUDE_CONFIG_DIR={acct}' '/o p/claude' --resume '{ID}'"));
+        let resume = entered(
+            &b,
+            &format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR={acct}' '/o p/claude' --resume '{ID}'"),
+        );
         let fmt3 = "#{window_id} #{pane_id} #{window_index}";
         let mut first = vec!["new-session", "-d", "-s", "s", "-n", "api", "-c", &b, "-x", "120", "-y", "40"];
         first.extend(["-P", "-F", fmt3, &resume]);
@@ -1857,7 +1861,7 @@ mod tests {
         restore(&w, "latest").unwrap();
         assert_eq!(
             writes(&w)[0].last().map(String::as_str),
-            Some(entered(&b, &format!("env -u CLAUDE_CONFIG_DIR 'claude' --resume '{ID}'")).as_str())
+            Some(entered(&b, &format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude' --resume '{ID}'")).as_str())
         );
     }
 
@@ -2545,7 +2549,13 @@ mod tests {
         let flags = format!("'--add-dir' '{r}/a b' '--tools' ''");
         assert_eq!(
             writes(&w)[0].last().map(String::as_str),
-            Some(entered(&b, &format!("env 'CLAUDE_CONFIG_DIR={acct}' 'claude' {flags} --resume '{ID}'")).as_str())
+            Some(
+                entered(
+                    &b,
+                    &format!("env {STRIPPED} 'CLAUDE_CONFIG_DIR={acct}' 'claude' {flags} --resume '{ID}'")
+                )
+                .as_str()
+            )
         );
         let line = format!("s:0.0  restored: claude 0b5e7c1a ({acct}) --add-dir \"{r}/a b\" --tools \"\" in {b}\n");
         assert!(report.starts_with(&line), "{report}");

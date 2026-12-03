@@ -21808,6 +21808,10 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 # COCKPIT_CLAUDE, and writes the dir and the folder it got. Its `auth status` prints the JSON the
 # docs give for a folder that is not logged in, authMethod none, and exits 1, as no login ran
 # (#1815, #1862). The patterns hold no bar glyph: a client that takes no UTF-8 draws each as _.
+# The server's global environment gives each login variable that outranks a folder's login a fake
+# value, and the stub lists which of them, AKOUT and AKVARS, the list of their names, it got. The
+# start removes the login variables and keeps the other two, so a stub that got no list fails the
+# row too (#1958).
 if need_tmux "prefix y accounts picker"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
@@ -21817,6 +21821,8 @@ mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/emp
 : > "$akh/.claude-2/.credentials.json"; : > "$akh/.claude-3/.credentials.json"
 printf '%s\n' '#!/bin/sh' \
     '[ "$*" != "auth status" ] || { echo "{\"authMethod\":\"none\"}"; exit 1; }' \
+    'env | sed -nE "s/^(AKOUT|AKVARS|$AKVARS)=.*/\1/p" |' \
+    '    LC_ALL=C sort | paste -sd" " > "$AKOUT.env"' \
     'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
 chmod +x "$akd/zzclaude"
 # 3's 5h window is full and resets in an hour: closed.
@@ -21826,6 +21832,12 @@ fresh_server -L "$AK" -f /dev/null -- -d -s t -x 120 -y 30 -c "$akd/a b'c"
 "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_CLAUDE "$akd/zzclaude" \; \
     set-environment -g AKOUT "$akd/out" \; set-environment -g XDG_STATE_HOME "$akd/state" \; \
     set-environment -g HOME "$akh" >/dev/null 2>&1
+AKVARS='ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN|CLAUDE_CODE_USE_BEDROCK'
+AKVARS="$AKVARS|CLAUDE_CODE_USE_VERTEX|CLAUDE_CODE_USE_FOUNDRY|ANTHROPIC_PROFILE"
+"$TMUX_REAL" -L "$AK" set-environment -g AKVARS "$AKVARS" >/dev/null 2>&1
+for akv in ${AKVARS//|/ }; do
+    "$TMUX_REAL" -L "$AK" set-environment -g "$akv" not-a-token >/dev/null 2>&1
+done
 "$TMUX_REAL" -L "$AK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814)"; then
     "$TMUX_REAL" -L "$AKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$akd" \
@@ -21848,6 +21860,8 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     until_file "$akd/out" '?*'
     is "a row's digit runs claude with its account's dir, in the pane's folder (#1724)" \
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
+    is "the claude a row starts gets no login variable from tmux's environment (#1958)" \
+        "AKOUT AKVARS" "$(cat "$akd/out.env" 2>&1)"
     # akshut prints shut once the popup has closed: its border, titled " accounts " (scripts/tm), is
     # gone, which is after tm's last line, not only the picker's. A key the closing popup takes is
     # lost, so each prefix y after one waits for that: here the digit's tm exits once the window

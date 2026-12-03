@@ -129,8 +129,11 @@ narrow client the bars shrink, then go, then the reset times go too. `1` to `9`,
 opens a new window in the folder this pane works in, the one the board shows, running `claude`
 (`COCKPIT_CLAUDE` when set) under that account. The account whose dir is `~/.claude` starts with
 `CLAUDE_CONFIG_DIR` unset, as you logged it in, since with it set Claude Code would look for its
-global config in that dir and not in home. A closed account can be picked too. With no account at
-all, the key shows why. The key is bound with one account or none too.
+global config in that dir and not in home. Each start also removes the variables that would log
+claude in from the environment instead of the folder, such as `ANTHROPIC_API_KEY` and
+`CLAUDE_CODE_OAUTH_TOKEN`, since one set in tmux's environment would run every account on that
+key. A closed account can be picked too. With no account at all, the key shows why. The key is
+bound with one account or none too.
 
 Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it. Once the login ends, the window

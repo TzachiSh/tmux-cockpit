@@ -2940,8 +2940,10 @@ note.
 
 - `cockpit-tui accounts add %N` makes `~/.claude-<N>`, mode 0700, for the smallest `N` from 2 up
   that no entry holds (`data::accounts::next_folder`). It opens a window after `%N`'s window,
-  named `add account <N>`, in `HOME`, running `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' auth
-  login; exec <@cockpit_tui_cmd> accounts added '<dir>' '<dev>:<ino>'`, each word quoted. The
+  named `add account <N>`, in `HOME`, running `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>'
+  '<claude>' auth login; exec <@cockpit_tui_cmd> accounts added '<dir>' '<dev>:<ino>'`. The
+  setting, the claude path, the dir and the mark are each one quoted word, and each `<name>` is
+  one of the fixed names `accounts start` removes (#1958), unquoted. The
   board's command is the one the plugin keeps in `@cockpit_tui_cmd`, and `<dev>:<ino>` is the
   folder's mark as it was made, its own entry's device and inode (`data::accounts::made_mark`).
   It exits 1 when `HOME` is not absolute, `%N` is not there, tmux gives no `@cockpit_tui_cmd` or
@@ -3010,7 +3012,10 @@ note.
 - `cockpit-tui accounts start <name> %N` opens a window after `%N`'s window, in the folder `%N`
   works in by the board's rule (`data::pane_work`, the panel's too), running `claude`, or
   `COCKPIT_CLAUDE` when set, through `env`: with `CLAUDE_CONFIG_DIR` set to the account's dir,
-  or unset for the account whose dir is Claude Code's default `~/.claude`.
+  or unset for the account whose dir is Claude Code's default `~/.claude`. `env` first removes
+  each variable that can log claude in from the environment (`data::accounts::LOGIN_ENV`, the
+  list `accounts added` gives above), as one set in tmux's environment would outrank the
+  account's own login while the board names the account (#1958).
 - It exits 1, the reason on stderr, when the account list cannot be had, when the name is not
   listed, the pane is not there, `COCKPIT_CLAUDE` holds `=`, which `env` would read as a
   setting, or starts with `-`, which `env -u` and a script's interpreter would read as an option,
@@ -4852,8 +4857,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   would read as the end of the command (#1795).
 - **What a pane runs.** Claude Code: the words that resume its session (`resume::command`),
   run under the saved account as `accounts start` runs claude (`data::accounts::run_under`, one
-  rule for both): `env 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or `env -u
-  CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for an empty one, `<claude>` being
+  rule for both): `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`, or
+  `env -u <name>... -u CLAUDE_CONFIG_DIR '<claude>' --resume '<id>'` for an empty one, each
+  `<name>` a login variable `env` removes (#1958), `<claude>` being
   `COCKPIT_CLAUDE` when set, else `claude`; a `COCKPIT_CLAUDE` that `run_under` refuses (one
   that holds `=` or starts with `-`) fails each Claude pane. The save's `args` go before
   `--resume`, each one quoted word, an empty one too. ssh: its saved argv, each word quoted.
