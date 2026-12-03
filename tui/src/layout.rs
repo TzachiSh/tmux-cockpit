@@ -553,12 +553,11 @@ enum Takes {
     Maybe,
     /// One, and a word after it is left as an ordinary one.
     One,
-    /// One, and a second word before the next flag is a fault. The docs give `--tools` one word,
-    /// its names joined by commas. Nobody has verified that it takes no more, so a second word
-    /// could be one more value, or a prompt that Claude Code would send (#1797).
-    OnlyOne,
     /// Each word up to the next flag ([`is_flag`]). So a `-` alone is one of them, as Claude Code
-    /// may read it, and is refused: it is no absolute path and no tool rule (#1797).
+    /// may read it, and is refused: it is no absolute path and no tool rule (#1797). Claude Code
+    /// declares each flag of this kind, `--tools` too, as a variadic option, and reads it as
+    /// Commander does (<https://github.com/tj/commander.js#variadic-option>): a `--flag=value`
+    /// takes no other word, and a `--` ends the flags (#1973).
     Many,
 }
 
@@ -575,9 +574,11 @@ enum Rule<'a> {
 /// safe to leave out, so only these are dropped (#1691). Each flag is in one group:
 /// - Passed again: the flags Claude Code lists as not restored by a resume ("Flags to pass
 ///   again when you resume", <https://code.claude.com/docs/en/sessions.md>), two of them in both
-///   spellings of <https://code.claude.com/docs/en/cli-reference.md>. `--tools` takes one word,
-///   as those docs show it. A relative path in a tool rule, such as `Edit(./x/**)`, is passed as
-///   written, and Claude Code may read it from another folder than the live session did (#1797).
+///   spellings of <https://code.claude.com/docs/en/cli-reference.md>. Those docs show the value
+///   of `--tools` as one word, its names joined by commas, and do not say it takes no more. It
+///   takes each word up to the next flag, as the other tool flags do, and as Claude Code reads
+///   it (#1973). A relative path in a tool rule, such as `Edit(./x/**)`, is passed as written,
+///   and Claude Code may read it from another folder than the live session did (#1797).
 /// - Dropped with no note: the model and the permission mode, which Claude Code restores, so a
 ///   launch value would undo a `/model` or Shift+Tab change, and the flags that choose or name
 ///   a session or print an answer. Nobody has verified that the value of `--from-pr` is optional.
@@ -593,8 +594,9 @@ fn flag_rule(flag: &str) -> Option<(Takes, Rule<'_>)> {
     Some(match flag {
         "--mcp-config" | "--add-dir" => (Takes::Many, Rule::Pass(Values::Paths)),
         "--plugin-dir" | "--settings" => (Takes::One, Rule::Pass(Values::Paths)),
-        "--tools" => (Takes::OnlyOne, Rule::Pass(Values::Tools)),
-        "--allowedTools" | "--allowed-tools" | "--disallowedTools" | "--disallowed-tools" => (Takes::Many, Rule::Pass(Values::Tools)),
+        "--tools" | "--allowedTools" | "--allowed-tools" | "--disallowedTools" | "--disallowed-tools" => {
+            (Takes::Many, Rule::Pass(Values::Tools))
+        }
         "--fallback-model" => (Takes::One, Rule::Pass(Values::Models)),
         "--model" | "--permission-mode" | "--session-id" | "--name" | "-n" => (Takes::One, Rule::Drop(None)),
         "--resume" | "-r" | "--from-pr" => (Takes::Maybe, Rule::Drop(None)),
@@ -688,11 +690,11 @@ fn flags_to_save(argv: Option<&[String]>) -> Result<PassAgain<'_>, String> {
 /// `--mcp-config`. Its files are kept.
 ///
 /// `Err` is the first reason why none of the flags can be passed, and no word after it is read: a
-/// flag that is not listed ([`unlisted`]), or a value that is missing, starts with `-`, is one
-/// too many ([`Takes::OnlyOne`]) or is refused ([`refused_value`]). So the value of a flag that
-/// is not listed is never read as a listed one. At the end, a repeated `--mcp-config` with both
-/// inline JSON and a file is a reason too. Nobody has verified which of its uses Claude Code
-/// takes, so the file could add servers the session did not have (#1691).
+/// flag that is not listed ([`unlisted`]), or a value that is missing, starts with `-` or is
+/// refused ([`refused_value`]). So the value of a flag that is not listed is never read as a
+/// listed one. At the end, a repeated `--mcp-config` with both inline JSON and a file is a reason
+/// too. Nobody has verified which of its uses Claude Code takes, so the file could add servers the
+/// session did not have (#1691).
 fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
     let mut pass = PassAgain::default();
     let (mut mcp_uses, mut mcp_json) = (0, false);
@@ -714,7 +716,7 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
         let most = match takes {
             Takes::Nothing | Takes::Maybe => 0,
             Takes::One => 1,
-            Takes::OnlyOne | Takes::Many => usize::MAX,
+            Takes::Many => usize::MAX,
         };
         let values: Vec<&str> = match inline {
             Some(v) => vec![v],
@@ -722,9 +724,6 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
         };
         if most > 0 && values.first().is_none_or(|v| v.starts_with('-')) {
             return Err(format!("{flag} has no value, or one that starts with -"));
-        }
-        if takes == Takes::OnlyOne && values.len() > 1 {
-            return Err(format!("{flag} has more than one value"));
         }
         let kind = match rule {
             Rule::Pass(kind) => kind,
