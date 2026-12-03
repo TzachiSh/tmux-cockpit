@@ -1396,6 +1396,75 @@ fn accounts_switch_leaves_a_turn_that_may_run() {
     }
 }
 
+/// #1984: the refusal for a claude whose background subagents still run.
+const SUBS_RUN: &str = "%5 has background subagents still running, which a restart would end: switch it once they are done";
+
+/// #1984: in the project folder `pj`, the session `s1`'s transcript, and beside it, in its
+/// `subagents/` folder, one background subagent whose meta file says it has `finished` or not, as
+/// Claude Code writes them. The transcript's path.
+fn session_with_subagent(pj: &Path, finished: bool) -> String {
+    std::fs::create_dir_all(pj.join("s1/subagents")).unwrap();
+    std::fs::write(pj.join("s1.jsonl"), "").unwrap();
+    let meta = format!(r#"{{"agentType":"Explore","description":"bg","finished":{finished}}}"#);
+    std::fs::write(pj.join("s1/subagents/agent-a1.meta.json"), meta).unwrap();
+    pj.join("s1.jsonl").display().to_string()
+}
+
+/// #1984: a claude whose turn is over, done or error, is not restarted while a background subagent
+/// its files say runs, as the restart would end it. The files are found by its transcript, as the
+/// board finds them. Once they say the subagent is done it moves, whatever the hook counted at its
+/// last Stop: with files to read, the files decide, as on the badge.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_subagent_still_runs() {
+    let f = fixture("acct-switch-subs");
+    let (env, mut row) = switch_rig(&f);
+    let pj = f.0.join(".claude/projects/-w");
+    row[15] = session_with_subagent(&pj, false);
+    for state in ["done", "error"] {
+        row[4] = state.into();
+        put_row(&f, &row);
+        switch_refused(&f, &env, SUBS_RUN);
+    }
+    session_with_subagent(&pj, true);
+    row[14] = "2".into();
+    put_row(&f, &row);
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), String::new()));
+    assert!(f.0.join("respawn-pane").exists(), "its subagent is done: it moves");
+}
+
+/// #1984: with no subagent files to read, as for a session the board finds no transcript of, the
+/// hook's count of the background subagents in flight at the claude's last Stop, `@cockpit_subs`
+/// (field 14), says they still run: the switch leaves the claude. At 0 it moves.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_hooks_count_subagents_in_flight() {
+    let f = fixture("acct-switch-subs-n");
+    let (env, mut row) = switch_rig(&f);
+    row[14] = "2".into();
+    put_row(&f, &row);
+    switch_refused(&f, &env, SUBS_RUN);
+    row[14] = "0".into();
+    put_row(&f, &row);
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), String::new()));
+}
+
+/// #1984: the switch reads a pane's subagents as the board's fetch does. With no
+/// `@cockpit_transcript`, it finds the session's `subagents/` folder by the session id (field 7)
+/// and the pane's folder, beside the transcript Claude Code writes under an account's
+/// `projects/`, and leaves the claude while a subagent there runs.
+#[test]
+fn accounts_switch_finds_the_subagents_by_the_session_as_the_board_does() {
+    let f = fixture("acct-switch-subs-sid");
+    let (env, mut row) = switch_rig(&f);
+    let slug: String = row[8]
+        .bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b == b'-' { b as char } else { '-' })
+        .collect();
+    session_with_subagent(&f.0.join(".claude/projects").join(slug), false);
+    row[7] = "s1".into();
+    put_row(&f, &row);
+    switch_refused(&f, &env, SUBS_RUN);
+}
+
 /// #1725: what the switch cannot move is refused with why, and nothing restarts: a pane that is
 /// gone, one that runs no claude, one the board names no account for (`?`), no pool, a pool that
 /// leaves the pane's account out, no other account open, a reading that is no reading, and a folder

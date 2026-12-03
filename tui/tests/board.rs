@@ -8,6 +8,7 @@ mod fake;
 
 use cockpit_tui::board::{self, Act, EXTRAS, Focus, Grid, KEYS, Nav, Row, Sel, View};
 use cockpit_tui::data::Pane;
+use cockpit_tui::data::subagents::{Sub, SubState};
 use cockpit_tui::theme::{Glyphs, Theme};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use fake::Scratch;
@@ -2307,6 +2308,40 @@ fn the_switch_is_offered_only_on_a_claude_whose_turn_is_over() {
     guessed.state_from_transcript = true;
     assert!(!(e.offered)(&guessed) && !listed(&guessed), "a done the hooks did not set");
     assert_eq!(e.not_here, "switch is for a claude whose hooks say its turn is over, done or error");
+}
+
+/// #1984: `m` is not offered on a claude whose background subagents still run, which a restart
+/// would end, by the rule the badge counts running ones by: a subagent file that says one runs,
+/// or, with no files to read, the hook's count above 0. It is offered once the files say all are
+/// done, whatever the hook counted, and on an ended pane, which runs none.
+#[test]
+fn the_switch_is_not_offered_while_a_subagent_runs() {
+    let e = EXTRAS.iter().find(|e| e.verb == "switch").unwrap();
+    let g = Glyphs::unicode();
+    let listed = |p: &Pane| board::hints_on(&g, false, Focus::Agent(false), p).contains(&(e.key.to_string(), e.label.to_string()));
+    let sub = |state| Sub {
+        id: "a1".into(),
+        state,
+        ..Default::default()
+    };
+    for state in ["done", "error"] {
+        let at = |subs: Vec<Sub>, subs_n: u32, ended: bool| Pane {
+            subs,
+            subs_n,
+            ended,
+            ..pane("%5", "api:0", "server", state)
+        };
+        for (why, p, offered) in [
+            ("a subagent file says it runs", at(vec![sub(SubState::Running)], 0, false), false),
+            ("no files, the hook counts 2", at(vec![], 2, false), false),
+            ("the files say all are done", at(vec![sub(SubState::Done)], 2, false), true),
+            ("an ended pane runs none", at(vec![sub(SubState::Running)], 2, true), true),
+        ] {
+            assert_eq!(((e.offered)(&p), listed(&p)), (offered, offered), "{state}: {why}");
+            let running = board::sub_counts(&p, &board::Seen::at(0)).0;
+            assert_eq!(running == 0, offered, "{state}: {why}: the badge counts {running} running");
+        }
+    }
 }
 
 /// D18: `y n esc ? q ^C` and nothing else; `↵` never sends.
