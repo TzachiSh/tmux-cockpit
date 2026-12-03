@@ -25258,11 +25258,13 @@ echo "== cockpit-board: resume %N runs claude --resume <id> in a new pane at the
 # The wrapper half of `o`, driven by a stub binary that writes the action file
 # and .expect, as the kill block does. A stub `claude` on the wrapper's PATH
 # (tmux gives a new pane the environment of the client that asked for it)
-# records its cwd and argv; RSPWN is the file a format job would create.
+# records its cwd and argv, and first its CLAUDE_CONFIG_DIR in rancfg (#1746);
+# RSPWN is the file a format job would create.
 if need_tmux "the board's resume verb"; then :; else
 RS="cockpit-rs-$$"; SOCKS="$SOCKS $RS"; RSD=$(mktmpd)
 mkdir -p "$RSD/stub" "$RSD/state" "$RSD/work" "$RSD/wt" "$RSD/start" "$RSD/d#(touch \$RSPWN)"
-printf '#!/bin/sh\nprintf "[%%s]" "$PWD" "$@" > %s\nexec sleep 3600\n' "$(tq "$RSD/ran")" \
+{ printf '#!/bin/sh\nprintf %%s "${CLAUDE_CONFIG_DIR-unset}" > %s\n' "$(tq "$RSD/rancfg")"
+  printf 'printf "[%%s]" "$PWD" "$@" > %s\nexec sleep 3600\n' "$(tq "$RSD/ran")"; } \
     > "$RSD/stub/claude"
 chmod +x "$RSD/stub/claude"
 cat > "$RSD/bin" <<RSBIN
@@ -25307,7 +25309,7 @@ rs_agent() {
 }
 rs_panes() { "$TMUX_REAL" -L "$RS" display -p -t "$1" '#{window_panes}'; }
 rs_run() {                    # <action-line> <expect>: one trip; the note it left
-    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rcargs" "$RSD/rcline" "$RSD/split"
+    rm -f "$RSD/once" "$RSD/done" "$RSD/ran" "$RSD/rancfg" "$RSD/rcargs" "$RSD/rcline" "$RSD/split"
     : > "$RSD/bargv"
     printf '%s\n' "$1" > "$RSD/line"; printf '%s\n' "$2" > "$RSD/expect"
     # RS_ENV: NAME=value words for the board's environment, a locale for one (#830);
@@ -25545,6 +25547,24 @@ RS_STUB="$RSD/stub3" rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran"
 is "#1796: o splits with the line resume command <id> <start folder> printed, as it is" \
     "[$SID][$RSD/start]|$(cat "$RSD/rcline" 2>/dev/null)|[$RSD/start][--resume][$SID]" \
     "$(cat "$RSD/rcargs" 2>/dev/null)|$(cat "$RSD/split" 2>/dev/null)|$(cat "$RSD/ran" 2>/dev/null)"
+# #1746: o resumes a session under the account it ran under, the config dir its hooks saw
+# (@cockpit_cfg), not under the server's environment, which names another dir here. The pane
+# has no @panestate, as after the session's end. No @cockpit_cfg is Claude Code's default, so
+# that claude starts with no CLAUDE_CONFIG_DIR at all.
+mkdir -p "$RSD/acct2" "$RSD/srvcfg"
+"$TMUX_REAL" -L "$RS" set-environment -g CLAUDE_CONFIG_DIR "$RSD/srvcfg"
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -pu -t "$R" @panestate
+"$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_cfg "$RSD/acct2"
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "#1746: o resumes the session under the config dir its hooks saw, not the server's" \
+    "[$RSD/work][--resume][$SID] $RSD/acct2" \
+    "$(cat "$RSD/ran" 2>/dev/null) $(cat "$RSD/rancfg" 2>/dev/null)"
+R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -pu -t "$R" @panestate
+rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
+is "#1746: a session under Claude Code's default resumes with no CLAUDE_CONFIG_DIR" \
+    "[$RSD/work][--resume][$SID] unset" \
+    "$(cat "$RSD/ran" 2>/dev/null) $(cat "$RSD/rancfg" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" set-environment -gu CLAUDE_CONFIG_DIR
 # #1796: o on a server started from a folder that was removed first. tmux 3.8 then starts every
 # later pane in that removed folder, whatever -c says, so claude starts in its start folder only
 # because the line o runs enters it. The server above runs in a folder that is there, so this
