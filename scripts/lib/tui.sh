@@ -17,8 +17,8 @@ esac
 . "${BASH_SOURCE[0]%/*}/fmt.sh" || return 1
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN. The one answer to
-# whether the board is too old (#1899). A caller asks it before a verb, as tm does, or after a
-# refusal, as hook_run and stale_fix do (#1987).
+# whether the board is too old (#1899). Its callers include tm before a verb, and hook_run and
+# stale_fix after a refusal (#1987).
 tui_check() {
     local v
     v=$("$COCKPIT_TUI_BIN" --version 2>/dev/null); v=${v##* }; v=${v#v}
