@@ -22032,9 +22032,13 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 # row's digit opens a window in the pane's folder whose claude runs with CLAUDE_CONFIG_DIR set to
 # the account's folder. The home holds a quote, and the pane's folder a space and a quote, so a
 # path that tmux or sh parsed as a command would show. The claude is a stub by full path, through
-# COCKPIT_CLAUDE, and writes the dir and the folder it got. Its `auth status` prints the JSON the
-# docs give for a folder that is not logged in, authMethod none, and exits 1, as no login ran
-# (#1815, #1862). The patterns hold no bar glyph: a client that takes no UTF-8 draws each as _.
+# COCKPIT_CLAUDE, and writes the dir and the folder it got. For .claude-4, the folder Add account
+# makes, and .claude-5, its `auth status` prints the JSON the docs give for a folder that is not
+# logged in, authMethod none, and exits 1, as no login ran (#1815, #1862). It says main, 2 and 3
+# are logged in, and gives 6 no answer it can read. As the picker opens, it asks each folder's
+# claude, main's with no CLAUDE_CONFIG_DIR (#1846), and the stub logs each dir it was asked under
+# to AKOUT.auth. The patterns hold no
+# bar glyph: a client that takes no UTF-8 draws each as _.
 # The server's global environment gives each login variable that outranks a folder's login a fake
 # value, and the stub lists which of them, AKOUT and AKVARS, the list of their names, it got. The
 # start removes the login variables and keeps the other two, so a stub that got no list fails the
@@ -22042,12 +22046,19 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 if need_tmux "prefix y accounts picker"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
-mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/empty" \
-    "$akd/one/.claude"
+mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akh/.claude-5" \
+    "$akh/.claude-6" "$akd/empty" "$akd/one/.claude"
 (umask 077; mkdir -p "$akd/state/tmux-cockpit/accounts")
-: > "$akh/.claude-2/.credentials.json"; : > "$akh/.claude-3/.credentials.json"
+for akn in 2 3 5 6; do : > "$akh/.claude-$akn/.credentials.json"; done
 printf '%s\n' '#!/bin/sh' \
-    '[ "$*" != "auth status" ] || { echo "{\"authMethod\":\"none\"}"; exit 1; }' \
+    'if [ "$*" = "auth status" ]; then' \
+    '    printf "%s\n" "${CLAUDE_CONFIG_DIR-unset}" >> "$AKOUT.auth"' \
+    '    case ${CLAUDE_CONFIG_DIR-} in' \
+    '        */.claude-4|*/.claude-5) echo "{\"authMethod\":\"none\"}"; exit 1 ;;' \
+    '        */.claude-6) echo "not json"; exit 3 ;;' \
+    '    esac' \
+    '    echo "{\"authMethod\":\"claude.ai\"}"; exit 0' \
+    'fi' \
     'env | sed -nE "s/^(AKOUT|AKVARS|$AKVARS)=.*/\1/p" |' \
     '    LC_ALL=C sort | paste -sd" " > "$AKOUT.env"' \
     'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
@@ -22083,6 +22094,21 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         *"a add"*) ok "the picker's a adds an account (#1815)" ;;
         *) bad "the picker's a adds an account (#1815)" "a add in its footer" "$akm" ;;
     esac
+    # #1846: rows fill in as the answers come. 5's claude says it is not logged in, and 6's says
+    # nothing the picker can read. Every folder is asked, main with no CLAUDE_CONFIG_DIR.
+    until_cap "$AKO" o '*5     not logged in*6     login unknown*'
+    case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
+        *"5     not logged in"*"6     login unknown"*)
+            ok "a row says its folder is not logged in, or its login unknown (#1846)" ;;
+        *) bad "a row says its folder is not logged in, or its login unknown (#1846)" \
+               "5     not logged in, then 6     login unknown" \
+               "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
+    esac
+    akauthn() { wc -l < "$akd/out.auth" 2>/dev/null; }
+    until_out 5 akauthn
+    is "the picker asks main with no CLAUDE_CONFIG_DIR, each folder under its own (#1846)" \
+        "$akh/.claude-2 $akh/.claude-3 $akh/.claude-5 $akh/.claude-6 unset" \
+        "$(LC_ALL=C sort "$akd/out.auth" 2>/dev/null | paste -sd' ')"
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
     until_file "$akd/out" '?*'
     is "a row's digit runs claude with its account's dir, in the pane's folder (#1724)" \
@@ -22164,7 +22190,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         bad "$akn" \
             "two escapes that differ" "under 10 [${akw0//$'\e'/ESC}] under 50 [${akw1//$'\e'/ESC}]"
     fi
-    unset -f akw akshut
+    unset -f akw akshut akauthn
     unset akw0 akw1 akn
     # A board older than the picker: 0.8.3, the accounts menu's board, meets TUI_MIN, and its
     # `accounts pick` gives the usage that names menu and exits 2. tm says on the status line that
@@ -22304,7 +22330,8 @@ echo "== tmux-yank after cockpit takes prefix y; the line after tpm's gives it b
 # source-file and after prefix R, each of which runs the whole config. A copy without the line is
 # the control: there prefix y is the stand-in's, and the menu's Accounts… row still opens the
 # accounts picker. Each press finds an account the last one did not, so a picker left open by one
-# press cannot pass for the next.
+# press cannot pass for the next. The picker's claude is a stub by full path, through
+# COCKPIT_CLAUDE, whose `auth status` says each folder is logged in (#1846).
 if need_tmux "tmux-yank and prefix y"; then :; else
 YK="cockpit-yk-$$"; YN="cockpit-yn-$$"; YKO="cockpit-yko-$$"; SOCKS="$SOCKS $YK $YN $YKO"
 ykd=$(cd -P "$(mktmpd)" && pwd); yh="$ykd/h"; ykp="$yh/.tmux/plugins"
@@ -22313,13 +22340,16 @@ ln -s "$DIR" "$ykp/tmux-cockpit"
 printf '#!/bin/sh\nfor f in ~/.tmux/plugins/tmux-yank/*.tmux; do "$f" >/dev/null 2>&1; done\n' \
     > "$ykp/tpm/tpm"
 printf '#!/bin/sh\ntmux bind-key y display-message zzyank\n' > "$ykp/tmux-yank/yank.tmux"
-chmod +x "$ykp/tpm/tpm" "$ykp/tmux-yank/yank.tmux"
+printf '%s\n' '#!/bin/sh' '[ "$*" = "auth status" ] || exit 1' \
+    'echo "{\"authMethod\":\"claude.ai\"}"' > "$ykd/zzclaude"
+chmod +x "$ykp/tpm/tpm" "$ykp/tmux-yank/yank.tmux" "$ykd/zzclaude"
 ykl=$(sed -n '/^bind-key y /p' "$DIR/examples/full.tmux.conf")
 is "examples/full.tmux.conf has a prefix y line, the one docs/configuration.md gives (#1814)" "1" \
    "$([ -n "$ykl" ] && grep -cxF -- "$ykl" "$DIR/docs/configuration.md")"
 grep -v '^bind-key y ' "$DIR/examples/full.tmux.conf" > "$ykd/noline.conf"
 ykc() { "$TMUX_REAL" -L "$YKO" capture-pane -p -J -t "$1" 2>/dev/null; }   # <outer session>
-HOME="$yh" fresh_server -L "$YN" -f "$ykd/noline.conf" -- -d -s t -x 120 -y 30 -c "$ykd/wd" \
+HOME="$yh" COCKPIT_CLAUDE="$ykd/zzclaude" fresh_server -L "$YN" -f "$ykd/noline.conf" -- -d -s t \
+    -x 120 -y 30 -c "$ykd/wd" \
     'exec sleep 300'
 if loaded_on "$YN" "without that line, the tmux-yank loaded after cockpit holds prefix y (#1814)"
 then
@@ -22344,7 +22374,8 @@ then
                "main  no reading" "$(ykc n)" ;;
     esac
 fi
-HOME="$yh" fresh_server -L "$YK" -f "$DIR/examples/full.tmux.conf" -- -d -s t -x 120 -y 30 \
+HOME="$yh" COCKPIT_CLAUDE="$ykd/zzclaude" fresh_server -L "$YK" -f "$DIR/examples/full.tmux.conf" \
+    -- -d -s t -x 120 -y 30 \
     -c "$ykd/wd" 'exec sleep 300'
 if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the load (#1814)"; then
     "$TMUX_REAL" -L "$YKO" -f /dev/null new-session -d -s o -x 200 -y 32 -c "$ykd/wd" \

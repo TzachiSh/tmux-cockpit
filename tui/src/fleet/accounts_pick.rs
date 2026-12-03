@@ -1,9 +1,13 @@
 //! `cockpit-tui accounts pick`: the accounts picker, in the popup scripts/tm opens on prefix y. A
 //! row per account: its name, its login's email, then what is left of its 5-hour and its weekly
 //! window, each as a bar, the share left and the time to the window's reset, from the account's
-//! kept reading (data/accounts.rs). The screen is pick.rs's with no filter, since its keys are
-//! commands. Like the saves picker it writes one action line and the caller (`scripts/tm`) acts
-//! on it: `start <name>` or `add`.
+//! kept reading (data/accounts.rs). As the picker opens, each folder's claude says whether it is
+//! logged in (#1846): a row's name is faint until it answers, and a folder that is not logged in,
+//! or whose claude gives no answer, says `not logged in` or `login unknown` in place of its
+//! windows. Enter still starts claude on it. The screen is pick.rs's with no filter, since its
+//! keys are commands. Like the saves picker it writes one action line and the caller
+//! (`scripts/tm`) acts on it: `start <name>` or `add`.
+use crate::backend::WideCellBackend;
 use crate::board::AGED;
 use crate::data::accounts::{Said, said};
 use crate::data::{Lines, Window, fmt_dur};
@@ -12,19 +16,29 @@ use crate::sessions::{Act, emit};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 use ratatui::Frame;
+use ratatui::Terminal;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthStr;
 
 /// One account as the picker gets it: its name, the email of its login
-/// ([`email`](crate::data::accounts::email)), and its kept reading as
-/// [`reading`](crate::data::accounts::reading) reads it.
+/// ([`email`](crate::data::accounts::email)), its kept reading as
+/// [`reading`](crate::data::accounts::reading) reads it, and whether its folder is logged in as
+/// its claude's `auth status` said ([`auth_said`](crate::data::accounts::auth_said), #1846):
+/// `None` until it answers, then logged in or not, or why there is no answer.
 pub struct Account {
     pub name: String,
     pub email: Option<String>,
     pub reading: Result<Option<String>, String>,
+    pub login: Option<Result<bool, String>>,
 }
+
+/// How often the picker looks for a login's answer while one is due (#1846).
+const ANSWER_TICK: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// #1846: each account's login as its claude said it, by the account's index in the picker.
+pub type Answers = std::sync::mpsc::Receiver<(usize, Result<bool, String>)>;
 
 /// What a key or a click asks for.
 #[derive(Debug, PartialEq, Eq)]
@@ -189,6 +203,19 @@ impl View {
             .unwrap_or(0)
     }
 
+    /// #1846: account `i`'s login, as its claude said it. An index past the accounts changes
+    /// nothing.
+    pub fn logged(&mut self, i: usize, said: Result<bool, String>) {
+        if let Some(a) = self.accounts.get_mut(i) {
+            a.login = Some(said);
+        }
+    }
+
+    /// #1846: whether a login has yet to answer.
+    pub fn checking(&self) -> bool {
+        self.accounts.iter().any(|a| a.login.is_none())
+    }
+
     pub fn selected(&self) -> Option<&Account> {
         let &i = self.pick.shown.get(self.pick.sel)?;
         self.accounts.get(i)
@@ -282,6 +309,8 @@ impl View {
         let nw = self.name_w();
         let f = fit(w, nw, self.email_w());
         let value = Style::new().fg(th.value);
+        // #1846: faint until its claude says whether the folder is logged in
+        let name = if a.login.is_some() { value } else { Style::new().fg(th.faint) };
         let mut spans = vec![
             if sel {
                 Span::styled(self.g.active, Style::new().fg(th.accent))
@@ -291,7 +320,7 @@ impl View {
             Span::raw(" "),
             Span::styled(
                 padded(self.g.trunc(&a.name, nw), nw),
-                if sel { value.add_modifier(Modifier::BOLD) } else { value },
+                if sel { name.add_modifier(Modifier::BOLD) } else { name },
             ),
             Span::raw(GAP),
         ];
@@ -302,6 +331,16 @@ impl View {
             };
             spans.push(Span::styled(padded(email, f.email), Style::new().fg(c)));
             spans.push(Span::raw(GAP));
+        }
+        let login = match &a.login {
+            Some(Ok(false)) => Some(("not logged in", th.needs)),
+            Some(Err(_)) => Some(("login unknown", th.meta)),
+            Some(Ok(true)) | None => None,
+        };
+        if let Some((words, c)) = login {
+            let room = w.saturating_sub(f.lead(nw));
+            spans.push(Span::styled(self.g.trunc(words, room), Style::new().fg(c)));
+            return Line::from(spans);
         }
         match said(a.reading.clone(), self.now, self.lines) {
             Said::Open(Some(open), closed) => {
@@ -425,24 +464,37 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
 
 /// The picker on `accounts`, then its action, written as the saves picker writes its own: to
 /// `COCKPIT_ACTION`'s file, else stdout. Exit 0 with an action written, 1 for a cancel (nothing
-/// written), 2 with no terminal, 3 when the action could not be written.
-pub fn run(accounts: Vec<Account>) -> i32 {
-    let file = std::env::var("COCKPIT_ACTION").ok().filter(|f| !f.is_empty());
-    let th = Theme::load();
-    let mut v = View::new(accounts, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
-    let mut term = match pick::open_screen("accounts") {
+/// written), 2 with no terminal, 3 when the action could not be written. `open` opens the screen
+/// ([`pick::open_screen`]) before anything else. `ask` starts each account's login check once
+/// it is open, so a picker that cannot draw asks no claude, and brings each answer by the
+/// account's index (#1846): the picker draws as each comes.
+pub fn run(
+    accounts: Vec<Account>,
+    open: impl FnOnce() -> Result<Terminal<WideCellBackend<std::fs::File>>, i32>,
+    ask: impl FnOnce() -> Answers,
+) -> i32 {
+    let mut term = match open() {
         Ok(t) => t,
         Err(c) => return c,
     };
+    let file = std::env::var("COCKPIT_ACTION").ok().filter(|f| !f.is_empty());
+    let th = Theme::load();
+    let mut v = View::new(accounts, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
+    let answers = ask();
     let step = loop {
+        while let Ok((i, said)) = answers.try_recv() {
+            v.logged(i, said);
+        }
         let area = pick::screen(&term);
         v.pick.clamp(area);
         if term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
             break Step::Cancel;
         }
-        let s = match event::read() {
-            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => v.key(k, area),
-            Ok(Event::Mouse(m)) => v.mouse(m, area),
+        // while a login is due, wake to draw its answer; else wait for a key as before
+        let ready = if v.checking() { event::poll(ANSWER_TICK) } else { Ok(true) };
+        let s = match ready.and_then(|r| if r { event::read().map(Some) } else { Ok(None) }) {
+            Ok(Some(Event::Key(k))) if k.kind != KeyEventKind::Release => v.key(k, area),
+            Ok(Some(Event::Mouse(m))) => v.mouse(m, area),
             Ok(_) => Step::Continue,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => Step::Continue,
             Err(_) => Step::Cancel,
