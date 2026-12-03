@@ -27874,24 +27874,49 @@ ss_clear
 # #1624: the work is cockpit-tui's hook, through hook_run with the pane in TMUX_PANE, and
 # review-gate's Stop saves the id by the same rule, once its gate (launch, #1992) let it run. A
 # stub board logs each call. agent-state's call here names its pane with no TMUX_PANE, so it asks
-# no launch. This Stop changes the pane's ◆, so review-gate recounts the pane through agent-state,
-# whose own gate asks launch again for its pane (#1992).
-ss_stop() {                   # <session_id>: one Stop payload through review-gate, on $SSP
+# no launch. A Stop that changes the pane's ◆ also recounts the pane through agent-state, whose own
+# gate asks launch again (#1992). The ◆ is tmux-review --delta's answer for the pane's folder, so
+# these two rows run on a pane of their own in a repo of their own, not in the checkout the suite
+# runs from: a clean tree leaves the ◆ off, and an untracked file sets it.
+ss_stop() {                   # <session_id> [pane]: one Stop payload through review-gate, on $SSP
     printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' "$1" |
-        env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
-        >/dev/null 2>&1
+        env HOME="$SSH" TMUX_PANE="${2:-$SSP}" XDG_STATE_HOME="$SSD/rg" \
+        "$DIR/scripts/review-gate" >/dev/null 2>&1
 }
 printf '#!/bin/sh\nprintf "%%s %%s\\n" "$*" "$TMUX_PANE" >> "${0%%/*}/tui.log"\n' > "$SSD/tui"
 chmod +x "$SSD/tui"
+SSR="$SSD/repo"; mkdir -p "$SSR"
+# The suite's HOME holds no git identity and its top unsets every GIT_ variable, so the commit
+# names its own, as each repo the suite makes does: without one it fails, f stays staged on an
+# unborn HEAD, and --delta reads that as a change.
+( cd "$SSR" || exit
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  git init -q -b main . && printf 'a\n' > f && git add -A && git commit -q -m init ) >/dev/null 2>&1
+SSQ=$(tmux new-window -d -c "$SSR" -P -F '#{pane_id}' 'exec -a claude sleep 600')
+ss_hooks() {                  # the repo's commits and tree, the ◆ on $SSQ, each hook call logged
+    printf 'commits[%s] tree[%s] ◆[%s]\n' "$(git -C "$SSR" rev-list --count HEAD 2>/dev/null)" \
+        "$(git -C "$SSR" status --porcelain | paste -sd' ')" \
+        "$(tmux show-option -pqv -t "$SSQ" @cockpit_review)"
+    grep '^hook ' "$SSD/tui.log"
+}
 printf '{"session_id":"%s"}\n' $SSU1 | env -u TMUX_PANE COCKPIT_TUI_BIN="$SSD/tui" HOME="$SSH" \
-    "$DIR/scripts/agent-state" session "$SSP"
-COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1
+    "$DIR/scripts/agent-state" session "$SSQ"
+COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1 "$SSQ"
 SSABI=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 is "agent-state session and review-gate's Stop run cockpit-tui's hook, the pane in TMUX_PANE (#1624)" \
-    "hook --abi $SSABI session $SSP
-hook --abi $SSABI launch $SSP
-hook --abi $SSABI launch $SSP
-hook --abi $SSABI session-id $SSP" "$(grep '^hook ' "$SSD/tui.log")"
+    "commits[1] tree[] ◆[]
+hook --abi $SSABI session $SSQ
+hook --abi $SSABI launch $SSQ
+hook --abi $SSABI session-id $SSQ" "$(ss_hooks)"
+printf 'b\n' > "$SSR/new"; : > "$SSD/tui.log"
+COCKPIT_TUI_BIN="$SSD/tui" ss_stop $SSU1 "$SSQ"
+is "a Stop that sets the pane's ◆ recounts it, and agent-state's gate asks launch again (#1992)" \
+    "commits[1] tree[?? new] ◆[pending]
+hook --abi $SSABI launch $SSQ
+hook --abi $SSABI launch $SSQ
+hook --abi $SSABI session-id $SSQ" "$(ss_hooks)"
+tmux kill-pane -t "$SSQ"
+unset -f ss_hooks
 ss_stop $SSU1
 is "review-gate's Stop saves a session id the pane has not saved" "$SSU1" "$(ss_opt session)"
 ss_clear
