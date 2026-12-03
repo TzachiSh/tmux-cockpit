@@ -38,8 +38,8 @@ pub enum Exit {
     /// and the next event writes again ([`apply`]).
     Done,
     /// The work failed, and why on stderr: `--abi`, when it cannot write its number, and
-    /// `session` and `session-id`, when the environment of the claude above the hook cannot be
-    /// read (#1750).
+    /// `session` and `session-id`, when the walk to the claude above the hook cannot read a
+    /// process on its way (#1750).
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
@@ -183,8 +183,8 @@ fn edge(c: Call) -> Result<(), String> {
     let payload = input::read(input::stdin(), input::WAIT, max, done);
     let env = env::read();
     match c {
-        Call::Session => session::run(&payload, env.pane(), env.config(), true),
-        Call::SessionId => session::run(&payload, env.pane(), env.config(), false),
+        Call::Session => session::run(&payload, env.pane(), env.config(), true, crate::data::launch()),
+        Call::SessionId => session::run(&payload, env.pane(), env.config(), false, crate::data::launch()),
         Call::Sub(v) => {
             files(&env, |_, now| plan::plan(v, &payload, now));
             Ok(())

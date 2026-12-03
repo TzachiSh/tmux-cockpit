@@ -4,6 +4,7 @@
 //! alone, from review-gate's Stop. Every value is untrusted: each is checked, then set with
 //! `set-option -p`, which expands no format, in a call of its own. The pane comes in TMUX_PANE,
 //! which each thin entry sets ([`super::env`]). A nested claude's hooks write nothing (#1750).
+use crate::data::Launch;
 use std::path::Path;
 
 /// The payload bytes the edge reads for `session` and `session-id` ([`super::input::read`]'s
@@ -179,12 +180,11 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool) -> Vec<Vec<String>>
 /// the next hook does. A write that fails is dropped, as a hook's write always was. A hook of a
 /// claude that another Claude Code started writes nothing either: a claude -p that the pane's
 /// claude runs from its Bash tool inherits the pane's TMUX_PANE, and its session is not the
-/// pane's (#1750, [`crate::data::launch`]). One whose claude's environment cannot be read writes
-/// nothing and says why.
-pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool) -> Result<(), String> {
-    use crate::data::Launch;
+/// pane's (#1750): `launch` is [`crate::data::launch`]'s answer. One whose walk could not read a
+/// process writes nothing and says why.
+pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool, launch: Launch) -> Result<(), String> {
     let Some(pane) = pane else { return Ok(()) };
-    match crate::data::launch() {
+    match launch {
         Launch::Nested => return Ok(()),
         Launch::Unread(why) => return Err(why),
         Launch::NoClaude | Launch::Top => {}
@@ -205,6 +205,18 @@ pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #1750: a nested claude's hook writes nothing, and one whose walk could not read a process
+    /// says why. Both end before the pane's read, so neither asks tmux anything.
+    #[test]
+    fn a_nested_claude_writes_nothing_and_an_unread_one_says_why() {
+        let why = "cannot read the environment of claude 8";
+        assert_eq!(run(b"{}", Some("%1"), None, true, Launch::Nested), Ok(()));
+        assert_eq!(
+            run(b"{}", Some("%1"), None, false, Launch::Unread(why.into())),
+            Err(why.to_string())
+        );
+    }
 
     const ID: &str = "11111111-2222-4333-8444-555555555555";
 

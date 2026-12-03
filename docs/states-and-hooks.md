@@ -769,20 +769,23 @@ inside is refused there as on `session` (#1624).
 
 A `claude -p` that a pane's claude runs, from its Bash tool or a `!` line, inherits the pane's
 `TMUX_PANE`, and its hooks run as an interactive session's do: `claude -p` loads them "as an
-interactive session would" ([headless](https://code.claude.com/docs/en/headless), "Start faster
-with bare mode"), and "A hook process inherits the parent environment"
-([hooks](https://code.claude.com/docs/en/hooks), "Common input fields"). Its `SessionStart` and
-its `Stop` would put its id on the pane, so `hook session` and `hook session-id` save nothing
-for it (#1750). They tell it by `CLAUDE_CODE_CHILD_SESSION`, which Claude Code sets to `1` in
-what its Bash, PowerShell and Monitor tools, its hooks and its status line start, and which
-"reliably distinguishes a nested session from a top-level `claude`"
-([env-vars](https://code.claude.com/docs/en/env-vars), "Variables"). A hook always has it, so the
-hook reads it in the environment of the nearest process above it that the board takes for Claude
-Code (`agentid::claude_cmd`). With no such process, a hook run by hand, it saves as before. One
-whose environment cannot be read saves nothing, and the hook exits 1 with the reason on stderr.
-Two limits: the variable needs Claude Code 2.1.172 or later, and a tmux server started from
-inside a Claude Code tool passes it to every pane, so each pane's `claude` reads as nested and
-saves no id. Start tmux from a terminal.
+interactive session would" ([headless](https://code.claude.com/docs/en/headless), "Start faster with
+bare mode"), and "A hook process inherits the parent environment"
+([hooks](https://code.claude.com/docs/en/hooks), "Common input fields"). Its `SessionStart` and its
+`Stop` would put its id on the pane, so `hook session` and `hook session-id` save nothing for it
+(#1750). They tell it by `CLAUDE_CODE_CHILD_SESSION`, which Claude Code sets to `1` "in subprocesses
+Claude Code spawns via the Bash, PowerShell, and Monitor tools, hook commands, and status line
+commands", and which "reliably distinguishes a nested session from a top-level `claude` launched in
+an IDE-integrated terminal" ([env-vars](https://code.claude.com/docs/en/env-vars), "Variables"). A
+hook always has it, so the hook walks up to the nearest process the board takes for Claude Code
+(`agentid::claude_cmd`) and reads that claude's own environment. A claude can also inherit the
+variable with no Claude Code above it, "for example from a `screen` session or a background launcher
+first started by Claude Code's Bash tool", or from a tmux server started there, a case Claude Code
+itself ignores "As of v2.1.178" (the same page, `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE`). So a
+claude counts as nested only when another claude is above it too. With no claude above the hook, as
+for a hook run by hand, it saves as before. A process on the way that cannot be read saves nothing,
+and the hook exits 1 with the reason on stderr. The variable needs Claude Code 2.1.172 or later:
+before that, a nested claude's hooks still save its id.
 
 The ids come from the payload's first 4 KB, read across lines up to the newline after
 `session_id`, `transcript_path` and `cwd`: `UserPromptSubmit` carries the whole prompt.

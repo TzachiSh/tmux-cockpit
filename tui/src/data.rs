@@ -1696,10 +1696,18 @@ pub(crate) fn is_ssh(cmd: &str) -> bool {
 /// The most that is read of a cmdline. One this long is cut.
 const CMDLINE_MAX: u64 = 1 << 20;
 
-/// `/proc/<pid>/<name>`, at most `max` bytes of it; `None` where it cannot be read or is not
-/// UTF-8.
+/// `/proc/<pid>/<name>`, at most `max` bytes of it; `None` where it cannot be read. The one read
+/// of a /proc file. Its files are the kernel's, so no symlink or FIFO can stand in for one. An
+/// environment may hold bytes that are not UTF-8, a folder's name in PWD (#1750).
+fn proc_bytes(pid: &str, name: &str, max: u64) -> Option<Vec<u8>> {
+    let mut v = Vec::new();
+    File::open(format!("/proc/{pid}/{name}")).ok()?.take(max).read_to_end(&mut v).ok()?;
+    Some(v)
+}
+
+/// [`proc_bytes`] as text; `None` where it cannot be read or is not UTF-8.
 fn proc_file(pid: &str, name: &str, max: u64) -> Option<String> {
-    crate::board::read_small(std::path::Path::new(&format!("/proc/{pid}/{name}")), max).ok()
+    String::from_utf8(proc_bytes(pid, name, max)?).ok()
 }
 
 /// The pid of the job in the foreground of the pane's terminal, the one tmux names the pane by:
@@ -1760,55 +1768,78 @@ fn claude_argv_of(first: &str, comm: &str, again: &str) -> Option<Vec<String>> {
 pub(crate) enum Launch {
     /// No Claude Code above: a hook run by hand or by a test.
     NoClaude,
-    /// One that no Claude Code started, as the pane's own, started in its shell.
+    /// One that no Claude Code started: the pane's own, started in its shell, also when it
+    /// inherited [`CHILD_SESSION`] from a tmux server, a screen or a launcher that a tool started.
     Top,
-    /// One that another Claude Code started from a tool.
+    /// One that another Claude Code started from a tool: its own environment holds
+    /// [`CHILD_SESSION`], and another claude is above it.
     Nested,
-    /// One whose environment cannot be read, and why.
+    /// The walk could not read a process on its way, and why.
     Unread(String),
 }
 
-/// What Claude Code sets in what its Bash, PowerShell and Monitor tools, its hooks and its status
-/// line start, and an IDE's terminal does not: "it reliably distinguishes a nested session from a
-/// top-level claude" (<https://code.claude.com/docs/en/env-vars>, "Variables", Claude Code 2.1.172
-/// or later). A hook's own environment always holds it, so [`launch`] reads the claude's.
+/// What Claude Code sets "in subprocesses Claude Code spawns via the Bash, PowerShell, and Monitor
+/// tools, hook commands, and status line commands", and IDE extensions do not, "so it reliably
+/// distinguishes a nested session from a top-level claude launched in an IDE-integrated terminal"
+/// (<https://code.claude.com/docs/en/env-vars>, "Variables", Claude Code 2.1.172 or later). A
+/// hook's own environment always holds it, so [`launch`] reads the claude's. A claude can also
+/// inherit it with no Claude Code above: "an inherited CLAUDE_CODE_CHILD_SESSION value, for example
+/// from a screen session or a background launcher first started by Claude Code's Bash tool", and
+/// "As of v2.1.178, Claude Code detects the tmux case automatically and ignores the inherited
+/// marker" (the same page, CLAUDE_CODE_FORCE_SESSION_PERSISTENCE). So it counts only with a claude
+/// above.
 const CHILD_SESSION: &str = "CLAUDE_CODE_CHILD_SESSION=1";
 
 /// [`Launch`] of the claude nearest above this process: its parents in /proc, the first whose
-/// comm is Claude Code's ([`agentid::claude_cmd`]), and that claude's own environment.
+/// comm is Claude Code's ([`agentid::claude_cmd`]), that claude's own environment, and whether
+/// another claude is above it.
 pub(crate) fn launch() -> Launch {
-    launch_by(&std::process::id().to_string(), |pid, name| proc_file(pid, name, CMDLINE_MAX))
+    launch_by(&std::process::id().to_string(), |pid, name| proc_bytes(pid, name, CMDLINE_MAX))
 }
 
-/// [`launch`] over the /proc files `read` gives, by pid and name. The walk ends with no claude at
-/// pid 1 or at a parent it cannot read, and is bounded, since a parent chain read across a reused
-/// pid could loop. An environment as long as the cap may be cut, so it counts as unread.
-fn launch_by(me: &str, read: impl Fn(&str, &str) -> Option<String>) -> Launch {
-    let mut pid = me.to_string();
-    for _ in 0..64 {
-        let parent = read(&pid, "stat").and_then(|s| {
-            agents::stat_field(&s, 1)
-                .filter(|p| agents::all_digits(p) && *p != "0" && *p != "1")
-                .map(String::from)
-        });
-        let Some(parent) = parent else {
-            return Launch::NoClaude;
-        };
-        if read(&parent, "comm").is_some_and(|c| agentid::claude_cmd(c.trim_end_matches('\n'))) {
-            return match read(&parent, "environ") {
-                Some(e) if (e.len() as u64) < CMDLINE_MAX => {
-                    if e.split('\0').any(|v| v == CHILD_SESSION) {
-                        Launch::Nested
-                    } else {
-                        Launch::Top
-                    }
-                }
-                _ => Launch::Unread(format!("cannot read the environment of claude {parent}")),
+/// [`launch`] over the /proc files `read` gives, by pid and name. A walk ends with no claude at
+/// pid 0 or 1, and is bounded, since a parent chain read across a reused pid could loop. A stat,
+/// comm or environment it cannot read on its way is an answer of its own, never "no claude". An
+/// environment as long as the cap may be cut, so it counts as unread.
+fn launch_by(me: &str, read: impl Fn(&str, &str) -> Option<Vec<u8>>) -> Launch {
+    let parent = |pid: &str| -> Result<Option<String>, String> {
+        let stat = read(pid, "stat").ok_or_else(|| format!("cannot read the parent of process {pid}"))?;
+        let stat = String::from_utf8_lossy(&stat);
+        let p = agents::stat_field(&stat, 1)
+            .filter(|p| agents::all_digits(p))
+            .ok_or_else(|| format!("cannot read the parent of process {pid}"))?;
+        Ok((p != "0" && p != "1").then(|| p.to_string()))
+    };
+    let claude = |pid: &str| -> Result<bool, String> {
+        let c = read(pid, "comm").ok_or_else(|| format!("cannot read the name of process {pid}"))?;
+        Ok(agentid::claude_cmd(String::from_utf8_lossy(&c).trim_end_matches('\n')))
+    };
+    let above = |from: &str| -> Result<Option<String>, String> {
+        let mut pid = from.to_string();
+        for _ in 0..64 {
+            let Some(p) = parent(&pid)? else {
+                return Ok(None);
             };
+            if claude(&p)? {
+                return Ok(Some(p));
+            }
+            pid = p;
         }
-        pid = parent;
-    }
-    Launch::NoClaude
+        Ok(None)
+    };
+    let walk = || -> Result<Launch, String> {
+        let Some(c) = above(me)? else {
+            return Ok(Launch::NoClaude);
+        };
+        let env = read(&c, "environ")
+            .filter(|e| (e.len() as u64) < CMDLINE_MAX)
+            .ok_or_else(|| format!("cannot read the environment of claude {c}"))?;
+        if !env.split(|&b| b == 0).any(|v| v == CHILD_SESSION.as_bytes()) {
+            return Ok(Launch::Top);
+        }
+        Ok(if above(&c)?.is_some() { Launch::Nested } else { Launch::Top })
+    };
+    walk().unwrap_or_else(Launch::Unread)
 }
 
 /// One pane as the branch popup's goto reads it (#303, #470).
@@ -2226,77 +2257,123 @@ mod tests {
 
     /// A process table for [`launch_by`]: pid, parent, comm and environment, None where it cannot
     /// be read.
-    type ProcRow = (&'static str, &'static str, &'static str, Option<&'static str>);
+    type ProcRow = (&'static str, &'static str, &'static str, Option<&'static [u8]>);
 
-    fn proc_table(rows: &'static [ProcRow]) -> impl Fn(&str, &str) -> Option<String> {
+    fn proc_table(rows: &'static [ProcRow]) -> impl Fn(&str, &str) -> Option<Vec<u8>> {
         move |pid: &str, name: &str| {
             let &(_, parent, comm, env) = rows.iter().find(|r| r.0 == pid)?;
             match name {
-                "stat" => Some(format!("{pid} ({comm}) S {parent} {pid} {pid} 0 {pid}")),
-                "comm" => Some(format!("{comm}\n")),
-                "environ" => env.map(String::from),
+                "stat" => Some(format!("{pid} ({comm}) S {parent} {pid} {pid} 0 {pid}").into_bytes()),
+                "comm" => Some(format!("{comm}\n").into_bytes()),
+                "environ" => env.map(<[u8]>::to_vec),
                 _ => None,
             }
         }
     }
 
     /// What Claude Code gives every hook it runs, the nested one's and the top one's alike.
-    const HOOK_ENV: Option<&str> = Some("CLAUDECODE=1\0CLAUDE_CODE_CHILD_SESSION=1\0TMUX_PANE=%1\0");
+    const HOOK_ENV: Option<&[u8]> = Some(b"CLAUDECODE=1\0CLAUDE_CODE_CHILD_SESSION=1\0TMUX_PANE=%1\0");
 
-    /// #1750: the claude nearest above the hook decides, by CLAUDE_CODE_CHILD_SESSION in its own
-    /// environment, never the hook's. No claude above is no answer, and one whose environment
-    /// cannot be read is said.
+    /// #1750: the claude nearest above the hook is nested when its own environment holds
+    /// CLAUDE_CODE_CHILD_SESSION=1, never the hook's, and another claude is above it. A marker with
+    /// no claude above was inherited, from a tmux server, a screen or a launcher, and is top. No
+    /// claude above the hook is no answer, and a process the walk cannot read is said.
     #[test]
     fn the_claude_above_a_hook_is_nested_when_its_own_environment_has_child_session() {
         // 9 the hook, 8 agent-state, 7 the claude that ran it, 6 a shell, 5 a claude above that
         static TOP: [ProcRow; 4] = [
             ("9", "8", "cockpit-tui", HOOK_ENV),
             ("8", "7", "agent-state", HOOK_ENV),
-            ("7", "6", "claude", Some("HOME=/h\0TMUX_PANE=%1\0")),
-            ("6", "1", "bash", Some("")),
+            ("7", "6", "claude", Some(b"HOME=/h\0TMUX_PANE=%1\0")),
+            ("6", "1", "bash", Some(b"")),
         ];
         static NESTED: [ProcRow; 5] = [
             ("9", "8", "cockpit-tui", HOOK_ENV),
             ("8", "7", "agent-state", HOOK_ENV),
-            ("7", "6", "2.1.318", Some("TMUX_PANE=%1\0CLAUDE_CODE_CHILD_SESSION=1\0")),
-            ("6", "5", "bash", Some("CLAUDE_CODE_CHILD_SESSION=1\0")),
-            ("5", "1", "claude", Some("TMUX_PANE=%1\0")),
+            (
+                "7",
+                "6",
+                "2.1.318",
+                Some(b"TMUX_PANE=%1\0CLAUDE_CODE_CHILD_SESSION=1\0PWD=/x\xff\0"),
+            ),
+            ("6", "5", "bash", Some(b"CLAUDE_CODE_CHILD_SESSION=1\0")),
+            ("5", "1", "claude", Some(b"TMUX_PANE=%1\0")),
         ];
-        static OTHER_VALUE: [ProcRow; 2] = [
+        static INHERITED: [ProcRow; 4] = [
+            ("9", "8", "cockpit-tui", HOOK_ENV),
+            ("8", "7", "claude", Some(b"CLAUDE_CODE_CHILD_SESSION=1\0")),
+            ("7", "6", "bash", Some(b"CLAUDE_CODE_CHILD_SESSION=1\0")),
+            ("6", "1", "tmux: server", Some(b"CLAUDE_CODE_CHILD_SESSION=1\0")),
+        ];
+        static NO_MARKER_ABOVE: [ProcRow; 3] = [
+            ("9", "8", "cockpit-tui", HOOK_ENV),
+            ("8", "7", "claude", Some(b"PWD=/x\xff\0")),
+            ("7", "1", "claude", Some(b"")),
+        ];
+        static OTHER_VALUE: [ProcRow; 3] = [
             ("9", "8", "cockpit-tui", HOOK_ENV),
             (
                 "8",
-                "1",
+                "7",
                 "claude",
-                Some("CLAUDE_CODE_CHILD_SESSION=0\0XCLAUDE_CODE_CHILD_SESSION=1\0"),
+                Some(b"CLAUDE_CODE_CHILD_SESSION=0\0XCLAUDE_CODE_CHILD_SESSION=1\0"),
             ),
+            ("7", "1", "claude", Some(b"")),
         ];
         static NONE: [ProcRow; 3] = [
             ("9", "8", "cockpit-tui", HOOK_ENV),
             ("8", "2", "agent-state", HOOK_ENV),
-            ("2", "1", "bash", Some("CLAUDE_CODE_CHILD_SESSION=1\0")),
+            ("2", "1", "bash", Some(b"CLAUDE_CODE_CHILD_SESSION=1\0")),
         ];
-        static UNREAD: [ProcRow; 2] = [("9", "8", "cockpit-tui", HOOK_ENV), ("8", "1", "claude", None)];
-        static LOOP: [ProcRow; 2] = [("9", "8", "cockpit-tui", HOOK_ENV), ("8", "8", "bash", Some(""))];
-        assert_eq!(launch_by("9", proc_table(&TOP)), Launch::Top, "the pane's own claude");
-        assert_eq!(launch_by("9", proc_table(&NESTED)), Launch::Nested, "a claude -p from a tool");
-        assert_eq!(launch_by("9", proc_table(&OTHER_VALUE)), Launch::Top, "only =1, a whole entry");
-        assert_eq!(launch_by("9", proc_table(&NONE)), Launch::NoClaude, "no claude up to pid 1");
-        assert_eq!(launch_by("9", proc_table(&LOOP)), Launch::NoClaude, "a looping chain ends");
+        static LOOP: [ProcRow; 2] = [("9", "8", "cockpit-tui", HOOK_ENV), ("8", "8", "bash", Some(b""))];
+        static NO_ENV: [ProcRow; 2] = [("9", "8", "cockpit-tui", HOOK_ENV), ("8", "1", "claude", None)];
+        let at = |rows: &'static [ProcRow]| launch_by("9", proc_table(rows));
+        assert_eq!(at(&TOP), Launch::Top, "the pane's own claude");
+        assert_eq!(at(&NESTED), Launch::Nested, "a claude -p from a tool, a PWD not UTF-8");
+        assert_eq!(at(&INHERITED), Launch::Top, "a marker with no claude above");
         assert_eq!(
-            launch_by("9", proc_table(&UNREAD)),
-            Launch::Unread("cannot read the environment of claude 8".into())
+            at(&NO_MARKER_ABOVE),
+            Launch::Top,
+            "a claude above, no marker: Claude Code before 2.1.172"
         );
-        let cut = "x".repeat(CMDLINE_MAX as usize);
-        let read = |pid: &str, name: &str| match (pid, name) {
-            ("9", "stat") => Some("9 (cockpit-tui) S 8".to_string()),
-            ("8", "comm") => Some("claude\n".to_string()),
+        assert_eq!(at(&OTHER_VALUE), Launch::Top, "only =1, a whole entry");
+        assert_eq!(at(&NONE), Launch::NoClaude, "no claude up to pid 1");
+        assert_eq!(at(&LOOP), Launch::NoClaude, "a looping chain ends");
+        let unread = |s: &str| Launch::Unread(s.to_string());
+        assert_eq!(at(&NO_ENV), unread("cannot read the environment of claude 8"));
+        let no_stat = |pid: &str, name: &str| match (pid, name) {
+            ("9", "stat") => Some(b"9 (cockpit-tui) S 8".to_vec()),
+            ("8", "comm") => Some(
+                b"agent-state
+"
+                .to_vec(),
+            ),
+            _ => None,
+        };
+        assert_eq!(
+            launch_by("9", no_stat),
+            unread("cannot read the parent of process 8"),
+            "a stat on the way"
+        );
+        let no_comm = |pid: &str, name: &str| match (pid, name) {
+            ("9", "stat") => Some(b"9 (cockpit-tui) S 8".to_vec()),
+            _ => None,
+        };
+        assert_eq!(
+            launch_by("9", no_comm),
+            unread("cannot read the name of process 8"),
+            "a comm on the way"
+        );
+        let cut = vec![b'x'; CMDLINE_MAX as usize];
+        let long = |pid: &str, name: &str| match (pid, name) {
+            ("9", "stat") => Some(b"9 (cockpit-tui) S 8".to_vec()),
+            ("8", "comm") => Some(b"claude\n".to_vec()),
             ("8", "environ") => Some(cut.clone()),
             _ => None,
         };
         assert_eq!(
-            launch_by("9", read),
-            Launch::Unread("cannot read the environment of claude 8".into()),
+            launch_by("9", long),
+            unread("cannot read the environment of claude 8"),
             "an environment the cap may have cut"
         );
     }
