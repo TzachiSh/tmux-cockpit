@@ -121,6 +121,10 @@ release() {
     # message goes, but only while the slot is still ours: a poller refused at its claim keeps the
     # message it wrote (#1978). First, as the drop below empties the slot.
     [ -z "$KEY" ] || poll_err_back "$KEY_CLASH $KEY" "#{==:#{$SLOT},$$}"
+    # Its own read error goes with it, on the same terms (#2009): another poller that fails the
+    # same way puts it back at its next failing tick (#1997). A poller refused at its claim keeps
+    # the one it took on at its start.
+    [ -z "$lasterr" ] || poll_err_back "$lasterr" "#{==:#{$SLOT},$$}"
     tmux if-shell -F "#{==:#{$SLOT},$$}" "$drop" 2>/dev/null
     [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
     # A signal between `sleep &` and `sleeper=$!` leaves the pid unsaved; the sleep is still a
@@ -132,12 +136,13 @@ release() {
 # Why the last read failed, in @cockpit_poll_err, and said once in a message: without it a poller
 # that cannot run claude or jq is silent, and the stuck pane looks like #174 again. A good read
 # takes back the read error this poller holds in lasterr, and only that text: a message another
-# writer put there since stays (#1978). The option outlives this poller, so the next one takes
-# that read error on at its start (below) and does not say it again. A read that fails as the last
-# did puts its read error back, unsaid, while the slot is empty: another poller's take-back of the
-# same text, or a cut, would otherwise leave it said nowhere while it lasts (#1997). Only into an
-# empty slot, which the server tests in the same command, so another writer's message stays. One
-# call a tick, only while a read keeps failing the same way.
+# writer put there since stays (#1978). release takes it back as the poller leaves (#2009). One
+# killed with no release leaves it, and the next poller takes it on at its start (below), so it
+# does not say it again. A read that fails as the last did puts its read error back, unsaid, while
+# the slot is empty: another poller's take-back of the same text, or a cut, would otherwise leave
+# it said nowhere while it lasts (#1997). Only into an empty slot, which the server tests in the
+# same command, so another writer's message stays. One call a tick, only while a read keeps
+# failing the same way.
 E_JQ="no jq on PATH" E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
 E_JSON="claude agents gave unreadable json"
 poll_err() {                  # <reason> | ""
