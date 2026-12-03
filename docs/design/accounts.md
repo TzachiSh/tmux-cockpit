@@ -41,10 +41,10 @@ The work account is never in the pool. The switch is a key by default
 
 The picker's Add account, `a`, logs a new folder in and gives it the folders `main` trusts, and each
 `accounts start` of another account gives it, the same way, the folders `main` trusts since
-(#1816). That copy reads one key of a global config, and the email below is the only other the
-cockpit reads: in `~/.claude.json`,
-each `projects["<path>"].hasTrustDialogAccepted` that is `true`, under its exact key, and only
-that key written into the account's `.claude.json`. It goes one way only: main's file is never
+(#1816). The copy reads, in `~/.claude.json`, each `projects["<path>"].hasTrustDialogAccepted`
+that is `true`, under its exact key, and writes only that key into the account's
+`.claude.json`. That key and the email below are the only values of a global config the cockpit
+reads. It goes one way only: main's file is never
 written, as its sessions almost always run. Every other value of main's file stays raw and
 is never parsed or copied: a project can hold MCP servers with their secrets, and the file holds
 the account's identity. The write is skipped, with the reason, while the board sees a claude on
@@ -105,9 +105,10 @@ email is drawn on screen, and nothing logs it.
 - **Swapping the live login file and refreshing tokens,** claude-swap's main mode. It
   handles tokens. One directory per login needs none of that.
 - **Comparing each `<dir>/.claude.json`'s login to catch a directory logged into another
-  account.** The picker shows each folder's email, and nothing else of that file is parsed: it
-  can hold MCP secrets, and the panel treats it as secret-bearing
-  (`tui/src/panel/request.rs`). The setup docs say one login per directory instead. Two
+  account.** That file can hold MCP secrets, and the panel treats it as secret-bearing
+  (`tui/src/panel/request.rs`). The picker takes only its email from it, and the trust copy only
+  adds its key and keeps every other value as it is. The setup docs say one login per directory
+  instead. Two
   directories on one login can drift when the server rotates the refresh token (claude-swap
   `src/claude_swap/session.py`).
 - **A backoff when no reset time is known** (CLIProxyAPI

@@ -21827,11 +21827,13 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     until_file "$akd/out" '?*'
     is "a row's digit runs claude with its account's dir, in the pane's folder (#1724)" \
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
-    # akshut prints shut once the picker's popup has closed. A key the closing popup takes is lost,
-    # so each prefix y after one waits for that: here the digit's tm exits once the window opens.
+    # akshut prints shut once the popup has closed: its border, titled " accounts " (scripts/tm), is
+    # gone, which is after tm's last line, not only the picker's. A key the closing popup takes is
+    # lost, so each prefix y after one waits for that: here the digit's tm exits once the window
+    # opens.
     akshut() {
         case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
-            *"start claude as"*) ;;
+            *" accounts "*) ;;
             *) echo shut ;;
         esac
     }
