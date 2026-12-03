@@ -25702,7 +25702,8 @@ until_out 1 "$TMUX_REAL" -L "$RS" display -p -t "${RN:-%none}" '#{pane_dead}'
 rs_dead=$("$TMUX_REAL" -L "$RS" display -p -t "${RN:-%none}" '#{pane_dead}' 2>/dev/null)
 is "#1737: a resumed claude that exits 1 at once keeps its pane beside the agent's, dead" "2 1" \
     "$(rs_panes "$R") $rs_dead"
-rs_cap=$("$TMUX_REAL" -L "$RS" capture-pane -p -J -t "${RN:-%none}" 2>/dev/null)
+# -S -: the cockpit line is drawn by a linefeed at the bottom, which scrolls claude's line up
+rs_cap=$("$TMUX_REAL" -L "$RS" capture-pane -p -J -S - -t "${RN:-%none}" 2>/dev/null)
 rs_line="cockpit: the resume of ${SID:0:8} ended with status 1. A key closes this pane."
 case $rs_cap in
     *"No conversation found with session ID: $SID"*"$rs_line"*)
@@ -25921,10 +25922,13 @@ is "and nothing ran for it" "1 " "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)
 # #1796: o asks `resume command <id> <folder> <pane>`, the start folder, then the target pane
 # whose account it resumes under (#1746), and the split runs the line that printed, as it is.
 # The stub binary keeps the arguments and the line, and a tmux in front of the real one, on the
-# board's PATH for this row alone, keeps the command split-window was given.
+# board's PATH for this row alone, keeps the command split-window was given: its last word before
+# the ";" that ends split-window in the command sequence (#1737). With no ";" it keeps a line that
+# says so, which no want matches, so it never records the wrong word quietly.
 mkdir -p "$RSD/stub3"; cp "$RSD/stub/claude" "$RSD/stub3/claude"
-{ printf '#!/bin/sh\n[ "$1" != split-window ] || for a; do printf %%s "$a" > %s; done\n' \
-      "$(tq "$RSD/split")"
+{ printf '#!/bin/sh\nif [ "$1" = split-window ]; then\n    s="no ; ends split-window: $*" p=\n'
+  printf '    for a; do [ "$a" != ";" ] || { s=$p; break; }; p=$a; done\n'
+  printf '    printf %%s "$s" > %s\nfi\n' "$(tq "$RSD/split")"
   printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")"; } > "$RSD/stub3/tmux"
 chmod +x "$RSD/stub3/tmux"
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
