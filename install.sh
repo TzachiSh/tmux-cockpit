@@ -313,20 +313,28 @@ set*\ @catppuccin_window_current_text\ *)
     elif ! command -v jq >/dev/null 2>&1; then row skip hooks 'jq missing'
     else
         cset="$claude_cfg/settings.json"
-        # <if missing> <jq args>: jq over cset, or the first word when there is no file, which
-        # holds nothing. Any other failure is jq's exit, and each row that reads the file names
-        # it: one with no JSON, or not this user's to read, is never a count of 0 (#2031).
+        # <jq args>: jq over cset. A settings.json that is not there holds nothing, so jq reads
+        # null in its place and still compiles the filter (#481). Not there is no file and no link
+        # at that name, in a Claude dir this user can search: a link that leads nowhere, or a dir
+        # that hides the file, is jq's exit 2. Each row that reads the file names any exit but 0
+        # and 3: no JSON, or a file this user cannot read, is never a count of 0 (#2031).
         cset_jq() {
-            if [ -e "$cset" ]; then shift; jq "$@" "$cset" 2>/dev/null; else echo "$1"; fi
+            if [ ! -e "$cset" ] && [ ! -L "$cset" ] && [ -x "$claude_cfg" ]; then
+                jq -n "$@" 2>/dev/null
+            else
+                jq "$@" "$cset" 2>/dev/null
+            fi
         }
         # jq exits 3 when it cannot compile a filter. Counted as 0, that read as "not
         # merged" (#481); it is cockpit's bug, so it gets a fail row of its own. A hook is
         # cockpit's by ours_jq's mine, the rule --uninstall --hooks takes hooks out by (#1740).
-        # mine fails on a command that is no string, and its ? skips that hook, as in the
-        # subhooks row (#2031).
+        # objects walks only what can hold a hook: an entry, or a file, that is no object holds
+        # none, and jq reads it as JSON. mine fails on a command that is no string, and its ?
+        # skips that hook. The subhooks row reads the same way (#2031).
         jqv=$(jq --version 2>/dev/null)
-        n=$(cset_jq 0 --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
-                [.hooks[]?[]?.hooks[]? | objects | select(mine)?] | length'); nrc=$?
+        n=$(cset_jq --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
+                [objects | .hooks[]?[]? | objects | .hooks[]? | objects | select(mine)?]
+                | length'); nrc=$?
         case "$nrc:${n:-0}" in
             3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             0:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
@@ -336,7 +344,7 @@ set*\ @catppuccin_window_current_text\ *)
         # Cockpit's statusLine writes the usage reading an account is closed by (#1603). --hooks
         # sets it only where there is none, so the user's own is kept, and is no fault (#1813).
         # A missing file has none. One that jq cannot read says so: --hooks would stop on it.
-        slst=$(cset_jq none -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' sl_state')
+        slst=$(cset_jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' sl_state')
         case $?:$slst in
             3:*) row fail statusline "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             0:ours) row ok statusline "cockpit's agent-context" ;;
@@ -350,8 +358,9 @@ set*\ @catppuccin_window_current_text\ *)
         # sub-reconcile came later (#403), so a box set up before them has 4 of 6. Only the hooks
         # mine says are cockpit's count, as in the hooks row (#1740). mine fails on a command that
         # is no string, and its ? skips that hook, as capture's ? did before.
-        subs=$(cset_jq 0 --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
-                   [.hooks[]?[]?.hooks[]? | objects | select(mine)? | .command
+        subs=$(cset_jq --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
+                   [objects | .hooks[]?[]? | objects | .hooks[]? | objects | select(mine)? |
+                    .command
                     | capture("agent-state (?<c>sub-(start|stop|idle|end|taskstop|reconcile))$")? |
                     .c]
                    | unique | length'); src=$?
@@ -380,8 +389,8 @@ set*\ @catppuccin_window_current_text\ *)
                       | {name: .key} + ((.value.source | objects) // {})] | mod_where($n; $d))
                     + ":" + ((.enabledPlugins | objects) // {} | .[$p] | tostring)' \
                   "$cset" 2>/dev/null); mrc=$?
-            # A read that fails here, after the hooks count read the same file, reads as nothing
-            # there.
+            # A read that fails here reads as nothing there, and a marketplace entry that is no
+            # object fails it on valid JSON (#2034).
             case $mrc:$mst in
                 3:*) row fail mod "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
                 0:ours:true) row ok mod "$pl from this checkout" ;;
