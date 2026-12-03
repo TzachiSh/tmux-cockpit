@@ -342,9 +342,10 @@ set*\ @catppuccin_window_current_text\ *)
         # written straight after the `?` of a call; 1.8 accepts it (#481).
         # The board's subagent tree reads what these six append (#361); sub-taskstop and
         # sub-reconcile came later (#403), so a box set up before them has 4 of 6. Only the hooks
-        # mine says are cockpit's count, as in the hooks row (#1740).
+        # mine says are cockpit's count, as in the hooks row (#1740). mine fails on a command that
+        # is no string, and its ? skips that hook, as capture's ? did before.
         subs=$(jq --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
-                   [.hooks[]?[]?.hooks[]? | objects | select(mine) | .command
+                   [.hooks[]?[]?.hooks[]? | objects | select(mine)? | .command
                     | capture("agent-state (?<c>sub-(start|stop|idle|end|taskstop|reconcile))$")? |
                     .c]
                    | unique | length' \
