@@ -2885,6 +2885,17 @@ note.
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for accounts with no login file (#1846)
+
+- `data::accounts::find` lists each `~/.claude-<name>` folder whatever it holds. It no longer
+  looks for a `.credentials.json`, so the skip reasons `no login, it holds no .credentials.json`
+  and `cannot look for .credentials.json` are gone: a folder that is not logged in is an account,
+  and the picker marks it. With no account, `cockpit-tui accounts` says `no account: no ~/.claude
+  folder, and no ~/.claude-<name> folder`.
+- `accounts added` copies main's trust to a folder logged in with no `.credentials.json` too, as
+  after a Console login that made an API key, or a Bedrock or Vertex login: that folder is listed
+  now.
+
 ### Contract changes for the login on the accounts picker (#1846)
 
 - `cockpit-tui accounts pick` asks each listed folder's claude whether it is logged in as it
@@ -3035,9 +3046,8 @@ note.
   that no pane whose agent runs is on the account (`data::agents_on`): each
   `projects["<path>"].hasTrustDialogAccepted` that is `true` in `~/.claude.json`, under its exact
   key, into the folder's `.claude.json`. It copies none, and says why, when tmux gives no list of
-  panes, the accounts cannot be read, or the account is not among them, as a folder logged in
-  with no `.credentials.json` is not. A project the folder lacks gets that value alone. Every
-  other value of main's file stays raw, never parsed.
+  panes, the accounts cannot be read, or the account is not among them. A project the folder
+  lacks gets that value alone. Every other value of main's file stays raw, never parsed.
   With no `~/.claude.json`, no folder trusted there, or no `.claude.json` in the new folder, it
   writes nothing and says so. The write goes to a temp file beside it, renamed over it, and the
   file's mode is put back. Each step says what it did, then `Enter closes this window`, and it
@@ -3047,10 +3057,9 @@ note.
 
 - The option that listed the accounts (#1601) is removed, and no setting takes its place: the
   accounts are the config folders under `HOME`. `~/.claude`, when it is a folder, is `main`;
-  each `~/.claude-<name>` that holds a `.credentials.json` is `<name>`, the name ASCII letters,
-  digits, `-` and `_` and not `main`. Only the file's being there is checked; it is never opened.
-  `main` goes first, then all-digit names by number, then the rest by their bytes, and a folder
-  that resolves to one listed before it is left out (`data::accounts::find`).
+  each `~/.claude-<name>` folder is `<name>`, the name ASCII letters, digits, `-` and `_` and not
+  `main`. `main` goes first, then all-digit names by number, then the rest by their bytes, and a
+  folder that resolves to one listed before it is left out (`data::accounts::find`).
 - The board reads the folders once at each fetch, for every pane, so one made while it runs is
   named at the next. It reads a transcript under the board's own `projects` dir, then under each
   other account's, and no dir twice (`data::transcript::roots`).
@@ -3064,8 +3073,7 @@ note.
   logs the reason at each fetch.
 - After the list, `cockpit-tui accounts` writes a line on stderr for each `.claude` or
   `.claude-…` entry that is no account, in their paths' order: `cockpit-tui: accounts: skipped
-  /home/u/.claude-3: no login, it holds no .credentials.json`. The other reasons are `cannot look
-  for .credentials.json, <the OS error>`, `bad name, a name is letters, digits, - and _`,
+  /home/u/.claude-a.b: bad name, a name is letters, digits, - and _`. The other reasons are
   `clashes with main, the name of ~/.claude`, `not a folder`, `cannot be resolved, <the OS error>`
   and `same folder as <name>`. A `.claude` that is not there is nothing to skip. With no account
   they come before the reason. stdout holds the accounts alone. The picker and the board show no

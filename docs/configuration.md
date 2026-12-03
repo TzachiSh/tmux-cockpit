@@ -82,14 +82,14 @@ with ([authentication](https://code.claude.com/docs/en/authentication)). The acc
 folders in your home, with nothing to set (#1814):
 
 - `~/.claude`, Claude Code's default, is `main`.
-- Each `~/.claude-<name>` that holds a `.credentials.json` is `<name>`: `~/.claude-2` is `2`. The
-  name is letters, digits, `-` and `_`, and not `main`. Cockpit checks that the file is there and
-  never opens it. A folder that holds none, such as one whose login never finished, is no account.
-  A link to a folder listed already is left out.
+- Each `~/.claude-<name>` folder is `<name>`: `~/.claude-2` is `2`. The name is letters, digits,
+  `-` and `_`, and not `main`. A folder is an account whether or not it is logged in: the
+  picker asks its claude and marks one that is not (#1846). A link to a folder listed already is
+  left out.
 - `cockpit-tui accounts` lists them, and then, on stderr, each `~/.claude` or `~/.claude-…` it
-  skipped and why: no login, a folder it may not look in for the login, a bad name, one named
-  `main`, not a folder, one it cannot resolve such as a broken link, or the same folder as an
-  account listed. When it cannot read your home folder it lists none and says why.
+  skipped and why: a bad name, one named `main`, not a folder, one it cannot resolve such as a
+  broken link, or the same folder as an account listed. When it cannot read your home folder it
+  lists none and says why.
 - They are listed `main` first, then all-digit names by number, then the rest.
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
@@ -160,10 +160,8 @@ starts, so a folder you trust under `main` later does not ask again under the ot
 board sees a claude on that account, or cannot tell, the start copies nothing, and the popup shows
 why until you press a key. claude starts either way. `main`'s own files are never written.
 
-A login that leaves no `.credentials.json` in the folder, such as a Console login that made an API
-key, or a Bedrock or Vertex login, keeps its folder and gets its hooks. The picker does not list it
-yet, so the window copies no trust to it. The window waits for Enter, so you can read what it did.
-With no account at all the key lists none, so start `claude` once to make `~/.claude` first.
+The window waits for Enter, so you can read what it did. With no account at all the key lists
+none, so start `claude` once to make `~/.claude` first.
 
 Keep one login per folder: two folders on one login drift apart when the server rotates the
 refresh token. Each folder keeps its own sessions, prompt history and settings.

@@ -1,13 +1,13 @@
 //! The owner's Claude Code accounts are its config folders (#1814): `~/.claude`, Claude Code's
-//! default, named [`MAIN`], and each `~/.claude-<name>` that holds a [`LOGIN`] file, named by its
-//! suffix. Cockpit checks that the file is there and never opens it (#1599,
-//! docs/design/accounts.md). The board names a pane's account from the dir its hooks recorded, and
-//! reads transcripts under each account's `projects` too (`transcript::roots`). The folders are
-//! read again at each refresh, so one made while the board runs is listed at its next one. Each
-//! account's newest status-line reading is kept in the state folder's [`DIR`], and [`closed_for`]
-//! says how long it keeps the account closed (#1603). [`next_folder`] makes a new account's
-//! folder for the picker's Add account, [`auth_status`] asks claude whether its login finished, and
-//! [`trust`] gives it main's trust values (#1815).
+//! default, named [`MAIN`], and each `~/.claude-<name>` folder, named by its suffix. Whether one is
+//! logged in is claude's answer ([`auth_status`]), never a file cockpit looks for (#1846). The
+//! board names a pane's account from the dir its hooks recorded, and reads transcripts under each
+//! account's `projects` too (`transcript::roots`). The folders are read again at each refresh, so
+//! one made while the board runs is listed at its next one. Each account's newest status-line
+//! reading is kept in the state folder's [`DIR`], and [`closed_for`] says how long it keeps the
+//! account closed (#1603). [`next_folder`] makes a new account's folder for the picker's Add
+//! account, [`auth_status`] asks claude whether its login finished, and [`trust`] gives it main's
+//! trust values (#1815).
 use std::path::{Path, PathBuf};
 
 pub(crate) mod trust;
@@ -17,10 +17,6 @@ pub const MAIN: &str = "main";
 
 /// What every other account's folder in the home folder is named after: `.claude-<name>`.
 const PREFIX: &str = ".claude-";
-
-/// The login file a `.claude-<name>` folder holds once it is logged in. Only its being there is
-/// checked: cockpit never opens it.
-const LOGIN: &str = ".credentials.json";
 
 /// What [`find`] found under a home: the accounts, and each `.claude` or `.claude-…` entry it
 /// passed over, by its path in the home, with why (#1814).
@@ -193,14 +189,13 @@ pub(crate) fn listed() -> Vec<(String, PathBuf)> {
 
 /// The accounts under `home`, each folder resolved, symlinks followed, so a pane's dir matches it
 /// however either is spelled: [`MAIN`] for `.claude` when it is a folder, then each
-/// `.claude-<name>` folder that holds a [`LOGIN`] file, whose name is ASCII letters, digits, `-`
-/// and `_` and is not [`MAIN`]. Those go all-digit names first, by number, then the rest by their
+/// `.claude-<name>` folder whose name is ASCII letters, digits, `-` and `_` and is not [`MAIN`],
+/// whatever it holds (#1846). Those go all-digit names first, by number, then the rest by their
 /// bytes. Every other `.claude` or `.claude-…` entry is skipped, with why, in their paths' order:
-/// one that is not a folder or cannot be resolved, a name outside the rule or [`MAIN`], a folder
-/// with no login or whose login cannot be looked for, and one that resolves to a folder listed
-/// before it. A `.claude` that is not there at all is nothing to skip. Err when `home` cannot be
-/// listed: from the start or partway, as readdir(3) names no entry when it fails, and a list cut
-/// short would leave accounts out without a word.
+/// one that is not a folder or cannot be resolved, a name outside the rule or [`MAIN`], and one
+/// that resolves to a folder listed before it. A `.claude` that is not there at all is nothing to
+/// skip. Err when `home` cannot be listed: from the start or partway, as readdir(3) names no entry
+/// when it fails, and a list cut short would leave accounts out without a word.
 pub(crate) fn find(home: &Path) -> Result<Found, String> {
     let entries = std::fs::read_dir(home)
         .and_then(|d| d.collect::<std::io::Result<Vec<_>>>())
@@ -225,11 +220,7 @@ pub(crate) fn find(home: &Path) -> Result<Found, String> {
         } else if !named(&name) {
             Err("bad name, a name is letters, digits, - and _".to_string())
         } else {
-            folder(&e.path()).and_then(|d| match d.join(LOGIN).try_exists() {
-                Ok(true) => Ok(d),
-                Ok(false) => Err(format!("no login, it holds no {LOGIN}")),
-                Err(err) => Err(format!("cannot look for {LOGIN}, {err}")),
-            })
+            folder(&e.path())
         };
         match found {
             Ok(d) => more.push((name, d)),
@@ -487,8 +478,8 @@ impl Said {
 #[cfg(test)]
 mod tests {
     use super::{
-        DIR, LOGIN, MAIN, STRIPPED, account_config, auth_said, auth_status, closed_for, email_in, find, global_config, made_mark,
-        made_number, next_folder, reading, run_under,
+        DIR, MAIN, STRIPPED, account_config, auth_said, auth_status, closed_for, email_in, find, global_config, made_mark, made_number,
+        next_folder, reading, run_under,
     };
 
     /// main runs with CLAUDE_CONFIG_DIR unset, so its global config is in home; another account's is
@@ -549,8 +540,8 @@ mod tests {
     }
     use std::path::{Path, PathBuf};
 
-    /// A home with `.claude` and the logged-in folders `.claude-2`, `.claude-10` and `.claude-b`,
-    /// removed on drop.
+    /// A home with `.claude` and the folders `.claude-2`, `.claude-10` and `.claude-b`, none
+    /// holding a login file, removed on drop.
     struct Home(PathBuf);
     impl Drop for Home {
         fn drop(&mut self) {
@@ -562,15 +553,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&h);
         std::fs::create_dir_all(h.join(".claude")).unwrap();
         for n in ["2", "10", "b"] {
-            login(&h, n);
+            claude_dir(&h, n);
         }
         Home(std::fs::canonicalize(&h).unwrap())
     }
-    /// `.claude-<n>` under `h`, holding a login file.
-    fn login(h: &Path, n: &str) {
-        let d = h.join(format!(".claude-{n}"));
-        std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join(LOGIN), "").unwrap();
+    /// The folder `.claude-<n>` under `h`.
+    fn claude_dir(h: &Path, n: &str) {
+        std::fs::create_dir_all(h.join(format!(".claude-{n}"))).unwrap();
     }
     fn names(v: &[(String, PathBuf)]) -> Vec<(&str, &Path)> {
         v.iter().map(|(n, d)| (n.as_str(), d.as_path())).collect()
@@ -579,9 +568,10 @@ mod tests {
         v.iter().map(|(n, d)| (*n, h.join(d))).collect()
     }
 
-    /// #1814: `main` first, then the logged-in folders, all-digit names by number.
+    /// #1814: `main` first, then the `.claude-<name>` folders, all-digit names by number, though
+    /// none holds a login file (#1846).
     #[test]
-    fn the_accounts_are_the_default_folder_then_each_logged_in_claude_folder() {
+    fn the_accounts_are_the_default_folder_then_each_claude_folder() {
         let h = home("find");
         let w = want(
             &h.0,
@@ -592,26 +582,25 @@ mod tests {
         assert!(got.skipped.is_empty(), "{:?}", got.skipped);
     }
 
-    /// #1814: a folder with no login, a name outside the rule, one named `main`, a file, a dangling
-    /// link and a link to a folder already listed are no accounts, and each is skipped with why.
+    /// #1814: a name outside the rule, one named `main`, a file, a dangling link and a link to a
+    /// folder already listed are no accounts, and each is skipped with why. An empty folder is one
+    /// (#1846).
     #[test]
-    fn a_folder_with_no_login_a_bad_name_or_one_listed_already_is_no_account() {
+    fn a_bad_name_or_one_listed_already_is_no_account() {
         let h = home("skip");
-        std::fs::create_dir_all(h.0.join(".claude-3")).unwrap();
-        for n in ["a.b", "main", ""] {
-            login(&h.0, n);
+        for n in ["3", "a.b", "main", ""] {
+            claude_dir(&h.0, n);
         }
         std::fs::write(h.0.join(".claude-f"), "").unwrap();
         std::os::unix::fs::symlink(h.0.join("gone"), h.0.join(".claude-g")).unwrap();
         std::os::unix::fs::symlink(h.0.join(".claude-2"), h.0.join(".claude-l")).unwrap();
         let found = find(&h.0).unwrap();
         let got: Vec<&str> = found.accounts.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(got, ["main", "2", "10", "b"]);
+        assert_eq!(got, ["main", "2", "3", "10", "b"]);
         let why: Vec<(PathBuf, &str)> = found.skipped.iter().map(|(p, w)| (p.clone(), w.as_str())).collect();
         let bad = "bad name, a name is letters, digits, - and _";
         let want: Vec<(PathBuf, &str)> = [
             (".claude-", bad),
-            (".claude-3", "no login, it holds no .credentials.json"),
             (".claude-a.b", bad),
             (".claude-f", "not a folder"),
             (".claude-g", "cannot be resolved, No such file or directory (os error 2)"),
@@ -672,7 +661,7 @@ mod tests {
         std::os::unix::fs::symlink(h.0.join(".claude-5"), h.0.join(".claude-8")).unwrap();
         let at = |s: &str| made_number(&text, &format!("{text}/{s}"));
         assert_eq!(at(".claude-5"), Some(5));
-        assert_eq!(at(".claude-2"), Some(2), "a logged-in one too: added looks at the login");
+        assert_eq!(at(".claude-2"), Some(2), "a listed one too: added asks claude about the login");
         for s in [
             ".claude-06",
             ".claude-1",
@@ -700,7 +689,8 @@ mod tests {
         std::os::unix::fs::symlink(&two, h.0.join(".claude-8")).unwrap();
         let link = made_mark(&h.0.join(".claude-8"));
         assert!(link.as_ref().is_err_and(|e| e.ends_with(".claude-8 is not a folder")), "{link:?}");
-        let file = made_mark(&two.join(LOGIN));
+        std::fs::write(two.join("history.jsonl"), "").unwrap();
+        let file = made_mark(&two.join("history.jsonl"));
         assert!(file.is_err(), "{file:?}");
         let gone = made_mark(&h.0.join(".claude-9"));
         assert!(gone.as_ref().is_err_and(|e| e.contains("cannot read")), "{gone:?}");

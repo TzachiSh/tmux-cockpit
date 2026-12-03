@@ -59,8 +59,8 @@ answer, and the folder stays (#1862). Only `authMethod` is read: the JSON can na
 runs with `CLAUDE_CONFIG_DIR` set to the folder and with the variables that log claude in from the
 caller's environment removed, so the answer is the folder's own. A folder that is not logged in is
 removed only when the Add account that made it says so, by the folder's device and inode as it made
-it. The cockpit still never opens a `.credentials.json`; to list the accounts it checks only that
-the file is there.
+it. The cockpit never opens or looks for a `.credentials.json`: each `~/.claude-<name>` folder is
+an account whether or not it is logged in (#1846).
 
 The accounts picker asks the same of each listed folder as it opens (#1846), main's with
 `CLAUDE_CONFIG_DIR` removed, as its claude runs, all at once and for up to 10 s each. It marks a
