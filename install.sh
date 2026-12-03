@@ -590,6 +590,11 @@ resolve_link() {
     done
     printf '%s/%s\n' "$(cd -P "$(dirname "$p")" && pwd)" "$(basename "$p")"
 }
+# settings.json as the merged and removed lines name it: the path given, and when that is a link,
+# the file the write went to after it (#1819).
+settings_name() {             # <path given> <path written>
+    if [ -L "$1" ]; then printf '%s (a link to %s)' "$1" "$2"; else printf '%s' "$1"; fi
+}
 cycle_msg() {                 # <link>
     printf 'refusing: %s is a symlink cycle (or a chain of more than 40 links)\n' "$1" >&2
 }
@@ -721,7 +726,8 @@ if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
         cp -p -- "$real" "$tmp" && printf '%s\n' "$stripped" > "$tmp" && mv -- "$tmp" "$real" \
             || { printf 'write failed; %s untouched\n' "$settings" >&2; exit 1; }
         tmp=''
-        printf 'removed   %s from %s (backup: %s)\n' "$what" "$settings" "$bak"
+        printf 'removed   %s from %s (backup: %s)\n' "$what" \
+            "$(settings_name "$settings" "$real")" "$bak"
     fi
     mod_step remove
     exit "$rc"
@@ -835,7 +841,8 @@ if [ "$hooks" -eq 1 ]; then
         cp -p -- "$real" "$tmp" && printf '%s\n' "$merged" > "$tmp" && mv -- "$tmp" "$real" \
             || { printf 'write failed; %s untouched\n' "$settings" >&2; exit 1; }
         tmp=''
-        printf 'merged    %s into %s%s\n' "$what" "$settings" "$bak_note"
+        printf 'merged    %s into %s%s\n' "$what" \
+            "$(settings_name "$settings" "$real")" "$bak_note"
     fi
     [ "$sl" != theirs ] ||
         printf 'status    your own statusLine in %s is kept: it is not cockpit'"'"'s agent-context\n' \

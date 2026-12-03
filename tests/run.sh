@@ -11897,6 +11897,28 @@ mode=$(stat -c '%a' "$HK14/dotfiles/settings.json" 2>/dev/null ||
 is "and the resolved target keeps its original mode" "644" "$mode"
 rm -rf "$HK14"
 
+# #1819: with one config folder's settings.json a link to another's, --hooks writes the other's
+# file, and the merged line names that file after the link; so does --remove's removed line. A
+# settings.json that is no link is named alone.
+HKL=$(mktmpd); mkdir -p "$HKL/.claude" "$HKL/.claude-2"
+printf '{"model":"opus"}' > "$HKL/.claude/settings.json"
+ln -s "$HKL/.claude/settings.json" "$HKL/.claude-2/settings.json"
+hkl_real=$(cd -P "$HKL/.claude" && pwd)/settings.json
+out=$(CLAUDE_CONFIG_DIR="$HKL/.claude-2" HOME="$HKL" "$DIR/install.sh" --hooks 2>&1)
+want="merged    cockpit hooks and statusLine into $HKL/.claude-2/settings.json"
+want="$want (a link to $hkl_real) (backup: $HKL/.claude-2/settings.json.bak)"
+is "a settings.json linked to another folder's: the merged line names the file it changed" \
+    "$want" "$(printf '%s\n' "$out" | grep '^merged    ')"
+out=$(CLAUDE_CONFIG_DIR="$HKL/.claude-2" HOME="$HKL" "$DIR/install.sh" --hooks --remove 2>&1)
+line=$(printf '%s\n' "$out" | grep '^removed   ')
+want="removed   cockpit hooks and statusLine from $HKL/.claude-2/settings.json"
+is "and so does the removed line" "$want (a link to $hkl_real)" "${line% (backup: *}"
+out=$(CLAUDE_CONFIG_DIR="$HKL/.claude" HOME="$HKL" "$DIR/install.sh" --hooks 2>&1)
+want="merged    cockpit hooks and statusLine into $HKL/.claude/settings.json"
+is "and with settings.json no link, the merged line names it alone" \
+    "$want (backup: $HKL/.claude/settings.json.bak)" "$(printf '%s\n' "$out" | grep '^merged    ')"
+rm -rf "$HKL"
+
 # I2: a pre-existing settings.json.bak is the user's, not ours to overwrite.
 HK5=$(mktmpd); mkdir -p "$HK5/.claude"
 printf '{"sentinel":"user-backup"}' > "$HK5/.claude/settings.json.bak"
