@@ -324,6 +324,13 @@ needs-input|error)
             # does, and answers an approved ask (#1341). Only StopFailure stays error.
             state=running
             call_key
+        elif is_event StopFailure; then
+            # #1704: a subagent's failed API call fires StopFailure on the parent session, and
+            # Claude Code 2.1.335 builds its input with that subagent's agent_id. Not the pane's
+            # turn: a payload that names an agent, by agent_key's rule (subs_id's), writes
+            # nothing, an id it refuses too. A main StopFailure names none, and stays error.
+            agent_key || exit 0
+            [ -z "$REPLY" ] || exit 0
         fi
     fi
     ;;
