@@ -663,8 +663,12 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
 
 ## Known limits
 
-- A session started **before** a hook was added never fires it — Claude Code
-  snapshots hooks per session id. Such a pane stays grey until it restarts.
+- A hook that `install.sh --hooks` adds reaches a session that is already
+  running: Claude Code watches its settings files and reloads them when they
+  change (<https://code.claude.com/docs/en/settings.md>, "When edits take
+  effect"). The exception the page names is a settings file created in a
+  folder that did not exist when the session started. Such a pane stays grey
+  until it restarts.
 - A turn that starts with no prompt fires no hook until its first tool call, so
   the pane keeps its last state, `done` or idle, while the model thinks.
   `TeammateIdle` covers a teammate's wake, and a background subagent's
