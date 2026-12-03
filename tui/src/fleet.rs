@@ -197,22 +197,27 @@ pub fn label_main(args: &[String]) -> i32 {
 /// `cockpit-tui accounts` (#1603): each account, its config folder (#1814), in their order, as
 /// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts pick` is
 /// the accounts picker ([`picker`]), and `accounts start <name> %N` opens the account's
-/// window (#1724). `accounts add %N` makes a new account's folder and opens a window
-/// that logs in under it, which then runs `accounts added <dir> <dev>:<ino>` (#1815). Exit 1, the
-/// reason on stderr, when there is no account, when `HOME` cannot be read, when the claude path
-/// holds `=` or starts with `-`, when the folder `accounts start` would open in is gone or can't
-/// be entered (#1796), or when tmux refuses the window, and 2 for any other arguments.
-/// `accounts added` says each step it could not take and exits 1 then.
+/// window (#1724). `accounts switch %N` restarts `%N`'s claude under the next open account of
+/// `@cockpit_pool` ([`accounts_switch`], #1725). `accounts add %N` makes a new account's folder
+/// and opens a window that logs in under it, which then runs `accounts added <dir> <dev>:<ino>`
+/// (#1815). Exit 1, the reason on stderr, when there is no account, when `HOME` cannot be read,
+/// when the claude path holds `=` or starts with `-`, when the folder `accounts start` would open
+/// in is gone or can't be entered (#1796), or when tmux refuses the window, and 2 for any other
+/// arguments. `accounts switch` also exits 1 for each refusal it names. `accounts added` says
+/// each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => accounts_list(),
         ["pick"] => return picker(),
         ["start", name, pane] if crate::panel::is_pane(pane) => accounts_start(name, pane),
+        ["switch", pane] if crate::panel::is_pane(pane) => accounts_switch(pane),
         ["add", pane] if crate::panel::is_pane(pane) => accounts_add(pane),
         ["added", dir] => return accounts_added(dir, None),
         ["added", dir, mark] => return accounts_added(dir, Some(*mark)),
         _ => {
-            eprintln!("cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | add %N | added <dir> [<dev>:<ino>]]");
+            eprintln!(
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | add %N | added <dir> [<dev>:<ino>]]"
+            );
             return 2;
         }
     };
@@ -301,43 +306,107 @@ fn picker() -> i32 {
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
 /// the folder the pane works in ([`pane_work`](crate::data::pane_work)), which its claude enters
-/// itself (#1796). The account whose dir is
-/// Claude Code's default, `~/.claude`, runs with `CLAUDE_CONFIG_DIR` unset, as the board names
-/// that account for a pane whose hooks saw none: set, Claude Code would look for its global config
-/// in that dir and not in home. [`run_under`](crate::data::accounts::run_under) builds the command
-/// and says which claude paths it refuses. A folder tmux could not enter ([`folder_fault`],
-/// #1796) is refused. Any other account then takes main's new trust values
-/// ([`trust_from_main`], #1816); main is never written. The window opens whatever that did, and
-/// only why it copied none is said.
+/// itself (#1796). [`account_run`] gives the dir it runs under, and
+/// [`run_under`](crate::data::accounts::run_under) builds the command and says which claude paths
+/// it refuses. A folder tmux could not enter ([`folder_refused`], #1796) is refused. [`launch`]
+/// opens the window.
 fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
     let listed = crate::data::accounts::read()?.accounts;
+    let (dir, set) = account_run(&listed, name)?;
+    let (win, cwd) = pane_at(pane)?;
+    let work = crate::data::pane_work(pane, &cwd).0;
+    if let Some(why) = folder_refused(&work.dir) {
+        return Err(format!("no window opened for {name}: {why}"));
+    }
+    let args = start_args(&win, name, &work.dir, set, &crate::panel::request::claude_path())?;
+    launch(name, dir, set.is_some(), &args).ok_or_else(|| format!("tmux opened no window for {name}"))
+}
+
+/// #1725: `pane`'s claude restarted under the next open account of `@cockpit_pool`
+/// ([`next_open`](crate::data::accounts::next_open), fill-first), as a new session with no resume.
+/// [`switch_args`] respawns the pane, so it keeps its id and runs claude directly, as an
+/// `accounts start` window does: whatever ran in the pane before ends with the restart, a shell
+/// included. Only a claude whose turn is over moves, `done` or `error`, which is how a turn that
+/// hit a limit ends, as a restart would lose a turn in flight. Refused, with why: a pane that runs
+/// no claude ([`is_claude`](crate::data::agentid::is_claude)), one in any other state, one the
+/// board names no account for, no pool or one that leaves the pane's account out, no other open
+/// account or a reading it cannot read, and a folder tmux could not enter ([`folder_refused`]).
+/// The tile names the new account once that claude's hooks run. [`launch`] restarts it.
+fn accounts_switch(pane: &str) -> Result<(), String> {
+    use crate::data::accounts;
+    let (_, cwd) = pane_at(pane)?;
+    let listed = accounts::read()?.accounts;
+    let root = kept_root(&listed)?;
+    let (p, on) = crate::data::agent_at(pane, &listed)
+        .filter(|(p, _)| crate::data::agentid::is_claude(&p.cmd, true))
+        .ok_or_else(|| format!("{pane} runs no claude, so there is nothing to switch"))?;
+    let busy = match p.state {
+        State::Done | State::Error => None,
+        State::Running => Some("is running a turn, which a restart would lose"),
+        State::NeedsInput => Some("waits for an answer, and a restart would lose its turn"),
+        State::Unknown => Some("has no state from its hooks yet, so a turn may be running"),
+    };
+    if let Some(busy) = busy {
+        return Err(format!("{pane} {busy}: switch it once it is done"));
+    }
+    let on = on
+        .filter(|n| n != accounts::UNSEEN)
+        .ok_or_else(|| format!("the board names no account for {pane}, so the switch cannot tell which one it leaves"))?;
+    let raw = crate::data::tmux_said(&["show-option", "-gqv", "@cockpit_pool"]).map_err(|e| format!("tmux gave no @cockpit_pool: {e}"))?;
+    let pool = accounts::pool(&raw, &listed)?;
+    if !pool.contains(&on) {
+        return Err(format!(
+            "{pane} runs on account {on}, which @cockpit_pool leaves out, so it stays there"
+        ));
+    }
+    let now = crate::data::sessions::now();
+    let next = accounts::next_open(&pool, &on, |n| {
+        accounts::said(accounts::reading(&root, n), now, crate::data::Lines::NONE)
+    })?;
+    let (dir, set) = account_run(&listed, &next)?;
+    let work = crate::data::pane_work(pane, &cwd).0;
+    if let Some(why) = folder_refused(&work.dir) {
+        return Err(format!("{pane} was not restarted under {next}: {why}"));
+    }
+    let args = switch_args(pane, &next, &work.dir, set, &crate::panel::request::claude_path())?;
+    launch(&next, dir, set.is_some(), &args).ok_or_else(|| format!("tmux did not restart {pane} under {next}"))
+}
+
+/// #1724, #1725: account `name`'s dir in `listed`, and the dir its claude runs under: `None` for
+/// the account whose dir is Claude Code's default, `~/.claude`, which runs with
+/// `CLAUDE_CONFIG_DIR` unset, as the board names that account for a pane whose hooks saw none. Set,
+/// Claude Code would look for its global config in that dir and not in home.
+fn account_run<'a>(listed: &'a [(String, std::path::PathBuf)], name: &str) -> Result<(&'a std::path::Path, Option<&'a str>), String> {
     let (_, dir) = listed
         .iter()
         .find(|(n, _)| n == name)
         .ok_or_else(|| format!("{name:?} is not an account"))?;
     let text = dir.to_str().ok_or_else(|| format!("{}: not UTF-8", dir.display()))?;
     let default = crate::data::default_config_dir().and_then(|d| std::fs::canonicalize(d).ok());
-    let set = (default.as_ref() != Some(dir)).then_some(text);
-    let (win, cwd) = pane_at(pane)?;
-    let work = crate::data::pane_work(pane, &cwd).0;
-    if let Some(fault) = folder_fault(&work.dir) {
-        let why = match fault {
-            FolderFault::Gone => "is gone",
-            FolderFault::NoEntry => "can't be entered",
-        };
-        let shown = crate::store::shown(std::path::Path::new(&work.dir));
-        return Err(format!("no window opened for {name}: {shown} {why}"));
-    }
-    let args = start_args(&win, name, &work.dir, set, &crate::panel::request::claude_path())?;
-    if set.is_some()
-        && let Err(e) = trust_from_main(name, dir).copy
-    {
+    Ok((dir, (default.as_ref() != Some(dir)).then_some(text)))
+}
+
+/// #1796: why claude cannot start in `dir`, the folder a pane works in, as `accounts start` and
+/// `accounts switch` say it: the folder as shown, and that it is gone or can't be entered
+/// ([`folder_fault`]). `None` when tmux can enter it.
+fn folder_refused(dir: &str) -> Option<String> {
+    let why = match folder_fault(dir)? {
+        FolderFault::Gone => "is gone",
+        FolderFault::NoEntry => "can't be entered",
+    };
+    Some(format!("{} {why}", crate::store::shown(std::path::Path::new(dir))))
+}
+
+/// #1724, #1725: tmux runs `args`, which start claude for account `name` at `dir`
+/// ([`start_args`], [`switch_args`]). An account other than main, `copy`, first takes main's new
+/// trust values ([`trust_from_main`], #1816), and main is never written. The start goes on
+/// whatever that did, and only why it copied none is said. `None` when tmux refuses `args`.
+fn launch(name: &str, dir: &std::path::Path, copy: bool, args: &[String]) -> Option<()> {
+    if copy && let Err(e) = trust_from_main(name, dir).copy {
         eprintln!("cockpit-tui: accounts: {e}");
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    crate::data::tmux_write(&args)
-        .map(drop)
-        .ok_or_else(|| format!("tmux opened no window for {name}"))
+    crate::data::tmux_write(&args).map(drop)
 }
 
 /// #1724: the window `pane` is in and tmux's folder for it, or that it is not there.
@@ -540,18 +609,34 @@ fn install_hooks(dir: &std::path::Path) -> Result<(), String> {
     }
 }
 
-/// #1724: new-window's arguments for account `name`: after window `win`, in `path` (`#` doubled,
-/// as tmux reads `-c` as a format), running `claude` under `dir`, or Claude Code's default for
-/// `None` ([`run_under`](crate::data::accounts::run_under)). The window enters `path` itself
-/// before claude starts ([`in_folder`](crate::resume::in_folder), #1796). When it can't, it
-/// closes, and its message names the account and the folder: the pane cannot tell a folder that
-/// is gone from one it can't enter, so it says both.
-pub fn start_args(win: &str, name: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<Vec<String>, String> {
+/// #1724, #1725: the line a pane runs for account `name`: `claude` under `dir`, or Claude Code's
+/// default for `None` ([`run_under`](crate::data::accounts::run_under)), after the pane enters
+/// `path` itself ([`in_folder`](crate::resume::in_folder), #1796). When it can't, the pane
+/// closes, and its message names the account and the folder: the pane cannot tell a folder that is
+/// gone from one it can't enter, so it says both.
+fn start_line(name: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<String, String> {
     let run = crate::data::accounts::run_under(dir, claude)?;
     let why = format!("cockpit: claude for {name} did not start: {path} is gone or can't be entered");
-    let run = crate::resume::in_folder(path, &why, &run);
+    Ok(crate::resume::in_folder(path, &why, &run))
+}
+
+/// #1724: new-window's arguments for account `name`: after window `win`, in `path` (`#` doubled,
+/// as tmux reads `-c` as a format), running [`start_line`].
+pub fn start_args(win: &str, name: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<Vec<String>, String> {
+    let run = start_line(name, path, dir, claude)?;
     let at = crate::branch::fesc(path);
     Ok(["new-window", "-a", "-t", win, "-c", at.as_str(), run.as_str()]
+        .map(String::from)
+        .to_vec())
+}
+
+/// #1725: respawn-pane's arguments that restart `pane` under account `name`: `-k` ends what the
+/// pane runs, and [`start_line`] runs in its place, in `path` (`#` doubled, as tmux reads `-c`
+/// as a format). The pane keeps its id.
+fn switch_args(pane: &str, name: &str, path: &str, dir: Option<&str>, claude: &str) -> Result<Vec<String>, String> {
+    let run = start_line(name, path, dir, claude)?;
+    let at = crate::branch::fesc(path);
+    Ok(["respawn-pane", "-k", "-t", pane, "-c", at.as_str(), run.as_str()]
         .map(String::from)
         .to_vec())
 }
@@ -584,7 +669,7 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 
 #[cfg(test)]
 mod tests {
-    use super::{account_lines, add_args, start_args};
+    use super::{account_lines, add_args, start_args, switch_args};
     use crate::data::accounts::STRIPPED;
 
     const T: u64 = 1_793_700_000;
@@ -661,5 +746,17 @@ mod tests {
             format!("exec /bin/sh -c {guard} sh '/w' {unset}"),
             "the default dir runs unset"
         );
+    }
+
+    /// #1725: the switch respawns the pane itself, `-k`, in the folder, `#` doubled, with the line
+    /// an account's window runs.
+    #[test]
+    fn a_switch_respawns_the_pane_with_the_accounts_line() {
+        let args = switch_args("%5", "3", "/w/a b's #x", Some("/h/.claude-3"), "/o p/claude").unwrap();
+        let start = start_args("@3", "3", "/w/a b's #x", Some("/h/.claude-3"), "/o p/claude").unwrap();
+        assert_eq!(args[..6], ["respawn-pane", "-k", "-t", "%5", "-c", "/w/a b's ##x"]);
+        assert_eq!(args[6], start[6], "the same line as the account's window");
+        let eq = switch_args("%5", "3", "/w", None, "/o=p/claude");
+        assert!(eq.is_err_and(|e| e.contains("holds =")), "run_under's refusal");
     }
 }

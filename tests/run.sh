@@ -22047,6 +22047,58 @@ fi
 rm -rf "$akd"
 fi
 
+echo "== accounts switch restarts a pane's claude under the next open account (#1725) =="
+# `cockpit-tui accounts switch %N` respawns pane %N with claude under the first account of
+# @cockpit_pool, in its order, that is open and is not the pane's own. Each pane is a fake claude
+# in a folder holding a space, a quote and a #: one done on main, as its hooks would mark it, and
+# one running a turn. The pool is main 2 3, and 2's 5h window is full: closed. The running pane is
+# refused and keeps its process. The done pane then runs the stub claude, by full path through
+# COCKPIT_CLAUDE, in the same pane, under .claude-3, in its folder, with no --resume, so a new
+# session, and without the login variable tmux's environment holds. The stub then waits, so the
+# pane stays to be counted.
+if need_tmux "accounts switch"; then :; else
+ASW="cockpit-asw-$$"; SOCKS="$SOCKS $ASW"
+aswd=$(cd -P "$(mktmpd)" && pwd); aswh="$aswd/h"; aswf="$aswd/a b'c #d"
+mkdir -p "$aswf" "$aswh/.claude" "$aswh/.claude-2" "$aswh/.claude-3"
+(umask 077; mkdir -p "$aswd/state/tmux-cockpit/accounts")
+: > "$aswh/.claude-2/.credentials.json"; : > "$aswh/.claude-3/.credentials.json"
+printf '%s\n' '#!/bin/sh' 'k=${ANTHROPIC_API_KEY-none}' \
+    'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
+    'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
+chmod +x "$aswd/zzclaude"
+printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
+    > "$aswd/state/tmux-cockpit/accounts/2"
+# The folder reaches each pane's shell in the server's environment, never in its command string.
+ASWF="$aswf" SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$ASW" -f /dev/null -- -d -s t -x 120 \
+    -y 30 -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE"
+aswp=$("$TMUX_REAL" -L "$ASW" display -p -t t: '#{pane_id}' 2>/dev/null)
+aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" \
+    "cd \"\$ASWF\" && $SUITE_PANE" 2>/dev/null)
+"$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate done \; \
+    set -p -t "$aswr" @panestate running \; set -g @cockpit_pool "main 2 3" \; \
+    set-environment -g ASWOUT "$aswd/out" \; set-environment -g ASWPID "$$" \; \
+    set-environment -g ANTHROPIC_API_KEY not-a-token >/dev/null 2>&1
+asw_run() {
+    HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
+        TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$1" 2>&1
+}
+aswpid=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswr" '#{pane_pid}' 2>/dev/null)
+aswwhy="cockpit-tui: accounts: $aswr is running a turn, which a restart would lose:"
+is "accounts switch leaves a pane that is running a turn (#1725)" \
+    "$aswwhy switch it once it is done" "$(asw_run "$aswr")"
+is "the pane it left keeps its process (#1725)" \
+    "$aswpid" "$("$TMUX_REAL" -L "$ASW" display -p -t "$aswr" '#{pane_pid}' 2>/dev/null)"
+is "accounts switch on a done pane says nothing (#1725)" "" "$(asw_run "$aswp")"
+until_file "$aswd/out" '?*'
+is "the switch runs a new claude under 3, in the pane's folder, with no login variable (#1725)" \
+    "$aswh/.claude-3|$aswf||none" "$(cat "$aswd/out" 2>/dev/null)"
+is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" \
+    "$("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null | paste -sd' ')"
+"$TMUX_REAL" -L "$ASW" kill-server >/dev/null 2>&1
+rm -rf "$aswd"
+unset -f asw_run
+fi
+
 echo "== tmux-yank after cockpit takes prefix y; the line after tpm's gives it back (#1814) =="
 # tmux keeps a key's last binding. tpm loads each plugin at its run line, which in
 # examples/full.tmux.conf comes after cockpit's own run-shell line, so the tmux-yank it loads
