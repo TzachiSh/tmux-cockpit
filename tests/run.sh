@@ -21962,11 +21962,12 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 # row's digit opens a window in the pane's folder whose claude runs with CLAUDE_CONFIG_DIR set to
 # the account's folder. The home holds a quote, and the pane's folder a space and a quote, so a
 # path that tmux or sh parsed as a command would show. The claude is a stub by full path, through
-# COCKPIT_CLAUDE, and writes the dir and the folder it got. Its `auth status` prints the JSON the
-# docs give for a folder that is not logged in, authMethod none, and exits 1, as no login ran
-# (#1815, #1862). As the picker opens, it asks each folder's claude the same, main's with no
-# CLAUDE_CONFIG_DIR (#1846): the stub logs each dir it was asked under to AKOUT.auth, says main, 2
-# and 3 are logged in, and 4 and 5 not, and gives 6 no answer it can read. The patterns hold no
+# COCKPIT_CLAUDE, and writes the dir and the folder it got. For .claude-4, the folder Add account
+# makes, and .claude-5, its `auth status` prints the JSON the docs give for a folder that is not
+# logged in, authMethod none, and exits 1, as no login ran (#1815, #1862). It says main, 2 and 3
+# are logged in, and gives 6 no answer it can read. As the picker opens, it asks each folder's
+# claude, main's with no CLAUDE_CONFIG_DIR (#1846), and the stub logs each dir it was asked under
+# to AKOUT.auth. The patterns hold no
 # bar glyph: a client that takes no UTF-8 draws each as _.
 # The server's global environment gives each login variable that outranks a folder's login a fake
 # value, and the stub lists which of them, AKOUT and AKVARS, the list of their names, it got. The
@@ -22119,7 +22120,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         bad "$akn" \
             "two escapes that differ" "under 10 [${akw0//$'\e'/ESC}] under 50 [${akw1//$'\e'/ESC}]"
     fi
-    unset -f akw akshut
+    unset -f akw akshut akauthn
     unset akw0 akw1 akn
     # A board older than the picker: 0.8.3, the accounts menu's board, meets TUI_MIN, and its
     # `accounts pick` gives the usage that names menu and exits 2. tm says on the status line that

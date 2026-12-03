@@ -7,6 +7,7 @@
 //! windows. Enter still starts claude on it. The screen is pick.rs's with no filter, since its
 //! keys are commands. Like the saves picker it writes one action line and the caller
 //! (`scripts/tm`) acts on it: `start <name>` or `add`.
+use crate::backend::WideCellBackend;
 use crate::board::AGED;
 use crate::data::accounts::{Said, said};
 use crate::data::{Lines, Window, fmt_dur};
@@ -15,6 +16,7 @@ use crate::sessions::{Act, emit};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent};
 use ratatui::Frame;
+use ratatui::Terminal;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -201,11 +203,12 @@ impl View {
             .unwrap_or(0)
     }
 
-    /// #1846: account `i`'s login, as its claude said it, and its name for the log.
-    pub fn logged(&mut self, i: usize, said: Result<bool, String>) -> Option<&str> {
-        let a = self.accounts.get_mut(i)?;
-        a.login = Some(said);
-        Some(&a.name)
+    /// #1846: account `i`'s login, as its claude said it. An index past the accounts changes
+    /// nothing.
+    pub fn logged(&mut self, i: usize, said: Result<bool, String>) {
+        if let Some(a) = self.accounts.get_mut(i) {
+            a.login = Some(said);
+        }
     }
 
     /// #1846: whether a login has yet to answer.
@@ -461,25 +464,26 @@ pub fn draw(f: &mut Frame, area: Rect, v: &mut View, th: &Theme) {
 
 /// The picker on `accounts`, then its action, written as the saves picker writes its own: to
 /// `COCKPIT_ACTION`'s file, else stdout. Exit 0 with an action written, 1 for a cancel (nothing
-/// written), 2 with no terminal, 3 when the action could not be written. `ask` starts each
-/// account's login check once the screen is open, so a picker that cannot draw asks no claude, and
-/// brings each answer by the account's index (#1846): the picker draws as each comes, and logs why
-/// a login is unknown.
-pub fn run(accounts: Vec<Account>, ask: impl FnOnce() -> Answers) -> i32 {
-    let file = std::env::var("COCKPIT_ACTION").ok().filter(|f| !f.is_empty());
-    let th = Theme::load();
-    let mut v = View::new(accounts, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
-    let mut term = match pick::open_screen("accounts") {
+/// written), 2 with no terminal, 3 when the action could not be written. `open` opens the screen
+/// ([`pick::open_screen`]) before anything else. `ask` starts each account's login check once
+/// it is open, so a picker that cannot draw asks no claude, and brings each answer by the
+/// account's index (#1846): the picker draws as each comes.
+pub fn run(
+    accounts: Vec<Account>,
+    open: impl FnOnce() -> Result<Terminal<WideCellBackend<std::fs::File>>, i32>,
+    ask: impl FnOnce() -> Answers,
+) -> i32 {
+    let mut term = match open() {
         Ok(t) => t,
         Err(c) => return c,
     };
+    let file = std::env::var("COCKPIT_ACTION").ok().filter(|f| !f.is_empty());
+    let th = Theme::load();
+    let mut v = View::new(accounts, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
     let answers = ask();
     let step = loop {
         while let Ok((i, said)) = answers.try_recv() {
-            let why = said.as_ref().err().cloned();
-            if let (Some(name), Some(why)) = (v.logged(i, said), why) {
-                crate::data::log(&format!("accounts: {name}: login unknown: {why}"));
-            }
+            v.logged(i, said);
         }
         let area = pick::screen(&term);
         v.pick.clamp(area);

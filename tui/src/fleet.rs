@@ -327,7 +327,7 @@ fn picker() -> i32 {
             }
         })
         .collect();
-    accounts_pick::run(rows, ask)
+    accounts_pick::run(rows, || crate::pick::open_screen("accounts"), ask)
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in

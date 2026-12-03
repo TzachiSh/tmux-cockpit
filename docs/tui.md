@@ -2867,10 +2867,11 @@ note.
   `data::accounts::auth_said`, the rule `accounts added` uses. A check still running when the
   picker exits dies with it.
 - `fleet::accounts_pick::Account` has the login, `None` until its answer comes. The popup draws
-  at once and again as each answer comes. A row's name is drawn faint until then. A folder that
-  is not logged in says `not logged in` in place of its windows, in `@thm_needs`, and one whose
-  claude gives no answer, exits otherwise or cannot run says `login unknown`, its reason in
-  tui.log. Every row still starts claude, which asks for the login itself.
+  at once and again as each answer comes. A row's name is drawn faint until then. A folder that is
+  not logged in says `not logged in` in place of its windows, in `@thm_needs`, and one whose claude
+  gives no answer, exits otherwise or cannot run says `login unknown`. The picker keeps no reason:
+  `claude auth status` under that folder gives it. Every row still starts claude, which asks for the
+  login itself.
 - `data::accounts::auth_status` takes the dir as an `Option`: `None` removes
   `CLAUDE_CONFIG_DIR`.
 - A board refresh, `cockpit-tui accounts` and `accounts switch` ask nothing.
