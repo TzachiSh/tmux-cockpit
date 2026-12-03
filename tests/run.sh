@@ -28103,6 +28103,76 @@ for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5"; do tmux kill-window -t "$ns
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
 
+echo "== agent-state and review-gate: a nested claude -p's hooks leave the pane (#1992) =="
+# #1750's stand-in: a copy of bash named claude, and nh.sh firing each event's hooks as Claude Code
+# does, in examples/claude-hooks.json's order, with CLAUDECODE=1 and CLAUDE_CODE_CHILD_SESSION=1 set
+# for each one. The pane's claude marks its pane running, as its UserPromptSubmit does. In the first
+# pane its own SubagentStart and Stop follow: the pane is then done, titled from the transcript's
+# ai-title, and its subagent log has the row. In the others a claude -p that the pane's claude runs
+# fires one event, and its hooks leave the pane running, untitled and with no log of the claude -p's
+# session.
+if need_tmux "the hooks of a nested claude -p"; then :; else
+NHD=$(mktmpd); mkdir -p "$NHD/bin" "$NHD/h"
+cp "$(command -v bash)" "$NHD/bin/claude"
+printf '{"type":"ai-title","aiTitle":"the ai title"}\n' > "$NHD/tx.jsonl"
+cat > "$NHD/nh.sh" <<'EOF_NH'
+hook() {                      # <event> <session_id> <command...>: one hook, its payload on stdin
+    local e=$1 s=$2; shift 2
+    printf '{"session_id":"%s","transcript_path":"%s","hook_event_name":"%s",%s}\n' "$s" "$NH_TX" \
+        "$e" '"tool_name":"Bash","agent_id":"a1","agent_type":"x","stop_hook_active":false' |
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$@"
+}
+fire() {                      # <event> <session_id>: the event's hooks
+    local a=$NH_DIR/scripts/agent-state
+    case $1 in
+        UserPromptSubmit) hook "$@" "$a" running ;;
+        PermissionRequest) hook "$@" "$a" needs-input ;;
+        SubagentStart) hook "$@" "$a" running; hook "$@" "$a" sub-start ;;
+        Stop) hook "$@" "$a" done; hook "$@" "$a" sub-reconcile
+            hook "$@" "$NH_DIR/scripts/review-gate" ;;
+    esac
+}
+case $1 in
+    own) fire UserPromptSubmit "$2"; fire SubagentStart "$2"; fire Stop "$2"
+        echo ok > "$NH_MARK" ;;
+    nest) fire UserPromptSubmit "$2"
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NH_CL" "$NH_SH" -p "$3" "$4" ;;
+    -p) fire "$3" "$2"; echo ok > "$NH_MARK"; exit 0 ;;
+esac
+exec sleep 600
+EOF_NH
+NHU1=11111111-2222-4333-8444-555555555555; NHU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+nh_pane() {                   # <mark> <nh.sh args...> -> its id
+    local m=$1; shift
+    tmux new-window -d -P -F '#{pane_id}' -c "$NHD" -e "NH_DIR=$DIR" -e "NH_CL=$NHD/bin/claude" \
+        -e "NH_SH=$NHD/nh.sh" -e "NH_MARK=$m" -e "NH_TX=$NHD/tx.jsonl" -e "HOME=$NHD/h" \
+        -e "XDG_STATE_HOME=$NHD/st" "exec \"\$NH_CL\" \"\$NH_SH\" $*"
+}
+nh_pane_is() {                # <pane>: its state, its title, and whether the log has a row
+    printf '%s|%s|%s' "$(tmux show-option -pqv -t "$1" @panestate)" \
+        "$(tmux show-option -pqv -t "$1" @cockpit_title)" \
+        "$(cut -f2 "$NHD/st/tmux-cockpit/subs/$2.log" 2>/dev/null | head -n1)"
+}
+NHP1=$(nh_pane "$NHD/m1" own "$NHU1")
+until_file "$NHD/m1" ok
+is "the pane's own claude marks it done, titles it and logs its subagent (#1992)" \
+    "done|the ai title|start" "$(nh_pane_is "$NHP1" "$NHU1")"
+NHP2=$(nh_pane "$NHD/m2" nest "$NHU1" "$NHU2" PermissionRequest)
+until_file "$NHD/m2" ok
+is "a claude -p that the pane's claude runs leaves it running on its PermissionRequest (#1992)" \
+    "running||" "$(nh_pane_is "$NHP2" "$NHU2")"
+NHP3=$(nh_pane "$NHD/m3" nest "$NHU1" "$NHU2" Stop)
+until_file "$NHD/m3" ok
+is "and its Stop, through agent-state and review-gate, leaves it running and untitled (#1992)" \
+    "running||" "$(nh_pane_is "$NHP3" "$NHU2")"
+NHP4=$(nh_pane "$NHD/m4" nest "$NHU1" "$NHU2" SubagentStart)
+until_file "$NHD/m4" ok
+is "and its SubagentStart writes no row in its session's subagent log (#1992)" \
+    "running||" "$(nh_pane_is "$NHP4" "$NHU2")"
+for nh_p in "$NHP1" "$NHP2" "$NHP3" "$NHP4"; do tmux kill-window -t "$nh_p"; done
+rm -rf "$NHD"; unset -f nh_pane nh_pane_is
+fi
+
 echo "== agent-state session: the payload's cwd becomes @cockpit_dir, the tree the board reads (#312) =="
 # A claude started in ~ that works in a repo showed "no repo": tmux reports the process cwd,
 # which never moves. The hook payload's cwd does. Throwaway HOME, suite-private server.
@@ -31061,17 +31131,19 @@ for c in sub-start sub-stop sub-idle sub-end; do
 done
 is "none of the four commands calls tmux" "" "$(ls "$SLD/tmux-ran" 2>/dev/null)"
 
-echo "== hook_run: each fault of #1619's table exits 0 with nothing on stdout, and shows one error (#1621) =="
+echo "== hook_run: each fault of #1619's table returns 1, prints nothing and shows one error (#1621) =="
 # The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout,
-# reads its stderr and exits 0 whatever the binary does: Claude Code reads a hook's exit 2 as a
-# block, and a UserPromptSubmit's stdout as context. An exit but 0 is shown once, by one
+# reads its stderr and returns 0 only when the binary exits 0, so its caller writes nothing on a
+# fault (#1992). Each caller exits 0 whatever it gets: Claude Code reads a hook's exit 2 as a
+# block, and a UserPromptSubmit's stdout as context. An exit but 0 or 4 is shown once, by one
 # display-message, and exit 1 from a binary that meets TUI_MIN with its stderr's first line.
+# Exit 4, a nested claude's hook, shows nothing (#1992).
 # Each case is hook_run sub-start in a child bash, a start row's payload on its stdin, under a
 # tmux that logs each call.
 HRD=$(mktmpd); mkdir -p "$HRD/bin" "$HRD/fake" "$HRD/empty" "$HRD/real" "$HRD/tt"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$HRLOG"\n' > "$HRD/bin/tmux"
 ln -s "$TMUX_REAL" "$HRD/real/tmux"
-for hr_f in 'out:echo leak' 'one:exit 1' 'two:echo leak; exit 2' 'three:exit 3' \
+for hr_f in 'out:echo leak' 'one:exit 1' 'two:echo leak; exit 2' 'three:exit 3' 'four:exit 4' \
         'abort:ulimit -c 0; kill -ABRT $$' 'killed:kill -KILL $$' \
         'old:echo "cockpit-tui: unknown screen hook" >&2; exit 2' 'noexec:exit 0'; do
     printf '#!/bin/sh\n%s\n' "${hr_f#*:}" > "$HRD/fake/${hr_f%%:*}"
@@ -31096,9 +31168,11 @@ for hr_c in 'one:1:exits 1' 'two:2:prints and exits 2' 'three:3:refuses with 3' 
         'abort:134:aborts (134)' 'killed:137:is killed (137)' 'noexec:126:is not executable (126)' \
         'missing:127:is missing (127)' 'old:2:is the 0.5.0 board, with no hook (2)'; do
     hr_r=${hr_c#*:}
-    is "a binary that ${hr_r#*:}: exit 0, no stdout, one error shown" "0 0 1 exited ${hr_r%%:*}" \
+    is "a binary that ${hr_r#*:}: status 1, no stdout, one error shown" "1 0 1 exited ${hr_r%%:*}" \
         "$(hr "$HRD/fake/${hr_c%%:*}" "$HRD/pay") $(grep -o 'exited [0-9]*' "$HRD/tmux.log")"
 done
+is "a binary that exits 4, a nested claude's hook: status 1, no stdout, nothing shown (#1992)" \
+    "1 0 0" "$(hr "$HRD/fake/four" "$HRD/pay")"
 # Exit 3 from a board that meets TUI_MIN is another hook ABI or verb, which tui-fetch keeps when
 # unpinned: make tui alone fixes it. One below TUI_MIN that exits 3, as 0.6.0 to 0.8.2 do on
 # ABI 4, keeps the stale fix, since tui-fetch replaces it (#1949).
@@ -31128,8 +31202,8 @@ for hr_f in "onemin:$hr_min" onelow:0.0.1; do
     chmod +x "$HRD/fake/${hr_f%%:*}"
 done
 hr_why='cockpit-tui: hook: cannot read the environment of claude 4242'
-is "a board at TUI_MIN whose verb fails, exit 1: exit 0, no stdout, its stderr's first line shown" \
-    "0 0 1|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1: $hr_why" \
+is "a board at TUI_MIN whose verb fails, exit 1: status 1, no stdout, its stderr's first line shown" \
+    "1 0 1|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1: $hr_why" \
     "$(hr "$HRD/fake/onemin" "$HRD/pay")|$(cat "$HRD/tmux.log")"
 hr "$HRD/fake/onelow" "$HRD/pay" >/dev/null
 is "one below TUI_MIN whose verb exits 1 keeps the stale fix, which tui-fetch makes" \
@@ -31147,7 +31221,7 @@ printf '\377\376{"session_id":"s2","agent_id":"a1"}\n' > "$HRD/bytes.in"
 is "the binary fed no payload, 10 MB with no newline, or bytes that are not UTF-8: exit 0, no more" \
     "0 0 0|0 0 0|0 0 0" "$(hr "$COCKPIT_TUI_BIN" "$HRD/none.in")|$(
         hr "$COCKPIT_TUI_BIN" "$HRD/big.in")|$(hr "$COCKPIT_TUI_BIN" "$HRD/bytes.in")"
-is "a verb the binary does not have: refused, exit 0, one error shown" "0 0 1" \
+is "a verb the binary does not have: refused, status 1, one error shown" "1 0 1" \
     "$(hr "$COCKPIT_TUI_BIN" "$HRD/pay" sub-nope)"
 hr_odd() {                    # <PATH> [env args...]: a failing binary's hook_run: exit, stdout
     env "${@:2}" PATH="$1" HRLOG="$HRD/tmux.log" COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
@@ -31160,8 +31234,8 @@ hr_closed() {                 # the same with its stdout closed: its exit
         '. "$1/scripts/lib/tui.sh" && hook_run sub-start' _ "$DIR" < "$HRD/pay" >&- 2>/dev/null
     printf '%s' "$?"
 }
-is "with its stdout closed, no tmux on PATH, or no tmux server: exit 0 each, nothing on stdout" \
-    "0|0 0|0 0" "$(hr_closed)|$(hr_odd "$HRD/empty")|$(
+is "with its stdout closed, no tmux on PATH, or no tmux server: status 1 each, nothing on stdout" \
+    "1|1 0|1 0" "$(hr_closed)|$(hr_odd "$HRD/empty")|$(
         hr_odd "$HRD/real:$PATH" -u TMUX -u TMUX_PANE TMUX_TMPDIR="$HRD/tt")"
 unset -f hr hr_odd hr_closed
 unset hr_r
