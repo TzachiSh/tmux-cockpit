@@ -1529,6 +1529,52 @@ fn accounts_switch_leaves_a_claude_whose_subagent_meta_it_cannot_read() {
     switch_refused(&f, &env, &why);
 }
 
+/// #1984: a claude whose session's `subagents/` folder is at mode 0444, which lists its files and
+/// lets none be looked up, is not restarted, though its one subagent's meta says it finished and
+/// `@cockpit_subs` is 0: the files cannot say whether a subagent runs. The refusal names the meta.
+#[test]
+fn accounts_switch_leaves_a_claude_whose_subagent_meta_it_cannot_stat() {
+    let f = fixture("acct-switch-stat");
+    let (env, mut row) = switch_rig(&f);
+    let pj = f.0.join(".claude/projects/-w");
+    row[15] = session_with_subagent(&pj, true);
+    row[14] = "0".into();
+    put_row(&f, &row);
+    let dir = pj.join("s1/subagents");
+    let Some(_shut) = fake::Shut::at(&dir, 0o444) else {
+        return; // root looks up every file
+    };
+    let why = format!(
+        "{SUBS_UNREAD}: cannot read {}: Permission denied (os error 13)",
+        cockpit_tui::store::shown(&dir.join("agent-a1.meta.json"))
+    );
+    switch_refused(&f, &env, &why);
+}
+
+/// #1984: the read-failure refusal comes before the state ones. A claude running a turn whose
+/// subagent meta file cannot be read gets that file named, the fact the person can act on, and
+/// not the running turn. The pane is refused either way.
+#[test]
+fn accounts_switch_names_a_file_it_cannot_read_before_a_running_turn() {
+    use std::os::unix::fs::PermissionsExt;
+    if cockpit_tui::store::euid() == 0 {
+        return; // root reads a mode 000 file
+    }
+    let f = fixture("acct-switch-order");
+    let (env, mut row) = switch_rig(&f);
+    let pj = f.0.join(".claude/projects/-w");
+    row[15] = session_with_subagent(&pj, false);
+    row[4] = "running".into();
+    put_row(&f, &row);
+    let meta = pj.join("s1/subagents/agent-a1.meta.json");
+    std::fs::set_permissions(&meta, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let why = format!(
+        "{SUBS_UNREAD}: cannot read {}: Permission denied (os error 13)",
+        cockpit_tui::store::shown(&meta)
+    );
+    switch_refused(&f, &env, &why);
+}
+
 /// #1725: what the switch cannot move is refused with why, and nothing restarts: a pane that is
 /// gone, one that runs no claude, one the board names no account for (`?`), no pool, a pool that
 /// leaves the pane's account out, no other account open, a reading that is no reading, and a folder

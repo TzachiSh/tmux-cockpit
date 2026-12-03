@@ -107,8 +107,9 @@ impl Drop for Scratch {
     }
 }
 
-/// A folder at mode 0000 (#1796). It gets 0755 back when the guard drops, on a failing assert's
-/// unwind too, so that the scratch it is in can be removed: the guard is made after that scratch.
+/// A folder at mode 0000 (#1796), or at another mode that shuts a reader out (#1984). It gets 0755
+/// back when the guard drops, on a failing assert's unwind too, so that the scratch it is in can be
+/// removed: the guard is made after that scratch.
 #[allow(dead_code)]
 pub struct Shut(PathBuf);
 
@@ -116,10 +117,16 @@ impl Shut {
     /// `None`, and no mode changed, for root, who enters every folder.
     #[allow(dead_code)]
     pub fn new(dir: &Path) -> Option<Self> {
+        Self::at(dir, 0o000)
+    }
+
+    /// [`Shut::new`] at mode `m`: 0444 lists the folder's files and lets none be looked up (#1984).
+    #[allow(dead_code)]
+    pub fn at(dir: &Path, m: u32) -> Option<Self> {
         if cockpit_tui::store::euid() == 0 {
             return None;
         }
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(m)).unwrap();
         Some(Shut(dir.to_path_buf()))
     }
 }
