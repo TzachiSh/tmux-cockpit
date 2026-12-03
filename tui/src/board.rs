@@ -448,10 +448,10 @@ fn dimmed(p: &Pane) -> bool {
 
 /// #454: the state the row draws. A lead whose turn is done while a teammate or
 /// subagent still runs draws running, as its work goes on; display only, so
-/// @panestate, the row's doing and its age stay the lead's.
+/// @panestate, the row's doing and its age stay the lead's. Whether one runs is
+/// [`Pane::subs_running`], the count the badge shows (#1999).
 fn drawn(p: &Pane) -> State {
-    let working = p.subs.iter().any(|s| s.state == SubState::Running);
-    if p.state == State::Done && working {
+    if p.state == State::Done && p.subs_running() > 0 {
         State::Running
     } else {
         p.state

@@ -244,9 +244,11 @@ every `Stop` until the session ends, and `SessionEnd` clears the pane.
 
 The board softens that early `done` in what it draws, not in the state (#454): a
 lead whose @panestate is `done` while one of its subagents or teammates is
-running draws `●` and undimmed, since its work goes on. @panestate stays `done`,
-the status bar and `--json` say `done`, and the row's doing line and age stay
-the lead's.
+running draws `●` and undimmed, since its work goes on. The row goes by the
+count the badge shows (#1999): the files in the session's `subagents/` folder
+that say one runs, or, with no files to read, the hook's `@cockpit_subs`.
+@panestate stays `done`, the status bar and `--json` say `done`, and the row's
+doing line and age stay the lead's.
 
 There is no running subagent counter, so there is nothing to drift, lock or
 reset. Counting `SubagentStart` against `SubagentStop` would drift:
