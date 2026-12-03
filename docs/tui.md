@@ -195,7 +195,7 @@ In the tiles (`v`):
 | `i` | info for the selected pane; any key comes back to the board |
 | `a` | answer a `▲` agent, ask any other; the footer says which. Phase 1 jumps on a `▲` and notes it on the rest; phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`); the window's other panes stay. On an ended agent it closes the pane left behind |
-| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`, #1746). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
+| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`, #1746). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it (#1737). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
 | `m` | on a claude whose hooks say its turn is over, `done` or `error`: restart it in the same pane under the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`. A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
@@ -4997,8 +4997,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   then execs the program, so the pane's process is the program. When the `cd` fails, the
   program does not start and the pane closes. The restore gives no message, as its report says
   why. A shell, and a pane standing in for a conversation that runs already: nothing, so the
-  default shell. When the program exits, the pane closes, as a pane from the board's `o` does;
-  `restored` means the pane was made with its program started. tmux gives a new session's panes
+  default shell. When the program exits, the pane closes. The board's `o` keeps a pane whose
+  program fails, until a key closes it (#1737). `restored` means the pane was made with its
+  program started. tmux gives a new session's panes
   the environment of the client that makes it, so `claude` and `ssh` are looked up on the PATH
   of whatever runs the restore, the user's shell for `tm`.
 - **A failed step fails its own pane**, with tmux's words (`tmux: create window failed: index 2
@@ -5124,9 +5125,10 @@ and the `o` key agree on which sessions run (#1719).
   '<folder>' '<message>' env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`,
   each value quoted by `msg::sh_quote`.
   `/bin/sh` enters the folder first. When it
-  can't, claude does not start, the pane closes, and each attached client shows `cockpit: not
-  resumed: <folder> is gone or can't be entered` until a key is pressed. That needs `tmux` on
-  the pane's PATH. The message doubles each `#` for tmux's draw and drops control characters.
+  can't, claude does not start, and each attached client shows `cockpit: not resumed: <folder>
+  is gone or can't be entered` until a key is pressed. That needs `tmux` on the pane's PATH.
+  The line then exits 1, and the board's `o` keeps its pane until a key closes it (#1737).
+  The message doubles each `#` for tmux's draw and drops control characters.
   `<folder>` must be absolute: `cd` finds a relative one from where tmux started the shell, and
   dash enters `.` for an empty one. It runs `exec` twice, so a default shell that forks (dash)
   does not stay the pane's process (#895). This line passes no flags; a layout restore's line
@@ -5160,9 +5162,19 @@ gone`. One whose folder can't be entered (`folder_fault` in `scripts/lib/fmt.sh`
 The split runs the line that `command` prints for that folder, so the new pane enters the
 folder itself before claude starts (#1796). That covers what the check can't see: a folder
 that goes away after it, and a tmux 3.8 server whose own folder was deleted, which starts the
-pane there whatever `-c` says. Then claude does not start, the pane closes, and the line's
-message shows: `cockpit: not resumed: <folder> is gone or can't be entered`. `o` writes no
-note of its own for it.
+pane there whatever `-c` says. Then claude does not start, and the line's message shows:
+`cockpit: not resumed: <folder> is gone or can't be entered`. `o` writes no note of its own
+for it.
+
+The split keeps a pane whose program fails (#1737): claude's exit, or the line's own when it
+can't enter the folder. `-m` draws `cockpit: the resume of <first 8 of the id> ended with
+status <N>. A key closes this pane.` at the pane's bottom, under its words, with `signal <N>`
+for a signal, and sets its `remain-on-exit` to `key`. A `set-option -p remain-on-exit
+failed-key` in the same command sequence narrows that, so status 0, a normal `/exit`, closes
+the pane. The plugin's `after-split-window` hook (`cockpit.tmux`) runs `run-shell -C` between
+the two, without `-b`, so the queue waits there for a turn of the server loop. A pane that
+ends in that turn keeps `key` whatever its status, and closes on a key: tmux 3.8 has no hook
+that acts on a dead pane when `remain-on-exit` changes.
 
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
 it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of
