@@ -504,7 +504,6 @@ test('a Remote Control prompt sets the count to 0, and the next wake passes', as
 test('a prompt from any other origin leaves the count', async ($, on) => {
   const w = world($, on, 3)
   const others: PromptOrigin[] = [
-    { kind: 'bridge' },
     { kind: 'sdk' },
     { kind: 'task-notification' },
     { kind: 'scheduled-trigger' },

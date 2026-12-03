@@ -4,8 +4,8 @@
 // A wake is a delivery to the main conversation whose origin says the cockpit-events mod of
 // another session sent it. The count is one $.store key, wakeKey(the session's id), which only
 // this session writes. It is made at 0 when the session starts or a swap binds its id, and removed
-// when it ends. A prompt the person types sets it back to 0, and a wake that finds no count is
-// taken.
+// when it ends. A prompt the person types, at the terminal or through Remote Control, sets it back
+// to 0, and a wake that finds no count is taken.
 import { sessionHex } from './map.js'
 
 // send.js names it in the tool's description.
@@ -55,13 +55,18 @@ export const wakes = on => {
     // ran out of time in the queue still takes its turn later and, below the limit, calls next.
     // The docs leave open what that next does (docs/mod.md, "Wake limit", #1682).
     .catch(($, e, next) => (next.called ? next(e) : { consumed: UNREAD }))
-  // A prompt the person typed. It enters at once: the reset joins the queue and nothing waits
-  // for it, as turn.complete does not wait for its push, so a wake that holds the queue never
-  // holds the person's prompt.
-  on('prompt.submit', { origin: { kind: 'composer' } }, async ($, e, next) => {
-    void inTurn(() => reset($)).catch(() => {})
-    return next(e)
-  })
+  // A prompt the person typed: at the terminal, origin kind 'composer', or through Remote Control
+  // from a phone or a web client, kind 'bridge' (#1924), of which the API types say "The user's
+  // message through the Remote Control bridge (a phone or web client)" (PromptOrigin). One hook
+  // takes both: at `origin` a matcher gives "one MatcherOne, or an array of them matched as
+  // one-of" (API types, MatcherValue), and "an array is any-of" (API types, Matcher). It enters at
+  // once: the reset joins the queue and nothing waits for it, as turn.complete does not wait for
+  // its push, so a wake that holds the queue never holds the person's prompt.
+  on('prompt.submit', { origin: [{ kind: 'composer' }, { kind: 'bridge' }] },
+    async ($, e, next) => {
+      void inTurn(() => reset($)).catch(() => {})
+      return next(e)
+    })
   // A /clear, a /resume, a /branch or a rewind swaps the conversation, and no session.start fires
   // for it. session.load "Fires when the conversation is about to be swapped", and "`next(e)`
   // resolves `{ id }` once the new one is bound" (API types): that id's count starts then,
@@ -115,7 +120,8 @@ async function wake($, e, next) {
   return done
 }
 
-// The person typed: a count goes back to 0. A session with no count keeps none.
+// The person typed, at the terminal or through Remote Control: a count goes back to 0. A session
+// with no count keeps none.
 async function reset($) {
   const key = wakeKey(await $.session.id())
   const n = await $.store.get(key)
