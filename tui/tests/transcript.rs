@@ -197,8 +197,6 @@ fn file_takes_cockpit_session_and_the_first_project_holding_it() {
 fn file_reads_a_session_under_a_second_account() {
     let r = Rig::new("acct", "sid-aaa", 0);
     std::fs::create_dir_all(r.dir.join(".claude-2/projects/a-proj")).unwrap();
-    // #1814: the folder is an account once it holds a login
-    std::fs::write(r.dir.join(".claude-2/.credentials.json"), "").unwrap();
     let want = r.dir.join(".claude-2/projects/a-proj/sid-aaa.jsonl");
     std::fs::write(&want, "").unwrap();
     let real = |p: PathBuf| std::fs::canonicalize(p).unwrap();
