@@ -128,9 +128,8 @@ cockpit_noted_key() {         # <name> <record option> -> the key
   printf '%s' "$first"
 }
 
-# The cockpit table's key for the saves picker (#1691 task 5), the menu's Layouts… row: cockpit.tmux
-# binds it and the row replays it, and cockpit_saves_key names it. The one place it is written
-# (#1826).
+# The cockpit table's key for the saves picker (#1691 task 5), the menu's Layouts… row, written
+# only here (#1826): cockpit.tmux binds it and the row replays it, and cockpit_saves_key names it.
 COCKPIT_SAVES_LETTER=l
 
 # The way to the saves picker, as a line's last clause (#1691 task 5): the menu's
