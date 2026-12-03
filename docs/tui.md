@@ -1481,8 +1481,9 @@ store's line, with what to do, once per run and never over another note (`hook::
 A session's log or `.live` in a private `subs/` that the board cannot read is no hook data, and
 the first one a fetch meets goes on the footer the same way, once per run, in the words the doctor
 uses for it (#1954). A missing file is no hook data and no note. A FIFO or a folder there is one
-it cannot read, and it is not opened. The board tries such a file again at every fetch, one failed
-open for each, and reads it once it can:
+it cannot read, and it is not opened. The board tries each such file again at every fetch: one
+stat for a FIFO or a folder, and one failed open for a regular file it cannot read. It reads the
+file once it can:
 
 ```
  ✕ hooks: cannot read /st/tmux-cockpit/subs/<sid>.log: Permission denied (os error 13) · esc dismiss
