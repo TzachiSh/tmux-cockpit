@@ -56,6 +56,25 @@ layout_every() {
     return 1
 }
 
+# pinned_fields <answer>: cockpit-tui layout pinned's answer, its save's layout list line, as
+# $(...) leaves it (#1827): one line of four tab-separated fields, none empty. Sets PIN_SAVE,
+# PIN_AGE and PIN_WHAT from the first, third and fourth. 1 for any other answer, with REPLY the
+# words that name it, its control characters as spaces so the words stay one line: cockpit.tmux's
+# first-start line is then those words, and tm's offer says them and offers nothing.
+pinned_fields() {
+    local r
+    case $1 in
+        *$'\n'*|*$'\t'*$'\t'*$'\t'*$'\t'*) ;;
+        ?*$'\t'?*$'\t'?*$'\t'?*)
+            r=${1#*$'\t'}; r=${r#*$'\t'}
+            # shellcheck disable=SC2034  # read by cockpit.tmux and scripts/tm
+            PIN_SAVE=${1%%$'\t'*} PIN_AGE=${r%%$'\t'*} PIN_WHAT=${r#*$'\t'}
+            return 0 ;;
+    esac
+    REPLY="cockpit-tui layout pinned's answer is not a save line: ${1//[[:cntrl:]]/ }"
+    return 1
+}
+
 # hook_run <verb>: the verb in cockpit-tui's hook, the hook's payload on stdin (#1621). The thin
 # entry: never an exec, and the binary's stdout and stderr dropped, so nothing it prints reaches
 # Claude Code. 0 whatever the binary exits, since Claude Code reads a hook's exit 2 as a block.

@@ -268,19 +268,21 @@ accounts() {
 # With no session running, on no server or on one `exit-empty off` keeps up, every save counts,
 # and pinned passes over an exit save that lost panes, as a closing session leaves, to the full
 # one (#1691 task 6). A refused
-# pinned says why on stderr and offers nothing. A board older than TUI_MIN gets no offer and no
+# pinned says why on stderr and offers nothing, and so does an answer that is not a save line,
+# in pinned_fields' words (#1827). A board older than TUI_MIN gets no offer and no
 # line (#1899): the offer is a passive path, as the first-start line is, and the owner ruled on
 # #1785 that an old cockpit-tui shows no line there. The load's stale hint is shown to the
 # first client, and tm -r refuses with the stale line. A declined offer is the decision too:
 # DECIDED has go mark the server it starts.
 DECIDED=''
 offer() {
-  local name age what yn
+  local pin yn
   [ -t 0 ] && load_tui || return 0
-  IFS=$'\t' read -r name _ age what < <("$COCKPIT_TUI_BIN" layout pinned) || return 0
-  [ -n "$name" ] || return 0
-  read -r -p "Restore $name ($age ago: $what) [Y/n] " yn || return 0
-  case $yn in ''|y|Y) restore "$name"; exit ;; esac
+  pin=$("$COCKPIT_TUI_BIN" layout pinned) || return 0
+  [ -n "$pin" ] || return 0
+  pinned_fields "$pin" || { printf 'cockpit: %s\n' "$REPLY" >&2; return 0; }
+  read -r -p "Restore $PIN_SAVE ($PIN_AGE ago: $PIN_WHAT) [Y/n] " yn || return 0
+  case $yn in ''|y|Y) restore "$PIN_SAVE"; exit ;; esac
   DECIDED=1
 }
 
