@@ -4579,13 +4579,14 @@ on top.
     again when you resume" (<https://code.claude.com/docs/en/sessions.md>). `--mcp-config`,
     `--add-dir`, `--tools`, `--allowedTools`, `--allowed-tools`, `--disallowedTools` and
     `--disallowed-tools` take each word after them up to the next flag. Claude Code reads them
-    the same way. Its parser ends the list at a word longer than one character that starts with
-    `-`, `--` too, and a `--flag=value` takes no other word. So it reads a `-` alone as one of
-    the values, and that fails the pane (below). The CLI reference shows the value of `--tools`
-    as one word, its names joined by commas, and does not say that it takes no more
+    the same way. Its parser takes the first word as a value whatever it is. After that it ends
+    the list at a word longer than one character that starts with `-`, `--` too. A
+    `--flag=value` takes no other word. So it reads a `-` alone as one of the values, and that
+    fails the pane (below). The CLI reference shows the value of `--tools` as one word, its
+    names joined by commas, and does not say that it takes no more
     (<https://code.claude.com/docs/en/cli-reference.md>). `--plugin-dir`, `--settings` and
-    `--fallback-model` take one word. When one of them has two or more values after it, `args`
-    has the flag again before each value after the first, spelled as typed. So
+    `--fallback-model` take one word. When a flag that takes many words has two or more values
+    after it, `args` has the flag again before each value after the first, spelled as typed. So
     `--allowed-tools Edit Bash` is saved as `--allowed-tools Edit --allowed-tools Bash`. A
     restore has no prompt, and Claude Code stops a launch that has none when a later value of
     `--tools`, `--allowedTools` or `--allowed-tools` reads as a prompt. A repeated flag adds to
@@ -4630,10 +4631,10 @@ on top.
     as `- fix the login bug`, so the reason has none of its text.
   - `--settings: inline JSON`: it can hold limits, such as permission deny rules. The JSON is
     never saved or shown.
-  - `--mcp-config is used more than once, with inline JSON`, and a file is kept too: the docs
-    do not say which use wins, so that file could add servers that the session did not have.
-    This one is checked after all the flags. Any other repeated flag that is passed again is
-    kept whole.
+  - `--mcp-config is used more than once, with inline JSON`, and a file is kept too. This one
+    is checked after all the flags. Claude Code adds up the uses (above), so the file adds no
+    server that the session did not have. The board keeps this reason until #1988 removes it.
+    Any other repeated flag that is passed again is kept whole.
   - `a value of <flag> is no tool name or rule`, for `--tools`, `--allowedTools` and
     `--disallowedTools`, in both spellings. A value is names or rules joined by commas, such as
     `Edit` or `Bash(git log *)`. It has no space outside parentheses, its parentheses

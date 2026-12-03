@@ -554,14 +554,15 @@ enum Takes {
     /// One, and a word after it is left as an ordinary one.
     One,
     /// Each word up to the next flag ([`is_flag`]), as Claude Code 2.1.334 reads it: its parser
-    /// ends the list at a word longer than one character that starts with `-`, `--` too, and a
-    /// `--flag=value` takes no other word. So Claude Code reads a `-` alone as one of them, and
-    /// the board refuses it: it is no absolute path and no tool rule (#1797). Claude Code declares
-    /// each flag of this kind, `--tools` too, as a variadic option with no parse function, so a
-    /// repeated one adds to the values before it (#1973, #1980). A save writes the flag again
-    /// before each value after the first, so a restore, which has no prompt, is not stopped by a
-    /// later value that Claude Code reads as a prompt ([`pass_again`]). This was read in Claude
-    /// Code's code, not tested.
+    /// takes the first word as a value whatever it is, then ends the list at a word longer than one
+    /// character that starts with `-`, `--` too. A `--flag=value` takes no other word. So Claude
+    /// Code reads a `-` alone as one of them, and the board refuses it: it is no absolute path and
+    /// no tool rule (#1797). The board also refuses a first value that starts with `-`
+    /// ([`pass_again`]). Claude Code declares each flag of this kind, `--tools` too, as a variadic
+    /// option with no parse function, so a repeated one adds to the values before it (#1973,
+    /// #1980). A save writes the flag again before each value after the first, so a restore, which
+    /// has no prompt, is not stopped by a later value that Claude Code reads as a prompt
+    /// ([`pass_again`]). This was read in Claude Code's code, not tested.
     Many,
 }
 
@@ -706,10 +707,10 @@ fn flags_to_save(argv: Option<&[String]>) -> Result<PassAgain<'_>, String> {
 ///
 /// `Err` is the first reason why none of the flags can be passed, and no word after it is read: a
 /// flag that is not listed ([`unlisted`]), or a value that is missing, starts with `-` or is
-/// refused ([`refused_value`]). So the value of a flag that is not listed is never read as a
-/// listed one. At the end, a repeated `--mcp-config` with both inline JSON and a file is a reason
-/// too. Nobody has verified which of its uses Claude Code takes, so the file could add servers the
-/// session did not have (#1691).
+/// refused ([`refused_value`]). So the value of a flag that is not listed is never read as a listed
+/// one. At the end, a repeated `--mcp-config` with both inline JSON and a file is a reason too
+/// (#1691). Claude Code adds up its uses, as for every flag of this kind, so the file adds no
+/// server the session did not have. The board keeps this reason until #1988 removes it.
 fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
     let mut pass = PassAgain::default();
     let (mut mcp_uses, mut mcp_json) = (0, false);
