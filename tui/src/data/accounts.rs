@@ -352,6 +352,54 @@ pub fn closed_for(reading: &str, now: u64) -> Option<u64> {
         .max()
 }
 
+/// #1725: the accounts `@cockpit_pool`, `raw`, names for the switch, in its order, each one of
+/// `listed`. Unset or blank, a name no account has, or a name given twice is refused with why:
+/// the switch moves no pane until the pool names where it may go, so an account left out, such as a
+/// work login, never takes a pane.
+pub(crate) fn pool(raw: &str, listed: &[(String, PathBuf)]) -> Result<Vec<String>, String> {
+    let names: Vec<String> = raw.split_whitespace().map(String::from).collect();
+    if names.is_empty() {
+        return Err(
+            r#"no @cockpit_pool: set it to the accounts the switch may use, in order, as in set -g @cockpit_pool "main 2 3""#.into(),
+        );
+    }
+    for (i, n) in names.iter().enumerate() {
+        if !listed.iter().any(|(l, _)| l == n) {
+            return Err(format!(
+                "@cockpit_pool names {n:?}, which is not an account (cockpit-tui accounts lists them)"
+            ));
+        }
+        if names[..i].contains(n) {
+            return Err(format!("@cockpit_pool names {n:?} twice"));
+        }
+    }
+    Ok(names)
+}
+
+/// #1725: the account the switch moves a pane on `current` to, fill-first: the first of `pool`,
+/// in its order, that is not `current` and that its reading, as `said` gives it, keeps open. An
+/// account with no reading, or whose every window has reset since, is open. A reading that cannot
+/// be read, or that is no reading, stops the pick with why: the switch cannot tell whether that
+/// account is open. With none open, each other account and how long it stays closed.
+pub(crate) fn next_open(pool: &[String], current: &str, said: impl Fn(&str) -> Said) -> Result<String, String> {
+    let mut closed = Vec::new();
+    for n in pool.iter().filter(|n| *n != current) {
+        match said(n) {
+            Said::Nothing | Said::Reset | Said::Open(_, None) => return Ok(n.clone()),
+            Said::Open(_, Some(s)) => closed.push(format!("{n} closed {}", super::fmt_dur(s))),
+            s @ (Said::Unreadable(_) | Said::NotReading(_)) => {
+                let why = s.words().unwrap_or_default();
+                return Err(format!("account {n}: {why}, so the switch cannot tell whether it is open"));
+            }
+        }
+    }
+    if closed.is_empty() {
+        Err(format!("@cockpit_pool names no account but {current}"))
+    } else {
+        Err(format!("no other account in @cockpit_pool is open: {}", closed.join(", ")))
+    }
+}
+
 /// An account's global config, where Claude Code keeps its login's identity and each folder's
 /// trust: `<home>/.claude.json` for [`MAIN`], `dir` `None`, which runs with CLAUDE_CONFIG_DIR
 /// unset, and `<dir>/.claude.json` for any other.
@@ -802,5 +850,75 @@ mod tests {
     fn two_full_windows_close_it_until_the_later_reset() {
         let r = format!("{}_100_{}_100_{}", T - 60, T + 600, T + 86400);
         assert_eq!(closed_for(&r, T), Some(86460));
+    }
+
+    /// #1725: the pool's names in its order, each an account. Unset, a name no account has and a
+    /// name given twice are refused.
+    #[test]
+    fn the_pool_is_its_accounts_in_order() {
+        let listed: Vec<(String, std::path::PathBuf)> = ["main", "2", "3", "work"]
+            .map(|n| (n.to_string(), std::path::PathBuf::from(format!("/h/{n}"))))
+            .to_vec();
+        assert_eq!(
+            super::pool(" 3  main\t2\n", &listed),
+            Ok(vec!["3".into(), "main".into(), "2".into()])
+        );
+        assert_eq!(
+            super::pool(" ", &listed),
+            Err(r#"no @cockpit_pool: set it to the accounts the switch may use, in order, as in set -g @cockpit_pool "main 2 3""#.into())
+        );
+        assert_eq!(
+            super::pool("main 9", &listed),
+            Err(r#"@cockpit_pool names "9", which is not an account (cockpit-tui accounts lists them)"#.into())
+        );
+        assert_eq!(
+            super::pool("main 2 main", &listed),
+            Err(r#"@cockpit_pool names "main" twice"#.into())
+        );
+    }
+
+    /// #1725: [`next_open`](super::next_open) over the pool `main 2 3` for a pane on `current`, at
+    /// `T`, each account's reading as `kept` holds it: none when it is not there, and a file that
+    /// cannot be read for `unreadable`.
+    fn pick(current: &str, kept: &[(&str, &str)]) -> Result<String, String> {
+        let pool = ["main", "2", "3"].map(String::from);
+        let kept = |n: &str| match kept.iter().find(|(k, _)| *k == n) {
+            Some((_, "unreadable")) => Err("zz cannot read".to_string()),
+            Some((_, r)) => Ok(Some(r.to_string())),
+            None => Ok(None),
+        };
+        super::next_open(&pool, current, |n| super::said(kept(n), T, crate::data::Lines::NONE))
+    }
+
+    /// #1725: fill-first. The switch takes the first account in pool order that is open and is
+    /// not the pane's own. An account with no reading, one whose windows have reset and one with a
+    /// window open are open. With none open it names each with how long it stays closed. A reading
+    /// it cannot read or that is no reading stops it, but only once the pick gets to that account.
+    #[test]
+    fn the_switch_takes_the_first_open_account_in_pool_order_but_its_own() {
+        let full = format!("{}_100_{}_12_{}", T - 60, T + 7200, T + 86400);
+        let reset = format!("{}_100_{}_-_-", T - 7200, T - 3600);
+        let open = format!("{}_40_{}_12_{}", T - 60, T + 3600, T + 86400);
+        assert_eq!(pick("3", &[]), Ok("main".into()), "pool order");
+        assert_eq!(pick("main", &[]), Ok("2".into()), "not its own");
+        let (full, reset, open) = (full.as_str(), reset.as_str(), open.as_str());
+        assert_eq!(pick("main", &[("2", full)]), Ok("3".into()), "a closed account is passed");
+        assert_eq!(pick("main", &[("2", full), ("3", reset)]), Ok("3".into()), "reset since");
+        assert_eq!(pick("main", &[("2", full), ("3", open)]), Ok("3".into()), "a window open");
+        assert_eq!(
+            pick("main", &[("2", full), ("3", full)]),
+            Err("no other account in @cockpit_pool is open: 2 closed 2h01m, 3 closed 2h01m".into())
+        );
+        assert_eq!(
+            pick("main", &[("2", "unreadable")]),
+            Err("account 2: cannot read its reading: zz cannot read, so the switch cannot tell whether it is open".into())
+        );
+        assert_eq!(
+            pick("main", &[("2", "junk")]),
+            Err(r#"account 2: not a reading: "junk", so the switch cannot tell whether it is open"#.into())
+        );
+        assert_eq!(pick("3", &[("2", "unreadable")]), Ok("main".into()), "2 is never read");
+        let alone = super::next_open(&["main".to_string()], "main", |_| super::Said::Nothing);
+        assert_eq!(alone, Err("@cockpit_pool names no account but main".into()));
     }
 }

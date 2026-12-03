@@ -1836,13 +1836,21 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
     Some((p, f.iter().map(|s| s.to_string()).collect()))
 }
 
-/// #1603: one pane's account by its id, by [`account_of`] off [`one_row`]'s read, for the hook
-/// that keeps each account's newest reading. One account is named too, unlike on a tile: the
-/// accounts picker shows its reading (#1814). `None` for a pane that is not there or not an
-/// agent's, or one the rule names no account for.
+/// #1603: one pane's account by its id, by [`agent_at`], for the hook that keeps each account's
+/// newest reading. One account is named too, unlike on a tile: the accounts picker shows its
+/// reading (#1814). `None` for a pane that is not there or not an agent's, or one the rule names
+/// no account for.
 pub fn account_at(pane: &str) -> Option<String> {
-    let (_, f) = one_row(pane)?;
-    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
+    agent_at(pane, &accounts::listed())?.1
+}
+
+/// One pane's agent and the account [`account_of`] names for it in `listed`, off [`one_row`]'s
+/// read: the hook's [`account_at`] and `accounts switch`'s (#1725). `None` for a pane that is not
+/// there or not an agent's.
+pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>)> {
+    let (p, f) = one_row(pane)?;
+    let account = account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), listed);
+    Some((p, account))
 }
 
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent

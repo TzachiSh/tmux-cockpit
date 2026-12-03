@@ -163,6 +163,25 @@ With no account at all the key lists none, so start `claude` once to make `~/.cl
 Keep one login per folder: two folders on one login drift apart when the server rotates the
 refresh token. Each folder keeps its own sessions, prompt history and settings.
 
+`cockpit-tui accounts switch %N` moves pane `%N`'s claude to another account, the next open one
+of `@cockpit_pool`, the accounts it may use, in order:
+
+```tmux
+set -g @cockpit_pool "main 2 3"
+```
+
+It takes the first account in that order that is not the pane's own and is not closed, as
+`cockpit-tui accounts` lists it. It restarts the pane's claude under that account, in the same
+pane and folder, as a new session. The old conversation stays in the old account's folder, and
+the new claude does not resume it. The pane then runs claude directly, as a window from the
+picker does, so a shell you had in that pane ends with the restart, and the pane closes when that
+claude exits. An account left out of the pool, such as a work login, never takes a pane.
+
+It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
+hits its limit ends, since a restart would lose a turn still running. Otherwise it moves nothing
+and says why: no pool, the pane's account left out of it, no other account open, a reading it
+cannot read, or a pane that is busy or runs no claude.
+
 ## Allowance warnings
 
 A tile shows what is left of its agent's 5-hour and weekly allowance. A window takes the warning
