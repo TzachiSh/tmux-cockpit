@@ -1480,6 +1480,96 @@ fn reconcile_gives_the_error_for_a_file_it_cannot_read() {
     assert_eq!(reconcile(&subs).map(|r| (r.sessions, r.bailed)), Ok((1, 0)), "both readable");
 }
 
+/// #2038: a folder at a session log's path is the `Err` in the reader's words, as the board's
+/// footer names it (#1954), never a folder passed over. The control: once it is a log, it is read.
+#[test]
+fn reconcile_gives_the_error_for_a_log_path_that_is_not_a_file() {
+    let (_f, subs) = private_subs("rec-log-dir");
+    let log = subs.join("s1.log");
+    std::fs::create_dir(&log).unwrap();
+    let want = format!("cannot read {}: not a regular file", cockpit_tui::store::shown(&log));
+    assert_eq!(reconcile(&subs), Err(want), "a folder");
+    std::fs::remove_dir(&log).unwrap();
+    std::fs::write(&log, "5\tbail\tnested\n").unwrap();
+    assert_eq!(reconcile(&subs).map(|r| (r.sessions, r.bailed)), Ok((1, 1)), "a log");
+}
+
+/// #2038: a FIFO or a folder at a `.live`'s path, for a session with no log, is the `Err` too.
+/// #1946's rows reach a `.live` only through its log's bail. It is not opened: the call runs on a
+/// thread under a timeout, so a hang fails the row.
+#[test]
+fn reconcile_gives_the_error_for_a_live_path_that_is_not_a_file() {
+    let (_f, subs) = private_subs("rec-live-kind");
+    let live = subs.join("s1.live");
+    let want = Err(format!("cannot read {}: not a regular file", cockpit_tui::store::shown(&live)));
+    assert!(
+        std::process::Command::new("mkfifo").arg(&live).status().unwrap().success(),
+        "mkfifo"
+    );
+    let s = subs.clone();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(reconcile(&s)).unwrap());
+    let got = rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the FIFO hung the read");
+    assert_eq!(got, want, "a FIFO");
+    std::fs::remove_file(&live).unwrap();
+    std::fs::create_dir(&live).unwrap();
+    assert_eq!(reconcile(&subs), want, "a folder");
+}
+
+/// #2038: a log or a `.live` the stat cannot reach, a link loop here, is the `Err` in the stat's
+/// words, as one it cannot open is (#1946), never a file passed over.
+#[test]
+fn reconcile_gives_the_error_for_a_file_it_cannot_stat() {
+    let (_f, subs) = private_subs("rec-loop");
+    let says = |p: &Path| -> Result<Reconcile, String> {
+        let shown = cockpit_tui::store::shown(p);
+        Err(format!("cannot read {shown}: Too many levels of symbolic links (os error 40)"))
+    };
+    for n in ["s1.log", "s1.live"] {
+        let p = subs.join(n);
+        std::os::unix::fs::symlink(&p, &p).unwrap();
+        assert_eq!(reconcile(&subs), says(&p), "{n}");
+        std::fs::remove_file(&p).unwrap();
+    }
+}
+
+/// #2038: a `subs/` folder the store lets through, private, that cannot be listed, mode 0300 here,
+/// is the `Err` in the reader's words, as each file in it is.
+#[test]
+fn reconcile_words_a_folder_it_cannot_list_as_the_reader_does() {
+    if cockpit_tui::store::euid() == 0 {
+        return; // root lists a mode 0300 folder
+    }
+    let (_f, subs) = private_subs("rec-unlisted");
+    std::fs::set_permissions(&subs, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let got = reconcile(&subs);
+    std::fs::set_permissions(&subs, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let want = format!("cannot read {}: Permission denied (os error 13)", cockpit_tui::store::shown(&subs));
+    assert_eq!(got, Err(want));
+}
+
+/// #2038: only a session's file, a log or a `.live` by a plain id, is looked at. A folder or a FIFO
+/// by any other name, and a folder at the hook's temp name `.<name>.<pid>`, are passed over, and
+/// the log beside them is read.
+#[test]
+fn reconcile_looks_at_no_entry_that_names_no_session() {
+    let (_f, subs) = private_subs("rec-others");
+    std::fs::create_dir(subs.join("x.y.log")).unwrap();
+    std::fs::create_dir(subs.join(".s1.live.123")).unwrap();
+    let fifo = subs.join("notes");
+    assert!(
+        std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success(),
+        "mkfifo"
+    );
+    std::fs::write(subs.join("s1.log"), "5\tbail\tnested\n").unwrap();
+    let want = Reconcile {
+        sessions: 1,
+        bailed: 1,
+        why: "nested".into(),
+    };
+    assert_eq!(reconcile(&subs), Ok(want));
+}
+
 /// #1946: a `.live` is read as the board reads it, so an epoch with no ids field is no set, and
 /// an older bail counts. The control: a set at that epoch is newer than the bail.
 #[test]

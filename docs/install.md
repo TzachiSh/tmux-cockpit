@@ -110,7 +110,9 @@ logs (#407, #1946): `ok` with the sessions it read, `warn` when a session's newe
 bailed, or `skip` with no session logs and the folder it read. It reads `subs/` only as a
 private folder (`store::present_dir`). One that is a link, another user's or open to others
 warns with the store's line, which says what to do, and nothing in it is read. A log or
-`.live` file it cannot read warns too, with `cannot read <file>: <error>`. Any other
+`.live` file it cannot read warns too, with `cannot read <file>: <error>`, and so does one it
+cannot look up and a FIFO or a folder at a log's or `.live`'s path, which it does not open, in
+the words the board's footer uses (#2038). Any other
 exit, or a line the doctor cannot read, fails with that line. With a `cockpit-tui` that is
 missing or older than `TUI_MIN`, as 0.8.3, the board without the verb, is, the row is `skip`
 and runs no verb, as `layout-save` does.
