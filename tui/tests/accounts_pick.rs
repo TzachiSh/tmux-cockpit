@@ -280,6 +280,42 @@ fn a_picker_that_cannot_draw_asks_no_claude() {
     assert_eq!(run(fixture(), || Err(2), ask), 2);
 }
 
+/// #2017: a row has no room for why its login is unknown, so the picker logs it, one line in the
+/// file COCKPIT_LOG names: the account's name and the reason its claude's check gave. An answer,
+/// logged in or not, logs nothing. Another test here can log a line of its own meanwhile, so only
+/// the lines that name this test's accounts are read.
+#[test]
+fn a_login_with_no_answer_logs_its_accounts_name_and_why_and_an_answer_logs_nothing() {
+    let dir = std::env::temp_dir().join(format!("cockpit-accounts-pick-log-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("tui.log");
+    let mut v = view_of(vec![
+        account("zz2017-in", None),
+        account("zz2017-out", None),
+        account("zz2017-lost", None),
+    ]);
+    let held = test_env::env_lock();
+    // SAFETY: under the binary's lock. No other test here writes the environment, and the one
+    // that can read COCKPIT_LOG meanwhile reads it through std, which orders it with this write.
+    unsafe { test_env::set_var(&held, "COCKPIT_LOG", &log) };
+    v.logged(0, Ok(true));
+    v.logged(1, Ok(false));
+    v.logged(2, Err("/zz/claude auth status gave no answer in 10s".into()));
+    // SAFETY: as for the set_var above.
+    unsafe { test_env::remove_var(&held, "COCKPIT_LOG") };
+    drop(held);
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    let ours: Vec<&str> = said
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(_, s)| s))
+        .filter(|s| s.contains("zz2017"))
+        .collect();
+    let want = "accounts pick: zz2017-lost: login unknown: /zz/claude auth status gave no answer in 10s";
+    assert_eq!(ours, [want], "the log:\n{said}");
+}
+
 #[test]
 fn an_account_with_no_reading_says_so() {
     let (v, th) = (view(), Theme::fixed());

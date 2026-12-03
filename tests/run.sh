@@ -22043,6 +22043,9 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 # value, and the stub lists which of them, AKOUT and AKVARS, the list of their names, it got. The
 # start removes the login variables and keeps the other two, so a stub that got no list fails the
 # row too (#1958).
+# The row has no room for why 6's login is unknown, so the picker logs it, in the log tm hands it
+# by lib/xdg.sh's tui_log (#2017): COCKPIT_LOG when the server's environment sets it, else tui.log
+# in the state folder. With no state folder there is no log: prefix y says so and starts no picker.
 if need_tmux "prefix y accounts picker"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
@@ -22104,6 +22107,11 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
                "5     not logged in, then 6     login unknown" \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
+    # #2017: the lines the picker logged, with their time cut.
+    aklog() { sed -n 's/^[0-9][0-9]* \(accounts pick: \)/\1/p' "$1" 2>/dev/null; }
+    is "the picker logs why 6's login is unknown in the state folder's tui.log (#2017)" \
+        "accounts pick: 6: login unknown: $akd/zzclaude auth status exited 3" \
+        "$(aklog "$akd/state/tmux-cockpit/tui.log")"
     akauthn() { wc -l < "$akd/out.auth" 2>/dev/null; }
     until_out 5 akauthn
     is "the picker asks main with no CLAUDE_CONFIG_DIR, each folder under its own (#1846)" \
@@ -22142,6 +22150,29 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
     until_out shut akshut
     rm -f "$akh/.claude-2/.claude.json"
+    # #2017: with COCKPIT_LOG set in the server's environment, the line goes to that file.
+    "$TMUX_REAL" -L "$AK" set-environment -g COCKPIT_LOG "$akd/pick.log" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*6     login unknown*'
+    is "with COCKPIT_LOG set, the picker logs why 6's login is unknown in that file (#2017)" \
+        "accounts pick: 6: login unknown: $akd/zzclaude auth status exited 3" \
+        "$(aklog "$akd/pick.log")"
+    "$TMUX_REAL" -L "$AKO" send-keys -t o q
+    until_out shut akshut
+    "$TMUX_REAL" -L "$AK" set-environment -g -u COCKPIT_LOG >/dev/null 2>&1
+    # #2017: tui_log makes the log's folder. A state folder with no tmux-cockpit/ before the key
+    # has the picker's line in tmux-cockpit/tui.log after it.
+    mkdir -p "$akd/bare"
+    akbare=present; [ -e "$akd/bare/tmux-cockpit" ] || akbare=absent
+    "$TMUX_REAL" -L "$AK" set-environment -g XDG_STATE_HOME "$akd/bare" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*6     login unknown*'
+    is "tm makes the log's folder in a state folder with none, and the picker logs there (#2017)" \
+        "absent|accounts pick: 6: login unknown: $akd/zzclaude auth status exited 3" \
+        "$akbare|$(aklog "$akd/bare/tmux-cockpit/tui.log")"
+    "$TMUX_REAL" -L "$AKO" send-keys -t o q
+    until_out shut akshut
+    "$TMUX_REAL" -L "$AK" set-environment -g XDG_STATE_HOME "$akd/state" >/dev/null 2>&1
     # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts added` removes the folder, whose mark the window hands it, says so and
@@ -22190,8 +22221,31 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
         bad "$akn" \
             "two escapes that differ" "under 10 [${akw0//$'\e'/ESC}] under 50 [${akw1//$'\e'/ESC}]"
     fi
-    unset -f akw akshut akauthn
-    unset akw0 akw1 akn
+    # #2017: no state folder, HOME relative and no XDG_STATE_HOME. tm says so in the words the
+    # board and the panel use, before any picker starts, and keeps them until a key: a picker
+    # would say its own. AKOUT names files of this press's own, which no claude an earlier press
+    # asked can write to.
+    "$TMUX_REAL" -L "$AK" set-environment -g HOME rel \; set-environment -g -u XDG_STATE_HOME \; \
+        set-environment -g AKOUT "$akd/none" >/dev/null 2>&1
+    "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
+    until_cap "$AKO" o '*any key*'
+    aknone=$("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null)
+    akmsg='cockpit: no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
+    case $aknone in
+        *"cockpit-tui: accounts:"*|*"accounts picker exited"*) aknone="the picker ran: $aknone" ;;
+        *"$akmsg"*"[any key]"*) aknone=said ;;
+    esac
+    if [ -e "$akd/none.auth" ] || [ -e "$akd/none" ]; then aknone+="|claude"
+    else aknone+="|no claude"; fi
+    is "with no state folder prefix y says so, and starts no picker and asks no claude (#2017)" \
+        "said|no claude" "$aknone"
+    "$TMUX_REAL" -L "$AKO" send-keys -t o q
+    until_out shut akshut
+    "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" \; \
+        set-environment -g XDG_STATE_HOME "$akd/state" \; set-environment -g AKOUT "$akd/out" \
+        >/dev/null 2>&1
+    unset -f akw akshut akauthn aklog
+    unset akw0 akw1 akn aknone akmsg akbare
     # A board older than the picker: 0.8.3, the accounts menu's board, meets TUI_MIN, and its
     # `accounts pick` gives the usage that names menu and exits 2. tm says on the status line that
     # the board is older than the plugin. tm finds the binary as the key is pressed.
