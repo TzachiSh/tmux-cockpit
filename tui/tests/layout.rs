@@ -109,8 +109,8 @@ fn a_save_of_a_live_server_keeps_each_pane_its_folder_its_name_and_what_it_runs(
     let add = r.dir.join("s").display().to_string();
     let flags = ["--model", "opus", "--add-dir", add.as_str(), "--dangerously-skip-permissions"];
     let (claude, _) = r.pane(&["new-window", "-t", "alpha:"], "claude", "c", &flags);
-    // the hooks' marks: @panestate, so the config dir they saw counts, and the folder the session
-    // started in, before a cd took the pane to c
+    // the hooks' marks: the session id, so the config dir they saw counts (#2003), and the folder
+    // the session started in, before a cd took the pane to c
     let start = r.dir.join("a").display().to_string();
     for (opt, val) in [
         ("@panestate", "idle"),

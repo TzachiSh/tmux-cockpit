@@ -4563,10 +4563,13 @@ on top.
   by the panel's window kind (`panel::capture::window_kind`):
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
-    `@cockpit_cfg`, `""` for Claude Code's default dir, and `null` when the hooks recorded
-    none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`,
-    as they do for a dir with a control character (docs/states-and-hooks.md). An unknown
-    account is never saved as the default. Its `run` is
+    `@cockpit_cfg`, `""` for Claude Code's default dir. The save keeps the dir the pane's
+    hooks recorded for its session when the pane holds a session id and they did not mark the
+    dir `@cockpit_cfg_unseen`, as they do for a dir with a control character
+    (docs/states-and-hooks.md). Otherwise `config` is `null` (`data::session_cfg`, #2003).
+    `@panestate` is not the test: `agent-state` unsets it for `off` (SessionStart,
+    SessionEnd, idle_prompt), `interrupted` and `input-ended`, while the dir stays the
+    session's. An unknown account is never saved as the default. Its `run` is
     `{"claude": {"session", "config", "dir", "args", "args_fault", "left_out"}}`. `dir` is
     `@cockpit_resume_dir`, the folder the session started in, which `agent-state session`
     writes with a new id, and `null` when the pane has none: a restore resumes the session

@@ -156,11 +156,9 @@ fn pane_command(id: &str, folder: &str, pane: &str) -> Result<String, String> {
 }
 
 /// #1746: the words that resume session `id` off `read`, `pane`'s [`ACCOUNT`]: under the account
-/// its hooks recorded, `@cockpit_cfg` (empty for Claude Code's default), by [`account`] and
-/// [`run_as`], with `claude` the program. Not the layout save's test of @panestate: the session's
-/// end clears it, and a pane that holds the session id has had its hooks run. `Err` when `pane`
-/// is gone, when it no longer holds `id`, when its hooks marked the dir unseen, or as [`account`]
-/// and [`run_as`] refuse.
+/// its hooks recorded for the session, [`data::session_cfg`] (#2003), by [`account`] and
+/// [`run_as`], with `claude` the program. `Err` when `pane` is gone, when it no longer holds
+/// `id`, when its hooks marked the dir unseen, or as [`account`] and [`run_as`] refuse.
 fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, claude: &str) -> Result<String, String> {
     let read = read.strip_suffix('\n').unwrap_or(read);
     let mut f = read.splitn(4, SEP);
@@ -176,7 +174,7 @@ fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, claude: &str
     if session != id {
         return Err(format!("the pane no longer holds session {id}"));
     }
-    account((unseen != "1").then_some(cfg), home)?;
+    account(data::session_cfg(session, unseen, cfg), home)?;
     let run = run_as(cfg, claude)?;
     command(id, &run, &[]).ok_or_else(|| format!("{id:?} is no session id"))
 }
