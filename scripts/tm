@@ -44,6 +44,8 @@ case $tm_d in */*) tm_d=${tm_d%/*} ;; *) tm_d=. ;; esac
 . "$tm_d/lib/tmpdir.sh" || die "cockpit: tm could not load lib/tmpdir.sh"
 # shellcheck source=lib/resurrect.sh
 . "$tm_d/lib/resurrect.sh" || die "cockpit: tm could not load lib/resurrect.sh"
+# shellcheck source=lib/xdg.sh
+. "$tm_d/lib/xdg.sh" || die "cockpit: tm could not load lib/xdg.sh"
 
 # \037 between fields: tab is IFS whitespace and a run of empty fields would
 # collapse.
@@ -230,10 +232,14 @@ layouts() {
 # left of its allowance. ↵ or a row's digit writes `start <name>` and a writes `add`, and tm runs
 # that verb on the pane the key was pressed in, TM_PANE (#1724, #1815). cockpit-tui checks the
 # terminal and the pane id, so tm checks neither. The popup closes as tm exits, so a reason waits
-# for a key.
+# for a key. The picker logs why a folder's login is unknown to the log lib/xdg.sh's tui_log
+# names, as cockpit-board and cockpit-panel hand it theirs (#2017). With no state folder there
+# is none, and tm refuses in their words before the picker starts.
 accounts() {
-  local rc glyphs
+  local rc glyphs log
   need_tui "the accounts picker"
+  tui_log || die "cockpit: $NO_STATE_HOME"
+  log=$REPLY
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the accounts picker (own_tmpdir: $own_tmpdir_why)"
   trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT
@@ -241,7 +247,7 @@ accounts() {
   glyphs=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null)
   # As layouts() runs the saves picker: a subshell sets the variables and execs the binary by its
   # path (#1808), the glyphs quoted, one word with their spaces (#293).
-  ( export COCKPIT_ACTION="$PICK_DIR/act"
+  ( export COCKPIT_ACTION="$PICK_DIR/act" COCKPIT_LOG="$log"
     [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
     exec "$COCKPIT_TUI_BIN" accounts pick ) 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2

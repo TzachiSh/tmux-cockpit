@@ -127,17 +127,18 @@ or under it, and `@thm_needs` while it is the full window that keeps its account
 5 minutes old or more is drawn dim, and an account no pane has read yet says `no reading`. As
 the picker opens it asks each account's `claude auth status` whether that folder is logged in: a
 name is faint until its answer comes, a folder that is not logged in says `not logged in` in place
-of its windows, and one whose claude gives no answer says `login unknown`: `claude auth status` with
-that folder's `CLAUDE_CONFIG_DIR` says why. On a narrow client the bars shrink, then go, then the
-reset times go too. `1` to `9`, or ↵ on a row,
-opens a new window in the folder this pane works in, the one the board shows, running `claude`
-(`COCKPIT_CLAUDE` when set) under that account. The account whose dir is `~/.claude` starts with
-`CLAUDE_CONFIG_DIR` unset, as you logged it in, since with it set Claude Code would look for its
-global config in that dir and not in home. Each start also removes the variables that would log
-claude in from the environment instead of the folder, such as `ANTHROPIC_API_KEY` and
-`CLAUDE_CODE_OAUTH_TOKEN`, since one set in tmux's environment would run every account on that
-key. A closed account can be picked too. With no account at all, the key shows why. The key is
-bound with one account or none too.
+of its windows, and one whose claude gives no answer says `login unknown`. The reason is logged in
+`tmux-cockpit/tui.log` under the state folder, or in the file `COCKPIT_LOG` names: a line with the
+account's name and what its `claude auth status` did. On a narrow client the bars shrink, then go,
+then the reset times go too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane
+works in, the one the board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account.
+The account whose dir is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset, as you logged it in,
+since with it set Claude Code would look for its global config in that dir and not in home. Each
+start also removes the variables that would log claude in from the environment instead of the
+folder, such as `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, since one set in tmux's
+environment would run every account on that key. A closed account can be picked too. With no account
+at all, the key shows why. With no state folder, when neither `XDG_STATE_HOME` nor `HOME` is an
+absolute path, it says so and opens no picker. The key is bound with one account or none too.
 
 Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it. Once the login ends, the window

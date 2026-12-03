@@ -457,9 +457,11 @@ to the file it names.
 
 So every test binary runs as on CI. A plain `tmux` in it finds no server, and
 the cache and state folders resolve under whatever `HOME` the test has: for a
-test that sets no `HOME`, under yours, as on a box that never exported them. Three binaries
-write some of them in their own process: panel_env (`TMUX`, `TMUX_PANE`,
-`TMUX_TMPDIR`, `XDG_CACHE_HOME`), agents (`XDG_CACHE_HOME`) and data
+test that sets no `HOME`, under yours, as on a box that never exported them. Eight binaries
+write some of them in their own process: accounts_pick (`COCKPIT_LOG`), agents
+(`XDG_CACHE_HOME`), data (`COCKPIT_LOG`), ended_unread_glob (`COCKPIT_LOG`),
+env_lock (`COCKPIT_LOG`, `TMUX`), panel_env (`TMUX`, `TMUX_PANE`, `TMUX_TMPDIR`,
+`XDG_CACHE_HOME`, `XDG_STATE_HOME`), panel_refresh (`TMUX`, `TMUX_TMPDIR`) and theme
 (`COCKPIT_LOG`). A test binary has one environment lock, `fake::env_lock()`
 (#1110), and every write and every check of these runs under it. A check made
 under the lock takes its token, `fake::checked_state_held` and

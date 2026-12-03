@@ -303,7 +303,7 @@ keeps), `@thm_*`.
 | `COCKPIT_ACTION` | file the one action line is written to. Unset sends it to stdout, except `layout restore`'s, which then goes nowhere |
 | `COCKPIT_TMUX` | overrides the tmux argv. The value is split on whitespace, so `tmux -L sock` works, but a tmux path holding a space can't be named here: reach it through a wrapper script or a symlink. Unset follows `$TMUX` to whatever socket the pane is on. `-u` follows the words: tmux prints a client's answer with each control character and non-ASCII byte as `_` unless TMUX is set or the locale names UTF-8, and the reads split on `\037` |
 | `COCKPIT_TEST_TMUX_GUARD` | the test guard on tmux, on in any debug build and wherever this is set to anything but `0` (`.cargo/config.toml` sets it for whatever cargo starts, `cargo run` included). The basket then runs tmux only on a `-L`/`-S` server or a stub. Every other tmux call, through `data::tmux` (the agent list, the theme, the pane reads, `tmux_set`), push's `wait-for` and the board's tile previews, runs a plain `tmux` only with `TMUX` unset and `TMUX_TMPDIR` an existing folder, as cargo's runner starts a test binary, and reads anything else as tmux giving no value (#1089): a test binary started by hand reads nothing of the caller's server, in whatever test. `COCKPIT_TEST_TMUX_GUARD=0 cargo run` lifts it from inside tmux. The board's footer says so once per run, until a key. A release build run outside cargo, as the plugin runs it, has it off |
-| `COCKPIT_LOG` | append target. The binding sets it to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute) |
+| `COCKPIT_LOG` | append target. `scripts/cockpit-board`, `scripts/cockpit-panel` and `scripts/tm`'s accounts picker set it by `tui_log` (`scripts/lib/xdg.sh`): to the one they were started with, else to `$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), and `tui_log` makes its folder. With neither, each refuses to start the binary |
 | `COCKPIT_PROC_DIR` | the proc root the pane-tree walk reads (default `/proc`); a test seam. A root without `self/task` or without `children` files sends the lookup to `ps` |
 | `COCKPIT_READONLY` | any non-empty value: never write to a tmux server, the pid included. The panel wrapper then pastes and sends nothing and logs what it would have done |
 | `COCKPIT_BRANCH_PANE` | set by `scripts/tmux-branch` for `branch`: the pane the popup came from, beside which goto opens its new window. Anything but `%<digits>` is none |
@@ -2881,9 +2881,10 @@ note.
 - `fleet::accounts_pick::Account` has the login, `None` until its answer comes. The popup draws
   at once and again as each answer comes. A row's name is drawn faint until then. A folder that is
   not logged in says `not logged in` in place of its windows, in `@thm_needs`, and one whose claude
-  gives no answer, exits otherwise or cannot run says `login unknown`. The picker keeps no reason:
-  `claude auth status` under that folder gives it. Every row still starts claude, which asks for the
-  login itself.
+  gives no answer, exits otherwise or cannot run says `login unknown`. The row shows no reason,
+  and the picker logs it in the file `COCKPIT_LOG` names, which tm sets (#2017): one line,
+  `accounts pick: <name>: login unknown: <reason>`, with `data::accounts::auth_said`'s reason.
+  Every row still starts claude, which asks for the login itself.
 - `data::accounts::auth_status` takes the dir as an `Option`: `None` removes
   `CLAUDE_CONFIG_DIR`.
 - A board refresh, `cockpit-tui accounts` and `accounts switch` ask nothing.
@@ -2924,7 +2925,8 @@ note.
   `prefix y` and the cockpit table's `y` run `tm --popup … --accounts`, and cockpit.tmux sets no
   option for the menu's stale message any more. `tui_stale` (scripts/lib/tui.sh) reads the answer
   of 0.8.3, the menu's board, a usage that names `menu`, as a board older than the plugin. tm
-  refuses a board below TUI_MIN before `accounts pick` runs (#1899).
+  refuses a board below TUI_MIN before `accounts pick` runs (#1899). With no state folder and no
+  `COCKPIT_LOG`, it says `NO_STATE_HOME` (`scripts/lib/xdg.sh`) and runs no picker (#2017).
 - `cockpit-tui accounts` prints what it printed: `data::accounts::Said` reads a reading for both.
 - Goldens: `accounts-100`, `accounts-60` and `accounts-help` are new.
 
@@ -3895,10 +3897,12 @@ or `POLLERR` and exits when it comes; the action file is left unwritten. A
 
 **A crash left nothing behind.** `display-popup -E` closes the popup the moment
 the command exits, so a panic disappears with it. The log is at
-`$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), on by default, and
-the binding appends stderr to it. Past 1 MiB the binary moves it to `tui.log.1`
-and starts a new one (#291); the board logs a tick only when the fetch took over
-500 ms or the read started or stopped failing.
+`$XDG_STATE_HOME/tmux-cockpit/tui.log` (`~/.local/state` if not absolute), on by default.
+`scripts/cockpit-board` and `scripts/cockpit-panel` name it to the binary by `tui_log`
+(`scripts/lib/xdg.sh`) and append its stderr to it, and `scripts/tm` names it to the accounts
+picker by `tui_log` too. `tui_log` also makes the log's folder (#2017). Past 1 MiB the binary
+moves it to `tui.log.1` and starts a new one (#291); the board logs a tick only when the fetch
+took over 500 ms or the read started or stopped failing.
 
 **The glyphs shift the columns.** `▲ ● ✓ ◆` are East-Asian Ambiguous: a terminal
 with an emoji-preferring fallback draws them two cells wide. The 2-column gutter

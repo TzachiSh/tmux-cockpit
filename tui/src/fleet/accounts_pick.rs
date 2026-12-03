@@ -204,9 +204,13 @@ impl View {
     }
 
     /// #1846: account `i`'s login, as its claude said it. An index past the accounts changes
-    /// nothing.
+    /// nothing. #2017: no answer is logged, by the account's name and with its reason, which the
+    /// row has no room for.
     pub fn logged(&mut self, i: usize, said: Result<bool, String>) {
         if let Some(a) = self.accounts.get_mut(i) {
+            if let Err(why) = &said {
+                crate::data::log(&format!("accounts pick: {}: login unknown: {why}", a.name));
+            }
             a.login = Some(said);
         }
     }
