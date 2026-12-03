@@ -2,7 +2,7 @@
 # Sourced, never run. The required cockpit-tui (#199): where it is, how old it
 # may be. Builtins only, like vnum.sh: install.sh's fail rows use it.
 
-TUI_MIN=0.8.3
+TUI_MIN=0.8.4
 # shellcheck disable=SC2034  # read by tui-fetch: the release it installs is the floor
 TUI_TAG=cockpit-tui-v$TUI_MIN
 # Absolute or the plugin's own: a bare name is relative to whatever cwd the
@@ -86,7 +86,7 @@ pinned_fields() {
 # failure (Exit::Failed), shown with its reason, the first line of its stderr (#1986), and exit 3,
 # another ABI or verb, gets TUI_ABI_MSG. Any other exit gets TUI_STALE_MSG (#1949), and so do exit
 # 1 and 3 from a binary tui_check fails: one whose --version fails, or one below TUI_MIN (0.6.0 to
-# 0.8.2 on ABI 5), which tui-fetch replaces. No tmux call otherwise.
+# 0.8.3 on ABI 5), which tui-fetch replaces. No tmux call otherwise.
 hook_run() {
     local rc err msg
     err=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
