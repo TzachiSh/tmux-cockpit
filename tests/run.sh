@@ -5553,6 +5553,7 @@ if [ "$1" = layouts ]; then
   esac
   exit 0
 fi
+if [ "$1 $2" = 'layout pinned' ] && [ -n "${CT_PIN:-}" ]; then printf '%s\n' "$CT_PIN"; exit 0; fi
 case "$1 $2" in
   'layout list'|'layout pinned') [ -n "${CT_NOSAVES:-}" ] ||
     printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
@@ -5822,6 +5823,20 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
         *'No tmux sessions running.'*) ok "with no save there is no offer" ;;
         *) bad "with no save there is no offer" "the name prompt" "$out" ;;
     esac
+    # An answer that is not a save line is refused as a refused pinned is: why on stderr, no
+    # offer, and on to the name prompt (#1827).
+    tm_row="a layout pinned answer that is not a save line: tm says so and offers nothing"
+    out=$(CT_PIN='cockpit-tui 99.0.0' tmo 'fresh\n' | tr -d '\r')
+    case "$out" in
+        *Restore*) bad "$tm_row" "no offer" "$out" ;;
+        *"cockpit: cockpit-tui layout pinned's answer is not a save line: cockpit-tui 99.0.0"*)
+            ok "$tm_row" ;;
+        *) bad "$tm_row" "why" "$out" ;;
+    esac
+    unset tm_row
+    is "...and goes on to the name prompt" \
+       "NEW new-session -d -P -F #{session_id} -s fresh -c $PWD claudecode=unset" \
+       "$(grep '^NEW' "$TMR/log")"
     # A board older than TUI_MIN gets no offer and no line (#1899). The offer is a passive path,
     # as the first-start line is: the owner ruled on #1785 that an old cockpit-tui shows no line
     # there, and tm -r refuses with the stale line when it is used. So tm says what it says with
@@ -8329,6 +8344,7 @@ PRED=$(mktmpd); PREL="cockpit-pre-$$"; PREO="cockpit-preo-$$"; SOCKS="$SOCKS $PR
     case $(cat "${0%/*}/mode") in
       save) printf '1795951160000-manual.json\tmanual\t2h\t2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)\n' ;;
       refused) printf 'cockpit-tui: layout: /x is not a private folder: it has mode 755: chmod 700 it\n' >&2; exit 1 ;;
+      answer) cat "${0%/*}/answer" ;;
     esac ;;
 esac
 exit 0
@@ -8401,6 +8417,28 @@ printf save > "$PRED/mode"
 "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
 is "a load after the refusal is fixed offers the save, the restore still undecided" \
    "$pre_want|1|" "$(pre_hint)|$(pre_hook)|$(pre_dec)"
+# An answer with exit 0 that is not layout list's line, one line of four tab-separated fields
+# with none empty, is refused as a refused layout pinned is, by a line that names it, its
+# control characters as spaces (#1827). Each answer, then the words the line shows it by.
+pre_bad=('cockpit-tui 99.0.0'
+        'cockpit-tui 99.0.0'
+    $'1795951160000-manual.json\tmanual\t2h'
+        '1795951160000-manual.json manual 2h'
+    $'1795951160000-manual.json\tmanual\t2h\t2 sessions\textra'
+        '1795951160000-manual.json manual 2h 2 sessions extra'
+    $'1795951160000-manual.json\t\t2h\t2 sessions'
+        '1795951160000-manual.json  2h 2 sessions'
+    $'1795951160000-manual.json\tmanual\t2h\t2 sessions\nsecond line'
+        '1795951160000-manual.json manual 2h 2 sessions second line')
+pre_why="tmux-cockpit: cockpit-tui layout pinned's answer is not a save line"
+for ((pre_i = 0; pre_i < ${#pre_bad[@]}; pre_i += 2)); do
+    printf '%s\n' "${pre_bad[pre_i]}" > "$PRED/answer"
+    pre_load answer
+    pre_row="a layout pinned answer not a save line, $(printf %q "${pre_bad[pre_i]}")"
+    is "$pre_row: the line names it, the restore undecided" \
+       "$pre_why: ${pre_bad[pre_i + 1]}|1|" "$(pre_hint)|$(pre_hook)|$(pre_dec)"
+done
+unset pre_bad pre_i pre_why pre_row
 # The plugin's first load on a server a client is already on (a plugin added, or reloaded, into
 # a running server): no line, and the restore is decided.
 printf save > "$PRED/mode"
