@@ -28016,7 +28016,9 @@ echo "== agent-state session: a nested claude -p leaves the pane's session id (#
 # for the hook (code.claude.com/docs/en/env-vars, "Variables"). A tool of the pane's claude starts
 # the claude -p with both set too. The pane's own claude has neither, as one started in a shell:
 # the suite unsets both before its server starts. In the second and third panes the pane's claude
-# saves its id first, then the claude -p it runs fires SessionStart, or its Stop, with its own.
+# saves its id first, then the claude -p it runs fires SessionStart, or its Stop, with its own. The
+# fourth pane's claude inherited CLAUDE_CODE_CHILD_SESSION=1 from its pane, as from a server that a
+# tool started, with no claude above it. The fifth's environment holds a byte that is not UTF-8.
 if need_tmux "agent-state session under a nested claude -p"; then :; else
 NSD=$(mktmpd); mkdir -p "$NSD/bin" "$NSD/h"
 cp "$(command -v bash)" "$NSD/bin/claude"
@@ -28036,30 +28038,42 @@ case $1 in
     nest) fire SessionStart "$2"
         CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NS_CL" "$NS_SH" -p "$3" "$4" ;;
     -p) fire "$3" "$2"; echo ok > "$NS_MARK"; exit 0 ;;
+    raw) exec env "NS_RAW=$(printf '\377')" "$NS_CL" "$NS_SH" own "$2" ;;
 esac
 exec sleep 600
 EOF_NS
 NSU1=11111111-2222-4333-8444-555555555555; NSU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
-ns_pane() {                   # <mark> <ns.sh args...> -> the pane's id; its claude runs ns.sh
-    local m=$1; shift
+ns_pane() {                   # <mark> <NAME=value for the pane, or -> <ns.sh args...> -> its id
+    local m=$1 x=$2; shift 2
+    [ "$x" != - ] || x=NS_NONE=
     tmux new-window -d -P -F '#{pane_id}' -c "$NSD" -e "NS_DIR=$DIR" -e "NS_CL=$NSD/bin/claude" \
-        -e "NS_SH=$NSD/ns.sh" -e "NS_MARK=$m" -e "HOME=$NSD/h" "exec \"\$NS_CL\" \"\$NS_SH\" $*"
+        -e "NS_SH=$NSD/ns.sh" -e "NS_MARK=$m" -e "HOME=$NSD/h" -e "$x" \
+        "exec \"\$NS_CL\" \"\$NS_SH\" $*"
 }
 ns_sess() { tmux show-option -pqv -t "$1" @cockpit_session; }
-is "the suite's server has no CLAUDECODE or CLAUDE_CODE_CHILD_SESSION, as in CI (#1750)" "" \
-    "$(tmux show-environment -g 2>/dev/null | grep -E '^(CLAUDECODE|CLAUDE_CODE_CHILD_SESSION)=')"
-NSP1=$(ns_pane "$NSD/m1" own "$NSU1")
+is "the suite's server has no CLAUDECODE or CLAUDE_CODE_CHILD_SESSION, as in CI (#1750)" "read:" \
+    "$(e=$(tmux show-environment -g) && printf 'read:%s' "$(printf '%s\n' "$e" |
+        grep -E '^(CLAUDECODE|CLAUDE_CODE_CHILD_SESSION)=')")"
+NSP1=$(ns_pane "$NSD/m1" - own "$NSU1")
 until_file "$NSD/m1" ok
 is "the pane's own claude saves its session id (#1750)" "$NSU1" "$(ns_sess "$NSP1")"
-NSP2=$(ns_pane "$NSD/m2" nest "$NSU1" "$NSU2" SessionStart)
+NSP2=$(ns_pane "$NSD/m2" - nest "$NSU1" "$NSU2" SessionStart)
 until_file "$NSD/m2" ok
 is "a claude -p that the pane's claude runs leaves the pane's session id (#1750)" "$NSU1" \
     "$(ns_sess "$NSP2")"
-NSP3=$(ns_pane "$NSD/m3" nest "$NSU1" "$NSU2" Stop)
+NSP3=$(ns_pane "$NSD/m3" - nest "$NSU1" "$NSU2" Stop)
 until_file "$NSD/m3" ok
 is "and so does its Stop, through review-gate's session-id (#1750)" "$NSU1" "$(ns_sess "$NSP3")"
-tmux kill-window -t "$NSP1"; tmux kill-window -t "$NSP2"; tmux kill-window -t "$NSP3"
-rm -rf "$NSD"
+NSP4=$(ns_pane "$NSD/m4" CLAUDE_CODE_CHILD_SESSION=1 own "$NSU1")
+until_file "$NSD/m4" ok
+is "a pane's claude that inherited the marker, no claude above it, saves its session id (#1750)" \
+    "$NSU1" "$(ns_sess "$NSP4")"
+NSP5=$(ns_pane "$NSD/m5" - raw "$NSU1")
+until_file "$NSD/m5" ok
+is "a pane's claude with a byte that is not UTF-8 in its environment saves its session id (#1750)" \
+    "$NSU1" "$(ns_sess "$NSP5")"
+for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5"; do tmux kill-window -t "$ns_p"; done
+rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
 
 echo "== agent-state session: the payload's cwd becomes @cockpit_dir, the tree the board reads (#312) =="
