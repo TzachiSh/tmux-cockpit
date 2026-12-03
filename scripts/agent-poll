@@ -102,7 +102,7 @@ claim() {
     if [ -n "$KEY" ]; then
         have=$(tmux show-option -gqv "@cockpit_poll_dir_$KEY" 2>/dev/null)
         if [ "$have" != "$MYDIR" ]; then
-            tmux set-option -g @cockpit_poll_err "config dirs share a poller key: $KEY" 2>/dev/null
+            tmux set-option -g @cockpit_poll_err "$KEY_CLASH $KEY" 2>/dev/null
             return 1
         fi
     fi
@@ -117,6 +117,10 @@ claim() {
 release() {
     local drop="set-option -gu $SLOT"
     [ -z "$KEY" ] || drop="$drop ; set-option -gu @cockpit_poll_dir_$KEY"
+    # A dir refused for sharing this key (claim, start_poller) may take the slot now, so that
+    # message goes, but only while the slot is still ours: a poller refused at its claim keeps the
+    # message it wrote (#1978). First, as the drop below empties the slot.
+    [ -z "$KEY" ] || poll_err_back "$KEY_CLASH $KEY" "#{==:#{$SLOT},$$}"
     tmux if-shell -F "#{==:#{$SLOT},$$}" "$drop" 2>/dev/null
     [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
     # A signal between `sleep &` and `sleeper=$!` leaves the pid unsaved; the sleep is still a
@@ -125,15 +129,19 @@ release() {
     return 0
 }
 
-# Why the last read failed, in @cockpit_poll_err (cleared by a good one), and said once in a
-# message: without it a poller that cannot run claude or jq is silent, and the stuck pane looks
-# like #174 again. The option outlives this poller, so the next one does not say it again.
+# Why the last read failed, in @cockpit_poll_err, and said once in a message: without it a poller
+# that cannot run claude or jq is silent, and the stuck pane looks like #174 again. A good read
+# takes back the read error this poller holds in lasterr, and only that text: a message another
+# writer put there since stays (#1978). The option outlives this poller, so the next one takes
+# that read error on at its start (below) and does not say it again.
+E_JQ="no jq on PATH" E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
+E_JSON="claude agents gave unreadable json"
 poll_err() {                  # <reason> | "" ; only when it changes
     [ "$1" = "$lasterr" ] && return 0
     if [ -n "$1" ]; then
         tmux set-option -g @cockpit_poll_err "$1" 2>/dev/null
         dmsg "tmux-cockpit: the agent view cannot poll: $1" 2>/dev/null
-    else tmux set-option -gu @cockpit_poll_err 2>/dev/null; fi
+    else poll_err_back "$lasterr"; fi
     lasterr=$1
 }
 
@@ -302,18 +310,18 @@ read_jobs() {
     # the panes: a failing claude would otherwise be run again every tick, for nothing.
     [ -n "$S_SERIOUS" ] || lastsig=$S_SIG
     if ! command -v jq >/dev/null 2>&1; then
-        [ -n "$S_SERIOUS" ] && poll_err "no jq on PATH"; return 1
+        [ -n "$S_SERIOUS" ] && poll_err "$E_JQ"; return 1
     fi
     if ! command -v claude >/dev/null 2>&1; then
-        [ -n "$S_SERIOUS" ] && poll_err "no claude on PATH"; return 1
+        [ -n "$S_SERIOUS" ] && poll_err "$E_CLAUDE"; return 1
     fi
     # timeout, else gtimeout; unbounded with neither (#746).
     out=$(bound 5 claude agents --json --all 2>/dev/null) \
-        || { [ -n "$S_SERIOUS" ] && poll_err "claude agents failed"; return 1; }
+        || { [ -n "$S_SERIOUS" ] && poll_err "$E_FAIL"; return 1; }
     # An unknown state (research preview) is in no bucket; anything but an array is an error,
     # not "no sessions".
     R_OUT=$(jq -r --arg panes "$S_CAND" "$JQ_PROG" 2>/dev/null <<<"$out") \
-        || { [ -n "$S_SERIOUS" ] && poll_err "claude agents gave unreadable json"; return 1; }
+        || { [ -n "$S_SERIOUS" ] && poll_err "$E_JSON"; return 1; }
     return 0
 }
 
@@ -347,7 +355,7 @@ $R_OUT
 EOT
     case "$worst" in
         blocked|failed|working|done|idle) ;;
-        *) [ -n "$S_SERIOUS" ] && poll_err "claude agents gave unreadable json"; return 0 ;;
+        *) [ -n "$S_SERIOUS" ] && poll_err "$E_JSON"; return 0 ;;
     esac
     poll_err ""
     lastsig=$S_SIG; watched=$dups
@@ -409,7 +417,10 @@ tick() {
 
 interval; [ "$every" = off ] && exit 0
 sleeper=""
+# A read error the option holds is one a poller before this one said: this one takes it on, and
+# a good read takes it back. Any other message is another writer's, with its own take-back (#1978).
 lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
+case "$lasterr" in "$E_JQ"|"$E_CLAUDE"|"$E_FAIL"|"$E_JSON") ;; *) lasterr="" ;; esac
 if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
 
 # Every exit path lets go of the slot; the signal handlers turn into exits so EXIT runs. In place

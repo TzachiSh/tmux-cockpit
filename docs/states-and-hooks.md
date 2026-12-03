@@ -626,12 +626,25 @@ it is set, and points here (#1738).
 - `with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR ...`: the scrub
   hid the dirs from a hook (above).
 
-**What clears it.** A poller unsets the option after a good read of `claude agents` only while it
-remembers a message: one it said itself, or the one it found set when it started. So a message
-written while a poller runs that remembers none stays, a hook's or a refused poller's. It goes when
-a poller started later reads well, when the server ends, or by hand with
-`tmux set -gu @cockpit_poll_err`. The scrub message also goes when a later hook in any pane sees
-the scrub off or a dir (above).
+**What clears it.** Each message goes when its cause does, taken back by the code that sees the
+cause end, and only while the option holds that exact text, so no writer takes back another's
+(#1978):
+
+- A read error goes at the next good read of the poller that said it. A poller that starts with a
+  read error set takes it on as its own, so it does not say it again. One said by a dir poller
+  that then leaves stays until a poller started later reads well. The default poller may
+  fail the same way, with no `jq` or no `claude` on the server's PATH, and a take-back as the dir
+  poller left would lose that message while its cause lasts.
+- `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
+  the refused dir may then take the slot. A refused poller keeps the one it wrote.
+- The control character's and the scrub's messages go at the first sweep that finds no pane
+  marked `@cockpit_cfg_unseen`. A sweep runs at the plugin's load, and when a window is linked or
+  unlinked, a pane exits or is killed, or a session closes. A hook that takes its own pane's mark
+  back leaves the message to that sweep. The scrub also marks its panes, so the control
+  character's message lasts while a pane the scrub hid is left. The scrub message also goes when
+  a later hook in any pane sees the scrub off or a dir (above).
+
+Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`.
 
 Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at the next one.
 
@@ -654,16 +667,18 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     clears them (`:565`).
   - `scripts/agent-state:643-645`, the unmark guards: a cut leaves the agent view mark, or
     `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd (`:642`) it keeps
-    `@cockpit_fg`, which only the poller's job binding reads (`scripts/agent-poll:229`).
-    The poller drops it once the pane runs no agent (`scripts/agent-poll:217-219`), and the
+    `@cockpit_fg`, which only the poller's job binding reads (`scripts/agent-poll:282`).
+    The poller drops it once the pane runs no agent (`scripts/agent-poll:270-272`), and the
     next session's start writes a new one (`scripts/agent-state:625`).
-  - `scripts/agent-poll:68` and `:75`, the poller slot's claim and release: a cut skips the
+  - `scripts/agent-poll:113` and `:124`, the poller slot's claim and release: a cut skips the
     claim, leaves a dead pid that the next claim clears, or takes or drops a live poller's
-    slot. That poller exits at its next tick (`:353`), and the next hook starts one if none
+    slot. That poller exits at its next tick (`:406`), and the next hook starts one if none
     runs.
-  - `scripts/lib/hook.sh:207`, the stale poller sweep, and `:132` and `:135`, `SCRUB_IF`: a
-    cut skips an unset that the next sweep makes, or a scrub message that the next hook
-    writes, or takes back another message in `@cockpit_poll_err` that its writer sets again.
+  - `scripts/lib/hook.sh:302`, the stale poller sweep, and `:208` and `:192`, `SCRUB_IF` and
+    `poll_err_is`, the compare of every take-back of `@cockpit_poll_err`: a cut skips an unset
+    that the next sweep makes, or a scrub message that the next hook writes, or takes back
+    another message in `@cockpit_poll_err` that its writer sets again. A read error taken back
+    so comes back only after its poller reads well or fails another way.
   - `scripts/lib/review-deliver.sh:181`, paste or queue: a cut reads false, so the review is
     queued, as its notice says, and lands when the agent stops.
   - `cockpit.tmux:517`, the fullscreen key, and `:690-693`, the status bar clicks: a cut
@@ -701,10 +716,10 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
     the pane's next Stop.
   - `scripts/agent-state:637-639`, the fg mark's list: a cut after the mark keeps the pane's
     job bind. The poller binds such a pane only to a job that started after the mark
-    (`scripts/agent-poll:143`), so its next tick takes the bind off.
-  - `scripts/agent-poll:75` and `:324`, the slot's release and a job's bind: the next claim
+    (`scripts/agent-poll:196`), so its next tick takes the bind off.
+  - `scripts/agent-poll:124` and `:377`, the slot's release and a job's bind: the next claim
     clears a dead pid, and the next tick compares the bind and sets it again.
-  - `scripts/lib/hook.sh:207` and `:238`: the next sweep or hook runs them again.
+  - `scripts/lib/hook.sh:302` and `:333`: the next sweep or hook runs them again.
   - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
   - `scripts/lib/review-deliver.sh:178-180`, the paste: a cut on the spool's name queues the
     review for the agent's next stop, and one on the `sent` mark's name delivers nothing.
