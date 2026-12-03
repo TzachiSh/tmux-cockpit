@@ -521,11 +521,10 @@ fn read_meta(p: &Path, len: u64) -> Option<Meta> {
         return None;
     }
     let mut s = String::new();
-    // #1984: one that is there and cannot be opened or read is kept, as a hook file is (#1954)
+    // #1984: one that is there, as its stat said, and cannot be opened or read is kept, as a hook
+    // file is (#1954)
     if let Err(e) = try_open(p).and_then(|f| f.take(META_MAX).read_to_string(&mut s)) {
-        if e.kind() != std::io::ErrorKind::NotFound {
-            unread(cannot_read(p, e));
-        }
+        unread(cannot_read(p, e));
         return None;
     }
     let v: Value = serde_json::from_str(&s).ok()?;
