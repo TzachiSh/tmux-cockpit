@@ -24305,23 +24305,29 @@ is "unreadable json: the reason is recorded" "claude agents gave unreadable json
 is "a good tick clears it" "" "$(av_err "$AVE3" blocked.json)"
 is "and says nothing" "0" \
    "$(av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c 'cannot poll: $')"
-# #1978: a hook's message for a pane whose dir is not known stays while a pane is marked
-# @cockpit_cfg_unseen, through a poller's good read, and goes at the first sweep after the last
-# such pane. @cockpit_bg_poll is off for the sweep, so it starts no poller.
+# #1978: a hook's message for a pane whose dir is not known, the control character's and the
+# scrub's, stays while a pane is marked @cockpit_cfg_unseen, through a poller's good read, and goes
+# at the first sweep after the last such pane. @cockpit_bg_poll is off for the sweep, so it starts
+# no poller.
 AVCFGMSG="a config dir with a control character is not used: its pane is polled on the default dir"
+AVSCRUBMSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their"
+AVSCRUBMSG="$AVSCRUBMSG panes are polled on the default dir"
 av_unseen_sweep() {
     av_tm set-option -g @cockpit_bg_poll off
     env -u COCKPIT_NO_AUTOSTART -u TMUX_PANE TMUX="$AVT" PATH="$AVREC:$AVBIN:$PATH" \
         "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
     av_tm set-option -gu @cockpit_bg_poll
 }
-AVQ=$(av_tm new-window -d -P -F '#{pane_id}' -c "$AVWD" 'sleep 300')
-av_tm set-option -p -t "$AVQ" @cockpit_cfg_unseen 1 \; set-option -g @cockpit_poll_err "$AVCFGMSG"
-av_unseen_sweep; AVUA=$(av_tm show-option -gqv @cockpit_poll_err)
-AVUA="$AVUA|$(av_err "$AVE3" blocked.json)"
-av_tm kill-pane -t "$AVQ"; av_unseen_sweep
-is "#1978: a hook's message stays while its pane is marked, a good read too, and goes with it" \
-   "$AVCFGMSG|$AVCFGMSG|" "$AVUA|$(av_tm show-option -gqv @cockpit_poll_err)"
+for avum in "control character:$AVCFGMSG" "scrub:$AVSCRUBMSG"; do
+    AVQ=$(av_tm new-window -d -P -F '#{pane_id}' -c "$AVWD" 'sleep 300')
+    av_tm set-option -p -t "$AVQ" @cockpit_cfg_unseen 1 \; \
+        set-option -g @cockpit_poll_err "${avum#*:}"
+    av_unseen_sweep; AVUA=$(av_tm show-option -gqv @cockpit_poll_err)
+    AVUA="$AVUA|$(av_err "$AVE3" blocked.json)"
+    av_tm kill-pane -t "$AVQ"; av_unseen_sweep
+    is "#1978: the ${avum%%:*}'s message lasts as long as its marked pane, a good read too" \
+       "${avum#*:}|${avum#*:}|" "$AVUA|$(av_tm show-option -gqv @cockpit_poll_err)"
+done
 unset -f av_unseen_sweep
 # #1978: a running poller takes back only the read error it said: a hook's message set while it
 # runs, with none said, stays through its good reads. No timed layout save from this poller.
@@ -24340,6 +24346,24 @@ pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
 av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
 is "#1978: a running poller's good reads leave a hook's message it did not say" "yes|$AVCFGMSG" \
    "$AVR|$AVUC"
+# #1978: a running poller that said a read error takes back that text only: a hook's message
+# written over it stays through the good read that follows. claude's answer is swapped mid-run.
+AVJ="$AVREC/live-1978.json"; cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
+av_tm set-option -gu @cockpit_poll_err
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
+    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+AVCP=$!; AVCPS=$(pid_start "$AVCP")
+AVJSON="claude agents gave unreadable json"
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "$AVJSON" ]' && AVR=yes || AVR=no
+av_tm set-option -g @cockpit_poll_err "$AVCFGMSG"
+cp "$AVF/blocked.json" "$AVJ.tmp" && mv "$AVJ.tmp" "$AVJ"
+AVN=$(wc -l < "$AVCL")
+av_wait "[ \$(wc -l < \"\$AVCL\") -ge $((AVN + 2)) ]" && AVR="$AVR yes" || AVR="$AVR no"
+AVUC=$(av_tm show-option -gqv @cockpit_poll_err)
+pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
+av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
+is "#1978: a poller that said a read error leaves a hook's message written over it" \
+   "yes yes|$AVCFGMSG" "$AVR|$AVUC"
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_bg_poll \; \
     set-option -gu @cockpit_layout_interval
 unset -f av_said
@@ -32518,8 +32542,8 @@ if need_tmux "agent-poll refused dir" || [ ! -d /proc/self ]; then :; else
 RD=$(mktmpd); RDS="cockpit-rd-$$"; SOCKS="$SOCKS $RDS"
 RDMSG="a config dir with a control character is not used: its pane is polled on the default dir"
 mkdir -p "$RD/bin"; cp "$AVF/working.json" "$RD/default.json"; RDLOG="$RD/claude.log"
-# claude logs the dir it saw, then holds its answer until the row has read @cockpit_poll_err:
-# the poller's first good read clears that option.
+# claude logs the dir it saw, then holds its answer until the row has read @cockpit_poll_err.
+# The poller's good read leaves the hook's message, which lasts while the pane is marked (#1978).
 cat > "$RD/bin/claude" <<RDEOF
 #!/bin/sh
 printf 'cfg=%s\n' "\${CLAUDE_CONFIG_DIR-<unset>}" >> "$RDLOG"
