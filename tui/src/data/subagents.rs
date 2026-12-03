@@ -366,9 +366,11 @@ fn cached(p: &Path, max: u64, fold: fn(&[String]) -> Log) -> Log {
     })
 }
 
-fn stamp(p: &Path) -> Option<Stamp> {
-    let md = std::fs::metadata(p).ok()?;
-    md.is_file().then(|| (md.modified().unwrap_or(SystemTime::UNIX_EPOCH), md.len()))
+/// `p`'s (mtime, len) when it is a regular file, and None when it is something else. A stat that
+/// fails is the `Err`, for the caller to keep or not (#1984).
+fn stamp(p: &Path) -> std::io::Result<Option<Stamp>> {
+    let md = std::fs::metadata(p)?;
+    Ok(md.is_file().then(|| (md.modified().unwrap_or(SystemTime::UNIX_EPOCH), md.len())))
 }
 
 fn open(p: &Path) -> Option<File> {
@@ -410,7 +412,7 @@ pub fn reconcile(subs: &Path) -> Result<Reconcile, String> {
     names.sort();
     let (mut r, mut newest) = (Reconcile::default(), 0);
     for n in &names {
-        if stamp(&subs.join(n)).is_none() {
+        if !matches!(stamp(&subs.join(n)), Ok(Some(_))) {
             continue;
         }
         if let Some(sid) = n.strip_suffix(".live").filter(|s| plain(s)) {
@@ -733,7 +735,20 @@ pub fn read_in(dir: &Path, now: u64, subs: &Path) -> Vec<Sub> {
         for id in ids {
             let mut e = old.remove(&id).unwrap_or_default();
             let mp = dir.join(format!("agent-{id}.meta.json"));
-            let Some(ms) = stamp(&mp) else { continue };
+            let ms = match stamp(&mp) {
+                Ok(Some(ms)) => ms,
+                Ok(None) => continue,
+                Err(err) => {
+                    // #1984: one the listing names and the stat cannot reach, in a folder
+                    // that lists its files and lets none be looked up, is kept as one it
+                    // cannot open is. One that is not there went after the listing, or is a
+                    // link to nothing.
+                    if err.kind() != std::io::ErrorKind::NotFound {
+                        unread(cannot_read(&mp, err));
+                    }
+                    continue;
+                }
+            };
             if e.meta.as_ref().is_none_or(|(s, _)| *s != ms) {
                 e.meta = read_meta(&mp, ms.1).map(|m| (ms, m));
             }
@@ -760,12 +775,12 @@ pub fn read_in(dir: &Path, now: u64, subs: &Path) -> Vec<Sub> {
             let rp = dir.join(format!("agent-{id}.jsonl"));
             match stamp(&rp) {
                 // a shorter file was replaced, not appended to: its start is read again
-                Some(rs) if e.rows.as_ref().is_none_or(|(s, _)| *s != rs) => {
+                Ok(Some(rs)) if e.rows.as_ref().is_none_or(|(s, _)| *s != rs) => {
                     let keep = e.rows.as_ref().filter(|(s, _)| s.1 <= rs.1).map(|(_, r)| r);
                     e.rows = Some((rs, read_rows(&rp, rs.1, keep)));
                 }
-                Some(_) => {}
-                None => e.rows = None,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => e.rows = None,
             }
             let r = e.rows.as_ref().map(|(_, r)| r.clone()).unwrap_or_default();
             let secs = |t: SystemTime| t.duration_since(SystemTime::UNIX_EPOCH).ok().map(|d| d.as_secs());

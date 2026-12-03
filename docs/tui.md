@@ -1487,12 +1487,14 @@ store's line, with what to do, once per run and never over another note (`hook::
 
 A session's log or `.live` in a private `subs/` that the board cannot read is no hook data, and
 the first one a fetch meets goes on the footer the same way, once per run, in the words the doctor
-uses for it (#1954). So does a session's `subagents/` folder that is there and cannot be listed,
-which is no subagent, and a subagent's meta file that is there and cannot be opened or read, which
-leaves that subagent out (#1984). A missing file is no hook data and no note. A FIFO or a folder
-there is one it cannot read, and it is not opened. The board tries each such file again at every
-fetch: one stat for a FIFO or a folder, and one failed open for a regular file it cannot read. It
-reads the file once it can:
+uses for it (#1954). A missing log or `.live` is no hook data and no note, and a FIFO or a folder
+at a log's or `.live`'s path is one it cannot read, which it does not open. A session's
+`subagents/` folder that is there and cannot be listed goes on the footer too, as no subagent, and
+so does a subagent's meta file that is there and cannot be looked up, opened or read, which leaves
+that subagent out (#1984). A meta file that is not a regular file, is over 64 KB, or is text that
+is not a JSON object leaves its subagent out with no note. The board tries each such file again at
+every fetch: one stat for a FIFO or a folder, and one failed stat or open for a file it cannot
+reach or read. It reads the file once it can:
 
 ```
  ✕ hooks: cannot read /st/tmux-cockpit/subs/<sid>.log: Permission denied (os error 13) · esc dismiss
@@ -3063,8 +3065,9 @@ note.
   answer, or with no state from its hooks yet. It refuses a done or error one whose background
   subagents still run (`<pane> has background subagents still running, which a restart would
   end: switch it once they are done`, #1984), and one whose subagent files it cannot all read: a
-  hook log or `.live`, the `subagents/` folder or a meta file that is there and cannot be read.
-  That reason names the first such file, as the board's footer does (`<pane> was not restarted,
+  hook log or `.live` that is there and cannot be read, the `subagents/` folder it cannot list,
+  or a meta file it cannot look up, open or read. That reason comes before the state ones, and
+  it names the first such file, as the board's footer does (`<pane> was not restarted,
   as the switch cannot tell whether its background subagents still run: cannot read <path>:
   <error>`). It refuses a pane the board names no account for,
   or `?`. It refuses a read of `@cockpit_pool` that tmux does not answer (`tmux gave no
