@@ -19695,9 +19695,11 @@ is "and a plain load fetches nothing" "no" "$([ -e "$BD/fetched" ] && echo yes |
 # Required since #199: the load says so, offline, and names the fix: lib/tui.sh's one line, in
 # the plugin's folder (#1739).
 pw_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
+# A verb the plugin does not know comes from a board built from another tree, which tui-fetch
+# keeps: the note names make tui in the plugin's folder (#1739).
 pw_unk() {                    # <verb> -> the wrapper's note for a verb it does not know
-    printf 'display-message -t %%3 -l cockpit: the board sent "%s", %s; %s;' \
-        "$1" 'which this plugin does not know' "$pw_fix"
+    printf 'display-message -t %%3 -l cockpit: the board sent "%s", %s; run make tui in %s;' \
+        "$1" 'which this plugin does not know' "$(cd -P "$BD/p" && pwd)"
 }
 case "$(grep 'display-message -l tmux-cockpit: cockpit-tui' "$BD/argv" 2>/dev/null)" in
     *"cockpit-tui is missing: in "*", $pw_fix") \
@@ -19880,8 +19882,8 @@ is "review %1 runs tmux-review on it and nothing else" "tmux-review -p %1;" "$(w
 is "panel %1 runs cockpit-panel on it and nothing else" "cockpit-panel -p %1;" "$(wact 'panel %1')"
 case "$(wact 'zzverb %1')" in
     "$(pw_unk zzverb)") \
-            ok "zzverb %1, an unknown verb, runs nothing and names the fix" ;;
-    *) bad "zzverb %1, an unknown verb, runs nothing and names the fix" \
+            ok "zzverb %1, an unknown verb, runs nothing and names make tui in its folder" ;;
+    *) bad "zzverb %1, an unknown verb, runs nothing and names make tui in its folder" \
             "one display-message" "$(wact 'zzverb %1')" ;;
 esac
 case "$(tail -1 "$BD/tui.log" 2>/dev/null)" in
