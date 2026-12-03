@@ -359,7 +359,7 @@ browse_folder() {
     local -a STATE=()
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" 2>/dev/null && [ -x "$COCKPIT_TUI_BIN" ] \
-        || { note "cockpit: cockpit-tui is missing · run scripts/tui-fetch"; return 1; }
+        || { note "cockpit: cockpit-tui is missing · $TUI_FIX"; return 1; }
     if [ "$BROWSE" -eq 0 ]; then
         pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
         ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
@@ -588,7 +588,7 @@ fi
 # is said before the popup opens.
 # shellcheck source=lib/tui.sh
 . "${d%/*}/lib/tui.sh" 2>/dev/null && [ -x "$COCKPIT_TUI_BIN" ] \
-    || { note "cockpit: cockpit-tui is missing · run scripts/tui-fetch"; exit 0; }
+    || { note "cockpit: cockpit-tui is missing · $TUI_FIX"; exit 0; }
 if [ "$PICK" -eq 0 ]; then
     pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
     ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}

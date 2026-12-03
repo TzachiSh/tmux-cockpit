@@ -7,7 +7,7 @@
 #   cockpit-msg read --session <id> <msg_id>
 # It finds cockpit-tui by lib/tui.sh's rule. A board that is missing, will not run or is older
 # than TUI_MIN gets one line on stderr and exit 1, and msg does not run. The line is lib/tui.sh's
-# TUI_STALE_MSG, or for a board that does not run, its remedy.
+# TUI_STALE_MSG, or for a board that does not run, TUI_FIX (#1739).
 # send and read keep the store in the state folder lib/hook.sh's scrub_state leaves: under Claude
 # Code's env scrub the tmux server's, as for the hooks (#1622), so a session under the scrub and
 # one without it keep one store (#1751). With the scrub on and no server answering, they say
@@ -31,7 +31,7 @@ case $rc in
     0) ;;
     2) printf 'cockpit-msg: %s\n' "$TUI_STALE_MSG" >&2; exit 1 ;;
     *) printf 'cockpit-msg: no cockpit-tui runs at %s: %s\n' "$COCKPIT_TUI_BIN" \
-           "${TUI_STALE_MSG#*: }" >&2; exit 1 ;;
+           "$TUI_FIX" >&2; exit 1 ;;
 esac
 case ${1:-} in
     send|read) scrub_state || { printf 'cockpit-msg: %s\n' "$SCRUB_NO_STATE" >&2; exit 1; } ;;

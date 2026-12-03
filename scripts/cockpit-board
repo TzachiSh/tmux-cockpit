@@ -57,7 +57,7 @@ say() { if is_pane "$PANE"; then dmsg -t "$PANE" "$1"; else dmsg "$1"; fi; }
 
 # Required, but a broken install gets a message rather than a dead key.
 if [ ! -x "$BIN" ]; then
-    say "cockpit: board needs cockpit-tui: run $DIR/install.sh" 2>/dev/null
+    say "cockpit: board needs cockpit-tui: in $DIR, $TUI_FIX" 2>/dev/null
     exit 0
 fi
 [ -n "$LOG" ] || { say "cockpit: $NO_STATE_HOME" 2>/dev/null; exit 1; }
@@ -251,11 +251,13 @@ while :; do
                     "$(label_ask "$target")" > "$note"
             fi
             ;;
-        # Version skew: a verb from an older or a newer binary than this plugin.
+        # Version skew: a verb from a board built from another tree. tui-fetch keeps an unpinned
+        # board at or above TUI_MIN, so the fix is make tui: it builds the board from this tree,
+        # the plugin's own version (#1739).
         *)
             log "unknown verb [$verb $target]"
             unk="cockpit: the board sent \"$verb\", which this plugin does not know"
-            say "$unk; prefix U updates the plugin and cockpit-tui" 2>/dev/null
+            say "$unk; run make tui in $DIR" 2>/dev/null
             exit 0
             ;;
     esac
