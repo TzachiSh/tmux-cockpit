@@ -81,8 +81,9 @@ pinned_fields() {
 # exit 2 as a block. Any exit but 0 is shown once on the hook's client: until it is dealt with the
 # verb writes nothing. From a binary that meets TUI_MIN, exit 1 is the verb's own failure
 # (Exit::Failed), shown with its reason, the first line of its stderr (#1986), and exit 3, another
-# ABI or verb, gets TUI_ABI_MSG. Any other exit, or exit 1 or 3 from one below TUI_MIN (0.6.0 to
-# 0.8.2 on ABI 4), which tui-fetch replaces, gets TUI_STALE_MSG (#1949). No tmux call otherwise.
+# ABI or verb, gets TUI_ABI_MSG. Any other exit gets TUI_STALE_MSG (#1949), and so do exit 1 and 3
+# from a binary tui_check fails: one whose --version fails, or one below TUI_MIN (0.6.0 to 0.8.2
+# on ABI 4), which tui-fetch replaces. No tmux call otherwise.
 hook_run() {
     local rc err msg
     err=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0

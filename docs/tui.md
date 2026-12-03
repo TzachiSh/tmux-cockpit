@@ -2828,9 +2828,10 @@ note.
   `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
   row (#1946).
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
-  stdout and stderr and returns 0. Any other exit is shown once on the hook's client: exit 3
-  from a binary that meets `TUI_MIN` with `TUI_ABI_MSG`, and the rest with `TUI_STALE_MSG`,
-  exit 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
+  stdout, reads its stderr and returns 0. Any exit but 0 is shown once on the hook's client.
+  From a binary that meets `TUI_MIN`, exit 1 is the verb's own failure, shown with the first
+  line of its stderr (#1986), and exit 3 gets `TUI_ABI_MSG`. The rest get `TUI_STALE_MSG`,
+  exit 1 or 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for each account's reading (#1603, for #61)

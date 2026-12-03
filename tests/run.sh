@@ -30989,9 +30989,10 @@ done
 is "none of the four commands calls tmux" "" "$(ls "$SLD/tmux-ran" 2>/dev/null)"
 
 echo "== hook_run: each fault of #1619's table exits 0 with nothing on stdout, and shows one error (#1621) =="
-# The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout and
-# stderr and exits 0 whatever the binary does: Claude Code reads a hook's exit 2 as a block, and
-# a UserPromptSubmit's stdout as context. An exit but 0 is shown once, by one display-message.
+# The thin entry in scripts/lib/tui.sh never execs cockpit-tui. It drops the binary's stdout,
+# reads its stderr and exits 0 whatever the binary does: Claude Code reads a hook's exit 2 as a
+# block, and a UserPromptSubmit's stdout as context. An exit but 0 is shown once, by one
+# display-message, and exit 1 from a binary that meets TUI_MIN with its stderr's first line.
 # Each case is hook_run sub-start in a child bash, a start row's payload on its stdin, under a
 # tmux that logs each call.
 HRD=$(mktmpd); mkdir -p "$HRD/bin" "$HRD/fake" "$HRD/empty" "$HRD/real" "$HRD/tt"
