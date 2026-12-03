@@ -591,11 +591,28 @@ impl Hash for Pane {
 
 impl Pane {
     /// #1725: the hooks say this pane's turn is over, `done`, or `error`, which a turn that hit a
-    /// limit leaves. A state the transcript filled in ([`Pane::state_from_transcript`]) does not
-    /// count, as `accounts switch` reads no transcript. The switch moves only such a claude, and
-    /// the board offers its `m` only there.
+    /// limit leaves, and none of its background subagents runs ([`Pane::subs_running`], #1984): a
+    /// Stop with subagents in flight is a pause, and a restart would end them. A state the
+    /// transcript filled in ([`Pane::state_from_transcript`]) does not count, as `accounts switch`
+    /// reads no transcript. The switch moves only such a claude, and the board offers its `m` only
+    /// there.
     pub fn turn_over(&self) -> bool {
-        !self.state_from_transcript && matches!(self.state, State::Done | State::Error)
+        !self.state_from_transcript && matches!(self.state, State::Done | State::Error) && self.subs_running() == 0
+    }
+
+    /// #1984: how many of this pane's background subagents run: none once the pane has ended
+    /// (#301), as a crash leaves its subagents `Running`; else those its subagent files say run,
+    /// or, with no files to read (no transcript, no `subagents/` dir), the hook's count,
+    /// [`Pane::subs_n`]. The one rule for the badge's running count ([`crate::board::sub_counts`])
+    /// and for [`Pane::turn_over`].
+    pub fn subs_running(&self) -> usize {
+        if self.ended {
+            0
+        } else if self.subs.is_empty() {
+            self.subs_n as usize
+        } else {
+            self.subs.iter().filter(|s| s.state == subagents::SubState::Running).count()
+        }
     }
 
     pub fn label(&self) -> &str {
@@ -1412,13 +1429,10 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
         (p.pinned, p.delivered) = spool_counts(&p.spool);
-        p.subs_n = f[14].parse().unwrap_or(0);
         p.topic = topic_of(f[17]);
         p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[21]);
-        if let Some(d) = subagents::dir_of(&roots, f[15], &p.sess, &p.path) {
-            p.subs = subagents::read(&d, sessions::now());
-        }
+        fill_subs(&mut p, &f, &roots);
         ps.push(p);
     }
     // #492: the answer comes later, from a thread of its own; this fetch never waits on it
@@ -1508,6 +1522,17 @@ fn work_candidates(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) -> Ca
         active,
         pane_cwd: p.path.clone(),
         ..row_options(f)
+    }
+}
+
+/// #1984: `p`'s subagents off its FIELDS row `f`: the hook's count, `@cockpit_subs` (14), and
+/// the files of its session's `subagents/` dir, which [`subagents::dir_of`] finds under `roots`
+/// ([`transcript::roots`]) by `@cockpit_transcript` (15), the session and the cwd, read now. The
+/// fetch and [`agent_at`], `accounts switch`'s read, fill them so, for [`Pane::subs_running`].
+fn fill_subs(p: &mut Pane, f: &[&str], roots: &[std::path::PathBuf]) {
+    p.subs_n = f[14].parse().unwrap_or(0);
+    if let Some(d) = subagents::dir_of(roots, f[15], &p.sess, &p.path) {
+        p.subs = subagents::read(&d, sessions::now());
     }
 }
 
@@ -1934,26 +1959,30 @@ fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
     if f[0] != pane {
         return None;
     }
-    // workdir and is_agent never read `ended`
+    // of the callers only `accounts switch` reads `ended`, through `Pane::subs_running` (#1984),
+    // and a pane it moves runs claude, so it has not ended
     let (p, _) = row_pane(&f, &mut None, false)?;
     Some((p, f.iter().map(|s| s.to_string()).collect()))
 }
 
-/// #1603: one pane's account by its id, by [`agent_at`], for the hook that keeps each account's
-/// newest reading. One account is named too, unlike on a tile: the accounts picker shows its
-/// reading (#1814). `None` for a pane that is not there or not an agent's, or one the rule names
-/// no account for.
+/// #1603: one pane's account by its id, off [`one_row`]'s read, for the hook that keeps each
+/// account's newest reading. One account is named too, unlike on a tile: the accounts picker shows
+/// its reading (#1814). Unlike [`agent_at`], the switch's read, it reads no subagent (#1984): the
+/// hook would pay for a folder it does not use. `None` for a pane that is not there or not an
+/// agent's, or one the rule names no account for.
 pub fn account_at(pane: &str) -> Option<String> {
-    agent_at(pane, &accounts::listed())?.1
+    let (_, f) = one_row(pane)?;
+    account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
 }
 
-/// One pane's agent and the account [`account_of`] names for it in `listed`, off [`one_row`]'s
-/// read: the hook's [`account_at`] and `accounts switch`'s (#1725). `None` for a pane that is not
-/// there or not an agent's.
+/// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
+/// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, and the account
+/// [`account_of`] names for it in `listed`. `None` for a pane that is not there or not an agent's.
 pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>)> {
-    let (p, f) = one_row(pane)?;
-    let account = account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), listed);
-    Some((p, account))
+    let (mut p, f) = one_row(pane)?;
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    fill_subs(&mut p, &f, &transcript::roots(listed));
+    Some((p, account_of(&f, listed)))
 }
 
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent

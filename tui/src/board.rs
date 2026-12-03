@@ -1513,28 +1513,20 @@ fn place(p: &Pane, s: &Sub, seen: &Seen) -> Place {
     }
 }
 
-/// The badge's `(running, failed)`: a done subagent never counts. Running is the
-/// subagents whose files say so; with no files to read (no transcript, no
-/// `subagents/` dir) it is the hook's `@cockpit_subs`, the background subagents in
-/// flight at the agent's last Stop. A failure leaves the count at the agent's next
-/// prompt, when it leaves the tree.
+/// The badge's `(running, failed)`: a done subagent never counts. Running is
+/// [`Pane::subs_running`], the rule `accounts switch` and `m` read too (#1984). A
+/// failure leaves the count at the agent's next prompt, when it leaves the tree.
 pub fn sub_counts(p: &Pane, seen: &Seen) -> (usize, usize) {
-    if p.subs.is_empty() {
-        return (if p.ended { 0 } else { p.subs_n as usize }, 0);
-    }
-    let mut c = (0, 0);
+    let mut failed = 0;
     for s in p.subs.iter().filter(|s| place(p, s, seen) != Place::Gone) {
         match s.state {
-            // #301: a crash leaves its subagents `Running`, and none runs
-            SubState::Running if p.ended => {}
-            SubState::Running => c.0 += 1,
-            SubState::Failed => c.1 += 1,
-            // done, stopped by the user (#336), a teammate between turns or an end
-            // nobody recorded (#361): none is running, none a failure
-            SubState::Done | SubState::Stopped | SubState::Idle | SubState::EndUnknown => {}
+            SubState::Failed => failed += 1,
+            // running is `Pane::subs_running`'s; done, stopped by the user (#336), a
+            // teammate between turns or an end nobody recorded (#361): none a failure
+            SubState::Running | SubState::Done | SubState::Stopped | SubState::Idle | SubState::EndUnknown => {}
         }
     }
-    c
+    (p.subs_running(), failed)
 }
 
 /// A stopped subagent's mark (#336), and an idle teammate's (#361): both East
@@ -3552,7 +3544,8 @@ pub fn resumable(p: &Pane) -> bool {
 }
 
 /// #1725: `m` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) whose hooks
-/// say its turn is over ([`Pane::turn_over`]), the one rule `accounts switch` moves a pane by.
+/// say its turn is over and none of whose background subagents runs (#1984), [`Pane::turn_over`],
+/// the one rule `accounts switch` moves a pane by.
 pub fn switchable(p: &Pane) -> bool {
     crate::data::agentid::is_claude(&p.cmd, true) && p.turn_over()
 }

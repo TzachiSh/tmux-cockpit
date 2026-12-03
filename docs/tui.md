@@ -194,7 +194,7 @@ In the tiles (`v`):
 | `a` | answer a `▲` agent, ask any other; the footer says which. Phase 1 jumps on a `▲` and notes it on the rest; phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`); the window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir` (`resume %N`). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
-| `m` | on a claude whose hooks say its turn is over, `done` or `error`: restart it in the same pane under the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`. A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
+| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running (#1984): restart it in the same pane under the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`. A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -3018,12 +3018,17 @@ note.
 - The board's `m` on an agent exits with `switch %N` at once, with no confirm and no
   `.expect`. It is offered, and the footer lists `m switch`, only on a claude whose hooks say
   its turn is over (`board::switchable`: `agentid::is_claude` and `Pane::turn_over`, `done` or
-  `error`). Anywhere else the key leaves the note `switch is for a claude whose hooks say its
-  turn is over, done or error`, and nothing exits.
+  `error`, with no background subagent running, #1984). Anywhere else the key leaves the note
+  `switch is for a claude whose hooks say its turn is over, done or error`, and nothing exits.
 - `Pane::turn_over` is the one rule for which states move. `accounts switch` and the board both
   call it, and the switch keeps its refusal text for each other state. A state the transcript
   gave a pane whose hooks set none (`Pane::state_from_transcript`) does not count, as the switch
   reads no transcript.
+- A done or error claude whose background subagents still run does not count either (#1984), by
+  the rule the badge counts running subagents by, `Pane::subs_running`: none once the pane has
+  ended, else the files in its session's `subagents/` folder that say one runs, or, with no files
+  to read, `@cockpit_subs` above 0. The switch fills both from its read of the pane as the fetch
+  does, through `data::fill_subs`. The hook's `account_at` reads neither.
 - `cockpit-board`'s `switch` arm runs `cockpit-tui accounts switch %N`. The board comes back on
   the pane, which keeps its id, with `✓ cockpit: <label> restarts under the next open account`,
   or with `✕ cockpit: not switched: <reason>`, which stays until a key. The reason is the last
@@ -3049,7 +3054,9 @@ note.
 - Only a claude whose turn is over moves: `@panestate` `done`, or `error`, which a turn that
   hit a limit leaves. Each refusal exits 1 with the reason on stderr and restarts nothing. It
   refuses a pane that is not there or runs no claude, and one running a turn, waiting for an
-  answer, or with no state from its hooks yet. It refuses a pane the board names no account for,
+  answer, or with no state from its hooks yet. It refuses a done or error one whose background
+  subagents still run (`<pane> has background subagents still running, which a restart would
+  end: switch it once they are done`, #1984). It refuses a pane the board names no account for,
   or `?`. It refuses a read of `@cockpit_pool` that tmux does not answer (`tmux gave no
   @cockpit_pool: <why>`), an unset or blank pool, a pool name that is no account or comes twice,
   and a pool that leaves the pane's account out. It refuses when no other account is open, naming
