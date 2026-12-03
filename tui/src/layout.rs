@@ -1870,6 +1870,15 @@ mod tests {
         row("--mcp-config|{}|{}|--add-dir|/a|--mcp-config|{}", "--add-dir|/a", &[M, M, M]);
         // inline JSON gets no flag word, and each file after it gets its own (#1980)
         row("--mcp-config|{}|/m.json|/n.json", "--mcp-config|/m.json|--mcp-config|/n.json", &[M]);
+        // a use with inline JSON beside one with a file keeps the file, as Claude Code adds up the
+        // uses of --mcp-config (#1988)
+        row("--mcp-config|{}|--mcp-config|/m.json", "--mcp-config|/m.json", &[M]);
+        row("--mcp-config=/m.json|--mcp-config={}", "--mcp-config=/m.json", &[M]);
+        row(
+            "--mcp-config={}|--mcp-config={}|--mcp-config|{}|/m.json",
+            "--mcp-config|/m.json",
+            &[M, M, M],
+        );
         const B: &str = "bypassPermissions";
         row("--dangerously-skip-permissions", "", &[B]);
         row("--permission-mode|bypassPermissions", "", &[B]);
@@ -1950,13 +1959,6 @@ mod tests {
             for given in [format!("{flag}|"), format!("{flag}=")] {
                 row(&given, &format!("{flag} has an empty value"));
             }
-        }
-        for given in [
-            "--mcp-config|{}|--mcp-config|/m.json",
-            "--mcp-config=/m.json|--mcp-config={}",
-            "--mcp-config={}|--mcp-config={}|--mcp-config|{}|/m.json",
-        ] {
-            row(given, "--mcp-config is used more than once, with inline JSON");
         }
     }
 

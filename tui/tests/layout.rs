@@ -874,6 +874,25 @@ fn a_claude_pane_started_with_a_flag_not_listed_fails_alone() {
     the_claude_pane_fails_alone(&mut r, why, "");
 }
 
+/// #1988: a Claude pane started with `--mcp-config` twice, inline JSON in one use and a file in
+/// the other. Claude Code adds up the uses, so the save keeps the file and notes the JSON, as it
+/// does for both in one use.
+#[test]
+fn a_repeated_mcp_config_keeps_its_file_and_notes_its_inline_json() {
+    let Some(r) = Rig::start("mcprepeat") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let m = r.dir.join("m.json").display().to_string();
+    std::fs::write(&m, "{}").unwrap();
+    save_claude_beside_a_shell(&r, &["--mcp-config", "{}", "--mcp-config", &m]);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&r.saves()[0]).unwrap()).unwrap();
+    let run = &v["sessions"][1]["windows"][0]["panes"][0]["run"]["claude"];
+    let saved = (&run["args"], &run["args_fault"], &run["left_out"]);
+    let note = json!(["--mcp-config: inline JSON"]);
+    assert_eq!(saved, (&json!(["--mcp-config", m]), &Value::Null, &note), "{v}");
+}
+
 /// #1797: a `-` alone after a value of a flag that takes many words is one more value, as Claude
 /// Code reads it, so a deny rule after it is never lost. Between two values and as the last,
 /// the save keeps none of the pane's flags and has the reason. #1973: `--tools` takes each word
