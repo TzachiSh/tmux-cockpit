@@ -1778,10 +1778,11 @@ mod tests {
             ["dir", "args", "args_fault", "left_out"].map(|k| c[k].clone())
         };
         let argv = |flags: &str| Runs::Claude(Some(words(&format!("claude|{flags}"))));
-        let notes = json!(["--mcp-config: inline JSON", "bypassPermissions"]);
+        // JSON typed as a value is kept as typed (#2008)
+        let args = json!(["--add-dir", "/d", "--mcp-config", "{}"]);
         assert_eq!(
             run(argv("--add-dir|/d|--mcp-config|{}|--dangerously-skip-permissions"), Some("/s0")),
-            [json!("/s0"), json!(["--add-dir", "/d"]), Value::Null, notes]
+            [json!("/s0"), args, Value::Null, json!(["bypassPermissions"])]
         );
         let none = |why: &str| [Value::Null, Value::Null, json!(why), json!([])];
         assert_eq!(
@@ -1865,22 +1866,28 @@ mod tests {
         row(twice, twice, &[]);
         let empty = "--fallback-model=a,b|--tools||--allowedTools|Bash|Read";
         row(empty, "--fallback-model=a,b|--tools||--allowedTools|Bash|--allowedTools|Read", &[]);
-        const M: &str = "--mcp-config: inline JSON";
-        row("--mcp-config|{}|/m.json", "--mcp-config|/m.json", &[M]);
-        row("--mcp-config={}|--add-dir|/a", "--add-dir|/a", &[M]);
-        row("--mcp-config={}|--mcp-config={}", "", &[M, M]);
-        row("--mcp-config|{}|{}|--add-dir|/a|--mcp-config|{}", "--add-dir|/a", &[M, M, M]);
-        // inline JSON gets no flag word, and each file after it gets its own (#1980)
-        row("--mcp-config|{}|/m.json|/n.json", "--mcp-config|/m.json|--mcp-config|/n.json", &[M]);
-        // inline JSON before every file, in one use or several, is left out and the files are
-        // kept: Claude Code adds up the uses, and a file after the JSON wins for a server name
-        // that both have (#1988)
-        row("--mcp-config|{}|--mcp-config|/m.json", "--mcp-config|/m.json", &[M]);
+        // #2008: JSON typed as a value of --mcp-config or --settings is kept as typed, in its place
+        // among the files, before and after them, in one use or several, and a flag word goes before
+        // it as before any value after the first (#1980)
+        row("--mcp-config|{}|/m.json", "--mcp-config|{}|--mcp-config|/m.json", &[]);
         row(
-            "--mcp-config={}|--mcp-config={}|--mcp-config|{}|/m.json",
-            "--mcp-config|/m.json",
-            &[M, M, M],
+            "--mcp-config|/m.json|{}|/n.json",
+            "--mcp-config|/m.json|--mcp-config|{}|--mcp-config|/n.json",
+            &[],
         );
+        row(
+            "--mcp-config|{}|{}|--add-dir|/a|--mcp-config|/m.json",
+            "--mcp-config|{}|--mcp-config|{}|--add-dir|/a|--mcp-config|/m.json",
+            &[],
+        );
+        for flags in [
+            "--mcp-config|/m.json|--mcp-config| \t{\"x\":1}",
+            "--mcp-config={}|--add-dir|/a|--mcp-config={}",
+            "--settings|{\"a\":1}|--settings|/s.json",
+            "--settings= \t{\"a\":1}|--settings={}",
+        ] {
+            row(flags, flags, &[]);
+        }
         const B: &str = "bypassPermissions";
         row("--dangerously-skip-permissions", "", &[B]);
         row("--permission-mode|bypassPermissions", "", &[B]);
@@ -1902,7 +1909,8 @@ mod tests {
 
     /// #1691: one row per fault, for which none of the flags are kept: the flags, and the reason.
     /// It names the flag, and the path as typed when that is the flag's first value. It never
-    /// holds a later value, which can be a prompt, or inline JSON.
+    /// holds a later value, which can be a prompt, or JSON typed as a value, which is kept
+    /// (#2008).
     #[test]
     fn a_fault_in_one_flag_keeps_none_of_them() {
         let row = |flags: &str, why: &str| assert_eq!(pass_again(&words(flags)), Err(why.into()), "{flags:?}");
@@ -1911,8 +1919,6 @@ mod tests {
                 row(&given, &format!("a restore cannot pass {flag} again"));
             }
         }
-        row("--settings|/s.json|--settings|{\"a\":1}", "--settings: inline JSON");
-        row("--settings= \t{\"a\":1}", "--settings: inline JSON");
         for flag in PATH_FLAGS {
             for path in ["d", "./d", "../d e", "~/d"] {
                 let why = format!("{flag} {path}: not an absolute path");
@@ -1962,16 +1968,18 @@ mod tests {
                 row(&given, &format!("{flag} has an empty value"));
             }
         }
-        // inline JSON after a file, in one use or a later one, can replace a server of the file,
-        // as Claude Code's later config wins for a server name that both have (#1988)
-        for given in [
-            "--mcp-config|/m.json|{}",
-            "--mcp-config|{}|/m.json| \t{\"x\":1}",
-            "--mcp-config|/m.json|--mcp-config|{}",
-            "--mcp-config=/m.json|--mcp-config={}",
-            "--mcp-config|{}|--mcp-config|/m.json|--add-dir|/a|--mcp-config|{}",
-        ] {
-            row(given, "--mcp-config: inline JSON after a file");
+        // #2008: a JSON value is kept and read past, so a fault after it is the reason. A value of
+        // --add-dir or --plugin-dir that starts with { is a relative path
+        row(
+            "--settings|{\"a\":1}|--mcp-config|m.json",
+            "--mcp-config m.json: not an absolute path",
+        );
+        row(
+            "--mcp-config|/m.json|{}|m.json",
+            "a later value of --mcp-config: not an absolute path",
+        );
+        for flag in ["--add-dir", "--plugin-dir"] {
+            row(&format!("{flag}|{{}}"), &format!("{flag} {{}}: not an absolute path"));
         }
     }
 
@@ -2242,7 +2250,8 @@ mod tests {
 
     /// #1691: a later value of `--add-dir` or `--mcp-config` is kept only when it is there as the
     /// save is made, a folder for the one and a file for the other. A first value is not looked
-    /// up: a restore does that. A kept later value has the flag again before it (#1980).
+    /// up: a restore does that. A kept later value has the flag again before it (#1980). JSON
+    /// typed as a value is no path: it is kept, first or later, and never looked up (#2008).
     #[test]
     fn a_later_path_is_kept_only_when_it_is_there() {
         let t = Tmp::new("later");
@@ -2261,8 +2270,22 @@ mod tests {
             Ok(format!("--mcp-config|/gone|--mcp-config|{file}"))
         );
         assert_eq!(read("--mcp-config", "/gone", &dir), no_file);
-        assert_eq!(read("--mcp-config", "{}", &file), Ok(format!("--mcp-config|{file}")));
+        let kept = |first: &str, later: &str| -> Result<String, String> { Ok(format!("--mcp-config|{first}|--mcp-config|{later}")) };
+        assert_eq!(read("--mcp-config", "{}", &file), kept("{}", &file));
         assert_eq!(read("--mcp-config", "{}", &dir), no_file);
+        assert_eq!(read("--mcp-config", &file, "{}"), kept(&file, "{}"));
+    }
+
+    /// #2008: JSON typed as a value of `--mcp-config` or `--settings` is no path, first or later:
+    /// only the files are looked up.
+    #[test]
+    fn a_json_value_is_no_path() {
+        let flags = words("--mcp-config|{}|/m.json|{\"x\":1}|--settings={}|--settings|/s.json");
+        let path = |flag, path, later| FlagPath { flag, path, later };
+        assert_eq!(
+            pass_again(&flags).unwrap().paths,
+            [path("--mcp-config", "/m.json", true), path("--settings", "/s.json", false)]
+        );
     }
 
     /// A folder the read could not carry whole is `null`, never the spaced copy.

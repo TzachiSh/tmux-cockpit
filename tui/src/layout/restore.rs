@@ -2544,33 +2544,52 @@ mod tests {
     }
 
     /// #1691: a Claude pane's line names what the save left out of its launch, which the restore
-    /// does not pass: an inline JSON value, a bypass of the permissions.
+    /// does not pass: a flag dropped with a note, a bypass of the permissions.
     #[test]
     fn a_claude_line_names_what_the_save_left_out() {
         let (_t, w, r) = rig("leftnotes", &[ID]);
         let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
-        let notes = json!(["--mcp-config: inline JSON", "bypassPermissions"]);
+        let notes = json!(["--effort", "bypassPermissions"]);
         let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), json!([]), notes);
         let line = first_line(&w, pane_json(0, Some(&b), "", run));
         assert_eq!(
             line,
-            format!("s:0.0  restore: claude 0b5e7c1a ({acct}) in {b}, without --mcp-config: inline JSON and bypassPermissions")
+            format!("s:0.0  restore: claude 0b5e7c1a ({acct}) in {b}, without --effort and bypassPermissions")
         );
+    }
+
+    /// #2008: JSON typed as a value, alone or as the value of a `--flag=value`, is kept as typed
+    /// and can hold a token, so a line that restores its pane or fails it shows it as `{...}`.
+    #[test]
+    fn a_claude_line_shows_a_json_value_as_dots() {
+        let (_t, w, r) = rig("jsonline", &[ID]);
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let mcp = r#"{"mcpServers":{"zz2008marker":{"command":"x"}}}"#;
+        let settings = r#"{"env":{"TOKEN":"zz2008marker"}}"#;
+        let args = json!(["--mcp-config", mcp, "--add-dir", r, format!("--settings={settings}")]);
+        let words = format!("--mcp-config {{...}} --add-dir {r} --settings={{...}}");
+        let run = |config: Option<&str>| with_flags(claude_run(Some(ID), config, Some(&b)), args.clone(), json!([]));
+        let line = first_line(&w, pane_json(0, Some(&b), "", run(Some(acct.as_str()))));
+        assert_eq!(line, format!("s:0.0  restore: claude 0b5e7c1a ({acct}) {words} in {b}"));
+        let line = first_line(&w, pane_json(0, Some(&b), "", run(None)));
+        assert_eq!(line, format!("s:0.0  fail: account unknown (claude 0b5e7c1a {words})"));
     }
 
     /// #1691: the restore passes the saved flags to the resumed Claude, each one quoted word, the
     /// empty one that turns its tools off included, and a flag written again before each value
-    /// after the first, as a save writes it (#1980).
+    /// after the first, as a save writes it (#1980). JSON typed as a value is one quoted word too,
+    /// and its line shows it as `{...}` (#2008).
     #[test]
     fn a_restore_passes_the_saved_flags_again() {
         let (t, w, r) = rig("flagsagain", &[ID]);
         std::fs::create_dir(t.0.join("a b")).unwrap();
         let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
-        let args = json!(["--add-dir", format!("{r}/a b"), "--add-dir", r, "--tools", ""]);
+        let json = r#"{"k":"it's"}"#;
+        let args = json!(["--add-dir", format!("{r}/a b"), "--add-dir", r, "--mcp-config", json, "--tools", ""]);
         let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), args, json!([]));
         put(&w, one_window(vec![pane_json(0, Some(&b), "", run)]));
         let (report, _) = restore(&w, "latest").unwrap();
-        let flags = format!("'--add-dir' '{r}/a b' '--add-dir' '{r}' '--tools' ''");
+        let flags = format!(r#"'--add-dir' '{r}/a b' '--add-dir' '{r}' '--mcp-config' '{{"k":"it'\''s"}}' '--tools' ''"#);
         assert_eq!(
             writes(&w)[0].last().map(String::as_str),
             Some(
@@ -2581,7 +2600,9 @@ mod tests {
                 .as_str()
             )
         );
-        let line = format!("s:0.0  restored: claude 0b5e7c1a ({acct}) --add-dir \"{r}/a b\" --add-dir {r} --tools \"\" in {b}\n");
+        let line = format!(
+            "s:0.0  restored: claude 0b5e7c1a ({acct}) --add-dir \"{r}/a b\" --add-dir {r} --mcp-config {{...}} --tools \"\" in {b}\n"
+        );
         assert!(report.starts_with(&line), "{report}");
     }
 
@@ -2643,8 +2664,7 @@ mod tests {
             json!(["--add-dir", a, "--new-in-2027"]),
             json!(["--add-dir", a, "- fix the login bug"]),
             json!(["--add-dir", a, "--", "fix the login bug"]),
-            json!(["--mcp-config", "{}"]),
-            json!(["--settings", "{}"]),
+            json!(["--mcp-config", "{}", "{}"]),
             json!(["--strict-mcp-config"]),
             json!(["--add-dir", "a"]),
             json!(["--add-dir"]),
@@ -2653,12 +2673,16 @@ mod tests {
             let want = "s:0.0  fail: its saved flags are not ones a save keeps (";
             assert_eq!(flags_line(&w, &r, &args), want, "{args}");
         }
-        assert_eq!(flags_line(&w, &r, &json!(["--add-dir", a])), "s:0.0  restore: ");
+        // JSON typed as a value is kept as a save keeps it (#2008)
+        for args in [json!(["--add-dir", a]), json!(["--mcp-config", "{}", "--settings", "{}"])] {
+            assert_eq!(flags_line(&w, &r, &args), "s:0.0  restore: ", "{args}");
+        }
     }
 
     /// #1691: each path that a flag was given, in each use of it, must be there: a folder for
     /// `--add-dir`, a file for `--mcp-config` and `--settings`, anything for `--plugin-dir`.
-    /// The reason names the flag and the path.
+    /// The reason names the flag and the path. JSON typed as a value is no path, and nothing is
+    /// looked up for it (#2008).
     #[test]
     fn a_flag_whose_path_is_gone_fails_its_pane() {
         let (t, w, r) = rig("gonepath", &[ID]);
@@ -2689,6 +2713,7 @@ mod tests {
             json!(["--add-dir", dir, "--add-dir", dir, "--settings", file]),
             json!(["--mcp-config", file, "--mcp-config", file]),
             json!(["--plugin-dir", dir, "--plugin-dir", file]),
+            json!(["--mcp-config", "{}", "--mcp-config", file, "--mcp-config", "{}", "--settings", "{}"]),
         ] {
             assert_eq!(flags_line(&w, &r, &args), "s:0.0  restore: ", "{args}");
         }
@@ -2740,8 +2765,9 @@ mod tests {
     }
 
     /// #1691: a `--settings` file that sets a permission mode other than `default` or `manual`
-    /// fails its pane, and the reason names the mode. A `defaultMode` that is no string fails it
-    /// too. A file that sets none passes, as does JSON that is not an object.
+    /// fails its pane. The reason names the flag and the path, never the mode, as the test is the
+    /// one for JSON typed as the value (#2008). A `defaultMode` that is no string fails it too. A
+    /// file that sets none passes, as does JSON that is not an object.
     #[test]
     fn a_settings_file_that_sets_another_mode_fails_its_pane() {
         let (t, w, r) = rig("modes", &[ID]);
@@ -2768,12 +2794,48 @@ mod tests {
             assert_eq!(line(body), "s:0.0  restore: ", "{body}");
         }
         for mode in ["plan", "acceptEdits", "auto", "dontAsk", "Default", "", "no such mode", "e\u{301}"] {
-            assert_eq!(with(json!(mode)), fail(&format!("it sets defaultMode to \"{mode}\"")));
+            assert_eq!(with(json!(mode)), fail("its defaultMode is not default or manual"), "{mode}");
         }
         assert_eq!(with(json!("bypassPermissions")), fail("it turns on bypassPermissions"));
         for mode in [Value::Null, json!(1), json!(true), json!(["manual"]), json!({})] {
             assert_eq!(with(mode.clone()), fail("its defaultMode is no mode name"), "{mode}");
         }
+    }
+
+    /// #2008: JSON typed as the value of `--settings` is tested as a settings file is: one that
+    /// turns on bypassPermissions, sets another mode or is no JSON fails its pane. The reason names
+    /// the flag, never the JSON or the mode it sets. A file that turns it on still fails.
+    #[test]
+    fn json_typed_for_settings_is_tested_as_a_settings_file_is() {
+        let (t, w, r) = rig("jsonsettings", &[ID]);
+        let on = r#"{"permissions":{"defaultMode":"bypassPermissions"},"env":{"T":"zz2008marker"}}"#;
+        std::fs::write(t.0.join("on.json"), on).unwrap();
+        let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
+        let line = |args: Value| {
+            let run = with_flags(claude_run(Some(ID), Some(&acct), Some(&b)), args, json!([]));
+            first_line(&w, pane_json(0, Some(&b), "", run))
+        };
+        let fail = |why: &str| format!("s:0.0  fail: --settings: {why} (claude 0b5e7c1a ({acct}) --settings {{...}})");
+        assert_eq!(line(json!(["--settings", on])), fail("it turns on bypassPermissions"));
+        let other = r#"{"permissions":{"defaultMode":"zz2008marker"}}"#;
+        assert_eq!(line(json!(["--settings", other])), fail("its defaultMode is not default or manual"));
+        let odd = r#"{"permissions":{"defaultMode":["zz2008marker"]}}"#;
+        assert_eq!(line(json!(["--settings", odd])), fail("its defaultMode is no mode name"));
+        let broken = line(json!(["--settings", "{zz2008marker"]));
+        assert!(
+            broken.starts_with("s:0.0  fail: --settings: cannot tell which mode it sets: not JSON: "),
+            "{broken}"
+        );
+        assert!(!broken.contains("zz2008marker"), "{broken}");
+        let eq = line(json!([format!("--settings={on}")]));
+        let want = format!("s:0.0  fail: --settings: it turns on bypassPermissions (claude 0b5e7c1a ({acct}) --settings={{...}})");
+        assert_eq!(eq, want);
+        let manual = r#"{"permissions":{"defaultMode":"manual","deny":["Bash"]},"env":{"T":"zz2008marker"}}"#;
+        let restore = format!("s:0.0  restore: claude 0b5e7c1a ({acct}) --settings {{...}} in {b}");
+        assert_eq!(line(json!(["--settings", manual])), restore);
+        let file = format!("{r}/on.json");
+        let want = format!("s:0.0  fail: --settings {file}: it turns on bypassPermissions (");
+        assert_eq!(flags_line(&w, &r, &json!(["--settings", file])), want);
     }
 
     /// #1691: a shell standing in for a conversation that runs, and a window that is there, use
