@@ -344,7 +344,7 @@ fn accounts_switch(pane: &str) -> Result<(), String> {
         let busy = match p.state {
             State::Running => "is running a turn, which a restart would lose",
             State::NeedsInput => "waits for an answer, and a restart would lose its turn",
-            _ => "has no state from its hooks yet, so a turn may be running",
+            State::Unknown | State::Done | State::Error => "has no state from its hooks yet, so a turn may be running",
         };
         return Err(format!("{pane} {busy}: switch it once it is done"));
     }

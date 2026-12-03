@@ -3692,9 +3692,9 @@ pub fn confirm_help_rows() -> Vec<(String, String)> {
 }
 
 /// D18 on a refresh while the confirm is open: no row moves, folds or goes,
-/// so each pane keeps its state and its place and takes the rest of its row
-/// (the age, the message) from `new`. A target that is gone closes the confirm:
-/// `Err` is the note to show.
+/// so each pane keeps its state, with where it came from (#1725), and its
+/// place and takes the rest of its row (the age, the message) from `new`. A
+/// target that is gone closes the confirm: `Err` is the note to show.
 pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String> {
     if !new.iter().any(|p| p.id == c.id) {
         let who = old.iter().find(|p| p.id == c.id).map_or(c.id.as_str(), |p| p.wher.as_str());
@@ -3706,6 +3706,7 @@ pub fn held(c: &Confirm, old: &[Pane], new: &[Pane]) -> Result<Vec<Pane>, String
             // ended moves a row as a state does (#301), so it is held too
             Some(n) => Pane {
                 state: o.state,
+                state_from_transcript: o.state_from_transcript,
                 wher: o.wher.clone(),
                 ended: o.ended,
                 ..n.clone()

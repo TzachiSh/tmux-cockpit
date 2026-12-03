@@ -255,6 +255,7 @@ while :; do
         # the next open account of @cockpit_pool, in the same pane, which keeps its id. It checks
         # the pane, its account and the pool itself, and the last line of its stderr is why it
         # moved nothing. A line on stderr when it did, such as why it copied no trust, is logged.
+        # Its reason names the pane by its id, and the note puts the label in for it (#1407).
         switch)
             lbl=$(label_ask "$target")
             if why=$("$BIN" accounts switch "$target" 2>&1 >/dev/null); then
@@ -262,6 +263,7 @@ while :; do
                 log "switched $target ($lbl) to the next open account${why:+: $why}"
             else
                 why=${why##*$'\n'}
+                why=${why//"$target"/"$lbl"}
                 printf '✕ cockpit: not switched: %s\n' "${why#cockpit-tui: accounts: }" > "$note"
             fi
             ;;

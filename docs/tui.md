@@ -3023,9 +3023,9 @@ note.
   reads no transcript.
 - `cockpit-board`'s `switch` arm runs `cockpit-tui accounts switch %N`. The board comes back on
   the pane, which keeps its id, with `✓ cockpit: <label> restarts under the next open account`,
-  or with `✕ cockpit: not switched: <reason>`, the last line the switch wrote on stderr, which
-  stays until a key. A line on stderr after a restart, such as why no trust was copied, goes to
-  the log.
+  or with `✕ cockpit: not switched: <reason>`, which stays until a key. The reason is the last
+  line the switch wrote on stderr, with the pane's label in place of its `%N` (#1407). A line on
+  stderr after a restart, such as why no trust was copied, goes to the log.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for the account switch (#1725, for #61)
