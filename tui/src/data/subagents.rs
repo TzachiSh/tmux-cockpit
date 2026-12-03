@@ -433,9 +433,10 @@ pub struct Reconcile {
 }
 
 /// `subs` read for [`Reconcile`], held first to the store's private-folder rule
-/// ([`crate::store::present_dir`]). A refusal, or a folder it cannot list, is the `Err` in the
-/// store's words, and so is a log or `.live` in it that it cannot read ([`lines_of`]). A missing
-/// folder holds no session. Only a plain session id ([`plain`]) names a
+/// ([`crate::store::present_dir`]). A refusal is the `Err` in the store's words. A folder it
+/// cannot list is the `Err` in [`cannot_read`]'s, and so is a session's log or `.live` in it that
+/// is not a regular file, that the stat cannot reach ([`regular`], #2038) or that it cannot read
+/// ([`lines_of`]), as the board's footer names it. A missing folder holds no session. Only a plain session id ([`plain`]) names a
 /// session, and each file is read as the board reads it: a log's last [`LOG_MAX`] bytes through
 /// [`Row::parse`], a `.live` up to [`LIVE_MAX`] through [`fold_live`], where a malformed set
 /// is no set.
@@ -443,21 +444,24 @@ pub fn reconcile(subs: &Path) -> Result<Reconcile, String> {
     if !crate::store::present_dir(subs, crate::store::euid())? {
         return Ok(Reconcile::default());
     }
-    let list = std::fs::read_dir(subs).map_err(|e| format!("cannot read {}: {e}", crate::store::shown(subs)))?;
+    let list = std::fs::read_dir(subs).map_err(|e| cannot_read(subs, e))?;
     let mut names: Vec<String> = list.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
     names.sort();
     let (mut r, mut newest) = (Reconcile::default(), 0);
     for n in &names {
-        if !matches!(stamp(&subs.join(n)), Ok(Some(_))) {
+        let live = n.strip_suffix(".live").filter(|s| plain(s));
+        let Some(sid) = live.or_else(|| n.strip_suffix(".log").filter(|s| plain(s))) else {
+            continue;
+        };
+        // #2038: a session's file that is there and is no regular file, or that the stat cannot
+        // reach, is the Err, as lines_of gives it the board. One that went after the listing is none.
+        if !regular(&subs.join(n))? {
             continue;
         }
-        if let Some(sid) = n.strip_suffix(".live").filter(|s| plain(s)) {
+        if live.is_some() {
             r.sessions += usize::from(!subs.join(format!("{sid}.log")).exists());
             continue;
         }
-        let Some(sid) = n.strip_suffix(".log").filter(|s| plain(s)) else {
-            continue;
-        };
         r.sessions += 1;
         // the log is append-only: the last bail row is the newest
         let lines = lines_of(&subs.join(n), LOG_MAX)?;
@@ -521,19 +525,28 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
+/// Whether `p` is there as a regular file, off one stat and without opening it: a missing one is
+/// `Ok(false)`. Anything else, a FIFO or a folder, is the `Err`, since opening a FIFO waits for a
+/// writer, and so is a stat that fails, in [`cannot_read`]'s words. The rule of a hook log or
+/// `.live` for [`lines_of`] and for the doctor's [`reconcile`] (#2038).
+fn regular(p: &Path) -> Result<bool, String> {
+    match std::fs::metadata(p) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(cannot_read(p, e)),
+        Ok(m) if !m.is_file() => Err(not_a_file(p)),
+        Ok(_) => Ok(true),
+    }
+}
+
 /// The lines of `p`'s last `max` bytes: the one reader of a hook log or `.live`, the board's
 /// ([`cached`]) and the doctor's ([`reconcile`]), so both say the same of one file. Only a
-/// regular file is read. A missing file has none. Anything else, a FIFO or a folder, is the `Err`
-/// without opening it, since opening a FIFO waits for a writer, and so is any other open or read
-/// error, in [`cannot_read`]'s words.
+/// regular file is read ([`regular`]): a missing file has none, and anything else is the `Err`
+/// without opening it. So is any open or read error, in [`cannot_read`]'s words.
 fn lines_of(p: &Path, max: u64) -> Result<Vec<String>, String> {
-    let why = |e: std::io::Error| cannot_read(p, e);
-    match std::fs::metadata(p) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(why(e)),
-        Ok(m) if !m.is_file() => return Err(not_a_file(p)),
-        Ok(_) => {}
+    if !regular(p)? {
+        return Ok(Vec::new());
     }
+    let why = |e: std::io::Error| cannot_read(p, e);
     let mut f = try_open(p).map_err(why)?;
     let len = f.metadata().map_err(why)?.len();
     super::read_tail(&mut f, len, max).map_err(why)
