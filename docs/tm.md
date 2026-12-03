@@ -129,12 +129,16 @@ to the first client, and `tm -r` refuses with the stale line.
 
 **On a server `tm` did not ask about**, the first client is told instead. `tm <name>`, a plain
 `tmux` and an attach to a server started detached never reach the offer. So when the plugin
-loads with no client on a session, and `cockpit-tui layout pinned` names a save from before
-the server started, the first client shows, until a key:
+loads with no client on a session, and `cockpit-tui layout pinned` names a save, the first
+client shows, until a key:
 
 ```
-tmux-cockpit: 1795951160000-manual.json holds the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh) · prefix a l
+tmux-cockpit: 1795951160000-manual.json holds the layout to restore: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh) · prefix a l
 ```
+
+That save is from before the server started, except on a server with no session, as
+`exit-empty off` keeps once its last session closed: there `layout pinned` counts the server's
+own saves too (#1891), so the line does not say when the save was made.
 
 The line names the save, not `latest`: a later save does not hide it, and pruning keeps it. It
 ends with the menu key as the line after a restore does, and with none bound it names the save

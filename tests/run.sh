@@ -8335,7 +8335,7 @@ exit 0
 STUB
 } > "$PRED/ct"
 chmod +x "$PRED/ct"
-pre_line="tmux-cockpit: 1795951160000-manual.json holds the layout from before this server started: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)"
+pre_line="tmux-cockpit: 1795951160000-manual.json holds the layout to restore: 2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)"
 pre_want="$pre_line · prefix a l"
 pre_load() {                  # <mode> [<@cockpit_menu_key>]: the plugin loaded on a fresh server with no client
     printf '%s' "$1" > "$PRED/mode"
@@ -8422,7 +8422,7 @@ else
         fresh_server -L "$PREL" -f /dev/null -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300'
     "$TMUX_REAL" -L "$PREL" run-shell "$(tq "$DIR/cockpit.tmux")" >/dev/null 2>&1
     is "the first-start line passes over a newer exit save that lost panes to the full save" \
-       "tmux-cockpit: 1795950000000-manual.json holds the layout from before this server started: 1 sessions, 2 windows, 3 panes (0 claude, 0 ssh) · prefix a l|1" \
+       "tmux-cockpit: 1795950000000-manual.json holds the layout to restore: 1 sessions, 2 windows, 3 panes (0 claude, 0 ssh) · prefix a l|1" \
        "$(pre_hint)|$(pre_hook)"
     # A load from the config file, as tpm's run is, comes before the server's first session:
     # `layout pinned` then counts every save, as with no server. A fresh server has made no save
@@ -8431,7 +8431,7 @@ else
     XDG_STATE_HOME="$PRED/state" COCKPIT_TUI_BIN="$DIR/bin/cockpit-tui" COCKPIT_NO_AUTOSTART=1 \
         fresh_server -L "$PREL" -f "$PRED/conf" -- -d -s t -x 120 -y 30 -c "$PRED" 'exec sleep 300'
     is "a load from the config file, before the first session, names the same save" \
-       "tmux-cockpit: 1795950000000-manual.json holds the layout from before this server started: 1 sessions, 2 windows, 3 panes (0 claude, 0 ssh) · prefix a l|1" \
+       "tmux-cockpit: 1795950000000-manual.json holds the layout to restore: 1 sessions, 2 windows, 3 panes (0 claude, 0 ssh) · prefix a l|1" \
        "$(pre_hint)|$(pre_hook)"
 fi
 "$TMUX_REAL" -L "$PREL" kill-server >/dev/null 2>&1

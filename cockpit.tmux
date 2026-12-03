@@ -588,13 +588,15 @@ fi
 # told again. On the paths that skip the offer, the first client being shown this line is the
 # restore decision: the one-shot sets the option once it has shown it. Every board that meets
 # TUI_MIN has the verb (#1898): an older one set the stale line above, and does not get here.
+# The line does not say the save is from before the start: on a server with no session
+# `layout pinned` counts the server's own saves too (#1891), and the newest may be one of them.
 lh_none=
 if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
     lh_pin=$("$COCKPIT_TUI_BIN" layout pinned 2>&1)
     case $? in
         0) if [ -n "$lh_pin" ]; then
                IFS=$'\t' read -r lh_save _ _ lh_what <<<"$lh_pin"
-               lhint "tmux-cockpit: $lh_save holds the layout from before this server started: $lh_what$(cockpit_saves_key)"
+               lhint "tmux-cockpit: $lh_save holds the layout to restore: $lh_what$(cockpit_saves_key)"
                lh_show="if-shell -F '#{?@cockpit_restore_decided,,1}' \"$lh_show\" ; set-option -g @cockpit_restore_decided 1"
            else
                lh_none=1
