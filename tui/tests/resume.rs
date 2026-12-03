@@ -140,6 +140,49 @@ fn live_names_each_session_an_agents_pane_holds_once() {
     );
 }
 
+/// #2039: SessionEnd leaves the session id on the pane, so a pane whose claude ended holds it
+/// while another agent on the list, codex here, runs there. That session runs nowhere: `running`
+/// names no pane, and `live` lists no id.
+#[test]
+fn a_pane_that_holds_the_id_and_runs_another_agent_runs_no_session() {
+    let Some(r) = Rig::start("codex") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|codex|"]);
+    r.pane("codex", ID);
+    for (args, what) in [(&["running", ID][..], "running"), (&["live"], "live")] {
+        let out = r.resume(&r.own(), args);
+        assert_eq!(
+            (out.status.code(), text(&out.stdout)),
+            (Some(0), String::new()),
+            "{what}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
+/// #2039: a claude whose name the agent list leaves out is no agent's, so it runs no session, as
+/// `agentid::is_claude`'s table has it.
+#[test]
+fn a_claude_off_the_agent_list_runs_no_session() {
+    let Some(r) = Rig::start("offlist") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|codex|"]);
+    r.pane("claude", ID);
+    for (args, what) in [(&["running", ID][..], "running"), (&["live"], "live")] {
+        let out = r.resume(&r.own(), args);
+        assert_eq!(
+            (out.status.code(), text(&out.stdout)),
+            (Some(0), String::new()),
+            "{what}: {}",
+            text(&out.stderr)
+        );
+    }
+}
+
 /// With the panes or the agent list unread there is no answer, and a claude would read as no
 /// agent, so `running` and `live` refuse rather than answer "not running". The stub hands the
 /// rest on to the rig's server, with the `-u` [`fake::stub_tmux`] took off.

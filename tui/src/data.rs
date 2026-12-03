@@ -2918,6 +2918,18 @@ mod tests {
         assert_eq!(layout_pane(&f), None, "no pane id");
     }
 
+    /// #2039: the dir is the session's only for a session id, the hooks' lowercase UUID. A
+    /// `@cockpit_session` set by hand to anything else holds no session, so the layout save and the
+    /// board's `o` get no dir for it.
+    #[test]
+    fn session_cfg_gives_a_dir_for_a_session_id_alone() {
+        let id = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
+        assert_eq!(session_cfg(id, "", "/c"), Some("/c"));
+        for not in ["s1", "x", "3F2A9C0D-1E4B-4A67-8C9D-0E1F2A3B4C5D"] {
+            assert_eq!(session_cfg(not, "", "/c"), None, "{not:?}");
+        }
+    }
+
     /// #1691: an argv is Claude Code's only when the job's comm is, by Claude Code's own rule. It is
     /// kept whole, an empty last argument included. One that is cut, that changed while the comm
     /// was read, that names no program, or whose second word is empty, as a title leaves it, is

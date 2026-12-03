@@ -83,9 +83,10 @@ fn the_hooks_account_read_names_a_claude_with_no_panestate() {
     std::fs::create_dir_all(&cfg).unwrap();
     std::fs::write(cfg.join(".credentials.json"), "").unwrap();
     let cfg = cfg.display().to_string();
-    // pane %5 runs claude, its @panestate (4) unset, its @cockpit_session (7) set and its
-    // @cockpit_cfg (22) the account's dir
-    let mut row = vec!["%5", "w:0", "win", "claude", "-", "-", "-", "s1", "/w", "100", "-", "-", "@1"];
+    // pane %5 runs claude, its @panestate (4) unset, its @cockpit_session (7) a session id and
+    // its @cockpit_cfg (22) the account's dir
+    let sid = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+    let mut row = vec!["%5", "w:0", "win", "claude", "-", "-", "-", sid, "/w", "100", "-", "-", "@1"];
     row.resize(23, "");
     row[22] = cfg.as_str();
     std::fs::write(dir.join("row"), fake::board_row(&row) + "\n").unwrap();
