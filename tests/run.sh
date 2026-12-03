@@ -31847,9 +31847,14 @@ jq 'del(.. | objects | select((.command // "") | test("TMUX_COCKPIT_DIR.*/script
     "$SLH/wired.json" > "$SLH/.claude/settings.json"
 is "--check: a lookalike sub-idle at another root is not one of the six (#1740)" \
     "warn 5 of 6 subagent hooks merged re-run install.sh --hooks" "$(slrow subhooks)"
+jq '.hooks.Stop += [{hooks: [{type: "command", command: 7}]}]' "$SLH/wired.json" \
+    > "$SLH/.claude/settings.json"
+is "--check: a hook whose command is no string leaves the six counted (#1740)" \
+    "ok all 6 subagent hooks merged" "$(slrow subhooks)"
 # A checkout's own root counts, whatever its path holds: a copy at a path that names neither
 # tmux-cockpit nor agent-state, so only the root can make its review-gate cockpit's.
-SLC=$(mktmpd)
+# cd -P, as install.sh takes its root by cd -P: a TMPDIR through a link would else differ.
+SLC=$(cd -P "$(mktmpd)" && pwd)
 cp -R "$DIR/install.sh" "$DIR/cockpit.tmux" "$DIR/scripts" "$DIR/.claude-plugin" "$SLC/"
 jq -n --arg c "$SLC/scripts/review-gate" '{hooks: {Stop: [{hooks: [{type: "command", command: $c}]}]}}' \
     > "$SLH/.claude/settings.json"
@@ -32722,9 +32727,9 @@ cc_run() {                    # <box> <command...>: on that box, CLAUDE_CONFIG_D
     env -u TMUX -u TMUX_PANE HOME="$b/h" XDG_BIN_HOME="$b/bin" XDG_CONFIG_HOME="$b/xdg" \
         TMUX_TMPDIR="$CC/tt" CLAUDE_CONFIG_DIR="$b/cfg" "$@" </dev/null 2>&1
 }
-cc_has() {                    # <settings.json>: yes when it holds cockpit hooks, as --check counts
-    local n
-    n=$(jq '[.hooks[]?[]?.hooks[]?.command? // "" | select(test("tmux-cockpit|agent-state"))]
+cc_has() {                    # <settings.json>: yes when a hook runs from cockpit's shipped root,
+    local n                   # the path --hooks writes, read as slown reads it (#1740)
+    n=$(jq '[.hooks[]?[]?.hooks[]?.command? // "" | select(test("TMUX_COCKPIT_DIR.*/scripts/"))]
             | length' "$1" 2>/dev/null)
     [ "${n:-0}" -gt 0 ] && echo yes || echo no
 }
