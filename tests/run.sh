@@ -31906,6 +31906,8 @@ is "--check: an entry that is no object leaves the six counted (#2031)" \
 printf '[]\n' > "$SLSET"
 is "--check: a settings.json that is no object is a warn hooks row of 0 (#2031)" \
     "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+is "--check: a settings.json that is no object is a skip subhooks row (#2031)" \
+    "skip no cockpit hooks yet" "$(slrow subhooks)"
 rm -f "$SLSET"; ln -s "$SLH/nowhere.json" "$SLSET"
 is "--check: a settings.json link that leads nowhere is a fail hooks row that names it (#2031)" \
     "fail $slbad" "$(slrow hooks)"
