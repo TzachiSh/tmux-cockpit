@@ -25679,9 +25679,11 @@ is "in a new pane beside it, the agent's pane kept" "2 $R" \
    "$(rs_panes "$R") $("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -x -- "$R")"
 
 # #1737: a resumed claude that fails keeps its pane, dead, with its words and one cockpit line at
-# the bottom, until a key closes it. One that exits 0 closes it, as /exit does. The stub that
-# fails first records its pane's remain-on-exit as it starts. The split narrows it to failed-key
-# in the same command sequence, so the read finds it narrowed already.
+# the bottom, until a key closes it. One that exits 0 closes it, as /exit does, and one killed by
+# a signal is kept, its line naming the signal. The stub that fails first records its pane's
+# remain-on-exit as it starts. The split narrows it to failed-key in the same command sequence,
+# and this server loads no plugin, so no after-split-window hook runs between the two: the read
+# finds it narrowed already.
 mkdir -p "$RSD/stubf" "$RSD/stub0"
 cat > "$RSD/stubf/claude" <<RSF
 #!/bin/sh
@@ -25718,6 +25720,24 @@ rm -f "$RSD/ended0"; R=$(rs_agent "$SID")
 RS_STUB="$RSD/stub0" rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ended0" '?*'
 until_out 1 rs_panes "$R"
 is "#1737: a resumed claude that exits 0 closes its pane, as /exit does" "1" "$(rs_panes "$R")"
+# A claude killed by a signal has no exit status. tmux on Linux has no signal names, and the line
+# gives the number.
+mkdir -p "$RSD/stubk"
+printf '#!/bin/sh\nprintf x > %s\nkill -9 $$\n' "$(tq "$RSD/endedk")" > "$RSD/stubk/claude"
+chmod +x "$RSD/stubk/claude"
+rm -f "$RSD/endedk"; R=$(rs_agent "$SID")
+RS_STUB="$RSD/stubk" rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/endedk" '?*'
+RN=$(rs_new "$R")
+until_out 1 "$TMUX_REAL" -L "$RS" display -p -t "${RN:-%none}" '#{pane_dead}'
+rs_cap=$("$TMUX_REAL" -L "$RS" capture-pane -p -J -S - -t "${RN:-%none}" 2>/dev/null)
+rs_line="cockpit: the resume of ${SID:0:8} ended with signal 9. A key closes this pane."
+case $rs_cap in
+    *"$rs_line"*)
+        ok "#1737: a resumed claude killed by a signal keeps its pane, and the line names it" ;;
+    *) bad "#1737: a resumed claude killed by a signal keeps its pane, and the line names it" \
+           "$rs_line" "$rs_cap" ;;
+esac
+"$TMUX_REAL" -L "$RS" kill-pane -t "${RN:-%none}" 2>/dev/null
 unset RN rs_dead rs_cap rs_line
 
 # @cockpit_dir, a worktree the agent works in, does not move the resume
