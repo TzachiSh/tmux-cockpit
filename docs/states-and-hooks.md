@@ -469,6 +469,14 @@ installed before it has none. That skill tells the agent when to concede. The
 goal itself stays set either way, since only Claude Code can clear it: your
 next prompt resumes it, `/goal clear` ends it.
 
+Neither needs cockpit-tui. `review-gate` asks cockpit-tui's `launch` first (#1992), and a
+nested `claude -p`'s Stop runs neither. When the board cannot answer (missing, too old or on
+another hook ABI), or its walk cannot read a process, `hook_run` shows that once, and the count
+and the concession still run. Only the drain and the ◆, title and session id wait for a Stop
+whose launch answers. A nested `claude -p` whose walk faults is then taken for the pane's own:
+its Stop counts toward the cap, or resets the count with `stop_hook_active:false`, and reads a
+concession.
+
 ## Agent view and background jobs
 
 A pane that shows a background job, in the agent view or by `claude attach`, fires no
@@ -791,22 +799,24 @@ A `claude -p` that a pane's claude runs, from its Bash tool or a `!` line, inher
 `TMUX_PANE`, and its hooks run as an interactive session's do: `claude -p` loads them "as an
 interactive session would" ([headless](https://code.claude.com/docs/en/headless), "Start faster with
 bare mode"), and "A hook process inherits the parent environment"
-([hooks](https://code.claude.com/docs/en/hooks), "Common input fields"). Its `SessionStart` and its
-`Stop` would put its id on the pane, so `hook session` and `hook session-id` save nothing for it
-(#1750). They tell it by `CLAUDE_CODE_CHILD_SESSION`, which Claude Code sets to `1` "in subprocesses
-Claude Code spawns via the Bash, PowerShell, and Monitor tools, hook commands, and status line
-commands", and which "reliably distinguishes a nested session from a top-level `claude` launched in
-an IDE-integrated terminal" ([env-vars](https://code.claude.com/docs/en/env-vars), "Variables"). A
-hook always has it, so the hook walks up to the nearest process the board takes for Claude Code
-(`agentid::claude_cmd`) and reads that claude's own environment. A claude can also inherit the
-variable with no Claude Code above it, "for example from a `screen` session or a background launcher
-first started by Claude Code's Bash tool", or from a tmux server started there, a case Claude Code
-itself ignores "As of v2.1.178" (the same page, `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE`). So a
-claude counts as nested only when another claude is above it too. With no claude above the hook, as
-for a hook run by hand, it saves as before. A `claude -p` whose launching shell has exited, one
-started with `nohup` and `&` for instance, has no claude above it either, and saves too. A process
-on the way that cannot be read saves nothing, and the hook exits 1 with the reason on stderr. The
-variable needs Claude Code 2.1.172 or later: before that, a nested claude's hooks still save its id.
+([hooks](https://code.claude.com/docs/en/hooks), "Common input fields"). Its hooks would put its
+state, its session id, and its `Stop`'s ◆ and title on the pane, so none of them writes there:
+`hook session` and `hook session-id` save nothing for it (#1750), and agent-state and review-gate
+write nothing (#1992). They tell it by `CLAUDE_CODE_CHILD_SESSION`, which Claude Code sets to `1`
+"in subprocesses Claude Code spawns via the Bash, PowerShell, and Monitor tools, hook commands, and
+status line commands", and which "reliably distinguishes a nested session from a top-level `claude`
+launched in an IDE-integrated terminal" ([env-vars](https://code.claude.com/docs/en/env-vars),
+"Variables"). A hook always has it, so the hook walks up to the nearest process the board takes for
+Claude Code (`agentid::claude_cmd`) and reads that claude's own environment. A claude can also
+inherit the variable with no Claude Code above it, "for example from a `screen` session or a
+background launcher first started by Claude Code's Bash tool", or from a tmux server started there,
+a case Claude Code itself ignores "As of v2.1.178" (the same page,
+`CLAUDE_CODE_FORCE_SESSION_PERSISTENCE`). So a claude counts as nested only when another claude is
+above it too. With no claude above the hook, as for a hook run by hand, it writes as before. A
+`claude -p` whose launching shell has exited, one started with `nohup` and `&` for instance, has no
+claude above it either, and writes too. A process on the way that cannot be read writes nothing, and
+`hook_run` shows the reason (exit 1). The variable needs Claude Code 2.1.172 or later: before that,
+a nested claude's hooks still write on the pane.
 
 The ids come from the payload's first 4 KB, read across lines up to the newline after
 `session_id`, `transcript_path` and `cwd`: `UserPromptSubmit` carries the whole prompt.
