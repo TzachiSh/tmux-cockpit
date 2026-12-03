@@ -647,6 +647,9 @@ struct PassAgain<'a> {
     left_out: Vec<String>,
     /// Each path in `args`.
     paths: Vec<FlagPath<'a>>,
+    /// Each JSON value of `--settings` in `args`, which a restore tests as it tests a settings
+    /// file (`restore::check_flags`, #2008).
+    settings_json: Vec<&'a str>,
 }
 
 /// A path that a flag was given.
@@ -699,23 +702,20 @@ fn flags_to_save(argv: Option<&[String]>) -> Result<PassAgain<'_>, String> {
 /// launch with no prompt when a later value of `--tools`, `--allowedTools` or `--allowed-tools`
 /// reads as a prompt. Each flag that takes many values is a variadic option there, with no parse
 /// function, so a repeated one adds to the values before it, and Claude Code gets the list the
-/// live session had. This was read in Claude Code's code, not tested. A value left out, inline
-/// JSON, gets no flag word.
+/// live session had. This was read in Claude Code's code, not tested.
 ///
-/// A note names each dropped flag that has one, once, and each inline JSON value of
-/// `--mcp-config` before its first file. The files are kept.
+/// JSON typed as a value of `--mcp-config` or `--settings` ([`inline_json`]) is kept as typed, in
+/// its place, as any other value is, so a restore passes the configs the live session had, in the
+/// same order (#2008). It is no path ([`FlagPath`]), so nothing is looked up for it. Each JSON
+/// value of `--settings` is also kept apart, for the restore's test of the mode it sets. It can
+/// hold a token, so no line shows it.
+///
+/// A note names each dropped flag that has one, once.
 ///
 /// `Err` is the first reason why none of the flags can be passed, and no word after it is read: a
-/// flag that is not listed ([`unlisted`]), a value that is missing, starts with `-` or is refused
-/// ([`refused_value`]), or inline JSON of `--mcp-config` after one of its files, in the same use
-/// or a later one. So the value of a flag that is not listed is never read as a listed one.
-///
-/// Claude Code 2.1.334 merges the configs of `--mcp-config` in order, and for a server name that
-/// two of them have, the later one wins. So inline JSON after a file can replace a server of the
-/// file, and a restore with the file alone would run the file's. The board reads neither the JSON
-/// nor the file, so it fails the pane. JSON before every file is left out with its note, as a
-/// file after it wins in the live session too. This was read in Claude Code's code, not tested
-/// (#1988).
+/// flag that is not listed ([`unlisted`]), or a value that is missing, starts with `-` or is
+/// refused ([`refused_value`]). So the value of a flag that is not listed is never read as a
+/// listed one.
 fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
     let mut pass = PassAgain::default();
     let mut it = flags.iter().map(String::as_str).peekable();
@@ -758,11 +758,11 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
         };
         let mut kept = Vec::new();
         for (i, v) in values.into_iter().enumerate() {
-            if flag == "--mcp-config" && inline_json(v) {
-                if pass.paths.iter().any(|p| p.flag == flag) {
-                    return Err(format!("{flag}: inline JSON after a file"));
+            if matches!(flag, "--mcp-config" | "--settings") && inline_json(v) {
+                if flag == "--settings" {
+                    pass.settings_json.push(v);
                 }
-                pass.left_out.push(format!("{flag}: inline JSON"));
+                kept.push(v);
                 continue;
             }
             let later = i > 0;
@@ -773,9 +773,6 @@ fn pass_again(flags: &[String]) -> Result<PassAgain<'_>, String> {
                 pass.paths.push(FlagPath { flag, path: v, later });
             }
             kept.push(v);
-        }
-        if kept.is_empty() {
-            continue;
         }
         if inline.is_some() {
             pass.args.push(tok);
@@ -792,9 +789,8 @@ fn inline_json(v: &str) -> bool {
 }
 
 /// Why value `v` of `flag` keeps the pane's flags out of a save, or `None`. The reason names
-/// the path of a first value only. A `later` value and a tool flag's can be a prompt, and inline
-/// JSON can hold a secret, so it never holds those. Inline `--settings` JSON can hold limits, such
-/// as permission deny rules, so Claude Code is not started without it. Nobody has verified the
+/// the path of a first value only. A `later` value and a tool flag's can be a prompt, so it never
+/// holds those. JSON typed as a value never comes here ([`pass_again`]). Nobody has verified the
 /// folder Claude Code takes a relative path from.
 fn refused_value(flag: &str, kind: Values, v: &str, later: bool) -> Option<String> {
     let absolute = Path::new(v).is_absolute();
@@ -802,7 +798,6 @@ fn refused_value(flag: &str, kind: Values, v: &str, later: bool) -> Option<Strin
         Values::Tools => (!tool_value(flag, v)).then(|| format!("a value of {flag} is no tool name or rule")),
         Values::Paths if later => (!absolute).then(|| format!("a later value of {flag}: not an absolute path")),
         Values::Paths | Values::Models if v.is_empty() => Some(format!("{flag} has an empty value")),
-        Values::Paths if flag == "--settings" && inline_json(v) => Some(format!("{flag}: inline JSON")),
         Values::Paths => (!absolute).then(|| format!("{flag} {v}: not an absolute path")),
         Values::Models => None,
     }

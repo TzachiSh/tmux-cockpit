@@ -259,8 +259,8 @@ fn folder_reason(folder: &str) -> Option<String> {
 /// Claude Code is then not started without them. A save can be edited by hand, so its flags must
 /// be just what the save's own parser keeps: an edit then adds no other option, no bypass and no
 /// prompt that the parser refuses. The parser drops a word for each note, so that leaves none.
-/// Each path must be there, and a settings file may set no permission mode but `default` or
-/// `manual` ([`check_settings`]).
+/// Each path must be there, and the settings, of a file or JSON typed as the value, may set no
+/// permission mode but `default` or `manual` ([`settings_mode`]).
 fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
     let args = flags.as_ref().map_err(String::clone)?;
     let pass = super::pass_again(args)
@@ -273,8 +273,13 @@ fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
             return Err(format!("{at}: {none}"));
         }
         if p.flag == "--settings" {
-            check_settings(Path::new(p.path)).map_err(|why| format!("{at}: {why}"))?;
+            let read = read_settings(Path::new(p.path));
+            read.and_then(|text| settings_mode(&text)).map_err(|why| format!("{at}: {why}"))?;
         }
+    }
+    // the reason names the flag alone, as the JSON can hold a token (#2008)
+    for json in &pass.settings_json {
+        settings_mode(json).map_err(|why| format!("--settings: {why}"))?;
     }
     Ok(())
 }
@@ -283,28 +288,34 @@ fn check_flags(flags: &Result<Vec<String>, String>) -> Result<(), String> {
 /// (<https://code.claude.com/docs/en/cli-reference.md>, `--settings`).
 const SETTINGS_MAX: u64 = 2 << 20;
 
-/// Whether the `--settings` file at `path` sets no permission mode but `default` or `manual`, or
-/// why the pane fails. Claude Code can take the mode it starts in from
-/// `permissions.defaultMode` (<https://code.claude.com/docs/en/permission-modes.md>, "Which mode
-/// a session starts in"). A session that ended in Manual resumes in the `defaultMode` of a
-/// settings file that takes effect (<https://code.claude.com/docs/en/sessions.md>, "Permission
-/// mode on resume"). So a file that is passed again could turn the bypass on, or undo a Shift+Tab
-/// to Manual (#1691). The docs name `--settings` for the bypass, but not for a session that ended
-/// in Manual. JSON that is not an object sets no mode. A file that cannot be read or is no JSON
-/// could set any mode.
-fn check_settings(path: &Path) -> Result<(), String> {
-    let read = || -> Result<Value, String> {
+/// The text of the `--settings` file at `path`, or why the mode it sets cannot be told: it cannot
+/// be read, or is over [`SETTINGS_MAX`]. A link counts as the file it leads to.
+fn read_settings(path: &Path) -> Result<String, String> {
+    let read = || -> Result<String, String> {
         // `read_small` refuses a link, so it gets the file the link leads to
         let file = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
-        let body = crate::board::read_small(&file, SETTINGS_MAX)?;
-        serde_json::from_str(&body).map_err(|e| format!("not JSON: {e}"))
+        crate::board::read_small(&file, SETTINGS_MAX)
     };
-    let settings = read().map_err(|why| format!("cannot tell which mode it sets: {why}"))?;
+    read().map_err(|why| format!("cannot tell which mode it sets: {why}"))
+}
+
+/// Whether `settings`, the text of a `--settings` file or the JSON typed as its value, sets no
+/// permission mode but `default` or `manual`, or why the pane fails: one test for both (#2008).
+/// Claude Code can take the mode it starts in from `permissions.defaultMode`
+/// (<https://code.claude.com/docs/en/permission-modes.md>, "Which mode a session starts in"). A
+/// session that ended in Manual resumes in the `defaultMode` of a settings file that takes effect
+/// (<https://code.claude.com/docs/en/sessions.md>, "Permission mode on resume"). So settings that
+/// are passed again could turn the bypass on, or undo a Shift+Tab to Manual (#1691). The docs name
+/// `--settings` for the bypass, but not for a session that ended in Manual. JSON that is not an
+/// object sets no mode, and text that is no JSON could set any. The reason never holds the text or
+/// the mode, as JSON typed as the value can hold a token.
+fn settings_mode(settings: &str) -> Result<(), String> {
+    let settings: Value = serde_json::from_str(settings).map_err(|e| format!("cannot tell which mode it sets: not JSON: {e}"))?;
     let mode = settings.get("permissions").and_then(|p| p.get("defaultMode"));
     match mode.map(Value::as_str) {
         None | Some(Some("default" | "manual")) => Ok(()),
         Some(Some(super::BYPASS)) => Err("it turns on bypassPermissions".into()),
-        Some(Some(mode)) => Err(format!("it sets defaultMode to {}", quoted(mode))),
+        Some(Some(_)) => Err("its defaultMode is not default or manual".into()),
         Some(None) => Err("its defaultMode is no mode name".into()),
     }
 }
@@ -370,8 +381,8 @@ fn account(config: &str) -> String {
 }
 
 /// What a pane runs, for its line: `shell`, `claude <id8> (<account>)` then the flags it passes
-/// again, or the ssh argv. The id, each flag and each word of the argv is a [`flag_word`], and
-/// the account is as [`account`] shows it.
+/// again, or the ssh argv. The id, each flag and each word of the argv is a [`flag_word`], a flag
+/// first as [`json_hidden`] shows it, and the account is as [`account`] shows it.
 fn what(run: &Run) -> String {
     match run {
         Run::Shell => "shell".into(),
@@ -383,12 +394,23 @@ fn what(run: &Run) -> String {
             };
             for a in flags.iter().flatten() {
                 s.push(' ');
-                s.push_str(&flag_word(a));
+                s.push_str(&flag_word(&json_hidden(a)));
             }
             s
         }
         Run::Ssh(Some(argv)) if !argv.is_empty() => argv.iter().map(|a| flag_word(a)).collect::<Vec<_>>().join(" "),
         Run::Ssh(_) => "ssh".into(),
+    }
+}
+
+/// One of a Claude pane's saved flag words, for its line: JSON typed as a value, alone or as the
+/// value of a `--flag=value`, is `{...}`. The save keeps it as typed, and it can hold a token, so
+/// no line shows it (#2008). Any other word is as it is.
+fn json_hidden(word: &str) -> String {
+    match word.split_once('=') {
+        _ if super::inline_json(word) => "{...}".into(),
+        Some((flag, v)) if flag.starts_with("--") && super::inline_json(v) => format!("{flag}={{...}}"),
+        _ => word.into(),
     }
 }
 
