@@ -1696,9 +1696,9 @@ pub(crate) fn is_ssh(cmd: &str) -> bool {
 /// The most that is read of a cmdline. One this long is cut.
 const CMDLINE_MAX: u64 = 1 << 20;
 
-/// `/proc/<pid>/<name>`, at most `max` bytes of it; `None` where it cannot be read. The one read
-/// of a /proc file. Its files are the kernel's, so no symlink or FIFO can stand in for one. An
-/// environment may hold bytes that are not UTF-8, a folder's name in PWD (#1750).
+/// `/proc/<pid>/<name>`, at most `max` bytes of it; `None` where it cannot be read. Its files are
+/// the kernel's, so no symlink or FIFO can stand in for one. An environment may hold bytes that are
+/// not UTF-8, a folder's name in PWD (#1750).
 fn proc_bytes(pid: &str, name: &str, max: u64) -> Option<Vec<u8>> {
     let mut v = Vec::new();
     File::open(format!("/proc/{pid}/{name}")).ok()?.take(max).read_to_end(&mut v).ok()?;

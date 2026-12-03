@@ -783,9 +783,10 @@ variable with no Claude Code above it, "for example from a `screen` session or a
 first started by Claude Code's Bash tool", or from a tmux server started there, a case Claude Code
 itself ignores "As of v2.1.178" (the same page, `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE`). So a
 claude counts as nested only when another claude is above it too. With no claude above the hook, as
-for a hook run by hand, it saves as before. A process on the way that cannot be read saves nothing,
-and the hook exits 1 with the reason on stderr. The variable needs Claude Code 2.1.172 or later:
-before that, a nested claude's hooks still save its id.
+for a hook run by hand, it saves as before. A `claude -p` whose launching shell has exited, one
+started with `nohup` and `&` for instance, has no claude above it either, and saves too. A process
+on the way that cannot be read saves nothing, and the hook exits 1 with the reason on stderr. The
+variable needs Claude Code 2.1.172 or later: before that, a nested claude's hooks still save its id.
 
 The ids come from the payload's first 4 KB, read across lines up to the newline after
 `session_id`, `transcript_path` and `cwd`: `UserPromptSubmit` carries the whole prompt.
