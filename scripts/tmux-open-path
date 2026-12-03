@@ -174,7 +174,7 @@ md_view() {
         [ "$err" = /dev/null ] || rm -f -- "$err"
         case $rc in
             0) ;;
-            stale) note "cockpit: $TUI_STALE_MSG"; return 1 ;;
+            stale) stale_fix; note "cockpit: $REPLY"; return 1 ;;
             *) note "cockpit: the viewer exited $rc · opening the editor"; return 1 ;;
         esac
         # what the viewer printed is untrusted until it is `edit <digits>` or
@@ -388,7 +388,7 @@ browse_folder() {
             [ ! -s "$err" ] || cat "$err" >&2
             if tui_stale "$rc" "$err"; then
                 [ "$err" = /dev/null ] || rm -f -- "$err"
-                note "cockpit: $TUI_STALE_MSG"; return 1
+                stale_fix; note "cockpit: $REPLY"; return 1
             fi
             [ "$err" = /dev/null ] || rm -f -- "$err"
         fi
@@ -619,7 +619,7 @@ trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
 key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --prompt 'open' \
       --header 'open which path' 2>"$err"); rc=$?
 [ ! -s "$err" ] || cat "$err" >&2
-if tui_stale "$rc" "$err"; then note "cockpit: $TUI_STALE_MSG"; exit 1; fi
+if tui_stale "$rc" "$err"; then stale_fix; note "cockpit: $REPLY"; exit 1; fi
 case "$rc" in
     0|10) ;;
     1)    exit 0 ;;

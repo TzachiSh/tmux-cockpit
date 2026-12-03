@@ -185,5 +185,6 @@ can't see" in [The plan of a restore](tui.md#the-plan-of-a-restore) in tui.md).
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
 screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"
-and names `make tui` and `scripts/tui-fetch`; `prefix U` fixes it only with
-`@cockpit_tui_fetch on`. Exit 2 without that line keeps the plain "exited 2".
+and names `make tui` alone: `tm` refuses a board below `TUI_MIN` before any
+verb, and tui-fetch keeps one that meets it (#1987). Exit 2 without that line
+keeps the plain "exited 2".

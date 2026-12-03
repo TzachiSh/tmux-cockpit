@@ -136,7 +136,7 @@ export COCKPIT_BRANCH_PANE="$PANE_ID" COCKPIT_BRANCH_CLIENT="$CLIENT"
 if [ -n "$err" ]; then
     pick=$("$COCKPIT_TUI_BIN" branch -C "$PWD" 2>"$err"); rc=$?
     [ ! -s "$err" ] || cat "$err" >&2
-    ! tui_stale "$rc" "$err" || fail "cockpit: $TUI_STALE_MSG"
+    ! tui_stale "$rc" "$err" || { stale_fix; fail "cockpit: $REPLY"; }
 else
     pick=$("$COCKPIT_TUI_BIN" branch -C "$PWD"); rc=$?
 fi
@@ -145,6 +145,8 @@ case "$rc" in
     1) exit 0 ;;
     *) pause; exit 1 ;;
 esac
-[ -z "$pick" ] \
-    || fail "cockpit: unexpected answer from cockpit-tui: $pick"$'\n'"cockpit: $TUI_STALE_MSG"
+if [ -n "$pick" ]; then
+    stale_fix
+    fail "cockpit: unexpected answer from cockpit-tui: $pick"$'\n'"cockpit: $REPLY"
+fi
 redraw

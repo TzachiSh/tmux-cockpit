@@ -5,7 +5,8 @@ popup (#246). The keys, the preview and what the popup checks before it acts
 are in [tui.md](tui.md#cockpit-tui-branch-246).
 
 If `cockpit-tui` is older than the plugin (it exits 2 with `unknown screen`),
-the popup says so and names `make tui` and `scripts/tui-fetch` (#276).
+the popup says so and names `make tui` (#276). It names `scripts/tui-fetch`
+too for a binary below `TUI_MIN`, the only one tui-fetch replaces (#1987).
 
 ## Click the branch to switch branch
 
