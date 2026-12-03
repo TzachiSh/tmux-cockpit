@@ -251,6 +251,20 @@ while :; do
                     "$(label_ask "$target")" > "$note"
             fi
             ;;
+        # #1725: the board's `y`. `cockpit-tui accounts switch` restarts the pane's claude under
+        # the next open account of @cockpit_pool, in the same pane, which keeps its id. It checks
+        # the pane, its account and the pool itself, and the last line of its stderr is why it
+        # moved nothing. A line on stderr when it did, such as why it copied no trust, is logged.
+        switch)
+            lbl=$(label_ask "$target")
+            if why=$("$BIN" accounts switch "$target" 2>&1 >/dev/null); then
+                printf '✓ cockpit: %s restarts under the next open account\n' "$lbl" > "$note"
+                log "switched $target ($lbl) to the next open account${why:+: $why}"
+            else
+                why=${why##*$'\n'}
+                printf '✕ cockpit: not switched: %s\n' "${why#cockpit-tui: accounts: }" > "$note"
+            fi
+            ;;
         # Version skew: a verb from an older or a newer binary than this plugin.
         *)
             log "unknown verb [$verb $target]"

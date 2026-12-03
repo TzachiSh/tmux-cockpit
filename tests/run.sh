@@ -25837,6 +25837,67 @@ unset RSDASH
 "$TMUX_REAL" -L "$RS" kill-server >/dev/null 2>&1
 fi
 
+echo "== cockpit-board: switch %N runs accounts switch on the pane, its answer the note (#1725) =="
+# The wrapper half of the board's switch key, driven by a stub binary that writes the action
+# file, as the resume block does. The stub's accounts switch keeps its arguments. With SW_NO set
+# it refuses as the real one does, its reason on stderr's last line and exit 1, after a line the
+# arm must not show. The board comes back on the pane with the answer as its note: ✓ on a
+# restart, ✕ and the switch's reason on a refusal, which the board keeps until a key.
+if need_tmux "the board's switch verb"; then :; else
+SWB="cockpit-swb-$$"; SOCKS="$SOCKS $SWB"; SWD=$(mktmpd)
+mkdir -p "$SWD/state"
+cat > "$SWD/bin" <<SWBIN
+#!/bin/sh
+# label (#1407): a fixed lbl<N>, as the binary gives a pane tmux lists
+[ "\$1" != label ] || { printf 'lbl%s\n' "\${2#%}"; exit 0; }
+if [ "\$1 \${2:-}" = "accounts switch" ]; then
+    printf '%s\n' "\$*" > "$SWD/sargv"
+    [ -n "\${SW_NO:-}" ] || exit 0
+    echo 'cockpit-tui: accounts: claude runs on account 3 in %9, so no trust was copied' >&2
+    echo "cockpit-tui: accounts: \$3 is running a turn, which a restart would lose" >&2
+    exit 1
+fi
+printf '%s\n' "\$*" >> "$SWD/bargv"
+[ "\${5:-}" = "" ] || cat "\$5" >> "$SWD/bargv"
+[ ! -e "$SWD/once" ] || exit 0
+: > "$SWD/once"
+printf 'switch %s\n' "\$SW_PANE" > "\$COCKPIT_ACTION"
+SWBIN
+chmod +x "$SWD/bin"
+"$TMUX_REAL" -L "$SWB" -f /dev/null new-session -d -s t -x 120 -y 40 -c "$SWD" \
+    'exec sleep 3600' >/dev/null 2>&1
+SWP=$("$TMUX_REAL" -L "$SWB" list-panes -t t -F '#{pane_id}')
+sw_run() {                    # one trip with switch $SWP: the board's second argv, then its note
+    rm -f "$SWD/once" "$SWD/done" "$SWD/sargv"; : > "$SWD/bargv"
+    local cmd="env SW_PANE=$SWP ${SW_ENV:-} COCKPIT_TUI_BIN=$(tq "$SWD/bin")"
+    cmd+=" XDG_STATE_HOME=$(tq "$SWD/state") COCKPIT_LOG=$(tq "$SWD/tui.log")"
+    cmd+=" $(tq "$DIR/scripts/cockpit-board") -p $SWP; echo x > $(tq "$SWD/done")"
+    "$TMUX_REAL" -L "$SWB" new-window -d -c "$SWD" -t t: "$cmd"
+    until_file "$SWD/done" 'x'
+    sed -n '2,$p' "$SWD/bargv"
+}
+swok="✓ cockpit: lbl${SWP#%} restarts under the next open account"
+swo=$(sw_run)
+case $swo in
+    "board --select $SWP --note "*$'\n'"$swok")
+        ok "switch %N comes back to the board on the pane with a ✓ note (#1725)" ;;
+    *) bad "switch %N comes back to the board on the pane with a ✓ note (#1725)" \
+           "board --select $SWP --note <file>, then $swok" "$swo" ;;
+esac
+is "switch %N runs accounts switch on the pane the board named (#1725)" \
+    "accounts switch $SWP" "$(cat "$SWD/sargv" 2>/dev/null)"
+swno="✕ cockpit: not switched: $SWP is running a turn, which a restart would lose"
+swo=$(SW_ENV=SW_NO=1 sw_run)
+case $swo in
+    "board --select $SWP --note "*$'\n'"$swno")
+        ok "a refused switch comes back as a ✕ note with its reason alone (#1725)" ;;
+    *) bad "a refused switch comes back as a ✕ note with its reason alone (#1725)" \
+           "board --select $SWP --note <file>, then $swno" "$swo" ;;
+esac
+"$TMUX_REAL" -L "$SWB" kill-server >/dev/null 2>&1
+unset -f sw_run
+fi
+
 echo "== cockpit-board: an ended agent shows dimmed as ended, offers o, and o writes resume %N (#301) =="
 # The real binary on a server that knows its agents (@cockpit_agents_glob, as
 # cockpit.tmux sets it): one live claude, one ended pane with a session id,

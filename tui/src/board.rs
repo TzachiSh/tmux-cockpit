@@ -3532,12 +3532,30 @@ pub static EXTRAS: &[Extra] = &[
         offered: resumable,
         not_here: "resume is for an ended agent with a session id",
     },
+    Extra {
+        key: 'm',
+        label: "switch",
+        help: "restart its claude under the next open account of @cockpit_pool, a new session",
+        verb: "switch",
+        confirm: None,
+        // `accounts switch` reads the pane's state, account and pool again at the key
+        expect: None,
+        offered: switchable,
+        not_here: "switch is for a claude whose turn is over, done or error",
+    },
 ];
 
 /// #301: `o` is offered on an ended agent whose @cockpit_session is a session id. Not
 /// while the pane is bound to a job (#448): its session is then the job's, not the pane's.
 pub fn resumable(p: &Pane) -> bool {
     p.ended && p.job.is_empty() && is_session_id(&p.sess)
+}
+
+/// #1725: `y` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) whose turn
+/// is over ([`State::turn_over`](crate::data::State::turn_over)), the one rule `accounts switch`
+/// moves a pane by.
+pub fn switchable(p: &Pane) -> bool {
+    crate::data::agentid::is_claude(&p.cmd, true) && p.state.turn_over()
 }
 
 /// A Claude session id as the hooks publish it: a UUID, lowercase hex in

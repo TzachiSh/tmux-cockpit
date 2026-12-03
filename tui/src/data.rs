@@ -284,6 +284,12 @@ impl State {
             State::Unknown => "",
         }
     }
+
+    /// #1725: a turn that is over, `done`, or `error`, which a turn that hit a limit leaves.
+    /// `accounts switch` moves only such a claude, and the board offers its `y` only there.
+    pub fn turn_over(self) -> bool {
+        matches!(self, State::Done | State::Error)
+    }
 }
 
 impl std::str::FromStr for State {
