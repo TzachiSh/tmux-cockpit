@@ -608,7 +608,8 @@ runs only when it can matter:
 A box with no background job, or with `claude` panes whose titles do not change,
 pays the two reads and nothing else. A read nobody waits on that cannot run, with no
 `claude` or `jq` on the server's PATH, says nothing; one a marked pane waits on is
-said once in `@cockpit_poll_err`.
+said once in `@cockpit_poll_err`. `install.sh --check` warns with it on its `poller` row while
+it is set, and points here (#1738).
 
 Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at the next one.
 
