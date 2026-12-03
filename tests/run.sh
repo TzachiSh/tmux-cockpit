@@ -31870,6 +31870,31 @@ jq '.hooks.Stop += [{hooks: [{type: "command", command: 7}]}]' "$SLH/wired.json"
     > "$SLH/.claude/settings.json"
 is "--check: a hook whose command is no string leaves the six counted (#1740)" \
     "ok all 6 subagent hooks merged" "$(slrow subhooks)"
+# #2031: the hooks row skips that hook too, so both rows read one file one way. A settings.json
+# that jq cannot read, with no JSON or not this user's to open, is a failed read in each row that
+# reads it, as in the statusline row, never a count of 0, and the mod row waits as on jq's exit 3.
+# A missing one holds no hooks, as one with none does.
+is "--check: a hook whose command is no string leaves the hooks row's count (#2031)" \
+    "ok $(jq '[.hooks[][].hooks[]] | length' "$SLEX") cockpit hooks merged" "$(slrow hooks)"
+SLSET="$SLH/.claude/settings.json"
+slbad="cannot read $SLSET jq . $SLSET says why"
+printf 'no json\n' > "$SLSET"
+is "--check: a settings.json with no JSON is a fail hooks row that names it (#2031)" \
+    "fail $slbad" "$(slrow hooks)"
+is "--check: a settings.json with no JSON is a fail subhooks row that names it (#2031)" \
+    "fail $slbad" "$(slrow subhooks)"
+is "--check: a settings.json with no JSON is a skip mod row, its hooks count unreadable (#2031)" \
+    "skip hooks count unreadable" "$(slrow mod)"
+cp "$SLH/wired.json" "$SLSET"; chmod 000 "$SLSET"
+is "--check: an unreadable settings.json is a fail hooks row that names it (#2031)" \
+    "fail $slbad" "$(slrow hooks)"
+is "--check: an unreadable settings.json is a fail subhooks row that names it (#2031)" \
+    "fail $slbad" "$(slrow subhooks)"
+rm -f "$SLSET"
+is "--check: no settings.json is a warn hooks row of 0, no failed read (#2031)" \
+    "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+is "--check: no settings.json is a skip subhooks row, as one with no hooks (#2031)" \
+    "skip no cockpit hooks yet" "$(slrow subhooks)"
 # A checkout's own root counts, whatever its path holds: a copy at a path that names neither
 # tmux-cockpit nor agent-state, so only the root can make its review-gate cockpit's.
 # cd -P, as install.sh takes its root by cd -P: a TMPDIR through a link would else differ.
