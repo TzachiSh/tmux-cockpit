@@ -31042,7 +31042,26 @@ hr "$HRD/fake/threeold" "$HRD/pay" >/dev/null
 is "one below TUI_MIN that exits 3 keeps the stale fix, which names tui-fetch" \
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 3; $(
         . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
-unset hr_min
+# Exit 1 is the verb's own failure (tui/src/hook.rs, Exit::Failed), not a stale board. From one
+# that meets TUI_MIN the error names the first line of its stderr, control characters made
+# spaces, and its stdout stays dropped. One below TUI_MIN that exits 1 keeps the stale fix (#1986).
+for hr_f in "onemin:$hr_min" onelow:0.0.1; do
+    { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\n' "${hr_f#*:}"
+      printf '%s\n' 'echo leak' \
+          "printf 'cockpit-tui: hook: cannot read the environment of claude\\t4242\\nmore\\n' >&2" \
+          'exit 1'
+    } > "$HRD/fake/${hr_f%%:*}"
+    chmod +x "$HRD/fake/${hr_f%%:*}"
+done
+hr_why='cockpit-tui: hook: cannot read the environment of claude 4242'
+is "a board at TUI_MIN whose verb fails, exit 1: exit 0, no stdout, its stderr's first line shown" \
+    "0 0 1|display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1: $hr_why" \
+    "$(hr "$HRD/fake/onemin" "$HRD/pay")|$(cat "$HRD/tmux.log")"
+hr "$HRD/fake/onelow" "$HRD/pay" >/dev/null
+is "one below TUI_MIN whose verb exits 1 keeps the stale fix, which tui-fetch makes" \
+    "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1; $(
+        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
+unset hr_min hr_why
 # Any other exit keeps the stale fix: a board below TUI_MIN, as the 0.5.0 one is, tui-fetch
 # replaces (#1949).
 hr "$HRD/fake/old" "$HRD/pay" >/dev/null
