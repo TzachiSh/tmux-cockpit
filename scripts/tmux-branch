@@ -114,7 +114,7 @@ redraw() { [ -n "${TMUX:-}" ] && tmux refresh-client -S 2>/dev/null; return 0; }
 # cockpit-tui draws the picker and runs every action itself, goto included (#228): a refusal
 # is a note on its screen, and it prints nothing once an action ran. A line on stdout comes
 # from a binary older than the plugin, and nothing here acts on it (#1271).
-[ -x "$COCKPIT_TUI_BIN" ] || fail "cockpit: cockpit-tui is missing ($COCKPIT_TUI_BIN) · run scripts/tui-fetch"
+[ -x "$COCKPIT_TUI_BIN" ] || fail "cockpit: cockpit-tui is missing ($COCKPIT_TUI_BIN) · $TUI_FIX"
 
 # One stderr capture for the picker, removed on any exit, taken only when mktemp's answer
 # is a new, empty file of the user's (#1322). Without one the picker runs as before, a stale

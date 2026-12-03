@@ -1897,12 +1897,14 @@ cm_who='board out|board err|[msg][who]'
 is "cockpit-msg passes the board's stdout, stderr and exit code through" \
     "0|$cm_who 1|$cm_who 2|$cm_who" \
     "$(cm 99.0.0 0 who) $(cm 99.0.0 1 who) $(cm 99.0.0 2 who)"
-cm_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+# lib/tui.sh's lines written out, so a copy of the fix in cockpit-msg would not pass (#1739).
+cm_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
+cm_stale="cockpit-tui is older than the plugin: $cm_fix"
 is "cockpit-msg refuses a board below TUI_MIN with one line and runs no msg" \
     "1||cockpit-msg: $cm_stale|" \
     "$(cm 0.0.1 0 who)"
 is "cockpit-msg refuses a missing board with one line and runs no msg" \
-    "1||cockpit-msg: no cockpit-tui runs at $CM/none: ${cm_stale#*: }|" \
+    "1||cockpit-msg: no cockpit-tui runs at $CM/none: $cm_fix|" \
     "$(CM_BIN="$CM/none" cm 99.0.0 0 who)"
 # Under Claude Code's env scrub send and read take the tmux server's state folder by
 # lib/hook.sh's scrub_state, as the hooks do, and who keeps none (#1751). tbin's tmux answers as a
@@ -1928,7 +1930,7 @@ is "under the env scrub cockpit-msg's who asks tmux nothing and keeps the caller
 is "with the scrub off cockpit-msg's send and read keep the caller's own state folder" \
     "0|board out|board err|$cm_send|/own 0|board out|board err|$cm_read|/own" \
     "$(cms 0 "$CM/tbin" send --session s t u v) $(cms 0 "$CM/tbin" read --session s m)"
-unset -f cm cms; unset CM CMSELF cm_stale cm_who cm_send cm_read cm_ssno
+unset -f cm cms; unset CM CMSELF cm_stale cm_who cm_send cm_read cm_ssno cm_fix
 
 echo "== the shipped config against a real agent pane =="
 tp="$PANE"; [ "$HAVE_TMUX" = 1 ] || tp=""
@@ -5918,9 +5920,22 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
     out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" TM_SERVER=1 \
         COCKPIT_TUI_BIN="$TMR/norun" TM_LOG="$TMR/log" SHELL=/bin/sh \
         script -qec "$DIR/scripts/tm" /dev/null </dev/null 2>&1 | tr -d '\r')
-    is "a cockpit-tui that does not run: plain tm refuses the sessions picker, naming make tui" \
-       "cockpit: the sessions picker needs cockpit-tui · run make tui, or scripts/tui-fetch|" \
+    # The line names lib/tui.sh's one fix (#1739).
+    tm_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
+    is "a cockpit-tui that does not run: plain tm refuses the sessions picker, naming the fix" \
+       "cockpit: the sessions picker needs cockpit-tui · $tm_fix|" \
        "$out|$(cat "$TMR/log")"
+    # A copy without lib/tui.sh: tm says it could not load it, as for its other libs, before a
+    # line that reads TUI_FIX could run with it unset (#1739).
+    mkdir -p "$TMR/cp"; cp -R "$DIR/scripts" "$TMR/cp/"; rm "$TMR/cp/scripts/lib/tui.sh"
+    : > "$TMR/log"
+    out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" TM_SERVER=1 \
+        COCKPIT_TUI_BIN="$TMR/norun" TM_LOG="$TMR/log" SHELL=/bin/sh \
+        script -qec "$(tq "$TMR/cp/scripts/tm")" /dev/null </dev/null 2>&1 | tr -d '\r')
+    is "tm in a copy without lib/tui.sh says it could not load it, and reads no unset variable" \
+       "1|0" "$(grep -c 'cockpit: tm could not load lib/tui.sh' <<< "$out")|$(
+           grep -c 'unbound variable' <<< "$out")"
+    unset tm_fix
     # The real binary's offer, with no server running (#1691 task 6): every save is then from
     # before the start, and the newest, an exit save with fewer panes than the save before it,
     # as a closing session leaves, is passed over to that full save.
@@ -6850,13 +6865,20 @@ elif TMUX_TMPDIR="$DC/tmuxtmp" "$TMUX_REAL" -L "$SUITE_SOCK" -f /dev/null new-se
 else
     bad "a server for the resurrect row starts" "a server" "none"
 fi
-# Required since #199: missing or below TUI_MIN fails the doctor, not warns.
+# Required since #199: missing or below TUI_MIN fails the doctor, not warns. The fix column
+# is lib/tui.sh's one line (#1739).
+dc_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP"); dcrc=$?
 is "a missing cockpit-tui is a fail row"    "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+is "and its fix column is lib/tui.sh's line" "1" \
+   "$(printf '%s\n' "$dcout" | grep -E '\] cockpit-tui +not found ' | grep -cF -- " $dc_fix")"
 is "and it exits 2"                         "2" "$dcrc"
 dshim cockpit-tui "cockpit-tui 0.0.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "one below TUI_MIN is a fail row too"    "1" "$(dcrow "$dcout" "fail cockpit-tui")"
+is "and its fix column names TUI_MIN, then lib/tui.sh's line" "1" \
+   "$(printf '%s\n' "$dcout" | grep -E '\] cockpit-tui +.* needs [0-9][0-9.]*\+; ' |
+      grep -cF -- "+; $dc_fix")"
 # 0.4.0 has none of the basket, files, label, pane, view and workdir screens (#457).
 dshim cockpit-tui "cockpit-tui 0.4.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
@@ -6931,12 +6953,12 @@ dc_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 dcout=$(COCKPIT_TUI_BIN="$DC/oldtui" dc "$DCP")
 is "a cockpit-tui below TUI_MIN, with layout last: layout-save skips, and runs no verb" "1|1" \
    "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
-      grep -cE "\] layout-save +cockpit-tui older than $dc_min +install.sh updates it\$")"
+      grep -E '\] layout-save +' | grep -cF -- "cockpit-tui older than $dc_min $dc_fix")"
 # The reconcile row takes the same gate, tui_gate (#1946): it skips with the same words.
 is "and reconcile skips the same way for both, and runs no verb (#1946)" "1|1" \
    "$dcrec|$(printf '%s\n' "$dcout" |
-      grep -cE "\] reconcile +cockpit-tui older than $dc_min +install.sh updates it\$")"
-unset dc_min dcrec
+      grep -E '\] reconcile +' | grep -cF -- "cockpit-tui older than $dc_min $dc_fix")"
+unset dc_min dcrec dc_fix
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
@@ -27218,9 +27240,14 @@ case "$out" in *"no such directory"*) ok "a missing directory is refused" ;;
 esac
 out=$(env -u TMUX COCKPIT_TUI_BIN="$BRN/none" "$DIR/scripts/tmux-branch" "$BRR" </dev/null 2>&1)
 rc=$?
-case "$out" in *"cockpit-tui is missing"*) ok "a missing binary is named" ;;
-    *) bad "a missing binary is named" "cockpit-tui is missing" "$out" ;;
+# The line names lib/tui.sh's one fix (#1739).
+br_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
+case "$out" in
+    *"cockpit-tui is missing ("*") · $br_fix"*) ok "a missing binary is named, with the fix" ;;
+    *) bad "a missing binary is named, with the fix" "cockpit-tui is missing (...) · $br_fix" \
+            "$out" ;;
 esac
+unset br_fix
 is "and exits 1" "1" "$rc"
 # A relative directory is resolved once: the script cd's, then names the place it is in.
 printf '#!/bin/sh\necho "picker for $*" >&2\nexit 1\n' > "$BRN/cockpit-tui"

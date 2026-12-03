@@ -90,7 +90,7 @@ tui_gate() {                  # tui_gate <row>
     case $tui_rc in
         0) return 0 ;;
         1) row skip "$1" 'no cockpit-tui' ;;
-        *) row skip "$1" "cockpit-tui older than $TUI_MIN" 'install.sh updates it' ;;
+        *) row skip "$1" "cockpit-tui older than $TUI_MIN" "$TUI_FIX" ;;
     esac
     return 1
 }
@@ -151,8 +151,8 @@ if [ "$check" -eq 1 ]; then
         0) if hook_abi_ok; then row ok cockpit-tui "$v"
            else row fail cockpit-tui "$v" "$TUI_ABI_MSG"
            fi ;;
-        1) row fail cockpit-tui 'not found' 'install.sh fetches or builds it' ;;
-        *) row fail cockpit-tui "$v" "needs $TUI_MIN+; install.sh updates it" ;;
+        1) row fail cockpit-tui 'not found' "$TUI_FIX" ;;
+        *) row fail cockpit-tui "$v" "needs $TUI_MIN+; $TUI_FIX" ;;
     esac
 
     # A warning, not a failure: the status bar and the pickers work without jq.

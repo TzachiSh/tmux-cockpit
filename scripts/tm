@@ -52,7 +52,8 @@ US=$'\037'
 # lib/ sits beside the real script, not the install symlink. Loaded when tm first needs the
 # board. `tm -l` never needs it, and a new session's folder loads it through lib/workdir.sh.
 # The board is checked once, here (#1899): lib/tui.sh's tui_check, its code kept in TUI_RC. 0
-# runs and meets TUI_MIN, 1 missing or will not run, 2 older than TUI_MIN.
+# runs and meets TUI_MIN, 1 missing or will not run, 2 older than TUI_MIN. A lib/tui.sh that
+# does not load stops tm, as its other libs do, since need_tui's refusal reads TUI_FIX (#1739).
 TUI_RC=''
 load_tui() {
   [ -z "$TUI_RC" ] || return "$TUI_RC"
@@ -61,7 +62,8 @@ load_tui() {
       while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
           case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
   # shellcheck source=lib/tui.sh
-  . "$(cd -P "$(dirname "$d")" && pwd)/lib/tui.sh" 2>/dev/null && tui_check >/dev/null
+  . "$(cd -P "$(dirname "$d")" && pwd)/lib/tui.sh" || die "cockpit: tm could not load lib/tui.sh"
+  tui_check >/dev/null
   TUI_RC=$?
   return "$TUI_RC"
 }
@@ -108,7 +110,7 @@ stale_exit() { refuse "$TUI_STALE_MSG"; exit 1; }
 need_tui() {  # need_tui WHAT
   load_tui && return 0
   [ "$TUI_RC" != 2 ] || stale_exit
-  die "cockpit: $1 needs cockpit-tui · run make tui, or scripts/tui-fetch"
+  die "cockpit: $1 needs cockpit-tui · $TUI_FIX"
 }
 
 # The one action line a picker or a restore wrote to FILE, into the caller's verb and arg; no
