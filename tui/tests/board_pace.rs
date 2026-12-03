@@ -306,6 +306,7 @@ fn snap(fresh: bool, ok: bool, took: u64) -> Snapshot {
         ok,
         sessions,
         fresh,
+        unread: None,
     }
 }
 
