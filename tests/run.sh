@@ -8733,6 +8733,9 @@ lt_saved "a record time of 09 is a time in 1970: a tick saves"
 # Leading zeros do not count as digits: 22 digits that read as 5 are a time in 1970 (#1875).
 lt_tm set -g @cockpit_layout_last $'0000000000000000000005\tevent\tx'
 lt_saved "a record time of 5 behind leading zeros, 22 digits, is a time in 1970: a tick saves"
+# Zeros alone are 0: nothing is left once they are stripped.
+lt_tm set -g @cockpit_layout_last $'0\tevent\tx'
+lt_saved "a record time of 0 is a time in 1970: a tick saves"
 lt_tm set -g @cockpit_layout_interval 2
 lt_ago 100
 lt_none "@cockpit_layout_interval 2: a record 100 s old, no save"
