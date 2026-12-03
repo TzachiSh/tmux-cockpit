@@ -24396,6 +24396,28 @@ pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
 av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
 is "#1997: ...and leaves a hook's message written over it while its read fails" "yes|$AVCFGMSG" \
    "$AVR|$AVUC"
+# #2009: a poller takes back its own read error as it leaves, and only while the slot is its own: a
+# second poller refused at its claim leaves the read error it took on at its start. The first
+# sleeps 30 s between ticks by then, so no put-back of its own lands while the second runs.
+cp "$AVF/garbage.json" "$AVJ"; : > "$AVCL"
+av_tm set-option -gu @cockpit_poll_err \; set-option -g @cockpit_bg_poll 1
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
+    "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
+AVCP=$!; AVCPS=$(pid_start "$AVCP")
+av_wait '[ "$(av_tm show-option -gqv @cockpit_poll_err)" = "claude agents gave unreadable json" ]' \
+    && AVR=yes || AVR=no
+av_tm set-option -g @cockpit_bg_poll 30
+AVN=$(wc -l < "$AVCL")
+av_wait "[ \$(wc -l < \"\$AVCL\") -ge $((AVN + 1)) ]" && AVR="$AVR yes" || AVR="$AVR no"
+sleep 2
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVE3" AV_JSON="$AVJ" AV_CLAUDELOG="$AVCL" \
+    timeout 20 "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1
+is "#2009: a poller refused at its claim leaves the read error it took on" \
+   "yes yes|claude agents gave unreadable json" "$AVR|$(av_tm show-option -gqv @cockpit_poll_err)"
+pid_sig TERM "$AVCP" "$AVCPS" >/dev/null
+av_wait "av_gone $AVCP" || av_kill "$AVCP"; wait "$AVCP" 2>/dev/null
+is "#2009: a poller that leaves takes back its own read error" "" \
+   "$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_bg_poll \; \
     set-option -gu @cockpit_layout_interval
 unset -f av_said
