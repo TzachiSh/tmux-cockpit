@@ -4721,6 +4721,13 @@ on top.
     Claude Code reads such a path from a folder
     (<https://code.claude.com/docs/en/permissions.md>), and it may be another folder than the
     one the live session read it from.
+  - Inline JSON of `--mcp-config` that a save leaves out can have replaced a server that a
+    user, project, local or managed config defines. Unless a `managed-mcp.json` takes exclusive
+    control, Claude Code loads the user, project, local and managed servers first and the
+    `--mcp-config` ones last, and for a server name that two of them have, the later one wins.
+    So the live session may have run a server of the JSON, and a restore without the JSON runs
+    the configured server of that name. This was read in Claude Code 2.1.334, not tested
+    (#1994).
 - **One read.** The board's own `list-panes -a` format, which carries `pane_index` and
   `window_layout` as its fields 24 and 25 for it, and as 26 whether the folder holds a
   newline, a tab or `\037`. The board's field turns those into spaces, so such a folder is
