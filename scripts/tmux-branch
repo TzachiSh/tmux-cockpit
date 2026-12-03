@@ -79,19 +79,22 @@ DIR="${1:-}"
 # A popup's $PWD is the session's start dir, and a bare display-message picks
 # the most recently active client. -p pins the pane the popup came from.
 # The folder is the tree the board's row shows: an agent's declared @cockpit_dir,
-# else pane_current_path (#1345). Its folder or a reason: a pane that is gone, a dead one,
-# which tmux gives no folder, and a tmux that fails a read each stop here, where $PWD would be
-# the popup's start folder (#1810). Outside tmux the folder is $PWD, as the usage says.
+# else pane_current_path (#1345). Its folder or a reason: a pane that is gone, a dead one with
+# no folder of its own (no @cockpit_dir), and a tmux that fails a read each stop here, where
+# $PWD would be the popup's start folder (#1810). Outside tmux the folder is $PWD, as the usage
+# says. Without -p the read names only the folder's pane, in from: PANE_ID stays -p's, goto's
+# origin, since a bare display-message can name another client's pane.
 if [ -z "$DIR" ] && [ -n "${TMUX:-}" ]; then
-    if [ -z "$PANE_ID" ]; then
-        if ! PANE_ID=$(tmux display-message -p '#{pane_id}' 2>/dev/null) || [ -z "$PANE_ID" ]; then
+    from=$PANE_ID
+    if [ -z "$from" ]; then
+        if ! from=$(tmux display-message -p '#{pane_id}' 2>/dev/null) || [ -z "$from" ]; then
             fail "cockpit: tmux could not name the pane the popup came from"
         fi
     fi
-    DIR=$(pane_workdir "$PANE_ID"); rc=$?
-    if [ "$rc" != 0 ] || [ -z "$DIR" ]; then fail "cockpit: $(pane_no_dir "$rc" "$PANE_ID")"; fi
+    DIR=$(pane_workdir "$from"); rc=$?
+    if [ "$rc" != 0 ] || [ -z "$DIR" ]; then fail "cockpit: $(pane_no_dir "$rc" "$from")"; fi
     [ -n "$PANE_CMD" ] ||
-        PANE_CMD=$(tmux display-message -p -t "$PANE_ID" '#{pane_current_command}' 2>/dev/null)
+        PANE_CMD=$(tmux display-message -p -t "$from" '#{pane_current_command}' 2>/dev/null)
 fi
 DIR="${DIR:-$PWD}"
 

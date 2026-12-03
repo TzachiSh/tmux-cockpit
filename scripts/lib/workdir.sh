@@ -71,9 +71,10 @@ workdir_row() {               # <row>
     if workdir_agent "$glob" "$st" "$cmd"; then WD_AGENT=1; else WD_AGENT=0; fi
 }
 
-# Status 0 and the pane's folder, which is empty for a dead pane: tmux gives it none. 1 and
-# nothing for a pane that is gone or an id that is no pane, and 2 and nothing when tmux fails the
-# read (#1810). tmux's own words stay out: callers run under run-shell, where any output shows.
+# Status 0 and the pane's folder, which is empty when nothing names one: tmux gives a dead pane
+# no cwd, so one with no @cockpit_dir has none. 1 and nothing for a pane that is gone or an id
+# that is no pane, and 2 and nothing when tmux fails the read (#1810). tmux's own words stay
+# out: callers run under run-shell, where any output shows.
 pane_workdir() {              # <pane>
     local out dir=''
     is_pane "${1-}" || return 1

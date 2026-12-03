@@ -371,9 +371,9 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
     if [ -n "$pane" ]; then
       # shellcheck source=lib/workdir.sh
       . "$tm_d/lib/workdir.sh" || die "cockpit: tm could not load lib/workdir.sh"
-      # Its folder or no session: a pane that is gone, a dead one, which tmux gives no folder, and
-      # a tmux that fails the read each stop tm, where $PWD would start the session in the popup's
-      # start folder (#1810). With no pane at all, the folder is tm's own.
+      # Its folder or no session: a pane that is gone, a dead one with no folder of its own (no
+      # @cockpit_dir), and a tmux that fails the read each stop tm, where $PWD would start the
+      # session in the popup's start folder (#1810). With no pane at all, the folder is tm's own.
       dir=$(pane_workdir "$pane"); rc=$?
       if [ "$rc" != 0 ] || [ -z "$dir" ]; then
         die "cockpit: could not create session '$name': $(pane_no_dir "$rc" "$pane")"
