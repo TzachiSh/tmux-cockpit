@@ -99,10 +99,11 @@ tmux.conf. The row reads the running server, which keeps those options until it 
 With no server it is `skip`. `tm -r` warns of the same before it restores.
 
 The `poller` row shows why the agent view cannot poll, from `@cockpit_poll_err` (#1738). The
-poller and the hooks keep the reason there and say it once in a message. While it is set the
-row warns with it, and the fix names the docs that say what each one means ([Agent view and
-background jobs](states-and-hooks.md#agent-view-and-background-jobs)). With none it is `ok`,
-and with no server `skip`.
+poller and the hooks keep the reason there, and only the poller's failed reads are also said,
+once, in a message. While it is set the row warns with it, and the fix names the docs that say
+what each one means and what clears it ([Agent view and background
+jobs](states-and-hooks.md#agent-view-and-background-jobs)). With none it is `ok`, and with no
+server `skip`.
 
 The `reconcile` row is the line `cockpit-tui subs reconcile` prints for the hooks' subagent
 logs (#407, #1946): `ok` with the sessions it read, `warn` when a session's newest `Stop`
