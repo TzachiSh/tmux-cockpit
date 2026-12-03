@@ -15,7 +15,7 @@
 | `prefix + w` | the board: every agent pane as a live tile, blocked first, each previewing the pane itself; needs the `cockpit-tui` binary, `@cockpit_board_key` rebinds, `off` keeps stock; `@cockpit_board_window on` opens a window instead of the popup; after `r`, `f` or `i` the board comes back on the same pane with the outcome as a note, and so it does after a cancelled `L` (the layout saves); `@cockpit_board_return off` makes them one-way |
 | `prefix + R` | reload the tmux config — the file tmux actually loaded, XDG included — `@cockpit_reload_key` rebinds, `off` disables |
 | `prefix + M` | move this window to another session, or a new one, picked from a menu; the client follows it, and moving your last window out will not detach you (replaces stock `select-pane -M`) — `@cockpit_move_key` rebinds, `off` restores stock; also `prefix + a M` |
-| `prefix + y` | the accounts picker: a row per account with what is left of its 5-hour and weekly allowance, a closed one too; `1` to `9` or ↵ opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` logs a new `~/.claude-<N>` in; the menu's `Accounts…` row opens it too — `@cockpit_start_key` rebinds, `off` disables; see [Accounts](#accounts), and [tmux-yank and prefix + y](#tmux-yank-and-prefix--y) when you use tmux-yank |
+| `prefix + y` | the accounts picker: a row per account with its login's email and what is left of its 5-hour and weekly allowance, a closed one too; `1` to `9` or ↵ opens a new window beside this one, in this pane's folder, running `claude` with `CLAUDE_CONFIG_DIR` set to that account's folder; `a` logs a new `~/.claude-<N>` in; the menu's `Accounts…` row opens it too — `@cockpit_start_key` rebinds, `off` disables; see [Accounts](#accounts), and [tmux-yank and prefix + y](#tmux-yank-and-prefix--y) when you use tmux-yank |
 
 A `;` key is written `';'` or `'\;'` in tmux.conf; a bare `;` ends the `set`
 command there, and tmux refuses it.
@@ -116,8 +116,12 @@ allowance; with one there is none to tell apart.
 
 Log in once per folder, with `CLAUDE_CONFIG_DIR=~/.claude-2 claude` and so on, and start each
 pane's `claude` with its account's `CLAUDE_CONFIG_DIR`. `prefix + y` does that for you. It
-opens the accounts picker, a row per account: its name, then for the 5-hour and the weekly window
-a bar of what is left, the share left and the time to the window's reset. A window takes
+opens the accounts picker, a row per account: its name, the email of its login, then for the
+5-hour and the weekly window a bar of what is left, the share left and the time to the window's
+reset. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
+for `main` and `<folder>/.claude.json` for the others. The picker reads that value and nothing
+else of the file, and only draws it. A long email is cut in the middle, and on a narrow client it
+moves to the line above the rows, for the selected account. A window takes
 `@thm_done` above its warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at
 or under it, and `@thm_needs` while it is the full window that keeps its account closed. A reading
 5 minutes old or more is drawn dim, and an account no pane has read yet says `no reading`. On a

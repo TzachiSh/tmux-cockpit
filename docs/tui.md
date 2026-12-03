@@ -2857,6 +2857,20 @@ note.
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for the email on the accounts picker (for #61)
+
+- `data::accounts::email` reads `oauthAccount.emailAddress` of an account's global config,
+  `data::accounts::account_config`: `~/.claude.json` for `main` and `<dir>/.claude.json` for any
+  other, the path `data::accounts::global_config` builds. Only that key is parsed, and every other
+  value stays raw. The trust copy (`data::accounts::trust::copy_trust`) takes its two paths from
+  `global_config` too.
+- `fleet::accounts_pick::Account` has the email. A row has its column after the name, cut in the
+  middle to fit and 20 cells wide at least (`EMAIL_MIN`); with less room the header names the
+  selected account and its email, or `no email`, instead of the columns. An account with no email,
+  or one with nothing left once its control and bidi characters are dropped (`pick::clean`), has a
+  dash.
+- Goldens: `accounts-100` and `accounts-60` change.
+
 ### Contract changes for the accounts picker (for #61)
 
 - `cockpit-tui accounts pick` takes the place of `accounts menu %N <client>`, which is gone. It

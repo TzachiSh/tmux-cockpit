@@ -3,7 +3,7 @@
 //! which runs with CLAUDE_CONFIG_DIR unset, `~/.claude.json`, and for an account whose dir is set,
 //! `<dir>/.claude.json`. Only those `true` values move, under their exact keys. A project can hold
 //! MCP servers with their secrets and the file holds the account's identity, so main's other
-//! values are left raw, never parsed or copied (docs/design/accounts.md).
+//! values are left raw here, never parsed or copied (docs/design/accounts.md).
 use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -69,7 +69,7 @@ fn add_trust(target: &str, keys: &[String]) -> Result<(String, usize), String> {
 /// here, nothing is written. `Err` for a file that cannot be read, parsed or written.
 pub(crate) fn copy_trust(home: &Path, dir: &Path) -> Result<String, String> {
     use crate::store::shown;
-    let main = home.join(".claude.json");
+    let main = super::global_config(home, None);
     let keys = match std::fs::read_to_string(&main) {
         Ok(text) => trusted(&text).map_err(|e| format!("{}: {e}", shown(&main)))?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -80,7 +80,7 @@ pub(crate) fn copy_trust(home: &Path, dir: &Path) -> Result<String, String> {
     if keys.is_empty() {
         return Ok(format!("{} trusts no folder, so no trust was copied", shown(&main)));
     }
-    let target = dir.join(".claude.json");
+    let target = super::global_config(home, Some(dir));
     let mode = match std::fs::symlink_metadata(&target) {
         Ok(m) if m.is_file() => m.permissions(),
         Ok(_) => return Err(format!("{} is not a file, so no trust was copied", shown(&target))),

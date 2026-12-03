@@ -13,8 +13,8 @@ An account is a `CLAUDE_CONFIG_DIR`, the way Claude Code keeps several logins ap
 (https://code.claude.com/docs/en/authentication). The usage figures come from the
 `rate_limits` field Claude Code passes to the status line
 (https://code.claude.com/docs/en/statusline). The cockpit holds directory paths and account
-names only. It never reads, copies or logs a token, and never calls Anthropic's usage
-endpoint.
+names, and draws each login's email on the accounts picker, never logging it. It never reads,
+copies or logs a token, and never calls Anthropic's usage endpoint.
 
 Claude Code sends `rate_limits` only on some plans. The status line page, under "Fields that may
 be absent", says it "appears only for claude.ai Pro, Max, and Ultra subscribers, or behind a
@@ -41,9 +41,10 @@ The work account is never in the pool. The switch is a key by default
 
 The picker's Add account, `a`, logs a new folder in and gives it the folders `main` trusts, and each
 `accounts start` of another account gives it, the same way, the folders `main` trusts since
-(#1816). That copy is the one read of a global config the cockpit makes: in `~/.claude.json`,
-each `projects["<path>"].hasTrustDialogAccepted` that is `true`, under its exact key, and only
-that key written into the account's `.claude.json`. It goes one way only: main's file is never
+(#1816). The copy reads, in `~/.claude.json`, each `projects["<path>"].hasTrustDialogAccepted`
+that is `true`, under its exact key, and writes only that key into the account's
+`.claude.json`. That key and the email below are the only values of a global config the cockpit
+reads. It goes one way only: main's file is never
 written, as its sessions almost always run. Every other value of main's file stays raw and
 is never parsed or copied: a project can hold MCP servers with their secrets, and the file holds
 the account's identity. The write is skipped, with the reason, while the board sees a claude on
@@ -60,6 +61,12 @@ caller's environment removed, so the answer is the folder's own. A folder that i
 removed only when the Add account that made it says so, by the folder's device and inode as it made
 it. The cockpit still never opens a `.credentials.json`; to list the accounts it checks only that
 the file is there.
+
+The accounts picker (prefix y) names each account's login by its email, the one more value of a
+global config the cockpit reads (owner, 2026-12-02): `oauthAccount.emailAddress`, in
+`~/.claude.json` for `main` and in `<dir>/.claude.json` for any other account. Only that key is
+parsed, as the trust copy parses only its own, and every other value of the file stays raw. The
+email is drawn on screen, and nothing logs it.
 
 ## The five PRs
 
@@ -97,9 +104,11 @@ the file is there.
   status line already carries the same figures for free.
 - **Swapping the live login file and refreshing tokens,** claude-swap's main mode. It
   handles tokens. One directory per login needs none of that.
-- **Reading `<dir>/.claude.json` to catch a directory logged into another account.**
-  That file can hold MCP secrets, and the panel already treats it as secret-bearing
-  (`tui/src/panel/request.rs`). The setup docs say one login per directory instead. Two
+- **Comparing each `<dir>/.claude.json`'s login to catch a directory logged into another
+  account.** That file can hold MCP secrets, and the panel treats it as secret-bearing
+  (`tui/src/panel/request.rs`). The picker takes only its email from it, and the trust copy only
+  adds its key and keeps every other value as it is. The setup docs say one login per directory
+  instead. Two
   directories on one login can drift when the server rotates the refresh token (claude-swap
   `src/claude_swap/session.py`).
 - **A backoff when no reset time is known** (CLIProxyAPI

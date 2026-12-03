@@ -37,25 +37,43 @@ fn golden(name: &str, got: &str) {
 fn account(name: &str, reading: Option<String>) -> Account {
     Account {
         name: name.into(),
+        email: None,
         reading: Ok(reading),
+    }
+}
+
+fn with_email(a: Account, email: &str) -> Account {
+    Account {
+        email: Some(email.into()),
+        ..a
     }
 }
 
 /// Four accounts. `main` has 9% of its 5-hour window left, under its line, and 47% of its week.
 /// `2` has no 5-hour window and 88% of its week. `work`'s 5-hour window is full: it is closed
-/// for 41 minutes, and 19% of its week is left. `backup` has no reading.
+/// for 41 minutes, and 19% of its week is left; its email is the longest, 36 cells. `backup` has
+/// no reading.
 fn fixture() -> Vec<Account> {
     vec![
-        account(
-            "main",
-            Some(format!("{}_91_{}_53_{}", NOW - 60, NOW + 4320, NOW + 3 * 86400 + 5000)),
+        with_email(
+            account(
+                "main",
+                Some(format!("{}_91_{}_53_{}", NOW - 60, NOW + 4320, NOW + 3 * 86400 + 5000)),
+            ),
+            "alex@example.com",
         ),
-        account("2", Some(format!("{}_-_-_12_{}", NOW - 60, NOW + 4 * 86400 + 100))),
-        account(
-            "work",
-            Some(format!("{}_100_{}_81_{}", NOW - 60, NOW + 2400, NOW + 2 * 86400 + 600)),
+        with_email(
+            account("2", Some(format!("{}_-_-_12_{}", NOW - 60, NOW + 4 * 86400 + 100))),
+            "alex.side@example.net",
         ),
-        account("backup", None),
+        with_email(
+            account(
+                "work",
+                Some(format!("{}_100_{}_81_{}", NOW - 60, NOW + 2400, NOW + 2 * 86400 + 600)),
+            ),
+            "alexander.longname.work@corp.example",
+        ),
+        with_email(account("backup", None), "alex+backup@example.org"),
     ]
 }
 
@@ -118,17 +136,19 @@ fn f1_shows_the_keys() {
 
 #[test]
 fn the_layout_steps_down_as_the_row_narrows() {
-    assert_eq!(fit(86, 6), Fit { bar: 10, resets: true });
-    assert_eq!(fit(61, 6), Fit { bar: 10, resets: true });
-    assert_eq!(
-        fit(60, 6),
-        Fit { bar: 5, resets: true },
-        "the header's last resets takes a cell more"
-    );
-    assert_eq!(fit(56, 6), Fit { bar: 5, resets: true });
-    assert_eq!(fit(40, 6), Fit { bar: 0, resets: true });
-    assert_eq!(fit(30, 6), Fit { bar: 0, resets: false });
-    assert_eq!(fit(0, 6), Fit { bar: 0, resets: false }, "the floor");
+    let f = |email, bar, resets| Fit { email, bar, resets };
+    // the email's column, 20 cells at least, cut in the middle: 36 is the longest email
+    assert_eq!(fit(86, 6, 36), f(23, 10, true));
+    assert_eq!(fit(81, 6, 36), f(28, 5, true));
+    assert_eq!(fit(71, 6, 36), f(0, 10, true), "under 20 cells, the email goes to the header");
+    assert_eq!(fit(86, 6, 16), f(16, 10, true), "an email under 20 cells takes its own width");
+    assert_eq!(fit(86, 6, 0), f(0, 10, true), "no email, no column");
+    assert_eq!(fit(61, 6, 36), f(0, 10, true));
+    assert_eq!(fit(60, 6, 36), f(0, 5, true), "the header's last resets takes a cell more");
+    assert_eq!(fit(56, 6, 36), f(0, 5, true));
+    assert_eq!(fit(40, 6, 36), f(0, 0, true));
+    assert_eq!(fit(30, 6, 36), f(0, 0, false));
+    assert_eq!(fit(0, 6, 36), f(0, 0, false), "the floor");
 }
 
 /// pick.rs cuts a header wider than a row with an ellipsis, and the last `resets` runs a cell past
@@ -170,7 +190,10 @@ fn a_bar_is_the_share_left_in_whole_and_half_cells() {
 #[test]
 fn a_row_shows_what_is_left_of_each_window_and_when_it_resets() {
     let row = text(&view().line(0, false, 86, &Theme::fixed()));
-    assert_eq!(row, "  main    5h ╸─────────   9% 1h12m  7d ━━━━╸─────  47% 3d   ");
+    assert_eq!(
+        row,
+        "  main    alex@example.com         5h ╸─────────   9% 1h12m  7d ━━━━╸─────  47% 3d   "
+    );
 }
 
 /// On a client that takes no UTF-8 the bar is ASCII: `=` a whole cell, `-` a half and `.` the track.
@@ -178,7 +201,10 @@ fn a_row_shows_what_is_left_of_each_window_and_when_it_resets() {
 fn an_ascii_bar_is_whole_half_and_track_cells() {
     let v = View::new(fixture(), NOW, LINES, Glyphs::ascii());
     let row = text(&v.line(0, false, 86, &Theme::fixed()));
-    assert_eq!(row, "  main    5h -.........   9% 1h12m  7d ====-.....  47% 3d   ");
+    assert_eq!(
+        row,
+        "  main    alex@example.com         5h -.........   9% 1h12m  7d ====-.....  47% 3d   "
+    );
 }
 
 #[test]
@@ -219,7 +245,7 @@ fn an_account_in_its_grace_says_closed() {
 fn an_account_with_no_reading_says_so() {
     let (v, th) = (view(), Theme::fixed());
     let l = v.line(3, false, 86, &th);
-    assert_eq!(text(&l), "  backup  no reading");
+    assert_eq!(text(&l), "  backup  alex+backup@example.org  no reading");
     assert_eq!(style_of(&l, "no reading").fg, Some(th.meta));
 }
 
@@ -279,8 +305,59 @@ fn a_week_ahead_of_its_pace_says_so() {
 #[test]
 fn the_header_names_each_column_over_it() {
     let v = view();
-    assert_eq!(v.header(86), "         5h left            resets  7d left            resets");
-    assert_eq!(v.header(56), "         5h left       resets  7d left       resets");
+    assert_eq!(
+        v.header(86),
+        "         email                    5h left            resets  7d left            resets"
+    );
+    let v = view_of(fixture().into_iter().map(|a| Account { email: None, ..a }).collect());
+    assert_eq!(
+        v.header(56),
+        "         5h left       resets  7d left       resets",
+        "no email at all"
+    );
+}
+
+/// A long email is cut in the middle, so its row keeps the name and the rest in place.
+#[test]
+fn a_long_email_is_cut_in_the_middle() {
+    let row = text(&view().line(2, false, 86, &Theme::fixed()));
+    assert!(row.starts_with("  work    alexander.l…orp.example  5h "), "{row:?}");
+}
+
+/// With no room for the email's column, the line under the prompt names the selected account and
+/// its email, and follows the selection.
+#[test]
+fn a_narrow_header_has_the_selected_rows_email() {
+    let mut v = view();
+    assert_eq!(v.header(56), "main · alex@example.com");
+    v.key(k(KeyCode::Down), BIG);
+    assert_eq!(v.header(56), "2 · alex.side@example.net");
+    v.key(k(KeyCode::End), BIG);
+    assert_eq!(v.header(56), "backup · alex+backup@example.org");
+    assert_eq!(v.header(30), "backup · alex+backu…xample.org", "cut in the middle to the row");
+    let mut v = view_of(vec![with_email(account("main", None), "alex@example.com"), account("2", None)]);
+    v.key(k(KeyCode::Down), BIG);
+    assert_eq!(v.header(56), "2 · no email");
+}
+
+/// An account whose global config names no email has a dash in the column, and an email's
+/// control characters are dropped, as pick.rs drops them from any row.
+#[test]
+fn no_email_is_a_dash_and_an_email_draws_no_control_character() {
+    let v = view_of(vec![
+        with_email(account("main", None), "alex\u{1b}[31m@example.com"),
+        account("2", None),
+        with_email(account("3", None), "\u{1b}"),
+    ]);
+    let th = Theme::fixed();
+    assert_eq!(text(&v.line(0, false, 86, &th)), "  main  alex[31m@example.com  no reading");
+    assert_eq!(text(&v.line(1, false, 86, &th)), "  2     —                     no reading");
+    assert_eq!(
+        text(&v.line(2, false, 86, &th)),
+        "  3     —                     no reading",
+        "nothing left"
+    );
+    assert_eq!(style_of(&v.line(1, false, 86, &th), &format!("{:<20}", "—")).fg, Some(th.meta));
 }
 
 #[test]
