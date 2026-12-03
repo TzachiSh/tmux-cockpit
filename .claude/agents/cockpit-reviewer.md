@@ -25,6 +25,9 @@ say the name was missing.
   nothing else.
 - `grep`, `sed -n`, `head`, `tail`, `wc`, `cut`, `cat`, `ls`, `cd`, with
   pipes between them. No redirect into a file.
+- `python3 -I <linter> --body`, reading the report on stdin from a quoted
+  heredoc, with `<linter>` the prose linter's path the caller gives, as
+  "Posting" says.
 - `gh pr comment <N> --body-file -` once, as "Posting" says.
 
 Never run tmux, claude, cargo, make, the test suite or any repo script. A
@@ -148,7 +151,18 @@ reviewer's.
        gh pr view <N> --json comments --jq '.comments[].body' | grep -F 'cockpit-review pr=<N> sha=<H> by=<name> '
 
    If it prints a line, do not post again; give that comment's URL.
-3. Otherwise post, with a quoted heredoc so nothing in it expands:
+3. Otherwise lint the comment you are about to post, the same text as in
+   step 4, on stdin:
+
+       python3 -I <linter> --body <<'EOF'
+       <the comment>
+       EOF
+
+   Reword each line it names until it prints `prose ok`. Change only the
+   wording: the verdict, the sha, the findings and their evidence stay as
+   they are. With no linter path from the caller, write "prose lint: no
+   linter given" under "Could not check" and go on.
+4. Post that same text, with a quoted heredoc so nothing in it expands:
 
        gh pr comment <N> --body-file - <<'EOF'
        <name>, reviewer for #<N>
@@ -158,7 +172,7 @@ reviewer's.
        <!-- cockpit-review pr=<N> sha=<H> by=<name> -->
        EOF
 
-4. Find your comment by its marker and end your reply with its URL:
+5. Find your comment by its marker and end your reply with its URL:
 
        gh pr view <N> --json comments --jq '.comments[] | select(.body | contains("cockpit-review pr=<N> sha=<H> by=<name> ")) | .url'
 
