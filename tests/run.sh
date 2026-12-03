@@ -25678,6 +25678,47 @@ is "claude --resume <id> runs in the folder its session started in" \
 is "in a new pane beside it, the agent's pane kept" "2 $R" \
    "$(rs_panes "$R") $("$TMUX_REAL" -L "$RS" list-panes -t "$R" -F '#{pane_id}' | grep -x -- "$R")"
 
+# #1737: a resumed claude that fails keeps its pane, dead, with its words and one cockpit line at
+# the bottom, until a key closes it. One that exits 0 closes it, as /exit does. The stub that
+# fails first records its pane's remain-on-exit as it starts. The split narrows it to failed-key
+# in the same command sequence, so the read finds it narrowed already.
+mkdir -p "$RSD/stubf" "$RSD/stub0"
+cat > "$RSD/stubf/claude" <<RSF
+#!/bin/sh
+printf '[%s]' "\$($(tq "$TMUX_REAL") show-options -pqv -t "\$TMUX_PANE" remain-on-exit)" \
+    > $(tq "$RSD/keep")
+printf 'No conversation found with session ID: %s\n' "\$2"
+exit 1
+RSF
+printf '#!/bin/sh\nprintf x > %s\nexit 0\n' "$(tq "$RSD/ended0")" > "$RSD/stub0/claude"
+chmod +x "$RSD/stubf/claude" "$RSD/stub0/claude"
+rs_new() {                    # <pane>: the other pane of its window
+    "$TMUX_REAL" -L "$RS" list-panes -t "$1" -F '#{pane_id}' 2>/dev/null | grep -vx -- "$1"
+}
+rm -f "$RSD/keep"; R=$(rs_agent "$SID")
+RS_STUB="$RSD/stubf" rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/keep" '?*'
+RN=$(rs_new "$R")
+until_out 1 "$TMUX_REAL" -L "$RS" display -p -t "${RN:-%none}" '#{pane_dead}'
+rs_dead=$("$TMUX_REAL" -L "$RS" display -p -t "${RN:-%none}" '#{pane_dead}' 2>/dev/null)
+is "#1737: a resumed claude that exits 1 at once keeps its pane beside the agent's, dead" "2 1" \
+    "$(rs_panes "$R") $rs_dead"
+rs_cap=$("$TMUX_REAL" -L "$RS" capture-pane -p -J -t "${RN:-%none}" 2>/dev/null)
+rs_line="cockpit: the resume of ${SID:0:8} ended with status 1. A key closes this pane."
+case $rs_cap in
+    *"No conversation found with session ID: $SID"*"$rs_line"*)
+        ok "#1737: the kept pane shows claude's words, then the cockpit line" ;;
+    *) bad "#1737: the kept pane shows claude's words, then the cockpit line" \
+           "claude's line, then $rs_line" "$rs_cap" ;;
+esac
+is "#1737: the pane is failed-key before claude runs, narrowed in the split's command sequence" \
+    "[failed-key]" "$(cat "$RSD/keep" 2>/dev/null)"
+"$TMUX_REAL" -L "$RS" kill-pane -t "${RN:-%none}" 2>/dev/null
+rm -f "$RSD/ended0"; R=$(rs_agent "$SID")
+RS_STUB="$RSD/stub0" rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ended0" '?*'
+until_out 1 rs_panes "$R"
+is "#1737: a resumed claude that exits 0 closes its pane, as /exit does" "1" "$(rs_panes "$R")"
+unset RN rs_dead rs_cap rs_line
+
 # @cockpit_dir, a worktree the agent works in, does not move the resume
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_dir "$RSD/wt"
 rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
