@@ -251,7 +251,7 @@ while :; do
                     "$(label_ask "$target")" > "$note"
             fi
             ;;
-        # #1725: the board's `y`. `cockpit-tui accounts switch` restarts the pane's claude under
+        # #1725: the board's `m`. `cockpit-tui accounts switch` restarts the pane's claude under
         # the next open account of @cockpit_pool, in the same pane, which keeps its id. It checks
         # the pane, its account and the pool itself, and the last line of its stderr is why it
         # moved nothing. A line on stderr when it did, such as why it copied no trust, is logged.

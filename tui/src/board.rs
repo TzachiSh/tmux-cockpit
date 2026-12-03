@@ -3551,7 +3551,7 @@ pub fn resumable(p: &Pane) -> bool {
     p.ended && p.job.is_empty() && is_session_id(&p.sess)
 }
 
-/// #1725: `y` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) whose turn
+/// #1725: `m` is offered on a claude ([`is_claude`](crate::data::agentid::is_claude)) whose turn
 /// is over ([`State::turn_over`](crate::data::State::turn_over)), the one rule `accounts switch`
 /// moves a pane by.
 pub fn switchable(p: &Pane) -> bool {
