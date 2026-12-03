@@ -2916,8 +2916,9 @@ note.
 - `cockpit-tui accounts add %N` makes `~/.claude-<N>`, mode 0700, for the smallest `N` from 2 up
   that no entry holds (`data::accounts::next_folder`). It opens a window after `%N`'s window,
   named `add account <N>`, in `HOME`, running `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>'
-  '<claude>' auth login; exec <@cockpit_tui_cmd> accounts added '<dir>' '<dev>:<ino>'`, each word
-  quoted, the `<name>`s being those `accounts start` removes (#1958). The
+  '<claude>' auth login; exec <@cockpit_tui_cmd> accounts added '<dir>' '<dev>:<ino>'`. The
+  setting, the claude path, the dir and the mark are each one quoted word, and each `<name>` is
+  one of the fixed names `accounts start` removes (#1958), unquoted. The
   board's command is the one the plugin keeps in `@cockpit_tui_cmd`, and `<dev>:<ino>` is the
   folder's mark as it was made, its own entry's device and inode (`data::accounts::made_mark`).
   It exits 1 when `HOME` is not absolute, `%N` is not there, tmux gives no `@cockpit_tui_cmd` or

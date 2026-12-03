@@ -258,11 +258,12 @@ fn order(name: &str) -> (bool, usize, &str) {
 /// `env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>'`, or for `None`, Claude Code's default,
 /// `env -u <name>... -u CLAUDE_CONFIG_DIR '<claude>'`: set, Claude Code would look for its global
 /// config in that dir and not in home. Each `<name>` is one of [`LOGIN_ENV`], removed so that
-/// claude runs on the folder's own login (#1958). Each word is quoted, as tmux runs a lone command
-/// through the shell. A program that holds `=` is refused: `env` reads such a word before its
-/// command as a setting and would run no claude. So is one that starts with `-`, which `env -u`
-/// and a script's `#!` interpreter read as an option (#1761). The one rule for `accounts start`
-/// (#1724) and a layout restore (#1691).
+/// claude runs on the folder's own login (#1958). The setting `CLAUDE_CONFIG_DIR=<dir>` and the
+/// program are each one quoted word, as tmux runs a lone command through the shell. Each `<name>`
+/// is a fixed identifier and goes unquoted. A program that holds `=` is refused: `env` reads such
+/// a word before its command as a setting and would run no claude. So is one that starts with
+/// `-`, which `env -u` and a script's `#!` interpreter read as an option (#1761). The one rule for
+/// `accounts start` (#1724) and a layout restore (#1691).
 pub(crate) fn run_under(dir: Option<&str>, claude: &str) -> Result<String, String> {
     use crate::msg::sh_quote;
     if claude.contains('=') {

@@ -144,6 +144,7 @@ const GUARD: &str = r#"cd -- "$1" 2>/dev/null || { [ -z "$2" ] || tmux display-m
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::accounts::STRIPPED;
 
     const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
 
@@ -153,6 +154,7 @@ mod tests {
             command(ID, "claude", &[]).as_deref(),
             Some("claude --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
         );
+        let unset = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'");
         for bad in [
             "",
             "x",
@@ -160,7 +162,7 @@ mod tests {
             "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c; rm",
         ] {
             assert_eq!(command(bad, "claude", &[]), None, "{bad:?}");
-            assert_eq!(command(bad, "env -u CLAUDE_CONFIG_DIR 'claude'", &[]), None, "{bad:?}");
+            assert_eq!(command(bad, &unset, &[]), None, "{bad:?}");
         }
     }
 
@@ -168,10 +170,9 @@ mod tests {
     /// ([`crate::data::accounts::run_under`]).
     #[test]
     fn the_resume_command_runs_the_words_it_is_given() {
-        assert_eq!(
-            command(ID, "env -u CLAUDE_CONFIG_DIR 'claude'", &[]).as_deref(),
-            Some("env -u CLAUDE_CONFIG_DIR 'claude' --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'")
-        );
+        let unset = format!("env {STRIPPED} -u CLAUDE_CONFIG_DIR 'claude'");
+        let want = format!("{unset} --resume '0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c'");
+        assert_eq!(command(ID, &unset, &[]).as_deref(), Some(want.as_str()));
     }
 
     /// Each flag a restore passes again is one quoted word, after the run words and before

@@ -21788,8 +21788,9 @@ echo "== prefix y starts claude under an account, one of the config folders (#17
 # docs give for a folder that is not logged in, authMethod none, and exits 1, as no login ran
 # (#1815, #1862). The patterns hold no bar glyph: a client that takes no UTF-8 draws each as _.
 # The server's global environment gives each login variable that outranks a folder's login a fake
-# value, and the stub lists which of them, and AKOUT, it got: AKOUT alone, as the start removes the
-# rest (#1958).
+# value, and the stub lists which of them, AKOUT and AKVARS, the list of their names, it got. The
+# start removes the login variables and keeps the other two, so a stub that got no list fails the
+# row too (#1958).
 if need_tmux "prefix y accounts picker"; then :; else
 AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
@@ -21799,7 +21800,8 @@ mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akd/emp
 : > "$akh/.claude-2/.credentials.json"; : > "$akh/.claude-3/.credentials.json"
 printf '%s\n' '#!/bin/sh' \
     '[ "$*" != "auth status" ] || { echo "{\"authMethod\":\"none\"}"; exit 1; }' \
-    'env | sed -nE "s/^(AKOUT|$AKVARS)=.*/\1/p" | LC_ALL=C sort | paste -sd" " > "$AKOUT.env"' \
+    'env | sed -nE "s/^(AKOUT|AKVARS|$AKVARS)=.*/\1/p" |' \
+    '    LC_ALL=C sort | paste -sd" " > "$AKOUT.env"' \
     'printf "%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" > "$AKOUT"' > "$akd/zzclaude"
 chmod +x "$akd/zzclaude"
 # 3's 5h window is full and resets in an hour: closed.
@@ -21838,7 +21840,7 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
     is "a row's digit runs claude with its account's dir, in the pane's folder (#1724)" \
         "$akh/.claude-2|$akd/a b'c" "$(cat "$akd/out" 2>/dev/null)"
     is "the claude a row starts gets no login variable from tmux's environment (#1958)" \
-        "AKOUT" "$(cat "$akd/out.env" 2>&1)"
+        "AKOUT AKVARS" "$(cat "$akd/out.env" 2>&1)"
     # Add account (#1815): `a` makes the next folder, .claude-4, and a window after the pane's, in
     # home, whose claude logs in under it. The stub claude logs no one in, and its `auth status`
     # says so, so `accounts added` removes the folder, whose mark the window hands it, says so and
