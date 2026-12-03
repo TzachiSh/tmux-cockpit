@@ -195,6 +195,12 @@ poll_err_back() {             # <message> [<guard>]
     [ -z "${2:-}" ] || REPLY="#{?$2,$REPLY,0}"
     tmux if-shell -F "$REPLY" "$POLL_ERR_UNSET" 2>/dev/null
 }
+# The empty slot: a format that reads 1 while @cockpit_poll_err holds nothing, so a write under it
+# replaces no other writer's message. The scrub writes under it, and so does agent-poll's put-back
+# of a read error (#1997). poll_err_write sets REPLY to that write, the tmux command that sets
+# <message>, one of ours with no ' in it.
+POLL_ERR_EMPTY='#{?#{@cockpit_poll_err},0,1}'
+poll_err_write() { REPLY="set-option -g @cockpit_poll_err '$1'"; }    # <message>
 
 # What this hook does to @cockpit_poll_err for the scrub: SCRUB_IF, a format that reads 1 when
 # the write is due, and SCRUB_DO, the write, for if-shell -F. The scrub on and no dir seen: the
@@ -205,8 +211,8 @@ poll_err_back() {             # <message> [<guard>]
 scrub_note() {
     if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && scrub_on; then
         SCRUB_UNSEEN=1
-        SCRUB_IF='#{?#{@cockpit_poll_err},0,1}'
-        SCRUB_DO="set-option -g @cockpit_poll_err '$SCRUB_MSG'"
+        SCRUB_IF=$POLL_ERR_EMPTY
+        poll_err_write "$SCRUB_MSG"; SCRUB_DO=$REPLY
     else
         SCRUB_UNSEEN=""
         poll_err_is "$SCRUB_MSG"; SCRUB_IF=$REPLY

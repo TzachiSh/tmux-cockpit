@@ -274,7 +274,12 @@ fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathB
 /// the popup scripts/tm opens on prefix y runs it. Its exit and its action line are
 /// the picker's. Exit 2, the reason on stderr, when there is no account, no state folder, or an
 /// `accounts/` folder the store refuses (#1941). That refusal would refuse each row's reading, and
-/// a row has no room for it: it is said once and whole, as the board's footer says it.
+/// a row has no room for it: it is said once and whole, as the board's footer says it. #1846: as
+/// it opens, each folder's claude is asked whether it is logged in, all at once, each under the
+/// dir its claude runs under ([`account_run`]) and for up to
+/// [`PICK_WAIT`](crate::data::accounts::PICK_WAIT), and the picker fills each row in as its
+/// answer comes. A check still running when the picker exits dies with it
+/// ([`bounded`](crate::panel::capture::bounded)'s parent-death signal).
 fn picker() -> i32 {
     use crate::data::accounts;
     let found = accounts::read().and_then(|f| kept_root(&f.accounts).map(|root| (root, f.accounts)));
@@ -289,6 +294,22 @@ fn picker() -> i32 {
         eprintln!("cockpit-tui: accounts: {why}");
         return 2;
     }
+    let claude = crate::panel::request::claude_path();
+    let dirs: Vec<Result<Option<std::path::PathBuf>, String>> = listed
+        .iter()
+        .map(|(name, _)| account_run(&listed, name).map(|(_, set)| set.map(std::path::PathBuf::from)))
+        .collect();
+    let ask = move || {
+        let (tx, answers) = std::sync::mpsc::channel();
+        for (i, set) in dirs.into_iter().enumerate() {
+            let (tx, claude) = (tx.clone(), claude.clone());
+            std::thread::spawn(move || {
+                let status = |set: Option<std::path::PathBuf>| accounts::auth_status(set.as_deref(), &claude);
+                let _ = tx.send((i, set.and_then(|set| accounts::auth_said(status(set), accounts::PICK_WAIT))));
+            });
+        }
+        answers
+    };
     let home = accounts::home().ok();
     let rows = listed
         .into_iter()
@@ -298,10 +319,15 @@ fn picker() -> i32 {
                 .as_deref()
                 .map(|h| accounts::account_config(std::path::Path::new(h), &name, &dir));
             let email = config.as_deref().and_then(accounts::email);
-            accounts_pick::Account { name, email, reading }
+            accounts_pick::Account {
+                name,
+                email,
+                reading,
+                login: None,
+            }
         })
         .collect();
-    accounts_pick::run(rows)
+    accounts_pick::run(rows, || crate::pick::open_screen("accounts"), ask)
 }
 
 /// #1724: a window for account `name`, as [`start_args`] builds it, after `pane`'s window and in
@@ -522,7 +548,7 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
         return true;
     };
     let d = std::path::Path::new(dir);
-    let status = accounts::auth_status(d, &crate::panel::request::claude_path());
+    let status = accounts::auth_status(Some(d), &crate::panel::request::claude_path());
     match accounts::auth_said(status, accounts::STATUS_WAIT) {
         Ok(true) => {}
         Ok(false) if mark.is_some_and(|m| accounts::made_mark(d).is_ok_and(|now| now == m)) => {

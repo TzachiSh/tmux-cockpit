@@ -195,7 +195,7 @@ In the tiles (`v`):
 | `i` | info for the selected pane; any key comes back to the board |
 | `a` | answer a `▲` agent, ask any other; the footer says which. Phase 1 jumps on a `▲` and notes it on the rest; phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`); the window's other panes stay. On an ended agent it closes the pane left behind |
-| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`, #1746). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
+| `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`, #1746). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it (#1737). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
 | `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running (#1984): restart it in the same pane under the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`. A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
@@ -2810,9 +2810,10 @@ note.
 - `cockpit-tui hook --abi` prints the hook ABI, one number, and exits 0. `HOOK_ABI` in
   `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two.
 - `cockpit-tui hook --abi <N> <verb>` is the call the thin entry in `scripts/` makes for each
-  verb that moved here (epic #1618). Its exits are 0, 1 or 3, never 2: Claude Code reads a
+  verb that moved here (epic #1618). Its exits are 0, 1, 3 or 4, never 2: Claude Code reads a
   hook's exit 2 as a block (https://code.claude.com/docs/en/hooks). Nothing goes to stdout but
-  `--abi`'s number. Another N, or a verb the binary does not have, exits 3.
+  `--abi`'s number. Another N, or a verb the binary does not have, exits 3, and a nested
+  claude's hook exits 4 (#1992).
 - The config load asks `hook --abi` of a binary that meets `TUI_MIN`, and shows
   `TUI_ABI_MSG` when the answer is not `HOOK_ABI`: a binary with no `hook`, or one on another
   ABI. It names `make tui` alone (#1949). Unpinned, tui-fetch keeps a binary that meets
@@ -2838,7 +2839,9 @@ note.
   `Row` and `Set`, for the board and for `cockpit-tui subs reconcile`, the doctor's `reconcile`
   row (#1946).
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
-  stdout, reads its stderr and returns 0. Any exit but 0 is shown once on the hook's client.
+  stdout and reads its stderr. It returns 0 when the binary exits 0, 4 when it exits 4, a nested
+  claude's hook, and 1 on any other exit, and its callers exit 0 (#1992). Any exit but 0 or 4 is
+  shown once on the hook's client.
   From a binary that meets `TUI_MIN`, exit 1 is the verb's own failure, shown with the first
   line of its stderr (#1986), and exit 3 gets `TUI_ABI_MSG`. The rest get `TUI_STALE_MSG`,
   exit 1 or 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
@@ -2869,6 +2872,25 @@ note.
   plus 60 s (`data::accounts::GRACE`), is still ahead. The shim rounds a share up, so a window
   99.01% used reads 100%.
 - `--json` and `--rows` are unchanged.
+
+### Contract changes for the login on the accounts picker (#1846)
+
+- `cockpit-tui accounts pick` asks each listed folder's claude whether it is logged in as it
+  opens, all at once: `data::accounts::auth_status`, `claude auth status` (`COCKPIT_CLAUDE` when
+  set) with `CLAUDE_CONFIG_DIR` set to the folder, or removed for the account whose dir is
+  `~/.claude` (`fleet::account_run`), and with the variables that log claude in from the
+  environment removed. Each runs for up to 10 s (`data::accounts::PICK_WAIT`) and is read by
+  `data::accounts::auth_said`, the rule `accounts added` uses. A check still running when the
+  picker exits dies with it.
+- `fleet::accounts_pick::Account` has the login, `None` until its answer comes. The popup draws
+  at once and again as each answer comes. A row's name is drawn faint until then. A folder that is
+  not logged in says `not logged in` in place of its windows, in `@thm_needs`, and one whose claude
+  gives no answer, exits otherwise or cannot run says `login unknown`. The picker keeps no reason:
+  `claude auth status` under that folder gives it. Every row still starts claude, which asks for the
+  login itself.
+- `data::accounts::auth_status` takes the dir as an `Option`: `None` removes
+  `CLAUDE_CONFIG_DIR`.
+- A board refresh, `cockpit-tui accounts` and `accounts switch` ask nothing.
 
 ### Contract changes for the email on the accounts picker (for #61)
 
@@ -2932,6 +2954,23 @@ note.
 - `TMUX_PANE` is taken only when it is a pane id: `-t` also takes a session name.
 - The verbs call tmux as every board call does: `COCKPIT_READONLY` in a hook's environment stops
   their writes, and `COCKPIT_TMUX` names the tmux they run.
+- `--json` and `--rows` are unchanged.
+
+### Contract changes for a nested claude's hooks (#1992, epic #1618)
+
+- The hook ABI is 5, from 4. Every verb but `acct-note` first asks how the claude above the hook was
+  started (`data::launch`, #1750): a nested claude's hook, one whose claude has
+  `CLAUDE_CODE_CHILD_SESSION=1` in its own environment and another claude above it, does nothing and
+  exits 4. A walk that cannot read a process on its way exits 1, the reason on stderr. `acct-note`
+  is agent-context's, the status line's, and asks nothing.
+- `cockpit-tui hook --abi 5 launch` is that question alone. It reads no stdin, prints nothing and
+  exits 0, 1 or 4. `scripts/agent-state` runs it through `hook_run` before it writes on its own
+  pane, and writes nothing unless it exits 0. The poller's writes and a call for another pane ask
+  nothing. `scripts/review-gate` runs it at its top. On 4 its Stop runs nothing. On a fault the
+  concession and the `/goal` rewake cap still run, and the drain and the ◆, title and session id
+  wait for a Stop whose launch answers.
+- `hook_run` returns 0 when the binary exits 0, 4 when it exits 4, shown nowhere, and 1 on any
+  other exit, shown once. Each caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for trust at each start (#1816, for #61)
@@ -3751,7 +3790,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1 or 3, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), and the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state and review-gate run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
@@ -4582,10 +4621,13 @@ on top.
   by the panel's window kind (`panel::capture::window_kind`):
   - Claude Code by the shared rule (#1359), with its `@cockpit_session` when that is a
     session id, else `null`, and its account as `config`: the config dir the hooks saw in
-    `@cockpit_cfg`, `""` for Claude Code's default dir, and `null` when the hooks recorded
-    none: they never marked the pane (`@panestate` unset) or marked it `@cockpit_cfg_unseen`,
-    as they do for a dir with a control character (docs/states-and-hooks.md). An unknown
-    account is never saved as the default. Its `run` is
+    `@cockpit_cfg`, `""` for Claude Code's default dir. The save keeps the dir the pane's
+    hooks recorded for its session when the pane holds a session id and they did not mark the
+    dir `@cockpit_cfg_unseen`, as they do for a dir with a control character
+    (docs/states-and-hooks.md). Otherwise `config` is `null` (`data::session_cfg`, #2003).
+    `@panestate` is not the test: `agent-state` unsets it for `off` (SessionStart,
+    SessionEnd, idle_prompt), `interrupted` and `input-ended`, while the dir stays the
+    session's. An unknown account is never saved as the default. Its `run` is
     `{"claude": {"session", "config", "dir", "args", "args_fault", "left_out"}}`. `dir` is
     `@cockpit_resume_dir`, the folder the session started in, which `agent-state session`
     writes with a new id, and `null` when the pane has none: a restore resumes the session
@@ -4972,8 +5014,9 @@ lines in the past tense: `restored`, `failed`, `added at`, `failed: no pane rest
   then execs the program, so the pane's process is the program. When the `cd` fails, the
   program does not start and the pane closes. The restore gives no message, as its report says
   why. A shell, and a pane standing in for a conversation that runs already: nothing, so the
-  default shell. When the program exits, the pane closes, as a pane from the board's `o` does;
-  `restored` means the pane was made with its program started. tmux gives a new session's panes
+  default shell. When the program exits, the pane closes. The board's `o` keeps a pane whose
+  program fails, until a key closes it (#1737). `restored` means the pane was made with its
+  program started. tmux gives a new session's panes
   the environment of the client that makes it, so `claude` and `ssh` are looked up on the PATH
   of whatever runs the restore, the user's shell for `tm`.
 - **A failed step fails its own pane**, with tmux's words (`tmux: create window failed: index 2
@@ -5099,9 +5142,10 @@ and the `o` key agree on which sessions run (#1719).
   '<folder>' '<message>' env -u <name>... 'CLAUDE_CONFIG_DIR=<dir>' '<claude>' --resume '<id>'`,
   each value quoted by `msg::sh_quote`.
   `/bin/sh` enters the folder first. When it
-  can't, claude does not start, the pane closes, and each attached client shows `cockpit: not
-  resumed: <folder> is gone or can't be entered` until a key is pressed. That needs `tmux` on
-  the pane's PATH. The message doubles each `#` for tmux's draw and drops control characters.
+  can't, claude does not start, and each attached client shows `cockpit: not resumed: <folder>
+  is gone or can't be entered` until a key is pressed. That needs `tmux` on the pane's PATH.
+  The line then exits 1, and the board's `o` keeps its pane until a key closes it (#1737).
+  The message doubles each `#` for tmux's draw and drops control characters.
   `<folder>` must be absolute: `cd` finds a relative one from where tmux started the shell, and
   dash enters `.` for an empty one. It runs `exec` twice, so a default shell that forks (dash)
   does not stay the pane's process (#895). This line passes no flags; a layout restore's line
@@ -5135,9 +5179,19 @@ gone`. One whose folder can't be entered (`folder_fault` in `scripts/lib/fmt.sh`
 The split runs the line that `command` prints for that folder, so the new pane enters the
 folder itself before claude starts (#1796). That covers what the check can't see: a folder
 that goes away after it, and a tmux 3.8 server whose own folder was deleted, which starts the
-pane there whatever `-c` says. Then claude does not start, the pane closes, and the line's
-message shows: `cockpit: not resumed: <folder> is gone or can't be entered`. `o` writes no
-note of its own for it.
+pane there whatever `-c` says. Then claude does not start, and the line's message shows:
+`cockpit: not resumed: <folder> is gone or can't be entered`. `o` writes no note of its own
+for it.
+
+The split keeps a pane whose program fails (#1737): claude's exit, or the line's own when it
+can't enter the folder. `-m` draws `cockpit: the resume of <first 8 of the id> ended with
+status <N>. A key closes this pane.` at the pane's bottom, under its words, with `signal <N>`
+for a signal, and sets its `remain-on-exit` to `key`. A `set-option -p remain-on-exit
+failed-key` in the same command sequence narrows that, so status 0, a normal `/exit`, closes
+the pane. The plugin's `after-split-window` hook (`cockpit.tmux`) runs `run-shell -C` between
+the two, without `-b`, so the queue waits there for a turn of the server loop. A pane that
+ends in that turn keeps `key` whatever its status, and closes on a key: tmux 3.8 has no hook
+that acts on a dead pane when `remain-on-exit` changes.
 
 `scripts/cockpit-board`'s `resume)` asks `running` at the key, so a stale board cannot skip
 it. When that refuses, the note is `✕ cockpit: not resumed: cannot tell whether <first 8 of

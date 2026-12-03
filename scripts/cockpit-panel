@@ -17,10 +17,11 @@ me=${BASH_SOURCE[0]}; case $me in (*/*) ;; (*) me=./$me ;; esac
 DIR="$(cd -P "$(dirname "$me")/.." && pwd)" || exit 1
 # shellcheck source=lib/xdg.sh
 . "$DIR/scripts/lib/xdg.sh" || exit 1
-# The state folder (#1588): the log's default and the hidden panels' folder. With none the panel
-# refuses below, once it can say so.
-STATE='' LOG=${COCKPIT_LOG:-}
-state_home && STATE=$REPLY && LOG=${LOG:-$STATE/tmux-cockpit/tui.log}
+# The state folder (#1588), the hidden panels' folder, and the log, by lib/xdg.sh's tui_log
+# (#2004). With no state folder the panel refuses below, once it can say so.
+STATE='' LOG=''
+! state_home || STATE=$REPLY
+! tui_log || LOG=$REPLY
 # shellcheck source=lib/pane.sh
 . "$DIR/scripts/lib/pane.sh" || exit 1
 # shellcheck source=lib/tui.sh

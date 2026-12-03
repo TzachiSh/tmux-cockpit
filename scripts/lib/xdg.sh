@@ -12,3 +12,15 @@ state_home() {                # -> REPLY
         *) case ${HOME:-} in /*) REPLY=$HOME/.local/state ;; *) return 1 ;; esac ;;
     esac
 }
+
+# cockpit-tui's log in REPLY (#1588, #2004): COCKPIT_LOG when it is set, else tui.log in the
+# state folder. With neither, 1 and REPLY empty, and each caller says NO_STATE_HOME. The one rule
+# for cockpit-board and cockpit-panel.
+tui_log() {                   # -> REPLY
+    if [ -n "${COCKPIT_LOG:-}" ]; then
+        REPLY=$COCKPIT_LOG
+        return 0
+    fi
+    state_home || return 1
+    REPLY=$REPLY/tmux-cockpit/tui.log
+}

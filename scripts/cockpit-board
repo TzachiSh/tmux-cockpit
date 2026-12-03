@@ -47,10 +47,9 @@ done
 . "$DIR/scripts/lib/label.sh" || exit 1
 # shellcheck source=lib/xdg.sh
 . "$DIR/scripts/lib/xdg.sh" || exit 1
-# COCKPIT_LOG, else tui.log in the state folder (#1588). With neither the board refuses below,
-# once it can say so.
-LOG=${COCKPIT_LOG:-}
-[ -n "$LOG" ] || ! state_home || LOG=$REPLY/tmux-cockpit/tui.log
+# The log, by lib/xdg.sh's tui_log (#2004). With none the board refuses below, once it can say so.
+LOG=''
+! tui_log || LOG=$REPLY
 BIN=$COCKPIT_TUI_BIN
 # In a popup a bare display-message picks the most recently active client.
 say() { if is_pane "$PANE"; then dmsg -t "$PANE" "$1"; else dmsg "$1"; fi; }
@@ -243,12 +242,25 @@ while :; do
                 # The line enters the start folder before claude starts (#1796). It covers what
                 # folder_fault can't see: a folder that goes away after the check, and a tmux 3.8
                 # server whose own folder was deleted, which starts the pane there whatever -c
-                # says. When the line can't enter it, claude does not start, the pane closes,
-                # and the line's own message says why, so no note is written for it.
+                # says. When the line can't enter it, claude does not start, and the line's own
+                # message says why, so no note is written for it.
                 # -c expands formats, so the directory goes through fesc; the command does
                 # not, and cockpit-tui quotes the id and the folder in it (#1691).
+                # #1737: a resume that ends with a non-zero status or a signal, claude's or the
+                # line's, keeps its pane: its words stay, -m's line is drawn at its bottom, and a
+                # key closes it. Status 0, a normal /exit, closes it. -m sets the pane's
+                # remain-on-exit to key, and the set-option narrows it to failed-key (tmux 3.8). It
+                # has no -t, as split-window makes the new pane the current one. Between the two,
+                # the plugin's after-split-window hook (cockpit.tmux) runs run-shell -C without -b,
+                # which holds the queue for a turn of the server loop. A pane that ends in that
+                # turn keeps -m's key whatever its status, and closes on a key: tmux 3.8 has no
+                # hook that acts on a dead pane when remain-on-exit changes. pane_dead_status is
+                # empty after a signal, so the line names the signal, a number on Linux.
+                keep="cockpit: the resume of ${want:0:8} ended with"
+                keep+=" #{?pane_dead_signal,signal #{pane_dead_signal},status #{pane_dead_status}}."
                 new=$(tmux split-window -P -F '#{pane_id}' -t "$target" -c "$(fesc "$dir")" \
-                    "$run" 2>/dev/null)
+                    -m "$keep A key closes this pane." "$run" \; \
+                    set-option -p remain-on-exit failed-key 2>/dev/null)
                 if is_pane "$new"; then
                     log "resumed session $want in $new beside $target"
                     tmux switch-client ${CLIENT:+-c "$CLIENT"} -t "$new" 2>/dev/null || true

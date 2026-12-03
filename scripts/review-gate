@@ -48,6 +48,15 @@ if [ "${1:-}" = --concede ]; then
     exit 0
 fi
 case "$pane" in %[0-9]*) ;; *) exit 0 ;; esac
+# A claude -p that the pane's claude runs stops on this pane too (#1992), so cockpit-tui's launch
+# comes first (lib/tui.sh's hook_run). 4 is that nested claude's Stop: it runs nothing here. 1 is a
+# fault, which hook_run shows once: the concession and the /goal cap still run, since they need no
+# board and an uncapped /goal chain is the costly failure, and the drain and flag_pane, which write
+# on the pane, do not. A nested claude -p whose walk faults is then taken for the pane's own by the
+# concession and the cap. A lib/tui.sh that cannot load is a fault too.
+# shellcheck source=lib/tui.sh
+if . "${d%/*}/lib/tui.sh" 2>/dev/null; then hook_run launch < /dev/null; own=$?; else own=1; fi
+[ "$own" != 4 ] || exit 0
 gate_state
 
 field() {
@@ -163,10 +172,8 @@ flag_pane() {
     # The session id, by agent-state session's rule in cockpit-tui's hook (tui/src/hook/session.rs,
     # #1624): the UUID test, the transcript drop and a new id's layout bump (#315, #1691). The hook
     # reads the pane's options itself and saves only on a whole read (#707), from the payload's
-    # first 4096 bytes, with the pane in TMUX_PANE.
-    # shellcheck source=lib/tui.sh
-    . "${d%/*}/lib/tui.sh" 2>/dev/null &&
-        printf '%s\n' "$payload" | TMUX_PANE=$pane hook_run session-id
+    # first 4096 bytes, with the pane in TMUX_PANE. lib/tui.sh is in since the gate above.
+    printf '%s\n' "$payload" | TMUX_PANE=$pane hook_run session-id
 }
 
 # --- the rewake cap ------------------------------------------------------------
@@ -176,7 +183,7 @@ loop="$state/loop-$key"
 concede="$state/concede-$key"
 end_turn() {                                # <reason>  ends the turn, exit 0
     rm -f -- "$loop" "$concede"
-    flag_pane >/dev/null 2>&1
+    [ "$own" != 0 ] || flag_pane >/dev/null 2>&1
     printf '{"continue":false,"stopReason":"%s"}\n' "$(json "cockpit: $1")"
     exit 0
 }
@@ -198,6 +205,10 @@ elif [ "$active" = true ]; then
 else
     [ ! -e "$loop" ] || rm -f -- "$loop"
 fi
+
+# A fault stops here: the drain and the mark write on the pane, so they wait for a Stop whose
+# launch answers (#1992).
+[ "$own" = 0 ] || exit 0
 
 # --- the drain -----------------------------------------------------------------
 spool=$(tmux show-option -pqv -t "$pane" @cockpit_review_spool 2>/dev/null)

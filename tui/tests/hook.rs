@@ -140,7 +140,7 @@ fn a_call_of_another_shape_is_refused_with_3() {
 
 #[test]
 fn no_outcome_exits_2() {
-    for e in [Exit::Done, Exit::Failed, Exit::Refused] {
+    for e in [Exit::Done, Exit::Failed, Exit::Refused, Exit::Nested] {
         assert_ne!(e.code(), 2, "{e:?}");
     }
 }

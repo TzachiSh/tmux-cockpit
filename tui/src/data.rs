@@ -1549,14 +1549,25 @@ fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<Str
     if unsentinel(f[4]).is_empty() {
         None
     } else {
-        accounts::name_of(listed, f[22], cfg_unseen(f))
+        accounts::name_of(listed, f[22], cfg_unseen(f[23]))
     }
 }
 
-/// Whether the hooks marked the pane @cockpit_cfg_unseen (23): they saw no config dir, so the
-/// default is not assumed (#1601). [`account_of`]'s and the layout save's (#1691).
-fn cfg_unseen(f: &[&str]) -> bool {
-    f[23] == "1"
+/// Whether `mark`, the hooks' @cockpit_cfg_unseen (FIELDS' 23), says they saw no config dir, so
+/// the default is not assumed (#1601). [`account_of`]'s and [`session_cfg`]'s.
+fn cfg_unseen(mark: &str) -> bool {
+    mark == "1"
+}
+
+/// #2003: the config dir of the pane's last claude session, off its session id `session`
+/// (@cockpit_session), the hooks' mark `unseen` (@cockpit_cfg_unseen) and the dir they recorded,
+/// `cfg` (@cockpit_cfg, empty for Claude Code's default). That is `cfg` when the pane holds a
+/// session id and the dir is not marked unseen, else `None`. The test is not @panestate:
+/// agent-state unsets it for `off` (SessionStart, SessionEnd, idle_prompt), `interrupted` and
+/// `input-ended`, while the dir stays the session's. The layout save's ([`LayoutPane::cfg`]) and
+/// the board's `o` (`resume::pane_words`).
+pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Option<&'a str> {
+    (!session.is_empty() && !cfg_unseen(unseen)).then_some(cfg)
 }
 
 /// A row's agent test with no process tree, so no `ps` per shell pane: @panestate (4) or an
@@ -1658,8 +1669,9 @@ pub struct LayoutPane {
     /// `@cockpit_session` as the pane holds it, empty when unset
     pub session_id: String,
     /// `@cockpit_cfg`, the config dir the hooks saw, empty for Claude Code's default (#1601).
-    /// `None` when they recorded none: they never marked the pane (@panestate unset) or marked
-    /// it unseen, as they do for a dir with a control character (docs/states-and-hooks.md)
+    /// `None` when they recorded none for the pane's session: it holds no session id, or they
+    /// marked the dir unseen, as they do for a dir with a control character
+    /// (docs/states-and-hooks.md). [`session_cfg`] decides it (#2003).
     pub cfg: Option<String>,
     /// `@cockpit_role`, the pane's own name (#1408), cleaned as the board shows it
     pub role: String,
@@ -1704,7 +1716,8 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
         "ssh" if is_ssh(f[3]) => Runs::Ssh(ssh_argv(f[9])),
         _ => Runs::Other,
     };
-    let recorded = !unsentinel(f[4]).is_empty() && !cfg_unseen(f);
+    let session_id = unsentinel(f[7]);
+    let cfg = session_cfg(&session_id, f[23], f[22]).map(String::from);
     Some(LayoutPane {
         session: session.to_string(),
         window: window.parse().ok()?,
@@ -1720,8 +1733,8 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
         // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
         cwd: (f[26] == "0").then(|| f[8].to_string()),
         runs,
-        session_id: unsentinel(f[7]),
-        cfg: recorded.then(|| f[22].to_string()),
+        session_id,
+        cfg,
         role: role_of(f),
         resume_dir: (!f[28].is_empty()).then(|| f[28].to_string()),
     })
@@ -2826,9 +2839,10 @@ mod tests {
 
     /// #1691: a layout save's row. The session and window off field 1, the window's name and
     /// layout, the pane's index (24), the name as the board cleans it; the folder only whole
-    /// (mark 26), the config dir only as the hooks recorded it (@panestate, 4, set and not
-    /// @cockpit_cfg_unseen, 23); the folder the session started in (28), none when empty; what
-    /// runs by the window kind, ssh alone of its ssh-like ones.
+    /// (mark 26), the config dir only as the hooks recorded it for the pane's session (a session
+    /// id, 7, and not @cockpit_cfg_unseen, 23), whatever @panestate (4) says (#2003); the folder
+    /// the session started in (28), none when empty; what runs by the window kind, ssh alone of
+    /// its ssh-like ones.
     #[test]
     fn layout_pane_reads_each_field_and_keeps_only_what_the_row_carries_whole() {
         let mut f = ["-"; FIELDS_N];
@@ -2843,13 +2857,20 @@ mod tests {
         f[28] = "";
         assert_eq!(layout_pane(&f).unwrap().resume_dir, None, "no start folder recorded");
         let cfg = |f: &[&str]| layout_pane(f).unwrap().cfg;
-        assert_eq!(cfg(&f), None, "the hooks never marked the pane");
+        assert_eq!(cfg(&f), None, "no session id");
         f[4] = "idle";
+        assert_eq!(cfg(&f), None, "no session id, though @panestate is set");
+        f[7] = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
         assert_eq!(cfg(&f).as_deref(), Some("/c"));
-        f[22] = "";
-        assert_eq!(cfg(&f).as_deref(), Some(""), "the default dir");
+        // #2003: agent-state unsets @panestate while the session lives on, and the dir stays
+        f[4] = "-";
+        assert_eq!(cfg(&f).as_deref(), Some("/c"), "@panestate unset");
         f[23] = "1";
         assert_eq!(cfg(&f), None, "marked unseen");
+        (f[4], f[22], f[23]) = ("idle", "", "");
+        assert_eq!(cfg(&f).as_deref(), Some(""), "the default dir");
+        f[23] = "1";
+        assert_eq!(cfg(&f), None, "marked unseen, @panestate set");
         f[26] = "1";
         assert_eq!(layout_pane(&f).unwrap().cwd, None, "a folder the read spaced");
         // no /proc/999999999: no argv to read
