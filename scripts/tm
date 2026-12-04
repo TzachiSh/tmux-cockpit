@@ -208,7 +208,7 @@ resurrect_warn() {
 # `tm -r <save>` does, so a board older than TUI_MIN is refused first, as there. With no server
 # there is nothing to warn of yet: restore() says so once its placeholder has started one.
 layouts() {
-  local rc state='' glyphs
+  local rc state=''
   [ -t 0 ] || die "cockpit: tm -r with no save opens the saves picker, which needs a terminal · tm -r latest, or a save from tm --saves"
   need_tui "tm -r"
   # Global, not local: the EXIT trap runs after this function has returned (#947).
@@ -219,11 +219,11 @@ layouts() {
     state=$(resurrect_state) ||
       die "cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded"
   fi
-  glyphs=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null)
+  tui_glyphs
   # A subshell sets the variables and execs the binary by its path: as env's command, a path
-  # holding = is a setting (#1808). The glyphs go quoted, one word with their spaces (#293).
+  # holding = is a setting (#1808). tui_glyphs_export passes the glyphs (#293).
   ( export COCKPIT_ACTION="$PICK_DIR/act"
-    [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+    tui_glyphs_export
     exec "$COCKPIT_TUI_BIN" layouts ${state:+--resurrect "$state"} ) 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
   ! tui_stale "$rc" "$PICK_DIR/err" || stale_exit
@@ -248,7 +248,7 @@ layouts() {
 # names, as cockpit-board and cockpit-panel hand it theirs (#2017). With no state folder there
 # is none, and tm refuses in their words before the picker starts.
 accounts() {
-  local rc glyphs log
+  local rc log
   need_tui "the accounts picker"
   tui_log || die "cockpit: $NO_STATE_HOME"
   log=$REPLY
@@ -256,11 +256,11 @@ accounts() {
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the accounts picker (own_tmpdir: $own_tmpdir_why)"
   trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT
   trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
-  glyphs=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null)
+  tui_glyphs
   # As layouts() runs the saves picker: a subshell sets the variables and execs the binary by its
-  # path (#1808), the glyphs quoted, one word with their spaces (#293).
+  # path (#1808), and tui_glyphs_export passes the glyphs (#293).
   ( export COCKPIT_ACTION="$PICK_DIR/act" COCKPIT_LOG="$log"
-    [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+    tui_glyphs_export
     exec "$COCKPIT_TUI_BIN" accounts pick ) 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
   ! tui_stale "$rc" "$PICK_DIR/err" || stale_exit
@@ -539,7 +539,7 @@ side() { local l=''; IFS= read -r l < "$1" 2>/dev/null; printf '%s' "$l"; }
 # Runs the picker and acts on the one action line it wrote. It never mutates
 # itself. kill and rename run again afterwards, in the same popup.
 pick() {
-  local verb arg rc live new typed glyphs d
+  local verb arg rc live new typed d
   local -a a
   # Global, not local: the EXIT trap runs after this function has returned. Taken only when
   # it is a fresh dir of the user's own, as the trap removes it (#947).
@@ -548,7 +548,7 @@ pick() {
   trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT  # a hangup must not kill the rm (#1397)
   trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
   # ascii is the picker's only other glyph tier: any other value draws the default.
-  glyphs=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null)
+  tui_glyphs
   while :; do
     rm -f "$d"/act "$d"/act.text "$d"/act.expect "$d"/err
     own
@@ -557,10 +557,10 @@ pick() {
     [[ ${TM_SID:-} =~ ^\$[0-9]+$ ]] && a+=(--current "$TM_SID")
     # CLAUDECODE leaks in from an agent's shell and must not mark the binary as its child. A
     # subshell sets the variables and execs the binary by its path: as env's command, a path
-    # holding = is a setting (#1808). The glyphs go quoted, one word with their spaces (#293).
+    # holding = is a setting (#1808). tui_glyphs_export passes the glyphs (#293).
     ( unset CLAUDECODE
       export COCKPIT_ACTION="$d/act"
-      [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+      tui_glyphs_export
       exec "$COCKPIT_TUI_BIN" "${a[@]}" ) 2>"$d/err"; rc=$?
     # The picker's own stderr still reaches the terminal, after it has left the screen.
     [ ! -s "$d/err" ] || cat "$d/err" >&2
