@@ -103,7 +103,9 @@ missing or misconfigured and writes nothing. More detail, including
    The merge adds cockpit's hooks, and its `statusLine` where there is none;
    your own are left alone. Re-run it
    after every plugin update. It also installs the Claude mod, which reports
-   a turn ended by Esc ([docs/mod.md](docs/mod.md)).
+   a turn ended by Esc ([docs/mod.md](docs/mod.md)). Until the hooks are
+   merged, a load of the plugin says which are missing, when no other load
+   hint shows first.
 3. Start `claude` in a few panes. Tabs and borders take the state colours as
    the agents work.
 4. Press `prefix + u` to jump to the pane that needs you.

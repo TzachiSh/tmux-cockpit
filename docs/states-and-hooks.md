@@ -429,16 +429,18 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   (`unroot`). Matchers are not compared, and only the shapes Claude Code runs hold a hook: an event
   a list of entries, and an entry's hooks a list of objects. A lookalike elsewhere does not count.
   A settings.json that jq cannot read, with no JSON or not yours to open, is a fail `hooks` row
-  that names it, and a missing one holds no hooks (#2031). `--hooks` adds the `sub-reconcile` entry
-  beside your own `Stop` hooks, never in place of them. Each of the six is an entry of its own, as
-  every other event's handler is, so an upgrade over master's `--hooks` adds them beside the old
-  entries and duplicates nothing. The doctor's `reconcile` row warns when a session's newest `Stop`
-  bailed: a `bail` row newer than the session's `.live` set, or one with no set at all (#407). It
-  reads the dir the hooks write: with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the tmux server's
-  `XDG_STATE_HOME`, whatever its own says (#1622). The check sees the scrub only when the shell
-  that runs `install.sh` sets it. It reads through `cockpit-tui subs reconcile`, which holds
-  `subs/` to the store's private-folder rule: a refused folder warns with the store's line and is
-  not read (#1946).
+  that names it, and a missing one holds no hooks (#2031). A load of the plugin runs the same read
+  where that config dir is there, and its hint names what lacks, or no `jq`, when no other load
+  hint holds the slot (#1740). It reads no account folder (`~/.claude-<name>`). `--hooks` adds the
+  `sub-reconcile` entry beside your own `Stop` hooks, never in place of them. Each of the six is an
+  entry of its own, as every other event's handler is, so an upgrade over master's `--hooks` adds
+  them beside the old entries and duplicates nothing. The doctor's `reconcile` row warns when a
+  session's newest `Stop` bailed: a `bail` row newer than the session's `.live` set, or one with no
+  set at all (#407). It reads the dir the hooks write: with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on,
+  the tmux server's `XDG_STATE_HOME`, whatever its own says (#1622). The check sees the scrub only
+  when the shell that runs `install.sh` sets it. It reads through `cockpit-tui subs reconcile`,
+  which holds `subs/` to the store's private-folder rule: a refused folder warns with the store's
+  line and is not read (#1946).
 
 The reader (`data::subagents`) reads the log once per session, from its last 64 KB, and the
 `.live` file, each cached on (mtime, len) like every other file; a missing or malformed `.live`
