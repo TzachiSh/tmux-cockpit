@@ -25,9 +25,13 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # under the events f picks, through the shapes Claude Code runs only: hooks an object, an event a
 # list of entries, an entry's hooks a list of objects. unroot puts root, wherever a command spells
 # it, as a NUL, which no command a shell runs holds, so a command reads the same at the shipped
-# root and the checkout's. cmds($e) is the file's commands under $e, unrooted. lacks($ex) gives,
-# sorted, each event of the example $ex with a command the file does not hold under that event.
-# Matchers are not compared, and lacks prints event names only, so the NUL never leaves jq.
+# root and the checkout's. cmds($e) is the file's commands under $e, unrooted. example_ok is an
+# example sound enough to compare with, in the shapes hooks_at reads: hooks an object, each event a
+# list, each entry's hooks a list, each hook a command string, and one hook at least. Any other
+# shape is false, but an entry or a hook that is no object and not null is a jq error, which every
+# caller reads as not sound. lacks errors on such an example. lacks($ex) gives, sorted, each event
+# of the example $ex with a command the file does not hold under that event. Matchers are not
+# compared, and lacks prints event names only, so the NUL never leaves jq.
 # --check's hooks row counts the hooks of hooks_at that mine names, and names the events lacks
 # gives (#1740).
 # shellcheck disable=SC2034  # install.sh's jq programs start with it
@@ -41,9 +45,14 @@ def hooks_at(f): objects | .hooks | objects | f | arrays | .[] | objects | .hook
     | objects;
 def unroot: gsub(root; "\u0000");
 def cmds($e): [hooks_at(.[$e]) | .command | strings | unroot];
-def lacks($ex): . as $s | [$ex.hooks | to_entries[] | .key as $e | ($s | cmds($e)) as $have
+def example_ok: .hooks | type == "object"
+    and all(.[]; type == "array" and all(.[]; (.hooks | type == "array")
+        and all(.hooks[]; .command | type == "string")))
+    and ([.[][].hooks[]] | length > 0);
+def lacks($ex): if $ex | example_ok | not then error("the example is not a sound hooks file")
+    else . as $s | [$ex.hooks | to_entries[] | .key as $e | ($s | cmds($e)) as $have
     | .value[].hooks[].command | unroot | select(. as $c | $have | any(. == $c) | not) | $e]
-    | unique;
+    | unique end;
 def sl_state: if (.statusLine? // null) == null then "none"
     elif ((.statusLine | objects | .command) // "") | test("^" + root + "/scripts/agent-context$")
     then "ours" else "theirs" end;'
