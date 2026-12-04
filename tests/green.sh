@@ -50,15 +50,17 @@ tracked() {
     # block runs .github/release-notes.sh, and the make tui-version block copies .gitignore.
     # The cargo-release action's block runs its check-homes.sh and reads its action.yml.
     # The download block runs .github/download.sh, CI's one release download, and reads the
-    # three files whose download steps run it (#1803). The tmux-yank block checks that
+    # three files whose download steps run it (#1803), and the Release workflow and
+    # dist-workspace.toml for that workflow's trigger. The tmux-yank block checks that
     # examples/full.tmux.conf has the line docs/configuration.md gives (#1814).
     # The #672 block in run.sh fails on one missing here.
-    { for f in cockpit.tmux install.sh bootstrap.sh Makefile .gitignore docs/tui.md \
-               docs/configuration.md \
+    { for f in cockpit.tmux install.sh bootstrap.sh Makefile .gitignore dist-workspace.toml \
+               docs/tui.md docs/configuration.md \
                .claude-plugin/marketplace.json mods/cockpit-events/.claude-plugin/plugin.json \
                mods/cockpit-events/tsconfig.json contracts/agent-message.schema.json \
                .github/release-notes.sh .github/download.sh .github/actions/tmux/action.yml \
-               .github/workflows/shellcheck.yml .github/actions/cargo-release/check-homes.sh \
+               .github/workflows/cockpit-tui-release.yml .github/workflows/shellcheck.yml \
+               .github/actions/cargo-release/check-homes.sh \
                .github/actions/cargo-release/action.yml scripts/* scripts/lib/* tests/* \
                examples/*; do
           case $f in tests/.*) continue ;; esac

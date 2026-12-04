@@ -19070,6 +19070,13 @@ is "the cargo-release, tmux and shellcheck downloads each run download.sh, and n
        cat "$DIR/.github/actions/cargo-release/action.yml" "$DIR/.github/actions/tmux/action.yml" \
            "$DIR/.github/workflows/shellcheck.yml" | grep -cE '^[[:space:]]*curl ')"
 unset dl_call
+# No pull request runs the Release workflow (#1803). Its plan job installs dist with a curl that
+# dist writes with no retry, and github.com answered that download with HTTP 618 on PR runs.
+# dist-workspace.toml's pr-run-mode = "skip" makes dist generate leave the trigger out.
+is "#1803: the Release workflow runs on release tags only, never on a pull request" "0|1" \
+    "$(awk '/^on:/ { on = 1; next } /^[^ #]/ { on = 0 } on && /^  pull_request:/ { n++ }
+            END { print n + 0 }' "$DIR/.github/workflows/cockpit-tui-release.yml")|$(
+       grep -c '^pr-run-mode = "skip"$' "$DIR/dist-workspace.toml")"
 
 echo "== fetch_url: a download makes 3 requests at most, whatever the error (#1836) =="
 # bootstrap.sh, tui-fetch and CI's download.sh download through scripts/lib/download.sh's
