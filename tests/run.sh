@@ -2666,6 +2666,72 @@ fi
 fi
 fi
 
+echo "== agent-state: a hook that cannot load a lib says which file (#2053) =="
+# Each copy of scripts/ lacks one lib, made with cp -R under mktmpd: the checkout's stays whole.
+# A tmux on PATH logs each display-message that is no -p read, refuses the sweep's batches when
+# lq_no is set, then runs the shim. A stub board answers hook launch with 0. Only a lib that
+# hook_fault cannot live without, lib/fmt.sh, stays unsaid, and the scrub note's hook.sh load
+# (:608 at 52309db6), which runs on every running hook (#2051), says nothing either.
+if need_tmux "a lib that fails to load"; then :; else
+LQ="cockpit-lq-$$"; SOCKS="$SOCKS $LQ"
+LQD=$(mktmpd); LQLOG="$LQD/calls"
+"$TMUX_REAL" -L "$LQ" -f /dev/null new-session -d -s t -c "$LQD" -x 80 -y 24 \
+    'exec -a claude sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$LQ" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+LQP=$("$TMUX_REAL" -L "$LQ" list-panes -t t -F '#{pane_id}')
+for lq_f in tui hook; do
+    mkdir "$LQD/no$lq_f"; cp -R "$DIR/scripts" "$LQD/no$lq_f/"
+    rm "$LQD/no$lq_f/scripts/lib/$lq_f.sh"
+done
+printf '#!/bin/sh\nexit 0\n' > "$LQD/board"; chmod +x "$LQD/board"
+cat > "$LQD/tmux" <<LQEOF
+#!/bin/sh
+[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(printf '%q' "$LQLOG")
+[ -n "\$LQNO" ] && [ "\$1 \$2 \$3" = "if-shell -F 1" ] && exit 1
+exec "$SHIM/tmux" "\$@"
+LQEOF
+chmod +x "$LQD/tmux"
+lq_no=""
+lqs() {                       # <copy> <payload> <TMUX_PANE> <args...>: one call, its exit status
+    local c=$1 p=$2 tp=$3; shift 3
+    : > "$LQLOG"
+    printf '%s\n' "$p" | PATH="$LQD:$PATH" LQNO="$lq_no" TMUX="$SOCKDIR/$LQ,0,0" \
+        TMUX_PANE="$tp" COCKPIT_TUI_BIN="$LQD/board" XDG_STATE_HOME="$LQD/state" \
+        "$LQD/$c/scripts/agent-state" "$@" >/dev/null 2>&1
+}
+lqo() { "$TMUX_REAL" -L "$LQ" display-message -p -t "$LQP" "#{$1}"; }
+LQM='display-message -d 0 -l tmux-cockpit: agent-state'
+lqs notui '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}' "" sub-start
+is "#2053: sub-start without lib/tui.sh says so, and writes no log" \
+    "$LQM sub-start could not load scripts/lib/tui.sh, so the subagent log is unchanged|" \
+    "$(cat "$LQLOG")|$(ls -A "$LQD/state" 2>/dev/null)"
+lqs nohook '{"session_id":"s1","hook_event_name":"Stop","background_tasks":[]}' "" sub-reconcile
+is "#2053: sub-reconcile without lib/hook.sh says so" \
+    "$LQM sub-reconcile could not load scripts/lib/hook.sh, so the subagent log is unchanged" \
+    "$(cat "$LQLOG")"
+lq_no=1; lqs nohook "" "" sweep; lqrc=$?; lq_no=""
+is "#2053: sweep without lib/hook.sh says so, and still exits 1 on a refused batch" \
+    "1|$LQM sweep could not load scripts/lib/hook.sh, so the poller was not checked" \
+    "$lqrc|$(cat "$LQLOG")"
+"$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate done
+lqs notui '{"hook_event_name":"PreToolUse","tool_name":"Bash"}' "$LQP" running
+is "#2053: a hook on its own pane without lib/tui.sh says so, and writes nothing" \
+    "$LQM running could not load scripts/lib/tui.sh, so it wrote no state|done" \
+    "$(cat "$LQLOG")|$(lqo @panestate)"
+lqs nohook '{"hook_event_name":"Notification","notification_type":"idle_prompt"}' "" notify "$LQP"
+is "#2053: notify without lib/hook.sh says so" \
+    "$LQM notify could not load scripts/lib/hook.sh, so it wrote no state" "$(cat "$LQLOG")"
+lqs notui '{"session_id":"s1","hook_event_name":"SessionStart"}' "" session "$LQP"
+is "#2053: session for a pane not its own without lib/tui.sh says so" \
+    "$LQM session could not load scripts/lib/tui.sh, so it saved no session id" "$(cat "$LQLOG")"
+"$TMUX_REAL" -L "$LQ" set -p -t "$LQP" @panestate running
+lqs nohook '{"hook_event_name":"SessionStart","source":"startup"}' "$LQP" off
+is "#2053: the scrub note without lib/hook.sh stays unsaid, as the running path does (#2051)" \
+    "|" "$(lqo @panestate)|$(cat "$LQLOG")"
+"$TMUX_REAL" -L "$LQ" kill-server >/dev/null 2>&1
+unset -f lqs lqo; unset LQ LQD LQLOG LQP LQM lq_f lq_no lqrc
+fi
+
 echo "== agent-state: recorded hook payloads walk the state by event table (#1566) =="
 # One payload per file in tests/fixtures/hook-payloads, recorded from Claude Code 2.1.332 on a
 # private server (#1562), with the home and project paths replaced. Each is fed here as Claude
@@ -3758,7 +3824,7 @@ cat > "$RGE/tmux" <<RGEEOF
 #!/bin/sh
 case "\$*" in
     *set-option*@cockpit_review_err*) echo S >> $(printf '%q' "$RGELOG") ;;
-    *'display-message -l'*) printf 'M %s\n' "\$*" >> $(printf '%q' "$RGELOG") ;;
+    *'display-message '*'-l '*) printf 'M %s\n' "\$*" >> $(printf '%q' "$RGELOG") ;;
 esac
 exec "$SHIM/tmux" "\$@"
 RGEEOF
@@ -3773,6 +3839,8 @@ RG_PRE="PATH=$(printf '%q' "$RGE"):$(printf '%q' "$RGMK"):\$PATH " rg_run "$RGPA
 is "#960: a diff that cannot be read (2) sets @cockpit_review_err to why" \
     "the diff cannot be read" "$(rge_err)"
 is "and says it in one message" "1" "$(rge_n M)"
+is "#2053: and holds it until a key, through hook_fault" "1" \
+    "$(grep -cF 'M display-message -d 0 -l tmux-cockpit: the ◆ of ' "$RGELOG")"
 # #1407: the pane by its label, read here from tmux (the title is the one the hook set),
 # never its id
 rge_l="$("$TMUX_REAL" -L "$RG" display -p -t "$RGAP" '#{session_name}:#{window_index}') · $(
@@ -6593,16 +6661,17 @@ else
             read -r rlk_n _
             case $rlk_n in 0|1|2) echo doctor ;; *) echo "exit $rlk_n" ;; esac; })"
 fi
-# Every site, listed by file: a new one means a line here, never only a new total. 27 sites
+# Every site, listed by file: a new one means a line here, never only a new total. 26 sites
 # in 21 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
 # #1330 added cockpit-event, and #1583 cockpit-msg. #315 moved agent-state's Stop read, and its
-# site, into lib/hook.sh, which finds bound.sh from its own path.
+# site, into lib/hook.sh, which finds bound.sh from its own path. #2053 dropped the sub-* verbs'
+# own site in agent-state: the one at its top, with lib/fmt.sh's load, serves every verb.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
 scripts/agent-context:1
 scripts/agent-poll:1
-scripts/agent-state:5
+scripts/agent-state:4
 scripts/cockpit-board:1
 scripts/cockpit-event:1
 scripts/cockpit-msg:1
@@ -6618,7 +6687,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 27 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 26 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
