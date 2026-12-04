@@ -61,9 +61,12 @@ lto = true
 strip = true
 codegen-units = 1
 opt-level = "s"
-# Paired with ratatui::init(), whose panic hook restores the terminal before the
-# abort. Never pair abort with a Drop-based terminal guard: Drop never runs.
-panic = "abort"
+# Unwind, so that the hook dispatcher #2119 brings can catch a plugin's panic. Every panic
+# outside that catch still ends the process by SIGABRT: main's first call, hook::panics::install,
+# sets a hook that aborts once the hooks a screen sets over it have run, the terminal restore
+# among them.
+# No unwind reaches a Drop, so a Drop-based terminal guard has no place here.
+panic = "unwind"
 
 # What cargo-dist builds with. `inherits` alone, deliberately: `dist init` also
 # writes `lto = "thin"`, which would quietly ship every release binary at thin

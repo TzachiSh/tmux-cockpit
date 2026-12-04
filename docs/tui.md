@@ -3819,9 +3819,12 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
   `info`, `workdir`, `sessions`, `panel`, `view`, `basket`), the `git-flags`
   and `diffstat` helpers and the `--rows`, `--json`, `--version` and `-h`
   flags; each screen parses its own few arguments by hand.
-- **`ratatui::init()` paired with `panic = "abort"`**, never a Drop-based
-  terminal guard with abort: no unwinding means Drop never runs. `init()`'s
-  panic hook runs before the abort and restores the terminal.
+- **`panic = "unwind"` with one abort hook**, never a Drop-based terminal
+  guard: `hook::panics::install()`, main's first call, ends the process by
+  SIGABRT on every panic, on any thread, once the hooks set over it have run.
+  Those of `backend::init()`, `pick::open_screen()` and `Push::start()`
+  restore the terminal first. No unwind reaches a Drop. The release profile
+  unwinds so that the hook dispatcher #2119 brings can catch a plugin's panic.
 - **Emit truecolor unconditionally** from `@thm_*`. Measured on 3.7c: tmux
   downgrades per attached client, to nearest-256 without RGB and to 16 on a
   16-colour client, and the inner `TERM` has no effect. There is no 16-colour
@@ -3914,7 +3917,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state and review-gate run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state and review-gate run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `panics::install()`, the process's panic hook, which main installs first: under the release profile's unwind, every panic ends the process by SIGABRT once the hooks over it have run (#2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
