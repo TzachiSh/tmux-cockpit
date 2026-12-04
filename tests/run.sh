@@ -6837,9 +6837,10 @@ is "a bare name, no link: a lookup inside a function loads its lib (the detached
     " @$(git -C "$RLK/g" rev-parse --short HEAD)" \
     "$(cd "$RLK/z/scripts" && bash tmux-where branch 1 "$RLK/g" claude 2>/dev/null | plain)"
 # cockpit-board, cockpit-panel and tui-fetch take the plugin root as the parent of their own
-# folder (#1290). Through a link that was the link's folder, and their first lib failed to
-# load (exit 1). An unknown option is refused (exit 2) only after it loaded.
-for rlk_s in cockpit-board cockpit-panel tui-fetch; do
+# folder (#1290), and cockpit-info finds lib/ beside its real file (#2107). Through a link that
+# was the link's folder, and their first lib failed to load (exit 1). An unknown option is
+# refused (exit 2) only after it loaded.
+for rlk_s in cockpit-board cockpit-info cockpit-panel tui-fetch; do
     ln -s "../../../repo/scripts/$rlk_s" "$RLK/a/b/bin/$rlk_s"
     is "a relative link: $rlk_s finds the plugin root past it" "2" \
         "$(cd "$RLK/u/v/w/x" && "$RLK/a/b/bin/$rlk_s" --bogus >/dev/null 2>&1; echo $?)"
