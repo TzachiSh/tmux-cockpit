@@ -328,18 +328,30 @@ set*\ @catppuccin_window_current_text\ *)
         # jq exits 3 when it cannot compile a filter. Counted as 0, that read as "not
         # merged" (#481); it is cockpit's bug, so it gets a fail row of its own. A hook is
         # cockpit's by ours_jq's mine, the rule --uninstall --hooks takes hooks out by (#1740).
-        # objects walks only what can hold a hook: an entry, or a file, that is no object holds
-        # none, and jq reads it as JSON. mine fails on a command that is no string, and its ?
-        # skips that hook. The subhooks row reads the same way (#2031).
+        # hooks_at walks only the shapes Claude Code runs: anything else holds no hook, and jq
+        # reads it as JSON. mine fails on a command that is no string, and its ? skips that hook
+        # (#2031). The same run names, sorted, each event of the example with a command that
+        # settings.json does not hold under that event, matchers not compared: ours_jq's lacks,
+        # which took the subhooks row's place (#1740). A run that fails names the example when jq
+        # cannot read it, else settings.json. jq prints one line per JSON value in the file, and
+        # read takes the first (#2035).
         jqv=$(jq --version 2>/dev/null)
-        n=$(cset_jq --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
-                [objects | .hooks[]?[]? | objects | .hooks[]? | objects | select(mine)?]
-                | length'); nrc=$?
+        hex="$DIR/examples/claude-hooks.json"
+        hk=$(cset_jq -r --arg dir "$DIR" --arg pre "$pre" --slurpfile ex "$hex" "$ours_jq"'
+                ([hooks_at(.[]) | select(mine)?] | length | tostring) + " "
+                + (lacks($ex[0]) | join(", "))'); nrc=$?
+        read -r n lack <<<"$hk"
         case "$nrc:${n:-0}" in
             3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             0:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
-            0:*) row ok hooks "$n cockpit hooks merged" ;;
-            *) row fail hooks "cannot read $cset" "jq . $cset says why" ;;
+            0:*) if [ -z "$lack" ]; then row ok hooks "$n cockpit hooks merged"
+                 else row warn hooks "$n cockpit hooks merged, none for: $lack" \
+                          're-run install.sh --hooks'
+                 fi ;;
+            *) if jq -e '.hooks | objects' "$hex" >/dev/null 2>&1; then
+                   row fail hooks "cannot read $cset" "jq . $cset says why"
+               else row fail hooks "cannot read $hex" 'restore the checkout from git'
+               fi ;;
         esac
         # Cockpit's statusLine writes the usage reading an account is closed by (#1603). --hooks
         # sets it only where there is none, so the user's own is kept, and is no fault (#1813).
@@ -352,33 +364,9 @@ set*\ @catppuccin_window_current_text\ *)
             0:none) row warn statusline 'not set' 'install.sh --hooks' ;;
             *) row fail statusline "cannot read $cset" "jq . $cset says why" ;;
         esac
-        # `capture(...)? | .c`: jq 1.7.x (Ubuntu 24.04 ships 1.7.1) rejects any postfix
-        # written straight after the `?` of a call; 1.8 accepts it (#481).
-        # The board's subagent tree reads what these six append (#361); sub-taskstop and
-        # sub-reconcile came later (#403), so a box set up before them has 4 of 6. Only the hooks
-        # mine says are cockpit's count, as in the hooks row (#1740). mine fails on a command that
-        # is no string, and its ? skips that hook, as capture's ? did before.
-        subs=$(cset_jq --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
-                   [objects | .hooks[]?[]? | objects | .hooks[]? | objects | select(mine)? |
-                    .command
-                    | capture("agent-state (?<c>sub-(start|stop|idle|end|taskstop|reconcile))$")? |
-                    .c]
-                   | unique | length'); src=$?
-        if [ "$src" = 3 ]; then
-            row fail subhooks "$jqv rejected the filter" 'report it: tmux-cockpit issue'
-        elif [ "$nrc" = 3 ]; then row skip subhooks 'hooks count unreadable'
-        elif [ "$src" != 0 ]; then row fail subhooks "cannot read $cset" "jq . $cset says why"
-        else
-            case "$n:${subs:-0}" in
-                0:*) row skip subhooks 'no cockpit hooks yet' ;;
-                *:6) row ok subhooks 'all 6 subagent hooks merged' ;;
-                *) row warn subhooks "${subs:-0} of 6 subagent hooks merged" \
-                       're-run install.sh --hooks' ;;
-            esac
-        fi
-        # The mod, from what claude's plugin CLI wrote to the same file: no claude starts. Like
-        # subhooks, it waits for cockpit hooks, so the hooks row speaks first: a hooks count jq
-        # could not give, from a filter it rejected or a file it could not read, leaves it a skip.
+        # The mod, from what claude's plugin CLI wrote to the same file: no claude starts. It
+        # waits for cockpit hooks, so the hooks row speaks first: a hooks count jq could not give,
+        # from a filter it rejected or a file it could not read, leaves it a skip.
         if [ "$nrc" != 0 ]; then row skip mod 'hooks count unreadable'
         elif [ "${n:-0}" = 0 ]; then row skip mod 'no cockpit hooks yet'
         elif ! mod_names; then row fail mod "cannot read $mf" 'restore the checkout from git'

@@ -31846,34 +31846,35 @@ is "--hooks twice: each of the four commands once in cockpit's own path" "1 1 1 
    "$(for c in sub-start sub-stop sub-idle sub-end; do slown $c; done | tr '\n' ' ' | sed 's/ $//')"
 is "and the foreign hooks, the lookalike sub-idle included, are all still there" "1 1" \
    "$(jq '[.. | strings | select(. == "my-own-stop")] | length' "$SLH/.claude/settings.json") $(jq '[.. | strings | select(. == "/opt/x/scripts/agent-state sub-idle")] | length' "$SLH/.claude/settings.json")"
-slhooks_dc() { slrun --check | sed -n 's/^\[ *\([a-z]*\) *\] *subhooks.*/\1/p'; }
-is "--check: a wired box has an ok subhooks row" "ok" "$(slhooks_dc)"
+# #1740: --check counts a hook as cockpit's by ours_jq's mine (lib/claudedir.sh), the rule
+# --uninstall --hooks takes hooks out by: one of this plugin's scripts at cockpit's root, the
+# shipped one or the checkout's. A lookalike at another root counts in no row. The hooks row also
+# names, sorted, each event of the example that lacks one of its (event, command) pairs, the
+# commands compared at cockpit's root (ours_jq's unroot). It took the subhooks row's place.
+slrow() { slrun --check | sed -n "s/^\[ *\([a-z]*\) *\] *$1 *\(.*\)/\1 \2/p" | sed 's/  */ /g; s/ $//'; }
+slall=$(jq '[.hooks[][].hooks[]] | length' "$SLEX")
+is "--check: a wired box is an ok hooks row, no event lacking (#1740)" \
+    "ok $slall cockpit hooks merged" "$(slrow hooks)"
 cp "$SLH/.claude/settings.json" "$SLH/wired.json"
 jq 'del(.. | objects | select((.command // "") | test("agent-state sub-")))' "$SLH/wired.json" \
     > "$SLH/.claude/settings.json"
-is "--check: cockpit hooks without the four are a warn subhooks row" "warn" "$(slhooks_dc)"
-printf '{}' > "$SLH/.claude/settings.json"
-is "--check: no cockpit hooks at all is a skip subhooks row (the hooks row speaks)" \
-    "skip" "$(slhooks_dc)"
-# #1740: --check counts a hook as cockpit's by ours_jq's mine (lib/claudedir.sh), the rule
-# --uninstall --hooks takes hooks out by: one of this plugin's scripts at cockpit's root, the
-# shipped one or the checkout's. A lookalike at another root counts in no row.
-slrow() { slrun --check | sed -n "s/^\[ *\([a-z]*\) *\] *$1 *\(.*\)/\1 \2/p" | sed 's/  */ /g; s/ $//'; }
+is "--check: cockpit hooks without the six sub-* name their events in the hooks row (#1740)" \
+    "warn $((slall - 6)) cockpit hooks merged, none for: PostToolUse, SessionEnd, Stop, $(:
+    )SubagentStart, SubagentStop, TeammateIdle re-run install.sh --hooks" "$(slrow hooks)"
 cp "$SLH/orig.json" "$SLH/.claude/settings.json"
 is "--check: a lookalike agent-state at another root is no cockpit hook (#1740)" \
     "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
 jq 'del(.. | objects | select((.command // "") | test("TMUX_COCKPIT_DIR.*/scripts/agent-state sub-idle$")))' \
     "$SLH/wired.json" > "$SLH/.claude/settings.json"
-is "--check: a lookalike sub-idle at another root is not one of the six (#1740)" \
-    "warn 5 of 6 subagent hooks merged re-run install.sh --hooks" "$(slrow subhooks)"
+is "--check: a lookalike sub-idle at another root leaves TeammateIdle lacking (#1740)" \
+    "warn $((slall - 1)) cockpit hooks merged, none for: TeammateIdle re-run install.sh --hooks" \
+    "$(slrow hooks)"
 jq '.hooks.Stop += [{hooks: [{type: "command", command: 7}]}]' "$SLH/wired.json" \
     > "$SLH/.claude/settings.json"
-is "--check: a hook whose command is no string leaves the six counted (#1740)" \
-    "ok all 6 subagent hooks merged" "$(slrow subhooks)"
-# #2031: the hooks row skips that hook too, so both rows read one file one way. A settings.json
-# that jq cannot read, with no JSON or not this user's to open, is a failed read in each row that
-# reads it, as in the statusline row, never a count of 0, and the mod row waits as on jq's exit 3.
-# A missing one holds no hooks, as one with none does.
+# #2031: the hooks row skips a hook whose command is no string. A settings.json that jq cannot
+# read, with no JSON or not this user's to open, is a failed read in the hooks row, as in the
+# statusline row, never a count of 0, and the mod row waits as on jq's exit 3. A missing one holds
+# no hooks, as one with none does.
 is "--check: a hook whose command is no string leaves the hooks row's count (#2031)" \
     "ok $(jq '[.hooks[][].hooks[]] | length' "$SLEX") cockpit hooks merged" "$(slrow hooks)"
 SLSET="$SLH/.claude/settings.json"
@@ -31881,33 +31882,23 @@ slbad="cannot read $SLSET jq . $SLSET says why"
 printf 'no json\n' > "$SLSET"
 is "--check: a settings.json with no JSON is a fail hooks row that names it (#2031)" \
     "fail $slbad" "$(slrow hooks)"
-is "--check: a settings.json with no JSON is a fail subhooks row that names it (#2031)" \
-    "fail $slbad" "$(slrow subhooks)"
 is "--check: a settings.json with no JSON is a skip mod row, its hooks count unreadable (#2031)" \
     "skip hooks count unreadable" "$(slrow mod)"
 cp "$SLH/wired.json" "$SLSET"; chmod 000 "$SLSET"
 is "--check: an unreadable settings.json is a fail hooks row that names it (#2031)" \
     "fail $slbad" "$(slrow hooks)"
-is "--check: an unreadable settings.json is a fail subhooks row that names it (#2031)" \
-    "fail $slbad" "$(slrow subhooks)"
 rm -f "$SLSET"
 is "--check: no settings.json is a warn hooks row of 0, no failed read (#2031)" \
     "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
-is "--check: no settings.json is a skip subhooks row, as one with no hooks (#2031)" \
-    "skip no cockpit hooks yet" "$(slrow subhooks)"
 # An entry or a whole file that is no object is still JSON that jq reads: it holds no hook, and no
 # row says "cannot read" for it. A link that leads nowhere, or a Claude dir this user cannot
 # search, is a file jq cannot open, never a missing one (#2031).
 jq '.hooks.Stop += ["x"]' "$SLH/wired.json" > "$SLSET"
 is "--check: an entry that is no object leaves the hooks row's count (#2031)" \
     "ok $(jq '[.hooks[][].hooks[]] | length' "$SLEX") cockpit hooks merged" "$(slrow hooks)"
-is "--check: an entry that is no object leaves the six counted (#2031)" \
-    "ok all 6 subagent hooks merged" "$(slrow subhooks)"
 printf '[]\n' > "$SLSET"
 is "--check: a settings.json that is no object is a warn hooks row of 0 (#2031)" \
     "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
-is "--check: a settings.json that is no object is a skip subhooks row (#2031)" \
-    "skip no cockpit hooks yet" "$(slrow subhooks)"
 rm -f "$SLSET"; ln -s "$SLH/nowhere.json" "$SLSET"
 is "--check: a settings.json link that leads nowhere is a fail hooks row that names it (#2031)" \
     "fail $slbad" "$(slrow hooks)"
@@ -31916,12 +31907,66 @@ sldm=$(stat -c %a "$SLH/.claude"); chmod 000 "$SLH/.claude"
 is "--check: a Claude dir this user cannot search is a fail hooks row that names the file (#2031)" \
     "fail $slbad" "$(slrow hooks)"
 chmod "$sldm" "$SLH/.claude"
+# Each (event, command) pair of the example counts only under its own event (#1740).
+jq 'del(.. | objects | select((.command // "") | test("/scripts/review-gate$")))' \
+    "$SLH/wired.json" > "$SLSET"
+is "--check: a box without review-gate names Stop in the hooks row (#1740)" \
+    "warn $((slall - 1)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
+    "$(slrow hooks)"
+sldone=$(jq -r '[.hooks.Stop[].hooks[].command | select(test("agent-state done$"))][0]' "$SLEX")
+jq --arg c "$sldone" '(.hooks.Stop[].hooks)
+        |= map(select((.command // "") | test("agent-state done$") | not))
+    | .hooks.SessionEnd += [{hooks: [{type: "command", command: $c}]}]' "$SLH/wired.json" > "$SLSET"
+is "--check: Stop's done under SessionEnd still leaves Stop lacking (#1740)" \
+    "warn $slall cockpit hooks merged, none for: Stop re-run install.sh --hooks" "$(slrow hooks)"
+jq 'del(.. | objects | select((.command // "") | test("/skills/unslop/SKILL")))' \
+    "$SLH/wired.json" > "$SLSET"
+is "--check: a box without the unslop line names SessionStart in the hooks row (#1740)" \
+    "warn $((slall - 1)) cockpit hooks merged, none for: SessionStart re-run install.sh --hooks" \
+    "$(slrow hooks)"
+# One walk reads settings.json for the count and for what is lacking, through the shapes Claude
+# Code runs only: hooks an object, an event a list of entries, an entry's hooks a list of objects.
+# Anything else holds no hook (#1740).
+slstop=$(jq '[.hooks.Stop[].hooks[]] | length' "$SLEX")
+printf '{"hooks":"x"}\n' > "$SLSET"
+is "--check: hooks that are no object hold no hook, a warn hooks row of 0 (#1740)" \
+    "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+jq '.hooks.Stop |= (to_entries | map({key: (.key | tostring), value: .value}) | from_entries)' \
+    "$SLH/wired.json" > "$SLSET"
+is "--check: Stop written as an object of its entries holds no hook, and Stop lacks (#1740)" \
+    "warn $((slall - slstop)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
+    "$(slrow hooks)"
+jq '.hooks.Stop[].hooks |= (to_entries | map({key: (.key | tostring), value: .value})
+    | from_entries)' "$SLH/wired.json" > "$SLSET"
+is "--check: Stop entries whose hooks are an object hold no hook, and Stop lacks (#1740)" \
+    "warn $((slall - slstop)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
+    "$(slrow hooks)"
+jq '.hooks.Stop += [{hooks: [5]}]' "$SLH/wired.json" > "$SLSET"
+is "--check: a hook that is no object is skipped, none lacking (#1740)" \
+    "ok $slall cockpit hooks merged" "$(slrow hooks)"
+jq 'del(.. | objects
+    | select((.command // "") | test("/scripts/(review-gate|agent-state done)$")))' \
+    "$SLH/wired.json" > "$SLSET"
+is "--check: a box without done and review-gate names Stop once (#1740)" \
+    "warn $((slall - 2)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
+    "$(slrow hooks)"
+# A command at either root is compared with the root put as a stand-in no command holds.
+jq --arg c "$sldone" '(.hooks.Stop[].hooks[] | select(.command == $c) | .command)
+    |= "@/scripts/agent-state done"' "$SLH/wired.json" > "$SLSET"
+is "--check: a command that spells cockpit's root as @ is not the example's (#1740)" \
+    "warn $((slall - 1)) cockpit hooks merged, none for: Stop re-run install.sh --hooks" \
+    "$(slrow hooks)"
 # A checkout's own root counts, whatever its path holds: a copy at a path that names neither
-# tmux-cockpit nor agent-state, so only the root can make its review-gate cockpit's.
+# tmux-cockpit nor agent-state, so only the root can make its hooks cockpit's. Every command of
+# the wired box is written at the copy's root, and the hooks row reads each as the example's.
 # cd -P, as install.sh takes its root by cd -P: a TMPDIR through a link would else differ.
 SLC=$(cd -P "$(mktmpd)" && pwd)
-cp -R "$DIR/install.sh" "$DIR/cockpit.tmux" "$DIR/scripts" "$DIR/.claude-plugin" "$SLC/"
-jq -n --arg c "$SLC/scripts/review-gate" '{hooks: {Stop: [{hooks: [{type: "command", command: $c}]}]}}' \
+cp -R "$DIR/install.sh" "$DIR/cockpit.tmux" "$DIR/scripts" "$DIR/.claude-plugin" "$DIR/examples" \
+    "$SLC/"
+slroot=$(jq -r '[.hooks[][].hooks[].command | select(test("/scripts/agent-state "))][0]
+    | sub("/scripts/.*"; "")' "$SLEX")
+jq --arg old "$slroot" --arg new "$SLC" 'walk(if type == "object" and has("command")
+    then .command |= (split($old) | join($new)) else . end)' "$SLH/wired.json" \
     > "$SLH/.claude/settings.json"
 case $SLC in
     *tmux-cockpit*|*agent-state*) slck="the copy's path names one: $SLC" ;;
@@ -31929,8 +31974,27 @@ case $SLC in
            TMUX_TMPDIR="$SLH" "$SLC/install.sh" --check 2>&1 |
            sed -n 's/^\[ *\([a-z]*\) *\] *hooks *\(.*\)/\1 \2/p' | sed 's/  */ /g; s/ $//') ;;
 esac
-is "--check: review-gate at this checkout's root is a cockpit hook, whatever the path holds (#1740)" \
-    "ok 1 cockpit hooks merged" "$slck"
+is "--check: hooks at this checkout's root count, whatever the path holds, none lacking (#1740)" \
+    "ok $slall cockpit hooks merged" "$slck"
+# The example is what the hooks row checks against: a checkout without it, or with one jq cannot
+# read, says so, and the mod row waits as on a failed read (#1740).
+SLNX=$(cd -P "$(mktmpd)" && pwd)
+cp -R "$DIR/install.sh" "$DIR/cockpit.tmux" "$DIR/scripts" "$DIR/.claude-plugin" "$SLNX/"
+cp "$SLH/wired.json" "$SLH/.claude/settings.json"
+slnx() {                      # the copy's hooks and mod rows, as "<mark> <row> <found>;"
+    env -u TMUX -u TMUX_PANE HOME="$SLH" XDG_BIN_HOME="$SLH/bin" XDG_CONFIG_HOME="$SLH/cfg" \
+        TMUX_TMPDIR="$SLH" "$SLNX/install.sh" --check 2>&1 |
+        sed -n 's/^\[ *\([a-z]*\) *\] *\(hooks\|mod\)  *\(.*\)/\1 \2 \3/p' |
+        sed 's/  */ /g; s/ $//' | tr '\n' ';'
+}
+slnxw="fail hooks cannot read $SLNX/examples/claude-hooks.json restore the checkout from git;$(:
+    )skip mod hooks count unreadable;"
+is "--check: no examples/claude-hooks.json fails the hooks row by name, the mod row waits (#1740)" \
+    "$slnxw" "$(slnx)"
+mkdir "$SLNX/examples"; printf 'not json\n' > "$SLNX/examples/claude-hooks.json"
+is "--check: an examples/claude-hooks.json jq cannot read is a fail hooks row naming it (#1740)" \
+    "$slnxw" "$(slnx)"
+unset -f slnx
 cp "$SLH/wired.json" "$SLH/.claude/settings.json"
 slrun --uninstall --hooks >/dev/null
 is "--uninstall --hooks removes every cockpit command and nothing foreign" "0 1 1" \
@@ -32467,11 +32531,14 @@ jq '{hooks: (.hooks | .PostToolUse |= map(select(.matcher != "TaskStop"))
 tirun() { env -u TMUX -u TMUX_PANE HOME="$TIH" XDG_BIN_HOME="$TIH/bin" XDG_CONFIG_HOME="$TIH/cfg" \
         TMUX_TMPDIR="$TIH" "$DIR/install.sh" "$@" 2>&1
 }
-tisub() { tirun --check | sed -n 's/^\[ *\([a-z]*\) *\] *subhooks *\(.*\)/\1 \2/p' |
+tiall=$(jq '[.hooks[][].hooks[]] | length' "$DIR/examples/claude-hooks.json")
+tihk() { tirun --check | sed -n 's/^\[ *\([a-z]*\) *\] *hooks *\(.*\)/\1 \2/p' |
         sed 's/  */ /g; s/ $//'
 }
-is "--check before: 4 of 6, and it says to re-run --hooks" \
-    "warn 4 of 6 subagent hooks merged re-run install.sh --hooks" "$(tisub)"
+is "--check before: the hooks row names PostToolUse and Stop, and says to re-run --hooks (#1740)" \
+    "warn $((tiall - 2)) cockpit hooks merged, none for: PostToolUse, Stop $(:
+    )re-run install.sh --hooks" \
+    "$(tihk)"
 tirun --hooks >/dev/null; TIONE=$(cat "$TIH/.claude/settings.json"); tirun --hooks >/dev/null
 is "upgrading a pre-#403 box: a second --hooks changes nothing" "$TIONE" \
     "$(cat "$TIH/.claude/settings.json")"
@@ -32487,7 +32554,7 @@ is "--hooks twice: sub-taskstop once under PostToolUse TaskStop, sub-reconcile o
    "$(tin PostToolUse TaskStop sub-taskstop) $(tin Stop '' sub-reconcile)"
 is "and the user's own Stop hook and cockpit's done and review-gate are all still there" "1 1 1" \
    "$(jq '[.. | strings | select(. == "my-own-stop-hook")] | length' "$TIH/.claude/settings.json") $(tin Stop '' done) $(jq '[.hooks.Stop[].hooks[].command | select(test("review-gate$"))] | length' "$TIH/.claude/settings.json")"
-is "--check after: all 6" "ok all 6 subagent hooks merged" "$(tisub)"
+is "--check after: none lacking (#1740)" "ok $tiall cockpit hooks merged" "$(tihk)"
 fi
 
 echo "== agent names match in any case (#508) =="
@@ -32688,33 +32755,33 @@ for f in '.a?.b' '.a[]?.b' '.[0]?.b' '.a?[0]' 'capture("x")? | .c' 'capture("x")
     printf '%s\n' "$f" | grep -qE "$j17re" || j17n=$((j17n + 1))
 done
 is "the shape check flags the rejected spellings and passes the accepted ones" "13" "$j17n"
-# A jq that cannot compile a filter exits 3: --check says so, not "0 of 6".
+# A jq that cannot compile a filter exits 3: --check says so, not a count of 0.
 J3=$(mktmpd); mkdir -p "$J3/home/.claude" "$J3/shim"
 echo '{"hooks":{}}' > "$J3/home/.claude/settings.json"
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo jq-9.9; exit 0; }\nexit 3\n' > "$J3/shim/jq"
 chmod +x "$J3/shim/jq"
-j3rows() {                    # the hooks, statusline and subhooks rows, as "<mark> <row> <found>;"
+j3rows() {                    # the hooks and statusline rows, as "<mark> <row> <found>;"
     env -u TMUX -u TMUX_PANE PATH="$J3/shim:$PATH" HOME="$J3/home" \
         XDG_BIN_HOME="$J3/home/bin" XDG_CONFIG_HOME="$J3/home/cfg" TMUX_TMPDIR="$J3" \
         "$DIR/install.sh" --check 2>&1 \
-    | sed -n 's/^\[ *\([a-z]*\) *\] *\(hooks\|statusline\|subhooks\) *\(.*\)/\1 \2 \3/p' \
+    | sed -n 's/^\[ *\([a-z]*\) *\] *\(hooks\|statusline\) *\(.*\)/\1 \2 \3/p' \
     | sed 's/  */ /g; s/ $//' | tr '\n' ';'
 }
 j3msg='jq-9.9 rejected the filter report it: tmux-cockpit issue'
-is "a jq compile error is a fail row, named, for the hooks, statusline and subhooks rows" \
-   "fail hooks $j3msg;fail statusline $j3msg;fail subhooks $j3msg;" "$(j3rows)"
+is "a jq compile error is a fail row, named, for the hooks and statusline rows" \
+   "fail hooks $j3msg;fail statusline $j3msg;" "$(j3rows)"
 # A missing settings.json is read as null, so the filter is still compiled (#2031).
 rm "$J3/home/.claude/settings.json"
-is "with no settings.json, a jq compile error is still a fail row in the same three (#2031)" \
-   "fail hooks $j3msg;fail statusline $j3msg;fail subhooks $j3msg;" "$(j3rows)"
+is "with no settings.json, a jq compile error is still a fail row in the same two (#2031)" \
+   "fail hooks $j3msg;fail statusline $j3msg;" "$(j3rows)"
 rm -rf "$J3"
 unset -f j3rows
 
 echo "== install.sh --check: the mod row, read from settings.json with no claude started (#1424) =="
 # The doctor reports the cockpit-events mod (docs/mod.md) from ~/.claude/settings.json with jq
 # and starts no claude. This checkout's marketplace with the mod enabled is ok. A missing,
-# disabled or other checkout's mod is a warn with its fix. Like subhooks, it skips until the
-# cockpit hooks are merged, so the hooks row speaks first. Each row writes the settings.json of
+# disabled or other checkout's mod is a warn with its fix. It skips until the cockpit hooks
+# are merged, so the hooks row speaks first. Each row writes the settings.json of
 # a faked HOME and reads the mod row alone, its columns squeezed to one space.
 if ! command -v jq >/dev/null 2>&1; then skip_ "the --check mod rows (no jq)"; else
 MC=$(mktmpd); mkdir -p "$MC/h/.claude" "$MC/bare" "$MC/tt" "$MC/j1" "$MC/j3" "$MC/p"
@@ -32756,7 +32823,7 @@ is "--check, no cockpit hooks merged: a skip mod row, the hooks row speaks" \
    "skip no cockpit hooks yet" "$(mcrow)"
 is "--check, no ~/.claude: a skip mod row" "skip no Claude Code" "$(mcrow '' "$MC/bare")"
 # A jq that cannot compile a filter exits 3 (#481): the mod's own filter is a fail row, and
-# a hooks count it cannot read leaves the mod row a skip, as the subhooks row.
+# a hooks count it cannot read leaves the mod row a skip.
 mcset "$MC/hooks.json" "$MCOURS + $MCON"
 mcjq() {                      # <folder> <shell lines>: a jq there that says jq-9.9, then runs them
     printf '#!/bin/sh\n[ "$1" = --version ] && { echo jq-9.9; exit 0; }\n%s\n' "$2" > "$1/jq"
@@ -32769,8 +32836,11 @@ is "--check, a jq that cannot compile the mod's filter: a fail mod row" \
    "fail jq-9.9 rejected the filter report it: tmux-cockpit issue" "$(mcrow "$MC/j1:$PATH")"
 is "--check, a jq that cannot compile the hooks count: a skip mod row" \
    "skip hooks count unreadable" "$(mcrow "$MC/j3:$PATH")"
-# The names come from the checkout's marketplace file: a copy without it is a fail row.
+# The names come from the checkout's marketplace file: a copy without it is a fail row. The
+# copy holds examples/, as the hooks row reads it: without it that row fails, and the mod row
+# waits for it (#1740).
 cp "$DIR/install.sh" "$MC/p/"; ln -s "$DIR/scripts" "$MC/p/scripts"
+ln -s "$DIR/examples" "$MC/p/examples"
 is "--check from a copy with no .claude-plugin/marketplace.json: a fail mod row naming it" \
    "fail cannot read $(cd -P "$MC/p" && pwd)/.claude-plugin/marketplace.json $(:
    )restore the checkout from git" "$(mcrow '' '' "$MC/p/install.sh")"
@@ -32839,7 +32909,6 @@ cc_row() {                    # <row>: its mark and found column in cc_out, one 
 }
 is "--check with CLAUDE_CONFIG_DIR set reads the hooks row from that dir's settings.json" ok \
    "$(cc_row hooks | cut -d' ' -f1)"
-is "and the subhooks row from it" ok "$(cc_row subhooks | cut -d' ' -f1)"
 is "and the mod row from it" "ok cockpit-events from this checkout" "$(cc_row mod)"
 cc_box s "$CC/empty.json"
 cc_run s "$DIR/install.sh" >/dev/null
