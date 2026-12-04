@@ -98,6 +98,10 @@ pub fn session_dir(id: &str, root: &str) -> Option<PathBuf> {
     Some(state.join(format!("tmux-cockpit/review/{}-{n}", id.trim_start_matches('%'))))
 }
 
+/// The `--format` of [`review_base`]'s one `for-each-ref`: refname, sha, upstream, its track and
+/// symref, tab-separated. [`default_refs`] reads the rows of the default branch's refs in it.
+const REFS: &str = "--format=%(refname)%09%(objectname)%09%(upstream:short)%09%(upstream:track)%09%(symref:short)";
+
 /// review-diff.sh's `review_base`, for `dir`: the first case that holds among
 /// since-review, branch and uncommitted, starting at `mode`. `br` and `head`
 /// are the branch and its sha when the caller already has them.
@@ -121,7 +125,7 @@ pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Base {
         None,
         &[
             "for-each-ref",
-            "--format=%(refname)%09%(objectname)%09%(upstream:short)%09%(upstream:track)%09%(symref:short)",
+            REFS,
             "--",
             &rname,
             &bref,
@@ -131,13 +135,11 @@ pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Base {
         ],
     );
     let (mut ckpt, mut bups, mut btrack) = (String::new(), String::new(), String::new());
-    let (mut mainsha, mut mastersha) = (String::new(), String::new());
-    let (mut ohead, mut osha) = (String::new(), String::new());
+    let mut rest = Vec::new();
     for l in rows.lines() {
         let mut f = l.split('\t');
         let (name, sha) = (f.next().unwrap_or(""), f.next().unwrap_or("").to_string());
         let (ups, track) = (f.next().unwrap_or("").to_string(), f.next().unwrap_or("").to_string());
-        let sym = f.next().unwrap_or("").to_string();
         if name == rname {
             ckpt = sha;
         } else if name == bref {
@@ -145,14 +147,12 @@ pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Base {
                 head = sha;
             }
             (bups, btrack) = (ups, track);
-        } else if name == "refs/remotes/origin/HEAD" {
-            (ohead, osha) = (sym, sha);
-        } else if name == "refs/heads/main" {
-            mainsha = sha;
-        } else if name == "refs/heads/master" {
-            mastersha = sha;
+        } else {
+            rest.push(l);
         }
     }
+    // The branch's own row is no rung: on main, main's row is the branch's.
+    let (ohead, mainsha, mastersha) = default_refs(rest);
     let held = |rev: &str, label: &str, mode: &str| Base {
         rev: rev.into(),
         label: label.into(),
@@ -165,14 +165,8 @@ pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Base {
         let (up, upsha) = if !bups.is_empty() && btrack != "[gone]" {
             let s = if btrack.contains("ahead") { String::new() } else { head.clone() };
             (bups.clone(), s)
-        } else if !ohead.is_empty() {
-            (ohead, osha)
-        } else if !mainsha.is_empty() {
-            ("main".to_string(), mainsha)
-        } else if !mastersha.is_empty() {
-            ("master".to_string(), mastersha)
         } else {
-            (String::new(), String::new())
+            default_of(ohead, mainsha, mastersha).unwrap_or_default()
         };
         if !up.is_empty() && (head.is_empty() || upsha != head) {
             let mb = git(dir, &[], None, &["merge-base", &up, "HEAD"]).trim_end_matches('\n').to_string();
@@ -185,6 +179,40 @@ pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Base {
         }
     }
     held("HEAD", "uncommitted", "uncommitted")
+}
+
+/// The first that is there among the three it is given, with its sha: origin/HEAD's target, else
+/// main, else master. They are [`review_base`]'s rungs after the upstream. `ohead` is
+/// origin/HEAD's `%(symref:short)` and sha, and the three come from [`default_refs`], so from the
+/// rows its caller hands that parse: [`review_base`] holds back the branch's own row, so on main
+/// with no origin/HEAD and a local master this is master. None when all three are empty.
+fn default_of(ohead: (String, String), mainsha: String, mastersha: String) -> Option<(String, String)> {
+    if !ohead.0.is_empty() {
+        Some(ohead)
+    } else if !mainsha.is_empty() {
+        Some(("main".to_string(), mainsha))
+    } else if !mastersha.is_empty() {
+        Some(("master".to_string(), mastersha))
+    } else {
+        None
+    }
+}
+
+/// origin/HEAD's `%(symref:short)` and sha, main's sha and master's sha, from `for-each-ref` rows
+/// in [`REFS`]' format. A row of any other ref is skipped, and a ref with no row is empty.
+fn default_refs<'a>(rows: impl IntoIterator<Item = &'a str>) -> ((String, String), String, String) {
+    let (mut ohead, mut main, mut master) = ((String::new(), String::new()), String::new(), String::new());
+    for l in rows {
+        let f: Vec<&str> = l.split('\t').collect();
+        let field = |i: usize| f.get(i).copied().unwrap_or_default().to_string();
+        match f[0] {
+            "refs/remotes/origin/HEAD" => ohead = (field(4), field(1)),
+            "refs/heads/main" => main = field(1),
+            "refs/heads/master" => master = field(1),
+            _ => {}
+        }
+    }
+    (ohead, main, master)
 }
 
 /// `1.2.3`, the installed binary's version and path, and the version
