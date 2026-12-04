@@ -6126,6 +6126,9 @@ if [ ! -x "$DIR/bin/cockpit-tui" ]; then
 elif need_tmux "the counts with a newline in an ssh word"; then :; else
     TMN="cockpit-tmn-$$"; SOCKS="$SOCKS $TMN"
     "$TMUX_REAL" -L "$TMN" -f /dev/null new-session -d -s s -c "$TMR" 'exec sleep 300' >/dev/null 2>&1
+    # the agent list cockpit.tmux sets: a restore into a server with a session refuses with none
+    # (#2066)
+    "$TMUX_REAL" -L "$TMN" set -g @cockpit_agents_glob '|claude|'
     (umask 077; mkdir -p "$TMR/state/tmux-cockpit/layouts"
      cat > "$TMR/state/tmux-cockpit/layouts/1795951160000-manual.json" <<'SAVE'
 {"schema_version":4,"sessions":[{"name":"s","windows":[
@@ -9363,6 +9366,9 @@ lt_none() {                   # <row> [NAME=value...]: the tick saved nothing, a
 }
 fresh_server -L "$LTS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$LTD/w" 'exec sleep 300'
 lt_tm set -g @cockpit_restore_decided 1
+# The agent list cockpit.tmux sets: only its load and its window and pane hooks start the default
+# poller, and a save refuses with no list (#2066).
+lt_tm set -g @cockpit_agents_glob '|claude|'
 lt_saved "no record: a tick saves, by the timer trigger, and the record says so"
 # The record the binary wrote, as the poller reads it: its time is tmux's clock in seconds. The
 # field is checked for digits first: arithmetic on an empty one would end the block (#1875).
@@ -26823,6 +26829,8 @@ if [ "$rsc" != "$rsp/srv (deleted)" ]; then
     skip_ "$rsk so the case can't be made on it: no row for o on such a server"
 else
 rs_main="$RS $RSHOME"; RS=$RSG
+# its own agent list, as the main server's: o's running check refuses with none (#2066)
+"$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
 RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
 rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'
