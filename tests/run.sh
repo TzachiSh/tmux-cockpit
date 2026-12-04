@@ -22989,7 +22989,9 @@ echo "== agent-state: the end of a turn runs auto mode's account-auto for the pa
 # with limit after a StopFailure on rate_limit. cockpit-tui's accounts auto decides the rest. The
 # server's @cockpit_state_cmd is this checkout's agent-state, and account-auto runs a stub
 # cockpit-tui, COCKPIT_TUI_BIN in the server's environment, that keeps its arguments and the log
-# it was given, a line a call, then fails. It answers the hooks' own call, hook launch, with 0.
+# it was given, a line a call, then fails. It answers the hooks' own call, hook launch, with 0, and
+# --version with 9.9.9, as account-auto checks the board first (#2087): ATRV, ATRX and ATRE set its
+# version, its exit and its stderr line for the rows that need another board.
 # Unset, a failed tool, a subagent's StopFailure (#1704) and a hook that is not the pane's own run
 # nothing: each due run's line comes in turn, and none between. A failed account-auto shows
 # nothing in a pane, as run-shell would show a failed command's exit there. account-auto-all, and
@@ -22998,7 +23000,9 @@ if need_tmux "auto mode's trigger"; then :; else
 ATR="cockpit-atr-$$"; SOCKS="$SOCKS $ATR"
 atd=$(cd -P "$(mktmpd)" && pwd)
 printf '%s\n' '#!/bin/sh' '[ "$1" = hook ] && exit 0' \
-    'printf "%s|%s\n" "$*" "${COCKPIT_LOG:-}" >> "$ATRD/calls"' 'exit 1' > "$atd/tui"
+    '[ "$1" = --version ] && { echo "cockpit-tui ${ATRV:-9.9.9}"; exit 0; }' \
+    'printf "%s|%s\n" "$*" "${COCKPIT_LOG:-}" >> "$ATRD/calls"' \
+    '[ -z "${ATRX:-}" ] || { printf "%s\n" "$ATRE" >&2; exit "$ATRX"; }' 'exit 1' > "$atd/tui"
 chmod +x "$atd/tui"
 SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$ATR" -f /dev/null -- -d -s t -x 80 -y 24 -c "$atd" \
     "$SUITE_PANE"
@@ -23080,6 +23084,44 @@ atns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
 atnw="tmux-cockpit: agent-state account-auto: $atns, so auto mode moved nothing"
 is "with no state folder, account-auto says so on the client and runs nothing (#1604)" \
     "display-message -d 0 -l $atnw|" "$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+# #2087: account-auto and account-auto-all check the board first, as #1899 asks of a script that
+# runs a verb, and read its answer. A board below TUI_MIN runs no verb. One at TUI_MIN that answers
+# with the accounts usage, as cockpit-tui 0.8.4 does, is older than the plugin, and its fix is make
+# tui. Any exit but 0 and 1 is said with the board's first line. Exit 1, the verb's own
+# refusal, is in the log alone. Each line comes through hook_fault, with TMUX set, to the tmux
+# first on PATH. The arms print nothing themselves, as run-shell would show it in a pane. The wants
+# read lib/tui.sh's own TUI_MIN and lines.
+atk() {                       # <version> <exit> <stderr>: both arms, then output|shown|verbs run
+    : > "$atd/shown"; : > "$atd/calls"; atko=''
+    for atka in "account-auto $atp" "account-auto-all main"; do
+        # shellcheck disable=SC2086  # the arm and its word
+        atko=$atko$(env -u COCKPIT_LOG PATH="$atd/bin:$PATH" HOME="$atd" XDG_STATE_HOME="$atd/st" \
+            COCKPIT_TUI_BIN="$atd/tui" TMUX="$SOCKDIR/$ATR,0,0" ATRD="$atd" ATRV="$1" \
+            ATRX="$2" ATRE="$3" "$DIR/scripts/agent-state" $atka 2>&1)
+    done
+    printf '%s|%s|%s' "$atko" "$(cat "$atd/shown" 2>/dev/null)" \
+        "$(atc | cut -d'|' -f1 | paste -sd' ')"
+}
+atkmin=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+atkold=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+atkmk=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
+atkd="display-message -d 0 -l tmux-cockpit: agent-state" atkf=", so auto mode moved nothing"
+atkv="accounts auto $atp accounts auto-all main"
+is "a board below TUI_MIN: both account arms say the stale line and run no accounts verb (#2087)" \
+    "|$atkd account-auto: $atkold$atkf"$'\n'"$atkd account-auto-all: $atkold$atkf|" \
+    "$(atk 0.8.1 '' '')"
+atku='cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | add'
+atku="$atku %N | added <dir> [<dev>:<ino>]]"
+is "a board at TUI_MIN that answers with the accounts usage: both arms say run make tui (#2087)" \
+    "|$atkd account-auto: $atkmk$atkf"$'\n'"$atkd account-auto-all: $atkmk$atkf|$atkv" \
+    "$(atk "$atkmin" 2 "$atku")"
+atkx="$atkd account-auto: cockpit-tui accounts auto $atp exited 101: zz panic one"
+atkx="$atkx"$'\n'"$atkd account-auto-all: cockpit-tui accounts auto-all main exited 101: zz panic one"
+is "any other exit of accounts is said on the client with the board's first line (#2087)" \
+    "|$atkx|$atkv" "$(atk '' 101 "zz panic one"$'\n'"zz two")"
+is "exit 1, the accounts verb's own refusal, stays in the log alone: nothing shows (#2087)" \
+    "||$atkv" "$(atk '' '' '')"
+unset -f atk; unset atkmin atkold atkmk atkd atkf atkv atku atkx atka atko
 # #1604: an account's closing edge. agent-context keeps the pane's reading through the suite's
 # board, whose acct-note, at a reading that closes the account over one that left it open, has
 # tmux start agent-state's account-auto-all for that account while @cockpit_switch is auto. The

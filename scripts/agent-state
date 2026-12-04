@@ -65,6 +65,10 @@ sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
 # its output, or a failed exit, in a pane. account-auto-all <account> is the same for each pane on
 # the account: cockpit-tui's acct-note has tmux run it when the reading it keeps closes the account
 # (tui/src/hook.rs, auto_edge). It hands any word on: cockpit-tui logs one that names no account.
+# The board is checked first, as #1899 asks of a script that runs a verb: this arm runs at a turn
+# end or a closing edge, never at a render. A board tui_check refuses runs no verb. An answer
+# tui_stale reads as a board older than the plugin, and any exit but 0 and 1, is said through
+# hook_fault. 1 is the verb's own refusal, which cockpit-tui logs with why (#2087).
 account-auto|account-auto-all)
     if [ "$1" = account-auto ]; then
         case "${2:-}" in %[0-9]*) ;; *) exit 0 ;; esac
@@ -76,12 +80,29 @@ account-auto|account-auto-all)
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "auto mode moved nothing"; exit 0; }
     # shellcheck source=lib/xdg.sh
     . "${d%/*}/lib/xdg.sh" 2>/dev/null || { lib_fault xdg.sh "auto mode moved nothing"; exit 0; }
+    if ! tui_check >/dev/null; then
+        stale_fix
+        hook_fault "agent-state $1: $REPLY, so auto mode moved nothing"
+        exit 0
+    fi
     if ! tui_log; then
         hook_fault "agent-state $1: $NO_STATE_HOME, so auto mode moved nothing"
         exit 0
     fi
     export COCKPIT_LOG="$REPLY"
-    "$COCKPIT_TUI_BIN" accounts "${words[@]}" >/dev/null 2>&1
+    err=$("$COCKPIT_TUI_BIN" accounts "${words[@]}" 2>&1 >/dev/null)
+    rc=$?
+    case $rc in 0|1) exit 0 ;; esac
+    # A here-string, which bash fills before the call. A process substitution's printf could meet
+    # a pipe tui_stale closed unread, and its write error would reach run-shell's output.
+    if tui_stale "$rc" /dev/stdin <<< "$err"; then
+        stale_fix
+        hook_fault "agent-state $1: $REPLY, so auto mode moved nothing"
+    else
+        err=${err%%$'\n'*}
+        err=${err//[[:cntrl:]]/ }
+        hook_fault "agent-state $1: cockpit-tui accounts ${words[*]} exited $rc: $err"
+    fi
     exit 0
     ;;
 esac
