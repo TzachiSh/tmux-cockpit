@@ -135,7 +135,7 @@ fn the_hooks_account_read_names_a_claude_off_the_agent_list_by_its_tree() {
     // the agent list leaves claude out
     fake::stub_tmux(
         &dir.join("bin/tmux"),
-        &format!("case \"$1\" in display-message) cat {d}/row ;; show-option) printf '|codex|' ;; esac\n"),
+        &format!("case \"$1\" in display-message) cat '{d}/row' ;; show-option) printf '|codex|' ;; esac\n"),
     );
     // the pane's tree as the walk reads it under COCKPIT_PROC_DIR (#1715): the shell, 100, and
     // under it 101, named as Claude Code's version title

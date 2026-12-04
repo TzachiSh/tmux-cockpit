@@ -26117,9 +26117,10 @@ is "#1691: and with no @cockpit_resume_dir nothing is split, nothing ran" "1 " \
     "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
 unset rsnd
-# A second copy of a live session is refused: a pane whose command is Claude
-# Code's (claude on @cockpit_agents_glob, or a claude renamed to its version) holding
-# the id. The ended panes above held it too and never blocked a resume.
+# A second copy of a live session is refused: a pane holding the id whose command is Claude
+# Code's, that is claude on @cockpit_agents_glob, a claude its hooks mark with @panestate
+# (#2050), or a claude renamed to its version. The ended panes above held it too and never
+# blocked a resume.
 "$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
 # The test is the board's data::session_runs, which `cockpit-tui resume running` calls (#1691,
 # #830, #2039): no digit is needed between separators, and a relative path and leading dashes

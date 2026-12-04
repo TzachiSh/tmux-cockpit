@@ -2664,13 +2664,15 @@ note.
   started in`), a start folder that is gone or can't be entered (#1796), or an account
   that `command` refuses (`✕ cockpit: not resumed: <label>: account unknown`, #1746); and a
   second copy, `✕ cockpit: <first 8 of the id> is already running in <label>`, when
-  any pane, the target included, holds the id and runs Claude Code (its command
-  `claude` while `@cockpit_agents_glob` names it, or version-shaped, #2039), with or
-  without `@panestate` (SessionStart and idle clear it), read by `cockpit-tui resume
-  running` at the key so a stale board cannot skip it ([Resume rules](#resume-rules-1691)).
+  any pane, the target included, holds the id and runs Claude Code: its command is
+  `claude` while `@cockpit_agents_glob` names it or its hooks mark it (`@panestate`,
+  #2050), or a version-shaped name (#2039). SessionStart and idle clear `@panestate`, so a
+  claude the list names counts without it. The wrapper asks `cockpit-tui resume running` at
+  the key, so a stale board cannot skip it ([Resume rules](#resume-rules-1691)).
   An ended pane holding it does not block, nor does one where another agent, such as
-  codex, runs now. The wrapper reads the command only, not the process tree the board
-  reads: a live claude under a foreground editor is not seen there.
+  codex, runs now. The binary reads each pane's command and `@panestate`, not the process
+  tree the board reads: a live claude under a foreground editor is not seen there, nor is
+  a claude off the list whose `@panestate` was cleared.
 - The `?` legend gains `◌ ended: its agent is gone`.
 - Goldens: the confirm's question in `board-confirm-{60,100}`; the `x` and `o`
   rows and the legend in `board-help-{60,100,180,tiles-100}`. No list or tile
