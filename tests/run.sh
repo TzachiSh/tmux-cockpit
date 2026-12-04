@@ -32015,7 +32015,26 @@ is "--check: no examples/claude-hooks.json fails the hooks row by name, the mod 
 mkdir "$SLNX/examples"; printf 'not json\n' > "$SLNX/examples/claude-hooks.json"
 is "--check: an examples/claude-hooks.json jq cannot read is a fail hooks row naming it (#1740)" \
     "$slnxw" "$(slnx)"
-unset -f slnx
+# The example must be sound, or the row names it: hooks an object with an event, each event a
+# list of entries, each entry's hooks a list, and each hook a command (#1740).
+slexb() {                     # <jq filter>: the copy's example, the checkout's run through it
+    jq "$1" "$DIR/examples/claude-hooks.json" > "$SLNX/examples/claude-hooks.json"
+}
+slexb '.hooks.Stop = "x"'
+is "--check: an example whose Stop is no list fails the hooks row by name (#1740)" \
+    "$slnxw" "$(slnx)"
+slexb '.hooks.Stop[0].hooks = "x"'
+is "--check: an example whose Stop entry's hooks are no list fails the hooks row by name (#1740)" \
+    "$slnxw" "$(slnx)"
+slexb 'del(.hooks.Stop[0].hooks[0].command)'
+is "--check: an example hook with no command fails the hooks row by name (#1740)" \
+    "$slnxw" "$(slnx)"
+slexb '.hooks = {}'
+is "--check: an example with no events fails the hooks row by name (#1740)" "$slnxw" "$(slnx)"
+slexb '.hooks |= [.[]]'
+is "--check: an example whose hooks are a list fails the hooks row by name (#1740)" \
+    "$slnxw" "$(slnx)"
+unset -f slnx slexb
 cp "$SLH/wired.json" "$SLH/.claude/settings.json"
 slrun --uninstall --hooks >/dev/null
 is "--uninstall --hooks removes every cockpit command and nothing foreign" "0 1 1" \
