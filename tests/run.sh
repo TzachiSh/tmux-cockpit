@@ -32673,32 +32673,33 @@ is "and the file is the one it started as" "$(jq -S . "$SLH/orig.json")" \
 # the rule --check reads the file by (#2035). The merge took the first of two values as the whole
 # file and wrote it back alone, and filled an empty file in. The removal edited each value of two.
 # Each now refuses by name, exits 1 and leaves the file and its folder as they were. A file with no
-# JSON gets the removal's line from the merge too.
-slref() {                     # <install.sh args>: "<exit>|<lines equal to $slwant>|<file>|<folder>"
-    local out rc ls0
-    cp "$SLSET" "$SLH/before.json"; ls0=$(ls -A "$SLH/.claude")
+# JSON gets the removal's line from the merge too. Each row starts from its own copy of the file,
+# so a run that does write leaves the next row's file alone.
+slref() {                     # <file> <install.sh args>: "<exit>|<lines equal to $slwant>|<file>|<folder>"
+    local out rc ls0 src=$1
+    shift
+    cp "$src" "$SLSET"; cp "$src" "$SLH/before.json"; ls0=$(ls -A "$SLH/.claude")
     out=$(slrun "$@"); rc=$?
     printf '%s|%s|%s|%s' "$rc" "$(printf '%s\n' "$out" | grep -cxF -- "$slwant")" \
         "$(cmp -s "$SLSET" "$SLH/before.json" && echo same || echo changed)" \
         "$([ "$(ls -A "$SLH/.claude")" = "$ls0" ] && echo same || echo changed)"
 }
 slwant="$SLSET does not hold one JSON value; refusing to touch it: remove the file, or put {} in it"
-cat "$SLH/wired.json" "$SLH/wired.json" > "$SLSET"
+cat "$SLH/wired.json" "$SLH/wired.json" > "$SLH/two.json"; : > "$SLH/none.json"
+printf '{ "hooks": [ broken' > "$SLH/broken.json"
 is "--hooks: a settings.json of two JSON values is refused by name and left as it was (#2079)" \
-    "1|1|same|same" "$(slref --hooks)"
+    "1|1|same|same" "$(slref "$SLH/two.json" --hooks)"
 is "--hooks --dry-run: a settings.json of two JSON values is refused the same way (#2079)" \
-    "1|1|same|same" "$(slref --hooks --dry-run)"
+    "1|1|same|same" "$(slref "$SLH/two.json" --hooks --dry-run)"
 is "--uninstall --hooks: a settings.json of two JSON values is refused and left as it was (#2079)" \
-    "1|1|same|same" "$(slref --uninstall --hooks)"
-: > "$SLSET"
+    "1|1|same|same" "$(slref "$SLH/two.json" --uninstall --hooks)"
 is "--hooks: an empty settings.json is refused by name and left empty (#2079)" \
-    "1|1|same|same" "$(slref --hooks)"
+    "1|1|same|same" "$(slref "$SLH/none.json" --hooks)"
 is "--uninstall --hooks: an empty settings.json is refused by the same line (#2079)" \
-    "1|1|same|same" "$(slref --uninstall --hooks)"
+    "1|1|same|same" "$(slref "$SLH/none.json" --uninstall --hooks)"
 slwant="$SLSET is not valid JSON; refusing to touch it"
-printf '{ "hooks": [ broken' > "$SLSET"
 is "--hooks: a settings.json with no JSON gets the removal's line and stays as it was (#2079)" \
-    "1|1|same|same" "$(slref --hooks)"
+    "1|1|same|same" "$(slref "$SLH/broken.json" --hooks)"
 unset -f slref
 fi
 echo "== tmux-review --request: the popup title shows a # in the repo path, never expands it (#329) =="
