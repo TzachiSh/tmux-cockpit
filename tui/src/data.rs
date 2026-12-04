@@ -1256,8 +1256,9 @@ pub(crate) fn agents_read() -> Result<(), &'static str> {
 
 /// #2056: the agent list names a command, for a caller that must refuse while it names none, as
 /// on a server cockpit.tmux has not loaded. [`agentish`] then names only a version-shaped command
-/// an agent's, so a claude whose hooks set no @panestate is not seen. An unread list is
-/// [`agents_read`]'s to refuse, which its caller asks first. [`agents_on`]'s.
+/// an agent's, so a claude whose hooks set no @panestate, and whose pane shows no version-shaped
+/// name, is not seen. An unread list is [`agents_read`]'s to refuse, which its caller asks first.
+/// [`agents_on`]'s.
 fn agents_named() -> Result<(), &'static str> {
     match agents_listed() {
         Some(false) => Err("the agent list, @cockpit_agents_glob, is empty"),

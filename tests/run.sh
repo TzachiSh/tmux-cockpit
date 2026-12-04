@@ -22568,8 +22568,9 @@ ASWF="$aswf" SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$ASW" -f /dev/null -- -d 
 aswp=$("$TMUX_REAL" -L "$ASW" display -p -t t: '#{pane_id}' 2>/dev/null)
 aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" \
     "cd \"\$ASWF\" && $SUITE_PANE" 2>/dev/null)
-# The agent list is `|claude|`, as cockpit.tmux sets it: with none the switch cannot tell whether
-# a claude runs on 3, and says so (#2056).
+# The agent list is `|claude|` here. cockpit.tmux sets a longer one, and this names the one
+# command these panes run: with none the switch cannot tell whether a claude runs on 3, and says
+# so (#2056).
 "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate done \; \
     set -p -t "$aswr" @panestate running \; set -g @cockpit_pool "main 2 3" \; \
     set -g @cockpit_agents_glob '|claude|' \; \

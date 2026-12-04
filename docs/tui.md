@@ -3045,7 +3045,7 @@ note.
   file's mode is put back. Each step says what it did, then `Enter closes this window`, and it
   reads a line. It exits 1 when a step failed. It copies no trust either while the agent list
   (`@cockpit_agents_glob`) is unread or empty (#2056), as a claude whose hooks set no
-  `@panestate` is then not seen.
+  `@panestate`, and whose pane shows no version-shaped name, is then not seen.
 
 ### Contract changes for accounts as config folders (#1814, for #61)
 
