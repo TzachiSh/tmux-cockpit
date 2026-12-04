@@ -440,10 +440,11 @@ mod tests {
         assert_eq!(rig.tmux().as_deref(), Some(shown));
     }
 
-    /// The board's test on the command alone: version-shaped counts with no agent list, and a
-    /// pane that holds the id under a command that is no agent's, or another id, never does.
+    /// Claude's command by the board's test on the command alone (#2039): its version-shaped
+    /// title counts with no agent list, and a pane that holds the id under a command that is no
+    /// claude's, or another id, never does.
     #[test]
-    fn running_is_the_first_pane_holding_the_id_whose_command_is_an_agents() {
+    fn running_is_the_first_pane_holding_the_id_whose_command_is_claudes() {
         let row = |p: &str, s: &str, c: &str| format!("{p}\u{1f}{s}\u{1f}{c}");
         let other = "1b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
         let out = [
@@ -464,10 +465,10 @@ mod tests {
         assert_eq!(running_in(&format!("{}\r\n", row("%7", ID, "2.1.318")), ID), None);
     }
 
-    /// `live` reads the same rows: each session id an agent's pane holds, once, in the order of
+    /// `live` reads the same rows: each session id a claude's pane holds, once, in the order of
     /// its first pane, and no field that is no session id, as writes.sh makes a file name of it.
     #[test]
-    fn live_is_each_session_id_an_agents_pane_holds_once() {
+    fn live_is_each_session_id_a_claudes_pane_holds_once() {
         let row = |p: &str, s: &str, c: &str| format!("{p}\u{1f}{s}\u{1f}{c}");
         let other = "1b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
         let out = [

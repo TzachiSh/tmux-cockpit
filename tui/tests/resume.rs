@@ -86,7 +86,7 @@ fn text(b: &[u8]) -> String {
 /// A pane that holds the id and runs claude is the copy that runs; one that holds it under a
 /// shell, or a claude that holds another id, is not.
 #[test]
-fn running_names_the_pane_that_holds_the_session_and_runs_an_agent() {
+fn running_names_the_pane_that_holds_the_session_and_runs_claude() {
     let Some(r) = Rig::start("running") else {
         eprintln!("SKIP: no tmux to start a private server");
         return;
@@ -111,10 +111,10 @@ fn running_names_the_pane_that_holds_the_session_and_runs_an_agent() {
     );
 }
 
-/// `live` names each session an agent's pane holds now, once, in the order of its first pane,
+/// `live` names each session a claude's pane holds now, once, in the order of its first pane,
 /// and none a shell holds: the list #1719 moves `scripts/lib/writes.sh` onto.
 #[test]
-fn live_names_each_session_an_agents_pane_holds_once() {
+fn live_names_each_session_a_claudes_pane_holds_once() {
     let Some(r) = Rig::start("live") else {
         eprintln!("SKIP: no tmux to start a private server");
         return;

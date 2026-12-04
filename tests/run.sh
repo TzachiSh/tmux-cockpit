@@ -32635,7 +32635,7 @@ ac_o() {                      # ac_o <folder>: one o on snooze; note, which, don
     mkdir -p "$1/stub" "$1/home/.claude"
     printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "${0%%/*}/ran"\nexit 0\n' > "$1/stub/claude"
     chmod +x "$1/stub/claude"
-    ac new-window -d -t t: -c "$1" "PATH=\"$1/stub:\$PATH\"; export PATH; \
+    ac new-window -d -t t: -c "$1" "PATH=$(tq "$1/stub"):\$PATH; export PATH; \
 command -v claude > $(tq "$1/which"); env AC_ROW=$(tq "$1") COCKPIT_TUI_BIN=$(tq "$ACD/bin") \
 HOME=$(tq "$1/home") XDG_STATE_HOME=$(tq "$1/state") COCKPIT_LOG=$(tq "$1/tui.log") \
 $(tq "$DIR/scripts/cockpit-board") -p $ACH; \
@@ -32658,8 +32658,9 @@ until_out xxxxx ac display -p '#{S:#{W:#{P:x}}}'
 is "and no claude was started for it" "xxxxx|" \
     "$(ac display -p '#{S:#{W:#{P:x}}}')|$(cat "$ACD/o1/stub/ran" 2>/dev/null)"
 # #2039: the same session on OPENCODE alone. OpenCode is an agent but no claude, so no claude
-# runs the session there: o resumes it in the folder it started in, and the row's own stub
-# claude gets --resume and the id. Its note stays empty: the board ends on a resume.
+# runs the session there and o resumes it: the row's own stub claude gets --resume and the id.
+# The row reads that argv and the note, which stays empty, as the board ends on a resume. snooze
+# needs a start folder for o to go ahead.
 ac set -pu -t "$ACL" @cockpit_session; ac set -p -t "$ACO" @cockpit_session "$SID"
 ac set -p -t "$ACS" @cockpit_resume_dir "$ACD"
 ac_o "$ACD/o2"
