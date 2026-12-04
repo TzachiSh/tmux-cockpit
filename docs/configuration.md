@@ -191,6 +191,37 @@ The board's `m` runs the same switch on the selected agent. Its footer lists the
 on a claude whose hooks say its turn is over, as the switch does not read the pane's own session
 transcript, and a refusal stays on the footer until a key.
 
+### Auto mode
+
+`@cockpit_switch` says when the switch runs. `key`, the default, leaves it to the board's `m`.
+`auto` also runs it at the end of a turn, for a claude whose own account is closed:
+
+```tmux
+set -g @cockpit_switch auto
+```
+
+At each turn end of a pane's own claude, done or stopped on an error, its hook has tmux run
+`cockpit-tui accounts auto %N`. That moves the pane as `m` would, with the same refusals, but only
+when the pane's account is closed by its kept reading. A pane whose account is open, or that the
+board names no account for, stays, and nothing is said. A reading that cannot be read, or that is
+no reading, leaves auto mode unable to tell, so the pane stays and the log says why. A move shows
+`cockpit: <pane> moved from <a> to <b>: <a> closed <time>` and goes to the log, as does each
+refusal and why the move copied no trust. Any other value of `@cockpit_switch` is an error in the
+log, and nothing moves.
+
+Auto mode acts on the kept reading alone. No run has shown whether the status line's reading
+reaches 100% before a turn fails on its limit. If it does not, the turn stops on an error while
+the reading does not close the account, and auto mode leaves the pane: the log then says that the
+turn failed on `rate_limit` and what the reading said.
+
+A claude with background subagents moves only once they are done. At the turn end, the hook that
+writes which subagents are still in flight runs beside the one that runs auto mode, so a subagent
+that has just ended can still read as running. The switch then refuses, the log says why, and the
+next turn end tries again.
+
+Anthropic's terms do not mention rotating between your own subscriptions, so turning auto mode on
+is your own risk call.
+
 ## Allowance warnings
 
 A tile shows what is left of its agent's 5-hour and weekly allowance. A window takes the warning
