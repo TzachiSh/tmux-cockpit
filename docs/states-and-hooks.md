@@ -723,13 +723,15 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
 
 ## Auto mode at a turn's end
 
-With `@cockpit_switch auto` (docs/configuration.md, "Auto mode"), a `done` or `error` from the
-pane's own claude ends the state it writes by having tmux run `agent-state account-auto <pane>`
-through `run-shell -b` (#1604). That runs outside claude's process tree, so the restart it may
-make cannot end the hook that asked for it, and the hook returns at once. It is the last command
-of the transition's body: tmux runs it only when the hook writes its state, after that write, so
-`cockpit-tui accounts auto` reads the state this hook wrote, and a refused transition runs none
-(#2042). A StopFailure whose
+With `@cockpit_switch auto` (docs/configuration.md, "Auto mode"), a `done` or `error` the
+transition takes, from the pane's own claude, ends the state it writes by having tmux run
+`agent-state account-auto <pane>` through `run-shell -b` (#1604). That runs outside claude's
+process tree, so the restart it may make cannot end the hook that asked for it, and the hook
+returns at once. It is the last command of the transition's body: tmux runs it only when the hook
+writes its state, after that write, so `cockpit-tui accounts auto` reads the state this hook
+wrote. A `done` or `error` the transition refuses runs no `account-auto` (#2042): a `done` over
+`needs-input` or over `done`, and a StopFailure that finds the pane not `running`. A StopFailure
+whose
 `error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
 `limit`, so a reading that does not close the account at that point is logged with what it said.
 A failed tool's `error` is `running` by then (#1331), a subagent's StopFailure writes nothing
