@@ -2669,7 +2669,8 @@ fi
 echo "== agent-state: a hook that cannot load a lib says which file (#2053) =="
 # Each copy of scripts/ lacks one lib, made with cp -R under mktmpd: the checkout's stays whole.
 # A tmux on PATH logs each display-message that is no -p read, refuses the sweep's batches when
-# lq_no is set, then runs the shim. A stub board answers hook launch with 0. Only a lib that
+# lq_no is set, then runs the shim. A stub board answers hook launch with 0. Each call's stdout
+# goes to $LQD/out. Only a lib that
 # hook_fault cannot live without, lib/fmt.sh, stays unsaid, and the scrub note's hook.sh load
 # (:608 at 52309db6), which runs on every running hook (#2051), says nothing either.
 if need_tmux "a lib that fails to load"; then :; else
@@ -2679,7 +2680,7 @@ LQD=$(mktmpd); LQLOG="$LQD/calls"
     'exec -a claude sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$LQ" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 LQP=$("$TMUX_REAL" -L "$LQ" list-panes -t t -F '#{pane_id}')
-for lq_f in tui hook; do
+for lq_f in tui hook fmt; do
     mkdir "$LQD/no$lq_f"; cp -R "$DIR/scripts" "$LQD/no$lq_f/"
     rm "$LQD/no$lq_f/scripts/lib/$lq_f.sh"
 done
@@ -2697,7 +2698,7 @@ lqs() {                       # <copy> <payload> <TMUX_PANE> <args...>: one call
     : > "$LQLOG"
     printf '%s\n' "$p" | PATH="$LQD:$PATH" LQNO="$lq_no" TMUX="$SOCKDIR/$LQ,0,0" \
         TMUX_PANE="$tp" COCKPIT_TUI_BIN="$LQD/board" XDG_STATE_HOME="$LQD/state" \
-        "$LQD/$c/scripts/agent-state" "$@" >/dev/null 2>&1
+        "$LQD/$c/scripts/agent-state" "$@" > "$LQD/out" 2>/dev/null
 }
 lqo() { "$TMUX_REAL" -L "$LQ" display-message -p -t "$LQP" "#{$1}"; }
 LQM='display-message -d 0 -l tmux-cockpit: agent-state'
@@ -2728,6 +2729,10 @@ is "#2053: session for a pane not its own without lib/tui.sh says so" \
 lqs nohook '{"hook_event_name":"SessionStart","source":"startup"}' "$LQP" off
 is "#2053: the scrub note without lib/hook.sh stays unsaid, as the running path does (#2051)" \
     "|" "$(lqo @panestate)|$(cat "$LQLOG")"
+lqs nofmt '{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}' "" sub-start
+lqrc=$?
+is "#2053: without lib/fmt.sh a hook says nothing, on the client or on stdout, and exits 0" \
+    "0||0" "$lqrc|$(cat "$LQLOG")|$(wc -c < "$LQD/out" | tr -d ' ')"
 "$TMUX_REAL" -L "$LQ" kill-server >/dev/null 2>&1
 unset -f lqs lqo; unset LQ LQD LQLOG LQP LQM lq_f lq_no lqrc
 fi

@@ -433,6 +433,8 @@ session)
     [ -L "$d" ] && d=$(n=0
         while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
             case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
+    # A hook's own call meets the pane check first, which says a broken lib/tui.sh for it: this
+    # text is for a call that names another pane (#2053).
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "it saved no session id"; exit 0; }
     TMUX_PANE=$pane hook_run session

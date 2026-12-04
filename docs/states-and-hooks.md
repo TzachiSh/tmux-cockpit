@@ -94,14 +94,16 @@ they too write nothing, and the message says which file. The poller's writes rea
 and load neither.
 
 The other verbs say a lib that fails to load the same way, through `hook_fault` (#2053). The
-`sub-*` verbs say it for `lib/tui.sh` and `lib/hook.sh`, and a hook on its own pane and
-`session` for `lib/tui.sh`. `notify` and the sweep say it for `lib/hook.sh`, and the sweep
+`sub-*` verbs say it for `lib/tui.sh` and `lib/hook.sh`, and a hook on its own pane for
+`lib/tui.sh`. That pane check comes first, so it speaks for a hook's `session` call too, and
+`session`'s own text is for a call that names another pane. `notify` and the sweep say it for
+`lib/hook.sh`, and the sweep
 still exits with its own status. The sweep runs on each window or pane change, and the pane check
 on every hook, so the message comes back each time until the install is fixed, as
 `hook_run`'s does. Some loads stay unsaid. `lib/fmt.sh` holds `hook_fault`, and
 `cockpit.tmux`'s own load stops on it. The `running` hooks' loads stay unsaid (#2051), and
 `done`'s fails open to `done` (#320). The scrub note's `lib/hook.sh` runs on every `running`,
-`done` and `off` hook, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
+`done`, `off` and `wake` hook, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `review-gate` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
 A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
