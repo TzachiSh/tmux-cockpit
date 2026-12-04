@@ -36,13 +36,18 @@ fi
 . "$DIR/scripts/lib/tmpdir.sh" 2>/dev/null
 declare -F own_tmpdir >/dev/null ||
     own_tmpdir() { own_tmpdir_why='tmpdir.sh did not load'; return 1; }
+# claude_here and claude_hooks_read, for the hooks hint at the end of the load (#1740). A failed
+# load must not stop the plugin's: that hint says it did not load. Keyed on the function, as above.
+# shellcheck source=scripts/lib/claudedir.sh
+. "$DIR/scripts/lib/claudedir.sh" 2>/dev/null
 
 # A hint the user must act on (#1216). dmsg shows it to a client that is there now, but at a
 # server's first start the config loads before any client has a session, and the message
 # goes nowhere. So lhint also keeps it, and the end of the load puts it in
 # @cockpit_load_hint: a one-shot hook shows it to the first client, and the reload key shows
-# it in place of "config reloaded". One load gives at most one: cockpit-tui is missing or
-# old, never both. Each # is doubled as dmsg sends it, so the draw shows the text as written
+# it in place of "config reloaded". One load gives at most one, the first that holds: a
+# cockpit-tui that is missing, old or on another hook ABI, the save to restore, then Claude
+# Code's hooks (#1740). Each # is doubled as dmsg sends it, so the draw shows the text as written
 # (fesc keeps #[ and the draw read it as a style); the option is read as #{...}, which does
 # not expand the value again. A fixed problem leaves nothing behind: each load starts clean.
 tmux set-option -gu @cockpit_load_hint
@@ -608,6 +613,29 @@ if [ -z "$load_hint" ] && [ -z "$lh_clients" ]; then
                lhint "tmux-cockpit: $REPLY"
            fi ;;
         *) lhint "tmux-cockpit: $lh_pin" ;;
+    esac
+fi
+
+# Claude Code's hooks, the last hint (#1740), only while no other holds the slot and only where
+# Claude Code is in use: claude_here, with CLAUDE_CONFIG_DIR as this server has it, else
+# ~/.claude. claude_hooks_read reads its settings.json against examples/claude-hooks.json as
+# install.sh --check's hooks row does, and the hint names what is not wired. Account folders
+# (~/.claude-<name>) are not read. A claudedir.sh that did not load says so in the same place.
+if [ -n "$load_hint" ]; then :
+elif ! declare -F claude_hooks_read >/dev/null; then
+    lhint "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git"
+elif ! claude_here; then :
+elif ! command -v jq >/dev/null 2>&1; then
+    lh_jq="tmux-cockpit: jq is missing, so cockpit cannot read Claude Code's hooks in $claude_cfg."
+    lhint "$lh_jq Install jq, then run $DIR/install.sh --hooks"
+else
+    claude_hooks_read "$DIR"
+    lh_fix="Run $DIR/install.sh --hooks" lh_chk="$DIR/install.sh --check says why"
+    case $ch_rc:${ch_n:-0} in
+        0:0) lhint "tmux-cockpit: $ch_set has no cockpit hooks. $lh_fix" ;;
+        0:*) [ -z "$ch_lack" ] ||
+                 lhint "tmux-cockpit: $ch_set lacks cockpit's hooks for: $ch_lack. $lh_fix" ;;
+        *) lhint "tmux-cockpit: cannot read Claude Code's hooks in $claude_cfg. $lh_chk" ;;
     esac
 fi
 
