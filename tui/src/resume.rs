@@ -202,7 +202,7 @@ fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, claude: &str
 /// tmux started the shell, takes `-` for OLDPWD, and in dash takes an empty one for `.`.
 pub(crate) fn in_folder(folder: &str, message: &str, words: &str) -> String {
     let q = crate::msg::sh_quote;
-    let message = crate::pick::clean(message).replace('#', "##");
+    let message = crate::pick::shown_text(message);
     format!("exec /bin/sh -c {} sh {} {} {words}", q(GUARD), q(folder), q(&message))
 }
 

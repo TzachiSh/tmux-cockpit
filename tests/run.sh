@@ -22819,13 +22819,16 @@ echo "== accounts switch restarts a pane's claude under the next open account (#
 # refused and keeps its process. The done pane then runs the stub claude, by full path through
 # COCKPIT_CLAUDE, in the same pane, under .claude-3, in its folder, with no --resume, so a new
 # session, and without the login variable tmux's environment holds. The stub then waits, so the
-# pane stays to be counted.
+# pane stays to be counted. The done pane holds a session id, which the switch unsets in the call
+# that restarts the pane (#1604). The stub's first act, as the new claude's first hook would, sets
+# @panestate, and that write lands after the unsets and stays.
 if need_tmux "accounts switch"; then :; else
 ASW="cockpit-asw-$$"; SOCKS="$SOCKS $ASW"
 aswd=$(cd -P "$(mktmpd)" && pwd); aswh="$aswd/h"; aswf="$aswd/a b'c #d"
 mkdir -p "$aswf" "$aswh/.claude" "$aswh/.claude-2" "$aswh/.claude-3"
 (umask 077; mkdir -p "$aswd/state/tmux-cockpit/accounts")
 printf '%s\n' '#!/bin/sh' 'k=${ANTHROPIC_API_KEY-none}' \
+    '"$ASWTMUX" set-option -p -t "$TMUX_PANE" @panestate running' \
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
     'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
 chmod +x "$aswd/zzclaude"
@@ -22841,9 +22844,11 @@ aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" 
 # command these panes run: with none the switch cannot tell whether a claude runs on 3, and says
 # so (#2056).
 "$TMUX_REAL" -L "$ASW" set -p -t "$aswp" @panestate done \; \
+    set -p -t "$aswp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
     set -p -t "$aswr" @panestate running \; set -g @cockpit_pool "main 2 3" \; \
     set -g @cockpit_agents_glob '|claude|' \; \
     set-environment -g ASWOUT "$aswd/out" \; set-environment -g ASWPID "$$" \; \
+    set-environment -g ASWTMUX "$TMUX_REAL" \; \
     set-environment -g ANTHROPIC_API_KEY not-a-token >/dev/null 2>&1
 asw_run() {
     HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" \
@@ -22859,11 +22864,132 @@ is "accounts switch on a done pane says nothing (#1725)" "" "$(asw_run "$aswp")"
 until_file "$aswd/out" '?*'
 is "the switch runs a new claude under 3, in the pane's folder, with no login variable (#1725)" \
     "$aswh/.claude-3|$aswf||none" "$(cat "$aswd/out" 2>/dev/null)"
+is "the switch forgot the ended claude's session id (#1604)" "" \
+    "$("$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @cockpit_session 2>/dev/null)"
+is "the new claude's first hook write lands after the forget, and stays (#1604)" running \
+    "$("$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @panestate 2>/dev/null)"
 is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" \
     "$("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null | paste -sd' ')"
+# #1604: auto mode shows its move on tmux's client as written. The pane runs a fake claude again,
+# done on 3, whose kept reading closes it, and its title holds a #[ that a message drawn without
+# its # doubled reads as a style. A client attached through an outer server draws the status line,
+# and display-time 0 holds the message there.
+ASWO="cockpit-aswo-$$"; SOCKS="$SOCKS $ASWO"
+printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
+    > "$aswd/state/tmux-cockpit/accounts/3"
+"$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
+    set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
+    set -p -t "$aswp" @cockpit_title 'a#[reverse]b' \; set -g @cockpit_switch auto \; \
+    set -g display-time 0 >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
+    >/dev/null
+( cd "$aswd" && exec env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR "$TMUX_REAL" -L "$ASWO" \
+    -f /dev/null new-session -d -s o -x 160 -y 12 -c "$aswd" \
+    "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $ASW attach -t t" ) >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -L "$ASW" list-clients -F '#{client_name}'
+HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" COCKPIT_LOG="$aswd/log" \
+    TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts auto "$aswp" >/dev/null 2>&1
+aswm="a#[reverse]b moved from 3 to main: 3 closed"
+until_cap "$ASWO" o "*moved from 3 to main: 3 closed*"
+aswcap=$("$TMUX_REAL" -L "$ASWO" capture-pane -p -t o 2>/dev/null)
+aswrow="auto mode shows its move on the client as written, a #[ in the label too (#1604)"
+case "$aswcap" in
+    *"$aswm"*) ok "$aswrow" ;;
+    *) bad "$aswrow" \
+            "$aswm" "$(printf '%s\n' "$aswcap" | grep -F 'moved from' | tail -n 1)|$(tail -n 1 \
+            "$aswd/log" 2>/dev/null)" ;;
+esac
+"$TMUX_REAL" -L "$ASWO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$ASW" kill-server >/dev/null 2>&1
 rm -rf "$aswd"
 unset -f asw_run
+fi
+
+echo "== agent-state: the end of a turn runs auto mode's account-auto for the pane (#1604) =="
+# With @cockpit_switch set, a done or error hook of the pane's own claude (TMUX_PANE is the pane)
+# has tmux run `agent-state account-auto <pane>` through run-shell -b, last in its one tmux call,
+# with limit after a StopFailure on rate_limit. cockpit-tui's accounts auto decides the rest. The
+# server's @cockpit_state_cmd is this checkout's agent-state, and account-auto runs a stub
+# cockpit-tui, COCKPIT_TUI_BIN in the server's environment, that keeps its arguments and the log
+# it was given, a line a call, then fails. It answers the hooks' own call, hook launch, with 0.
+# Unset, a failed tool, a subagent's StopFailure (#1704) and a hook that is not the pane's own run
+# nothing: each due run's line comes in turn, and none between. A failed account-auto shows
+# nothing in a pane, as run-shell would show a failed command's exit there.
+if need_tmux "auto mode's trigger"; then :; else
+ATR="cockpit-atr-$$"; SOCKS="$SOCKS $ATR"
+atd=$(cd -P "$(mktmpd)" && pwd)
+printf '%s\n' '#!/bin/sh' '[ "$1" = hook ] && exit 0' \
+    'printf "%s|%s\n" "$*" "${COCKPIT_LOG:-}" >> "$ATRD/calls"' 'exit 1' > "$atd/tui"
+chmod +x "$atd/tui"
+SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$ATR" -f /dev/null -- -d -s t -x 80 -y 24 -c "$atd" \
+    "$SUITE_PANE"
+atp=$("$TMUX_REAL" -L "$ATR" display -p -t t: '#{pane_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$ATR" set -g @cockpit_agents_glob '|claude|' \; \
+    set -g @cockpit_state_cmd "$(printf '%q' "$DIR/scripts/agent-state")" \; \
+    set-environment -g COCKPIT_TUI_BIN "$atd/tui" \; set-environment -g ATRD "$atd" \; \
+    set-environment -g COCKPIT_LOG "$atd/log" >/dev/null 2>&1
+atr() {                       # <state> <payload>: one hook of the pane's own claude
+    printf '%s\n' "$2" | env -u CLAUDE_CONFIG_DIR HOME="$atd" XDG_STATE_HOME="$atd/st" \
+        TMUX="$SOCKDIR/$ATR,0,0" TMUX_PANE="$atp" COCKPIT_TUI_BIN="$atd/tui" \
+        "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1; }
+atc() { cat "$atd/calls" 2>/dev/null; }
+ATU='{"hook_event_name":"UserPromptSubmit","prompt":"go"}'
+ATS='{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false,"background_tasks":[]}'
+ATL='{"session_id":"s1","hook_event_name":"StopFailure","error":"rate_limit","error_details":"429"}'
+ATE='{"session_id":"s1","hook_event_name":"StopFailure","error":"server_error"}'
+ATF='{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","error":"x","is_interrupt":false}'
+ATA='{"session_id":"s1","agent_id":"a1","hook_event_name":"StopFailure","error":"rate_limit"}'
+until_out claude "$TMUX_REAL" -L "$ATR" display-message -p -t "$atp" '#{pane_current_command}' \
+    >/dev/null
+atr running "$ATU"; atr done "$ATS"
+"$TMUX_REAL" -L "$ATR" set -g @cockpit_switch auto >/dev/null 2>&1
+atr running "$ATU"; atr error "$ATL"
+until_file "$atd/calls" '?*'
+is "with the switch unset a done runs nothing, and a StopFailure on rate_limit adds limit (#1604)" \
+    "accounts auto $atp limit|$atd/log" "$(atc)"
+atr running "$ATU"; atr done "$ATS"
+until_file "$atd/calls" '*'$'\n''?*'
+is "a done of the pane's own claude runs account-auto for the pane (#1604)" \
+    "accounts auto $atp|$atd/log" "$(atc | sed -n 2p)"
+atr running "$ATU"; atr error "$ATE"
+until_file "$atd/calls" '*'$'\n''*'$'\n''?*'
+is "a StopFailure on another error runs it without limit (#1604)" \
+    "accounts auto $atp|$atd/log" "$(atc | sed -n 3p)"
+atr running "$ATU"
+atr error "$ATF"; atr error "$ATA"
+printf '%s\n' "$ATS" | env -u TMUX_PANE -u CLAUDE_CONFIG_DIR HOME="$atd" TMUX="$SOCKDIR/$ATR,0,0" \
+    COCKPIT_TUI_BIN="$atd/tui" "$DIR/scripts/agent-state" done "$atp" >/dev/null 2>&1
+atr running "$ATU"; atr error "$ATL"
+until_file "$atd/calls" '*'$'\n''*'$'\n''*'$'\n''?*'
+is "a failed tool, a subagent's StopFailure and a hook not the pane's own run nothing (#1604)" \
+    "accounts auto $atp limit|$atd/log" "$(atc | sed -n '4,$p')"
+is "a failed account-auto shows nothing in the pane (#1604)" 0 \
+    "$("$TMUX_REAL" -L "$ATR" display -p -t "$atp" '#{pane_in_mode}' 2>/dev/null)"
+# account-auto alone: the log tui_log names, from the state folder with COCKPIT_LOG unset, limit
+# only as the third word, nothing for an argument that is no pane, and 0 and no output each time.
+atv() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN="$atd/tui" \
+    ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$@" 2>&1; printf '|%s' "$?"; }
+: > "$atd/calls"; atl="$atd/st/tmux-cockpit/tui.log"
+atvo="$(atv "$atp" limit)$(atv "$atp" other)$(atv x limit)"
+is "account-auto runs accounts auto with tui_log's log and limit alone, and exits 0 (#1604)" \
+    "|0|0|0 accounts auto $atp limit|$atl accounts auto $atp|$atl" "$atvo $(atc | paste -sd' ')"
+# With neither COCKPIT_LOG nor a state folder, account-auto says so on the hook's client, as
+# lib/xdg.sh asks each caller of tui_log, and runs nothing. A tmux first on PATH keeps each
+# display-message.
+mkdir -p "$atd/bin"
+printf '%s\n' '#!/bin/sh' '[ "$1" = display-message ] && printf "%s\n" "$*" >> "$ATRD/shown"' \
+    'exit 0' > "$atd/bin/tmux"
+chmod +x "$atd/bin/tmux"
+: > "$atd/calls"
+env -u COCKPIT_LOG -u XDG_STATE_HOME HOME=rel PATH="$atd/bin:$PATH" COCKPIT_TUI_BIN="$atd/tui" \
+    ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$atp" >/dev/null 2>&1
+atns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
+atnw="tmux-cockpit: agent-state account-auto: $atns, so auto mode moved nothing"
+is "with no state folder, account-auto says so on the client and runs nothing (#1604)" \
+    "display-message -d 0 -l $atnw|" "$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+"$TMUX_REAL" -L "$ATR" kill-server >/dev/null 2>&1
+rm -rf "$atd"
+unset -f atr atc atv
 fi
 
 echo "== tmux-yank after cockpit takes prefix y; the line after tpm's gives it back (#1814) =="

@@ -290,7 +290,7 @@ fn accounts_says_why_when_it_lists_none() {
 }
 
 /// The `accounts` verbs as `cockpit-tui accounts` and `cockpit-tui -h` both give them.
-const VERBS: &str = "accounts [pick | start <name> %N | switch %N | add %N | added <dir> [<dev>:<ino>]]";
+const VERBS: &str = "accounts [pick | start <name> %N | switch %N | auto %N [limit] | add %N | added <dir> [<dev>:<ino>]]";
 
 /// #1815: `cockpit-tui -h` gives the `accounts` verbs as `accounts` gives them.
 #[test]
@@ -1336,7 +1336,9 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// #1725: [`start_rig`]'s home, `main` and `2`, with `3` too, and a stub tmux for
 /// `accounts switch`. `display-message` gives `%7` nothing, as tmux does for a pane that is gone,
 /// another pane window `@3` and the folder `cwd` holds, and the board's FIELDS read the file
-/// `row`. `show-option` gives `@cockpit_pool`, the file `pool`, and the agent list `|claude|`.
+/// `row`. `show-option` gives `@cockpit_pool`, the file `pool`, `@cockpit_switch`, the file
+/// `switch` (#1604), and the agent list `|claude|`. A `display-message -l` goes to the file
+/// `message`, one argument a line. `list-panes` lists none, and fails under `STUB_NOLIST` (#1604).
 /// Each respawn-pane or new-window goes to a file named for it, one argument a line, and fails
 /// under `STUB_FAIL`. The row is pane %5's: claude, `done`, in that folder, on `main`, and the
 /// pool is `main 2 3`. The env, and the row's fields, to change one and [`put_row`] it.
@@ -1347,14 +1349,17 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
     let body = format!(
         "case \"$1\" in\n\
          display-message) case \"$*\" in\n\
+           *' -l '*) printf '%s\\n' \"$@\" > '{d}/message' ;;\n\
            *'-t %7 '*) printf '\\n' ;;\n\
            *' #{{window_id}}'*) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
            *) cat '{d}/row' ;;\n\
          esac ;;\n\
          show-option) case \"$*\" in\n\
            *@cockpit_pool*) cat '{d}/pool' ;;\n\
+           *@cockpit_switch*) cat '{d}/switch' 2>/dev/null || : ;;\n\
            *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
          esac ;;\n\
+         list-panes) [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }} ;;\n\
          respawn-pane|new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
          esac\n"
     );
@@ -1391,6 +1396,7 @@ fn switch_refused(f: &Fix, env: &[(&str, String)], why: &str) {
 /// #1725: `accounts switch %5` restarts the pane's claude, done on `main`, under the first open
 /// account of the pool after it, `3`, as `2` is closed: respawn-pane on %5 itself, in its folder,
 /// with the line an account's window runs, and no window. A turn that ended on an error moves too.
+/// The same call then unsets each option the hooks wrote about the claude it ended (#1604).
 #[test]
 fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     let f = fixture("acct-switch");
@@ -1403,7 +1409,11 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     let cwd = format!("{}/w/a b'c", f.0.display());
     let why = format!("cockpit: claude for 3 did not start: {cwd} is gone or can't be entered");
     let respawn = f.0.join("respawn-pane");
-    let want = format!("respawn-pane\n-k\n-t\n%5\n-c\n{cwd}\n{}\n", entered(&cwd, &why, &set));
+    let want = format!(
+        "respawn-pane\n-k\n-t\n%5\n-c\n{cwd}\n{}\n{}",
+        entered(&cwd, &why, &set),
+        forgot("%5")
+    );
     assert_eq!(text_of(&respawn), Some(want));
     assert!(!f.0.join("new-window").exists(), "no window opens");
     std::fs::remove_file(&respawn).unwrap();
@@ -1411,6 +1421,251 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     put_row(&f, &row);
     assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), String::new()));
     assert!(respawn.exists(), "an error state moves");
+}
+
+/// #1604: what `accounts switch` unsets on `pane` after its respawn, one argument a line as the
+/// stub writes them: each option the hooks write about the claude a restart ends. The folder's
+/// options are not among them.
+fn forgot(pane: &str) -> String {
+    [
+        "@panestate",
+        "@panestate_msg",
+        "@panestate_ask",
+        "@panestate_since",
+        "@panestate_rl",
+        "@panestate_ctx",
+        "@cockpit_cfg",
+        "@cockpit_cfg_unseen",
+        "@cockpit_session",
+        "@cockpit_transcript",
+        "@cockpit_resume_dir",
+        "@cockpit_subs",
+        "@cockpit_fg",
+        "@cockpit_agentview",
+        "@cockpit_review",
+        "@cockpit_review_spool",
+        "@cockpit_review_err",
+        "@cockpit_title",
+    ]
+    .iter()
+    .map(|o| format!(";\nset-option\n-pqu\n-t\n{pane}\n{o}\n"))
+    .collect()
+}
+
+/// #1604: [`switch_rig`] for `accounts auto`: `@cockpit_switch` is `mode`, or unset for none, the
+/// log is the file `tui.log`, and `main`, the pane's account, has a kept reading that keeps it
+/// closed or not. The pane is named `t:1 · l#[i]ne`, whose `#[` a tmux message reads as a style.
+fn auto_rig(f: &Fix, mode: Option<&str>, closed: bool) -> (Vec<(&'static str, String)>, Vec<String>) {
+    let (mut env, mut row) = switch_rig(f);
+    set_mode(f, mode);
+    env.push(("COCKPIT_LOG", f.0.join("tui.log").display().to_string()));
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    keep_reading(f, "main", &reading_at(now, if closed { 100 } else { 40 }));
+    (row[1], row[2]) = ("t:1".into(), "l#[i]ne".into());
+    put_row(f, &row);
+    (env, row)
+}
+
+/// #1604: `@cockpit_switch` as the stub gives it: `mode`, or unset.
+fn set_mode(f: &Fix, mode: Option<&str>) {
+    match mode {
+        Some(m) => std::fs::write(f.0.join("switch"), format!("{m}\n")).unwrap(),
+        None => {
+            let _ = std::fs::remove_file(f.0.join("switch"));
+        }
+    }
+}
+
+/// #1604: the lines of [`auto_rig`]'s log, each without its time.
+fn auto_log(f: &Fix) -> Vec<String> {
+    let text = text_of(&f.0.join("tui.log")).unwrap_or_default();
+    text.lines().map(|l| l.split_once(' ').map_or(l, |(_, s)| s).to_string()).collect()
+}
+
+/// #1604: while the switch is a key, unset or `key`, `accounts auto` moves no pane, though its
+/// account is closed, and says nothing.
+#[test]
+fn accounts_auto_leaves_a_pane_while_the_switch_is_a_key() {
+    let f = fixture("acct-auto-key");
+    let (env, _) = auto_rig(&f, None, true);
+    for mode in [None, Some("key")] {
+        set_mode(&f, mode);
+        assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()), "{mode:?}");
+        assert!(!f.0.join("respawn-pane").exists(), "{mode:?}: nothing restarts");
+    }
+    assert_eq!(auto_log(&f), Vec::<String>::new(), "nothing is logged");
+}
+
+/// #1604: in auto mode a pane whose own account its kept reading keeps open stays, with nothing
+/// said. A turn that failed on `rate_limit` logs that the reading does not close it: no run
+/// has shown whether the reading reaches 100% before a turn fails on the limit.
+#[test]
+fn accounts_auto_leaves_a_pane_whose_account_is_open() {
+    let f = fixture("acct-auto-open");
+    let (env, _) = auto_rig(&f, Some("auto"), false);
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(auto_log(&f), Vec::<String>::new(), "nothing is logged");
+    assert_eq!(accounts_on(&["auto", "%5", "limit"], &env), (Some(0), String::new()));
+    let line = "accounts auto %5: the turn failed on rate_limit, but the kept reading does not close main (a window open), so it stays";
+    assert_eq!(auto_log(&f), [line]);
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #1604: in auto mode a done pane whose own account is closed moves as `accounts switch` moves
+/// it, to `2`, the first open account of the pool after `main`, and the same call forgets the
+/// claude it ended. The move is logged and shown on tmux's client with the pane's label and how
+/// long main stays closed.
+#[test]
+fn accounts_auto_moves_a_pane_whose_account_is_closed() {
+    let f = fixture("acct-auto-move");
+    let (env, _) = auto_rig(&f, Some("auto"), true);
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
+    let set = format!("env {} 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", stripped(), p2.display());
+    let cwd = format!("{}/w/a b'c", f.0.display());
+    let why = format!("cockpit: claude for 2 did not start: {cwd} is gone or can't be entered");
+    let want = format!(
+        "respawn-pane\n-k\n-t\n%5\n-c\n{cwd}\n{}\n{}",
+        entered(&cwd, &why, &set),
+        forgot("%5")
+    );
+    assert_eq!(text_of(&f.0.join("respawn-pane")), Some(want));
+    let said = "cockpit: t:1 · l#[i]ne moved from main to 2: main closed ";
+    let shown = text_of(&f.0.join("message")).unwrap_or_default();
+    let doubled = said.replace('#', "##");
+    assert!(shown.starts_with(&format!("display-message\n-t\n%5\n-l\n{doubled}")), "{shown:?}");
+    let log = auto_log(&f);
+    assert!(
+        log.len() == 1 && log[0].starts_with(&format!("accounts auto %5: {said}")),
+        "{log:?}"
+    );
+}
+
+/// #1604: in auto mode the switch's every refusal stands, here a turn that runs and no other open
+/// account. Each is logged with the switch's reason and exits 0, as the hook that runs it can do
+/// nothing with an error. Nothing restarts and nothing is shown.
+#[test]
+fn accounts_auto_logs_what_the_switch_refuses() {
+    let f = fixture("acct-auto-refused");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[4] = "running".into();
+    put_row(&f, &row);
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    row[4] = "done".into();
+    put_row(&f, &row);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    for n in ["2", "3"] {
+        keep_reading(&f, n, &reading_at(now, 100));
+    }
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    let log = auto_log(&f);
+    let busy = ": %5 is running a turn, which a restart would lose: switch it once it is done";
+    assert!(
+        log.len() == 2 && log[0].starts_with("accounts auto %5: stays, main closed "),
+        "{log:?}"
+    );
+    assert!(log[0].ends_with(busy), "{log:?}");
+    assert!(log[1].contains(": no other account in @cockpit_pool is open: 2 closed "), "{log:?}");
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+    assert!(!f.0.join("message").exists(), "nothing is shown");
+}
+
+/// #1604: an `@cockpit_switch` that is neither `key` nor `auto` is an error, logged and on
+/// stderr, and moves nothing: no value falls back to one of them. `off` is no value either.
+#[test]
+fn accounts_auto_refuses_a_switch_mode_it_does_not_know() {
+    let f = fixture("acct-auto-mode");
+    let (env, _) = auto_rig(&f, None, true);
+    for mode in ["on", "off", "Auto"] {
+        set_mode(&f, Some(mode));
+        let why = format!("@cockpit_switch is {mode:?}: key or auto");
+        assert_eq!(
+            accounts_on(&["auto", "%5"], &env),
+            (Some(1), format!("cockpit-tui: accounts: {why}\n"))
+        );
+        assert_eq!(auto_log(&f).last().cloned(), Some(format!("accounts auto %5: {why}")));
+    }
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #1604: auto mode leaves a pane the board names no account for, as it cannot read that
+/// account's reading: one whose hooks saw no config dir, `?`, and one with no state and no session
+/// from its hooks. Nothing is logged, even after a turn that failed on `rate_limit`.
+#[test]
+fn accounts_auto_leaves_a_pane_the_board_names_no_account_for() {
+    let f = fixture("acct-auto-none");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[23] = "1".into();
+    put_row(&f, &row);
+    assert_eq!(accounts_on(&["auto", "%5", "limit"], &env), (Some(0), String::new()));
+    (row[4], row[23]) = ("-".into(), String::new());
+    put_row(&f, &row);
+    assert_eq!(accounts_on(&["auto", "%5", "limit"], &env), (Some(0), String::new()));
+    assert_eq!(auto_log(&f), Vec::<String>::new(), "nothing is logged");
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #1604: a kept reading the pane's account has that is no reading, or that cannot be read, leaves
+/// auto mode unable to tell whether the account is closed, as it leaves the switch for another
+/// account. Each is logged with what the reading said, and the pane stays.
+#[test]
+fn accounts_auto_says_why_it_cannot_tell_whether_the_account_is_closed() {
+    let f = fixture("acct-auto-unread");
+    let (env, _) = auto_rig(&f, Some("auto"), true);
+    let kept = f.0.join("state/tmux-cockpit/accounts/main");
+    std::fs::write(&kept, "40_x\n").unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    std::fs::remove_file(&kept).unwrap();
+    std::fs::create_dir(&kept).unwrap();
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    let stays = ", so it cannot tell whether main is closed, and it stays";
+    let log = auto_log(&f);
+    assert_eq!(
+        log.first().cloned(),
+        Some(format!("accounts auto %5: account main: not a reading: \"40_x\"{stays}"))
+    );
+    let unread = "accounts auto %5: account main: cannot read its reading: ";
+    assert!(log.len() == 2 && log[1].starts_with(unread) && log[1].ends_with(stays), "{log:?}");
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #1604: after a turn that failed on `rate_limit`, a kept reading that does not close the account
+/// is logged as the reading says it: no reading, or every window reset since.
+#[test]
+fn accounts_auto_with_limit_says_what_the_reading_says() {
+    let f = fixture("acct-auto-limit");
+    let (env, _) = auto_rig(&f, Some("auto"), true);
+    std::fs::remove_file(f.0.join("state/tmux-cockpit/accounts/main")).unwrap();
+    assert_eq!(accounts_on(&["auto", "%5", "limit"], &env), (Some(0), String::new()));
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    keep_reading(&f, "main", &format!("{}_40_{}_-_-", now - 60, now - 600));
+    assert_eq!(accounts_on(&["auto", "%5", "limit"], &env), (Some(0), String::new()));
+    let says = |what: &str| {
+        format!("accounts auto %5: the turn failed on rate_limit, but the kept reading does not close main ({what}), so it stays")
+    };
+    assert_eq!(auto_log(&f), [says("no reading"), says("reset since its reading")]);
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #1604: why a move copied no trust goes to the log in auto mode, before the move's line, as its
+/// stderr goes nowhere. By hand the switch says the same on stderr.
+#[test]
+fn accounts_auto_logs_why_it_copied_no_trust() {
+    let f = fixture("acct-auto-trust");
+    let (mut env, _) = auto_rig(&f, Some("auto"), true);
+    env.push(("STUB_NOLIST", "1".into()));
+    let why = "the board cannot tell whether a claude runs on account 2, so no trust was copied: tmux gave no list of panes: zz no list";
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    let log = auto_log(&f);
+    assert!(
+        log.len() == 2 && log[0] == format!("accounts auto %5: {why}") && log[1].starts_with("accounts auto %5: cockpit: "),
+        "{log:?}"
+    );
+    std::fs::remove_file(f.0.join("respawn-pane")).unwrap();
+    assert_eq!(
+        accounts_on(&["switch", "%5"], &env),
+        (Some(0), format!("cockpit-tui: accounts: {why}\n"))
+    );
 }
 
 /// #1725: a claude whose turn may still run is not restarted, as that would lose the turn: one

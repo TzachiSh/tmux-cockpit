@@ -3145,8 +3145,54 @@ note.
   refuses a folder that is gone or can't be entered (`<pane> was not restarted under <name>:
   <dir> is gone`), a `COCKPIT_CLAUDE` that `run_under` refuses, and a respawn tmux refuses.
   It prints nothing when the pane restarts.
-- The tile names the new account once that claude's hooks set `@cockpit_cfg`. The switch sets
-  no pane option itself.
+- In the call that restarts the pane, after `respawn-pane`, the switch unsets each pane option the
+  hooks wrote about the claude it ends, `data::CLAUDE_RECORD` through `data::forget_claude`
+  (#1604): `@panestate`, `@panestate_msg`, `@panestate_ask`, `@panestate_since`,
+  `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`, `@cockpit_session`,
+  `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
+  `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_review_err` and
+  `@cockpit_title`, which review-gate takes from the session's newest `ai-title`.
+  tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
+  folder's options, `@cockpit_dir`, `@cockpit_cwd` and `@cockpit_dir_before`, stay: the new
+  claude starts in that folder. Until the new claude's hooks run, the tile shows no state and names
+  no account, and a layout save records no config dir for the pane. The tile names the new account
+  once that claude's hooks set `@cockpit_cfg`.
+
+### Contract changes for auto mode (#1604, for #61)
+
+- `cockpit-tui accounts auto %N [limit]` reads `@cockpit_switch`. Unset or `key`, it exits 0 and
+  does nothing. `auto` goes on. Any other value, `off` included, exits 1 with `@cockpit_switch is
+  "<value>": key or auto` on stderr and in the log, and so does a read tmux does not answer
+  (`tmux gave no @cockpit_switch: <why>`).
+- It reads `%N`'s account as the board names it (`data::account_at`). None, or `?`, exits 0 with
+  nothing done. Then that account's kept reading, as `data::accounts::said` reads it for the
+  switch's own pick. A reading it cannot read, or one that is no reading, logs `accounts auto %N:
+  account <a>: <what said gives>, so it cannot tell whether <a> is closed, and it stays` and exits
+  0. One that does not close the account (no reading, every window reset since, or a window open)
+  exits 0 with nothing done. With `limit`, which agent-state passes when the turn's StopFailure
+  says `rate_limit`, that case logs `accounts auto %N: the turn failed on rate_limit, but the kept
+  reading does not close <a> (<no reading | reset since its reading | a window open>), so it
+  stays`.
+- A closed account runs `accounts switch`'s move, with its every refusal. A move logs `accounts
+  auto %N: cockpit: <label> moved from <a> to <b>: <a> closed <time>` and shows the part from
+  `cockpit:` with `display-message -t %N -l`, each `#` doubled (`pick::shown_text`, as
+  `scripts/lib/fmt.sh`'s `dmsg` sends one, #1096), so a label holding `#[` is drawn as written.
+  Why the move copied no trust, which `accounts switch` by hand says on stderr, is logged as
+  `accounts auto %N: <reason>` before the move's line. A refusal logs `accounts auto %N: stays,
+  <a> closed <time>: <reason>` and exits 0. Nothing goes to stdout, and nothing to stderr but the
+  exit-1 errors above.
+- `agent-state account-auto %N [limit]` runs it with `COCKPIT_LOG` set to `lib/xdg.sh`'s `tui_log`,
+  its output dropped, and exits 0, as `run-shell` shows a command's output and a failed exit in a
+  pane. A second argument that is not `%<digits>` runs nothing. With neither `COCKPIT_LOG` nor a
+  state folder it runs nothing and says `tmux-cockpit: agent-state account-auto: <NO_STATE_HOME>,
+  so auto mode moved nothing` through `hook_fault`.
+- agent-state's `done` and `error`, from the pane's own claude (`TMUX_PANE` is the pane, not the
+  poller and not an agent view), end their one tmux call with `if-shell -F -t %N
+  '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}' "run-shell -b \"exec #{@cockpit_state_cmd}
+  account-auto %N\""`, with ` limit` after a StopFailure whose `error` is `rate_limit`. A failed
+  tool's `error` is `running` by then, and a subagent's StopFailure writes nothing (#1704), so
+  neither runs it. A done that holds the pane for background subagents writes no state and runs
+  nothing.
 
 ### Contract changes for starting an account (#1724, for #61)
 
@@ -3661,7 +3707,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
