@@ -4658,7 +4658,8 @@ on top.
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
   runs from its `[10]` hooks on `window-linked` and `after-split-window`, and cockpit-tui's
   hook when it saves a new session id, `hook session` for `agent-state session` and
-  `hook session-id` for `review-gate`'s `Stop` alike, so a new Claude session is in a save a second
+  `hook session-id` for `review-gate`'s `Stop` alike, or when `hook session` sees a launch of
+  claude under the id the pane holds (#2077), so the session is in a save a second
   later (docs/states-and-hooks.md "Session identity"). `--auto exit` is the one from its `[10]`
   hooks on a pane or window that went away: `pane-exited`, `after-kill-pane` (as the menu's Kill
   pane fires no `pane-exited`)
@@ -4726,8 +4727,9 @@ on top.
     session's. An unknown account is never saved as the default. Its `run` is
     `{"claude": {"session", "config", "dir", "args", "args_fault", "left_out"}}`. `dir` is
     `@cockpit_resume_dir`, the folder the session started in, which `agent-state session`
-    writes with a new id, and `null` when the pane has none: a restore resumes the session
-    there, not in the pane's folder, which follows the shell and Claude's own `cd`. `args` is
+    writes with a new id and at each launch of claude, `startup` or `resume` (#2077), and `null`
+    when the pane has none: a restore resumes the session there, not in the pane's folder,
+    which follows the shell and Claude's own `cd`. `args` is
     the flags a restore passes again, as typed, but with a flag written again before each value
     after its first ("Passed again" below). `args_fault` is why it cannot pass them. Exactly one
     of the two is set, and the other is `null`. `left_out` has the notes on what `args` leave

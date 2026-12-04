@@ -9074,7 +9074,8 @@ fi
 
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
 # cockpit.tmux's [10] hooks on window-linked and after-split-window, and cockpit-tui's hook
-# with a new session id (agent-state session and review-gate's Stop, #1624), run
+# with a new session id (agent-state session and review-gate's Stop, #1624) or a launch of
+# claude under the id the pane holds (agent-state session, #2077), run
 # @cockpit_layout_bump; its hooks on window-unlinked, pane-exited and after-kill-pane run
 # @cockpit_layout_bump_exit. Each bumps @cockpit_layout_seq, and a second later runs
 # `layout save --auto event`, or `--auto exit`, when no later bump moved it again: a burst
@@ -26606,8 +26607,8 @@ else
         "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
 fi
 unset RX
-# #1691: a pane with no @cockpit_resume_dir (a session begun before it, or one whose id
-# review-gate saved first) is refused, never resumed in its cwd
+# #1691: a pane with no @cockpit_resume_dir (its id saved with no folder, and no launch of
+# claude in it since, #2077) is refused, never resumed in its cwd
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -pu -t "$R" @cockpit_resume_dir
 rsnd="✕ cockpit: not resumed: lbl${R#%} has no folder its session started in"
 case "$(rs_run "resume $R" "$SID")" in
@@ -29416,7 +29417,8 @@ is "SessionEnd on a gone pane: exit 0, nothing printed" "0:" \
     "$(printf '{"hook_event_name":"SessionEnd","reason":"other"}\n' |
         TMUX_PANE=%999999 "$DIR/scripts/agent-state" off 2>&1; echo "$?:")"
 # #1691: @cockpit_resume_dir, the folder the session started in, where a restore resumes it.
-# Written with a new id only, so a cd later leaves it, and a new id drops the old one first.
+# Written with a new id, and by a SessionStart that launched claude (#2077, tui/tests/hook.rs),
+# so a cd later leaves it, and a new id drops the old one first.
 sc_sd() { tmux show-option -pqv -t "$SCP" @cockpit_resume_dir; }
 sc_clear; tmux set-option -pu -t "$SCP" @cockpit_resume_dir
 sc "$SCD/a" "$SCU1"

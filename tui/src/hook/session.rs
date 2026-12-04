@@ -31,6 +31,11 @@ pub struct Seen {
     /// `transcript_path` resolved, when [`crate::data::transcript::under`] takes it below the
     /// projects dir of `config`.
     pub tp: Option<String>,
+    /// The payload is a SessionStart that launched claude: `hook_event_name` `SessionStart` and
+    /// `source` `startup` or `resume`, each a whole JSON string as `dir` is read (#2077). Its
+    /// `cwd` is the folder claude was started in, where `claude --resume` found the session.
+    /// `compact` runs in a claude that started before it, whose folder may have moved since.
+    pub launch: bool,
 }
 
 /// The ids and the folder in `p`, the payload as read, under the config dir `config`
@@ -50,7 +55,9 @@ pub fn seen(p: &[u8], config: Option<&Path>, full: bool) -> Seen {
         let root = crate::data::transcript::projects_of(config?);
         crate::data::transcript::under(&root, &t)?.to_str().map(str::to_string)
     });
-    Seen { sid, dir, tp }
+    let launch = matches!(json_whole(p, "hook_event_name"), Some(b"SessionStart"))
+        && matches!(json_whole(p, "source"), Some(b"startup" | b"resume"));
+    Seen { sid, dir, tp, launch }
 }
 
 /// `"key":"value"` in `p`, raw, as lib/hook.sh's json_str took it: the first quoted string after
@@ -136,7 +143,11 @@ pub fn had(out: &str) -> Option<Had> {
 /// - A new id (#315, #1691): the old transcript and start folder dropped, which are not its own
 ///   (/clear, --resume), then the id, then the folder as @cockpit_resume_dir, so the pane never
 ///   has one session's folder with another's id. Last, @cockpit_layout_bump, so the new session
-///   is in a layout save a second later. The same id writes nothing: every set-option redraws.
+///   is in a layout save a second later.
+/// - A launch of the id the pane holds ([`Seen::launch`], #2077), as `claude --resume` in the
+///   pane that ran that session: its folder as @cockpit_resume_dir, then the bump, at each
+///   launch, so a pane whose id was saved with no folder gets one. A launch with no folder
+///   writes neither. Any other hook with the same id writes neither: every set-option redraws.
 /// - @cockpit_dir and @cockpit_cwd when the agent moved or a new session began, not on every
 ///   prompt: an agent driving a hand-made worktree with `git -C` sets it itself (#323).
 /// - @cockpit_transcript.
@@ -161,6 +172,9 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool) -> Vec<Vec<String>>
         c.push(unset("@cockpit_transcript"));
         c.push(unset("@cockpit_resume_dir"));
         c.push(set("@cockpit_session", sid.clone()));
+    }
+    let launched = seen.launch && seen.sid.is_some();
+    if new.is_some() || (launched && seen.dir.is_some()) {
         if let Some(d) = &seen.dir {
             c.push(set("@cockpit_resume_dir", crate::branch::semi_esc(d.clone())));
         }
@@ -318,6 +332,7 @@ mod tests {
             sid: Some(ID.into()),
             dir: Some("/w;".into()),
             tp: Some("/p/t.jsonl".into()),
+            launch: false,
         };
         let h = Had {
             cur: "old".into(),
@@ -353,11 +368,85 @@ mod tests {
             sid: Some(ID.into()),
             dir: Some(d.into()),
             tp: None,
+            launch: false,
         };
         assert!(calls("%1", &at("/w"), &h, true).is_empty());
         assert_eq!(
             argv(&calls("%1", &at("/x"), &h, true)),
             ["set-option -p -t %1 @cockpit_dir /x", "set-option -p -t %1 @cockpit_cwd /x"]
+        );
+    }
+
+    /// The calls for one `session` payload of `ID` in `d`, with `rest` its event's keys, on a pane
+    /// that holds `ID`, `d` its folder and a record of the folder before.
+    fn same_id(d: &str, rest: &str) -> Vec<String> {
+        let p = format!(r#"{{"session_id":"{ID}","cwd":"{d}",{rest}}}"#);
+        let h = Had {
+            cur: ID.into(),
+            seen: d.into(),
+            was: d.into(),
+            rec: true,
+        };
+        argv(&calls("%1", &seen(p.as_bytes(), None, true), &h, true))
+    }
+
+    /// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane
+    /// holds, and so can `claude --session-id <id>`. A SessionStart that launched claude, `source`
+    /// `resume` or `startup`, writes its folder, the one claude was started in, as
+    /// @cockpit_resume_dir, then runs the bump: a pane that holds its id with no folder gets one.
+    #[test]
+    fn a_launch_of_the_id_the_pane_holds_saves_its_folder_then_the_bump() {
+        let t = tmp("launch");
+        let d = t.0.display().to_string();
+        for source in ["resume", "startup"] {
+            assert_eq!(
+                same_id(&d, &format!(r#""hook_event_name":"SessionStart","source":"{source}""#)),
+                [
+                    format!("set-option -p -t %1 @cockpit_resume_dir {d}").as_str(),
+                    "run-shell -C #{@cockpit_layout_bump}",
+                ],
+                "{source}"
+            );
+        }
+    }
+
+    /// #2077: the folder of any other hook with the id the pane holds follows the agent, so it is
+    /// no start folder: SessionStart's `compact`, a prompt and a cd write none and run no bump. The
+    /// prompt and the cd each carry a `source` that would count in a SessionStart: the event
+    /// decides.
+    #[test]
+    fn a_compact_a_prompt_and_a_cd_of_the_id_the_pane_holds_save_no_start_folder() {
+        let t = tmp("no-launch");
+        let d = t.0.display().to_string();
+        for rest in [
+            r#""hook_event_name":"SessionStart","source":"compact""#,
+            r#""hook_event_name":"UserPromptSubmit","source":"resume","prompt":"hi""#,
+            r#""hook_event_name":"CwdChanged","source":"resume""#,
+        ] {
+            assert_eq!(same_id(&d, rest), Vec::<String>::new(), "{rest}");
+        }
+    }
+
+    /// #2077: a launch whose folder or id the hook refuses writes no start folder and runs no
+    /// bump. An id that is no session id saves no id, so its folder would sit beside the id of
+    /// the session the pane held before.
+    #[test]
+    fn a_launch_with_no_usable_folder_or_id_saves_no_start_folder() {
+        let t = tmp("launch-refused");
+        let d = t.0.display().to_string();
+        let launch = r#""hook_event_name":"SessionStart","source":"resume""#;
+        assert_eq!(same_id(&format!("{d}/gone"), launch), Vec::<String>::new(), "a folder that is gone");
+        let p = format!(r#"{{"session_id":"{}","cwd":"{d}",{launch}}}"#, &ID[1..]);
+        let h = Had {
+            cur: ID.into(),
+            seen: d.clone(),
+            was: d.clone(),
+            rec: true,
+        };
+        assert_eq!(
+            argv(&calls("%1", &seen(p.as_bytes(), None, true), &h, true)),
+            Vec::<String>::new(),
+            "an id one digit short"
         );
     }
 

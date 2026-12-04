@@ -3,9 +3,11 @@
 //! own `XDG_STATE_HOME`.
 mod fake;
 
+use cockpit_tui::hook::ABI;
 use serde_json::{Value, json};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 const ID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
 
@@ -1028,6 +1030,84 @@ fn a_claude_pane_with_no_panestate_is_saved_and_resumed_under_its_account() {
     assert_eq!(out.status.code(), Some(0), "{}{report}", text(&out.stderr));
     let restored = format!("w:0.0  restored: claude 0b5e7c1a ({acct_s}) in {c_s}\n");
     assert!(report.contains(&restored), "{report}");
+    assert_eq!(std::fs::read_to_string(&ran).unwrap(), format!("{acct_s}|--resume {ID}\n"));
+}
+
+/// #2077, the owner's case: a Claude pane holds its session id with no `@cockpit_resume_dir`, as
+/// one saved before that option (#1744), and `claude --resume <id>` there carries the same id. The
+/// resume's SessionStart hook (`cockpit-tui hook session`, `source` `resume`) writes the folder
+/// claude was started in, so a save keeps it, and a restore on a fresh server resumes the session
+/// in that folder. A failure shows the restore's stdout and stderr.
+#[test]
+fn a_session_resumed_under_the_id_its_pane_held_is_saved_with_its_folder_and_comes_back() {
+    let Some(mut r) = Rig::start("resumed") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (a, c, acct) = (r.dir.join("a"), r.dir.join("c"), r.dir.join("acct"));
+    let ts = transcript(&acct, &c);
+    std::fs::create_dir_all(ts.parent().unwrap()).unwrap();
+    std::fs::write(&ts, "").unwrap();
+    let (c_s, acct_s) = (c.display().to_string(), acct.display().to_string());
+    let (claude, _) = r.pane(&["new-session", "-s", "w"], "claude", "c", &[]);
+    for (opt, val) in [("@panestate", "idle"), ("@cockpit_session", ID), ("@cockpit_cfg", &acct_s)] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    // the resume's SessionStart, as Claude Code hands it to the hook's thin entry
+    let pay = format!(
+        r#"{{"session_id":"{ID}","transcript_path":"{}","cwd":"{c_s}","hook_event_name":"SessionStart","source":"resume"}}"#,
+        ts.display()
+    );
+    let mut hook = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["hook", "--abi", &ABI.to_string(), "session"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("TMUX_PANE", &claude)
+        .env_remove("TMUX")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("COCKPIT_READONLY")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    hook.stdin.take().unwrap().write_all(format!("{pay}\n").as_bytes()).unwrap();
+    let hooked = hook.wait_with_output().unwrap();
+    assert_eq!(hooked.status.code(), Some(0), "{}", text(&hooked.stderr));
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+
+    // a fresh server, and a stand-in that marks its pane as the SessionStart hook does
+    let (bin, ran) = (r.dir.join("bin"), r.dir.join("claude.ran"));
+    std::fs::create_dir_all(&bin).unwrap();
+    fake::write_exec(
+        &bin.join("claude-stub"),
+        &format!(
+            "#!/bin/sh\nprintf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" > '{}'\nfor id; do :; done\n\
+             tmux set-option -p -t \"$TMUX_PANE\" @cockpit_session \"$id\"\nexec sleep 300\n",
+            ran.display()
+        ),
+    );
+    r.server.stop();
+    assert!(r.server.start(|cmd| {
+        cmd.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
+    }));
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "restore", "latest"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env_remove("TMUX")
+        .env_remove("COCKPIT_READONLY")
+        .env("COCKPIT_CLAUDE", "claude-stub")
+        .output()
+        .unwrap();
+    let (report, err) = (text(&out.stdout), text(&out.stderr));
+    let restored = format!("w:0.0  restored: claude 0b5e7c1a ({acct_s}) in {c_s}\n");
+    assert!(
+        out.status.code() == Some(0) && report.contains(&restored),
+        "exit {:?}\nthe restore's stdout:\n{report}the restore's stderr:\n{err}",
+        out.status.code()
+    );
     assert_eq!(std::fs::read_to_string(&ran).unwrap(), format!("{acct_s}|--resume {ID}\n"));
 }
 

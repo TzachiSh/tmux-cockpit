@@ -34,8 +34,9 @@ enum Trigger {
     /// `cockpit-tui layout save`, by hand or the saves picker's `s`
     Manual,
     /// `layout save --auto event`: the debounced bump that cockpit.tmux's `window-linked` and
-    /// `after-split-window` hooks and a new Claude session (`cockpit-tui hook session` and
-    /// `session-id`) run
+    /// `after-split-window` hooks, a new Claude session (`cockpit-tui hook session` and
+    /// `session-id`) and a launch of claude under the id the pane holds (`hook session`, #2077)
+    /// run
     Event,
     /// `layout save --auto timer`: the default agent-poll, every `@cockpit_layout_interval`
     /// minutes
