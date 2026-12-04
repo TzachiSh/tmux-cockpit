@@ -595,8 +595,8 @@ cycle_msg() {                 # <link>
 # the file against and writes from, and a second read of the file (ch_jq, lib/claudedir.sh) could
 # see another text. The rule is ours_jq's one_value, its one home: exit 6 is a count other than
 # one, an empty file among them, and 3 is a filter jq rejects, which is no fault of the file. Any
-# other exit is text jq cannot parse. A here-string feeds jq, so no writer is left to fail where
-# SIGPIPE is ignored (#2079, #2086).
+# other exit is text jq cannot parse. Exit 6 gets --check's advice for the same fault. A
+# here-string feeds jq, so no writer is left to fail where SIGPIPE is ignored (#2079, #2086).
 settings_one() {              # <settings.json, as named to the user>
     jq -n --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' one_value | empty' >/dev/null 2>&1 \
         <<< "$orig"
@@ -605,7 +605,7 @@ settings_one() {              # <settings.json, as named to the user>
         3) printf '%s rejected the filter; %s untouched (report it: tmux-cockpit issue)\n' \
                "$(jq --version 2>/dev/null)" "$1" >&2 ;;
         6) printf '%s does not hold one JSON value; refusing to touch it: %s\n' \
-               "$1" 'remove the file, or put {} in it' >&2 ;;
+               "$1" 'keep one JSON object in it' >&2 ;;
         *) printf '%s is not valid JSON; refusing to touch it\n' "$1" >&2 ;;
     esac
     exit 1
@@ -747,6 +747,7 @@ if [ "$hooks" -eq 1 ]; then
     command -v diff >/dev/null 2>&1 || have_diff=0
     claude_cfg_dir || { printf 'neither CLAUDE_CONFIG_DIR nor HOME is set; cannot locate settings.json\n' >&2; exit 1; }
     settings="$claude_cfg/settings.json"
+    seed=0
 
     if [ -e "$settings" ]; then
         # Write at the resolved target: replacing a dotfiles-managed symlink with
@@ -762,12 +763,14 @@ if [ "$hooks" -eq 1 ]; then
     else
         orig='{}'
         real="$settings"
-        if [ "$dry" -eq 0 ]; then
-            mkdir -p "${settings%/*}" || exit 1
-            printf '%s\n' "$orig" > "$settings"
-        fi
+        seed=1
     fi
+    # Before the seed: a run this stops has written nothing, as its line says (#2079).
     settings_one "$settings"
+    if [ "$seed" -eq 1 ] && [ "$dry" -eq 0 ]; then
+        mkdir -p "${settings%/*}" || exit 1
+        printf '%s\n' "$orig" > "$settings"
+    fi
 
     # Additive: their hooks stay, ours are appended unless a deep-equal entry
     # exists. norm makes an absent matcher equal "".
