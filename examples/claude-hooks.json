@@ -33,7 +33,9 @@
   "_statusline_comment": [
     "The statusLine below records context fill in @panestate_ctx, for the tab suffix in",
     "examples/tmux.conf, and the 5-hour and weekly allowance in @panestate_rl, for the",
-    "board's tiles and the account's usage reading (#1600, #1603). Claude Code runs one",
+    "board's tiles and the account's usage reading (#1600, #1603), and the session's name",
+    "in @cockpit_title, the title the board, the status line and the border show (#2091).",
+    "Claude Code runs one",
     "statusLine, so install.sh --hooks sets this one only in a settings.json that has",
     "none, and keeps one that is there (#1813).",
     "",

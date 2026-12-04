@@ -73,12 +73,6 @@ fi
 [ "$own" != 4 ] || exit 0
 gate_state
 
-field() {
-    local v
-    json_str "$1"
-    v=${REPLY//[$'\001'-$'\037']/}
-    printf '%s' "${v:0:200}"
-}
 # The whitespace controls become escapes first, so the control-char strip cannot eat them.
 json() {                            # <text> -> the JSON string body
     local s=$1
@@ -99,7 +93,7 @@ here=$(cd -P "$(dirname "$d")" && pwd)
 # and whether the Stop is paused is then not known.
 if read_stop 2; then subs_count; else SUBS=""; fi
 # The fields come from its first 4 KB, as agent-state session reads its ids (#308, #315): an id
-# past the cap is not seen, and the glob and the cuts below never walk a long final message.
+# past the cap is not seen, and the glob below never walks a long final message.
 # The Stop example puts the fields used here before last_assistant_message. Common fields it
 # does not place (scratchpad_dir and others) may come earlier: if the stop_hook_active token
 # does not end within the first 4096 bytes, it reads false and that Stop resets the rewake
@@ -108,31 +102,16 @@ first_bytes() { local LC_ALL=C; payload=${payload:0:$1}; }
 first_bytes 4096
 case "$payload" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) active=true ;; *) active=false ;; esac
 
-# --- the ◆ flag, title and session id; also run when a turn is cut short ---------
+# --- the ◆ flag and the session id; also run when a turn is cut short -----------
 flag_pane() {
-    tx=$(field transcript_path)
-    title=""
-    if [ -n "$tx" ] && [ -f "$tx" ]; then
-        # Newest ai-title wins, so read from the end. tac is GNU, tail -r is BSD.
-        rec=$( { tac -- "$tx" 2>/dev/null || tail -r -- "$tx" 2>/dev/null; } | grep -m1 '"ai-title"')
-        case "$rec" in
-            *'"aiTitle"'*) title=${rec#*\"aiTitle\"}; title=${title#*:}; title=${title#*\"}; title=${title%%\"*} ;;
-        esac
-        title=${title//[$'\001'-$'\037']/}
-        title=${title:0:120}
-    fi
-
     # One read, and a write only per changed value: every set-option redraws. A #707 cut
     # empties every expansion after it, so the last field reads 1 only on a whole read, and
     # only then is the reason written (#1312, #707).
-    # The title is the one field read by elimination, since a hand-set title may hold any byte.
     sep=$'\037'
-    f="#{@cockpit_review}$sep#{@cockpit_review_err}$sep#{@cockpit_title}"
-    f="$f$sep#{?#{pane_id},1,0}"
+    f="#{@cockpit_review}$sep#{@cockpit_review_err}$sep#{?#{pane_id},1,0}"
     cur=$(tmux display-message -p -t "$pane" "$f" 2>/dev/null)
     whole=${cur##*"$sep"}; cur=${cur%"$sep"*}
-    review=${cur%%"$sep"*}; cur=${cur#*"$sep"}
-    err_cur=${cur%%"$sep"*}; title_cur=${cur#*"$sep"}
+    review=${cur%%"$sep"*}; err_cur=${cur#*"$sep"}
 
     # A Stop paused on background subagents is no turn's end (#315): Claude Code wakes the
     # session as each one reports back, and the Stop that ends the last of them decides. The
@@ -176,13 +155,6 @@ flag_pane() {
             fi
         else tmux set-option -pu -t "$pane" @cockpit_review_err 2>/dev/null; fi
     fi
-    # Untrusted strings get a call each: a bare `;` argument splits a tmux command list. A
-    # title that ends in ; goes through cockpit_key_arg, or tmux drops that ; and each Stop writes
-    # the title again (#1908). lib/fmt.sh is loaded on a change only, and only when not in yet.
-    # shellcheck source=lib/fmt.sh
-    [ -n "$title" ] && [ "$title" != "$title_cur" ] &&
-        { declare -F cockpit_key_arg >/dev/null || . "${d%/*}/lib/fmt.sh" 2>/dev/null; } &&
-        tmux set-option -p -t "$pane" @cockpit_title "$(cockpit_key_arg "$title")" 2>/dev/null
     # The session id, by agent-state session's rule in cockpit-tui's hook (tui/src/hook/session.rs,
     # #1624): the UUID test, the transcript drop and a new id's layout bump (#315, #1691). The hook
     # reads the pane's options itself and saves only on a whole read (#707), from the payload's

@@ -336,8 +336,9 @@ set*\ @catppuccin_window_current_text\ *)
                else row fail hooks "cannot read $ch_ex" 'restore the checkout from git'
                fi ;;
         esac
-        # Cockpit's statusLine writes the usage reading an account is closed by (#1603). --hooks
-        # sets it only where there is none, so the user's own is kept, and is no fault (#1813).
+        # Cockpit's statusLine writes the usage reading an account is closed by (#1603) and the
+        # session's title (#2091). --hooks sets it only where there is none, so the user's own is
+        # kept, and is no fault (#1813).
         # A missing file has none. One that jq cannot read says so: --hooks would stop on it.
         slst=$(ch_jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' one_value | sl_state')
         case $?:$slst in

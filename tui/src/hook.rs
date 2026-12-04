@@ -3,8 +3,8 @@
 //! are agent-state's six `sub-*`, the subagent log's writers (#1621, [`subs`]), agent-context's
 //! `acct-note`, which keeps each account's newest reading (#1603), the session's id, folder and
 //! transcript as pane options: agent-state's `session` and review-gate's `session-id`
-//! ([`session`], #1624), and `launch`, which agent-state and review-gate run before they write on
-//! the pane (#1992). `--abi` alone is what the config load asks.
+//! ([`session`], #1624), and `launch`, which agent-state, review-gate and agent-context run before
+//! they write on the pane (#1992, #2091). `--abi` alone is what the config load asks.
 //!
 //! Every verb but `acct-note` first asks how the claude above the hook was started (`gate`): a
 //! nested claude's hook does nothing and exits 4 (#1750, #1992).

@@ -2052,8 +2052,8 @@ pub fn account_at(pane: &str) -> Option<String> {
 /// pane ends: its state with the text, ask, wait and allowance that go with it and its context
 /// fill, the config dir its hooks saw and their mark that they saw none, its session's id,
 /// transcript and start folder, its subagent count, its foreground and agent-view marks, the
-/// review marks of its Stop, and the title review-gate took from its session's newest `ai-title`
-/// (`@cockpit_title`), which the tile shows in place of the pane's own title. The folder the pane
+/// review marks of its Stop, and the session's name its status line wrote (`@cockpit_title`,
+/// #2091), which the tile shows in place of the pane's own title. The folder the pane
 /// works in, `@cockpit_dir`, `@cockpit_cwd` and `@cockpit_dir_before`, is not here: it outlives
 /// the claude, and the new one starts in it. Nor are agent-poll's job binding, which is not about
 /// the pane's own claude, and the names and baskets a person or the plugin set.

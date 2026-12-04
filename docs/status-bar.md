@@ -173,9 +173,12 @@ If you used the plugin's catppuccin setup, delete all of it:
 
 ## Tab labels
 
-For an agent pane the tab shows the **conversation topic**, not the window name.
-Claude Code writes it to `pane_title`, so with several agents running you see
-what each is working on instead of three tabs all reading `claude`:
+For an agent pane the tab shows the **session's name**, not the window name: the
+`@cockpit_title` cockpit's status line writes from Claude Code's `session_name`
+([states-and-hooks.md](states-and-hooks.md#context-fill-and-usage-the-statusline)),
+else the conversation topic Claude Code writes to `pane_title`. So with several
+agents running you see what each is working on instead of three tabs all reading
+`claude`:
 
 ```text
  Color scheme for code … ●     Openvpn setup with voi… ○     build ○
