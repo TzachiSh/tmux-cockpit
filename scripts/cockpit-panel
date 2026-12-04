@@ -246,7 +246,7 @@ else
 fi
 # the pane keeps one hidden panel: an ask opened beside it is told, so its ^Z refuses
 taken=''; [ "${#ask[@]}" -gt 0 ] && [ -n "$kept" ] && taken=1
-glyphs=$(tmux show-option -gqv @cockpit_glyphs 2>/dev/null)   # #293: the binary reads only the env
+tui_glyphs   # #293: the binary reads only the env
 # #623: as it is; the binary keeps only the CLI's effort words, medium for the rest
 effort=$(tmux show-option -gqv @cockpit_panel_effort 2>/dev/null)
 # #1121: the ^Z help names the key the hidden-panel message names, read the same way.
@@ -260,7 +260,7 @@ while :; do
     # holding = is a setting (#1808).
     (   unset CLAUDECODE COCKPIT_PANEL_KEY
         export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" COCKPIT_PANEL_DROPPED="${dropped# }"
-        [ -z "$glyphs" ] || export COCKPIT_GLYPHS="$glyphs"
+        tui_glyphs_export
         [ -z "$effort" ] || export COCKPIT_PANEL_EFFORT="$effort"
         [ -z "$taken" ] || export COCKPIT_PANEL_HIDE_TAKEN=1
         [ -z "$pkey" ] || export COCKPIT_PANEL_KEY="$pkey"
