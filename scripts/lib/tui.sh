@@ -129,8 +129,9 @@ stale_fix() {
     if tui_check >/dev/null; then REPLY=$TUI_BUILD_MSG; else REPLY=$TUI_STALE_MSG; fi
 }
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
-# counts only because its caller, agent-state's account arms, gives words a current board takes. A
-# board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
+# counts only because its callers, agent-state's account arms and tm's accounts picker, give words
+# a current board takes. A board below TUI_MIN runs no verb to answer: tui_check refuses it first
+# (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
