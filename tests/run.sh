@@ -6365,7 +6365,7 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
     # The line names lib/tui.sh's one fix (#1739).
     tm_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
     is "a cockpit-tui that does not run: plain tm refuses the sessions picker, naming the fix" \
-       "cockpit: the sessions picker needs cockpit-tui · $tm_fix|" \
+       "cockpit: the sessions picker: no cockpit-tui runs at $TMR/norun: $tm_fix|" \
        "$out|$(cat "$TMR/log")"
     # A copy without lib/tui.sh: tm says it could not load it, as for its other libs, before a
     # line that reads TUI_FIX could run with it unset (#1739).
@@ -23129,12 +23129,12 @@ is "with no state folder, account-auto says so on the client and runs nothing (#
 # refusal, is in the log alone. Each line comes through hook_fault, with TMUX set, to the tmux
 # first on PATH. The arms print nothing themselves, as run-shell would show it in a pane. The wants
 # read lib/tui.sh's own TUI_MIN and lines.
-atk() {                       # <version> <exit> <stderr>: both arms, then output|shown|verbs run
+atk() {                       # <version> <exit> <stderr> [board]: both arms; output|shown|verbs run
     : > "$atd/shown"; : > "$atd/calls"; atko=''
     for atka in "account-auto $atp" "account-auto-all main"; do
         # shellcheck disable=SC2086  # the arm and its word
         atko=$atko$(env -u COCKPIT_LOG PATH="$atd/bin:$PATH" HOME="$atd" XDG_STATE_HOME="$atd/st" \
-            COCKPIT_TUI_BIN="$atd/tui" TMUX="$SOCKDIR/$ATR,0,0" ATRD="$atd" ATRV="$1" \
+            COCKPIT_TUI_BIN="${4:-$atd/tui}" TMUX="$SOCKDIR/$ATR,0,0" ATRD="$atd" ATRV="$1" \
             ATRX="$2" ATRE="$3" "$DIR/scripts/agent-state" $atka 2>&1)
     done
     printf '%s|%s|%s' "$atko" "$(cat "$atd/shown" 2>/dev/null)" \
@@ -23159,7 +23159,13 @@ is "any other exit of accounts is said on the client with the board's first line
     "|$atkx|$atkv" "$(atk '' 101 "zz panic one"$'\n'"zz two")"
 is "exit 1, the accounts verb's own refusal, stays in the log alone: nothing shows (#2087)" \
     "||$atkv" "$(atk '' '' '')"
-unset -f atk; unset atkmin atkold atkmk atkd atkf atkv atku atkx atka atko
+# #2099: with no board at COCKPIT_TUI_BIN the line says none runs at that path, not that it is
+# older, and no verb runs.
+atkn="no cockpit-tui runs at $atd/none: $(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")"
+is "no board at COCKPIT_TUI_BIN: both account arms say none runs there and run no verb (#2099)" \
+    "|$atkd account-auto: $atkn$atkf"$'\n'"$atkd account-auto-all: $atkn$atkf|" \
+    "$(atk '' '' '' "$atd/none")"
+unset -f atk; unset atkmin atkold atkmk atkd atkf atkv atku atkx atka atko atkn
 # #1604: an account's closing edge. agent-context keeps the pane's reading through the suite's
 # board, whose acct-note, at a reading that closes the account over one that left it open, has
 # tmux start agent-state's account-auto-all for that account while @cockpit_switch is auto. The
@@ -30562,20 +30568,6 @@ PICK_RC=2 okrun 0 >/dev/null
 is "pick exiting 2 exits 1 with its own line, opening nothing" "rc=1 yes no" \
    "$(PICK_RC=2 okrun 0 |
        head -1) $(grep -q 'cockpit: pick exited 2' "$OKT/err" && echo yes || echo no) $(PICK_RC=2 okrun 0 | grep -q NEWWIN && echo yes || echo no)"
-# A cockpit-tui that predates --copy is stale, not crashed: the plugin says so.
-printf '#!/bin/sh\nwhile read -r _; do :; done\necho "cockpit-tui: pick: unknown argument --copy" >&2\nexit 2\n' \
-    > "$OKT/old-tui"
-chmod +x "$OKT/old-tui"
-case "$(okrun 0 "$OKT/old-tui")" in
-    "rc=1"*"older than the plugin"*) ok "a cockpit-tui without --copy is called stale, exit 1" ;;
-    *) bad "a cockpit-tui without --copy is called stale, exit 1" "rc=1 and the stale message" \
-            "$(okrun 0 "$OKT/old-tui")" ;;
-esac
-# The board's version picks the fix (#1987): tui-fetch replaces one below TUI_MIN, and keeps one
-# that meets it, whose line names make tui alone.
-ok_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
-ok_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
-ok_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 ok_old() {                    # ok_old <version>: a cockpit-tui at <version> that predates --copy
     printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui %s"; exit 0; }\n' "$1" \
         > "$OKT/old-tui-v"
@@ -30583,6 +30575,18 @@ ok_old() {                    # ok_old <version>: a cockpit-tui at <version> tha
         >> "$OKT/old-tui-v"
     printf 'exit 2\n' >> "$OKT/old-tui-v"; chmod +x "$OKT/old-tui-v"
 }
+# A cockpit-tui that predates --copy is stale, not crashed: the plugin says so.
+ok_old 0.5.0
+case "$(okrun 0 "$OKT/old-tui-v")" in
+    "rc=1"*"older than the plugin"*) ok "a cockpit-tui without --copy is called stale, exit 1" ;;
+    *) bad "a cockpit-tui without --copy is called stale, exit 1" "rc=1 and the stale message" \
+            "$(okrun 0 "$OKT/old-tui-v")" ;;
+esac
+# The board's version picks the fix (#1987): tui-fetch replaces one below TUI_MIN, and keeps one
+# that meets it, whose line names make tui alone.
+ok_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+ok_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+ok_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 ok_old 0.0.1
 is "a cockpit-tui below TUI_MIN without --copy names tui-fetch" "MSG cockpit: $ok_stale" \
    "$(okrun 0 "$OKT/old-tui-v" | grep -F 'older than the plugin')"
@@ -32481,7 +32485,8 @@ printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$HRLOG"\n' > "$HRD/bin/tmux"
 ln -s "$TMUX_REAL" "$HRD/real/tmux"
 for hr_f in 'out:echo leak' 'one:exit 1' 'two:echo leak; exit 2' 'three:exit 3' 'four:exit 4' \
         'abort:ulimit -c 0; kill -ABRT $$' 'killed:kill -KILL $$' \
-        'old:echo "cockpit-tui: unknown screen hook" >&2; exit 2' 'noexec:exit 0'; do
+        'old:[ "$1" != --version ] || { echo "cockpit-tui 0.5.0"; exit 0; }
+        echo "cockpit-tui: unknown screen hook" >&2; exit 2' 'noexec:exit 0'; do
     printf '#!/bin/sh\n%s\n' "${hr_f#*:}" > "$HRD/fake/${hr_f%%:*}"
 done
 chmod +x "$HRD/bin/tmux" "$HRD/fake/"*; chmod -x "$HRD/fake/noexec"
@@ -32546,7 +32551,23 @@ hr "$HRD/fake/onelow" "$HRD/pay" >/dev/null
 is "one below TUI_MIN whose verb exits 1 keeps the stale fix, which tui-fetch makes" \
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1; $(
         . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
-unset hr_min hr_why
+# #2099: any other exit gets stale_fix's line, by tui_check's code. One at TUI_MIN that exits 2
+# gets make tui alone, as tui-fetch keeps it (#1987), and one that has gone missing is named
+# missing, not older.
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 2\n' \
+    "$hr_min" > "$HRD/fake/twomin"
+chmod +x "$HRD/fake/twomin"
+hr "$HRD/fake/twomin" "$HRD/pay" >/dev/null
+is "a board at TUI_MIN that exits 2: the error names make tui alone (#2099)" \
+    "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 2; $(
+        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")" "$(cat "$HRD/tmux.log")"
+hr_gone="no cockpit-tui runs at $HRD/fake/missing: $(. "$DIR/scripts/lib/tui.sh" &&
+    printf '%s' "$TUI_FIX")"
+hr "$HRD/fake/missing" "$HRD/pay" >/dev/null
+is "a board that has gone missing: the error says none runs at its path, not older (#2099)" \
+    "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 127; $hr_gone" \
+    "$(cat "$HRD/tmux.log")"
+unset hr_min hr_why hr_gone
 # Any other exit keeps the stale fix: a board below TUI_MIN, as the 0.5.0 one is, tui-fetch
 # replaces (#1949).
 hr "$HRD/fake/old" "$HRD/pay" >/dev/null

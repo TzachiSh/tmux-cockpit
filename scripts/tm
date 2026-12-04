@@ -121,11 +121,12 @@ list() { tmux list-sessions -F '#{session_name}' 2>/dev/null; }
 stale_exit() { stale_fix; refuse "$REPLY"; exit 1; }
 
 # Every verb and picker the person asks for needs a board that runs and meets TUI_MIN (#1899):
-# one older is refused with the stale line, and none that runs with WHAT's line.
+# one older is refused with the stale line, and none that runs with WHAT and tui_refusal's line.
 need_tui() {  # need_tui WHAT
   load_tui && return 0
   [ "$TUI_RC" != 2 ] || stale_exit
-  die "cockpit: $1 needs cockpit-tui · $TUI_FIX"
+  tui_refusal "$TUI_RC"
+  die "cockpit: $1: $REPLY"
 }
 
 # The one action line a picker or a restore wrote to FILE, into the caller's verb and arg; no
