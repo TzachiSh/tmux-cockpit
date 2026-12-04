@@ -2926,6 +2926,14 @@ mod tests {
         assert_eq!(layout_pane(&f), None, "no pane id");
     }
 
+    /// #1996: the hooks' mark names its cause, `1` for the env scrub and `bad` for a control
+    /// character, and each says the dir is not known.
+    #[test]
+    fn cfg_unseen_reads_each_cause() {
+        assert!(cfg_unseen("1") && cfg_unseen("bad"));
+        assert!(!cfg_unseen(""));
+    }
+
     /// #2039: the dir is the session's only for a session id, the hooks' lowercase UUID. A
     /// `@cockpit_session` set by hand to anything else holds no session, so the layout save and the
     /// board's `o` get no dir for it.
