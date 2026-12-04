@@ -111,10 +111,11 @@ end. `review-gate` shows a ◆ it cannot update through `hook_fault` too, held u
 and one that cannot load `lib/tui.sh` hands over no queued review and leaves the ◆ as it was.
 `agent-context` says it for `lib/hook.sh`, and then draws no status line, and for `lib/tui.sh`,
 when a reading that moved is not kept for the pane's account. The text goes to the client, never
-to stdout, which is the hook's JSON or the status line. Until the install is fixed, the
-`lib/hook.sh` fault comes back on each render, and the `lib/tui.sh` fault each time a reading
-moves, once a minute at most. The fault loads `lib/fmt.sh` itself, so a fault without it stays
-unsaid. `review-gate --concede` is the agent's own call: it keeps its stderr line and exits 1.
+to stdout, which is the hook's JSON or the status line. Until the install is fixed, each fault
+comes back: `review-gate`'s on each `Stop`, `agent-context`'s for `lib/hook.sh` on each render,
+and its fault for `lib/tui.sh` each time a reading moves. The fault loads `lib/fmt.sh` itself,
+so a fault without it stays unsaid. `review-gate --concede` is the agent's own call: it keeps its
+stderr line and exits 1.
 
 A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn — nothing hands it
