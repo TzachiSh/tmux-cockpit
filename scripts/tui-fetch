@@ -26,6 +26,8 @@ DIR="$(cd -P "$(dirname "$me")/.." && pwd)"
 . "$DIR/scripts/lib/tmpdir.sh" || exit 1
 # shellcheck source=lib/sha256.sh
 . "$DIR/scripts/lib/sha256.sh" || exit 1
+# shellcheck source=lib/download.sh
+. "$DIR/scripts/lib/download.sh" || exit 1
 BIN=${COCKPIT_TUI_BIN%/*}
 RELEASES=${COCKPIT_TUI_RELEASES:-https://github.com/TzachiSh/tmux-cockpit/releases/download}
 
@@ -94,7 +96,7 @@ fetch() {                     # <asset> <dest>
     if [ "$VIA" = 'via gh' ]; then
         gh release download -R "$REPO" "$TAG" -p "$1" -O "$2" >/dev/null 2>&1 && return 0
     fi
-    curl -fsL --max-time 30 -o "$2" "$RELEASES/$TAG/$1"
+    fetch_url 30 "$2" "$RELEASES/$TAG/$1" 2>/dev/null
 }
 
 # 2 is settled (remembered, build from source); 3 is transient (ask again).
@@ -198,10 +200,11 @@ fi
 # What download and build leave in TMPDIR, removed however the script ends: a RETURN trap
 # does not run when a signal kills the shell (#1411). Each stays empty until its function
 # makes it. Both traps ignore HUP, INT and TERM first, so a signal cannot stop the rm. A
-# signal sent to this pid alone waits for the curl, gh or cargo in the foreground: bash runs
-# a trap only once that command ends. After the rm, the EXIT trap raises again the signal
-# that stopped the script, so it dies by it: install.sh and bootstrap.sh wait on it in the
-# foreground, and bash goes on after a Ctrl-C unless its child died by SIGINT.
+# signal sent to this pid alone waits for the command in the foreground (curl, the sleep
+# between fetch_url's tries, gh or cargo): bash runs a trap only once that command ends. After
+# the rm, the EXIT trap raises again the signal that stopped the script, so it dies by it:
+# install.sh and bootstrap.sh wait on it in the foreground, and bash goes on after a Ctrl-C
+# unless its child died by SIGINT.
 tmp='' log='' sig=''
 trap 'trap "" HUP INT TERM; rm -rf -- ${tmp:+"$tmp"}; rm -f -- ${log:+"$log"}
     [ -z "$sig" ] || { trap - "$sig"; kill -s "$sig" $$; }' EXIT

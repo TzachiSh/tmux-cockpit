@@ -139,7 +139,8 @@ runs no timed save, and the row warns, naming the value.
 `bootstrap.sh` fetches the pinned revdiff into `${XDG_BIN_HOME:-~/.local/bin}`
 when none at the pinned version is on `PATH`, sha256 verified, with no sudo.
 Nothing is downloaded when tmux loads the plugin or when you press a key.
-Offline it skips the tool and carries on; a checksum it cannot fetch or cannot
+Each of its downloads, the tmux build's included, tries 3 times at most, 2 s apart, whatever
+the error (#1836). Offline it skips the tool and carries on; a checksum it cannot fetch or cannot
 match installs nothing. On macOS with brew it runs `brew install` for revdiff.
 bat is not used any more (the previews it coloured went in #228).
 
