@@ -33494,7 +33494,8 @@ is "with no settings.json, a jq compile error is still a fail row in the same tw
 j3set="$J3/home/.claude/settings.json"
 # The run links its scripts first, so the row counts the one line among what it prints.
 j3out=$(env -u TMUX -u TMUX_PANE PATH="$J3/shim:$PATH" HOME="$J3/home" XDG_BIN_HOME="$J3/home/bin" \
-            XDG_CONFIG_HOME="$J3/home/cfg" TMUX_TMPDIR="$J3" "$DIR/install.sh" --hooks 2>&1); j3rc=$?
+            XDG_CONFIG_HOME="$J3/home/cfg" TMUX_TMPDIR="$J3" "$DIR/install.sh" --hooks 2>&1)
+j3rc=$?
 is "--hooks: a jq compile error is named, and the settings.json is not called bad (#2079)" "1|1" \
    "$j3rc|$(printf '%s\n' "$j3out" | grep -cxF -- \
         "jq-9.9 rejected the filter; $j3set untouched (report it: tmux-cockpit issue)")"
