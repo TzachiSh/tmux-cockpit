@@ -22312,6 +22312,10 @@ AK="cockpit-ak-$$"; AKO="cockpit-ako-$$"; SOCKS="$SOCKS $AK $AKO"
 akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
 mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akh/.claude-5" \
     "$akh/.claude-6" "$akd/empty" "$akd/one/.claude"
+# Wired Claude dirs: one without cockpit's hooks gets the load hint (#1740), and its one-shot
+# would show it to the client attached below.
+cp "$DIR/examples/claude-hooks.json" "$akh/.claude/settings.json"
+cp "$DIR/examples/claude-hooks.json" "$akd/one/.claude/settings.json"
 (umask 077; mkdir -p "$akd/state/tmux-cockpit/accounts")
 for akn in 2 3 5 6; do : > "$akh/.claude-$akn/.credentials.json"; done
 printf '%s\n' '#!/bin/sh' \
