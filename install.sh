@@ -83,14 +83,14 @@ row() {                       # row <ok|skip|warn|fail> <what> <found> [fix]
 }
 
 # The #1899 gate for a row that asks the board a verb, once the cockpit-tui row has set tui_rc:
-# 0 when the row may ask it. A board missing or older than TUI_MIN runs no verb: the row skips
-# and says why. One on another hook ABI still runs it. A caller writes
+# 0 when the row may ask it. A board tui_check refuses runs no verb: the row skips and says why
+# in tui_refusal's words, with no fix, as the cockpit-tui row above fails with it (#2102). One on
+# another hook ABI still runs it. A caller writes
 # `if ! tui_gate <row>; then :` and goes on with its own elif.
 tui_gate() {                  # tui_gate <row>
     case $tui_rc in
         0) return 0 ;;
-        1) row skip "$1" 'no cockpit-tui' ;;
-        *) row skip "$1" "cockpit-tui older than $TUI_MIN" "$TUI_FIX" ;;
+        *) tui_refusal "$tui_rc"; row skip "$1" "$TUI_WHY" ;;
     esac
     return 1
 }
@@ -132,14 +132,14 @@ if [ "$check" -eq 1 ]; then
     fi
 
     # Required (#199): the board and the panel run on it. One at the floor answers the scripts'
-    # hook ABI too, which the load asks as well (#1944).
+    # hook ABI too, which the load asks as well (#1944). A refusal is tui_refusal's words, version
+    # included, with the fix in its own column (#2102).
     v=$(tui_check); tui_rc=$?
     case $tui_rc in
         0) if hook_abi_ok; then row ok cockpit-tui "$v"
            else row fail cockpit-tui "$v" "$TUI_ABI_MSG"
            fi ;;
-        1) row fail cockpit-tui 'not found' "$TUI_FIX" ;;
-        *) row fail cockpit-tui "$v" "needs $TUI_MIN+; $TUI_FIX" ;;
+        *) tui_refusal "$tui_rc" "$v"; row fail cockpit-tui "$TUI_WHY" "$TUI_FIX" ;;
     esac
 
     # A warning, not a failure: the status bar and the pickers work without jq.

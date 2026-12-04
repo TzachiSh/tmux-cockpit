@@ -126,10 +126,11 @@ cargo runner of your own does to it, and what the script changes for
 
 The binary lives in the plugin's own `bin/` and is gitignored. `install.sh`
 runs `scripts/tui-fetch --required` and exits 1 when no working binary is
-left; `install.sh --check` fails when it is missing or older than `TUI_MIN`
+left; `install.sh --check` fails when it is missing, will not run or is older than `TUI_MIN`
 (`scripts/lib/tui.sh`). `COCKPIT_TUI_BIN` points every script at another
 binary. Loading the plugin runs one offline `--version` and says when the
-binary is missing or too old. The plugin's scripts name one fix for that,
+binary is missing, will not run or is too old, in `tui_refusal`'s words (#2102). The
+plugin's scripts name one fix for that,
 `TUI_FIX` in `scripts/lib/tui.sh`: run `make tui` or `scripts/tui-fetch` in
 the plugin's folder (#1739). A binary that meets `TUI_MIN` but lacks a screen
 or a flag the plugin uses gets `make tui` alone, since tui-fetch keeps it
@@ -2861,9 +2862,10 @@ note.
   shown once on the hook's client.
   From a binary that meets `TUI_MIN`, exit 1 is the verb's own failure, shown with the first
   line of its stderr (#1986), and exit 3 gets `TUI_ABI_MSG`. The rest get `stale_fix`'s line,
-  exit 1 or 3 from a binary `tui_check` refuses included (#1949, #2099): `TUI_STALE_MSG` below
-  `TUI_MIN`, since tui-fetch replaces that binary, `no cockpit-tui runs at <path>` for one that is
-  missing or will not run (`tui_refusal`), and `TUI_BUILD_MSG` from one that meets `TUI_MIN`.
+  exit 1 or 3 from a binary `tui_check` refuses included (#1949, #2099): `TUI_BUILD_MSG` from one
+  that meets `TUI_MIN`, and `tui_refusal`'s line otherwise, `cockpit-tui is older than the plugin`
+  below `TUI_MIN`, since tui-fetch replaces that binary, and `no cockpit-tui runs at <path>` for
+  one that is missing or will not run.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for `accounts dirs` (#2062)

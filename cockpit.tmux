@@ -439,12 +439,12 @@ tmux bind-key -T cockpit y run-shell -b "$Q_TM_POPUP --accounts"
 
 # Required (#199). Offline: one --version, never a fetch, on every load. A binary at the floor
 # also answers the scripts' hook ABI, one `hook --abi` (#1620). tui_rc keeps the answer for what
-# the load runs on the board on its own, the bumps below (#1899).
+# the load runs on the board on its own, the bumps below (#1899). A refusal is tui_refusal's words,
+# with the version, and the folder the fix runs in (#1739, #2102).
 tv=$(tui_check); tui_rc=$?
 case $tui_rc in
     0) hook_abi_ok || lhint "tmux-cockpit: $TUI_ABI_MSG" ;;
-    1) lhint "tmux-cockpit: cockpit-tui is missing: in $DIR, $TUI_FIX" ;;
-    2) lhint "tmux-cockpit: cockpit-tui $tv is older than $TUI_MIN: in $DIR, $TUI_FIX" ;;
+    *) tui_refusal "$tui_rc" "$tv"; lhint "tmux-cockpit: $TUI_WHY: in $DIR, $TUI_FIX" ;;
 esac
 
 # No client has a session (list-clients skips the rest): a server's first start, or a load on a
