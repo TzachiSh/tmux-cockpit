@@ -108,6 +108,14 @@ pub fn clean(s: &str) -> String {
         .collect()
 }
 
+/// #1096: `s` as `display-message -l` shows it. tmux draws a message's `##` as `#` and `#[` as a
+/// style even with `-l`, so each `#` goes doubled, as scripts/lib/fmt.sh's `dmsg` sends it, and
+/// a character [`breaks_line`] names goes as [`clean`] drops it. [`crate::resume::in_folder`]'s
+/// message and `accounts auto`'s move (#1604).
+pub(crate) fn shown_text(s: &str) -> String {
+    clean(s).replace('#', "##")
+}
+
 /// `clean` per line, keeping the line breaks.
 fn clean_lines(s: &str) -> String {
     s.lines().map(clean).collect::<Vec<_>>().join("\n")

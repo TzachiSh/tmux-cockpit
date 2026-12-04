@@ -1246,11 +1246,24 @@ fn agents_listed() -> Option<bool> {
 }
 
 /// The agent list read, for a caller that must refuse without it: while the list is unread,
-/// [`agentish`] names no command an agent's. The layout save's and `cockpit-tui resume`'s.
+/// [`agentish`] names no command an agent's. The layout save's, `cockpit-tui resume`'s and
+/// [`agents_on`]'s.
 pub(crate) fn agents_read() -> Result<(), &'static str> {
     agents_listed()
         .map(drop)
         .ok_or("tmux did not answer the read of the agent list, @cockpit_agents_glob")
+}
+
+/// #2056: the agent list names a command, for a caller that must refuse while it names none, as
+/// on a server cockpit.tmux has not loaded. [`agentish`] then names only a version-shaped command
+/// an agent's, so a claude whose hooks set no @panestate, and whose pane shows no version-shaped
+/// name, is not seen. An unread list is [`agents_read`]'s to refuse, which its caller asks first.
+/// [`agents_on`]'s.
+fn agents_named() -> Result<(), &'static str> {
+    match agents_listed() {
+        Some(false) => Err("the agent list, @cockpit_agents_glob, is empty"),
+        _ => Ok(()),
+    }
 }
 
 fn is_agent_cmd(cmd: &str) -> bool {
@@ -1571,9 +1584,11 @@ fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<Str
 }
 
 /// Whether `mark`, the hooks' @cockpit_cfg_unseen (FIELDS' 23), says they saw no config dir, so
-/// the default is not assumed (#1601). [`account_of`]'s and [`session_cfg`]'s.
+/// the default is not assumed (#1601): `1` when the env scrub hid it, `bad` when it holds a control
+/// character (lib/hook.sh's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and
+/// [`session_cfg`]'s.
 fn cfg_unseen(mark: &str) -> bool {
-    mark == "1"
+    matches!(mark, "1" | "bad")
 }
 
 /// #2003: the config dir of the pane's last claude session, off its session id `session`
@@ -2031,6 +2046,48 @@ pub fn account_at(pane: &str) -> Option<String> {
     account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
 }
 
+/// #1604: the pane options the hooks write about the claude a pane runs, which a restart of the
+/// pane ends: its state with the text, ask, wait and allowance that go with it and its context
+/// fill, the config dir its hooks saw and their mark that they saw none, its session's id,
+/// transcript and start folder, its subagent count, its foreground and agent-view marks, the
+/// review marks of its Stop, and the title review-gate took from its session's newest `ai-title`
+/// (`@cockpit_title`), which the tile shows in place of the pane's own title. The folder the pane
+/// works in, `@cockpit_dir`, `@cockpit_cwd` and `@cockpit_dir_before`, is not here: it outlives
+/// the claude, and the new one starts in it. Nor are agent-poll's job binding, which is not about
+/// the pane's own claude, and the names and baskets a person or the plugin set.
+pub(crate) const CLAUDE_RECORD: &[&str] = &[
+    "@panestate",
+    "@panestate_msg",
+    "@panestate_ask",
+    "@panestate_since",
+    "@panestate_rl",
+    "@panestate_ctx",
+    "@cockpit_cfg",
+    "@cockpit_cfg_unseen",
+    "@cockpit_session",
+    "@cockpit_transcript",
+    "@cockpit_resume_dir",
+    "@cockpit_subs",
+    "@cockpit_fg",
+    "@cockpit_agentview",
+    "@cockpit_review",
+    "@cockpit_review_spool",
+    "@cockpit_review_err",
+    "@cockpit_title",
+];
+
+/// #1604: tmux's arguments that unset each of [`CLAUDE_RECORD`] on `pane`, each command after a
+/// `;`, for `accounts switch` to put after its `respawn-pane` in the same call. tmux stops a
+/// command list at a command that fails, so a respawn it refuses leaves the running claude's record
+/// whole. The one list of what a pane forgets of the claude a restart ends.
+pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
+    CLAUDE_RECORD
+        .iter()
+        .flat_map(|&o| [";", "set-option", "-pqu", "-t", pane, o])
+        .map(String::from)
+        .collect()
+}
+
 /// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
 /// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, and the account
 /// [`account_of`] names for it in `listed`. `None` for a pane that is not there or not an agent's.
@@ -2042,13 +2099,15 @@ pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> O
 }
 
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
-/// runs, not ended, by its own read and agent test ([`row_pane`]). While the agent list is unread
-/// no pane counts as ended, so one that may run counts. A claude started outside tmux, or one whose
-/// hooks have not run or saw no dir, is no such pane. `Err` when the board cannot name panes for
-/// the account: tmux gives no list, the accounts cannot be read ([`accounts::read`]), or `name` is
-/// not among them.
+/// runs, not ended, by its own read and agent test ([`row_pane`]). A claude started outside tmux,
+/// or one whose hooks have not run or saw no dir, is no such pane. `Err` when the board cannot
+/// name panes for the account: tmux gives no list, the agent list is unread ([`agents_read`]) or
+/// empty ([`agents_named`], #2056), the accounts cannot be read ([`accounts::read`]), or `name`
+/// is not among them.
 pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
     let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).map_err(|e| format!("tmux gave no list of panes: {e}"))?;
+    agents_read()?;
+    agents_named()?;
     let listed = accounts::read()?.accounts;
     if !listed.iter().any(|(n, _)| n == name) {
         return Err(format!(
@@ -2940,6 +2999,14 @@ mod tests {
         assert_eq!(layout_pane(&f), None, "no pane id");
     }
 
+    /// #1996: the hooks' mark names its cause, `1` for the env scrub and `bad` for a control
+    /// character, and each says the dir is not known.
+    #[test]
+    fn cfg_unseen_reads_each_cause() {
+        assert!(cfg_unseen("1") && cfg_unseen("bad"));
+        assert!(!cfg_unseen(""));
+    }
+
     /// #2039: the dir is the session's only for a session id, the hooks' lowercase UUID. A
     /// `@cockpit_session` set by hand to anything else holds no session, so the layout save and the
     /// board's `o` get no dir for it.
@@ -2950,6 +3017,52 @@ mod tests {
         for not in ["s1", "x", "3F2A9C0D-1E4B-4A67-8C9D-0E1F2A3B4C5D"] {
             assert_eq!(session_cfg(not, "", "/c"), None, "{not:?}");
         }
+    }
+
+    /// #1604: `f` as tmux reads it once [`forget_claude`] has unset [`CLAUDE_RECORD`]: each FIELDS
+    /// field that reads one of those options reads as unset, `-` where the field gives that.
+    fn forgotten(f: &[&str]) -> Vec<String> {
+        let fields: Vec<&str> = FIELDS.split("\u{1f}#").collect();
+        assert_eq!((fields.len(), f.len()), (FIELDS_N, FIELDS_N));
+        let unset = |field: &str| {
+            if field.trim_start_matches('#').starts_with("{?#{@") {
+                "-"
+            } else {
+                ""
+            }
+        };
+        f.iter()
+            .zip(fields)
+            .map(|(&v, field)| {
+                let gone = CLAUDE_RECORD.iter().any(|o| field.contains(&format!("{{{o}}}")));
+                if gone { unset(field) } else { v }.to_string()
+            })
+            .collect()
+    }
+
+    /// #1604: a pane whose claude `accounts switch` restarted, between the switch and the new
+    /// claude's first hook. The layout save records no config dir for it, where the old session's
+    /// id would give the old dir, or Claude Code's default for an unset one. The tile names no
+    /// account, where the old state would name one.
+    #[test]
+    fn a_restarted_pane_names_no_account_and_saves_no_dir_until_its_hooks_run() {
+        let id = "3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d";
+        let listed = vec![("main".to_string(), std::path::PathBuf::from("/h/.claude"))];
+        let mut f = vec![""; FIELDS_N];
+        (f[3], f[4], f[7], f[22]) = ("claude", "done", id, "/h/.claude-2");
+        let after = forgotten(&f);
+        let after: Vec<&str> = after.iter().map(String::as_str).collect();
+        assert_eq!(session_cfg(f[7], f[23], f[22]), Some("/h/.claude-2"), "the old session's dir");
+        assert_eq!(session_cfg(after[7], after[23], after[22]), None, "no dir once forgotten");
+        f[23] = "1";
+        assert_eq!(
+            account_of(&f, &listed).as_deref(),
+            Some(accounts::UNSEEN),
+            "the old state names one"
+        );
+        let after = forgotten(&f);
+        let after: Vec<&str> = after.iter().map(String::as_str).collect();
+        assert_eq!(account_of(&after, &listed), None, "none once forgotten");
     }
 
     /// #1691: an argv is Claude Code's only when the job's comm is, by Claude Code's own rule. It is

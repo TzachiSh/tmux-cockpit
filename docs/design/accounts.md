@@ -48,9 +48,9 @@ reads. It goes one way only: main's file is never
 written, as its sessions almost always run. Every other value of main's file stays raw and
 is never parsed or copied: a project can hold MCP servers with their secrets, and the file holds
 the account's identity. The write is skipped, with the reason, while the board sees a claude on
-the folder, or cannot tell: the accounts cannot be read, tmux gives no list of panes, or the
-folder is not listed. A claude started outside tmux, or in a pane whose cockpit hooks have not run
-on the folder, is not seen.
+the folder, or cannot tell: the accounts cannot be read, tmux gives no list of panes, the agent
+list is unread or empty (#2056), or the folder is not listed. A claude started outside tmux, or in
+a pane whose cockpit hooks have not run on the folder, is not seen.
 
 Whether the login finished is what `claude auth status` says, the documented check
 (https://code.claude.com/docs/en/cli-reference): exit 0 logged in, exit 1 with JSON whose
@@ -97,7 +97,12 @@ email is drawn on screen, and nothing logs it.
      pane runs claude directly, as an `accounts start` window does, so whatever ran in that pane
      before ends with the restart, a shell included. `cockpit-tui accounts switch %N` does it,
      and the board's `m` runs it on the selected agent.
-5. **PR 5, #1604: auto mode,** off by default.
+5. **PR 5, #1604: auto mode,** off by default, in two parts. The owner took the cooldown out of
+   its scope on 2026-12-04 (#1604).
+   - **5a: `@cockpit_switch auto`.** At each turn end of a pane's own claude, done or error, the
+     pane moves as the switch key moves it, when its own account is closed by its kept reading
+     (the owner's decision of 2026-12-03, #1604). `cockpit-tui accounts auto %N` does it.
+   - **5b: the closing edge,** for a pane that is already idle when its account closes.
 
 ## Not taken, and why
 

@@ -106,6 +106,17 @@ on every hook, so the message comes back each time until the install is fixed, a
 `done`, `off` and `wake` hook, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `review-gate` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
+`review-gate` and `agent-context`, the status line, say a lib that fails to load the same way
+(#2055). A `Stop` that cannot load `lib/xdg.sh` or `lib/hook.sh` exits at once and does nothing,
+and one that cannot load `lib/tui.sh` hands over no queued review and leaves the ◆ as it was.
+`agent-context` says it for `lib/hook.sh`, and then draws no status line, and for `lib/tui.sh`,
+when a reading that moved is not kept for the pane's account. The text goes to the client, never
+to stdout, which is the hook's JSON or the status line. Until the install is fixed, each fault
+comes back: `review-gate`'s on each `Stop`, `agent-context`'s for `lib/hook.sh` on each render,
+and its fault for `lib/tui.sh` each time a reading moves. The fault loads `lib/fmt.sh` itself,
+so a fault without it stays unsaid. `review-gate --concede` is the agent's own call: it keeps its
+stderr line and exits 1.
+
 A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn — nothing hands it
 over earlier, `prefix r` included.
@@ -611,7 +622,7 @@ polled against that dir's agents by a poller of its own, in `@cockpit_poll_pid_<
 resolved: two spellings of one dir give two pollers, which is harmless. A dir that ends in `;`
 is recorded whole; one with a control character in it cannot be: its pane is left on the
 default dir, and the default poller polls it, which `@cockpit_poll_err` says. The hook also
-marks that pane `@cockpit_cfg_unseen 1`, so the board names no account for it (#1601). A
+marks that pane `@cockpit_cfg_unseen bad`, so the board names no account for it (#1601). A
 relayed agent notification starts that poller if none runs (#685). A dir's poller leaves after
 three ticks with none of its panes, and a sweep takes back the slot of one that is gone. Two
 dirs on one cksum never share a slot: the second starts none, and says so in
@@ -690,18 +701,40 @@ cause end, and only while the option holds that exact text, so no writer takes b
   with no release stays until a poller started later takes it on and reads well.
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
   the refused dir may then take the slot. A refused poller keeps the one it wrote.
-- The control character's and the scrub's messages go at the first sweep that finds no pane
-  marked `@cockpit_cfg_unseen`. A sweep runs at the plugin's load, and when a window is linked or
-  unlinked, a pane exits or is killed, or a session closes. The take-back reads every pane's mark
-  in its own server command, so a hook that marks a pane meanwhile keeps its message. A hook that
-  takes its own pane's mark back leaves the message to that sweep. The scrub also marks its panes,
-  so the control character's message lasts while a pane the scrub hid is open. The scrub message
-  also goes when a later hook in any pane sees the scrub off or a dir (above).
+- The control character's message goes at the first sweep that finds no pane marked
+  `@cockpit_cfg_unseen bad`, and the scrub's at the first that finds none marked `1`. The mark
+  names its cause, so a pane marked for one cause no longer keeps the other's message (#1996). A
+  sweep runs at the plugin's load, and when a window is linked or unlinked, a pane exits or is
+  killed, or a session closes. The take-back reads every pane's mark in its own server command,
+  so a hook that marks a pane meanwhile keeps its message. A hook that takes its own pane's mark
+  back leaves the message to that sweep. The scrub message also goes when a later hook in any
+  pane sees the scrub off or a dir (above).
 
 Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`. A read error
 whose cause lasts comes back at its poller's next failing tick.
 
 Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at the next one.
+
+## Auto mode at a turn's end
+
+With `@cockpit_switch auto` (docs/configuration.md, "Auto mode"), a `done` or `error` from the
+pane's own claude ends its one tmux call by having tmux run `agent-state account-auto <pane>`
+through `run-shell -b` (#1604). That runs outside claude's process tree, so the restart it may
+make cannot end the hook that asked for it, and the hook returns at once. It comes last in the
+call: tmux runs a command list in order, and the transition's `if-shell` puts its commands right
+after itself, so `cockpit-tui accounts auto` reads the state this hook wrote. A StopFailure whose
+`error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
+`limit`, so a reading that does not close the account at that point is logged with what it said.
+A failed tool's `error` is `running` by then (#1331), a subagent's StopFailure writes nothing
+(#1704), and a Stop that holds the pane for background subagents writes no state, so none of them
+runs it.
+
+A Stop's hooks run in parallel (<https://code.claude.com/docs/en/hooks>, "Hook handler fields":
+"When an event fires, its matching hooks run in parallel"). With no subagent files to read, the
+switch's subagent count is `@cockpit_subs`, which `done` writes in that same tmux call, so it is
+this Stop's. With files to read, `sub-reconcile` may not have written the Stop's in-flight set yet.
+An old set can only keep an ended subagent reading as running, never the other way (SubState's
+`Stopped`), so the switch refuses and logs why, and the next turn end tries again.
 
 ## Known limits
 

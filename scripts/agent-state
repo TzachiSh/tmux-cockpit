@@ -14,6 +14,8 @@
 #          agent-state sweep [seq]   every window's and session's summaries (tmux hooks), and
 #                                          the agent-poll that serves the server (#448)
 #          agent-state poll <running|needs-input|error|done|off> <pane-id> [ask]   (agent-poll)
+#          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which the
+#                                          pane's own done or error hook has run-shell run (#1604)
 # The pane defaults to $TMUX_PANE; tmux hooks have no TMUX_PANE, so they pass it.
 # Every @panestate write must go through here, or the window/fleet counters go stale.
 set -u
@@ -28,11 +30,11 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 # shellcheck source=lib/fmt.sh
 . "${d%/*}/lib/fmt.sh" 2>/dev/null || exit 0
 # lib_fault <file> [<what was not done>]: a lib this verb needs did not load (#2046, #2053). It
-# says which on the hook's client through hook_fault, as hook_run says a cockpit-tui hook that
+# says which on the hook's client through load_fault, as hook_run says a cockpit-tui hook that
 # fails. The caller exits as before, so the sweep keeps its own status. The verb is argument 1.
 verb=${1:-}
 lib_fault() {
-    hook_fault "agent-state $verb could not load scripts/lib/$1, so ${2:-it wrote no state}"
+    load_fault "agent-state $verb" "$1" "${2:-it wrote no state}"
 }
 
 # sub-start|sub-stop|sub-idle|sub-end: the documented subagent hooks (SubagentStart,
@@ -53,10 +55,30 @@ sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
     scrub_state && hook_run "$1"
     exit 0
     ;;
+# account-auto <pane> [limit]: auto mode's move of the pane's claude (#1604). The pane's own done or
+# error hook has tmux run it (below), through run-shell -b: outside claude's process tree, so the
+# restart it may make cannot end the hook that asked for it. It runs cockpit-tui's accounts auto
+# with lib/xdg.sh's tui_log as its log, which gets its answer, and exits 0: run-shell would show
+# its output, or a failed exit, in a pane.
+account-auto)
+    case "${2:-}" in %[0-9]*) ;; *) exit 0 ;; esac
+    # shellcheck source=lib/tui.sh
+    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "auto mode moved nothing"; exit 0; }
+    # shellcheck source=lib/xdg.sh
+    . "${d%/*}/lib/xdg.sh" 2>/dev/null || { lib_fault xdg.sh "auto mode moved nothing"; exit 0; }
+    if ! tui_log; then
+        hook_fault "agent-state account-auto: $NO_STATE_HOME, so auto mode moved nothing"
+        exit 0
+    fi
+    export COCKPIT_LOG="$REPLY"
+    lim=(); [ "${3:-}" != limit ] || lim=(limit)
+    "$COCKPIT_TUI_BIN" accounts auto "$2" ${lim[@]+"${lim[@]}"} >/dev/null 2>&1
+    exit 0
+    ;;
 esac
 
 state="${1:-off}"
-poll="" view=""
+poll="" view="" limit=""
 if [ "$state" = poll ]; then
     # poll <state> <pane> [ask]: the agent-view poller's write (#174). It owns the state, so
     # the stickiness below does not apply, and it may only write a closed set of values.
@@ -346,6 +368,8 @@ needs-input|error)
             # StopFailure names none, and stays error.
             agent_key || exit 0
             [ -z "$REPLY" ] || exit 0
+            # The turn's own failure on its limit, for auto mode (#1604, account-auto's limit).
+            json_str error; [ "$REPLY" != rate_limit ] || limit=1
         fi
     fi
     ;;
@@ -628,9 +652,9 @@ if [ -n "$fgown" ]; then
     # board names no account for it rather than the default dir's (#1601).
     if [ -n "$scrub" ]; then
         unseen=$SCRUB_UNSEEN
-        [ -z "${CLAUDE_CONFIG_DIR:-}" ] || [ -n "$cfgarg" ] || unseen=1
+        [ -z "${CLAUDE_CONFIG_DIR:-}" ] || [ -n "$cfgarg" ] || unseen=$CFG_BAD_MARK
         if [ -n "$unseen" ]; then
-            unmark+=(set-option -pq -t "$pane" @cockpit_cfg_unseen 1 ';')
+            unmark+=(set-option -pq -t "$pane" @cockpit_cfg_unseen "$unseen" ';')
         else
             unmark+=(set-option -pqu -t "$pane" @cockpit_cfg_unseen ';')
         fi
@@ -680,6 +704,19 @@ q=${body# ; } bs=\\ dq='"' dl='$'
 case $q in *[\\\"\$]*)
     q=${q//"$bs"/"$bs$bs"}; q=${q//"$dq"/"$bs$dq"}; q=${q//"$dl"/"$bs$dl"} ;;
 esac
+# Auto mode (#1604): at the end of a turn of the pane's own claude, done or error, tmux runs
+# account-auto for the pane while @cockpit_switch is set, and cockpit-tui's accounts auto reads
+# whether it is auto and whether the pane's account is closed. A failed tool's error is running by
+# now, and a subagent's StopFailure wrote nothing (#1704). Last in this call: tmux runs a command
+# list in order, and the transition's if-shell puts its commands right after itself, so the state
+# it reads is this hook's. run-shell -b starts it apart from claude, and returns at once.
+auto=()
+if [ -n "$fgown" ]; then
+    case "$state" in done|error)
+        auto=(';' if-shell -F -t "$pane" '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}'
+            "run-shell -b \"exec #{@cockpit_state_cmd} account-auto $pane${limit:+ limit}\"") ;;
+    esac
+fi
 tmux ${unmark[@]+"${unmark[@]}"} ${subs_cmd[@]+"${subs_cmd[@]}" ';'} \
-    if-shell -F -t "$pane" "$skip" "" "if -F -t $pane '$skip' '' \"$q\"" \
+    if-shell -F -t "$pane" "$skip" "" "if -F -t $pane '$skip' '' \"$q\"" ${auto[@]+"${auto[@]}"} \
     >/dev/null 2>&1 || true
