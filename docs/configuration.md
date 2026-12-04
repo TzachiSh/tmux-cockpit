@@ -209,8 +209,8 @@ the same refusals, but only when the pane's account is closed by its kept readin
 the pane's state refuses runs nothing: a done while the pane waits on a permission prompt, or a
 failed turn reported while the pane is not running, such as a helper query's at an idle prompt
 (#2042). A pane whose account is open, or that the board names no account for, stays, and nothing
-is said. A reading that cannot be read, or that is
-no reading, leaves auto mode unable to tell, so the pane stays and the log says why. A move shows
+is said. A reading that cannot be read, or that is no reading, leaves auto mode unable to tell, so
+the pane stays and the log says why. A move shows
 `cockpit: <pane> moved from <a> to <b>: <a> closed <time>` and goes to the log, as does each
 refusal and why the move copied no trust. Any other value of `@cockpit_switch` is an error in the
 log, and nothing moves.

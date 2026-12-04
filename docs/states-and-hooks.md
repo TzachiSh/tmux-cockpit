@@ -731,8 +731,7 @@ returns at once. It is the last command of the transition's body: tmux runs it o
 writes its state, after that write, so `cockpit-tui accounts auto` reads the state this hook
 wrote. A `done` or `error` the transition refuses runs no `account-auto` (#2042): a `done` over
 `needs-input` or over `done`, and a StopFailure that finds the pane not `running`. A StopFailure
-whose
-`error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
+whose `error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
 `limit`, so a reading that does not close the account at that point is logged with what it said.
 A failed tool's `error` is `running` by then (#1331), a subagent's StopFailure writes nothing
 (#1704), a StopFailure that finds the pane not `running` writes nothing (#2042), and a Stop that
