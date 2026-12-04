@@ -8725,6 +8725,121 @@ unset -f pre_load pre_hint pre_hook pre_dec pre_log pre_attach
 unset PRED PREL PREO pre_line pre_want
 fi
 
+echo "== a load names the Claude Code hooks cockpit lacks, after every other hint (#1740) =="
+# A load reads the settings.json of Claude Code's config dir against examples/claude-hooks.json
+# (claude_hooks_read in scripts/lib/claudedir.sh) and puts what is not wired in the load hint, the
+# last of the load's hints: a binary hint or the restore offer holds the one slot (#1740). With no
+# Claude dir there is no hint. Each row loads the plugin once, on a fresh server whose HOME is a
+# folder of its own.
+if need_tmux "the hooks load hint"; then :
+elif ! ( . "$DIR/scripts/lib/vnum.sh"
+         v=$("$TMUX_REAL" -V); vnum_ge "${v#tmux }" 3.8 ); then
+    skip_ "the hooks load hint (tmux below 3.8: the plugin loads nothing there)"
+elif ! command -v jq >/dev/null 2>&1; then
+    skip_ "the hooks load hint (no jq, which the hint needs)"
+else
+LH="cockpit-lh-$$"; SOCKS="$SOCKS $LH"; LHD=$(mktmpd); LHP=$(cd -P "$DIR" && pwd)
+# A cockpit-tui on the scripts' hook ABI. Its layout pinned names a save while $LHD/pin is there.
+{ printf '#!/bin/sh\ncase "$1" in\n  --version) echo "cockpit-tui 9.9.9" ;;\n'
+  printf '  hook) echo %s ;;\n' "$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")"
+  cat <<'STUB'
+  layout)
+    [ "$2" = pinned ] || exit 9
+    [ ! -e "${0%/*}/pin" ] || printf '%s\t%s\t%s\t%s\n' 1795951160000-manual.json manual 2h \
+        '2 sessions, 5 windows, 9 panes (3 claude, 1 ssh)' ;;
+esac
+exit 0
+STUB
+} > "$LHD/ct"
+chmod +x "$LHD/ct"
+jq '.hooks.Stop |= map(select(any(.hooks[]; .command | test("/review-gate$")) | not))' \
+    "$DIR/examples/claude-hooks.json" > "$LHD/lack.json"
+printf '{}\n' > "$LHD/empty.json"
+printf 'not json\n' > "$LHD/bad.json"
+lh_home() {                   # <name> [settings.json to copy]: $LHD/<name>, a HOME with a .claude
+    mkdir -p "$LHD/$1/.claude"
+    [ $# -lt 2 ] || cp "$2" "$LHD/$1/.claude/settings.json"
+}
+lh_set() { printf '%s/%s/.claude/settings.json' "$LHD" "$1"; }
+lh_load() {                   # <HOME> [<board>]: one load of the plugin on a fresh server
+    HOME=$1 COCKPIT_TUI_BIN=${2:-$LHD/ct} COCKPIT_NO_AUTOSTART=1 PATH=${LH_PATH:-$PATH} \
+        CLAUDE_CONFIG_DIR=${LH_CFG:-} \
+        fresh_server -L "$LH" -f /dev/null -- -d -s t -x 120 -y 30 -c "$LHD" 'exec sleep 300' &&
+        "$TMUX_REAL" -L "$LH" run-shell "$(tq "${LH_PLUGIN:-$DIR}/cockpit.tmux")" >/dev/null 2>&1
+}
+lh_hint() { "$TMUX_REAL" -L "$LH" show -gqv @cockpit_load_hint; }
+lh_hook() {                   # 1 while the one-shot is armed
+    "$TMUX_REAL" -L "$LH" show-hooks -g 2>/dev/null | grep -c '^client-session-changed\[10\]'
+}
+lh_run="Run $LHP/install.sh --hooks" lh_chk="$LHP/install.sh --check says why"
+lh_home wired "$DIR/examples/claude-hooks.json"
+lh_load "$LHD/wired"
+loaded_on "$LH" "a load on a wired Claude dir gives no hint (#1740)" &&
+    is "a load on a wired Claude dir gives no hint (#1740)" "" "$(lh_hint)"
+lh_home lack "$LHD/lack.json"
+lh_load "$LHD/lack"
+is "a Claude dir without review-gate is named with Stop, the one-shot armed once (#1740)" \
+   "tmux-cockpit: $(lh_set lack) lacks cockpit's hooks for: Stop. $lh_run|1" "$(lh_hint)|$(lh_hook)"
+lh_home empty "$LHD/empty.json"
+lh_load "$LHD/empty"
+is "a Claude dir whose settings.json has no cockpit hook is named (#1740)" \
+   "tmux-cockpit: $(lh_set empty) has no cockpit hooks. $lh_run" "$(lh_hint)"
+lh_home bad "$LHD/bad.json"
+lh_load "$LHD/bad"
+is "a settings.json with no JSON: install.sh --check says why (#1740)" \
+   "tmux-cockpit: cannot read Claude Code's hooks in $LHD/bad/.claude. $lh_chk" "$(lh_hint)"
+mkdir -p "$LHD/noclaude"
+lh_load "$LHD/noclaude"
+loaded_on "$LH" "no Claude dir: no hooks hint (#1740)" &&
+    is "no Claude dir: no hooks hint (#1740)" "" "$(lh_hint)"
+# Every command of /usr/bin and /bin but jq: the load needs no other.
+mkdir -p "$LHD/nojq"
+ln -s /usr/bin/* "$LHD/nojq/" 2>/dev/null
+ln -s /bin/* "$LHD/nojq/" 2>/dev/null
+rm -f "$LHD/nojq/jq"
+lh_home jqless "$LHD/empty.json"
+lh_jq="tmux-cockpit: jq is missing, so cockpit cannot read Claude Code's hooks in"
+LH_PATH="$SHIM:$LHD/nojq" lh_load "$LHD/jqless"
+loaded_on "$LH" "with no jq on PATH a Claude dir gets the jq hint (#1740)" &&
+    is "with no jq on PATH a Claude dir gets the jq hint (#1740)" \
+       "$lh_jq $LHD/jqless/.claude. Install jq, then run $LHP/install.sh --hooks" "$(lh_hint)"
+mkdir -p "$LHD/cfg"
+LH_CFG="$LHD/cfg" lh_load "$LHD/wired"
+is "a server's CLAUDE_CONFIG_DIR is the Claude dir its load reads (#1740)" \
+   "tmux-cockpit: $LHD/cfg/settings.json has no cockpit hooks. $lh_run" "$(lh_hint)"
+: > "$LHD/pin"
+lh_load "$LHD/empty"
+case $(lh_hint) in
+    "tmux-cockpit: 1795951160000-manual.json holds the layout to restore: "*)
+        ok "a restore offer keeps the hint before the hooks hint (#1740)" ;;
+    *) bad "a restore offer keeps the hint before the hooks hint (#1740)" "the restore line" \
+           "$(lh_hint)" ;;
+esac
+rm "$LHD/pin"
+lh_load "$LHD/empty" "$LHD/none/cockpit-tui"
+case $(lh_hint) in
+    "tmux-cockpit: cockpit-tui is missing: "*)
+        ok "a missing cockpit-tui keeps the hint before the hooks hint (#1740)" ;;
+    *) bad "a missing cockpit-tui keeps the hint before the hooks hint (#1740)" "the missing line" \
+           "$(lh_hint)" ;;
+esac
+# A checkout whose scripts/lib/claudedir.sh is empty: the plugin still loads, and says so.
+mkdir -p "$LHD/p/scripts/lib"
+cp "$DIR/cockpit.tmux" "$LHD/p/"
+for lh_f in "$DIR"/scripts/*; do [ "${lh_f##*/}" = lib ] || ln -s "$lh_f" "$LHD/p/scripts/"; done
+ln -s "$DIR"/scripts/lib/* "$LHD/p/scripts/lib/"
+rm "$LHD/p/scripts/lib/claudedir.sh"; : > "$LHD/p/scripts/lib/claudedir.sh"
+for lh_f in examples bin; do ln -s "$DIR/$lh_f" "$LHD/p/$lh_f"; done
+LH_PLUGIN="$LHD/p" lh_load "$LHD/empty"
+loaded_on "$LH" "an empty scripts/lib/claudedir.sh is named, and the load goes on (#1740)" &&
+    is "an empty scripts/lib/claudedir.sh is named, and the load goes on (#1740)" \
+       "tmux-cockpit: scripts/lib/claudedir.sh did not load: restore the checkout from git" \
+       "$(lh_hint)"
+"$TMUX_REAL" -L "$LH" kill-server >/dev/null 2>&1
+unset -f lh_home lh_set lh_load lh_hint lh_hook
+unset LH LHD LHP lh_f lh_run lh_chk lh_jq
+fi
+
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
 # cockpit.tmux's [10] hooks on window-linked and after-split-window, and cockpit-tui's hook
 # with a new session id (agent-state session and review-gate's Stop, #1624), run
@@ -22535,6 +22650,9 @@ if need_tmux "tmux-yank and prefix y"; then :; else
 YK="cockpit-yk-$$"; YN="cockpit-yn-$$"; YKO="cockpit-yko-$$"; SOCKS="$SOCKS $YK $YN $YKO"
 ykd=$(cd -P "$(mktmpd)" && pwd); yh="$ykd/h"; ykp="$yh/.tmux/plugins"
 mkdir -p "$ykd/wd" "$yh/.claude" "$ykp/tpm" "$ykp/tmux-yank"
+# A wired Claude dir: one without cockpit's hooks gets the load hint (#1740), and its one-shot
+# would show it to the client below.
+cp "$DIR/examples/claude-hooks.json" "$yh/.claude/settings.json"
 ln -s "$DIR" "$ykp/tmux-cockpit"
 printf '#!/bin/sh\nfor f in ~/.tmux/plugins/tmux-yank/*.tmux; do "$f" >/dev/null 2>&1; done\n' \
     > "$ykp/tpm/tpm"
