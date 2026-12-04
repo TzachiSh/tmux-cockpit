@@ -2481,6 +2481,47 @@ bgst running "$BGU"; bgst error "$BGSR"
 is "#1704: one whose agent_id subs_id refuses leaves the turn running" running "$(bgo @panestate)"
 bgst running "$BGU"; bgst error "$BGSQ"
 is "#1704: a main StopFailure whose text quotes an agent_id is the turn's" error "$(bgo @panestate)"
+# #2046: a needs-input or error hook that cannot load lib/subslog.sh or lib/hook.sh writes no
+# state, and says which file on the hook's client: unread, a subagent's StopFailure or a failed
+# tool read as the turn's error. Each copy of scripts/ lacks one lib, and the checkout's stays
+# whole. A tmux on PATH logs each display-message, then runs the shim. The poller, which reads no
+# payload, loads neither.
+BGL=$(mktmpd); BGLLOG="$BGL/calls"
+for bgl_f in subslog hook; do
+    mkdir "$BGL/no$bgl_f"; cp -R "$DIR/scripts" "$BGL/no$bgl_f/"
+    rm "$BGL/no$bgl_f/scripts/lib/$bgl_f.sh"
+done
+cat > "$BGL/tmux" <<BGLEOF
+#!/bin/sh
+[ "\$1" = display-message ] && printf '%s\n' "\$*" >> $(printf '%q' "$BGLLOG")
+exec "$SHIM/tmux" "\$@"
+BGLEOF
+chmod +x "$BGL/tmux"
+bgbad() {                     # <copy> <payload> <args...>: bgst, run from a copy that lacks a lib
+    local c=$1 p=$2; shift 2
+    : > "$BGLLOG"
+    printf '%s\n' "$p" | PATH="$BGL:$PATH" HOME="$HOME" CLAUDE_CONFIG_DIR="$BGCFG" \
+        TMUX="$SOCKDIR/$BG,0,0" "$BGL/$c/scripts/agent-state" "$@" >/dev/null 2>&1; }
+BGLM='display-message -d 0 -l tmux-cockpit: agent-state'
+bgst running "$BGU"; bgbad nosubslog "$BGSS" error "$BGP"
+is "#2046: without lib/subslog.sh a subagent's StopFailure writes nothing" running \
+    "$(bgo @panestate)"
+is "#2046: and the hook's client is told which file did not load" \
+    "$BGLM error could not load scripts/lib/subslog.sh, so it wrote no state" "$(cat "$BGLLOG")"
+bgst running "$BGU"; bgbad nohook "$BGSF" error "$BGP"
+is "#2046: without lib/hook.sh a main StopFailure writes nothing either" running \
+    "$(bgo @panestate)"
+is "#2046: and its message names lib/hook.sh" \
+    "$BGLM error could not load scripts/lib/hook.sh, so it wrote no state" "$(cat "$BGLLOG")"
+bgst running "$BGU"; bgbad nosubslog "$BGTF" error "$BGP"
+is "#2046: a failed tool without lib/subslog.sh writes nothing" running "$(bgo @panestate)"
+bgst running "$BGU"; bgbad nohook "$BGPR" needs-input "$BGP"
+is "#2046: a PermissionRequest without lib/hook.sh writes nothing" "running|" \
+    "$(bgo @panestate)|$(bgo @panestate_msg)"
+bgst running "$BGU"; bgbad nosubslog "" poll error "$BGP"
+is "#2046: the poller's error loads no lib, and is written with no message" "error|" \
+    "$(bgo @panestate)|$(cat "$BGLLOG")"
+unset -f bgbad; unset BGL BGLLOG BGLM bgl_f
 bgmsg; unset -f bgmsg bgpr bgfail; unset BGPP BGPT BGPR BGTF BGSF BGIP BGSS BGSR BGSQ
 
 # #1403: an ask ends only on a call of the agent that asked it. Other agents and parallel calls
