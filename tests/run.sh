@@ -31850,7 +31850,7 @@ is "and the foreign hooks, the lookalike sub-idle included, are all still there"
 # --uninstall --hooks takes hooks out by: one of this plugin's scripts at cockpit's root, the
 # shipped one or the checkout's. A lookalike at another root counts in no row. The hooks row also
 # names, sorted, each event of the example that lacks one of its (event, command) pairs, the
-# commands compared at cockpit's root (ours_jq's norm). It took the subhooks row's place.
+# commands compared at cockpit's root (ours_jq's unroot). It took the subhooks row's place.
 slrow() { slrun --check | sed -n "s/^\[ *\([a-z]*\) *\] *$1 *\(.*\)/\1 \2/p" | sed 's/  */ /g; s/ $//'; }
 slall=$(jq '[.hooks[][].hooks[]] | length' "$SLEX")
 is "--check: a wired box is an ok hooks row, no event lacking (#1740)" \
