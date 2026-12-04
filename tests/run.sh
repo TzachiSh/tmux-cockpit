@@ -2827,7 +2827,8 @@ echo "== a hook outside tmux shows its fault on no client of the default server 
 # /tmp/tmux-<uid>, with a client attached from an outer private server. Each hook runs with no TMUX
 # and that TMUX_TMPDIR, so a bare tmux reaches that server. A tmux on PATH logs each
 # display-message that is no -p read and execs the real one, not the shim, which sends a call with
-# no TMUX to the suite's socket. A message the client got is in the server's show-messages log.
+# no TMUX to the suite's socket. show-messages logs each display-message twice, as the command
+# and as the message on a client; lvm counts the message lines of the attached client alone.
 # Copies of scripts/ lack one lib each, made with cp -R under mktmpd. A stub board fails with 2.
 if need_tmux "a hook outside tmux"; then :; else
 LV="cockpit-lv-$$"; SOCKS="$SOCKS $LV"
@@ -2839,6 +2840,7 @@ mkdir -m 700 "$LVD/tt" "$LVD/tt/tmux-$(id -u)"; LVS="$LVD/tt/tmux-$(id -u)/defau
     "exec env -u TMUX TERM=xterm-256color $(tq "$TMUX_REAL") -S $(tq "$LVS") attach -t t" \
     >/dev/null 2>&1
 until_out '?*' "$TMUX_REAL" -S "$LVS" list-clients -F '#{client_name}'
+LVC=$("$TMUX_REAL" -S "$LVS" list-clients -F '#{client_name}')
 for lv_f in xdg tui; do
     mkdir "$LVD/no$lv_f"; cp -R "$DIR/scripts" "$LVD/no$lv_f/"
     rm "$LVD/no$lv_f/scripts/lib/$lv_f.sh"
@@ -2858,7 +2860,7 @@ lvr() {                       # <script> <payload> [args...]: one call outside t
         TMUX_TMPDIR="$LVD/tt" COCKPIT_TUI_BIN="$LVD/board" XDG_STATE_HOME="$LVD/state" \
         "$s" "$@" >/dev/null 2>&1
 }
-lvm() { "$TMUX_REAL" -S "$LVS" show-messages 2>/dev/null | grep -c 'tmux-cockpit:'; }
+lvm() { "$TMUX_REAL" -S "$LVS" show-messages 2>/dev/null | grep -cF "$LVC message: tmux-cockpit:"; }
 LVSTOP='{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":false}'
 LVSUB='{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}'
 lvr "$LVD/noxdg/scripts/review-gate" "$LVSTOP"
@@ -2884,7 +2886,7 @@ for _ in $(seq 1 50); do
     "$TMUX_REAL" -S "$LVS" list-sessions >/dev/null 2>&1 || break; sleep 0.1
 done
 rm -f "$LVS"
-unset -f lvr lvm; unset LV LVD LVLOG LVS LVSTOP LVSUB lv_f lv_n
+unset -f lvr lvm; unset LV LVC LVD LVLOG LVS LVSTOP LVSUB lv_f lv_n
 fi
 
 echo "== agent-state: recorded hook payloads walk the state by event table (#1566) =="
