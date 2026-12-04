@@ -22975,14 +22975,16 @@ is "account-auto runs accounts auto with tui_log's log and limit alone, and exit
     "|0|0|0 accounts auto $atp limit|$atl accounts auto $atp|$atl" "$atvo $(atc | paste -sd' ')"
 # With neither COCKPIT_LOG nor a state folder, account-auto says so on the hook's client, as
 # lib/xdg.sh asks each caller of tui_log, and runs nothing. A tmux first on PATH keeps each
-# display-message.
+# display-message. TMUX is set, as tmux sets it for each run-shell job (job.c's job_run builds the
+# job's env with environ_for_session, which sets TMUX): with none, hook_fault shows nothing (#2069).
 mkdir -p "$atd/bin"
 printf '%s\n' '#!/bin/sh' '[ "$1" = display-message ] && printf "%s\n" "$*" >> "$ATRD/shown"' \
     'exit 0' > "$atd/bin/tmux"
 chmod +x "$atd/bin/tmux"
 : > "$atd/calls"
 env -u COCKPIT_LOG -u XDG_STATE_HOME HOME=rel PATH="$atd/bin:$PATH" COCKPIT_TUI_BIN="$atd/tui" \
-    ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$atp" >/dev/null 2>&1
+    TMUX="$SOCKDIR/$ATR,0,0" ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$atp" \
+    >/dev/null 2>&1
 atns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
 atnw="tmux-cockpit: agent-state account-auto: $atns, so auto mode moved nothing"
 is "with no state folder, account-auto says so on the client and runs nothing (#1604)" \
