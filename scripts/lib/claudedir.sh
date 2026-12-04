@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # Sourced, never run. Claude Code's config dir, where it keeps settings.json, skills/, plugins/
 # and projects/ (#1425), the jq defs that say what in that settings.json is cockpit's (#1813,
-# #1740), and cset_jq and claude_hooks_read, which run them over it. install.sh and bootstrap.sh
-# source it. claude_cfg_dir is builtins only and bash 3.2 safe.
+# #1740), and ch_jq and claude_hooks_read, which run them over it. install.sh and bootstrap.sh
+# source it. claude_cfg_dir and claude_here are builtins only and bash 3.2 safe.
 
 # CLAUDE_CONFIG_DIR when set and not empty, else ~/.claude: Claude Code's own documented
 # default (https://code.claude.com/docs/en/env-vars). Sets claude_cfg; 1 when neither names one.
 claude_cfg_dir() {
     claude_cfg=${CLAUDE_CONFIG_DIR:-${HOME:+$HOME/.claude}}
     [ -n "$claude_cfg" ]
+}
+
+# Claude Code is in use: claude_cfg_dir names a dir that is there. install.sh's --check rows and
+# skills links, and bootstrap.sh's hooks step, ask it.
+claude_here() {
+    claude_cfg_dir && [ -d "$claude_cfg" ]
 }
 
 # cockpit's own root in a command: the shipped ${TMUX_COCKPIT_DIR:-...} form (as a regex)
@@ -57,16 +63,16 @@ def sl_state: if (.statusLine? // null) == null then "none"
     elif ((.statusLine | objects | .command) // "") | test("^" + root + "/scripts/agent-context$")
     then "ours" else "theirs" end;'
 
-# cset_jq <jq args>: jq over cset, Claude Code's settings.json. A settings.json that is not there
+# ch_jq <jq args>: jq over ch_set, Claude Code's settings.json. A settings.json that is not there
 # holds nothing, so jq reads null in its place and still compiles the filter (#481). Not there is
 # no file and no link at that name, in a Claude dir this user can search: a link that leads
 # nowhere, or a dir that hides the file, is jq's exit 2. Each row that reads the file names any
 # exit but 0 and 3: no JSON, or a file this user cannot read, is never a count of 0 (#2031).
-cset_jq() {
-    if [ ! -e "$cset" ] && [ ! -L "$cset" ] && [ -x "$claude_cfg" ]; then
+ch_jq() {
+    if [ ! -e "$ch_set" ] && [ ! -L "$ch_set" ] && [ -x "$claude_cfg" ]; then
         jq -n "$@" 2>/dev/null
     else
-        jq "$@" "$cset" 2>/dev/null
+        jq "$@" "$ch_set" 2>/dev/null
     fi
 }
 # claude_hooks_read <dir>: the settings.json in claude_cfg, as claude_cfg_dir sets it, read
@@ -75,17 +81,18 @@ cset_jq() {
 # shapes Claude Code runs: anything else holds no hook, and jq reads it as JSON. mine fails on a
 # command that is no string, and its ? skips that hook (#2031). The same run names, sorted, each
 # event of the example with a command that settings.json does not hold under that event, matchers
-# not compared: lacks, which took the subhooks row's place (#1740). It sets, as globals that
-# install.sh's rows read: cset and hex, those two files; n, the count of the hooks of hooks_at that
-# mine names; lack, the events lacks gives, joined by ", "; and nrc, jq's exit. jq prints one line
-# per JSON value in the file, and read takes the first (#2035).
-# shellcheck disable=SC2034  # install.sh reads cset, hex, n, lack and nrc
+# not compared: lacks, which took the subhooks row's place (#1740). It sets globals, each named
+# ch_ so that a caller's own names stay apart: ch_set and ch_ex, those two files; ch_n, the count
+# of the hooks of hooks_at that mine names; ch_lack, the events lacks gives, joined by ", "; and
+# ch_rc, jq's exit. install.sh's rows read them. jq prints one line per JSON value in the file, and
+# read takes the first (#2035).
+# shellcheck disable=SC2034  # install.sh reads ch_set, ch_ex, ch_n, ch_lack and ch_rc
 claude_hooks_read() {
     local hk
-    cset="$claude_cfg/settings.json" hex="$1/examples/claude-hooks.json"
-    hk=$(cset_jq -r --arg dir "$1" --arg pre "$pre" --slurpfile ex "$hex" "$ours_jq"'
+    ch_set="$claude_cfg/settings.json" ch_ex="$1/examples/claude-hooks.json"
+    hk=$(ch_jq -r --arg dir "$1" --arg pre "$pre" --slurpfile ex "$ch_ex" "$ours_jq"'
             ([hooks_at(.[]) | select(mine)?] | length | tostring) + " "
             + (lacks($ex[0]) | join(", "))')
-    nrc=$?
-    read -r n lack <<<"$hk"
+    ch_rc=$?
+    read -r ch_n ch_lack <<<"$hk"
 }

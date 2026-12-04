@@ -473,8 +473,7 @@ fi
 
 # ------------------------------------------------------------------ hooks ----
 step "Claude Code hooks"
-claude_cfg_dir
-if [ ! -d "$claude_cfg" ] && ! have claude; then
+if ! claude_here && ! have claude; then
     note "no $claude_cfg and no claude on PATH -- nothing to wire"
     skipped+=("hooks: no Claude Code")
 elif ! have jq; then

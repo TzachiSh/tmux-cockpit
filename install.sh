@@ -307,7 +307,7 @@ set*\ @catppuccin_window_current_text\ *)
         fi
     fi
 
-    if ! claude_cfg_dir || [ ! -d "$claude_cfg" ]; then
+    if ! claude_here; then
         row skip hooks 'no Claude Code'
         row skip mod 'no Claude Code'
     elif ! command -v jq >/dev/null 2>&1; then row skip hooks 'jq missing'
@@ -316,38 +316,39 @@ set*\ @catppuccin_window_current_text\ *)
         # when it cannot compile a filter. Counted as 0, that read as "not merged" (#481); it is
         # cockpit's bug, so it gets a fail row of its own. A run that fails names the example when
         # its first JSON value, the one the run read, is not sound (ours_jq's example_ok), else
-        # settings.json. The statusline row reads the cset it sets, and the mod row its nrc and n.
+        # settings.json. The statusline row reads the ch_set it sets, and the mod row its ch_rc,
+        # ch_n and ch_set.
         jqv=$(jq --version 2>/dev/null)
         claude_hooks_read "$DIR"
-        case "$nrc:${n:-0}" in
+        case "$ch_rc:${ch_n:-0}" in
             3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             0:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
-            0:*) if [ -z "$lack" ]; then row ok hooks "$n cockpit hooks merged"
-                 else row warn hooks "$n cockpit hooks merged, none for: $lack" \
+            0:*) if [ -z "$ch_lack" ]; then row ok hooks "$ch_n cockpit hooks merged"
+                 else row warn hooks "$ch_n cockpit hooks merged, none for: $ch_lack" \
                           're-run install.sh --hooks'
                  fi ;;
-            *) if jq -n -e --arg dir "$DIR" --arg pre "$pre" --slurpfile ex "$hex" \
+            *) if jq -n -e --arg dir "$DIR" --arg pre "$pre" --slurpfile ex "$ch_ex" \
                       "$ours_jq"' $ex[0] | example_ok' >/dev/null 2>&1; then
-                   row fail hooks "cannot read $cset" "jq . $cset says why"
-               else row fail hooks "cannot read $hex" 'restore the checkout from git'
+                   row fail hooks "cannot read $ch_set" "jq . $ch_set says why"
+               else row fail hooks "cannot read $ch_ex" 'restore the checkout from git'
                fi ;;
         esac
         # Cockpit's statusLine writes the usage reading an account is closed by (#1603). --hooks
         # sets it only where there is none, so the user's own is kept, and is no fault (#1813).
         # A missing file has none. One that jq cannot read says so: --hooks would stop on it.
-        slst=$(cset_jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' sl_state')
+        slst=$(ch_jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' sl_state')
         case $?:$slst in
             3:*) row fail statusline "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             0:ours) row ok statusline "cockpit's agent-context" ;;
             0:theirs) row skip statusline "your own, not cockpit's agent-context" 'kept by install.sh --hooks' ;;
             0:none) row warn statusline 'not set' 'install.sh --hooks' ;;
-            *) row fail statusline "cannot read $cset" "jq . $cset says why" ;;
+            *) row fail statusline "cannot read $ch_set" "jq . $ch_set says why" ;;
         esac
         # The mod, from what claude's plugin CLI wrote to the same file: no claude starts. It
         # waits for cockpit hooks, so the hooks row speaks first: a hooks count jq could not give,
         # from a filter it rejected or a file it could not read, leaves it a skip.
-        if [ "$nrc" != 0 ]; then row skip mod 'hooks count unreadable'
-        elif [ "${n:-0}" = 0 ]; then row skip mod 'no cockpit hooks yet'
+        if [ "$ch_rc" != 0 ]; then row skip mod 'hooks count unreadable'
+        elif [ "${ch_n:-0}" = 0 ]; then row skip mod 'no cockpit hooks yet'
         elif ! mod_names; then row fail mod "cannot read $mf" 'restore the checkout from git'
         else
             # <where>:<enabled>, the marketplaces put in the shape claude's list prints.
@@ -355,7 +356,7 @@ set*\ @catppuccin_window_current_text\ *)
                     ([(.extraKnownMarketplaces | objects) // {} | to_entries[]
                       | {name: .key} + ((.value.source | objects) // {})] | mod_where($n; $d))
                     + ":" + ((.enabledPlugins | objects) // {} | .[$p] | tostring)' \
-                  "$cset" 2>/dev/null); mrc=$?
+                  "$ch_set" 2>/dev/null); mrc=$?
             # A read that fails here reads as nothing there, and a marketplace entry that is no
             # object fails it on valid JSON (#2034).
             case $mrc:$mst in
@@ -549,7 +550,7 @@ if [ "$links" -eq 0 ]; then
 elif [ "$dry" -eq 0 ]; then
 for c in "${COMMANDS[@]}"; do link_one "$BIN/$c" "$DIR/scripts/$c"; done
 # Skills only where Claude Code is installed, so a plain shell box gets no stray dir.
-if claude_cfg_dir && [ -d "$claude_cfg" ]; then
+if claude_here; then
     [ "$uninstall" -eq 0 ] && mkdir -p "$claude_cfg/skills" 2>/dev/null
     for s in "$DIR"/skills/*/; do    # [ -d ]: an empty skills/ leaves the glob unexpanded
         [ -d "$s" ] || continue
