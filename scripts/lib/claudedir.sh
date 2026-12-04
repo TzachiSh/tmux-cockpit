@@ -12,7 +12,7 @@ claude_cfg_dir() {
 }
 
 # Claude Code is in use: claude_cfg_dir names a dir that is there. install.sh's --check rows and
-# its skills links ask it.
+# skills links, and bootstrap.sh's hooks step, ask it.
 claude_here() {
     claude_cfg_dir && [ -d "$claude_cfg" ]
 }
