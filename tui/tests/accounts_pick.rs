@@ -272,6 +272,64 @@ fn a_row_shows_its_folders_login_as_its_claude_answers() {
     assert_eq!(v.key(k(KeyCode::Char('2')), BIG), Step::Start("2".into()));
 }
 
+/// #2018: a check that ends with no answer leaves no row waiting. Once every check has ended, the
+/// answers' channel is closed and no answer can still come: each row still due says its login is
+/// unknown, and the picker waits for none. An answer sent before the close is read as it came.
+/// As for any login with no answer (#2017), the picker logs each such row by the account's name,
+/// with the reason the check ended with no answer. Only the lines that name this test's accounts
+/// are read, as another test here can log a line of its own meanwhile.
+#[test]
+fn a_check_that_ends_with_no_answer_leaves_no_row_waiting() {
+    let th = Theme::fixed();
+    let due = |name: &str| Account {
+        login: None,
+        ..account(name, None)
+    };
+    let dir = std::env::temp_dir().join(format!("cockpit-accounts-pick-2018-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("tui.log");
+    let mut v = view_of(vec![due("zz2018-a"), due("zz2018-b"), due("zz2018-c"), due("zz2018-d")]);
+    let (tx, answers) = std::sync::mpsc::channel();
+    tx.send((0, Ok(true))).unwrap();
+    v.take_answers(&answers);
+    assert!(v.checking(), "b, c and d are due while a check can still answer");
+    tx.send((1, Ok(false))).unwrap();
+    drop(tx);
+    let held = test_env::env_lock();
+    // SAFETY: under the binary's lock, which every test here that writes the environment takes.
+    // The tests that can read COCKPIT_LOG meanwhile read it through std, whose own lock orders
+    // any number of readers against this write.
+    unsafe { test_env::set_var(&held, "COCKPIT_LOG", &log) };
+    v.take_answers(&answers);
+    // SAFETY: as for the set_var above.
+    unsafe { test_env::remove_var(&held, "COCKPIT_LOG") };
+    drop(held);
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(!v.checking(), "no check is left to answer");
+    let rows: Vec<String> = (0..4).map(|i| text(&v.line(i, false, 86, &th))).collect();
+    assert_eq!(
+        rows,
+        [
+            "  zz2018-a  no reading",
+            "  zz2018-b  not logged in",
+            "  zz2018-c  login unknown",
+            "  zz2018-d  login unknown"
+        ]
+    );
+    let ours: Vec<&str> = said
+        .lines()
+        .filter_map(|l| l.split_once(' ').map(|(_, s)| s))
+        .filter(|s| s.contains("zz2018"))
+        .collect();
+    let want = [
+        "accounts pick: zz2018-c: login unknown: the check ended with no answer",
+        "accounts pick: zz2018-d: login unknown: the check ended with no answer",
+    ];
+    assert_eq!(ours, want, "the log:\n{said}");
+}
+
 /// #1846: the picker opens its screen before it asks any claude, so one that cannot draw asks
 /// none: it exits as the screen's failure says, 2 for no terminal, and no login check starts.
 #[test]
@@ -296,8 +354,9 @@ fn a_login_with_no_answer_logs_its_accounts_name_and_why_and_an_answer_logs_noth
         account("zz2017-lost", None),
     ]);
     let held = test_env::env_lock();
-    // SAFETY: under the binary's lock. No other test here writes the environment, and the one
-    // that can read COCKPIT_LOG meanwhile reads it through std, which orders it with this write.
+    // SAFETY: under the binary's lock, which every test here that writes the environment takes.
+    // The tests that can read COCKPIT_LOG meanwhile read it through std, whose own lock orders
+    // any number of readers against this write.
     unsafe { test_env::set_var(&held, "COCKPIT_LOG", &log) };
     v.logged(0, Ok(true));
     v.logged(1, Ok(false));

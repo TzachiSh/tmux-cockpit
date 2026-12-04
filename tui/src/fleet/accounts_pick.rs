@@ -20,6 +20,7 @@ use ratatui::Terminal;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use std::sync::mpsc::TryRecvError;
 use unicode_width::UnicodeWidthStr;
 
 /// One account as the picker gets it: its name, the email of its login
@@ -218,6 +219,29 @@ impl View {
     /// #1846: whether a login has yet to answer.
     pub fn checking(&self) -> bool {
         self.accounts.iter().any(|a| a.login.is_none())
+    }
+
+    /// #1846: each login's answer that `answers` holds by now, into its row. #2018: the channel
+    /// closes once every check has ended, and no answer can come after that, so each row still due
+    /// then says its login is unknown.
+    pub fn take_answers(&mut self, answers: &Answers) {
+        loop {
+            match answers.try_recv() {
+                Ok((i, said)) => self.logged(i, said),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => break,
+            }
+        }
+        let due: Vec<usize> = self
+            .accounts
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| a.login.is_none())
+            .map(|(i, _)| i)
+            .collect();
+        for i in due {
+            self.logged(i, Err("the check ended with no answer".into()));
+        }
     }
 
     pub fn selected(&self) -> Option<&Account> {
@@ -486,9 +510,7 @@ pub fn run(
     let mut v = View::new(accounts, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
     let answers = ask();
     let step = loop {
-        while let Ok((i, said)) = answers.try_recv() {
-            v.logged(i, said);
-        }
+        v.take_answers(&answers);
         let area = pick::screen(&term);
         v.pick.clamp(area);
         if term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
