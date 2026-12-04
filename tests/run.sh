@@ -32669,6 +32669,37 @@ is "--uninstall --hooks removes every cockpit command and nothing foreign" "0 1 
    "$(jq '[.. | strings | select(test("TMUX_COCKPIT_DIR"))] | length' "$SLH/.claude/settings.json") $(jq '[.. | strings | select(. == "my-own-stop")] | length' "$SLH/.claude/settings.json") $(jq '[.. | strings | select(. == "/opt/x/scripts/agent-state sub-idle")] | length' "$SLH/.claude/settings.json")"
 is "and the file is the one it started as" "$(jq -S . "$SLH/orig.json")" \
     "$(jq -S . "$SLH/.claude/settings.json")"
+# #2079: --hooks and its removal judge the settings.json text they read with ours_jq's one_value,
+# the rule --check reads the file by (#2035). The merge took the first of two values as the whole
+# file and wrote it back alone, and filled an empty file in. The removal edited each value of two.
+# Each now refuses by name, exits 1 and leaves the file and its folder as they were. A file with no
+# JSON gets the removal's line from the merge too.
+slref() {                     # <install.sh args>: "<exit>|<lines equal to $slwant>|<file>|<folder>"
+    local out rc ls0
+    cp "$SLSET" "$SLH/before.json"; ls0=$(ls -A "$SLH/.claude")
+    out=$(slrun "$@"); rc=$?
+    printf '%s|%s|%s|%s' "$rc" "$(printf '%s\n' "$out" | grep -cxF -- "$slwant")" \
+        "$(cmp -s "$SLSET" "$SLH/before.json" && echo same || echo changed)" \
+        "$([ "$(ls -A "$SLH/.claude")" = "$ls0" ] && echo same || echo changed)"
+}
+slwant="$SLSET does not hold one JSON value; refusing to touch it: remove the file, or put {} in it"
+cat "$SLH/wired.json" "$SLH/wired.json" > "$SLSET"
+is "--hooks: a settings.json of two JSON values is refused by name and left as it was (#2079)" \
+    "1|1|same|same" "$(slref --hooks)"
+is "--hooks --dry-run: a settings.json of two JSON values is refused the same way (#2079)" \
+    "1|1|same|same" "$(slref --hooks --dry-run)"
+is "--uninstall --hooks: a settings.json of two JSON values is refused and left as it was (#2079)" \
+    "1|1|same|same" "$(slref --uninstall --hooks)"
+: > "$SLSET"
+is "--hooks: an empty settings.json is refused by name and left empty (#2079)" \
+    "1|1|same|same" "$(slref --hooks)"
+is "--uninstall --hooks: an empty settings.json is refused by the same line (#2079)" \
+    "1|1|same|same" "$(slref --uninstall --hooks)"
+slwant="$SLSET is not valid JSON; refusing to touch it"
+printf '{ "hooks": [ broken' > "$SLSET"
+is "--hooks: a settings.json with no JSON gets the removal's line and stays as it was (#2079)" \
+    "1|1|same|same" "$(slref --hooks)"
+unset -f slref
 fi
 echo "== tmux-review --request: the popup title shows a # in the repo path, never expands it (#329) =="
 # -T is a tmux format: without fesc a dir named x#(touch MARK) renders as "x".
@@ -33459,6 +33490,13 @@ is "a jq compile error is a fail row, named, for the hooks and statusline rows" 
 rm "$J3/home/.claude/settings.json"
 is "with no settings.json, a jq compile error is still a fail row in the same two (#2031)" \
    "fail hooks $j3msg;fail statusline $j3msg;" "$(j3rows)"
+# --hooks names the same fault, where its check of the file would call the file bad (#2079).
+j3set="$J3/home/.claude/settings.json"
+is "--hooks: a jq compile error is named, and the settings.json is not called bad (#2079)" \
+   "1|jq-9.9 rejected the filter; $j3set untouched (report it: tmux-cockpit issue)" \
+   "$(env -u TMUX -u TMUX_PANE PATH="$J3/shim:$PATH" HOME="$J3/home" XDG_BIN_HOME="$J3/home/bin" \
+          XDG_CONFIG_HOME="$J3/home/cfg" TMUX_TMPDIR="$J3" "$DIR/install.sh" --hooks 2>&1
+      printf '|%s' "$?")"
 rm -rf "$J3"
 unset -f j3rows
 
