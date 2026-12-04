@@ -121,24 +121,24 @@ opens the accounts picker, a row per account: its name, the email of its login, 
 reset. The email is `oauthAccount.emailAddress` in the account's global config, `~/.claude.json`
 for `main` and `<folder>/.claude.json` for the others. The picker reads that value and nothing
 else of the file, and only draws it. A long email is cut in the middle, and on a narrow client it
-moves to the line above the rows, for the selected account. A window takes
-`@thm_done` above its warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at
-or under it, and `@thm_needs` while it is the full window that keeps its account closed. A reading
-5 minutes old or more is drawn dim, and an account no pane has read yet says `no reading`. As
-the picker opens it asks each account's `claude auth status` whether that folder is logged in: a
-name is faint until its answer comes, a folder that is not logged in says `not logged in` in place
-of its windows, and one whose claude gives no answer says `login unknown`. The reason is logged in
-`tmux-cockpit/tui.log` under the state folder, or in the file `COCKPIT_LOG` names: a line with the
-account's name and what its `claude auth status` did. On a narrow client the bars shrink, then go,
-then the reset times go too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane
-works in, the one the board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account.
-The account whose dir is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset, as you logged it in,
-since with it set Claude Code would look for its global config in that dir and not in home. Each
-start also removes the variables that would log claude in from the environment instead of the
-folder, such as `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, since one set in tmux's
-environment would run every account on that key. A closed account can be picked too. With no account
-at all, the key shows why. With no state folder, when neither `XDG_STATE_HOME` nor `HOME` is an
-absolute path, it says so and opens no picker. The key is bound with one account or none too.
+moves to the line above the rows, for the selected account. A window takes `@thm_done` above its
+warning line ([Allowance warnings](#allowance-warnings)), `@thm_error` at or under it, and
+`@thm_needs` while it is the full window that keeps its account closed. A reading 5 minutes old or
+more is drawn dim, and an account no pane has read yet says `no reading`. As the picker opens it
+asks each account's `claude auth status` whether that folder is logged in: a name is faint until its
+answer comes, a folder that is not logged in says `not logged in` in place of its windows, and one
+whose claude gives no answer says `login unknown`. The reason is logged in `tmux-cockpit/tui.log`
+under the state folder, or in the file `COCKPIT_LOG` names: a line with the account's name and what
+its `claude auth status` did. On a narrow client the bars shrink, then go, then the reset times go
+too. `1` to `9`, or ↵ on a row, opens a new window in the folder this pane works in, the one the
+board shows, running `claude` (`COCKPIT_CLAUDE` when set) under that account. The account whose dir
+is `~/.claude` starts with `CLAUDE_CONFIG_DIR` unset, as you logged it in, since with it set Claude
+Code would look for its global config in that dir and not in home. Each start also removes the
+variables that would log claude in from the environment instead of the folder, such as
+`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, since one set in tmux's environment would run
+every account on that key. A closed account can be picked too. With no account at all, the key shows
+why. With no state folder, when neither `XDG_STATE_HOME` nor `HOME` is an absolute path, it says so
+and opens no picker. The key is bound with one account or none too.
 
 Add account, the picker's `a`, makes the next free `~/.claude-<N>`, from 2 up, and opens
 a window beside this one that runs `claude auth login` under it. Once the login ends, the window
@@ -147,13 +147,14 @@ and no API key, token, cloud provider or Console profile from your environment. 
 not finish, the window removes the folder it made and says so. When claude gives no answer, as
 when it crashes, the window says what happened and leaves the folder.
 
-Once logged in, the window installs cockpit's hooks for the new folder, as `install.sh --hooks`
-does with `CLAUDE_CONFIG_DIR` set to it. Then it gives the new folder the folders `main` trusts,
-so claude does not ask again there: each `true` trust value in `~/.claude.json` moves under its
+Once logged in, the window installs cockpit's hooks for the new folder, as `install.sh --hooks` does
+with `CLAUDE_CONFIG_DIR` set to it. Then it gives the new folder the folders `main` trusts, so
+claude does not ask again there: each `true` trust value in `~/.claude.json` moves under its
 folder's path into the new folder's `.claude.json`, and nothing else of that file is copied. It
 writes only while the board sees no claude on the new folder. The board does not see one started
 outside tmux, or one in a pane whose cockpit hooks have not run on the folder, such as a claude
-started on it before its hooks were installed.
+started on it before its hooks were installed. The window waits for Enter, so you can read what it
+did.
 
 Each start from the picker on an account other than `main` copies the same way, before claude
 starts, so a folder you trust under `main` later does not ask again under the others. While the
@@ -162,8 +163,7 @@ board sees a claude on that account, or cannot tell, the start copies nothing. N
 file. The popup shows why until you press a key. claude starts either way. `main`'s own files are
 never written.
 
-The window waits for Enter, so you can read what it did. With no account at all the key lists
-none, so start `claude` once to make `~/.claude` first.
+With no account at all the key lists none, so start `claude` once to make `~/.claude` first.
 
 Keep one login per folder: two folders on one login drift apart when the server rotates the
 refresh token. Each folder keeps its own sessions, prompt history and settings.
