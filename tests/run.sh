@@ -2460,11 +2460,11 @@ BGIP='{"hook_event_name":"Notification","message":"Claude is waiting for your in
 BGIP=$BGIP'"notification_type":"idle_prompt"}'
 bgst notify "$BGIP"; bgst done "$(bgstop "")"
 is "stays error through the idle notification and a later Stop" error "$(bgo @panestate)"
-# #1704: a subagent's failed API call fires StopFailure on the parent session, and Claude Code
-# 2.1.335 builds its input with that subagent's agent_id. It is not the pane's turn: nothing is
-# written, so the turn's own Stop ends it done, and an idle pane stays done. An agent_id that
-# subs_id refuses still names an agent. A main StopFailure names none, and an agent_id quoted
-# inside its text is no key.
+# #1704: a subagent's failed API call fires StopFailure on the parent session, and its input
+# names that subagent's agent_id (read from Claude Code 2.1.335's code, not from a run). It is
+# not the pane's turn: nothing is written, so the turn's own Stop ends it done, and an idle pane
+# stays done. An agent_id that subs_id refuses still names an agent. A main StopFailure names
+# none, and an agent_id quoted inside its text is no key.
 BGSS='{"session_id":"s1","agent_id":"a1","agent_type":"Explore","hook_event_name":"StopFailure",'
 BGSS=$BGSS'"error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"x"}'
 BGSR='{"session_id":"s1","agent_id":"../a1","hook_event_name":"StopFailure","error":"rate_limit"}'
@@ -2478,7 +2478,7 @@ is "#1704: with no ✕ counted" 0 "$(bgo @cockpit_fleet_ne)"
 bgst running "$BGU"; bgst done "$(bgstop "")"; bgst error "$BGSS"
 is "#1704: a subagent's StopFailure at an idle prompt leaves it done" done "$(bgo @panestate)"
 bgst running "$BGU"; bgst error "$BGSR"
-is "#1704: so does one whose agent_id subs_id refuses" running "$(bgo @panestate)"
+is "#1704: one whose agent_id subs_id refuses leaves the turn running" running "$(bgo @panestate)"
 bgst running "$BGU"; bgst error "$BGSQ"
 is "#1704: a main StopFailure whose text quotes an agent_id is the turn's" error "$(bgo @panestate)"
 bgmsg; unset -f bgmsg bgpr bgfail; unset BGPP BGPT BGPR BGTF BGSF BGIP BGSS BGSR BGSQ
