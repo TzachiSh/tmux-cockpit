@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sourced, never run. Claude Code's config dir, where it keeps settings.json, skills/, plugins/
-# and projects/ (#1425), and the jq defs that say what in that settings.json is cockpit's (#1813,
-# #1740). install.sh and bootstrap.sh source it. claude_cfg_dir is builtins only and bash 3.2 safe.
+# and projects/ (#1425), the jq defs that say what in that settings.json is cockpit's (#1813,
+# #1740), and cset_jq and claude_hooks_read, which run them over it. install.sh and bootstrap.sh
+# source it. claude_cfg_dir is builtins only and bash 3.2 safe.
 
 # CLAUDE_CONFIG_DIR when set and not empty, else ~/.claude: Claude Code's own documented
 # default (https://code.claude.com/docs/en/env-vars). Sets claude_cfg; 1 when neither names one.
@@ -46,3 +47,31 @@ def lacks($ex): . as $s | [$ex.hooks | to_entries[] | .key as $e | ($s | cmds($e
 def sl_state: if (.statusLine? // null) == null then "none"
     elif ((.statusLine | objects | .command) // "") | test("^" + root + "/scripts/agent-context$")
     then "ours" else "theirs" end;'
+
+# cset_jq <jq args>: jq over cset, Claude Code's settings.json. A settings.json that is not there
+# holds nothing, so jq reads null in its place and still compiles the filter (#481). Not there is
+# no file and no link at that name, in a Claude dir this user can search: a link that leads
+# nowhere, or a dir that hides the file, is jq's exit 2. Each row that reads the file names any
+# exit but 0 and 3: no JSON, or a file this user cannot read, is never a count of 0 (#2031).
+cset_jq() {
+    if [ ! -e "$cset" ] && [ ! -L "$cset" ] && [ -x "$claude_cfg" ]; then
+        jq -n "$@" 2>/dev/null
+    else
+        jq "$@" "$cset" 2>/dev/null
+    fi
+}
+# claude_hooks_read <dir>: the settings.json in claude_cfg, as claude_cfg_dir sets it, read
+# against <dir>'s examples/claude-hooks.json in one jq run, for --check's hooks row (#1740). Sets
+# cset and hex, those two files; n, the count of the hooks of hooks_at that mine names; lack, the
+# events lacks gives, joined by ", "; and nrc, jq's exit. jq prints one line per JSON value in the
+# file, and read takes the first (#2035).
+# shellcheck disable=SC2034  # install.sh reads cset, hex, n, lack and nrc
+claude_hooks_read() {
+    local hk
+    cset="$claude_cfg/settings.json" hex="$1/examples/claude-hooks.json"
+    hk=$(cset_jq -r --arg dir "$1" --arg pre "$pre" --slurpfile ex "$hex" "$ours_jq"'
+            ([hooks_at(.[]) | select(mine)?] | length | tostring) + " "
+            + (lacks($ex[0]) | join(", "))')
+    nrc=$?
+    read -r n lack <<<"$hk"
+}
