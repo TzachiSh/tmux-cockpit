@@ -2830,10 +2830,15 @@ echo "== a hook outside tmux shows its fault on no client of the default server 
 # no TMUX to the suite's socket. show-messages logs each display-message twice, as the command
 # and as the message on a client; lvm counts the message lines of the attached client alone.
 # Copies of scripts/ lack one lib each, made with cp -R under mktmpd. A stub board fails with 2.
-if need_tmux "a hook outside tmux"; then :; else
-LV="cockpit-lv-$$"; SOCKS="$SOCKS $LV"
-LVD=$(mktmpd); LVLOG="$LVD/calls"
+# The default server's socket is in SOCKP for the backstop (#814), and a TMPDIR too long for a
+# socket under the block's folder skips the block, as sock_long says (#766).
+LVD=$(mktmpd)
+if need_tmux "a hook outside tmux"; then :
+elif sock_long "$LVD/tt"; then skip_ "a hook outside tmux (TMPDIR too long for the socket path)"
+else
+LV="cockpit-lv-$$"; SOCKS="$SOCKS $LV"; LVLOG="$LVD/calls"
 mkdir -m 700 "$LVD/tt" "$LVD/tt/tmux-$(id -u)"; LVS="$LVD/tt/tmux-$(id -u)/default"
+SOCKP="$SOCKP$LVS"$'\n'
 "$TMUX_REAL" -S "$LVS" -f /dev/null new-session -d -s t -c "$LVD" -x 80 -y 24 \
     'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$LV" -f /dev/null new-session -d -s o -c "$LVD" -x 80 -y 24 \
@@ -2886,8 +2891,9 @@ for _ in $(seq 1 50); do
     "$TMUX_REAL" -S "$LVS" list-sessions >/dev/null 2>&1 || break; sleep 0.1
 done
 rm -f "$LVS"
-unset -f lvr lvm; unset LV LVC LVD LVLOG LVS LVSTOP LVSUB lv_f lv_n
+unset -f lvr lvm; unset LV LVC LVLOG LVS LVSTOP LVSUB lv_f lv_n
 fi
+unset LVD
 
 echo "== agent-state: recorded hook payloads walk the state by event table (#1566) =="
 # One payload per file in tests/fixtures/hook-payloads, recorded from Claude Code 2.1.332 on a
@@ -32344,20 +32350,24 @@ is "the binary fed no payload, 10 MB with no newline, or bytes that are not UTF-
         hr "$COCKPIT_TUI_BIN" "$HRD/big.in")|$(hr "$COCKPIT_TUI_BIN" "$HRD/bytes.in")"
 is "a verb the binary does not have: refused, status 1, one error shown" "1 0 1" \
     "$(hr "$COCKPIT_TUI_BIN" "$HRD/pay" sub-nope)"
+# The odd cases set TMUX as hr() does, so hook_fault's tmux call runs: with no tmux on PATH it
+# finds none, and the real tmux finds no server at $HRD/tt/default (#2069).
 hr_odd() {                    # <PATH> [env args...]: a failing binary's hook_run: exit, stdout
-    env "${@:2}" PATH="$1" HRLOG="$HRD/tmux.log" COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
+    env "${@:2}" PATH="$1" TMUX="$HRD/tt/default,1,0" HRLOG="$HRD/tmux.log" \
+        COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
         '. "$1/scripts/lib/tui.sh" && hook_run sub-start' _ "$DIR" < "$HRD/pay" > "$HRD/out" \
         2>/dev/null
     printf '%s %s' "$?" "$(wc -c < "$HRD/out" | tr -d ' ')"
 }
 hr_closed() {                 # the same with its stdout closed: its exit
-    env PATH="$HRD/bin:$PATH" HRLOG="$HRD/tmux.log" COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
+    env PATH="$HRD/bin:$PATH" TMUX="$HRD/tt/default,1,0" HRLOG="$HRD/tmux.log" \
+        COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
         '. "$1/scripts/lib/tui.sh" && hook_run sub-start' _ "$DIR" < "$HRD/pay" >&- 2>/dev/null
     printf '%s' "$?"
 }
 is "with its stdout closed, no tmux on PATH, or no tmux server: status 1 each, nothing on stdout" \
     "1|1 0|1 0" "$(hr_closed)|$(hr_odd "$HRD/empty")|$(
-        hr_odd "$HRD/real:$PATH" -u TMUX -u TMUX_PANE TMUX_TMPDIR="$HRD/tt")"
+        hr_odd "$HRD/real:$PATH" -u TMUX_PANE TMUX_TMPDIR="$HRD/tt")"
 unset -f hr hr_odd hr_closed
 unset hr_r
 
