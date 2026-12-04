@@ -3200,7 +3200,12 @@ note.
   its output dropped, and exits 0, as `run-shell` shows a command's output and a failed exit in a
   pane. A second argument that is not `%<digits>` runs nothing. With neither `COCKPIT_LOG` nor a
   state folder it runs nothing and says `tmux-cockpit: agent-state account-auto: <NO_STATE_HOME>,
-  so auto mode moved nothing` through `hook_fault`.
+  so auto mode moved nothing` through `hook_fault`. It checks the board first with `lib/tui.sh`'s
+  `tui_check` (#1899): one that fails runs no verb, and the same fault says `stale_fix`'s line. So
+  does an answer `tui_stale` reads as older than the plugin, the accounts usage with exit 2, which
+  names `make tui` for a board that meets `TUI_MIN` (#2087). Any exit but 0 and 1 says
+  `cockpit-tui accounts <words> exited <rc>: <first stderr line>`. Exit 1 is the verb's own
+  refusal, in the log alone.
 - `agent-state account-auto-all <name>` runs `accounts auto-all <name>` as `account-auto` runs
   `accounts auto`, and says `agent-state account-auto-all:` in the same fault. Any word goes to it
   as one argument. In auto mode `accounts auto-all` refuses one that names no account, with

@@ -17,8 +17,8 @@ esac
 . "${BASH_SOURCE[0]%/*}/fmt.sh" || return 1
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN. The one answer to
-# whether the board is too old (#1899). Its callers include tm before a verb, and hook_run and
-# stale_fix after a refusal (#1987).
+# whether the board is too old (#1899). Its callers include tm and agent-state's account arms before
+# a verb (#2087), and hook_run and stale_fix after a refusal (#1987).
 tui_check() {
     local v
     v=$("$COCKPIT_TUI_BIN" --version 2>/dev/null); v=${v##* }; v=${v#v}
@@ -113,8 +113,9 @@ TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit
 
 # A cockpit-tui older than the plugin exits 2 and says "unknown screen <name>"
 # on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
-# is old but the flag is new (tui/src/pick.rs). Exit 2 alone is not enough: pick also exits 2
-# when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here.
+# is old but the flag is new (tui/src/pick.rs), or "accounts: usage: ..." when accounts is old but
+# the verb a caller gives it is new (tui/src/fleet.rs, #2087). Exit 2 alone is not enough: pick
+# also exits 2 when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here.
 # shellcheck disable=SC2034  # read by cockpit-msg
 TUI_STALE_MSG="cockpit-tui is older than the plugin: $TUI_FIX"
 # The fix for a board that meets TUI_MIN and still answers as one older than the plugin (#1987).
@@ -122,18 +123,21 @@ TUI_STALE_MSG="cockpit-tui is older than the plugin: $TUI_FIX"
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # stale_fix: the fix for a board that answered as one older than the plugin, in REPLY:
 # TUI_BUILD_MSG for one that meets TUI_MIN (tui_check), and TUI_STALE_MSG for any other, which
-# tui-fetch replaces. tm, tmux-branch and tmux-open-path print it after such an answer.
+# tui-fetch replaces. tm, tmux-branch, tmux-open-path and agent-state's account arms print it after
+# such an answer.
 stale_fix() {
     if tui_check >/dev/null; then REPLY=$TUI_BUILD_MSG; else REPLY=$TUI_STALE_MSG; fi
 }
-# tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has the unknown-screen line. A board below
-# TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
+# tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
+# counts only because its caller, agent-state's account arms, gives words a current board takes. A
+# board below TUI_MIN runs no verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
     while IFS= read -r l || [ -n "$l" ]; do
         case $l in
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
+            "cockpit-tui: accounts: usage: "*) return 0 ;;
         esac
     done < "$2"
     return 1

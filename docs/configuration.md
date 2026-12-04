@@ -234,6 +234,13 @@ until its next turn end. Two panes on one account can pass the closing reading a
 and auto mode then runs twice. A pane that both runs move is restarted twice and ends on the same
 account with no turn lost, as the second restart ends a claude that has only just started.
 
+Auto mode needs a board with `accounts auto` and `accounts auto-all`. A board below `TUI_MIN`
+runs neither, and one that answers either with its usage, as cockpit-tui 0.8.4 does, is older than
+the plugin. Each run then moves nothing and says so on the client with the fix: the stale line, or
+`run make tui` for a board that meets `TUI_MIN` (#2087). With `@cockpit_switch key` on such a board
+the line shows at each turn end too, since the board alone reads the mode. Any other failed exit
+of the board is said there with its first line.
+
 Anthropic's terms do not mention rotating between your own subscriptions, so turning auto mode on
 is your own risk call.
 
