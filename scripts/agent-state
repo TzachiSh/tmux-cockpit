@@ -28,11 +28,11 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 # shellcheck source=lib/fmt.sh
 . "${d%/*}/lib/fmt.sh" 2>/dev/null || exit 0
 # lib_fault <file> [<what was not done>]: a lib this verb needs did not load (#2046, #2053). It
-# says which on the hook's client through hook_fault, as hook_run says a cockpit-tui hook that
+# says which on the hook's client through load_fault, as hook_run says a cockpit-tui hook that
 # fails. The caller exits as before, so the sweep keeps its own status. The verb is argument 1.
 verb=${1:-}
 lib_fault() {
-    hook_fault "agent-state $verb could not load scripts/lib/$1, so ${2:-it wrote no state}"
+    load_fault "agent-state $verb" "$1" "${2:-it wrote no state}"
 }
 
 # sub-start|sub-stop|sub-idle|sub-end: the documented subagent hooks (SubagentStart,

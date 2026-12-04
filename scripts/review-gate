@@ -12,14 +12,25 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 [ -L "$d" ] && d=$(n=0
     while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
+# gate_fault <file> <what was not done>: a lib a Stop cannot load, said through load_fault
+# (#2055). lib/fmt.sh holds it and loads here only for such a fault, as below only on a change: a
+# Stop whose libs load pays nothing for it, and one without fmt.sh says nothing.
+gate_fault() {
+    # shellcheck source=lib/fmt.sh
+    . "${d%/*}/lib/fmt.sh" 2>/dev/null && load_fault review-gate "$@"
+}
+# What a Stop skips when lib/xdg.sh or lib/hook.sh cannot load: it exits at once.
+gate_skip="this Stop handed over no queued review, left the ◆ as it was and kept no rewake count"
 # The state folder (lib/xdg.sh, #1588), the tmux server's under Claude Code's env scrub
 # (lib/hook.sh's scrub_state, #1622). With none, --concede refuses, and a Stop keeps no rewake
 # count and reads no concession; the drain and the mark still run.
 # shellcheck source=lib/xdg.sh
-. "${d%/*}/lib/xdg.sh" 2>/dev/null || { [ "${1:-}" = --concede ] || exit 0
+. "${d%/*}/lib/xdg.sh" 2>/dev/null || {
+    [ "${1:-}" = --concede ] || { gate_fault xdg.sh "$gate_skip"; exit 0; }
     echo "review-gate --concede: lib/xdg.sh cannot load; nothing recorded" >&2; exit 1; }
 # shellcheck source=lib/hook.sh
-. "${d%/*}/lib/hook.sh" 2>/dev/null || { [ "${1:-}" = --concede ] || exit 0
+. "${d%/*}/lib/hook.sh" 2>/dev/null || {
+    [ "${1:-}" = --concede ] || { gate_fault hook.sh "$gate_skip"; exit 0; }
     echo "review-gate --concede: lib/hook.sh cannot load; nothing recorded" >&2; exit 1; }
 # The folder in state, or empty with the reason in nostate. Read once the pane is known: under
 # the scrub it asks tmux, and a call from no pane asks nothing.
@@ -53,9 +64,12 @@ case "$pane" in %[0-9]*) ;; *) exit 0 ;; esac
 # fault, which hook_run shows once: the concession and the /goal cap still run, since they need no
 # board and an uncapped /goal chain is the costly failure, and the drain and flag_pane, which write
 # on the pane, do not. A nested claude -p whose walk faults is then taken for the pane's own by the
-# concession and the cap. A lib/tui.sh that cannot load is a fault too.
+# concession and the cap. A lib/tui.sh that cannot load is a fault too, which gate_fault says.
 # shellcheck source=lib/tui.sh
-if . "${d%/*}/lib/tui.sh" 2>/dev/null; then hook_run launch < /dev/null; own=$?; else own=1; fi
+if . "${d%/*}/lib/tui.sh" 2>/dev/null; then hook_run launch < /dev/null; own=$?
+else
+    gate_fault tui.sh "this Stop handed over no queued review and left the ◆ as it was"; own=1
+fi
 [ "$own" != 4 ] || exit 0
 gate_state
 
