@@ -61,10 +61,15 @@ cset_jq() {
     fi
 }
 # claude_hooks_read <dir>: the settings.json in claude_cfg, as claude_cfg_dir sets it, read
-# against <dir>'s examples/claude-hooks.json in one jq run, for --check's hooks row (#1740). Sets
-# cset and hex, those two files; n, the count of the hooks of hooks_at that mine names; lack, the
-# events lacks gives, joined by ", "; and nrc, jq's exit. jq prints one line per JSON value in the
-# file, and read takes the first (#2035).
+# against <dir>'s examples/claude-hooks.json in one jq run, for --check's hooks row (#1740). A hook
+# is cockpit's by mine, the rule --uninstall --hooks takes hooks out by. hooks_at walks only the
+# shapes Claude Code runs: anything else holds no hook, and jq reads it as JSON. mine fails on a
+# command that is no string, and its ? skips that hook (#2031). The same run names, sorted, each
+# event of the example with a command that settings.json does not hold under that event, matchers
+# not compared: lacks, which took the subhooks row's place (#1740). It sets, as globals that
+# install.sh's rows read: cset and hex, those two files; n, the count of the hooks of hooks_at that
+# mine names; lack, the events lacks gives, joined by ", "; and nrc, jq's exit. jq prints one line
+# per JSON value in the file, and read takes the first (#2035).
 # shellcheck disable=SC2034  # install.sh reads cset, hex, n, lack and nrc
 claude_hooks_read() {
     local hk

@@ -312,16 +312,11 @@ set*\ @catppuccin_window_current_text\ *)
         row skip mod 'no Claude Code'
     elif ! command -v jq >/dev/null 2>&1; then row skip hooks 'jq missing'
     else
-        # jq exits 3 when it cannot compile a filter. Counted as 0, that read as "not
-        # merged" (#481); it is cockpit's bug, so it gets a fail row of its own. A hook is
-        # cockpit's by ours_jq's mine, the rule --uninstall --hooks takes hooks out by (#1740).
-        # hooks_at walks only the shapes Claude Code runs: anything else holds no hook, and jq
-        # reads it as JSON. mine fails on a command that is no string, and its ? skips that hook
-        # (#2031). The same run names, sorted, each event of the example with a command that
-        # settings.json does not hold under that event, matchers not compared: ours_jq's lacks,
-        # which took the subhooks row's place (#1740). A run that fails names the example when jq
-        # cannot read it, else settings.json. claude_hooks_read (lib/claudedir.sh) runs it and
-        # sets cset, which the statusline row reads too.
+        # claude_hooks_read (lib/claudedir.sh) reads settings.json against the example. jq exits 3
+        # when it cannot compile a filter. Counted as 0, that read as "not merged" (#481); it is
+        # cockpit's bug, so it gets a fail row of its own. A run that fails names the example when
+        # jq cannot read it, else settings.json. The statusline row reads the cset it sets, and the
+        # mod row its nrc and n.
         jqv=$(jq --version 2>/dev/null)
         claude_hooks_read "$DIR"
         case "$nrc:${n:-0}" in
