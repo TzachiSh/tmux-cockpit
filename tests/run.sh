@@ -26453,6 +26453,9 @@ SID=0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
 RSPWN="$RSD/pwned" "$TMUX_REAL" -L "$RS" -f /dev/null new-session -d -s t -x 120 -y 40 \
     'exec sleep 3600' >/dev/null 2>&1
 RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
+# The agent list cockpit.tmux sets: o's running check, `cockpit-tui resume running`, refuses
+# without one (#2066).
+"$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
 # <session-id> -> an ended agent's pane, in a window of its own, cwd work, its session
 # started in work too (@cockpit_resume_dir, #1691)
 rs_agent() {
@@ -26661,7 +26664,6 @@ unset rsnd
 # Code's, that is claude on @cockpit_agents_glob, a claude its hooks mark with @panestate
 # (#2050), or a claude renamed to its version. The ended panes above held it too and never
 # blocked a resume.
-"$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
 # The test is the board's data::session_runs, which `cockpit-tui resume running` calls (#1691,
 # #830, #2039): no digit is needed between separators, and a relative path and leading dashes
 # are cut. tmux shows /x/-2.1.318 as -2.1.318 (it drops dashes first, then a path only after a
