@@ -22996,6 +22996,16 @@ atr running "$ATU"; atr error "$ATL"; atn3=$(atm)
 is "#2042: a StopFailure over done has tmux run no account-auto, a done and one over running do" \
     "1 0 1" "$((atn1 - atn0)) $((atn2 - atn1)) $((atn3 - atn2))"
 until_out "$((4 + atn3 - atn0))" sh -c 'wc -l < "$1" | tr -d " "' _ "$atd/calls"
+# #2042, and with it #2070's rule for a done: account-auto rides the transition, so a done that
+# the transition refuses, over needs-input or over done, runs none. A due done between runs one.
+ATP='{"hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"command":"ls"}}'
+atr running "$ATU"; atr needs-input "$ATP"; atn4=$(atm)
+atr done "$ATS"; atn5=$(atm)
+atr running "$ATU"; atr done "$ATS"; atn6=$(atm)
+atr done "$ATS"; atn7=$(atm)
+is "#2042: a done refused over needs-input or over done runs no account-auto, a due done does" \
+    "0 1 0" "$((atn5 - atn4)) $((atn6 - atn5)) $((atn7 - atn6))"
+until_out "$((4 + atn7 - atn0))" sh -c 'wc -l < "$1" | tr -d " "' _ "$atd/calls"
 is "a failed account-auto shows nothing in the pane (#1604)" 0 \
     "$("$TMUX_REAL" -L "$ATR" display -p -t "$atp" '#{pane_in_mode}' 2>/dev/null)"
 # account-auto alone: the log tui_log names, from the state folder with COCKPIT_LOG unset, limit
@@ -23024,7 +23034,7 @@ is "with no state folder, account-auto says so on the client and runs nothing (#
     "display-message -d 0 -l $atnw|" "$(cat "$atd/shown" 2>/dev/null)|$(atc)"
 "$TMUX_REAL" -L "$ATR" kill-server >/dev/null 2>&1
 rm -rf "$atd"
-unset -f atr atc atv atm; unset atn0 atn1 atn2 atn3
+unset -f atr atc atv atm; unset ATP atn0 atn1 atn2 atn3 atn4 atn5 atn6 atn7
 fi
 
 echo "== tmux-yank after cockpit takes prefix y; the line after tpm's gives it back (#1814) =="
