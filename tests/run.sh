@@ -22907,8 +22907,8 @@ atv() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN=
 atvo="$(atv "$atp" limit)$(atv "$atp" other)$(atv x limit)"
 is "account-auto runs accounts auto with tui_log's log and limit alone, and exits 0 (#1604)" \
     "|0|0|0 accounts auto $atp limit|$atl accounts auto $atp|$atl" "$atvo $(atc | paste -sd' ')"
-# account-auto-all alone: accounts auto-all with the same log for a name of letters, digits, - and
-# _, any later word dropped, and nothing for any other word.
+# account-auto-all alone: accounts auto-all with the same log, any later word dropped, and any word
+# handed on as one argument: cockpit-tui decides which word names an account (#2083).
 atw() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN="$atd/tui" \
     ATRD="$atd" "$DIR/scripts/agent-state" account-auto-all "$@" 2>&1; printf '|%s' "$?"; }
 : > "$atd/calls"
@@ -22916,9 +22916,9 @@ atwo="$(atw main)$(atw w_2-x extra)"
 is "account-auto-all runs accounts auto-all with tui_log's log, and exits 0 (#1604)" \
     "|0|0 accounts auto-all main|$atl accounts auto-all w_2-x|$atl" "$atwo $(atc | paste -sd' ')"
 : > "$atd/calls"
-atwn="$(atw 'a b')$(atw '')$(atw 'x;y')$(atw %3)"
-is "account-auto-all runs nothing for a word that is no account name (#1604)" "|0|0|0|0|" \
-    "$atwn|$(atc)"
+atwn="$(atw 'x  y')$(atw '')"
+is "account-auto-all hands any word to accounts auto-all as one argument (#1604)" \
+    "|0|0 accounts auto-all x  y|$atl accounts auto-all |$atl" "$atwn $(atc | paste -sd' ')"
 # With neither COCKPIT_LOG nor a state folder, account-auto says so on the hook's client, as
 # lib/xdg.sh asks each caller of tui_log, and runs nothing. A tmux first on PATH keeps each
 # display-message.

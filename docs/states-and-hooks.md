@@ -745,8 +745,8 @@ them (`Said::closed`), and `@cockpit_switch` is `auto`, it has tmux run
 `agent-state account-auto-all <account>` through `run-shell -b`, as a turn's end runs
 `account-auto` (#1604). That runs `cockpit-tui accounts auto-all`, which takes each pane the
 board names the account for through the per-pane move. A first reading, with nothing kept before
-it, counts as an edge when it closes the account. agent-context runs `acct-note` only when the
-reading moved, at most once a minute per pane, so the edge costs one tmux read of
+it, counts as an edge when it closes the account. agent-context runs `acct-note` each time the
+reading moves: its minute stamp, a share or a reset. The edge costs one tmux read of
 `@cockpit_switch` when an account closes, and nothing otherwise. Its limits are in
 docs/configuration.md, "Auto mode".
 

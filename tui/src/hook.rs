@@ -44,9 +44,11 @@ pub enum Exit {
     /// The work is done. A verb's write that cannot happen is no failure: a hook drops it
     /// and the next event writes again ([`apply`]).
     Done,
-    /// The work failed, and why on stderr: `--abi`, when it cannot write its number, and every
-    /// verb but `acct-note`, when the walk to the claude above the hook cannot read a process on
-    /// its way (#1750, #1992).
+    /// The work failed, and why on stderr: `--abi`, when it cannot write its number, every verb
+    /// but `acct-note`, when the walk to the claude above the hook cannot read a process on its
+    /// way (#1750, #1992), and `acct-note` at a closing edge whose `@cockpit_switch`
+    /// [`switch_mode`](crate::data::accounts::switch_mode) refuses or tmux does not answer, or
+    /// whose `if-shell` tmux refuses (#1604).
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
@@ -245,12 +247,15 @@ fn edge(c: Call) -> Result<(), String> {
 /// `account-auto` at a turn's end (scripts/agent-state) and `sweep` (cockpit.tmux): a switch of
 /// each idle pane on the account must not hold the status line. A server cockpit.tmux has not
 /// loaded has no `@cockpit_state_cmd`, and starts nothing. A mode it does not know is an error,
-/// which hook_run shows: the reading is kept by then. An account's name is letters, digits, `-`
+/// which hook_run shows: the reading is kept by then. So is an `if-shell` tmux refuses, as for a
+/// pane gone since the reading: the edge comes once, so a start that did not happen must not be
+/// silent. An account's name is letters, digits, `-`
 /// and `_` (accounts::find), so it needs no quoting in tmux's command or sh's.
 fn auto_edge(pane: &str, name: &str) -> Result<(), String> {
     if crate::data::accounts::switch_mode()? {
         let run = format!("run-shell -b \"exec #{{@cockpit_state_cmd}} account-auto-all {name}\"");
-        crate::data::tmux_set(&["if-shell", "-F", "-t", pane, "#{@cockpit_state_cmd}", &run]);
+        crate::data::tmux_write_said(&["if-shell", "-F", "-t", pane, "#{@cockpit_state_cmd}", &run])
+            .map_err(|e| format!("tmux started no account-auto-all for {name}: {e}"))?;
     }
     Ok(())
 }

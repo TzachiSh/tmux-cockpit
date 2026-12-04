@@ -63,14 +63,13 @@ sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
 # with lib/xdg.sh's tui_log as its log, which gets its answer, and exits 0: run-shell would show
 # its output, or a failed exit, in a pane. account-auto-all <account> is the same for each pane on
 # the account: cockpit-tui's acct-note has tmux run it when the reading it keeps closes the account
-# (tui/src/hook.rs, auto_edge). An account's name is letters, digits, - and _.
+# (tui/src/hook.rs, auto_edge). It hands any word on: cockpit-tui logs one that names no account.
 account-auto|account-auto-all)
     if [ "$1" = account-auto ]; then
         case "${2:-}" in %[0-9]*) ;; *) exit 0 ;; esac
         words=(auto "$2"); [ "${3:-}" != limit ] || words+=(limit)
     else
-        case "${2:-}" in ''|*[!A-Za-z0-9_-]*) exit 0 ;; esac
-        words=(auto-all "$2")
+        words=(auto-all "${2:-}")
     fi
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "auto mode moved nothing"; exit 0; }

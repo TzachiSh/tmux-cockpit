@@ -255,7 +255,7 @@ fn acct_note_keeps_nothing_for_a_pane_whose_account_is_not_known() {
 
 /// #1604: [`acct_rig`]'s home and row, its stub tmux also giving `@cockpit_switch` as
 /// [`set_mode`] writes it, and writing each `if-shell` it gets to the file `if-shell`, one argument
-/// a line. The env for `acct-note`.
+/// a line, and fails it under `STUB_IFFAIL`. The env for `acct-note`.
 fn edge_rig(f: &Fix, mode: Option<&str>) -> Vec<(&'static str, String)> {
     let env = acct_rig(f, "");
     set_mode(f, mode);
@@ -264,7 +264,8 @@ fn edge_rig(f: &Fix, mode: Option<&str>) -> Vec<(&'static str, String)> {
         "case \"$1\" in\n\
          display-message) cat '{d}/row' ;;\n\
          show-option) case \"$*\" in *@cockpit_switch*) cat '{d}/switch' 2>/dev/null || : ;; esac ;;\n\
-         if-shell) printf '%s\\n' \"$@\" > '{d}/if-shell' ;;\n\
+         if-shell) printf '%s\\n' \"$@\" > '{d}/if-shell'\n\
+           [ -z \"$STUB_IFFAIL\" ] || {{ echo 'zz no pane' >&2; exit 1; }} ;;\n\
          esac\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
@@ -333,6 +334,21 @@ fn acct_note_at_the_edge_starts_nothing_while_the_switch_is_a_key() {
             "{mode:?}"
         );
     }
+}
+
+/// #1604: a closing edge whose `if-shell` tmux refuses, as for a pane gone since the reading,
+/// fails the hook, exit 1, which hook_run shows on the client: the edge comes once, so no pane
+/// would move and nothing would say why. The reading is kept first.
+#[test]
+fn acct_note_at_the_edge_says_when_tmux_starts_nothing() {
+    let f = fixture("acct-edge-iffail");
+    let mut env = edge_rig(&f, Some("auto"));
+    env.push(("STUB_IFFAIL", "1".into()));
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let full = reading_at(now, 100);
+    let (ran, kept, asked) = edge_note(&f, &env, &reading_at(now, 40), &full);
+    assert_eq!((ran, kept), ((Some(1), String::new()), Some(format!("{full}\n"))));
+    assert!(asked.is_some(), "tmux was asked");
 }
 
 /// #1604: a `@cockpit_switch` the closing edge does not know fails the hook, exit 1, which
@@ -1673,6 +1689,23 @@ fn accounts_auto_all_logs_why_it_cannot_name_the_panes() {
         (Some(1), format!("cockpit-tui: accounts: {why}\n"))
     );
     assert_eq!(auto_log(&f), vec![format!("accounts auto-all main: {why}")]);
+    assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
+}
+
+/// #1604: agent-state hands `accounts auto-all` any word, and in auto mode it refuses one that
+/// names no account, the empty word too: exit 1, with why on stderr and in the log, and nothing
+/// moves.
+#[test]
+fn accounts_auto_all_logs_a_word_that_names_no_account() {
+    let f = fixture("acct-auto-all-noname");
+    let env = auto_all_rig(&f, Some("auto"));
+    let why = |w: &str| format!("account {w} is not listed (cockpit-tui accounts says why), so no pane is named for it");
+    for w in ["x  y", ""] {
+        let said = format!("cockpit-tui: accounts: {}\n", why(w));
+        assert_eq!(accounts_on(&["auto-all", w], &env), (Some(1), said), "{w:?}");
+    }
+    let want: Vec<String> = ["x  y", ""].iter().map(|w| format!("accounts auto-all {w}: {}", why(w))).collect();
+    assert_eq!(auto_log(&f), want);
     assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
 }
 

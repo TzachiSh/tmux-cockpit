@@ -3200,8 +3200,10 @@ note.
   state folder it runs nothing and says `tmux-cockpit: agent-state account-auto: <NO_STATE_HOME>,
   so auto mode moved nothing` through `hook_fault`.
 - `agent-state account-auto-all <name>` runs `accounts auto-all <name>` as `account-auto` runs
-  `accounts auto`, and says `agent-state account-auto-all:` in the same fault. A name that is not
-  letters, digits, `-` and `_` runs nothing.
+  `accounts auto`, and says `agent-state account-auto-all:` in the same fault. Any word goes to it
+  as one argument. In auto mode `accounts auto-all` refuses one that names no account, with
+  `accounts auto-all <word>: account <word> is not listed ...` in the log (`data::agents_on`), and
+  exits 1.
 - agent-state's `done` and `error`, from the pane's own claude (`TMUX_PANE` is the pane, not the
   poller and not an agent view), end their one tmux call with `if-shell -F -t %N
   '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}' "run-shell -b \"exec #{@cockpit_state_cmd}
