@@ -33787,7 +33787,7 @@ rm "$J3/home/.claude/settings.json"
 is "with no settings.json, a jq compile error is still a fail row in the same two (#2031)" \
    "fail hooks $j3msg;fail statusline $j3msg;" "$(j3rows)"
 # --hooks names the same fault, where its check of the file would call the file bad, and stops
-# before it seeds the settings.json that is not there, so "untouched" is true (#2079).
+# before it makes the settings.json that is not there, so "untouched" is true (#2079).
 j3set="$J3/home/.claude/settings.json"
 # The run links its scripts first, so the row counts the one line among what it prints.
 j3out=$(env -u TMUX -u TMUX_PANE PATH="$J3/shim:$PATH" HOME="$J3/home" XDG_BIN_HOME="$J3/home/bin" \

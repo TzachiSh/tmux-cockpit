@@ -217,7 +217,9 @@ its own file, is still recognized and never re-appended). Re-run
 version no longer ships. It also sets cockpit's `statusLine`, which writes the
 context fill and the usage reading, in a `settings.json` that has none; one that
 is there stays, and the run says so (#1813). A `settings.json.bak`
-is written before the first change (an existing `.bak` is never overwritten).
+is written before the first change (an existing `.bak` is never overwritten). Where
+there was no `settings.json`, the run makes it once the merge has succeeded, with no backup
+(#2104).
 When `settings.json` is a link, as a dotfiles manager or a second config folder
 makes, the write goes to the file it leads to and the link stays. The merged
 line, and the removed line of either removal below, name that file after the

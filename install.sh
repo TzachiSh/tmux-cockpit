@@ -747,7 +747,7 @@ if [ "$hooks" -eq 1 ]; then
     command -v diff >/dev/null 2>&1 || have_diff=0
     claude_cfg_dir || { printf 'neither CLAUDE_CONFIG_DIR nor HOME is set; cannot locate settings.json\n' >&2; exit 1; }
     settings="$claude_cfg/settings.json"
-    seed=0
+    fresh=0
 
     if [ -e "$settings" ]; then
         # Write at the resolved target: replacing a dotfiles-managed symlink with
@@ -757,20 +757,17 @@ if [ "$hooks" -eq 1 ]; then
     elif [ -L "$settings" ]; then
         # -e is false on a cycle too: only a chain that ends is dangling (#1288).
         resolve_link "$settings" >/dev/null || { cycle_msg "$settings"; exit 1; }
-        # Seeding would follow the link to wherever it points, outside the config dir.
+        # The write would follow the link to wherever it points, outside the config dir.
         printf 'refusing to follow the dangling symlink %s\n' "$settings" >&2
         exit 1
     else
+        # No settings.json: {} stands for it in memory. The run makes the file once, at its final
+        # rename, so an exit before that leaves none and its "untouched" is true (#2104).
         orig='{}'
         real="$settings"
-        seed=1
+        fresh=1
     fi
-    # Before the seed: a run this stops has made no settings.json, as its line says (#2079).
     settings_one "$settings"
-    if [ "$seed" -eq 1 ] && [ "$dry" -eq 0 ]; then
-        mkdir -p "${settings%/*}" || exit 1
-        printf '%s\n' "$orig" > "$settings"
-    fi
 
     # Additive: their hooks stay, ours are appended unless a deep-equal entry
     # exists. norm makes an absent matcher equal "".
@@ -830,25 +827,40 @@ if [ "$hooks" -eq 1 ]; then
     else
         # Claude Code rewrites settings.json unlocked on every approval: abort
         # rather than clobber a write that landed while this was merging.
-        now=$(cat "$real") || { printf 'cannot read %s\n' "$settings" >&2; exit 1; }
-        if [ "$now" != "$orig" ]; then
+        if [ "$fresh" -eq 1 ]; then
+            # One that is there now is another writer's, and so is a link, wherever it leads.
+            if [ -e "$real" ] || [ -L "$real" ]; then raced=1; else raced=0; fi
+        else
+            now=$(cat "$real") || { printf 'cannot read %s\n' "$settings" >&2; exit 1; }
+            if [ "$now" != "$orig" ]; then raced=1; else raced=0; fi
+        fi
+        if [ "$raced" -eq 1 ]; then
             printf '%s changed since this run started (a concurrent writer raced the merge); nothing written -- re-run --hooks to merge the current content\n' "$settings" >&2
             exit 1
         fi
-        # Only the first backup is kept: a later one would hold our hooks already.
-        if [ -e "$settings.bak" ]; then
+        # Only the first backup is kept: a later one would hold our hooks already. A new file has
+        # nothing to back up, and its folder is made here, after the last check of the merge.
+        if [ "$fresh" -eq 1 ]; then
+            bak_note=' (a new file, no backup)'
+            mkdir -p "${settings%/*}" || exit 1
+        elif [ -e "$settings.bak" ]; then
             bak_note=' (existing backup kept, not overwritten)'
         else
             cp -- "$settings" "$settings.bak" || exit 1
             bak_note=" (backup: $settings.bak)"
         fi
         # A sibling temp file renamed over $real, so an interrupted write never
-        # truncates it; cp -p keeps the mode mktemp would tighten to 0600.
+        # truncates it; cp -p keeps the mode mktemp would tighten to 0600, and a new file gets
+        # the mode the umask gives one.
         own_tmpfile tmp "$real.XXXXXX" || {
             printf 'write failed; %s untouched (own_tmpfile: %s)\n' "$settings" \
                 "$own_tmpfile_why" >&2
             exit 1; }
-        cp -p -- "$real" "$tmp" && printf '%s\n' "$merged" > "$tmp" && mv -- "$tmp" "$real" \
+        if [ "$fresh" -eq 1 ]; then
+            chmod "$(printf '%o' "$((0666 & ~0$(umask)))")" "$tmp"
+        else
+            cp -p -- "$real" "$tmp"
+        fi && printf '%s\n' "$merged" > "$tmp" && mv -- "$tmp" "$real" \
             || { printf 'write failed; %s untouched\n' "$settings" >&2; exit 1; }
         tmp=''
         printf 'merged    %s into %s%s\n' "$what" \
