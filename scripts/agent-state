@@ -93,7 +93,9 @@ account-auto|account-auto-all)
     err=$("$COCKPIT_TUI_BIN" accounts "${words[@]}" 2>&1 >/dev/null)
     rc=$?
     case $rc in 0|1) exit 0 ;; esac
-    if tui_stale "$rc" <(printf '%s\n' "$err"); then
+    # A here-string, which bash fills before the call. A process substitution's printf could meet
+    # a pipe tui_stale closed unread, and its write error would reach run-shell's output.
+    if tui_stale "$rc" /dev/stdin <<< "$err"; then
         stale_fix
         hook_fault "agent-state $1: $REPLY, so auto mode moved nothing"
     else
