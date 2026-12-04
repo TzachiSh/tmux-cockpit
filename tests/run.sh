@@ -527,6 +527,53 @@ utf8_loc() {
 # hold neither, and the other characters curl rejects (# ? [ ] { }, a tab, a newline) can
 # reach a path only from the caller's TMPDIR prefix, which is not supported.
 file_url() { local p=${1//%/%25}; printf 'file://%s' "${p// /%20}"; }
+# standin_start <dir> <root> <once|always>: an HTTP stand-in on 127.0.0.1 for the download rows
+# (#1803, #1836). It answers 618, the status github.com sent to release downloads on CI runs:
+# once, to the first GET of each path, which then gets its file under <root> (404 when there is
+# none), or always. Each GET's path is a line in <dir>/served. It serves until standin_stop, 120 s
+# at most. Started in this shell, never in a $( ), so SI_PID is this shell's child. Sets SI_PID
+# and SI_URL. A row that runs curl against it unsets the proxies.
+standin_start() {
+    SI_DIR=$1 SI_PID='' SI_URL=''
+    mkdir -p "$1" && : > "$1/served" || return 1
+    cat > "$1/standin.py" <<'SIPY'
+import http.server, os, sys, time, urllib.parse
+port_file, served, root, mode, stop = sys.argv[1:6]
+seen = set()
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = urllib.parse.unquote(self.path)
+        with open(served, 'a') as f:
+            f.write(path + '\n')
+        file = os.path.join(root, path.lstrip('/'))
+        if mode == 'always' or path not in seen:
+            seen.add(path)
+            code, body = 618, b'refused\n'
+        elif os.path.isfile(file):
+            with open(file, 'rb') as f:
+                code, body = 200, f.read()
+        else:
+            code, body = 404, b'none\n'
+        self.send_response(code)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *args):
+        pass
+srv = http.server.HTTPServer(('127.0.0.1', 0), H)
+srv.timeout = 0.2
+with open(port_file + '.tmp', 'w') as f:
+    f.write(f'{srv.server_address[1]}\n')
+os.replace(port_file + '.tmp', port_file)
+end = time.time() + 120
+while time.time() < end and not os.path.exists(stop):
+    srv.handle_request()
+SIPY
+    python3 -I "$1/standin.py" "$1/port" "$1/served" "$2" "$3" "$1/stop" & SI_PID=$!
+    until_file "$1/port" '[0-9]*' || return 1
+    SI_URL="http://127.0.0.1:$(cat "$1/port")"
+}
+standin_stop() { : > "$SI_DIR/stop"; wait "$SI_PID"; }
 # A word for a shell in scripts/lib/fmt.sh's shq form (#1189): single quotes, each ' and \
 # outside them as \' and \\. The rows that read a command the scripts build expect it, and
 # the scripts the suite writes take their paths in it: a TMPDIR holding a space split them,
@@ -14895,11 +14942,12 @@ echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411
 # file that mode, the write into it fails, and the script exits 1 with the file there for its
 # EXIT trap to remove. Those rows also read how many temp files are left beside settings.json.
 # bootstrap.sh runs on bs_box's faked box: a HUP while it downloads tmux or revdiff must leave
-# no dir. Both run under the stand-in caller too: install.sh while its tui-fetch downloads,
-# bootstrap.sh while it downloads tmux. With that trap set for the whole script, tmp must name
-# the temp file only once mktemp has made it: two rows put first on PATH a mktemp that fails
-# for settings.json's temp file after printing settings.json's own path, and settings.json
-# must stay. They need no signal, so they run on every box.
+# no dir. Its hold glob names the download by its URL: every download runs fetch_url, with the
+# same flags (#1836). Both run under the stand-in caller too: install.sh while its tui-fetch
+# downloads, bootstrap.sh while it downloads tmux. With that trap set for the whole script,
+# tmp must name the temp file only once mktemp has made it: two rows put first on PATH a mktemp
+# that fails for settings.json's temp file after printing settings.json's own path, and
+# settings.json must stay. They need no signal, so they run on every box.
 XT=$(mktmpd); mkdir -p "$XT/bin" "$XT/w/repo"; : > "$XT/w/a.txt"; : > "$XT/w/b.txt"
 ( cd "$XT/w/repo" && git init -q . ) >/dev/null 2>&1
 XT_RM=$(command -v rm)
@@ -15031,16 +15079,19 @@ else
     xt_is INT "cockpit-panel: a group Ctrl-C stops the bash that runs it, after its cleanup" \
         "held|130|" 'tui panel*' "$XT/caller" "$DIR/scripts/cockpit-panel" -p %1
     xt_box HUP "bootstrap.sh: a HUP to the group while it downloads tmux leaves no build dir" \
-        "held|129|" 'curl -fsSL --retry 2 *' "$DIR/bootstrap.sh"
+        "held|129|" 'curl */tmux/tmux/releases/*' "$DIR/bootstrap.sh"
     if bs_fetches_revdiff; then
-        xt_box HUP "bootstrap.sh: a HUP to the group while it fetches revdiff leaves no dir" \
-            "held|129|" 'curl -fsSL --max-time 30 *' "$DIR/bootstrap.sh"
+        # Before revdiff, the tmux download and two tui-fetch runs each try 3 times, 2 s apart
+        # (#1836): the hold comes some 12 s in, so the wait for it is 30 s.
+        POLLS=300 xt_box HUP \
+            "bootstrap.sh: a HUP to the group while it fetches revdiff leaves no dir" \
+            "held|129|" 'curl */umputun/revdiff/releases/*' "$DIR/bootstrap.sh"
     else skip_ "bootstrap.sh: a HUP while it fetches revdiff (no prebuilt revdiff here)"; fi
     XT_BIN=$XT/p/bin/cockpit-tui HOME=$XT/h XDG_BIN_HOME=$XT/h/bin \
         xt_is INT "install.sh: a group Ctrl-C stops the bash that runs it, after its cleanup" \
         "held|130|" 'curl *' "$XT/caller" "$DIR/install.sh"
     xt_box INT "bootstrap.sh: a group Ctrl-C stops the bash that runs it, after its cleanup" \
-        "held|130|" 'curl -fsSL --retry 2 *' "$XT/caller" "$DIR/bootstrap.sh"
+        "held|130|" 'curl */tmux/tmux/releases/*' "$XT/caller" "$DIR/bootstrap.sh"
 fi
 rm -rf "$XT"; unset -f xt_run xt_is xt_temps xt_ins xt_box xt_mk; unset XT XT_RM xt_c xt_s
 
@@ -18317,7 +18368,7 @@ TF=$(mktmpd); mkdir -p "$TF/plugin/scripts/lib" "$TF/build" "$TF/curlshim" "$TF/
 cp "$DIR/scripts/tui-fetch" "$TF/plugin/scripts/"
 cp "$DIR/scripts/lib/vnum.sh" "$DIR/scripts/lib/tui.sh" "$DIR/scripts/lib/cargo-build.sh" \
     "$DIR/scripts/lib/git-env.sh" "$DIR/scripts/lib/tmpdir.sh" "$DIR/scripts/lib/sha256.sh" \
-    "$DIR/scripts/lib/fmt.sh" "$TF/plugin/scripts/lib/"
+    "$DIR/scripts/lib/fmt.sh" "$DIR/scripts/lib/download.sh" "$TF/plugin/scripts/lib/"
 TFB="$TF/plugin/bin/cockpit-tui"; TFR=$(file_url "$TF/r el"); TFGONE=$(file_url "$TF/no-such-host")
 # Counting curl, not timing it: "a 404 is retried" is a fork count, never a clock.
 printf '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n' "$TF/curlcount" "$(command -v curl)" \
@@ -18437,7 +18488,7 @@ case "$tfout" in
 esac
 is "and leaves no marker" "" "$(tf_mark)"
 tfout=$(PATH="$TF/curlshim:$PATH"; tf "$TFGONE" --version cockpit-tui-v0.4.0)
-is "so the next press fetches again instead of saying already tried" "2" \
+is "so the next press fetches again, 3 curl tries at most, instead of saying already tried" "6" \
     "$(wc -l < "$TF/curlcount" | tr -d ' ')"
 # A box that could not ask must not fall through to a full cargo build.
 tfout=$(PATH="$TF/shim:$TF/curlshim:$PATH"; tf "$TFGONE" --version cockpit-tui-v0.4.0)
@@ -18749,13 +18800,26 @@ case "$tfout" in
     *) bad "and the skip names the gh path" \
             "skip: no release cockpit-tui-v9.9.0 via gh (or offline)" "$tfout" ;;
 esac
-is "and fell through to one curl try" "1" "$(wc -l < "$TF/curlcount" | tr -d ' ')"
+is "and fell through to curl, 3 tries at most" "3" "$(wc -l < "$TF/curlcount" | tr -d ' ')"
 case "$tfout" in
     *CARGO_RAN*|*"needs Rust"*) bad "a gh 404 never starts a source build" \
             "no rustc gate, no cargo" "$tfout" ;;
     *) ok "a gh 404 never starts a source build" ;;
 esac
 is "and leaves no marker" "" "$(tf_mark)"
+# github.com has answered release downloads with HTTP 618 (#1803). The stand-in answers each
+# file's first request with it, then serves the release: curl alone gave up at the first 618,
+# and fetch_url tries each file again (#1836). No network: the proxies are unset.
+if ! command -v python3 >/dev/null 2>&1; then skip_ "#1836: tui-fetch and an HTTP 618 (no python3)"
+else
+tf_release cockpit-tui-v1.3.0 1.3.0
+standin_start "$TF/si" "$TF/r el" once
+tfout=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
+        tf "$SI_URL" --version cockpit-tui-v1.3.0); tfrc=$?
+standin_stop
+is "#1836: a 618 to each file's first request: tui-fetch installs the release" \
+    "0|cockpit-tui 1.3.0|4" "$tfrc|$(tf_ver)|$(grep -c . "$TF/si/served")"
+fi
 unset -f tf tf_release tf_ver tf_mark
 fi
 
@@ -18965,48 +19029,22 @@ unset -f cra_run
 unset CRA
 
 echo "== .github/download.sh: CI's release download comes back from an HTTP 618 (#1803) =="
-# CI fetches each release asset through download.sh. A stand-in on 127.0.0.1 answers the first
-# GET with 618, the status github.com sent on CI runs, and the next with 200 and a short body,
-# then exits: download.sh must come back with that body. curl's --retry alone retries only what
-# curl counts as transient, and failed a job on the first 618. No network: the proxies are unset.
+# CI fetches each release asset through download.sh. The stand-in answers the first GET with 618,
+# the status github.com sent on CI runs, and the next with the asset: download.sh must come back
+# with it. curl's --retry alone retries only what curl counts as transient, and failed a job on
+# the first 618. No network: the proxies are unset.
 if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
     skip_ "download.sh and an HTTP 618 (needs python3 and curl)"
 else
-DL=$(mktmpd)
-cat > "$DL/standin.py" <<'DLPY'
-import http.server, os, sys
-port_file, served = sys.argv[1], sys.argv[2]
-class H(http.server.BaseHTTPRequestHandler):
-    n = 0
-    def do_GET(self):
-        H.n += 1
-        with open(served, 'a') as f:
-            f.write(f'{H.n}\n')
-        code, body = (618, b'refused\n') if H.n == 1 else (200, b'asset 1803\n')
-        self.send_response(code)
-        self.send_header('Content-Length', str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-    def log_message(self, *args):
-        pass
-srv = http.server.HTTPServer(('127.0.0.1', 0), H)
-srv.timeout = 10                          # each wait for a request ends, so the stand-in does
-with open(port_file + '.tmp', 'w') as f:
-    f.write(f'{srv.server_address[1]}\n')
-os.replace(port_file + '.tmp', port_file)
-for _ in range(2):
-    srv.handle_request()
-DLPY
-python3 -I "$DL/standin.py" "$DL/port" "$DL/served" & dl_pid=$!
-for _ in $(seq 1 100); do [ -s "$DL/port" ] && break; sleep 0.1; done
+DL=$(mktmpd); mkdir -p "$DL/root"; printf 'asset 1803\n' > "$DL/root/asset"
+standin_start "$DL/si" "$DL/root" once
 env -u http_proxy -u HTTP_PROXY -u https_proxy -u HTTPS_PROXY -u all_proxy -u ALL_PROXY \
-    bash "$DIR/.github/download.sh" "$DL/asset" "http://127.0.0.1:$(cat "$DL/port")/asset" \
-    >/dev/null 2>"$DL/err"
+    bash "$DIR/.github/download.sh" "$DL/asset" "$SI_URL/asset" >/dev/null 2>"$DL/err"
 dl_rc=$?
-wait "$dl_pid"
+standin_stop
 is "a 618, then a 200: download.sh exits 0 with the body, on the second request" \
-    "0|asset 1803|2" "$dl_rc|$(cat "$DL/asset" 2>/dev/null)|$(grep -c . "$DL/served")"
-unset DL dl_pid dl_rc
+    "0|asset 1803|2" "$dl_rc|$(cat "$DL/asset" 2>/dev/null)|$(grep -c . "$DL/si/served")"
+unset DL dl_rc
 fi
 # Each hand-written download step runs download.sh, and none of these files runs curl itself.
 # The Release workflow is dist's output: dist fails on a hand-edited copy (see #1803).
@@ -19020,6 +19058,33 @@ is "the cargo-release, tmux and shellcheck downloads each run download.sh, and n
        cat "$DIR/.github/actions/cargo-release/action.yml" "$DIR/.github/actions/tmux/action.yml" \
            "$DIR/.github/workflows/shellcheck.yml" | grep -cE '^[[:space:]]*curl ')"
 unset dl_call
+
+echo "== fetch_url: a download makes 3 requests at most, whatever the error (#1836) =="
+# bootstrap.sh, tui-fetch and CI's download.sh download through scripts/lib/download.sh's
+# fetch_url. A stand-in that answers every request with 618 gets 3 of them, 2 s apart, and
+# fetch_url returns curl's 22. No network: the proxies are unset.
+if ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+    skip_ "fetch_url and an HTTP 618 to every request (needs python3 and curl)"
+else
+FU=$(mktmpd)
+standin_start "$FU/si" "$FU" always
+fu_rc=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
+        . "$DIR/scripts/lib/download.sh" || exit
+        fetch_url 5 "$FU/asset" "$SI_URL/asset" >/dev/null 2>&1; echo "$?")
+standin_stop
+is "#1836: a 618 to every request: fetch_url makes 3 requests at most, then returns 22" \
+    "22|3" "$fu_rc|$(grep -c . "$FU/si/served")"
+unset FU fu_rc
+fi
+# Every download in these three files runs fetch_url, and none runs curl itself. bootstrap.sh's
+# fetch_src, the tmux build's download, meets a 618 in no other row: the build's rows stub curl.
+fu_n() { grep -cE '^[^#]*fetch_url [0-9]+ ' "$1"; }
+is "#1836: bootstrap.sh, tui-fetch and download.sh fetch only through fetch_url, never curl" \
+    "3|1|1|0" \
+    "$(fu_n "$DIR/bootstrap.sh")|$(fu_n "$DIR/scripts/tui-fetch")|$(
+       fu_n "$DIR/.github/download.sh")|$(cat "$DIR/bootstrap.sh" "$DIR/scripts/tui-fetch" \
+       "$DIR/.github/download.sh" | grep -cE '^[^#]*(^|[^[:alnum:]_-])curl +-')"
+unset -f fu_n
 
 echo "== cockpit-tui versions: an rc sorts below its release (semver_ge, #1747) =="
 # vnum drops a pre-release, so 0.8.2-rc.1 graded as 0.8.2: an rc board met the floor of the
@@ -27969,9 +28034,10 @@ rvrel() {                     # rvrel [flip]
     fi
 }
 rvbs() {                      # rvbs <extra PATH dir> <args...> -- bootstrap.sh on the fake box
+    # RVGH, when a row sets it, is the release host in the file:// tree's place (#1836)
     local p=$1; shift
     env -u TMUX -u TMUX_PANE HOME="$RVH" XDG_BIN_HOME="$RVB" XDG_CONFIG_HOME="$RVH/.config" \
-        TMUX_TMPDIR="$RV/tmuxtmp" COCKPIT_GITHUB="$(file_url "$RVREL")" \
+        TMUX_TMPDIR="$RV/tmuxtmp" COCKPIT_GITHUB="${RVGH:-$(file_url "$RVREL")}" \
         PATH="$p:$SHIM:/usr/bin:/bin" "$DIR/bootstrap.sh" "$@" </dev/null 2>&1
 }
 rvrel
@@ -27984,6 +28050,21 @@ is "bootstrap installs revdiff into \$BIN" "version: 1.13.0" \
     "$("$RVB/revdiff" --version 2>/dev/null | cut -d' ' -f1-2)"
 is "and exits 0" "0" "$rc"
 rm -f "$RVB/revdiff"
+# The same fetch from a stand-in that answers each file's first request with HTTP 618 (#1836):
+# the checksums file had no retry, and the tarball's curl --retry did not retry a 618. No
+# network: the proxies are unset.
+if ! command -v python3 >/dev/null 2>&1; then
+    skip_ "#1836: bootstrap.sh and an HTTP 618 (no python3)"
+else
+standin_start "$RV/si" "$RVREL" once
+out=$(unset http_proxy HTTP_PROXY https_proxy HTTPS_PROXY all_proxy ALL_PROXY
+      RVGH=$SI_URL rvbs "$RV/none"); rc=$?
+standin_stop
+is "#1836: a 618 to each file's first request: bootstrap.sh installs revdiff" \
+    "0|version: 1.13.0|4" \
+    "$rc|$("$RVB/revdiff" --version 2>/dev/null | cut -d' ' -f1-2)|$(grep -c . "$RV/si/served")"
+rm -f "$RVB/revdiff"
+fi
 out=$(rvbs "$RV/new"); rc=$?
 is "a revdiff at the pin on PATH is skipped" "absent" \
     "$([ -e "$RVB/revdiff" ] && echo present || echo absent)"
