@@ -220,6 +220,13 @@ impl View {
         self.accounts.iter().any(|a| a.login.is_none())
     }
 
+    /// #1846: each login's answer that `answers` holds by now, into its row.
+    pub fn take_answers(&mut self, answers: &Answers) {
+        while let Ok((i, said)) = answers.try_recv() {
+            self.logged(i, said);
+        }
+    }
+
     pub fn selected(&self) -> Option<&Account> {
         let &i = self.pick.shown.get(self.pick.sel)?;
         self.accounts.get(i)
@@ -486,9 +493,7 @@ pub fn run(
     let mut v = View::new(accounts, crate::data::sessions::now(), crate::data::warn_lines(), th.g);
     let answers = ask();
     let step = loop {
-        while let Ok((i, said)) = answers.try_recv() {
-            v.logged(i, said);
-        }
+        v.take_answers(&answers);
         let area = pick::screen(&term);
         v.pick.clamp(area);
         if term.draw(|f| draw(f, f.area(), &mut v, &th)).is_err() {
