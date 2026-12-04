@@ -1233,7 +1233,7 @@ fn accounts_start_copies_mains_new_trust_values_into_an_idle_account() {
     }
   }
 }"#;
-    assert_eq!(text_of(&target).as_deref(), Some(want), "the folder main trusts since");
+    assert_eq!(text_of(&target).as_deref(), Some(want), "each folder main trusts and 2 does not");
     let p2 = std::fs::canonicalize(f.0.join(".claude-2")).unwrap();
     let set = format!("CLAUDE_CONFIG_DIR={}", p2.display());
     assert!(text_of(&f.0.join("new-window")).is_some_and(|w| w.contains(&set)), "its window");
