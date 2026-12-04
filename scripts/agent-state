@@ -555,6 +555,13 @@ if [ "$state" = off ] || [ "$state" = interrupted ]; then
     # An ended session takes its review marks with it; an idle one keeps them. And its subagent
     # count (#313): SessionStart's off is a new process, which runs none. Not at idle: the lead
     # idles while its subagents work, and a report-back's UserPromptSubmit leaves the others.
+    # The rest of the claude's record stays for its readers (#2073): #301's resume reads
+    # @cockpit_session, @cockpit_transcript and @cockpit_resume_dir, the tile @cockpit_title and
+    # @cockpit_cfg, the layout save @cockpit_cfg, and an account's reading @panestate_rl. #1312
+    # keeps @cockpit_review_err. data::CLAUDE_RECORD is the restart's list, not this one. At
+    # SessionStart a forget here would also unset the @cockpit_cfg that unmark sets first in this
+    # call, and race agent-state session: "its matching hooks run in parallel"
+    # (https://code.claude.com/docs/en/hooks).
     [ -n "$idle" ] || body="$body ; set-option -pqu -t $pane @cockpit_review ; set-option -pqu -t $pane @cockpit_review_spool ; set-option -pqu -t $pane @cockpit_subs"
 elif [ "$state" = recount ]; then
     body=""

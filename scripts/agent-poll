@@ -274,12 +274,16 @@ scan_panes() {
         # (tui/src/data.rs): without this its marks were dropped below and it bound unmarked.
         [ "$glob" = 1 ] || ! version_cmd "$cmd" || glob=1
         marked=""; [ "$view" = 1 ] && marked=1
+        # The glob's "not an agent" is no ended claude: one it leaves out still runs (#774), and
+        # a crashed one fired no SessionEnd. So only the poller's marks go, this one and
+        # @cockpit_fg below. The rest stays: a live claude's hooks write it, and #301's resume
+        # reads a crashed one's @cockpit_session. data::CLAUDE_RECORD is the restart's list (#2073).
         if [ "$marked" = 1 ] && [ "$glob" != 1 ]; then
             tmux set-option -pu -t "$id" @cockpit_agentview 2>/dev/null   # claude left: not ours
             marked=""
         fi
         # A foreground session's pane is its hooks' (agent-state sets the mark). Not an agent
-        # any more, it is nobody's.
+        # any more, it is nobody's. Only this mark goes, for the reason above.
         if [ -n "$fg" ] && [ "$glob" != 1 ]; then
             tmux set-option -pu -t "$id" @cockpit_fg 2>/dev/null; fg=""
         fi
