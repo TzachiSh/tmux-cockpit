@@ -99,7 +99,7 @@ hook_run() {
     elif [ "$rc" = 3 ] && tui_check >/dev/null; then
         msg="exited 3; $TUI_ABI_MSG"
     fi
-    dmsg -d 0 "tmux-cockpit: cockpit-tui hook $1 $msg" >/dev/null 2>&1
+    hook_fault "cockpit-tui hook $1 $msg"
     return 1
 }
 

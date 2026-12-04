@@ -81,6 +81,13 @@ dmsg() {                      # [display-message flags...] <text>
   tmux display-message "$@" "${t//#/##}"
 }
 
+# A hook's fault on the hook's client, held until a key, as "tmux-cockpit: <text>": hook_run's
+# for a cockpit-tui hook that fails, and agent-state's for a lib it cannot load (#2046). Its
+# output is dropped, so nothing reaches Claude Code.
+hook_fault() {                # <text>
+  dmsg -d 0 "tmux-cockpit: $1" >/dev/null 2>&1
+}
+
 # The note every cockpit key is bound with, "cockpit: <name>": cockpit.tmux writes it and
 # the review notice reads the jump key's back (#1102), so the text lives here once.
 cockpit_key_note() { printf 'cockpit: %s' "$1"; }    # <name>

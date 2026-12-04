@@ -85,6 +85,14 @@ timer.
 | `SessionEnd` | `off` — also puts `@cockpit_dir` back to the value the session found at its start, and clears `@cockpit_cwd`, unless the reason is `clear` or `resume` (see [Working tree](#working-tree)) (#323) |
 | `SessionEnd` (2nd) | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs and lists unwritten for 7 days |
 
+`needs-input` and `error` read the payload through `lib/subslog.sh` and `lib/hook.sh`. A hook
+that cannot load either writes no state: unread, a subagent's `StopFailure` and a failed tool
+would read as the turn's `error`. Instead it shows on the hook's client which file did not
+load, as `hook_run` shows a cockpit-tui hook that fails (#2046). A main `StopFailure` then
+leaves no `✕`. `cockpit-event`'s `input.needed` and `turn.end` with `error` take the same path:
+they too write nothing, and the message says which file. The poller's writes read no payload
+and load neither.
+
 A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn — nothing hands it
 over earlier, `prefix r` included.
