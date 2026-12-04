@@ -2868,9 +2868,10 @@ note.
   and printed as its bytes. A name never holds a tab, so the folder is all that follows the first
   one. It is for a script that reads each account's folder.
 - With no account it prints nothing and exits 0. It exits 1, the reason on stderr and nothing on
-  stdout, when `HOME` cannot be read or a folder holds a newline, which a line cannot carry. The
-  skipped entries are `cockpit-tui accounts`' to name. It asks claude nothing and reads no state
-  folder.
+  stdout, when `HOME` cannot be read or a folder holds a newline, which a line cannot carry. It
+  exits 1 with `cannot print: <why>` when stdout takes no write, so a script never takes a cut
+  list for a whole one. The skipped entries are `cockpit-tui accounts`' to name. It asks claude
+  nothing and reads no state folder.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for each account's reading (#1603, for #61)

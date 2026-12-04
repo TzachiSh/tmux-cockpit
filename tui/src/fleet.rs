@@ -202,12 +202,14 @@ pub fn label_main(args: &[String]) -> i32 {
 /// `@cockpit_switch` is `auto` and the pane's own account is closed ([`accounts_auto`], #1604).
 /// `accounts add %N` makes a new account's folder and opens a window that logs in under it, which
 /// then runs `accounts added <dir> <dev>:<ino>` (#1815). `accounts dirs` prints each account's name
-/// and folder for a script ([`accounts_dirs`], #2062). Exit 1, the reason on stderr, when there
-/// is no account, when `HOME` cannot be read, when the claude path holds `=` or starts with `-`,
-/// when the folder `accounts start` would open in is gone or can't be entered (#1796), or when tmux
-/// refuses the window, and 2 for any other arguments. `accounts switch` also exits 1 for each
-/// refusal it names, and `accounts auto` only for what [`auto_logged`] says. `accounts added` says
-/// each step it could not take and exits 1 then.
+/// and folder for a script ([`accounts_dirs`], #2062), and with no account it prints nothing and
+/// exits 0. Exit 1, the reason on stderr, when there is no account for any other verb, when `HOME`
+/// cannot be read, when `accounts dirs` cannot print its list or a folder holds a newline, when
+/// the claude path holds `=` or starts with `-`, when the folder `accounts start` would open in is
+/// gone or can't be entered (#1796), or when tmux refuses the window, and 2 for any other
+/// arguments. `accounts switch` also exits 1 for each refusal it names, and `accounts auto` only
+/// for what [`auto_logged`] says. `accounts added` says each step it could not take and exits 1
+/// then.
 pub fn accounts_main(args: &[String]) -> i32 {
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => accounts_list(),
@@ -256,8 +258,9 @@ fn accounts_list() -> Result<(), String> {
 /// resolved and printed as its bytes, for a script that reads each account's folder. A name never
 /// holds a tab, so the dir is all that follows the first one. No account prints nothing. A dir
 /// that holds a newline, which a line cannot carry, is Err with nothing printed, not the accounts
-/// before it either, as a list cut short would leave a folder out without a word. The skipped are
-/// `accounts`' to name.
+/// before it either, as a list cut short would leave a folder out without a word. A stdout that
+/// takes no write is Err, `cannot print`, so a script never takes a cut list for a whole one. The
+/// skipped are `accounts`' to name.
 fn accounts_dirs() -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::ffi::OsStrExt;
@@ -276,7 +279,9 @@ fn accounts_dirs() -> Result<(), String> {
         out.push(b'\n');
     }
     let mut so = std::io::stdout().lock();
-    so.write_all(&out).and_then(|()| so.flush()).map_err(|e| format!("stdout: {e}"))
+    so.write_all(&out)
+        .and_then(|()| so.flush())
+        .map_err(|e| format!("cannot print: {e}"))
 }
 
 /// [`account_lines`] for `listed`, the accounts, or why there are none ([`kept_root`]).
