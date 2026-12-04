@@ -272,6 +272,37 @@ fn a_row_shows_its_folders_login_as_its_claude_answers() {
     assert_eq!(v.key(k(KeyCode::Char('2')), BIG), Step::Start("2".into()));
 }
 
+/// #2018: a check that ends with no answer leaves no row waiting. Once every check has ended, the
+/// answers' channel is closed and no answer can still come: each row still due says its login is
+/// unknown, and the picker waits for none. An answer sent before the close is read as it came.
+#[test]
+fn a_check_that_ends_with_no_answer_leaves_no_row_waiting() {
+    let th = Theme::fixed();
+    let due = |name: &str| Account {
+        login: None,
+        ..account(name, None)
+    };
+    let mut v = view_of(vec![due("main"), due("2"), due("3"), due("4")]);
+    let (tx, answers) = std::sync::mpsc::channel();
+    tx.send((0, Ok(true))).unwrap();
+    v.take_answers(&answers);
+    assert!(v.checking(), "2, 3 and 4 are due while a check can still answer");
+    tx.send((1, Ok(false))).unwrap();
+    drop(tx);
+    v.take_answers(&answers);
+    assert!(!v.checking(), "no check is left to answer");
+    let rows: Vec<String> = (0..4).map(|i| text(&v.line(i, false, 86, &th))).collect();
+    assert_eq!(
+        rows,
+        [
+            "  main  no reading",
+            "  2     not logged in",
+            "  3     login unknown",
+            "  4     login unknown"
+        ]
+    );
+}
+
 /// #1846: the picker opens its screen before it asks any claude, so one that cannot draw asks
 /// none: it exits as the screen's failure says, 2 for no terminal, and no login check starts.
 #[test]
