@@ -159,9 +159,9 @@ did.
 Each start from the picker on an account other than `main` copies the same way, before claude
 starts, so a folder you trust under `main` later does not ask again under the others. While the
 board sees a claude on that account, or cannot tell, the start copies nothing. Nor does it when
-`~/.claude.json` or the account's `.claude.json` cannot be read or parsed, or the account's is not a
-file. The popup shows why until you press a key. claude starts either way. `main`'s own files are
-never written.
+`~/.claude.json` or the account's `.claude.json` cannot be read or parsed, the account's is not a
+file, or the write fails. The popup shows why until you press a key. claude starts either way.
+`main`'s own files are never written.
 
 With no account at all the key lists none, so start `claude` once to make `~/.claude` first.
 
@@ -176,11 +176,13 @@ set -g @cockpit_pool "main 2 3"
 ```
 
 It takes the first account in that order that is not the pane's own and is not closed, as
-`cockpit-tui accounts` lists it. It restarts the pane's claude under that account, in the same
-pane and folder, as a new session. The old conversation stays in the old account's folder, and
-the new claude does not resume it. The pane then runs claude directly, as a window from the
-picker does, so a shell you had in that pane ends with the restart, and the pane closes when that
-claude exits. An account left out of the pool, such as a work login, never takes a pane.
+`cockpit-tui accounts` lists it. It restarts the pane's claude under that account, in the same pane
+and folder, as a new session. Onto an account other than `main`, it first copies main's trust the
+same way a start from the picker does, and restarts the pane either way. The old conversation stays
+in the old account's folder, and the new claude does not resume it. The pane then runs claude
+directly, as a window from the picker does, so a shell you had in that pane ends with the restart,
+and the pane closes when that claude exits. An account left out of the pool, such as a work login,
+never takes a pane.
 
 It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
 hits its limit ends, and none of whose background subagents still runs, since a restart would

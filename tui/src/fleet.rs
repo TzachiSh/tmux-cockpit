@@ -606,9 +606,9 @@ struct Trust {
 
 /// #1815, #1816: main's trust values into account `name` at `dir`
 /// ([`copy_trust`](crate::data::accounts::trust::copy_trust), main's config under `HOME`), once the
-/// board can tell that no claude runs on it ([`agents_on`](crate::data::agents_on)). While one
-/// runs there, or when the board cannot tell, it copies none and says why. The one rule for Add
-/// account and `accounts start`.
+/// board can tell that no claude runs on it ([`agents_on`](crate::data::agents_on)). While one runs
+/// there, or when the board cannot tell, it copies none and says why. The one rule for Add account,
+/// `accounts start` and `accounts switch` (#1725).
 fn trust_from_main(name: &str, dir: &std::path::Path) -> Trust {
     use crate::data::accounts;
     let not = |why: String| Trust {

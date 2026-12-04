@@ -3048,11 +3048,11 @@ note.
   Then it copies main's trust values (`data::accounts::trust::copy_trust`) once the board can tell
   that no pane whose agent runs is on the account (`data::agents_on`): each
   `projects["<path>"].hasTrustDialogAccepted` that is `true` in `~/.claude.json`, under its exact
-  key, into the folder's `.claude.json`. It copies none, and says why, when tmux gives no list of
-  panes, the accounts cannot be read, or the account is not among them. The step fails, with the
-  reason, when `~/.claude.json` or the folder's `.claude.json` cannot be read or parsed, or the
-  folder's is not a file. A project the folder lacks gets that value alone. Every other value of
-  main's file stays raw, never parsed.
+  key, into the folder's `.claude.json`. The step fails, and says why, when a pane whose agent runs
+  is on the account, tmux gives no list of panes, the accounts cannot be read, the account is not
+  among them, `~/.claude.json` or the folder's `.claude.json` cannot be read or parsed, the folder's
+  is not a file, or the write fails. A project the folder lacks gets that value alone. Every other
+  value of main's file stays raw, never parsed.
   With no `~/.claude.json`, no folder trusted there, or no `.claude.json` in the new folder, it
   writes nothing and says so. The write goes to a temp file beside it, renamed over it, and the
   file's mode is put back. Each step says what it did, then `Enter closes this window`, and it
