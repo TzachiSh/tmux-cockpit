@@ -25,9 +25,12 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # under the events f picks, through the shapes Claude Code runs only: hooks an object, an event a
 # list of entries, an entry's hooks a list of objects. unroot puts root, wherever a command spells
 # it, as a NUL, which no command a shell runs holds, so a command reads the same at the shipped
-# root and the checkout's. cmds($e) is the file's commands under $e, unrooted. lacks($ex) gives,
-# sorted, each event of the example $ex with a command the file does not hold under that event.
-# Matchers are not compared, and lacks prints event names only, so the NUL never leaves jq.
+# root and the checkout's. cmds($e) is the file's commands under $e, unrooted. example_ok is an
+# example sound enough to compare with: hooks an object with an event, and each hook of each entry
+# of each event a command string. A shape that is not fails it, as false or as a jq error, and
+# lacks errors on such an example. lacks($ex) gives, sorted, each event of the example $ex with a
+# command the file does not hold under that event. Matchers are not compared, and lacks prints
+# event names only, so the NUL never leaves jq.
 # --check's hooks row counts the hooks of hooks_at that mine names, and names the events lacks
 # gives (#1740).
 # shellcheck disable=SC2034  # install.sh's jq programs start with it
@@ -41,9 +44,12 @@ def hooks_at(f): objects | .hooks | objects | f | arrays | .[] | objects | .hook
     | objects;
 def unroot: gsub(root; "\u0000");
 def cmds($e): [hooks_at(.[$e]) | .command | strings | unroot];
-def lacks($ex): . as $s | [$ex.hooks | to_entries[] | .key as $e | ($s | cmds($e)) as $have
+def example_ok: .hooks | type == "object" and length > 0
+    and all(.[][].hooks[].command; type == "string");
+def lacks($ex): if $ex | example_ok | not then error("the example is not a sound hooks file")
+    else . as $s | [$ex.hooks | to_entries[] | .key as $e | ($s | cmds($e)) as $have
     | .value[].hooks[].command | unroot | select(. as $c | $have | any(. == $c) | not) | $e]
-    | unique;
+    | unique end;
 def sl_state: if (.statusLine? // null) == null then "none"
     elif ((.statusLine | objects | .command) // "") | test("^" + root + "/scripts/agent-context$")
     then "ours" else "theirs" end;'
