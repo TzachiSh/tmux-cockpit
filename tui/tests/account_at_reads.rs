@@ -4,7 +4,7 @@
 //! opened on this thread. Its own test binary, as `subs_fields.rs` is: the reads, the reader's
 //! cache and `list_panes`'s caches are thread-locals, and the env is process-wide, so each test
 //! holds fake's env lock while it sets and reads the env. #2013: the read also names a claude whose
-//! `@panestate` agent-state unset.
+//! `@panestate` agent-state unset, and #2050 one off the agent list, by its process tree.
 mod fake;
 
 use cockpit_tui::data::subagents::{self, SubState};
@@ -108,4 +108,58 @@ fn the_hooks_account_read_names_a_claude_with_no_panestate() {
     }
     fake::assert_claude_is_the_rigs(&dir);
     assert_eq!(account_at("%5").as_deref(), Some("2"), "the hook's read names the claude's account");
+}
+
+/// #2050: a claude off the agent list with its `@panestate` unset is the board's agent by its
+/// process tree, where its version title runs under the pane's shell. The hook's read names its
+/// account, as the rule of a running session takes the tree half of the agent test. With no agent
+/// in the tree the pane is no agent's, and no account is named.
+#[test]
+fn the_hooks_account_read_names_a_claude_off_the_agent_list_by_its_tree() {
+    fake::checked_state();
+    let dir = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-tui-account-at-tree-{}", std::process::id())));
+    std::fs::create_dir_all(dir.join("bin")).unwrap();
+    let d = dir.display().to_string();
+    // the one account, `2`, logged in (#1814)
+    let cfg = dir.join(".claude-2");
+    std::fs::create_dir_all(&cfg).unwrap();
+    std::fs::write(cfg.join(".credentials.json"), "").unwrap();
+    let cfg = cfg.display().to_string();
+    // pane %5 runs claude with pane pid 100, its @panestate (4) unset, its @cockpit_session (7) a
+    // session id and its @cockpit_cfg (22) the account's dir
+    let sid = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+    let mut row = vec!["%5", "w:0", "win", "claude", "-", "-", "-", sid, "/w", "100", "-", "-", "@1"];
+    row.resize(23, "");
+    row[22] = cfg.as_str();
+    std::fs::write(dir.join("row"), fake::board_row(&row) + "\n").unwrap();
+    // the agent list leaves claude out
+    fake::stub_tmux(
+        &dir.join("bin/tmux"),
+        &format!("case \"$1\" in display-message) cat {d}/row ;; show-option) printf '|codex|' ;; esac\n"),
+    );
+    // the pane's tree as the walk reads it under COCKPIT_PROC_DIR (#1715): the shell, 100, and
+    // under it 101, named as Claude Code's version title
+    for (pid, kids, name) in [("100", "101 ", "zsh"), ("101", "", "2.1.318")] {
+        let task = dir.join("proc").join(pid).join("task").join(pid);
+        std::fs::create_dir_all(&task).unwrap();
+        std::fs::write(task.join("children"), kids).unwrap();
+        std::fs::write(dir.join("proc").join(pid).join("comm"), format!("{name}\n")).unwrap();
+    }
+    std::fs::create_dir_all(dir.join("proc/self/task")).unwrap();
+    let held = fake::env_lock();
+    let path = fake::rig_path(&dir.join("bin"));
+    // SAFETY: the lock is held to the test's end, so no other test of this binary reads or
+    // writes the env meanwhile.
+    unsafe {
+        fake::set_var(&held, "PATH", path);
+        fake::set_var(&held, "COCKPIT_TMUX", format!("{d}/bin/tmux"));
+        fake::set_var(&held, "HOME", &d);
+        fake::remove_var(&held, "CLAUDE_CONFIG_DIR");
+        fake::set_var(&held, "COCKPIT_READONLY", "1");
+        fake::set_var(&held, "COCKPIT_PROC_DIR", format!("{d}/proc"));
+    }
+    fake::assert_claude_is_the_rigs(&dir);
+    assert_eq!(account_at("%5").as_deref(), Some("2"), "the hook's read names the claude's account");
+    std::fs::write(dir.join("proc/101/comm"), "bash\n").unwrap();
+    assert_eq!(account_at("%5"), None, "with no agent in its tree the pane is no agent's");
 }

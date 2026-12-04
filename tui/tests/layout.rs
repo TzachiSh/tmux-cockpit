@@ -398,6 +398,41 @@ fn a_claude_off_the_agent_list_is_no_claude_in_a_window_there() {
     );
 }
 
+/// #2050: a claude off the agent list that its hooks mark (`@panestate`) is the board's agent, so
+/// its session runs and a save keeps the id.
+#[test]
+fn a_claude_off_the_agent_list_that_its_hooks_mark_saves_its_session() {
+    let Some(r) = Rig::start("offsave") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|codex|"]);
+    let (_, file) = save_claude_holding(&r, ID);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let run = &v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"];
+    assert_eq!(run.get("session"), Some(&json!(ID)), "{v}");
+}
+
+/// #2050: the saved window moved to another index since the save, so the plan adds it, while its
+/// claude, off the agent list and marked by its hooks, runs the session there. The conversation
+/// runs already (`resume::running`), so the plan makes its pane a shell.
+#[test]
+fn a_marked_claude_off_the_agent_list_runs_already_for_an_added_window() {
+    let Some(r) = Rig::start("offadd") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (claude, _) = save_claude_holding(&r, ID);
+    r.tmux(&["move-window", "-s", "alpha:1", "-t", "alpha:9"]);
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|codex|"]);
+    let out = r.layout(&["plan", "latest"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let plan = text(&out.stdout);
+    let c = r.dir.join("c").display().to_string();
+    let want = format!("alpha:1.0  already running in {claude}: claude 0b5e7c1a, a shell in {c}");
+    assert_eq!(plan.lines().nth(1), Some(want.as_str()), "{plan}");
+}
+
 /// `<projects>/<slug>`: Claude Code's folder for a session started in `cwd`, every byte outside
 /// `[A-Za-z0-9-]` a `-` (the rule `data::transcript` reads by).
 fn transcript(account: &Path, cwd: &Path) -> PathBuf {
