@@ -590,6 +590,27 @@ cycle_msg() {                 # <link>
     printf 'refusing: %s is a symlink cycle (or a chain of more than 40 links)\n' "$1" >&2
 }
 
+# The settings.json text in orig holds one JSON value, or the run says what is wrong, exits 1 and
+# leaves the file as it is. orig is judged, not the file: it is the text this run later compares
+# the file against and writes from, and a second read of the file (ch_jq, lib/claudedir.sh) could
+# see another text. The rule is ours_jq's one_value, its one home: exit 6 is a count other than
+# one, an empty file among them, and 3 is a filter jq rejects, which is no fault of the file. Any
+# other exit is text jq cannot parse. A here-string feeds jq, so no writer is left to fail where
+# SIGPIPE is ignored (#2079, #2086).
+settings_one() {              # <settings.json, as named to the user>
+    jq -n --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' one_value | empty' >/dev/null 2>&1 \
+        <<< "$orig"
+    case $? in
+        0) return 0 ;;
+        3) printf '%s rejected the filter; %s untouched (report it: tmux-cockpit issue)\n' \
+               "$(jq --version 2>/dev/null)" "$1" >&2 ;;
+        6) printf '%s does not hold one JSON value; refusing to touch it: %s\n' \
+               "$1" 'remove the file, or put {} in it' >&2 ;;
+        *) printf '%s is not valid JSON; refusing to touch it\n' "$1" >&2 ;;
+    esac
+    exit 1
+}
+
 # The cockpit-events mod (docs/mod.md), through claude's own plugin CLI. The marketplace is this
 # checkout, a local folder, so Claude Code loads the mod in place, beside the core it runs. A
 # marketplace of that name is ours only when it is this folder: another one is named and left.
@@ -665,8 +686,7 @@ if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
     fi
     real=$(resolve_link "$settings") || { cycle_msg "$settings"; exit 1; }
     orig=$(cat "$real") || { printf 'cannot read %s\n' "$settings" >&2; exit 1; }
-    printf '%s' "$orig" | jq -e . >/dev/null 2>&1 \
-        || { printf '%s is not valid JSON; refusing to touch it\n' "$settings" >&2; exit 1; }
+    settings_one "$settings"
     # A hook is cockpit's when ours_jq's mine says so (lib/claudedir.sh): its command is one of
     # this plugin's scripts at the path the shipped examples use (or this checkout's), anchored at
     # both ends. So is the statusLine, which goes too (#1813).
@@ -747,6 +767,7 @@ if [ "$hooks" -eq 1 ]; then
             printf '%s\n' "$orig" > "$settings"
         fi
     fi
+    settings_one "$settings"
 
     # Additive: their hooks stay, ours are appended unless a deep-equal entry
     # exists. norm makes an absent matcher equal "".
