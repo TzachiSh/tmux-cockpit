@@ -311,7 +311,7 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 | `COCKPIT_READONLY` | any non-empty value: never write to a tmux server, the pid included. The panel wrapper then pastes and sends nothing and logs what it would have done |
 | `COCKPIT_BRANCH_PANE` | set by `scripts/tmux-branch` for `branch`: the pane the popup came from, beside which goto opens its new window. Anything but `%<digits>` is none |
 | `COCKPIT_BRANCH_CLIENT` | set by `scripts/tmux-branch` for `branch`: the client that pressed `prefix b` (#360), the one goto's `switch-client -c` moves. Empty, or holding a control character, is none: a bare `switch-client` |
-| `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier; the panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default, but for the subagent badge's nf-oct-workflow (U+F52E) in place of `✦`. The wrappers and the `prefix i` popup set it from `@cockpit_glyphs` (#293) |
+| `COCKPIT_GLYPHS` | `ascii` swaps the glyphs *and* the borders for the ambiguous-width fallback tier; the panel then prints nothing but ASCII, its key names included (`enter`, `tab`, `bksp`, `left`, `up/dn`). `nerd` draws the default, but for the subagent badge's nf-oct-workflow (U+F52E) in place of `✦`. The wrappers, `prefix i`'s `scripts/cockpit-info` among them (#2107), set it from `@cockpit_glyphs`: `scripts/lib/tui.sh`'s `tui_glyphs` reads the option, and `tui_glyphs_export` sets it (#293, #1969) |
 | `COCKPIT_CLAUDE` | the panel's `claude` binary. Unset is `claude` on `PATH` |
 | `COCKPIT_PANEL_TIMEOUT` | seconds before the panel kills its `claude -p` call. Default 120 |
 | `COCKPIT_PANEL_MODEL` | forces the panel's model, over the rules and the model picked on screen |
@@ -4396,8 +4396,9 @@ fresh, as one without `--select` does.
 
 ## The info screen (#252)
 
-`cockpit-tui info %N` is what `prefix i` opens, in a popup (`@cockpit_info_key`
-still names the key; `off` unbinds it). In the board, `i` draws the same screen
+`cockpit-tui info %N` is what `prefix i` opens, in a popup that runs it through
+`scripts/cockpit-info` (#2107). `@cockpit_info_key` still names the key, and `off`
+unbinds it. In the board, `i` draws the same screen
 as an overlay over the selected pane and `esc` returns to the board; the board
 no longer exits with `info %N` for the wrapper, and `cockpit-board` has no
 `info` arm: an `info` line from an old binary is an unknown verb. The module is `info` (the

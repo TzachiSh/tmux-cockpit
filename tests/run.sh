@@ -6837,9 +6837,10 @@ is "a bare name, no link: a lookup inside a function loads its lib (the detached
     " @$(git -C "$RLK/g" rev-parse --short HEAD)" \
     "$(cd "$RLK/z/scripts" && bash tmux-where branch 1 "$RLK/g" claude 2>/dev/null | plain)"
 # cockpit-board, cockpit-panel and tui-fetch take the plugin root as the parent of their own
-# folder (#1290). Through a link that was the link's folder, and their first lib failed to
-# load (exit 1). An unknown option is refused (exit 2) only after it loaded.
-for rlk_s in cockpit-board cockpit-panel tui-fetch; do
+# folder (#1290), and cockpit-info finds lib/ beside its real file (#2107). Through a link that
+# was the link's folder, and their first lib failed to load (exit 1). An unknown option is
+# refused (exit 2) only after it loaded.
+for rlk_s in cockpit-board cockpit-info cockpit-panel tui-fetch; do
     ln -s "../../../repo/scripts/$rlk_s" "$RLK/a/b/bin/$rlk_s"
     is "a relative link: $rlk_s finds the plugin root past it" "2" \
         "$(cd "$RLK/u/v/w/x" && "$RLK/a/b/bin/$rlk_s" --bogus >/dev/null 2>&1; echo $?)"
@@ -6907,11 +6908,12 @@ else
             read -r rlk_n _
             case $rlk_n in 0|1|2) echo doctor ;; *) echo "exit $rlk_n" ;; esac; })"
 fi
-# Every site, listed by file: a new one means a line here, never only a new total. 26 sites
-# in 21 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
-# #1330 added cockpit-event, and #1583 cockpit-msg. #315 moved agent-state's Stop read, and its
-# site, into lib/hook.sh, which finds bound.sh from its own path. #2053 dropped the sub-* verbs'
-# own site in agent-state: the one at its top, with lib/fmt.sh's load, serves every verb.
+# Every site, listed by file: a new one means a line here, never only a new total. 27 sites
+# in 22 files: #1290 added cockpit-board, cockpit-panel, tui-fetch and the three at the root.
+# #1330 added cockpit-event, #1583 cockpit-msg and #2107 cockpit-info. #315 moved agent-state's
+# Stop read, and its site, into lib/hook.sh, which finds bound.sh from its own path. #2053
+# dropped the sub-* verbs' own site in agent-state: the one at its top, with lib/fmt.sh's load,
+# serves every verb.
 rlk_sites='bootstrap.sh:1
 cockpit.tmux:1
 install.sh:1
@@ -6920,6 +6922,7 @@ scripts/agent-poll:1
 scripts/agent-state:4
 scripts/cockpit-board:1
 scripts/cockpit-event:1
+scripts/cockpit-info:1
 scripts/cockpit-msg:1
 scripts/cockpit-panel:1
 scripts/review-gate:1
@@ -6933,7 +6936,7 @@ scripts/tmux-where:1
 scripts/tui-fetch:1
 scripts/worktree-create:1
 scripts/worktree-remove:1'
-is "all 26 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
+is "all 27 self-locating sites carry the whole four-line form, file by file" "$rlk_sites" \
     "$(cd "$DIR" && for rlk_s in scripts/* install.sh bootstrap.sh cockpit.tmux; do
         [ -f "$rlk_s" ] || continue
         rlk_n=$(rlk_count "$rlk_s"); [ "$rlk_n" -eq 0 ] || printf '%s:%s\n' "$rlk_s" "$rlk_n"
@@ -26194,11 +26197,13 @@ PK="cockpit-pk2-$$"; SOCKS="$SOCKS $PK"
 "$TMUX_REAL" -L "$PK" -f /dev/null new-session -d -s t -x 100 -y 30 'exec bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$PK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 pk_i() { "$TMUX_REAL" -L "$PK" list-keys -T prefix 2>/dev/null | awk '$4=="i"'; }
+# The popup runs scripts/cockpit-info by SRC_RUN, on the pane the key stored, as the board's and
+# the panel's popups run their scripts (#2107).
 case "$(pk_i)" in
-    *display-popup*'\"$1\" info '*"cockpit-tui'"*) \
-            ok "prefix i is bound to a popup running cockpit-tui info" ;;
-    *) bad "prefix i is bound to a popup running cockpit-tui info" \
-            "display-popup ... \"\$1\" info ... cockpit-tui" "$(pk_i)" ;;
+    *display-popup*'\"$1\" -p '*/scripts/cockpit-info*) \
+            ok "prefix i is bound to a popup running scripts/cockpit-info on its pane" ;;
+    *) bad "prefix i is bound to a popup running scripts/cockpit-info on its pane" \
+            "display-popup ... \"\$1\" -p ... scripts/cockpit-info" "$(pk_i)" ;;
 esac
 loaded_on "$PK" "prefix i no longer runs tmux-review --info" &&
     case "$(pk_i)" in
@@ -26206,19 +26211,13 @@ loaded_on "$PK" "prefix i no longer runs tmux-review --info" &&
             bad "prefix i no longer runs tmux-review --info" "no tmux-review" "$(pk_i)" ;;
         *) ok "prefix i no longer runs tmux-review --info" ;;
     esac
-# #293: the binary reads $COCKPIT_GLYPHS only, so the popup passes the option on
-case "$(pk_i)" in
-    *@cockpit_glyphs*COCKPIT_GLYPHS*) ok \
-            "prefix i passes @cockpit_glyphs to the binary as COCKPIT_GLYPHS" ;;
-    *) bad "prefix i passes @cockpit_glyphs to the binary as COCKPIT_GLYPHS" \
-            "COCKPIT_GLYPHS from @cockpit_glyphs" "$(pk_i)" ;;
-    esac
+# The glyphs reach the binary through cockpit-info, whose own block runs it (#2107).
 fresh_server -L "$PK" -f /dev/null -- -d -s t -x 100 -y 30 'exec bash'
 "$TMUX_REAL" -L "$PK" set -g @cockpit_info_key off >/dev/null 2>&1
 "$TMUX_REAL" -L "$PK" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 loaded_on "$PK" "@cockpit_info_key off leaves i unbound" &&
     case "$(pk_i)" in
-        *cockpit-tui*) bad "@cockpit_info_key off leaves i unbound" "stock i" "$(pk_i)" ;;
+        *cockpit-info*) bad "@cockpit_info_key off leaves i unbound" "stock i" "$(pk_i)" ;;
         *) ok "@cockpit_info_key off leaves i unbound" ;;
     esac
 "$TMUX_REAL" -L "$PK" kill-server >/dev/null 2>&1
@@ -27302,6 +27301,49 @@ is "a value with spaces reaches the panel as one word" \
     "[ascii touch $GPD/ran] D=[%9999]" "$(gp_run)"
 [ -e "$GPD/ran" ] && bad "and runs nothing" "no $GPD/ran" "it exists" || ok "and runs nothing"
 "$TMUX_REAL" -L "$GP" kill-server >/dev/null 2>&1
+fi
+
+echo "== cockpit-info: prefix i's popup passes @cockpit_glyphs and the pane on (#2107) =="
+# The popup runs scripts/cockpit-info, which loads lib/tui.sh and passes the option on by
+# tui_glyphs and tui_glyphs_export (#293, #1969). A stub binary records its arguments and the
+# COCKPIT_GLYPHS it got.
+if need_tmux "cockpit-info's glyphs"; then :; else
+GI="cockpit-gi-$$"; SOCKS="$SOCKS $GI"; GID=$(mktmpd)
+printf '#!/bin/sh\nprintf "%%s [%%s]" "$*" "${COCKPIT_GLYPHS:-}" > %s\n' "$(tq "$GID/g")" \
+    > "$GID/bin"
+chmod +x "$GID/bin"
+"$TMUX_REAL" -L "$GI" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$GID" \
+    'exec sleep 3600' >/dev/null 2>&1
+GIP=$("$TMUX_REAL" -L "$GI" list-panes -t t -F '#{pane_id}')
+gi_run() {
+    rm -f "$GID/g"
+    "$TMUX_REAL" -L "$GI" new-window -d -t t: -c "$GID" \
+        "env -u COCKPIT_GLYPHS COCKPIT_TUI_BIN=$(tq "$GID/bin") \
+$(tq "$DIR/scripts/cockpit-info") -p $GIP"
+    until_file "$GID/g" 'info *\[*\]'
+    cat "$GID/g" 2>/dev/null
+}
+"$TMUX_REAL" -L "$GI" set -g @cockpit_glyphs ascii
+is "cockpit-info opens the info screen on its -p pane, @cockpit_glyphs ascii as COCKPIT_GLYPHS" \
+    "info $GIP [ascii]" "$(gi_run)"
+"$TMUX_REAL" -L "$GI" set -gu @cockpit_glyphs
+is "cockpit-info: with the option unset, it passes no COCKPIT_GLYPHS" "info $GIP []" "$(gi_run)"
+"$TMUX_REAL" -L "$GI" set -g @cockpit_glyphs "ascii touch $GID/ran"
+is "cockpit-info: a value with spaces reaches the binary as one word" \
+    "info $GIP [ascii touch $GID/ran]" "$(gi_run)"
+if [ -e "$GID/ran" ]; then bad "cockpit-info: and it runs nothing" "no $GID/ran" "it exists"
+else ok "cockpit-info: and it runs nothing"; fi
+"$TMUX_REAL" -L "$GI" kill-server >/dev/null 2>&1
+# A read that fails writes nothing, as the line would land in the popup (#2107). A tmux that
+# fails every call stands in, and the info screen still opens, with no COCKPIT_GLYPHS.
+mkdir "$GID/tb"
+printf '#!/bin/sh\necho "zz2107: no server" >&2\nexit 1\n' > "$GID/tb/tmux"
+chmod +x "$GID/tb/tmux"
+rm -f "$GID/g"
+gi_err=$(env -u COCKPIT_GLYPHS PATH="$GID/tb:$PATH" COCKPIT_TUI_BIN="$GID/bin" \
+    "$DIR/scripts/cockpit-info" -p %1 2>&1 >/dev/null)
+is "cockpit-info: a read of @cockpit_glyphs that fails writes nothing, and info still opens" \
+    "|info %1 []" "$gi_err|$(cat "$GID/g" 2>/dev/null)"
 fi
 
 echo "== the board binary starts from a plugin under a folder holding = and a quote (#1808) =="
