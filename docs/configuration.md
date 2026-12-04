@@ -91,6 +91,8 @@ folders in your home, with nothing to set (#1814):
   broken link, or the same folder as an account listed. When it cannot read your home folder it
   lists none and says why.
 - They are listed `main` first, then all-digit names by number, then the rest.
+- `cockpit-tui accounts dirs` prints each account's name and folder, a tab apart, a line each,
+  for a script (#2062).
 - The board reads the folders at each refresh, so a new one shows with no restart.
 
 With two accounts or more, the board names the account on each agent's tile, before its
