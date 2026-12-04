@@ -385,7 +385,7 @@ fn accounts_says_why_when_it_lists_none() {
 
 /// The `accounts` verbs as `cockpit-tui accounts` and `cockpit-tui -h` both give them.
 const VERBS: &str =
-    "accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>]]";
+    "accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs]";
 
 /// #1815: `cockpit-tui -h` gives the `accounts` verbs as `accounts` gives them.
 #[test]
@@ -488,6 +488,91 @@ fn accounts_says_which_folders_it_skips_and_why() {
             said(&bare, &[(".claude-3", "not a folder"), (".claude-work.old", bad)]) + none
         )
     );
+}
+
+/// #2062: `accounts dirs` prints each account as `<name>\t<dir>`, a line each, in the order
+/// `accounts` lists them, the dir resolved, for a script that reads each account's folder. A name
+/// outside the rule, one named `main` and a link to a folder listed already are none, and the
+/// skipped are `accounts`' to name, so its stderr is empty.
+#[test]
+fn accounts_dirs_prints_each_account_and_its_folder_a_tab_apart() {
+    let f = fixture("acct-dirs");
+    let env = acct_rig(&f, "");
+    std::fs::create_dir_all(f.0.join(".claude")).unwrap();
+    for n in ["3", "10", "b", "a.b", "main"] {
+        claude_dir(&f.0, n);
+    }
+    std::os::unix::fs::symlink(f.0.join(".claude-2"), f.0.join(".claude-l")).unwrap();
+    let real = |d: &str| std::fs::canonicalize(f.0.join(d)).unwrap().display().to_string();
+    let want: String = [
+        ("main", ".claude"),
+        ("2", ".claude-2"),
+        ("3", ".claude-3"),
+        ("10", ".claude-10"),
+        ("b", ".claude-b"),
+    ]
+    .iter()
+    .map(|(n, d)| format!("{n}\t{}\n", real(d)))
+    .collect();
+    assert_eq!(accounts_out(&["dirs"], &env), (Some(0), want, String::new()));
+}
+
+/// #2062: a folder that holds a newline is one a line cannot carry, so `accounts dirs` exits 1
+/// and prints none of the list, not the accounts before it either.
+#[test]
+fn accounts_dirs_refuses_a_folder_a_line_cannot_carry() {
+    let f = fixture("acct-dirs-nl");
+    let env = acct_rig(&f, "");
+    std::fs::create_dir_all(f.0.join(".claude")).unwrap();
+    let nl = f.0.join("a\nb");
+    std::fs::create_dir_all(&nl).unwrap();
+    std::os::unix::fs::symlink(&nl, f.0.join(".claude-x")).unwrap();
+    let (code, out, err) = accounts_out(&["dirs"], &env);
+    // the reason names the folder as store::shown gives it, which drops the newline
+    let named = std::fs::canonicalize(&nl).unwrap().display().to_string().replace('\n', "");
+    let why = format!("cockpit-tui: accounts: {named} holds a newline, which a line of accounts dirs cannot carry\n");
+    assert_eq!((code, out.as_str(), err), (Some(1), "", why));
+}
+
+/// #2062: a stdout that takes no write, `/dev/full`: the list is not printed, so the exit is 1
+/// and stderr says why, as `resume command` says it, and a script never takes a cut list for a
+/// whole one.
+#[test]
+fn accounts_dirs_says_when_it_cannot_print() {
+    let Ok(full) = std::fs::OpenOptions::new().write(true).open("/dev/full") else {
+        eprintln!("SKIP: no /dev/full");
+        return;
+    };
+    let f = fixture("acct-dirs-full");
+    let env = acct_rig(&f, "");
+    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["accounts", "dirs"])
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
+        .stdin(Stdio::null())
+        .stdout(full)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        o.status.code() == Some(1) && err.starts_with("cockpit-tui: accounts: cannot print: "),
+        "{:?} {err}",
+        o.status.code()
+    );
+}
+
+/// #2062: with no account `accounts dirs` prints nothing and exits 0, a list with no folder to
+/// read, where `accounts` says why there is none. A HOME it cannot look under is exit 1 with the
+/// reason, as `accounts` gives it.
+#[test]
+fn accounts_dirs_with_no_account_prints_nothing() {
+    let f = fixture("acct-dirs-none");
+    let empty = f.0.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let home = |h: &str| [("HOME", h.to_string())];
+    let none = accounts_out(&["dirs"], &home(&empty.display().to_string()));
+    assert_eq!(none, (Some(0), String::new(), String::new()));
+    let why = "cockpit-tui: accounts: no account: HOME is not an absolute path\n";
+    assert_eq!(accounts_out(&["dirs"], &home("rel")), (Some(1), String::new(), why.to_string()));
 }
 
 /// #1814: what `accounts` may not look in says so with the OS error, never nothing in its place: a

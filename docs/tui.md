@@ -2861,6 +2861,19 @@ note.
   exit 1 or 3 below `TUI_MIN` included, since tui-fetch replaces that binary (#1949).
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for `accounts dirs` (#2062)
+
+- `cockpit-tui accounts dirs` prints each account as its name, a tab, then its folder, a line
+  each, in the order `cockpit-tui accounts` lists them. The folder is resolved, links followed,
+  and printed as its bytes. A name never holds a tab, so the folder is all that follows the first
+  one. It is for a script that reads each account's folder.
+- With no account it prints nothing and exits 0. It exits 1, the reason on stderr and nothing on
+  stdout, when `HOME` cannot be read or a folder holds a newline, which a line cannot carry. It
+  exits 1 with `cannot print: <why>` when stdout takes no write, so a script never takes a cut
+  list for a whole one. The skipped entries are `cockpit-tui accounts`' to name. It asks claude
+  nothing and reads no state folder.
+- `--json` and `--rows` are unchanged.
+
 ### Contract changes for each account's reading (#1603, for #61)
 
 - The hook ABI is 3, from 2. `cockpit-tui hook --abi 3 acct-note` reads one line on stdin,
@@ -3721,7 +3734,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>]] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
