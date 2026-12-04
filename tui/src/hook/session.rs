@@ -31,6 +31,11 @@ pub struct Seen {
     /// `transcript_path` resolved, when [`crate::data::transcript::under`] takes it below the
     /// projects dir of `config`.
     pub tp: Option<String>,
+    /// The payload is a SessionStart that launched claude: `hook_event_name` `SessionStart` and
+    /// `source` `startup` or `resume`, each a whole JSON string as `dir` is read (#2077). Its
+    /// `cwd` is the folder claude was started in, where `claude --resume` found the session.
+    /// `compact` runs in a claude that started before it, whose folder may have moved since.
+    pub launch: bool,
 }
 
 /// The ids and the folder in `p`, the payload as read, under the config dir `config`
@@ -50,7 +55,9 @@ pub fn seen(p: &[u8], config: Option<&Path>, full: bool) -> Seen {
         let root = crate::data::transcript::projects_of(config?);
         crate::data::transcript::under(&root, &t)?.to_str().map(str::to_string)
     });
-    Seen { sid, dir, tp }
+    let launch = matches!(json_whole(p, "hook_event_name"), Some(b"SessionStart"))
+        && matches!(json_whole(p, "source"), Some(b"startup" | b"resume"));
+    Seen { sid, dir, tp, launch }
 }
 
 /// `"key":"value"` in `p`, raw, as lib/hook.sh's json_str took it: the first quoted string after
@@ -136,7 +143,11 @@ pub fn had(out: &str) -> Option<Had> {
 /// - A new id (#315, #1691): the old transcript and start folder dropped, which are not its own
 ///   (/clear, --resume), then the id, then the folder as @cockpit_resume_dir, so the pane never
 ///   has one session's folder with another's id. Last, @cockpit_layout_bump, so the new session
-///   is in a layout save a second later. The same id writes nothing: every set-option redraws.
+///   is in a layout save a second later.
+/// - A launch of the id the pane holds ([`Seen::launch`], #2077), as `claude --resume` in the
+///   pane that ran that session: its folder as @cockpit_resume_dir, then the bump, at each
+///   launch, so a pane whose id was saved with no folder gets one. A launch with no folder
+///   writes neither. Any other hook with the same id writes neither: every set-option redraws.
 /// - @cockpit_dir and @cockpit_cwd when the agent moved or a new session began, not on every
 ///   prompt: an agent driving a hand-made worktree with `git -C` sets it itself (#323).
 /// - @cockpit_transcript.
@@ -161,6 +172,9 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool) -> Vec<Vec<String>>
         c.push(unset("@cockpit_transcript"));
         c.push(unset("@cockpit_resume_dir"));
         c.push(set("@cockpit_session", sid.clone()));
+    }
+    let launched = seen.launch && seen.sid.is_some();
+    if new.is_some() || (launched && seen.dir.is_some()) {
         if let Some(d) = &seen.dir {
             c.push(set("@cockpit_resume_dir", crate::branch::semi_esc(d.clone())));
         }
@@ -318,6 +332,7 @@ mod tests {
             sid: Some(ID.into()),
             dir: Some("/w;".into()),
             tp: Some("/p/t.jsonl".into()),
+            launch: false,
         };
         let h = Had {
             cur: "old".into(),
@@ -353,6 +368,7 @@ mod tests {
             sid: Some(ID.into()),
             dir: Some(d.into()),
             tp: None,
+            launch: false,
         };
         assert!(calls("%1", &at("/w"), &h, true).is_empty());
         assert_eq!(

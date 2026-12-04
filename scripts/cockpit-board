@@ -186,7 +186,7 @@ while :; do
             ;;
         # #301: `claude --resume <id>` in a new pane beside an ended agent, in its
         # pane's @cockpit_resume_dir: the folder its session started in, which the
-        # session hook saves with a new id (#1691).
+        # session hook saves with a new id and at each launch of claude (#1691, #2077).
         # A pane with none, or with one tmux could not enter (folder_fault, #1796), is refused
         # with a note and no pane: never resumed in another folder.
         # $f.expect is the session id the row showed; the pane must hold it

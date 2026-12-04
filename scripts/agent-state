@@ -7,7 +7,8 @@
 #          agent-state <sub-taskstop|sub-reconcile>   a TaskStop to the same log, a Stop's
 #                                          in-flight set to its .live file (#403, #423)
 #          agent-state session [pane-id]   save the payload's session_id, transcript_path (#302)
-#                                          and cwd as @cockpit_dir (#312); a new session_id also
+#                                          and cwd as @cockpit_dir (#312); a new session_id, or
+#                                          a SessionStart that launched claude (#2077), also
 #                                          saves that dir as @cockpit_resume_dir and runs
 #                                          @cockpit_layout_bump, a layout save a second later
 #                                          (#1691); cockpit-tui's hook does it (#1624)

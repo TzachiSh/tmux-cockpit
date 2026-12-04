@@ -26531,8 +26531,8 @@ else
         "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
 fi
 unset RX
-# #1691: a pane with no @cockpit_resume_dir (a session begun before it, or one whose id
-# review-gate saved first) is refused, never resumed in its cwd
+# #1691: a pane with no @cockpit_resume_dir (its id saved with no folder, and no launch of
+# claude in it since, #2077) is refused, never resumed in its cwd
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -pu -t "$R" @cockpit_resume_dir
 rsnd="✕ cockpit: not resumed: lbl${R#%} has no folder its session started in"
 case "$(rs_run "resume $R" "$SID")" in
@@ -29341,7 +29341,8 @@ is "SessionEnd on a gone pane: exit 0, nothing printed" "0:" \
     "$(printf '{"hook_event_name":"SessionEnd","reason":"other"}\n' |
         TMUX_PANE=%999999 "$DIR/scripts/agent-state" off 2>&1; echo "$?:")"
 # #1691: @cockpit_resume_dir, the folder the session started in, where a restore resumes it.
-# Written with a new id only, so a cd later leaves it, and a new id drops the old one first.
+# Written with a new id, and by a SessionStart that launched claude (#2077, tui/tests/hook.rs),
+# so a cd later leaves it, and a new id drops the old one first.
 sc_sd() { tmux show-option -pqv -t "$SCP" @cockpit_resume_dir; }
 sc_clear; tmux set-option -pu -t "$SCP" @cockpit_resume_dir
 sc "$SCD/a" "$SCU1"
