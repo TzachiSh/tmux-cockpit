@@ -2737,6 +2737,87 @@ is "#2053: without lib/fmt.sh a hook says nothing, on the client or on stdout, a
 unset -f lqs lqo; unset LQ LQD LQLOG LQP LQM lq_f lq_no lqrc
 fi
 
+echo "== review-gate and agent-context: a lib that cannot load is said, never on stdout (#2055) =="
+# Each copy of scripts/ lacks the libs its name lists, dot-joined, made with cp -R under mktmpd.
+# A tmux on PATH logs each display-message that is no -p read, then runs the shim. A stub board
+# fails every hook with 2. Each call's stdout goes to $LGD/out and its stderr to $LGD/err. A fault
+# whose lib/fmt.sh cannot load stays unsaid, since fmt.sh holds hook_fault, and --concede, the
+# agent's own call, keeps its stderr line and shows nothing on the client.
+if need_tmux "a lib that fails to load in review-gate or agent-context"; then :; else
+LG="cockpit-lg-$$"; SOCKS="$SOCKS $LG"
+LGD=$(mktmpd); LGLOG="$LGD/calls"
+"$TMUX_REAL" -L "$LG" -f /dev/null new-session -d -s t -c "$LGD" -x 80 -y 24 \
+    'exec -a claude sleep 300' >/dev/null 2>&1
+LGP=$("$TMUX_REAL" -L "$LG" list-panes -t t -F '#{pane_id}')
+for lg_c in xdg hook tui xdg.fmt hook.fmt; do
+    mkdir "$LGD/no$lg_c"; cp -R "$DIR/scripts" "$LGD/no$lg_c/"
+    for lg_f in ${lg_c//./ }; do rm "$LGD/no$lg_c/scripts/lib/$lg_f.sh"; done
+done
+printf '#!/bin/sh\nexit 2\n' > "$LGD/board"; chmod +x "$LGD/board"
+cat > "$LGD/tmux" <<LGEOF
+#!/bin/sh
+[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(printf '%q' "$LGLOG")
+exec "$SHIM/tmux" "\$@"
+LGEOF
+chmod +x "$LGD/tmux"
+lgr() {                       # <dir> <script> <payload> [args...]: one call, its exit status
+    local s=$1 c=$2 p=$3; shift 3
+    : > "$LGLOG"
+    printf '%s\n' "$p" | PATH="$LGD:$PATH" TMUX="$SOCKDIR/$LG,0,0" TMUX_PANE="$LGP" \
+        COCKPIT_TUI_BIN="$LGD/board" XDG_STATE_HOME="$LGD/state" \
+        "$s/$c" "$@" > "$LGD/out" 2> "$LGD/err"
+}
+lgb() { wc -c < "$LGD/out" | tr -d ' '; }    # the bytes the call put on stdout
+lgn() { grep -c "$1" "$LGLOG"; }              # <text>: the logged messages that hold it
+LGM='display-message -d 0 -l tmux-cockpit: review-gate could not load scripts/lib'
+LGC='display-message -d 0 -l tmux-cockpit: agent-context could not load scripts/lib'
+LGS="this Stop handed over no queued review, set no ◆ and kept no rewake count"
+LGSTOP='{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":false}'
+lgr "$LGD/noxdg/scripts" review-gate "$LGSTOP"; lgrc=$?
+is "#2055: a Stop without lib/xdg.sh says so, and prints nothing" \
+    "0|$LGM/xdg.sh, so $LGS|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
+lgr "$LGD/nohook/scripts" review-gate "$LGSTOP"; lgrc=$?
+is "#2055: a Stop without lib/hook.sh says so, and prints nothing" \
+    "0|$LGM/hook.sh, so $LGS|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
+lgr "$LGD/notui/scripts" review-gate "$LGSTOP"; lgrc=$?
+is "#2055: a Stop without lib/tui.sh says so, and prints nothing" \
+    "0|$LGM/tui.sh, so this Stop handed over no queued review and left the ◆ as it was|0" \
+    "$lgrc|$(cat "$LGLOG")|$(lgb)"
+lgr "$LGD/noxdg/scripts" review-gate "" --concede why; lgrc=$?
+is "#2055: --concede without lib/xdg.sh says it on stderr only, with no client message" \
+    "1|review-gate --concede: lib/xdg.sh cannot load; nothing recorded|" \
+    "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")"
+lgr "$LGD/noxdg.fmt/scripts" review-gate "$LGSTOP"; lgrc=$?
+is "#2055: a Stop without lib/xdg.sh and lib/fmt.sh says nothing and exits 0" \
+    "0||0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
+LGH="the context gauge and the allowance are not read, and the status line is empty"
+LGPAY='{"model":{"display_name":"M"},"context_window":{"used_percentage":42},'
+LGPAY=$LGPAY'"rate_limits":{"five_hour":{"used_percentage":10,"resets_at":1999999999}}}'
+lgr "$LGD/nohook/scripts" agent-context "$LGPAY"; lgrc=$?
+is "#2055: agent-context without lib/hook.sh says so, and prints no status line" \
+    "0|$LGC/hook.sh, so $LGH|0" \
+    "$lgrc|$(cat "$LGLOG")|$(lgb)"
+lgr "$LGD/nohook.fmt/scripts" agent-context "$LGPAY"; lgrc=$?
+is "#2055: agent-context without lib/hook.sh and lib/fmt.sh says nothing and prints nothing" \
+    "0||0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
+if ! command -v jq >/dev/null 2>&1; then
+    skip_ "#2055: agent-context without lib/tui.sh says so (no jq)"
+    skip_ "#2055: agent-context whose acct-note fails says only that (no jq)"
+else
+    lgr "$LGD/notui/scripts" agent-context "$LGPAY"; lgrc=$?
+    is "#2055: agent-context without lib/tui.sh says so, and its status line is unchanged" \
+        "0|$LGC/tui.sh, so the allowance reading was not kept for the pane's account|M · ctx 42%" \
+        "$lgrc|$(cat "$LGLOG")|$(cat "$LGD/out")"
+    # The call above set @panestate_rl: unset, the reading has moved, so acct-note runs.
+    "$TMUX_REAL" -L "$LG" set -pu -t "$LGP" @panestate_rl
+    lgr "$DIR/scripts" agent-context "$LGPAY"; lgrc=$?
+    is "#2055: agent-context whose acct-note fails says only that, not that lib/tui.sh failed" \
+        "0|1|0" "$lgrc|$(lgn 'cockpit-tui hook acct-note')|$(lgn 'could not load')"
+fi
+"$TMUX_REAL" -L "$LG" kill-server >/dev/null 2>&1
+unset -f lgr lgb lgn; unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY lg_c lg_f lgrc
+fi
+
 echo "== agent-state: recorded hook payloads walk the state by event table (#1566) =="
 # One payload per file in tests/fixtures/hook-payloads, recorded from Claude Code 2.1.332 on a
 # private server (#1562), with the home and project paths replaced. Each is fed here as Claude
