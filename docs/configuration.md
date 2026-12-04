@@ -194,7 +194,8 @@ transcript, and a refusal stays on the footer until a key.
 ### Auto mode
 
 `@cockpit_switch` says when the switch runs. `key`, the default, leaves it to the board's `m`.
-`auto` also runs it at the end of a turn, for a claude whose own account is closed:
+`auto` also runs it, at the end of a turn and when an account closes, for a claude whose own
+account is closed:
 
 ```tmux
 set -g @cockpit_switch auto
@@ -209,6 +210,13 @@ no reading, leaves auto mode unable to tell, so the pane stays and the log says 
 refusal and why the move copied no trust. Any other value of `@cockpit_switch` is an error in the
 log, and nothing moves.
 
+A pane that is already idle when its account closes has no turn end to wait for. Auto mode moves
+it at the closing edge: when a pane's status line passes a reading that closes its account, and
+the reading kept before it did not, tmux runs `cockpit-tui accounts auto-all <account>`. That takes
+each pane the board names that account for through the same move: an idle one moves, and the
+switch refuses a busy one, whose own turn end moves it later. An account's first reading counts as
+an edge when it already closes the account, as the board has just learned it is closed.
+
 Auto mode acts on the kept reading alone. No run has shown whether the status line's reading
 reaches 100% before a turn fails on its limit. If it does not, the turn stops on an error while
 the reading does not close the account, and auto mode leaves the pane: the log then says that the
@@ -218,6 +226,11 @@ A claude with background subagents moves only once they are done. At the turn en
 writes which subagents are still in flight runs beside the one that runs auto mode, so a subagent
 that has just ended can still read as running. The switch then refuses, the log says why, and the
 next turn end tries again.
+
+The closing edge comes once, when the account closes. An idle pane the switch refuses then stays
+until its next turn end. Two panes on one account can pass the closing reading at the same moment,
+and auto mode then runs twice. A pane that both runs move is restarted twice and ends on the same
+account with no turn lost, as the second restart ends a claude that has only just started.
 
 Anthropic's terms do not mention rotating between your own subscriptions, so turning auto mode on
 is your own risk call.
