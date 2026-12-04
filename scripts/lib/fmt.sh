@@ -82,8 +82,9 @@ dmsg() {                      # [display-message flags...] <text>
 }
 
 # A hook's fault on the hook's client, held until a key, as "tmux-cockpit: <text>": hook_run's
-# for a cockpit-tui hook that fails, load_fault's for a lib that cannot load, and review-gate's
-# for a ◆ it cannot update (#2053). Its output is dropped, so nothing reaches Claude Code.
+# for a cockpit-tui hook that fails, load_fault's for a lib that cannot load, review-gate's for a
+# ◆ it cannot update (#2053), and agent-state account-auto's for a missing state folder (#1604).
+# Its output is dropped, so nothing reaches Claude Code.
 # A hook with no TMUX runs outside tmux, and says nothing (#2069): a fault matters only to a pane
 # cockpit tracks, and there is none, nor a client, while a bare tmux would show it on the default
 # server's client. Claude Code shows no stderr of a hook that exits 0 ("Exit code 0" in
