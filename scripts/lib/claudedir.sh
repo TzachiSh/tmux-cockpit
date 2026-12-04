@@ -44,9 +44,10 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # a settings.json of two would be read as its first. Under -n jq reads nothing itself, and inputs
 # gives every value left (https://jqlang.org/manual/, "--null-input" and "input, inputs"). A count
 # other than one stops the run with halt_error(6), which sets jq's exit status to 6
-# (https://jqlang.org/manual/, "halt_error"): an exit jq gives for nothing of its own, so a caller
-# tells it from a file with no JSON (2) and a filter jq rejects (3). Both builtins are in jq 1.6
-# and later. ch_jq's two reads start with it, and no other filter here reads settings.json (#2035).
+# (https://jqlang.org/manual/, "halt_error"): an exit jq gives for nothing of its own. On jq 1.8.1
+# a filter it rejects exits 3, a file it cannot open 2 and a file with no JSON 5, which inputs
+# raises as an error, so a caller tells 6 from each. Both builtins are in jq 1.6 and later.
+# ch_jq's two reads start with it, and no other filter here reads settings.json (#2035).
 # shellcheck disable=SC2034  # install.sh's jq programs start with it
 ours_jq='def esc: gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)");
 def root: "\"?(" + $pre + "|" + ($dir | esc) + ")\"?";
