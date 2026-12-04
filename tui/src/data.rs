@@ -1549,9 +1549,11 @@ fn row_options(f: &[&str]) -> Candidates {
 /// #1601: the pane's account in `listed` off a FIELDS row's @cockpit_cfg (22) and
 /// @cockpit_cfg_unseen (23), for a pane whose hooks recorded them: one @panestate (4) marks, or,
 /// with @panestate unset as agent-state leaves it for `off` (SessionStart, SessionEnd,
-/// idle_prompt), `interrupted` and `input-ended`, a pane whose claude session runs (3 and 7,
-/// [`session_runs`], #2013, #2039). Each row here passed [`row_pane`], the board's agent test,
-/// so [`session_runs`] is asked with `agent` true. None for any other pane: one whose claude
+/// idle_prompt), `interrupted` and `input-ended`, a pane whose claude session runs (3, 4 and 7,
+/// [`session_runs`], #2013, #2039). Each row here passed [`row_pane`], whose agent test is the
+/// rule's own, @panestate set, an agentish command or an agent in the process tree, so the rule is
+/// asked with `tree` true (#2050). That gives the answer the tree's own verdict would:
+/// [`one_row`] does not keep it. None for any other pane: one whose claude
 /// ended and that runs another agent, as SessionEnd leaves the session id and the dir behind, one
 /// whose @cockpit_session is no session id, or a claude whose hooks never ran, which has no dir on
 /// record, not the default. A claude started where an older one ended is named by the ended
@@ -1559,7 +1561,8 @@ fn row_options(f: &[&str]) -> Candidates {
 /// whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to draw
 /// it, and [`account_at`] for the hook (#1603).
 fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
-    let live = session_runs(f[3], true, &unsentinel(f[7]));
+    // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
+    let live = session_runs(f[3], f[4], true, &unsentinel(f[7]));
     if unsentinel(f[4]).is_empty() && !live {
         None
     } else {
@@ -1585,20 +1588,30 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 }
 
 /// #2039: whether the claude session a pane's hooks recorded still runs in it, the one rule of "a
-/// session runs". Its command `cmd` is Claude Code's by [`agentid::is_claude`], with `agent` the
-/// caller's agent test, and its @cockpit_session, `session`, is a session id by
-/// [`crate::board::is_session_id`]. Claude Code's SessionStart hook saves the id and SessionEnd
-/// leaves it, so a pane whose claude ended and that runs codex holds the id but runs no session.
-/// [`account_of`]'s, with `agent` true, `resume::live_rows`', with [`agentish`], and the layout
-/// read's, for its save and its plan, with [`row_agent`] ([`LayoutPane::claude_session`], #2048).
-pub(crate) fn session_runs(cmd: &str, agent: bool, session: &str) -> bool {
-    agentid::is_claude(cmd, agent) && crate::board::is_session_id(session)
+/// session runs". Its command `cmd` is Claude Code's by [`agentid::is_claude`], and its
+/// @cockpit_session, `session`, is a session id by [`crate::board::is_session_id`]. The agent test
+/// is the rule's own (#2050): its @panestate `panestate` set or `cmd` agentish
+/// ([`marked_or_agentish`]), or `tree`, an agent its caller found in the pane's process tree.
+/// Claude Code's SessionStart hook saves the id and SessionEnd leaves it, so a pane whose claude
+/// ended and that runs codex holds the id but runs no session. [`account_of`]'s, with `tree` true,
+/// and `resume::live_rows`' and the layout read's, for its save and its plan
+/// ([`LayoutPane::claude_session`], #2048), with `tree` false: they walk no tree, so a claude
+/// off the agent list whose @panestate is unset runs no session for them.
+pub(crate) fn session_runs(cmd: &str, panestate: &str, tree: bool, session: &str) -> bool {
+    agentid::is_claude(cmd, marked_or_agentish(panestate, cmd) || tree) && crate::board::is_session_id(session)
 }
 
-/// A row's agent test with no process tree, so no `ps` per shell pane: @panestate (4) or an
-/// agentish command (3). [`pane_dir`]'s and the layout save's (#1691).
+/// A pane's agent test with no process tree: its @panestate `panestate` set, where a FIELDS `-`
+/// is unset ([`unsentinel`]), or an agentish command `cmd`. [`row_agent`]'s and
+/// [`session_runs`]' (#2050).
+fn marked_or_agentish(panestate: &str, cmd: &str) -> bool {
+    !unsentinel(panestate).is_empty() || agentish(cmd)
+}
+
+/// A row's agent test with no process tree, so no `ps` per shell pane: [`marked_or_agentish`]
+/// on its @panestate (4) and its command (3). [`pane_dir`]'s and the layout save's (#1691).
 fn row_agent(f: &[&str]) -> bool {
-    !unsentinel(f[4]).is_empty() || agentish(f[3])
+    marked_or_agentish(f[4], f[3])
 }
 
 /// The pane's name off a FIELDS row's @cockpit_role (20), #1409. The setter allows only
@@ -1745,7 +1758,8 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
     };
     let id = unsentinel(f[7]);
     let cfg = session_cfg(&id, f[23], f[22]).map(String::from);
-    let claude_session = session_runs(f[3], row_agent(f), &id).then_some(id);
+    // no tree: the layout read forks no `ps` per pane (#2050)
+    let claude_session = session_runs(f[3], f[4], false, &id).then_some(id);
     Some(LayoutPane {
         session: session.to_string(),
         window: window.parse().ok()?,

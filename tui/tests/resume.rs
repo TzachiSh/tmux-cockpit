@@ -162,8 +162,8 @@ fn a_pane_that_holds_the_id_and_runs_another_agent_runs_no_session() {
     }
 }
 
-/// #2039: a claude whose name the agent list leaves out is no agent's, so it runs no session, as
-/// `agentid::is_claude`'s table has it.
+/// #2039: a claude whose name the agent list leaves out, and whose hooks do not mark its pane, is
+/// no agent's, so it runs no session, as `agentid::is_claude`'s table has it.
 #[test]
 fn a_claude_off_the_agent_list_runs_no_session() {
     let Some(r) = Rig::start("offlist") else {
@@ -181,6 +181,46 @@ fn a_claude_off_the_agent_list_runs_no_session() {
             text(&out.stderr)
         );
     }
+}
+
+/// #2050: a claude whose name the agent list leaves out is the board's agent all the same once its
+/// hooks mark the pane (`@panestate`), so its session runs: `running` names its pane.
+#[test]
+fn running_names_a_claude_off_the_agent_list_that_its_hooks_mark() {
+    let Some(r) = Rig::start("offrun") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|codex|"]);
+    let live = r.pane("claude", ID);
+    r.tmux(&["set-option", "-p", "-t", &live, "@panestate", "idle"]);
+    let out = r.resume(&r.own(), &["running", ID]);
+    assert_eq!(
+        (out.status.code(), text(&out.stdout)),
+        (Some(0), format!("{live}\n")),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+/// #2050: `live` lists the session of a claude off the agent list that its hooks mark, as
+/// `running` names its pane.
+#[test]
+fn live_names_a_claude_off_the_agent_list_that_its_hooks_mark() {
+    let Some(r) = Rig::start("offlive") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|codex|"]);
+    let p = r.pane("claude", ID);
+    r.tmux(&["set-option", "-p", "-t", &p, "@panestate", "idle"]);
+    let out = r.resume(&r.own(), &["live"]);
+    assert_eq!(
+        (out.status.code(), text(&out.stdout)),
+        (Some(0), format!("{ID}\n")),
+        "{}",
+        text(&out.stderr)
+    );
 }
 
 /// With the panes or the agent list unread there is no answer, and a claude would read as no
