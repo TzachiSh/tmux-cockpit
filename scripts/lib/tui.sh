@@ -93,9 +93,9 @@ pinned_fields() {
 # dealt with the verb writes nothing. From a binary that meets TUI_MIN, exit 1 is the verb's own
 # failure (Exit::Failed), shown with its reason, the first line of its stderr (#1986), and exit 3,
 # another ABI or verb, gets TUI_ABI_MSG. Any other exit gets stale_fix's line (#1949, #2099), and so
-# do exit 1 and 3 from a binary tui_check fails: TUI_STALE_MSG for one below TUI_MIN (0.6.0 to
-# 0.8.3 on ABI 5), which tui-fetch replaces, the line that none runs for one that is missing or
-# whose --version fails, and TUI_BUILD_MSG for one that meets TUI_MIN. No tmux call otherwise.
+# do exit 1 and 3 from a binary tui_check fails: tui_refusal's line for one below TUI_MIN (0.6.0
+# to 0.8.3 on ABI 5), which tui-fetch replaces, and for one that is missing or whose --version
+# fails, and TUI_BUILD_MSG for one that meets TUI_MIN. No tmux call otherwise.
 hook_run() {
     local rc err msg
     err=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
@@ -116,31 +116,27 @@ hook_run() {
 
 # The fix for a cockpit-tui that is missing or older than TUI_MIN (#1739). The load hint and the
 # board's and the panel's notes for a missing one name it in the plugin's folder. tmux-open-path's
-# and tmux-branch's notes for a missing one, tm's refusal, install.sh --check's fail rows and its
-# skip rows for an old one, and cockpit-msg print it. Unpinned, tui-fetch keeps a binary that
+# and tmux-branch's notes for a missing one, tui_refusal's line and install.sh --check's
+# cockpit-tui row print it. Unpinned, tui-fetch keeps a binary that
 # meets TUI_MIN, so one on another hook ABI gets TUI_ABI_MSG's fix instead (#1951), and a board
 # that sends a verb the plugin does not know gets make tui (cockpit-board).
 TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
 
-# A cockpit-tui older than the plugin exits 2 and says "unknown screen <name>"
-# on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
-# is old but the flag is new (tui/src/pick.rs), or "accounts: usage: ..." when accounts is old but
-# the verb a caller gives it is new (tui/src/fleet.rs, #2087). Exit 2 alone is not enough: pick
-# also exits 2 when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here.
-TUI_STALE_MSG="cockpit-tui is older than the plugin: $TUI_FIX"
 # The fix for a board that meets TUI_MIN and still answers as one older than the plugin (#1987).
 # Unpinned, tui-fetch keeps a board that meets TUI_MIN, so the fix is a build from this tree.
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
-# tui_refusal CODE: the line for a board tui_check refused with CODE, in REPLY: TUI_STALE_MSG for
-# one below TUI_MIN (2), which tui-fetch replaces, and for one that is missing or will not run (1),
-# that no cockpit-tui runs at its path, with TUI_FIX (#2099). tm, cockpit-msg and stale_fix ask it.
-# cockpit.tmux's load hint and install.sh's doctor rows, its cockpit-tui row and tui_gate's skip
-# rows, still word the code themselves (#2102).
+# tui_refusal CODE [VERSION]: the one rule from tui_check's code to words (#2099, #2102). TUI_WHY
+# says what is wrong, and REPLY is the line, TUI_WHY then TUI_FIX. One below TUI_MIN (2), which
+# tui-fetch replaces, is older than the plugin, with VERSION and TUI_MIN when the caller gives the
+# version. One that is missing or will not run (1) is that no cockpit-tui runs at its path. tm,
+# cockpit-msg and stale_fix print REPLY. cockpit.tmux's load hint and install.sh's doctor rows lay
+# out TUI_WHY in their own shape, with the plugin's folder or the doctor's columns.
 tui_refusal() {
     case ${1:-} in
-        2) REPLY=$TUI_STALE_MSG ;;
-        *) REPLY="no cockpit-tui runs at $COCKPIT_TUI_BIN: $TUI_FIX" ;;
+        2) TUI_WHY="cockpit-tui${2:+ $2} is older than the plugin${2:+, which needs $TUI_MIN}" ;;
+        *) TUI_WHY="no cockpit-tui runs at $COCKPIT_TUI_BIN" ;;
     esac
+    REPLY="$TUI_WHY: $TUI_FIX"
 }
 # stale_fix: the fix for a board that answered as one older than the plugin, or that tui_check
 # refused, in REPLY: TUI_BUILD_MSG for one that meets TUI_MIN, and tui_refusal's line for any
@@ -152,6 +148,11 @@ stale_fix() {
     c=$?
     if [ "$c" = 0 ]; then REPLY=$TUI_BUILD_MSG; else tui_refusal "$c"; fi
 }
+# A cockpit-tui older than the plugin exits 2 and says "unknown screen <name>"
+# on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
+# is old but the flag is new (tui/src/pick.rs), or "accounts: usage: ..." when accounts is old but
+# the verb a caller gives it is new (tui/src/fleet.rs, #2087). Exit 2 alone is not enough: pick
+# also exits 2 when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
 # counts only because its callers, agent-state's account arms and tm's accounts picker, give words
 # a current board takes. A board below TUI_MIN runs no verb to answer: tui_check refuses it first

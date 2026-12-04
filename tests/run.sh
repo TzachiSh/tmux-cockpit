@@ -1912,7 +1912,7 @@ echo "== scripts/cockpit-msg, the send tool's launcher, runs the board's msg at 
 # other run writes each argument it got, in brackets, to $CM/argv, the XDG_STATE_HOME it got to
 # $CM/xdg, one line on stdout and one on stderr, and exits CM_RC. The launcher runs msg only on a
 # board that runs and meets TUI_MIN (tui_check in lib/tui.sh), and refuses any other with one line
-# on stderr and exit 1: lib/tui.sh's TUI_STALE_MSG, or its remedy for a board that does not run.
+# on stderr and exit 1: lib/tui.sh's tui_refusal line, older than the plugin or none runs there.
 CM=$(mktmpd)
 cat > "$CM/tui" <<'STUB'
 #!/bin/sh
@@ -6086,7 +6086,7 @@ tmr -r --dry-run latest >/dev/null
 is "tm -r --dry-run is the binary's plan" "TUI layout plan latest action=" "$(cat "$TMR/log")"
 # A board older than TUI_MIN runs no verb, whatever verbs it has (#1899): tm checks it once,
 # and refuses with lib/tui.sh's stale line.
-tm_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+tm_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
 for tm_args in '-r latest' '-r --dry-run latest' --save --saves --accounts; do
     read -ra tm_a <<<"$tm_args"
     out=$(CT_VER=0.8.1 tmr "${tm_a[@]}"); rc=$?
@@ -7315,17 +7315,32 @@ fi
 # Required since #199: missing or below TUI_MIN fails the doctor, not warns. The fix column
 # is lib/tui.sh's one line (#1739).
 dc_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
+dc_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP"); dcrc=$?
 is "a missing cockpit-tui is a fail row"    "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-is "and its fix column is lib/tui.sh's line" "1" \
-   "$(printf '%s\n' "$dcout" | grep -E '\] cockpit-tui +not found ' | grep -cF -- " $dc_fix")"
+is "and it says none runs at its path, with lib/tui.sh's fix (#2102)" "1" \
+   "$(printf '%s\n' "$dcout" | grep -E '\] cockpit-tui +' |
+      grep -cF -- "no cockpit-tui runs at $DC/no-such-tui $dc_fix")"
 is "and it exits 2"                         "2" "$dcrc"
 dshim cockpit-tui "cockpit-tui 0.0.1" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
 is "one below TUI_MIN is a fail row too"    "1" "$(dcrow "$dcout" "fail cockpit-tui")"
-is "and its fix column names TUI_MIN, then lib/tui.sh's line" "1" \
-   "$(printf '%s\n' "$dcout" | grep -E '\] cockpit-tui +.* needs [0-9][0-9.]*\+; ' |
-      grep -cF -- "+; $dc_fix")"
+is "and it names its version and TUI_MIN, then lib/tui.sh's fix (#2102)" "1" \
+   "$(printf '%s\n' "$dcout" | grep -E '\] cockpit-tui +' | grep -cF -- \
+      "cockpit-tui 0.0.1 is older than the plugin, which needs $dc_min $dc_fix")"
+# A board that is there but will not run, as a build for another machine: its --version prints
+# nothing. The row says none runs at its path, not that it is missing, and the rows that ask the
+# board a verb skip with those words and no fix, which the row above them gives (#2102).
+printf '#!/bin/sh\nexit 126\n' > "$DC/norun"; chmod +x "$DC/norun"
+dcout=$(COCKPIT_TUI_BIN="$DC/norun" dc "$DCP")
+is "a cockpit-tui that will not run is a fail row that says none runs at its path (#2102)" "1|1" \
+   "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -E '\] cockpit-tui +' |
+      grep -cF -- "no cockpit-tui runs at $DC/norun $dc_fix")"
+is "and layout-save and reconcile skip with those words and no fix (#2102)" "1|1|0" \
+   "$(printf '%s\n' "$dcout" | grep -E '\] layout-save +' |
+      grep -cF -- "no cockpit-tui runs at $DC/norun")|$(printf '%s\n' "$dcout" |
+      grep -E '\] reconcile +' | grep -cF -- "no cockpit-tui runs at $DC/norun")|$(
+      printf '%s\n' "$dcout" | grep -E '\] (layout-save|reconcile) +' | grep -cF -- "$dc_fix")"
 # 0.4.0 has none of the basket, files, label, pane, view and workdir screens (#457).
 dshim cockpit-tui "cockpit-tui 0.4.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
@@ -7390,21 +7405,23 @@ unset -f dc_abi
 # `layout last` would answer.
 dcout=$(COCKPIT_TUI_BIN="$DC/no-such-tui" dc "$DCP")
 is "a missing cockpit-tui: layout-save skips, and says so" "1|1" \
-   "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -cE '\] layout-save +no cockpit-tui *$')"
-dcrec=$(printf '%s\n' "$dcout" | grep -cE '\] reconcile +no cockpit-tui *$')
+   "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -E '\] layout-save +' |
+      grep -cF -- "no cockpit-tui runs at $DC/no-such-tui")"
+dcrec=$(printf '%s\n' "$dcout" | grep -E '\] reconcile +' |
+    grep -cF -- "no cockpit-tui runs at $DC/no-such-tui")
 printf '%s\n' '#!/bin/sh' '[ "$1" = --version ] && { echo "cockpit-tui 0.8.1"; exit 0; }' \
     "[ \"\$*\" = 'layout last' ] && { echo '5m ago (manual): saved x.json'; exit 0; }" \
     "printf 'usage: cockpit-tui layout last\\n' >&2; exit 2" > "$DC/oldtui"
 chmod +x "$DC/oldtui"
-dc_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 dcout=$(COCKPIT_TUI_BIN="$DC/oldtui" dc "$DCP")
-is "a cockpit-tui below TUI_MIN, with layout last: layout-save skips, and runs no verb" "1|1" \
-   "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
-      grep -E '\] layout-save +' | grep -cF -- "cockpit-tui older than $dc_min $dc_fix")"
+# The row says why in tui_refusal's words, with no fix: the cockpit-tui row gives it (#2102).
+is "a cockpit-tui below TUI_MIN, with layout last: layout-save skips with no fix, runs no verb" \
+   "1|1" "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" |
+      grep -cE '\] layout-save +cockpit-tui is older than the plugin *$')"
 # The reconcile row takes the same gate, tui_gate (#1946): it skips with the same words.
 is "and reconcile skips the same way for both, and runs no verb (#1946)" "1|1" \
    "$dcrec|$(printf '%s\n' "$dcout" |
-      grep -E '\] reconcile +' | grep -cF -- "cockpit-tui older than $dc_min $dc_fix")"
+      grep -cE '\] reconcile +cockpit-tui is older than the plugin *$')"
 unset dc_min dcrec dc_fix
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
@@ -8678,10 +8695,11 @@ for oh_f in 'a#Sb' 'a#{pane_id}b' 'a#[fg=red]b' 'a##x' 'a#(touch pwned)b'; do
         oh_p=$(cd -P "$OH/p/$oh_f" && pwd)
         if [ "$oh_arm" = missing ]; then
             oh_server "$oh_s" "$OH/none/cockpit-tui"
-            oh_want="tmux-cockpit: cockpit-tui is missing: in $oh_p, $oh_fix"
+            oh_want="tmux-cockpit: no cockpit-tui runs at $OH/none/cockpit-tui: in $oh_p, $oh_fix"
         else
             oh_server "$oh_s" "$OH/old/cockpit-tui"
-            oh_want="tmux-cockpit: cockpit-tui 0.0.1 is older than $oh_min: in $oh_p, $oh_fix"
+            oh_want="tmux-cockpit: cockpit-tui 0.0.1 is older than the plugin, which needs $oh_min"
+            oh_want="$oh_want: in $oh_p, $oh_fix"
         fi
         "$TMUX_REAL" -L "$oh_s" set -g display-time 0
         oh_attach "$oh_s" "cockpit-ohc-$$-$oh_n"; oh_load "$oh_s" "$oh_n"
@@ -8807,7 +8825,8 @@ fh_hook() {                   # <n> -> 1 while the one-shot is armed, 0 once it 
 }
 # The fix is lib/tui.sh's one line, in the folder it names (#1739).
 fh_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
-fh_p=$(fh_box plain); fh_want="tmux-cockpit: cockpit-tui is missing: in $fh_p, $fh_fix"
+fh_p=$(fh_box plain)
+fh_want="tmux-cockpit: no cockpit-tui runs at $FH/none/cockpit-tui: in $fh_p, $fh_fix"
 fh_conf 1 "$fh_p"
 # 1: the first client of a new-session start.
 fh_outer "cockpit-fho-$$-1" "$(fh_in 1) -f $(tq "$FH/conf1") new-session -s t -c $(tq "$FH/wd")"
@@ -8851,11 +8870,11 @@ is "a new-session -d start, then an attach: the client is shown the hint once" "
    "$(fh_cap "cockpit-fho-$$-2" "$fh_want")|$(fh_log 2 "$fh_want")|$(fh_hook 2)"
 # 3: a plugin folder holding # shapes. The hint is drawn as written, and nothing in it runs.
 fh_p=$(fh_box 'h#Sh#{pane_id}h#[fg=red]h##h#(touch pwned)h')
-fh_w3="tmux-cockpit: cockpit-tui is missing: in $fh_p, $fh_fix"
+fh_w3="tmux-cockpit: no cockpit-tui runs at $FH/none/cockpit-tui: in $fh_p, $fh_fix"
 fh_conf 3 "$fh_p"
 fh_outer "cockpit-fho-$$-3" "$(fh_in 3) -f $(tq "$FH/conf3") new-session -s t -c $(tq "$FH/wd")"
 until_out '?*' "$TMUX_REAL" -L "cockpit-fh-$$-3" list-clients -F '#{client_name}'
-until_cap "cockpit-fho-$$-3" o '*cockpit-tui is missing*'
+until_cap "cockpit-fho-$$-3" o '*no cockpit-tui runs at*'
 is "a folder holding # shapes: the first client is shown the hint as written, nothing ran" \
    "1|" "$(fh_cap "cockpit-fho-$$-3" "$fh_w3")|$(find "$FH" -name pwned)"
 # 4: a hook armed by a -d start, then the cause fixed and the config loaded again with no
@@ -9139,11 +9158,19 @@ esac
 rm "$LHD/pin"
 lh_load "$LHD/empty" "$LHD/none/cockpit-tui"
 case $(lh_hint) in
-    "tmux-cockpit: cockpit-tui is missing: "*)
+    "tmux-cockpit: no cockpit-tui runs at $LHD/none/cockpit-tui: "*)
         ok "a missing cockpit-tui keeps the hint before the hooks hint (#1740)" ;;
     *) bad "a missing cockpit-tui keeps the hint before the hooks hint (#1740)" "the missing line" \
            "$(lh_hint)" ;;
 esac
+# A board that is there but will not run, as a build for another machine: its --version prints
+# nothing, and the hint says none runs at its path, not that it is missing (#2102).
+printf '#!/bin/sh\nexit 126\n' > "$LHD/norun"; chmod +x "$LHD/norun"
+lh_load "$LHD/empty" "$LHD/norun"
+lh_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
+is "a cockpit-tui that will not run: the load hint says none runs at its path (#2102)" \
+   "tmux-cockpit: no cockpit-tui runs at $LHD/norun: in $(cd -P "$DIR" && pwd), $lh_fix" \
+   "$(lh_hint)"
 # A checkout whose scripts/lib/claudedir.sh is empty: the plugin still loads, and says so.
 mkdir -p "$LHD/p/scripts/lib"
 cp "$DIR/cockpit.tmux" "$LHD/p/"
@@ -9158,7 +9185,7 @@ loaded_on "$LH" "an empty scripts/lib/claudedir.sh is named, and the load goes o
        "$(lh_hint)"
 "$TMUX_REAL" -L "$LH" kill-server >/dev/null 2>&1
 unset -f lh_home lh_set lh_load lh_hint lh_hook
-unset LH LHD LHP lh_f lh_run lh_chk lh_jq
+unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix
 fi
 
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
@@ -20393,13 +20420,15 @@ pw_unk() {                    # <verb> -> the wrapper's note for a verb it does 
     printf 'display-message -t %%3 -l cockpit: the board sent "%s", %s; run make tui in %s;' \
         "$1" 'which this plugin does not know' "$(cd -P "$BD/p" && pwd)"
 }
-case "$(grep 'display-message -l tmux-cockpit: cockpit-tui' "$BD/argv" 2>/dev/null)" in
-    *"cockpit-tui is missing: in "*", $pw_fix") \
-            ok "a load with no binary says it is missing and names the fix in its folder" ;;
-    *) bad "a load with no binary says it is missing and names the fix in its folder" \
-            "cockpit-tui is missing: in ..., $pw_fix" \
+pw_p=$(cd -P "$BD/p" && pwd)
+case "$(grep 'display-message -l tmux-cockpit: no cockpit-tui' "$BD/argv" 2>/dev/null)" in
+    *"no cockpit-tui runs at $pw_p/bin/cockpit-tui: in $pw_p, $pw_fix") \
+            ok "a load with no binary says none runs at its path, with the fix in its folder" ;;
+    *) bad "a load with no binary says none runs at its path, with the fix in its folder" \
+            "no cockpit-tui runs at $pw_p/bin/cockpit-tui: in $pw_p, $pw_fix" \
          "$(grep display-message "$BD/argv" 2>/dev/null)" ;;
 esac
+unset pw_p
 "$TMUX_REAL" -L "$B" kill-server >/dev/null 2>&1
 
 # The version check: below TUI_MIN names tui-fetch; a current one says nothing. A current one
@@ -23141,7 +23170,7 @@ atk() {                       # <version> <exit> <stderr> [board]: both arms; ou
         "$(atc | cut -d'|' -f1 | paste -sd' ')"
 }
 atkmin=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
-atkold=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+atkold=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
 atkmk=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 atkd="display-message -d 0 -l tmux-cockpit: agent-state" atkf=", so auto mode moved nothing"
 atkv="accounts auto $atp accounts auto-all main"
@@ -27962,7 +27991,7 @@ printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "${0%/*}/calls"' \
 chmod +x "$TAS/tmux" "$TAS/oldmenu"
 tasout=$(env -u TMUX -u TM_POPUP PATH="$TAS:$PATH" COCKPIT_TUI_BIN="$TAS/oldmenu" TM_PANE=%7 \
     "$DIR/scripts/tm" --accounts </dev/null 2>&1); tasrc=$?
-tas_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+tas_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
 is "tm --accounts refuses the accounts menu's board, below TUI_MIN, before any verb (#1899)" \
    "rc=1 ✕ $tas_stale|" "rc=$tasrc ${tasout##*$'\n'}|$(grep -vx -e --version "$TAS/calls")"
 unset tas_stale
@@ -28433,7 +28462,7 @@ br_want "an unknown answer names the stale binary" 'rm -rf /' "older than the pl
 # The board's version picks the fix (#1987): tui-fetch replaces one below TUI_MIN, and keeps one
 # that meets it, whose line names make tui alone.
 br_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
-br_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+br_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
 br_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 br_want "an unknown answer from a board below TUI_MIN names tui-fetch" 'rm -rf /' \
     $'\n'"cockpit: $br_stale"$'\n'
@@ -28899,7 +28928,7 @@ sd_has "tmux-branch names make tui alone for a board that meets TUI_MIN" \
 # tmux-branch checks no version before its verb, so a board below TUI_MIN reaches the same line.
 # tui-fetch replaces that board, and the stale line names it (#1987).
 sd_stub 2 'cockpit-tui: unknown screen branch' 0.0.1
-sd_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+sd_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
 sd_has "tmux-branch names tui-fetch for a board below TUI_MIN" \
     $'\n'"cockpit: $sd_stale"$'\n' "$(sd_br)"
 unset sd_build sd_stale sd_pin
@@ -30585,7 +30614,7 @@ esac
 # The board's version picks the fix (#1987): tui-fetch replaces one below TUI_MIN, and keeps one
 # that meets it, whose line names make tui alone.
 ok_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
-ok_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+ok_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
 ok_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 ok_old 0.0.1
 is "a cockpit-tui below TUI_MIN without --copy names tui-fetch" "MSG cockpit: $ok_stale" \
@@ -31084,7 +31113,7 @@ esac
 # The board's version picks the fix (#1987): one below TUI_MIN gets tui-fetch, which replaces it,
 # and one that meets TUI_MIN gets make tui alone.
 mv_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
-mv_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+mv_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
 mv_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 mv_got=$(VIEW_ERR='cockpit-tui: unknown screen view' \
     mvrun '' --view %1 "$MV/w/a.md" '' | grep -F 'older than the plugin')
@@ -32182,7 +32211,7 @@ env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0
 is "a stale cockpit-tui is told apart" "1" "$(grep -c 'older than the plugin' "$FB/calls")"
 # The board's version picks the fix (#1987): this one, below TUI_MIN, gets tui-fetch, which
 # replaces it, and one that meets TUI_MIN gets make tui alone.
-fb_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+fb_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
 is "a stale cockpit-tui below TUI_MIN names tui-fetch" "1" \
     "$(grep -cF "[cockpit: $fb_stale]" "$FB/calls")"
 fb_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
@@ -32531,7 +32560,8 @@ is "a board at TUI_MIN that exits 3: the error names the verb, its exit and the 
 hr "$HRD/fake/threeold" "$HRD/pay" >/dev/null
 is "one below TUI_MIN that exits 3 keeps the stale fix, which names tui-fetch" \
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 3; $(
-        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
+        . "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")" \
+    "$(cat "$HRD/tmux.log")"
 # Exit 1 is the verb's own failure (tui/src/hook.rs, Exit::Failed), not a stale board. From one
 # that meets TUI_MIN the error names the first line of its stderr, control characters made
 # spaces, and its stdout stays dropped. One below TUI_MIN that exits 1 keeps the stale fix (#1986).
@@ -32550,7 +32580,8 @@ is "a board at TUI_MIN whose verb fails, exit 1: status 1, no stdout, its stderr
 hr "$HRD/fake/onelow" "$HRD/pay" >/dev/null
 is "one below TUI_MIN whose verb exits 1 keeps the stale fix, which tui-fetch makes" \
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1; $(
-        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
+        . "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")" \
+    "$(cat "$HRD/tmux.log")"
 # #2099: any other exit gets stale_fix's line, by tui_check's code. One at TUI_MIN that exits 2
 # gets make tui alone, as tui-fetch keeps it (#1987), and one that has gone missing is named
 # missing, not older.
@@ -32573,7 +32604,8 @@ unset hr_min hr_why hr_gone
 hr "$HRD/fake/old" "$HRD/pay" >/dev/null
 is "the 0.5.0 board's exit 2 gets the stale fix" \
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 2; $(
-        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")" "$(cat "$HRD/tmux.log")"
+        . "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")" \
+    "$(cat "$HRD/tmux.log")"
 : > "$HRD/none.in"; head -c 10485760 /dev/zero | tr '\0' x > "$HRD/big.in"
 printf '\377\376{"session_id":"s2","agent_id":"a1"}\n' > "$HRD/bytes.in"
 is "the binary fed no payload, 10 MB with no newline, or bytes that are not UTF-8: exit 0, no more" \
@@ -33335,7 +33367,8 @@ chmod +x "$TSD/stub/old"
 TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/old")
 is "--check: the board without subs reconcile, 0.8.3, is a skip reconcile row that runs no verb" \
     "skip 1 0" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
-        grep -cF "cockpit-tui older than $TSMIN") $(printf '%s\n' "$TSOUT" | grep -c 'usage-of-subs')"
+        grep -cF "cockpit-tui is older than the plugin") $(printf '%s\n' "$TSOUT" |
+        grep -c 'usage-of-subs')"
 TSOUT=$(tsdoc COCKPIT_TUI_BIN="$TSD/stub/odd")
 is "--check: a line whose level the doctor does not know is a fail reconcile row that quotes it" \
     "fail 1" "$(printf '%s\n' "$TSOUT" | tsmark) $(printf '%s\n' "$TSOUT" | tsline |
