@@ -105,10 +105,9 @@ restores the layout itself (#1691).
 
 With no tmux server, `tm` starts one with a placeholder session, `_restore<pid>`, and removes it
 once the restore is done, or when `tm` ends first. That start sets the server's environment,
-which every pane the restore makes takes, so `CLAUDECODE` is left out of it: a shell inside an
-agent's pane carries it, and the Claude Code a pane resumes would take itself for a nested one.
-`tm` starts that session from `/`, as it does a new session (below), so the placeholder's own
-shell starts in `/`.
+which every pane the restore makes takes, so it leaves out one Claude session's variables, as a
+new session's does (below). `tm` starts that session from `/`, as it does a new session, so
+the placeholder's own shell starts in `/`.
 
 **With no session running**, plain `tm` at a terminal offers the save `cockpit-tui layout
 pinned` names, by name. Every save counts then, on no server and on a server with no session
@@ -182,6 +181,15 @@ in that folder, whatever `-c` says. `/` is always there, so a server that `tm`
 starts does not have this bug (#1796). A server started another way can still have
 it, and a plain shell then still starts in the wrong folder ("What the folder check
 can't see" in [The plan of a restore](tui.md#the-plan-of-a-restore) in tui.md).
+A tmux server copies the environment that starts it into its global environment, which every
+pane of every later session takes (tmux(1), "GLOBAL AND SESSION ENVIRONMENT"). So the call that
+can start one, a new session or the restore's placeholder, leaves out the variables Claude Code
+sets for one session's subprocesses ([env-vars](https://code.claude.com/docs/en/env-vars)):
+`CLAUDECODE`, `CLAUDE_CODE_CHILD_SESSION`, `CLAUDE_CODE_MESSAGING_SOCKET`,
+`CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID` and `CLAUDE_EFFORT`
+(#1791). A `tm` run from a Claude Code shell, or from an IDE terminal that sets `CLAUDECODE`,
+would otherwise hand that one session's values, its messaging token among them, to every pane
+of the server. Your own variables, such as `CLAUDE_CONFIG_DIR`, still reach it.
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
 screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"

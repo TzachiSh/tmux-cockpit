@@ -30,6 +30,19 @@ popup_pause() { [ -z "${TM_POPUP:-}" ] || { printf '\n[any key]' >&2; read -rsn1
 die() { printf '%s\n' "$*" >&2; popup_pause; exit 1; }
 command -v tmux >/dev/null || die "cockpit: tmux is not installed · install tmux, then rerun"
 
+# tmux for a call that can start the server, with none of one Claude session's variables (#1791).
+# Claude Code sets them in what that session starts (https://code.claude.com/docs/en/env-vars):
+# CLAUDECODE and CLAUDE_CODE_CHILD_SESSION, its inbox socket and token, its session id, its pid and
+# its effort level. A server copies the environment that starts it into its global environment,
+# which every pane of every later session takes (tmux(1), "GLOBAL AND SESSION ENVIRONMENT"). These
+# values are that one session's, not the server's. The rest stays: CLAUDE_CONFIG_DIR is the user's.
+# The unset runs in a subshell, so it ends with the call, and needs no env on PATH.
+fresh_tmux() (
+  unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_MESSAGING_SOCKET \
+    CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_EFFORT
+  tmux "$@"
+)
+
 # fesc, the format escaper: lib/ sits beside the real script, not the install
 # symlink. Parameter expansion, not dirname: tm runs on a PATH that may hold
 # nothing but tmux.
@@ -140,8 +153,7 @@ decided() { tmux set-option -g @cockpit_restore_decided 1; }
 # Restores save NAME with the binary, prints its report, then attaches to the session it names
 # (#1691 task 4). With no server, a placeholder session starts one, and goes once the restore
 # is done, or when tm ends first. That start makes the server's environment, which every pane
-# the restore makes takes, so CLAUDECODE, which leaks in from an agent's shell, stays out of it:
-# the Claude Code a pane resumes would take itself for a nested one.
+# the restore makes takes, so it goes through fresh_tmux.
 PH=''
 restore() {  # restore NAME
   local name=$1 rc verb arg line
@@ -152,7 +164,7 @@ restore() {  # restore NAME
   trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
   if [ -z "$(list)" ]; then
     # From /, as go's new session, for the reason given there (#1796).
-    (cd / && env -u CLAUDECODE tmux new-session -d -s "_restore$$" 2>/dev/null) ||
+    (cd / && fresh_tmux new-session -d -s "_restore$$" 2>/dev/null) ||
       die "cockpit: could not start a tmux server to restore into"
     PH="_restore$$"
   fi
@@ -397,7 +409,8 @@ go() {  # go NAME [DIR] -- that session, made first at DIR (else the pane's work
       die "cockpit: could not create session '$name': $(plain_name "$dir") $fault"
     # From /, which is always there: this call can start the tmux server, and tmux 3.8 starts every
     # later pane in the server's own folder when that folder was deleted, whatever -c says (#1796).
-    id=$(cd / && tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" \
+    # And through fresh_tmux, for the server's environment (#1791).
+    id=$(cd / && fresh_tmux new-session -d -P -F '#{session_id}' -s "$(fesc "$name")" \
       -c "$(fesc "$dir")") && [ -n "$id" ] || die "cockpit: could not create session '$name'"
     [ -z "$DECIDED" ] || decided
   fi
