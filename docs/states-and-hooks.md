@@ -117,6 +117,12 @@ and its fault for `lib/tui.sh` each time a reading moves. The fault loads `lib/f
 so a fault without it stays unsaid. `review-gate --concede` is the agent's own call: it keeps its
 stderr line and exits 1.
 
+A hook that runs outside tmux, with no `TMUX`, shows a fault nowhere (#2069). A fault matters
+only to a pane cockpit tracks, and such a hook has none and no client, while a bare `tmux` would
+show it on the default server's client. Claude Code shows no stderr of a hook that exits 0, so
+the fault stays unsaid. Under Claude Code's env scrub `TMUX` stays, since the scrub's state read
+asks the server through it (#1622), so a hook in tmux still shows its fault.
+
 A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn — nothing hands it
 over earlier, `prefix r` included.

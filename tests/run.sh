@@ -2822,6 +2822,79 @@ fi
 unset -f lgr lgb lgn; unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY lg_c lg_f lgrc
 fi
 
+echo "== a hook outside tmux shows its fault on no client of the default server (#2069) =="
+# A private "default" server, its socket under a TMUX_TMPDIR of our own and never the real
+# /tmp/tmux-<uid>, with a client attached from an outer private server. Each hook runs with no TMUX
+# and that TMUX_TMPDIR, so a bare tmux reaches that server. A tmux on PATH logs each
+# display-message that is no -p read and execs the real one, not the shim, which sends a call with
+# no TMUX to the suite's socket. show-messages logs each display-message twice, as the command
+# and as the message on a client; lvm counts the message lines of the attached client alone.
+# Copies of scripts/ lack one lib each, made with cp -R under mktmpd. A stub board fails with 2.
+# The default server's socket is in SOCKP for the backstop (#814), and a TMPDIR too long for a
+# socket under the block's folder skips the block, as sock_long says (#766).
+LVD=$(mktmpd)
+if need_tmux "a hook outside tmux"; then :
+elif sock_long "$LVD/tt"; then skip_ "a hook outside tmux (TMPDIR too long for the socket path)"
+else
+LV="cockpit-lv-$$"; SOCKS="$SOCKS $LV"; LVLOG="$LVD/calls"
+mkdir -m 700 "$LVD/tt" "$LVD/tt/tmux-$(id -u)"; LVS="$LVD/tt/tmux-$(id -u)/default"
+SOCKP="$SOCKP$LVS"$'\n'
+"$TMUX_REAL" -S "$LVS" -f /dev/null new-session -d -s t -c "$LVD" -x 80 -y 24 \
+    'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$LV" -f /dev/null new-session -d -s o -c "$LVD" -x 80 -y 24 \
+    "exec env -u TMUX TERM=xterm-256color $(tq "$TMUX_REAL") -S $(tq "$LVS") attach -t t" \
+    >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -S "$LVS" list-clients -F '#{client_name}'
+LVC=$("$TMUX_REAL" -S "$LVS" list-clients -F '#{client_name}')
+for lv_f in xdg tui; do
+    mkdir "$LVD/no$lv_f"; cp -R "$DIR/scripts" "$LVD/no$lv_f/"
+    rm "$LVD/no$lv_f/scripts/lib/$lv_f.sh"
+done
+printf '#!/bin/sh\nexit 2\n' > "$LVD/board"; chmod +x "$LVD/board"
+mkdir "$LVD/bin"
+cat > "$LVD/bin/tmux" <<LVEOF
+#!/bin/sh
+[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$LVLOG")
+exec $(tq "$TMUX_REAL") "\$@"
+LVEOF
+chmod +x "$LVD/bin/tmux"
+lvr() {                       # <script> <payload> [args...]: one call outside tmux
+    local s=$1 p=$2; shift 2
+    : > "$LVLOG"
+    printf '%s\n' "$p" | env -u TMUX -u TMUX_PANE PATH="$LVD/bin:$PATH" \
+        TMUX_TMPDIR="$LVD/tt" COCKPIT_TUI_BIN="$LVD/board" XDG_STATE_HOME="$LVD/state" \
+        "$s" "$@" >/dev/null 2>&1
+}
+lvm() { "$TMUX_REAL" -S "$LVS" show-messages 2>/dev/null | grep -cF "$LVC message: tmux-cockpit:"; }
+LVSTOP='{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":false}'
+LVSUB='{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}'
+lvr "$LVD/noxdg/scripts/review-gate" "$LVSTOP"
+is "#2069: a Stop without lib/xdg.sh outside tmux shows nothing on the default server's client" \
+    "|0" "$(cat "$LVLOG")|$(lvm)"
+lvr "$LVD/notui/scripts/agent-state" "$LVSUB" sub-start
+is "#2069: sub-start without lib/tui.sh outside tmux shows nothing on the default server's client" \
+    "|0" "$(cat "$LVLOG")|$(lvm)"
+lvr "$DIR/scripts/agent-state" "$LVSUB" sub-start
+is "#2069: sub-start whose board fails outside tmux shows nothing on the default server's client" \
+    "|0" "$(cat "$LVLOG")|$(lvm)"
+# Under tmux, with TMUX naming that server, the same Stop shows its fault there: the two
+# observers above see a message when one is sent.
+lv_n=$(lvm); : > "$LVLOG"
+printf '%s\n' "$LVSTOP" | env -u TMUX_PANE PATH="$LVD/bin:$PATH" TMUX="$LVS,0,0" \
+    TMUX_TMPDIR="$LVD/tt" XDG_STATE_HOME="$LVD/state" "$LVD/noxdg/scripts/review-gate" \
+    >/dev/null 2>&1
+is "#2069: the same Stop under tmux still shows its fault there" "1|$((lv_n + 1))" \
+    "$(grep -c 'tmux-cockpit: review-gate could not load scripts/lib/xdg.sh' "$LVLOG")|$(lvm)"
+"$TMUX_REAL" -L "$LV" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -S "$LVS" kill-server >/dev/null 2>&1
+for _ in $(seq 1 50); do
+    "$TMUX_REAL" -S "$LVS" list-sessions >/dev/null 2>&1 || break; sleep 0.1
+done
+rm -f "$LVS"
+unset -f lvr lvm; unset LV LVC LVLOG LVS LVSTOP LVSUB lv_f lv_n
+fi
+unset LVD
+
 echo "== agent-state: recorded hook payloads walk the state by event table (#1566) =="
 # One payload per file in tests/fixtures/hook-payloads, recorded from Claude Code 2.1.332 on a
 # private server (#1562), with the home and project paths replaced. Each is fed here as Claude
@@ -22908,14 +22981,16 @@ is "account-auto runs accounts auto with tui_log's log and limit alone, and exit
     "|0|0|0 accounts auto $atp limit|$atl accounts auto $atp|$atl" "$atvo $(atc | paste -sd' ')"
 # With neither COCKPIT_LOG nor a state folder, account-auto says so on the hook's client, as
 # lib/xdg.sh asks each caller of tui_log, and runs nothing. A tmux first on PATH keeps each
-# display-message.
+# display-message. TMUX is set, as tmux sets it for each run-shell job (job.c's job_run builds the
+# job's env with environ_for_session, which sets TMUX): with none, hook_fault shows nothing (#2069).
 mkdir -p "$atd/bin"
 printf '%s\n' '#!/bin/sh' '[ "$1" = display-message ] && printf "%s\n" "$*" >> "$ATRD/shown"' \
     'exit 0' > "$atd/bin/tmux"
 chmod +x "$atd/bin/tmux"
 : > "$atd/calls"
 env -u COCKPIT_LOG -u XDG_STATE_HOME HOME=rel PATH="$atd/bin:$PATH" COCKPIT_TUI_BIN="$atd/tui" \
-    ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$atp" >/dev/null 2>&1
+    TMUX="$SOCKDIR/$ATR,0,0" ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$atp" \
+    >/dev/null 2>&1
 atns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
 atnw="tmux-cockpit: agent-state account-auto: $atns, so auto mode moved nothing"
 is "with no state folder, account-auto says so on the client and runs nothing (#1604)" \
@@ -32189,7 +32264,8 @@ echo "== hook_run: each fault of #1619's table returns 1, prints nothing and sho
 # An exit but 0 or 4 is shown once, by one display-message, and exit 1 from a binary that meets
 # TUI_MIN with its stderr's first line.
 # Each case is hook_run sub-start in a child bash, a start row's payload on its stdin, under a
-# tmux that logs each call.
+# tmux that logs each call, with TMUX set as a hook under tmux has it: with none, hook_fault shows
+# nothing (#2069).
 HRD=$(mktmpd); mkdir -p "$HRD/bin" "$HRD/fake" "$HRD/empty" "$HRD/real" "$HRD/tt"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$HRLOG"\n' > "$HRD/bin/tmux"
 ln -s "$TMUX_REAL" "$HRD/real/tmux"
@@ -32203,7 +32279,8 @@ printf '{"session_id":"s1","agent_id":"a1"}\n' > "$HRD/pay"
 hr() {                        # <cockpit-tui> <stdin> [verb]: its exit, stdout bytes, tmux calls
     : > "$HRD/tmux.log"
     env HRLOG="$HRD/tmux.log" PATH="$HRD/bin:$PATH" XDG_STATE_HOME="$HRD/state" \
-        COCKPIT_TUI_BIN="$1" bash -c '. "$1/scripts/lib/tui.sh" && hook_run "$2"' _ "$DIR" \
+        TMUX="$HRD/tt/default,1,0" COCKPIT_TUI_BIN="$1" \
+        bash -c '. "$1/scripts/lib/tui.sh" && hook_run "$2"' _ "$DIR" \
         "${3:-sub-start}" < "$2" > "$HRD/out" 2>/dev/null
     printf '%s %s %s' "$?" "$(wc -c < "$HRD/out" | tr -d ' ')" "$(grep -c . "$HRD/tmux.log")"
 }
@@ -32273,20 +32350,24 @@ is "the binary fed no payload, 10 MB with no newline, or bytes that are not UTF-
         hr "$COCKPIT_TUI_BIN" "$HRD/big.in")|$(hr "$COCKPIT_TUI_BIN" "$HRD/bytes.in")"
 is "a verb the binary does not have: refused, status 1, one error shown" "1 0 1" \
     "$(hr "$COCKPIT_TUI_BIN" "$HRD/pay" sub-nope)"
+# The odd cases set TMUX as hr() does, so hook_fault's tmux call runs: with no tmux on PATH it
+# finds none, and the real tmux finds no server at $HRD/tt/default (#2069).
 hr_odd() {                    # <PATH> [env args...]: a failing binary's hook_run: exit, stdout
-    env "${@:2}" PATH="$1" HRLOG="$HRD/tmux.log" COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
+    env "${@:2}" PATH="$1" TMUX="$HRD/tt/default,1,0" HRLOG="$HRD/tmux.log" \
+        COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
         '. "$1/scripts/lib/tui.sh" && hook_run sub-start' _ "$DIR" < "$HRD/pay" > "$HRD/out" \
         2>/dev/null
     printf '%s %s' "$?" "$(wc -c < "$HRD/out" | tr -d ' ')"
 }
 hr_closed() {                 # the same with its stdout closed: its exit
-    env PATH="$HRD/bin:$PATH" HRLOG="$HRD/tmux.log" COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
+    env PATH="$HRD/bin:$PATH" TMUX="$HRD/tt/default,1,0" HRLOG="$HRD/tmux.log" \
+        COCKPIT_TUI_BIN="$HRD/fake/three" "$BASH" -c \
         '. "$1/scripts/lib/tui.sh" && hook_run sub-start' _ "$DIR" < "$HRD/pay" >&- 2>/dev/null
     printf '%s' "$?"
 }
 is "with its stdout closed, no tmux on PATH, or no tmux server: status 1 each, nothing on stdout" \
     "1|1 0|1 0" "$(hr_closed)|$(hr_odd "$HRD/empty")|$(
-        hr_odd "$HRD/real:$PATH" -u TMUX -u TMUX_PANE TMUX_TMPDIR="$HRD/tt")"
+        hr_odd "$HRD/real:$PATH" -u TMUX_PANE TMUX_TMPDIR="$HRD/tt")"
 unset -f hr hr_odd hr_closed
 unset hr_r
 
