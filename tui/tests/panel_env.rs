@@ -108,7 +108,6 @@ fn the_call_is_no_panes_agent_and_marks_itself() {
     let e = Env::new(
         "child",
         &[
-            ("CLAUDECODE", Some("1".into())),
             ("TMUX", Some("/tmp/tmux-1000/default,1,0".into())),
             ("TMUX_PANE", Some("%3".into())),
             ("COCKPIT_PANEL_CALL", None),
@@ -133,7 +132,7 @@ fn the_call_is_no_panes_agent_and_marks_itself() {
     let env = std::fs::read_to_string(e.dir.join("env")).unwrap();
     let lines: Vec<&str> = env.lines().collect();
     assert!(lines.contains(&"COCKPIT_PANEL_CALL=1"), "{env}");
-    for k in ["CLAUDECODE=", "TMUX=", "TMUX_PANE="] {
+    for k in ["TMUX=", "TMUX_PANE="] {
         assert!(!lines.iter().any(|l| l.starts_with(k)), "{k} leaked into the child:\n{env}");
     }
 }

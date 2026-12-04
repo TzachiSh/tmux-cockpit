@@ -47,6 +47,8 @@ done
 . "$DIR/scripts/lib/label.sh" || exit 1
 # shellcheck source=lib/xdg.sh
 . "$DIR/scripts/lib/xdg.sh" || exit 1
+# shellcheck source=lib/claudeenv.sh
+. "$DIR/scripts/lib/claudeenv.sh" || exit 1
 # The log, by lib/xdg.sh's tui_log, which makes its folder (#2004, #2017). With none the board
 # refuses below, once it can say so.
 LOG=''
@@ -85,10 +87,10 @@ while :; do
     # The binary creates its sidecars new and refuses a stale one: a kill's
     # .expect from the last trip must not stand in for the next action's.
     rm -f -- "$f.expect"
-    # The popup closes on exit, so log stderr. CLAUDECODE leaks in from the agent's
-    # environment and must not mark the binary as its child. A subshell sets the variables
-    # and execs the binary by its path: as env's command, a path holding = is a setting (#1808).
-    (   unset CLAUDECODE
+    # The popup closes on exit, so log stderr. The binary starts with none of one Claude
+    # session's variables (claude_unset_session, #2096). A subshell sets the variables and
+    # execs the binary by its path: as env's command, a path holding = is a setting (#1808).
+    (   claude_unset_session
         export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG"
         tui_glyphs_export
         exec "$BIN" board ${args[@]+"${args[@]}"} 2>>"$LOG" ) || {
