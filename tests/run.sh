@@ -2822,6 +2822,71 @@ fi
 unset -f lgr lgb lgn; unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY lg_c lg_f lgrc
 fi
 
+echo "== a hook outside tmux shows its fault on no client of the default server (#2069) =="
+# A private "default" server, its socket under a TMUX_TMPDIR of our own and never the real
+# /tmp/tmux-<uid>, with a client attached from an outer private server. Each hook runs with no TMUX
+# and that TMUX_TMPDIR, so a bare tmux reaches that server. A tmux on PATH logs each
+# display-message that is no -p read and execs the real one, not the shim, which sends a call with
+# no TMUX to the suite's socket. A message the client got is in the server's show-messages log.
+# Copies of scripts/ lack one lib each, made with cp -R under mktmpd. A stub board fails with 2.
+if need_tmux "a hook outside tmux"; then :; else
+LV="cockpit-lv-$$"; SOCKS="$SOCKS $LV"
+LVD=$(mktmpd); LVLOG="$LVD/calls"
+mkdir -m 700 "$LVD/tt" "$LVD/tt/tmux-$(id -u)"; LVS="$LVD/tt/tmux-$(id -u)/default"
+"$TMUX_REAL" -S "$LVS" -f /dev/null new-session -d -s t -c "$LVD" -x 80 -y 24 \
+    'exec sleep 300' >/dev/null 2>&1
+"$TMUX_REAL" -L "$LV" -f /dev/null new-session -d -s o -c "$LVD" -x 80 -y 24 \
+    "exec env -u TMUX TERM=xterm-256color $(tq "$TMUX_REAL") -S $(tq "$LVS") attach -t t" \
+    >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -S "$LVS" list-clients -F '#{client_name}'
+for lv_f in xdg tui; do
+    mkdir "$LVD/no$lv_f"; cp -R "$DIR/scripts" "$LVD/no$lv_f/"
+    rm "$LVD/no$lv_f/scripts/lib/$lv_f.sh"
+done
+printf '#!/bin/sh\nexit 2\n' > "$LVD/board"; chmod +x "$LVD/board"
+mkdir "$LVD/bin"
+cat > "$LVD/bin/tmux" <<LVEOF
+#!/bin/sh
+[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$LVLOG")
+exec $(tq "$TMUX_REAL") "\$@"
+LVEOF
+chmod +x "$LVD/bin/tmux"
+lvr() {                       # <script> <payload> [args...]: one call outside tmux
+    local s=$1 p=$2; shift 2
+    : > "$LVLOG"
+    printf '%s\n' "$p" | env -u TMUX -u TMUX_PANE PATH="$LVD/bin:$PATH" \
+        TMUX_TMPDIR="$LVD/tt" COCKPIT_TUI_BIN="$LVD/board" XDG_STATE_HOME="$LVD/state" \
+        "$s" "$@" >/dev/null 2>&1
+}
+lvm() { "$TMUX_REAL" -S "$LVS" show-messages 2>/dev/null | grep -c 'tmux-cockpit:'; }
+LVSTOP='{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":false}'
+LVSUB='{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}'
+lvr "$LVD/noxdg/scripts/review-gate" "$LVSTOP"
+is "#2069: a Stop without lib/xdg.sh outside tmux shows nothing on the default server's client" \
+    "|0" "$(cat "$LVLOG")|$(lvm)"
+lvr "$LVD/notui/scripts/agent-state" "$LVSUB" sub-start
+is "#2069: sub-start without lib/tui.sh outside tmux shows nothing on the default server's client" \
+    "|0" "$(cat "$LVLOG")|$(lvm)"
+lvr "$DIR/scripts/agent-state" "$LVSUB" sub-start
+is "#2069: sub-start whose board fails outside tmux shows nothing on the default server's client" \
+    "|0" "$(cat "$LVLOG")|$(lvm)"
+# Under tmux, with TMUX naming that server, the same Stop shows its fault there: the two
+# observers above see a message when one is sent.
+lv_n=$(lvm); : > "$LVLOG"
+printf '%s\n' "$LVSTOP" | env -u TMUX_PANE PATH="$LVD/bin:$PATH" TMUX="$LVS,0,0" \
+    TMUX_TMPDIR="$LVD/tt" XDG_STATE_HOME="$LVD/state" "$LVD/noxdg/scripts/review-gate" \
+    >/dev/null 2>&1
+is "#2069: the same Stop under tmux still shows its fault there" "1|$((lv_n + 1))" \
+    "$(grep -c 'tmux-cockpit: review-gate could not load scripts/lib/xdg.sh' "$LVLOG")|$(lvm)"
+"$TMUX_REAL" -L "$LV" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -S "$LVS" kill-server >/dev/null 2>&1
+for _ in $(seq 1 50); do
+    "$TMUX_REAL" -S "$LVS" list-sessions >/dev/null 2>&1 || break; sleep 0.1
+done
+rm -f "$LVS"
+unset -f lvr lvm; unset LV LVD LVLOG LVS LVSTOP LVSUB lv_f lv_n
+fi
+
 echo "== agent-state: recorded hook payloads walk the state by event table (#1566) =="
 # One payload per file in tests/fixtures/hook-payloads, recorded from Claude Code 2.1.332 on a
 # private server (#1562), with the home and project paths replaced. Each is fed here as Claude
@@ -32063,7 +32128,8 @@ echo "== hook_run: each fault of #1619's table returns 1, prints nothing and sho
 # An exit but 0 or 4 is shown once, by one display-message, and exit 1 from a binary that meets
 # TUI_MIN with its stderr's first line.
 # Each case is hook_run sub-start in a child bash, a start row's payload on its stdin, under a
-# tmux that logs each call.
+# tmux that logs each call, with TMUX set as a hook under tmux has it: with none, hook_fault shows
+# nothing (#2069).
 HRD=$(mktmpd); mkdir -p "$HRD/bin" "$HRD/fake" "$HRD/empty" "$HRD/real" "$HRD/tt"
 printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$HRLOG"\n' > "$HRD/bin/tmux"
 ln -s "$TMUX_REAL" "$HRD/real/tmux"
@@ -32077,7 +32143,8 @@ printf '{"session_id":"s1","agent_id":"a1"}\n' > "$HRD/pay"
 hr() {                        # <cockpit-tui> <stdin> [verb]: its exit, stdout bytes, tmux calls
     : > "$HRD/tmux.log"
     env HRLOG="$HRD/tmux.log" PATH="$HRD/bin:$PATH" XDG_STATE_HOME="$HRD/state" \
-        COCKPIT_TUI_BIN="$1" bash -c '. "$1/scripts/lib/tui.sh" && hook_run "$2"' _ "$DIR" \
+        TMUX="$HRD/tt/default,1,0" COCKPIT_TUI_BIN="$1" \
+        bash -c '. "$1/scripts/lib/tui.sh" && hook_run "$2"' _ "$DIR" \
         "${3:-sub-start}" < "$2" > "$HRD/out" 2>/dev/null
     printf '%s %s %s' "$?" "$(wc -c < "$HRD/out" | tr -d ' ')" "$(grep -c . "$HRD/tmux.log")"
 }
