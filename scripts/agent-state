@@ -628,9 +628,9 @@ if [ -n "$fgown" ]; then
     # board names no account for it rather than the default dir's (#1601).
     if [ -n "$scrub" ]; then
         unseen=$SCRUB_UNSEEN
-        [ -z "${CLAUDE_CONFIG_DIR:-}" ] || [ -n "$cfgarg" ] || unseen=1
+        [ -z "${CLAUDE_CONFIG_DIR:-}" ] || [ -n "$cfgarg" ] || unseen=$CFG_BAD_MARK
         if [ -n "$unseen" ]; then
-            unmark+=(set-option -pq -t "$pane" @cockpit_cfg_unseen 1 ';')
+            unmark+=(set-option -pq -t "$pane" @cockpit_cfg_unseen "$unseen" ';')
         else
             unmark+=(set-option -pqu -t "$pane" @cockpit_cfg_unseen ';')
         fi

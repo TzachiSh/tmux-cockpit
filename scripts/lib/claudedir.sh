@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Sourced, never run. Claude Code's config dir, where it keeps settings.json, skills/, plugins/
 # and projects/ (#1425), the jq defs that say what in that settings.json is cockpit's (#1813,
-# #1740), and ch_jq and claude_hooks_read, which run them over it. install.sh and bootstrap.sh
-# source it. claude_cfg_dir and claude_here are builtins only and bash 3.2 safe.
+# #1740), and ch_jq and claude_hooks_read, which run them over it. install.sh, bootstrap.sh
+# and cockpit.tmux source it. claude_cfg_dir and claude_here are builtins only and bash 3.2 safe.
 
 # CLAUDE_CONFIG_DIR when set and not empty, else ~/.claude: Claude Code's own documented
 # default (https://code.claude.com/docs/en/env-vars). Sets claude_cfg; 1 when neither names one.
@@ -12,7 +12,7 @@ claude_cfg_dir() {
 }
 
 # Claude Code is in use: claude_cfg_dir names a dir that is there. install.sh's --check rows and
-# skills links, and bootstrap.sh's hooks step, ask it.
+# skills links, bootstrap.sh's hooks step and cockpit.tmux's hooks hint ask it.
 claude_here() {
     claude_cfg_dir && [ -d "$claude_cfg" ]
 }
@@ -76,17 +76,17 @@ ch_jq() {
     fi
 }
 # claude_hooks_read <dir>: the settings.json in claude_cfg, as claude_cfg_dir sets it, read
-# against <dir>'s examples/claude-hooks.json in one jq run, for --check's hooks row (#1740). A hook
-# is cockpit's by mine, the rule --uninstall --hooks takes hooks out by. hooks_at walks only the
-# shapes Claude Code runs: anything else holds no hook, and jq reads it as JSON. mine fails on a
-# command that is no string, and its ? skips that hook (#2031). The same run names, sorted, each
-# event of the example with a command that settings.json does not hold under that event, matchers
-# not compared: lacks, which took the subhooks row's place (#1740). It sets globals, each named
-# ch_ so that a caller's own names stay apart: ch_set and ch_ex, those two files; ch_n, the count
-# of the hooks of hooks_at that mine names; ch_lack, the events lacks gives, joined by ", "; and
-# ch_rc, jq's exit. install.sh's rows read them. jq prints one line per JSON value in the file, and
-# read takes the first (#2035).
-# shellcheck disable=SC2034  # install.sh reads ch_set, ch_ex, ch_n, ch_lack and ch_rc
+# against <dir>'s examples/claude-hooks.json in one jq run, for --check's hooks row and the load's
+# hooks hint (#1740). A hook is cockpit's by mine, the rule --uninstall --hooks takes hooks out by.
+# hooks_at walks only the shapes Claude Code runs: anything else holds no hook, and jq reads it as
+# JSON. mine fails on a command that is no string, and its ? skips that hook (#2031). The same run
+# names, sorted, each event of the example with a command that settings.json does not hold under
+# that event, matchers not compared: lacks, which took the subhooks row's place (#1740). It sets
+# globals, each named ch_ so that a caller's own names stay apart: ch_set and ch_ex, those two
+# files; ch_n, the count of the hooks of hooks_at that mine names; ch_lack, the events lacks gives,
+# joined by ", "; and ch_rc, jq's exit. install.sh's rows and cockpit.tmux's hooks hint read them.
+# jq prints one line per JSON value in the file, and read takes the first (#2035).
+# shellcheck disable=SC2034  # install.sh and cockpit.tmux read the ch_ globals
 claude_hooks_read() {
     local hk
     ch_set="$claude_cfg/settings.json" ch_ex="$1/examples/claude-hooks.json"

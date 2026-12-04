@@ -1246,11 +1246,24 @@ fn agents_listed() -> Option<bool> {
 }
 
 /// The agent list read, for a caller that must refuse without it: while the list is unread,
-/// [`agentish`] names no command an agent's. The layout save's and `cockpit-tui resume`'s.
+/// [`agentish`] names no command an agent's. The layout save's, `cockpit-tui resume`'s and
+/// [`agents_on`]'s.
 pub(crate) fn agents_read() -> Result<(), &'static str> {
     agents_listed()
         .map(drop)
         .ok_or("tmux did not answer the read of the agent list, @cockpit_agents_glob")
+}
+
+/// #2056: the agent list names a command, for a caller that must refuse while it names none, as
+/// on a server cockpit.tmux has not loaded. [`agentish`] then names only a version-shaped command
+/// an agent's, so a claude whose hooks set no @panestate, and whose pane shows no version-shaped
+/// name, is not seen. An unread list is [`agents_read`]'s to refuse, which its caller asks first.
+/// [`agents_on`]'s.
+fn agents_named() -> Result<(), &'static str> {
+    match agents_listed() {
+        Some(false) => Err("the agent list, @cockpit_agents_glob, is empty"),
+        _ => Ok(()),
+    }
 }
 
 fn is_agent_cmd(cmd: &str) -> bool {
@@ -1571,9 +1584,11 @@ fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<Str
 }
 
 /// Whether `mark`, the hooks' @cockpit_cfg_unseen (FIELDS' 23), says they saw no config dir, so
-/// the default is not assumed (#1601). [`account_of`]'s and [`session_cfg`]'s.
+/// the default is not assumed (#1601): `1` when the env scrub hid it, `bad` when it holds a control
+/// character (lib/hook.sh's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and
+/// [`session_cfg`]'s.
 fn cfg_unseen(mark: &str) -> bool {
-    mark == "1"
+    matches!(mark, "1" | "bad")
 }
 
 /// #2003: the config dir of the pane's last claude session, off its session id `session`
@@ -2042,13 +2057,15 @@ pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> O
 }
 
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
-/// runs, not ended, by its own read and agent test ([`row_pane`]). While the agent list is unread
-/// no pane counts as ended, so one that may run counts. A claude started outside tmux, or one whose
-/// hooks have not run or saw no dir, is no such pane. `Err` when the board cannot name panes for
-/// the account: tmux gives no list, the accounts cannot be read ([`accounts::read`]), or `name` is
-/// not among them.
+/// runs, not ended, by its own read and agent test ([`row_pane`]). A claude started outside tmux,
+/// or one whose hooks have not run or saw no dir, is no such pane. `Err` when the board cannot
+/// name panes for the account: tmux gives no list, the agent list is unread ([`agents_read`]) or
+/// empty ([`agents_named`], #2056), the accounts cannot be read ([`accounts::read`]), or `name`
+/// is not among them.
 pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
     let out = tmux_said(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).map_err(|e| format!("tmux gave no list of panes: {e}"))?;
+    agents_read()?;
+    agents_named()?;
     let listed = accounts::read()?.accounts;
     if !listed.iter().any(|(n, _)| n == name) {
         return Err(format!(
@@ -2938,6 +2955,14 @@ mod tests {
         assert_eq!(layout_pane(&f), None, "no pane index");
         (f[24], f[0]) = ("2", "7");
         assert_eq!(layout_pane(&f), None, "no pane id");
+    }
+
+    /// #1996: the hooks' mark names its cause, `1` for the env scrub and `bad` for a control
+    /// character, and each says the dir is not known.
+    #[test]
+    fn cfg_unseen_reads_each_cause() {
+        assert!(cfg_unseen("1") && cfg_unseen("bad"));
+        assert!(!cfg_unseen(""));
     }
 
     /// #2039: the dir is the session's only for a session id, the hooks' lowercase UUID. A

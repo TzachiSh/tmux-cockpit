@@ -48,9 +48,9 @@ a global config the cockpit reads. It goes one way only: main's file is never wr
 sessions almost always run. Every other value of main's file stays raw and is never parsed or
 copied: a project can hold MCP servers with their secrets, and the file holds the account's
 identity. The write is skipped, with the reason, while the board sees a claude on the folder, or
-cannot tell: the accounts cannot be read, tmux gives no list of panes, or the folder is not listed.
-A claude started outside tmux, or in a pane whose cockpit hooks have not run on the folder, is not
-seen.
+cannot tell: the accounts cannot be read, tmux gives no list of panes, the agent list is unread or
+empty (#2056), or the folder is not listed. A claude started outside tmux, or in a pane whose
+cockpit hooks have not run on the folder, is not seen.
 
 Whether the login finished is what `claude auth status` says, the documented check
 (https://code.claude.com/docs/en/cli-reference): exit 0 logged in, exit 1 with JSON whose

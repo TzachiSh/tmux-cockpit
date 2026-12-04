@@ -152,9 +152,11 @@ When `cockpit-tui` is missing or older than the plugin needs, the plugin says so
 on the status line, and that hint waits for you: tmux loads its config before
 the first client attaches, so the first client to attach is shown it, and it
 stays until you press a key. A reload shows it in place of "config reloaded".
-These two are the only hints that wait. The plugin's other messages, such as
-the one about `set -g mouse on`, show only to a client attached during the
-load, as on a reload.
+The save to restore and the Claude Code hooks hint below wait the same way. A
+load shows one of these hints at most: the binary's first, then the save, then
+the hooks. The plugin's other messages, such as the one about
+`set -g mouse on`, show only to a client attached during the load, as on a
+reload.
 
 ### Or with tpm
 
@@ -222,6 +224,16 @@ link: `(a link to <file>)` (#1819).
 even on a fresh install with no config dir yet. Requires `jq`; without it, or
 without Claude Code's settings.json at that path, merge the `hooks` object
 and the `statusLine` from `examples/claude-hooks.json` by hand.
+
+A load of the plugin reads the `settings.json` of the config dir the tmux
+server has, its `CLAUDE_CONFIG_DIR` or else `~/.claude`, against
+`examples/claude-hooks.json` as `install.sh --check` does, and its hint
+names what is missing: no cockpit hooks, the events that lack one, a file it
+cannot read, or no `jq`. It shows only when no other load hint does, and not
+at all when that config dir is not there. It does not read the account
+folders, `~/.claude-<name>`. Add account runs `install.sh --hooks` for a
+folder it makes; for one you logged in by hand, run it with
+`CLAUDE_CONFIG_DIR` set to that folder.
 
 `install.sh --hooks` also installs the Claude mod, `cockpit-events`, which
 reports a turn ended by Esc or an API error: it adds this checkout as the

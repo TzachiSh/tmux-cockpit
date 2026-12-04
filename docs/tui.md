@@ -292,9 +292,9 @@ Read-only, and owned by bash: `@cockpit_session`, `@cockpit_dir`, `@panestate`,
 `@panestate_msg`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_title`,
 `@cockpit_role` (a pane's own name, which `scripts/tmux-rename pane` writes),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
-`@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that the env
-scrub hid it), `@cockpit_resume_dir` (the folder the session started in, which a layout save
-keeps), `@thm_*`.
+`@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
+could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
+`@cockpit_resume_dir` (the folder the session started in, which a layout save keeps), `@thm_*`.
 
 ## Environment
 
@@ -3049,14 +3049,16 @@ note.
   that no pane whose agent runs is on the account (`data::agents_on`): each
   `projects["<path>"].hasTrustDialogAccepted` that is `true` in `~/.claude.json`, under its exact
   key, into the folder's `.claude.json`. The step fails, and says why, when a pane whose agent runs
-  is on the account, tmux gives no list of panes, the accounts cannot be read, the account is not
-  among them, `~/.claude.json` or the folder's `.claude.json` cannot be read or parsed, the folder's
-  is not a file, or the write fails. A project the folder lacks gets that value alone. Every other
-  value of main's file stays raw, never parsed.
+  is on the account, tmux gives no list of panes, the agent list (`@cockpit_agents_glob`) is unread
+  or empty (#2056), the accounts cannot be read, the account is not among them, `~/.claude.json` or
+  the folder's `.claude.json` cannot be read or parsed, the folder's is not a file, or the write
+  fails. With the agent list unread or empty, a claude whose hooks set no `@panestate`, and whose
+  pane shows no version-shaped name, would not be seen. A project the folder lacks gets that value
+  alone. Every other value of main's file stays raw, never parsed.
   With no `~/.claude.json`, no folder trusted there, or no `.claude.json` in the new folder, it
   writes nothing and says so. The write goes to a temp file beside it, renamed over it, and the
-  file's mode is put back. Each step says what it did, then `Enter closes this window`, and it
-  reads a line. It exits 1 when a step failed.
+  file's mode is put back. Each step says what it did, then `Enter closes this window`, and it reads
+  a line. It exits 1 when a step failed.
 
 ### Contract changes for accounts as config folders (#1814, for #61)
 
