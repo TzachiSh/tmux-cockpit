@@ -4,7 +4,8 @@
 # A bash script, as the board's and the panel's popups run, so it loads lib/tui.sh: tui_glyphs
 # passes @cockpit_glyphs on, since the binary reads only its environment (#293, #2107). The
 # binary is exec'd by its path, never as env's command, which reads a path holding = as a
-# setting (#1808). CLAUDECODE is left as it is found.
+# setting (#1808). Its info verb can run claude agents --json for a pane that names no session,
+# so the binary starts with none of one Claude session's variables (claude_unset_session, #2108).
 set -u
 
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
@@ -13,6 +14,8 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 # shellcheck source=lib/tui.sh
 . "${d%/*}/lib/tui.sh" || exit 1
+# shellcheck source=lib/claudeenv.sh
+. "${d%/*}/lib/claudeenv.sh" || exit 1
 
 if [ $# -ne 2 ] || [ "$1" != -p ]; then
     printf 'usage: cockpit-info -p <pane>\n' >&2
@@ -20,4 +23,5 @@ if [ $# -ne 2 ] || [ "$1" != -p ]; then
 fi
 tui_glyphs
 tui_glyphs_export
+claude_unset_session
 exec "$COCKPIT_TUI_BIN" info "$2"

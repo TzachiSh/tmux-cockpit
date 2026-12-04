@@ -189,10 +189,13 @@ sets for one session's subprocesses ([env-vars](https://code.claude.com/docs/en/
 `CLAUDE_CODE_MESSAGING_TOKEN`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID` and `CLAUDE_EFFORT`
 (#1791). A `tm` run from a Claude Code shell, or from an IDE terminal that sets `CLAUDECODE`,
 would otherwise hand that one session's values, its messaging token among them, to every pane
-of the server. The board, the panel and `tm`'s sessions picker start without them too, so
-nothing they run has them, the panel's `claude -p` included (#2096). One function holds the
-list: `claude_unset_session` in `scripts/lib/claudeenv.sh`. Your own variables, such as
-`CLAUDE_CONFIG_DIR`, still reach each of them.
+of the server. A launch of `cockpit-tui` whose verb can start a Claude Code process goes without
+them too, so that process gets no one session's values (#2096, #2108). The board and prefix i's
+info popup can run `claude agents --json`, the panel runs `claude -p`, and `tm`'s accounts
+picker and its `accounts add` run `claude auth status`. Every other launch, `tm`'s sessions and
+saves pickers among them, starts none and leaves the variables as it finds them. One function
+holds the list: `claude_unset_session` in `scripts/lib/claudeenv.sh`. Your own variables, such
+as `CLAUDE_CONFIG_DIR`, still reach each of them.
 
 A `cockpit-tui` built before the plugin gained a screen exits 2 with `unknown
 screen sessions` (#276). `tm` then says "cockpit-tui is older than the plugin"
