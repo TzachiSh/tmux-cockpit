@@ -5975,7 +5975,8 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 # COCKPIT_ACTION came, plays the restore CT_MODE names, and the saves picker CT_PICK names. It
 # cancels the accounts picker. Both pickers write the COCKPIT_GLYPHS they got to CT_GLYPHS_OUT. The
 # stub tmux answers @cockpit_glyphs with TM_GLYPHS, and fails show-options with TM_OPTS_FAIL.
-# TM_MENU is the menu's key: bound with its note, and recorded.
+# TM_MENU is the menu's key: bound with its note, and recorded. A new session also writes to
+# <log>.env which of one Claude session's variables, and CLAUDE_CONFIG_DIR, reached it (#1791).
 TMR=$(mktmpd)
 cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
@@ -5990,6 +5991,10 @@ case "$1" in
                   [ "$2" = -g ] && printf '%b' "${TM_OPTS:-}" ;;
   display-message) [ "$2" = -p ] && [ -n "${TM_ATTACHED:-}" ] && printf '1\n' ;;
   new-session)    printf 'NEW %s claudecode=%s\n' "$*" "${CLAUDECODE-unset}" >> "$TM_LOG"
+                  for v in CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_MESSAGING_SOCKET \
+                      CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_EFFORT \
+                      CLAUDE_CONFIG_DIR; do [ -z "${!v+x}" ] || printf '%s\n' "$v"
+                  done > "$TM_LOG.env"
                   [ "$2 $3" != '-d -P' ] || printf '$9\n' ;;
   kill-session)   printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
   set-option)     printf 'SET %s\n' "$*" >> "$TM_LOG" ;;
@@ -6120,6 +6125,18 @@ case "$out" in
     *'s:0.0  restored: shell in /a'*'the session to attach to is "s#1"'*) ok "and the report is printed first" ;;
     *) bad "and the report is printed first" "the report" "$out" ;;
 esac
+# #1791: tm run from a Claude Code shell, with what Claude Code sets in that session's
+# subprocesses. tmenv: how many new sessions, then which listed variables reached the last one.
+tm_cc() {
+    export CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 CLAUDE_CODE_MESSAGING_SOCKET=/s \
+        CLAUDE_CODE_MESSAGING_TOKEN=t CLAUDE_CODE_SESSION_ID=i CLAUDE_PID=1 CLAUDE_EFFORT=high
+}
+tmenv() {
+    printf '%s|%s' "$(grep -c '^NEW' "$TMR/log")" "$(paste -sd' ' "$TMR/log.env" 2>/dev/null)"
+}
+rm -f "$TMR/log.env"; (tm_cc; tmr -r latest >/dev/null)
+is "#1791: the restore's placeholder starts the server with none of a Claude session's variables" \
+   "1|" "$(tmenv)"
 out=$(TM_SERVER=1 tmr -r latest)
 is "tm -r into a running server starts no placeholder" \
    "TUI layout restore latest action=set
@@ -6253,6 +6270,18 @@ is "without a terminal there is no offer, and the piped name makes the session" 
    "NEW new-session -d -P -F #{session_id} -s piped -c $PWD claudecode=unset" "$(sed -n 1p "$TMR/log")"
 # No decision was made, so the first client is still told of a save from before the start.
 is "and nothing marks the restore decided" "" "$(grep '@cockpit_restore_decided' "$TMR/log")"
+# #1791: the server a new session starts takes none of one Claude session's variables, and a
+# variable of the user's still reaches it.
+tm_piped() {  # tm_piped [VAR=VALUE...] -- a name piped in, no terminal, a fresh log
+    : > "$TMR/log"; rm -f "$TMR/log.env"
+    printf 'piped\n' | env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
+        COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" "$@" "$DIR/scripts/tm" >/dev/null 2>&1
+}
+(tm_cc; tm_piped)
+is "#1791: a new session starts the server with none of one Claude session's variables" "1|" \
+   "$(tmenv)"
+tm_piped CLAUDE_CONFIG_DIR=/cfg
+is "#1791: and the user's CLAUDE_CONFIG_DIR still reaches it" "1|CLAUDE_CONFIG_DIR" "$(tmenv)"
 # Two saves under the XDG state folder <state> (#1691 task 6): 1795950000000-manual.json, 3
 # panes in 2 windows, and a newer exit save, 1795950900000-exit.json, with 1, as a session
 # that closed pane by pane leaves. A top-level function: the pre-start block reads it too.
@@ -6290,6 +6319,9 @@ TUI layout restore 1795951160000-manual.json action=set" "$(grep '^TUI layout' "
     is "and the server it starts has the restore decided, before the attach" \
        "SET set-option -g @cockpit_restore_decided 1
 ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$TMR/log")"
+    rm -f "$TMR/log.env"; (tm_cc; tmo 'n\nfresh\n' >/dev/null)
+    is "#1791: a new session made at a terminal starts the server with none of them either" "1|" \
+       "$(tmenv)"
     out=$(CT_NOSAVES=1 tmo '\n')
     case "$out" in
         *Restore*) bad "with no save there is no offer" "the name prompt" "$out" ;;
@@ -6503,6 +6535,7 @@ else
     skip_ "tm's offer and the saves picker at a terminal (no util-linux script)"
 fi
 unset tm_stale
+unset -f tm_cc tmenv tm_piped
 rm -rf "$TMR"
 
 echo "== @cockpit_statusbar off leaves your bar alone and still publishes the options =="
