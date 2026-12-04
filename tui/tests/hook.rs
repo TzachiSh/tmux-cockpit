@@ -2162,6 +2162,54 @@ fn session_calls_no_tmux_for_a_pane_that_is_no_pane_id() {
     assert!(calls.contains("display-message -p -t %1 "), "the control: {calls}");
 }
 
+/// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane holds.
+/// Its SessionStart, `source` `resume`, writes the folder claude was started in as
+/// `@cockpit_resume_dir`, then runs `@cockpit_layout_bump`, on a real tmux: a private `-L` server,
+/// never the user's. The pane holds the id with no folder, as one saved before that option
+/// (#1744), and the bump marks the server.
+#[test]
+fn a_resume_of_the_id_the_pane_holds_saves_its_start_folder_on_a_real_tmux() {
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+    let f = fixture("session-resume");
+    let sock = format!("cockpit-hook-resume-{}", std::process::id());
+    let mut server = fake::Server::new(&sock);
+    if !server.start(|c| {
+        c.args(["new-session", "-d", "-s", "h", "-c"]).arg(&f.0).arg("sleep 300");
+    }) {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    }
+    let tm = |a: &[&str]| {
+        let o = Command::new("tmux").args(["-L", &sock]).args(a).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim_end().to_string()
+    };
+    let pane = tm(&["display-message", "-p", "-t", "=h:0.0", "#{pane_id}"]);
+    tm(&["set-option", "-p", "-t", &pane, "@cockpit_session", ID]);
+    tm(&["set-option", "-g", "@cockpit_layout_bump", "set-option -g @bumped yes"]);
+    let start = f.0.join("start");
+    std::fs::create_dir(&start).unwrap();
+    let pay = format!(
+        r#"{{"session_id":"{ID}","transcript_path":"{}/{ID}.jsonl","cwd":"{}","hook_event_name":"SessionStart","source":"resume"}}"#,
+        f.0.display(),
+        start.display()
+    );
+    let via = format!("tmux -L {sock}");
+    // a COCKPIT_READONLY of the caller's would refuse the writes
+    let env = [
+        ("TMUX_PANE", pane.as_str()),
+        ("COCKPIT_TMUX", via.as_str()),
+        ("COCKPIT_READONLY", ""),
+    ];
+    let ran = verb_on(&f.0, "session", &pay, &env);
+    assert_eq!(ran, (Some(0), String::new()));
+    let marks = "#{@cockpit_session}|#{@cockpit_resume_dir}|#{@bumped}";
+    assert_eq!(
+        tm(&["display-message", "-p", "-t", &pane, marks]),
+        format!("{ID}|{}|yes", start.display())
+    );
+    server.stop();
+}
+
 /// #1921: none while each hook folder is private or missing.
 #[test]
 fn refused_dir_is_none_while_each_hook_folder_is_private_or_missing() {

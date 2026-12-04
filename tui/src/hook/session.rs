@@ -361,6 +361,79 @@ mod tests {
         );
     }
 
+    /// The calls for one `session` payload of `ID` in `d`, with `rest` its event's keys, on a pane
+    /// that holds `ID`, `d` its folder and a record of the folder before.
+    fn same_id(d: &str, rest: &str) -> Vec<String> {
+        let p = format!(r#"{{"session_id":"{ID}","cwd":"{d}",{rest}}}"#);
+        let h = Had {
+            cur: ID.into(),
+            seen: d.into(),
+            was: d.into(),
+            rec: true,
+        };
+        argv(&calls("%1", &seen(p.as_bytes(), None, true), &h, true))
+    }
+
+    /// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane
+    /// holds, and so can `claude --session-id <id>`. A SessionStart that launched claude, `source`
+    /// `resume` or `startup`, writes its folder, the one claude was started in, as
+    /// @cockpit_resume_dir, then runs the bump: a pane that holds its id with no folder gets one.
+    #[test]
+    fn a_launch_of_the_id_the_pane_holds_saves_its_folder_then_the_bump() {
+        let t = tmp("launch");
+        let d = t.0.display().to_string();
+        for source in ["resume", "startup"] {
+            assert_eq!(
+                same_id(&d, &format!(r#""hook_event_name":"SessionStart","source":"{source}""#)),
+                [
+                    format!("set-option -p -t %1 @cockpit_resume_dir {d}").as_str(),
+                    "run-shell -C #{@cockpit_layout_bump}",
+                ],
+                "{source}"
+            );
+        }
+    }
+
+    /// #2077: the folder of any other hook with the id the pane holds follows the agent, so it is
+    /// no start folder: SessionStart's `compact`, a prompt and a cd write none and run no bump. The
+    /// prompt and the cd each carry a `source` that would count in a SessionStart: the event
+    /// decides.
+    #[test]
+    fn a_compact_a_prompt_and_a_cd_of_the_id_the_pane_holds_save_no_start_folder() {
+        let t = tmp("no-launch");
+        let d = t.0.display().to_string();
+        for rest in [
+            r#""hook_event_name":"SessionStart","source":"compact""#,
+            r#""hook_event_name":"UserPromptSubmit","source":"resume","prompt":"hi""#,
+            r#""hook_event_name":"CwdChanged","source":"resume""#,
+        ] {
+            assert_eq!(same_id(&d, rest), Vec::<String>::new(), "{rest}");
+        }
+    }
+
+    /// #2077: a launch whose folder or id the hook refuses writes no start folder and runs no
+    /// bump. An id that is no session id saves no id, so its folder would sit beside the id of
+    /// the session the pane held before.
+    #[test]
+    fn a_launch_with_no_usable_folder_or_id_saves_no_start_folder() {
+        let t = tmp("launch-refused");
+        let d = t.0.display().to_string();
+        let launch = r#""hook_event_name":"SessionStart","source":"resume""#;
+        assert_eq!(same_id(&format!("{d}/gone"), launch), Vec::<String>::new(), "a folder that is gone");
+        let p = format!(r#"{{"session_id":"{}","cwd":"{d}",{launch}}}"#, &ID[1..]);
+        let h = Had {
+            cur: ID.into(),
+            seen: d.clone(),
+            was: d.clone(),
+            rec: true,
+        };
+        assert_eq!(
+            argv(&calls("%1", &seen(p.as_bytes(), None, true), &h, true)),
+            Vec::<String>::new(),
+            "an id one digit short"
+        );
+    }
+
     /// #1624: `session-id` sees the id alone in a payload that also holds a folder and a
     /// transcript under the projects dir: [`calls`] writes whatever [`seen`] holds.
     #[test]
