@@ -82,8 +82,9 @@ dmsg() {                      # [display-message flags...] <text>
 }
 
 # A hook's fault on the hook's client, held until a key, as "tmux-cockpit: <text>": hook_run's
-# for a cockpit-tui hook that fails, and agent-state's for a lib it cannot load (#2046). Its
-# output is dropped, so nothing reaches Claude Code.
+# for a cockpit-tui hook that fails, agent-state's for a lib it cannot load (#2046, #2053), and
+# review-gate's for a ◆ it cannot update (#2053). Its output is dropped, so nothing reaches
+# Claude Code.
 hook_fault() {                # <text>
   dmsg -d 0 "tmux-cockpit: $1" >/dev/null 2>&1
 }
