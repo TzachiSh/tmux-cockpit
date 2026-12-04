@@ -58,7 +58,7 @@ changes `CARGO_RELEASE_VERSION` and that sha256 together.
    `tui/Cargo.toml` does not have. No pull request runs this workflow: dist-workspace.toml
    sets `pr-run-mode = "skip"` (#1803), because the plan job's dist download has no retry
    and github.com has answered it with HTTP 618. So a dist config error first shows at the
-   next tag, which is an rc's.
+   next release tag: the rc's when the release has one, else the final's.
 4. `.github/workflows/release-notes.yml` then runs `.github/release-notes.sh`, which puts the
    PRs merged since the previous final `cockpit-tui-v*` tag above dist's download table. An
    rc's tag never starts that range, so an rc and its final both list every PR since the final
