@@ -9366,8 +9366,7 @@ lt_none() {                   # <row> [NAME=value...]: the tick saved nothing, a
 }
 fresh_server -L "$LTS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$LTD/w" 'exec sleep 300'
 lt_tm set -g @cockpit_restore_decided 1
-# The agent list cockpit.tmux sets: only its load and its window and pane hooks start the default
-# poller, and a save refuses with no list (#2066).
+# The agent list cockpit.tmux sets: a timed save refuses with none (#2066).
 lt_tm set -g @cockpit_agents_glob '|claude|'
 lt_saved "no record: a tick saves, by the timer trigger, and the record says so"
 # The record the binary wrote, as the poller reads it: its time is tmux's clock in seconds. The

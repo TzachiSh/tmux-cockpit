@@ -892,7 +892,6 @@ fn panes_start_in_their_folders_on_a_server_started_in_a_removed_folder() {
         };
         cmd.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
     }));
-    r.list_agents();
     let pid = r.tmux(&["display-message", "-p", "#{pid}"]);
     let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap();
     let deleted = format!("{} (deleted)", gone.display());
