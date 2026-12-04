@@ -181,9 +181,11 @@ pub fn review_base(dir: &str, mode: &str, br: &str, head: &str) -> Base {
     held("HEAD", "uncommitted", "uncommitted")
 }
 
-/// The repo's default branch, by [`review_base`]'s rungs after the upstream: origin/HEAD's
-/// target, else a local main, else a local master, with its sha. `ohead` is origin/HEAD's
-/// `%(symref:short)` and sha. The three come from [`default_refs`]. None when the repo has none.
+/// The first that is there among the three it is given, with its sha: origin/HEAD's target, else
+/// main, else master. They are [`review_base`]'s rungs after the upstream. `ohead` is
+/// origin/HEAD's `%(symref:short)` and sha, and the three come from [`default_refs`], so from the
+/// rows its caller hands that parse: [`review_base`] holds back the branch's own row, and on main
+/// with a local master this is master. None when all three are empty.
 fn default_of(ohead: (String, String), mainsha: String, mastersha: String) -> Option<(String, String)> {
     if !ohead.0.is_empty() {
         Some(ohead)
