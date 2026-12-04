@@ -3133,8 +3133,45 @@ note.
   refuses a folder that is gone or can't be entered (`<pane> was not restarted under <name>:
   <dir> is gone`), a `COCKPIT_CLAUDE` that `run_under` refuses, and a respawn tmux refuses.
   It prints nothing when the pane restarts.
-- The tile names the new account once that claude's hooks set `@cockpit_cfg`. The switch sets
-  no pane option itself.
+- In the call that restarts the pane, after `respawn-pane`, the switch unsets each pane option the
+  hooks wrote about the claude it ends, `data::CLAUDE_RECORD` through `data::forget_claude`
+  (#1604): `@panestate`, `@panestate_msg`, `@panestate_ask`, `@panestate_since`,
+  `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`, `@cockpit_session`,
+  `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
+  `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_spool` and `@cockpit_review_err`.
+  tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
+  folder's options, `@cockpit_dir`, `@cockpit_cwd` and `@cockpit_dir_before`, stay: the new
+  claude starts in that folder. Until the new claude's hooks run, the tile shows no state and names
+  no account, and a layout save records no config dir for the pane. The tile names the new account
+  once that claude's hooks set `@cockpit_cfg`.
+
+### Contract changes for auto mode (#1604, for #61)
+
+- `cockpit-tui accounts auto %N [limit]` reads `@cockpit_switch`. Unset or `key`, it exits 0 and
+  does nothing. `auto` goes on. Any other value, `off` included, exits 1 with `@cockpit_switch is
+  "<value>": key or auto` on stderr and in the log, and so does a read tmux does not answer
+  (`tmux gave no @cockpit_switch: <why>`).
+- It reads `%N`'s account as the board names it (`data::account_at`). None, or `?`, exits 0 with
+  nothing done. Then that account's kept reading: one that `data::accounts::closed_for` does not
+  keep closed exits 0 with nothing done. With `limit`, which agent-state passes when the turn's
+  StopFailure says `rate_limit`, that case logs `accounts auto %N: the turn failed on rate_limit,
+  and the kept reading keeps <account> open, so it stays`. A reading it cannot read is logged and
+  exits 0.
+- A closed account runs `accounts switch`'s move, with its every refusal. A move logs `accounts
+  auto %N: cockpit: <label> moved from <a> to <b>: <a> closed <time>` and shows the part from
+  `cockpit:` with `display-message -t %N -l`. A refusal logs `accounts auto %N: stays, <a> closed
+  <time>: <reason>` and exits 0. Nothing goes to stdout, and nothing to stderr but the exit-1
+  errors above.
+- `agent-state account-auto %N [limit]` runs it with `COCKPIT_LOG` set to `lib/xdg.sh`'s `tui_log`,
+  its output dropped, and exits 0, as `run-shell` shows a command's output and a failed exit in a
+  pane. A second argument that is not `%<digits>` runs nothing.
+- agent-state's `done` and `error`, from the pane's own claude (`TMUX_PANE` is the pane, not the
+  poller and not an agent view), end their one tmux call with `if-shell -F -t %N
+  '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}' "run-shell -b \"exec #{@cockpit_state_cmd}
+  account-auto %N\""`, with ` limit` after a StopFailure whose `error` is `rate_limit`. A failed
+  tool's `error` is `running` by then, and a subagent's StopFailure writes nothing (#1704), so
+  neither runs it. A done that holds the pane for background subagents writes no state and runs
+  nothing.
 
 ### Contract changes for starting an account (#1724, for #61)
 

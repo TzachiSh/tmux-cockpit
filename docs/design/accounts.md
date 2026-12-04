@@ -97,7 +97,12 @@ email is drawn on screen, and nothing logs it.
      pane runs claude directly, as an `accounts start` window does, so whatever ran in that pane
      before ends with the restart, a shell included. `cockpit-tui accounts switch %N` does it,
      and the board's `m` runs it on the selected agent.
-5. **PR 5, #1604: auto mode,** off by default.
+5. **PR 5, #1604: auto mode,** off by default, in two parts. The owner took the cooldown out of
+   its scope on 2026-12-04 (#1604).
+   - **5a: `@cockpit_switch auto`.** At each turn end of a pane's own claude, done or error, the
+     pane moves as the switch key moves it, when its own account is closed by its kept reading
+     (the owner's decision of 2026-12-03, #1604). `cockpit-tui accounts auto %N` does it.
+   - **5b: the closing edge,** for a pane that is already idle when its account closes.
 
 ## Not taken, and why
 

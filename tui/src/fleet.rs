@@ -198,25 +198,29 @@ pub fn label_main(args: &[String]) -> i32 {
 /// [`account_lines`] says it, then on stderr each folder it skipped and why. `accounts pick` is
 /// the accounts picker ([`picker`]), and `accounts start <name> %N` opens the account's
 /// window (#1724). `accounts switch %N` restarts `%N`'s claude under the next open account of
-/// `@cockpit_pool` ([`accounts_switch`], #1725). `accounts add %N` makes a new account's folder
-/// and opens a window that logs in under it, which then runs `accounts added <dir> <dev>:<ino>`
-/// (#1815). Exit 1, the reason on stderr, when there is no account, when `HOME` cannot be read,
-/// when the claude path holds `=` or starts with `-`, when the folder `accounts start` would open
-/// in is gone or can't be entered (#1796), or when tmux refuses the window, and 2 for any other
-/// arguments. `accounts switch` also exits 1 for each refusal it names. `accounts added` says
+/// `@cockpit_pool` ([`accounts_switch`], #1725), and `accounts auto %N [limit]` does it when
+/// `@cockpit_switch` is `auto` and the pane's own account is closed ([`accounts_auto`], #1604).
+/// `accounts add %N` makes a new account's folder and opens a window that logs in under it, which
+/// then runs `accounts added <dir> <dev>:<ino>` (#1815). Exit 1, the reason on stderr, when there
+/// is no account, when `HOME` cannot be read, when the claude path holds `=` or starts with `-`,
+/// when the folder `accounts start` would open in is gone or can't be entered (#1796), or when tmux
+/// refuses the window, and 2 for any other arguments. `accounts switch` also exits 1 for each
+/// refusal it names, and `accounts auto` only for what [`auto_logged`] says. `accounts added` says
 /// each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => accounts_list(),
         ["pick"] => return picker(),
         ["start", name, pane] if crate::panel::is_pane(pane) => accounts_start(name, pane),
-        ["switch", pane] if crate::panel::is_pane(pane) => accounts_switch(pane),
+        ["switch", pane] if crate::panel::is_pane(pane) => accounts_switch(pane).map(drop),
+        ["auto", pane] if crate::panel::is_pane(pane) => auto_logged(pane, false),
+        ["auto", pane, "limit"] if crate::panel::is_pane(pane) => auto_logged(pane, true),
         ["add", pane] if crate::panel::is_pane(pane) => accounts_add(pane),
         ["added", dir] => return accounts_added(dir, None),
         ["added", dir, mark] => return accounts_added(dir, Some(*mark)),
         _ => {
             eprintln!(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | add %N | added <dir> [<dev>:<ino>]]"
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | add %N | added <dir> [<dev>:<ino>]]"
             );
             return 2;
         }
@@ -360,9 +364,11 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 /// ([`take_unread`](crate::data::subagents::take_unread)), one
 /// the board names no account for, no pool or one that leaves the pane's account out, no other
 /// open account or a reading it cannot read, and a folder tmux could not enter
-/// ([`folder_refused`]). The tile names the new account once that claude's hooks run. [`launch`]
-/// restarts it.
-fn accounts_switch(pane: &str) -> Result<(), String> {
+/// ([`folder_refused`]). [`launch`] restarts it, and the same tmux call then unsets what the hooks
+/// wrote about the claude it ends ([`forget_claude`](crate::data::forget_claude), #1604), so the
+/// tile shows no state and names no account until the new claude's hooks run. The account it moved
+/// to, and the pane's label.
+fn accounts_switch(pane: &str) -> Result<(String, String), String> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
     let listed = accounts::read()?.accounts;
@@ -410,8 +416,71 @@ fn accounts_switch(pane: &str) -> Result<(), String> {
     if let Some(why) = folder_refused(&work.dir) {
         return Err(format!("{pane} was not restarted under {next}: {why}"));
     }
-    let args = switch_args(pane, &next, &work.dir, set, &crate::panel::request::claude_path())?;
-    launch(&next, dir, set.is_some(), &args).ok_or_else(|| format!("tmux did not restart {pane} under {next}"))
+    let mut args = switch_args(pane, &next, &work.dir, set, &crate::panel::request::claude_path())?;
+    args.extend(crate::data::forget_claude(pane));
+    launch(&next, dir, set.is_some(), &args).ok_or_else(|| format!("tmux did not restart {pane} under {next}"))?;
+    Ok((next, p.full_label().spelled("·")))
+}
+
+/// #1604: [`accounts_auto`], its error also logged, as agent-state's `account-auto` runs it with
+/// its output dropped: tmux's `run-shell` would show that in a pane. Exit 1 for an
+/// `@cockpit_switch` it does not know or that tmux does not answer, and for accounts it cannot
+/// read.
+fn auto_logged(pane: &str, limit: bool) -> Result<(), String> {
+    accounts_auto(pane, limit).inspect_err(|e| crate::data::log(&format!("accounts auto {pane}: {e}")))
+}
+
+/// #1604: auto mode, `@cockpit_switch auto`. `pane`'s claude moves to the next open account when
+/// its own account, as the board names it ([`account_at`](crate::data::account_at)), is closed by
+/// its kept reading ([`closed_for`](crate::data::accounts::closed_for)). The move is
+/// [`accounts_switch`]'s, with each of its refusals. agent-state runs this at each end of a turn of
+/// the pane's own claude, `done` or `error`, through `account-auto`. Unset or `key`, the switch is
+/// the board's `m` alone, and nothing happens here. A pane the board names no account for, `?`
+/// included, and an account whose reading keeps it open, stay with nothing logged. With `limit`,
+/// the turn's StopFailure said `rate_limit`, a reading that keeps the account open is logged: no
+/// run has shown whether the reading reaches 100% before a turn fails on the limit. A reading it
+/// cannot read is logged. A move is logged and shown on tmux's client as `cockpit: <label> moved
+/// from <a> to <b>: <a> closed <d>`, and a refusal logs the switch's reason. Neither is an error.
+fn accounts_auto(pane: &str, limit: bool) -> Result<(), String> {
+    use crate::data::{accounts, log};
+    let mode =
+        crate::data::tmux_said(&["show-option", "-gqv", "@cockpit_switch"]).map_err(|e| format!("tmux gave no @cockpit_switch: {e}"))?;
+    match mode.trim_end_matches('\n') {
+        "" | "key" => return Ok(()),
+        "auto" => {}
+        v => return Err(format!("@cockpit_switch is {v:?}: key or auto")),
+    }
+    let Some(on) = crate::data::account_at(pane).filter(|n| n != accounts::UNSEEN) else {
+        return Ok(());
+    };
+    let root = kept_root(&accounts::read()?.accounts)?;
+    let left = match accounts::reading(&root, &on) {
+        Ok(r) => r.and_then(|r| accounts::closed_for(&r, crate::data::sessions::now())),
+        Err(e) => {
+            log(&format!(
+                "accounts auto {pane}: account {on}: {e}, so it cannot tell whether {on} is closed"
+            ));
+            return Ok(());
+        }
+    };
+    let Some(left) = left else {
+        if limit {
+            log(&format!(
+                "accounts auto {pane}: the turn failed on rate_limit, and the kept reading keeps {on} open, so it stays"
+            ));
+        }
+        return Ok(());
+    };
+    let closed = format!("{on} closed {}", fmt_dur(left));
+    match accounts_switch(pane) {
+        Ok((to, label)) => {
+            let said = format!("cockpit: {label} moved from {on} to {to}: {closed}");
+            log(&format!("accounts auto {pane}: {said}"));
+            crate::data::tmux_set(&["display-message", "-t", pane, "-l", said.as_str()]);
+        }
+        Err(why) => log(&format!("accounts auto {pane}: stays, {closed}: {why}")),
+    }
+    Ok(())
 }
 
 /// #1724, #1725: account `name`'s dir in `listed`, and the dir its claude runs under: `None` for

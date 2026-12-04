@@ -701,6 +701,26 @@ whose cause lasts comes back at its poller's next failing tick.
 
 Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at the next one.
 
+## Auto mode at a turn's end
+
+With `@cockpit_switch auto` (docs/configuration.md, "Auto mode"), a `done` or `error` from the
+pane's own claude ends its one tmux call by having tmux run `agent-state account-auto <pane>`
+through `run-shell -b` (#1604). That runs outside claude's process tree, so the restart it may
+make cannot end the hook that asked for it, and the hook returns at once. It comes last in the
+call: tmux runs a command list in order, and the transition's `if-shell` puts its commands right
+after itself, so `cockpit-tui accounts auto` reads the state this hook wrote. A StopFailure whose
+`error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
+`limit`, so a reading that keeps the account open at that point is logged. A failed tool's
+`error` is `running` by then (#1331), a subagent's StopFailure writes nothing (#1704), and a Stop
+that holds the pane for background subagents writes no state, so none of them runs it.
+
+A Stop's hooks run in parallel (<https://code.claude.com/docs/en/hooks>, "Hook handler fields":
+"When an event fires, its matching hooks run in parallel"). With no subagent files to read, the
+switch's subagent count is `@cockpit_subs`, which `done` writes in that same tmux call, so it is
+this Stop's. With files to read, `sub-reconcile` may not have written the Stop's in-flight set yet.
+An old set can only keep an ended subagent reading as running, never the other way (SubState's
+`Stopped`), so the switch refuses and logs why, and the next turn end tries again.
+
 ## Known limits
 
 - A hook that `install.sh --hooks` adds reaches a session that is already
