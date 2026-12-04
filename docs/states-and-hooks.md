@@ -782,17 +782,17 @@ mode with the same function, `switch_mode`.
   1 only for a compare read whole: basket_clear's (#1453) and the board's kill (#1454). A
   cut option name is a class of its own (#1450, the next item). These tests stay as they
   are, since the next event puts each one right:
-  - `scripts/agent-state:242` and `:244`, in `subs_build`: a cut skips the subagent count
+  - `scripts/agent-state:248` and `:250`, in `subs_build`: a cut skips the subagent count
     and the fleet sums with it. The pane's next Stop writes them, or its session's end
-    clears them (`:565`).
-  - `scripts/agent-state:643-645`, the unmark guards: a cut leaves the agent view mark, or
-    `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd (`:642`) it keeps
-    `@cockpit_fg`, which only the poller's job binding reads (`scripts/agent-poll:295`).
-    The poller drops it once the pane runs no agent (`scripts/agent-poll:283-285`), and the
-    next session's start writes a new one (`scripts/agent-state:625`).
+    clears them (`:569`).
+  - `scripts/agent-state:647-649`, the unmark guards: a cut leaves the agent view mark, or
+    `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd (`:646`) it keeps
+    `@cockpit_fg`, which only the poller's job binding reads (`scripts/agent-poll:301`).
+    The poller drops it once the pane runs no agent (`scripts/agent-poll:289-291`), and the
+    next session's start writes a new one (`scripts/agent-state:629`).
   - `scripts/agent-poll:113` and `:128`, the poller slot's claim and release: a cut skips the
     claim, leaves a dead pid that the next claim clears, or takes or drops a live poller's
-    slot. That poller exits at its next tick (`:419`), and the next hook starts one if none
+    slot. That poller exits at its next tick (`:425`), and the next hook starts one if none
     runs.
   - `scripts/lib/hook.sh:308`, the stale poller sweep, and `:202` and `:192`, `POLL_ERR_EMPTY`
     and `poll_err_is`, the empty slot's test and the compare of every take-back of
@@ -808,12 +808,12 @@ mode with the same function, `switch_mode`.
     press.
   - `cockpit.tmux:116`, the sweep sequence: a cut in the bump's value writes an empty value
     or 0, or leaves the number as it was. That event's sweep still walks
-    (`scripts/agent-state:143-145`), older sweeps skip, and the next event counts on from
+    (`scripts/agent-state:185-187`), older sweeps skip, and the next event counts on from
     there. Only an equality test reads the number. A probe on tmux 3.8 cut the bump from 5 at
     each call in turn and read 6, 5, 6, five empty values, then 0 and 0. A cut on the bump's
     option name, or in the `run-shell` command's own expansion, can lose that event's sweep
     instead, and the counts wait for the next event. The per window test of a sweep
-    (`scripts/agent-state:145`) can drop one window from the newest walk, until the next
+    (`scripts/agent-state:201`) can drop one window from the newest walk, until the next
     event.
 - The same cut can land on an option's name. tmux expands every `set-option` and
   `show-options` name as a format (3.8 `cmd-set-option.c:252`, `cmd-show-options.c:123`), so
@@ -825,20 +825,20 @@ mode with the same function, `switch_mode`.
   last call carries `-q` on each set at the top of its lists, agent-poll's unbind unsets
   `@cockpit_job` last, and mark_agentview (`scripts/lib/hook.sh`) sets the pane's `@cockpit_cfg`
   last. These stay as they are:
-  - `scripts/agent-state:570` and `:561`, the state itself: a cut on `@panestate`'s own name
+  - `scripts/agent-state:574` and `:554`, the state itself: a cut on `@panestate`'s own name
     keeps the old state until the pane's next event. The rest of the list still runs.
-  - `scripts/agent-state:117`, put's set, and its copies at `cockpit.tmux:123` and
+  - `scripts/agent-state:159`, put's set, and its copies at `cockpit.tmux:123` and
     `scripts/agent-context:71`: a cut name drops that put's retest, so a session's or the
     fleet's sum waits for the next event. A window's set sits in an `if` body of its own, so
     its retest still runs.
-  - `scripts/agent-state:99-103`, the stored formats: the stamp is set last, so after a cut
+  - `scripts/agent-state:141-145`, the stored formats: the stamp is set last, so after a cut
     the next call sets them all again. With `-q` a cut would leave one of them missing.
-  - `scripts/agent-state:242` and `:244`, in `subs_build`: a cut drops the fleet sums until
+  - `scripts/agent-state:248` and `:250`, in `subs_build`: a cut drops the fleet sums until
     the pane's next Stop.
-  - `scripts/agent-state:637-639`, the fg mark's list: a cut after the mark keeps the pane's
+  - `scripts/agent-state:641-643`, the fg mark's list: a cut after the mark keeps the pane's
     job bind. The poller binds such a pane only to a job that started after the mark
     (`scripts/agent-poll:209`), so its next tick takes the bind off.
-  - `scripts/agent-poll:128` and `:390`, the slot's release and a job's bind: the next claim
+  - `scripts/agent-poll:128` and `:396`, the slot's release and a job's bind: the next claim
     clears a dead pid, and the next tick compares the bind and sets it again.
   - `scripts/lib/hook.sh:308` and `:339`: the next sweep or hook runs them again.
   - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.

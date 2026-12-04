@@ -555,6 +555,17 @@ if [ "$state" = off ] || [ "$state" = interrupted ]; then
     # An ended session takes its review marks with it; an idle one keeps them. And its subagent
     # count (#313): SessionStart's off is a new process, which runs none. Not at idle: the lead
     # idles while its subagents work, and a report-back's UserPromptSubmit leaves the others.
+    # The rest of the record stays (#2073). After a SessionEnd that ends claude, the pane has no
+    # @panestate and runs no agent, so the board makes no row of it (tui/src/data.rs row_pane). The
+    # next session's hooks write it again: its session hook reads @cockpit_session to tell a
+    # relaunch of that id (#2077) and writes @cockpit_transcript and @cockpit_resume_dir, unmark
+    # writes @cockpit_cfg (which agent-poll reads meanwhile, #194) and @cockpit_cfg_unseen, and its
+    # status line writes @panestate_ctx and @panestate_rl. #1312 keeps @cockpit_review_err, and
+    # @cockpit_title waits for a Stop (#2091). data::CLAUDE_RECORD is the restart's list. A forget
+    # here could race a new session's writes. At SessionStart it would unset the @cockpit_cfg that
+    # unmark sets first in this call, and agent-state session's writes have no order against it:
+    # "its matching hooks run in parallel" (https://code.claude.com/docs/en/hooks). A SessionEnd for
+    # clear or resume has that session right behind it (below).
     [ -n "$idle" ] || body="$body ; set-option -pqu -t $pane @cockpit_review ; set-option -pqu -t $pane @cockpit_review_spool ; set-option -pqu -t $pane @cockpit_subs"
 elif [ "$state" = recount ]; then
     body=""
