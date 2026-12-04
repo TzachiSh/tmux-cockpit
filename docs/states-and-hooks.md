@@ -689,13 +689,13 @@ cause end, and only while the option holds that exact text, so no writer takes b
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
   the refused dir may then take the slot. A refused poller keeps the one it wrote.
 - The control character's message goes at the first sweep that finds no pane marked
-  `@cockpit_cfg_unseen bad`, and the scrub's at the first that finds none marked `1`: the mark
-  names its cause, so a pane of the other cause keeps neither (#1996). A sweep runs at the
-  plugin's load, and when a window is linked or unlinked, a pane exits or is killed, or a session
-  closes. The take-back reads every pane's mark in its own server command, so a hook that marks a
-  pane meanwhile keeps its message. A hook that takes its own pane's mark back leaves the message
-  to that sweep. The scrub message also goes when a later hook in any pane sees the scrub off or a
-  dir (above).
+  `@cockpit_cfg_unseen bad`, and the scrub's at the first that finds none marked `1`. The mark
+  names its cause, so a pane marked for one cause no longer keeps the other's message (#1996). A
+  sweep runs at the plugin's load, and when a window is linked or unlinked, a pane exits or is
+  killed, or a session closes. The take-back reads every pane's mark in its own server command,
+  so a hook that marks a pane meanwhile keeps its message. A hook that takes its own pane's mark
+  back leaves the message to that sweep. The scrub message also goes when a later hook in any
+  pane sees the scrub off or a dir (above).
 
 Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`. A read error
 whose cause lasts comes back at its poller's next failing tick.

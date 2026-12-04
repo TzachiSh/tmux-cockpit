@@ -24618,9 +24618,9 @@ is "a good tick clears it" "" "$(av_err "$AVE3" blocked.json)"
 is "and says nothing" "0" \
    "$(av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c 'cannot poll: $')"
 # #1978: a hook's message for a pane whose dir is not known, the control character's and the
-# scrub's, stays while a pane is marked @cockpit_cfg_unseen, through a poller's good read, and goes
-# at the first sweep after the last such pane. @cockpit_bg_poll is off for the sweep, so it starts
-# no poller.
+# scrub's, stays while a pane holds its cause's mark in @cockpit_cfg_unseen, bad or 1 (#1996),
+# through a poller's good read, and goes at the first sweep after the last such pane.
+# @cockpit_bg_poll is off for the sweep, so it starts no poller.
 AVCFGMSG="a config dir with a control character is not used: its pane is polled on the default dir"
 AVSCRUBMSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their"
 AVSCRUBMSG="$AVSCRUBMSG panes are polled on the default dir"

@@ -210,9 +210,10 @@ poll_err_write() { REPLY="set-option -g @cockpit_poll_err '$1'"; }    # <message
 # What this hook does to @cockpit_poll_err for the scrub: SCRUB_IF, a format that reads 1 when
 # the write is due, and SCRUB_DO, the write, for if-shell -F. The scrub on and no dir seen: the
 # message, only into an empty slot, so it replaces no other. Else that message is taken back, and
-# only that one. The slot is global, so a hook in any pane may take it back. SCRUB_UNSEEN, 1 when
-# the scrub hid this hook's dir, sets the pane's @cockpit_cfg_unseen, as a dir cfg_arg refuses
-# does: the board then names no account for the pane, its dir not known to be the default (#1601).
+# only that one. The slot is global, so a hook in any pane may take it back. SCRUB_UNSEEN,
+# SCRUB_MARK when the scrub hid this hook's dir and empty otherwise, is the pane's
+# @cockpit_cfg_unseen, as CFG_BAD_MARK is for a dir cfg_arg refuses: the board then names no
+# account for the pane, its dir not known to be the default (#1601).
 scrub_note() {
     if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && scrub_on; then
         SCRUB_UNSEEN=$SCRUB_MARK
