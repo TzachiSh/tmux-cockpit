@@ -3199,6 +3199,11 @@ note.
   pane. A second argument that is not `%<digits>` runs nothing. With neither `COCKPIT_LOG` nor a
   state folder it runs nothing and says `tmux-cockpit: agent-state account-auto: <NO_STATE_HOME>,
   so auto mode moved nothing` through `hook_fault`.
+- `agent-state account-auto-all <name>` runs `accounts auto-all <name>` as `account-auto` runs
+  `accounts auto`, and says `agent-state account-auto-all:` in the same fault. Any word goes to it
+  as one argument. In auto mode `accounts auto-all` refuses one that names no account, with
+  `accounts auto-all <word>: account <word> is not listed ...` in the log (`data::agents_on`), and
+  exits 1.
 - agent-state's `done` and `error`, from the pane's own claude (`TMUX_PANE` is the pane, not the
   poller and not an agent view), end their one tmux call with `if-shell -F -t %N
   '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}' "run-shell -b \"exec #{@cockpit_state_cmd}
@@ -3206,6 +3211,17 @@ note.
   tool's `error` is `running` by then, and a subagent's StopFailure writes nothing (#1704), so
   neither runs it. A done that holds the pane for background subagents writes no state and runs
   nothing.
+- `cockpit-tui accounts auto-all <name>` reads `@cockpit_switch` by the same rule. Unset or `key`,
+  it exits 0 and asks tmux for nothing more. On `auto` it runs the per-pane move above on each
+  pane the board names account `<name>` for (`data::agents_on`), in tmux's order: a busy pane's
+  refusal is logged as `accounts auto %N: stays, ...` and the next pane goes on. When the board
+  cannot name the panes, `agents_on`'s errors such as an unread agent list, it exits 1 with the
+  reason on stderr and logs `accounts auto-all <name>: <reason>`.
+- `cockpit-tui hook acct-note`, at a reading it keeps that closes the account when the kept one
+  did not (a first reading included), asks tmux for `@cockpit_switch`. On `auto` it makes one tmux
+  call, `if-shell -F -t %N '#{@cockpit_state_cmd}' "run-shell -b \"exec #{@cockpit_state_cmd}
+  account-auto-all <name>\""`, after the reading is kept. A value the rule refuses ends the
+  hook with exit 1 and that reason, which `hook_run` shows on the client.
 
 ### Contract changes for starting an account (#1724, for #61)
 
@@ -3720,7 +3736,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | add %N | added <dir> [<dev>:<ino>] | dirs] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and

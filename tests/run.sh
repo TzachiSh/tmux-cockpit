@@ -22921,7 +22921,8 @@ echo "== agent-state: the end of a turn runs auto mode's account-auto for the pa
 # it was given, a line a call, then fails. It answers the hooks' own call, hook launch, with 0.
 # Unset, a failed tool, a subagent's StopFailure (#1704) and a hook that is not the pane's own run
 # nothing: each due run's line comes in turn, and none between. A failed account-auto shows
-# nothing in a pane, as run-shell would show a failed command's exit there.
+# nothing in a pane, as run-shell would show a failed command's exit there. account-auto-all, and
+# acct-note's closing edge that starts it, close the block.
 if need_tmux "auto mode's trigger"; then :; else
 ATR="cockpit-atr-$$"; SOCKS="$SOCKS $ATR"
 atd=$(cd -P "$(mktmpd)" && pwd)
@@ -22980,6 +22981,18 @@ atv() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN=
 atvo="$(atv "$atp" limit)$(atv "$atp" other)$(atv x limit)"
 is "account-auto runs accounts auto with tui_log's log and limit alone, and exits 0 (#1604)" \
     "|0|0|0 accounts auto $atp limit|$atl accounts auto $atp|$atl" "$atvo $(atc | paste -sd' ')"
+# account-auto-all alone: accounts auto-all with the same log, any later word dropped, and any word
+# handed on as one argument: cockpit-tui decides which word names an account (#2083).
+atw() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN="$atd/tui" \
+    ATRD="$atd" "$DIR/scripts/agent-state" account-auto-all "$@" 2>&1; printf '|%s' "$?"; }
+: > "$atd/calls"
+atwo="$(atw main)$(atw w_2-x extra)"
+is "account-auto-all runs accounts auto-all with tui_log's log, and exits 0 (#1604)" \
+    "|0|0 accounts auto-all main|$atl accounts auto-all w_2-x|$atl" "$atwo $(atc | paste -sd' ')"
+: > "$atd/calls"
+atwn="$(atw 'x  y')$(atw '')"
+is "account-auto-all hands any word to accounts auto-all as one argument (#1604)" \
+    "|0|0 accounts auto-all x  y|$atl accounts auto-all |$atl" "$atwn $(atc | paste -sd' ')"
 # With neither COCKPIT_LOG nor a state folder, account-auto says so on the hook's client, as
 # lib/xdg.sh asks each caller of tui_log, and runs nothing. A tmux first on PATH keeps each
 # display-message. TMUX is set, as tmux sets it for each run-shell job (job.c's job_run builds the
@@ -22996,9 +23009,33 @@ atns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
 atnw="tmux-cockpit: agent-state account-auto: $atns, so auto mode moved nothing"
 is "with no state folder, account-auto says so on the client and runs nothing (#1604)" \
     "display-message -d 0 -l $atnw|" "$(cat "$atd/shown" 2>/dev/null)|$(atc)"
+# #1604: an account's closing edge. agent-context keeps the pane's reading through the suite's
+# board, whose acct-note, at a reading that closes the account over one that left it open, has
+# tmux start agent-state's account-auto-all for that account while @cockpit_switch is auto. The
+# home holds main and 2. The unset run is first, on 2 (the pane's @cockpit_cfg), so a line it
+# started comes before the auto run's, on main (no @cockpit_cfg). Each account's first reading is
+# open, so the next one, at 100%, is the edge.
+ath="$atd/h" atks="$atd/ks"
+mkdir -p "$ath/.claude" "$ath/.claude-2"
+(umask 077; mkdir -p "$atks/tmux-cockpit/accounts")
+atn() {                       # <used %>: the pane's status line, with that 5h share
+    printf '{"context_window":{"used_percentage":5},"rate_limits":{"five_hour":%s}}' \
+        "{\"used_percentage\":$1,\"resets_at\":$(( $(date +%s) + 3600 ))}" |
+        HOME="$ath" XDG_STATE_HOME="$atks" TMUX="$SOCKDIR/$ATR,0,0" TMUX_PANE="$atp" \
+        "$DIR/scripts/agent-context" >/dev/null 2>&1; }
+: > "$atd/calls"
+"$TMUX_REAL" -L "$ATR" set -gu @cockpit_switch \; \
+    set -p -t "$atp" @cockpit_cfg "$ath/.claude-2" >/dev/null 2>&1
+atn 40; atn 100
+"$TMUX_REAL" -L "$ATR" set -g @cockpit_switch auto \; set -pu -t "$atp" @cockpit_cfg >/dev/null 2>&1
+atn 40; atn 100
+until_file "$atd/calls" '*main*'
+is "with the switch unset, acct-note's edge runs nothing (#1604)" "" "$(atc | grep -v main)"
+is "acct-note at the closing edge has tmux run account-auto-all for the pane's account (#1604)" \
+    "accounts auto-all main|$atd/log" "$(atc | grep main)"
 "$TMUX_REAL" -L "$ATR" kill-server >/dev/null 2>&1
 rm -rf "$atd"
-unset -f atr atc atv
+unset -f atr atc atv atw atn
 fi
 
 echo "== tmux-yank after cockpit takes prefix y; the line after tpm's gives it back (#1814) =="

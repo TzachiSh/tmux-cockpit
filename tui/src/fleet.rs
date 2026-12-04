@@ -200,6 +200,8 @@ pub fn label_main(args: &[String]) -> i32 {
 /// window (#1724). `accounts switch %N` restarts `%N`'s claude under the next open account of
 /// `@cockpit_pool` ([`accounts_switch`], #1725), and `accounts auto %N [limit]` does it when
 /// `@cockpit_switch` is `auto` and the pane's own account is closed ([`accounts_auto`], #1604).
+/// `accounts auto-all <name>` does that for each pane the board names account `<name>` for
+/// ([`accounts_auto_all`]).
 /// `accounts add %N` makes a new account's folder and opens a window that logs in under it, which
 /// then runs `accounts added <dir> <dev>:<ino>` (#1815). `accounts dirs` prints each account's name
 /// and folder for a script ([`accounts_dirs`], #2062), and with no account it prints nothing and
@@ -207,9 +209,9 @@ pub fn label_main(args: &[String]) -> i32 {
 /// cannot be read, when `accounts dirs` cannot print its list or a folder holds a newline, when
 /// the claude path holds `=` or starts with `-`, when the folder `accounts start` would open in is
 /// gone or can't be entered (#1796), or when tmux refuses the window, and 2 for any other
-/// arguments. `accounts switch` also exits 1 for each refusal it names, and `accounts auto` only
-/// for what [`auto_logged`] says. `accounts added` says each step it could not take and exits 1
-/// then.
+/// arguments. `accounts switch` also exits 1 for each refusal it names, and `accounts auto` and
+/// `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say. `accounts added` says
+/// each step it could not take and exits 1 then.
 pub fn accounts_main(args: &[String]) -> i32 {
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => accounts_list(),
@@ -219,12 +221,13 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["switch", pane] if crate::panel::is_pane(pane) => accounts_switch(pane, &stderr_note).map(drop),
         ["auto", pane] if crate::panel::is_pane(pane) => auto_logged(pane, false),
         ["auto", pane, "limit"] if crate::panel::is_pane(pane) => auto_logged(pane, true),
+        ["auto-all", name] => auto_all_logged(name),
         ["add", pane] if crate::panel::is_pane(pane) => accounts_add(pane),
         ["added", dir] => return accounts_added(dir, None),
         ["added", dir, mark] => return accounts_added(dir, Some(*mark)),
         _ => {
             eprintln!(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | add %N | added <dir> [<dev>:<ino>] | dirs]"
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs]"
             );
             return 2;
         }
@@ -464,13 +467,45 @@ fn auto_logged(pane: &str, limit: bool) -> Result<(), String> {
     accounts_auto(pane, limit).inspect_err(|e| crate::data::log(&format!("accounts auto {pane}: {e}")))
 }
 
-/// #1604: auto mode, `@cockpit_switch auto`. `pane`'s claude moves to the next open account when
-/// its own account, as the board names it ([`account_at`](crate::data::account_at)), is closed by
-/// its kept reading, as [`said`](crate::data::accounts::said) reads it for the switch's own pick.
-/// The move is [`accounts_switch`]'s, with each of its refusals. agent-state runs this at each end
-/// of a turn of the pane's own claude, `done` or `error`, through `account-auto`. Unset or `key`,
-/// the switch is the board's `m` alone, and nothing happens here. A pane the board names no account
-/// for, `?` included, stays with nothing logged. A reading it cannot read, or that is no reading,
+/// #1604: [`accounts_auto_all`], its error also logged, as agent-state's `account-auto-all` runs
+/// it with its output dropped. Exit 1 as for [`auto_logged`], and when the board cannot name the
+/// account's panes ([`agents_on`](crate::data::agents_on)).
+fn auto_all_logged(name: &str) -> Result<(), String> {
+    accounts_auto_all(name).inspect_err(|e| crate::data::log(&format!("accounts auto-all {name}: {e}")))
+}
+
+/// #1604: auto mode at a turn's end: [`auto_pane`] for `pane` while `@cockpit_switch` is `auto`
+/// ([`switch_mode`](crate::data::accounts::switch_mode)). agent-state runs this at each end of a
+/// turn of the pane's own claude, `done` or `error`, through `account-auto`. Unset or `key`, the
+/// switch is the board's `m` alone, and nothing happens here.
+fn accounts_auto(pane: &str, limit: bool) -> Result<(), String> {
+    if crate::data::accounts::switch_mode()? {
+        auto_pane(pane, limit)?;
+    }
+    Ok(())
+}
+
+/// #1604: auto mode at an account's closing edge. `acct-note` starts it, through agent-state's
+/// `account-auto-all`, when the reading it keeps closes account `name`. With `@cockpit_switch
+/// auto`, each pane the board names that account for ([`agents_on`](crate::data::agents_on)) goes
+/// through [`auto_pane`], as at a turn's end: an idle one moves, and the switch's gate refuses a
+/// busy one, which its own turn end moves later. An error of [`auto_pane`] is the accounts' or
+/// the kept readings', the same for every pane, so the first one ends the run.
+fn accounts_auto_all(name: &str) -> Result<(), String> {
+    if crate::data::accounts::switch_mode()? {
+        for pane in crate::data::agents_on(name)? {
+            auto_pane(&pane, false)?;
+        }
+    }
+    Ok(())
+}
+
+/// #1604: auto mode for one pane. `pane`'s claude moves to the next open account when its own
+/// account, as the board names it ([`account_at`](crate::data::account_at)), is closed by its kept
+/// reading, as [`said`](crate::data::accounts::said) reads it for the switch's own pick
+/// ([`Said::closed`](crate::data::accounts::Said::closed)). The move is [`accounts_switch`]'s,
+/// with each of its refusals. A pane the board names no account for, `?` included, stays with
+/// nothing logged. A reading it cannot read, or that is no reading,
 /// is logged, as the switch cannot tell whether that account is open either, and the pane stays.
 /// One that does not close the account stays with nothing logged, but with `limit`, the turn's
 /// StopFailure said `rate_limit`, it logs what the reading said: no run has shown whether the
@@ -478,29 +513,23 @@ fn auto_logged(pane: &str, limit: bool) -> Result<(), String> {
 /// client as `cockpit: <label> moved from <a> to <b>: <a> closed <d>`, each `#` doubled for tmux
 /// ([`shown_text`](crate::pick::shown_text)), and why it copied no trust is logged. A refusal logs
 /// the switch's reason. Neither is an error.
-fn accounts_auto(pane: &str, limit: bool) -> Result<(), String> {
+fn auto_pane(pane: &str, limit: bool) -> Result<(), String> {
     use crate::data::{Lines, accounts, accounts::Said, log};
-    let mode =
-        crate::data::tmux_said(&["show-option", "-gqv", "@cockpit_switch"]).map_err(|e| format!("tmux gave no @cockpit_switch: {e}"))?;
-    match mode.trim_end_matches('\n') {
-        "" | "key" => return Ok(()),
-        "auto" => {}
-        v => return Err(format!("@cockpit_switch is {v:?}: key or auto")),
-    }
     let Some(on) = crate::data::account_at(pane).filter(|n| n != accounts::UNSEEN) else {
         return Ok(());
     };
     let root = kept_root(&accounts::read()?.accounts)?;
-    let left = match accounts::said(accounts::reading(&root, &on), crate::data::sessions::now(), Lines::NONE) {
-        Said::Open(_, Some(left)) => left,
-        s @ (Said::Unreadable(_) | Said::NotReading(_)) => {
+    let said = accounts::said(accounts::reading(&root, &on), crate::data::sessions::now(), Lines::NONE);
+    let left = match (said.closed(), said) {
+        (Some(left), _) => left,
+        (None, s @ (Said::Unreadable(_) | Said::NotReading(_))) => {
             let why = s.words().unwrap_or_default();
             log(&format!(
                 "accounts auto {pane}: account {on}: {why}, so it cannot tell whether {on} is closed, and it stays"
             ));
             return Ok(());
         }
-        s => {
+        (None, s) => {
             if limit {
                 let what = s.words().unwrap_or_else(|| "a window open".into());
                 log(&format!(

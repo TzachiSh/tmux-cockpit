@@ -742,6 +742,26 @@ this Stop's. With files to read, `sub-reconcile` may not have written the Stop's
 An old set can only keep an ended subagent reading as running, never the other way (SubState's
 `Stopped`), so the switch refuses and logs why, and the next turn end tries again.
 
+## Auto mode at an account's closing edge
+
+A pane that is idle when its account closes ends no turn. The status line's `acct-note` keeps
+each account's newest reading, and reads the kept one before it writes (#1603). When the new
+reading closes the account and the kept one did not, both read as `cockpit-tui accounts` reads
+them (`Said::closed`), and `@cockpit_switch` is `auto`, it has tmux run
+`agent-state account-auto-all <account>` through `run-shell -b`, as a turn's end runs
+`account-auto` (#1604). That runs `cockpit-tui accounts auto-all`, which takes each pane the
+board names the account for through the per-pane move. A first reading, with nothing kept before
+it, counts as an edge when it closes the account. agent-context runs `acct-note` each time the
+reading moves: its minute stamp, a share or a reset. The edge costs one tmux read of
+`@cockpit_switch` when an account closes, and nothing otherwise. Its limits are in
+docs/configuration.md, "Auto mode".
+
+The turn end's trigger stays in agent-state's one tmux call: there it reads the state the hook
+has just written, and its `#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}` test costs no process
+while auto mode is off. `acct-note` knows the edge only inside cockpit-tui, whose stdout
+`hook_run` drops (scripts/lib/tui.sh), so it starts `account-auto-all` itself. Both decide the
+mode with the same function, `switch_mode`.
+
 ## Known limits
 
 - A hook that `install.sh --hooks` adds reaches a session that is already

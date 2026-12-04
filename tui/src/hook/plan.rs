@@ -119,29 +119,49 @@ pub fn plan(verb: Verb, payload: &[u8], now: u64) -> Vec<Op> {
 /// unseen one included. `kept` reads the account's file as it is: a reading that gives a window a
 /// lower share than the kept one under the same reset is older, from a pane whose last answer
 /// came before the one that wrote the file, and is not kept either. Nor is any while that file
-/// cannot be read: `cockpit-tui accounts` says so on that account's line.
+/// cannot be read: `cockpit-tui accounts` says so on that account's line. A kept reading names the
+/// closing edge (#1604) when it closes the account and the one it replaces did not, both as
+/// [`said`](crate::data::accounts::said) reads them at `now`
+/// ([`Said::closed`](crate::data::accounts::Said::closed)). A first reading, with nothing kept
+/// before it, closes nothing before it: the board has just learned the account is closed.
 pub fn note(
     line: &[u8],
     now: u64,
     account: &dyn Fn(&str) -> Option<String>,
     kept: &dyn Fn(&str) -> crate::data::accounts::Kept,
-) -> Option<Op> {
+) -> Option<Note> {
     let (pane, reading) = std::str::from_utf8(line).ok()?.split_once(' ')?;
     if !crate::panel::is_pane(pane) {
         return None;
     }
     crate::data::Allowance::parse(reading, now, crate::data::Lines::NONE)?;
     let name = account(pane).filter(|n| n != crate::data::accounts::UNSEEN)?;
-    match kept(&name) {
+    let was = kept(&name);
+    match &was {
         Err(_) => return None,
-        Ok(Some(k)) if lower(&k, reading) => return None,
+        Ok(Some(k)) if lower(k, reading) => return None,
         Ok(_) => {}
     }
-    Some(Op::Replace {
-        dir: Dir::Accounts,
-        name,
-        text: format!("{reading}\n"),
+    let closed = |k: crate::data::accounts::Kept| crate::data::accounts::said(k, now, crate::data::Lines::NONE).closed().is_some();
+    let edge = (!closed(was) && closed(Ok(Some(reading.to_string())))).then(|| (pane.to_string(), name.clone()));
+    Some(Note {
+        op: Op::Replace {
+            dir: Dir::Accounts,
+            name,
+            text: format!("{reading}\n"),
+        },
+        edge,
     })
+}
+
+/// What [`note`] keeps for one line of agent-context's.
+#[derive(Debug, PartialEq)]
+pub struct Note {
+    /// The reading, written whole into the file of the pane's account.
+    pub op: Op,
+    /// #1604: the pane and its account, when the reading kept closes the account at this write:
+    /// the closing edge, where auto mode moves the account's idle panes.
+    pub edge: Option<(String, String)>,
 }
 
 /// #1603: whether `new` gives a window a lower share than `kept` does under the same reset.
@@ -167,14 +187,69 @@ mod tests {
 
     /// `note` at T, whatever pane named `account`, with no file kept for it.
     fn noted(line: &str, account: Option<&str>) -> Option<Op> {
-        note(line.as_bytes(), T, &|_: &str| account.map(String::from), &|_: &str| Ok(None))
+        note(line.as_bytes(), T, &|_: &str| account.map(String::from), &|_: &str| Ok(None)).map(|n| n.op)
     }
 
     /// `note` at T for account p2, whose file holds `kept`.
     fn noted_over(line: &str, kept: &str) -> Option<Op> {
+        edge_over(line, Some(kept)).map(|n| n.op)
+    }
+
+    /// #1604: `note` at T for account p2, whose file holds `kept`, or none.
+    fn edge_over(line: &str, kept: Option<&str>) -> Option<Note> {
         note(line.as_bytes(), T, &|_: &str| Some("p2".into()), &|_: &str| {
-            Ok(Some(kept.to_string()))
+            Ok(kept.map(String::from))
         })
+    }
+
+    /// #1604: a reading a minute old at T whose 5h window is at 100%, so it closes its account.
+    fn full() -> String {
+        format!("{}_100_{}_12_{}", T - 60, T + 3600, T + 86400)
+    }
+
+    /// #1604: the edge `note` names for p2's line `%5 <new>` over `kept`.
+    fn edge(new: &str, kept: Option<&str>) -> Option<(String, String)> {
+        edge_over(&format!("%5 {new}"), kept).and_then(|n| n.edge)
+    }
+
+    #[test]
+    fn a_note_that_closes_an_open_account_marks_the_edge() {
+        let open = format!("{}_40_{}_12_{}", T - 120, T + 3600, T + 86400);
+        assert_eq!(edge(&full(), Some(&open)), Some(("%5".into(), "p2".into())));
+    }
+
+    #[test]
+    fn a_note_on_an_account_already_closed_marks_no_edge() {
+        let was = format!("{}_100_{}_12_{}", T - 120, T + 3600, T + 86400);
+        assert_eq!(
+            edge_over(&format!("%5 {}", full()), Some(&was)).map(|n| n.op),
+            Some(kept_as(&full()))
+        );
+        assert_eq!(edge(&full(), Some(&was)), None);
+    }
+
+    #[test]
+    fn a_first_note_that_closes_the_account_marks_the_edge() {
+        assert_eq!(edge(&full(), None), Some(("%5".into(), "p2".into())));
+    }
+
+    #[test]
+    fn a_note_that_leaves_the_account_open_marks_no_edge() {
+        let open = format!("{}_30_{}_12_{}", T - 120, T + 3600, T + 86400);
+        assert_eq!(
+            edge_over(&format!("%5 {}", reading()), Some(&open)).map(|n| n.op),
+            Some(kept_as(&reading()))
+        );
+        assert_eq!(edge(&reading(), Some(&open)), None);
+        assert_eq!(edge(&reading(), None), None, "nothing kept");
+    }
+
+    #[test]
+    fn an_older_note_marks_no_edge() {
+        // the 5h window lower under the same reset, so older, though its weekly one is full
+        let was = format!("{}_50_{}_20_{}", T - 120, T + 3600, T + 86400);
+        let old = format!("{}_40_{}_100_{}", T - 60, T + 3600, T + 86400);
+        assert_eq!(edge_over(&format!("%5 {old}"), Some(&was)), None);
     }
 
     /// The write that keeps `r` for p2.

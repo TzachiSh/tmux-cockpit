@@ -385,18 +385,33 @@ pub(crate) fn next_open(pool: &[String], current: &str, said: impl Fn(&str) -> S
     let mut closed = Vec::new();
     for n in pool.iter().filter(|n| *n != current) {
         match said(n) {
-            Said::Nothing | Said::Reset | Said::Open(_, None) => return Ok(n.clone()),
-            Said::Open(_, Some(s)) => closed.push(format!("{n} closed {}", super::fmt_dur(s))),
             s @ (Said::Unreadable(_) | Said::NotReading(_)) => {
                 let why = s.words().unwrap_or_default();
                 return Err(format!("account {n}: {why}, so the switch cannot tell whether it is open"));
             }
+            s => match s.closed() {
+                None => return Ok(n.clone()),
+                Some(left) => closed.push(format!("{n} closed {}", super::fmt_dur(left))),
+            },
         }
     }
     if closed.is_empty() {
         Err(format!("@cockpit_pool names no account but {current}"))
     } else {
         Err(format!("no other account in @cockpit_pool is open: {}", closed.join(", ")))
+    }
+}
+
+/// #1604: whether `@cockpit_switch` asks for auto mode, the one mode rule of its two triggers: a
+/// turn's end (`cockpit-tui accounts auto`) and an account's closing edge (`acct-note`). Unset or
+/// `key`, the switch is the board's `m` alone: `false`. `auto`: `true`. Any other value, and a
+/// tmux that does not answer, is an error.
+pub(crate) fn switch_mode() -> Result<bool, String> {
+    let mode = super::tmux_said(&["show-option", "-gqv", "@cockpit_switch"]).map_err(|e| format!("tmux gave no @cockpit_switch: {e}"))?;
+    match mode.trim_end_matches('\n') {
+        "" | "key" => Ok(false),
+        "auto" => Ok(true),
+        v => Err(format!("@cockpit_switch is {v:?}: key or auto")),
     }
 }
 
@@ -461,6 +476,16 @@ pub(crate) fn said(kept: Kept, now: u64, lines: super::Lines) -> Said {
 }
 
 impl Said {
+    /// #1604: how long the reading keeps the account closed, `None` while it does not: the one
+    /// closed rule that the switch's pick ([`next_open`]), auto mode at a turn's end and
+    /// `acct-note`'s closing edge read.
+    pub(crate) fn closed(&self) -> Option<u64> {
+        match self {
+            Said::Open(_, closed) => *closed,
+            _ => None,
+        }
+    }
+
     /// The words for an account with no window open to show: why there is none, or how long it
     /// stays closed. `None` while a window is open.
     pub(crate) fn words(&self) -> Option<String> {
