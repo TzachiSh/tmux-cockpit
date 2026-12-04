@@ -78,7 +78,7 @@ timer.
 | `Stop` | `done`, unless the payload's `background_tasks` lists a subagent: then no state changes (see [Background subagents](#background-subagents)). Either way `@cockpit_subs` takes the count (see [Subagent count](#subagent-count)) |
 | `Stop` (2nd) | `sub-reconcile` — writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log; an agent the log had running that is not in it has ended; no pane state. Before `review-gate`: `--hooks` re-appends review-gate's entry on every run, so an entry after it would swap places each time |
 | `Stop` (3rd) | `review-gate` — flags `◆` when the finished diff is unreviewed, and leaves it as it is on a `Stop` paused on background subagents (see [Background subagents](#background-subagents)); hands a queued review to the agent at this turn boundary (`additionalContext` on stdout, once); caps a `/goal` rewake chain at `@cockpit_rewake_cap` and honours `review-gate --concede` (see [A goal that will not be met](#a-goal-that-will-not-be-met)) |
-| `StopFailure` | `error` — a turn killed by an API error fires this, **not** `Stop`; unwired, it left a bright "working" marker forever. The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent writes nothing (#1704). An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042), so both still read as the turn's |
+| `StopFailure` | `error` — a turn killed by an API error fires this, **not** `Stop`; unwired, it left a bright "working" marker forever. The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent writes nothing (#1704). An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042). So it writes `error` only over `running` (#2042): it "Runs instead of Stop when the turn ends due to an API error" (<https://code.claude.com/docs/en/hooks>, "StopFailure"), and the pane is `running` for the whole of a turn, so one that finds the pane `done` or with no state ended no turn of the pane's and writes nothing. A helper's failure during a turn still reads as the turn's (#2080) |
 | `Notification` | `notify` (parses the JSON on stdin) |
 | `WorktreeCreate` | `worktree-create` — `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD; an existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine; subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove` — when claude means to remove a tree the hook above made (remove on `ExitWorktree`, verified on 2.1.246; a subagent finishing clean, per the docs), a clean tree on a merged branch goes, tree and branch; a dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind; `git worktree remove` plus `git branch -d` |
@@ -724,16 +724,17 @@ Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at t
 ## Auto mode at a turn's end
 
 With `@cockpit_switch auto` (docs/configuration.md, "Auto mode"), a `done` or `error` from the
-pane's own claude ends its one tmux call by having tmux run `agent-state account-auto <pane>`
+pane's own claude ends the state it writes by having tmux run `agent-state account-auto <pane>`
 through `run-shell -b` (#1604). That runs outside claude's process tree, so the restart it may
-make cannot end the hook that asked for it, and the hook returns at once. It comes last in the
-call: tmux runs a command list in order, and the transition's `if-shell` puts its commands right
-after itself, so `cockpit-tui accounts auto` reads the state this hook wrote. A StopFailure whose
+make cannot end the hook that asked for it, and the hook returns at once. It is the last command
+of the transition's body: tmux runs it only when the hook writes its state, after that write, so
+`cockpit-tui accounts auto` reads the state this hook wrote, and a refused transition runs none
+(#2042). A StopFailure whose
 `error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
 `limit`, so a reading that does not close the account at that point is logged with what it said.
 A failed tool's `error` is `running` by then (#1331), a subagent's StopFailure writes nothing
-(#1704), and a Stop that holds the pane for background subagents writes no state, so none of them
-runs it.
+(#1704), a StopFailure that finds the pane not `running` writes nothing (#2042), and a Stop that
+holds the pane for background subagents writes no state, so none of them runs it.
 
 A Stop's hooks run in parallel (<https://code.claude.com/docs/en/hooks>, "Hook handler fields":
 "When an event fires, its matching hooks run in parallel"). With no subagent files to read, the

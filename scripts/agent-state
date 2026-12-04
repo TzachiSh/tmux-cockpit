@@ -78,7 +78,7 @@ account-auto)
 esac
 
 state="${1:-off}"
-poll="" view="" limit=""
+poll="" view="" limit="" turn_failed=""
 if [ "$state" = poll ]; then
     # poll <state> <pane> [ask]: the agent-view poller's write (#174). It owns the state, so
     # the stickiness below does not apply, and it may only write a closed set of values.
@@ -368,6 +368,12 @@ needs-input|error)
             # StopFailure names none, and stays error.
             agent_key || exit 0
             [ -z "$REPLY" ] || exit 0
+            # #2042: it "Runs instead of Stop when the turn ends due to an API error"
+            # (https://code.claude.com/docs/en/hooks, "StopFailure"), and the pane is running for
+            # the whole of a turn. One that finds any other state ended no turn of the pane's: a
+            # Claude Code helper query's fires with no agent_id at an idle prompt
+            # (anthropics/claude-code#91419, and 2.1.335's code, not a run). Only over running.
+            turn_failed=1
             # The turn's own failure on its limit, for auto mode (#1604, account-auto's limit).
             json_str error; [ "$REPLY" != rate_limit ] || limit=1
         fi
@@ -498,7 +504,9 @@ case "$state" in
                  [ -z "${ask_when:-}" ] ||
                      when="#{?#{&&:#{==:$cur,needs-input},#{@panestate_ask}},$ask_when,$when}" ;;
     needs-input) when="#{!=:$cur,needs-input}" ;;
-    error)       when="#{?#{m/r:^(error|needs-input)\$,$cur},0,1}" ;;
+    # A turn's own StopFailure only over running (#2042, above).
+    error)       when="#{?#{m/r:^(error|needs-input)\$,$cur},0,1}"
+                 [ -z "$turn_failed" ] || when="#{==:$cur,running}" ;;
     done)        when="#{?#{m/r:^(done|needs-input|error)\$,$cur},0,1}" ;;
     wake)        when="#{?$cur,#{==:$cur,done},1}" ;;
     # Claude goes idle while blocked on a prompt too, so idle must not clear an alert.
@@ -615,6 +623,19 @@ win_sums; sess_sums; fleet_sums
 # Wake every running board: each lists `wait-for -S <its channel> ; ` in @cockpit_board_wake
 # (tui/src/push.rs), and run-shell -C runs that list inside this call. No board, an empty list.
 body="$body ; run-shell -C '#{@cockpit_board_wake}'"
+# Auto mode (#1604): at the end of a turn of the pane's own claude, done or error, tmux runs
+# account-auto for the pane while @cockpit_switch is set, and cockpit-tui's accounts auto reads
+# whether it is auto and whether the pane's account is closed. Last in the transition's body, so
+# it runs only when this hook writes its state, after that write: a refused transition, such as a
+# StopFailure that finds the pane not running, runs none (#2042). A failed tool's error is running
+# by now, and a subagent's StopFailure wrote nothing (#1704). run-shell -b starts it apart from
+# claude, and returns at once.
+if [ -n "$fgown" ]; then
+    case "$state" in done|error)
+        body="$body ; if -F -t $pane '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}' { run-shell"
+        body="$body -b 'exec #{@cockpit_state_cmd} account-auto $pane${limit:+ limit}' }" ;;
+    esac
+fi
 # Fail-open: a hook must never block the agent that fired it.
 unmark=()
 if [ -n "$fgown" ]; then
@@ -704,19 +725,6 @@ q=${body# ; } bs=\\ dq='"' dl='$'
 case $q in *[\\\"\$]*)
     q=${q//"$bs"/"$bs$bs"}; q=${q//"$dq"/"$bs$dq"}; q=${q//"$dl"/"$bs$dl"} ;;
 esac
-# Auto mode (#1604): at the end of a turn of the pane's own claude, done or error, tmux runs
-# account-auto for the pane while @cockpit_switch is set, and cockpit-tui's accounts auto reads
-# whether it is auto and whether the pane's account is closed. A failed tool's error is running by
-# now, and a subagent's StopFailure wrote nothing (#1704). Last in this call: tmux runs a command
-# list in order, and the transition's if-shell puts its commands right after itself, so the state
-# it reads is this hook's. run-shell -b starts it apart from claude, and returns at once.
-auto=()
-if [ -n "$fgown" ]; then
-    case "$state" in done|error)
-        auto=(';' if-shell -F -t "$pane" '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}'
-            "run-shell -b \"exec #{@cockpit_state_cmd} account-auto $pane${limit:+ limit}\"") ;;
-    esac
-fi
 tmux ${unmark[@]+"${unmark[@]}"} ${subs_cmd[@]+"${subs_cmd[@]}" ';'} \
-    if-shell -F -t "$pane" "$skip" "" "if -F -t $pane '$skip' '' \"$q\"" ${auto[@]+"${auto[@]}"} \
+    if-shell -F -t "$pane" "$skip" "" "if -F -t $pane '$skip' '' \"$q\"" \
     >/dev/null 2>&1 || true

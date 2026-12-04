@@ -3200,12 +3200,13 @@ note.
   state folder it runs nothing and says `tmux-cockpit: agent-state account-auto: <NO_STATE_HOME>,
   so auto mode moved nothing` through `hook_fault`.
 - agent-state's `done` and `error`, from the pane's own claude (`TMUX_PANE` is the pane, not the
-  poller and not an agent view), end their one tmux call with `if-shell -F -t %N
-  '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}' "run-shell -b \"exec #{@cockpit_state_cmd}
-  account-auto %N\""`, with ` limit` after a StopFailure whose `error` is `rate_limit`. A failed
-  tool's `error` is `running` by then, and a subagent's StopFailure writes nothing (#1704), so
-  neither runs it. A done that holds the pane for background subagents writes no state and runs
-  nothing.
+  poller and not an agent view), end the transition they write with `if -F -t %N
+  '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}' { run-shell -b 'exec #{@cockpit_state_cmd}
+  account-auto %N' }`, with ` limit` after a StopFailure whose `error` is `rate_limit`, so a refused
+  transition runs none (#2042). A failed tool's `error` is `running` by then, a subagent's
+  StopFailure writes nothing (#1704), and a StopFailure that finds the pane not `running` writes
+  nothing (#2042), so none of them runs it. A done that holds the pane for background subagents
+  writes no state and runs nothing.
 
 ### Contract changes for starting an account (#1724, for #61)
 
