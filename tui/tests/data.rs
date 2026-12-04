@@ -3033,16 +3033,21 @@ fn a_pace_mark_shows_a_day_after_a_reset() {
 // The accounts are the config folders under HOME (#1814): `.claude` is `main`, each logged-in
 // `.claude-<name>` is `<name>`. A tile names one only when there are two or more to tell apart.
 
+/// #2039: a session id as the hooks save one in `@cockpit_session`, a lowercase UUID.
+const SID: &str = "0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
+
 /// The card of a pane whose transcript gives `opus · 84k`, with the accounts `main` and those in
 /// `names`, and its FIELDS `at` set, `$HOME` in a value being the rig's: its bottom border row.
+/// The pane holds [`SID`] unless `at` sets field 7, and the transcript is its session's.
 fn acct_foot(tag: &str, names: &[&str], at: &[(usize, &str)]) -> String {
     let r = Rig::new(tag);
     r.accounts(names);
-    r.transcript("s1", &opus_84k());
     let home = r.dir.display().to_string();
     let at: Vec<(usize, String)> = at.iter().map(|(i, v)| (*i, v.replace("$HOME", &home))).collect();
     let at: Vec<(usize, &str)> = at.iter().map(|(i, v)| (*i, v.as_str())).collect();
-    foot_of(&r, set_fields(&hooked("%1", "done", "s1"), &at), 60)
+    let row = set_fields(&hooked("%1", "done", SID), &at);
+    r.transcript(row.split('\u{1f}').nth(7).unwrap(), &opus_84k());
+    foot_of(&r, row, 60)
 }
 
 /// No account name on a card: the model and the context come first.
@@ -3092,6 +3097,14 @@ fn a_pane_whose_claude_ended_and_that_runs_another_agent_is_named_nothing() {
 fn a_claude_with_no_panestate_and_an_unseen_dir_is_named_unseen() {
     let foot = acct_foot("acctunsetq", &["2"], &[(4, "-"), (23, "1")]);
     assert!(foot.contains(" ? · opus · 84k ") && !foot.contains("main"), "{foot}");
+}
+
+/// #2039: a claude with @panestate unset whose @cockpit_session is no session id, as only a hand
+/// sets one, holds no session: it is named no account, though its hooks recorded a dir.
+#[test]
+fn a_claude_with_no_panestate_and_no_session_id_is_named_nothing() {
+    let foot = acct_foot("acctnosid", &["2"], &[(4, "-"), (7, "s1"), (22, "$HOME/.claude-2")]);
+    assert!(unnamed(&foot), "{foot}");
 }
 
 /// #1601: a pane whose hooks recorded no dir runs on Claude Code's default, `~/.claude`, `main`.

@@ -2664,13 +2664,13 @@ note.
   started in`), a start folder that is gone or can't be entered (#1796), or an account
   that `command` refuses (`✕ cockpit: not resumed: <label>: account unknown`, #1746); and a
   second copy, `✕ cockpit: <first 8 of the id> is already running in <label>`, when
-  any pane, the target included, holds the id and runs an agent (its command
-  in `@cockpit_agents_glob`, or version-shaped), with or without `@panestate`
-  (SessionStart and idle clear it), read by `cockpit-tui resume running` at the key
-  so a stale board cannot skip it ([Resume rules](#resume-rules-1691)). An ended
-  pane holding it does not block. The wrapper reads the command only, not the
-  process tree the board reads: a live agent under a foreground editor is not
-  seen there.
+  any pane, the target included, holds the id and runs Claude Code (its command
+  `claude` while `@cockpit_agents_glob` names it, or version-shaped, #2039), with or
+  without `@panestate` (SessionStart and idle clear it), read by `cockpit-tui resume
+  running` at the key so a stale board cannot skip it ([Resume rules](#resume-rules-1691)).
+  An ended pane holding it does not block, nor does one where another agent, such as
+  codex, runs now. The wrapper reads the command only, not the process tree the board
+  reads: a live claude under a foreground editor is not seen there.
 - The `?` legend gains `◌ ended: its agent is gone`.
 - Goldens: the confirm's question in `board-confirm-{60,100}`; the `x` and `o`
   rows and the legend in `board-help-{60,100,180,tiles-100}`. No list or tile
@@ -5172,11 +5172,14 @@ session in a new pane. The board's `o` calls `running` and `command`. `live` is 
 and the `o` key agree on which sessions run (#1719).
 
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
-  pane that holds the id in `@cockpit_session` and whose command is an agent's by the
-  board's own test, `data::agentish`: an entry of `@cockpit_agents_glob`, or a
-  version-shaped name. It does not look at `@panestate`, which SessionStart and idle clear,
-  or at the process tree. One `list-panes -a`. When tmux or the agent list cannot be read
-  it refuses, exit 1 with one line on stderr: no answer is no "not running".
+  pane that holds the id in `@cockpit_session` and whose command is Claude Code's by
+  `data::session_runs` (#2039): `claude` while `@cockpit_agents_glob` names it, or a
+  version-shaped name, Claude Code's process title. A pane whose claude ended keeps the id, as
+  SessionEnd leaves it, so one where another agent, such as codex, runs now runs no session.
+  The board's account of a pane with no `@panestate` asks the same rule. It does not look at
+  `@panestate`, which SessionStart and idle clear, or at the process tree. One `list-panes -a`.
+  When tmux or the agent list cannot be read it refuses, exit 1 with one line on stderr: no
+  answer is no "not running".
 - **live** prints, one per line, each session id that `running` would name a pane for, once,
   in the order of its first pane. It refuses as `running` does.
 - **command** (#1796) prints the line that resumes the session in `<folder>`,

@@ -26076,13 +26076,14 @@ is "#1691: and with no @cockpit_resume_dir nothing is split, nothing ran" "1 " \
     "$(rs_panes "$R") $(cat "$RSD/ran" 2>/dev/null)"
 "$TMUX_REAL" -L "$RS" kill-pane -t "$R" 2>/dev/null
 unset rsnd
-# A second copy of a live session is refused: a pane whose command is an
-# agent (by @cockpit_agents_glob, or a claude renamed to its version) holding
+# A second copy of a live session is refused: a pane whose command is Claude
+# Code's (claude on @cockpit_agents_glob, or a claude renamed to its version) holding
 # the id. The ended panes above held it too and never blocked a resume.
 "$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
-# The test is the board's agentish, which `cockpit-tui resume running` calls (#1691, #830): no
-# digit is needed between separators, and a relative path and leading dashes are cut. tmux
-# shows /x/-2.1.318 as -2.1.318 (it drops dashes first, then a path only after a leading /).
+# The test is the board's data::session_runs, which `cockpit-tui resume running` calls (#1691,
+# #830, #2039): no digit is needed between separators, and a relative path and leading dashes
+# are cut. tmux shows /x/-2.1.318 as -2.1.318 (it drops dashes first, then a path only after a
+# leading /).
 for argv0 in claude 2.1.246 2..1 2.1.318. 2_1_318_ ./2.1.318 /x/-2.1.318; do
     RL=$("$TMUX_REAL" -L "$RS" new-window -d -P -F '#{pane_id}' -t t: "exec -a $argv0 sleep 3600")
     "$TMUX_REAL" -L "$RS" set -p -t "$RL" @panestate running
@@ -32689,10 +32690,11 @@ env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$ACSP,0,0" PATH="$AVBIN:$PATH
 is "agent-poll keeps the agent view of cursor, OPENCODE, CLAUDE, drops snooze's" "1 1 1  " \
     "$(ac_each '#{@cockpit_agentview}')"
 
-# cockpit-board's resume refuses a second copy of a session live in an agent's pane: here
-# OPENCODE holds it. A stub binary writes the action, as in the #301 block.
+# cockpit-board's resume refuses a second copy of a session that a claude runs: here CLAUDE holds
+# snooze's session, a claude whose command the entry claude matches in any case. A stub binary
+# writes the action, as in the #301 block.
 SID=0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
-ac set -p -t "$ACO" @cockpit_session "$SID"
+ac set -p -t "$ACL" @cockpit_session "$SID"
 ac set -p -t "$ACS" @cockpit_session "$SID"; ac set -p -t "$ACS" @panestate needs-input
 cat > "$ACD/bin" <<ACBIN
 #!/bin/sh
@@ -32704,29 +32706,35 @@ if [ "\$1" = label ]; then
 fi
 # resume (#1691): the running check and the command are the real binary's
 [ "\$1" != resume ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
-[ "\${5:-}" = "" ] || cat "\$5" >> "$ACD/note"
-[ ! -e "$ACD/once" ] || exit 0
-: > "$ACD/once"
+# the rest is the board's, for one row: AC_ROW is that row's folder
+[ "\${5:-}" = "" ] || cat "\$5" >> "\$AC_ROW/note"
+[ ! -e "\$AC_ROW/once" ] || exit 0
+: > "\$AC_ROW/once"
 printf '%s\n' "$SID" > "\$COCKPIT_ACTION.expect"
 printf 'resume %s\n' "$ACS" > "\$COCKPIT_ACTION"
 ACBIN
 chmod +x "$ACD/bin"
-# A claude of the row's own, first on the window's PATH (#978): were the refusal to fail,
+# One o on snooze from a board window of its own, each row's files in its own folder. A claude
+# of the row's own comes first on the window's PATH (#978): were the refusal to fail,
 # cockpit-board's resume would run `claude --resume`, and it must reach this, which logs its
-# argv, never one a developer's PATH holds.
-mkdir -p "$ACD/stub"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "${0%%/*}/ran"\nexit 0\n' > "$ACD/stub/claude"
-chmod +x "$ACD/stub/claude"
-# The window says which claude it would run, so a row sees the stub is the one reached.
-ac new-window -d -t t: -c "$ACD" "PATH=\"$ACD/stub:\$PATH\"; export PATH; \
-command -v claude > $(tq "$ACD/which"); env COCKPIT_TUI_BIN=$(tq "$ACD/bin") \
-XDG_STATE_HOME=$(tq "$ACD/state") COCKPIT_LOG=$(tq "$ACD/tui.log") \
+# argv, never one a developer's PATH holds. The window says which claude it would run, so a row
+# sees the stub is the one reached. Its HOME's .claude is the default account a resume runs under.
+ac_o() {                      # ac_o <folder>: one o on snooze; note, which, done and stub/ran there
+    mkdir -p "$1/stub" "$1/home/.claude"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "${0%%/*}/ran"\nexit 0\n' > "$1/stub/claude"
+    chmod +x "$1/stub/claude"
+    ac new-window -d -t t: -c "$1" "PATH=$(tq "$1/stub"):\$PATH; export PATH; \
+command -v claude > $(tq "$1/which"); env AC_ROW=$(tq "$1") COCKPIT_TUI_BIN=$(tq "$ACD/bin") \
+HOME=$(tq "$1/home") XDG_STATE_HOME=$(tq "$1/state") COCKPIT_LOG=$(tq "$1/tui.log") \
 $(tq "$DIR/scripts/cockpit-board") -p $ACH; \
-echo x > $(tq "$ACD/done")"
-until_file "$ACD/done" 'x'
-is "resume: a session live in OPENCODE is not opened twice" \
-    "✕ cockpit: ${SID:0:8} is already running in lbl${ACO#%}" "$(cat "$ACD/note" 2>/dev/null)"
-is "the window's claude is the row's own" "$ACD/stub/claude" "$(cat "$ACD/which" 2>/dev/null)"
+echo x > $(tq "$1/done")"
+    until_file "$1/done" 'x'
+}
+ac_o "$ACD/o1"
+is "resume: a session live in CLAUDE is not opened twice" \
+    "✕ cockpit: ${SID:0:8} is already running in lbl${ACL#%}" "$(cat "$ACD/o1/note" 2>/dev/null)"
+is "the window's claude is the row's own" "$ACD/o1/stub/claude" \
+    "$(cat "$ACD/o1/which" 2>/dev/null)"
 # The stub writes its line a moment before or after `done` appears, and a read right at `done`
 # can come first (#1001). A claude started for the resume runs in a pane, by a split or in a
 # window of its own, and that pane closes after the stub's write. So: wait until the server
@@ -32736,9 +32744,19 @@ is "the window's claude is the row's own" "$ACD/stub/claude" "$(cat "$ACD/which"
 # then agree with itself (#1030).
 until_out xxxxx ac display -p '#{S:#{W:#{P:x}}}'
 is "and no claude was started for it" "xxxxx|" \
-    "$(ac display -p '#{S:#{W:#{P:x}}}')|$(cat "$ACD/stub/ran" 2>/dev/null)"
+    "$(ac display -p '#{S:#{W:#{P:x}}}')|$(cat "$ACD/o1/stub/ran" 2>/dev/null)"
+# #2039: the same session on OPENCODE alone. OpenCode is an agent but no claude, so no claude
+# runs the session there and o resumes it: the row's own stub claude gets --resume and the id.
+# The row reads that argv and the note, which stays empty, as the board ends on a resume. snooze
+# needs a start folder for o to go ahead.
+ac set -pu -t "$ACL" @cockpit_session; ac set -p -t "$ACO" @cockpit_session "$SID"
+ac set -p -t "$ACS" @cockpit_resume_dir "$ACD"
+ac_o "$ACD/o2"
+until_file "$ACD/o2/stub/ran" '?*'
+is "resume: a session OPENCODE alone holds runs no claude, so o resumes it" "|--resume $SID" \
+    "$(cat "$ACD/o2/note" 2>/dev/null)|$(cat "$ACD/o2/stub/ran" 2>/dev/null)"
 ac kill-server >/dev/null 2>&1
-unset -f ac ac_pane ac_each ac_wd ac_jump ac_deliver
+unset -f ac ac_pane ac_each ac_wd ac_jump ac_deliver ac_o
 
 # The sessions screen: gamma's claude, waiting, is an agent under the entry CLAUDE, so gamma
 # sorts first, the row Enter switches to. Counted as no agent, beta comes first.

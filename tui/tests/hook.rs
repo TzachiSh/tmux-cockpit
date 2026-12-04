@@ -1222,7 +1222,7 @@ fn accounts_start_copies_no_trust_while_a_claude_with_no_panestate_runs_on_the_a
     let dir = two.display().to_string();
     let (target, own) = untrusted(&f.0, &two);
     let mut r = vec![""; cockpit_tui::data::FIELDS_N];
-    (r[0], r[3], r[7], r[22]) = ("%5", "claude", "s1", dir.as_str());
+    (r[0], r[3], r[7], r[22]) = ("%5", "claude", "11111111-2222-4333-8444-555555555555", dir.as_str());
     std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
     let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), busy.to_string()));
