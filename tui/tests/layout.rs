@@ -333,6 +333,71 @@ fn plan_previews_a_save_against_the_live_server() {
     assert_eq!(text(&none.stderr), "cockpit-tui: layout: no tmux server running\n");
 }
 
+/// A save of window `alpha:1`, a Claude pane with @panestate set whose @cockpit_session holds
+/// `session`: the pane and the save.
+fn save_claude_holding(r: &Rig, session: &str) -> (String, PathBuf) {
+    let (claude, _) = r.pane(&["new-window", "-t", "alpha:"], "claude", "c", &[]);
+    for (opt, val) in [("@panestate", "idle"), ("@cockpit_session", session)] {
+        r.tmux(&["set-option", "-p", "-t", &claude, opt, val]);
+    }
+    let saved = r.layout(&["save"]);
+    assert!(saved.status.success(), "{}", text(&saved.stderr));
+    (claude, r.saves().remove(0))
+}
+
+/// #2048: a save keeps no @cockpit_session that is no session id. A Claude pane's is `null`.
+#[test]
+fn a_claude_panes_session_that_is_no_session_id_is_saved_as_null() {
+    let Some(r) = Rig::start("nullid") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (_, file) = save_claude_holding(&r, "x");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let run = &v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"];
+    assert_eq!(run.get("session"), Some(&Value::Null), "{v}");
+}
+
+/// #2048: a save edited by hand names the session `x`, and the live Claude pane's
+/// @cockpit_session holds `x` too. That is no session id, so no session runs in the pane
+/// (`data::session_runs`). The window is there with no claude x in it.
+#[test]
+fn a_saved_session_that_is_no_session_id_is_no_claude_in_a_window_there() {
+    let Some(r) = Rig::start("noid") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (_, file) = save_claude_holding(&r, "x");
+    let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"]["session"] = json!("x");
+    std::fs::write(&file, v.to_string()).unwrap();
+    let out = r.layout(&["plan", "latest"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let plan = text(&out.stdout);
+    assert_eq!(plan.lines().nth(1), Some("alpha:1.0  already there, no claude x in it"), "{plan}");
+}
+
+/// #2048: a pane that runs claude, off the agent list and with no @panestate, is no agent's to
+/// the board. Its session id runs in no claude, so the window is there with no claude in it.
+#[test]
+fn a_claude_off_the_agent_list_is_no_claude_in_a_window_there() {
+    let Some(r) = Rig::start("offlist") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let (claude, _) = save_claude_holding(&r, ID);
+    r.tmux(&["set-option", "-p", "-u", "-t", &claude, "@panestate"]);
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|codex|"]);
+    let out = r.layout(&["plan", "latest"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let plan = text(&out.stdout);
+    assert_eq!(
+        plan.lines().nth(1),
+        Some("alpha:1.0  already there, no claude 0b5e7c1a in it"),
+        "{plan}"
+    );
+}
+
 /// `<projects>/<slug>`: Claude Code's folder for a session started in `cwd`, every byte outside
 /// `[A-Za-z0-9-]` a `-` (the rule `data::transcript` reads by).
 fn transcript(account: &Path, cwd: &Path) -> PathBuf {

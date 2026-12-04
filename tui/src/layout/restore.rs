@@ -2,8 +2,8 @@
 //! live server, per window and per pane, adding only what is missing, and the restore that does
 //! it. docs/tui.md, "Layout saves".
 use crate::branch::{FolderFault, folder_fault};
+use crate::data::LayoutPane;
 use crate::data::accounts::MAIN;
-use crate::data::{LayoutPane, Runs};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -139,11 +139,11 @@ fn plan_under(w: &dyn super::World, dir: &Path, save: &str) -> Result<Plan, Stri
     for win in &mut windows {
         match win.fate {
             WindowFate::There { index } => {
-                // `@cockpit_session` outlives its claude: only a pane that runs one holds it
+                // the sessions the window's claudes run (`LayoutPane::claude_session`, #2048)
                 let held: Vec<&str> = live
                     .iter()
-                    .filter(|p| p.session == win.session && p.window == index && matches!(p.runs, Runs::Claude(_)))
-                    .map(|p| p.session_id.as_str())
+                    .filter(|p| p.session == win.session && p.window == index)
+                    .filter_map(|p| p.claude_session.as_deref())
                     .collect();
                 for p in &mut win.panes {
                     if let Run::Claude { id: Some(id), .. } = &p.run
@@ -1060,6 +1060,7 @@ mod tests {
     use super::super::tests::{Fake, ID, Tmp, go, private, shell};
     use super::super::{Fail, SCHEMA, World};
     use super::*;
+    use crate::data::Runs;
     use crate::data::accounts::STRIPPED;
     use serde_json::json;
 
@@ -2356,16 +2357,13 @@ mod tests {
         );
     }
 
-    /// `@cockpit_session` outlives its claude: a pane that holds the id but runs a shell is no
-    /// claude in the window.
+    /// A pane whose claude runs no session, as a shell left where a claude ended, is no claude in
+    /// the window. One whose claude runs the saved session is (#2048).
     #[test]
     fn a_window_there_whose_claude_ended_says_so() {
         let (_t, w, r) = rig("ended", &[]);
         let (b, acct) = (format!("{r}/b"), format!("{r}/acct"));
-        *w.panes.borrow_mut() = Some(vec![LayoutPane {
-            session_id: ID.into(),
-            ..live("s", 0, "w0", true)
-        }]);
+        *w.panes.borrow_mut() = Some(vec![live("s", 0, "w0", true)]);
         put(
             &w,
             one_window(vec![pane_json(0, Some(&b), "", claude_run(Some(ID), Some(&acct), Some(&b)))]),
@@ -2377,7 +2375,7 @@ mod tests {
             "{lines}"
         );
         *w.panes.borrow_mut() = Some(vec![LayoutPane {
-            session_id: ID.into(),
+            claude_session: Some(ID.into()),
             runs: Runs::Claude(None),
             ..live("s", 0, "w0", true)
         }]);

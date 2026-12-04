@@ -504,22 +504,22 @@ fn sessions(panes: &[LayoutPane]) -> Value {
 }
 
 /// What a restore starts in the pane: Claude Code by its session id and account, ssh by its
-/// argv, `null` for a shell. An id that is no session id is kept as `null`: it would end up in
-/// a command line ([`crate::board::is_session_id`]). The account is its config dir, `""` for
-/// Claude Code's default and `null` when the hooks recorded none ([`LayoutPane::cfg`]). With
-/// them the folder the session started in, `null` when none was recorded, and either `args`, the
-/// flags to pass again, or `args_fault`, why a restore cannot pass them ([`flags_to_save`]). The
-/// other one is `null`. `left_out` notes what `args` leave out, and is empty with a fault.
+/// argv, `null` for a shell. The id is the session the pane's claude runs, `null` when it runs
+/// none ([`LayoutPane::claude_session`]). So an id that is no session id is not kept: it would
+/// end up in a command line. The account is its config dir, `""` for Claude Code's default and
+/// `null` when the hooks recorded none ([`LayoutPane::cfg`]). With them the folder the session
+/// started in, `null` when none was recorded, and either `args`, the flags to pass again, or
+/// `args_fault`, why a restore cannot pass them ([`flags_to_save`]). The other one is `null`.
+/// `left_out` notes what `args` leave out, and is empty with a fault.
 fn run_of(p: &LayoutPane) -> Value {
     match &p.runs {
         Runs::Claude(argv) => {
-            let id = crate::board::is_session_id(&p.session_id).then_some(p.session_id.as_str());
             let (args, fault, left_out) = match flags_to_save(argv.as_deref()) {
                 Ok(pass) => (Some(pass.args), None, pass.left_out),
                 Err(why) => (None, Some(why), Vec::new()),
             };
             json!({ "claude": {
-                "session": id,
+                "session": p.claude_session,
                 "config": p.cfg,
                 "dir": p.resume_dir,
                 "args": args,
@@ -1443,7 +1443,7 @@ mod tests {
             pane,
             cwd: Some(cwd.into()),
             runs,
-            session_id: String::new(),
+            claude_session: None,
             cfg: None,
             role: String::new(),
             resume_dir: None,
@@ -1456,7 +1456,7 @@ mod tests {
     fn claude(s: &str, w: u32, p: u32, cwd: &str) -> LayoutPane {
         let argv = ["claude", "--add-dir", "/d"].map(String::from).to_vec();
         LayoutPane {
-            session_id: ID.into(),
+            claude_session: Some(ID.into()),
             cfg: Some("/h/.claude-work".into()),
             role: "api".into(),
             // its window was named by hand
@@ -1725,16 +1725,17 @@ mod tests {
     }
 
     /// The account a restore needs: the dir, `""` for the default dir, and `null`, never the
-    /// default, when the hooks recorded none; an id that is no session id is `null` too.
+    /// default, when the hooks recorded none. A pane whose claude runs no session saves it as
+    /// `null` too (#2048).
     #[test]
     fn a_claude_pane_keeps_its_config_dir_the_default_or_null_when_none_was_recorded() {
         let t = Tmp::new("noid");
         let w = Fake::new(&t.0);
-        let run = |id: &str, cfg: Option<&str>| {
+        let run = |id: Option<&str>, cfg: Option<&str>| {
             {
                 let mut ps = w.panes.borrow_mut();
                 let p = &mut ps.as_mut().unwrap()[1];
-                (p.session_id, p.cfg) = (id.into(), cfg.map(String::from));
+                (p.claude_session, p.cfg) = (id.map(String::from), cfg.map(String::from));
             }
             w.tick(1);
             go(&w, &["save"]).unwrap();
@@ -1747,9 +1748,9 @@ mod tests {
                 "args": ["--add-dir", "/d"], "args_fault": null, "left_out": []
             } })
         };
-        assert_eq!(run("not-a-uuid", None), rest(Value::Null, Value::Null));
-        assert_eq!(run(ID, Some("")), rest(json!(ID), json!("")));
-        assert_eq!(run(ID, Some("/h/.c2")), rest(json!(ID), json!("/h/.c2")));
+        assert_eq!(run(None, None), rest(Value::Null, Value::Null));
+        assert_eq!(run(Some(ID), Some("")), rest(json!(ID), json!("")));
+        assert_eq!(run(Some(ID), Some("/h/.c2")), rest(json!(ID), json!("/h/.c2")));
     }
 
     /// #1691: a Claude pane keeps the folder its session started in, `null` when none was
