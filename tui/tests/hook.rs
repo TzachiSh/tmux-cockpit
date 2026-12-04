@@ -433,9 +433,35 @@ fn accounts_dirs_refuses_a_folder_a_line_cannot_carry() {
     std::fs::create_dir_all(&nl).unwrap();
     std::os::unix::fs::symlink(&nl, f.0.join(".claude-x")).unwrap();
     let (code, out, err) = accounts_out(&["dirs"], &env);
+    // the reason names the folder as store::shown gives it, which drops the newline
+    let named = std::fs::canonicalize(&nl).unwrap().display().to_string().replace('\n', "");
+    let why = format!("cockpit-tui: accounts: {named} holds a newline, which a line of accounts dirs cannot carry\n");
+    assert_eq!((code, out.as_str(), err), (Some(1), "", why));
+}
+
+/// #2062: a stdout that takes no write, `/dev/full`: the list is not printed, so the exit is 1
+/// and stderr says why, as `resume command` says it, and a script never takes a cut list for a
+/// whole one.
+#[test]
+fn accounts_dirs_says_when_it_cannot_print() {
+    let Ok(full) = std::fs::OpenOptions::new().write(true).open("/dev/full") else {
+        eprintln!("SKIP: no /dev/full");
+        return;
+    };
+    let f = fixture("acct-dirs-full");
+    let env = acct_rig(&f, "");
+    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["accounts", "dirs"])
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
+        .stdin(Stdio::null())
+        .stdout(full)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
     assert!(
-        code == Some(1) && out.is_empty() && err.starts_with("cockpit-tui: accounts: ") && err.contains("holds a newline"),
-        "{code:?} {out:?} {err:?}"
+        o.status.code() == Some(1) && err.starts_with("cockpit-tui: accounts: cannot print: "),
+        "{:?} {err}",
+        o.status.code()
     );
 }
 
