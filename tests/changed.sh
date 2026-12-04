@@ -28,7 +28,7 @@ chg_sig() { trap '' HUP INT TERM; exit $((128 + $1)); }
 trap chg_clean EXIT
 trap 'chg_sig 1' HUP; trap 'chg_sig 2' INT; trap 'chg_sig 15' TERM
 
-SCRIPTS='agent-context agent-state cockpit-board cockpit-panel review-gate tm tmux-branch tmux-jump tmux-open-path tmux-review tmux-where tui-fetch worktree-create worktree-remove'
+SCRIPTS='agent-context agent-state cockpit-board cockpit-info cockpit-panel review-gate tm tmux-branch tmux-jump tmux-open-path tmux-review tmux-where tui-fetch worktree-create worktree-remove'
 
 # ordinal <TAB> title <TAB> files-it-uses
 awk -v scripts="$SCRIPTS" '

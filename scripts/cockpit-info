@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# cockpit-info — prefix i's popup: the info screen (#252) for the pane the key was pressed in.
+#   cockpit-info -p <pane>
+# A bash script, as the board's and the panel's popups run, so it loads lib/tui.sh: tui_glyphs
+# passes @cockpit_glyphs on, since the binary reads only its environment (#293, #2107). The
+# binary is exec'd by its path, never as env's command, which reads a path holding = as a
+# setting (#1808). CLAUDECODE is left as it is found.
+set -u
+
+d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
+[ -L "$d" ] && d=$(n=0
+    while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
+        case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
+# shellcheck source=lib/tui.sh
+. "${d%/*}/lib/tui.sh" || exit 1
+
+if [ $# -ne 2 ] || [ "$1" != -p ]; then
+    printf 'usage: cockpit-info -p <pane>\n' >&2
+    exit 2
+fi
+tui_glyphs
+tui_glyphs_export
+exec "$COCKPIT_TUI_BIN" info "$2"
