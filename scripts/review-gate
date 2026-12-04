@@ -20,7 +20,7 @@ gate_fault() {
     . "${d%/*}/lib/fmt.sh" 2>/dev/null && load_fault review-gate "$@"
 }
 # What a Stop skips when lib/xdg.sh or lib/hook.sh cannot load: it exits at once.
-gate_skip="this Stop handed over no queued review, set no ◆ and kept no rewake count"
+gate_skip="this Stop handed over no queued review, left the ◆ as it was and kept no rewake count"
 # The state folder (lib/xdg.sh, #1588), the tmux server's under Claude Code's env scrub
 # (lib/hook.sh's scrub_state, #1622). With none, --concede refuses, and a Stop keeps no rewake
 # count and reads no concession; the drain and the mark still run.
