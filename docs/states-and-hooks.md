@@ -88,8 +88,10 @@ timer.
 `needs-input` and `error` read the payload through `lib/subslog.sh` and `lib/hook.sh`. A hook
 that cannot load either writes no state: unread, a subagent's `StopFailure` and a failed tool
 would read as the turn's `error`. Instead it shows on the hook's client which file did not
-load, as `hook_run` shows a board that cannot answer (#2046). A main `StopFailure` then leaves
-no `✕`. The poller's writes read no payload and load neither.
+load, as `hook_run` shows a cockpit-tui hook that fails (#2046). A main `StopFailure` then
+leaves no `✕`. `cockpit-event`'s `input.needed` and `turn.end` with `error` take the same path:
+they too write nothing, and the message says which file. The poller's writes read no payload
+and load neither.
 
 A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn — nothing hands it
