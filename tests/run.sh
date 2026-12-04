@@ -32015,8 +32015,9 @@ is "--check: no examples/claude-hooks.json fails the hooks row by name, the mod 
 mkdir "$SLNX/examples"; printf 'not json\n' > "$SLNX/examples/claude-hooks.json"
 is "--check: an examples/claude-hooks.json jq cannot read is a fail hooks row naming it (#1740)" \
     "$slnxw" "$(slnx)"
-# The example must be sound, or the row names it: hooks an object with an event, each event a
-# list of entries, each entry's hooks a list, and each hook a command (#1740).
+# The example must be sound, or the row names it: hooks an object, each event a list of entries,
+# each entry's hooks a list, each hook a command, and one hook at least. The row reads the example
+# as the run reads it, by its first JSON value (#1740).
 slexb() {                     # <jq filter>: the copy's example, the checkout's run through it
     jq "$1" "$DIR/examples/claude-hooks.json" > "$SLNX/examples/claude-hooks.json"
 }
@@ -32033,6 +32034,19 @@ slexb '.hooks = {}'
 is "--check: an example with no events fails the hooks row by name (#1740)" "$slnxw" "$(slnx)"
 slexb '.hooks |= [.[]]'
 is "--check: an example whose hooks are a list fails the hooks row by name (#1740)" \
+    "$slnxw" "$(slnx)"
+slexb '.hooks |= map_values([])'
+is "--check: an example whose events hold no hook fails the hooks row by name (#1740)" \
+    "$slnxw" "$(slnx)"
+{ printf '{}\n'; cat "$DIR/examples/claude-hooks.json"; } > "$SLNX/examples/claude-hooks.json"
+is "--check: an example of two values reads as its first, and fails the hooks row by name (#1740)" \
+    "$slnxw" "$(slnx)"
+slexb '.hooks.Stop |= (to_entries | map({key: (.key | tostring), value: .value}) | from_entries)'
+is "--check: an example whose Stop is an object of entries fails the hooks row by name (#1740)" \
+    "$slnxw" "$(slnx)"
+slexb '.hooks.Stop[0].hooks |= (to_entries | map({key: (.key | tostring), value: .value})
+    | from_entries)'
+is "--check: an example with an entry's hooks as an object fails the hooks row by name (#1740)" \
     "$slnxw" "$(slnx)"
 unset -f slnx slexb
 cp "$SLH/wired.json" "$SLH/.claude/settings.json"
