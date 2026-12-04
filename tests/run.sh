@@ -2756,8 +2756,8 @@ done
 printf '#!/bin/sh\nexit 2\n' > "$LGD/board"; chmod +x "$LGD/board"
 cat > "$LGD/tmux" <<LGEOF
 #!/bin/sh
-[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(printf '%q' "$LGLOG")
-exec "$SHIM/tmux" "\$@"
+[ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$LGLOG")
+exec $(tq "$SHIM/tmux") "\$@"
 LGEOF
 chmod +x "$LGD/tmux"
 lgr() {                       # <dir> <script> <payload> [args...]: one call, its exit status
@@ -2771,7 +2771,7 @@ lgb() { wc -c < "$LGD/out" | tr -d ' '; }    # the bytes the call put on stdout
 lgn() { grep -c "$1" "$LGLOG"; }              # <text>: the logged messages that hold it
 LGM='display-message -d 0 -l tmux-cockpit: review-gate could not load scripts/lib'
 LGC='display-message -d 0 -l tmux-cockpit: agent-context could not load scripts/lib'
-LGS="this Stop handed over no queued review, set no ◆ and kept no rewake count"
+LGS="this Stop handed over no queued review, left the ◆ as it was and kept no rewake count"
 LGSTOP='{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":false}'
 lgr "$LGD/noxdg/scripts" review-gate "$LGSTOP"; lgrc=$?
 is "#2055: a Stop without lib/xdg.sh says so, and prints nothing" \
@@ -2786,6 +2786,10 @@ is "#2055: a Stop without lib/tui.sh says so, and prints nothing" \
 lgr "$LGD/noxdg/scripts" review-gate "" --concede why; lgrc=$?
 is "#2055: --concede without lib/xdg.sh says it on stderr only, with no client message" \
     "1|review-gate --concede: lib/xdg.sh cannot load; nothing recorded|" \
+    "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")"
+lgr "$LGD/nohook/scripts" review-gate "" --concede why; lgrc=$?
+is "#2055: --concede without lib/hook.sh says it on stderr only, with no client message" \
+    "1|review-gate --concede: lib/hook.sh cannot load; nothing recorded|" \
     "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")"
 lgr "$LGD/noxdg.fmt/scripts" review-gate "$LGSTOP"; lgrc=$?
 is "#2055: a Stop without lib/xdg.sh and lib/fmt.sh says nothing and exits 0" \
