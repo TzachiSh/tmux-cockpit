@@ -765,7 +765,7 @@ if [ "$hooks" -eq 1 ]; then
         real="$settings"
         seed=1
     fi
-    # Before the seed: a run this stops has written nothing, as its line says (#2079).
+    # Before the seed: a run this stops has made no settings.json, as its line says (#2079).
     settings_one "$settings"
     if [ "$seed" -eq 1 ] && [ "$dry" -eq 0 ]; then
         mkdir -p "${settings%/*}" || exit 1
