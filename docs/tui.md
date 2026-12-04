@@ -4918,8 +4918,9 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   so too, and makes them, every saved session with `new-session` (#1957).
 - **A session** matches by its name. Into a live server a restore only adds: a window that is
   there is not changed, and its panes are `already there`. A saved conversation that no pane
-  of that window runs now is named, `no claude <id8> in it`: a pane's `@cockpit_session`
-  outlives its Claude Code, so only a pane that runs one counts.
+  of that window runs now is named, `no claude <id8> in it`. Only a pane whose claude runs that
+  session counts, by `data::session_runs` (#2048): a pane's `@cockpit_session` outlives its
+  Claude Code, and one that is no session id names no session.
 - **A window named by hand** (`auto_name` false) matches the live window of that name in its
   session, wherever its index is now; not live, it is added at its saved index, or at the
   first free one above when another window holds it. **A window tmux names** matches the live

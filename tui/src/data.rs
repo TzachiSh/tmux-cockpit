@@ -1589,7 +1589,8 @@ pub(crate) fn session_cfg<'a>(session: &str, unseen: &str, cfg: &'a str) -> Opti
 /// caller's agent test, and its @cockpit_session, `session`, is a session id by
 /// [`crate::board::is_session_id`]. Claude Code's SessionStart hook saves the id and SessionEnd
 /// leaves it, so a pane whose claude ended and that runs codex holds the id but runs no session.
-/// [`account_of`]'s, with `agent` true, and `resume::live_rows`', with [`agentish`].
+/// [`account_of`]'s, with `agent` true, `resume::live_rows`', with [`agentish`], and the layout
+/// read's, for its save and its plan, with [`row_agent`] ([`LayoutPane::claude_session`], #2048).
 pub(crate) fn session_runs(cmd: &str, agent: bool, session: &str) -> bool {
     agentid::is_claude(cmd, agent) && crate::board::is_session_id(session)
 }
@@ -1690,8 +1691,10 @@ pub struct LayoutPane {
     /// carry whole
     pub cwd: Option<String>,
     pub runs: Runs,
-    /// `@cockpit_session` as the pane holds it, empty when unset
-    pub session_id: String,
+    /// The session the pane's claude runs, its `@cockpit_session`. `None` for a pane that runs no
+    /// Claude Code or holds no session id: the option outlives its claude. [`session_runs`] decides
+    /// it (#2048).
+    pub claude_session: Option<String>,
     /// `@cockpit_cfg`, the config dir the hooks saw, empty for Claude Code's default (#1601).
     /// `None` when they recorded none for the pane's session: it holds no session id, or they
     /// marked the dir unseen, as they do for a dir with a control character
@@ -1740,8 +1743,9 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
         "ssh" if is_ssh(f[3]) => Runs::Ssh(ssh_argv(f[9])),
         _ => Runs::Other,
     };
-    let session_id = unsentinel(f[7]);
-    let cfg = session_cfg(&session_id, f[23], f[22]).map(String::from);
+    let id = unsentinel(f[7]);
+    let cfg = session_cfg(&id, f[23], f[22]).map(String::from);
+    let claude_session = session_runs(f[3], row_agent(f), &id).then_some(id);
     Some(LayoutPane {
         session: session.to_string(),
         window: window.parse().ok()?,
@@ -1757,7 +1761,7 @@ fn layout_pane(f: &[&str]) -> Option<LayoutPane> {
         // a mark that is not 0 says the folder lost a \n, \t or \037 to the read
         cwd: (f[26] == "0").then(|| f[8].to_string()),
         runs,
-        session_id,
+        claude_session,
         cfg,
         role: role_of(f),
         resume_dir: (!f[28].is_empty()).then(|| f[28].to_string()),
