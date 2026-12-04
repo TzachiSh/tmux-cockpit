@@ -37,6 +37,8 @@ STATE='' LOG=''
 . "$DIR/scripts/lib/workdir.sh" || exit 1
 # shellcheck source=lib/label.sh
 . "$DIR/scripts/lib/label.sh" || exit 1
+# shellcheck source=lib/claudeenv.sh
+. "$DIR/scripts/lib/claudeenv.sh" || exit 1
 BIN=$COCKPIT_TUI_BIN
 
 # The folder the pane works in (#1344): the binary's answer (workdir_ask, bounded), else
@@ -255,10 +257,10 @@ effort=$(tmux show-option -gqv @cockpit_panel_effort 2>/dev/null)
 pkey=$(cockpit_noted_key panel @cockpit_panel_bound)
 while :; do
     rm -f "$f" "$f.text" "$f.cmd" "$f.state" "$f.basket"
-    # CLAUDECODE leaks in from the agent's environment and must not mark the call as its child.
-    # A subshell sets the variables and execs the binary by its path: as env's command, a path
-    # holding = is a setting (#1808).
-    (   unset CLAUDECODE COCKPIT_PANEL_KEY
+    # The binary, and with it the claude -p it starts, gets none of one Claude session's
+    # variables (claude_unset_session, #2096). A subshell sets the variables and execs the binary
+    # by its path: as env's command, a path holding = is a setting (#1808).
+    (   claude_unset_session; unset COCKPIT_PANEL_KEY
         export COCKPIT_ACTION="$f" COCKPIT_LOG="$LOG" COCKPIT_PANEL_DROPPED="${dropped# }"
         tui_glyphs_export
         [ -z "$effort" ] || export COCKPIT_PANEL_EFFORT="$effort"

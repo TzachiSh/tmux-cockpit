@@ -641,7 +641,11 @@ fn start(call: &Call, p: &Profile, system: &str, model: &str) -> Result<std::pro
         .current_dir(dir)
         // The hooks key off TMUX_PANE: without it this call is no pane's agent.
         .env("COCKPIT_PANEL_CALL", "1")
-        .env_remove("CLAUDECODE")
+        // None of one Claude session's variables when the panel verb runs: cockpit-panel, its one
+        // launcher, starts this binary with them unset (claude_unset_session in
+        // scripts/lib/claudeenv.sh), and #2096's row pins it. Another launcher of the verb must
+        // call that function first. tui/examples/panel_eval.rs starts a request itself and drops
+        // none of them (#2108).
         // claude ranks it over --effort: the panel's own option decides (#623)
         .env_remove("CLAUDE_CODE_EFFORT_LEVEL")
         .env_remove("TMUX_PANE")

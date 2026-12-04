@@ -21538,9 +21538,13 @@ mkdir -p "$PND/bin" "$PND/cache" "$PND/cfg"
 # blank in this name that makes them red then, whatever TMPDIR is (#1076).
 is "the block's own folder has a blank in its name" "blank" \
    "$(case "${PND##*/}" in *' '*) echo blank ;; *) echo "none in ${PND##*/}" ;; esac)"
-# With $PND/hang present the fake records its pid and parent, then never answers.
+# With $PND/hang present the fake records its pid and parent, then never answers. It first
+# writes which of one Claude session's variables, and CLAUDE_CONFIG_DIR, reached it (#2096).
+PNV='CLAUDECODE|CLAUDE_CODE_CHILD_SESSION|CLAUDE_CODE_MESSAGING_SOCKET|CLAUDE_PID'
+PNV="$PNV|CLAUDE_CODE_MESSAGING_TOKEN|CLAUDE_CODE_SESSION_ID|CLAUDE_EFFORT|CLAUDE_CONFIG_DIR"
 cat > "$PND/bin/claude" <<PNFAKE
 #!/bin/sh
+env | cut -d= -f1 | grep -xE '$PNV' | LC_ALL=C sort | paste -sd' ' - > "$PND/claude.env"
 cat >/dev/null
 [ -e "$PND/hang" ] && { echo \$\$ > "$PND/cpid"; echo \$PPID > "$PND/ppid"; exec sleep 300; }
 cat "$PND/reply"
@@ -21551,6 +21555,9 @@ chmod +x "$PND/bin/claude"
 PNENV="env -u COCKPIT_CLAUDE $(tq "PATH=$PND/bin:$SHIM:/usr/bin:/bin")"
 PNENV="$PNENV XDG_CACHE_HOME=$(tq "$PND/cache") XDG_CONFIG_HOME=$(tq "$PND/cfg")"
 PNENV="$PNENV COCKPIT_LOG=$(tq "$PND/tui.log")"
+# #2096: and the seven variables Claude Code sets for one session's subprocesses.
+PNENV="$PNENV CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 CLAUDE_CODE_MESSAGING_SOCKET=1"
+PNENV="$PNENV CLAUDE_CODE_MESSAGING_TOKEN=1 CLAUDE_CODE_SESSION_ID=1 CLAUDE_PID=1 CLAUDE_EFFORT=1"
 pn_gone() {                   # <pane>  the wrapper has exited and its window with it
     local i
     for i in $(seq 1 "$POLLS"); do
@@ -21582,6 +21589,9 @@ until_cap "$PN" "$PNA" '*panel says hi*'
 # cat echoes a pasted line once and prints it again only after Enter.
 is "i inserts the answer into the target pane without Enter" "1" \
     "$(pn_count "$PNA" 'panel says hi')"
+# #2096: cockpit-panel starts the binary with none of the seven, so its claude -p has none.
+is "#2096: the panel's claude -p starts with none of one Claude session's variables" "ran|" \
+   "$([ -f "$PND/claude.env" ] && printf 'ran|%s' "$(cat "$PND/claude.env")")"
 
 pn_go 'exec cat' 'say hi' || bad "the panel reaches its result view (send)" "i insert" "$(pn_cap)"
 "$TMUX_REAL" -L "$PN" send-keys -t "$PNB" s
@@ -27271,17 +27281,24 @@ echo "== the board binary starts from a plugin under a folder holding = and a qu
 # plugin sits under "p=q 'r'", its cockpit-tui a stub that answers the checks and records each
 # start: COCKPIT_ACTION came, COCKPIT_GLYPHS, and CLAUDECODE, which the server sets to 1. The
 # board, the panel and tm's two pickers start from the copy in windows, the info popup by prefix i
-# on a client, the whole copy loaded.
+# on a client, the whole copy loaded. The server also holds the other six variables Claude Code
+# sets for one session's subprocesses, and the stub writes which of the seven, and
+# CLAUDE_CONFIG_DIR, reached it to a second file (#2096).
 if need_tmux "the board binary from a folder holding = and a quote"; then :; else
 QB="cockpit-qb-$$"; QBO="cockpit-qbo-$$"; SOCKS="$SOCKS $QB $QBO"; QBD=$(mktmpd)
 QBP="$QBD/p=q 'r'"; mkdir -p "$QBP/bin" "$QBD/w" "$QBD/state" "$QBD/plain"
 cp "$DIR/cockpit.tmux" "$QBP/"; cp -r "$DIR"/scripts "$QBP/"
 qbv=$(. "$DIR/scripts/lib/tui.sh" && printf '%s %s' "$TUI_MIN" "$HOOK_ABI")
+QB6=(CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN
+    CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_EFFORT)
+QBV="CLAUDECODE|$(IFS='|'; printf '%s' "${QB6[*]}")|CLAUDE_CONFIG_DIR"
 { printf '#!/bin/sh\ncase "$1" in\n'
   printf '    --version) echo "cockpit-tui %s"; exit 0 ;;\n' "${qbv% *}"
   printf '    hook) echo %s; exit 0 ;;\n' "${qbv#* }"
   printf '    layout) exit 0 ;;\n'
   printf '    workdir) exit 1 ;;\nesac\n'
+  printf 'env | cut -d= -f1 | grep -xE %s | LC_ALL=C sort | paste -sd" " - > %s."$1".env\n' \
+      "'$QBV'" "$(tq "$QBD/ran")"
   printf 'printf "%%s|%%s|%%s" "${COCKPIT_ACTION:+action}" "${COCKPIT_GLYPHS-}"'
   printf ' "${CLAUDECODE-unset}" > %s."$1"\n' "$(tq "$QBD/ran")"
   printf 'case "$1" in sessions|layouts) exit 1 ;; esac\n'; } > "$QBP/bin/cockpit-tui"
@@ -27290,6 +27307,7 @@ qb_tm() { "$TMUX_REAL" -L "$QB" "$@"; }
 fresh_server -L "$QB" -f /dev/null -- -d -s t -x 100 -y 30 -c "$QBD/w" 'exec sleep 300'
 qb_tm set-environment -gu COCKPIT_TUI_BIN
 qb_tm set-environment -g CLAUDECODE 1
+for qbe in "${QB6[@]}"; do qb_tm set-environment -g "$qbe" 1; done
 qb_tm set-environment -g XDG_STATE_HOME "$QBD/state"
 qb_tm set-environment -g COCKPIT_LOG "$QBD/tui.log"
 qb_tm set -g @cockpit_glyphs ascii
@@ -27299,6 +27317,9 @@ qb_got() {                    # <verb> [<window command>]: the stub's record of 
     until_file "$QBD/ran.$1" '?*'
     cat "$QBD/ran.$1" 2>/dev/null
 }
+qb_env() {                    # <verb>: ran|, then the listed names that reached it
+    [ -f "$QBD/ran.$1.env" ] && printf 'ran|%s' "$(cat "$QBD/ran.$1.env")"
+}
 is "cockpit-board from a plugin under a folder holding = and a quote starts its binary" \
    "action|ascii|unset" "$(qb_got board "exec $(tq "$QBP/scripts/cockpit-board") -p $QBN")"
 is "...cockpit-panel too" \
@@ -27307,6 +27328,17 @@ is "...tm's sessions picker too" \
    "action|ascii|unset" "$(qb_got sessions "exec $(tq "$QBP/scripts/tm")")"
 is "...tm -r's saves picker too, CLAUDECODE left as it was" \
    "action|ascii|1" "$(qb_got layouts "exec $(tq "$QBP/scripts/tm") -r")"
+# #2096: the board, the panel and tm's sessions picker start their binary with none of the seven.
+# Then, with the six out of the server, a variable of the user's still reaches the board's.
+is "#2096: cockpit-board starts its binary with none of one Claude session's variables" "ran|" \
+   "$(qb_env board)"
+is "#2096: ...cockpit-panel's binary has none either" "ran|" "$(qb_env panel)"
+is "#2096: ...tm's sessions picker has none either" "ran|" "$(qb_env sessions)"
+for qbe in "${QB6[@]}"; do qb_tm set-environment -gu "$qbe"; done
+qb_got board "export CLAUDE_CONFIG_DIR=$(tq "$QBD/cfg"); \
+exec $(tq "$QBP/scripts/cockpit-board") -p $QBN" >/dev/null
+is "#2096: and the user's CLAUDE_CONFIG_DIR still reaches the board's binary" \
+   "ran|CLAUDE_CONFIG_DIR" "$(qb_env board)"
 # The sessions picker's glyphs went to env unquoted: a value with a space split there, and env
 # ran its second word. The checkout's own tm, a stub binary at a plain path.
 qb_tm set -g @cockpit_glyphs "ascii x"
@@ -27324,7 +27356,8 @@ if loaded_on "$QB" "the copy under a folder holding = and a quote loads"; then
 fi
 "$TMUX_REAL" -L "$QBO" kill-server >/dev/null 2>&1
 qb_tm kill-server >/dev/null 2>&1
-unset -f qb_tm qb_got
+unset -f qb_tm qb_got qb_env
+unset QB6 QBV qbe
 rm -rf "$QBD"
 fi
 

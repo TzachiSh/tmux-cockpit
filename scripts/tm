@@ -30,16 +30,13 @@ popup_pause() { [ -z "${TM_POPUP:-}" ] || { printf '\n[any key]' >&2; read -rsn1
 die() { printf '%s\n' "$*" >&2; popup_pause; exit 1; }
 command -v tmux >/dev/null || die "cockpit: tmux is not installed · install tmux, then rerun"
 
-# tmux for a call that can start the server, with none of one Claude session's variables (#1791).
-# Claude Code sets them in what that session starts (https://code.claude.com/docs/en/env-vars):
-# CLAUDECODE and CLAUDE_CODE_CHILD_SESSION, its inbox socket and token, its session id, its pid and
-# its effort level. A server copies the environment that starts it into its global environment,
-# which every pane of every later session takes (tmux(1), "GLOBAL AND SESSION ENVIRONMENT"). These
-# values are that one session's, not the server's. The rest stays: CLAUDE_CONFIG_DIR is the user's.
-# The unset runs in a subshell, so it ends with the call, and needs no env on PATH.
+# tmux for a call that can start the server, with none of one Claude session's variables
+# (claude_unset_session in lib/claudeenv.sh, #1791). A server copies the environment that starts it
+# into its global environment, which every pane of every later session takes (tmux(1), "GLOBAL AND
+# SESSION ENVIRONMENT"). The unset runs in a subshell, so it ends with the call, and needs no env
+# on PATH.
 fresh_tmux() (
-  unset CLAUDECODE CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_MESSAGING_SOCKET \
-    CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_SESSION_ID CLAUDE_PID CLAUDE_EFFORT
+  claude_unset_session
   tmux "$@"
 )
 
@@ -59,6 +56,8 @@ case $tm_d in */*) tm_d=${tm_d%/*} ;; *) tm_d=. ;; esac
 . "$tm_d/lib/resurrect.sh" || die "cockpit: tm could not load lib/resurrect.sh"
 # shellcheck source=lib/xdg.sh
 . "$tm_d/lib/xdg.sh" || die "cockpit: tm could not load lib/xdg.sh"
+# shellcheck source=lib/claudeenv.sh
+. "$tm_d/lib/claudeenv.sh" || die "cockpit: tm could not load lib/claudeenv.sh"
 
 # \037 between fields: tab is IFS whitespace and a run of empty fields would
 # collapse.
@@ -556,10 +555,10 @@ pick() {
     a=(sessions)
     [ "${TM_NEEDS:-}" = 1 ] && a+=(--needs)
     [[ ${TM_SID:-} =~ ^\$[0-9]+$ ]] && a+=(--current "$TM_SID")
-    # CLAUDECODE leaks in from an agent's shell and must not mark the binary as its child. A
-    # subshell sets the variables and execs the binary by its path: as env's command, a path
-    # holding = is a setting (#1808). tui_glyphs_export passes the glyphs (#293).
-    ( unset CLAUDECODE
+    # The picker starts with none of one Claude session's variables (claude_unset_session,
+    # #2096). A subshell sets the variables and execs the binary by its path: as env's command, a
+    # path holding = is a setting (#1808). tui_glyphs_export passes the glyphs (#293).
+    ( claude_unset_session
       export COCKPIT_ACTION="$d/act"
       tui_glyphs_export
       exec "$COCKPIT_TUI_BIN" "${a[@]}" ) 2>"$d/err"; rc=$?

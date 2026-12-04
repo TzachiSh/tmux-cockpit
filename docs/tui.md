@@ -323,9 +323,10 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 
 Each wrapper execs the binary by its path, never as `env`'s command: env reads a
 path that holds `=` as a setting (#1808). The board, the panel and tm's sessions
-picker unset `CLAUDECODE` first, which leaks in from the agent's environment and
-must not mark the binary as its child. tm -r's saves picker and prefix i's info
-popup leave it as they find it.
+picker start it with none of one Claude session's variables, so the panel's
+`claude -p` has none either ([Layout saves](tm.md#layout-saves) in tm.md says
+which and why, #2096). tm -r's saves picker and prefix i's info popup leave them
+as they find them.
 
 `COCKPIT_READONLY=1` exists because a probe run once left a dead board pid
 (the wakeup before #224) on the owner's live server. Use it for screenshots and
