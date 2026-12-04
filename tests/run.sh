@@ -33457,6 +33457,13 @@ for pesite in pe_hook pe_mark; do
     $pesite CLAUDE_CONFIG_DIR="$PE/d" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
     is "$pesite: ...and so does one that sees a dir (#1601)" "$PE/d|" "$(pe_cfg)|$(pe_unseen)"
 done
+# #1996: mark_agentview writes the mark again when its value names the other cause, though the
+# pane's dir did not change: a pane marked bad, its dir unset, that the scrub then hides is 1.
+"$TMUX_REAL" -L "$PES" set-option -p -t "$PEP" @cockpit_cfg_unseen bad \; \
+    set-option -pu -t "$PEP" @cockpit_cfg \; set-option -gu @cockpit_poll_err
+pe_mark CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
+is "#1996: pe_mark: a pane marked bad that the scrub then hides is marked 1" "|1" \
+   "$(pe_cfg)|$(pe_unseen)"
 "$TMUX_REAL" -L "$PES" kill-server
 rm -rf "$PE"
 fi
