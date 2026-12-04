@@ -30535,23 +30535,6 @@ PICK_RC=2 okrun 0 >/dev/null
 is "pick exiting 2 exits 1 with its own line, opening nothing" "rc=1 yes no" \
    "$(PICK_RC=2 okrun 0 |
        head -1) $(grep -q 'cockpit: pick exited 2' "$OKT/err" && echo yes || echo no) $(PICK_RC=2 okrun 0 | grep -q NEWWIN && echo yes || echo no)"
-# A cockpit-tui that predates --copy is stale, not crashed: the plugin says so.
-printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 0.5.0"; exit 0; }\n' \
-    > "$OKT/old-tui"
-printf 'while read -r _; do :; done\necho "cockpit-tui: pick: unknown argument --copy" >&2\n' \
-    >> "$OKT/old-tui"
-printf 'exit 2\n' >> "$OKT/old-tui"
-chmod +x "$OKT/old-tui"
-case "$(okrun 0 "$OKT/old-tui")" in
-    "rc=1"*"older than the plugin"*) ok "a cockpit-tui without --copy is called stale, exit 1" ;;
-    *) bad "a cockpit-tui without --copy is called stale, exit 1" "rc=1 and the stale message" \
-            "$(okrun 0 "$OKT/old-tui")" ;;
-esac
-# The board's version picks the fix (#1987): tui-fetch replaces one below TUI_MIN, and keeps one
-# that meets it, whose line names make tui alone.
-ok_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
-ok_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
-ok_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 ok_old() {                    # ok_old <version>: a cockpit-tui at <version> that predates --copy
     printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui %s"; exit 0; }\n' "$1" \
         > "$OKT/old-tui-v"
@@ -30559,6 +30542,18 @@ ok_old() {                    # ok_old <version>: a cockpit-tui at <version> tha
         >> "$OKT/old-tui-v"
     printf 'exit 2\n' >> "$OKT/old-tui-v"; chmod +x "$OKT/old-tui-v"
 }
+# A cockpit-tui that predates --copy is stale, not crashed: the plugin says so.
+ok_old 0.5.0
+case "$(okrun 0 "$OKT/old-tui-v")" in
+    "rc=1"*"older than the plugin"*) ok "a cockpit-tui without --copy is called stale, exit 1" ;;
+    *) bad "a cockpit-tui without --copy is called stale, exit 1" "rc=1 and the stale message" \
+            "$(okrun 0 "$OKT/old-tui-v")" ;;
+esac
+# The board's version picks the fix (#1987): tui-fetch replaces one below TUI_MIN, and keeps one
+# that meets it, whose line names make tui alone.
+ok_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+ok_stale=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_STALE_MSG")
+ok_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 ok_old 0.0.1
 is "a cockpit-tui below TUI_MIN without --copy names tui-fetch" "MSG cockpit: $ok_stale" \
    "$(okrun 0 "$OKT/old-tui-v" | grep -F 'older than the plugin')"

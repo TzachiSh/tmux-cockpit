@@ -125,8 +125,9 @@ TUI_STALE_MSG="cockpit-tui is older than the plugin: $TUI_FIX"
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # tui_refusal CODE: the line for a board tui_check refused with CODE, in REPLY: TUI_STALE_MSG for
 # one below TUI_MIN (2), which tui-fetch replaces, and for one that is missing or will not run (1),
-# that no cockpit-tui runs at its path, with TUI_FIX. The one rule from tui_check's code to words
-# (#2099): tm, cockpit-msg and stale_fix ask it.
+# that no cockpit-tui runs at its path, with TUI_FIX (#2099). tm, cockpit-msg and stale_fix ask it.
+# cockpit.tmux's load hint and install.sh's doctor rows, its cockpit-tui row and tui_gate's skip
+# rows, still word the code themselves (#2102).
 tui_refusal() {
     case ${1:-} in
         2) REPLY=$TUI_STALE_MSG ;;
