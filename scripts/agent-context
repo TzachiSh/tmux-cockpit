@@ -13,8 +13,17 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 [ -L "$d" ] && d=$(n=0
     while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
+# ctx_fault <file> <what was not done>: a lib this render cannot load, said through load_fault on
+# the client, never on stdout, which Claude Code draws as the status line (#2055). lib/fmt.sh holds
+# it and loads here only for such a fault: a render whose libs load pays nothing for it, and one
+# without fmt.sh says nothing.
+ctx_fault() {
+    # shellcheck source=lib/fmt.sh
+    . "${d%/*}/lib/fmt.sh" 2>/dev/null && load_fault agent-context "$@"
+}
 # shellcheck source=lib/hook.sh
-. "${d%/*}/lib/hook.sh" 2>/dev/null || exit 0
+. "${d%/*}/lib/hook.sh" 2>/dev/null || { ctx_fault hook.sh \
+    "the context gauge and the allowance are not read, and the status line is empty"; exit 0; }
 read_payload false
 
 command -v jq >/dev/null 2>&1 || exit 0
@@ -85,9 +94,13 @@ case "$pct" in
         # minute, and its figures when a share or a reset does. cockpit-tui names the account, by
         # the board's rule.
         if [ -n "$rl" ] && [ "$rl_was" != "$rl" ]; then
+            # The load alone picks the branch: an acct-note that fails is hook_run's to say.
             # shellcheck source=lib/tui.sh
-            . "${d%/*}/lib/tui.sh" 2>/dev/null &&
+            if . "${d%/*}/lib/tui.sh" 2>/dev/null; then
                 printf '%s %s\n' "$pane" "$rl" | hook_run acct-note
+            else
+                ctx_fault tui.sh "the allowance reading was not kept for the pane's account"
+            fi
         fi
         ;;
 esac

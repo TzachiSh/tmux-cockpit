@@ -82,11 +82,16 @@ dmsg() {                      # [display-message flags...] <text>
 }
 
 # A hook's fault on the hook's client, held until a key, as "tmux-cockpit: <text>": hook_run's
-# for a cockpit-tui hook that fails, agent-state's for a lib it cannot load (#2046, #2053), and
-# review-gate's for a ◆ it cannot update (#2053). Its output is dropped, so nothing reaches
-# Claude Code.
+# for a cockpit-tui hook that fails, load_fault's for a lib that cannot load, and review-gate's
+# for a ◆ it cannot update (#2053). Its output is dropped, so nothing reaches Claude Code.
 hook_fault() {                # <text>
   dmsg -d 0 "tmux-cockpit: $1" >/dev/null 2>&1
+}
+
+# A lib that cannot load, through hook_fault: "<who> could not load scripts/lib/<file>, so <what>".
+# agent-state's verbs say it (#2046, #2053), and so do review-gate and agent-context (#2055).
+load_fault() {                # <who> <file> <what was not done>
+  hook_fault "$1 could not load scripts/lib/$2, so $3"
 }
 
 # The note every cockpit key is bound with, "cockpit: <name>": cockpit.tmux writes it and
