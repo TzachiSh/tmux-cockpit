@@ -32675,7 +32675,7 @@ is "and the file is the one it started as" "$(jq -S . "$SLH/orig.json")" \
 # Each now refuses by name, exits 1 and leaves the file and its folder as they were. A file with no
 # JSON gets the removal's line from the merge too. Each row starts from its own copy of the file,
 # so a run that does write leaves the next row's file alone.
-slref() {                     # <file> <install.sh args>: "<exit>|<lines equal to $slwant>|<file>|<folder>"
+slref() {                     # <file> <args>: "<exit>|<lines equal to $slwant>|<file>|<folder>"
     local out rc ls0 src=$1
     shift
     cp "$src" "$SLSET"; cp "$src" "$SLH/before.json"; ls0=$(ls -A "$SLH/.claude")
