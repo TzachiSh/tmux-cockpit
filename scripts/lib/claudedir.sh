@@ -40,6 +40,14 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # compared, and lacks prints event names only, so the NUL never leaves jq.
 # --check's hooks row counts the hooks of hooks_at that mine names, and names the events lacks
 # gives (#1740).
+# one_value is the file's one JSON value. jq runs a filter once for each value its inputs hold, so
+# a settings.json of two would be read as its first. Under -n jq reads nothing itself, and inputs
+# gives every value left (https://jqlang.org/manual/, "--null-input" and "input, inputs"). A count
+# other than one stops the run with halt_error(6), which sets jq's exit status to 6
+# (https://jqlang.org/manual/, "halt_error"): an exit jq gives for nothing of its own. On jq 1.8.1
+# a filter it rejects exits 3, a file it cannot open 2 and a file with no JSON 5, which inputs
+# raises as an error, so a caller tells 6 from each. Both builtins are in jq 1.6 and later.
+# ch_jq's two reads start with it, and no other filter here reads settings.json (#2035).
 # shellcheck disable=SC2034  # install.sh's jq programs start with it
 ours_jq='def esc: gsub("(?<c>[.\\[\\]()*+?{}|^$\\\\])"; "\\\(.c)");
 def root: "\"?(" + $pre + "|" + ($dir | esc) + ")\"?";
@@ -61,18 +69,21 @@ def lacks($ex): if $ex | example_ok | not then error("the example is not a sound
     | unique end;
 def sl_state: if (.statusLine? // null) == null then "none"
     elif ((.statusLine | objects | .command) // "") | test("^" + root + "/scripts/agent-context$")
-    then "ours" else "theirs" end;'
+    then "ours" else "theirs" end;
+def one_value: [inputs] | if length == 1 then .[0] else "not one JSON value\n" | halt_error(6) end;'
 
-# ch_jq <jq args>: jq over ch_set, Claude Code's settings.json. A settings.json that is not there
-# holds nothing, so jq reads null in its place and still compiles the filter (#481). Not there is
-# no file and no link at that name, in a Claude dir this user can search: a link that leads
-# nowhere, or a dir that hides the file, is jq's exit 2. Each row that reads the file names any
-# exit but 0 and 3: no JSON, or a file this user cannot read, is never a count of 0 (#2031).
+# ch_jq <jq args>: jq -n over ch_set, Claude Code's settings.json, for a filter that starts with
+# ours_jq's one_value, which reads the file's values and passes on the one (#2035). A settings.json
+# that is not there holds nothing, so jq is given one null in its place and still compiles the
+# filter (#481). Not there is no file and no link at that name, in a Claude dir this user can
+# search: a link that leads nowhere, or a dir that hides the file, is jq's exit 2. Each row that
+# reads the file names any exit but 0 and 3: no JSON, or a file this user cannot read, is never a
+# count of 0 (#2031), and exit 6 is a file that does not hold one JSON value.
 ch_jq() {
     if [ ! -e "$ch_set" ] && [ ! -L "$ch_set" ] && [ -x "$claude_cfg" ]; then
-        jq -n "$@" 2>/dev/null
+        jq -n "$@" 2>/dev/null <<< null
     else
-        jq "$@" "$ch_set" 2>/dev/null
+        jq -n "$@" "$ch_set" 2>/dev/null
     fi
 }
 # claude_hooks_read <dir>: the settings.json in claude_cfg, as claude_cfg_dir sets it, read
@@ -85,13 +96,13 @@ ch_jq() {
 # globals, each named ch_ so that a caller's own names stay apart: ch_set and ch_ex, those two
 # files; ch_n, the count of the hooks of hooks_at that mine names; ch_lack, the events lacks gives,
 # joined by ", "; and ch_rc, jq's exit. install.sh's rows and cockpit.tmux's hooks hint read them.
-# jq prints one line per JSON value in the file, and read takes the first (#2035).
+# A file that does not hold one JSON value is ch_rc 6, by one_value (#2035).
 # shellcheck disable=SC2034  # install.sh and cockpit.tmux read the ch_ globals
 claude_hooks_read() {
     local hk
     ch_set="$claude_cfg/settings.json" ch_ex="$1/examples/claude-hooks.json"
     hk=$(ch_jq -r --arg dir "$1" --arg pre "$pre" --slurpfile ex "$ch_ex" "$ours_jq"'
-            ([hooks_at(.[]) | select(mine)?] | length | tostring) + " "
+            one_value | ([hooks_at(.[]) | select(mine)?] | length | tostring) + " "
             + (lacks($ex[0]) | join(", "))')
     ch_rc=$?
     read -r ch_n ch_lack <<<"$hk"

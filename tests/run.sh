@@ -9020,6 +9020,12 @@ lh_home bad "$LHD/bad.json"
 lh_load "$LHD/bad"
 is "a settings.json with no JSON: install.sh --check says why (#1740)" \
    "tmux-cockpit: cannot read Claude Code's hooks in $LHD/bad/.claude. $lh_chk" "$(lh_hint)"
+# Two wired values in a row are no settings.json: the hint does not speak for the first (#2035).
+cat "$DIR/examples/claude-hooks.json" "$DIR/examples/claude-hooks.json" > "$LHD/two.json"
+lh_home two "$LHD/two.json"
+lh_load "$LHD/two"
+is "a settings.json of two JSON values: install.sh --check says why (#2035)" \
+   "tmux-cockpit: cannot read Claude Code's hooks in $LHD/two/.claude. $lh_chk" "$(lh_hint)"
 mkdir -p "$LHD/noclaude"
 lh_load "$LHD/noclaude"
 loaded_on "$LH" "no Claude dir: no hooks hint (#1740)" &&
@@ -32501,6 +32507,24 @@ is "--check: an unreadable settings.json is a fail hooks row that names it (#203
 rm -f "$SLSET"
 is "--check: no settings.json is a warn hooks row of 0, no failed read (#2031)" \
     "warn 0 cockpit hooks merged install.sh --hooks" "$(slrow hooks)"
+# #2035: a settings.json holds one JSON value. jq runs a filter once for each value of a file, so
+# a file of two wired values read as its first, and an empty one as a file with no hooks. Each is
+# a failed read in the hooks and statusline rows, which say what the file must hold, and the mod
+# row waits as on any hooks count it cannot have.
+slone="$SLSET does not hold one JSON value keep one JSON object in it"
+cat "$SLH/wired.json" "$SLH/wired.json" > "$SLSET"
+is "--check: a settings.json of two JSON values is a fail hooks row that says so (#2035)" \
+    "fail $slone" "$(slrow hooks)"
+is "--check: a settings.json of two JSON values is a fail statusline row that says so (#2035)" \
+    "fail $slone" "$(slrow statusline)"
+is "--check: a settings.json of two JSON values is a skip mod row (#2035)" \
+    "skip hooks count unreadable" "$(slrow mod)"
+: > "$SLSET"
+is "--check: an empty settings.json is a fail hooks row that says so (#2035)" \
+    "fail $slone" "$(slrow hooks)"
+is "--check: an empty settings.json is a fail statusline row that says so (#2035)" \
+    "fail $slone" "$(slrow statusline)"
+rm -f "$SLSET"
 # An entry or a whole file that is no object is still JSON that jq reads: it holds no hook, and no
 # row says "cannot read" for it. A link that leads nowhere, or a Claude dir this user cannot
 # search, is a file jq cannot open, never a missing one (#2031).
