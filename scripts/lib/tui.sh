@@ -18,7 +18,7 @@ esac
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN. The one answer to
 # whether the board is too old (#1899). Its callers include tm and agent-state's account arms before
-# a verb (#2087), and hook_run and stale_fix after a refusal (#1987).
+# a verb (#2087), and hook_run and stale_fix after a refusal (#1987). tui_refusal words its code.
 tui_check() {
     local v
     v=$("$COCKPIT_TUI_BIN" --version 2>/dev/null); v=${v##* }; v=${v#v}
@@ -84,20 +84,23 @@ pinned_fields() {
 # hook's exit 2 as a block. Any other exit but 0 is shown once on the hook's client: until it is
 # dealt with the verb writes nothing. From a binary that meets TUI_MIN, exit 1 is the verb's own
 # failure (Exit::Failed), shown with its reason, the first line of its stderr (#1986), and exit 3,
-# another ABI or verb, gets TUI_ABI_MSG. Any other exit gets TUI_STALE_MSG (#1949), and so do exit
-# 1 and 3 from a binary tui_check fails: one whose --version fails, or one below TUI_MIN (0.6.0 to
-# 0.8.3 on ABI 5), which tui-fetch replaces. No tmux call otherwise.
+# another ABI or verb, gets TUI_ABI_MSG. Any other exit gets stale_fix's line (#1949, #2099), and so
+# do exit 1 and 3 from a binary tui_check fails: TUI_STALE_MSG for one below TUI_MIN (0.6.0 to
+# 0.8.3 on ABI 5), which tui-fetch replaces, the line that none runs for one that is missing or
+# whose --version fails, and TUI_BUILD_MSG for one that meets TUI_MIN. No tmux call otherwise.
 hook_run() {
     local rc err msg
     err=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
     rc=$?
     [ "$rc" != 4 ] || return 4
-    msg="exited $rc; $TUI_STALE_MSG"
     if [ "$rc" = 1 ] && tui_check >/dev/null; then
         err=${err%%$'\n'*}
         msg="exited 1: ${err//[[:cntrl:]]/ }"
     elif [ "$rc" = 3 ] && tui_check >/dev/null; then
         msg="exited 3; $TUI_ABI_MSG"
+    else
+        stale_fix
+        msg="exited $rc; $REPLY"
     fi
     hook_fault "cockpit-tui hook $1 $msg"
     return 1
@@ -116,17 +119,29 @@ TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit
 # is old but the flag is new (tui/src/pick.rs), or "accounts: usage: ..." when accounts is old but
 # the verb a caller gives it is new (tui/src/fleet.rs, #2087). Exit 2 alone is not enough: pick
 # also exits 2 when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here.
-# shellcheck disable=SC2034  # read by cockpit-msg
 TUI_STALE_MSG="cockpit-tui is older than the plugin: $TUI_FIX"
 # The fix for a board that meets TUI_MIN and still answers as one older than the plugin (#1987).
 # Unpinned, tui-fetch keeps a board that meets TUI_MIN, so the fix is a build from this tree.
 TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
-# stale_fix: the fix for a board that answered as one older than the plugin, in REPLY:
-# TUI_BUILD_MSG for one that meets TUI_MIN (tui_check), and TUI_STALE_MSG for any other, which
-# tui-fetch replaces. tm, tmux-branch, tmux-open-path and agent-state's account arms print it after
-# such an answer.
+# tui_refusal CODE: the line for a board tui_check refused with CODE, in REPLY: TUI_STALE_MSG for
+# one below TUI_MIN (2), which tui-fetch replaces, and for one that is missing or will not run (1),
+# that no cockpit-tui runs at its path, with TUI_FIX. The one rule from tui_check's code to words
+# (#2099): tm, cockpit-msg and stale_fix ask it.
+tui_refusal() {
+    case ${1:-} in
+        2) REPLY=$TUI_STALE_MSG ;;
+        *) REPLY="no cockpit-tui runs at $COCKPIT_TUI_BIN: $TUI_FIX" ;;
+    esac
+}
+# stale_fix: the fix for a board that answered as one older than the plugin, or that tui_check
+# refused, in REPLY: TUI_BUILD_MSG for one that meets TUI_MIN, and tui_refusal's line for any
+# other, so a board that has gone missing is not told it is older (#2099). tm, tmux-branch,
+# tmux-open-path, hook_run and agent-state's account arms print it.
 stale_fix() {
-    if tui_check >/dev/null; then REPLY=$TUI_BUILD_MSG; else REPLY=$TUI_STALE_MSG; fi
+    local c
+    tui_check >/dev/null
+    c=$?
+    if [ "$c" = 0 ]; then REPLY=$TUI_BUILD_MSG; else tui_refusal "$c"; fi
 }
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
 # counts only because its callers, agent-state's account arms and tm's accounts picker, give words
