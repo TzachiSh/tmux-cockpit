@@ -1258,10 +1258,11 @@ pub(crate) fn agents_read() -> Result<(), &'static str> {
 /// on a server cockpit.tmux has not loaded. [`agentish`] then names only a version-shaped command
 /// an agent's, so a claude whose hooks set no @panestate, and whose pane shows no version-shaped
 /// name, is not seen. An unread list is [`agents_read`]'s to refuse, which its caller asks first.
-/// [`agents_on`]'s.
-fn agents_named() -> Result<(), &'static str> {
+/// [`agents_on`]'s, the layout save's ([`layout_panes`]) and `cockpit-tui resume`'s (#2066). The
+/// refusal names the fix, the plugin's load: cockpit.tmux sets the list whenever it is empty.
+pub(crate) fn agents_named() -> Result<(), &'static str> {
     match agents_listed() {
-        Some(false) => Err("the agent list, @cockpit_agents_glob, is empty"),
+        Some(false) => Err("the agent list, @cockpit_agents_glob, is empty: cockpit.tmux sets it, so load the plugin in the tmux config"),
         _ => Ok(()),
     }
 }
@@ -1735,11 +1736,12 @@ pub struct LayoutPane {
 }
 
 /// Every pane but cockpit's own popups (#1248), for a layout save, and how many it left out.
-/// `Err` names the read that failed: without the agent list, a claude with no @panestate would
-/// be saved as a shell.
+/// `Err` names the read that failed, or an agent list that is empty ([`agents_named`], #2066):
+/// without the list, a claude with no @panestate would be saved as a shell.
 pub fn layout_panes() -> Result<(Vec<LayoutPane>, usize), &'static str> {
     let out = tmux(&["list-panes", "-a", "-f", NOT_POPUP, "-F", FIELDS]).ok_or("tmux is not reachable")?;
     agents_read()?;
+    agents_named()?;
     Ok(layout_rows(&out))
 }
 
