@@ -256,7 +256,9 @@ there. A matcher group left empty and an event left empty are
 dropped; other hooks, other keys and key order stay. It writes a temp file in
 the same directory and renames it over `settings.json`, after a
 `settings.json.bak-<date>` backup. A missing file, or one with no cockpit
-hooks or statusLine, is a no-op that says so; invalid JSON is refused and left unchanged.
+hooks or statusLine, is a no-op that says so. A file that is not valid JSON, or that does not
+hold one JSON value (an empty file, or two values in a row), is refused and left unchanged, by
+`--hooks` as well (#2079).
 `--dry-run` with either prints the diff. `install.sh --hooks` adds
 them back identically. Both also remove the mod, when its marketplace is this
 checkout.
