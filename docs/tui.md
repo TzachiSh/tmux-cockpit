@@ -4658,7 +4658,8 @@ on top.
 - **The automatic saves.** `cockpit-tui layout save --auto event` is the save cockpit.tmux
   runs from its `[10]` hooks on `window-linked` and `after-split-window`, and cockpit-tui's
   hook when it saves a new session id, `hook session` for `agent-state session` and
-  `hook session-id` for `review-gate`'s `Stop` alike, so a new Claude session is in a save a second
+  `hook session-id` for `review-gate`'s `Stop` alike, or when `hook session` sees a launch of
+  claude under the id the pane holds (#2077), so the session is in a save a second
   later (docs/states-and-hooks.md "Session identity"). `--auto exit` is the one from its `[10]`
   hooks on a pane or window that went away: `pane-exited`, `after-kill-pane` (as the menu's Kill
   pane fires no `pane-exited`)

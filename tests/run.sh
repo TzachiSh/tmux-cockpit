@@ -9001,7 +9001,8 @@ fi
 
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
 # cockpit.tmux's [10] hooks on window-linked and after-split-window, and cockpit-tui's hook
-# with a new session id (agent-state session and review-gate's Stop, #1624), run
+# with a new session id (agent-state session and review-gate's Stop, #1624) or a launch of
+# claude under the id the pane holds (agent-state session, #2077), run
 # @cockpit_layout_bump; its hooks on window-unlinked, pane-exited and after-kill-pane run
 # @cockpit_layout_bump_exit. Each bumps @cockpit_layout_seq, and a second later runs
 # `layout save --auto event`, or `--auto exit`, when no later bump moved it again: a burst
