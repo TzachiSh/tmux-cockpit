@@ -2481,6 +2481,16 @@ bgst running "$BGU"; bgst error "$BGSR"
 is "#1704: one whose agent_id subs_id refuses leaves the turn running" running "$(bgo @panestate)"
 bgst running "$BGU"; bgst error "$BGSQ"
 is "#1704: a main StopFailure whose text quotes an agent_id is the turn's" error "$(bgo @panestate)"
+# #2042: a StopFailure "Runs instead of Stop when the turn ends due to an API error"
+# (https://code.claude.com/docs/en/hooks, "StopFailure"), and the pane is running for the whole
+# of a turn. One that finds the pane done, or with no state, ended no turn of the pane's, as a
+# Claude Code helper query's at an idle prompt: it writes nothing, and no ✕ is counted.
+bgst running "$BGU"; bgst done "$(bgstop "")"; bgst error "$BGSF"
+is "#2042: a main StopFailure over done leaves it done, with no ✕ counted" "done|0" \
+    "$(bgo @panestate)|$(bgo @cockpit_fleet_ne)"
+bgst running "$BGU"; bgst interrupted ""; bgst error "$BGSF"
+is "#2042: and one after an interrupted turn leaves no state" "|0" \
+    "$(bgo @panestate)|$(bgo @cockpit_fleet_ne)"
 # #2046: a needs-input or error hook that cannot load lib/subslog.sh or lib/hook.sh writes no
 # state, and says which file on the hook's client: unread, a subagent's StopFailure or a failed
 # tool read as the turn's error. Each copy of scripts/ lacks one lib, and the checkout's stays
@@ -2926,7 +2936,8 @@ sxfrom() {                    # <state>: a new session brought there by its own 
         error) sxh running user-prompt; sxh error stop-failure ;;
         done) sxh running user-prompt; sxh done stop-empty ;;
     esac; }
-# payload, verb, then the state after it from: idle running needs-input error done
+# payload, verb, then the state after it from: idle running needs-input error done. A StopFailure
+# ends a turn, so it writes error only over running: idle and done stay (#2042).
 SXU=""
 while read -r sxf sxv sx1 sx2 sx3 sx4 sx5 <&3; do
     SXU="$SXU $sxf"
@@ -2948,7 +2959,7 @@ stop-shell-running-code-mode done        done        done        needs-input err
 stop-monitor-running         done        done        done        needs-input error       done
 stop-shell-of-subagent       done        done        done        needs-input error       done
 stop-subagent-running        done        idle        running     needs-input error       done
-stop-failure                 error       error       error       needs-input error       error
+stop-failure                 error       idle        error       needs-input error       done
 wake-shell-finished          running     running     running     running     running     running
 wake-monitor-event           running     running     running     running     running     running
 session-end                  off         idle        idle        idle        idle        idle
@@ -22969,6 +22980,22 @@ atr running "$ATU"; atr error "$ATL"
 until_file "$atd/calls" '*'$'\n''*'$'\n''*'$'\n''?*'
 is "a failed tool, a subagent's StopFailure and a hook not the pane's own run nothing (#1604)" \
     "accounts auto $atp limit|$atd/log" "$(atc | sed -n '4,$p')"
+# #2042: a StopFailure that finds the pane done ended no turn, and has tmux run no account-auto.
+# The hook's tmux call returns once its commands ran, and show-messages logs each command a
+# client's list runs, so the count of run-shell -b account-auto lines tells at once. Each such
+# run writes one line to calls: the wait for as many lines keeps a late one out of the rows below.
+atm() {                       # the run-shell -b account-auto commands the server ran so far
+    "$TMUX_REAL" -L "$ATR" show-messages 2>/dev/null |
+        grep -c 'command: run-shell -b .*account-auto'
+}
+# The log keeps message-limit entries, 1000 by default: every command counts, so room for all.
+"$TMUX_REAL" -L "$ATR" set -g message-limit 100000 >/dev/null 2>&1
+atn0=$(atm); atr running "$ATU"; atr done "$ATS"; atn1=$(atm)
+atr error "$ATL"; atn2=$(atm)
+atr running "$ATU"; atr error "$ATL"; atn3=$(atm)
+is "#2042: a StopFailure over done has tmux run no account-auto, a done and one over running do" \
+    "1 0 1" "$((atn1 - atn0)) $((atn2 - atn1)) $((atn3 - atn2))"
+until_out "$((4 + atn3 - atn0))" sh -c 'wc -l < "$1" | tr -d " "' _ "$atd/calls"
 is "a failed account-auto shows nothing in the pane (#1604)" 0 \
     "$("$TMUX_REAL" -L "$ATR" display -p -t "$atp" '#{pane_in_mode}' 2>/dev/null)"
 # account-auto alone: the log tui_log names, from the state folder with COCKPIT_LOG unset, limit
@@ -22997,7 +23024,7 @@ is "with no state folder, account-auto says so on the client and runs nothing (#
     "display-message -d 0 -l $atnw|" "$(cat "$atd/shown" 2>/dev/null)|$(atc)"
 "$TMUX_REAL" -L "$ATR" kill-server >/dev/null 2>&1
 rm -rf "$atd"
-unset -f atr atc atv
+unset -f atr atc atv atm; unset atn0 atn1 atn2 atn3
 fi
 
 echo "== tmux-yank after cockpit takes prefix y; the line after tpm's gives it back (#1814) =="
