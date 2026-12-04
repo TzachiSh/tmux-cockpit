@@ -611,7 +611,7 @@ polled against that dir's agents by a poller of its own, in `@cockpit_poll_pid_<
 resolved: two spellings of one dir give two pollers, which is harmless. A dir that ends in `;`
 is recorded whole; one with a control character in it cannot be: its pane is left on the
 default dir, and the default poller polls it, which `@cockpit_poll_err` says. The hook also
-marks that pane `@cockpit_cfg_unseen 1`, so the board names no account for it (#1601). A
+marks that pane `@cockpit_cfg_unseen bad`, so the board names no account for it (#1601). A
 relayed agent notification starts that poller if none runs (#685). A dir's poller leaves after
 three ticks with none of its panes, and a sweep takes back the slot of one that is gone. Two
 dirs on one cksum never share a slot: the second starts none, and says so in
@@ -690,13 +690,14 @@ cause end, and only while the option holds that exact text, so no writer takes b
   with no release stays until a poller started later takes it on and reads well.
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
   the refused dir may then take the slot. A refused poller keeps the one it wrote.
-- The control character's and the scrub's messages go at the first sweep that finds no pane
-  marked `@cockpit_cfg_unseen`. A sweep runs at the plugin's load, and when a window is linked or
-  unlinked, a pane exits or is killed, or a session closes. The take-back reads every pane's mark
-  in its own server command, so a hook that marks a pane meanwhile keeps its message. A hook that
-  takes its own pane's mark back leaves the message to that sweep. The scrub also marks its panes,
-  so the control character's message lasts while a pane the scrub hid is open. The scrub message
-  also goes when a later hook in any pane sees the scrub off or a dir (above).
+- The control character's message goes at the first sweep that finds no pane marked
+  `@cockpit_cfg_unseen bad`, and the scrub's at the first that finds none marked `1`. The mark
+  names its cause, so a pane marked for one cause no longer keeps the other's message (#1996). A
+  sweep runs at the plugin's load, and when a window is linked or unlinked, a pane exits or is
+  killed, or a session closes. The take-back reads every pane's mark in its own server command,
+  so a hook that marks a pane meanwhile keeps its message. A hook that takes its own pane's mark
+  back leaves the message to that sweep. The scrub message also goes when a later hook in any
+  pane sees the scrub off or a dir (above).
 
 Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`. A read error
 whose cause lasts comes back at its poller's next failing tick.

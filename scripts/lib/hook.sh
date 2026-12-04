@@ -143,6 +143,10 @@ cfg_arg() {                   # <dir>
     cockpit_key_arg "$1"
 }
 CFG_BAD="a config dir with a control character is not used: its pane is polled on the default dir"
+# The pane mark @cockpit_cfg_unseen names why the hooks could not record a pane's dir: CFG_BAD_MARK
+# for such a dir, SCRUB_MARK when the scrub hid it (#1996). The board reads either as not known
+# (#1601), and the sweep takes back each cause's message only once no pane holds its value.
+CFG_BAD_MARK=bad
 
 # Claude Code's subprocess env scrub takes CLAUDE_CONFIG_DIR and XDG_STATE_HOME out of its hooks'
 # env (#1429, #1438), so the hook then reads its pane as the default dir's, and scrub_state below
@@ -157,6 +161,7 @@ scrub_on() {
 }
 SCRUB_MSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their"
 SCRUB_MSG="$SCRUB_MSG panes are polled on the default dir"
+SCRUB_MARK=1
 # A config dir refused a poller, as its key's slot holds another dir (#194): "$KEY_CLASH <key>".
 KEY_CLASH="config dirs share a poller key:"
 
@@ -205,12 +210,13 @@ poll_err_write() { REPLY="set-option -g @cockpit_poll_err '$1'"; }    # <message
 # What this hook does to @cockpit_poll_err for the scrub: SCRUB_IF, a format that reads 1 when
 # the write is due, and SCRUB_DO, the write, for if-shell -F. The scrub on and no dir seen: the
 # message, only into an empty slot, so it replaces no other. Else that message is taken back, and
-# only that one. The slot is global, so a hook in any pane may take it back. SCRUB_UNSEEN, 1 when
-# the scrub hid this hook's dir, sets the pane's @cockpit_cfg_unseen, as a dir cfg_arg refuses
-# does: the board then names no account for the pane, its dir not known to be the default (#1601).
+# only that one. The slot is global, so a hook in any pane may take it back. SCRUB_UNSEEN,
+# SCRUB_MARK when the scrub hid this hook's dir and empty otherwise, is the pane's
+# @cockpit_cfg_unseen, as CFG_BAD_MARK is for a dir cfg_arg refuses: the board then names no
+# account for the pane, its dir not known to be the default (#1601).
 scrub_note() {
     if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && scrub_on; then
-        SCRUB_UNSEEN=1
+        SCRUB_UNSEEN=$SCRUB_MARK
         SCRUB_IF=$POLL_ERR_EMPTY
         poll_err_write "$SCRUB_MSG"; SCRUB_DO=$REPLY
     else
@@ -264,12 +270,12 @@ start_poller() {              # <scripts dir> [<config dir>]
 # pane change) do. Costs one tmux read and, with the poller alive, one /proc read; a server
 # where a hook has seen a config dir (@cockpit_cfg_any) pays a list-panes for the dirs.
 # The same read gives @cockpit_poll_err. A hook's message for a pane whose dir is not known, the
-# control character's or the scrub's, is taken back once no pane is marked @cockpit_cfg_unseen:
+# control character's or the scrub's, is taken back once no pane holds its cause's mark (#1996):
 # the pane that caused it has gone, and this sweep runs when a pane or window goes (#1978). The
 # take-back's own if-shell reads every pane's mark, #{S:#{W:#{P:...}}} (tmux(1) FORMATS), so a
 # hook that marks a pane meanwhile keeps its message. One more call, only while one is set.
 ensure_poller() {             # <scripts dir>
-    local info pid every any err
+    local info pid every any err mark=""
     # COCKPIT_NO_AUTOSTART: start_poller refuses it (#1111); this return also skips the reads.
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
     info='#{@cockpit_poll_pid}|#{@cockpit_bg_poll}|#{@cockpit_cfg_any}|#{@cockpit_poll_err}'
@@ -277,9 +283,11 @@ ensure_poller() {             # <scripts dir>
     pid=${info%%|*}; info=${info#*|}; every=${info%%|*}; info=${info#*|}
     any=${info%%|*}; err=${info#*|}
     case "$err" in
-        "$CFG_BAD"|"$SCRUB_MSG")
-            poll_err_back "$err" '#{==:#{S:#{W:#{P:#{@cockpit_cfg_unseen}}}},}' ;;
+        "$CFG_BAD") mark=$CFG_BAD_MARK ;;
+        "$SCRUB_MSG") mark=$SCRUB_MARK ;;
     esac
+    [ -z "$mark" ] ||
+        poll_err_back "$err" "#{==:#{S:#{W:#{P:#{?#{==:#{@cockpit_cfg_unseen},$mark},x,}}}},}"
     [ "$every" = off ] && return 0
     poll_alive "$pid" || start_poller "$1"
     [ -n "$any" ] && ensure_dir_pollers "$1"
@@ -336,12 +344,12 @@ mark_agentview() {            # <pane> <scripts dir>
     # it, and says so. The pane's dir goes last: a cut option name ends the list there (#1450),
     # and the next hook runs it again only while the pane's dir or mark differs.
     if [ -n "$bad" ]; then
-        tmux set-option -p -t "$1" @cockpit_cfg_unseen 1 \; \
+        tmux set-option -p -t "$1" @cockpit_cfg_unseen "$CFG_BAD_MARK" \; \
             set-option -pu -t "$1" @cockpit_cfg \; \
             set-option -g @cockpit_poll_err "$CFG_BAD" 2>/dev/null
     elif [ "$cfg" != "$dir" ] || [ "$unseen" != "$SCRUB_UNSEEN" ]; then
         if [ -n "$SCRUB_UNSEEN" ]; then
-            tmux set-option -p -t "$1" @cockpit_cfg_unseen 1 \; \
+            tmux set-option -p -t "$1" @cockpit_cfg_unseen "$SCRUB_UNSEEN" \; \
                 set-option -pqu -t "$1" @cockpit_cfg 2>/dev/null
         elif [ -z "$dir" ]; then
             tmux set-option -pqu -t "$1" @cockpit_cfg_unseen \; \

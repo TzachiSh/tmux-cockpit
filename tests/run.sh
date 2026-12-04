@@ -24738,9 +24738,9 @@ is "a good tick clears it" "" "$(av_err "$AVE3" blocked.json)"
 is "and says nothing" "0" \
    "$(av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c 'cannot poll: $')"
 # #1978: a hook's message for a pane whose dir is not known, the control character's and the
-# scrub's, stays while a pane is marked @cockpit_cfg_unseen, through a poller's good read, and goes
-# at the first sweep after the last such pane. @cockpit_bg_poll is off for the sweep, so it starts
-# no poller.
+# scrub's, stays while a pane holds its cause's mark in @cockpit_cfg_unseen, bad or 1 (#1996),
+# through a poller's good read, and goes at the first sweep after the last such pane.
+# @cockpit_bg_poll is off for the sweep, so it starts no poller.
 AVCFGMSG="a config dir with a control character is not used: its pane is polled on the default dir"
 AVSCRUBMSG="with CLAUDE_CODE_SUBPROCESS_ENV_SCRUB on the hooks see no CLAUDE_CONFIG_DIR so their"
 AVSCRUBMSG="$AVSCRUBMSG panes are polled on the default dir"
@@ -24750,17 +24750,35 @@ av_unseen_sweep() {
         "$DIR/scripts/agent-state" sweep </dev/null >/dev/null 2>&1
     av_tm set-option -gu @cockpit_bg_poll
 }
-for avum in "control character:$AVCFGMSG" "scrub:$AVSCRUBMSG"; do
+for avum in "control character:bad:$AVCFGMSG" "scrub:1:$AVSCRUBMSG"; do
+    avmk=${avum#*:}; avmsg=${avmk#*:}; avmk=${avmk%%:*}
     AVQ=$(av_tm new-window -d -P -F '#{pane_id}' -c "$AVWD" 'sleep 300')
-    av_tm set-option -p -t "$AVQ" @cockpit_cfg_unseen 1 \; \
-        set-option -g @cockpit_poll_err "${avum#*:}"
+    av_tm set-option -p -t "$AVQ" @cockpit_cfg_unseen "$avmk" \; \
+        set-option -g @cockpit_poll_err "$avmsg"
     av_unseen_sweep; AVUA=$(av_tm show-option -gqv @cockpit_poll_err)
     AVUA="$AVUA|$(av_err "$AVE3" blocked.json)"
     av_tm kill-pane -t "$AVQ"; av_unseen_sweep
     is "#1978: the ${avum%%:*}'s message lasts as long as its marked pane, a good read too" \
-       "${avum#*:}|${avum#*:}|" "$AVUA|$(av_tm show-option -gqv @cockpit_poll_err)"
+       "$avmsg|$avmsg|" "$AVUA|$(av_tm show-option -gqv @cockpit_poll_err)"
 done
-unset -f av_unseen_sweep
+# #1996: each message goes at the first sweep after the last pane that holds its own cause's mark,
+# while a pane marked for the other cause stays: the control character's mark is bad, the scrub's 1.
+av_cause_gone() {             # av_cause_gone <mark> <other mark> <message>
+    local q o r
+    q=$(av_tm new-window -d -P -F '#{pane_id}' -c "$AVWD" 'sleep 300')
+    o=$(av_tm new-window -d -P -F '#{pane_id}' -c "$AVWD" 'sleep 300')
+    av_tm set-option -p -t "$q" @cockpit_cfg_unseen "$1" \; \
+        set-option -p -t "$o" @cockpit_cfg_unseen "$2" \; set-option -g @cockpit_poll_err "$3"
+    av_unseen_sweep; r=$(av_tm show-option -gqv @cockpit_poll_err)
+    av_tm kill-pane -t "$q"; av_unseen_sweep
+    printf '%s|%s\n' "$r" "$(av_tm show-option -gqv @cockpit_poll_err)"
+    av_tm kill-pane -t "$o" \; set-option -gu @cockpit_poll_err
+}
+is "#1996: the control character's message goes with its pane, while a scrub's pane stays" \
+   "$AVCFGMSG|" "$(av_cause_gone bad 1 "$AVCFGMSG")"
+is "#1996: ...and the scrub's message goes with its pane, while a control character's stays" \
+   "$AVSCRUBMSG|" "$(av_cause_gone 1 bad "$AVSCRUBMSG")"
+unset -f av_unseen_sweep av_cause_gone
 # #1978: a running poller takes back only the read error it said: a hook's message set while it
 # runs, with none said, stays through its good reads. No timed layout save from this poller.
 AVCL="$AVREC/claude-1978.log"; : > "$AVCL"
@@ -33512,7 +33530,7 @@ for pesite in pe_hook pe_mark; do
         is "$pesite: a dir with a ${pebad%%:*} in it is not recorded, and said" \
            "|$PEMSG" "$(pe_cfg)|$(pe_err)"
         is "$pesite: ...a ${pebad%%:*} in the dir marks the pane, its dir not known (#1601)" \
-           "1" "$(pe_unseen)"
+           "bad" "$(pe_unseen)"
     done
     # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB takes CLAUDE_CONFIG_DIR and XDG_STATE_HOME out of the hooks'
     # env (#1429, #1438). A hook that sees it on and no dir says so, only into an empty slot. A
@@ -33560,6 +33578,13 @@ for pesite in pe_hook pe_mark; do
     $pesite CLAUDE_CONFIG_DIR="$PE/d" CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
     is "$pesite: ...and so does one that sees a dir (#1601)" "$PE/d|" "$(pe_cfg)|$(pe_unseen)"
 done
+# #1996: mark_agentview writes the mark again when its value names the other cause, though the
+# pane's dir did not change: a pane marked bad, its dir unset, that the scrub then hides is 1.
+"$TMUX_REAL" -L "$PES" set-option -p -t "$PEP" @cockpit_cfg_unseen bad \; \
+    set-option -pu -t "$PEP" @cockpit_cfg \; set-option -gu @cockpit_poll_err
+pe_mark CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1
+is "#1996: pe_mark: a pane marked bad that the scrub then hides is marked 1" "|1" \
+   "$(pe_cfg)|$(pe_unseen)"
 "$TMUX_REAL" -L "$PES" kill-server
 rm -rf "$PE"
 fi

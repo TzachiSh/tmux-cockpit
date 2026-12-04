@@ -1571,9 +1571,11 @@ fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<Str
 }
 
 /// Whether `mark`, the hooks' @cockpit_cfg_unseen (FIELDS' 23), says they saw no config dir, so
-/// the default is not assumed (#1601). [`account_of`]'s and [`session_cfg`]'s.
+/// the default is not assumed (#1601): `1` when the env scrub hid it, `bad` when it holds a control
+/// character (lib/hook.sh's SCRUB_MARK and CFG_BAD_MARK, #1996). [`account_of`]'s and
+/// [`session_cfg`]'s.
 fn cfg_unseen(mark: &str) -> bool {
-    mark == "1"
+    matches!(mark, "1" | "bad")
 }
 
 /// #2003: the config dir of the pane's last claude session, off its session id `session`
@@ -2938,6 +2940,14 @@ mod tests {
         assert_eq!(layout_pane(&f), None, "no pane index");
         (f[24], f[0]) = ("2", "7");
         assert_eq!(layout_pane(&f), None, "no pane id");
+    }
+
+    /// #1996: the hooks' mark names its cause, `1` for the env scrub and `bad` for a control
+    /// character, and each says the dir is not known.
+    #[test]
+    fn cfg_unseen_reads_each_cause() {
+        assert!(cfg_unseen("1") && cfg_unseen("bad"));
+        assert!(!cfg_unseen(""));
     }
 
     /// #2039: the dir is the session's only for a session id, the hooks' lowercase UUID. A
