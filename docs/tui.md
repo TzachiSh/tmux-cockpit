@@ -4927,9 +4927,11 @@ on top.
   saved as `null`, never as the spaced copy. Its field 27 is `#{automatic-rename}`, which
   tmux prints as `1` or `0`; a row with anything else there is left out. Field 28 is
   `@cockpit_resume_dir`, its newlines, tabs and `\037`s turned into spaces as in field 22.
-  A read of the agent list (`@cockpit_agents_glob`) that fails refuses the save: without it
-  a claude with no `@panestate` would be saved as a shell. A row that does not parse is left
-  out, and the line says how many panes were: a `\n` or `\037` that tmux printed raw, as
+  A read of the agent list (`@cockpit_agents_glob`) that fails refuses the save, and so does
+  a list that is empty, as on a server where cockpit.tmux never ran (#2066): without it a
+  claude with no `@panestate` would be saved as a shell. The empty list's refusal names the
+  fix, loading the plugin in the tmux config. A row that does not parse is left out, and the
+  line says how many panes were: a `\n` or `\037` that tmux printed raw, as
   `#{pane_current_command}` can for a process whose argv0 holds one, splits or shifts its
   fields.
 - **No twin saves.** A save identical to the newest is not written: the line says `same as
@@ -4975,7 +4977,8 @@ on top.
   cannot be read: `layout list` says so on its line, and a save does not take it for the newest
   one's twin. A plan or a restore refuses a save of another shape whole, such as one with both
   `args` and `args_fault` set, or neither.
-- **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list,
+- **Exit codes.** 0 done; 1 refused, with one line on stderr: no tmux, no pane, no agent list
+  or an empty one,
   no state folder, a folder that is no private one, a folder another layout command (a save,
   a list, a plan or a restore) held past the wait,
   a bad `@cockpit_layout_keep`, a `@cockpit_layout_last` of another shape, a clock before 1970,
@@ -5122,7 +5125,7 @@ restore 4 of 8 panes, 3 already there or running, 1 fail
   plan is refused.
 - **Exit codes.** 0 the plan printed, whatever its lines say; 1 refused, with one line on
   stderr: no server, no such save, a save that cannot be read, a live row left out, tmux or the
-  agent list unread; 2 usage.
+  agent list unread, an empty agent list; 2 usage.
 
 ### The restore
 
@@ -5279,8 +5282,8 @@ and the `o` key agree on which sessions run (#1719).
   asks the same rule, with the process tree the board read. `running` does not look at the
   tree, so a claude off the list whose `@panestate` SessionStart or idle cleared runs no session
   here. One `list-panes -a`.
-  When tmux or the agent list cannot be read it refuses, exit 1 with one line on stderr: no
-  answer is no "not running".
+  When tmux or the agent list cannot be read, or the list is empty (#2066), it refuses, exit 1
+  with one line on stderr: no answer is no "not running".
 - **live** prints, one per line, each session id that `running` would name a pane for, once,
   in the order of its first pane. It refuses as `running` does.
 - **command** (#1796) prints the line that resumes the session in `<folder>`,

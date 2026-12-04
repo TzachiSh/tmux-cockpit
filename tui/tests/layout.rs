@@ -39,9 +39,16 @@ impl Rig {
         let ok = r.server.start(|c| {
             c.args(["new-session", "-d", "-s", "alpha", "-c"]).arg(&a).arg("sleep 300");
         });
-        // the agent list cockpit.tmux sets: a pane is Claude Code's only if it names claude (#1359)
-        ok.then(|| r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]));
+        if ok {
+            r.list_agents();
+        }
         ok.then_some(r)
+    }
+
+    /// The agent list cockpit.tmux sets: a pane is Claude Code's only if it names claude (#1359).
+    /// A server started again has none, and a save, a plan or a restore refuses there (#2066).
+    fn list_agents(&self) {
+        self.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|claude|"]);
     }
 
     fn tmux(&self, args: &[&str]) -> String {
@@ -275,6 +282,41 @@ fn with_the_agent_list_unread_the_save_is_refused() {
     let why = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
     assert_eq!(text(&out.stderr), format!("cockpit-tui: layout: {why}\n"));
     assert_eq!(r.saves(), Vec::<PathBuf>::new());
+}
+
+/// #2066: an empty agent list, as on a server where cockpit.tmux never ran, is no list either: a
+/// claude whose hooks cleared its @panestate would be saved as a shell, and a restore would miss
+/// it running. The save, the plan and the restore refuse, and the refusal says how to fix it. A
+/// timed save exits 0, as run-shell -b shows a client any other exit, and its record keeps the
+/// reason. The first save, made while the list is set, is the one the plan reads.
+#[test]
+fn with_the_agent_list_empty_the_save_the_plan_and_the_restore_are_refused() {
+    let Some(r) = Rig::start("emptyglob") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    let first = r.layout(&["save"]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    r.tmux(&["set-option", "-gu", "@cockpit_agents_glob"]);
+    // decided, so the timed save does not skip before it reads the panes
+    r.tmux(&["set-option", "-g", "@cockpit_restore_decided", "1"]);
+    let why = "the agent list, @cockpit_agents_glob, is empty: cockpit.tmux sets it, so load the plugin in the tmux config";
+    for args in [&["save"][..], &["plan", "latest"], &["restore", "latest"]] {
+        let out = r.layout(args);
+        assert_eq!(
+            (out.status.code(), text(&out.stderr)),
+            (Some(1), format!("cockpit-tui: layout: {why}\n")),
+            "{args:?}"
+        );
+    }
+    let timed = r.layout(&["save", "--auto", "timer"]);
+    assert_eq!(timed.status.code(), Some(0), "{}", text(&timed.stderr));
+    let last = r.tmux(&["show-option", "-gqv", "@cockpit_layout_last"]);
+    assert_eq!(
+        last.split_once('\t').map(|(_, kept)| kept),
+        Some(format!("timer\tfailed: {why}").as_str())
+    );
+    assert_eq!(r.saves().len(), 1, "no save past the first");
 }
 
 /// #1849: a refusal is one line on stderr, whatever tmux said: a tmux that fails each call with
@@ -919,6 +961,7 @@ fn the_claude_pane_fails_alone(r: &mut Rig, why: &str, flags: &str) {
     assert!(r.server.start(|c| {
         c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
     }));
+    r.list_agents();
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "restore", "latest"])
         .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
@@ -1016,6 +1059,7 @@ fn a_claude_pane_with_no_panestate_is_saved_and_resumed_under_its_account() {
     assert!(r.server.start(|cmd| {
         cmd.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
     }));
+    r.list_agents();
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "restore", "latest"])
         .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
@@ -1091,6 +1135,7 @@ fn a_session_resumed_under_the_id_its_pane_held_is_saved_with_its_folder_and_com
     assert!(r.server.start(|cmd| {
         cmd.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
     }));
+    r.list_agents();
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "restore", "latest"])
         .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
@@ -1305,6 +1350,7 @@ fn a_command_past_tmuxs_limit_fails_its_pane_with_tmuxs_words() {
     assert!(r.server.start(|cmd| {
         cmd.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
     }));
+    r.list_agents();
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "restore", "latest"])
         .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
@@ -1448,6 +1494,7 @@ fn a_claude_that_ends_at_once_fails_alone_on_a_real_tmux() {
     assert!(r.server.start(|c| {
         c.args(["new-session", "-d", "-s", "keep", "-c"]).arg(&a).arg("sleep 300");
     }));
+    r.list_agents();
     let started = std::time::Instant::now();
     let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["layout", "restore", "latest"])

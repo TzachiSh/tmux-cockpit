@@ -6173,6 +6173,9 @@ if [ ! -x "$DIR/bin/cockpit-tui" ]; then
 elif need_tmux "the counts with a newline in an ssh word"; then :; else
     TMN="cockpit-tmn-$$"; SOCKS="$SOCKS $TMN"
     "$TMUX_REAL" -L "$TMN" -f /dev/null new-session -d -s s -c "$TMR" 'exec sleep 300' >/dev/null 2>&1
+    # the agent list cockpit.tmux sets: a restore into a server with a session refuses with none
+    # (#2066)
+    "$TMUX_REAL" -L "$TMN" set -g @cockpit_agents_glob '|claude|'
     (umask 077; mkdir -p "$TMR/state/tmux-cockpit/layouts"
      cat > "$TMR/state/tmux-cockpit/layouts/1795951160000-manual.json" <<'SAVE'
 {"schema_version":4,"sessions":[{"name":"s","windows":[
@@ -9416,6 +9419,8 @@ lt_none() {                   # <row> [NAME=value...]: the tick saved nothing, a
 }
 fresh_server -L "$LTS" -f /dev/null -- -d -s t -x 80 -y 24 -c "$LTD/w" 'exec sleep 300'
 lt_tm set -g @cockpit_restore_decided 1
+# The agent list cockpit.tmux sets: a timed save refuses with none (#2066).
+lt_tm set -g @cockpit_agents_glob '|claude|'
 lt_saved "no record: a tick saves, by the timer trigger, and the record says so"
 # The record the binary wrote, as the poller reads it: its time is tmux's clock in seconds. The
 # field is checked for digits first: arithmetic on an empty one would end the block (#1875).
@@ -26566,6 +26571,9 @@ SID=0b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c
 RSPWN="$RSD/pwned" "$TMUX_REAL" -L "$RS" -f /dev/null new-session -d -s t -x 120 -y 40 \
     'exec sleep 3600' >/dev/null 2>&1
 RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
+# The agent list cockpit.tmux sets: o's running check, `cockpit-tui resume running`, refuses
+# without one (#2066).
+"$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
 # <session-id> -> an ended agent's pane, in a window of its own, cwd work, its session
 # started in work too (@cockpit_resume_dir, #1691)
 rs_agent() {
@@ -26774,7 +26782,6 @@ unset rsnd
 # Code's, that is claude on @cockpit_agents_glob, a claude its hooks mark with @panestate
 # (#2050), or a claude renamed to its version. The ended panes above held it too and never
 # blocked a resume.
-"$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
 # The test is the board's data::session_runs, which `cockpit-tui resume running` calls (#1691,
 # #830, #2039): no digit is needed between separators, and a relative path and leading dashes
 # are cut. tmux shows /x/-2.1.318 as -2.1.318 (it drops dashes first, then a path only after a
@@ -26934,6 +26941,8 @@ if [ "$rsc" != "$rsp/srv (deleted)" ]; then
     skip_ "$rsk so the case can't be made on it: no row for o on such a server"
 else
 rs_main="$RS $RSHOME"; RS=$RSG
+# its own agent list, as the main server's: o's running check refuses with none (#2066)
+"$TMUX_REAL" -L "$RS" set -g @cockpit_agents_glob '|claude|'
 RSHOME=$("$TMUX_REAL" -L "$RS" list-panes -t t -F '#{pane_id}')
 R=$(rs_agent "$SID"); "$TMUX_REAL" -L "$RS" set -p -t "$R" @cockpit_resume_dir "$RSD/start"
 rs_run "resume $R" "$SID" >/dev/null; until_file "$RSD/ran" '?*'

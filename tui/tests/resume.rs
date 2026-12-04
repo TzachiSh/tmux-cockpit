@@ -253,6 +253,26 @@ fn with_tmux_or_the_agent_list_unread_running_and_live_refuse() {
     }
 }
 
+/// #2066: an empty agent list, as on a server where cockpit.tmux never ran, is no answer either: a
+/// claude whose hooks cleared its @panestate would read as no agent, so `running` and `live`
+/// refuse, and the refusal says how to fix it.
+#[test]
+fn with_the_agent_list_empty_running_and_live_refuse() {
+    let Some(r) = Rig::start("emptyglob") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    r.pane("claude", ID);
+    r.tmux(&["set-option", "-gu", "@cockpit_agents_glob"]);
+    let why = "the agent list, @cockpit_agents_glob, is empty: cockpit.tmux sets it, so load the plugin in the tmux config";
+    for args in [&["running", ID][..], &["live"]] {
+        let out = r.resume(&r.own(), args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        assert_eq!(text(&out.stderr), format!("cockpit-tui: resume: {why}\n"));
+        assert_eq!(text(&out.stdout), "");
+    }
+}
+
 /// `resume command` takes a session id, an absolute folder and a pane id, and nothing else. The
 /// old forms, with no folder or with no pane (#1746), are usage too. None of these reads tmux. A
 /// call it takes, with no tmux to read, says so.

@@ -53,7 +53,7 @@ fn usage() -> i32 {
 }
 
 /// The pane that runs session `id` now, or `None`. `Err` when tmux or the agent list cannot be
-/// read, as no answer is no "not running".
+/// read, or the list is empty, as no answer is no "not running".
 pub(crate) fn running(id: &str) -> Result<Option<String>, &'static str> {
     Ok(running_in(&panes()?, id))
 }
@@ -65,10 +65,12 @@ pub(crate) fn live() -> Result<Vec<String>, &'static str> {
 }
 
 /// One `list-panes -a`, then the agent list's read: while that is unread, [`data::agentish`]
-/// names no command an agent's.
+/// names no command an agent's, and while it is empty ([`data::agents_named`], #2066) only a
+/// version-shaped one.
 fn panes() -> Result<String, &'static str> {
     let out = data::tmux(&["list-panes", "-a", "-F", PANES]).ok_or("tmux is not reachable")?;
     data::agents_read()?;
+    data::agents_named()?;
     Ok(out)
 }
 

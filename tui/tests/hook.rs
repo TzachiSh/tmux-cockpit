@@ -1438,7 +1438,7 @@ fn accounts_start_copies_no_trust_while_the_agent_list_is_empty() {
     start_blind(
         "acct-start-glob-empty",
         "STUB_NOGLOB",
-        "the agent list, @cockpit_agents_glob, is empty",
+        "the agent list, @cockpit_agents_glob, is empty: cockpit.tmux sets it, so load the plugin in the tmux config",
     );
 }
 
