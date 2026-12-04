@@ -317,11 +317,14 @@ set*\ @catppuccin_window_current_text\ *)
         # cockpit's bug, so it gets a fail row of its own. A run that fails names the example when
         # its first JSON value, the one the run read, is not sound (ours_jq's example_ok), else
         # settings.json. The statusline row reads the ch_set it sets, and the mod row its ch_rc,
-        # ch_n and ch_set.
+        # ch_n and ch_set. Exit 6 is one_value's: the file does not hold one JSON value, and the
+        # hooks and statusline rows say so, where "jq . <file>" would print each value (#2035).
+        one="does not hold one JSON value"
         jqv=$(jq --version 2>/dev/null)
         claude_hooks_read "$DIR"
         case "$ch_rc:${ch_n:-0}" in
             3:*) row fail hooks "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
+            6:*) row fail hooks "$ch_set $one" 'keep one JSON object in it' ;;
             0:0) row warn hooks '0 cockpit hooks merged' 'install.sh --hooks' ;;
             0:*) if [ -z "$ch_lack" ]; then row ok hooks "$ch_n cockpit hooks merged"
                  else row warn hooks "$ch_n cockpit hooks merged, none for: $ch_lack" \
@@ -336,9 +339,10 @@ set*\ @catppuccin_window_current_text\ *)
         # Cockpit's statusLine writes the usage reading an account is closed by (#1603). --hooks
         # sets it only where there is none, so the user's own is kept, and is no fault (#1813).
         # A missing file has none. One that jq cannot read says so: --hooks would stop on it.
-        slst=$(ch_jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' sl_state')
+        slst=$(ch_jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' one_value | sl_state')
         case $?:$slst in
             3:*) row fail statusline "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
+            6:*) row fail statusline "$ch_set $one" 'keep one JSON object in it' ;;
             0:ours) row ok statusline "cockpit's agent-context" ;;
             0:theirs) row skip statusline "your own, not cockpit's agent-context" 'kept by install.sh --hooks' ;;
             0:none) row warn statusline 'not set' 'install.sh --hooks' ;;

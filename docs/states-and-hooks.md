@@ -446,7 +446,9 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   (`unroot`). Matchers are not compared, and only the shapes Claude Code runs hold a hook: an event
   a list of entries, and an entry's hooks a list of objects. A lookalike elsewhere does not count.
   A settings.json that jq cannot read, with no JSON or not yours to open, is a fail `hooks` row
-  that names it, and a missing one holds no hooks (#2031). A load of the plugin runs the same read
+  that names it, and a missing one holds no hooks (#2031). One that does not hold one JSON value,
+  an empty file or two values in a row, is a fail row in `hooks` and in `statusline` that says so
+  (#2035). A load of the plugin runs the same read
   where that config dir is there, and its hint names what lacks, or no `jq`, when no other load
   hint holds the slot (#1740). It reads no account folder (`~/.claude-<name>`). `--hooks` adds the
   `sub-reconcile` entry beside your own `Stop` hooks, never in place of them. Each of the six is an
