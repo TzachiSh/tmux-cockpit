@@ -10,9 +10,9 @@ use crate::data::{self, SEP};
 use std::io::{self, Write};
 
 const USAGE: &str = "usage: cockpit-tui resume running <session-id> | resume live | resume command <session-id> <folder> <pane>";
-/// One row per pane: its id, `@cockpit_session` and command, the command last as the free-form
-/// field.
-const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{pane_current_command}";
+/// One row per pane: its id, `@cockpit_session`, `@panestate` and command, the command last as the
+/// free-form field.
+const PANES: &str = "#{pane_id}\u{1f}#{@cockpit_session}\u{1f}#{@panestate}\u{1f}#{pane_current_command}";
 
 /// `cockpit-tui resume running <id>`, `resume command <id> <folder> <pane>` and `resume live`:
 /// exit 0 done, 1 refused with one line on stderr, 2 usage, which an id that is no session id is
@@ -74,17 +74,18 @@ fn panes() -> Result<String, &'static str> {
 
 /// Each pane of list-panes' `out` whose session runs by [`data::session_runs`], the one rule of
 /// "a session runs", as (pane, id): it holds a session id in `@cockpit_session` and its command is
-/// Claude Code's, the agent test being the board's test on the command alone, [`data::agentish`].
-/// So a claude the agent list leaves out runs none, and a pane whose claude ended and that runs
-/// codex runs none either (#2039). Not @panestate: SessionStart and idle run `agent-state off`, so
-/// a live claude (the one `o` just opened, too) often has none. The command only, not the process
-/// tree the board reads: a live claude under a foreground editor is not seen here.
+/// Claude Code's, an agent's by its `@panestate` or its command (#2050). A pane whose claude ended
+/// and that runs codex runs none (#2039). A claude the agent list leaves out runs one while its
+/// hooks mark the pane, but SessionStart and idle run `agent-state off`, so such a claude (the one
+/// `o` just opened, too) often runs none here. No process tree, which the board reads: a live
+/// claude under a foreground editor is not seen here.
 fn live_rows(out: &str) -> impl Iterator<Item = (&str, &str)> {
     // split, not lines: lines would take a command's trailing \r off with the newline
     out.split('\n').filter_map(|l| {
-        let mut f = l.splitn(3, SEP);
-        let (pane, session, cmd) = (f.next()?, f.next()?, f.next()?);
-        data::session_runs(cmd, data::agentish(cmd), session).then_some((pane, session))
+        let mut f = l.splitn(4, SEP);
+        let (pane, session, panestate, cmd) = (f.next()?, f.next()?, f.next()?, f.next()?);
+        // false: one list-panes, no tree walked (#2050)
+        data::session_runs(cmd, panestate, false, session).then_some((pane, session))
     })
 }
 
@@ -440,12 +441,12 @@ mod tests {
         assert_eq!(rig.tmux().as_deref(), Some(shown));
     }
 
-    /// Claude's command by the board's test on the command alone (#2039): its version-shaped
-    /// title counts with no agent list, and a pane that holds the id under a command that is no
-    /// claude's, or another id, never does.
+    /// Claude's command by the board's test on the command alone (#2039), each row with no
+    /// @panestate: its version-shaped title counts with no agent list, and a pane that holds the
+    /// id under a command that is no claude's, or another id, never does.
     #[test]
     fn running_is_the_first_pane_holding_the_id_whose_command_is_claudes() {
-        let row = |p: &str, s: &str, c: &str| format!("{p}\u{1f}{s}\u{1f}{c}");
+        let row = |p: &str, s: &str, c: &str| format!("{p}\u{1f}{s}\u{1f}\u{1f}{c}");
         let other = "1b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
         let out = [
             row("%1", ID, "bash"),
@@ -469,7 +470,7 @@ mod tests {
     /// its first pane, and no field that is no session id, as writes.sh makes a file name of it.
     #[test]
     fn live_is_each_session_id_a_claudes_pane_holds_once() {
-        let row = |p: &str, s: &str, c: &str| format!("{p}\u{1f}{s}\u{1f}{c}");
+        let row = |p: &str, s: &str, c: &str| format!("{p}\u{1f}{s}\u{1f}\u{1f}{c}");
         let other = "1b5e7c1a-3f2d-4e8b-9a6c-1d2e3f4a5b6c";
         let out = [
             row("%1", ID, "bash"),

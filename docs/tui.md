@@ -5174,11 +5174,13 @@ and the `o` key agree on which sessions run (#1719).
 
 - **running** prints the pane that runs session `<id>` now, or nothing. That is the first
   pane that holds the id in `@cockpit_session` and whose command is Claude Code's by
-  `data::session_runs` (#2039): `claude` while `@cockpit_agents_glob` names it, or a
-  version-shaped name, Claude Code's process title. A pane whose claude ended keeps the id, as
-  SessionEnd leaves it, so one where another agent, such as codex, runs now runs no session.
-  The board's account of a pane with no `@panestate` asks the same rule. It does not look at
-  `@panestate`, which SessionStart and idle clear, or at the process tree. One `list-panes -a`.
+  `data::session_runs` (#2039): `claude` while `@cockpit_agents_glob` names it or its hooks
+  mark its pane (`@panestate`, #2050), or a version-shaped name, Claude Code's process title. A
+  pane whose claude ended keeps the id, as SessionEnd leaves it, so one where another agent,
+  such as codex, runs now runs no session. The board's account of a pane with no `@panestate`
+  asks the same rule, with the process tree the board read. `running` does not look at the
+  tree, so a claude off the list whose `@panestate` SessionStart or idle cleared runs no session
+  here. One `list-panes -a`.
   When tmux or the agent list cannot be read it refuses, exit 1 with one line on stderr: no
   answer is no "not running".
 - **live** prints, one per line, each session id that `running` would name a pane for, once,

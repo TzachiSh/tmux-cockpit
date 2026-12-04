@@ -162,8 +162,8 @@ fn a_pane_that_holds_the_id_and_runs_another_agent_runs_no_session() {
     }
 }
 
-/// #2039: a claude whose name the agent list leaves out is no agent's, so it runs no session, as
-/// `agentid::is_claude`'s table has it.
+/// #2039: a claude whose name the agent list leaves out, and whose hooks do not mark its pane, is
+/// no agent's, so it runs no session, as `agentid::is_claude`'s table has it.
 #[test]
 fn a_claude_off_the_agent_list_runs_no_session() {
     let Some(r) = Rig::start("offlist") else {
