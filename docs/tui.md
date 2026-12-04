@@ -2923,9 +2923,11 @@ note.
 - `fleet::accounts_pick::Account` has the login, `None` until its answer comes. The popup draws
   at once and again as each answer comes. A row's name is drawn faint until then. A folder that is
   not logged in says `not logged in` in place of its windows, in `@thm_needs`, and one whose claude
-  gives no answer, exits otherwise or cannot run says `login unknown`. The row shows no reason,
+  gives no answer, exits otherwise or cannot run says `login unknown`. So does a row still due
+  once every check has ended, which closes the answers' channel (#2018). The row shows no reason,
   and the picker logs it in the file `COCKPIT_LOG` names, which tm sets (#2017): one line,
-  `accounts pick: <name>: login unknown: <reason>`, with `data::accounts::auth_said`'s reason.
+  `accounts pick: <name>: login unknown: <reason>`, with `data::accounts::auth_said`'s reason,
+  or `the check ended with no answer`.
   Every row still starts claude, which asks for the login itself.
 - `data::accounts::auth_status` takes the dir as an `Option`: `None` removes
   `CLAUDE_CONFIG_DIR`.
