@@ -49,31 +49,7 @@ pub fn scan(paths: &[String]) -> Scan {
     let mut uniq: Vec<&String> = paths.iter().collect();
     uniq.sort();
     uniq.dedup();
-    // root, git dir, common dir, HEAD and branch: one fork per path
-    let probes = par_map(&uniq, |p| {
-        // #452: a relative path, or none, would describe the board's own tree
-        if !Path::new(p).is_absolute() {
-            return None;
-        }
-        let out = git(
-            p,
-            &[],
-            None,
-            &[
-                "rev-parse",
-                "--show-toplevel",
-                "--absolute-git-dir",
-                "--git-common-dir",
-                "HEAD",
-                "--abbrev-ref",
-                "HEAD",
-            ],
-        );
-        let [root, gd, common, head, sha] = parse(&out)?;
-        let (git_dir, common) = (real(p, &gd), real(p, &common));
-        let loc = loc_of(&root, &git_dir, &common, &head, &sha);
-        Some((root, gd, loc))
-    });
+    let probes = par_map(&uniq, |p| probe(p));
     let mut roots: Vec<(&str, &str)> = probes.iter().flatten().map(|(r, g, _)| (r.as_str(), g.as_str())).collect();
     roots.sort();
     roots.dedup_by_key(|r| r.0);
@@ -91,6 +67,32 @@ pub fn scan(paths: &[String]) -> Scan {
         })
         .collect();
     Scan { facts, stats: roots.len() }
+}
+
+/// root, git dir, common dir, HEAD and branch: one fork per path
+pub(crate) fn probe(p: &str) -> Option<(String, String, String)> {
+    // #452: a relative path, or none, would describe the board's own tree
+    if !Path::new(p).is_absolute() {
+        return None;
+    }
+    let out = git(
+        p,
+        &[],
+        None,
+        &[
+            "rev-parse",
+            "--show-toplevel",
+            "--absolute-git-dir",
+            "--git-common-dir",
+            "HEAD",
+            "--abbrev-ref",
+            "HEAD",
+        ],
+    );
+    let [root, gd, common, head, sha] = parse(&out)?;
+    let (git_dir, common) = (real(p, &gd), real(p, &common));
+    let loc = loc_of(&root, &git_dir, &common, &head, &sha);
+    Some((root, gd, loc))
 }
 
 /// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`, or
