@@ -453,8 +453,9 @@ fn accounts_says_why_it_cannot_look_in_home_or_a_folder() {
 /// #1724: a home with the accounts `main`, the default `~/.claude`, and `2` (#1814), and a stub
 /// tmux. It answers `%5`'s window and folder, the one `cwd` names (`w/a b'c`, which is there,
 /// #1796), and `%7` with nothing, as tmux does for a pane that is gone; and the board's FIELDS
-/// read with `row` when that file is there. Each new-window it gets goes to a file named for it,
-/// one argument a line, and fails under `STUB_FAIL`.
+/// read with `row` when that file is there. It gives the agent list as `|claude|` (#2056). Each
+/// new-window it gets goes to a file named for it, one argument a line, and fails under
+/// `STUB_FAIL`.
 fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
     std::fs::create_dir_all(f.0.join(".claude")).unwrap();
     logged_in(&f.0, "2");
@@ -467,6 +468,9 @@ fn start_rig(f: &Fix) -> Vec<(&'static str, String)> {
            *'-t %7 '*) printf '\\n' ;;\n\
            *' #{{window_id}}'*) printf '@3\\037%s\\n' \"$(cat '{d}/cwd')\" ;;\n\
            *) cat '{d}/row' 2>/dev/null ;;\n\
+         esac ;;\n\
+         show-option) case \"$*\" in\n\
+           *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
          esac ;;\n\
          new-window) printf '%s\\n' \"$@\" > '{d}/'\"$1\"; [ -z \"$STUB_FAIL\" ] ;;\n\
          esac\n"
@@ -619,9 +623,10 @@ fn accounts_start_refuses_a_claude_path_that_starts_with_a_dash() {
 
 /// #1815: [`start_rig`]'s home and env, its stub tmux answering `%5`'s window, `%7` with nothing,
 /// the board's list-panes with `rows` when that file is there, each list-panes adding a line to
-/// `list-panes` (#1816), the agent list with `claude`, and `@cockpit_tui_cmd` with `'/b/c t'`
-/// unless `STUB_NOCMD` is set. Under `STUB_NOLIST` its
-/// list-panes, and under `STUB_OPTFAIL` its show-option, fail with words of their own. It writes
+/// `list-panes` (#1816), the agent list with `claude`, or nothing under `STUB_NOGLOB` (#2056), and
+/// `@cockpit_tui_cmd` with `'/b/c t'` unless `STUB_NOCMD` is set. Under `STUB_NOLIST` its
+/// list-panes, under `STUB_OPTFAIL` its show-option of `@cockpit_tui_cmd`, and under
+/// `STUB_GLOBFAIL` its show-option of the agent list, fail with words of their own. It writes
 /// new-window's arguments to `new-window`, and fails it under `STUB_FAIL`. Its
 /// `TMUX_COCKPIT_DIR` is a plugin folder whose install.sh writes its arguments and
 /// CLAUDE_CONFIG_DIR to `install.log`, and fails under `INSTALL_FAIL`. Its `COCKPIT_CLAUDE` is a
@@ -646,6 +651,8 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
          show-option) case \"$*\" in\n\
            *@cockpit_tui_cmd*) [ -z \"$STUB_OPTFAIL\" ] || {{ echo 'zz no option' >&2; exit 1; }}\n\
              [ -n \"$STUB_NOCMD\" ] || printf \"'/b/c t'\\n\" ;;\n\
+           *@cockpit_agents_glob*) [ -z \"$STUB_GLOBFAIL\" ] || {{ echo 'zz no glob' >&2; exit 1; }}\n\
+             [ -n \"$STUB_NOGLOB\" ] || printf '|claude|\\n' ;;\n\
            *) printf '|claude|\\n' ;;\n\
          esac ;;\n\
          new-window) printf '%s\\n' \"$@\" > '{d}/new-window'; [ -z \"$STUB_FAIL\" ] ;;\n\
@@ -1227,6 +1234,53 @@ fn accounts_start_copies_no_trust_while_a_claude_with_no_panestate_runs_on_the_a
     let busy = "cockpit-tui: accounts: claude runs on account 2 in %5, so no trust was copied\n";
     assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), busy.to_string()));
     assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
+}
+
+/// #2056: `accounts start 2` while an idle claude runs on the account: %5 runs `claude`, its
+/// hooks set no @panestate, and it holds a session id and the account's dir. Its process is
+/// named `claude`, with nothing under it. Under `knob` the agent list cannot tell that command
+/// from a shell's, so the board cannot tell whether a claude runs there. The start copies no
+/// trust, says `why`, and opens the window all the same, exit 0.
+fn start_blind(name: &str, knob: &str, why: &str) {
+    let f = fixture(name);
+    let mut env = add_rig(&f);
+    env.push((knob, "1".into()));
+    // a proc where pid 4242 runs claude and nothing under it
+    let pid = f.0.join("proc/4242");
+    std::fs::create_dir_all(f.0.join("proc/self/task")).unwrap();
+    std::fs::create_dir_all(pid.join("task/4242")).unwrap();
+    std::fs::write(pid.join("task/4242/children"), "").unwrap();
+    std::fs::write(pid.join("comm"), "claude\n").unwrap();
+    env.push(("COCKPIT_PROC_DIR", f.0.join("proc").display().to_string()));
+    let two = f.0.join(".claude-2");
+    let dir = two.display().to_string();
+    let (target, own) = untrusted(&f.0, &two);
+    let mut r = vec![""; cockpit_tui::data::FIELDS_N];
+    (r[0], r[3], r[7], r[9], r[22]) = ("%5", "claude", "11111111-2222-4333-8444-555555555555", "4242", dir.as_str());
+    std::fs::write(f.0.join("rows"), r.join("\u{1f}") + "\n").unwrap();
+    let line = format!("cockpit-tui: accounts: the board cannot tell whether a claude runs on account 2, so no trust was copied: {why}\n");
+    assert_eq!(accounts_on(&["start", "2", "%5"], &env), (Some(0), line));
+    assert_eq!(text_of(&target).as_deref(), Some(own), "not written");
+    assert!(
+        text_of(&f.0.join("new-window")).is_some_and(|w| w.contains("CLAUDE_CONFIG_DIR=")),
+        "the window opens"
+    );
+}
+
+#[test]
+fn accounts_start_copies_no_trust_while_the_agent_list_is_unread() {
+    let why = "tmux did not answer the read of the agent list, @cockpit_agents_glob";
+    start_blind("acct-start-glob-unread", "STUB_GLOBFAIL", why);
+}
+
+/// #2056: an empty agent list, as on a server cockpit.tmux has not loaded, is no answer either.
+#[test]
+fn accounts_start_copies_no_trust_while_the_agent_list_is_empty() {
+    start_blind(
+        "acct-start-glob-empty",
+        "STUB_NOGLOB",
+        "the agent list, @cockpit_agents_glob, is empty",
+    );
 }
 
 /// #1816: main is never written. `accounts start main` asks the board for no pane and copies no
