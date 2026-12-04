@@ -158,7 +158,7 @@ flag_pane() {
                 # the pane by its label (#1407), read in a subshell: only here, on a change
                 # shellcheck source=lib/label.sh
                 who=$(. "${d%/*}/lib/label.sh" 2>/dev/null && label_ask "$pane") || who=
-                dmsg "tmux-cockpit: the ◆ of ${who:-the pane} cannot be updated: $err" 2>/dev/null
+                hook_fault "the ◆ of ${who:-the pane} cannot be updated: $err"
             fi
         else tmux set-option -pu -t "$pane" @cockpit_review_err 2>/dev/null; fi
     fi

@@ -18,23 +18,38 @@
 # Every @panestate write must go through here, or the window/fleet counters go stale.
 set -u
 
+# $d: the script's own path, links followed. lib/fmt.sh is loaded here, once, for every verb.
+# It holds hook_fault, so a failed load of it says nothing (#2053): cockpit.tmux's own load
+# stops on it too.
+d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
+[ -L "$d" ] && d=$(n=0
+    while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
+        case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
+# shellcheck source=lib/fmt.sh
+. "${d%/*}/lib/fmt.sh" 2>/dev/null || exit 0
+# lib_fault <file> [<what was not done>]: a lib this verb needs did not load (#2046, #2053). It
+# says which on the hook's client through hook_fault, as hook_run says a cockpit-tui hook that
+# fails. The caller exits as before, so the sweep keeps its own status. The verb is argument 1.
+verb=${1:-}
+lib_fault() {
+    hook_fault "agent-state $verb could not load scripts/lib/$1, so ${2:-it wrote no state}"
+}
+
 # sub-start|sub-stop|sub-idle|sub-end: the documented subagent hooks (SubagentStart,
 # SubagentStop, TeammateIdle, SessionEnd) append to a per-session log the board reads
 # (#361). sub-taskstop (PostToolUse, matcher TaskStop) and sub-reconcile (Stop) add what those
 # miss: a TaskStop mid-turn, and the set still in flight at the parent's turn end (#403).
 # cockpit-tui's hook writes them all (tui/src/hook/subs.rs, #1621), through hook_run: no pane,
-# no state, no tmux call but hook_run's error and, under the env scrub, lib/hook.sh's scrub_state
-# read of the state folder (#1622); always exit 0. Before the formats below: it needs none.
+# no state, no tmux call but hook_run's error, lib_fault's and, under the env scrub,
+# lib/hook.sh's scrub_state read of the state folder (#1622); always exit 0.
 case "${1:-}" in
 sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
-    d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
-    [ -L "$d" ] && d=$(n=0
-        while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
-            case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
     # shellcheck source=lib/tui.sh
-    . "${d%/*}/lib/tui.sh" 2>/dev/null || exit 0
+    . "${d%/*}/lib/tui.sh" 2>/dev/null ||
+        { lib_fault tui.sh "the subagent log is unchanged"; exit 0; }
     # shellcheck source=lib/hook.sh
-    . "${d%/*}/lib/hook.sh" 2>/dev/null || exit 0
+    . "${d%/*}/lib/hook.sh" 2>/dev/null ||
+        { lib_fault hook.sh "the subagent log is unchanged"; exit 0; }
     scrub_state && hook_run "$1"
     exit 0
     ;;
@@ -53,12 +68,6 @@ fi
 # Window, session and fleet summaries are precomputed here so status redraws walk no
 # panes (tmux#2774/#3352). They refresh only on a transition in that window or session.
 # Cockpit's own popup is no agent (#1248): on tmux next-3.9 it is a pane the #{P:} walks reach.
-d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
-[ -L "$d" ] && d=$(n=0
-    while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
-        case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
-# shellcheck source=lib/fmt.sh
-. "${d%/*}/lib/fmt.sh" 2>/dev/null || exit 0
 agent="#{?$COCKPIT_NOT_POPUP,#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},0}"
 
 # Worst state in the window: needs-input > error > running > done > idle ("A" = agent with no state).
@@ -172,7 +181,8 @@ if [ "$state" = sweep ]; then
         while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
             case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
     # shellcheck source=lib/hook.sh
-    if . "${d%/*}/lib/hook.sh" 2>/dev/null; then ensure_poller "${d%/*}"; fi
+    if . "${d%/*}/lib/hook.sh" 2>/dev/null; then ensure_poller "${d%/*}"
+    else lib_fault hook.sh "the poller was not checked"; fi
     exit "$rc"
 fi
 
@@ -192,7 +202,8 @@ esac
 # hooks make, ask nothing.
 if [ -z "$poll" ] && [ "$pane" = "${TMUX_PANE:-}" ]; then
     # shellcheck source=lib/tui.sh
-    if ! . "${d%/*}/lib/tui.sh" 2>/dev/null || ! hook_run launch < /dev/null; then exit 0; fi
+    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh; exit 0; }
+    hook_run launch < /dev/null || exit 0
 fi
 
 # subs_cmd <- the tmux command for @cockpit_subs <- SUBS, compare-then-set, and the fleet's
@@ -273,15 +284,6 @@ prog_name() {
 is_event() { case "$payload" in *"\"hook_event_name\":\"$1\""*) return 0 ;;
     *"\"hook_event_name\": \"$1\""*) return 0 ;; esac; return 1; }
 
-# lib_fault <file>: a lib the needs-input or error hook reads its payload with did not load
-# (#2046). Unread, the state the hook names may be the wrong one: a subagent's StopFailure and a
-# failed tool would read as the turn's error. So it writes none, and says which file on the
-# hook's client, as hook_run says a cockpit-tui hook that fails.
-lib_fault() {
-    hook_fault "agent-state $state could not load scripts/lib/$1, so it wrote no state"
-    exit 0
-}
-
 case "$state" in
 needs-input|error)
     # PermissionRequest names the tool (#1330), and PostToolUseFailure, which runs error as
@@ -289,12 +291,14 @@ needs-input|error)
     # is a person typing the command.
     [ -z "$poll" ] && [ ! -t 0 ] || state_only=1
     # $d is the script's own path, resolved once at the top: nothing on this path reassigns it.
-    # agent_key's subs_id is lib/subslog.sh's (#1487). The poller and a terminal load neither.
+    # agent_key's subs_id is lib/subslog.sh's (#1487). The poller and a terminal load neither. A
+    # failed load writes no state (#2046): unread, the state the hook names may be the wrong one,
+    # as a subagent's StopFailure and a failed tool would read as the turn's error.
     if [ -z "${state_only:-}" ]; then
         # shellcheck source=lib/subslog.sh
-        . "${d%/*}/lib/subslog.sh" 2>/dev/null || lib_fault subslog.sh
+        . "${d%/*}/lib/subslog.sh" 2>/dev/null || { lib_fault subslog.sh; exit 0; }
         # shellcheck source=lib/hook.sh
-        . "${d%/*}/lib/hook.sh" 2>/dev/null || lib_fault hook.sh
+        . "${d%/*}/lib/hook.sh" 2>/dev/null || { lib_fault hook.sh; exit 0; }
     fi
     if [ -n "${state_only:-}" ]; then :
     elif [ "$state" = needs-input ]; then
@@ -372,7 +376,7 @@ notify)
         while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
             case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
     # shellcheck source=lib/hook.sh
-    . "${d%/*}/lib/hook.sh" 2>/dev/null || exit 0
+    . "${d%/*}/lib/hook.sh" 2>/dev/null || { lib_fault hook.sh; exit 0; }
     read_payload false
     # The English text match covers Claude versions that send no notification_type.
     json_str notification_type; ntype=$REPLY
@@ -430,7 +434,7 @@ session)
         while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
             case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
     # shellcheck source=lib/tui.sh
-    . "${d%/*}/lib/tui.sh" 2>/dev/null || exit 0
+    . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "it saved no session id"; exit 0; }
     TMUX_PANE=$pane hook_run session
     exit 0
     ;;
