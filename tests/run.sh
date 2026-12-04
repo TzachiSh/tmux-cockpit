@@ -22597,6 +22597,36 @@ is "the new claude's first hook write lands after the forget, and stays (#1604)"
     "$("$TMUX_REAL" -L "$ASW" show -pqv -t "$aswp" @panestate 2>/dev/null)"
 is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" \
     "$("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null | paste -sd' ')"
+# #1604: auto mode shows its move on tmux's client as written. The pane runs a fake claude again,
+# done on 3, whose kept reading closes it, and its title holds a #[ that a message drawn without
+# its # doubled reads as a style. A client attached through an outer server draws the status line,
+# and display-time 0 holds the message there.
+ASWO="cockpit-aswo-$$"; SOCKS="$SOCKS $ASWO"
+printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
+    > "$aswd/state/tmux-cockpit/accounts/3"
+"$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
+    set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
+    set -p -t "$aswp" @cockpit_title 'a#[reverse]b' \; set -g @cockpit_switch auto \; \
+    set -g display-time 0 >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
+    >/dev/null
+( cd "$aswd" && exec env -u TMUX -u TMUX_PANE -u TMUX_COCKPIT_DIR "$TMUX_REAL" -L "$ASWO" \
+    -f /dev/null new-session -d -s o -x 160 -y 12 -c "$aswd" \
+    "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $ASW attach -t t" ) >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -L "$ASW" list-clients -F '#{client_name}'
+HOME="$aswh" XDG_STATE_HOME="$aswd/state" COCKPIT_CLAUDE="$aswd/zzclaude" COCKPIT_LOG="$aswd/log" \
+    TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts auto "$aswp" >/dev/null 2>&1
+aswm="a#[reverse]b moved from 3 to main: 3 closed"
+until_cap "$ASWO" o "*moved from 3 to main: 3 closed*"
+aswcap=$("$TMUX_REAL" -L "$ASWO" capture-pane -p -t o 2>/dev/null)
+aswrow="auto mode shows its move on the client as written, a #[ in the label too (#1604)"
+case "$aswcap" in
+    *"$aswm"*) ok "$aswrow" ;;
+    *) bad "$aswrow" \
+            "$aswm" "$(printf '%s\n' "$aswcap" | grep -F 'moved from' | tail -n 1)|$(tail -n 1 \
+            "$aswd/log" 2>/dev/null)" ;;
+esac
+"$TMUX_REAL" -L "$ASWO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$ASW" kill-server >/dev/null 2>&1
 rm -rf "$aswd"
 unset -f asw_run
@@ -22670,6 +22700,20 @@ atv() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN=
 atvo="$(atv "$atp" limit)$(atv "$atp" other)$(atv x limit)"
 is "account-auto runs accounts auto with tui_log's log and limit alone, and exits 0 (#1604)" \
     "|0|0|0 accounts auto $atp limit|$atl accounts auto $atp|$atl" "$atvo $(atc | paste -sd' ')"
+# With neither COCKPIT_LOG nor a state folder, account-auto says so on the hook's client, as
+# lib/xdg.sh asks each caller of tui_log, and runs nothing. A tmux first on PATH keeps each
+# display-message.
+mkdir -p "$atd/bin"
+printf '%s\n' '#!/bin/sh' '[ "$1" = display-message ] && printf "%s\n" "$*" >> "$ATRD/shown"' \
+    'exit 0' > "$atd/bin/tmux"
+chmod +x "$atd/bin/tmux"
+: > "$atd/calls"
+env -u COCKPIT_LOG -u XDG_STATE_HOME HOME=rel PATH="$atd/bin:$PATH" COCKPIT_TUI_BIN="$atd/tui" \
+    ATRD="$atd" "$DIR/scripts/agent-state" account-auto "$atp" >/dev/null 2>&1
+atns='no state folder: neither XDG_STATE_HOME nor HOME is an absolute path'
+atnw="tmux-cockpit: agent-state account-auto: $atns, so auto mode moved nothing"
+is "with no state folder, account-auto says so on the client and runs nothing (#1604)" \
+    "display-message -d 0 -l $atnw|" "$(cat "$atd/shown" 2>/dev/null)|$(atc)"
 "$TMUX_REAL" -L "$ATR" kill-server >/dev/null 2>&1
 rm -rf "$atd"
 unset -f atr atc atv

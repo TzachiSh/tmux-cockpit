@@ -66,7 +66,11 @@ account-auto)
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "auto mode moved nothing"; exit 0; }
     # shellcheck source=lib/xdg.sh
     . "${d%/*}/lib/xdg.sh" 2>/dev/null || { lib_fault xdg.sh "auto mode moved nothing"; exit 0; }
-    ! tui_log || export COCKPIT_LOG="$REPLY"
+    if ! tui_log; then
+        hook_fault "agent-state account-auto: $NO_STATE_HOME, so auto mode moved nothing"
+        exit 0
+    fi
+    export COCKPIT_LOG="$REPLY"
     lim=(); [ "${3:-}" != limit ] || lim=(limit)
     "$COCKPIT_TUI_BIN" accounts auto "$2" ${lim[@]+"${lim[@]}"} >/dev/null 2>&1
     exit 0

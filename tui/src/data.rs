@@ -2020,11 +2020,12 @@ pub fn account_at(pane: &str) -> Option<String> {
 /// #1604: the pane options the hooks write about the claude a pane runs, which a restart of the
 /// pane ends: its state with the text, ask, wait and allowance that go with it and its context
 /// fill, the config dir its hooks saw and their mark that they saw none, its session's id,
-/// transcript and start folder, its subagent count, its foreground and agent-view marks, and the
-/// review marks of its Stop. The folder the pane works in, `@cockpit_dir`, `@cockpit_cwd` and
-/// `@cockpit_dir_before`, is not here: it outlives the claude, and the new one starts in it. Nor
-/// are agent-poll's job binding, which is not about the pane's own claude, and the names and
-/// baskets a person or the plugin set.
+/// transcript and start folder, its subagent count, its foreground and agent-view marks, the
+/// review marks of its Stop, and the title review-gate took from its session's newest `ai-title`
+/// (`@cockpit_title`), which the tile shows in place of the pane's own title. The folder the pane
+/// works in, `@cockpit_dir`, `@cockpit_cwd` and `@cockpit_dir_before`, is not here: it outlives
+/// the claude, and the new one starts in it. Nor are agent-poll's job binding, which is not about
+/// the pane's own claude, and the names and baskets a person or the plugin set.
 pub(crate) const CLAUDE_RECORD: &[&str] = &[
     "@panestate",
     "@panestate_msg",
@@ -2043,6 +2044,7 @@ pub(crate) const CLAUDE_RECORD: &[&str] = &[
     "@cockpit_review",
     "@cockpit_review_spool",
     "@cockpit_review_err",
+    "@cockpit_title",
 ];
 
 /// #1604: tmux's arguments that unset each of [`CLAUDE_RECORD`] on `pane`, each command after a

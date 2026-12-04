@@ -710,9 +710,10 @@ make cannot end the hook that asked for it, and the hook returns at once. It com
 call: tmux runs a command list in order, and the transition's `if-shell` puts its commands right
 after itself, so `cockpit-tui accounts auto` reads the state this hook wrote. A StopFailure whose
 `error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
-`limit`, so a reading that keeps the account open at that point is logged. A failed tool's
-`error` is `running` by then (#1331), a subagent's StopFailure writes nothing (#1704), and a Stop
-that holds the pane for background subagents writes no state, so none of them runs it.
+`limit`, so a reading that does not close the account at that point is logged with what it said.
+A failed tool's `error` is `running` by then (#1331), a subagent's StopFailure writes nothing
+(#1704), and a Stop that holds the pane for background subagents writes no state, so none of them
+runs it.
 
 A Stop's hooks run in parallel (<https://code.claude.com/docs/en/hooks>, "Hook handler fields":
 "When an event fires, its matching hooks run in parallel"). With no subagent files to read, the

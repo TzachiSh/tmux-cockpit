@@ -205,14 +205,16 @@ set -g @cockpit_switch auto
 At each turn end of a pane's own claude, done or stopped on an error, its hook has tmux run
 `cockpit-tui accounts auto %N`. That moves the pane as `m` would, with the same refusals, but only
 when the pane's account is closed by its kept reading. A pane whose account is open, or that the
-board names no account for, stays, and nothing is said. A move shows `cockpit: <pane> moved from
-<a> to <b>: <a> closed <time>` and goes to the log, as does each refusal. Any other value of
-`@cockpit_switch` is an error in the log, and nothing moves.
+board names no account for, stays, and nothing is said. A reading that cannot be read, or that is
+no reading, leaves auto mode unable to tell, so the pane stays and the log says why. A move shows
+`cockpit: <pane> moved from <a> to <b>: <a> closed <time>` and goes to the log, as does each
+refusal and why the move copied no trust. Any other value of `@cockpit_switch` is an error in the
+log, and nothing moves.
 
 Auto mode acts on the kept reading alone. No run has shown whether the status line's reading
 reaches 100% before a turn fails on its limit. If it does not, the turn stops on an error while
-the reading keeps the account open, and auto mode leaves the pane: the log then says that the turn
-failed on `rate_limit` and the reading kept the account open.
+the reading does not close the account, and auto mode leaves the pane: the log then says that the
+turn failed on `rate_limit` and what the reading said.
 
 A claude with background subagents moves only once they are done. At the turn end, the hook that
 writes which subagents are still in flight runs beside the one that runs auto mode, so a subagent
