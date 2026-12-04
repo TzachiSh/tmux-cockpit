@@ -56,25 +56,28 @@ read as a line of its own. A string with a backslash escape is refused, since no
 value the schema allows needs one. The core always exits 0 and never branches on
 `agent`.
 
-Each request keeps the guard it has; the line numbers are `scripts/agent-state`.
+Each request keeps the guard it has: its arm in the `when` case of
+`scripts/agent-state`, a test on the pane's current `@panestate`. The names in
+the table are that script's, unless a row names another file.
 
 | kind | request | guard |
 |------|---------|-------|
-| `turn.start` | `wake` | Lifts `done` or an unset state to `running` (475, 514), and keeps the review mark: only a human prompt clears it, which stays UserPromptSubmit's job (518-519). |
-| `tool.start` | `running` | Refused when already `running` (471). Entering `running` clears the review mark (518-519). |
+| `turn.start` | `wake` | Lifts `done` or an unset state to `running` (the `wake)` arm, and the body writes `running` for `wake`), and keeps the review mark: only a human prompt clears it, which stays UserPromptSubmit's job (the `@cockpit_review` unset on entering `running` skips `wake`). |
+| `tool.start` | `running` | Refused when already `running` (the `running)` arm). Entering `running` clears the review mark (the `@cockpit_review` unset on entering `running`). |
 | `tool.end` | `running` | The same as `tool.start`, whether `failed` is true, false or absent: a tool's failure is not the turn's (#1331). |
-| `input.needed` | `needs-input` | Refused when already `needs-input` (472). |
-| `input.ended` | `input-ended` | An ask that ended with no answer (#1332). Only over `needs-input` whose `@panestate_ask` is the main thread's, `/<tool>` (#1403, 526): it then leaves the pane unset as `interrupted` does (550), its ask, key and stamp with it (581, 586), and keeps the review mark, the review spool and `@cockpit_subs` (556). It never writes `done`, so the #310 hold stays `Stop`'s. Any other state stays, and so does an ask with another agent's key or none. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no key. |
-| `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (474). With stdin from `/dev/null`, the Stop-payload read (461, which reads at 210) finds no subagents and does not hold the pane, and it clears `@cockpit_subs`. |
+| `input.needed` | `needs-input` | Refused when already `needs-input` (the `needs-input)` arm). |
+| `input.ended` | `input-ended` | An ask that ended with no answer (#1332). Only over `needs-input` whose `@panestate_ask` is the main thread's, `/<tool>` (#1403, the `input-ended)` arm): it then leaves the pane unset as `interrupted` does (the body for `off` and `interrupted`), its ask, key and stamp with it (the `@panestate_msg`, `@panestate_ask` and `@panestate_since` unsets), and keeps the review mark, the review spool and `@cockpit_subs` (the body's `$idle` test). It never writes `done`, so the #310 hold stays `Stop`'s. Any other state stays, and so does an ask with another agent's key or none. So `input.ended` cannot end an `input.needed` of the fake adapter or any other adapter: that ask has no key. |
+| `turn.end`, `answer` | `done` | Refused on `done`, `needs-input` or `error` (the `done)` arm). With stdin from `/dev/null`, the Stop-payload read (`read_stop` in `scripts/lib/hook.sh`, which `done` calls) finds no subagents and does not hold the pane, and it clears `@cockpit_subs`. |
 | `turn.end`, `refusal` | `done` | The same as `answer`. |
-| `turn.end`, `error` | `error` | Refused on `error` or `needs-input` (473). The one kind that writes `error`: a failed tool is `running` (#1331). |
-| `turn.end`, `aborted` | `interrupted` | Allowed from any state (481), no colour: it unsets the state as `off` does (504-506), clears `needs-input`'s ask and stamp (533-535, 539), and keeps the review mark, the review spool and `@cockpit_subs`, as the idle body does (510). |
-| `session.end` | `off` | The ended-session body: clears the state, the review mark, the review spool and `@cockpit_subs` (477, 510). |
+| `turn.end`, `error` | `error` | Refused on `error` or `needs-input` (the `error)` arm). The one kind that writes `error`: a failed tool is `running` (#1331). |
+| `turn.end`, `aborted` | `interrupted` | Allowed from any state (the `interrupted)` arm), no colour: it unsets the state as `off` does (the body for `off` and `interrupted`), clears `needs-input`'s ask and stamp (the `@panestate_msg`, `@panestate_ask` and `@panestate_since` unsets), and keeps the review mark, the review spool and `@cockpit_subs`, as the idle body does (the body's `$idle` test). |
+| `session.end` | `off` | The ended-session body: clears the state, the review mark, the review spool and `@cockpit_subs` (the `off)` arm, then the body's unsets when `$idle` is empty). |
 
 `session.end` is not all of an agent's SessionEnd hook. `off` does two more
-things only when its stdin holds that hook's payload (561-562): it puts
-`@cockpit_dir` back to the value the session found (621-637), and it drops
-`@cockpit_fg` (584).
+things only when its stdin holds that hook's payload (the read that sets
+`ended`): it puts `@cockpit_dir` back to the value the session found (the
+`ended` block, which reads `@cockpit_dir_before`), and it drops `@cockpit_fg`
+(`fgset`'s SessionEnd form).
 The core gives it `/dev/null`, so after a `session.end` both stay until the
 pane's next session writes them. The core sends no made-up payload.
 

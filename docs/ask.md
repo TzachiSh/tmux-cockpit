@@ -11,7 +11,7 @@ child that needs a change here amends this page in its own PR and says so in the
    `PermissionRequest`, about 40 ms apart (docs/research/1500/spike.md, Q3).
 2. Two `PermissionRequest` hooks run in parallel, since hooks on one event do:
    - `agent-state needs-input` sets ▲ and the ask's key `/AskUserQuestion`
-     (scripts/agent-state:283-303). It returns at once.
+     (its `is_event PermissionRequest` branch in scripts/agent-state). It returns at once.
    - `scripts/ask-hook` (#1507) waits for an answer from the board.
 3. The pane shows Claude Code's own dialog while the hook waits (spike.md, case C2).
 4. On the board, `a` on that ▲ row opens the ask popup (D1). The popup reads the ask from the
@@ -19,7 +19,7 @@ child that needs a change here amends this page in its own PR and says so in the
 5. The user answers in one of two places:
    - **The popup.** The answer goes to the hook through the store (see "The answer channel").
      The hook prints its decision, the dialog closes, and `PostToolUse` clears ▲ through
-     `call_key` (agent-state:238-239, 498-501, 578-581), as after a pane answer.
+     `call_key` and agent-state's `when` guard for `running`, as after a pane answer.
    - **The pane.** Claude Code applies the answer at once, and the transcript gets the ask's
      `tool_result`. The popup closes with "answered in the pane", and the hook exits with no
      output (see "A pane answer while the hook waits").
@@ -120,7 +120,8 @@ indices only, never agent words (R5).
 - A value whose `use_id` is not the hook's, or whose `picks` do not fit the questions, is
   stale. The hook ignores it and goes on waiting.
 - The hook prints nothing and exits 0 on a payload that names an agent, on a transcript it
-  cannot read, and on any error. A hook never blocks the agent by failing (agent-state:619-620).
+  cannot read, and on any error. A hook never blocks the agent by failing: agent-state's last
+  tmux call ends in `|| true`.
 
 ### A pane answer while the hook waits
 
@@ -376,8 +377,8 @@ Each child after #1504 that adds a file under `tui/src/ask/` also adds its `mod`
 
 - **#1512, ▲ after an instant answer.** In C1, `PostToolUse` came 30 ms after
   `PermissionRequest`. If `agent-state needs-input` lands after that `PostToolUse`'s
-  `running`, ▲ stays, because agent-state refuses `done` and the idle `off` over `needs-input`
-  (agent-state:503-508). It clears at the agent's next main-thread call or prompt. #1507's
+  `running`, ▲ stays, because agent-state's `when` guards for `done` and the idle `off` refuse
+  both over `needs-input`. It clears at the agent's next main-thread call or prompt. #1507's
   answers come seconds later and do not meet it.
 - **#1510, the evaluator's process.** #1510 says the hook starts the evaluator in the
   background. Claude Code sends a hook SIGTERM on an Escape and at its timeout (spike.md B2
