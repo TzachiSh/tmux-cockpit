@@ -66,10 +66,9 @@ fn the_hook_options_reach_the_pane_through_the_format() {
         .as_secs();
     let rl = format!("{now}_42_{}_-_-", now + 7830);
     // #1601: the pane's claude on the second account, as its hooks recorded it, beside `main`: the
-    // folders are the accounts, `.claude-2` once it holds a login (#1814)
+    // folders are the accounts (#1814)
     std::fs::create_dir_all(dir.join(".claude")).unwrap();
     std::fs::create_dir_all(dir.join(".claude-2")).unwrap();
-    std::fs::write(dir.join(".claude-2/.credentials.json"), "").unwrap();
     let two = format!("{d}/.claude-2");
     for (k, v) in [
         ("@panestate", "running"),

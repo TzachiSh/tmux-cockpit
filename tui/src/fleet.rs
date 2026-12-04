@@ -263,7 +263,7 @@ fn listed_lines(listed: Vec<(String, std::path::PathBuf)>) -> Result<Vec<String>
 /// no account, or no state folder.
 fn kept_root(listed: &[(String, std::path::PathBuf)]) -> Result<std::path::PathBuf, String> {
     if listed.is_empty() {
-        return Err("no account: no ~/.claude folder, and no ~/.claude-<name> holding a login".into());
+        return Err("no account: no ~/.claude folder, and no ~/.claude-<name> folder".into());
     }
     let var = |k: &str| std::env::var(k).ok();
     crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())

@@ -12894,10 +12894,10 @@ printf '%s' "$cxj" | TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context
 is "a reset printed with an exponent clears the allowance (#1600)" "" "$(cxrl)"
 # #1603: a reading that moved is kept for the pane's account under the state folder, through
 # cockpit-tui's acct-note, and `cockpit-tui accounts` reads it back there. The pane carries a
-# state and an account's folder, as the hooks record them: `.claude-2` under the home cxh, which
-# holds a login, so it is the account `2` (#1814).
+# state and an account's folder, as the hooks record them: `.claude-2` under the home cxh, so it
+# is the account `2` (#1814). It holds no login file, as no login file makes an account (#1846).
 cxst=$(mktmpd); cxh=$(cd -P "$(mktmpd)" && pwd); cxa=$cxh/.claude-2
-mkdir -p "$cxa" && : > "$cxa/.credentials.json"
+mkdir -p "$cxa"
 "$TMUX_REAL" -L "$CX" set-option -p -t "$CXP" @panestate idle \; \
     set-option -p -t "$CXP" @cockpit_cfg "$cxa"
 cxj='{"context_window":{"used_percentage":5},"rate_limits":{'
@@ -22248,17 +22248,17 @@ fi
 echo "== prefix y starts claude under an account, one of the config folders (#1724, #1814) =="
 # prefix y opens tm's accounts picker, drawn as it opens by `cockpit-tui accounts pick`: a row per
 # account with what is left of each window, a closed one too. The accounts are the config folders
-# under HOME (#1814): `.claude`, which is `main`, and each `.claude-<name>` that holds a login. A
-# row's digit opens a window in the pane's folder whose claude runs with CLAUDE_CONFIG_DIR set to
-# the account's folder. The home holds a quote, and the pane's folder a space and a quote, so a
-# path that tmux or sh parsed as a command would show. The claude is a stub by full path, through
-# COCKPIT_CLAUDE, and writes the dir and the folder it got. For .claude-4, the folder Add account
-# makes, and .claude-5, its `auth status` prints the JSON the docs give for a folder that is not
-# logged in, authMethod none, and exits 1, as no login ran (#1815, #1862). It says main, 2 and 3
-# are logged in, and gives 6 no answer it can read. As the picker opens, it asks each folder's
-# claude, main's with no CLAUDE_CONFIG_DIR (#1846), and the stub logs each dir it was asked under
-# to AKOUT.auth. The patterns hold no
-# bar glyph: a client that takes no UTF-8 draws each as _.
+# under HOME (#1814): `.claude`, which is `main`, and each `.claude-<name>` folder, though none
+# holds a login file (#1846). A row's digit opens a window in the pane's folder whose claude runs
+# with CLAUDE_CONFIG_DIR set to the account's folder. The home holds a quote, and the pane's folder
+# a space and a quote, so a path that tmux or sh parsed as a command would show. The claude is a
+# stub by full path, through COCKPIT_CLAUDE, and writes the dir and the folder it got. For
+# .claude-4, the folder Add account makes, and .claude-5, its `auth status` prints the JSON the docs
+# give for a folder that is not logged in, authMethod none, and exits 1, as no login ran (#1815,
+# #1862). It says main, 2 and 3 are logged in, and gives 6 no answer it can read. As the picker
+# opens, it asks each folder's claude, main's with no CLAUDE_CONFIG_DIR (#1846), and the stub logs
+# each dir it was asked under to AKOUT.auth. The patterns hold no bar glyph: a client that takes no
+# UTF-8 draws each as _.
 # The server's global environment gives each login variable that outranks a folder's login a fake
 # value, and the stub lists which of them, AKOUT and AKVARS, the list of their names, it got. The
 # start removes the login variables and keeps the other two, so a stub that got no list fails the
@@ -22272,7 +22272,6 @@ akd=$(cd -P "$(mktmpd)" && pwd); akh="$akd/h'q"
 mkdir -p "$akd/a b'c" "$akh/.claude" "$akh/.claude-2" "$akh/.claude-3" "$akh/.claude-5" \
     "$akh/.claude-6" "$akd/empty" "$akd/one/.claude"
 (umask 077; mkdir -p "$akd/state/tmux-cockpit/accounts")
-for akn in 2 3 5 6; do : > "$akh/.claude-$akn/.credentials.json"; done
 printf '%s\n' '#!/bin/sh' \
     'if [ "$*" = "auth status" ]; then' \
     '    printf "%s\n" "${CLAUDE_CONFIG_DIR-unset}" >> "$AKOUT.auth"' \
@@ -22495,13 +22494,13 @@ if loaded_on "$AK" "prefix y opens the accounts picker, a row per account (#1814
                "no account: no ~/.claude folder ... [any key]" \
                "$("$TMUX_REAL" -L "$AKO" capture-pane -p -t o)" ;;
     esac
-    # A row whose start fails says why: 2's login goes while the picker is open, so tm's
+    # A row whose start fails says why: 2's folder goes while the picker is open, so tm's
     # `accounts start 2` finds no such account, and the popup keeps that reason until a key.
     "$TMUX_REAL" -L "$AKO" send-keys -t o q
     "$TMUX_REAL" -L "$AK" set-environment -g HOME "$akh" >/dev/null 2>&1
     "$TMUX_REAL" -L "$AKO" send-keys -t o C-b y
     until_cap "$AKO" o '*3     5h *'
-    rm -f "$akh/.claude-2/.credentials.json"
+    mv "$akh/.claude-2" "$akd/gone-2"
     "$TMUX_REAL" -L "$AKO" send-keys -t o 2
     until_cap "$AKO" o '*not an account*any key*'
     case $("$TMUX_REAL" -L "$AKO" capture-pane -p -J -t o 2>/dev/null) in
@@ -22555,7 +22554,6 @@ ASW="cockpit-asw-$$"; SOCKS="$SOCKS $ASW"
 aswd=$(cd -P "$(mktmpd)" && pwd); aswh="$aswd/h"; aswf="$aswd/a b'c #d"
 mkdir -p "$aswf" "$aswh/.claude" "$aswh/.claude-2" "$aswh/.claude-3"
 (umask 077; mkdir -p "$aswd/state/tmux-cockpit/accounts")
-: > "$aswh/.claude-2/.credentials.json"; : > "$aswh/.claude-3/.credentials.json"
 printf '%s\n' '#!/bin/sh' 'k=${ANTHROPIC_API_KEY-none}' \
     'printf "%s|%s|%s|%s\n" "$CLAUDE_CONFIG_DIR" "$(pwd -P)" "$*" "$k" > "$ASWOUT"' \
     'exec tail --pid="$ASWPID" -f "$SUITE_IDLE"' > "$aswd/zzclaude"
@@ -22665,7 +22663,7 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the
     # A source-file of the config runs cockpit, tpm and the line again. The marker cockpit.tmux
     # binds, gone before it, shows that it ran.
     "$TMUX_REAL" -L "$YKO" send-keys -t o q
-    mkdir "$yh/.claude-2"; : > "$yh/.claude-2/.credentials.json"
+    mkdir "$yh/.claude-2"
     "$TMUX_REAL" -L "$YK" unbind-key -q -n C-MouseDown3Pane >/dev/null 2>&1
     ( cd "$ykd/wd" && exec "$TMUX_REAL" -L "$YK" source-file "$DIR/examples/full.tmux.conf" ) \
         >/dev/null 2>&1
@@ -22682,7 +22680,7 @@ if loaded_on "$YK" "with that line, prefix y opens the accounts picker after the
     # client's queue, and a key joins its end. show-messages cannot tell when the reload ends: it
     # logs each command, and the R binding's own text, logged at the load, says "config reloaded".
     "$TMUX_REAL" -L "$YKO" send-keys -t o q
-    mkdir "$yh/.claude-3"; : > "$yh/.claude-3/.credentials.json"
+    mkdir "$yh/.claude-3"
     "$TMUX_REAL" -L "$YK" unbind-key -q -n C-MouseDown3Pane >/dev/null 2>&1
     "$TMUX_REAL" -L "$YKO" send-keys -t o C-Space R
     until_out '*@cockpit_click_line*' "$TMUX_REAL" -L "$YK" -f /dev/null list-keys -T root \

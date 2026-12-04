@@ -19,12 +19,11 @@ fn the_hooks_account_read_opens_no_subagent_file() {
     let dir = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-tui-account-at-{}", std::process::id())));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let d = dir.display().to_string();
-    // the one account, `2`, logged in (#1814), and in it the session's transcript with a
-    // subagent beside it whose meta file says it runs
+    // the one account, `2`, a ~/.claude-<name> folder (#1814, #1846), and in it the session's
+    // transcript with a subagent beside it whose meta file says it runs
     let cfg = dir.join(".claude-2");
     let pj = cfg.join("projects/-w");
     std::fs::create_dir_all(pj.join("s1/subagents")).unwrap();
-    std::fs::write(cfg.join(".credentials.json"), "").unwrap();
     std::fs::write(pj.join("s1.jsonl"), "").unwrap();
     std::fs::write(
         pj.join("s1/subagents/agent-a1.meta.json"),
@@ -78,10 +77,9 @@ fn the_hooks_account_read_names_a_claude_with_no_panestate() {
     let dir = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-tui-account-at-unset-{}", std::process::id())));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let d = dir.display().to_string();
-    // the one account, `2`, logged in (#1814)
+    // the one account, `2`, a ~/.claude-<name> folder (#1814, #1846)
     let cfg = dir.join(".claude-2");
     std::fs::create_dir_all(&cfg).unwrap();
-    std::fs::write(cfg.join(".credentials.json"), "").unwrap();
     let cfg = cfg.display().to_string();
     // pane %5 runs claude, its @panestate (4) unset, its @cockpit_session (7) a session id and
     // its @cockpit_cfg (22) the account's dir
