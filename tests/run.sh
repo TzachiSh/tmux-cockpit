@@ -30536,8 +30536,11 @@ is "pick exiting 2 exits 1 with its own line, opening nothing" "rc=1 yes no" \
    "$(PICK_RC=2 okrun 0 |
        head -1) $(grep -q 'cockpit: pick exited 2' "$OKT/err" && echo yes || echo no) $(PICK_RC=2 okrun 0 | grep -q NEWWIN && echo yes || echo no)"
 # A cockpit-tui that predates --copy is stale, not crashed: the plugin says so.
-printf '#!/bin/sh\nwhile read -r _; do :; done\necho "cockpit-tui: pick: unknown argument --copy" >&2\nexit 2\n' \
+printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 0.5.0"; exit 0; }\n' \
     > "$OKT/old-tui"
+printf 'while read -r _; do :; done\necho "cockpit-tui: pick: unknown argument --copy" >&2\n' \
+    >> "$OKT/old-tui"
+printf 'exit 2\n' >> "$OKT/old-tui"
 chmod +x "$OKT/old-tui"
 case "$(okrun 0 "$OKT/old-tui")" in
     "rc=1"*"older than the plugin"*) ok "a cockpit-tui without --copy is called stale, exit 1" ;;
