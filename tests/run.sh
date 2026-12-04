@@ -27354,8 +27354,7 @@ echo "== the board binary starts from a plugin under a folder holding = and a qu
 # board, the panel and tm's three pickers start from the copy in windows, the info popup by prefix
 # i on a client, the whole copy loaded. The server also holds the other six variables Claude Code
 # sets for one session's subprocesses, and the stub writes which of the seven, and
-# CLAUDE_CONFIG_DIR, reached it to a second file (#2096). The stub's accounts picker answers add,
-# and the stub records that pick and tm's accounts add apart (#2108).
+# CLAUDE_CONFIG_DIR, reached it to a second file (#2096).
 if need_tmux "the board binary from a folder holding = and a quote"; then :; else
 QB="cockpit-qb-$$"; QBO="cockpit-qbo-$$"; SOCKS="$SOCKS $QB $QBO"; QBD=$(mktmpd)
 QBP="$QBD/p=q 'r'"; mkdir -p "$QBP/bin" "$QBD/w" "$QBD/state" "$QBD/plain"
@@ -27369,13 +27368,11 @@ QBV="CLAUDECODE|$(IFS='|'; printf '%s' "${QB6[*]}")|CLAUDE_CONFIG_DIR"
   printf '    hook) echo %s; exit 0 ;;\n' "${qbv#* }"
   printf '    layout) exit 0 ;;\n'
   printf '    workdir) exit 1 ;;\nesac\n'
-  printf 'k=$1; [ "$1" != accounts ] || k=accounts-$2\n'
-  printf '[ "$k" != accounts-pick ] || echo add > "$COCKPIT_ACTION"\n'
-  printf 'env | cut -d= -f1 | grep -xE %s | LC_ALL=C sort | paste -sd" " - > %s."$k".env\n' \
+  printf 'env | cut -d= -f1 | grep -xE %s | LC_ALL=C sort | paste -sd" " - > %s."$1".env\n' \
       "'$QBV'" "$(tq "$QBD/ran")"
   printf 'printf "%%s|%%s|%%s" "${COCKPIT_ACTION:+action}" "${COCKPIT_GLYPHS-}"'
-  printf ' "${CLAUDECODE-unset}" > %s."$k"\n' "$(tq "$QBD/ran")"
-  printf 'case "$1" in sessions|layouts) exit 1 ;; esac\n'; } > "$QBP/bin/cockpit-tui"
+  printf ' "${CLAUDECODE-unset}" > %s."$1"\n' "$(tq "$QBD/ran")"
+  printf 'case "$1" in sessions|layouts|accounts) exit 1 ;; esac\n'; } > "$QBP/bin/cockpit-tui"
 chmod +x "$QBP/bin/cockpit-tui"; cp "$QBP/bin/cockpit-tui" "$QBD/plain/"
 qb_tm() { "$TMUX_REAL" -L "$QB" "$@"; }
 fresh_server -L "$QB" -f /dev/null -- -d -s t -x 100 -y 30 -c "$QBD/w" 'exec sleep 300'
@@ -27410,13 +27407,11 @@ is "#2096: cockpit-board starts its binary with none of one Claude session's var
 is "#2096: ...cockpit-panel's binary has none either" "ran|" "$(qb_env panel)"
 qbs=$(printf '%s\n' CLAUDECODE "${QB6[@]}" | LC_ALL=C sort | paste -sd' ' -)
 is "#2108: tm's sessions picker leaves all seven as it finds them" "ran|$qbs" "$(qb_env sessions)"
-# #2108: tm's accounts picker and the accounts add it runs on the stub's answer run claude auth
-# status, so they start the binary with none of the seven too.
-qb_got accounts-pick "exec $(tq "$QBP/scripts/tm") --accounts" >/dev/null
+# #2108: tm's accounts picker runs claude auth status, so it starts the binary with none of the
+# seven too.
+qb_got accounts "exec $(tq "$QBP/scripts/tm") --accounts" >/dev/null
 is "#2108: tm's accounts picker starts its binary with none of the seven" "ran|" \
-   "$(qb_env accounts-pick)"
-qb_got accounts-add >/dev/null
-is "#2108: ...and so does the accounts add it runs" "ran|" "$(qb_env accounts-add)"
+   "$(qb_env accounts)"
 # With the six out of the server, a variable of the user's still reaches the board's binary.
 for qbe in "${QB6[@]}"; do qb_tm set-environment -gu "$qbe"; done
 qb_got board "export CLAUDE_CONFIG_DIR=$(tq "$QBD/cfg"); \

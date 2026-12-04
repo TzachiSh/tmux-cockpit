@@ -258,9 +258,10 @@ accounts() {
   trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
   tui_glyphs
   # As layouts() runs the saves picker: a subshell sets the variables and execs the binary by its
-  # path (#1808), and tui_glyphs_export passes the glyphs (#293). The picker and accounts add run
-  # claude auth status, so both start the binary with none of one Claude session's variables
-  # (claude_unset_session, #2108).
+  # path (#1808), and tui_glyphs_export passes the glyphs (#293). The picker runs claude auth
+  # status, so it starts the binary with none of one Claude session's variables
+  # (claude_unset_session, #2108). accounts start and add only open a window, which takes the
+  # server's environment, so they leave the variables as they find them.
   ( claude_unset_session
     export COCKPIT_ACTION="$PICK_DIR/act" COCKPIT_LOG="$log"
     tui_glyphs_export
@@ -277,7 +278,7 @@ accounts() {
   if [ "$verb" = start ]; then
     "$COCKPIT_TUI_BIN" accounts start "$arg" "${TM_PANE:-}"
   else
-    ( claude_unset_session; exec "$COCKPIT_TUI_BIN" accounts add "${TM_PANE:-}" )
+    "$COCKPIT_TUI_BIN" accounts add "${TM_PANE:-}"
   fi 2>"$PICK_DIR/said"
   rc=$?
   # What it said stays until a key, a start's trust it could not copy too (#1816): the popup
