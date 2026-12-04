@@ -275,9 +275,11 @@ scan_panes() {
         [ "$glob" = 1 ] || ! version_cmd "$cmd" || glob=1
         marked=""; [ "$view" = 1 ] && marked=1
         # The glob's "not an agent" is no ended claude: one it leaves out still runs (#774), and
-        # a crashed one fired no SessionEnd. So only the poller's marks go, this one and
-        # @cockpit_fg below. The rest stays: a live claude's hooks write it, and #301's resume
-        # reads a crashed one's @cockpit_session. data::CLAUDE_RECORD is the restart's list (#2073).
+        # a crashed one fired no SessionEnd. So only the two marks the poller acts on go, this one
+        # and @cockpit_fg below. The rest stays: a live claude's hooks still write it, and a
+        # crashed one is #301's ended row, whose o resumes it by @cockpit_session and
+        # @cockpit_resume_dir, under its @cockpit_cfg. data::CLAUDE_RECORD is the restart's list
+        # (#2073).
         if [ "$marked" = 1 ] && [ "$glob" != 1 ]; then
             tmux set-option -pu -t "$id" @cockpit_agentview 2>/dev/null   # claude left: not ours
             marked=""
