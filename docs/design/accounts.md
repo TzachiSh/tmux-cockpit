@@ -102,7 +102,9 @@ email is drawn on screen, and nothing logs it.
    - **5a: `@cockpit_switch auto`.** At each turn end of a pane's own claude, done or error, the
      pane moves as the switch key moves it, when its own account is closed by its kept reading
      (the owner's decision of 2026-12-03, #1604). `cockpit-tui accounts auto %N` does it.
-   - **5b: the closing edge,** for a pane that is already idle when its account closes.
+   - **5b: the closing edge.** A pane that is already idle when its account closes moves when a
+     status line's reading first closes that account (#1604). `cockpit-tui accounts auto-all
+     <account>` runs the per-pane move on each pane the board names the account for.
 
 ## Not taken, and why
 

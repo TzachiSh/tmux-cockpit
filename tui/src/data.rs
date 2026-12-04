@@ -1343,7 +1343,7 @@ const FIELDS: &str = concat!(
     // Last, so no reader of 14 to 26 moves.
     "\u{1f}#{automatic-rename}",
     // #1691: 28 the folder the session started in, which agent-state session writes with a new
-    // id. Last, so no reader of 14 to 27 moves.
+    // id and at each launch of claude (#2077). Last, so no reader of 14 to 27 moves.
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_resume_dir}}}}",
 );
 

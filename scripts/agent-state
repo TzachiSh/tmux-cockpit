@@ -7,7 +7,8 @@
 #          agent-state <sub-taskstop|sub-reconcile>   a TaskStop to the same log, a Stop's
 #                                          in-flight set to its .live file (#403, #423)
 #          agent-state session [pane-id]   save the payload's session_id, transcript_path (#302)
-#                                          and cwd as @cockpit_dir (#312); a new session_id also
+#                                          and cwd as @cockpit_dir (#312); a new session_id, or
+#                                          a SessionStart that launched claude (#2077), also
 #                                          saves that dir as @cockpit_resume_dir and runs
 #                                          @cockpit_layout_bump, a layout save a second later
 #                                          (#1691); cockpit-tui's hook does it (#1624)
@@ -16,6 +17,8 @@
 #          agent-state poll <running|needs-input|error|done|off> <pane-id> [ask]   (agent-poll)
 #          agent-state account-auto <pane-id> [limit]   cockpit-tui's accounts auto, which the
 #                                          pane's own done or error hook has run-shell run (#1604)
+#          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
+#                                          acct-note has run-shell run when the account closes
 # The pane defaults to $TMUX_PANE; tmux hooks have no TMUX_PANE, so they pass it.
 # Every @panestate write must go through here, or the window/fleet counters go stale.
 set -u
@@ -59,20 +62,26 @@ sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
 # error hook has tmux run it (below), through run-shell -b: outside claude's process tree, so the
 # restart it may make cannot end the hook that asked for it. It runs cockpit-tui's accounts auto
 # with lib/xdg.sh's tui_log as its log, which gets its answer, and exits 0: run-shell would show
-# its output, or a failed exit, in a pane.
-account-auto)
-    case "${2:-}" in %[0-9]*) ;; *) exit 0 ;; esac
+# its output, or a failed exit, in a pane. account-auto-all <account> is the same for each pane on
+# the account: cockpit-tui's acct-note has tmux run it when the reading it keeps closes the account
+# (tui/src/hook.rs, auto_edge). It hands any word on: cockpit-tui logs one that names no account.
+account-auto|account-auto-all)
+    if [ "$1" = account-auto ]; then
+        case "${2:-}" in %[0-9]*) ;; *) exit 0 ;; esac
+        words=(auto "$2"); [ "${3:-}" != limit ] || words+=(limit)
+    else
+        words=(auto-all "${2:-}")
+    fi
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "auto mode moved nothing"; exit 0; }
     # shellcheck source=lib/xdg.sh
     . "${d%/*}/lib/xdg.sh" 2>/dev/null || { lib_fault xdg.sh "auto mode moved nothing"; exit 0; }
     if ! tui_log; then
-        hook_fault "agent-state account-auto: $NO_STATE_HOME, so auto mode moved nothing"
+        hook_fault "agent-state $1: $NO_STATE_HOME, so auto mode moved nothing"
         exit 0
     fi
     export COCKPIT_LOG="$REPLY"
-    lim=(); [ "${3:-}" != limit ] || lim=(limit)
-    "$COCKPIT_TUI_BIN" accounts auto "$2" ${lim[@]+"${lim[@]}"} >/dev/null 2>&1
+    "$COCKPIT_TUI_BIN" accounts "${words[@]}" >/dev/null 2>&1
     exit 0
     ;;
 esac

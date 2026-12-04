@@ -2466,7 +2466,7 @@ mod tests {
 
     /// #1691: a shell standing in for a conversation that runs elsewhere starts where the pane
     /// was. The save's start folder, account and transcript are not needed for it, so one with
-    /// none of them (a session from before `@cockpit_resume_dir`) still gets its shell.
+    /// none of them (one saved while its pane held no `@cockpit_resume_dir`) still gets its shell.
     #[test]
     fn a_conversation_that_runs_elsewhere_needs_only_the_panes_own_folder() {
         let (_t, w, r) = rig("elsewhere", &[]);

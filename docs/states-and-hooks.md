@@ -745,6 +745,26 @@ this Stop's. With files to read, `sub-reconcile` may not have written the Stop's
 An old set can only keep an ended subagent reading as running, never the other way (SubState's
 `Stopped`), so the switch refuses and logs why, and the next turn end tries again.
 
+## Auto mode at an account's closing edge
+
+A pane that is idle when its account closes ends no turn. The status line's `acct-note` keeps
+each account's newest reading, and reads the kept one before it writes (#1603). When the new
+reading closes the account and the kept one did not, both read as `cockpit-tui accounts` reads
+them (`Said::closed`), and `@cockpit_switch` is `auto`, it has tmux run
+`agent-state account-auto-all <account>` through `run-shell -b`, as a turn's end runs
+`account-auto` (#1604). That runs `cockpit-tui accounts auto-all`, which takes each pane the
+board names the account for through the per-pane move. A first reading, with nothing kept before
+it, counts as an edge when it closes the account. agent-context runs `acct-note` each time the
+reading moves: its minute stamp, a share or a reset. The edge costs one tmux read of
+`@cockpit_switch` when an account closes, and nothing otherwise. Its limits are in
+docs/configuration.md, "Auto mode".
+
+The turn end's trigger stays in agent-state's one tmux call: there it reads the state the hook
+has just written, and its `#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}` test costs no process
+while auto mode is off. `acct-note` knows the edge only inside cockpit-tui, whose stdout
+`hook_run` drops (scripts/lib/tui.sh), so it starts `account-auto-all` itself. Both decide the
+mode with the same function, `switch_mode`.
+
 ## Known limits
 
 - A hook that `install.sh --hooks` adds reaches a session that is already
@@ -861,21 +881,26 @@ not expand formats:
 | `@cockpit_session` | `session_id` | it is a UUID in lower-case hex, the form the board's resume takes (#1589) |
 | `@cockpit_transcript` | `transcript_path` | it is an absolute UTF-8 path with no `..` component, `#`, control character or backslash, and resolves (symlinks followed) to a regular file under `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`, by a path that passes the same test. `tests/fixtures/transcript-rule.tsv` holds the cases, and the board's reader takes them alike (#1623) |
 | `@cockpit_dir` | `new_cwd`, else `cwd` | it is a whole JSON string naming an existing directory by an absolute UTF-8 path with no control character or backslash, and the agent moved or a new session began (see [Working tree](#working-tree)) |
-| `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`: the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
+| `@cockpit_resume_dir` | `new_cwd`, else `cwd`, as `@cockpit_dir` | the same hook saved a new `session_id`, or it is a `SessionStart` that launched claude (`source` `startup` or `resume`) with the id the pane holds (#2077): the folder the session started in, where the board's `o` resumes it (#1691). A later `cd` leaves it |
 
 A new `session_id` drops the old `@cockpit_transcript` and `@cockpit_resume_dir` first, so a
 pane never points at the previous session's file or folder. It then saves the id, and only then
 writes the folder the session started in as `@cockpit_resume_dir`, when the hook has a valid
-one, so the new folder never sits beside the old id. A new `session_id` also runs
-`@cockpit_layout_bump`, the event bump the `window-linked` and `after-split-window` hooks run,
-so the new session is in a layout save a second later (docs/tui.md "Layout saves"); a prompt or
-a cd in the same session runs none. The bump is in cockpit-tui's hook, the one place that
-decides an id is new, and is its last write. It comes after `@cockpit_resume_dir`, so the save keeps
-that folder even when the hook stalls past that second. `review-gate`'s save at `Stop` (below) runs
-the bump too. A missing or refused field leaves the option as it was. A session whose id was saved
-before `@cockpit_resume_dir` existed, or whose id `review-gate` saved first (its
-`hook session-id` drops the option and writes none), has no `@cockpit_resume_dir`: `o` then
-refuses it with a note. The reader
+one, so the new folder never sits beside the old id. A `SessionStart` that launched claude,
+`source` `startup` or `resume`, writes its folder as `@cockpit_resume_dir` also when its id is
+the one the pane holds (#2077). `SessionEnd` keeps `@cockpit_session`, so `claude --resume` in
+the pane that ran that session carries the same id, and its `cwd` is the folder claude was
+started in, where `--resume` found the session. So a pane whose id was saved with no folder gets
+one at the next launch of claude in it. Such an id was saved before `@cockpit_resume_dir`
+existed, by `review-gate` first (its `hook session-id` drops the option and writes none), or with
+a `cwd` the hook refused. `compact`, a prompt and a cd leave the folder, as their `cwd` follows
+the agent. A new `session_id`, and a launch with a valid folder, also run `@cockpit_layout_bump`,
+the event bump the `window-linked` and `after-split-window` hooks run, so the session is in a
+layout save a second later (docs/tui.md "Layout saves"). A prompt, a cd or a `compact` in the
+same session runs none. The bump is in cockpit-tui's hook, the one place that decides an id is
+new or claude launched, and is its last write. It comes after `@cockpit_resume_dir`, so the save
+keeps that folder even when the hook stalls past that second. `review-gate`'s save at `Stop`
+(below) runs the bump too. A missing or refused field leaves the option as it was. The reader
 (`data::transcript::file`) takes `@cockpit_transcript` if it still passes that test under a
 projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assistant_message`
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes
