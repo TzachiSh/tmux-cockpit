@@ -32673,8 +32673,9 @@ is "and the file is the one it started as" "$(jq -S . "$SLH/orig.json")" \
 # the rule --check reads the file by (#2035). The merge took the first of two values as the whole
 # file and wrote it back alone, and filled an empty file in. The removal left both alone and exited
 # 1, but its line named neither fault. Each now refuses by name, exits 1 and leaves the file and
-# its folder as they were. A file with no JSON gets the removal's line from the merge too. Each row starts from its own copy of the file,
-# so a run that does write leaves the next row's file alone.
+# its folder as they were. A file with no JSON gets the removal's line from the merge too. Each
+# row starts from its own copy of the file, so a run that does write leaves the next row's file
+# alone.
 slref() {                     # <file> <args>: "<exit>|<lines equal to $slwant>|<file>|<folder>"
     local out rc ls0 src=$1
     shift
