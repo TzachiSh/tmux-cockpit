@@ -27351,10 +27351,11 @@ echo "== the board binary starts from a plugin under a folder holding = and a qu
 # env as its command, set a variable, and env ran the next word as the program. A copy of the
 # plugin sits under "p=q 'r'", its cockpit-tui a stub that answers the checks and records each
 # start: COCKPIT_ACTION came, COCKPIT_GLYPHS, and CLAUDECODE, which the server sets to 1. The
-# board, the panel and tm's two pickers start from the copy in windows, the info popup by prefix i
-# on a client, the whole copy loaded. The server also holds the other six variables Claude Code
+# board, the panel and tm's three pickers start from the copy in windows, the info popup by prefix
+# i on a client, the whole copy loaded. The server also holds the other six variables Claude Code
 # sets for one session's subprocesses, and the stub writes which of the seven, and
-# CLAUDE_CONFIG_DIR, reached it to a second file (#2096).
+# CLAUDE_CONFIG_DIR, reached it to a second file (#2096). The stub's accounts picker answers add,
+# and the stub records that pick and tm's accounts add apart (#2108).
 if need_tmux "the board binary from a folder holding = and a quote"; then :; else
 QB="cockpit-qb-$$"; QBO="cockpit-qbo-$$"; SOCKS="$SOCKS $QB $QBO"; QBD=$(mktmpd)
 QBP="$QBD/p=q 'r'"; mkdir -p "$QBP/bin" "$QBD/w" "$QBD/state" "$QBD/plain"
@@ -27368,10 +27369,12 @@ QBV="CLAUDECODE|$(IFS='|'; printf '%s' "${QB6[*]}")|CLAUDE_CONFIG_DIR"
   printf '    hook) echo %s; exit 0 ;;\n' "${qbv#* }"
   printf '    layout) exit 0 ;;\n'
   printf '    workdir) exit 1 ;;\nesac\n'
-  printf 'env | cut -d= -f1 | grep -xE %s | LC_ALL=C sort | paste -sd" " - > %s."$1".env\n' \
+  printf 'k=$1; [ "$1" != accounts ] || k=accounts-$2\n'
+  printf '[ "$k" != accounts-pick ] || echo add > "$COCKPIT_ACTION"\n'
+  printf 'env | cut -d= -f1 | grep -xE %s | LC_ALL=C sort | paste -sd" " - > %s."$k".env\n' \
       "'$QBV'" "$(tq "$QBD/ran")"
   printf 'printf "%%s|%%s|%%s" "${COCKPIT_ACTION:+action}" "${COCKPIT_GLYPHS-}"'
-  printf ' "${CLAUDECODE-unset}" > %s."$1"\n' "$(tq "$QBD/ran")"
+  printf ' "${CLAUDECODE-unset}" > %s."$k"\n' "$(tq "$QBD/ran")"
   printf 'case "$1" in sessions|layouts) exit 1 ;; esac\n'; } > "$QBP/bin/cockpit-tui"
 chmod +x "$QBP/bin/cockpit-tui"; cp "$QBP/bin/cockpit-tui" "$QBD/plain/"
 qb_tm() { "$TMUX_REAL" -L "$QB" "$@"; }
@@ -27395,16 +27398,26 @@ is "cockpit-board from a plugin under a folder holding = and a quote starts its 
    "action|ascii|unset" "$(qb_got board "exec $(tq "$QBP/scripts/cockpit-board") -p $QBN")"
 is "...cockpit-panel too" \
    "action|ascii|unset" "$(qb_got panel "exec $(tq "$QBP/scripts/cockpit-panel") -p $QBN")"
-is "...tm's sessions picker too" \
-   "action|ascii|unset" "$(qb_got sessions "exec $(tq "$QBP/scripts/tm")")"
+is "...tm's sessions picker too, CLAUDECODE left as it was" \
+   "action|ascii|1" "$(qb_got sessions "exec $(tq "$QBP/scripts/tm")")"
 is "...tm -r's saves picker too, CLAUDECODE left as it was" \
    "action|ascii|1" "$(qb_got layouts "exec $(tq "$QBP/scripts/tm") -r")"
-# #2096: the board, the panel and tm's sessions picker start their binary with none of the seven.
-# Then, with the six out of the server, a variable of the user's still reaches the board's.
+# #2096: the board and the panel start their binary with none of the seven. tm's sessions picker
+# reads tmux only and starts no Claude Code process, so it leaves all seven as it finds them
+# (#2108).
 is "#2096: cockpit-board starts its binary with none of one Claude session's variables" "ran|" \
    "$(qb_env board)"
 is "#2096: ...cockpit-panel's binary has none either" "ran|" "$(qb_env panel)"
-is "#2096: ...tm's sessions picker has none either" "ran|" "$(qb_env sessions)"
+qbs=$(printf '%s\n' CLAUDECODE "${QB6[@]}" | LC_ALL=C sort | paste -sd' ' -)
+is "#2108: tm's sessions picker leaves all seven as it finds them" "ran|$qbs" "$(qb_env sessions)"
+# #2108: tm's accounts picker and the accounts add it runs on the stub's answer run claude auth
+# status, so they start the binary with none of the seven too.
+qb_got accounts-pick "exec $(tq "$QBP/scripts/tm") --accounts" >/dev/null
+is "#2108: tm's accounts picker starts its binary with none of the seven" "ran|" \
+   "$(qb_env accounts-pick)"
+qb_got accounts-add >/dev/null
+is "#2108: ...and so does the accounts add it runs" "ran|" "$(qb_env accounts-add)"
+# With the six out of the server, a variable of the user's still reaches the board's binary.
 for qbe in "${QB6[@]}"; do qb_tm set-environment -gu "$qbe"; done
 qb_got board "export CLAUDE_CONFIG_DIR=$(tq "$QBD/cfg"); \
 exec $(tq "$QBP/scripts/cockpit-board") -p $QBN" >/dev/null
@@ -27413,7 +27426,7 @@ is "#2096: and the user's CLAUDE_CONFIG_DIR still reaches the board's binary" \
 # The sessions picker's glyphs went to env unquoted: a value with a space split there, and env
 # ran its second word. The checkout's own tm, a stub binary at a plain path.
 qb_tm set -g @cockpit_glyphs "ascii x"
-is "tm's sessions picker passes a @cockpit_glyphs with a space as one word" "action|ascii x|unset" \
+is "tm's sessions picker passes a @cockpit_glyphs with a space as one word" "action|ascii x|1" \
    "$(qb_got sessions "export COCKPIT_TUI_BIN=$(tq "$QBD/plain/cockpit-tui"); \
 exec $(tq "$DIR/scripts/tm")")"
 qb_tm set -g @cockpit_glyphs ascii
@@ -27423,12 +27436,12 @@ if loaded_on "$QB" "the copy under a folder holding = and a quote loads"; then
         "TERM=xterm-256color exec $(tq "$TMUX_REAL") -L $QB attach -t t" >/dev/null 2>&1
     until_out '?*' qb_tm list-clients -F '#{client_name}'
     "$TMUX_REAL" -L "$QBO" send-keys -t o C-b i
-    is "...and prefix i's info popup, CLAUDECODE left as it was" "|ascii|1" "$(qb_got info)"
+    is "#2108: ...and prefix i's info popup, CLAUDECODE unset" "|ascii|unset" "$(qb_got info)"
 fi
 "$TMUX_REAL" -L "$QBO" kill-server >/dev/null 2>&1
 qb_tm kill-server >/dev/null 2>&1
 unset -f qb_tm qb_got qb_env
-unset QB6 QBV qbe
+unset QB6 QBV qbe qbs
 rm -rf "$QBD"
 fi
 
