@@ -81,7 +81,7 @@ def one_value: [inputs] | if length == 1 then .[0] else "not one JSON value\n" |
 # count of 0 (#2031), and exit 6 is a file that does not hold one JSON value.
 ch_jq() {
     if [ ! -e "$ch_set" ] && [ ! -L "$ch_set" ] && [ -x "$claude_cfg" ]; then
-        printf 'null\n' | jq -n "$@" 2>/dev/null
+        jq -n "$@" 2>/dev/null <<< null
     else
         jq -n "$@" "$ch_set" 2>/dev/null
     fi
