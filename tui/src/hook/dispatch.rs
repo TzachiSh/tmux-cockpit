@@ -2,7 +2,8 @@
 //! the compiled order of [`super::plugins::ALL`]. A plugin's writes beyond its grant are dropped,
 //! and so is all of a plugin whose `on` fails. Each drop and each failure is one fault, and the
 //! plugins after it still run. `on` is called plainly, so a plugin's panic still ends the
-//! process by SIGABRT ([`crate::panics`]).
+//! process by SIGABRT ([`crate::panics`]). [`sub`] is a `sub-*` verb's work around it.
+use super::env::Env;
 use super::event::HookEvent;
 use super::plan::Op;
 use super::plugin::{Ctx, Grant, Plugin};
@@ -16,7 +17,7 @@ pub struct Run {
 }
 
 /// `ev` through each of `plugins` that holds a grant for it, in their order.
-pub fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin]) -> Run {
+fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin]) -> Run {
     let mut run = Run::default();
     for p in plugins {
         let Some(g) = grant(*p, ev) else { continue };
@@ -49,14 +50,28 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 }
 
 /// How the call ends: done, or failed with every fault on one line, which hook_run shows once.
-pub fn said(faults: &[String]) -> Result<(), String> {
+fn said(faults: &[String]) -> Result<(), String> {
     if faults.is_empty() { Ok(()) } else { Err(faults.join("; ")) }
+}
+
+/// A `sub-*` verb's work once its payload types: `ev` through `plugins` ([`run`]), the writes their
+/// grants allow made in the hook's folders ([`super::files`]), then every fault as the verb's one
+/// error ([`said`]), which ends it in exit 1 after those writes.
+pub fn sub(env: &Env, ev: &HookEvent, plugins: &[&dyn Plugin]) -> Result<(), String> {
+    let mut faults: Vec<String> = Vec::new();
+    super::files(env, |_, now| {
+        let r = run(ev, &Ctx { now }, plugins);
+        faults = r.faults;
+        r.ops
+    });
+    said(&faults)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hook::Verb;
+    use crate::hook::apply::tests::fixture;
     use crate::hook::event::{Event, read};
     use crate::hook::plan::Dir;
     use crate::hook::plugin::{Cap, Effects, Scope};
@@ -192,5 +207,23 @@ mod tests {
             (vec![kill], vec![])
         );
         assert_eq!(ops(Verb::SubTaskstop, &stop("Bash"), crate::hook::plugins::ALL), (vec![], vec![]));
+    }
+
+    /// #2119: a write beyond a plugin's grant fails the verb after the writes its grant allows.
+    /// The subs/ row is on disk, accounts/ gets nothing, and the fault is the verb's error, which
+    /// hook_run shows on exit 1.
+    #[test]
+    fn a_fault_fails_the_verb_after_the_writes_its_grant_allows() {
+        fn spills() -> Result<Effects, String> {
+            fx(vec![op(Dir::Subs, "a\n"), op(Dir::Accounts, "x\n")])
+        }
+        let f = fixture("dispatch-fault");
+        let env = Env::state_home(f.0.to_str().expect("a utf-8 temp dir"));
+        let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
+        let fault = "plugin rogue wrote beyond its grant in accounts/, dropped".to_string();
+        assert_eq!(sub(&env, &ev, &[&P("rogue", START, spills)]), Err(fault));
+        let root = f.0.join("tmux-cockpit");
+        assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\n"));
+        assert!(!root.join("accounts").exists());
     }
 }

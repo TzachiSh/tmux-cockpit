@@ -103,14 +103,14 @@ fn sweep(d: &Path, dir: Dir, before: u64) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::hook) mod tests {
     use super::*;
     use std::fs::{File, FileTimes};
     use std::os::unix::fs::{PermissionsExt, symlink};
     use std::path::PathBuf;
 
     /// A scratch dir, removed when the test ends.
-    struct Fix(PathBuf);
+    pub(in crate::hook) struct Fix(pub(in crate::hook) PathBuf);
 
     impl Drop for Fix {
         fn drop(&mut self) {
@@ -118,7 +118,7 @@ mod tests {
         }
     }
 
-    fn fixture(name: &str) -> Fix {
+    pub(in crate::hook) fn fixture(name: &str) -> Fix {
         let d = std::env::temp_dir().join(format!("cockpit-hook-apply-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();

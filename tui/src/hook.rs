@@ -16,7 +16,7 @@
 //! 0 whatever it returns, and this side never offers it a 2. Nothing goes to stdout but `--abi`'s
 //! number.
 //!
-//! A verb runs in four steps, a module each: [`input`] reads the payload under its bounds,
+//! A verb runs in four steps: [`input`] reads the payload under its bounds,
 //! [`mod@env`] reads the environment once, the writes are planned with no IO, and [`apply`] makes
 //! them, the only file writes. A `sub-*` verb's payload is typed for its verb first ([`event`],
 //! #2119). The dispatcher ([`dispatch`]) then hands it to each plugin that holds a grant for its
@@ -228,13 +228,7 @@ fn edge(c: Call) -> Result<(), String> {
         Call::Session | Call::SessionId => session::run(&payload, env.pane(), env.config(), c == Call::Session),
         Call::Sub(v) => {
             let ev = event::read(v, &payload).map_err(|e| format!("the payload does not type: {e}"))?;
-            let mut faults = Vec::new();
-            files(&env, |_, now| {
-                let run = dispatch::run(&ev, &plugin::Ctx { now }, plugins::ALL);
-                faults = run.faults;
-                run.ops
-            });
-            dispatch::said(&faults)
+            dispatch::sub(&env, &ev, plugins::ALL)
         }
         Call::AcctNote => {
             let mut edge = None;
