@@ -506,7 +506,7 @@ fn an_info_row_one_field_short_is_no_such_pane() {
 
 /// #1407: the info title names the pane by its label, `session:window · name`, never its id,
 /// which the first row keeps. A shell the board does not count, the pid one no process holds, is
-/// named by its window as its tab names it (#2116), never by FIELDS' field 17, the folder's name an
+/// named by its window as its tab names it (#2116), never by FIELDS' field 17, the name an
 /// agent's label shows.
 #[test]
 fn the_info_title_names_the_pane_by_its_label() {

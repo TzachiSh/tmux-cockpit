@@ -177,10 +177,10 @@ fn label_usage() -> i32 {
 
 /// `cockpit-tui label %N` (#1407): how a message names that pane, `session:window · name`,
 /// cleaned for the terminal, alone on one line, for the shell's `label_ask`
-/// (`scripts/lib/label.sh`): an agent's pane by its session name, else its folder's, any other
-/// pane by its window name (#2116). Always `·`, as the shell's own notes spell it. Exit 1 and
-/// nothing on stdout when the pane is gone or tmux is not reachable; exit 2 for a missing or
-/// malformed id, or a second argument.
+/// (`scripts/lib/label.sh`): a pane the board's agent test counts by its session name, else its
+/// folder's, as the plugin's format gives it, any other pane by its window name (#2116). Always
+/// `·`, as the shell's own notes spell it. Exit 1 and nothing on stdout when the pane is gone or
+/// tmux is not reachable; exit 2 for a missing or malformed id, or a second argument.
 pub fn label_main(args: &[String]) -> i32 {
     let [pane] = args else { return label_usage() };
     if !crate::panel::is_pane(pane) {

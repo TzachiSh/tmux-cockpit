@@ -3176,10 +3176,10 @@ note.
   `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_review_err` and
   `@cockpit_title`, the session's name that cockpit's status line writes (#2091).
   tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
-  folder's options, `@cockpit_dir`, `@cockpit_cwd` and `@cockpit_dir_before`, stay: the new
-  claude starts in that folder. Until the new claude's hooks run, the tile shows no state and names
-  no account, and a layout save records no config dir for the pane. The tile names the new account
-  once that claude's hooks set `@cockpit_cfg`.
+  folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`,
+  stay: the new claude starts in that folder. Until the new claude's hooks run, the tile shows no
+  state and names no account, and a layout save records no config dir for the pane. The tile names
+  the new account once that claude's hooks set `@cockpit_cfg`.
 
 ### Contract changes for auto mode (#1604, for #61)
 
@@ -3517,7 +3517,7 @@ is agreed; changing any of it takes a comment on
 id, wher, name, cmd, state, title, msg, sess, path, dir, root, spool, pinned,
 delivered, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
-subs_n, subs, ended, job, folder, doing_failed, model, ctx: Option<u64>
+subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>
 ```
 
 Derives `Default, Clone, Hash, PartialEq`. The durations are `u64` and not
@@ -3582,9 +3582,9 @@ characters dropped since it comes from a pane title; `""` when unbound. The boar
 draws `→ <job>` (`-> <job>` in ASCII) in place of the title on the row, the tile
 and the pane header, so a bind to the wrong job is plain to see, and find (`/`)
 reads it. In place of the title, not beside it: the name column has no room for
-both, and what it hides is the folder's name or an old `@cockpit_title` (#2116), not
-the title the bind matched. That title stays in the info screen, in `--json`'s `title`
-and in `--rows`. A bound row's name column grows by the mark's width, so even at
+both. What it hides is the pane's own name, an agent's session or folder name
+(#2116). The title the bind matched is the job's name, which `→ <job>` shows. A
+bound row's name column grows by the mark's width, so even at
 its 6-column floor the job keeps a few characters. The kill confirm names the job
 too.
 
@@ -3653,8 +3653,9 @@ session, path, dir, job
 
 `where` is `sess:idx`, and nothing else: the window name is `data::Pane`'s
 `name` field, which `--json` does not carry. `title` is the pane's label: the
-session name, else the folder's name (#2116), else the window name, then
-`(no title)`. `since` is seconds or `null`. `diff` is the `±` string. `state` is one of `needs-input | running | done | error | ""`.
+agent's name as its tab shows it, its session name else its folder's (#2116), else
+the window name, then `(no title)`. `since` is seconds or `null`. `diff` is the `±`
+string. `state` is one of `needs-input | running | done | error | ""`.
 Pretty-printed, one object per agent pane, never a non-agent pane.
 
 **`--rows`**: tab-separated, 8 fields, no header:
@@ -4467,14 +4468,15 @@ pane's cwd.
 
 **`cockpit-tui label %N`** (#1407) prints how a message names that pane, `session:window ·
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
-line. An agent's pane is named as its tab names it, by its session name, `@cockpit_title`,
-else its folder's name, and any other pane by its window name (#2116), as the board's kill
-confirm and the panel's header read it. Always `·`, as the shell's own notes spell it. Exit 0
-with the line; exit 1 and nothing on stdout when the pane is gone or tmux is not reachable;
-exit 2 for a missing or malformed pane id, or a second argument, with the usage on stderr
-only. The shell's one way to a label is `label_ask` (`scripts/lib/label.sh`), which says
-`the pane` whenever the binary cannot answer: a gone pane, a missing binary, an older one with
-no `label`, or a hang past its bound. The shell builds no label of its own.
+line. A pane the board's agent test counts is named by its session name, `@cockpit_title`,
+else its folder's name, in the order the plugin's `@cockpit_agent_name` gives, and any
+other pane by its window name (#2116), as the board's kill confirm and the panel's header
+read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line; exit 1 and
+nothing on stdout when the pane is gone or tmux is not reachable; exit 2 for a missing or
+malformed pane id, or a second argument, with the usage on stderr only. The shell's one way
+to a label is `label_ask` (`scripts/lib/label.sh`), which says `the pane` whenever the
+binary cannot answer: a gone pane, a missing binary, an older one with no `label`, or a hang
+past its bound. The shell builds no label of its own.
 
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
 **`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the

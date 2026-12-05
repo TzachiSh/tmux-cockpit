@@ -188,7 +188,8 @@ which the session hook publishes from the folder `cockpit-tui workdir` names, el
 the last part of the pane's current path. A linked worktree shows its own folder's
 name, not its main checkout's. The hook publishes it when the agent moves or a
 session starts, so a folder set by hand reaches the tab at the agent's next move.
-The border, the board and the agents popup show the same name.
+The border, the board and the agents popup show the same name: the board reads the
+tab's own format, `@cockpit_agent_name`, which holds the order once.
 
 A pane that runs no agent shows its window name on the tab and its command on
 the border. `pane_title` never shows: a program sets it to anything, and most

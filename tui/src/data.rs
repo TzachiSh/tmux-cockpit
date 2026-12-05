@@ -361,10 +361,11 @@ pub struct Pane {
     /// #460: `@cockpit_job_name`, the background job agent-poll bound this viewer
     /// pane to by its title; cleaned, since a title is untrusted. `""` when unbound.
     pub job: String,
-    /// #2116: the name of the folder an agent works in (field 17), as its tab reads it:
-    /// @cockpit_folder, which the session hook publishes from [`workdir::choose`], else the last
-    /// part of pane_current_path. `""` for a pane that is no agent's: its window names it.
-    pub folder: String,
+    /// #2116: an agent's name as its tab shows it, field 17, the plugin's `@cockpit_agent_name`:
+    /// its session's name, else its folder's, the folder that [`workdir::choose`] picks. `""` for
+    /// a pane that is no agent's, whose window names it, and where the plugin's formats are not
+    /// loaded.
+    pub agent_name: String,
     /// #454: the last tool_use (`doing`) came back with `is_error`: a denial or a
     /// failed command. A done row then shows `said` instead.
     pub doing_failed: bool,
@@ -573,7 +574,7 @@ impl Hash for Pane {
             subs,
             ended,
             job,
-            folder,
+            agent_name,
             doing_failed,
             model,
             ctx,
@@ -583,7 +584,7 @@ impl Hash for Pane {
             state_from_transcript,
         } = self;
         [
-            id, wher, name, cmd, title, msg, sess, path, dir, root, spool, pid, review, doing, said, asked, loc, pm, win, job, folder,
+            id, wher, name, cmd, title, msg, sess, path, dir, root, spool, pid, review, doing, said, asked, loc, pm, win, job, agent_name,
             model, role,
         ]
         .hash(h);
@@ -621,9 +622,9 @@ impl Pane {
     }
 
     pub fn label(&self) -> &str {
-        // #2116: an agent's session name, else its folder's; a pane that is no agent's has no
-        // folder, and its window names it
-        [&self.title, &self.folder, &self.name]
+        // #2116: an agent's name, in the order the plugin's format gives it; a pane that is no
+        // agent's has none, and its window names it
+        [&self.agent_name, &self.name]
             .into_iter()
             .find(|s| !s.is_empty())
             .map_or("(no title)", |s| s.as_str())
@@ -907,7 +908,7 @@ pub(crate) fn folder_name(dir: &str, transcript: Option<&str>) -> String {
         active,
         ..Candidates::from_options(dir, dir)
     });
-    folder_of(
+    name_of(
         std::path::Path::new(&w.dir)
             .file_name()
             .and_then(|n| n.to_str())
@@ -1341,9 +1342,9 @@ const FIELDS: &str = concat!(
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_transcript}}}}",
     // #460: 16 the background job agent-poll bound a viewer pane to
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_name}}}}",
-    // #2116: 17 the name of the folder the pane works in, as the tab reads it: the status bar's
-    // @cockpit_folder_name (scripts/lib/statusbar.conf)
-    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{E:@cockpit_folder_name}}}}",
+    // #2116: 17 an agent's name as its tab shows it, the plugin's @cockpit_agent_name
+    // (scripts/lib/statusbar.conf), which holds the order: its session's name, else its folder's
+    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{E:@cockpit_agent_name}}}}",
     // #448: 18 the bound job's session, agent-poll's; the session of a pane that has none
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_session}}}}",
     // #1343: 19 the cwd the hooks saw last, which agent-state writes with @cockpit_dir. Last,
@@ -1478,7 +1479,6 @@ pub fn list_fleet() -> Option<(Vec<Pane>, std::collections::BTreeSet<String>)> {
         }
         dirs.push(work_candidates(&mut p, &f, &roots));
         (p.pinned, p.delivered) = spool_counts(&p.spool);
-        p.folder = folder_of(f[17]);
         p.account = if accounts.len() > 1 { account_of(&f, &accounts) } else { None };
         p.allow = allowance(f[21]);
         fill_subs(&mut p, &f, &roots);
@@ -1548,6 +1548,7 @@ fn row_pane(f: &[&str], procs_t: &mut Option<Procs>, want_ended: bool) -> RowPan
         ended: want_ended && ended(&raw, live, listed == Some(true)),
         // a pane title, so untrusted: control and bidi characters go
         job: crate::pick::clean(f[16]).trim().to_string(),
+        agent_name: name_of(f[17]),
         role: role_of(f),
         ..Default::default()
     };
@@ -2082,12 +2083,12 @@ pub fn account_at(pane: &str) -> Option<String> {
 /// #1604: the pane options the hooks write about the claude a pane runs, which a restart of the
 /// pane ends: its state with the text, ask, wait and allowance that go with it and its context
 /// fill, the config dir its hooks saw and their mark that they saw none, its session's id,
-/// transcript and start folder, its subagent count, its foreground and agent-view marks, the
-/// review marks of its Stop, and the session's name its status line wrote (`@cockpit_title`,
-/// #2091), which the tile shows in place of the pane's own title. The folder the pane
-/// works in, `@cockpit_dir`, `@cockpit_cwd` and `@cockpit_dir_before`, is not here: it outlives
-/// the claude, and the new one starts in it. Nor are agent-poll's job binding, which is not about
-/// the pane's own claude, and the names and baskets a person or the plugin set.
+/// transcript and start folder, its subagent count, its foreground and agent-view marks, the review
+/// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
+/// the tile shows in place of the pane's own title. The folder the pane works in, `@cockpit_dir`,
+/// `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, is not here: it outlives the
+/// claude, and the new one starts in it. Nor are agent-poll's job binding, which is not about the
+/// pane's own claude, and the names and baskets a person or the plugin set.
 pub(crate) const CLAUDE_RECORD: &[&str] = &[
     "@panestate",
     "@panestate_msg",
@@ -2158,15 +2159,15 @@ pub(crate) fn agents_on(name: &str) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// A folder's name, as FIELDS' field 17 holds it or the session hook publishes it: untrusted, so
-/// cleaned.
-fn folder_of(raw: &str) -> String {
+/// A name the board shows, an agent's as FIELDS' field 17 holds it or a folder's as the session
+/// hook publishes it: untrusted, so cleaned.
+fn name_of(raw: &str) -> String {
     crate::pick::clean(raw).trim().to_string()
 }
 
 /// [`Pane::full_label`] of any pane by its id, off one FIELDS read (#1407). An agent's, by the
-/// board's own test ([`row_pane`]), carries its folder; any other is named by its window, as on
-/// its tab (#2116). `None` when tmux has no such pane.
+/// board's own test ([`row_pane`]), carries its name; any other is named by its window (#2116).
+/// `None` when tmux has no such pane.
 pub fn label_of(pane: &str) -> Option<Label> {
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
     let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
@@ -2175,10 +2176,7 @@ pub fn label_of(pane: &str) -> Option<Label> {
         return None;
     }
     let p = match row_pane(&f, &mut None, false) {
-        Some((p, _)) => Pane {
-            folder: folder_of(f[17]),
-            ..p
-        },
+        Some((p, _)) => p,
         None => Pane {
             wher: f[1].into(),
             name: f[2].into(),

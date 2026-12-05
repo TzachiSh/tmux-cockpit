@@ -2249,11 +2249,12 @@ fn the_board_and_info_agree_on_the_asked_prompt() {
     }
 }
 
-/// #2116: an agent's label is its session's name, @cockpit_title, else field 17, the name of
-/// the folder it works in, as its tab reads it (scripts/lib/statusbar.conf's
-/// @cockpit_folder_name). Rows: a folder, and @cockpit_title over a folder.
+/// #2116: an agent's label is its name as its tab shows it, field 17, the plugin's
+/// @cockpit_agent_name, which holds the order: its session's name, else its folder's. The board
+/// keeps no order of its own, so @cockpit_title, field 5, names no pane. Rows: a name, and a
+/// title with no name, as on a server without the plugin's formats, named by its window.
 #[test]
-fn the_label_is_the_session_name_else_the_folder_name() {
+fn the_label_is_the_name_the_tab_shows_else_the_window() {
     let r = Rig::new("folder");
     let base = |id: &str, title: &str| {
         let mut f: Vec<String> = row(id, "claude", "running", "-", "100").split('\u{1f}').map(String::from).collect();
@@ -2261,14 +2262,14 @@ fn the_label_is_the_session_name_else_the_folder_name() {
         f.extend(["", "", "", ""].map(String::from));
         f
     };
-    let with = |mut f: Vec<String>, folder: &str| {
-        f.push(folder.into());
+    let with = |mut f: Vec<String>, name: &str| {
+        f.push(name.into());
         f.join("\u{1f}")
     };
-    r.rows(&[with(base("%1", "-"), "fix-2116-labels"), with(base("%3", "fix it"), "a-folder")]);
+    r.rows(&[with(base("%1", "-"), "fix-2116-labels"), with(base("%3", "fix it"), "")]);
     let ps = list_panes().unwrap();
     let labels: Vec<&str> = ["%1", "%3"].iter().map(|id| get(&ps, id).label()).collect();
-    assert_eq!(labels, ["fix-2116-labels", "fix it"]);
+    assert_eq!(labels, ["fix-2116-labels", "win"]);
 }
 
 /// #454 item 12, the owner's pick: a pane knows when its last tool_use came back
