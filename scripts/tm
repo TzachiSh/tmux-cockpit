@@ -258,8 +258,12 @@ accounts() {
   trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
   tui_glyphs
   # As layouts() runs the saves picker: a subshell sets the variables and execs the binary by its
-  # path (#1808), and tui_glyphs_export passes the glyphs (#293).
-  ( export COCKPIT_ACTION="$PICK_DIR/act" COCKPIT_LOG="$log"
+  # path (#1808), and tui_glyphs_export passes the glyphs (#293). The picker runs claude auth
+  # status, so it starts the binary with none of one Claude session's variables
+  # (claude_unset_session, #2108). accounts start and add only open a window, which takes the
+  # server's environment, so they leave the variables as they find them.
+  ( claude_unset_session
+    export COCKPIT_ACTION="$PICK_DIR/act" COCKPIT_LOG="$log"
     tui_glyphs_export
     exec "$COCKPIT_TUI_BIN" accounts pick ) 2>"$PICK_DIR/err"; rc=$?
   [ ! -s "$PICK_DIR/err" ] || cat "$PICK_DIR/err" >&2
@@ -555,11 +559,11 @@ pick() {
     a=(sessions)
     [ "${TM_NEEDS:-}" = 1 ] && a+=(--needs)
     [[ ${TM_SID:-} =~ ^\$[0-9]+$ ]] && a+=(--current "$TM_SID")
-    # The picker starts with none of one Claude session's variables (claude_unset_session,
-    # #2096). A subshell sets the variables and execs the binary by its path: as env's command, a
-    # path holding = is a setting (#1808). tui_glyphs_export passes the glyphs (#293).
-    ( claude_unset_session
-      export COCKPIT_ACTION="$d/act"
+    # A subshell sets the variables and execs the binary by its path: as env's command, a path
+    # holding = is a setting (#1808). tui_glyphs_export passes the glyphs (#293). The picker reads
+    # tmux only and starts no Claude Code process, so it leaves one Claude session's variables as
+    # it finds them (#2108).
+    ( export COCKPIT_ACTION="$d/act"
       tui_glyphs_export
       exec "$COCKPIT_TUI_BIN" "${a[@]}" ) 2>"$d/err"; rc=$?
     # The picker's own stderr still reaches the terminal, after it has left the screen.

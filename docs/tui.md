@@ -323,11 +323,11 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 | `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
 
 Each wrapper execs the binary by its path, never as `env`'s command: env reads a
-path that holds `=` as a setting (#1808). The board, the panel and tm's sessions
-picker start it with none of one Claude session's variables, so the panel's
-`claude -p` has none either ([Layout saves](tm.md#layout-saves) in tm.md says
-which and why, #2096). tm -r's saves picker and prefix i's info popup leave them
-as they find them.
+path that holds `=` as a setting (#1808). A launch whose verb can start a Claude
+Code process starts it with none of one Claude session's variables: the board, the
+panel, prefix i's info popup and tm's accounts picker ([Layout saves](tm.md#layout-saves)
+in tm.md says which and why, #2096, #2108). tm's sessions and saves pickers and its
+accounts start and add start none and leave them as they find them.
 
 `COCKPIT_READONLY=1` exists because a probe run once left a dead board pid
 (the wakeup before #224) on the owner's live server. Use it for screenshots and
