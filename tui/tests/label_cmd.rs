@@ -1,8 +1,8 @@
 //! #1407: `cockpit-tui label %N` on a real tmux, a private `-L` server, never the user's
 //! (AGENTS.md): how a message names a pane, `session:window · name`, for the shell's
 //! `label_ask`: an agent's pane by its session name, any other by its window name (#2116). A
-//! pane that is gone, or any pane while tmux does not answer the read of the agent list, exits 1
-//! with nothing printed, and a usage error exits 2.
+//! pane that is gone exits 1 with nothing printed, a usage error exits 2, and a pane while tmux
+//! does not answer the read of the agent list exits 3, which says nothing about the pane.
 mod fake;
 
 use std::path::PathBuf;
@@ -112,10 +112,10 @@ fn label_prints_an_agents_session_name_and_any_other_panes_window() {
 
 /// #2116: the agent test needs the agent list, `@cockpit_agents_glob`. A tmux that answers every
 /// read but that one leaves a claude its hooks have not marked unnamed as an agent, and `label`
-/// exits 1 with nothing printed, as for a pane tmux does not answer for, rather than name the
-/// agent by its window.
+/// exits 3 with nothing printed rather than name the agent by its window. Not 1, a pane tmux does
+/// not answer for: this pane answered.
 #[test]
-fn label_exits_1_when_the_agent_list_is_unread() {
+fn label_exits_3_when_the_agent_list_is_unread() {
     let Some(r) = Rig::new("list") else {
         eprintln!("SKIP: no tmux");
         return;
@@ -136,7 +136,7 @@ fn label_exits_1_when_the_agent_list_is_unread() {
         &format!("[ \"$*\" = '{read}' ] && exit 1\nexec tmux -L {} -u \"$@\"\n", r.sock),
     );
     let (code, out, err) = r.run_on(&stub.display().to_string(), &[&a]);
-    assert_eq!((code, out.as_str()), (Some(1), ""), "{err}");
+    assert_eq!((code, out.as_str()), (Some(3), ""), "{err}");
 }
 
 #[test]

@@ -11074,8 +11074,10 @@ until_out sleep lr display-message -p -t "$LRB" '#{window_name}' >/dev/null
 lr_tab() { lr display-message -p -t "$1" '#{E:@cockpit_label}'; }
 lr_border() { lr display-message -p -t "$1" '#{E:pane-border-format}' | plain; }
 lr_json() {                   # <pane>: the board's title for it, off --json
+    # awk reads to the end: an exit at the match closes the pipe while the binary may still
+    # write, and a write that fails ends the binary by SIGABRT (#2119)
     lr_tui --json | awk -v p="\"id\": \"$1\"" \
-        'index($0, p) {f=1} f && /"title"/ {sub(/.*"title": "/, ""); sub(/",$/, ""); print; exit}'
+        'index($0, p) {f=1} f && /"title"/ {sub(/.*"title": "/, ""); sub(/",$/, ""); print; f=0}'
 }
 lr_wd() { local w; w=$(lr_tui workdir "$1"); printf '%s' "${w##*/}"; }
 lr_on() { case "$2" in *"$1"*) printf on ;; *) printf off ;; esac; }
@@ -27927,6 +27929,37 @@ is "and the hide stays, with one log line that says so" "kept|1" \
 is "label_ask with a binary that hangs says the pane within 10 s" "the pane" \
    "$(COCKPIT_TUI_BIN="$LHD/bin" timeout 10 bash -c \
       '. "$1/scripts/lib/label.sh" && label_ask "$2"' _ "$DIR" "$LHP" 2>/dev/null)"
+# #2116: label exits 3 when tmux does not answer the read of the agent list, which says nothing
+# about the pane either. The real binary, through a tmux that refuses that read alone: the sweep
+# keeps a live pane's hide and logs it, and still drops the hide of %9999, which is gone. The
+# binary puts -u after COCKPIT_TMUX's words (data::split_tmux_argv), so the stub matches the read
+# with it, and it logs each call: the row wants the refused read there at least once.
+LHK=$("$TMUX_REAL" -L "$LH" display -p '#{socket_path}')
+cat > "$LHD/tmux-no-list" <<LHTMUX
+#!/bin/sh
+printf '%s\n' "\$*" >> $(tq "$LHD/said3")
+[ "\$*" = '-u show-option -gqv @cockpit_agents_glob' ] && exit 1
+exec $(tq "$TMUX_REAL") -S $(tq "$LHK") "\$@"
+LHTMUX
+cat > "$LHD/bin3" <<LHBIN
+#!/bin/sh
+[ "\$1" = panel ] || exec $(tq "$COCKPIT_TUI_BIN") "\$@"
+printf 'D=[%s]' "\${COCKPIT_PANEL_DROPPED:-}" > $(tq "$LHD/d3")
+LHBIN
+chmod +x "$LHD/tmux-no-list" "$LHD/bin3"
+LHQ=$("$TMUX_REAL" -L "$LH" new-window -d -P -F '#{pane_id}' -t t: -c "$LHD" 'exec sleep 300')
+LHG="$LHD/tmux-cockpit/panel/$LHS-${LHQ#%}.state"; : > "$LHG"
+"$TMUX_REAL" -L "$LH" new-window -d -t t: -c "$LHD" \
+    "env COCKPIT_TUI_BIN=$(tq "$LHD/bin3") COCKPIT_TMUX=$(tq "$LHD/tmux-no-list") \
+XDG_STATE_HOME=$(tq "$LHD") COCKPIT_LOG=$(tq "$LHD/tui.log") \
+$(tq "$DIR/scripts/cockpit-panel") -p $LHP"
+until_file "$LHD/d3" 'D=*'
+LHN="label $LHQ could not read the agent list; its hidden panel stays"
+LHR='-u show-option -gqv @cockpit_agents_glob'
+is "a pane that is there keeps its hide while label cannot read the agent list (exit 3)" \
+   "D=[%9999]|kept|1|read" "$(cat "$LHD/d3" 2>/dev/null)|$(
+   [ -e "$LHG" ] && echo kept || echo gone)|$(grep -cF "$LHN" "$LHD/tui.log" 2>/dev/null)|$(
+   [ "$(grep -cxF -- "$LHR" "$LHD/said3" 2>/dev/null)" -ge 1 ] && echo read || echo none)"
 "$TMUX_REAL" -L "$LH" kill-server >/dev/null 2>&1
 fi
 
