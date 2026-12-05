@@ -32586,8 +32586,9 @@ echo "== hook_run: each fault of #1619's table returns 1, prints nothing and sho
 # reads its stderr and returns its contract (#1992): 0 when the binary exits 0, 4 when it exits 4,
 # a nested claude's hook, which shows nothing, and 1 on any fault. Each caller exits 0 whatever it
 # gets: Claude Code reads a hook's exit 2 as a block, and a UserPromptSubmit's stdout as context.
-# An exit but 0 or 4 is shown once, by one display-message, and exit 1 from a binary that meets
-# TUI_MIN with its stderr's first line.
+# An exit but 0 or 4 is shown once, by one display-message, exit 1 from a binary that meets
+# TUI_MIN with its stderr's first line, and a signal's exit from one with the signal and that
+# line (#2120).
 # Each case is hook_run sub-start in a child bash, a start row's payload on its stdin, under a
 # tmux that logs each call, with TMUX set as a hook under tmux has it: with none, hook_fault shows
 # nothing (#2069).
@@ -32664,9 +32665,9 @@ is "one below TUI_MIN whose verb exits 1 keeps the stale fix, which tui-fetch ma
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1; $(
         . "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")" \
     "$(cat "$HRD/tmux.log")"
-# #2099: any other exit gets stale_fix's line, by tui_check's code. One at TUI_MIN that exits 2
-# gets make tui alone, as tui-fetch keeps it (#1987), and one that has gone missing is named
-# missing, not older.
+# #2099: any other exit but a signal's gets stale_fix's line, by tui_check's code. One at
+# TUI_MIN that exits 2 gets make tui alone, as tui-fetch keeps it (#1987), and one that has gone
+# missing is named missing, not older.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 2\n' \
     "$hr_min" > "$HRD/fake/twomin"
 chmod +x "$HRD/fake/twomin"
@@ -32680,7 +32681,40 @@ hr "$HRD/fake/missing" "$HRD/pay" >/dev/null
 is "a board that has gone missing: the error says none runs at its path, not older (#2099)" \
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 127; $hr_gone" \
     "$(cat "$HRD/tmux.log")"
-unset hr_min hr_why hr_gone
+# #2120: an exit above 128 that kill -l names, from a board at TUI_MIN, is a death by that
+# signal. The error names the exit, the signal and its stderr's first line, control characters
+# made spaces as exit 1's are, and no stale fix. A binary that tui_check refuses, as the abort
+# stand-in that dies on --version too, keeps stale_fix's line, and an exit above 128 that names
+# no signal keeps the line it had. Those wants read lib/tui.sh's own words.
+{ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\n' "$hr_min"
+  printf '%s\n' 'echo leak' \
+      "printf 'cockpit-tui: hook: panicked at src/hook.rs:9:5:\\tboom\\nmore\\n' >&2" \
+      'ulimit -c 0; kill -ABRT $$'
+} > "$HRD/fake/sigmin"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nkill -KILL $$\n' \
+    "$hr_min" > "$HRD/fake/killmin"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 200\n' \
+    "$hr_min" > "$HRD/fake/twohundred"
+chmod +x "$HRD/fake/sigmin" "$HRD/fake/killmin" "$HRD/fake/twohundred"
+hr_sig='cockpit-tui: hook: panicked at src/hook.rs:9:5: boom'
+hr_dm='display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start'
+is "a board at TUI_MIN that dies of SIGABRT: status 1, no stdout, the signal and its line (#2120)" \
+    "1 0 1|$hr_dm exited 134, signal 6 (SIGABRT): $hr_sig" \
+    "$(hr "$HRD/fake/sigmin" "$HRD/pay")|$(cat "$HRD/tmux.log")"
+is "a board at TUI_MIN killed by SIGKILL, with no stderr: status 1, no stdout, the signal (#2120)" \
+    "1 0 1|$hr_dm exited 137, signal 9 (SIGKILL)" \
+    "$(hr "$HRD/fake/killmin" "$HRD/pay")|$(cat "$HRD/tmux.log")"
+hr "$HRD/fake/abort" "$HRD/pay" >/dev/null
+is "a binary that aborts on --version too keeps stale_fix's line, with no signal named (#2120)" \
+    "$hr_dm exited 134; $(
+        COCKPIT_TUI_BIN=$HRD/fake/abort
+        . "$DIR/scripts/lib/tui.sh" && tui_refusal 1 && printf '%s' "$REPLY")" \
+    "$(cat "$HRD/tmux.log")"
+hr "$HRD/fake/twohundred" "$HRD/pay" >/dev/null
+is "a board at TUI_MIN that exits 200 names no signal and keeps the line it had (#2120)" \
+    "$hr_dm exited 200; $(
+        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")" "$(cat "$HRD/tmux.log")"
+unset hr_min hr_why hr_gone hr_sig hr_dm
 # Any other exit keeps the stale fix: a board below TUI_MIN, as the 0.5.0 one is, tui-fetch
 # replaces (#1949).
 hr "$HRD/fake/old" "$HRD/pay" >/dev/null
