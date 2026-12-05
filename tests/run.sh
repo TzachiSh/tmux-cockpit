@@ -33942,6 +33942,41 @@ is "--check, a jq that cannot compile the mod's filter: a fail mod row" \
    "fail jq-9.9 rejected the filter report it: tmux-cockpit issue" "$(mcrow "$MC/j1:$PATH")"
 is "--check, a jq that cannot compile the hooks count: a skip mod row" \
    "skip hooks count unreadable" "$(mcrow "$MC/j3:$PATH")"
+# What the row reads has the type Claude Code's settings reference gives it, or the row fails
+# and names the key: Claude Code may not load a file that holds such a value. Each row puts one
+# fault in a settings.json with the hooks, this checkout's marketplace and the mod enabled. A
+# read that fails any other way is a fail row too, and no longer "not installed" (#2034).
+mcbad() {                     # <jq over the good settings> -> the mod row
+    mcset "$MC/hooks.json" "($MCOURS + $MCON) | $1"; mcrow
+}
+mcw="fail $MC/h/.claude/settings.json:"; mcf='has the wrong type fix or remove it'
+is "--check, a marketplace entry that is no object: a fail mod row that names it (#2034)" \
+   "$mcw extraKnownMarketplaces.other $mcf" "$(mcbad '.extraKnownMarketplaces.other = 5')"
+is "--check, cockpit's marketplace entry with a source that is no object: the same, by name" \
+   "$mcw extraKnownMarketplaces.tmux-cockpit $mcf" \
+   "$(mcbad '.extraKnownMarketplaces["tmux-cockpit"].source = 5')"
+is "--check, extraKnownMarketplaces that is no object: a fail mod row that names it" \
+   "$mcw extraKnownMarketplaces $mcf" "$(mcbad '.extraKnownMarketplaces = 5')"
+is "--check, enabledPlugins that is no object: a fail mod row that names it" \
+   "$mcw enabledPlugins $mcf" "$(mcbad '.enabledPlugins = 5')"
+is "--check, the mod's value in enabledPlugins is no boolean: a fail mod row that names it" \
+   "$mcw enabledPlugins.cockpit-events@tmux-cockpit $mcf" \
+   "$(mcbad '.enabledPlugins["cockpit-events@tmux-cockpit"] = "yes"')"
+# The stub fails the mod's own filter and hands every other call to the real jq, so the hooks
+# and statusline rows read as they do without it.
+mcset "$MC/hooks.json" "$MCOURS + $MCON"; mkdir -p "$MC/j5"
+mcjq "$MC/j5" "case \"\$*\" in *extraKnownMarketplaces*) exit 5 ;; esac
+exec $(tq "$(command -v jq)") \"\$@\""
+mcrest() {                    # [PATH] -> the hooks and statusline rows, as printed
+    env -u TMUX -u TMUX_PANE PATH="${1:-$PATH}" HOME="$MC/h" XDG_BIN_HOME="$MC/bin" \
+        XDG_CONFIG_HOME="$MC/cfg" TMUX_TMPDIR="$MC/tt" "$DIR/install.sh" --check 2>&1 |
+        sed -n '/^\[ *[a-z]* *\] \(hooks\|statusline\) /p'
+}
+mcr=$(mcrest)
+is "--check, a jq that fails on the mod's filter alone: a fail mod row, the other two as they were" \
+   "fail cannot read $MC/h/.claude/settings.json jq . $MC/h/.claude/settings.json says why|2|same" \
+   "$(mcrow "$MC/j5:$PATH")|$(printf '%s\n' "$mcr" | grep -c .)|$(
+        [ "$mcr" = "$(mcrest "$MC/j5:$PATH")" ] && echo same || echo differ)"
 # The names come from the checkout's marketplace file: a copy without it is a fail row. The
 # copy holds examples/, as the hooks row reads it: without it that row fails, and the mod row
 # waits for it (#1740).
@@ -33951,9 +33986,9 @@ is "--check from a copy with no .claude-plugin/marketplace.json: a fail mod row 
    "fail cannot read $(cd -P "$MC/p" && pwd)/.claude-plugin/marketplace.json $(:
    )restore the checkout from git" "$(mcrow '' '' "$MC/p/install.sh")"
 rm -rf "$MC"
-unset MC MCD MCOURS MCOTHER MCON MCOFF
+unset MC MCD MCOURS MCOTHER MCON MCOFF mcw mcf mcr
 fi
-unset -f mcset mcrow mcjq
+unset -f mcset mcrow mcjq mcbad mcrest
 
 echo "== install.sh and bootstrap.sh take Claude's config dir from CLAUDE_CONFIG_DIR (#1425) =="
 # Claude Code keeps settings.json, skills/ and plugins/ in $CLAUDE_CONFIG_DIR when it is set and
