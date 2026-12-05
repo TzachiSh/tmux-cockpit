@@ -1,8 +1,9 @@
 name: tui-musl
 
-# The release asset scripts/tui-fetch downloads for Linux x86_64 (#404). On a PR
-# cockpit-tui-release.yml skips build-local-artifacts, so a change that breaks
-# this target (a toolchain file, a dep, a profile flag) showed only at tag time.
+# The release asset scripts/tui-fetch downloads for Linux x86_64 (#404). No PR
+# runs cockpit-tui-release.yml (pr-run-mode = "skip", #1803), so without this
+# job a change that breaks this target (a toolchain file, a dep, a profile flag)
+# would show only at tag time.
 # Filtered to the paths that reach the musl build: all of tui/ (a source change
 # can break only this target, e.g. a glibc-only libc call), a root .cargo config,
 # the toolchain files, dist's config, the Makefile and the workflows. The shell

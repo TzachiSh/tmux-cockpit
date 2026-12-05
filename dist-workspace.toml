@@ -34,6 +34,12 @@ unified-checksum = true
 unix-archive = ".tar.gz"
 # A prefix git tags must include for dist to care about them
 tag-namespace = "cockpit-tui"
+# No pull request runs the Release workflow (#1803). Its plan job installs dist
+# with a curl that dist writes with no retry, and github.com answered that
+# download with HTTP 618 on PR runs. A dist config error first shows at the next
+# release tag: the rc's when the release has one, else the final's
+# (docs/releasing.md).
+pr-run-mode = "skip"
 # After the release exists, .github/workflows/release-notes.yml puts GitHub's
 # generated notes above dist's download table: dist writes notes only from a
 # CHANGELOG, and the repo keeps none.
