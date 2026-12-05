@@ -1,7 +1,7 @@
 //! #1407: `cockpit-tui label %N` on a real tmux, a private `-L` server, never the user's
-//! (AGENTS.md): how a message names a pane, `session:window · title`, for the shell's
-//! `label_ask`. Any pane, an agent's or not. A pane that is gone exits 1 with nothing printed,
-//! and a usage error exits 2.
+//! (AGENTS.md): how a message names a pane, `session:window · name`, for the shell's
+//! `label_ask`: an agent's pane by its session name, any other by its window name (#2116). A
+//! pane that is gone exits 1 with nothing printed, and a usage error exits 2.
 mod fake;
 
 use std::path::PathBuf;
@@ -75,19 +75,25 @@ impl Rig {
 }
 
 #[test]
-fn label_prints_session_window_and_title_for_any_pane() {
+fn label_prints_an_agents_session_name_and_any_other_panes_window() {
     let Some(r) = Rig::new("any") else {
         eprintln!("SKIP: no tmux");
         return;
     };
-    // a pane running sleep, no agent's: its window name stands in for the title
+    // a pane running sleep, no agent's: its window name
     let a = r.pane("win");
     let (code, out, err) = r.run(&[&a]);
     assert_eq!((code, out.as_str()), (Some(0), "t:1 · win\n"), "{err}");
-    // @cockpit_title comes first, as on the board
+    // #2116: an @cockpit_title left on it by a session that ended does not name it, as on its tab
     r.tmux(&["set-option", "-p", "-t", &a, "@cockpit_title", "fix the tests"]);
     let (code, out, err) = r.run(&[&a]);
-    assert_eq!((code, out.as_str()), (Some(0), "t:1 · fix the tests\n"), "{err}");
+    assert_eq!((code, out.as_str()), (Some(0), "t:1 · win\n"), "{err}");
+    // a pane the hooks marked is an agent's, named by its session, as on the board
+    let b = r.pane("agent");
+    r.tmux(&["set-option", "-p", "-t", &b, "@panestate", "running"]);
+    r.tmux(&["set-option", "-p", "-t", &b, "@cockpit_title", "fix the tests"]);
+    let (code, out, err) = r.run(&[&b]);
+    assert_eq!((code, out.as_str()), (Some(0), "t:2 · fix the tests\n"), "{err}");
     // the first window's pane, in another window: each pane by its own place
     let first = r.tmux(&["display-message", "-p", "-t", "t:0", "#{pane_id}"]);
     let (code, out, err) = r.run(&[&first]);

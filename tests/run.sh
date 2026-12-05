@@ -1304,20 +1304,21 @@ loaded_on "$SOCK4" "reloading rewrites the overflow markers once" &&
 loaded_on "$SOCK4" "reloading does not stack the branch hook" &&
     is "reloading does not stack the branch hook" "1" \
        "$(tmux -L "$SOCK4" show-hooks -gw window-pane-changed | grep -c 'branch --set')"
-# pane_title defaults to the HOSTNAME. Claude sets a title; aider, codex, gemini
-# and crush generally do not, so without a guard every one of those tabs reads
-# the same hostname instead of its window name.
-tmux -L "$SOCK4" new-window -d -n buildwin 'exec -a aider sleep 300' >/dev/null 2>&1
+# An agent with no session name shows its folder's name (#2116). pane_title defaults to the
+# host name, and aider, codex, gemini and crush generally leave it so: it never shows.
+s4d=$(mktmpd); mkdir "$s4d/zzbuildfolder"
+tmux -L "$SOCK4" new-window -d -n buildwin -c "$s4d/zzbuildfolder" 'exec -a aider sleep 300' \
+    >/dev/null 2>&1
 until_out '*aider*' "$TMUX_REAL" -L "$SOCK4" display-message -p -t buildwin \
     '#{pane_current_command}' >/dev/null
 tmux -L "$SOCK4" set -g @cockpit_agents_glob '|claude|aider|' >/dev/null 2>&1
 wt=$(tmux -L "$SOCK4" display-message -p -t buildwin '#{E:@cockpit_label}' 2>/dev/null)
 case "$wt" in
-    *"$(hostname -s 2>/dev/null)"*) bad "an agent with no title shows its window name" \
-        "buildwin" "$wt" ;;
-    *buildwin*)                     ok  "an agent with no title shows its window name" ;;
-    *)                              bad "an agent with no title shows its window name" \
-            "buildwin" "$wt" ;;
+    *"$(hostname -s 2>/dev/null)"*) bad "an agent with no title shows its folder's name" \
+        "zzbuildfolder" "$wt" ;;
+    zzbuildfolder)                  ok  "an agent with no title shows its folder's name" ;;
+    *)                              bad "an agent with no title shows its folder's name" \
+            "zzbuildfolder" "$wt" ;;
 esac
 # #1908: a status-format[0] of the user's own that holds the stock overflow markers and ends in
 # a ;. tmux reads an argument that ends in ; as the end of its command, so the markers' rewrite
@@ -1473,12 +1474,11 @@ STUB
 chmod +x "$FWD/cockpit-tui"
 mkdir "$FWD/w" && git -C "$FWD/w" init -q >/dev/null 2>&1
 COCKPIT_TUI_BIN="$FWD/cockpit-tui" XDG_STATE_HOME="$FWD/state" \
-    "$TMUX_REAL" -L "$FW" -f /dev/null new-session -d -s t -x 120 -y 30 -c "$FWD/w" \
+    "$TMUX_REAL" -L "$FW" -f /dev/null new-session -d -s t -n zzfw1456 -x 120 -y 30 -c "$FWD/w" \
         'exec sleep 300' >/dev/null 2>&1
 "$TMUX_REAL" -L "$FW" set -g default-shell "$FWD/zzstub-words" >/dev/null 2>&1
 "$TMUX_REAL" -L "$FW" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 fwp=$("$TMUX_REAL" -L "$FW" display-message -p -t t:0 '#{pane_id}' 2>/dev/null)
-"$TMUX_REAL" -L "$FW" select-pane -t "$fwp" -T zzfw1456 >/dev/null 2>&1
 "$TMUX_REAL" -L "$FWO" -f /dev/null new-session -d -s o -x 120 -y 32 -c "$FWD" \
     "TERM=xterm-256color exec $TMUX_REAL -L $FW attach -t t" >/dev/null 2>&1
 until_out '?*' "$TMUX_REAL" -L "$FW" list-clients -F '#{client_name}'
@@ -1499,8 +1499,9 @@ fwkey f "panel $fwp" "under it, prefix f's panel popup opens on the pane (#1456)
 fwkey w "board -p $fwp" "under it, prefix w's board popup opens on the pane (#1456)"
 fwkey r "board -p $fwp" "under it, prefix r's board popup opens on the pane (#1456)"
 fwkey b "branch -C " "under it, prefix b's branch popup reaches the picker (#1456)"
-# The agents popup is the menu's row (prefix a, then t). It lists each pane and waits for a key:
-# the list is still there a second after it drew, and Enter closes it.
+# The agents popup is the menu's row (prefix a, then t). It lists each pane, this shell by its
+# window's name as its tab shows it (#2116), and waits for a key: the list is still there a
+# second after it drew, and Enter closes it.
 fw_list() {                   # prints shown while the agents popup lists this block's pane
     "$TMUX_REAL" -L "$FWO" capture-pane -p -t o 2>/dev/null |
         grep -qE 't:0 +- +zzfw1456' && echo shown
@@ -10164,22 +10165,21 @@ for dm_f in "${dm_names[@]}"; do
        "$(dm_drawn 2 "cockpit: board needs cockpit-tui: in $dm_d, $dm_fix")"
 done
 dm_down 2
-# 3. The delivery notice: the agent window named with each shape, stored literally:
-# rename-window expands its argument, so it gets the name fesc'd, which keeps a #[ as it
-# is and doubles every other #.
+# 3. The delivery notice: the agent's session name in each shape, which its label shows
+# (#2116). set-option stores its value as given, with no format expansion.
 dm_up 3 'exec -a claude bash'
 "$TMUX_REAL" -L "cockpit-dm-$$-3" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 dm_p=$("$TMUX_REAL" -L "cockpit-dm-$$-3" display-message -p -t t: '#{pane_id}')
 dm_k=0
 for dm_f in "${dm_names[@]}"; do
     dm_k=$((dm_k + 1))
-    "$TMUX_REAL" -L "cockpit-dm-$$-3" rename-window -t t:0 -- \
-        "$(. "$DIR/scripts/lib/fmt.sh" && fesc "$dm_f")" >/dev/null 2>&1
-    is "the agent window is named [$dm_f]" "$dm_f" \
-       "$("$TMUX_REAL" -L "cockpit-dm-$$-3" display-message -p -t t:0 '#{window_name}')"
+    "$TMUX_REAL" -L "cockpit-dm-$$-3" set-option -p -t "$dm_p" @cockpit_title "$dm_f" \
+        >/dev/null 2>&1
+    is "the agent's session name is [$dm_f]" "$dm_f" \
+       "$("$TMUX_REAL" -L "cockpit-dm-$$-3" display-message -p -t "$dm_p" '#{@cockpit_title}')"
     printf '## src.go:%s (+)\n> foo\nDM fix\n\n' "$dm_k" > "$DM/store$dm_k"
     dm_tmux 3 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/store$dm_k"
-    is "the delivery notice draws the window [$dm_f] as written" "1" \
+    is "the delivery notice draws the session name [$dm_f] as written" "1" \
        "$(dm_drawn 3 "cockpit: review pasted into t:0 · $dm_f ")"
 done
 dm_down 3
@@ -10255,8 +10255,8 @@ until_out '*@cockpit_click_line*' "$TMUX_REAL" -L "$dm_s" list-keys -T root C-Mo
     switch-client -c "$("$TMUX_REAL" -L "$dm_s" list-clients -F '#{client_name}')" -t B \
     >/dev/null 2>&1
 dm_p=$("$TMUX_REAL" -L "$dm_s" display-message -p -t t: '#{pane_id}')
-dm_note() {                   # <n> <case> <want>: name the window w<n>, deliver, read the line
-    "$TMUX_REAL" -L "$dm_s" rename-window -t t:0 -- "w$1" >/dev/null 2>&1
+dm_note() {                   # <n> <case> <want>: name the agent w<n>, deliver, read the line
+    "$TMUX_REAL" -L "$dm_s" set-option -p -t "$dm_p" @cockpit_title "w$1" >/dev/null 2>&1
     printf '## src.go:%s (+)\n> foo\nDM fix\n\n' "$1" > "$DM/jstore$1"
     dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/jstore$1"
     local want="cockpit: review pasted into t:0 · w$1 · ↵ sends it$3" got
@@ -10311,10 +10311,20 @@ for dm_f in "$dm_jn"$'\t'TAB "$dm_jn"$'\037'US "$dm_jn"$'\n'x $'X\n'"$dm_jn"; do
     dm_note "$dm_n" "c noted [$(printf %q "$dm_f")], no record: x" " · prefix x jumps"
 done
 "$TMUX_REAL" -L "$dm_s" unbind-key -T prefix c \; set -g @cockpit_jump_bound x >/dev/null 2>&1
+# The notice names the pane by its label, as its tab does: an agent with no session name
+# by its folder's name, here wd (#2116).
+"$TMUX_REAL" -L "$dm_s" set-option -pu -t "$dm_p" @cockpit_title >/dev/null 2>&1
+printf '## src.go:19 (+)\n> foo\nDM fix\n\n' > "$DM/jstore-wd"
+dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/jstore-wd"
+dm_f="cockpit: review pasted into t:0 · wd · ↵ sends it · prefix x jumps"
+dm_line 6 "$dm_f" >/dev/null
+dm_d=$("$TMUX_REAL" -L "cockpit-dmo-$$-6" capture-pane -p -t o | tail -1)
+is "the notice names an agent with no session name by its folder, wd" "$dm_f" \
+   "${dm_d%"${dm_d##*[! ]}"}"
 # The 72 columns an 80-column client draws, for a realistic place: session work, window 2,
-# named api. Read whole on a client wider than the notice, so a cut cannot pass.
+# an agent named api. Read whole on a client wider than the notice, so a cut cannot pass.
 "$TMUX_REAL" -L "$dm_s" rename-session -t t work \; move-window -s work:0 -t work:2 \; \
-    rename-window -t work:2 api >/dev/null 2>&1
+    set-option -p -t "$dm_p" @cockpit_title api >/dev/null 2>&1
 printf '## src.go:20 (+)\n> foo\nDM fix\n\n' > "$DM/jstore-fit"
 dm_tmux 6 "$DIR/scripts/tmux-review" --deliver "$dm_p" "$DM/jstore-fit"
 dm_f="cockpit: review pasted into work:2 · api · ↵ sends it · prefix x jumps"
@@ -10574,6 +10584,9 @@ esac
 # The bar has no status-left; the session name gives the popup below a target.
 "$TMUX_REAL" -L "$INNER" set -g status-left '#S ' >/dev/null 2>&1
 "$TMUX_REAL" -L "$INNER" new-window -d -t t -n TARGET 'exec -a claude sleep 300' >/dev/null 2>&1
+# An agent's tab shows its session name (#2116): each is named as its window.
+"$TMUX_REAL" -L "$INNER" set-option -p -t t:zero @cockpit_title zero \; \
+    set-option -p -t t:TARGET @cockpit_title TARGET >/dev/null 2>&1
 "$TMUX_REAL" -L "$OUTER" -f /dev/null new-session -d -s o -x 80 -y 24 \
     "$TMUX_REAL -L $INNER attach -t t" >/dev/null 2>&1
 OP=$("$TMUX_REAL" -L "$OUTER" list-panes -t o -F '#{pane_id}' | head -1)
@@ -10691,6 +10704,9 @@ esac
 "$TMUX_REAL" -L "$INNER" split-window -h -d -t t:DRAGWIN.1 -c "$DRG" \
     "printf '\\033[?1002h\\033[?1006hAPP'; exec cat -v" >/dev/null 2>&1
 "$TMUX_REAL" -L "$INNER" select-layout -t t:DRAGWIN even-horizontal >/dev/null 2>&1
+# An agent's tab shows its session name (#2116): the two agents are named as their window.
+"$TMUX_REAL" -L "$INNER" set-option -p -t t:DRAGWIN.0 @cockpit_title DRAGWIN \; \
+    set-option -p -t t:DRAGWIN.1 @cockpit_title DRAGWIN >/dev/null 2>&1
 "$TMUX_REAL" -L "$OUTER" -f /dev/null new-session -d -s o -x 80 -y 24 -c "$DRG" \
     "$(printf '%q ' "$TMUX_REAL" -L "$INNER" attach -t t)" >/dev/null 2>&1
 OP=$("$TMUX_REAL" -L "$OUTER" list-panes -t o -F '#{pane_id}' | head -1)
@@ -10997,6 +11013,87 @@ is "a pane named 0 shows its name: tmux reads a bare 0 as false" "0 · fix the p
 is "a shell's name shows too: its tab reads name · window, its border name · command" \
     "notes · shellwin| notes · sleep " "$(pnl_tab shellwin)|$(pnl_border "$pnlb3")"
 pnl kill-server >/dev/null 2>&1
+fi
+
+echo "== an agent is named by its session, else its folder, never by pane_title (#2116) =="
+# The label rule on the tab, the border, the board's --json and cockpit-tui label: an agent pane
+# shows its session's name, @cockpit_title, else its folder's name; any other pane its window
+# name. The folder is @cockpit_folder, which the session hook publishes from the board's work
+# folder rule (tui/src/data/workdir.rs), else the last part of pane_current_path, that rule's
+# last rank. A program sets pane_title to anything: every pane here holds zz2116 there.
+if need_tmux "the label rule"; then :; else
+LR="cockpit-lr-$$"; SOCKS="$SOCKS $LR"; LRD=$(mktmpd)
+lr() { "$TMUX_REAL" -L "$LR" "$@"; }
+lr_tui() { COCKPIT_TMUX="$TMUX_REAL -L $LR" "$COCKPIT_TUI_BIN" "$@" 2>/dev/null; }
+mkdir "$LRD/zz-agent-folder" "$LRD/zz-aider-folder" "$LRD/zz-shell-folder" "$LRD/h"
+(
+  cd "$LRD" || exit
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
+  git init -q -b main zz-main-repo && git -C zz-main-repo commit -q --allow-empty -m init &&
+      git -C zz-main-repo worktree add -q -b zz "$LRD/zz-linked-wt"
+) >/dev/null 2>&1
+lr -f /dev/null new-session -d -s t -x 160 -y 40 -c "$LRD/zz-agent-folder" \
+    'exec -a claude sleep 300' >/dev/null 2>&1
+LRA=$(lr display-message -p -t t:0 '#{pane_id}')
+LRB=$(lr new-window -d -t t: -P -F '#{pane_id}' -c "$LRD/zz-agent-folder" \
+    'exec -a claude sleep 300')
+LRC=$(lr new-window -d -t t: -P -F '#{pane_id}' -c "$LRD/zz-aider-folder" \
+    'exec -a aider sleep 300')
+LRS=$(lr new-window -d -t t: -n zzshellwin -P -F '#{pane_id}' -c "$LRD/zz-shell-folder" \
+    'exec sleep 300')
+lr run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+lr set -g @cockpit_agents_glob '|claude|aider|' >/dev/null 2>&1
+for lr_p in "$LRA:claude" "$LRB:claude" "$LRC:aider" "$LRS:sleep"; do
+    until_out "${lr_p#*:}" lr display-message -p -t "${lr_p%%:*}" '#{pane_current_command}' \
+        >/dev/null
+    lr select-pane -t "${lr_p%%:*}" -T zz2116 >/dev/null 2>&1
+done
+lr set-option -p -t "$LRA" @cockpit_title zz-named >/dev/null 2>&1
+# A border names its pane only while another pane of its window is active: a shell below each
+# agent takes the focus.
+mkdir "$LRD/zz-below"
+for lr_p in "$LRA" "$LRB" "$LRC"; do
+    lr split-window -t "$lr_p" -c "$LRD/zz-below" 'exec sleep 300' >/dev/null 2>&1
+done
+until_out sleep lr display-message -p -t "$LRB" '#{window_name}' >/dev/null
+lr_tab() { lr display-message -p -t "$1" '#{E:@cockpit_label}'; }
+lr_border() { lr display-message -p -t "$1" '#{E:pane-border-format}' | plain; }
+lr_json() {                   # <pane>: the board's title for it, off --json
+    lr_tui --json | awk -v p="\"id\": \"$1\"" \
+        'index($0, p) {f=1} f && /"title"/ {sub(/.*"title": "/, ""); sub(/",$/, ""); print; exit}'
+}
+lr_wd() { local w; w=$(lr_tui workdir "$1"); printf '%s' "${w##*/}"; }
+lr_on() { case "$2" in *"$1"*) printf on ;; *) printf off ;; esac; }
+lr_a=$(lr_on zz-named "$(lr_border "$LRA")")
+is "an agent with a session name shows it on its tab, the board, its label and its border" \
+    "zz-named|zz-named|t:0 · zz-named|on" \
+    "$(lr_tab "$LRA")|$(lr_json "$LRA")|$(lr_tui label "$LRA")|$lr_a"
+lr_b=$(lr_on zz-agent-folder "$(lr_border "$LRB")")
+is "an agent with no session name shows its folder's name on its tab, border, board and label" \
+    "zz-agent-folder|on|zz-agent-folder|t:1 · zz-agent-folder" \
+    "$(lr_tab "$LRB")|$lr_b|$(lr_json "$LRB")|$(lr_tui label "$LRB")"
+is "an aider pane no hook wrote on: its tab, the board and cockpit-tui workdir name one folder" \
+    "zz-aider-folder|zz-aider-folder|zz-aider-folder" \
+    "$(lr_tab "$LRC")|$(lr_json "$LRC")|$(lr_wd "$LRC")"
+is "a shell pane shows its window's name on its tab and in its label" \
+    "zzshellwin|t:3 · zzshellwin" "$(lr_tab "$LRS")|$(lr_tui label "$LRS")"
+lr_seen=$(for lr_p in "$LRA" "$LRB" "$LRC" "$LRS"; do
+        lr_tab "$lr_p"; lr_border "$lr_p"; lr_tui label "$lr_p"
+    done; lr_tui --json)
+is "no tab, border, label or board row shows the pane_title a program set" "0" \
+    "$(printf '%s\n' "$lr_seen" | grep -c zz2116)"
+# The session hook moves the agent into a linked worktree: its tab, the board and cockpit-tui
+# workdir name the worktree's own folder, not its main checkout's, and no window is renamed.
+lr_wn=$(lr display-message -p -t "$LRB" '#{window_name}|#{automatic-rename}')
+printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
+    11111111-2222-4333-8444-555555555555 "$LRD/zz-linked-wt" |
+    env -u CLAUDE_CONFIG_DIR HOME="$LRD/h" TMUX="$SOCKDIR/$LR,0,0" \
+        "$DIR/scripts/agent-state" session "$LRB" >/dev/null 2>&1
+is "a move names the linked worktree's own folder on the tab, the board and cockpit-tui workdir" \
+    "zz-linked-wt|zz-linked-wt|zz-linked-wt" "$(lr_tab "$LRB")|$(lr_json "$LRB")|$(lr_wd "$LRB")"
+is "and no window is renamed: its name and automatic-rename are tmux's own" "$lr_wn" \
+    "$(lr display-message -p -t "$LRB" '#{window_name}|#{automatic-rename}')"
+lr kill-server >/dev/null 2>&1
 fi
 
 echo "== the bar's taps act on release: ≡ opens the menu, the name the picker, ‹ steps back (#222) =="
@@ -12287,8 +12384,8 @@ echo "== the example configs do not forward the agent title storm =="
 # OSCs, 27KB/3s; off = 0). Windows Terminal is documented-slow at high-frequency
 # title updates -- its read loop stalls, drains tmux slower, tmux's out-buffer
 # crosses the per-client TTY_BLOCK backpressure limit, and the client freezes.
-# The in-tmux tab reads #{pane_title} INTERNALLY, so turning the OUTER title off
-# costs nothing on the status bar. full.tmux.conf used to ship set-titles on.
+# The in-tmux tab is drawn from tmux's own options, never the OUTER title, so turning
+# that off costs nothing on the status bar. full.tmux.conf used to ship set-titles on.
 if need_tmux "set-titles"; then :; else
 ST="cockpit-st-$$"; SOCKS="$SOCKS $ST"
 "$TMUX_REAL" -L "$ST" -f /dev/null new-session -d -s t -x 80 -y 24 >/dev/null 2>&1
@@ -16403,14 +16500,15 @@ rm -f "$RUNDIR"/tmux-cockpit-review-*
 "$TMUX_REAL" -L "$RDS" kill-server >/dev/null 2>&1
 fi
 
-echo "== tmux-review --deliver: a window name cannot inject tmux format syntax into the notice =="
+echo "== tmux-review --deliver: a session name cannot inject tmux format syntax into the notice =="
 # display-message's argument is a tmux FORMAT, not a plain string, and the
-# delivery notice interpolates the target's WINDOW NAME -- which is user data.
+# delivery notice interpolates the target agent's label, its session name else its
+# folder's name (#2116) -- which is user data.
 # Measured on tmux 3.7c, with a client attached:
 #   display-message -p 'x=[#{@probe}]'          -> the option's VALUE (expanded)
 #   display-message    'x #(touch F) y'         -> F is NOT created (no job runs)
 #   set -g status-right '#(touch F)'            -> F IS created
-# So the reachable vector is #{...} substitution, not #(); a window named
+# So the reachable vector is #{...} substitution, not #(); a session named
 # w#{@anything} leaks that option's value into the notice, and the same
 # substitution is how a format reaches things the reviewer never asked for.
 # Doubling every # to ## is the tmux format literal and covers the #() arm too,
@@ -16428,18 +16526,17 @@ FISP=$(mktmpd)
     'exec -a claude bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$FI_IN" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 "$TMUX_REAL" -L "$FI_IN" set -g @cockpit_secret LEAKED-SECRET >/dev/null 2>&1
-# rename-window EXPANDS its own argument, so the hostile name has to be written
-# escaped to be STORED literally; it also turns automatic-rename off for the
-# window, so the name sticks for the whole delivery. Verified stored raw:
-# display-message -p '#{window_name}' reads back w#{@cockpit_secret}#(...)z --
-# a substituted value is not re-expanded, so the READ is safe and only the
-# notice that re-interpolates it is not.
-"$TMUX_REAL" -L "$FI_IN" rename-window -t t:0 \
-    "w##{@cockpit_secret}##(touch $FISP/OWNED)z" >/dev/null 2>&1
+# set-option stores its value as given, with no format expansion, so the hostile
+# name is STORED literally. Verified stored raw: display-message -p
+# '#{@cockpit_title}' reads back w#{@cockpit_secret}#(...)z -- a substituted value
+# is not re-expanded, so the READ is safe and only the notice that re-interpolates
+# it is not.
+"$TMUX_REAL" -L "$FI_IN" set-option -p -t t:0 @cockpit_title \
+    "w#{@cockpit_secret}#(touch $FISP/OWNED)z" >/dev/null 2>&1
 FIP=$("$TMUX_REAL" -L "$FI_IN" list-panes -t t: -F '#{pane_id}')
-is "the hostile window name is stored verbatim, not expanded at rename time" \
+is "the hostile session name is stored verbatim, not expanded when set" \
    "w#{@cockpit_secret}#(touch $FISP/OWNED)z" \
-   "$("$TMUX_REAL" -L "$FI_IN" display-message -p -t t:0 '#{window_name}')"
+   "$("$TMUX_REAL" -L "$FI_IN" display-message -p -t t:0 '#{@cockpit_title}')"
 "$TMUX_REAL" -L "$FI_OUT" -f /dev/null new-session -d -s o -x 250 -y 24 \
     "$TMUX_REAL -L $FI_IN attach -t t" >/dev/null 2>&1
 for i in $(seq 1 30); do
@@ -16464,13 +16561,13 @@ case "$finotice" in
     *)  ok "the delivery notice reaches the attached client's status line" ;;
 esac
 case "$finotice" in
-    *LEAKED-SECRET*) bad "a window name's #{...} is never expanded in the notice" \
+    *LEAKED-SECRET*) bad "a session name's #{...} is never expanded in the notice" \
          "the literal name, not the option's value" "$finotice" ;;
-    *) ok "a window name's #{...} is never expanded in the notice" ;;
+    *) ok "a session name's #{...} is never expanded in the notice" ;;
 esac
 case "$finotice" in
-    *'w#{@cockpit_secret}'*) ok "the notice shows the window name verbatim" ;;
-    *) bad "the notice shows the window name verbatim" \
+    *'w#{@cockpit_secret}'*) ok "the notice shows the session name verbatim" ;;
+    *) bad "the notice shows the session name verbatim" \
          "w#{@cockpit_secret} in the notice" "$finotice" ;;
 esac
 # Fixed wait, not a poll: this is the negative half -- there is no event to
@@ -16479,14 +16576,14 @@ esac
 # this is a regression tooth rather than a failure this fix turned green.
 sleep 0.3
 if [ -e "$FISP/OWNED" ]; then
-    bad "a window name's #(...) never runs" "no OWNED file" "OWNED file created"
+    bad "a session name's #(...) never runs" "no OWNED file" "OWNED file created"
 else
-    ok "a window name's #(...) never runs"
+    ok "a session name's #(...) never runs"
 fi
 # Escaping the name must not cost the delivery itself.
 case "$("$TMUX_REAL" -L "$FI_IN" capture-pane -p -J -t "$FIP")" in
-    *"FI-MARKER fix"*) ok "the review still lands in a hostilely named window" ;;
-    *) bad "the review still lands in a hostilely named window" "FI-MARKER fix in the pane" \
+    *"FI-MARKER fix"*) ok "the review still lands in an agent with a hostile name" ;;
+    *) bad "the review still lands in an agent with a hostile name" "FI-MARKER fix in the pane" \
          "$("$TMUX_REAL" -L "$FI_IN" capture-pane -p -J -t "$FIP")" ;;
 esac
 "$TMUX_REAL" -L "$FI_OUT" kill-server >/dev/null 2>&1
@@ -20307,19 +20404,6 @@ is "--json carries the 16 frozen keys, in order" \
 is "--json exits 0 and says nothing about $TJSH" "0 no" \
    "$(COCKPIT_TMUX="tmux -L $TJ" "$COCKPIT_TUI_BIN" --json >/dev/null 2>&1; printf '%s ' "$?"; \
       case "$TJOUT" in *"\"$TJSH\""*) printf yes ;; *) printf no ;; esac)"
-# #454: with no @cockpit_title the title is the pane's own, `✳ ` off; tmux's default,
-# the host name, is no topic, so the window name stands
-tj_title() { COCKPIT_TMUX="tmux -L $TJ" "$COCKPIT_TUI_BIN" --json 2>/dev/null \
-    | awk \
-        -v p="$TJB" '$0 ~ "\"id\": \""p"\"" {f=1} f && /"title"/ {sub(/.*"title": "/, ""); sub(/",$/, ""); print; exit}'
-    }
-"$TMUX_REAL" -L "$TJ" set -pu -t "$TJB" @cockpit_title >/dev/null 2>&1
-"$TMUX_REAL" -L "$TJ" select-pane -t "$TJB" -T "✳ migrate the runner" >/dev/null 2>&1
-is "--json's title falls back to the pane title, ✳ off" "migrate the runner" "$(tj_title)"
-"$TMUX_REAL" -L "$TJ" select-pane -t "$TJB" \
-    -T "$("$TMUX_REAL" -L "$TJ" display -p -t "$TJB" '#{host_short}')" >/dev/null 2>&1
-is "and a pane title that is the host name is no topic" \
-   "$("$TMUX_REAL" -L "$TJ" display -p -t "$TJB" '#{window_name}')" "$(tj_title)"
 
 # F1: a Bash tool_use whose command holds a TAB used to split --rows into 10
 # fields. HOME is redirected so the fixture transcript never touches the real
@@ -23851,10 +23935,15 @@ esac
 AGF=$("$TMUX_REAL" -L "$AGS" list-keys -T cockpit | awk '$4=="t"' |
     sed -n "s/.* 'sh' '\([^']*\)'\"\$/\1/p")
 "$TMUX_REAL" -L "$AGS" new-window -d -t ag: 'exec -a claude sleep 300' >/dev/null 2>&1
-AGP=$("$TMUX_REAL" -L "$AGS" new-window -d -t ag: -P -F '#{pane_id}' 'sleep 300' 2>/dev/null)
-"$TMUX_REAL" -L "$AGS" select-pane -t ag:0 -T 'alpha  two  spaces' >/dev/null 2>&1
-"$TMUX_REAL" -L "$AGS" select-pane -t ag:1 -T bravo >/dev/null 2>&1
-"$TMUX_REAL" -L "$AGS" select-pane -t ag:2 -T plain >/dev/null 2>&1
+AGP=$("$TMUX_REAL" -L "$AGS" new-window -d -t ag: -n plain -P -F '#{pane_id}' 'sleep 300' \
+    2>/dev/null)
+# #2116: each line names its pane as its tab does, by the session's name or the window's, never
+# by the pane_title a program set
+"$TMUX_REAL" -L "$AGS" set-option -p -t ag:0 @cockpit_title 'alpha  two  spaces' >/dev/null 2>&1
+"$TMUX_REAL" -L "$AGS" set-option -p -t ag:1 @cockpit_title bravo >/dev/null 2>&1
+for p in ag:0 ag:1 ag:2; do
+    "$TMUX_REAL" -L "$AGS" select-pane -t "$p" -T zz2116 >/dev/null 2>&1
+done
 "$TMUX_REAL" -L "$AGS" set-option -p -t ag:0 @panestate needs-input >/dev/null 2>&1
 "$TMUX_REAL" -L "$AGS" set-option -p -t ag:1 @panestate running >/dev/null 2>&1
 until_out '*claude*claude*' "$TMUX_REAL" -L "$AGS" list-panes -a \
@@ -24127,18 +24216,17 @@ case "$(rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" in
 esac
 
 # --- #124 config leftovers ---
-echo "== a window titled after the host still gets the tab ladder (#124) =="
-# An agent pane that never set a title keeps the host as pane_title; its tab
-# shows the window name instead, and that name goes through the same budget.
-if need_tmux "host-title tab ladder"; then :; else
+echo "== a long session name gets the tab ladder (#124) =="
+# An agent's tab shows its session's name (#2116), and that name goes through the same budget:
+# a cut keeps its start.
+if need_tmux "session-name tab ladder"; then :; else
 HT="cockpit-ht124-$$"; SOCKS="$SOCKS $HT"
 HTN=abcdefghijabcdefghijabcdef          # 26 columns: over the 18 an 80-column
                                         # client affords, under the 28 cap at 160
-"$TMUX_REAL" -L "$HT" -f /dev/null new-session -d -s s -n "$HTN" -x 200 -y 50 \
+"$TMUX_REAL" -L "$HT" -f /dev/null new-session -d -s s -x 200 -y 50 \
     'exec -a claude sleep 300' >/dev/null 2>&1
 htp=$("$TMUX_REAL" -L "$HT" list-panes -t s: -F '#{pane_id}' | head -1)
-"$TMUX_REAL" -L "$HT" select-pane -t "$htp" \
-    -T "$("$TMUX_REAL" -L "$HT" display-message -p '#{host_short}')" >/dev/null 2>&1
+"$TMUX_REAL" -L "$HT" set-option -p -t "$htp" @cockpit_title "$HTN" >/dev/null 2>&1
 "$TMUX_REAL" -L "$HT" run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
 "$TMUX_REAL" -L "$HT" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 # the load's sweep, settled
@@ -24149,7 +24237,7 @@ httab() { "$TMUX_REAL" -L "$HT" display-message -p -c "$htc" -t s: \
         '#{E:window-status-current-format}' 2>/dev/null | plain
 }
 cw_size "$HT" "$htc" 80
-is "an 80-column client cuts the host-titled tab to its budget" \
+is "an 80-column client cuts the session name to its budget, keeping its start" \
     " 0 abcdefghijabcdefgh… ○ " "$(httab)"
 cw_size "$HT" "$htc" 160
 is "a 160-column client draws the whole name" " 0 $HTN ○ " "$(httab)"
@@ -26344,9 +26432,10 @@ fi
 
 echo "== #1407: a shell message names a pane by its label, not its %N =="
 # label_ask (scripts/lib/label.sh) asks the real binary, and the messages built on it name a
-# pane by `session:window · title`. A private server, never the user's (AGENTS.md); its
-# pane has a title of its own, so no automatic-rename moves the label under a row. A tmux on
-# PATH sends every call there and logs each message.
+# pane by `session:window · name`. A private server, never the user's (AGENTS.md). Its pane is a
+# shell, so its window names it (#2116), whatever @cockpit_title is left on it, and -n keeps
+# automatic-rename from moving the label under a row. A tmux on PATH sends every call there and
+# logs each message.
 if need_tmux "#1407 labels"; then :; else
 LB="cockpit-lb-$$"; SOCKS="$SOCKS $LB"; LBD=$(mktmpd)
 mkdir -p "$LBD/bin"
@@ -26355,7 +26444,7 @@ mkdir -p "$LBD/bin"
 LBP=$("$TMUX_REAL" -L "$LB" new-window -d -P -F '#{pane_id}' -n rv -t t: -c "$LBD" \
     'exec sleep 300')
 "$TMUX_REAL" -L "$LB" set-option -p -t "$LBP" @cockpit_title 'fix the tests'
-LBL='t:1 · fix the tests'
+LBL='t:1 · rv'
 cat > "$LBD/bin/tmux" <<LBTMUX
 #!/bin/sh
 case "\$*" in *'display-message -l'*) printf '%s\n' "\$*" >> $(tq "$LBD/said") ;; esac
@@ -26366,7 +26455,7 @@ lb() { PATH="$LBD/bin:$PATH" env -u TMUX -u TMUX_PANE "$@"; }
 lb_ask() {                    # <pane> -> what label_ask prints for it
     lb bash -c '. "$1/scripts/lib/label.sh" && label_ask "$2"' _ "$DIR" "$1" 2>/dev/null
 }
-is "label_ask prints the binary's label, session:window · title" "$LBL" "$(lb_ask "$LBP")"
+is "label_ask prints the binary's label, session:window · name" "$LBL" "$(lb_ask "$LBP")"
 is "label_ask on a pane that is gone says the pane" "the pane" "$(lb_ask %99999)"
 is "label_ask with no binary there says the pane" "the pane" \
    "$(COCKPIT_TUI_BIN="$LBD/none" lb_ask "$LBP")"
@@ -29817,6 +29906,42 @@ is "after SessionEnd the next hook in the same cwd writes the dir again" "$SCD/a
     "$(sc_all)"
 sc_clear; tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/semi\\;"; sc "$SCD/a"; sc_end
 is "a hand-set dir ending in ; is recorded and put back whole" "$SCD/semi;::" "$(sc_all)"
+# #2116: with the folder the verb publishes its name, @cockpit_folder, the name of the folder the
+# board's rule picks (tui/src/data/workdir.rs), a ; at its end kept. SessionEnd drops it with the
+# dir, the cwd and the record, whatever the record held.
+sc_fold() { tmux show-option -pqv -t "$SCP" @cockpit_folder; }
+sc_clear; sc "$SCD/a"; sc_f=$(sc_fold); scc "$SCD/a" "$SCD/semi;"
+is "#2116: the verb publishes the folder's name, and a move the new one's, its ; kept" "a|semi;" \
+    "$sc_f|$(sc_fold)"
+sc_f=
+for sc_r in empty hand none; do
+    sc_clear
+    case $sc_r in hand) sc_hand "$SCD/w" ;; esac
+    sc "$SCD/a"
+    case $sc_r in none) tmux set-option -pu -t "$SCP" @cockpit_dir_before ;; esac
+    sc_f+="$(sc_fold)>"; sc_end; sc_f+="$(sc_fold):"
+done
+is "#2116: SessionEnd drops the folder's name, with a record of =, of a hand-set dir, or none" \
+    "a>:a>:a>:" "$sc_f"
+# #2116: the name rides in @cockpit_cwd's set-option call, so a prompt makes as many tmux calls as
+# before: the one read where nothing moved, the read and two writes where it moved.
+SCN=$(mktmpd)
+cat > "$SCN/tmux" <<SCNEOF
+#!/bin/sh
+echo x >> "$SCN/calls"
+exec "$SHIM/tmux" "\$@"
+SCNEOF
+chmod +x "$SCN/tmux"
+sc_calls() {                  # <cwd>: how many tmux calls one prompt there makes
+    : > "$SCN/calls"
+    printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
+        "$SCU1" "$1" | ( cd "$SCD" && COCKPIT_TMUX="$SCN/tmux" env -u CLAUDE_CONFIG_DIR \
+            HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
+    wc -l < "$SCN/calls" | tr -d ' '
+}
+sc_clear; sc "$SCD/a"
+is "#2116: a prompt makes one tmux call where it was and three where it moved, as before" "1 3" \
+    "$(sc_calls "$SCD/a") $(sc_calls "$SCD/b")"
 # A #707 cut empties every expansion after it, the literal \037s kept. This tmux keeps the
 # first SC_CUT fields of the hook's one display-message read and empties the rest. A read
 # not whole writes nothing; the next whole hook records the hand-set dir.
