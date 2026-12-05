@@ -2856,6 +2856,10 @@ lgr "$LGD/nohook/scripts" agent-context "$LGPAY"; lgrc=$?
 is "#2055: agent-context without lib/hook.sh says so, and prints no status line" \
     "0|$LGC/hook.sh, so $LGH|0" \
     "$lgrc|$(cat "$LGLOG")|$(lgb)"
+lgr "$LGD/nohook/scripts" agent-context "$LGPAY" --pass; lgrc=$?
+is "#2115: --pass without lib/hook.sh says so but not of the status line, and hands on its stdin" \
+    "0|$LGC/hook.sh, so ${LGH%, and the status line is empty}|$LGPAY" \
+    "$lgrc|$(cat "$LGLOG")|$(cat "$LGD/out")"
 lgr "$LGD/nohook.fmt/scripts" agent-context "$LGPAY"; lgrc=$?
 is "#2055: agent-context without lib/hook.sh and lib/fmt.sh says nothing and prints nothing" \
     "0||0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
@@ -12962,7 +12966,7 @@ is "--hooks --remove takes cockpit's statusLine out and keeps the user's own and
 is "and the removal names the statusLine alone" "1" \
    "$(printf '%s\n' "$out" | grep -c "^removed   cockpit's statusLine from ")"
 rm -rf "$SLX"
-unset -f slx slseed slrow
+unset -f slseed slrow   # slx stays: the #2115 block below runs it too, and unsets it
 else
     skip_ "install.sh --hooks and the statusLine (jq not installed)"
 fi
@@ -12977,17 +12981,12 @@ if ! command -v jq >/dev/null 2>&1; then
     skip_ "install.sh --wrap-statusline (jq not installed)"
 else
 WX=$(mktmpd)
+SLX=$WX                       # slx, the #1813 block's helper, runs install.sh under it
 WXCMD='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-context'
-wx() {                        # <config dir> <install.sh args>...: its output, run on that dir
-    local c=$1
-    shift
-    env -u TMUX -u TMUX_PANE HOME="$WX" XDG_BIN_HOME="$WX/bin" XDG_CONFIG_HOME="$WX/cfg" \
-        TMUX_TMPDIR="$WX" CLAUDE_CONFIG_DIR="$c" "$DIR/install.sh" "$@" 2>&1
-}
 wxseed() {                    # <config dir> <statusLine as JSON>: it, then a model key
     mkdir -p "$1" && jq -n --argjson s "$2" '{statusLine: $s, model: "opus"}' > "$1/settings.json"
 }
-wxrow() { wx "$1" --check | sed -n 's/^\[ *\([a-z]*\) *\] *statusline *\(.*\)/\1 \2/p'; }
+wxrow() { slx "$1" --check | sed -n 's/^\[ *\([a-z]*\) *\] *statusline *\(.*\)/\1 \2/p'; }
 wxcmd() { jq -j .statusLine.command "$1/settings.json"; }
 # The user's own: quotes, a backslash, a $, a } and a here-doc, and a last line whose comment
 # would swallow a } put on it.
@@ -13004,12 +13003,12 @@ printf '%s' "$(cat "$WX/orig")" > "$WX/orig.raw"
 WXW="$WX/.claude-w"
 wxseed "$WXW" "$(jq -c '{type: "command", command: ., padding: 2, refreshInterval: 5}' \
     "$WX/orig.json")"
-out=$(wx "$WXW" --hooks)
+out=$(slx "$WXW" --hooks)
 printf '%s --pass | {\n%s\n}' "$WXCMD" "$(cat "$WX/orig.raw")" > "$WX/want"
 is "--wrap-statusline needs its flag: plain --hooks keeps the user's own and names the flag" \
    "1|0" "$(printf '%s\n' "$out" | grep -c 'install.sh --hooks --wrap-statusline runs it')|$(
         wxcmd "$WXW" | cmp -s - "$WX/orig.raw"; echo $?)"
-out=$(wx "$WXW" --hooks --wrap-statusline)
+out=$(slx "$WXW" --hooks --wrap-statusline)
 is "--wrap-statusline wraps the user's own: cockpit's --pass, then theirs byte for byte" \
    "0|1" "$(wxcmd "$WXW" | cmp -s - "$WX/want"; echo $?)|$(printf '%s\n' "$out" |
         grep -c '^merged    the wrap of your statusLine into ')"
@@ -13019,8 +13018,8 @@ is "and keeps the statusLine's other keys and the file's key order" \
         "$WXW/settings.json")|$(jq '.statusLine.padding' "$WXW/settings.json")|$(
         jq '.statusLine.refreshInterval' "$WXW/settings.json")"
 cp "$WXW/settings.json" "$WX/wrapped.json"
-wx "$WXW" --hooks --wrap-statusline >/dev/null
-wx "$WXW" --hooks >/dev/null
+slx "$WXW" --hooks --wrap-statusline >/dev/null
+slx "$WXW" --hooks >/dev/null
 is "a second run, with the flag or without it, changes nothing" "0" \
    "$(cmp -s "$WXW/settings.json" "$WX/wrapped.json"; echo $?)"
 WXT="$WX/.claude-t"
@@ -13030,22 +13029,22 @@ is "--check: a wrapped statusLine is ok, the user's own warns and names its file
    "ok|warn|1|1" "$(wxrow "$WXW" | cut -d' ' -f1)|$(printf '%s' "$wxt" | cut -d' ' -f1)|$(
         printf '%s' "$wxt" | grep -cF "$WXT/settings.json")|$(
         printf '%s' "$wxt" | grep -cF 'install.sh --hooks --wrap-statusline')"
-out=$(wx "$WXW" --hooks --remove)
+out=$(slx "$WXW" --hooks --remove)
 is "--hooks --remove gives the user's own back, byte for byte, and keeps the other keys" \
    '0|["type","command","padding","refreshInterval"]' \
    "$(wxcmd "$WXW" | cmp -s - "$WX/orig.raw"; echo $?)|$(jq -c '.statusLine | keys_unsorted' \
         "$WXW/settings.json")"
 wxs='^removed   cockpit hooks and the wrap of your statusLine from '
 is "and says it took the wrap off" "1" "$(printf '%s\n' "$out" | grep -c "$wxs")"
-wx "$WXW" --hooks --wrap-statusline >/dev/null
-wx "$WXW" --uninstall --hooks >/dev/null
+slx "$WXW" --hooks --wrap-statusline >/dev/null
+slx "$WXW" --uninstall --hooks >/dev/null
 is "--uninstall --hooks gives it back too" "0" "$(wxcmd "$WXW" | cmp -s - "$WX/orig.raw"; echo $?)"
 # A lookalike outside cockpit's root is the user's own, as #1813's is: no removal unwraps it.
 WXF="$WX/.claude-f"
 wxseed "$WXF" "$(jq -n -c '{type: "command",
     command: "/opt/x/scripts/agent-context --pass | {\nmy-line\n}"}')"
 wxcmd "$WXF" > "$WX/look"
-wx "$WXF" --hooks --remove >/dev/null
+slx "$WXF" --hooks --remove >/dev/null
 is "--hooks --remove keeps a wrap's lookalike outside cockpit's root" "0" \
    "$(wxcmd "$WXF" | cmp -s - "$WX/look"; echo $?)"
 # Refused, the file untouched: a } after a last backslash would join the command's last word,
@@ -13053,7 +13052,7 @@ is "--hooks --remove keeps a wrap's lookalike outside cockpit's root" "0" \
 wxno() {                      # <statusLine as JSON>: exit|file untouched|the refusal said once
     local c="$WX/.claude-n" rc
     rm -rf "$c"; wxseed "$c" "$1"; cp "$c/settings.json" "$WX/before"
-    wx "$c" --hooks --wrap-statusline > "$WX/no.out"; rc=$?
+    slx "$c" --hooks --wrap-statusline > "$WX/no.out"; rc=$?
     printf '%s|%s|%s' "$rc" "$(cmp -s "$c/settings.json" "$WX/before"; echo $?)" \
         "$(grep -c "^cannot wrap the statusLine in $c/settings.json: it $2, and the file is" \
             "$WX/no.out")"
@@ -13067,8 +13066,8 @@ is "and one that is no JSON object" "1|0|1" "$(wxno '"my-line"' 'is no JSON obje
 is "and one whose command is no string, which no merge reads" "1|0|0|1" \
    "$(wxno '{"type":"command","command":7}' x)|$(grep -c '^merge failed; ' "$WX/no.out")"
 is "--wrap-statusline without --hooks, or with a removal, is refused" "2|2" \
-   "$(wx "$WXT" --wrap-statusline >/dev/null; echo $?)|$(
-        wx "$WXT" --hooks --remove --wrap-statusline >/dev/null; echo $?)"
+   "$(slx "$WXT" --wrap-statusline >/dev/null; echo $?)|$(
+        slx "$WXT" --hooks --remove --wrap-statusline >/dev/null; echo $?)"
 if need_tmux "a wrapped statusLine run"; then :; else
 # The wrap runs as Claude Code runs a statusLine command, with sh -c, and with bash -c too. A stub
 # board answers hook launch with 0, or with 1 once $WXD/launch1 exists. Each run reads its
@@ -13147,7 +13146,7 @@ fi
 "$TMUX_REAL" -L "$WXS" kill-server >/dev/null 2>&1
 unset -f wxr wxpane wxgot; unset WXS WXD WXP WXR wxbg
 fi
-unset -f wx wxseed wxrow wxcmd wxno; unset WX WXCMD WXW WXT WXF wxt wxs
+unset -f slx wxseed wxrow wxcmd wxno; unset SLX WX WXCMD WXW WXT WXF wxt wxs
 fi
 
 echo "== install.sh --hooks installs the cockpit-events mod from this checkout's marketplace (#1420) =="
