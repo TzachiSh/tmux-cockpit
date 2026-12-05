@@ -361,10 +361,10 @@ pub struct Pane {
     /// #460: `@cockpit_job_name`, the background job agent-poll bound this viewer
     /// pane to by its title; cleaned, since a title is untrusted. `""` when unbound.
     pub job: String,
-    /// #2116: an agent's name as its tab shows it, field 17, the plugin's `@cockpit_agent_name`:
-    /// its session's name, else its folder's, the folder that [`workdir::choose`] picks. `""` for
-    /// a pane that is no agent's, whose window names it, and where the plugin's formats are not
-    /// loaded.
+    /// #2116: an agent's name, field 17, the plugin's `@cockpit_agent_name`: its session's name,
+    /// else its folder's, the one [`workdir::choose`] picked at the agent's last move or session
+    /// start, or before any, the last part of its current path. `""` for a pane that is no
+    /// agent's, whose window names it, and where the plugin's formats are not loaded.
     pub agent_name: String,
     /// #454: the last tool_use (`doing`) came back with `is_error`: a denial or a
     /// failed command. A done row then shows `said` instead.
@@ -1342,7 +1342,7 @@ const FIELDS: &str = concat!(
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_transcript}}}}",
     // #460: 16 the background job agent-poll bound a viewer pane to
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_job_name}}}}",
-    // #2116: 17 an agent's name as its tab shows it, the plugin's @cockpit_agent_name
+    // #2116: 17 an agent's name in the tab's own format, the plugin's @cockpit_agent_name
     // (scripts/lib/statusbar.conf), which holds the order: its session's name, else its folder's
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{E:@cockpit_agent_name}}}}",
     // #448: 18 the bound job's session, agent-poll's; the session of a pane that has none
@@ -2095,7 +2095,7 @@ pub fn account_at(pane: &str) -> Option<String> {
 /// fill, the config dir its hooks saw and their mark that they saw none, its session's id,
 /// transcript and start folder, its subagent count, its foreground and agent-view marks, the review
 /// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
-/// the tile shows in place of the pane's own title. The folder the pane works in, `@cockpit_dir`,
+/// the tile shows in place of the folder's name. The folder the pane works in, `@cockpit_dir`,
 /// `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, is not here: it outlives the
 /// claude, and the new one starts in it. Nor are agent-poll's job binding, which is not about the
 /// pane's own claude, and the names and baskets a person or the plugin set.
@@ -2177,7 +2177,9 @@ fn name_of(raw: &str) -> String {
 
 /// [`Pane::full_label`] of any pane by its id, off one FIELDS read (#1407). An agent's, by the
 /// board's own test ([`row_pane`]), carries its name; any other is named by its window (#2116).
-/// `None` when tmux has no such pane.
+/// `None` when tmux has no such pane, or when it does not answer the read of the agent list
+/// ([`agents_read`]): the agent test needs the list, and without it the window would stand in
+/// for an agent's name.
 pub fn label_of(pane: &str) -> Option<Label> {
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
     let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
@@ -2185,6 +2187,7 @@ pub fn label_of(pane: &str) -> Option<Label> {
     if f.len() < FIELDS_N || pane_answer(pane, &out).is_none() {
         return None;
     }
+    agents_read().ok()?;
     let p = match row_pane(&f, &mut None, false) {
         Some((p, _)) => p,
         None => Pane {

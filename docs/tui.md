@@ -3587,8 +3587,8 @@ characters dropped since it comes from a pane title; `""` when unbound. The boar
 draws `→ <job>` (`-> <job>` in ASCII) in place of the title on the row, the tile
 and the pane header, so a bind to the wrong job is plain to see, and find (`/`)
 reads it. In place of the title, not beside it: the name column has no room for
-both. What it hides is the pane's own name, an agent's session or folder name
-(#2116). The title the bind matched is the job's name, which `→ <job>` shows. A
+both. What it hides is the agent's session or folder name (#2116). The title the
+bind matched is the job's name, which `→ <job>` shows. A
 bound row's name column grows by the mark's width, so even at
 its 6-column floor the job keeps a few characters. The kill confirm names the job
 too.
@@ -3658,7 +3658,7 @@ session, path, dir, job
 
 `where` is `sess:idx`, and nothing else: the window name is `data::Pane`'s
 `name` field, which `--json` does not carry. `title` is the pane's label: the
-agent's name as its tab shows it, its session name else its folder's (#2116), else
+agent's name in the tab's own format, its session name else its folder's (#2116), else
 the window name, then `(no title)`. `since` is seconds or `null`. `diff` is the `±`
 string. `state` is one of `needs-input | running | done | error | ""`.
 Pretty-printed, one object per agent pane, never a non-agent pane.
@@ -4485,11 +4485,12 @@ line. A pane the board's agent test counts is named by its session name, `@cockp
 else its folder's name, in the order the plugin's `@cockpit_agent_name` gives, and any
 other pane by its window name (#2116), as the board's kill confirm and the panel's header
 read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line; exit 1 and
-nothing on stdout when the pane is gone or tmux is not reachable; exit 2 for a missing or
-malformed pane id, or a second argument, with the usage on stderr only. The shell's one way
-to a label is `label_ask` (`scripts/lib/label.sh`), which says `the pane` whenever the
-binary cannot answer: a gone pane, a missing binary, an older one with no `label`, or a hang
-past its bound. The shell builds no label of its own.
+nothing on stdout when the pane is gone, tmux is not reachable, or tmux does not answer the
+read of the agent list, `@cockpit_agents_glob`, which the agent test needs; exit 2 for a
+missing or malformed pane id, or a second argument, with the usage on stderr only. The
+shell's one way to a label is `label_ask` (`scripts/lib/label.sh`), which says `the pane`
+whenever the binary cannot answer: a gone pane, a missing binary, an older one with no
+`label`, or a hang past its bound. The shell builds no label of its own.
 
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
 **`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the

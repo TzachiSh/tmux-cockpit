@@ -2249,7 +2249,7 @@ fn the_board_and_info_agree_on_the_asked_prompt() {
     }
 }
 
-/// #2116: an agent's label is its name as its tab shows it, field 17, the plugin's
+/// #2116: an agent's label is its name in the tab's own format, field 17, the plugin's
 /// @cockpit_agent_name, which holds the order: its session's name, else its folder's. The board
 /// keeps no order of its own, so @cockpit_title, field 5, names no pane. Rows: a name, and a
 /// title with no name, as on a server without the plugin's formats, named by its window.

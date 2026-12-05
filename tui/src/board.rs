@@ -2309,9 +2309,9 @@ pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'stat
 
 /// #460: a viewer pane bound to a background job is named `→ <job>` in place of
 /// its name, so a bind to the wrong job is plain to see. In place of, not beside: the
-/// name column has no room for both. What it hides is the pane's own name, an agent's
-/// session or folder name (#2116); the title the bind matched is the job's name, which
-/// `→ <job>` shows. Else the title of [`Pane::full_label`], cleaned (#1409).
+/// name column has no room for both. What it hides is the agent's session or folder name
+/// (#2116); the title the bind matched is the job's name, which `→ <job>` shows. Else the
+/// title of [`Pane::full_label`], cleaned (#1409).
 fn shown_title(p: &Pane, g: &Glyphs) -> String {
     if p.job.is_empty() {
         p.full_label().title

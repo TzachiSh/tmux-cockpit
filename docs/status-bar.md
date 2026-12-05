@@ -189,7 +189,11 @@ the last part of the pane's current path. A linked worktree shows its own folder
 name, not its main checkout's. The hook publishes it when the agent moves or a
 session starts, so a folder set by hand reaches the tab at the agent's next move.
 The border, the board and the agents popup show the same name: the board reads the
-tab's own format, `@cockpit_agent_name`, which holds the order once.
+tab's own format, `@cockpit_agent_name`, which holds the order once. The tab counts a
+pane as an agent's by `@cockpit_is_agent`, its command against the agent list, and
+the board by its own test, which also counts `@panestate` and the process tree. So a
+crashed agent whose pane keeps its state, or one behind a wrapper the list misses,
+shows its window name on the tab and its agent name on the board.
 
 A pane that runs no agent shows its window name on the tab and its command on
 the border. `pane_title` never shows: a program sets it to anything, and most
