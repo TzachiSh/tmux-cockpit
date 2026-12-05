@@ -27714,6 +27714,37 @@ is "a value with spaces reaches the panel as one word" "[high; touch $GED/ran]" 
 "$TMUX_REAL" -L "$GE" kill-server >/dev/null 2>&1
 fi
 
+echo "== cockpit-panel: the sweep's label call has label_ask's bound (#2136) =="
+# The sweep asks label_run whether a hide's pane is there. A label that runs past the 3 s
+# bound (exit 124) says nothing about the pane: the hide stays, the log says so, and the
+# panel goes on. The stub's label never answers; its panel records what the wrapper passed.
+if need_tmux "the sweep's bound"; then :; else
+LH="cockpit-lh-$$"; SOCKS="$SOCKS $LH"; LHD=$(mktmpd)
+{ printf '#!/bin/sh\ncase "$1" in label) exec sleep 300 ;; panel) ;; *) exit 1 ;; esac\n'
+  printf 'printf "D=[%%s]" "${COCKPIT_PANEL_DROPPED:-}" > %s\n' "$(tq "$LHD/d")"; } > "$LHD/bin"
+chmod +x "$LHD/bin"
+"$TMUX_REAL" -L "$LH" -f /dev/null new-session -d -s t -x 100 -y 30 -c "$LHD" 'exec sleep 3600' \
+    >/dev/null 2>&1
+LHP=$("$TMUX_REAL" -L "$LH" list-panes -t t -F '#{pane_id}')
+LHS=$("$TMUX_REAL" -L "$LH" display -p '#{pid}')
+LHF="$LHD/tmux-cockpit/panel/$LHS-9999.state"      # a hide whose pane's label never answers
+mkdir -p "$LHD/tmux-cockpit/panel"; : > "$LHF"; : > "$LHD/tui.log"
+"$TMUX_REAL" -L "$LH" new-window -d -t t: -c "$LHD" \
+    "env COCKPIT_TUI_BIN=$(tq "$LHD/bin") XDG_STATE_HOME=$(tq "$LHD") \
+COCKPIT_LOG=$(tq "$LHD/tui.log") $(tq "$DIR/scripts/cockpit-panel") -p $LHP"
+until_file "$LHD/d" 'D=*'
+is "a label that hangs holds the sweep no longer than its bound" "D=[]" \
+   "$(cat "$LHD/d" 2>/dev/null)"
+LHM='label %9999 gave no answer within its bound; its hidden panel stays'
+is "and the hide stays, with one log line that says so" "kept|1" \
+   "$([ -e "$LHF" ] && echo kept || echo gone)|$(grep -cF "$LHM" "$LHD/tui.log" 2>/dev/null)"
+# label_ask goes through the same bounded call: the binary that hangs gives the pane
+is "label_ask with a binary that hangs says the pane within 10 s" "the pane" \
+   "$(COCKPIT_TUI_BIN="$LHD/bin" timeout 10 bash -c \
+      '. "$1/scripts/lib/label.sh" && label_ask "$2"' _ "$DIR" "$LHP" 2>/dev/null)"
+"$TMUX_REAL" -L "$LH" kill-server >/dev/null 2>&1
+fi
+
 # --- sessions view (#245): cockpit-tui sessions and the tm that runs it -------
 # A private server of sessions (SVS) and a second one (SVO) whose panes are the
 # ptys the picker and tm run in, so nothing here touches the suite's own server.

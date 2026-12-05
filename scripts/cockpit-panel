@@ -118,9 +118,16 @@ if [ -n "$saved" ] && [ -d "$HDIR" ]; then
         n=${s##*/"$spid"-}; n=${n%.state}
         case "$n" in ''|*[!0-9]*) continue ;; esac
         [ "%$n" = "$PANE" ] && continue
-        # The binary tells whether the pane is there: `label` exits 0 for a pane that
-        # answered for itself (data::pane_answer, #1769), so its hide stays. Anything else drops it.
-        "$BIN" label "%$n" </dev/null >/dev/null 2>&1 && continue
+        # The binary tells whether the pane is there: label_run exits 0 for a pane that
+        # answered for itself (data::pane_answer, #1769), so its hide stays. 124, no answer
+        # within the bound, says nothing about the pane: the hide stays and the log says so
+        # (#2136). Anything else drops it.
+        label_run "%$n" >/dev/null
+        case $? in
+            0) continue ;;
+            124) log "label %$n gave no answer within its bound; its hidden panel stays"
+                 continue ;;
+        esac
         rm -f "$s" "${s%.state}.wd" && dropped="$dropped %$n"
     done
 fi
