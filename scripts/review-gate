@@ -154,18 +154,10 @@ flag_pane() {
             tmux set-option -p -t "$pane" @cockpit_review_err "$err" 2>/dev/null
             # shellcheck source=lib/fmt.sh
             if . "${d%/*}/lib/fmt.sh" 2>/dev/null; then
-                # the pane by its label (#1407), only here, on a change. A board tui_state
-                # refuses gives no label, and the message says tui_refusal's line (#2146).
-                who='the pane' why=''
+                # the pane by its label (#1407), read in a subshell: only here, on a change
                 # shellcheck source=lib/label.sh
-                if . "${d%/*}/lib/label.sh" 2>/dev/null; then
-                    if tui_state; then who=$(label_ask "$pane")
-                    else
-                        tui_refusal "$TUI_RC" "$TUI_VER"
-                        [ "$err" = "$REPLY" ] || why=" · $REPLY"
-                    fi
-                fi
-                hook_fault "the ◆ of $who cannot be updated: $err$why"
+                who=$(. "${d%/*}/lib/label.sh" 2>/dev/null && label_ask "$pane") || who=
+                hook_fault "the ◆ of ${who:-the pane} cannot be updated: $err"
             fi
         else tmux set-option -pu -t "$pane" @cockpit_review_err 2>/dev/null; fi
     fi
