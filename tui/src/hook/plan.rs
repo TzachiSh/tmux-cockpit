@@ -1,7 +1,7 @@
-//! What a verb writes, from its payload and the time: no IO and no clock. [`super::apply`]
-//! makes the writes, in the hook's folders of the state folder.
-use super::Verb;
-use super::subs::{self, Members, Row};
+//! What a verb writes, from its typed payload ([`super::event`]) and the time: no IO and no
+//! clock. [`super::apply`] makes the writes, in the hook's folders of the state folder.
+use super::event::{Body, HookEvent};
+use super::subs::{self, Row};
 
 /// `sub-end` sweeps the hook files nobody wrote for this long, 7 days: a session that never
 /// ended (a killed pane), or a temp a killed hook left.
@@ -63,15 +63,14 @@ pub enum Op {
     Sweep { dir: Dir, before: u64 },
 }
 
-/// The writes `verb` makes for `payload` at unix second `now`. Nothing for a payload without
-/// what the verb needs: the hook drops that event. A session id is the one every file is named
-/// by, so with none only `sub-end`'s sweeps are left.
-pub fn plan(verb: Verb, payload: &[u8], now: u64) -> Vec<Op> {
-    let p = Members::of(payload);
+/// The writes a sub verb makes for its typed payload `ev` at unix second `now`. Nothing for a
+/// payload without what the verb needs: the hook drops that event. A session id is the one every
+/// file is named by, so with none only `sub-end`'s sweeps are left.
+pub fn plan(ev: &HookEvent<'_>, now: u64) -> Vec<Op> {
     let before = now.saturating_sub(SWEEP_AFTER);
     let [subs_swept, writes_swept] = [Dir::Subs, Dir::Writes].map(|dir| Op::Sweep { dir, before });
-    let Some(sid) = p.id("session_id") else {
-        return if verb == Verb::SubEnd {
+    let Some(sid) = ev.head.session_id else {
+        return if matches!(ev.body, Body::SessionEnd) {
             vec![subs_swept, writes_swept]
         } else {
             vec![]
@@ -83,13 +82,12 @@ pub fn plan(verb: Verb, payload: &[u8], now: u64) -> Vec<Op> {
         name: log.clone(),
         line: r.line(now),
     };
-    let agent = p.id("agent_id");
-    match verb {
-        Verb::SubStart => agent.map(|a| row(Row::Start(a))).into_iter().collect(),
-        Verb::SubStop => agent.map(|a| row(Row::Stop(a))).into_iter().collect(),
-        Verb::SubIdle => agent.map(|a| row(Row::Idle(a))).into_iter().collect(),
-        Verb::SubTaskstop => subs::taskstop(&p).map(row).into_iter().collect(),
-        Verb::SubReconcile => vec![match subs::set(&p) {
+    match &ev.body {
+        Body::SubagentStart(e) => e.agent_id.map(|a| row(Row::Start(a))).into_iter().collect(),
+        Body::SubagentStop(e) => e.agent_id.map(|a| row(Row::Stop(a))).into_iter().collect(),
+        Body::TeammateIdle(e) => e.agent_id.map(|a| row(Row::Idle(a))).into_iter().collect(),
+        Body::PostToolUse(e) => subs::taskstop(e).map(row).into_iter().collect(),
+        Body::Stop(e) => vec![match subs::set(e) {
             Ok(set) => Op::Replace {
                 dir: Dir::Subs,
                 name: format!("{sid}.live"),
@@ -97,7 +95,7 @@ pub fn plan(verb: Verb, payload: &[u8], now: u64) -> Vec<Op> {
             },
             Err(why) => row(Row::Bail(why)),
         }],
-        Verb::SubEnd => vec![
+        Body::SessionEnd => vec![
             Op::Remove {
                 dir: Dir::Subs,
                 names: vec![log.clone(), format!("{sid}.live")],
@@ -177,6 +175,8 @@ fn lower(kept: &str, new: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hook::Verb;
+    use crate::hook::event::read;
 
     const T: u64 = 1_793_700_000;
 
@@ -328,7 +328,7 @@ mod tests {
     }
 
     fn one(verb: Verb, payload: &str) -> Vec<Op> {
-        plan(verb, payload.as_bytes(), T)
+        plan(&read(verb, payload.as_bytes()).expect("the payload types"), T)
     }
 
     fn append(name: &str, line: &str) -> Vec<Op> {

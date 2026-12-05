@@ -1,0 +1,313 @@
+//! The payload a `sub-*` verb reads, typed for that verb (#2119): the head every event carries,
+//! the session alone so far, and one struct per event with the fields its verb reads. The verb
+//! picks the struct, and a payload's `hook_event_name` is not read (#2119, ruling 4).
+//!
+//! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
+//! payload the input cut (256 KB) keeps the members before the cut. [`Fields`] hands derive only
+//! the fields a struct names, each the first member of that name ([`Members::get`]). A missing
+//! field, one of another type and an id that is not plain each read as none, and the other
+//! fields still read. A key with an escape in it names no field, as the walk reads keys as
+//! written.
+use super::Verb;
+use super::subs::{Members, plain_id};
+use serde::Deserialize;
+use serde::de::value::MapDeserializer;
+use serde::de::{self, Deserializer, Visitor};
+use serde::forward_to_deserialize_any;
+use serde_json::value::RawValue;
+
+/// A payload typed for one verb: the head every event carries, and the event's own struct.
+#[derive(Debug)]
+pub struct HookEvent<'a> {
+    pub head: Head<'a>,
+    pub body: Body<'a>,
+}
+
+/// The head's ids a sub verb reads: the session alone.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Head<'a> {
+    #[serde(deserialize_with = "id")]
+    pub session_id: Option<&'a str>,
+}
+
+/// The event's own fields, picked by the verb (ruling 4 on #2119).
+#[derive(Debug)]
+pub enum Body<'a> {
+    SubagentStart(SubagentStart<'a>),
+    SubagentStop(SubagentStop<'a>),
+    TeammateIdle(TeammateIdle<'a>),
+    PostToolUse(PostToolUse<'a>),
+    Stop(Stop<'a>),
+    SessionEnd,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SubagentStart<'a> {
+    #[serde(deserialize_with = "id")]
+    pub agent_id: Option<&'a str>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct SubagentStop<'a> {
+    #[serde(deserialize_with = "id")]
+    pub agent_id: Option<&'a str>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TeammateIdle<'a> {
+    #[serde(deserialize_with = "id")]
+    pub agent_id: Option<&'a str>,
+}
+
+/// PostToolUse on TaskStop: what [`super::subs::taskstop`] reads.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct PostToolUse<'a> {
+    #[serde(deserialize_with = "lenient")]
+    pub tool_name: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "object")]
+    pub tool_input: Option<TaskStopInput<'a>>,
+    #[serde(borrow, deserialize_with = "object")]
+    pub tool_response: Option<TaskStopResponse<'a>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TaskStopInput<'a> {
+    #[serde(deserialize_with = "id")]
+    pub task_id: Option<&'a str>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TaskStopResponse<'a> {
+    #[serde(deserialize_with = "id")]
+    pub task_id: Option<&'a str>,
+    #[serde(deserialize_with = "lenient")]
+    pub task_type: Option<&'a str>,
+    #[serde(borrow)]
+    pub command: Option<&'a RawValue>,
+}
+
+/// Stop: the in-flight array as its raw text, for [`super::subs::set`]'s checks, and whether the
+/// walk broke inside it. `broke` is no member: [`read`] sets it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Stop<'a> {
+    #[serde(borrow)]
+    pub background_tasks: Option<&'a RawValue>,
+    #[serde(skip)]
+    pub broke: bool,
+}
+
+/// The member list as serde reads it for one struct: the fields the struct names, each the first
+/// member of that name ([`Members::get`]). So derive never meets a duplicate, and no member the
+/// struct does not name is parsed again.
+struct Fields<'m, 'a>(&'m Members<'a>);
+
+impl<'de> Deserializer<'de> for Fields<'_, 'de> {
+    type Error = serde_json::Error;
+
+    fn deserialize_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, Self::Error> {
+        let m = self.0;
+        let mut map: MapDeserializer<'de, _, serde_json::Error> =
+            MapDeserializer::new(fields.iter().filter_map(|f| m.get(f).map(|v| (*f, v))));
+        let value = visitor.visit_map(&mut map)?;
+        map.end()?;
+        Ok(value)
+    }
+
+    fn deserialize_any<V: Visitor<'de>>(self, _visitor: V) -> Result<V::Value, Self::Error> {
+        Err(de::Error::custom("a hook payload types only into a struct"))
+    }
+
+    forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf option unit unit_struct newtype_struct seq tuple
+        tuple_struct map enum identifier ignored_any
+    }
+}
+
+/// The one way a struct is filled: derive over [`Fields`].
+fn typed<'a, T: Deserialize<'a>>(m: &Members<'a>) -> Result<T, serde_json::Error> {
+    T::deserialize(Fields(m))
+}
+
+/// A value of another type reads as none.
+fn lenient<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    Ok(T::deserialize(d).ok())
+}
+
+/// A plain id, by [`plain_id`], or none.
+fn id<'de, D: Deserializer<'de>>(d: D) -> Result<Option<&'de str>, D::Error> {
+    Ok(Option::<&'de RawValue>::deserialize(d).ok().flatten().and_then(plain_id))
+}
+
+/// A nested object read through the walk and [`typed`], so its first member of a name wins too.
+/// None for a value that is no object.
+fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
+    match Option::<&'de RawValue>::deserialize(d) {
+        Ok(Some(v)) if v.get().starts_with('{') => typed(&Members::of(v.get().as_bytes())).map(Some).map_err(de::Error::custom),
+        _ => Ok(None),
+    }
+}
+
+/// The payload typed for `verb`: the walk once, then the head and the verb's struct from that one
+/// list. The error is derive's, which the field readers above leave no way to reach.
+pub fn read(verb: Verb, payload: &[u8]) -> Result<HookEvent<'_>, serde_json::Error> {
+    let m = Members::of(payload);
+    let head = typed(&m)?;
+    let body = match verb {
+        Verb::SubStart => Body::SubagentStart(typed(&m)?),
+        Verb::SubStop => Body::SubagentStop(typed(&m)?),
+        Verb::SubIdle => Body::TeammateIdle(typed(&m)?),
+        Verb::SubTaskstop => Body::PostToolUse(typed(&m)?),
+        Verb::SubReconcile => Body::Stop(Stop {
+            broke: m.broke_at("background_tasks"),
+            ..typed(&m)?
+        }),
+        Verb::SubEnd => Body::SessionEnd,
+    };
+    Ok(HookEvent { head, body })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ev(verb: Verb, p: &str) -> HookEvent<'_> {
+        read(verb, p.as_bytes()).expect("the typed read returns no error")
+    }
+
+    fn agent<'a>(e: &HookEvent<'a>) -> Option<&'a str> {
+        match &e.body {
+            Body::SubagentStart(s) => s.agent_id,
+            Body::SubagentStop(s) => s.agent_id,
+            Body::TeammateIdle(s) => s.agent_id,
+            _ => None,
+        }
+    }
+
+    /// Each recorded payload in tests/fixtures/hook-payloads whose event a sub verb takes.
+    #[test]
+    fn each_recorded_payload_a_sub_verb_takes_types_into_its_struct() {
+        let stops = [
+            (
+                include_str!("../../../tests/fixtures/hook-payloads/stop-empty.json"),
+                "3fd5f063-a82e-4ed9-9645-b1d2864fe1a3",
+            ),
+            (
+                include_str!("../../../tests/fixtures/hook-payloads/stop-monitor-running.json"),
+                "037a610e-401d-4d7d-8068-66b952f55636",
+            ),
+            (
+                include_str!("../../../tests/fixtures/hook-payloads/stop-shell-of-subagent.json"),
+                "f8afc435-9578-4430-87d7-9dba17c5ae54",
+            ),
+            (
+                include_str!("../../../tests/fixtures/hook-payloads/stop-shell-running-code-mode.json"),
+                "6907fb6e-e1a9-4a23-9c18-f540e992d32e",
+            ),
+            (
+                include_str!("../../../tests/fixtures/hook-payloads/stop-shell-running.json"),
+                "3fd5f063-a82e-4ed9-9645-b1d2864fe1a3",
+            ),
+            (
+                include_str!("../../../tests/fixtures/hook-payloads/stop-subagent-running.json"),
+                "f8afc435-9578-4430-87d7-9dba17c5ae54",
+            ),
+        ];
+        for (p, sid) in stops {
+            let e = ev(Verb::SubReconcile, p);
+            assert_eq!(e.head.session_id, Some(sid));
+            assert!(
+                matches!(
+                    e.body,
+                    Body::Stop(Stop {
+                        background_tasks: Some(_),
+                        broke: false
+                    })
+                ),
+                "{sid}"
+            );
+        }
+        let e = ev(Verb::SubEnd, include_str!("../../../tests/fixtures/hook-payloads/session-end.json"));
+        assert_eq!(e.head.session_id, Some("6907fb6e-e1a9-4a23-9c18-f540e992d32e"));
+        assert!(matches!(e.body, Body::SessionEnd));
+        let e = ev(
+            Verb::SubTaskstop,
+            include_str!("../../../tests/fixtures/hook-payloads/post-tool-bash-background.json"),
+        );
+        assert_eq!(e.head.session_id, Some("3fd5f063-a82e-4ed9-9645-b1d2864fe1a3"));
+        let Body::PostToolUse(t) = e.body else {
+            panic!("not a PostToolUse")
+        };
+        assert_eq!(t.tool_name, Some("Bash"));
+    }
+
+    #[test]
+    fn a_mistyped_field_reads_as_none_and_the_others_read() {
+        let e = ev(Verb::SubStart, r#"{"session_id":7,"agent_id":"a1"}"#);
+        assert_eq!((e.head.session_id, agent(&e)), (None, Some("a1")));
+        for v in ["7", "true", "null", "[]", "{}", "1.5", r#""a b""#, r#""a\u0031""#] {
+            let p = format!(r#"{{"session_id":"s1","agent_id":{v}}}"#);
+            let e = ev(Verb::SubIdle, &p);
+            assert_eq!((e.head.session_id, agent(&e)), (Some("s1"), None), "{v}");
+        }
+        let p = r#"{"session_id":"s1","tool_name":7,"tool_input":"x","tool_response":{"task_id":"a1","task_type":["local_agent"],"command":"c"}}"#;
+        let Body::PostToolUse(t) = ev(Verb::SubTaskstop, p).body else {
+            panic!("not a PostToolUse")
+        };
+        let r = t.tool_response.expect("a tool_response");
+        assert_eq!(
+            (t.tool_name, t.tool_input.is_none(), r.task_id, r.task_type),
+            (None, true, Some("a1"), None)
+        );
+        assert_eq!(r.command.map(RawValue::get), Some(r#""c""#));
+    }
+
+    #[test]
+    fn the_first_of_two_same_named_members_wins() {
+        let e = ev(
+            Verb::SubStart,
+            r#"{"session_id":"s1","session_id":"s2","agent_id":"a1","agent_id":"a2"}"#,
+        );
+        assert_eq!((e.head.session_id, agent(&e)), (Some("s1"), Some("a1")));
+        let e = ev(Verb::SubStop, r#"{"session_id":"s1","agent_id":"../x","agent_id":"a1"}"#);
+        assert_eq!(agent(&e), None, "the first wins, not the first plain one");
+        let p = r#"{"session_id":"s1","tool_name":"TaskStop","tool_input":{"task_id":"t1","task_id":"t2"},"tool_response":{"task_type":"local_agent","task_type":"in_process_teammate","task_id":"a1"}}"#;
+        let Body::PostToolUse(t) = ev(Verb::SubTaskstop, p).body else {
+            panic!("not a PostToolUse")
+        };
+        let (i, r) = (t.tool_input.expect("a tool_input"), t.tool_response.expect("a tool_response"));
+        assert_eq!(
+            (t.tool_name, i.task_id, r.task_type, r.task_id),
+            (Some("TaskStop"), Some("t1"), Some("local_agent"), Some("a1"))
+        );
+    }
+
+    #[test]
+    fn a_key_with_an_escape_names_no_field() {
+        let e = ev(Verb::SubStart, r#"{"session_id":"s1","agent\u005fid":"a1"}"#);
+        assert_eq!((e.head.session_id, agent(&e)), (Some("s1"), None));
+        let e = ev(Verb::SubStart, r#"{"session\u005fid":"s1","agent_id":"a1"}"#);
+        assert_eq!((e.head.session_id, agent(&e)), (None, Some("a1")));
+    }
+
+    #[test]
+    fn a_cut_payload_types_the_members_before_the_cut() {
+        let e = ev(Verb::SubStart, r#"{"session_id":"s1","agent_id":"near1","m":"xxxx"#);
+        assert_eq!((e.head.session_id, agent(&e)), (Some("s1"), Some("near1")));
+        let e = ev(Verb::SubStart, r#"{"session_id":"s1","agent_id":"ne"#);
+        assert_eq!((e.head.session_id, agent(&e)), (Some("s1"), None));
+    }
+}
