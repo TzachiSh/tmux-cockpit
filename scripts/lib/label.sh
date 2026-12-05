@@ -12,9 +12,10 @@
 . "${BASH_SOURCE[0]%/*}/bound.sh" || return 1
 
 # The shell's one call of `cockpit-tui label` (#2136): the binary's line on stdout and its
-# exit, 0 for a pane that answered for itself, 1 for one that is gone, 2 for a usage error, or
-# 124 when it gave no answer within the bound (GNU timeout's code). label takes about 12 ms;
-# the bound is a hang guard, as workdir_ask's (#746).
+# exit, 0 for a pane that answered for itself, 1 when the pane is gone or tmux is not
+# reachable, 2 for a usage error, or 124 when it gave no answer within the bound (GNU
+# timeout's code). Any other exit is the call itself failing. label takes about 12 ms; the
+# bound is a hang guard, as workdir_ask's (#746).
 label_run() {                 # <pane> -> its label, and the binary's exit
     bound 3 "$COCKPIT_TUI_BIN" label "$1" </dev/null 2>/dev/null
 }
