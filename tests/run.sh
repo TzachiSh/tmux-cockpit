@@ -15181,6 +15181,8 @@ is "a relative @cockpit_dir does not hold, so the binary is asked" "1 $WD/other"
    "$(wd_ct ok "$WDP")"
 # #2146: each mode that reads a pane refuses a board that prints no version, and one below
 # TUI_MIN, before it asks for a folder or a label: --version is the only call the board sees.
+# --deliver says it in a message, as its other refusals do, so its stderr stays empty: the
+# #1407 block reads that message.
 : > "$WD/st"
 for wd_v in '' 0.8.3; do
     printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo %s\n' \
@@ -15189,13 +15191,13 @@ for wd_v in '' 0.8.3; do
     wd_w="no cockpit-tui runs at $WD/vt"
     [ -z "$wd_v" ] || wd_w="cockpit-tui $wd_v is older than the plugin, which needs $wd_min"
     for wd_m in --dir --delta --request --deliver -p; do
-        : > "$WD/vt.log"
+        : > "$WD/vt.log"; wd_e="cockpit: $wd_w: $wd_fix"
         case $wd_m in
-            --deliver) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 --deliver "$WDP" "$WD/st") ;;
+            --deliver) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 --deliver "$WDP" "$WD/st"); wd_e='' ;;
             *) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 "$wd_m" "$WDP") ;;
         esac
         is "tmux-review $wd_m: a board that answers --version with [$wd_v] is refused, exit 5" \
-           "5|cockpit: $wd_w: $wd_fix|--version;" "$wd_o|$(tr '\n' ';' < "$WD/vt.log")"
+           "5|$wd_e|--version;" "$wd_o|$(tr '\n' ';' < "$WD/vt.log")"
     done
 done
 # --loop names its pane in the prompt when it has one, and checks then. --compose reads no pane.
@@ -15230,7 +15232,7 @@ is "three agent panes asked in one shell: the board's version is asked once" \
    "$(wd_lib "$WD/vc" 'for p; do printf "%s " "$(pane_workdir "$p")"; done' "$WDP" "$WDV" \
        "$WDST")|$(tr '\n' ';' < "$WD/vc.log")"
 "$TMUX_REAL" -L "$WDS" kill-server >/dev/null 2>&1
-unset -f wd wd_ct wd_pane wd5 wd_lib; unset wd_fix wd_min wd_v wd_w wd_m wd_o
+unset -f wd wd_ct wd_pane wd5 wd_lib; unset wd_fix wd_min wd_v wd_w wd_m wd_o wd_e
 fi
 
 echo "== tmux-review: a temp git index is removed when the run is killed =="
@@ -26733,7 +26735,18 @@ is "a name that cannot be cleared, with a refused board: one message, with tui_r
    "1|1|--version;" "$(grep -c . "$LBD/said")|$(
       grep -cF "cockpit: could not clear the name of the pane · $lb_w" "$LBD/said")|$(
       tr '\n' ';' < "$LBD/vt.log")"
-unset lb_fix lb_o lb_w
+# --deliver runs from run-shell -b, whose if reads only its status: a refused board is said in
+# its one message, which keeps the comments as its other refusals do, and it exits 5 (#2146).
+printf '## a.go:1 (+)\n> x\nfix this\n\n' > "$LBD/store"; : > "$LBD/said"; : > "$LBD/vt.log"
+COCKPIT_TUI_BIN="$LBD/vt" lb "$DIR/scripts/tmux-review" --deliver "$LBP" "$LBD/store" \
+    >/dev/null 2>"$LBD/vt.err"
+lb_rc=$?
+is "a delivery with a refused board: exit 5, one message with tui_refusal's line, comments kept" \
+   "5|1|1|1||--version;" "$lb_rc|$(grep -c . "$LBD/said")|$(
+      grep -cF "cockpit: refusing to deliver: $lb_w; comments kept at $LBD/store" "$LBD/said")|$(
+      grep -cF -- "--deliver $LBP " "$LBD/said")|$(cat "$LBD/vt.err")|$(
+      tr '\n' ';' < "$LBD/vt.log")"
+unset lb_fix lb_o lb_w lb_rc
 unset -f lb lb_ask
 "$TMUX_REAL" -L "$LB" kill-server >/dev/null 2>&1
 fi
@@ -29758,6 +29771,19 @@ is "a Stop whose tmux-review refuses the board (exit 5) keeps the ◆ and says t
    "pending|cockpit-tui 0.8.3 is older than the plugin, which needs $ss_min: $ss_fix" \
    "$(tmux show-option -pqv -t "$SSQ" @cockpit_review)|$(
       tmux show-option -pqv -t "$SSQ" @cockpit_review_err)"
+tmux set-option -pu -t "$SSQ" @cockpit_review_err
+# The 5 arm's own words stand when the hook's own check passes: this board's first --version
+# answer, tmux-review --delta's, is 0.8.3, and every later one, the hook's, is 9.9.9 (#2146).
+printf '#!/bin/sh\n[ "$1" = --version ] || exit 0\n' > "$SSD/flip"
+printf 'if [ -s %s ]; then echo "cockpit-tui 9.9.9"; else echo "cockpit-tui 0.8.3"; fi\n' \
+    "$(tq "$SSD/flip.n")" >> "$SSD/flip"
+printf 'echo x >> %s\n' "$(tq "$SSD/flip.n")" >> "$SSD/flip"
+chmod +x "$SSD/flip"; : > "$SSD/flip.n"
+COCKPIT_TUI_BIN="$SSD/flip" ss_stop $SSU1 "$SSQ"
+is "a Stop whose tmux-review exits 5 while the hook's own check passes keeps the ◆, says exit 5" \
+   "pending|tmux-review cannot run (exit 5)|2" \
+   "$(tmux show-option -pqv -t "$SSQ" @cockpit_review)|$(
+      tmux show-option -pqv -t "$SSQ" @cockpit_review_err)|$(grep -c x "$SSD/flip.n")"
 tmux set-option -pu -t "$SSQ" @cockpit_review_err
 unset ss_min ss_fix
 # The poller writes the pane as its own call, with no payload: it asks no launch, even with the
