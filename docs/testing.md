@@ -515,6 +515,24 @@ any route: a `.clippy.toml` beside `clippy.toml`, a renamed table,
 `cargo clippy --all-features` run by hand builds the canaries and shows their
 errors. That is the canary doing its job.
 
+`tests/tui-hook-canary.sh` checks that a shipped build still catches a hook
+plugin's panic (#2119). `make tui-test` runs it last, or
+`make tui-hook-canary` alone. It builds the release binary with the
+`hook-canary` feature, in its own target folder under the board's, and
+installs nothing, so `make tui-bin` never picks it up. The feature puts a
+plugin first in the dispatcher's list whose `on` panics on every
+SubagentStart. With TMUX unset and a scratch state folder, the script feeds
+one start payload to the binary's `hook sub-start` and to
+`scripts/agent-state sub-start`. The binary must exit 1 with the canary's
+fault as its one line of stderr, and agent-state must exit 0 and print
+nothing. Both must still write the subagent log's `start` row.
+Only this build can see the release profile's `panic` setting: "Tests,
+benchmarks, build scripts, and proc macros ignore the panic setting" ([Cargo's
+profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#panic)). The
+gate's clippy and rustdoc run with the feature on, so the canary's file is
+linted. `cargo test` and the shipped build use default features, and so the
+canary plugin never ships.
+
 `tui/test-env` itself is the one reviewed root of trust. It is about 100 lines
 on std alone, every change to it shows in a diff, and nothing lints it: it sits
 outside the package so that its own writers can call the raw functions. The lint

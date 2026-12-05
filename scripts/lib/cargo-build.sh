@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# cargo_build_exe <manifest>: build <manifest>'s cockpit-tui for release and
-# print the path of the executable cargo says it wrote.
+# cargo_build_exe <manifest> [cargo args...]: build <manifest>'s cockpit-tui for
+# release, with any further arguments passed on to cargo, and print the path of
+# the executable cargo says it wrote.
 #
 # Read from cargo's own build messages, never put together from a target dir:
 # CARGO_TARGET_DIR or a config's build.target-dir moves the dir (#546), and a
@@ -12,8 +13,9 @@
 # No jq: it is optional here.
 cargo_build_exe() {
     local m=${1:?cargo_build_exe: a manifest path is required} json exe
+    shift
     json=$(cargo build --release --locked --message-format=json-render-diagnostics \
-        --manifest-path "$m") || return 1
+        --manifest-path "$m" "$@") || return 1
     # The bin target named cockpit-tui: not a dependency's, the lib's or an example's.
     exe=$(printf '%s\n' "$json" | sed -nE '/"reason":"compiler-artifact"/!d
         /"kind":\["bin"\]/!d

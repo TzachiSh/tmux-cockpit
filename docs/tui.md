@@ -3838,7 +3838,8 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
   that the hook dispatcher catches a plugin's panic: `panics::in_plugin()`
   sets a per-thread flag around one plugin's call, and the hook returns for a
   panic under it. A panic that cannot unwind, such as a Drop that panics while
-  a plugin unwinds, still aborts (#2119).
+  a plugin unwinds, still aborts (#2119). `tests/tui-hook-canary.sh` checks
+  the catch on a release binary.
 - **Emit truecolor unconditionally** from `@thm_*`. Measured on 3.7c: tmux
   downgrades per attached client, to nearest-256 without RGB and to 16 on a
   16-colour client, and the inner `TERM` has no effect. There is no 16-colour
