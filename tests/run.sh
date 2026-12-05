@@ -10156,8 +10156,9 @@ dm_d=$("$TMUX_REAL" -L "cockpit-dmo-$$-1" capture-pane -p -t o | tail -1)
 is "#1908: tmux-rename's refusal draws a name that ends in ; whole" "$dm_f" \
    "${dm_d%"${dm_d##*[! ]}"}"
 dm_down 1
-# 2. dmsg with -t: cockpit-board's "needs cockpit-tui", from a plugin copy in a folder
-# holding the name, cockpit-tui pointed at nothing. The note names lib/tui.sh's fix (#1739).
+# 2. dmsg with -t: cockpit-board's refusal of a missing board, from a plugin copy in a folder
+# holding the name, cockpit-tui pointed at a path in that folder with nothing there. The note is
+# tui_refusal's line, which names that path and lib/tui.sh's fix (#1739, #2109).
 dm_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)'
 dm_up 2
 dm_p=$("$TMUX_REAL" -L "cockpit-dm-$$-2" display-message -p -t t: '#{pane_id}')
