@@ -37,8 +37,9 @@ tui_check() {
 # It returns TUI_RC. Call it plainly: inside $( ) both variables are lost with the subshell.
 # Neither is exported, and the lib drops an inherited one as it loads, so a child script runs
 # its own check. tm, the board, the panel, tmux-branch, tmux-open-path and tmux-review ask it
-# before a verb, and lib/workdir.sh and lib/label.sh as they load, so workdir_ask, label_ask and
-# every subshell after them read the kept answer and fork nothing.
+# before a verb, and the two libs that hold workdir_ask and label_ask as they load, so both and
+# every subshell after them read the kept answer and fork nothing. Those libs are not named by
+# file here: tests/changed.sh reads a lib's name in another lib as a dependency (#748).
 tui_state() {
     # shellcheck disable=SC2034  # TUI_VER: its callers pass it to tui_refusal
     [ -n "${TUI_RC:-}" ] || { TUI_VER=$(tui_check); TUI_RC=$?; }
