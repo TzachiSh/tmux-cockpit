@@ -4,7 +4,7 @@
 //! Code (its session id, account, start folder and the flags to pass again) or ssh (its argv),
 //! and records what came of it on the server, which `last` prints; `plan` previews a restore of
 //! one, and `restore` makes what is missing (module `restore`). docs/tui.md, "Layout saves".
-use crate::data::{LayoutPane, Runs};
+use crate::data::{LayoutPane, Runs, pane_answer};
 use crate::store::{Held, create_file, euid, hold, own_leaf, present_dir, shown, xdg_dir};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -165,15 +165,6 @@ impl World for Os {
     fn progress(&self, line: &str) {
         eprintln!("{line}");
     }
-}
-
-/// The value in `said`, `display-message`'s `#{pane_id}\037<value>` for pane `pane`, such as its
-/// `@cockpit_session` or its command, or `None` when another pane or none answered: tmux takes
-/// `-t` quietly there, so a pane that closed answers an empty line and exit 0, not an error
-/// (`basket.rs`, the same check).
-fn pane_answer(pane: &str, said: &str) -> Option<String> {
-    let (id, session) = said.trim_end_matches('\n').split_once('\u{1f}')?;
-    (id == pane).then(|| session.to_string())
 }
 
 /// What [`World::server_up`] says when no tmux server runs.
@@ -1500,16 +1491,6 @@ mod tests {
 
     fn names(w: &Fake) -> Vec<String> {
         saves(&w.dir()).unwrap()
-    }
-
-    /// tmux answers `display-message -t` for a pane that is not there with an empty line and
-    /// exit 0 (its `-t` may fail quietly), so the pane's own id says whether it answered.
-    #[test]
-    fn a_pane_answers_for_itself_or_not_at_all() {
-        assert_eq!(pane_answer("%1", "%1\u{1f}0b5e7c1a\n"), Some("0b5e7c1a".into()));
-        assert_eq!(pane_answer("%1", "%1\u{1f}\n"), Some(String::new()), "there, not marked yet");
-        assert_eq!(pane_answer("%1", "\u{1f}\n"), None, "closed, or never there");
-        assert_eq!(pane_answer("%1", "%10\u{1f}x\n"), None, "another pane answered");
     }
 
     #[test]

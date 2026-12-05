@@ -254,12 +254,8 @@ fn in_pane(tmux: Option<&str>, pane: Option<&str>) -> Result<String, String> {
 /// failed, which is a refusal of its own, never "no session".
 fn session_of(pane: &str, answer: Option<&str>) -> Result<String, String> {
     let a = answer.ok_or_else(|| format!("cannot read pane {pane}: tmux failed"))?;
-    let a = a.strip_suffix('\n').unwrap_or(a);
-    let (id, value) = a.split_once('\u{1f}').unwrap_or((a, ""));
-    if id != pane {
-        return Err(format!("pane {pane} is not a pane of this tmux server"));
-    }
-    sid_hex(value).ok_or_else(|| format!("pane {pane} publishes no session in @cockpit_session"))
+    let value = crate::data::pane_answer(pane, a).ok_or_else(|| format!("pane {pane} is not a pane of this tmux server"))?;
+    sid_hex(&value).ok_or_else(|| format!("pane {pane} publishes no session in @cockpit_session"))
 }
 
 /// A session id as every contract id is written: the one form the hooks save

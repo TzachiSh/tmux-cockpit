@@ -118,8 +118,9 @@ if [ -n "$saved" ] && [ -d "$HDIR" ]; then
         n=${s##*/"$spid"-}; n=${n%.state}
         case "$n" in ''|*[!0-9]*) continue ;; esac
         [ "%$n" = "$PANE" ] && continue
-        # display exits 0 on a gone pane, printing nothing: the id is what tells
-        [ "$(tmux display -p -t "%$n" '#{pane_id}' 2>/dev/null)" = "%$n" ] && continue
+        # The binary tells whether the pane is there: `label` exits 0 for a pane that
+        # answered for itself (data::pane_answer, #1769), so its hide stays. Anything else drops it.
+        "$BIN" label "%$n" </dev/null >/dev/null 2>&1 && continue
         rm -f "$s" "${s%.state}.wd" && dropped="$dropped %$n"
     done
 fi

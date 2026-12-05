@@ -27282,7 +27282,8 @@ echo "== cockpit-panel: @cockpit_glyphs reaches the binary as COCKPIT_GLYPHS (#2
 # The stub records both, so neither can fall out.
 if need_tmux "the panel's glyphs"; then :; else
 GP="cockpit-gp-$$"; SOCKS="$SOCKS $GP"; GPD=$(mktmpd)
-{ printf '#!/bin/sh\n[ "$1" = workdir ] && exit 1\n'
+# The sweep asks `label` whether the hide's pane is there (#1769): 9999 is gone.
+{ printf '#!/bin/sh\n[ "$1" = workdir ] && exit 1\n[ "$1" = label ] && exit 1\n'
   printf 'printf "[%%s] D=[%%s]" "${COCKPIT_GLYPHS:-}" "${COCKPIT_PANEL_DROPPED:-}" > %s\n' \
     "$(tq "$GPD/g")"; } > "$GPD/bin"; chmod +x "$GPD/bin"
 "$TMUX_REAL" -L "$GP" -f /dev/null new-session -d -s t -x 100 -y 30 \

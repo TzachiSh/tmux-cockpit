@@ -119,7 +119,7 @@ pub fn read(pane: &str) -> Result<Vec<Ref>, String> {
 pub fn read_text(pane: &str) -> Result<String, String> {
     check(pane)?;
     let id = ask(&["display-message", "-p", "-t", pane, "#{pane_id}"])?;
-    if id.as_deref().map(str::trim) != Some(pane) {
+    if id.as_deref().and_then(|said| crate::data::pane_answer(pane, said)).is_none() {
         // a gone pane has no label to name it by, and its id tells a person nothing (#1407)
         return Err("the pane is gone".into());
     }
