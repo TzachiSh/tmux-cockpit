@@ -5300,6 +5300,7 @@ is "tm -r with no server starts it from /, and a later window starts in its -c f
 TMF=$(mktmpd)
 cat > "$TMF/tmux" <<'FAKETMUX'
 #!/bin/sh
+[ "$1" != -u ] || shift
 printf '%s\n' "$*" >> "$TMF_LOG"
 case "$1" in
   list-sessions)   echo '$4 target' ;;   # the session already exists, so go() skips creation
@@ -5913,6 +5914,7 @@ TMS=$(mktmpd)
 for c in readlink bash grep sleep; do ln -s "$(command -v $c)" "$TMS/$c"; done
 cat > "$TMS/tmux" <<'STUB'
 #!/usr/bin/env bash
+[ "$1" != -u ] || shift
 case "$1" in
   list-sessions) printf 'alpha\nbeta\n' ;;
   kill-session)  printf 'KILL %s\n' "${*: -1}" >> "$TM_LOG" ;;
@@ -5935,6 +5937,7 @@ is "and it killed nothing" "" "$(cat "$TMS/log")"
 # could not be created at all -- new-session -s -x is a usage error.
 cat > "$TMS/tmux" <<'STUB'
 #!/usr/bin/env bash
+[ "$1" != -u ] || shift
 case "$1" in
   list-sessions)   exit 0 ;;
   has-session)     exit 1 ;;
@@ -5982,6 +5985,7 @@ echo "== tm: layout saves, the restore, the saves picker and the empty-server of
 TMR=$(mktmpd)
 cat > "$TMR/tmux" <<'STUB'
 #!/usr/bin/env bash
+[ "$1" != -u ] || shift
 case "$1" in
   list-sessions)  [ -n "${TM_SERVER:-}" ] || exit 1; printf 'alpha\n' ;;
   show-option)    case $* in
@@ -12356,6 +12360,7 @@ echo "== tm: a name tmux cannot target, and the popup's own client =="
 TF=$(mktmpd)
 cat > "$TF/tmux" <<'STUB'
 #!/bin/sh
+[ "$1" != -u ] || shift
 printf '%s\n' "$*" >> "$TF_LOG"
 case "$1" in
   list-sessions)   printf '%s\n' '$7 $5x' '$8 plain' ;;
@@ -15799,7 +15804,7 @@ os_site() {                   # <site> <full|cwd> -> "<kept|gone>|<status or cur
     local s=$1 w=$2 o r
     o=$(mktmpd); mkdir -p "$o/bin" "$o/cwd" "$o/full" "$o/state"; echo keep > "$o/full/canary"
     printf '#!/bin/sh\nprintf "%%s\\n" %s\n' "$(tq "$o/$w")" > "$o/bin/mktemp"
-    { printf '#!/bin/sh\ncase $1 in list-sessions) echo a ;;\n'
+    { printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase $1 in list-sessions) echo a ;;\n'
       printf '    display-message) for a; do l=$a; done; printf "%%s\\n" "$l" >> %s ;;\n' \
           "$(tq "$o/said")"
       printf 'esac\nexit 0\n'; } > "$o/bin/tmux"
@@ -29258,7 +29263,7 @@ HR=$(mktmpd)
 mkdir -p "$HR/home/foo/.git" "$HR/home/plain" "$HR/home/a/b/.git" "$HR/home/#(id)/.git" \
     "$HR/home/my.repo/.git" "$HR/pane" "$HR/.git" "$HR/cwd"
 printf 'x' > "$HR/wt" ; mkdir -p "$HR/home/wt"; cp "$HR/wt" "$HR/home/wt/.git"
-printf '#!/bin/sh\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\0370\\037\\037sh\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
+printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\0370\\037\\037sh\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
 { printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   printf 'printf "new-session -\\n" > "$COCKPIT_ACTION"\n'
   printf 'printf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n'; } > "$HR/ct"
@@ -29301,7 +29306,7 @@ echo "== a stale cockpit-tui: tm and tmux-branch name the fix, not 'exited 2' (#
 # A binary built before a screen existed prints "unknown screen <name>" and exits 2.
 # The stub prints that line; the wrappers must say the binary is old and what to run.
 SD=$(mktmpd)
-printf '#!/bin/sh\ncase "$1" in list-sessions) echo alpha ;; display-message) printf "%%s\\n" "$*" >> "$SD_LOG" ;; esac\nexit 0\n' > "$SD/tmux"
+printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase "$1" in list-sessions) echo alpha ;; display-message) printf "%%s\\n" "$*" >> "$SD_LOG" ;; esac\nexit 0\n' > "$SD/tmux"
 chmod +x "$SD/tmux"
 git -C "$SD" init -q . >/dev/null 2>&1
 sd_has() { case $3 in *"$2"*) ok "$1" ;; *) bad "$1" "contains [$2]" "$3" ;; esac; }
