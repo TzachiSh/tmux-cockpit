@@ -163,7 +163,7 @@ tui_refusal() {
 # stale_fix: the fix for a board that answered as one older than the plugin, or that tui_check
 # refused, in REPLY: TUI_BUILD_MSG for one that meets TUI_MIN, and tui_refusal's line for any
 # other, so a board that has gone missing is not told it is older (#2099). tm, tmux-branch,
-# tmux-open-path, hook_run and agent-state's account arms print it.
+# tmux-open-path, hook_run, and agent-state's account arms, its dir and its SessionEnd print it.
 stale_fix() {
     local c
     tui_check >/dev/null
@@ -173,13 +173,16 @@ stale_fix() {
 # A cockpit-tui older than the plugin exits 2 and says "unknown screen <name>"
 # on stderr (tui/src/main.rs), or "pick: unknown argument <flag>" when the screen
 # is old but the flag is new (tui/src/pick.rs), or "accounts: usage: ..." when accounts is old but
-# the verb a caller gives it is new (tui/src/fleet.rs, #2087). Exit 2 alone is not enough: pick
-# also exits 2 when stdout is gone. Wrappers capture stderr to a file, replay it, then ask here;
-# hook_run and agent-state's account arms hand what they read in on /dev/stdin, by a here-string.
+# the verb a caller gives it is new (tui/src/fleet.rs, #2087), or "cockpit-tui: workdir [--source]
+# needs one pane id like %3", the whole line, when workdir has no --set (#2118). Exit 2 alone is
+# not enough: pick also exits 2 when stdout is gone. Wrappers capture stderr to a file, replay it,
+# then ask here; hook_run and agent-state's account arms, dir and SessionEnd hand what they read in
+# on /dev/stdin, by a here-string.
 # tui_stale RC ERRFILE: 0 when RC is 2 and ERRFILE has one of the lines above. The accounts usage
 # counts only because its callers, agent-state's account arms and tm's accounts picker, give words
-# a current board takes. A board below TUI_MIN runs no verb to answer: tui_check refuses it first
-# (#1899).
+# a current board takes. So does workdir's: its callers, agent-state's dir and SessionEnd, give
+# workdir --set, and a current board's usage line reads otherwise. A board below TUI_MIN runs no
+# verb to answer: tui_check refuses it first (#1899).
 tui_stale() {
     local l
     [ "${1:-}" = 2 ] && [ -r "${2:-}" ] || return 1
@@ -187,6 +190,7 @@ tui_stale() {
         case $l in
             "cockpit-tui: unknown screen "*|"cockpit-tui: pick: unknown argument "*) return 0 ;;
             "cockpit-tui: accounts: usage: "*) return 0 ;;
+            "cockpit-tui: workdir [--source] needs one pane id like %3") return 0 ;;
         esac
     done < "$2"
     return 1

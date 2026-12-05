@@ -77,7 +77,8 @@ the table are that script's, unless a row names another file.
 things only when its stdin holds that hook's payload (the read that sets
 `ended`): it puts `@cockpit_dir` back to the value the session found (the
 `ended` block, which reads `@cockpit_dir_before`), and it drops `@cockpit_fg`
-(`fgset`'s SessionEnd form).
+(`fgset`'s SessionEnd form). A recorded folder that is gone is not put back: the dir stays
+unset, and the client gets one held message instead (#2118).
 The core gives it `/dev/null`, so after a `session.end` both stay until the
 pane's next session writes them. The core sends no made-up payload.
 

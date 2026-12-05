@@ -187,7 +187,8 @@ An agent with no session name yet shows its **folder's name**: `@cockpit_folder`
 which the session hook publishes from the folder `cockpit-tui workdir` names, else
 the last part of the pane's current path. A linked worktree shows its own folder's
 name, not its main checkout's. The hook publishes it when the agent moves or a
-session starts, so a folder set by hand reaches the tab at the agent's next move.
+session starts, and `agent-state dir` when a folder is set by hand ([review.md](review.md),
+#2118).
 The border, the board and the agents popup show the same name: the board reads the
 tab's own format, `@cockpit_agent_name`, which holds the order once. The tab counts a
 pane as an agent's by `@cockpit_is_agent`, its command against the agent list, and

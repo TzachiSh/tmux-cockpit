@@ -19,6 +19,9 @@
 #                                          pane's own done or error hook has run-shell run (#1604)
 #          agent-state account-auto-all <account>   cockpit-tui's accounts auto-all, which
 #                                          acct-note has run-shell run when the account closes
+#          agent-state dir <path> [pane-id]   <path> as the pane's folder set by hand, and its
+#                                          name published with it: cockpit-tui's workdir --set
+#                                          (#2118)
 # The pane defaults to $TMUX_PANE; tmux hooks have no TMUX_PANE, so they pass it.
 # Every @panestate write must go through here, or the window/fleet counters go stale.
 set -u
@@ -103,6 +106,32 @@ account-auto|account-auto-all)
         hook_fault "agent-state $1: cockpit-tui accounts ${words[*]} exited $rc: $REPLY"
     fi
     exit 0
+    ;;
+# dir <path> [pane]: <path> as the pane's folder set by hand (#2118), for an agent that drives a
+# tree its cwd is not (docs/review.md). cockpit-tui's workdir --set sets @cockpit_dir and, in the
+# same tmux call, @cockpit_folder, the name of the folder the board then picks, so the tab, the
+# border and the board name it at once. The board is checked first, as #1899 asks of a script that
+# runs a verb: one tui_check refuses runs none, and stale_fix's line goes to stderr with exit 1.
+# So does an answer tui_stale reads as a board older than the plugin, one with no --set (#2118).
+# Else the verb's stderr and exit are handed on: 2 and one line for a <path> that is not an
+# absolute path to a folder that is there, or holds a control character. It prints no stdout.
+dir)
+    # shellcheck source=lib/tui.sh
+    . "${d%/*}/lib/tui.sh" || exit 1
+    if ! tui_check >/dev/null; then
+        stale_fix
+        printf 'agent-state dir: %s\n' "$REPLY" >&2
+        exit 1
+    fi
+    err=$("$COCKPIT_TUI_BIN" workdir --set "${2:-}" "${3:-${TMUX_PANE:-}}" 2>&1 >/dev/null)
+    rc=$?
+    if tui_stale "$rc" /dev/stdin <<< "$err"; then
+        stale_fix
+        printf 'agent-state dir: %s\n' "$REPLY" >&2
+        exit 1
+    fi
+    [ -z "$err" ] || printf '%s\n' "$err" >&2
+    exit "$rc"
     ;;
 esac
 
@@ -703,29 +732,32 @@ fi
 # The session's end puts @cockpit_dir back to the value `session` recorded at its start (#323):
 # what the hooks and the agent set goes, a dir set by hand before the agent started stays.
 # @cockpit_cwd, the folder's name the hook published from it (#2116) and the record go with it,
-# in this same call. Only at SessionEnd, read from the payload: `off` also runs at
-# SessionStart. Not when the reason is clear or resume: a new
+# in this same call. A recorded dir comes back after it, through cockpit-tui's workdir --set
+# (below, #2118), with its own name. Only at SessionEnd, read from the payload: `off` also runs
+# at SessionStart. Not when the reason is clear or resume: a new
 # session follows in this pane at once, and nothing makes this hook finish before that
 # session's first hook writes, so a restore could land after it. The reasons are clear, resume,
 # logout, prompt_input_exit and other (https://code.claude.com/docs/en/hooks, SessionEnd).
 # The record stays, and that session's end puts it back. The record is read as a value, not
 # a format, so no #707 cut can write a cut value. With no record (a session begun before
 # #323), the hooks' rule: they write the dir and @cockpit_cwd together, so a dir that differs
-# from the cwd stays; that test reads 1 only when whole.
+# from the cwd stays, and the name published with it; that test reads 1 only when whole.
+back=""
 if [ -n "$ended" ]; then
     case "$payload" in
     *'"reason":"clear"'*|*'"reason": "clear"'*|*'"reason":"resume"'*|*'"reason": "resume"'*) ;;
     *)
         before=$(tmux show-option -pqv -t "$pane" @cockpit_dir_before 2>/dev/null)
         case "$before" in
-            =)  unmark+=(set-option -pqu -t "$pane" @cockpit_dir ';') ;;
-            =*) arg=$(cockpit_key_arg "${before#=}")
-                unmark+=(set-option -pq -t "$pane" @cockpit_dir "$arg" ';') ;;
-            *)  unmark+=(if-shell -F -t "$pane" '#{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0}'
-                    "set-option -pu -t $pane @cockpit_dir" ';') ;;
+            =*) back=${before#=}
+                unmark+=(set-option -pqu -t "$pane" @cockpit_dir ';'
+                    set-option -pqu -t "$pane" @cockpit_folder ';') ;;
+            *)  undo="set-option -pu -t $pane @cockpit_dir"
+                undo="$undo ; set-option -pu -t $pane @cockpit_folder"
+                unmark+=(if-shell -F -t "$pane" '#{?#{==:#{@cockpit_dir},#{@cockpit_cwd}},1,0}'
+                    "$undo" ';') ;;
         esac
         unmark+=(set-option -pqu -t "$pane" @cockpit_cwd ';'
-            set-option -pqu -t "$pane" @cockpit_folder ';'
             set-option -pqu -t "$pane" @cockpit_dir_before ';')
         ;;
     esac
@@ -762,3 +794,29 @@ fi
 tmux ${unmark[@]+"${unmark[@]}"} ${subs_cmd[@]+"${subs_cmd[@]}" ';'} \
     if-shell -F -t "$pane" "$skip" "" "if -F -t $pane '$skip' '' \"$q\"" ${auto[@]+"${auto[@]}"} \
     >/dev/null 2>&1 || true
+# The recorded dir comes back through cockpit-tui's workdir --set (#2118), after the call above
+# dropped the dir the session set and its name: it sets @cockpit_dir and, in one tmux call,
+# @cockpit_folder, the name of the folder the board then picks. The board is checked first, as
+# #1899 asks of a script that runs a verb. One tui_check refuses runs none, and that, or any exit
+# but 0, is said through hook_fault: stale_fix's line for an answer tui_stale reads as a board
+# older than the plugin, one with no --set, and the verb's own line for the rest, as its 2 for a
+# recorded dir that is gone, not absolute or holds a control character. The dir then stays unset.
+if [ -n "$back" ]; then
+    notback=", so the folder set before the session is not back"
+    if ! tui_check >/dev/null; then
+        stale_fix
+        hook_fault "agent-state $verb: $REPLY$notback"
+    else
+        err=$("$COCKPIT_TUI_BIN" workdir --set "$back" "$pane" 2>&1 >/dev/null)
+        rc=$?
+        if [ "$rc" != 0 ]; then
+            if tui_stale "$rc" /dev/stdin <<< "$err"; then
+                stale_fix
+                hook_fault "agent-state $verb: $REPLY$notback"
+            else
+                err_line "$err"
+                hook_fault "agent-state $verb: cockpit-tui workdir --set exited $rc: $REPLY"
+            fi
+        fi
+    fi
+fi

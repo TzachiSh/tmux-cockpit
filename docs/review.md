@@ -29,16 +29,20 @@ clean master. One line from the agent fixes that, and every reader (the board,
 `--delta` for the Stop hook's ◆, `prefix + i`) follows it:
 
 ```sh
-tmux set-option -p -t "$TMUX_PANE" @cockpit_dir ~/.cache/cockpit-wt/my-branch
+"$TMUX_COCKPIT_DIR"/scripts/agent-state dir ~/.cache/cockpit-wt/my-branch
 ```
 
+It sets the pane's `@cockpit_dir` and, in the same tmux call, `@cockpit_folder`, the name of
+the folder the board then picks, which the tab, the border and the board show
+(`cockpit-tui workdir --set`, #2118). A raw `tmux set-option` of `@cockpit_dir` publishes no
+name, so the tab stays on the old folder until the agent's next move. A folder that is not an
+absolute path to a folder that is there, or that holds a control character, is refused: exit 2,
+one line, and nothing set. A board older than the plugin gets `run make tui` and exit 1.
 Run it as a command of its own, after any `cd`: the `CwdChanged` hook that follows a `cd` sets
 `@cockpit_dir` to the new cwd.
 The value lasts until the session ends: `SessionEnd` puts back the `@cockpit_dir` the
-session started with ([states-and-hooks.md](states-and-hooks.md#working-tree), #323).
-
-`-p` is not optional: a window or global `@cockpit_dir` is inherited by every
-pane, and then every row diffs that one tree.
+session started with ([states-and-hooks.md](states-and-hooks.md#working-tree), #323), unless
+that folder is gone. Then the dir stays unset and the client gets one held message (#2118).
 
 `EnterWorktree` and `claude --worktree` need none of this; they move the
 process itself, and the cwd is the tree.

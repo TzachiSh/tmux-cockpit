@@ -84,6 +84,14 @@ pub(crate) fn holds(d: &str) -> bool {
     p.is_absolute() && p.is_dir()
 }
 
+/// The one rule for a folder a writer may make a pane's @cockpit_dir (#2118): one that [`holds`],
+/// with no control byte. The board's read and the tab turn a \n, \t or \x1f into a space, so such
+/// a folder would read back as another one. The session hook takes a payload's folder by it, and
+/// `workdir --set` the folder it is handed.
+pub(crate) fn settable(d: &str) -> bool {
+    !d.bytes().any(|b| b < 32 || b == 127) && holds(d)
+}
+
 /// The first candidate that holds: `declared`, the newest `active` entry younger than
 /// [`ACTIVE_MAX_AGE`], `hook_cwd`, `transcript_cwd`; else `pane_cwd`, whatever it is.
 /// Forks nothing: every candidate comes off a read the caller already made.
