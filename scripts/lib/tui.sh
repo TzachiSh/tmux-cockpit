@@ -104,8 +104,8 @@ hook_run() {
     err=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
     rc=$?
     [ "$rc" != 4 ] || return 4
-    err=${err%%$'\n'*}
-    err=${err//[[:cntrl:]]/ }
+    err_line "$err"
+    err=$REPLY
     if [ "$rc" = 1 ] && tui_check >/dev/null; then
         msg="exited 1: $err"
     elif [ "$rc" = 3 ] && tui_check >/dev/null; then
