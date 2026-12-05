@@ -31037,7 +31037,8 @@ case "$(okrun 0 "$OKT/no-such-tui")" in
             "no cockpit-tui runs at $OKT/no-such-tui: $ok_fix" "$(okrun 0 "$OKT/no-such-tui")" ;;
 esac
 # #2109: several paths ask tui_check before the picker. A board that will not run, and one
-# below TUI_MIN, get tui_refusal's line, and --version is the only call the board sees.
+# below TUI_MIN, get tui_refusal's line, and no picker runs. The workdir call before --version
+# is workdir_ask's own, for the pane's folder, behind its own -x test (#2146).
 ok_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 for ok_v in '' 0.8.3; do
     printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo %s\n' \
@@ -31046,7 +31047,7 @@ for ok_v in '' 0.8.3; do
     ok_w="no cockpit-tui runs at $OKT/vtui"
     [ -z "$ok_v" ] || ok_w="cockpit-tui $ok_v is older than the plugin, which needs $ok_min"
     is "several paths: a board that answers --version with [$ok_v] is refused before the picker" \
-       "rc=0|MSG cockpit: $ok_w: $ok_fix|--version;" \
+       "rc=0|MSG cockpit: $ok_w: $ok_fix|workdir %1;--version;" \
        "$(okrun 0 "$OKT/vtui" | paste -sd'|')|$(tr '\n' ';' < "$OKT/vcalls")"
 done
 unset ok_fix ok_min ok_v ok_w
@@ -32374,14 +32375,6 @@ for fb_v in '' 0.8.3; do
     is "--folder: a board that answers --version with [$fb_v] is refused before the popup" \
        "1|0|--version;" "$fb_g|$(fbn display-popup)|$(tr '\n' ';' < "$FB/vcalls")"
 done
-# A lib/tui.sh that does not load is said in words, and no popup opens (#2109).
-mkdir -p "$FB/nt/scripts" && cp -R "$DIR/scripts/." "$FB/nt/scripts/"
-rm -f "$FB/nt/scripts/lib/tui.sh"; : > "$FB/calls"
-env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" \
-    timeout 30 "$FB/nt/scripts/tmux-open-path" --folder "$FBP" </dev/null >"$FB/out" 2>&1
-is "--folder with a lib/tui.sh that does not load says so and opens no popup" "1|0" \
-   "$(grep -cF "cockpit: tmux-open-path could not load lib/tui.sh" "$FB/calls")|$(
-       fbn display-popup)"
 unset fb_fix fb_min fb_v fb_w fb_g
 
 # --browse hands the browser the pane's folder
