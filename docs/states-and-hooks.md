@@ -968,7 +968,7 @@ took a render's median from 18.94 ms to 21.90 ms, 20 renders each with one paylo
 release board (#2091). What the render adds is that start, for `hook launch`, which #2112's S0 slot
 timed at 2.08 ms at the median as a hook runs it, and the load of `lib/tui.sh` with `vnum.sh` and
 `fmt.sh`. An unset or relative `COCKPIT_TUI_BIN`, as a pane has it, adds one subshell more, the
-`cd -P` in `lib/tui.sh` that finds the board. probe-2121a measured it at master fd4499cb, with the
+`cd -P` in `lib/tui.sh` that finds the board. #2121's probe measured it at fd4499cb, with the
 variable unset against absolute: 0.434 ms of the 22.411 ms render median, and 0.669 ms per load of
 `lib/tui.sh`. That is about 2% of a render, so the lib keeps it (#2121). A pane whose cockpit-tui is
 missing, stale or on another hook ABI gets an empty status line, with no context gauge, allowance or
