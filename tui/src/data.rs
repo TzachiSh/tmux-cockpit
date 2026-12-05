@@ -2021,17 +2021,27 @@ pub fn is_agent(pane: &str) -> bool {
     one_row(pane).is_some()
 }
 
+/// The value in `said`, tmux's answer to a `display-message -p -t <pane>` format that starts
+/// `#{pane_id}`, when `pane` answered for itself: what follows its first `\037`, empty when there
+/// is none. `None` when another pane or none answered: tmux takes `-t` quietly there, so a pane
+/// that is not there answers an empty line and exit 0, not an error. The reads that test the
+/// answer's own id call it (#1769), and `cockpit-panel` asks through `cockpit-tui label`. The
+/// info screen and `lib/workdir.sh` test only that the id is not empty (#2126).
+pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
+    let said = said.strip_suffix('\n').unwrap_or(said);
+    let (id, rest) = said.split_once(SEP).unwrap_or((said, ""));
+    (id == pane).then(|| rest.to_string())
+}
+
 /// One pane's FIELDS row, read with one `display-message`, through the fetch's
 /// `row_pane`: its Pane and the fields, or `None` when it is not there or not an
 /// agent's.
 fn one_row(pane: &str) -> Option<(Pane, Vec<String>)> {
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
+    // A missing pane exits 0 with every field empty: [`pane_answer`] is the test, before the
+    // agent test can fork `ps` for a pid that is not there.
+    pane_answer(pane, &out)?;
     let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
-    // A missing pane exits 0 with every field empty: the resolved id is the test,
-    // before the agent test can fork `ps` for a pid that is not there.
-    if f[0] != pane {
-        return None;
-    }
     // of the callers only `accounts switch` reads `ended`, through `Pane::subs_running` (#1984),
     // and a pane it moves runs claude, so it has not ended
     let (p, _) = row_pane(&f, &mut None, false)?;
@@ -2138,7 +2148,7 @@ pub fn label_of(pane: &str) -> Option<Label> {
     let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
     let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
     // a missing pane exits 0 with every field empty, as for one_row
-    if f.len() < FIELDS_N || f[0] != pane {
+    if f.len() < FIELDS_N || pane_answer(pane, &out).is_none() {
         return None;
     }
     let p = Pane {
@@ -2414,6 +2424,16 @@ pub mod branches;
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    /// tmux answers `display-message -t` for a pane that is not there with an empty line and
+    /// exit 0 (its `-t` may fail quietly), so the pane's own id says whether it answered.
+    #[test]
+    fn a_pane_answers_for_itself_or_not_at_all() {
+        assert_eq!(pane_answer("%1", "%1\u{1f}0b5e7c1a\n"), Some("0b5e7c1a".into()));
+        assert_eq!(pane_answer("%1", "%1\u{1f}\n"), Some(String::new()), "there, not marked yet");
+        assert_eq!(pane_answer("%1", "\u{1f}\n"), None, "closed, or never there");
+        assert_eq!(pane_answer("%1", "%10\u{1f}x\n"), None, "another pane answered");
+    }
 
     /// A process table for [`launch_by`]: pid, parent, comm and environment, None where it cannot
     /// be read.

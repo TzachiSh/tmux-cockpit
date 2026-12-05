@@ -165,17 +165,15 @@ fn pane_command(id: &str, folder: &str, pane: &str) -> Result<String, String> {
 /// [`run_as`], with `claude` the program. `Err` when `pane` is gone, when it no longer holds
 /// `id`, when its hooks marked the dir unseen, or as [`account`] and [`run_as`] refuse.
 fn pane_words(id: &str, pane: &str, read: &str, home: Option<&str>, claude: &str) -> Result<String, String> {
-    let read = read.strip_suffix('\n').unwrap_or(read);
-    let mut f = read.splitn(4, SEP);
-    let (at, session, unseen, cfg) = (
-        f.next().unwrap_or_default(),
+    let Some(rest) = data::pane_answer(pane, read) else {
+        return Err(format!("{pane} is gone"));
+    };
+    let mut f = rest.splitn(3, SEP);
+    let (session, unseen, cfg) = (
         f.next().unwrap_or_default(),
         f.next().unwrap_or_default(),
         f.next().unwrap_or_default(),
     );
-    if at != pane {
-        return Err(format!("{pane} is gone"));
-    }
     if session != id {
         return Err(format!("the pane no longer holds session {id}"));
     }
