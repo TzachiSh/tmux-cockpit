@@ -18,11 +18,12 @@ directory, else the session transcript's newest `cwd`, else the pane's cwd.
 `r` reviews that same tree: tmux-review asks `cockpit-tui workdir %N` for it
 (#470), for every pane whose `@cockpit_dir` does not name a directory. When the
 binary exits non-zero or prints anything but an absolute directory, it takes
-`@cockpit_dir`, else the cwd. A binary that is missing, will not run or is below
-`TUI_MIN` is not asked: tmux-review says `tui_refusal`'s line on stderr and exits 5
-in every mode that reads a pane (none, `--delta`, `--request`, `--dir`, and `--loop`
-when it has a pane), and reviews nothing (#2146). `--deliver` exits 5 too, and says the
-line in a message that names where the comments are kept, as its other refusals do. The
+`@cockpit_dir`, else the cwd. A binary that is missing, will not run, does not answer
+`--version` within 2 s or is below `TUI_MIN` is not asked: tmux-review says `tui_refusal`'s
+line on stderr and exits 5 in every mode that reads a pane (none, `--delta`, `--request`,
+`--dir`, and `--loop` when it has a pane), and reviews nothing (#2146). `--deliver` exits 5
+too, and says the line in a message that names where the comments are kept, as its other
+refusals do. The
 call is bounded by `timeout 3`; on a box without GNU `timeout` (stock macOS) it runs unbounded. An
 agent pane with no session id is the one case left apart: `workdir` does not run
 `claude agents` to find its transcript, so it gets its launch dir, where the
@@ -152,7 +153,8 @@ agent's `tmux-review --request` gets `no review opened` and that reason, status
 it (#944). The same holds for a pane whose work dir cannot be found (status 2),
 when tmux-review cannot run at all, and when it cannot load, under bash older
 than 4 or with a library that fails (status 3), with no state folder (status 4, #1588),
-and with a board that is missing, will not run or is below `TUI_MIN` (status 5, #2146):
+and with a board that is missing, will not run, does not answer `--version` within 2 s or is
+below `TUI_MIN` (status 5, #2146, #2152):
 only a tree with no difference,
 or a work dir outside any git tree, clears the ◆ (#959).
 

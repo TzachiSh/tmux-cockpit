@@ -1960,6 +1960,12 @@ is "cockpit-msg refuses a board below TUI_MIN with one line and runs no msg" \
 is "cockpit-msg refuses a missing board with one line and runs no msg" \
     "1||cockpit-msg: no cockpit-tui runs at $CM/none: $cm_fix|" \
     "$(CM_BIN="$CM/none" cm 99.0.0 0 who)"
+# #2152: a board that does not answer --version within TUI_BOUND, under lib/bound.sh: the line
+# says so, and no msg runs.
+printf '#!/bin/sh\nexec sleep 15\n' > "$CM/hang"; chmod +x "$CM/hang"
+is "cockpit-msg refuses a board silent on --version for 2 s with one line, and runs no msg" \
+    "1||cockpit-msg: cockpit-tui at $CM/hang did not answer --version within 2 s: $cm_fix|" \
+    "$(CM_BIN="$CM/hang" cm 99.0.0 0 who)"
 # Under Claude Code's env scrub send and read take the tmux server's state folder by
 # lib/hook.sh's scrub_state, as the hooks do, and who keeps none (#1751). tbin's tmux answers as a
 # server whose global XDG_STATE_HOME is /srv/x, and nbin's as no server. The caller's is /own.
@@ -6389,6 +6395,17 @@ ATTACH" "$(grep -o '^SET set-option -g @cockpit_restore_decided 1$\|^ATTACH' "$T
     is "a cockpit-tui that does not run: plain tm refuses the sessions picker, naming the fix" \
        "cockpit: the sessions picker: no cockpit-tui runs at $TMR/norun: $tm_fix|" \
        "$out|$(cat "$TMR/log")"
+    # #2152: one that does not answer --version within TUI_BOUND is refused with the line that
+    # says so, once the bound ends the wait.
+    printf '#!/bin/sh\nexec sleep 15\n' > "$TMR/hang"; chmod +x "$TMR/hang"
+    : > "$TMR/log"
+    out=$(env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" TM_SERVER=1 \
+        COCKPIT_TUI_BIN="$TMR/hang" TM_LOG="$TMR/log" SHELL=/bin/sh \
+        script -qec "$DIR/scripts/tm" /dev/null </dev/null 2>&1 | tr -d '\r')
+    tm_h="cockpit-tui at $TMR/hang did not answer --version within 2 s"
+    is "a cockpit-tui silent on --version for 2 s: plain tm refuses the sessions picker (#2152)" \
+       "cockpit: the sessions picker: $tm_h: $tm_fix|" "$out|$(cat "$TMR/log")"
+    unset tm_h
     # A copy without lib/tui.sh: tm says it could not load it, as for its other libs, before a
     # line that reads TUI_FIX could run with it unset (#1739).
     mkdir -p "$TMR/cp"; cp -R "$DIR/scripts" "$TMR/cp/"; rm "$TMR/cp/scripts/lib/tui.sh"
@@ -7366,6 +7383,16 @@ is "and layout-save and reconcile skip with those words and no fix (#2102)" "1|1
       grep -cF -- "no cockpit-tui runs at $DC/norun")|$(printf '%s\n' "$dcout" |
       grep -E '\] reconcile +' | grep -cF -- "no cockpit-tui runs at $DC/norun")|$(
       printf '%s\n' "$dcout" | grep -E '\] (layout-save|reconcile) +' | grep -cF -- "$dc_fix")"
+# #2152: one that does not answer --version within TUI_BOUND fails the row with the line that
+# says so, and reconcile skips with it.
+printf '#!/bin/sh\nexec sleep 15\n' > "$DC/hang"; chmod +x "$DC/hang"
+dcout=$(COCKPIT_TUI_BIN="$DC/hang" dc "$DCP")
+dc_h="cockpit-tui at $DC/hang did not answer --version within 2 s"
+is "a cockpit-tui silent on --version for 2 s is a fail row that says so, reconcile skips (#2152)" \
+   "1|1|1" "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" |
+      grep -E '\] cockpit-tui +' | grep -cF -- "$dc_h $dc_fix")|$(printf '%s\n' "$dcout" |
+      grep -E '\] reconcile +' | grep -cF -- "$dc_h")"
+unset dc_h
 # 0.4.0 has none of the basket, files, label, pane, view and workdir screens (#457).
 dshim cockpit-tui "cockpit-tui 0.4.0" "$DC"
 dcout=$(COCKPIT_TUI_BIN="$DC/cockpit-tui" dc "$DCP")
@@ -9196,6 +9223,12 @@ lh_fix='run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_
 is "a cockpit-tui that will not run: the load hint says none runs at its path (#2102)" \
    "tmux-cockpit: no cockpit-tui runs at $LHD/norun: in $(cd -P "$DIR" && pwd), $lh_fix" \
    "$(lh_hint)"
+# #2152: one that does not answer --version within TUI_BOUND: the hint says so.
+printf '#!/bin/sh\nexec sleep 15\n' > "$LHD/hang"; chmod +x "$LHD/hang"
+lh_load "$LHD/empty" "$LHD/hang"
+is "a cockpit-tui silent on --version for 2 s: the load hint says so (#2152)" \
+   "tmux-cockpit: cockpit-tui at $LHD/hang did not answer --version within 2 s: in $(
+       cd -P "$DIR" && pwd), $lh_fix" "$(lh_hint)"
 # A checkout whose scripts/lib/claudedir.sh is empty: the plugin still loads, and says so.
 mkdir -p "$LHD/p/scripts/lib"
 cp "$DIR/cockpit.tmux" "$LHD/p/"
@@ -9580,6 +9613,18 @@ chmod +x "$LTD/old"
 lt_none "a cockpit-tui below TUI_MIN: no save, and the tick still runs" \
     COCKPIT_TUI_BIN="$LTD/old"
 is "...its version asked once, and no save run" "--version" "$(cat "$LTD/oldlog")"
+# #2152: one that does not answer --version within TUI_BOUND: no save either, its version asked
+# once, and the tick ends by the bound, inside a cap the board alone would pass.
+printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || exec sleep 15\n' \
+    "$(tq "$LTD/hanglog")" > "$LTD/hang"
+chmod +x "$LTD/hang"
+lt_n=$(lt_saves); lt_r=$(lt_last); lt_win
+"${lt_env[@]}" COCKPIT_TUI_BIN="$LTD/hang" timeout 8 "$DIR/scripts/agent-poll" --once \
+    </dev/null >/dev/null 2>&1
+lt_rc=$?
+is "a cockpit-tui silent on --version for 2 s: the tick ends, no save, its version asked once" \
+   "0|$lt_n|$lt_r|--version" "$lt_rc|$(lt_saves)|$(lt_last)|$(paste -sd' ' "$LTD/hanglog")"
+unset lt_n lt_r lt_rc
 # The poller that stays: its first tick saves too.
 lt_tm set -gu @cockpit_layout_last; lt_tm set -g @cockpit_bg_poll 1; lt_win
 "${lt_env[@]}" "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1 &
@@ -15264,6 +15309,12 @@ is "with the stub its dir, and with no binary at all no dir: exit 5 and tui_refu
    "$WD/other 5|cockpit: no cockpit-tui runs at $WD/none: $wd_fix" \
    "$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=ok wd --dir "$WDP") $(
        COCKPIT_TUI_BIN="$WD/none" wd5 --dir "$WDP")"
+# #2152: a board that does not answer --version within TUI_BOUND: no dir, exit 5, and the line
+# that says so, once the bound ends the wait.
+printf '#!/bin/sh\nexec sleep 15\n' > "$WD/hang"; chmod +x "$WD/hang"
+is "a board silent on --version for 2 s: no dir, exit 5 and the line that says so (#2152)" \
+   "5|cockpit: cockpit-tui at $WD/hang did not answer --version within 2 s: $wd_fix" \
+   "$(COCKPIT_TUI_BIN="$WD/hang" wd5 --dir "$WDP")"
 is "a pane that is gone prints nothing and asks nothing" "0 " "$(wd_ct ok %99999)"
 # pane_workdir answers 1 for a pane that is gone and for an id that is no pane (#1810), and
 # tmux-review --dir exits with it.
@@ -18909,7 +18960,8 @@ TF=$(mktmpd); mkdir -p "$TF/plugin/scripts/lib" "$TF/build" "$TF/curlshim" "$TF/
 cp "$DIR/scripts/tui-fetch" "$TF/plugin/scripts/"
 cp "$DIR/scripts/lib/vnum.sh" "$DIR/scripts/lib/tui.sh" "$DIR/scripts/lib/cargo-build.sh" \
     "$DIR/scripts/lib/git-env.sh" "$DIR/scripts/lib/tmpdir.sh" "$DIR/scripts/lib/sha256.sh" \
-    "$DIR/scripts/lib/fmt.sh" "$DIR/scripts/lib/download.sh" "$TF/plugin/scripts/lib/"
+    "$DIR/scripts/lib/fmt.sh" "$DIR/scripts/lib/download.sh" "$DIR/scripts/lib/bound.sh" \
+    "$TF/plugin/scripts/lib/"
 TFB="$TF/plugin/bin/cockpit-tui"; TFR=$(file_url "$TF/r el"); TFGONE=$(file_url "$TF/no-such-host")
 # Counting curl, not timing it: "a 404 is retried" is a fork count, never a clock.
 printf '#!/bin/sh\necho x >> "%s"\nexec %s "$@"\n' "$TF/curlcount" "$(command -v curl)" \
@@ -19691,6 +19743,50 @@ is "and a board at the floor itself is already current, in the same rig" \
     "0|tui-fetch: cockpit-tui $SV_MIN already current" "$(sv_fetch none)"
 unset -f sv_ge sv_board sv_fetch
 unset SV SV_MIN SVLOC sv_r sv_h sv_w sv_want
+
+echo "== tui_check gives the board's --version TUI_BOUND seconds, through lib/bound.sh (#2152) =="
+# A board that never answers --version held each caller of tui_check for as long as it hung. The
+# stand-in logs each call and sleeps 15 s, where the bound ends it at 2. tmux is a stub that
+# answers nothing, for tui-fetch's @cockpit_tui_version read.
+TB=$(mktmpd); mkdir -p "$TB/stub"
+printf '#!/bin/sh\necho "$*" >> %s\nexec sleep 15\n' "$(tq "$TB/hang.log")" > "$TB/hang"
+printf '#!/bin/sh\nexit 0\n' > "$TB/stub/tmux"
+chmod +x "$TB/hang" "$TB/stub/tmux"
+tb_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+is "tui_check: a board that does not answer --version within 2 s gives 3 and prints nothing" \
+   "rc=3" "$(COCKPIT_TUI_BIN="$TB/hang" bash -c \
+       '. "$1/scripts/lib/tui.sh" && tui_check; echo "rc=$?"' _ "$DIR" | paste -sd' ')"
+is "tui_refusal 3 names the board's path and the bound, then the fix" \
+   "cockpit-tui at $TB/hang did not answer --version within 2 s: $tb_fix" \
+   "$(COCKPIT_TUI_BIN="$TB/hang" bash -c \
+       '. "$1/scripts/lib/tui.sh" && tui_refusal 3 && printf %s "$REPLY"' _ "$DIR")"
+: > "$TB/hang.log"
+is "tui_state keeps a 3: two asks in one shell give 3 twice, and the board is asked once" \
+   "3 3|--version" "$(COCKPIT_TUI_BIN="$TB/hang" bash -c \
+       '. "$1/scripts/lib/tui.sh"; tui_state; r=$?; tui_state; echo "$r $?"' _ "$DIR")|$(
+       paste -sd' ' "$TB/hang.log")"
+# review-gate's Stop can wait twice, tmux-review --delta's check and then its own (#2146), inside
+# the timeout examples/claude-hooks.json gives that hook: both numbers read from their files.
+if ! command -v jq >/dev/null 2>&1; then skip_ "twice TUI_BOUND fits in review-gate's Stop (no jq)"
+else
+    tb_b=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "${TUI_BOUND-}")
+    tb_t=$(jq -r '.hooks.Stop[].hooks[] | select(.command | endswith("/scripts/review-gate"))
+        | .timeout' "$DIR/examples/claude-hooks.json")
+    # Both as digits first: arithmetic on an empty one would say nothing of the bound (#1875).
+    is "twice TUI_BOUND fits inside review-gate's Stop timeout" "fits" \
+       "$(case $tb_b:$tb_t in
+              *[!0-9:]*|:*|*:) echo "[$tb_b] [$tb_t]" ;;
+              *) if [ $((2 * tb_b)) -lt "$tb_t" ]; then echo fits
+                 else echo "2 x $tb_b s against $tb_t s"; fi ;;
+          esac)"
+fi
+# tui-fetch reads the version through tui_check: a board that gives none within the bound is due
+# for a fetch, and the run ends inside a cap the board alone would pass.
+is "tui-fetch: a board silent on --version for 2 s is not current, and is not waited on" \
+   "0|tui-fetch: skip: COCKPIT_TUI_OFFLINE is set, nothing fetched or built" \
+   "$(tb_o=$(PATH="$TB/stub:$PATH" COCKPIT_TUI_BIN="$TB/hang" COCKPIT_TUI_OFFLINE=1 \
+        timeout 8 "$DIR/scripts/tui-fetch" 2>&1); printf '%s|%s' "$?" "$tb_o")"
+rm -rf "$TB"; unset TB tb_fix tb_b tb_t
 
 echo "== tui-fetch: an inherited GIT_DIR or GIT_COMMON_DIR never names the repo gh asks (#522) =="
 # The background fetch inherits tmux's environment, where a dotfiles setup's GIT_DIR
@@ -21207,8 +21303,19 @@ for pw_s in "$BD/p/scripts/cockpit-board" "$DIR/scripts/cockpit-panel"; do
            "$prc $(cat "$BD/wargv" 2>/dev/null)|$(tr '\n' ';' < "$BD/bcalls")"
     done
 done
+# #2152: one that does not answer --version within TUI_BOUND gets the line that says so.
+printf '#!/bin/sh\nexec sleep 15\n' > "$pw_b"; chmod +x "$pw_b"
+pw_h="cockpit-tui at $pw_b did not answer --version within 2 s"
+for pw_s in "$BD/p/scripts/cockpit-board" "$DIR/scripts/cockpit-panel"; do
+    : > "$BD/wargv"
+    PATH="$BD/rec:$PATH" COCKPIT_LOG="$BD/tui.log" COCKPIT_TUI_BIN="$pw_b" \
+        timeout 30 "$pw_s" -p %3 </dev/null >/dev/null 2>&1
+    prc=$?
+    is "${pw_s##*/}: a board silent on --version for 2 s is refused before any verb (#2152)" \
+       "0 display-message -t %3 -l cockpit: $pw_h: $pw_fix" "$prc $(cat "$BD/wargv" 2>/dev/null)"
+done
 rm -f "$pw_b"
-unset -f pw_unk; unset pw_fix pw_bm prc pw_min pw_b pw_s pw_v pw_w
+unset -f pw_unk; unset pw_fix pw_bm prc pw_min pw_b pw_s pw_v pw_w pw_h
 
 # --- a plugin directory that is shell syntax -----------------------------------
 # shq() quotes $DIR into the bind, so pressing the key runs the wrapper and not
@@ -23708,7 +23815,14 @@ atkn="no cockpit-tui runs at $atd/none: $(. "$DIR/scripts/lib/tui.sh" && printf 
 is "no board at COCKPIT_TUI_BIN: both account arms say none runs there and run no verb (#2099)" \
     "|$atkd account-auto: $atkn$atkf"$'\n'"$atkd account-auto-all: $atkn$atkf|" \
     "$(atk '' '' '' "$atd/none")"
-unset -f atk; unset atkmin atkold atkmk atkd atkf atkv atku atkx atka atko atkn
+# #2152: one that does not answer --version within TUI_BOUND: both arms say so and run no verb.
+printf '#!/bin/sh\nexec sleep 15\n' > "$atd/hang"; chmod +x "$atd/hang"
+atkh="cockpit-tui at $atd/hang did not answer --version within 2 s: $(
+    . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")"
+is "a board silent on --version for 2 s: both account arms say so and run no verb (#2152)" \
+    "|$atkd account-auto: $atkh$atkf"$'\n'"$atkd account-auto-all: $atkh$atkf|" \
+    "$(atk '' '' '' "$atd/hang")"
+unset -f atk; unset atkmin atkold atkmk atkd atkf atkv atku atkx atka atko atkn atkh
 # #1604: an account's closing edge. agent-context keeps the pane's reading through the suite's
 # board, whose acct-note, at a reading that closes the account over one that left it open, has
 # tmux start agent-state's account-auto-all for that account while @cockpit_switch is auto. The
@@ -26876,6 +26990,15 @@ is "a name that cannot be set, with a refused board: one message, with tui_refus
    "1|1|--version;" "$(grep -c . "$LBD/said")|$(
       grep -cF "cockpit: could not name the pane x1 · $lb_w" "$LBD/said")|$(
       tr '\n' ';' < "$LBD/vt.log")"
+# #2152: with a board that does not answer --version within TUI_BOUND, the message says so. The
+# run above took the staged name, as tmux-rename unsets it, so this one stages its own.
+printf '#!/bin/sh\nexec sleep 15\n' > "$LBD/hang"; chmod +x "$LBD/hang"; : > "$LBD/said"
+"$TMUX_REAL" -L "$LB" set-option -g @cockpit_rename_to x1
+COCKPIT_TUI_BIN="$LBD/hang" lb "$DIR/scripts/tmux-rename" pane %99999 >/dev/null 2>&1
+lb_h="cockpit-tui at $LBD/hang did not answer --version within 2 s: $lb_fix"
+is "a name that cannot be set, with a board silent on --version for 2 s: one message, saying so" \
+   "1|1" "$(grep -c . "$LBD/said")|$(grep -cF "cockpit: could not name the pane x1 · $lb_h" \
+      "$LBD/said")"
 : > "$LBD/said"; : > "$LBD/vt.log"; "$TMUX_REAL" -L "$LB" set-option -gu @cockpit_rename_to
 COCKPIT_TUI_BIN="$LBD/vt" lb "$DIR/scripts/tmux-rename" pane %99999 >/dev/null 2>&1
 is "a name that cannot be cleared, with a refused board: one message, with tui_refusal's line" \
@@ -26893,7 +27016,7 @@ is "a delivery with a refused board: exit 5, one message with tui_refusal's line
       grep -cF "cockpit: refusing to deliver: $lb_w; comments kept at $LBD/store" "$LBD/said")|$(
       grep -cF -- "--deliver $LBP " "$LBD/said")|$(cat "$LBD/vt.err")|$(
       tr '\n' ';' < "$LBD/vt.log")"
-unset lb_fix lb_o lb_w lb_rc
+unset lb_fix lb_o lb_w lb_rc lb_h
 unset -f lb lb_ask
 "$TMUX_REAL" -L "$LB" kill-server >/dev/null 2>&1
 fi
@@ -29299,6 +29422,14 @@ br_o=$(env -u TMUX TUI_RC=0 TUI_VER=9.9.9 TUI_SHELL=$$ COCKPIT_TUI_BIN="$BRN/vtu
 is "tmux-branch started with TUI_RC=0 in its environment still refuses a board at 0.8.3" \
    "1|cockpit: $br_w: $br_fix|--version;" \
    "$br_rc|${br_o%%$'\n'*}|$(tr '\n' ';' < "$BRN/vcalls")"
+# #2152: one that does not answer --version within TUI_BOUND is refused before the picker, with
+# the line that says so.
+printf '#!/bin/sh\nexec sleep 15\n' > "$BRN/hang"; chmod +x "$BRN/hang"
+br_o=$(env -u TMUX COCKPIT_TUI_BIN="$BRN/hang" timeout 30 "$DIR/scripts/tmux-branch" "$BRR" \
+    </dev/null 2>&1); br_rc=$?
+is "tmux-branch: a board silent on --version for 2 s is refused before the picker (#2152)" \
+   "1|cockpit: cockpit-tui at $BRN/hang did not answer --version within 2 s: $br_fix" \
+   "$br_rc|${br_o%%$'\n'*}"
 unset br_fix br_min br_v br_w br_o br_rc
 is "and exits 1" "1" "$rc"
 # A relative directory is resolved once: the script cd's, then names the place it is in.
@@ -30002,6 +30133,19 @@ is "a Stop whose tmux-review refuses the board (exit 5) keeps the ◆ and says t
    "$(tmux show-option -pqv -t "$SSQ" @cockpit_review)|$(
       tmux show-option -pqv -t "$SSQ" @cockpit_review_err)"
 tmux set-option -pu -t "$SSQ" @cockpit_review_err
+# #2152: a board that runs the hook and does not answer --version within TUI_BOUND. tmux-review
+# --delta's check waits once and exits 5, and the hook's own waits once more, so the Stop ends
+# inside a cap the board alone would pass, with the ◆ kept and the line that says so.
+printf '#!/bin/sh\n[ "$1" != --version ] || exec sleep 15\n' > "$SSD/hang"; chmod +x "$SSD/hang"
+printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' "$SSU1" |
+    env HOME="$SSH" TMUX_PANE="$SSQ" XDG_STATE_HOME="$SSD/rg" COCKPIT_TUI_BIN="$SSD/hang" \
+    timeout 8 "$DIR/scripts/review-gate" >/dev/null 2>&1
+ss_rc=$?
+is "a Stop on a board silent on --version for 2 s ends, keeps the ◆, and says so (#2152)" \
+   "0|pending|cockpit-tui at $SSD/hang did not answer --version within 2 s: $ss_fix" \
+   "$ss_rc|$(tmux show-option -pqv -t "$SSQ" @cockpit_review)|$(
+      tmux show-option -pqv -t "$SSQ" @cockpit_review_err)"
+tmux set-option -pu -t "$SSQ" @cockpit_review_err
 # The 5 arm's own words stand when the hook's own check passes: this board's first --version
 # answer, tmux-review --delta's, is 0.8.3, and every later one, the hook's, is 9.9.9 (#2146).
 printf '#!/bin/sh\n[ "$1" = --version ] || exit 0\n' > "$SSD/flip"
@@ -30015,7 +30159,7 @@ is "a Stop whose tmux-review exits 5 while the hook's own check passes keeps the
    "$(tmux show-option -pqv -t "$SSQ" @cockpit_review)|$(
       tmux show-option -pqv -t "$SSQ" @cockpit_review_err)|$(grep -c x "$SSD/flip.n")"
 tmux set-option -pu -t "$SSQ" @cockpit_review_err
-unset ss_min ss_fix
+unset ss_min ss_fix ss_rc
 # The poller writes the pane as its own call, with no payload: it asks no launch, even with the
 # pane in TMUX_PANE (#1992).
 : > "$SSD/tui.log"
@@ -32876,6 +33020,14 @@ for fb_v in '' 0.8.3; do
     is "--folder: a board that answers --version with [$fb_v] is refused before the popup" \
        "1|0|--version;" "$fb_g|$(fbn display-popup)|$(tr '\n' ';' < "$FB/vcalls")"
 done
+# #2152: one that does not answer --version within TUI_BOUND gets the line that says so.
+printf '#!/bin/sh\nexec sleep 15\n' > "$FB/hang"; chmod +x "$FB/hang"; : > "$FB/calls"
+env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/hang" TMUX="$FBSOCK,0,0" \
+    timeout 30 "$DIR/scripts/tmux-open-path" --folder "$FBP" </dev/null >"$FB/out" 2>&1
+fb_g=$(grep -cF "cockpit: cockpit-tui at $FB/hang did not answer --version within 2 s: $fb_fix" \
+    "$FB/calls")
+is "--folder: a board silent on --version for 2 s is refused before the popup (#2152)" \
+   "1|0" "$fb_g|$(fbn display-popup)"
 unset fb_fix fb_min fb_v fb_w fb_g
 
 # --browse hands the browser the pane's folder
@@ -33604,6 +33756,16 @@ hr "$HRD/fake/missing" "$HRD/pay" >/dev/null
 is "a board that has gone missing: the error says none runs at its path, not older (#2099)" \
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 127; $hr_gone" \
     "$(cat "$HRD/tmux.log")"
+# #2152: a board whose verb exits 1 and that does not answer --version within TUI_BOUND: the
+# error says so, once the bound ends each check.
+printf '#!/bin/sh\n[ "$1" != --version ] || exec sleep 15\nexit 1\n' > "$HRD/fake/hang"
+chmod +x "$HRD/fake/hang"
+hr_h="cockpit-tui at $HRD/fake/hang did not answer --version within 2 s: $(
+    . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")"
+hr "$HRD/fake/hang" "$HRD/pay" >/dev/null
+is "a board that exits 1 and is silent on --version for 2 s: the error says so (#2152)" \
+    "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1; $hr_h" \
+    "$(cat "$HRD/tmux.log")"
 # #2120: an exit above 128 that kill -l names, from a board at TUI_MIN, is a death by that
 # signal. The error names the exit, the signal and its stderr's first line, control characters
 # made spaces as exit 1's are, and no stale fix. A binary that tui_check refuses, as the abort
@@ -33670,7 +33832,7 @@ is "a board at TUI_MIN that exits 7: exited 7 and its line, no advice (#2124)" \
 hr "$HRD/fake/onebare" "$HRD/pay" >/dev/null
 is "a board at TUI_MIN whose verb exits 1 with no stderr: exited 1, no dangling colon (#2124)" \
     "$hr_dm exited 1" "$(cat "$HRD/tmux.log")"
-unset hr_min hr_why hr_gone hr_sig hr_dm hr_f hr_r
+unset hr_min hr_why hr_gone hr_sig hr_dm hr_f hr_r hr_h
 # Any other exit keeps the stale fix: a board below TUI_MIN, as the 0.5.0 one is, tui-fetch
 # replaces (#1949).
 hr "$HRD/fake/old" "$HRD/pay" >/dev/null

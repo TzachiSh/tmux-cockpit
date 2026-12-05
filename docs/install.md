@@ -114,7 +114,8 @@ warns with the store's line, which says what to do, and nothing in it is read. A
 cannot look up and a FIFO or a folder at a log's or `.live`'s path, which it does not open, in
 the words the board's footer uses (#2038). Any other
 exit, or a line the doctor cannot read, fails with that line. With a `cockpit-tui` that is
-missing, will not run or is older than `TUI_MIN`, as 0.8.3, the board without the verb, is,
+missing, will not run, does not answer `--version` within 2 s or is older than `TUI_MIN`, as
+0.8.3, the board without the verb, is,
 the row is `skip` and runs no verb, as `layout-save` does.
 
 The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
@@ -129,7 +130,8 @@ read, such as one 0.8.0 wrote in schema 1. Each automatic save on it skips, and 
 decides it. A record `layout last` cannot read, or a tmux it cannot ask, warns with the
 binary's words: `tm --save` writes a new record or says why.
 It is `skip` with no save on the server yet, with no server, and with a `cockpit-tui` that is
-missing, will not run or is older than `TUI_MIN`, which the `cockpit-tui` row fails with its fix:
+missing, will not run, does not answer `--version` within 2 s or is older than `TUI_MIN`, which
+the `cockpit-tui` row fails with its fix:
 the row then runs no verb, and says why with no fix (#1899, #2102). The timed saves run in the
 default agent-poll: with
 `@cockpit_bg_poll off`, or `@cockpit_layout_interval off`, only the event and exit saves run,
@@ -150,7 +152,8 @@ login or builds it from source, and stops with a message when it can do
 neither. It draws the board (`prefix + w`) and the panel (`prefix + f`). See
 [tui.md](tui.md).
 
-When `cockpit-tui` is missing, will not run or is older than the plugin needs, the plugin says so
+When `cockpit-tui` is missing, will not run, does not answer `--version` within 2 s or is older
+than the plugin needs, the plugin says so
 on the status line, and that hint waits for you: tmux loads its config before
 the first client attaches, so the first client to attach is shown it, and it
 stays until you press a key. A reload shows it in place of "config reloaded".
@@ -312,7 +315,8 @@ The hooks and the state each one writes: [states-and-hooks.md](states-and-hooks.
   `revdiff`. Other versions may use a different package path; see revdiff's
   README.
 - Claude Code (or any agent that can run a command on lifecycle events).
-- GNU `timeout` bounds the hook's payload reads, the agent-view poller's `claude agents`
-  and the board's `workdir` call. On macOS, `brew install coreutils` bounds them (as
-  `gtimeout`); stock macOS without coreutils runs them unbounded.
+- GNU `timeout` bounds the hook's payload reads, the agent-view poller's `claude agents`,
+  the board's `workdir` call and the `--version` that `tui_check` asks it (#2152). On macOS,
+  `brew install coreutils` bounds them (as `gtimeout`); stock macOS without coreutils runs them
+  unbounded.
 - A Nerd Font is *not* required. The markers are plain Unicode geometry.

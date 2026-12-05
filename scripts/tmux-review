@@ -84,7 +84,8 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
   tmux-review --request <pane>          the agent asks: one popup on <pane>; the batch on stdout, exit 10
   tmux-review --dir <pane>              the tree <pane> works in, as the board shows it
 A mode that reads a pane (none, --delta, --request, --dir, and --loop with -p) exits 5 with the
-reason on stderr when cockpit-tui is missing, will not run or is older than the plugin needs.
+reason on stderr when cockpit-tui is missing, will not run, does not answer --version or is
+older than the plugin needs.
 --deliver exits 5 too, with the reason in a message that says where the comments are kept.
 In revdiff: its own keys (? lists them); q saves the comments, Q discards.
 After it: d deliver   a approve (no comments)   r review again   b base   x discard   l leave
