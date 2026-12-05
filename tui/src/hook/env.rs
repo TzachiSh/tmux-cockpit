@@ -24,6 +24,19 @@ pub fn read() -> Env {
     }
 }
 
+#[cfg(test)]
+impl Env {
+    /// The environment of a verb whose state folder is `state_home`, and nothing else, for a test.
+    pub fn state_home(state_home: &str) -> Env {
+        Env {
+            state_home: Some(state_home.into()),
+            home: None,
+            pane: None,
+            config: None,
+        }
+    }
+}
+
 impl Env {
     /// The hook's root, [`crate::store::state_root`], which the board reads `subs/` under too
     /// ([`crate::data::subagents::state_dir`]). None with no state folder: neither variable is

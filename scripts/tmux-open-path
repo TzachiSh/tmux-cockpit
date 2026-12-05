@@ -69,9 +69,7 @@ note() { [ "$DRY" -eq 1 ] || dmsg "$*"; }
 # for a board that is missing, will not run or is below TUI_MIN (#2109). It loads nothing:
 # lib/workdir.sh, loaded for the pane's folder before either caller runs, brings in lib/tui.sh.
 tui_ready() {
-    local v rc
-    v=$(tui_check); rc=$?
-    [ "$rc" = 0 ] || { tui_refusal "$rc" "$v"; note "cockpit: $REPLY"; return 1; }
+    tui_state || { tui_refusal "$TUI_RC" "$TUI_VER"; note "cockpit: $REPLY"; return 1; }
 }
 
 # err: the file a cockpit-tui run writes its stderr to, so a binary older than this script

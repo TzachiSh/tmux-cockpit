@@ -65,21 +65,18 @@ US=$'\037'
 
 # lib/ sits beside the real script, not the install symlink. Loaded when tm first needs the
 # board. `tm -l` never needs it, and a new session's folder loads it through lib/workdir.sh.
-# The board is checked here, before any verb (#1899): lib/tui.sh's tui_check, its code in TUI_RC. 0
+# The board is checked here, before any verb (#1899): lib/tui.sh's tui_state, its code in TUI_RC. 0
 # runs and meets TUI_MIN, 1 missing or will not run, 2 older than TUI_MIN. A lib/tui.sh that
 # does not load stops tm, as its other libs do, since need_tui's refusal reads TUI_FIX (#1739).
-TUI_RC=''
 load_tui() {
-  [ -z "$TUI_RC" ] || return "$TUI_RC"
+  ! declare -F tui_state >/dev/null || { tui_state; return; }
   local d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
   [ -L "$d" ] && d=$(n=0
       while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
           case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
   # shellcheck source=lib/tui.sh
   . "$(cd -P "$(dirname "$d")" && pwd)/lib/tui.sh" || die "cockpit: tm could not load lib/tui.sh"
-  tui_check >/dev/null
-  TUI_RC=$?
-  return "$TUI_RC"
+  tui_state
 }
 
 usage() {
@@ -113,7 +110,13 @@ clean() {
   printf '%s' "$n"
 }
 
-list() { tmux list-sessions -F '#{session_name}' 2>/dev/null; }
+# tmux for a read whose answer can hold a session name (#1701). A client in a locale that is not
+# UTF-8 gets each non-ASCII character of an answer as _, and -u makes it write UTF-8 whatever the
+# locale says (tmux(1)). Never for attach-session: that client draws the terminal, which in such a
+# locale may take no UTF-8. switch-client prints no answer for -u to change.
+name_tmux() { tmux -u "$@"; }
+
+list() { name_tmux list-sessions -F '#{session_name}' 2>/dev/null; }
 
 # The one refusal of a stale board: before a verb the person asked for runs on one older than
 # TUI_MIN (#1899), and after a verb exits as tui_stale reads it. stale_fix words it (#1987).
@@ -341,7 +344,7 @@ sid_of() {  # sid_of NAME -- that session's id, empty when there is none
   local id n
   while IFS=' ' read -r id n; do
     [ "$n" = "$1" ] && { printf '%s' "$id"; return; }
-  done < <(tmux list-sessions -F '#{session_id} #{session_name}' 2>/dev/null)
+  done < <(name_tmux list-sessions -F '#{session_id} #{session_name}' 2>/dev/null)
 }
 
 enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is there
@@ -531,7 +534,7 @@ refuse() {
 confirm() {  # confirm ID EXPECTED -- prints the live name; fails with a note
   local live
   [[ $1 =~ ^\$[0-9]+$ ]] || { refuse "the picker named '$1', which is not a session id; nothing changed"; return 1; }
-  live=$(tmux display-message -p -t "$1" '#{session_name}' 2>/dev/null)
+  live=$(name_tmux display-message -p -t "$1" '#{session_name}' 2>/dev/null)
   [ -n "$live" ] || { refuse "session $1 is gone; nothing changed"; return 1; }
   [ "$live" = "$2" ] || { refuse "session $1 is now called '$live', not '$2'; nothing changed"; return 1; }
   printf '%s' "$live"
