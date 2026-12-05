@@ -123,12 +123,14 @@ if [ -n "$saved" ] && [ -d "$HDIR" ]; then
         case "$n" in ''|*[!0-9]*) continue ;; esac
         [ "%$n" = "$PANE" ] && continue
         # The binary tells whether the pane is there: label_run exits 0 for a pane that
-        # answered for itself (data::pane_answer, #1769), so its hide stays. 124, no answer
-        # within the bound, says nothing about the pane: the hide stays and the log says so
-        # (#2136). Anything else drops it.
+        # answered for itself (data::pane_answer, #1769), so its hide stays. 3, the agent list
+        # unread (#2116), and 124, no answer within the bound, say nothing about the pane: the
+        # hide stays and the log says so (#2136). Anything else drops it.
         label_run "%$n" >/dev/null
         case $? in
             0) continue ;;
+            3) log "label %$n could not read the agent list; its hidden panel stays"
+               continue ;;
             124) log "label %$n gave no answer within its bound; its hidden panel stays"
                  continue ;;
         esac

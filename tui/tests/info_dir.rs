@@ -504,9 +504,10 @@ fn an_info_row_one_field_short_is_no_such_pane() {
     assert_eq!(gather("%1"), Err("no such pane %1".to_string()));
 }
 
-/// #1407: the info title names the pane by its label, `session:window · title`, never its
-/// id, which the first row keeps. A shell the board does not count is named too, by its
-/// own title (FIELDS' field 17), the pid one no process holds.
+/// #1407: the info title names the pane by its label, `session:window · name`, never its id,
+/// which the first row keeps. A shell the board does not count, the pid one no process holds, is
+/// named by its window as its tab names it (#2116), never by FIELDS' field 17, the name an
+/// agent's label shows.
 #[test]
 fn the_info_title_names_the_pane_by_its_label() {
     use cockpit_tui::{info, theme::Theme};
@@ -520,14 +521,14 @@ fn the_info_title_names_the_pane_by_its_label() {
     std::fs::write(t.0.join("display"), fake::info_row(&shell)).unwrap();
     let mut row = vec!["%1", "w:0", "win", "bash", "-", "-", "-", "-", c, "4194305", "-", "-", "@1"];
     row.resize(17, "");
-    row.push("fix the tests");
+    row.push("zz-folder");
     std::fs::write(t.0.join("rows"), fake::board_row(&row) + "\n").unwrap();
     let s = info::Screen::of(gather("%1"));
     let mut term = Terminal::new(TestBackend::new(60, 12)).unwrap();
     term.draw(|f| info::render(f, f.area(), &Theme::fixed(), &s)).unwrap();
     let top = term.backend().to_string().lines().next().unwrap_or_default().to_string();
-    assert!(top.contains(" info · w:0 · fix the tests "), "{top}");
-    assert!(!top.contains("%1"), "{top}");
+    assert!(top.contains(" info · w:0 · win "), "{top}");
+    assert!(!top.contains("%1") && !top.contains("zz-folder"), "{top}");
 }
 
 /// #1588: the review dir is under the state folder by `store::xdg_dir`, where tmux-review

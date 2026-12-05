@@ -135,7 +135,8 @@ pub fn had(out: &str) -> Option<Had> {
 }
 
 /// The tmux calls, in order, for `seen` on `pane` after the read `had`. `full` is false for
-/// `session-id`: the id alone, with no folder and no record.
+/// `session-id`: the id alone, with no folder and no record. `folder` names a folder the hook
+/// saw ([`crate::data::folder_name`] at the edge).
 ///
 /// - @cockpit_dir_before (#323), the folder as this session found it, which SessionEnd's `off`
 ///   puts back: written once, by the first hook with none. "=" and the value, so an empty
@@ -149,12 +150,15 @@ pub fn had(out: &str) -> Option<Had> {
 ///   launch, so a pane whose id was saved with no folder gets one. A launch with no folder
 ///   writes neither. Any other hook with the same id writes neither: every set-option redraws.
 /// - @cockpit_dir and @cockpit_cwd when the agent moved or a new session began, not on every
-///   prompt: an agent driving a hand-made worktree with `git -C` sets it itself (#323).
+///   prompt: an agent driving a hand-made worktree with `git -C` sets it itself (#323). With
+///   @cockpit_cwd, in its call, @cockpit_folder (#2116): `folder`'s name for the new folder, which
+///   the tab, the border and the board show for an agent with no session name. One call, so a
+///   move makes no more calls than before.
 /// - @cockpit_transcript.
 ///
 /// A trailing `;` in a folder goes as `\\;`: tmux reads one as the end of its command
 /// ([`crate::branch::semi_esc`]).
-pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool) -> Vec<Vec<String>> {
+pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool, folder: &dyn Fn(&str) -> String) -> Vec<Vec<String>> {
     let set = |opt: &str, v: String| -> Vec<String> {
         ["set-option", "-p", "-t", pane, opt]
             .map(String::from)
@@ -182,7 +186,10 @@ pub fn calls(pane: &str, seen: &Seen, had: &Had, full: bool) -> Vec<Vec<String>>
     }
     if let Some(d) = seen.dir.as_ref().filter(|d| **d != had.seen || new.is_some()) {
         c.push(set("@cockpit_dir", crate::branch::semi_esc(d.clone())));
-        c.push(set("@cockpit_cwd", crate::branch::semi_esc(d.clone())));
+        let mut cwd = set("@cockpit_cwd", crate::branch::semi_esc(d.clone()));
+        cwd.push(";".into());
+        cwd.extend(set("@cockpit_folder", crate::branch::semi_esc(folder(d.as_str()))));
+        c.push(cwd);
     }
     if let Some(t) = &seen.tp {
         c.push(set("@cockpit_transcript", t.clone()));
@@ -201,7 +208,8 @@ pub fn run(payload: &[u8], pane: Option<&str>, config: Option<&Path>, full: bool
     else {
         return Ok(());
     };
-    for c in calls(pane, &s, &h, full) {
+    let folder = |d: &str| crate::data::folder_name(d, s.tp.as_deref());
+    for c in calls(pane, &s, &h, full, &folder) {
         crate::data::tmux_set(&c.iter().map(String::as_str).collect::<Vec<_>>());
     }
     Ok(())
@@ -325,6 +333,11 @@ mod tests {
         c.iter().map(|a| a.join(" ")).collect()
     }
 
+    /// A folder's name as the tests take it: its last part.
+    fn name(d: &str) -> String {
+        d.rsplit('/').next().unwrap_or(d).into()
+    }
+
     /// The calls agent-state session made, in its order (#323, #315, #1691, #1744).
     #[test]
     fn a_new_id_saves_in_the_shells_order() {
@@ -341,7 +354,7 @@ mod tests {
             rec: false,
         };
         assert_eq!(
-            argv(&calls("%1", &s, &h, true)),
+            argv(&calls("%1", &s, &h, true, &name)),
             [
                 "set-option -p -t %1 @cockpit_dir_before =/v\\;",
                 "set-option -pu -t %1 @cockpit_transcript",
@@ -350,7 +363,7 @@ mod tests {
                 "set-option -p -t %1 @cockpit_resume_dir /w\\;",
                 "run-shell -C #{@cockpit_layout_bump}",
                 "set-option -p -t %1 @cockpit_dir /w\\;",
-                "set-option -p -t %1 @cockpit_cwd /w\\;",
+                "set-option -p -t %1 @cockpit_cwd /w\\; ; set-option -p -t %1 @cockpit_folder w\\;",
                 "set-option -p -t %1 @cockpit_transcript /p/t.jsonl",
             ]
         );
@@ -370,10 +383,13 @@ mod tests {
             tp: None,
             launch: false,
         };
-        assert!(calls("%1", &at("/w"), &h, true).is_empty());
+        assert!(calls("%1", &at("/w"), &h, true, &name).is_empty());
         assert_eq!(
-            argv(&calls("%1", &at("/x"), &h, true)),
-            ["set-option -p -t %1 @cockpit_dir /x", "set-option -p -t %1 @cockpit_cwd /x"]
+            argv(&calls("%1", &at("/x"), &h, true, &name)),
+            [
+                "set-option -p -t %1 @cockpit_dir /x",
+                "set-option -p -t %1 @cockpit_cwd /x ; set-option -p -t %1 @cockpit_folder x"
+            ]
         );
     }
 
@@ -387,7 +403,7 @@ mod tests {
             was: d.into(),
             rec: true,
         };
-        argv(&calls("%1", &seen(p.as_bytes(), None, true), &h, true))
+        argv(&calls("%1", &seen(p.as_bytes(), None, true), &h, true, &name))
     }
 
     /// #2077: `claude --resume <id>` in the pane that ran that session carries the id the pane
@@ -444,7 +460,7 @@ mod tests {
             rec: true,
         };
         assert_eq!(
-            argv(&calls("%1", &seen(p.as_bytes(), None, true), &h, true)),
+            argv(&calls("%1", &seen(p.as_bytes(), None, true), &h, true, &name)),
             Vec::<String>::new(),
             "an id one digit short"
         );
@@ -484,7 +500,7 @@ mod tests {
             rec: false,
         };
         assert_eq!(
-            argv(&calls("%1", &s, &h, false)),
+            argv(&calls("%1", &s, &h, false, &name)),
             [
                 "set-option -pu -t %1 @cockpit_transcript",
                 "set-option -pu -t %1 @cockpit_resume_dir",

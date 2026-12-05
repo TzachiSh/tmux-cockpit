@@ -43,6 +43,42 @@ pub enum Body<'a> {
     SessionEnd,
 }
 
+/// The hook event a payload is for, as Claude Code names it: one for each [`Body`], with no
+/// fields. A plugin's grant names its event by it ([`super::plugin::Grant`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Event {
+    SubagentStart,
+    SubagentStop,
+    TeammateIdle,
+    PostToolUse,
+    Stop,
+    SessionEnd,
+}
+
+impl Body<'_> {
+    /// The event this body is for.
+    pub fn event(&self) -> Event {
+        match self {
+            Body::SubagentStart(_) => Event::SubagentStart,
+            Body::SubagentStop(_) => Event::SubagentStop,
+            Body::TeammateIdle(_) => Event::TeammateIdle,
+            Body::PostToolUse(_) => Event::PostToolUse,
+            Body::Stop(_) => Event::Stop,
+            Body::SessionEnd => Event::SessionEnd,
+        }
+    }
+}
+
+impl HookEvent<'_> {
+    /// The tool a grant's matcher reads: PostToolUse's `tool_name`, none for any other event.
+    pub fn tool(&self) -> Option<&str> {
+        match &self.body {
+            Body::PostToolUse(e) => e.tool_name,
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct SubagentStart<'a> {
@@ -64,7 +100,8 @@ pub struct TeammateIdle<'a> {
     pub agent_id: Option<&'a str>,
 }
 
-/// PostToolUse on TaskStop: what [`super::subs::taskstop`] reads.
+/// PostToolUse: its tool, which a grant's matcher reads ([`HookEvent::tool`]), and on TaskStop what
+/// [`super::subs::taskstop`] reads.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PostToolUse<'a> {

@@ -80,7 +80,7 @@ pub fn capture_within(pane: &str, budget: Duration) -> Option<Capture> {
         repo: block_of.map_or_else(Repo::default, |s| Repo::start(&work.dir, &s, budget)),
         work,
         agent,
-        label: crate::data::label_of(pane),
+        label: crate::data::label_of(pane).ok(),
     })
 }
 

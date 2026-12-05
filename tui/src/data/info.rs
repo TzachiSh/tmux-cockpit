@@ -304,7 +304,7 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
             (id, name) if !name.is_empty() && !id.is_empty() => Some((name, id)),
             _ => None,
         },
-        label: super::label_of(f[0]),
+        label: super::label_of(f[0]).ok(),
         ..Default::default()
     };
     if !f[4].is_empty() {

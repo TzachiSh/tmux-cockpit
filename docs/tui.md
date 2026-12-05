@@ -318,7 +318,7 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 | `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode`. Unset or empty is `auto`. Any other value: the panel exits 2 before it draws. The board's popup passes it too, so a panel opened from the board gets the same mode |
 | `COCKPIT_PANEL_EFFORT` | the `--effort` of every panel call, from `@cockpit_panel_effort`, and a local Explain's profile and caps (#1666): none at `low`, 0.15 USD and 90 s at `medium`, 0.50 USD and 300 s at `high` and up. `request::Effort::from_env` is its one reader. One of `low`, `medium`, `high`, `xhigh`, `max`; unset, empty or any other value is `medium`, so the text itself never reaches claude's argv. The call goes without `CLAUDE_CODE_EFFORT_LEVEL`, which claude ranks over `--effort` |
 | `COCKPIT_PANEL_NOTE` | set by `scripts/cockpit-board` for `scripts/cockpit-panel`: the file the panel wrapper writes its last line to instead of a `display-message`, a failure starting with `✕`. Unset (`prefix f`), the message goes to the status line as before |
-| `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the pane ids, space-separated, whose hidden panels it just dropped because the pane is gone. The binary counts them in an info note, since a gone pane has no label (#1407); anything but `%N` words is ignored. A pane whose `label` gives no answer within its bound keeps its hide, and the wrapper writes that to its log (#2136) |
+| `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the pane ids, space-separated, whose hidden panels it just dropped because the pane is gone. The binary counts them in an info note, since a gone pane has no label (#1407); anything but `%N` words is ignored. A pane whose `label` gives no answer within its bound keeps its hide, and the wrapper writes that to its log (#2136), as does one whose `label` exits 3, the agent list unread (#2116) |
 | `COCKPIT_PANEL_KEY` | set by `scripts/cockpit-panel` for the binary: the prefix key bound with the note `cockpit: panel`, read as the hidden-panel message reads it (#1121). The `?` list's `^Z` row names it: `hide; prefix <key> on this pane brings it back`. Unset, or a value that is not 1 to 16 bytes of printable ASCII without a space, gives `hide; the panel key on this pane brings it back`. The wrapper drops one from its own environment |
 | `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
 
@@ -3181,10 +3181,10 @@ note.
   `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_review_err` and
   `@cockpit_title`, the session's name that cockpit's status line writes (#2091).
   tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
-  folder's options, `@cockpit_dir`, `@cockpit_cwd` and `@cockpit_dir_before`, stay: the new
-  claude starts in that folder. Until the new claude's hooks run, the tile shows no state and names
-  no account, and a layout save records no config dir for the pane. The tile names the new account
-  once that claude's hooks set `@cockpit_cfg`.
+  folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`,
+  stay: the new claude starts in that folder. Until the new claude's hooks run, the tile shows no
+  state and names no account, and a layout save records no config dir for the pane. The tile names
+  the new account once that claude's hooks set `@cockpit_cfg`.
 
 ### Contract changes for auto mode (#1604, for #61)
 
@@ -3522,7 +3522,7 @@ is agreed; changing any of it takes a comment on
 id, wher, name, cmd, state, title, msg, sess, path, dir, root, spool, pinned,
 delivered, pid, review, doing, said, asked, loc, pm,
 since: Option<u64>, asked_since: Option<u64>, idle_since: Option<u64>, win,
-subs_n, subs, ended, job, topic, doing_failed, model, ctx: Option<u64>
+subs_n, subs, ended, job, agent_name, doing_failed, model, ctx: Option<u64>
 ```
 
 Derives `Default, Clone, Hash, PartialEq`. The durations are `u64` and not
@@ -3587,11 +3587,10 @@ characters dropped since it comes from a pane title; `""` when unbound. The boar
 draws `→ <job>` (`-> <job>` in ASCII) in place of the title on the row, the tile
 and the pane header, so a bind to the wrong job is plain to see, and find (`/`)
 reads it. In place of the title, not beside it: the name column has no room for
-both, and what it hides is the window name or an old `@cockpit_title`, not the
-title the bind matched. That title stays in the info screen, in `--json`'s `title`
-and in `--rows`. A bound row's name column grows by the mark's width, so even at
-its 6-column floor the job keeps a few characters. The kill confirm names the job
-too.
+both. What it hides is the agent's session or folder name (#2116). The title the
+bind matched is the job's name, which `→ <job>` shows. A bound row's name column
+grows by the mark's width, so even at its 6-column floor the job keeps a few
+characters. The kill confirm names the job too.
 
 **`role` (#1409):** the pane's own name, `@cockpit_role` (FIELDS' field 20), which
 `scripts/tmux-rename pane` sets with `set -p`, with control and bidi characters
@@ -3657,8 +3656,9 @@ session, path, dir, job
 ```
 
 `where` is `sess:idx`, and nothing else: the window name is `data::Pane`'s
-`name` field, which `--json` does not carry. `title` falls back to the pane
-name, then `(no title)`. `since` is seconds or `null`. `diff` is the `±`
+`name` field, which `--json` does not carry. `title` is the pane's label: the
+agent's name in the tab's own format, its session name else its folder's (#2116), else
+the window name, then `(no title)`. `since` is seconds or `null`. `diff` is the `±`
 string. `state` is one of `needs-input | running | done | error | ""`.
 Pretty-printed, one object per agent pane, never a non-agent pane.
 
@@ -3927,7 +3927,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log plugin, keeping only the writes its grant allows (#2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
@@ -4480,16 +4480,19 @@ pane's cwd. A board `tui_state` refuses is not asked: for an agent pane
 `pane_workdir` then gives status 3 and no folder (#2146).
 
 **`cockpit-tui label %N`** (#1407) prints how a message names that pane, `session:window ·
-title` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
-line: the title is `@cockpit_title`, else the pane's own title, else the window name, as
-the board's kill confirm and the panel's header read it. Any pane, an agent's or not, and
-always `·`, as the shell's own notes spell it. Exit 0 with the line; exit 1 and nothing on
-stdout when the pane is gone or tmux is not reachable; exit 2 for a missing or malformed
-pane id, or a second argument, with the usage on stderr only. The shell's one way to a
-label is `label_ask` (`scripts/lib/label.sh`), which says `the pane` whenever the binary
-cannot answer: a gone pane, or a hang past its bound. A board `tui_state` refuses is not
-asked: each caller says `tui_refusal`'s line first, from its own check (#2146). The shell
-builds no label of its own.
+name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
+line. A pane the board's agent test counts is named by its session name, `@cockpit_title`,
+else its folder's name, in the order the plugin's `@cockpit_agent_name` gives, and any
+other pane by its window name (#2116), as the board's kill confirm and the panel's header
+read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
+on stdout: exit 1 when the pane is gone or tmux is not reachable; exit 3 when tmux does not
+answer the read of the agent list, `@cockpit_agents_glob`, which the agent test needs, so
+the exit says nothing about the pane and `scripts/cockpit-panel`'s sweep keeps its hide;
+exit 2 for a missing or malformed pane id, or a second argument, with the usage on stderr
+only. The shell's one way to a label is `label_ask` (`scripts/lib/label.sh`), which says
+`the pane` whenever the binary cannot answer: a gone pane, an unread agent list, or a hang
+past its bound. A board `tui_state` refuses is not asked, and a caller that says why gives
+`tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
 
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
 **`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the

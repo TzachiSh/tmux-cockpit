@@ -16,7 +16,8 @@ tui_state || true
 
 # The shell's one call of `cockpit-tui label` (#2136): the binary's line on stdout and its
 # exit, 0 for a pane that answered for itself, 1 when the pane is gone or tmux is not
-# reachable, 2 for a usage error, or 124 when it gave no answer within the bound (GNU
+# reachable, 2 for a usage error, 3 when tmux did not answer the read of the agent list, which
+# says nothing about the pane (#2116), or 124 when it gave no answer within the bound (GNU
 # timeout's code). Any other exit is the call itself failing. label takes about 12 ms; the
 # bound is a hang guard, as workdir_ask's (#746).
 label_run() {                 # <pane> -> its label, and the binary's exit
@@ -24,9 +25,10 @@ label_run() {                 # <pane> -> its label, and the binary's exit
 }
 
 # The pane's label on one line, or "the pane" when the binary cannot say: a gone pane
-# (exit 1) or a hang past the bound. A pane that is gone has no label, and its id tells a
-# person nothing. A board tui_state refuses is not asked, and nothing is written about it
-# here: each caller says tui_refusal's line first, from its own tui_state (#2146).
+# (exit 1), an unread agent list (exit 3), or a hang past the bound. A pane that is gone has
+# no label, and its id tells a person nothing. A board tui_state refuses is not asked, and
+# nothing is written about it here: a caller that says why gives tui_refusal's line from its
+# own tui_state (#2146).
 label_ask() {                 # <pane> -> its label
     local out=''
     if is_pane "${1-}" && tui_state; then

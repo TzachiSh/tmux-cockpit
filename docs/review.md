@@ -237,7 +237,7 @@ pointer to a `0600` file in `$XDG_RUNTIME_DIR` instead, so a long review is
 not a wall of text typed straight into the agent's own prompt.
 
 **A delivered review is a state, not a flash.** The notice naming the target
-window stays up until the next message rather than blinking away in 750 ms,
+pane stays up until the next message rather than blinking away in 750 ms,
 and the pane itself is marked `@cockpit_review = sent` for as long as the
 review sits there unsent. `prefix u` walks to those panes after the ones
 whose agent is blocked on you, so a review you pasted and then forgot is
