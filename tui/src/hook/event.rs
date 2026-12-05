@@ -1,6 +1,7 @@
 //! The payload a `sub-*` verb reads, typed for that verb (#2119): the head every event carries,
 //! the session alone so far, and one struct per event with the fields its verb reads. The verb
-//! picks the struct, and a payload's `hook_event_name` is not read (#2119, ruling 4).
+//! picks the struct, and a payload's `hook_event_name` is not read until S1c compares it with the
+//! verb (#2119, ruling 4).
 //!
 //! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
 //! payload the input cut (256 KB) keeps the members before the cut. [`Fields`] hands derive only
@@ -27,7 +28,7 @@ pub struct HookEvent<'a> {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Head<'a> {
-    #[serde(deserialize_with = "id")]
+    #[serde(borrow, deserialize_with = "id")]
     pub session_id: Option<&'a str>,
 }
 
@@ -45,21 +46,21 @@ pub enum Body<'a> {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct SubagentStart<'a> {
-    #[serde(deserialize_with = "id")]
+    #[serde(borrow, deserialize_with = "id")]
     pub agent_id: Option<&'a str>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct SubagentStop<'a> {
-    #[serde(deserialize_with = "id")]
+    #[serde(borrow, deserialize_with = "id")]
     pub agent_id: Option<&'a str>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct TeammateIdle<'a> {
-    #[serde(deserialize_with = "id")]
+    #[serde(borrow, deserialize_with = "id")]
     pub agent_id: Option<&'a str>,
 }
 
@@ -67,7 +68,7 @@ pub struct TeammateIdle<'a> {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct PostToolUse<'a> {
-    #[serde(deserialize_with = "lenient")]
+    #[serde(borrow, deserialize_with = "lenient")]
     pub tool_name: Option<&'a str>,
     #[serde(borrow, deserialize_with = "object")]
     pub tool_input: Option<TaskStopInput<'a>>,
@@ -78,16 +79,16 @@ pub struct PostToolUse<'a> {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct TaskStopInput<'a> {
-    #[serde(deserialize_with = "id")]
+    #[serde(borrow, deserialize_with = "id")]
     pub task_id: Option<&'a str>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct TaskStopResponse<'a> {
-    #[serde(deserialize_with = "id")]
+    #[serde(borrow, deserialize_with = "id")]
     pub task_id: Option<&'a str>,
-    #[serde(deserialize_with = "lenient")]
+    #[serde(borrow, deserialize_with = "lenient")]
     pub task_type: Option<&'a str>,
     #[serde(borrow)]
     pub command: Option<&'a RawValue>,
