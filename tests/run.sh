@@ -33973,7 +33973,7 @@ mcrest() {                    # [PATH] -> the hooks and statusline rows, as prin
         sed -n '/^\[ *[a-z]* *\] \(hooks\|statusline\) /p'
 }
 mcr=$(mcrest)
-is "--check, a jq that fails on the mod's filter alone: a fail mod row, the other two as they were" \
+is "--check, a jq that fails on the mod's filter alone: a fail mod row, the others as before" \
    "fail cannot read $MC/h/.claude/settings.json jq . $MC/h/.claude/settings.json says why|2|same" \
    "$(mcrow "$MC/j5:$PATH")|$(printf '%s\n' "$mcr" | grep -c .)|$(
         [ "$mcr" = "$(mcrest "$MC/j5:$PATH")" ] && echo same || echo differ)"
