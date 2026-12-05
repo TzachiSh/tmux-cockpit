@@ -182,7 +182,7 @@ pub fn run(args: &[String], out: &mut impl Write) -> Exit {
 }
 
 fn refuse(why: &str) -> Exit {
-    let _ = writeln!(std::io::stderr(), "cockpit-tui: hook: {why}");
+    crate::out::err_line(format_args!("cockpit-tui: hook: {why}"));
     Exit::Refused
 }
 
@@ -206,7 +206,7 @@ fn ends(done: Result<(), String>) -> Exit {
     match done {
         Ok(()) => Exit::Done,
         Err(why) => {
-            let _ = writeln!(std::io::stderr(), "cockpit-tui: hook: {why}");
+            crate::out::err_line(format_args!("cockpit-tui: hook: {why}"));
             Exit::Failed
         }
     }

@@ -34,21 +34,21 @@ pub fn main(args: &[String]) -> i32 {
     let printed = match said {
         Ok(line) => io::stdout().write_all(line.unwrap_or_default().as_bytes()),
         Err(why) => {
-            eprintln!("cockpit-tui: resume: {why}");
+            crate::out::err_line(format_args!("cockpit-tui: resume: {why}"));
             return 1;
         }
     };
     match printed {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("cockpit-tui: resume: cannot print: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: resume: cannot print: {e}"));
             1
         }
     }
 }
 
 fn usage() -> i32 {
-    eprintln!("{USAGE}");
+    crate::out::err_line(USAGE);
     2
 }
 

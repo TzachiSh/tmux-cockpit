@@ -582,7 +582,7 @@ pub fn main(args: &[String]) -> i32 {
         var("XDG_STATE_HOME").as_deref(),
         var("HOME").as_deref(),
     ) else {
-        eprintln!("cockpit-tui: ask-rules: no HOME and no absolute XDG folders");
+        crate::out::err_line("cockpit-tui: ask-rules: no HOME and no absolute XDG folders");
         return 1;
     };
     match args {
@@ -607,13 +607,13 @@ pub fn main(args: &[String]) -> i32 {
                     0
                 }
                 Err(e) => {
-                    eprintln!("cockpit-tui: ask-rules: {e}");
+                    crate::out::err_line(format_args!("cockpit-tui: ask-rules: {e}"));
                     1
                 }
             }
         }
         _ => {
-            eprintln!("{USAGE}");
+            crate::out::err_line(USAGE);
             2
         }
     }

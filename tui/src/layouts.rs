@@ -380,7 +380,7 @@ pub fn main(args: &[String]) -> i32 {
     let a = match parse_args(args) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("cockpit-tui: layouts: {e}\n{USAGE}");
+            crate::out::err_line(format_args!("cockpit-tui: layouts: {e}\n{USAGE}"));
             return 2;
         }
     };
@@ -388,7 +388,7 @@ pub fn main(args: &[String]) -> i32 {
     let (saves, now) = match layout::listed() {
         Ok(l) => l,
         Err(why) => {
-            eprintln!("cockpit-tui: layouts: {why}");
+            crate::out::err_line(format_args!("cockpit-tui: layouts: {why}"));
             return 2;
         }
     };
@@ -455,7 +455,7 @@ pub fn main(args: &[String]) -> i32 {
         Step::Act(act) => match emit(&act, file.as_deref()) {
             Ok(()) => 0,
             Err(e) => {
-                eprintln!("cockpit-tui: layouts: cannot write the action: {e}");
+                crate::out::err_line(format_args!("cockpit-tui: layouts: cannot write the action: {e}"));
                 3
             }
         },

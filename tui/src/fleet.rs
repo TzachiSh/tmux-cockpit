@@ -106,7 +106,7 @@ pub fn rows_json(ps: &[Pane]) -> String {
 }
 
 fn usage() -> i32 {
-    eprintln!("cockpit-tui: workdir needs one pane id like %3, after an optional --source, or --set and a folder");
+    crate::out::err_line("cockpit-tui: workdir needs one pane id like %3, after an optional --source, or --set and a folder");
     2
 }
 
@@ -146,20 +146,22 @@ pub fn workdir_main(args: &[String]) -> i32 {
 /// the hook ABI stays.
 fn workdir_set(dir: &str, pane: &str) -> i32 {
     if !crate::data::workdir::settable(dir) {
-        eprintln!("cockpit-tui: workdir --set: {dir:?} is not an absolute path to a folder, or holds a control character");
+        crate::out::err_line(format_args!(
+            "cockpit-tui: workdir --set: {dir:?} is not an absolute path to a folder, or holds a control character"
+        ));
         return 2;
     }
     match crate::data::set_workdir(pane, dir) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("cockpit-tui: workdir --set: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: workdir --set: {e}"));
             1
         }
     }
 }
 
 fn pane_usage() -> i32 {
-    eprintln!("cockpit-tui: pane needs one name, with no newline or \\x1f in it");
+    crate::out::err_line("cockpit-tui: pane needs one name, with no newline or \\x1f in it");
     2
 }
 
@@ -174,7 +176,7 @@ pub fn pane_main(args: &[String]) -> i32 {
         return pane_usage();
     }
     let Some(ids) = crate::data::panes_named(name) else {
-        eprintln!("cockpit-tui: tmux is not reachable");
+        crate::out::err_line("cockpit-tui: tmux is not reachable");
         return 1;
     };
     match ids.as_slice() {
@@ -183,18 +185,18 @@ pub fn pane_main(args: &[String]) -> i32 {
             0
         }
         [] => {
-            eprintln!("cockpit-tui: no pane is named {name}");
+            crate::out::err_line(format_args!("cockpit-tui: no pane is named {name}"));
             1
         }
         _ => {
-            eprintln!("cockpit-tui: {} panes are named {name}: {}", ids.len(), ids.join(" "));
+            crate::out::err_line(format_args!("cockpit-tui: {} panes are named {name}: {}", ids.len(), ids.join(" ")));
             3
         }
     }
 }
 
 fn label_usage() -> i32 {
-    eprintln!("cockpit-tui: label needs one pane id like %3");
+    crate::out::err_line("cockpit-tui: label needs one pane id like %3");
     2
 }
 
@@ -253,8 +255,8 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["added", dir] => return accounts_added(dir, None),
         ["added", dir, mark] => return accounts_added(dir, Some(*mark)),
         _ => {
-            eprintln!(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs]"
+            crate::out::err_line(
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs]",
             );
             return 2;
         }
@@ -262,7 +264,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
     match run {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("cockpit-tui: accounts: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
             1
         }
     }
@@ -279,7 +281,7 @@ fn accounts_list() -> Result<(), String> {
         lines.iter().for_each(crate::out::line);
     }
     for (p, why) in &found.skipped {
-        eprintln!("cockpit-tui: accounts: skipped {}: {why}", crate::store::shown(p));
+        crate::out::err_line(format_args!("cockpit-tui: accounts: skipped {}: {why}", crate::store::shown(p)));
     }
     lines.map(drop)
 }
@@ -354,12 +356,12 @@ fn picker() -> i32 {
     let (root, listed) = match found {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("cockpit-tui: accounts: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
             return 2;
         }
     };
     if let Err(why) = crate::store::present_dir(&root.join(crate::data::accounts::DIR), crate::store::euid()) {
-        eprintln!("cockpit-tui: accounts: {why}");
+        crate::out::err_line(format_args!("cockpit-tui: accounts: {why}"));
         return 2;
     }
     let claude = crate::panel::request::claude_path();
@@ -622,7 +624,7 @@ fn launch(name: &str, dir: &std::path::Path, copy: bool, args: &[String], note: 
 /// #1604: a note an `accounts` verb run by hand says on stderr, as [`accounts_main`] says its
 /// error.
 fn stderr_note(e: &str) {
-    eprintln!("cockpit-tui: accounts: {e}");
+    crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
 }
 
 /// #1724: the window `pane` is in and tmux's folder for it, or that it is not there.
@@ -710,7 +712,7 @@ fn accounts_added(dir: &str, mark: Option<&str>) -> i32 {
 /// trust values ([`trust_from_main`]), with each line that says what that did.
 fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     use crate::data::accounts;
-    let say = |e: &str| eprintln!("cockpit-tui: accounts: {e}");
+    let say = |e: &str| crate::out::err_line(format_args!("cockpit-tui: accounts: {e}"));
     let shown = crate::store::shown(std::path::Path::new(dir));
     let home = match accounts::home() {
         Ok(h) => h,

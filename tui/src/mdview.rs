@@ -1159,6 +1159,6 @@ fn copy_note(path: &Path, lines: Lines, pane: Option<&str>, copy: Copier) -> Str
 }
 
 fn usage(why: &str) -> i32 {
-    eprintln!("cockpit-tui: view: {why}\n{USAGE}");
+    crate::out::err_line(format_args!("cockpit-tui: view: {why}\n{USAGE}"));
     2
 }

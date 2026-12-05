@@ -522,7 +522,7 @@ pub fn main(args: &[String]) -> i32 {
     let a = match parse_args(args) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("cockpit-tui: files: {e}\n{USAGE}");
+            crate::out::err_line(format_args!("cockpit-tui: files: {e}\n{USAGE}"));
             return 2;
         }
     };
@@ -530,7 +530,7 @@ pub fn main(args: &[String]) -> i32 {
     let mut f = match Files::new(Path::new(&a.dir), &th.g) {
         Ok(f) => f,
         Err(e) => {
-            eprintln!("cockpit-tui: files: {e}\n{USAGE}");
+            crate::out::err_line(format_args!("cockpit-tui: files: {e}\n{USAGE}"));
             return 2;
         }
     };

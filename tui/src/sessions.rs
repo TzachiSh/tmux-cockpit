@@ -589,13 +589,13 @@ pub fn main(args: &[String]) -> i32 {
     let a = match parse_args(args) {
         Ok(a) => a,
         Err(e) => {
-            eprintln!("cockpit-tui: sessions: {e}\n{USAGE}");
+            crate::out::err_line(format_args!("cockpit-tui: sessions: {e}\n{USAGE}"));
             return 2;
         }
     };
     let file = std::env::var("COCKPIT_ACTION").ok().filter(|f| !f.is_empty());
     let Some(first) = sessions::fetch() else {
-        eprintln!("cockpit-tui: sessions: tmux is not reachable");
+        crate::out::err_line("cockpit-tui: sessions: tmux is not reachable");
         return 2;
     };
     let th = Theme::load();
@@ -652,7 +652,7 @@ pub fn main(args: &[String]) -> i32 {
         Step::Act(act) => match emit(&act, file.as_deref()) {
             Ok(()) => 0,
             Err(e) => {
-                eprintln!("cockpit-tui: sessions: cannot write the action: {e}");
+                crate::out::err_line(format_args!("cockpit-tui: sessions: cannot write the action: {e}"));
                 3
             }
         },

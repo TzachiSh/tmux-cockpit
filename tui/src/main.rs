@@ -1,8 +1,9 @@
 //! The CLI. It never mutates: it prints `<verb> <pane-id>` and a shell wrapper
 //! runs it.
 // main prints through cockpit_tui::out as the lib does, and each crate root takes its own deny
-// (#2156).
+// (#2156, #2165).
 #![deny(clippy::print_stdout)]
+#![deny(clippy::print_stderr)]
 use cockpit_tui::panel::{action, app, capture::capture, view};
 use cockpit_tui::{board, data, fleet, out, theme};
 
@@ -11,7 +12,7 @@ fn panes() -> Vec<data::Pane> {
     match data::list_panes() {
         Some(ps) => ps,
         None => {
-            eprintln!("cockpit-tui: tmux is not reachable");
+            out::err_line("cockpit-tui: tmux is not reachable");
             std::process::exit(1);
         }
     }
@@ -30,7 +31,7 @@ fn panel(args: &[String]) {
     let (pane, start) = match cockpit_tui::panel::start_args(args) {
         Ok(p) => p,
         Err(e) => {
-            eprintln!("cockpit-tui: {e}\n{USAGE}");
+            out::err_line(format_args!("cockpit-tui: {e}\n{USAGE}"));
             std::process::exit(2);
         }
     };
@@ -44,12 +45,12 @@ fn panel(args: &[String]) {
     let tablet = match cockpit_tui::panel::tablet_mode(mode.as_deref(), cockpit_tui::panel::is_termux()) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("cockpit-tui: {e}");
+            out::err_line(format_args!("cockpit-tui: {e}"));
             std::process::exit(2);
         }
     };
     let Some(cap) = capture(pane) else {
-        eprintln!("cockpit-tui: cannot capture pane {pane}");
+        out::err_line(format_args!("cockpit-tui: cannot capture pane {pane}"));
         std::process::exit(1);
     };
     let mut a = app::App::new(pane, cap);
@@ -76,7 +77,7 @@ fn panel(args: &[String]) {
         match action::read_state(std::path::Path::new(f), pane) {
             Ok((cmd, r)) => a.resumed(cmd, r, last),
             Err(e) => {
-                eprintln!("cockpit-tui: cannot resume from {f}: {e}");
+                out::err_line(format_args!("cockpit-tui: cannot resume from {f}: {e}"));
                 a.say(app::Level::Error, format!("could not reopen the steps: {e}"));
             }
         }
@@ -106,12 +107,12 @@ fn panel(args: &[String]) {
     view::run(&mut a);
     if a.hide {
         let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
-            eprintln!("cockpit-tui: hiding needs COCKPIT_ACTION to carry the state; it is lost");
+            out::err_line("cockpit-tui: hiding needs COCKPIT_ACTION to carry the state; it is lost");
             std::process::exit(1);
         };
         let kept = action::hide_body(&a, unix_now()).ok_or_else(|| "too much to keep".to_string());
         if let Err(e) = kept.and_then(|b| action::write_hidden(std::path::Path::new(&f), &b).map_err(|e| e.to_string())) {
-            eprintln!("cockpit-tui: cannot keep the hidden panel: {e}");
+            out::err_line(format_args!("cockpit-tui: cannot keep the hidden panel: {e}"));
             std::process::exit(1);
         }
         return;
@@ -119,7 +120,10 @@ fn panel(args: &[String]) {
     let Some(act) = a.action else { return };
     // The text needs a file beside the action line; stdout has nowhere to put it.
     let Some(f) = std::env::var_os("COCKPIT_ACTION").filter(|f| !f.is_empty()) else {
-        eprintln!("cockpit-tui: {} needs COCKPIT_ACTION to carry its text; nothing was sent", act.verb);
+        out::err_line(format_args!(
+            "cockpit-tui: {} needs COCKPIT_ACTION to carry its text; nothing was sent",
+            act.verb
+        ));
         std::process::exit(1);
     };
     let f = std::path::Path::new(&f);
@@ -127,17 +131,17 @@ fn panel(args: &[String]) {
         && let Err(e) = action::write_state(f, pane, &a.cap.cmd, r)
     {
         // the action still goes: only the way back to the steps is lost
-        eprintln!("cockpit-tui: cannot write the steps to resume: {e}");
+        out::err_line(format_args!("cockpit-tui: cannot write the steps to resume: {e}"));
     }
     // before the action line: cockpit-panel clears the basket only when this says
     // the send carried it, and only after the paste lands
     if let Some(b) = &a.sent_basket
         && let Err(e) = action::write_basket(f, b)
     {
-        eprintln!("cockpit-tui: the basket will not be cleared after the send: {e}");
+        out::err_line(format_args!("cockpit-tui: the basket will not be cleared after the send: {e}"));
     }
     if let Err(e) = action::write_action(f, pane, &a.cap.cmd, &act) {
-        eprintln!("cockpit-tui: cannot write the action: {e}");
+        out::err_line(format_args!("cockpit-tui: cannot write the action: {e}"));
         std::process::exit(1);
     }
 }
@@ -151,7 +155,11 @@ fn utf8_args() -> Vec<String> {
         .enumerate()
         .map(|(i, a)| {
             a.into_string().unwrap_or_else(|a| {
-                eprintln!("cockpit-tui: argument {} is not UTF-8: {:?}\n{USAGE}", i + 1, a.as_os_str());
+                out::err_line(format_args!(
+                    "cockpit-tui: argument {} is not UTF-8: {:?}\n{USAGE}",
+                    i + 1,
+                    a.as_os_str()
+                ));
                 std::process::exit(2);
             })
         })
@@ -167,7 +175,7 @@ fn main() {
         Some("board") => match board::opts(&args[1..]) {
             Ok(o) => board::run(&o),
             Err(e) => {
-                eprintln!("cockpit-tui: {e}\n{USAGE}");
+                out::err_line(format_args!("cockpit-tui: {e}\n{USAGE}"));
                 std::process::exit(2);
             }
         },
@@ -226,7 +234,7 @@ fn main() {
             None
         }
         other => {
-            eprintln!("cockpit-tui: unknown screen {}\n{USAGE}", other.unwrap_or(""));
+            out::err_line(format_args!("cockpit-tui: unknown screen {}\n{USAGE}", other.unwrap_or("")));
             std::process::exit(2);
         }
     };
@@ -238,16 +246,18 @@ fn main() {
                 if let Some(e) = &a.expect
                     && let Err(err) = action::write_expect(std::path::Path::new(&f), e)
                 {
-                    eprintln!("cockpit-tui: cannot write the expected value: {err}; nothing was sent");
+                    out::err_line(format_args!(
+                        "cockpit-tui: cannot write the expected value: {err}; nothing was sent"
+                    ));
                     std::process::exit(1);
                 }
                 let _ = std::fs::write(f, format!("{}\n", a.line));
             }
             _ if a.expect.is_some() => {
-                eprintln!(
+                out::err_line(format_args!(
                     "cockpit-tui: {} needs COCKPIT_ACTION to carry its expected value; nothing was sent",
                     a.line
-                );
+                ));
                 std::process::exit(1);
             }
             _ => out::line(&a.line),

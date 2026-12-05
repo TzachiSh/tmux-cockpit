@@ -116,19 +116,21 @@ enum Cmd {
 /// `cockpit-tui msg ...`: exit 0 done, 1 refused with one line on stderr, 2 usage.
 pub fn main(args: &[String]) -> i32 {
     let done = run(args, &Os, &mut io::stdout().lock());
-    exit_code(done, &mut io::stderr().lock())
+    let (code, line) = exit_code(done);
+    if let Some(l) = line {
+        crate::out::err_line(l);
+    }
+    code
 }
 
-/// The exit code, and on `err` the line that says why. A stderr that cannot take the
-/// line leaves the code to say it.
-fn exit_code(done: Result<(), Fail>, err: &mut dyn Write) -> i32 {
-    let (code, line) = match done {
-        Ok(()) => return 0,
-        Err(Fail::Usage) => (2, USAGE.to_string()),
-        Err(Fail::Refused(why)) => (1, format!("cockpit-tui: msg: {why}")),
-    };
-    let _ = writeln!(err, "{line}");
-    code
+/// The exit code, and on `Err` the line that says why, which [`main`] writes through
+/// [`crate::out::err_line`].
+fn exit_code(done: Result<(), Fail>) -> (i32, Option<String>) {
+    match done {
+        Ok(()) => (0, None),
+        Err(Fail::Usage) => (2, Some(USAGE.to_string())),
+        Err(Fail::Refused(why)) => (1, Some(format!("cockpit-tui: msg: {why}"))),
+    }
 }
 
 fn parse(args: &[String]) -> Result<Cmd, Fail> {
@@ -856,18 +858,11 @@ mod tests {
 
     #[test]
     fn exit_code_is_0_1_or_2_with_the_line_that_says_why() {
-        let mut err = Vec::new();
-        assert_eq!(exit_code(Ok(()), &mut err), 0);
-        assert!(err.is_empty());
-        assert_eq!(exit_code(Err(Fail::Usage), &mut err), 2);
-        assert_eq!(
-            String::from_utf8(std::mem::take(&mut err)).unwrap(),
-            "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg who\n"
-        );
-        assert_eq!(exit_code(Err(Fail::Refused("why".into())), &mut err), 1);
-        assert_eq!(String::from_utf8(err).unwrap(), "cockpit-tui: msg: why\n");
-        // a stderr that takes nothing leaves the code
-        assert_eq!(exit_code(Err(Fail::Refused("why".into())), &mut Shut), 1);
+        assert_eq!(exit_code(Ok(())), (0, None));
+        let usage = "usage: cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>\n       cockpit-tui msg read --session <id> <msg_id>\n       cockpit-tui msg who";
+        assert_eq!(exit_code(Err(Fail::Usage)), (2, Some(usage.to_string())));
+        let refused = exit_code(Err(Fail::Refused("why".into())));
+        assert_eq!(refused, (1, Some("cockpit-tui: msg: why".to_string())));
     }
 
     #[test]

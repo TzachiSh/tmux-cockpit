@@ -511,7 +511,7 @@ impl App {
             Ok(h) => self.unhide_in(h, was.as_deref()),
             Err(e) => {
                 let f = state.display();
-                eprintln!("cockpit-tui: cannot bring the hidden panel back from {f}: {e}");
+                crate::out::err_line(format_args!("cockpit-tui: cannot bring the hidden panel back from {f}: {e}"));
                 self.say(Level::Warn, format!("the hidden panel was dropped: {e}"));
             }
         }
@@ -653,7 +653,7 @@ impl App {
             && self.changes_shown().is_some()
             && let Some(Err(e)) = self.changes.as_mut().and_then(Looks::drawn)
         {
-            eprintln!("cockpit-tui: what changed: last seen not saved: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: what changed: last seen not saved: {e}"));
         }
     }
 
@@ -932,7 +932,7 @@ impl App {
             if state_body(&self.pane, &self.cap.cmd, &r).is_some() {
                 self.resume = Some(r);
             } else {
-                eprintln!("cockpit-tui: the steps are too long to keep open");
+                crate::out::err_line("cockpit-tui: the steps are too long to keep open");
             }
         }
         self.sent_basket = self.basket_body.take().or_else(|| self.written_basket(&back, &text));
@@ -1443,7 +1443,9 @@ impl App {
         if let Some(i) = unnamed(text, &refs) {
             // by its place: the basket's contents are never logged
             let n = refs.len();
-            eprintln!("cockpit-tui: the written result does not name ref {i} of {n} as given; the basket is kept");
+            crate::out::err_line(format_args!(
+                "cockpit-tui: the written result does not name ref {i} of {n} as given; the basket is kept"
+            ));
             return None;
         }
         self.basket_text().ok()
@@ -1537,14 +1539,14 @@ impl App {
             Some(Ok(Err(line))) => {
                 self.building = None;
                 self.pending = false;
-                eprintln!("cockpit-tui: {line}");
+                crate::out::err_line(format_args!("cockpit-tui: {line}"));
                 self.view = View::Error { line, hint: None };
                 return;
             }
             Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => {
                 self.building = None;
                 self.pending = false;
-                eprintln!("cockpit-tui: the request's envelope was not built");
+                crate::out::err_line("cockpit-tui: the request's envelope was not built");
                 let line = "the request could not be built".to_string();
                 self.view = View::Error { line, hint: None };
                 return;
@@ -1669,7 +1671,7 @@ impl App {
         let out = match a {
             Ok(o) => o,
             Err(f) => {
-                eprintln!("cockpit-tui: claude failed: {f}");
+                crate::out::err_line(format_args!("cockpit-tui: claude failed: {f}"));
                 let line = match f {
                     Fail::Timeout if !self.timeout.is_zero() => format!("claude took longer than {} s", self.timeout.as_secs()),
                     _ => {
@@ -1768,7 +1770,7 @@ impl App {
             }
             Reply::Untagged(t) => self.result("Result (unlabelled)", t),
             Reply::Unsupported(tag) => {
-                eprintln!("cockpit-tui: claude answered with <{tag}>");
+                crate::out::err_line(format_args!("cockpit-tui: claude answered with <{tag}>"));
                 self.view = View::Error {
                     line: "file edits are not supported in the panel".into(),
                     hint: Some("ask for a command or a prompt for Claude Code instead, or r retries".into()),
@@ -1792,7 +1794,7 @@ impl App {
             };
             return;
         }
-        eprintln!("cockpit-tui: a write asked with no questions left, retrying once");
+        crate::out::err_line("cockpit-tui: a write asked with no questions left, retrying once");
         // into the turn in flight, so a cancel drops the answer with it
         match last {
             Some(t) => t.text = format!("{}\n\n{WRITE_NOW}", t.text),

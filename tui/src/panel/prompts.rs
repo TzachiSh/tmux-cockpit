@@ -42,7 +42,7 @@ pub fn load(name: &str, shipped: &str) -> (String, Option<String>) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (shipped.to_string(), None),
         Err(e) => {
             let note = format!("cannot read {}: {e}; using the shipped prompt", p.display());
-            eprintln!("cockpit-tui: {note}");
+            crate::out::err_line(format_args!("cockpit-tui: {note}"));
             (shipped.to_string(), Some(note))
         }
     };
