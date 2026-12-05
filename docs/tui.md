@@ -130,7 +130,7 @@ left; `install.sh --check` fails when it is missing, will not run, does not answ
 or is older than `TUI_MIN` (`scripts/lib/tui.sh`). `COCKPIT_TUI_BIN` points every script at
 another binary. Loading the plugin runs one offline `--version` and says when the
 binary is missing, will not run, does not answer or is too old, in `tui_refusal`'s words
-(#2102). Each `--version` the scripts ask has 2 s to answer, `TUI_BOUND` (#2152). The
+(#2102). `tui_check` gives `COCKPIT_TUI_BIN`'s `--version` 2 s to answer, `TUI_BOUND` (#2152). The
 plugin's scripts name one fix for that,
 `TUI_FIX` in `scripts/lib/tui.sh`: run `make tui` or `scripts/tui-fetch` in
 the plugin's folder (#1739). A binary that meets `TUI_MIN` but lacks a screen

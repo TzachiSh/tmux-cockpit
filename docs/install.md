@@ -316,7 +316,7 @@ The hooks and the state each one writes: [states-and-hooks.md](states-and-hooks.
   README.
 - Claude Code (or any agent that can run a command on lifecycle events).
 - GNU `timeout` bounds the hook's payload reads, the agent-view poller's `claude agents`,
-  the board's `workdir` call and every `--version` the scripts ask it (#2152). On macOS,
+  the board's `workdir` call and the `--version` that `tui_check` asks it (#2152). On macOS,
   `brew install coreutils` bounds them (as `gtimeout`); stock macOS without coreutils runs them
   unbounded.
 - A Nerd Font is *not* required. The markers are plain Unicode geometry.
