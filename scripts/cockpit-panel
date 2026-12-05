@@ -99,7 +99,8 @@ tell() {
 
 # said, not tell: with no state folder there may be no log to tell it to
 [ -n "$STATE" ] || { said fail "cockpit: $NO_STATE_HOME"; exit 0; }
-# tui_refusal's line for a board that is missing, will not run or is below TUI_MIN (#2109)
+# tui_refusal's line for a board that is missing, will not run, gives no --version within
+# TUI_BOUND or is below TUI_MIN (#2109, #2152)
 if ! tui_state; then
     tui_refusal "$TUI_RC" "$TUI_VER"
     tell "cockpit: $REPLY"

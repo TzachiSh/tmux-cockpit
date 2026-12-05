@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sourced, never run. The required cockpit-tui (#199): where it is, how old it
-# may be. Builtins only, like vnum.sh: install.sh's fail rows use it.
+# may be. It loads on builtins only, like vnum.sh: install.sh's fail rows use it. tui_check
+# forks GNU timeout, through lib/bound.sh, only when it asks the board (#2152).
 
 TUI_MIN=0.8.4
 # shellcheck disable=SC2034  # read by tui-fetch: the release it installs is the floor
@@ -20,14 +21,25 @@ esac
 . "${BASH_SOURCE[0]%/*}/vnum.sh" || return 1
 # shellcheck source=fmt.sh
 . "${BASH_SOURCE[0]%/*}/fmt.sh" || return 1
+# shellcheck source=bound.sh
+. "${BASH_SOURCE[0]%/*}/bound.sh" || return 1
 
-# Prints the version it found. 1: missing or will not run; 2: below TUI_MIN. The one answer to
+# The seconds the board has to answer tui_check's --version (#2152). It prints a constant
+# (tui/src/main.rs), so an answer takes as long as a process start. review-gate's Stop can ask
+# twice in a row, tmux-review's check and then its own, inside the 5 s Claude Code gives that
+# hook (examples/claude-hooks.json): twice 2 s fits, and a row pins it.
+TUI_BOUND=2
+
+# Prints the version it found. 1: missing or will not run; 2: below TUI_MIN; 3: no answer to
+# --version within TUI_BOUND seconds, which GNU timeout ends with 124. The one answer to
 # whether the board is too old (#1899). Its callers include tm and agent-state's account arms before
 # a verb (#2087), tui_state for the scripts that ask before a verb (#2109, #2146), and hook_run
 # and stale_fix after a refusal (#1987). tui_refusal words its code.
 tui_check() {
     local v
-    v=$("$COCKPIT_TUI_BIN" --version 2>/dev/null); v=${v##* }; v=${v#v}
+    v=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" --version 2>/dev/null)
+    [ "$?" != 124 ] || return 3
+    v=${v##* }; v=${v#v}
     [ -n "$v" ] || return 1
     printf '%s\n' "$v"
     semver_ge "$v" "$TUI_MIN" || return 2
@@ -141,7 +153,8 @@ hook_run() {
     return 1
 }
 
-# The fix for a cockpit-tui that is missing or older than TUI_MIN (#1739). The load hint names it
+# The fix for a cockpit-tui that is missing, silent on --version or older than TUI_MIN (#1739,
+# #2152). The load hint names it
 # in the plugin's folder. tui_refusal's line and install.sh --check's cockpit-tui row print it.
 # Unpinned, tui-fetch keeps a binary that
 # meets TUI_MIN, so one on another hook ABI gets TUI_ABI_MSG's fix instead (#1951), and a board
@@ -154,7 +167,8 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # tui_refusal CODE [VERSION]: the one rule from tui_check's code to words (#2099, #2102). TUI_WHY
 # says what is wrong, and REPLY is the line, TUI_WHY then TUI_FIX. One below TUI_MIN (2), which
 # tui-fetch replaces, is older than the plugin, with VERSION and TUI_MIN when the caller gives the
-# version. One that is missing or will not run (1) is that no cockpit-tui runs at its path. tm,
+# version. One that is missing or will not run (1) is that no cockpit-tui runs at its path. One
+# that gave no answer within TUI_BOUND (3) is named by its path and the bound (#2152). tm,
 # cockpit-msg, cockpit-board, cockpit-panel, tmux-branch, tmux-open-path (#2109), tmux-review and
 # its deliver, review-gate, tmux-rename and pane_no_dir (#2146), and stale_fix print REPLY.
 # cockpit.tmux's load hint and install.sh's doctor rows lay out TUI_WHY in their own shape, with
@@ -162,6 +176,7 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 tui_refusal() {
     case ${1:-} in
         2) TUI_WHY="cockpit-tui${2:+ $2} is older than the plugin${2:+, which needs $TUI_MIN}" ;;
+        3) TUI_WHY="cockpit-tui at $COCKPIT_TUI_BIN did not answer --version within $TUI_BOUND s" ;;
         *) TUI_WHY="no cockpit-tui runs at $COCKPIT_TUI_BIN" ;;
     esac
     REPLY="$TUI_WHY: $TUI_FIX"
