@@ -1,7 +1,8 @@
 //! #1407: `cockpit-tui label %N` on a real tmux, a private `-L` server, never the user's
 //! (AGENTS.md): how a message names a pane, `session:window · name`, for the shell's
 //! `label_ask`: an agent's pane by its session name, any other by its window name (#2116). A
-//! pane that is gone exits 1 with nothing printed, and a usage error exits 2.
+//! pane that is gone, or any pane while tmux does not answer the read of the agent list, exits 1
+//! with nothing printed, and a usage error exits 2.
 mod fake;
 
 use std::path::PathBuf;
@@ -56,11 +57,16 @@ impl Rig {
 
     /// `cockpit-tui label <args...>`: its exit code, stdout and stderr.
     fn run(&self, args: &[&str]) -> (Option<i32>, String, String) {
+        self.run_on(&format!("tmux -L {}", self.sock), args)
+    }
+
+    /// [`Rig::run`] with `tmux` as COCKPIT_TMUX.
+    fn run_on(&self, tmux: &str, args: &[&str]) -> (Option<i32>, String, String) {
         let s = self.dir.display();
         let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
             .arg("label")
             .args(args)
-            .env("COCKPIT_TMUX", format!("tmux -L {}", self.sock))
+            .env("COCKPIT_TMUX", tmux)
             .env("HOME", s.to_string())
             .env("CLAUDE_CONFIG_DIR", format!("{s}/.claude"))
             .env("COCKPIT_READONLY", "1")
@@ -102,6 +108,35 @@ fn label_prints_an_agents_session_name_and_any_other_panes_window() {
     let first = r.tmux(&["display-message", "-p", "-t", "t:0", "#{pane_id}"]);
     let (code, out, err) = r.run(&[&first]);
     assert_eq!((code, out.as_str()), (Some(0), "t:0 · w\n"), "{err}");
+}
+
+/// #2116: the agent test needs the agent list, `@cockpit_agents_glob`. A tmux that answers every
+/// read but that one leaves a claude its hooks have not marked unnamed as an agent, and `label`
+/// exits 1 with nothing printed, as for a pane tmux does not answer for, rather than name the
+/// agent by its window.
+#[test]
+fn label_exits_1_when_the_agent_list_is_unread() {
+    let Some(r) = Rig::new("list") else {
+        eprintln!("SKIP: no tmux");
+        return;
+    };
+    r.tmux(&["set", "-g", "@cockpit_statusbar", "off"]);
+    r.tmux(&["source-file", concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lib/statusbar.conf")]);
+    r.tmux(&["set", "-g", "@cockpit_agents_glob", "|claude|"]);
+    // an agent by its command alone, as before its first hook
+    let (a, argv) = fake::held_pane(&r.sock, &r.dir, "claude");
+    fake::settle(&r.sock, &a, "claude", &argv.iter().map(String::as_str).collect::<Vec<_>>());
+    let folder = r.dir.file_name().unwrap().to_string_lossy().into_owned();
+    let (code, out, err) = r.run(&[&a]);
+    assert_eq!((code, out), (Some(0), format!("t:1 · {folder}\n")), "{err}");
+    let stub = r.dir.join("tmux-no-list");
+    let read = "show-option -gqv @cockpit_agents_glob";
+    fake::stub_tmux(
+        &stub,
+        &format!("[ \"$*\" = '{read}' ] && exit 1\nexec tmux -L {} -u \"$@\"\n", r.sock),
+    );
+    let (code, out, err) = r.run_on(&stub.display().to_string(), &[&a]);
+    assert_eq!((code, out.as_str()), (Some(1), ""), "{err}");
 }
 
 #[test]
