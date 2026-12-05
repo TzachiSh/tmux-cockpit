@@ -59,9 +59,8 @@ say() { if is_pane "$PANE"; then dmsg -t "$PANE" "$1"; else dmsg "$1"; fi; }
 
 # Required, but a broken install gets a message rather than a dead key: tui_refusal's line for
 # a board that is missing, will not run or is below TUI_MIN (#2109).
-tui_v=$(tui_check); tui_rc=$?
-if [ "$tui_rc" != 0 ]; then
-    tui_refusal "$tui_rc" "$tui_v"
+if ! tui_state; then
+    tui_refusal "$TUI_RC" "$TUI_VER"
     say "cockpit: $REPLY" 2>/dev/null
     exit 0
 fi
