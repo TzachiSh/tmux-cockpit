@@ -3811,6 +3811,10 @@ RG="cockpit-rg-$$"; SOCKS="$SOCKS $RG"; RGSTATE=$(mktmpd); RGDIR=$(mktmpd)
     'exec -a claude bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$RG" set -g @cockpit_agents_glob \
     '|claude|codex|aider|cursor|opencode|gemini|crush|' >/dev/null 2>&1
+# #2116: an agent's name is the plugin's format, which the board reads: the shared formats, the
+# real file, without the bar.
+"$TMUX_REAL" -L "$RG" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 RGAP=$("$TMUX_REAL" -L "$RG" list-panes -t t: -F '#{pane_id}')
 RGCTL=$("$TMUX_REAL" -L "$RG" split-window -t t -P -F '#{pane_id}' 'exec bash')
 until_cap "$RG" "$RGCTL" '*$*'
@@ -21153,15 +21157,20 @@ KB="cockpit-kb-$$"; SOCKS="$SOCKS $KB"; KBD=$(mktmpd)
 mkdir -p "$KBD/state"
 "$TMUX_REAL" -L "$KB" -f /dev/null new-session -d -s t -x 100 -y 30 \
     'exec sleep 3600' >/dev/null 2>&1
+# #2116: an agent's name is the plugin's format, which the board reads: the shared formats, the
+# real file, without the bar.
+"$TMUX_REAL" -L "$KB" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 KBP=()
-# Both windows are named claude, as agent windows tend to be: the name cannot
-# tell them apart, so .expect is the window id.
+# Both agents are named claude, their session name, in windows named claude too: the name
+# cannot tell them apart, so .expect is the window id.
 for n in claude claude; do
     KBP+=("$("$TMUX_REAL" -L "$KB" new-window -d -n "$n" -P -F '#{pane_id}' -t t: \
         'exec -a claude sleep 3600')")
 done
 for p in "${KBP[@]}"; do
-    "$TMUX_REAL" -L "$KB" set -p -t "$p" @panestate running >/dev/null 2>&1
+    "$TMUX_REAL" -L "$KB" set -p -t "$p" @panestate running \; \
+        set -p -t "$p" @cockpit_title claude >/dev/null 2>&1
 done
 kb_open() {                   # <pane> <action-dir> -> KBW, a board on that pane
     KBW=$("$TMUX_REAL" -L "$KB" new-window -d -P -F '#{pane_id}' -t t: \
@@ -22264,6 +22273,10 @@ is "the block's own folder has a blank in its name" "blank" \
 printf '#!/bin/sh\ncat >/dev/null\necho "<text>NEVER CALLED</text>"\n' > "$PHD/bin/claude"
 chmod +x "$PHD/bin/claude"
 "$TMUX_REAL" -L "$PH" -f /dev/null new-session -d -s t -x 120 -y 40 'exec sleep 300' >/dev/null 2>&1
+# #2116: the plugin's shared formats, the real file, without the bar: an agent's label reads
+# its name off them, and PHC, no agent's, keeps its window's name under them.
+"$TMUX_REAL" -L "$PH" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 PHENV="env -u COCKPIT_CLAUDE $(tq "PATH=$PHD/bin:$SHIM:/usr/bin:/bin")"
 PHENV="$PHENV XDG_STATE_HOME=$(tq "$PHD/state") XDG_CACHE_HOME=$(tq "$PHD")"
 PHENV="$PHENV XDG_CONFIG_HOME=$(tq "$PHD") COCKPIT_LOG=$(tq "$PHD/tui.log")"
@@ -26467,6 +26480,10 @@ LB="cockpit-lb-$$"; SOCKS="$SOCKS $LB"; LBD=$(mktmpd)
 mkdir -p "$LBD/bin"
 "$TMUX_REAL" -L "$LB" -f /dev/null new-session -d -s t -n home -x 120 -y 30 -c "$LBD" \
     'exec sleep 300' >/dev/null 2>&1
+# #2116: the plugin's shared formats, the real file, without the bar: an agent's label reads
+# its name off them, and this shell keeps its window's name under them.
+"$TMUX_REAL" -L "$LB" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 LBP=$("$TMUX_REAL" -L "$LB" new-window -d -P -F '#{pane_id}' -n rv -t t: -c "$LBD" \
     'exec sleep 300')
 "$TMUX_REAL" -L "$LB" set-option -p -t "$LBP" @cockpit_title 'fix the tests'

@@ -68,6 +68,10 @@ fn the_header_and_the_confirm_name_the_pane_by_its_label() {
     }
     // SAFETY: the one test of this binary, so no other thread reads the env.
     unsafe { fake::set_var(&fake::env_lock(), "COCKPIT_TMUX", format!("tmux -L {}", r.sock)) };
+    // #2116: the plugin's shared formats, the real file, loaded without the bar: the board reads an
+    // agent's name off them, and this shell keeps its window's name under them
+    r.tmux(&["set", "-g", "@cockpit_statusbar", "off"]);
+    r.tmux(&["source-file", concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lib/statusbar.conf")]);
     let pane = r.tmux(&[
         "new-window",
         "-d",

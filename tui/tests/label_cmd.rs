@@ -80,6 +80,10 @@ fn label_prints_an_agents_session_name_and_any_other_panes_window() {
         eprintln!("SKIP: no tmux");
         return;
     };
+    // #2116: the plugin's shared formats, the real file, loaded without the bar: the board reads an
+    // agent's name off them, and a pane that is no agent's keeps its window's name under them
+    r.tmux(&["set", "-g", "@cockpit_statusbar", "off"]);
+    r.tmux(&["source-file", concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lib/statusbar.conf")]);
     // a pane running sleep, no agent's: its window name
     let a = r.pane("win");
     let (code, out, err) = r.run(&[&a]);
@@ -88,10 +92,7 @@ fn label_prints_an_agents_session_name_and_any_other_panes_window() {
     r.tmux(&["set-option", "-p", "-t", &a, "@cockpit_title", "fix the tests"]);
     let (code, out, err) = r.run(&[&a]);
     assert_eq!((code, out.as_str()), (Some(0), "t:1 · win\n"), "{err}");
-    // a pane the hooks marked is an agent's, named by its session, as on the board, which reads
-    // its name off the plugin's format: the shared formats, the real file, loaded without the bar
-    r.tmux(&["set", "-g", "@cockpit_statusbar", "off"]);
-    r.tmux(&["source-file", concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lib/statusbar.conf")]);
+    // a pane the hooks marked is an agent's, named by its session, as on the board
     let b = r.pane("agent");
     r.tmux(&["set-option", "-p", "-t", &b, "@panestate", "running"]);
     r.tmux(&["set-option", "-p", "-t", &b, "@cockpit_title", "fix the tests"]);
