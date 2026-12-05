@@ -40,6 +40,8 @@ pulldown-cmark = { version = "=0.13.4", default-features = false }
 # default map is a BTreeMap, which would emit them alphabetically. raw_value: the hook
 # writes a description as the payload has it, escapes and all (#1621).
 serde_json = { version = "1.0.151", features = ["preserve_order", "raw_value"] }
+# derive types the payload each hook sub verb reads, from the member walk (#2119): hook/event.rs.
+serde = { version = "1.0.229", features = ["derive"] }
 
 # The lock, its token and the only environment writers a test may call (#1132).
 [dev-dependencies]

@@ -18,7 +18,8 @@
 //!
 //! A verb runs in four steps, a module each: [`input`] reads the payload under its bounds,
 //! [`mod@env`] reads the environment once, [`plan`] turns the payload and the time into the
-//! writes with no IO, and [`apply`] makes them, the only file writes. `acct-note`'s edge also
+//! writes with no IO, and [`apply`] makes them, the only file writes. A `sub-*` verb's payload is
+//! typed for its verb first ([`event`], #2119), and [`plan`] reads that. `acct-note`'s edge also
 //! reads the file of the pane's account, after tmux names that account. `session` and
 //! `session-id` write tmux options, not files: [`session`] holds their read, plan and writes.
 use crate::data::Launch;
@@ -27,6 +28,7 @@ use std::time::SystemTime;
 
 mod apply;
 mod env;
+mod event;
 mod input;
 mod plan;
 mod session;
@@ -219,7 +221,8 @@ fn edge(c: Call) -> Result<(), String> {
     match c {
         Call::Session | Call::SessionId => session::run(&payload, env.pane(), env.config(), c == Call::Session),
         Call::Sub(v) => {
-            files(&env, |_, now| plan::plan(v, &payload, now));
+            let ev = event::read(v, &payload).map_err(|e| format!("the payload does not type: {e}"))?;
+            files(&env, |_, now| plan::plan(&ev, now));
             Ok(())
         }
         Call::AcctNote => {

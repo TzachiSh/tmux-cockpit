@@ -19,15 +19,17 @@
 //! ends a turn, not the agent, and no documented hook fires when TaskStop or a shutdown ends
 //! one.
 //!
-//! The payload is read as JSON, member by member ([`Members`]). An id is a plain one
-//! ([`Members::id`]), a description the JSON string's body with its escapes ([`desc`]).
+//! The payload is read as JSON, member by member ([`Members`]), and each sub verb's fields are
+//! typed from those members ([`super::event`], #2119). An id is a plain one ([`plain_id`]), a
+//! description the JSON string's body with its escapes ([`desc`]).
+use super::event::{PostToolUse, Stop};
 use serde_json::value::RawValue;
 
 /// The hook's folder in [`crate::store::state_root`]: the log and its `.live` files.
 pub const DIR: &str = "subs";
 
 /// ASCII letters, digits, `-` and `_`, one at least: a name that can only be itself in a path.
-/// [`Members::id`] takes an id by it, and the board finds a session's files by it
+/// [`plain_id`] takes an id by it, and the board finds a session's files by it
 /// ([`crate::data::subagents`]).
 pub fn plain(id: &str) -> bool {
     !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -150,11 +152,15 @@ impl<'a> Members<'a> {
         self.list.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
     }
 
-    /// `key`'s value when it is a plain id: a [`plain`] string of [`ID_MAX`] bytes at most.
-    /// None for anything else.
+    /// `key`'s value when it is a plain id ([`plain_id`]). None for anything else.
     pub fn id(&self, key: &str) -> Option<&'a str> {
-        let s = body(self.get(key)?)?;
-        (plain(s) && s.len() <= ID_MAX).then_some(s)
+        self.get(key).and_then(plain_id)
+    }
+
+    /// Whether the read stopped inside `key`'s value with text left after it: the value broke,
+    /// and was not cut.
+    pub fn broke_at(&self, key: &str) -> bool {
+        matches!(self.stop, Some((Some(k), false)) if k == key)
     }
 }
 
@@ -218,6 +224,14 @@ fn body(v: &RawValue) -> Option<&str> {
     v.get().strip_prefix('"')?.strip_suffix('"')
 }
 
+/// A plain id: a [`plain`] JSON string of [`ID_MAX`] bytes at most, its body as written, so a
+/// string with an escape is no id. None for any other value. [`Members::id`] reads an id by it,
+/// and so do the typed payloads ([`super::event`]).
+pub fn plain_id(v: &RawValue) -> Option<&str> {
+    let s = body(v)?;
+    (plain(s) && s.len() <= ID_MAX).then_some(s)
+}
+
 /// A description: the JSON string's body, escapes and all, so it holds no tab, newline or
 /// quote. None for one with a control byte, or longer than Claude Code sends whole:
 /// [`DESC_UNITS`] UTF-16 units. Claude Code 2.1.331's Stop input holds `_d(description, Qqt)`
@@ -250,28 +264,22 @@ pub fn desc(v: &RawValue) -> Option<&str> {
     (units <= DESC_UNITS).then_some(s)
 }
 
-/// `v`'s members when it is an object.
-fn object(v: &RawValue) -> Option<Members<'_>> {
-    v.get().starts_with('{').then(|| Members::of(v.get().as_bytes()))
-}
-
 /// The row a TaskStop's PostToolUse writes. A plain agent's `tool_response.task_id` is its
 /// agent id. Any other task's is a task id no file holds, so a teammate's row carries what the
 /// reader maps it by: `tool_input.task_id`, the name the model gave when plain, and
 /// `tool_response.command`, the description. Only a teammate's: a shell's or any other task's
 /// description could name one. A failed TaskStop fires no hook. The payload's `tool_response`
 /// is not documented: a change to it drops the rows.
-pub fn taskstop<'a>(p: &Members<'a>) -> Option<Row<'a>> {
-    if p.get("tool_name")?.get() != r#""TaskStop""# {
+pub fn taskstop<'a>(e: &PostToolUse<'a>) -> Option<Row<'a>> {
+    if e.tool_name? != "TaskStop" {
         return None;
     }
-    let input = object(p.get("tool_input")?)?;
-    let output = object(p.get("tool_response")?)?;
-    match output.get("task_type")?.get() {
-        r#""local_agent""# => Some(Row::Kill(output.id("task_id")?)),
-        r#""in_process_teammate""# => {
-            let name = input.id("task_id").unwrap_or_default();
-            let desc = output.get("command").and_then(desc).unwrap_or_default();
+    let (input, output) = (e.tool_input.as_ref()?, e.tool_response.as_ref()?);
+    match output.task_type? {
+        "local_agent" => Some(Row::Kill(output.task_id?)),
+        "in_process_teammate" => {
+            let name = input.task_id.unwrap_or_default();
+            let desc = output.command.and_then(desc).unwrap_or_default();
             (!name.is_empty() || !desc.is_empty()).then_some(Row::KillTm { name, desc })
         }
         _ => None,
@@ -314,12 +322,9 @@ fn holds(t: &str, open: u8, close: u8) -> bool {
 /// its agents from the set, and the set would end them all. The skipped labels are the
 /// non-agent ones code.claude.com/docs/en/hooks (Stop input) lists; a raw discriminant, the
 /// fallback for a type it does not know, is not one of them.
-pub fn set<'a>(p: &Members<'a>) -> Result<Set<'a>, &'static str> {
-    let Some(arr) = p.get("background_tasks") else {
-        return Err(match p.stop {
-            Some((Some("background_tasks"), false)) => "nested",
-            _ => "array",
-        });
+pub fn set<'a>(e: &Stop<'a>) -> Result<Set<'a>, &'static str> {
+    let Some(arr) = e.background_tasks else {
+        return Err(if e.broke { "nested" } else { "array" });
     };
     let a = arr.get();
     let Some(inner) = a
@@ -359,6 +364,8 @@ pub fn set<'a>(p: &Members<'a>) -> Result<Set<'a>, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hook::Verb;
+    use crate::hook::event::{Body, HookEvent, read};
 
     fn members(s: &str) -> Members<'_> {
         Members::of(s.as_bytes())
@@ -368,9 +375,28 @@ mod tests {
         format!(r#"{{"session_id":"s1","hook_event_name":"Stop","background_tasks":[{tasks}],"session_crons":[]}}"#)
     }
 
+    /// `s` typed as a Stop's payload, as `sub-reconcile` reads it.
+    fn stop_of(s: &str) -> Stop<'_> {
+        match read(Verb::SubReconcile, s.as_bytes()) {
+            Ok(HookEvent { body: Body::Stop(e), .. }) => e,
+            other => panic!("not a Stop: {other:?}"),
+        }
+    }
+
+    /// `s` typed as a PostToolUse payload, as `sub-taskstop` reads it.
+    fn tool_of(s: &str) -> PostToolUse<'_> {
+        match read(Verb::SubTaskstop, s.as_bytes()) {
+            Ok(HookEvent {
+                body: Body::PostToolUse(e),
+                ..
+            }) => e,
+            other => panic!("not a PostToolUse: {other:?}"),
+        }
+    }
+
     fn words(tasks: &str) -> Result<String, &'static str> {
         let p = stop(tasks);
-        set(&members(&p)).map(|s| s.line(0))
+        set(&stop_of(&p)).map(|s| s.line(0))
     }
 
     #[test]
@@ -440,9 +466,9 @@ mod tests {
         ] {
             assert_eq!(words(tasks), Err(why), "{tasks}");
         }
-        assert_eq!(set(&members(r#"{"session_id":"s1"}"#)), Err("array"));
+        assert_eq!(set(&stop_of(r#"{"session_id":"s1"}"#)), Err("array"));
         let cut = stop(r#"{"id":"a1","type":"subagent"}"#);
-        assert_eq!(set(&members(&cut[..cut.len() - 30])), Err("array"));
+        assert_eq!(set(&stop_of(&cut[..cut.len() - 30])), Err("array"));
     }
 
     #[test]
@@ -470,10 +496,10 @@ mod tests {
             )
         };
         let p = ts(r#""task_id":"x""#, "a1", "local_agent");
-        assert_eq!(taskstop(&members(&p)), Some(Row::Kill("a1")));
+        assert_eq!(taskstop(&tool_of(&p)), Some(Row::Kill("a1")));
         let p = ts(r#""task_id":"tm1""#, "t0sm6hcnt", "in_process_teammate");
         assert_eq!(
-            taskstop(&members(&p)),
+            taskstop(&tool_of(&p)),
             Some(Row::KillTm {
                 name: "tm1",
                 desc: "i1 named"
@@ -481,15 +507,15 @@ mod tests {
         );
         let p = ts("", "t0sm6hcnt", "in_process_teammate");
         assert_eq!(
-            taskstop(&members(&p)),
+            taskstop(&tool_of(&p)),
             Some(Row::KillTm {
                 name: "",
                 desc: "i1 named"
             })
         );
         let p = ts(r#""task_id":"b1""#, "b1", "local_bash");
-        assert_eq!(taskstop(&members(&p)), None);
+        assert_eq!(taskstop(&tool_of(&p)), None);
         let p = r#"{"session_id":"s1","tool_name":"TaskStop","tool_input":{"task_id":"a1"},"tool_response":"Error: no task"}"#;
-        assert_eq!(taskstop(&members(p)), None);
+        assert_eq!(taskstop(&tool_of(p)), None);
     }
 }
