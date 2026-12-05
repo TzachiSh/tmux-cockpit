@@ -13222,6 +13222,18 @@ is "and with no tmux-cockpit marketplace: removes nothing and says so" "0|$ML0|1
 mod_run "$MOTHER" --hooks --remove
 is "--hooks --remove when tmux-cockpit is another checkout: names it and leaves it" "0|$ML0|1" \
     "$MDRC|$MDARGV|$(mod_said 'is directory /elsewhere/tmux-cockpit, not this checkout; left alone')"
+# A marketplace whose source names no kind is a bad entry: the run cannot tell whether it is this
+# checkout, so it fails and makes no other call (#2134).
+MNOKIND='[{"name":"tmux-cockpit","path":"/elsewhere/tmux-cockpit"}]'
+mnk='FAILED   claude plugin marketplace list --json gives the tmux-cockpit marketplace'
+mnk="$mnk no source kind"
+mod_run "$MNOKIND" --hooks
+is "--hooks when tmux-cockpit's source names no kind: fails, adds and installs nothing (#2134)" \
+    "1|$ML0|1" "$MDRC|$MDARGV|$(printf '%s\n' "$MDOUT" | grep -cxF -- "$mnk")"
+mod_run "$MNOKIND" --uninstall --hooks
+is "--uninstall --hooks when its source names no kind: fails, and removes nothing" \
+    "1|$ML0|1" "$MDRC|$MDARGV|$(printf '%s\n' "$MDOUT" | grep -cxF -- "$mnk")"
+unset MNOKIND mnk
 mod_run "$MOURS" --uninstall --hooks --dry-run
 is "--uninstall --hooks --dry-run runs no claude and names the remove" "0||1" \
     "$MDRC|$MDARGV|$(mod_said "dry-run: would run claude $MREM")"
@@ -34322,6 +34334,13 @@ is "--check, the mod's value in enabledPlugins is null: a fail mod row, not a mo
 is "--check, cockpit's marketplace entry with no source: a fail mod row that names the source" \
    "$mcw extraKnownMarketplaces.tmux-cockpit.source $mcf" \
    "$(mcbad 'del(.extraKnownMarketplaces["tmux-cockpit"].source)')"
+# A source that names no kind, a string, is a bad entry, not a marketplace called null (#2134).
+is "--check, cockpit's marketplace entry with a source of no kind: a fail mod row (#2134)" \
+   "$mcw extraKnownMarketplaces.tmux-cockpit.source.source $mcf" \
+   "$(mcbad '.extraKnownMarketplaces["tmux-cockpit"].source = {}')"
+is "--check, cockpit's marketplace entry whose kind is no string: the same row" \
+   "$mcw extraKnownMarketplaces.tmux-cockpit.source.source $mcf" \
+   "$(mcbad '.extraKnownMarketplaces["tmux-cockpit"].source.source = 5')"
 # The entry's key is the marketplace's name: a name field inside its source does not replace it
 # (#2135).
 mcset "$MC/hooks.json" "$MCON + {extraKnownMarketplaces: {other: {source:

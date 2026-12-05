@@ -113,9 +113,12 @@ mod_names() {
 }
 # A jq def over a list of marketplaces in the shape `claude plugin marketplace list --json`
 # prints: the one named $n is none, ours (a directory at $d, this checkout), or its source and
-# where it is.
-mod_where_jq='def mod_where($n; $d): [.[] | select(.name == $n)]
+# where it is. A marketplace's kind is a string, no_kind's rule: one whose source names none is
+# no marketplace called null, and mod_where ends with exit 7 on it (#2134).
+mod_where_jq='def no_kind: (.source | type) != "string";
+def mod_where($n; $d): [.[] | select(.name == $n)]
     | if length == 0 then "none"
+      elif (.[0] | no_kind) then ("" | halt_error(7))
       elif .[0].source == "directory" and .[0].path == $d then "ours"
       else "\(.[0].source) \(.[0].path // .[0].repo // .[0].url // "")" end;'
 
@@ -373,8 +376,9 @@ set*\ @catppuccin_window_current_text\ *)
         else
             # <where>:<enabled>, the marketplaces put in the shape claude's list prints. The types
             # come first: what the row reads is as Claude Code's settings reference gives it
-            # (docs/mod.md), marketplaces that are objects with a source object, and plugins whose
-            # value for the mod is a boolean. Of these keys only an entry's source is required:
+            # (docs/mod.md), marketplaces that are objects with a source object that names its
+            # kind (#2134), and plugins whose value for the mod is a boolean. Of these keys only
+            # an entry's source and its kind are required:
             # any other that is absent is no fault, while one that is there and null is a wrong
             # type like any other. On a fault the filter prints the first such key and ends with
             # exit 7. Here 7 means that alone: jq's own exits stop at 5, and 6 is one_value's,
@@ -386,6 +390,7 @@ set*\ @catppuccin_window_current_text\ *)
                           else to_entries[] | "extraKnownMarketplaces.\(.key)" as $k | .value
                             | if type != "object" then $k
                               elif (.source | type) != "object" then "\($k).source"
+                              elif (.source | no_kind) then "\($k).source.source"
                               else empty end end),
                       (select(has("enabledPlugins")) | .enabledPlugins
                         | if type != "object" then "enabledPlugins"
@@ -680,9 +685,16 @@ mod_step() {                  # install | remove
     mod_call plugin marketplace list --json || return
     # none, ours, or the other marketplace's source and where it is
     at=$(printf '%s' "$mod_out" |
-            jq -er --arg n "$mk" --arg d "$DIR" "$mod_where_jq"' mod_where($n; $d)' 2>/dev/null) ||
-        { printf 'FAILED   claude plugin marketplace list --json printed no list\n' >&2
-          rc=1; return; }
+            jq -er --arg n "$mk" --arg d "$DIR" "$mod_where_jq"' mod_where($n; $d)' 2>/dev/null)
+    case $? in
+        0) ;;
+        # mod_where's exit for a marketplace of no kind: this may be the checkout or not.
+        7) printf 'FAILED   claude %s gives the %s marketplace no source kind\n' \
+               'plugin marketplace list --json' "$mk" >&2
+           rc=1; return ;;
+        *) printf 'FAILED   claude plugin marketplace list --json printed no list\n' >&2
+           rc=1; return ;;
+    esac
     case $1:$at in
         install:none) mod_call plugin marketplace add "$DIR" --scope user || return ;;
         install:ours) ;;
