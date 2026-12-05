@@ -18,7 +18,8 @@ esac
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN. The one answer to
 # whether the board is too old (#1899). Its callers include tm and agent-state's account arms before
-# a verb (#2087), and hook_run and stale_fix after a refusal (#1987). tui_refusal words its code.
+# a verb (#2087), the board, the panel, tmux-branch and tmux-open-path (#2109), and hook_run and
+# stale_fix after a refusal (#1987). tui_refusal words its code.
 tui_check() {
     local v
     v=$("$COCKPIT_TUI_BIN" --version 2>/dev/null); v=${v##* }; v=${v#v}
@@ -122,10 +123,9 @@ hook_run() {
     return 1
 }
 
-# The fix for a cockpit-tui that is missing or older than TUI_MIN (#1739). The load hint and the
-# board's and the panel's notes for a missing one name it in the plugin's folder. tmux-open-path's
-# and tmux-branch's notes for a missing one, tui_refusal's line and install.sh --check's
-# cockpit-tui row print it. Unpinned, tui-fetch keeps a binary that
+# The fix for a cockpit-tui that is missing or older than TUI_MIN (#1739). The load hint names it
+# in the plugin's folder. tui_refusal's line and install.sh --check's cockpit-tui row print it.
+# Unpinned, tui-fetch keeps a binary that
 # meets TUI_MIN, so one on another hook ABI gets TUI_ABI_MSG's fix instead (#1951), and a board
 # that sends a verb the plugin does not know gets make tui (cockpit-board).
 TUI_FIX="run make tui, or scripts/tui-fetch (prefix U does it only with @cockpit_tui_fetch on)"
@@ -137,7 +137,8 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # says what is wrong, and REPLY is the line, TUI_WHY then TUI_FIX. One below TUI_MIN (2), which
 # tui-fetch replaces, is older than the plugin, with VERSION and TUI_MIN when the caller gives the
 # version. One that is missing or will not run (1) is that no cockpit-tui runs at its path. tm,
-# cockpit-msg and stale_fix print REPLY. cockpit.tmux's load hint and install.sh's doctor rows lay
+# cockpit-msg, cockpit-board, cockpit-panel, tmux-branch, tmux-open-path (#2109) and stale_fix
+# print REPLY. cockpit.tmux's load hint and install.sh's doctor rows lay
 # out TUI_WHY in their own shape, with the plugin's folder or the doctor's columns.
 tui_refusal() {
     case ${1:-} in
