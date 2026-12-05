@@ -32,9 +32,10 @@ TUI_BOUND=2
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN; 3: no answer to
 # --version within TUI_BOUND seconds, which GNU timeout ends with 124. The one answer to
-# whether the board is too old (#1899). Its callers include tm and agent-state's account arms before
-# a verb (#2087), tui_state for the scripts that ask before a verb (#2109, #2146), and hook_run
-# and stale_fix after a refusal (#1987). tui_refusal words its code.
+# whether the board is too old (#1899). tui_state keeps it for the run, and the scripts that ask
+# before a verb, agent-state's arms, hook_run and stale_fix read it there (#2109, #2146, #2155). The
+# load, the doctor, agent-poll and cockpit-msg ask here once a run, and tui-fetch asks again after
+# it installs a binary. tui_refusal words its code.
 tui_check() {
     local v
     v=$(bound "$TUI_BOUND" "$COCKPIT_TUI_BIN" --version 2>/dev/null)
@@ -52,6 +53,8 @@ tui_check() {
 # before a verb, and the two libs that hold workdir_ask and label_ask as they load, so both and
 # every subshell after them read the kept answer and fork nothing. Those libs are not named by
 # file here: tests/changed.sh reads a lib's name in another lib as a dependency (#748).
+# agent-state's account arms, its dir and its SessionEnd ask it before their verb, and hook_run
+# and stale_fix after a refusal, so a run asks the board's --version once (#2155).
 tui_state() {
     # shellcheck disable=SC2034  # TUI_VER: its callers pass it to tui_refusal
     [ -n "${TUI_RC:-}" ] || { TUI_VER=$(tui_check); TUI_RC=$?; }
@@ -128,9 +131,10 @@ pinned_fields() {
 # (#1987). Any other exit, exit 1 the verb's own failure (Exit::Failed) among them, is shown with
 # that line of stderr and no advice, and with none its words end at the exit (#1986, #2124).
 # err_line makes that line's control characters spaces, so it stays one line. Every exit from a
-# binary tui_check fails gets stale_fix's line (#1949, #2099): tui_refusal's line, for one below
+# binary tui_state refuses gets stale_fix's line (#1949, #2099): tui_refusal's line, for one below
 # TUI_MIN (0.6.0 to 0.8.3 on ABI 5), which tui-fetch replaces, and for one that is missing or whose
-# --version fails. No tmux call otherwise.
+# --version fails. Each check reads tui_state, so a refusal asks --version once, whichever checks
+# it reaches (#2155). No tmux call otherwise.
 hook_run() {
     local rc said err msg sig
     said=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
@@ -138,12 +142,12 @@ hook_run() {
     [ "$rc" != 4 ] || return 4
     err_line "$said"
     err=$REPLY
-    if [ "$rc" = 3 ] && tui_check >/dev/null; then
+    if [ "$rc" = 3 ] && tui_state; then
         msg="exited 3; $TUI_ABI_MSG"
     elif [ "$rc" -gt 128 ] && sig=$(kill -l "$rc" 2>/dev/null) && [ -n "$sig" ] &&
-        tui_check >/dev/null; then
+        tui_state; then
         msg="exited $rc, signal $((rc - 128)) (SIG$sig)${err:+: $err}"
-    elif ! tui_stale "$rc" /dev/stdin <<< "$said" && tui_check >/dev/null; then
+    elif ! tui_stale "$rc" /dev/stdin <<< "$said" && tui_state; then
         msg="exited $rc${err:+: $err}"
     else
         stale_fix
@@ -181,13 +185,14 @@ tui_refusal() {
     esac
     REPLY="$TUI_WHY: $TUI_FIX"
 }
-# stale_fix: the fix for a board that answered as one older than the plugin, or that tui_check
+# stale_fix: the fix for a board that answered as one older than the plugin, or that tui_state
 # refused, in REPLY: TUI_BUILD_MSG for one that meets TUI_MIN, and tui_refusal's line for any
-# other, so a board that has gone missing is not told it is older (#2099). tm, tmux-branch,
+# other, so a board that has gone missing is not told it is older (#2099). It reads the answer
+# tui_state keeps for the run, so after a check it forks nothing (#2155). tm, tmux-branch,
 # tmux-open-path, hook_run, and agent-state's account arms, its dir and its SessionEnd print it.
 stale_fix() {
     local c
-    tui_check >/dev/null
+    tui_state
     c=$?
     if [ "$c" = 0 ]; then REPLY=$TUI_BUILD_MSG; else tui_refusal "$c"; fi
 }

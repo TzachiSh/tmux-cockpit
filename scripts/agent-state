@@ -69,7 +69,7 @@ sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
 # the account: cockpit-tui's acct-note has tmux run it when the reading it keeps closes the account
 # (tui/src/hook.rs, auto_edge). It hands any word on: cockpit-tui logs one that names no account.
 # The board is checked first, as #1899 asks of a script that runs a verb: this arm runs at a turn
-# end or a closing edge, never at a render. A board tui_check refuses runs no verb. An answer
+# end or a closing edge, never at a render. A board tui_state refuses runs no verb. An answer
 # tui_stale reads as a board older than the plugin, and any exit but 0 and 1, is said through
 # hook_fault. 1 is the verb's own refusal, which cockpit-tui logs with why (#2087).
 account-auto|account-auto-all)
@@ -83,7 +83,7 @@ account-auto|account-auto-all)
     . "${d%/*}/lib/tui.sh" 2>/dev/null || { lib_fault tui.sh "auto mode moved nothing"; exit 0; }
     # shellcheck source=lib/xdg.sh
     . "${d%/*}/lib/xdg.sh" 2>/dev/null || { lib_fault xdg.sh "auto mode moved nothing"; exit 0; }
-    if ! tui_check >/dev/null; then
+    if ! tui_state; then
         stale_fix
         hook_fault "agent-state $1: $REPLY, so auto mode moved nothing"
         exit 0
@@ -111,14 +111,14 @@ account-auto|account-auto-all)
 # tree its cwd is not (docs/review.md). cockpit-tui's workdir --set sets @cockpit_dir and, in the
 # same tmux call, @cockpit_folder, the name of the folder the board then picks, so the tab, the
 # border and the board name it at once. The board is checked first, as #1899 asks of a script that
-# runs a verb: one tui_check refuses runs none, and stale_fix's line goes to stderr with exit 1.
+# runs a verb: one tui_state refuses runs none, and stale_fix's line goes to stderr with exit 1.
 # So does an answer tui_stale reads as a board older than the plugin, one with no --set (#2118).
 # Else the verb's stderr and exit are handed on: 2 and one line for a <path> that is not an
 # absolute path to a folder that is there, or holds a control character. It prints no stdout.
 dir)
     # shellcheck source=lib/tui.sh
     . "${d%/*}/lib/tui.sh" || exit 1
-    if ! tui_check >/dev/null; then
+    if ! tui_state; then
         stale_fix
         printf 'agent-state dir: %s\n' "$REPLY" >&2
         exit 1
@@ -797,13 +797,13 @@ tmux ${unmark[@]+"${unmark[@]}"} ${subs_cmd[@]+"${subs_cmd[@]}" ';'} \
 # The recorded dir comes back through cockpit-tui's workdir --set (#2118), after the call above
 # dropped the dir the session set and its name: it sets @cockpit_dir and, in one tmux call,
 # @cockpit_folder, the name of the folder the board then picks. The board is checked first, as
-# #1899 asks of a script that runs a verb. One tui_check refuses runs none, and that, or any exit
+# #1899 asks of a script that runs a verb. One tui_state refuses runs none, and that, or any exit
 # but 0, is said through hook_fault: stale_fix's line for an answer tui_stale reads as a board
 # older than the plugin, one with no --set, and the verb's own line for the rest, as its 2 for a
 # recorded dir that is gone, not absolute or holds a control character. The dir then stays unset.
 if [ -n "$back" ]; then
     notback=", so the folder set before the session is not back"
-    if ! tui_check >/dev/null; then
+    if ! tui_state; then
         stale_fix
         hook_fault "agent-state $verb: $REPLY$notback"
     else
