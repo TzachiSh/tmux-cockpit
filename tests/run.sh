@@ -2787,9 +2787,10 @@ fi
 echo "== review-gate and agent-context: a lib that cannot load is said, never on stdout (#2055) =="
 # Each copy of scripts/ lacks the libs its name lists, dot-joined, made with cp -R under mktmpd.
 # A tmux on PATH logs each display-message that is no -p read, then runs the shim. A stub board
-# fails every hook with 2. Each call's stdout goes to $LGD/out and its stderr to $LGD/err. A fault
-# whose lib/fmt.sh cannot load stays unsaid, since fmt.sh holds hook_fault, and --concede, the
-# agent's own call, keeps its stderr line and shows nothing on the client.
+# answers hook launch with 0, or with 1 once $LGD/launch1 exists, and fails every other hook with 2.
+# Each call's stdout goes to $LGD/out and its stderr to $LGD/err. A fault whose lib/fmt.sh cannot
+# load stays unsaid, since fmt.sh holds hook_fault, and --concede, the agent's own call, keeps its
+# stderr line and shows nothing on the client.
 if need_tmux "a lib that fails to load in review-gate or agent-context"; then :; else
 LG="cockpit-lg-$$"; SOCKS="$SOCKS $LG"
 LGD=$(mktmpd); LGLOG="$LGD/calls"
@@ -2800,7 +2801,14 @@ for lg_c in xdg hook tui xdg.fmt hook.fmt; do
     mkdir "$LGD/no$lg_c"; cp -R "$DIR/scripts" "$LGD/no$lg_c/"
     for lg_f in ${lg_c//./ }; do rm "$LGD/no$lg_c/scripts/lib/$lg_f.sh"; done
 done
-printf '#!/bin/sh\nexit 2\n' > "$LGD/board"; chmod +x "$LGD/board"
+cat > "$LGD/board" <<LGBEOF
+#!/bin/sh
+case "\$*" in
+    *" launch") [ ! -e $(tq "$LGD/launch1") ] || { echo 'zz walk' >&2; exit 1; }; exit 0 ;;
+esac
+exit 2
+LGBEOF
+chmod +x "$LGD/board"
 cat > "$LGD/tmux" <<LGEOF
 #!/bin/sh
 [ "\$1" = display-message ] && [ "\$2" != -p ] && printf '%s\n' "\$*" >> $(tq "$LGLOG")
@@ -2841,7 +2849,7 @@ is "#2055: --concede without lib/hook.sh says it on stderr only, with no client 
 lgr "$LGD/noxdg.fmt/scripts" review-gate "$LGSTOP"; lgrc=$?
 is "#2055: a Stop without lib/xdg.sh and lib/fmt.sh says nothing and exits 0" \
     "0||0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
-LGH="the context gauge and the allowance are not read, and the status line is empty"
+LGH="the context gauge, the allowance and the title are not read, and the status line is empty"
 LGPAY='{"model":{"display_name":"M"},"context_window":{"used_percentage":42},'
 LGPAY=$LGPAY'"rate_limits":{"five_hour":{"used_percentage":10,"resets_at":1999999999}}}'
 lgr "$LGD/nohook/scripts" agent-context "$LGPAY"; lgrc=$?
@@ -2851,20 +2859,28 @@ is "#2055: agent-context without lib/hook.sh says so, and prints no status line"
 lgr "$LGD/nohook.fmt/scripts" agent-context "$LGPAY"; lgrc=$?
 is "#2055: agent-context without lib/hook.sh and lib/fmt.sh says nothing and prints nothing" \
     "0||0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
+lgr "$LGD/notui/scripts" agent-context "$LGPAY"; lgrc=$?
+is "#2055: agent-context without lib/tui.sh says so, and prints no status line" \
+    "0|$LGC/tui.sh, so $LGH|0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
 if ! command -v jq >/dev/null 2>&1; then
-    skip_ "#2055: agent-context without lib/tui.sh says so (no jq)"
     skip_ "#2055: agent-context whose acct-note fails says only that (no jq)"
 else
-    lgr "$LGD/notui/scripts" agent-context "$LGPAY"; lgrc=$?
-    is "#2055: agent-context without lib/tui.sh says so, and its status line is unchanged" \
-        "0|$LGC/tui.sh, so the allowance reading was not kept for the pane's account|M · ctx 42%" \
-        "$lgrc|$(cat "$LGLOG")|$(cat "$LGD/out")"
-    # The call above set @panestate_rl: unset, the reading has moved, so acct-note runs.
+    # With no allowance on the pane, the reading has moved, so acct-note runs.
     "$TMUX_REAL" -L "$LG" set -pu -t "$LGP" @panestate_rl
     lgr "$DIR/scripts" agent-context "$LGPAY"; lgrc=$?
     is "#2055: agent-context whose acct-note fails says only that, not that lib/tui.sh failed" \
         "0|1|0" "$lgrc|$(lgn 'cockpit-tui hook acct-note')|$(lgn 'could not load')"
 fi
+# #2091: agent-context asks the board's launch before it reads its payload, as the hooks do
+# (#1992). A board whose launch fails leaves the pane's options as they were, draws no status
+# line, and hook_run says so on the client.
+"$TMUX_REAL" -L "$LG" set -p -t "$LGP" @panestate_ctx 7 \; set -p -t "$LGP" @cockpit_title kept
+: > "$LGD/launch1"
+lgr "$DIR/scripts" agent-context "$LGPAY"; lgrc=$?
+is "#2091: agent-context whose board fails hook launch writes nothing and draws no status line" \
+    "0|1|0|7|kept" "$lgrc|$(lgn 'cockpit-tui hook launch exited 1')|$(lgb)|$(
+        "$TMUX_REAL" -L "$LG" show -pqv -t "$LGP" @panestate_ctx)|$(
+        "$TMUX_REAL" -L "$LG" show -pqv -t "$LGP" @cockpit_title)"
 "$TMUX_REAL" -L "$LG" kill-server >/dev/null 2>&1
 unset -f lgr lgb lgn; unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY lg_c lg_f lgrc
 fi
@@ -3823,31 +3839,13 @@ printf '{"type":"ai-title","aiTitle":"First topic"}\n{"type":"user"}\n{"type":"a
 rg_run "$RGPAY"; is "a clean tree exits 0" "GRC=0" "$(rg_rc)"
 is "no review is pending on a clean tree" "" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)"
-is "the newest ai-title becomes the pane's title" "Fix the parser" \
+# #2091: a Stop writes no title, whatever the transcript holds. The status line writes
+# @cockpit_title from Claude Code's session_name (scripts/agent-context), and no hook reads the
+# transcript's ai-title records any more.
+is "#2091: a Stop writes no @cockpit_title, whatever its transcript holds" "" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_title)"
 is "the session id is stashed for prefix i" "11111111-2222-4333-8444-555555555555" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_session)"
-# #1908: a title that ends in ;. tmux reads an argument that ends in ; as the end of its command,
-# so @cockpit_title lost the ;, never read back the same, and each Stop wrote it again. A tmux on
-# PATH logs each write; the transcript's own title comes back after.
-RGT=$(mktmpd); : > "$RGT/sets"
-printf '{"type":"ai-title","aiTitle":"Fix the parser;"}\n' > "$RGT/tx.jsonl"
-printf '{"session_id":"%s","transcript_path":"%s/tx.jsonl","cwd":"%s",%s}\n' \
-    11111111-2222-4333-8444-555555555555 "$RGT" "$RGDIR" \
-    '"hook_event_name":"Stop","stop_hook_active":false' > "$RGT/pay"
-cat > "$RGT/tmux" <<RGTEOF
-#!/bin/sh
-case "\$*" in *set-option*@cockpit_title*) echo T >> $(printf '%q' "$RGT/sets") ;; esac
-exec "$SHIM/tmux" "\$@"
-RGTEOF
-chmod +x "$RGT/tmux"
-RG_PRE="PATH=$(printf '%q' "$RGT"):\$PATH " rg_run "$RGT/pay"
-RG_PRE="PATH=$(printf '%q' "$RGT"):\$PATH " rg_run "$RGT/pay"
-rgt_t=$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_title)
-is "#1908: a title that ends in ; is kept whole, and two Stops write it once" \
-   "Fix the parser;|1" "$rgt_t|$(grep -c '^T$' "$RGT/sets")"
-rg_run "$RGPAY"
-unset RGT rgt_t
 # #315: the Stop's session id goes through agent-state session's checks (#308), now cockpit-tui's
 # hook session-id (#1624): a UUID only, a new id drops the old transcript, and the ids come from
 # the payload's first 4 KB.
@@ -4045,14 +4043,17 @@ rge_n() { grep -c "^$1" "$RGELOG"; }           # <S|M> -> how many so far
 rge_set() { "$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_review_err "$1"; }
 rge_pre="PATH=$(printf '%q' "$RGE"):\$PATH "
 "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review_err
+# The #1407 row below names the pane by its title. No Stop writes one (#2091), so it is set here by
+# hand, as the status line sets it.
+"$TMUX_REAL" -L "$RG" set-option -p -t "$RGAP" @cockpit_title 'Fix the parser'
 RG_PRE="PATH=$(printf '%q' "$RGE"):$(printf '%q' "$RGMK"):\$PATH " rg_run "$RGPAY"
 is "#960: a diff that cannot be read (2) sets @cockpit_review_err to why" \
     "the diff cannot be read" "$(rge_err)"
 is "and says it in one message" "1" "$(rge_n M)"
 is "#2053: and holds it until a key, through hook_fault" "1" \
     "$(grep -cF 'M display-message -d 0 -l tmux-cockpit: the ◆ of ' "$RGELOG")"
-# #1407: the pane by its label, read here from tmux (the title is the one the hook set),
-# never its id
+# #1407: the pane by its label, read here from tmux (the title is the one set above), never
+# its id
 rge_l="$("$TMUX_REAL" -L "$RG" display -p -t "$RGAP" '#{session_name}:#{window_index}') · $(
     "$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_title)"
 is "#1407: the message names the pane by its label, not its id" "1|0" \
@@ -4366,8 +4367,7 @@ esac
 # #1992: review-gate asks cockpit-tui's launch first. A stub board answers it with exit 3, a fault
 # (another hook ABI), or with exit 4, a nested claude's Stop, and logs each hook call. On a fault
 # the concession and the /goal cap still run, since they need no board, and the drain and
-# flag_pane, which write the ◆, the title and the session id, do not. A nested Stop runs none of
-# them.
+# flag_pane, which write the ◆ and the session id, do not. A nested Stop runs none of them.
 RGB=$(mktmpd)
 RGL="hook --abi $(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI") launch"
 rg_board() {                  # <launch's exit>: the stub answering with it, and a fresh call log
@@ -4375,17 +4375,15 @@ rg_board() {                  # <launch's exit>: the stub answering with it, and
     printf '[ "$4" != launch ] || exit %s\nexit 3\n' "$1" >> "$RGB/tui"
     chmod +x "$RGB/tui"; : > "$RGB/calls"
 }
-rg_marks() {                  # the ◆, the title and the queued spool on the pane, then the calls
-    printf '◆[%s] title[%s] spool[%s] %s' \
+rg_marks() {                  # the ◆ and the queued spool on the pane, then the calls
+    printf '◆[%s] spool[%s] %s' \
         "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)" \
-        "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_title)" \
         "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review_spool)" \
         "$(paste -sd'|' "$RGB/calls")"
 }
-rg_unmark() {                 # no ◆ and no title, a review queued, the cap at 2, no count
+rg_unmark() {                 # no ◆, a review queued, the cap at 2, no count
     printf 'Code review from the human\n\nSPOOL-HELD\n' > "$RGB/spool.md"
     "$TMUX_REAL" -L "$RG" set-option -pu -t "$RGAP" @cockpit_review \; \
-        set-option -pu -t "$RGAP" @cockpit_title \; \
         set-option -p -t "$RGAP" @cockpit_review_spool "$RGB/spool.md" \; \
         set -g @cockpit_rewake_cap 2 >/dev/null 2>&1
     rm -f "$RGLOOP" "$RGCF"
@@ -4397,8 +4395,8 @@ case "$(cat "$RGSTATE/out")" in
     *'"continue":false'*'2 stop-hook rewakes'*) rg_cap=capped ;;
     *) rg_cap="not capped: $(cat "$RGSTATE/out")" ;;
 esac
-is "a Stop whose launch faults still caps a /goal chain, with no ◆, title or session id (#1992)" \
-    "capped ◆[] title[] spool[$RGB/spool.md] $RGL|$RGL" "$rg_cap $(rg_marks)"
+is "a Stop whose launch faults still caps a /goal chain, with no ◆ or session id (#1992)" \
+    "capped ◆[] spool[$RGB/spool.md] $RGL|$RGL" "$rg_cap $(rg_marks)"
 TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede \
     'FAULT-CONCEDE' >/dev/null
 rg_run "$RGPAY"
@@ -4409,15 +4407,15 @@ case "$(cat "$RGSTATE/out")" in
 esac
 : > "$RGB/calls"
 rg_run "$RGPAY"
-is "and leaves a queued review armed, with no ◆ or title: a fault runs no drain or flag (#1992)" \
-    "out[] ◆[] title[] spool[$RGB/spool.md] $RGL" "out[$(cat "$RGSTATE/out")] $(rg_marks)"
+is "and leaves a queued review armed, with no ◆: a fault runs no drain or flag (#1992)" \
+    "out[] ◆[] spool[$RGB/spool.md] $RGL" "out[$(cat "$RGSTATE/out")] $(rg_marks)"
 rg_board 4; rg_unmark
 printf 1 > "$RGLOOP"
 TMUX=$RGTMUX TMUX_PANE=$RGAP XDG_STATE_HOME="$RGSTATE" "$DIR/scripts/review-gate" --concede \
     'NESTED-CONCEDE' >/dev/null
 rg_run "$RGACT"
 is "a nested claude's Stop runs none of it: no count, concession, drain or ◆ (#1992)" \
-    "out[] count[1] concession[kept] ◆[] title[] spool[$RGB/spool.md] $RGL" \
+    "out[] count[1] concession[kept] ◆[] spool[$RGB/spool.md] $RGL" \
     "out[$(cat "$RGSTATE/out")] count[$(cat "$RGLOOP" 2>/dev/null)] concession[$(
         [ -e "$RGCF" ] && echo kept || echo gone)] $(rg_marks)"
 unset RG_PRE rg_cap RGL
@@ -13335,6 +13333,29 @@ is "under the scrub a pane its hooks marked unseen keeps no reading (#1603)" "41
     "$(cxrl | cut -d_ -f2)|$(ls -A "$cxst/tmux-cockpit/accounts" 2>/dev/null)"
 "$TMUX_REAL" -L "$CX" set-option -pu -t "$CXP" @panestate \; \
     set-option -pu -t "$CXP" @cockpit_cfg_unseen
+# #2091: the payload's session_name is the pane's @cockpit_title, its name on the board, the
+# status line and the border, over a title set by hand too, and a payload with none unsets it. The
+# name drops each code point below 32 and keeps 120, in the shim's one jq run. A payload with no
+# context figure yet, as early in a session, still writes it, and draws no status line.
+cxt() { "$TMUX_REAL" -L "$CX" show-option -pqv -t "$CXP" @cockpit_title; }
+"$TMUX_REAL" -L "$CX" set-option -p -t "$CXP" @cockpit_title 'set by hand'
+sed '1s/^{$/{"session_name":"Fix the parser",/' "$DIR/tests/fixtures/statusline.json" |
+    TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context" >/dev/null
+is "#2091: the payload's session_name becomes the pane's @cockpit_title" "Fix the parser" "$(cxt)"
+"$TMUX_REAL" -L "$CX" set-option -p -t "$CXP" @cockpit_title 'set by hand'
+cx_fix
+is "#2091: a payload with no session_name unsets it" "" "$(cxt)"
+cxx=$(printf '%130s' '' | tr ' ' x)
+printf '%s' '{"context_window":{"used_percentage":5},"session_name":"A\u0001B\nC'"$cxx"'"}' |
+    TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context" >/dev/null
+is "#2091: the name drops each code point below 32 and keeps 120" "ABC${cxx:0:117}" "$(cxt)"
+cxo=$(printf '%s' '{"session_name":"Early name"}' |
+    TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context")
+is "#2091: a payload with no context figure still writes the name, and draws no status line" \
+    "Early name|" "$(cxt)|$cxo"
+printf '' | TMUX="$CXTMUX" TMUX_PANE="$CXP" "$DIR/scripts/agent-context" >/dev/null
+is "#2091: an empty payload, as from a writer that stalls, leaves the name as it is" \
+    "Early name" "$(cxt)"
 # The fallback branch sums cache tokens that can legitimately exceed
 # context_window_size (1900/1000 here) -- the write must still clamp to the
 # promised 0-100, not the raw ratio.
@@ -13438,6 +13459,39 @@ is "and each call is one tmux invocation" "2" "$(wc -l < "$CXCALLS")"
 is "the stored values are still correct" "4|$((cxm0 * 60))_31_1787560800_46_1787572800" \
    "$("$TMUX_REAL" -L "$CX2" show-option -pqv -t "$CXP2" @panestate_ctx)|$(
      "$TMUX_REAL" -L "$CX2" show-option -pqv -t "$CXP2" @panestate_rl)"
+# #2091: the session's name rides in that one call: its read is in the call's display-message,
+# with a context figure or without one. A new name adds one call, its set, kept whole when it ends
+# in ; (#1908), and a name gone adds one, its unset. Neither repeats on the next run.
+cx_name() {                   # <payload>: one run on CX2: its tmux calls|title writes|the title
+    : > "$CXCALLS"
+    printf '%s' "$1" | PATH="$CXS:$PATH" TMUX="$CXTMUX2" TMUX_PANE="$CXP2" \
+        "$DIR/scripts/agent-context" >/dev/null
+    printf '%s|%s|%s' "$(wc -l < "$CXCALLS")" \
+        "$(grep -c '^set-option .*@cockpit_title' "$CXCALLS")" \
+        "$("$TMUX_REAL" -L "$CX2" show-option -pqv -t "$CXP2" @cockpit_title)"
+}
+cxp='{"context_window":{"used_percentage":4},"session_name":"Fix the parser;"}'
+cxa=$(cx_name "$cxp"); cxb=$(cx_name "$cxp")
+is "#2091: a new name adds its set to the call, whole with its ; (#1908), and the next run none" \
+    "2|1|Fix the parser;/1|0|Fix the parser;" "$cxa/$cxb"
+is "#2091: the same name with no context figure is one call, the read" "1|0|Fix the parser;" \
+    "$(cx_name '{"session_name":"Fix the parser;"}')"
+is "#2091: a name gone is the call and its unset" "2|1|" \
+    "$(cx_name '{"context_window":{"used_percentage":4}}')"
+# A read that tmux cut (#707) ends before its last field, the 1 a whole read prints: the run then
+# writes no title, and the next whole read settles it. This tmux empties that field.
+cxk=$(mktmpd)
+cat > "$cxk/tmux" <<CXKEOF
+#!/bin/sh
+case "\$*" in *display-message*cockpit_title*) ;; *) exec "$TMUX_REAL" "\$@" ;; esac
+"$TMUX_REAL" "\$@" | awk 'BEGIN { FS = OFS = "\037" } { \$NF = ""; print }'
+CXKEOF
+chmod +x "$cxk/tmux"
+"$TMUX_REAL" -L "$CX2" set-option -p -t "$CXP2" @cockpit_title kept >/dev/null 2>&1
+printf '%s' '{"context_window":{"used_percentage":4},"session_name":"New name"}' |
+    PATH="$cxk:$PATH" TMUX="$CXTMUX2" TMUX_PANE="$CXP2" "$DIR/scripts/agent-context" >/dev/null
+is "#2091: a read cut before its last field writes no title (#707)" "kept" \
+    "$("$TMUX_REAL" -L "$CX2" show-option -pqv -t "$CXP2" @cockpit_title)"
 "$TMUX_REAL" -L "$CX2" kill-server >/dev/null 2>&1
 fi
 
@@ -23712,10 +23766,11 @@ GG="cockpit-gg-$$"; SOCKS="$SOCKS $GG"
 "$TMUX_REAL" -L "$GG" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
 until_out '*claude*claude*' "$TMUX_REAL" -L "$GG" list-panes -a \
     -F '#{pane_current_command}' >/dev/null
-"$TMUX_REAL" -L "$GG" set -p -t s:t @cockpit_title review-the-ui-audit-ladder >/dev/null 2>&1
-"$TMUX_REAL" -L "$GG" set -p -t s:u @cockpit_title second-window-with-a-long-name >/dev/null 2>&1
-ggctx() {                     # <window> <percent>: the statusLine payload, as Claude sends it
-    printf '{"context_window":{"used_percentage":%s},"model":{"display_name":"m"}}' "$2" \
+# The session's name rides in the payload, as Claude Code sends it, and agent-context makes it the
+# tab's title (#2091).
+ggctx() {                     # <window> <percent> <name>: the statusLine payload
+    printf '{"context_window":{"used_percentage":%s},"session_name":"%s",%s}' "$2" "$3" \
+        '"model":{"display_name":"m"}' \
         | TMUX="$SOCKDIR/$GG,0,0" TMUX_PANE="$("$TMUX_REAL" -L "$GG" display-message -p -t "s:$1" \
             '#{pane_id}')" \
           "$DIR/scripts/agent-context" >/dev/null 2>&1
@@ -23732,9 +23787,9 @@ ggoth() { "$TMUX_REAL" -L "$GG" display-message -p -c "$ggc" -t s:u '#{E:window-
         plain
 }
 cw_size "$GG" "$ggc" 160
-ggctx t 79
+ggctx t 79 review-the-ui-audit-ladder
 is "under 80% there is no gauge" " 0 review-the-ui-audit-ladder ○ " "$(ggcur)"
-ggctx t 91; ggctx u 100
+ggctx t 91 review-the-ui-audit-ladder; ggctx u 100 second-window-with-a-long-name
 is "from 80% the gauge goes on top of a label that keeps its cap" \
    " 0 review-the-ui-audit-ladder ○ ◔91% " "$(ggcur)"
 is "and on another tab" " 1 second-window-with-a-long-na… ○ ◔100% " "$(ggoth)"
@@ -29515,18 +29570,26 @@ for ns_p in "$NSP1" "$NSP2" "$NSP3" "$NSP4" "$NSP5"; do tmux kill-window -t "$ns
 rm -rf "$NSD"; unset -f ns_pane ns_sess
 fi
 
-echo "== agent-state and review-gate: a nested claude -p's hooks leave the pane (#1992) =="
+echo "== agent-state, review-gate and agent-context: a nested claude -p leaves the pane (#1992) =="
 # #1750's stand-in: a copy of bash named claude, and nh.sh firing each event's hooks as Claude Code
 # does, in examples/claude-hooks.json's order, with CLAUDECODE=1 and CLAUDE_CODE_CHILD_SESSION=1 set
 # for each one. The pane's claude marks its pane running, as its UserPromptSubmit does. In the first
-# pane its own SubagentStart and Stop follow: the pane is then done, titled from the transcript's
-# ai-title, and its subagent log has the row. In the others a claude -p that the pane's claude runs
-# fires one event, and its hooks leave the pane running, untitled and with no log of the claude -p's
-# session.
+# pane its own SubagentStart and Stop follow: the pane is then done, and its subagent log has the
+# row. In the others a claude -p that the pane's claude runs fires one event, and its hooks leave
+# the pane running and with no log of the claude -p's session. #2091: a status line, agent-context
+# with a name and a context figure, runs after the pane's title, context and allowance are set by
+# hand, with a tmux first on its PATH that logs each call. The claude -p's writes nothing and prints
+# nothing, and the pane's own claude's still writes its context figure.
 if need_tmux "the hooks of a nested claude -p"; then :; else
-NHD=$(mktmpd); mkdir -p "$NHD/bin" "$NHD/h"
+NHD=$(mktmpd); mkdir -p "$NHD/bin" "$NHD/h" "$NHD/tb"
 cp "$(command -v bash)" "$NHD/bin/claude"
-printf '{"type":"ai-title","aiTitle":"the ai title"}\n' > "$NHD/tx.jsonl"
+cat > "$NHD/tb/tmux" <<NHTEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "\$NH_MARK.calls"
+exec $(tq "$SHIM/tmux") "\$@"
+NHTEOF
+chmod +x "$NHD/tb/tmux"
+: > "$NHD/tx.jsonl"
 cat > "$NHD/nh.sh" <<'EOF_NH'
 hook() {                      # <event> <session_id> <command...>: one hook, its payload on stdin
     local e=$1 s=$2; shift 2
@@ -29534,9 +29597,19 @@ hook() {                      # <event> <session_id> <command...>: one hook, its
         "$e" '"tool_name":"Bash","agent_id":"a1","agent_type":"x","stop_hook_active":false' |
         CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$@"
 }
+line() {                      # <name>: the pane's options set by hand, then a status line
+    tmux set-option -p -t "$TMUX_PANE" @cockpit_title kept \; \
+        set-option -p -t "$TMUX_PANE" @panestate_ctx 7 \; \
+        set-option -p -t "$TMUX_PANE" @panestate_rl kept
+    : > "$NH_MARK.calls"
+    printf '{"session_name":"%s","context_window":{"used_percentage":42}}\n' "$1" |
+        CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 PATH="$NH_TB:$PATH" \
+        "$NH_DIR/scripts/agent-context" > "$NH_MARK.out"
+}
 fire() {                      # <event> <session_id>: the event's hooks
     local a=$NH_DIR/scripts/agent-state
     case $1 in
+        StatusLine) line "child $2" ;;
         UserPromptSubmit) hook "$@" "$a" running ;;
         PermissionRequest) hook "$@" "$a" needs-input ;;
         SubagentStart) hook "$@" "$a" running; hook "$@" "$a" sub-start ;;
@@ -29549,6 +29622,7 @@ case $1 in
         echo ok > "$NH_MARK" ;;
     nest) fire UserPromptSubmit "$2"
         CLAUDECODE=1 CLAUDE_CODE_CHILD_SESSION=1 "$NH_CL" "$NH_SH" -p "$3" "$4" ;;
+    ownline) line "own $2"; echo ok > "$NH_MARK" ;;
     -p) fire "$3" "$2"; echo ok > "$NH_MARK"; exit 0 ;;
 esac
 exec sleep 600
@@ -29557,32 +29631,51 @@ NHU1=11111111-2222-4333-8444-555555555555; NHU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeee
 nh_pane() {                   # <mark> <nh.sh args...> -> its id
     local m=$1; shift
     tmux new-window -d -P -F '#{pane_id}' -c "$NHD" -e "NH_DIR=$DIR" -e "NH_CL=$NHD/bin/claude" \
-        -e "NH_SH=$NHD/nh.sh" -e "NH_MARK=$m" -e "NH_TX=$NHD/tx.jsonl" -e "HOME=$NHD/h" \
+        -e "NH_SH=$NHD/nh.sh" -e "NH_MARK=$m" -e "NH_TX=$NHD/tx.jsonl" -e "NH_TB=$NHD/tb" \
+        -e "HOME=$NHD/h" \
         -e "XDG_STATE_HOME=$NHD/st" "exec \"\$NH_CL\" \"\$NH_SH\" $*"
 }
-nh_pane_is() {                # <pane>: its state, its title, and whether the log has a row
-    printf '%s|%s|%s' "$(tmux show-option -pqv -t "$1" @panestate)" \
-        "$(tmux show-option -pqv -t "$1" @cockpit_title)" \
+nh_pane_is() {                # <pane>: its state, and whether the log has a row
+    printf '%s|%s' "$(tmux show-option -pqv -t "$1" @panestate)" \
         "$(cut -f2 "$NHD/st/tmux-cockpit/subs/$2.log" 2>/dev/null | head -n1)"
 }
 NHP1=$(nh_pane "$NHD/m1" own "$NHU1")
 until_file "$NHD/m1" ok
-is "the pane's own claude marks it done, titles it and logs its subagent (#1992)" \
-    "done|the ai title|start" "$(nh_pane_is "$NHP1" "$NHU1")"
+is "the pane's own claude marks it done and logs its subagent (#1992)" \
+    "done|start" "$(nh_pane_is "$NHP1" "$NHU1")"
 NHP2=$(nh_pane "$NHD/m2" nest "$NHU1" "$NHU2" PermissionRequest)
 until_file "$NHD/m2" ok
 is "a claude -p that the pane's claude runs leaves it running on its PermissionRequest (#1992)" \
-    "running||" "$(nh_pane_is "$NHP2" "$NHU2")"
+    "running|" "$(nh_pane_is "$NHP2" "$NHU2")"
 NHP3=$(nh_pane "$NHD/m3" nest "$NHU1" "$NHU2" Stop)
 until_file "$NHD/m3" ok
-is "and its Stop, through agent-state and review-gate, leaves it running and untitled (#1992)" \
-    "running||" "$(nh_pane_is "$NHP3" "$NHU2")"
+is "and its Stop, through agent-state and review-gate, leaves it running (#1992)" \
+    "running|" "$(nh_pane_is "$NHP3" "$NHU2")"
 NHP4=$(nh_pane "$NHD/m4" nest "$NHU1" "$NHU2" SubagentStart)
 until_file "$NHD/m4" ok
 is "and its SubagentStart writes no row in its session's subagent log (#1992)" \
-    "running||" "$(nh_pane_is "$NHP4" "$NHU2")"
-for nh_p in "$NHP1" "$NHP2" "$NHP3" "$NHP4"; do tmux kill-window -t "$nh_p"; done
-rm -rf "$NHD"; unset -f nh_pane nh_pane_is
+    "running|" "$(nh_pane_is "$NHP4" "$NHU2")"
+nh_line() {                   # <pane> <mark>: its title|ctx|rl, then the status line's calls|bytes
+    printf '%s|%s|%s|%s|%s' "$(tmux show-option -pqv -t "$1" @cockpit_title)" \
+        "$(tmux show-option -pqv -t "$1" @panestate_ctx)" \
+        "$(tmux show-option -pqv -t "$1" @panestate_rl)" \
+        "$(wc -l < "$2.calls" | tr -d ' ')" "$(wc -c < "$2.out" | tr -d ' ')"
+}
+NHP5=$(nh_pane "$NHD/m5" nest "$NHU1" "$NHU2" StatusLine)
+until_file "$NHD/m5" ok
+is "#2091: a claude -p that the pane's claude runs writes nothing on it from its status line" \
+    "kept|7|kept|0|0" "$(nh_line "$NHP5" "$NHD/m5")"
+if ! command -v jq >/dev/null 2>&1; then
+    skip_ "#2091: the pane's own claude's status line still writes its context figure (no jq)"
+else
+    NHP6=$(nh_pane "$NHD/m6" ownline "$NHU1")
+    until_file "$NHD/m6" ok
+    is "#2091: the pane's own claude's status line still writes its context figure" "42" \
+        "$(tmux show-option -pqv -t "$NHP6" @panestate_ctx)"
+    tmux kill-window -t "$NHP6"
+fi
+for nh_p in "$NHP1" "$NHP2" "$NHP3" "$NHP4" "$NHP5"; do tmux kill-window -t "$nh_p"; done
+rm -rf "$NHD"; unset -f nh_pane nh_pane_is nh_line
 fi
 
 echo "== agent-state session: the payload's cwd becomes @cockpit_dir, the tree the board reads (#312) =="

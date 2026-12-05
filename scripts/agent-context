@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Claude Code statusLine shim: records the pane's context fill in @panestate_ctx and its
-# 5-hour and weekly allowance in @panestate_rl (#1600), keeps a reading that moved for the
-# pane's account through cockpit-tui's acct-note (#1603), then prints a minimal statusline.
+# Claude Code statusLine shim: records the pane's context fill in @panestate_ctx, its 5-hour and
+# weekly allowance in @panestate_rl (#1600) and the session's name in @cockpit_title (#2091), keeps
+# a reading that moved for the pane's account through cockpit-tui's acct-note (#1603), then prints
+# a minimal statusline. A nested claude -p's status line, should one run, writes and prints nothing.
 # Bad input is a silent no-op, never an error.
 set -u
 pane="${TMUX_PANE:-}"
@@ -14,22 +15,32 @@ d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
     while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
         case $t in (/*) d=$t ;; (*) d=${d%/*}/$t ;; esac; done; printf %s "$d")
 # ctx_fault <file> <what was not done>: a lib this render cannot load, said through load_fault on
-# the client, never on stdout, which Claude Code draws as the status line (#2055). lib/fmt.sh holds
-# it and loads here only for such a fault: a render whose libs load pays nothing for it, and one
+# the client, never on stdout, which Claude Code draws as the status line (#2055). It loads
+# lib/fmt.sh, which holds load_fault, itself: the fault comes before lib/tui.sh loads it, and one
 # without fmt.sh says nothing.
 ctx_fault() {
     # shellcheck source=lib/fmt.sh
     . "${d%/*}/lib/fmt.sh" 2>/dev/null && load_fault agent-context "$@"
 }
+nolib="the context gauge, the allowance and the title are not read, and the status line is empty"
 # shellcheck source=lib/hook.sh
-. "${d%/*}/lib/hook.sh" 2>/dev/null || { ctx_fault hook.sh \
-    "the context gauge and the allowance are not read, and the status line is empty"; exit 0; }
+. "${d%/*}/lib/hook.sh" 2>/dev/null || { ctx_fault hook.sh "$nolib"; exit 0; }
+# shellcheck source=lib/tui.sh
+. "${d%/*}/lib/tui.sh" 2>/dev/null || { ctx_fault tui.sh "$nolib"; exit 0; }
+# A claude -p that the pane's claude runs names this pane too, and Claude Code sets
+# CLAUDE_CODE_CHILD_SESSION in a status line command as in a hook. So the status line asks
+# cockpit-tui's launch before it reads its payload, as agent-state and review-gate do (lib/tui.sh's
+# hook_run, #1992): a nested claude's (4) writes nothing on the pane and prints nothing, and neither
+# does a fault (1), such as a board that is missing, stale or on another hook ABI, which hook_run
+# shows on the client.
+hook_run launch < /dev/null || exit 0
 read_payload false
 
 command -v jq >/dev/null 2>&1 || exit 0
 # The fallback recomputes used_percentage from input tokens, should a version drop it.
-# Output: line 1 the percentage, line 2 the allowance, then the model, which is free text,
-# then a last line `.`, so an empty value at the end is not cut with the newlines after it.
+# Output: line 1 the percentage, line 2 the allowance, line 3 the session's name, then the model,
+# which is free text, then a last line `.`, so an empty value at the end is not cut with the
+# newlines after it.
 # The allowance is the minute read, then each window's used share, whole and rounded up,
 # and its resets_at: `<minute>_<used 5h>_<reset 5h>_<used 7d>_<reset 7d>`, `-_-` for a
 # window the payload lacks, and empty with neither. It starts with a digit, so tmux never
@@ -37,6 +48,10 @@ command -v jq >/dev/null 2>&1 || exit 0
 # -0, which prints as "-0". Claude Code sends rate_limits only on some plans or behind a
 # spend-limit gateway, after the session's first answer (docs/states-and-hooks.md). Its
 # spend_limit window is not read.
+# The name is the payload's session_name, Claude Code's custom name, else its AI-generated title,
+# absent with neither (#2091). Its one rule is here: each code point below 32 goes, a newline
+# among them, so the name keeps its one line, then 120 code points are kept. A name that is
+# absent or no string is empty, which unsets the title.
 out=$(jq -r '
     ([(.context_window.used_percentage
      // (if (.context_window.context_window_size? and .context_window.current_usage?)
@@ -58,51 +73,71 @@ out=$(jq -r '
             else "-_-" end]
          | if . == ["-_-", "-_-"] then "" else "\(now / 60 | floor * 60)_\(join("_"))" end
        else "" end),
+    (.session_name | if type == "string"
+        then explode | map(select(. >= 32)) | implode | .[:120] else "" end),
     (.model.display_name // ""), "."' 2>/dev/null <<<"$payload") || exit 0
+# No last line ".": jq read no JSON value, as from an empty payload, and nothing is written.
+case $out in *$'\n.') ;; *) exit 0 ;; esac
 out=${out%$'\n.'}
 pct=${out%%$'\n'*}
 out=${out#*$'\n'}
 rl=${out%%$'\n'*}
+out=${out#*$'\n'}
+name=${out%%$'\n'*}
 model=${out#*$'\n'}
 case $rl in *[!0-9_-]*) rl="" ;; esac
+case $pct in *[!0-9]*) pct="" ;; esac
 
-case "$pct" in
-    ''|*[!0-9]*) exit 0 ;;
-    *)
-        # Called every render, and an unchanged set-option still redraws: compare first.
-        # $pane and $pct are validated, safe in a command string. The session's
-        # gauge cells (the bar's tab budget counts them) are summed here, once per
-        # change, so no redraw walks the windows; written only when the sum moves.
-        # Each test reads 1 only for an equal compare read whole (#713): tmux 3.7+ cuts a
-        # format past 100 ms to "", which must write, not skip. The cells are tested again
-        # after a write, as agent-state's put does; the gauge is a literal, never cut.
-        # The allowance has its own test, last in the call, so a minute's new stamp
-        # rewrites only it.
-        cells='#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}'
-        ct="#{?#{e|==:$cells,#{@cockpit_ctx_all}},1,0}"
-        cs="set-option -F -t $pane @cockpit_ctx_all '$cells'"
-        cs="if -F -t $pane '$ct' {} { $cs ; if -F -t $pane '$ct' {} { $cs } }"
-        rs="set-option -pqu -t $pane @panestate_rl"
-        [ -z "$rl" ] || rs="set-option -pq -t $pane @panestate_rl $rl"
-        # The call prints the reading it found first, so a reading that moved is known with no
-        # second call.
-        rl_was=$(tmux display-message -p -t "$pane" '#{@panestate_rl}' \; \
-            if-shell -F -t "$pane" "#{?#{==:#{@panestate_ctx},$pct},1,0}" "" \
-            "set-option -p -t $pane @panestate_ctx $pct ; $cs" \; \
-            if-shell -F -t "$pane" "#{?#{==:#{@panestate_rl},$rl},1,0}" "" "$rs" 2>/dev/null)
-        # A reading that moved is kept for the pane's account too (#1603): its stamp moves once a
-        # minute, and its figures when a share or a reset does. cockpit-tui names the account, by
-        # the board's rule.
-        if [ -n "$rl" ] && [ "$rl_was" != "$rl" ]; then
-            # The load alone picks the branch: an acct-note that fails is hook_run's to say.
-            # shellcheck source=lib/tui.sh
-            if . "${d%/*}/lib/tui.sh" 2>/dev/null; then
-                printf '%s %s\n' "$pane" "$rl" | hook_run acct-note
-            else
-                ctx_fault tui.sh "the allowance reading was not kept for the pane's account"
-            fi
-        fi
-        ;;
-esac
+# One tmux call a run. Its display-message prints the allowance the pane holds, a US byte, the
+# title, a US byte, then a 1 that only a whole read prints (#707: tmux 3.7+ cuts a format past
+# 100 ms to ""). The title is read by elimination, since a title set by hand may hold any byte.
+# The call prints the reading it found first, so a reading that moved is known with no second
+# call. A payload with no context figure, as early in a session, makes that read alone.
+sep=$'\037'
+call=(display-message -p -t "$pane" "#{@panestate_rl}$sep#{@cockpit_title}$sep#{?#{pane_id},1,0}")
+if [ -n "$pct" ]; then
+    # Called every render, and an unchanged set-option still redraws: compare first.
+    # $pane and $pct are validated, safe in a command string. The session's
+    # gauge cells (the bar's tab budget counts them) are summed here, once per
+    # change, so no redraw walks the windows; written only when the sum moves.
+    # Each test reads 1 only for an equal compare read whole (#713): tmux 3.7+ cuts a
+    # format past 100 ms to "", which must write, not skip. The cells are tested again
+    # after a write, as agent-state's put does; the gauge is a literal, never cut.
+    # The allowance has its own test, last in the call, so a minute's new stamp
+    # rewrites only it.
+    cells='#{n:#{W:#{?#{E:@cockpit_ctx_on},xx#{@panestate_ctx}x,}}}'
+    ct="#{?#{e|==:$cells,#{@cockpit_ctx_all}},1,0}"
+    cs="set-option -F -t $pane @cockpit_ctx_all '$cells'"
+    cs="if -F -t $pane '$ct' {} { $cs ; if -F -t $pane '$ct' {} { $cs } }"
+    rs="set-option -pqu -t $pane @panestate_rl"
+    [ -z "$rl" ] || rs="set-option -pq -t $pane @panestate_rl $rl"
+    call+=(\; if-shell -F -t "$pane" "#{?#{==:#{@panestate_ctx},$pct},1,0}" ""
+        "set-option -p -t $pane @panestate_ctx $pct ; $cs"
+        \; if-shell -F -t "$pane" "#{?#{==:#{@panestate_rl},$rl},1,0}" "" "$rs")
+fi
+got=$(tmux "${call[@]}" 2>/dev/null)
+whole=${got##*"$sep"}
+got=${got%"$sep"*}
+rl_was=${got%%"$sep"*}
+title_was=${got#*"$sep"}
+# The session's name is the pane's @cockpit_title (#2091): set or unset after a whole read alone,
+# and only when it differs, in a call of its own, since the name is free text and a bare ; would
+# split a command list. A name that ends in ; goes through cockpit_key_arg, or tmux drops that ;
+# and each run writes the name again (#1908).
+if [ "$whole" = 1 ] && [ "$name" != "$title_was" ]; then
+    if [ -z "$name" ]; then
+        tmux set-option -pu -t "$pane" @cockpit_title 2>/dev/null
+    else
+        tmux set-option -p -t "$pane" @cockpit_title "$(cockpit_key_arg "$name")" 2>/dev/null
+    fi
+fi
+[ -n "$pct" ] || exit 0
+# A reading that moved is kept for the pane's account too (#1603): its stamp moves once a
+# minute, and its figures when a share or a reset does. cockpit-tui names the account, by
+# the board's rule.
+if [ -n "$rl" ] && [ "$rl_was" != "$rl" ]; then
+    # An acct-note that fails is hook_run's to say.
+    printf '%s %s\n' "$pane" "$rl" | hook_run acct-note
+fi
 printf '%s · ctx %s%%\n' "${model:-claude}" "$pct"
 exit 0

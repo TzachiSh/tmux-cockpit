@@ -215,8 +215,8 @@ new (a reformatted settings.json, e.g. from `jq -S` or Claude Code rewriting
 its own file, is still recognized and never re-appended). Re-run
 `install.sh --hooks` after every plugin update: it also removes hooks a newer
 version no longer ships. It also sets cockpit's `statusLine`, which writes the
-context fill and the usage reading, in a `settings.json` that has none; one that
-is there stays, and the run says so (#1813). A `settings.json.bak`
+context fill, the usage reading and the session's title, in a `settings.json`
+that has none. One that is there stays, and the run says so (#1813). A `settings.json.bak`
 is written before the first change (an existing `.bak` is never overwritten). Where
 there was no `settings.json`, the run makes it once the merge has succeeded, with no backup
 (#2104).

@@ -3016,8 +3016,9 @@ note.
   exits 0, 1 or 4. `scripts/agent-state` runs it through `hook_run` before it writes on its own
   pane, and writes nothing unless it exits 0. The poller's writes and a call for another pane ask
   nothing. `scripts/review-gate` runs it at its top. On 4 its Stop runs nothing. On a fault the
-  concession and the `/goal` rewake cap still run, and the drain and the ◆, title and session id
-  wait for a Stop whose launch answers.
+  concession and the `/goal` rewake cap still run, and the drain, the ◆ and the session id wait
+  for a Stop whose launch answers. `scripts/agent-context`, the status line, runs it before it
+  reads its payload (#2091), and on 4 or a fault writes nothing on the pane and prints nothing.
 - `hook_run` returns 0 when the binary exits 0, 4 when it exits 4, shown nowhere, and 1 on any
   other exit, shown once. Each caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
@@ -3173,7 +3174,7 @@ note.
   `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`, `@cockpit_session`,
   `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
   `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_review_err` and
-  `@cockpit_title`, which review-gate takes from the session's newest `ai-title`.
+  `@cockpit_title`, the session's name that cockpit's status line writes (#2091).
   tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
   folder's options, `@cockpit_dir`, `@cockpit_cwd` and `@cockpit_dir_before`, stay: the new
   claude starts in that folder. Until the new claude's hooks run, the tile shows no state and names
@@ -3914,7 +3915,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state and review-gate run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |

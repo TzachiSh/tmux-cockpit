@@ -109,13 +109,11 @@ end. `review-gate` shows a ◆ it cannot update through `hook_fault` too, held u
 `review-gate` and `agent-context`, the status line, say a lib that fails to load the same way
 (#2055). A `Stop` that cannot load `lib/xdg.sh` or `lib/hook.sh` exits at once and does nothing,
 and one that cannot load `lib/tui.sh` hands over no queued review and leaves the ◆ as it was.
-`agent-context` says it for `lib/hook.sh`, and then draws no status line, and for `lib/tui.sh`,
-when a reading that moved is not kept for the pane's account. The text goes to the client, never
-to stdout, which is the hook's JSON or the status line. Until the install is fixed, each fault
-comes back: `review-gate`'s on each `Stop`, `agent-context`'s for `lib/hook.sh` on each render,
-and its fault for `lib/tui.sh` each time a reading moves. The fault loads `lib/fmt.sh` itself,
-so a fault without it stays unsaid. `review-gate --concede` is the agent's own call: it keeps its
-stderr line and exits 1.
+`agent-context` says it for `lib/hook.sh` and `lib/tui.sh`, and then draws no status line. The
+text goes to the client, never to stdout, which is the hook's JSON or the status line. Until the
+install is fixed, each fault comes back: `review-gate`'s on each `Stop` and `agent-context`'s on
+each render. The fault loads `lib/fmt.sh` itself, so a fault without it stays unsaid.
+`review-gate --concede` is the agent's own call: it keeps its stderr line and exits 1.
 
 A hook that runs outside tmux, with no `TMUX`, shows a fault nowhere (#2069). A fault matters
 only to a pane cockpit tracks, and such a hook has none and no client, while a bare `tmux` would
@@ -160,6 +158,36 @@ subscribers, or behind a Claude apps gateway that sets a spend limit for you"
 context figure and neither window unsets the option. The minute is part of the value, so
 figures that stay the same are written once a minute at most.
 
+It also writes the session's name to `@cockpit_title`, the title the board's tiles, the
+status line and the pane border show for the pane (#2091). The name is the payload's
+`session_name`, which the status line page gives as "Session name. Uses the custom name set
+with the `--name` flag or `/rename` when one exists, otherwise the AI-generated session
+title. The default display name, such as `my-app-3f`, doesn't populate this field. Absent
+when the session has neither a custom name nor an AI-generated title"
+(https://code.claude.com/docs/en/statusline, "Available data"). A payload with no name unsets the
+option. The shim's one `jq` run drops each code point below 32 from the name, a newline among
+them, and keeps 120. A name that ends in `;` is written whole (#1908). The read rides in the
+shim's one tmux call, with a context figure or without one: a run whose name the pane holds makes
+that one call, and a new name or a name gone adds one more, its set or its unset. A payload with
+no context figure yet, as early in a session, still writes the name and draws no status line.
+
+The page says when the name can change on the pane: "Your script runs once when a session starts,
+including when you resume one", then again when a new assistant message arrives, when `/compact`
+finishes and on its other triggers, and "Claude Code debounces updates at 300ms" ("When the status
+line updates"). `/rename` is not in that list, so by the page a new name shows at the next
+assistant message. The board reads the option at its next tick. A run on Claude Code 2.1.337
+(#2091) showed more: `/clear` runs the command 0.04 s after its new session starts, which
+unsets an AI-generated title at once, and a name a hook sets with `sessionTitle` reaches
+`session_name` before the reply. A `/rename` in the middle of a session was not run.
+
+Three limits follow. A pane whose status line is not cockpit's gets no title from cockpit, and a
+title written there before the upgrade stays until the pane closes or an accounts switch restarts
+it. A follow-up issue covers that pane. A Claude Code that sends no `session_name` shows no
+title. The page gives no version for the field, and the earliest line of the changelog
+(https://code.claude.com/docs/en/changelog) that names it is 2.1.111's. A `claude -p` runs its
+hooks and no status line, so a pane that runs only `claude -p` gets no title. #2091's run saw this
+with one started from a shell.
+
 A reading that moved is also kept for the pane's account (#1603), in
 `tmux-cockpit/accounts/<name>` under the state folder, through `cockpit-tui hook acct-note`.
 The account is the one the board names for the pane, from `@cockpit_cfg` and the config
@@ -170,7 +198,7 @@ to others (`store::own_leaf`, #1921).
 Claude Code runs one `statusLine`, so `install.sh --hooks` sets cockpit's (the
 `statusLine` key of `examples/claude-hooks.json`) only in a `settings.json` that has
 none. One that is there stays, and the run says so. Only `scripts/agent-context`
-writes the usage reading, so a status line of your own writes one only if it runs
+writes the usage reading and the title, so a status line of your own writes them only if it runs
 that script. `install.sh --check` warns on a folder with no `statusLine`, and
 `--hooks --remove` takes cockpit's out again (#1813). Once wired,
 both example configs show a `◔NN%` warning on a window's tab once its active
@@ -533,7 +561,7 @@ next prompt resumes it, `/goal clear` ends it.
 Neither needs cockpit-tui. `review-gate` asks cockpit-tui's `launch` first (#1992), and a
 nested `claude -p`'s Stop runs neither. When the board cannot answer (missing, too old or on
 another hook ABI), or its walk cannot read a process, `hook_run` shows that once, and the count
-and the concession still run. Only the drain and the ◆, title and session id wait for a Stop
+and the concession still run. Only the drain, the ◆ and the session id wait for a Stop
 whose launch answers. A nested `claude -p` whose walk faults is then taken for the pane's own:
 its Stop counts toward the cap, or resets the count with `stop_hook_active:false`, and reads a
 concession.
@@ -913,7 +941,7 @@ A `claude -p` that a pane's claude runs, from its Bash tool or a `!` line, inher
 interactive session would" ([headless](https://code.claude.com/docs/en/headless), "Start faster with
 bare mode"), and "A hook process inherits the parent environment"
 ([hooks](https://code.claude.com/docs/en/hooks), "Common input fields"). Its hooks would put its
-state, its session id, and its `Stop`'s ◆ and title on the pane, so none of them writes there:
+state, its session id and its `Stop`'s ◆ on the pane, so none of them writes there:
 `hook session` and `hook session-id` save nothing for it (#1750), and agent-state and review-gate
 write nothing (#1992). They tell it by `CLAUDE_CODE_CHILD_SESSION`, which Claude Code sets to `1`
 "in subprocesses Claude Code spawns via the Bash, PowerShell, and Monitor tools, hook commands, and
@@ -930,6 +958,20 @@ above it too. With no claude above the hook, as for a hook run by hand, it write
 claude above it either, and writes too. A process on the way that cannot be read writes nothing, and
 `hook_run` shows the reason (exit 1). The variable needs Claude Code 2.1.172 or later: before that,
 a nested claude's hooks still write on the pane.
+
+`agent-context`, the status line, asks the same question before it reads its payload, through
+`hook_run launch` as the hooks do. Claude Code sets the variable in "status line commands" too, so a
+nested claude's status line, should one run, writes no context figure, allowance or title on the
+pane and prints nothing (#2091). #2091's run on Claude Code 2.1.337 saw a `claude -p` run no status
+line at all. The question starts cockpit-tui once at each render, as each hook does. On the box that
+took a render's median from 18.94 ms to 21.90 ms, 20 renders each with one payload and each tree's
+release board (#2091). What the render adds is that start, for `hook launch`, which #2112's S0 slot
+timed at 2.08 ms at the median as a hook runs it, and the load of `lib/tui.sh` with `vnum.sh` and
+`fmt.sh`. An unset or relative `COCKPIT_TUI_BIN` adds one subshell more, the `cd -P` in `lib/tui.sh`
+that finds the board, which those renders did not pay. A pane whose cockpit-tui is
+missing, stale or on another hook ABI gets an empty status line, with no context gauge, allowance or
+title, until the binary is fixed, and `hook_run`'s one message on the client says why. The hooks
+stop the same way.
 
 The ids come from the payload's first 4 KB, read across lines up to the newline after
 `session_id`, `transcript_path` and `cwd`: `UserPromptSubmit` carries the whole prompt.
