@@ -113,7 +113,13 @@ clean() {
   printf '%s' "$n"
 }
 
-list() { tmux list-sessions -F '#{session_name}' 2>/dev/null; }
+# tmux for a read whose answer can hold a session name (#1701). A client in a locale that is not
+# UTF-8 gets each non-ASCII character of an answer as _, and -u makes it write UTF-8 whatever the
+# locale says (tmux(1)). Never for attach-session: that client draws the terminal, which in such a
+# locale may take no UTF-8. switch-client prints no answer for -u to change.
+name_tmux() { tmux -u "$@"; }
+
+list() { name_tmux list-sessions -F '#{session_name}' 2>/dev/null; }
 
 # The one refusal of a stale board: before a verb the person asked for runs on one older than
 # TUI_MIN (#1899), and after a verb exits as tui_stale reads it. stale_fix words it (#1987).
@@ -341,7 +347,7 @@ sid_of() {  # sid_of NAME -- that session's id, empty when there is none
   local id n
   while IFS=' ' read -r id n; do
     [ "$n" = "$1" ] && { printf '%s' "$id"; return; }
-  done < <(tmux list-sessions -F '#{session_id} #{session_name}' 2>/dev/null)
+  done < <(name_tmux list-sessions -F '#{session_id} #{session_name}' 2>/dev/null)
 }
 
 enter() {  # enter SESSION_ID [LINE] -- LINE is shown on the client once it is there
@@ -531,7 +537,7 @@ refuse() {
 confirm() {  # confirm ID EXPECTED -- prints the live name; fails with a note
   local live
   [[ $1 =~ ^\$[0-9]+$ ]] || { refuse "the picker named '$1', which is not a session id; nothing changed"; return 1; }
-  live=$(tmux display-message -p -t "$1" '#{session_name}' 2>/dev/null)
+  live=$(name_tmux display-message -p -t "$1" '#{session_name}' 2>/dev/null)
   [ -n "$live" ] || { refuse "session $1 is gone; nothing changed"; return 1; }
   [ "$live" = "$2" ] || { refuse "session $1 is now called '$live', not '$2'; nothing changed"; return 1; }
   printf '%s' "$live"
