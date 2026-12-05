@@ -28091,6 +28091,58 @@ esac
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 fi
 
+echo "== tm reads non-ASCII session names whole under a locale that is not UTF-8 (#1701) =="
+# A tmux client in a locale that is not UTF-8 gets each non-ASCII character of an answer as _,
+# unless it runs with -u (tmux(1)). tm runs here under LC_ALL=C with no TMUX, as a login shell in
+# such a locale runs it. The block's own reads take -u or check an id, so the suite's locale
+# changes no want.
+if need_tmux "tm non-ASCII names"; then :; else
+sv_server u; SVD=$(mktmpd); sv_stub "$SVD"; SVU=équipe
+svu_add() {                  # a session named $SVU, its id in SVE
+    SVE=$("$TMUX_REAL" -L "$SVS" new-session -d -P -F '#{session_id}' -s "$SVU" 'exec sleep 300')
+}
+svu_has() { "$TMUX_REAL" -L "$SVS" has-session -t "$1" 2>/dev/null && echo there || echo gone; }
+svu_gone() { "$TMUX_REAL" -L "$SVS" kill-session -t "$SVE" >/dev/null 2>&1; }
+# svu_pick <env words...> -- tm's picker under LC_ALL=C on sv_stub's line; stderr in SVERR
+svu_pick() {
+    mkdir -p "$SVD/tmp"; sv_tm "$SVD" LC_ALL=C TMPDIR="$SVD/tmp" COCKPIT_TUI_BIN="$SVD/picker" \
+        SV_ONCE="$SVD/once" "$@" --
+    until_file "$SVD/rc" '?*'; SVERR=$(cat "$SVD/err"); rm -f "$SVD/once"
+}
+# svu_tm <tm args...> -- tm with no terminal under LC_ALL=C, through sv_tm's tmux for SVS
+svu_tm() {
+    (cd "$SVD/work" && env -u TMUX -u TMUX_PANE -u COCKPIT_ACTION LC_ALL=C PATH="$SVD/bin:$PATH" \
+        "$DIR/scripts/tm" "$@" </dev/null 2>/dev/null)
+}
+# svu_end -- the clients' sessions, then the rc of tm in sv_tm's pty: either ends the wait
+svu_end() {
+    "$TMUX_REAL" -L "$SVS" list-clients -F '#{session_id}' 2>/dev/null; cat "$SVD/rc" 2>/dev/null
+}
+svu_add
+svu_pick SV_LINE="kill-session $SVE" SV_EXPECT="$SVU"
+case $SVERR in *"killed: $SVU"*) svsaid=said ;; *) svsaid=silent ;; esac
+is "LC_ALL=C: the picker kills a session with a non-ASCII name and says so (#1701)" \
+    "gone|said" "$(svu_has "$SVE")|$svsaid"
+svu_gone; svu_add
+svu_pick SV_LINE="rename-session $SVE" SV_EXPECT="$SVU" SV_TEXT=team
+is "LC_ALL=C: the picker renames a session with a non-ASCII name (#1701)" "team" \
+    "$("$TMUX_REAL" -u -L "$SVS" display-message -p -t "$SVE" '#{session_name}' 2>/dev/null)"
+svu_gone; svu_add
+is "LC_ALL=C: tm -l prints a non-ASCII session name whole (#1701)" "1" \
+    "$(svu_tm -l | grep -cxF -- "$SVU")"
+sv_tm "$SVD" LC_ALL=C -- "$SVU"
+until_out '?*' svu_end
+is "LC_ALL=C: tm NAME attaches to the non-ASCII session that exists, making no second (#1701)" \
+    "$SVE|there|4" "$("$TMUX_REAL" -L "$SVS" list-clients -F '#{session_id}' 2>/dev/null)|$(
+    svu_has "$SVE")|$("$TMUX_REAL" -L "$SVS" list-sessions -F '#{session_id}' 2>/dev/null | wc -l)"
+svu_tm -k "$SVU"
+is "LC_ALL=C: tm -k NAME kills a session with a non-ASCII name (#1701)" "gone" "$(svu_has "$SVE")"
+svu_gone
+"$TMUX_REAL" -L "$SVS" kill-server >/dev/null 2>&1
+"$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
+unset svsaid
+fi
+
 echo "== tm sessions picker: a name is data, never a tmux format (#245) =="
 # tmux expands #{...} and #(...) in a session name and in display-message, and
 # #(cmd) runs cmd. ${IFS} stands in for the space tm's name cleaner would turn
