@@ -571,7 +571,7 @@ fn fresh(p: &str, body: &str) -> std::io::Result<()> {
 /// has anywhere to go: stdout.
 pub fn emit(a: &Act, file: Option<&str>) -> std::io::Result<()> {
     let Some(f) = file else {
-        println!("{}", a.line);
+        crate::out::line(&a.line);
         return Ok(());
     };
     if let Some(t) = &a.text {

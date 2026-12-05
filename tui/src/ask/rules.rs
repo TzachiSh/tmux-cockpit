@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -588,23 +588,22 @@ pub fn main(args: &[String]) -> i32 {
     match args {
         [a] if a == "check" => {
             let r = load(&rules, &accepted);
-            print!("{}", report(&r));
+            crate::out::print(report(&r));
             if r.file.is_ok() && r.on().len() == r.rules.len() { 0 } else { 1 }
         }
         [a] if a == "accept" => {
             let asked = accept(&rules, &accepted, |d| {
-                print!("{d}accept these rules? [y/N] ");
-                let _ = io::stdout().flush();
+                crate::out::print(format_args!("{d}accept these rules? [y/N] "));
                 let mut line = String::new();
                 io::stdin().read_line(&mut line).is_ok() && matches!(line.trim(), "y" | "yes")
             });
             match asked {
                 Ok(d) if d.changed() => {
-                    println!("accepted: {}", accepted.display());
+                    crate::out::line(format_args!("accepted: {}", accepted.display()));
                     0
                 }
                 Ok(_) => {
-                    println!("already accepted");
+                    crate::out::line("already accepted");
                     0
                 }
                 Err(e) => {

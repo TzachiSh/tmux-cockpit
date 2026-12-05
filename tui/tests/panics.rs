@@ -10,7 +10,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-/// `/dev/full`, where every write fails: `println!` and `eprintln!` panic on it, as their docs say.
+/// `/dev/full`, where every write fails: `eprintln!` panics on it, as its docs say.
 fn full() -> File {
     OpenOptions::new().write(true).open("/dev/full").unwrap()
 }
@@ -36,16 +36,6 @@ fn run(mut c: Command, stdout: Stdio, stderr: Stdio) -> (ExitStatus, String) {
     };
     let o = c.output().unwrap();
     (o.status, String::from_utf8_lossy(&o.stderr).into_owned())
-}
-
-/// `--version` on a stdout that takes no write: `println!` panics on the main thread. The process
-/// dies by SIGABRT after the message, where an unwind would end it with exit 101.
-#[test]
-fn a_panic_on_the_main_thread_ends_cockpit_tui_by_sigabrt_after_its_message() {
-    let (status, err) = run(tui(&["--version"]), full().into(), Stdio::piped());
-    assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
-    assert!(err.contains("panicked at"), "{err}");
-    assert!(err.contains("failed printing to stdout"), "{err}");
 }
 
 /// An argument that is not UTF-8 is refused before any subcommand runs, and on a stderr that takes

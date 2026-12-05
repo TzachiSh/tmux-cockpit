@@ -130,8 +130,8 @@ pub fn workdir_main(args: &[String]) -> i32 {
         return usage();
     }
     match crate::data::workdir(pane) {
-        Some(w) if source => println!("{}\t{}", w.dir, w.source.as_str()),
-        Some(w) => println!("{}", w.dir),
+        Some(w) if source => crate::out::line(format_args!("{}\t{}", w.dir, w.source.as_str())),
+        Some(w) => crate::out::line(&w.dir),
         None => return 1,
     }
     0
@@ -179,7 +179,7 @@ pub fn pane_main(args: &[String]) -> i32 {
     };
     match ids.as_slice() {
         [id] => {
-            println!("{id}");
+            crate::out::line(id);
             0
         }
         [] => {
@@ -213,7 +213,7 @@ pub fn label_main(args: &[String]) -> i32 {
     }
     match crate::data::label_of(pane) {
         Ok(l) => {
-            println!("{}", l.spelled("·"));
+            crate::out::line(l.spelled("·"));
             0
         }
         Err(crate::data::NoLabel::Gone) => 1,
@@ -276,7 +276,7 @@ fn accounts_list() -> Result<(), String> {
     let found = crate::data::accounts::read()?;
     let lines = listed_lines(found.accounts);
     if let Ok(lines) = &lines {
-        lines.iter().for_each(|l| println!("{l}"));
+        lines.iter().for_each(crate::out::line);
     }
     for (p, why) in &found.skipped {
         eprintln!("cockpit-tui: accounts: skipped {}: {why}", crate::store::shown(p));
@@ -695,7 +695,7 @@ pub fn add_args(win: &str, home: &str, n: u32, dir: &str, mark: &str, claude: &s
 /// to be read. 1 when a step failed.
 fn accounts_added(dir: &str, mark: Option<&str>) -> i32 {
     let failed = added_steps(dir, mark);
-    println!("Enter closes this window");
+    crate::out::line("Enter closes this window");
     let _ = std::io::stdin().read_line(&mut String::new()); // any answer, or none, closes it
     i32::from(failed)
 }
@@ -747,10 +747,10 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
             return true;
         }
     }
-    println!("account {n} is logged in, its folder {shown}");
+    crate::out::line(format_args!("account {n} is logged in, its folder {shown}"));
     let mut failed = false;
     match install_hooks(d) {
-        Ok(()) => println!("its hooks are installed"),
+        Ok(()) => crate::out::line("its hooks are installed"),
         Err(e) => {
             say(&e);
             failed = true;
@@ -758,10 +758,10 @@ fn added_steps(dir: &str, mark: Option<&str>) -> bool {
     }
     let trust = trust_from_main(&n.to_string(), d);
     if let Some(seen) = &trust.seen {
-        println!("{seen}");
+        crate::out::line(seen);
     }
     match trust.copy {
-        Ok(line) => println!("{line}"),
+        Ok(line) => crate::out::line(line),
         Err(e) => {
             say(&e);
             failed = true;

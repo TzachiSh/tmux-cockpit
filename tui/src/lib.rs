@@ -4,6 +4,11 @@
 // --document-private-items (make tui-test), so a pub item's doc may link the
 // private helper it leans on (#739).
 #![allow(rustdoc::private_intra_doc_links)]
+// Every stdout line that a print macro used to print goes through out::line or out::print,
+// where a reader that has gone is exit 0 and no panic (#2156). The verbs that write stdout
+// themselves keep their own writes and exits (#2164). Here and not in tui/Cargo.toml, whose
+// [lints] clippy --all-targets also applies to tui/examples.
+#![deny(clippy::print_stdout)]
 pub mod backend;
 pub mod basket;
 pub mod board;
@@ -39,3 +44,5 @@ pub mod layouts;
 pub mod resume;
 // the process's one panic hook: a panic outside a hook plugin ends it by SIGABRT, its cleanups first (#2119)
 pub mod panics;
+// what print macros used to print, not the hand writers (#2164): a gone reader is exit 0 (#2156)
+pub mod out;

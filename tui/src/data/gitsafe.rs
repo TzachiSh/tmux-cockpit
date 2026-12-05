@@ -592,7 +592,7 @@ pub fn git_flags(args: &[String]) -> i32 {
         }
     };
     for w in words {
-        println!("{w}");
+        crate::out::line(w);
     }
     0
 }
@@ -622,7 +622,7 @@ pub fn diffstat(args: &[String]) -> i32 {
     };
     match tree_stat(root, &gitdir.to_string_lossy(), base) {
         Some((a, d, n, pm)) => {
-            println!("{a}\t{d}\t{n}\t{pm}");
+            crate::out::line(format_args!("{a}\t{d}\t{n}\t{pm}"));
             0
         }
         None => 1,

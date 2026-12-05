@@ -256,11 +256,11 @@ pub fn main(args: &[String]) -> i32 {
     if !flag.is_empty() {
         return match gather(pane) {
             Ok(x) if flag == "--json" => {
-                println!("{}", serde_json::json!({"dir": x.work, "source": x.source.as_str()}));
+                crate::out::line(serde_json::json!({"dir": x.work, "source": x.source.as_str()}));
                 0
             }
             Ok(x) => {
-                print!("{}", text(&x));
+                crate::out::print(text(&x));
                 0
             }
             Err(e) => {
