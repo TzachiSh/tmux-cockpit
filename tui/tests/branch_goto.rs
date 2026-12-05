@@ -146,10 +146,11 @@ fn an_agent_pane_in_the_tree_comes_before_a_shell_listed_first() {
     }
 }
 
-/// Risk (a): the script's agent test never walked the process tree. A `node` pane whose
-/// tree holds claude stays a shell, so the shell listed before it is the pick.
+/// #2159: goto's agent test is the board's, the process tree included. A `node` pane whose tree
+/// holds claude is an agent's, so it is the pick over the shell listed before it. The rig's proc
+/// root holds no proc, so the walk asks `ps`, and one `ps` serves the whole list.
 #[test]
-fn the_agent_test_walks_no_process_tree() {
+fn a_pane_whose_process_tree_holds_claude_comes_before_a_shell() {
     let r = Rig::new("tree");
     std::fs::write(r.t.join("ps"), "104 1 node\n105 104 claude\n").unwrap();
     r.rows(&[
@@ -157,8 +158,8 @@ fn the_agent_test_walks_no_process_tree() {
         row("%4", "node", "-", "-", &r.p("w"), "104", ""),
     ]);
     assert_eq!(r.goto(&r.p("w"), &Origin::default()), Ok(String::new()));
-    assert_eq!(r.writes(), sel("%6"));
-    assert!(!r.t.join("ps-calls").exists(), "goto forked ps");
+    let ps = std::fs::read_to_string(r.t.join("ps-calls")).unwrap_or_default();
+    assert_eq!((r.writes(), ps.as_str()), (sel("%4"), "1\n"), "the pick, and one ps for the list");
 }
 
 /// An agent launched in main whose @cockpit_dir is the tree is the tree's, not main's.

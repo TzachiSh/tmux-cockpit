@@ -149,29 +149,12 @@ fn a_dangling_declared_dir_falls_to_the_hooks_cwd() {
 /// setting it publishes that tree's name. `workdir` names the same folder after each.
 #[test]
 fn set_publishes_the_name_of_the_folder_the_board_then_picks() {
-    const ID: &str = "11111111-2222-4333-8444-555555555555";
     let Some(r) = Rig::new("set") else {
         eprintln!("SKIP: no tmux");
         return;
     };
-    let (hook, hand, tree) = (r.at("hook"), r.at("hand"), r.at("zz-tree"));
-    // a work tree's top as data::activein reads one: a .git folder holding HEAD
-    std::fs::create_dir_all(format!("{tree}/.git")).unwrap();
-    std::fs::write(format!("{tree}/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
-    let tp = format!("{}/.claude/projects/-zz/{ID}.jsonl", r.dir.display());
-    std::fs::create_dir_all(Path::new(&tp).parent().unwrap()).unwrap();
-    let now = Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"]).output().unwrap();
-    let call = serde_json::json!({"type": "tool_use", "id": "u1", "name": "Bash",
-        "input": {"command": format!("cd {tree} && make")}});
-    let row = serde_json::json!({"type": "assistant", "timestamp": String::from_utf8_lossy(&now.stdout).trim(),
-        "cwd": hook, "message": {"content": [call]}});
-    std::fs::write(&tp, format!("{row}\n")).unwrap();
-    let id = r.agent(&[
-        ("@cockpit_dir", &hook),
-        ("@cockpit_cwd", &hook),
-        ("@cockpit_session", ID),
-        ("@cockpit_transcript", &tp),
-    ]);
+    let (hook, hand) = (r.at("hook"), r.at("hand"));
+    let (id, tree) = reached_a_tree(&r, &hook);
     let after = |dir: &str| (r.set(dir, &id), r.folder(&id), r.run(&["workdir", &id]));
     let ok = (Some(0), String::new());
     assert_eq!(
@@ -184,6 +167,82 @@ fn set_publishes_the_name_of_the_folder_the_board_then_picks() {
         (ok, format!("{hook}|zz-tree"), (Some(0), format!("{tree}\n"))),
         "the hooks' cwd, below a tree the agent reached a moment ago"
     );
+}
+
+/// #2159: a claude behind a wrapper whose hooks never ran, so its pane has no @panestate and runs
+/// the wrapper, with Claude Code's version-shaped title under it. The tree is read through `ps`
+/// here, as where /proc cannot be walked, and the `ps` logs each call. `workdir --set` counts the
+/// pane an agent's by the board's own test, the tree included, as `workdir` does: setting the
+/// hooks' cwd publishes the name of the tree the agent reached a moment ago, the folder `workdir`
+/// prints, and the set's read asked `ps` once.
+#[test]
+fn set_counts_an_agent_in_the_process_tree_as_workdir_does() {
+    let Some(r) = Rig::new("settree") else {
+        eprintln!("SKIP: no tmux");
+        return;
+    };
+    let hook = r.at("hook");
+    let (id, tree) = reached_a_tree(&r, &hook);
+    // no hook ran in the pane
+    r.tmux(&["set-option", "-p", "-u", "-t", &id, "@panestate"]);
+    let pid = r.tmux(&["display-message", "-p", "-t", &id, "#{pane_pid}"]);
+    let (bin, calls) = (r.dir.join("bin"), r.dir.join("ps-calls"));
+    std::fs::create_dir_all(&bin).unwrap();
+    let ps = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho '4999999 {pid} 2.1.300'\n",
+        calls.display()
+    );
+    fake::write_exec(&bin.join("ps"), &ps);
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let noproc = r.dir.join("noproc");
+    let set = said(
+        r.cmd(&["workdir", "--set", &hook, &id])
+            .env("PATH", &path)
+            .env("COCKPIT_PROC_DIR", &noproc)
+            .env_remove("COCKPIT_READONLY"),
+    );
+    let asked = std::fs::read_to_string(&calls).unwrap_or_default();
+    let wd = r
+        .cmd(&["workdir", &id])
+        .env("PATH", &path)
+        .env("COCKPIT_PROC_DIR", &noproc)
+        .env("COCKPIT_READONLY", "1")
+        .output()
+        .unwrap();
+    assert_eq!(
+        (set, r.folder(&id), asked.as_str(), String::from_utf8_lossy(&wd.stdout).into_owned()),
+        (
+            (Some(0), String::new()),
+            format!("{hook}|zz-tree"),
+            "-axww -o pid=,ppid=,comm=\n",
+            format!("{tree}\n")
+        )
+    );
+}
+
+/// A pane in the rig's `pane` folder that the hooks marked as running session ID, with `hook` its
+/// @cockpit_dir and @cockpit_cwd, whose agent ran `cd <tree> && make` a moment ago: the pane and
+/// `<tree>`, a work tree's top as data::activein reads one, a .git folder holding HEAD.
+fn reached_a_tree(r: &Rig, hook: &str) -> (String, String) {
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+    let tree = r.at("zz-tree");
+    std::fs::create_dir_all(format!("{tree}/.git")).unwrap();
+    std::fs::write(format!("{tree}/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    let tp = format!("{}/.claude/projects/-zz/{ID}.jsonl", r.dir.display());
+    std::fs::create_dir_all(Path::new(&tp).parent().unwrap()).unwrap();
+    let now = Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"]).output().unwrap();
+    let call = serde_json::json!({"type": "tool_use", "id": "u1", "name": "Bash",
+        "input": {"command": format!("cd {tree} && make")}});
+    let row = serde_json::json!({"type": "assistant", "timestamp": String::from_utf8_lossy(&now.stdout).trim(),
+        "cwd": hook, "message": {"content": [call]}});
+    std::fs::write(&tp, format!("{row}\n")).unwrap();
+    let id = r.agent(&[
+        ("@cockpit_dir", hook),
+        ("@cockpit_cwd", hook),
+        ("@cockpit_session", ID),
+        ("@cockpit_transcript", &tp),
+    ]);
+    (id, tree)
 }
 
 /// A command's exit code and stderr.

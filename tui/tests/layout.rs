@@ -457,6 +457,53 @@ fn a_claude_off_the_agent_list_that_its_hooks_mark_saves_its_session() {
     assert_eq!(run.get("session"), Some(&json!(ID)), "{v}");
 }
 
+/// #2159: a claude behind a wrapper whose hooks never ran: no @panestate, a command the agent list
+/// leaves out, and Claude Code's version-shaped title in its process tree. The save takes the pane
+/// for Claude Code by the board's own test, the tree included, and keeps its session. The tree is
+/// read through `ps` here, as where /proc cannot be walked, and the `ps` logs each call: one
+/// serves the save's whole list, whose first pane, the session's, is walked too.
+#[test]
+fn a_claude_found_by_its_process_tree_is_saved_with_its_session() {
+    let Some(r) = Rig::start("tree") else {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    };
+    r.tmux(&["set-option", "-g", "@cockpit_agents_glob", "|codex|"]);
+    let (claude, _) = r.pane(&["new-window", "-t", "alpha:"], "claude", "c", &[]);
+    r.tmux(&["set-option", "-p", "-t", &claude, "@cockpit_session", ID]);
+    let pid = r.tmux(&["display-message", "-p", "-t", &claude, "#{pane_pid}"]);
+    let (bin, calls) = (r.dir.join("bin"), r.dir.join("ps-calls"));
+    std::fs::create_dir_all(&bin).unwrap();
+    let ps = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\necho '4999999 {pid} 2.1.300'\n",
+        calls.display()
+    );
+    fake::write_exec(&bin.join("ps"), &ps);
+    let out = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["layout", "save"])
+        .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
+        .env("XDG_STATE_HOME", r.dir.join("state"))
+        .env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()))
+        .env("COCKPIT_PROC_DIR", r.dir.join("noproc"))
+        .env_remove("TMUX")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&r.saves()[0]).unwrap()).unwrap();
+    let session = &v["sessions"][0]["windows"][1]["panes"][0]["run"]["claude"]["session"];
+    let asked = std::fs::read_to_string(&calls).unwrap_or_default();
+    assert_eq!(
+        (
+            said.ends_with(": 1 sessions, 2 windows, 2 panes (1 claude, 0 ssh)\n"),
+            session,
+            asked.as_str()
+        ),
+        (true, &json!(ID), "-axww -o pid=,ppid=,comm=\n"),
+        "{said}{v}"
+    );
+}
+
 /// #2050: the saved window moved to another index since the save, so the plan adds it, while its
 /// claude, off the agent list and marked by its hooks, runs the session there. The conversation
 /// runs already (`resume::running`), so the plan makes its pane a shell.
