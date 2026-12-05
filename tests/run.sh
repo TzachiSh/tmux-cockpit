@@ -15117,7 +15117,7 @@ else
     skip_ "a binary that hangs is cut off (no timeout)"
 fi
 # #2146: a board tui_state refuses is not asked for a folder. tmux-review says tui_refusal's line
-# on stderr and exits 5 in each mode that reads a pane.
+# and exits 5 in each mode that reads a pane: on stderr, and in a message for --deliver.
 wd_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
 wd_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 wd5() {                       # wd5 <args...> -> tmux-review's exit|its stderr

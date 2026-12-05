@@ -4476,7 +4476,8 @@ malformed pane id, with the usage on stderr only. Every shell reader of a pane's
 folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every agent pane, a
 holding `@cockpit_dir` or not, since a fresh `active-in` tree outranks a
 hook-written one (#462); without an answer it takes `@cockpit_dir`, else the
-pane's cwd.
+pane's cwd. A board `tui_state` refuses is not asked: for an agent pane
+`pane_workdir` then gives status 3 and no folder (#2146).
 
 **`cockpit-tui label %N`** (#1407) prints how a message names that pane, `session:window ·
 title` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one

@@ -76,6 +76,14 @@ deliver() {
         dmsg "cockpit: not a pane id, refusing to deliver$(keep_hint '' "$store")" 2>/dev/null
         return 1; }
 
+    # A board tui_state refuses is said in a message that names the store, as each refusal here
+    # is, not on stderr: review_pane runs this from run-shell -b inside an if, which reads only
+    # its status. 5, as in each mode of tmux-review that reads a pane (#2146).
+    tui_state || {
+        tui_refusal "$TUI_RC" "$TUI_VER"
+        dmsg "cockpit: refusing to deliver: $REPLY$(keep_hint "$pane" "$store")" 2>/dev/null
+        return 5; }
+
     local is_agent
     is_agent=$(tmux display-message -p -t "$pane" \
         '#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}' \

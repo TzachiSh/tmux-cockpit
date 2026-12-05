@@ -155,9 +155,10 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # says what is wrong, and REPLY is the line, TUI_WHY then TUI_FIX. One below TUI_MIN (2), which
 # tui-fetch replaces, is older than the plugin, with VERSION and TUI_MIN when the caller gives the
 # version. One that is missing or will not run (1) is that no cockpit-tui runs at its path. tm,
-# cockpit-msg, cockpit-board, cockpit-panel, tmux-branch, tmux-open-path (#2109) and stale_fix
-# print REPLY. cockpit.tmux's load hint and install.sh's doctor rows lay
-# out TUI_WHY in their own shape, with the plugin's folder or the doctor's columns.
+# cockpit-msg, cockpit-board, cockpit-panel, tmux-branch, tmux-open-path (#2109), tmux-review and
+# its deliver, review-gate, tmux-rename and pane_no_dir (#2146), and stale_fix print REPLY.
+# cockpit.tmux's load hint and install.sh's doctor rows lay out TUI_WHY in their own shape, with
+# the plugin's folder or the doctor's columns.
 tui_refusal() {
     case ${1:-} in
         2) TUI_WHY="cockpit-tui${2:+ $2} is older than the plugin${2:+, which needs $TUI_MIN}" ;;

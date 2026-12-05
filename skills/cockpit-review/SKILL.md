@@ -38,6 +38,8 @@ Read the exit code:
   `XDG_STATE_HOME` nor `HOME` is an absolute path, or, under Claude Code's env
   scrub, no tmux server answered when asked for its folder. Report stderr
   verbatim. Do not retry.
+- **5** — no cockpit-tui runs, or the one there is older than the plugin
+  needs (the reason is on stderr). Report stderr verbatim. Do not retry.
 
 If the command timed out, the popup is still open and nothing is lost: wait
 for the human to tell you the review is done, then run the same command

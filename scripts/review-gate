@@ -125,7 +125,8 @@ flag_pane() {
         # 2, the diff, the pane's work dir or its repo could not be read (#944, #959, #1286),
         # 3, tmux-review could not load, 5, it refused the board (#2146), and 126, 127 or a
         # signal, it could not run (#959), are neither. Those say why in @cockpit_review_err
-        # (#960). For 5 the reason is tui_refusal's line, from this hook's own tui_state.
+        # (#960). For 5 the reason is tui_refusal's line, from this hook's own tui_state: lib/tui.sh
+        # is in since the gate above. When that check passes, 5 keeps the words of any other exit.
         "$here/tmux-review" --delta "$pane" >/dev/null 2>&1
         rc=$?
         case $rc in
@@ -134,10 +135,7 @@ flag_pane() {
             2) want=$review err="the diff cannot be read" ;;
             3) want=$review err="tmux-review cannot load" ;;
             5) want=$review err="tmux-review cannot run (exit 5)"
-               # shellcheck source=lib/tui.sh
-               if . "${d%/*}/lib/tui.sh" 2>/dev/null && ! tui_state; then
-                   tui_refusal "$TUI_RC" "$TUI_VER"; err=$REPLY
-               fi ;;
+               if ! tui_state; then tui_refusal "$TUI_RC" "$TUI_VER"; err=$REPLY; fi ;;
             *) want=$review err="tmux-review cannot run (exit $rc)" ;;
         esac
     fi

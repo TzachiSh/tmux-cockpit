@@ -20,9 +20,10 @@ directory, else the session transcript's newest `cwd`, else the pane's cwd.
 binary exits non-zero or prints anything but an absolute directory, it takes
 `@cockpit_dir`, else the cwd. A binary that is missing, will not run or is below
 `TUI_MIN` is not asked: tmux-review says `tui_refusal`'s line on stderr and exits 5
-in every mode that reads a pane (none, `--delta`, `--request`, `--dir`,
-`--deliver`, and `--loop` when it has a pane), and reviews nothing (#2146). The call is bounded by
-`timeout 3`; on a box without GNU `timeout` (stock macOS) it runs unbounded. An
+in every mode that reads a pane (none, `--delta`, `--request`, `--dir`, and `--loop`
+when it has a pane), and reviews nothing (#2146). `--deliver` exits 5 too, and says the
+line in a message that names where the comments are kept, as its other refusals do. The
+call is bounded by `timeout 3`; on a box without GNU `timeout` (stock macOS) it runs unbounded. An
 agent pane with no session id is the one case left apart: `workdir` does not run
 `claude agents` to find its transcript, so it gets its launch dir, where the
 board's row may show the transcript's tree. An agent that made its worktree by hand
@@ -146,7 +147,8 @@ agent's `tmux-review --request` gets `no review opened` and that reason, status
 1. The Stop hook's ◆ then stays as it was: such a diff neither sets nor clears
 it (#944). The same holds for a pane whose work dir cannot be found (status 2),
 when tmux-review cannot run at all, and when it cannot load, under bash older
-than 4 or with a library that fails (status 3), and with no state folder (status 4, #1588):
+than 4 or with a library that fails (status 3), with no state folder (status 4, #1588),
+and with a board that is missing, will not run or is below `TUI_MIN` (status 5, #2146):
 only a tree with no difference,
 or a work dir outside any git tree, clears the ◆ (#959).
 
