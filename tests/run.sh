@@ -10169,6 +10169,10 @@ dm_down 2
 # (#2116). set-option stores its value as given, with no format expansion.
 dm_up 3 'exec -a claude bash'
 "$TMUX_REAL" -L "cockpit-dm-$$-3" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+# #2116: an agent's name is the plugin's format, which the board reads: the shared formats, the
+# real file, without the bar.
+"$TMUX_REAL" -L "cockpit-dm-$$-3" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 dm_p=$("$TMUX_REAL" -L "cockpit-dm-$$-3" display-message -p -t t: '#{pane_id}')
 dm_k=0
 for dm_f in "${dm_names[@]}"; do
@@ -11082,6 +11086,16 @@ lr_seen=$(for lr_p in "$LRA" "$LRB" "$LRC" "$LRS"; do
     done; lr_tui --json)
 is "no tab, border, label or board row shows the pane_title a program set" "0" \
     "$(printf '%s\n' "$lr_seen" | grep -c zz2116)"
+# A session name or a folder's name of 0: #{?} reads a bare 0 as false, so the rule tests for an
+# empty value. The tab and the board give one name: the board reads the tab's format, field 17.
+lr set-option -p -t "$LRA" @cockpit_title 0 >/dev/null 2>&1
+is "an agent whose session name is 0 shows 0 on its tab and the board, one name for both" \
+    "0|0" "$(lr_tab "$LRA")|$(lr_json "$LRA")"
+lr set-option -p -t "$LRA" @cockpit_title zz-named \; \
+    set-option -p -t "$LRB" @cockpit_folder 0 >/dev/null 2>&1
+is "an agent whose folder's name is 0 shows 0 on its tab and the board, one name for both" \
+    "0|0" "$(lr_tab "$LRB")|$(lr_json "$LRB")"
+lr set-option -pu -t "$LRB" @cockpit_folder >/dev/null 2>&1
 # The session hook moves the agent into a linked worktree: its tab, the board and cockpit-tui
 # workdir name the worktree's own folder, not its main checkout's, and no window is renamed.
 lr_wn=$(lr display-message -p -t "$LRB" '#{window_name}|#{automatic-rename}')
@@ -14457,6 +14471,10 @@ RAENV="PATH=$(printf '%q' "$RAB"):\$PATH FAKE_RD_DIR=$(printf '%q' "$RAW")"
     'exec -a claude bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$RA" set -g @cockpit_agents_glob \
     '|claude|codex|aider|cursor|opencode|gemini|crush|' >/dev/null 2>&1
+# #2116: an agent's name is the plugin's format, which the board reads: the shared formats, the
+# real file, without the bar.
+"$TMUX_REAL" -L "$RA" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 RAAP=$("$TMUX_REAL" -L "$RA" list-panes -t t: -F '#{pane_id}')
 "$TMUX_REAL" -L "$RA" set-option -p -t "$RAAP" @cockpit_review pending >/dev/null 2>&1
 # a title of its own, so the prompt's label does not wait on the window's automatic-rename
@@ -16525,6 +16543,10 @@ FISP=$(mktmpd)
 "$TMUX_REAL" -L "$FI_IN" -f /dev/null new-session -d -s t -x 250 -y 24 \
     'exec -a claude bash' >/dev/null 2>&1
 "$TMUX_REAL" -L "$FI_IN" set -g @cockpit_agents_glob '|claude|' >/dev/null 2>&1
+# #2116: an agent's name is the plugin's format, which the board reads: the shared formats, the
+# real file, without the bar.
+"$TMUX_REAL" -L "$FI_IN" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 "$TMUX_REAL" -L "$FI_IN" set -g @cockpit_secret LEAKED-SECRET >/dev/null 2>&1
 # set-option stores its value as given, with no format expansion, so the hostile
 # name is STORED literally. Verified stored raw: display-message -p
@@ -23143,6 +23165,10 @@ ASWF="$aswf" SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$ASW" -f /dev/null -- -d 
 aswp=$("$TMUX_REAL" -L "$ASW" display -p -t t: '#{pane_id}' 2>/dev/null)
 aswr=$("$TMUX_REAL" -L "$ASW" new-window -d -P -F '#{pane_id}' -t t: -c "$aswd" \
     "cd \"\$ASWF\" && $SUITE_PANE" 2>/dev/null)
+# #2116: an agent's name is the plugin's format, which the board reads: the shared formats, the
+# real file, without the bar.
+"$TMUX_REAL" -L "$ASW" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
 # The agent list is `|claude|` here. cockpit.tmux sets a longer one, and this names the one
 # command these panes run: with none the switch cannot tell whether a claude runs on 3, and says
 # so (#2056).

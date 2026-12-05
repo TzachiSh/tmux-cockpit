@@ -3264,9 +3264,13 @@ fn a_row_one_field_short_of_fields_makes_no_pane_and_no_session() {
 
 // ------------------------------------------------ a pane's own name before its title (#1409)
 
-/// A running claude's FIELDS row to field 12, its `@cockpit_title` `title`.
+/// A running claude's FIELDS row to field 17: its `@cockpit_title` `title`, which is its name too,
+/// field 17, as the plugin's format gives it (#2116).
 fn titled_row(id: &str, wher: &str, pid: &str, title: &str) -> String {
-    [id, wher, "win", "claude", "running", title, "-", "-", "/w", pid, "-", "-", "@1"].join("\u{1f}")
+    let mut f = vec![id, wher, "win", "claude", "running", title, "-", "-", "/w", pid, "-", "-", "@1"];
+    f.resize(17, "");
+    f.push(title);
+    f.join("\u{1f}")
 }
 
 /// [`titled_row`] and its `@cockpit_role`, field 20, `role`.

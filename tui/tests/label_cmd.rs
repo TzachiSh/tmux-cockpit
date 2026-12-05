@@ -88,7 +88,10 @@ fn label_prints_an_agents_session_name_and_any_other_panes_window() {
     r.tmux(&["set-option", "-p", "-t", &a, "@cockpit_title", "fix the tests"]);
     let (code, out, err) = r.run(&[&a]);
     assert_eq!((code, out.as_str()), (Some(0), "t:1 · win\n"), "{err}");
-    // a pane the hooks marked is an agent's, named by its session, as on the board
+    // a pane the hooks marked is an agent's, named by its session, as on the board, which reads
+    // its name off the plugin's format: the shared formats, the real file, loaded without the bar
+    r.tmux(&["set", "-g", "@cockpit_statusbar", "off"]);
+    r.tmux(&["source-file", concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lib/statusbar.conf")]);
     let b = r.pane("agent");
     r.tmux(&["set-option", "-p", "-t", &b, "@panestate", "running"]);
     r.tmux(&["set-option", "-p", "-t", &b, "@cockpit_title", "fix the tests"]);
