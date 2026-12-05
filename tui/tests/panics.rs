@@ -1,7 +1,9 @@
 //! #2119: a panic outside a hook plugin still ends `cockpit-tui` by SIGABRT, as `panic = "abort"`
 //! ended it, now that the release profile unwinds. These run the binary cargo builds for the tests,
 //! which unwinds as release does, so a panic here dies by the start hook's abort or not at all.
-//! Each child runs with no core file. The last row reads the sources: one module alone sets the panic hook (#2125).
+//! Each child runs with no core file. Two rows pin that a failed stderr write is no panic: the
+//! line is dropped and the exit code stays (#2165). The last row reads the sources: one module
+//! alone sets the panic hook (#2125).
 use cockpit_tui::hook::ABI;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -10,7 +12,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
-/// `/dev/full`, where every write fails: `eprintln!` panics on it, as its docs say.
+/// `/dev/full`, where every write fails with ENOSPC.
 fn full() -> File {
     OpenOptions::new().write(true).open("/dev/full").unwrap()
 }
@@ -38,13 +40,25 @@ fn run(mut c: Command, stdout: Stdio, stderr: Stdio) -> (ExitStatus, String) {
     (o.status, String::from_utf8_lossy(&o.stderr).into_owned())
 }
 
-/// An argument that is not UTF-8 is refused before any subcommand runs, and on a stderr that takes
-/// no write the refusal's `eprintln!` panics. The process dies by SIGABRT, its message lost on
-/// that stderr.
+/// An argument that is not UTF-8 is refused before any subcommand runs, with exit 2. On a stderr
+/// that takes no write the refusal's line is dropped (out::err_line): the exit stays 2 and no
+/// signal ends the process.
 #[test]
-fn a_refused_argument_on_a_full_stderr_ends_cockpit_tui_by_sigabrt() {
+fn a_refused_argument_on_a_full_stderr_exits_2_with_no_signal() {
     let (status, _) = run(tui(&[OsStr::from_bytes(b"\xff")]), Stdio::null(), full().into());
-    assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?}");
+    assert_eq!(status.signal(), None, "{status:?}");
+    assert_eq!(status.code(), Some(2), "{status:?}");
+}
+
+/// The same refusal on a stderr pipe whose read end is closed before the spawn, so the write fails
+/// with EPIPE: std ignores SIGPIPE before main. The exit stays 2 and no signal ends the process.
+#[test]
+fn a_refused_argument_on_a_stderr_whose_reader_has_gone_exits_2_with_no_signal() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let (status, _) = run(tui(&[OsStr::from_bytes(b"\xff")]), Stdio::null(), writer.into());
+    assert_eq!(status.signal(), None, "{status:?}");
+    assert_eq!(status.code(), Some(2), "{status:?}");
 }
 
 /// A hook verb's own code panics. `sub-start` reads its payload on a thread, and
