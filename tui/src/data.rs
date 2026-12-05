@@ -2024,8 +2024,9 @@ pub fn is_agent(pane: &str) -> bool {
 /// The value in `said`, tmux's answer to a `display-message -p -t <pane>` format that starts
 /// `#{pane_id}`, when `pane` answered for itself: what follows its first `\037`, empty when there
 /// is none. `None` when another pane or none answered: tmux takes `-t` quietly there, so a pane
-/// that is not there answers an empty line and exit 0, not an error. Every read of one pane by its
-/// id tells "there" from "gone" here (#1769), and `cockpit-panel` through `cockpit-tui label`.
+/// that is not there answers an empty line and exit 0, not an error. The reads that test the
+/// answer's own id call it (#1769), and `cockpit-panel` asks through `cockpit-tui label`. The
+/// info screen and `lib/workdir.sh` test only that the id is not empty (#2126).
 pub(crate) fn pane_answer(pane: &str, said: &str) -> Option<String> {
     let said = said.strip_suffix('\n').unwrap_or(said);
     let (id, rest) = said.split_once(SEP).unwrap_or((said, ""));
