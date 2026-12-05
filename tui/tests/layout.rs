@@ -457,9 +457,11 @@ fn a_claude_off_the_agent_list_that_its_hooks_mark_saves_its_session() {
     assert_eq!(run.get("session"), Some(&json!(ID)), "{v}");
 }
 
-/// #2159: a claude behind a wrapper whose hooks never ran: no @panestate, a command the agent list
-/// leaves out, and Claude Code's version-shaped title in its process tree. The save takes the pane
-/// for Claude Code by the board's own test, the tree included, and keeps its session. The tree is
+/// #2159: a claude the agent list leaves out (`|codex|`), whose hooks never ran: no @panestate, its
+/// command claude, and Claude Code's version-shaped title in its process tree. The save takes the
+/// pane for Claude Code by the board's own test, the tree included, and keeps its session. The
+/// save's `is_claude` also wants the pane's command to be Claude Code's (`agentid::claude_cmd`), so
+/// a wrapper's pane, whose command is the wrapper's, still saves as no claude. The tree is
 /// read through `ps` here, as where /proc cannot be walked, and the `ps` logs each call: one
 /// serves the save's whole list, whose first pane, the session's, is walked too.
 #[test]
