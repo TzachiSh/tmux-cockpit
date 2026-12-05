@@ -4,8 +4,9 @@
 # same one. cockpit-tui owns the rule (`cockpit-tui workdir %N`, the board's
 # Pane.dir, data::workdir::choose: a declared @cockpit_dir, else the git tree the
 # agent's tool calls reached in the last 600 s (#462), else the hooks' cwd or the
-# transcript's, else pane_current_path). pane_workdir asks it for every agent pane,
-# and falls back to the rule without the transcript whenever the binary cannot answer.
+# transcript's, else pane_current_path). pane_workdir asks it for every agent pane. A board
+# tui_state refuses is not asked and gives no folder (#2146). One that runs and has no answer
+# for the pane leaves the rule without the transcript.
 
 # shellcheck source=pane.sh
 . "${BASH_SOURCE[0]%/*}/pane.sh" || return 1
@@ -16,6 +17,9 @@
 
 # shellcheck source=bound.sh
 . "${BASH_SOURCE[0]%/*}/bound.sh" || return 1
+# The board is checked once, here, in the shell that loads this lib: workdir_ask runs in
+# subshells, which could not keep the answer (#2146).
+tui_state || true
 
 # Only an absolute path naming a directory counts: a relative one is read
 # against the caller's cwd, and a walk up from it never ends (#474).
@@ -28,12 +32,12 @@ workdir_pick() {              # <answer> <@cockpit_dir> <pane_current_path>
     if workdir_ok "$1"; then WORKDIR=$1; elif workdir_ok "$2"; then WORKDIR=$2; else WORKDIR=$3; fi
 }
 
-# The binary's answer, or nothing: for a missing binary, a stale one (no
-# `workdir`: exit 2), a pane it does not count as an agent's (exit 1), or any
-# other non-zero exit. workdir_pick checks what it prints.
+# The binary's answer, or nothing: for a pane it does not count as an agent's (exit 1), or any
+# other non-zero exit. workdir_pick checks what it prints. Status 3 and nothing for a board
+# tui_state refuses, which is not asked (#2146).
 workdir_ask() {               # <pane> -> its dir
     local out
-    [ -x "$COCKPIT_TUI_BIN" ] || return 0
+    tui_state || return 3
     # workdir takes about 12 ms; the bound is a hang guard: timeout, else gtimeout; unbounded
     # with neither (#746).
     out=$(bound 3 "$COCKPIT_TUI_BIN" workdir "$1" \
@@ -73,8 +77,9 @@ workdir_row() {               # <row>
 
 # Status 0 and the pane's folder, which is empty when nothing names one: tmux gives a dead pane
 # no cwd, so one with no @cockpit_dir has none. 1 and nothing for a pane that is gone or an id
-# that is no pane, and 2 and nothing when tmux fails the read (#1810). tmux's own words stay
-# out: callers run under run-shell, where any output shows.
+# that is no pane, 2 and nothing when tmux fails the read (#1810), and 3 and nothing for an
+# agent pane when tui_state refuses the board (#2146). tmux's own words stay out: callers run
+# under run-shell, where any output shows.
 pane_workdir() {              # <pane>
     local out dir=''
     is_pane "${1-}" || return 1
@@ -86,16 +91,17 @@ pane_workdir() {              # <pane>
     # Every agent pane asks, @cockpit_dir holding or not: a tree its tool calls reached
     # outranks a hook-written one (#462). A shell pane has no transcript: the binary
     # answers none for it (exit 1), so it is not asked.
-    [ "$WD_AGENT" = 1 ] && dir=$(workdir_ask "$1")
+    if [ "$WD_AGENT" = 1 ]; then dir=$(workdir_ask "$1") || return 3; fi
     workdir_pick "$dir" "$WD_OPT" "$WD_CWD"; printf '%s\n' "$WORKDIR"
 }
 
 # Why pane_workdir gave no folder, from its status: the reason tm and tmux-branch stop with
-# (#1810).
+# (#1810). For status 3 it is tui_refusal's line.
 pane_no_dir() {               # <status> <pane>
     case $1 in
         1) printf 'the pane %s is gone' "$2" ;;
         2) printf 'tmux could not read the pane %s' "$2" ;;
+        3) tui_state; tui_refusal "$TUI_RC" "$TUI_VER"; printf '%s' "$REPLY" ;;
         *) printf 'tmux gives no folder for the pane %s' "$2" ;;
     esac
 }

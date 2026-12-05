@@ -4480,7 +4480,8 @@ malformed pane id, with the usage on stderr only. Every shell reader of a pane's
 folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every agent pane, a
 holding `@cockpit_dir` or not, since a fresh `active-in` tree outranks a
 hook-written one (#462); without an answer it takes `@cockpit_dir`, else the
-pane's cwd.
+pane's cwd. A board `tui_state` refuses is not asked: for an agent pane
+`pane_workdir` then gives status 3 and no folder (#2146).
 
 **`cockpit-tui label %N`** (#1407) prints how a message names that pane, `session:window ·
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
@@ -4493,9 +4494,9 @@ answer the read of the agent list, `@cockpit_agents_glob`, which the agent test 
 the exit says nothing about the pane and `scripts/cockpit-panel`'s sweep keeps its hide;
 exit 2 for a missing or malformed pane id, or a second argument, with the usage on stderr
 only. The shell's one way to a label is `label_ask` (`scripts/lib/label.sh`), which says
-`the pane` whenever the binary cannot answer: a gone pane, an unread agent list, a missing
-binary, an older one with no `label`, or a hang past its bound. The shell builds no label of
-its own.
+`the pane` whenever the binary cannot answer: a gone pane, an unread agent list, or a hang
+past its bound. A board `tui_state` refuses is not asked, and a caller that says why gives
+`tui_refusal`'s line from its own check (#2146). The shell builds no label of its own.
 
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
 **`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the

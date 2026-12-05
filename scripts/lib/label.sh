@@ -10,6 +10,9 @@
 . "${BASH_SOURCE[0]%/*}/tui.sh" || return 1
 # shellcheck source=bound.sh
 . "${BASH_SOURCE[0]%/*}/bound.sh" || return 1
+# The board is checked once, here, in the shell that loads this lib: label_ask runs in
+# subshells, which could not keep the answer (#2146).
+tui_state || true
 
 # The shell's one call of `cockpit-tui label` (#2136): the binary's line on stdout and its
 # exit, 0 for a pane that answered for itself, 1 when the pane is gone or tmux is not
@@ -22,12 +25,13 @@ label_run() {                 # <pane> -> its label, and the binary's exit
 }
 
 # The pane's label on one line, or "the pane" when the binary cannot say: a gone pane
-# (exit 1), an unread agent list (exit 3), a missing binary, an older one with no `label`
-# (exit 2), or a hang past the bound. A pane that is gone has no label, and its id tells a
-# person nothing.
+# (exit 1), an unread agent list (exit 3), or a hang past the bound. A pane that is gone has
+# no label, and its id tells a person nothing. A board tui_state refuses is not asked, and
+# nothing is written about it here: a caller that says why gives tui_refusal's line from its
+# own tui_state (#2146).
 label_ask() {                 # <pane> -> its label
     local out=''
-    if is_pane "${1-}" && [ -x "$COCKPIT_TUI_BIN" ]; then
+    if is_pane "${1-}" && tui_state; then
         out=$(label_run "$1") || out=''
     fi
     printf '%s\n' "${out:-the pane}"

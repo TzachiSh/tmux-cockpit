@@ -48,8 +48,9 @@ absolute path (a folder's too), `esc` leaves. The header shows the folder, cut o
 the left when it is long, and browsing above the repo root is allowed.
 
 `↵` sends any regular file to `cockpit-tui view` (a popup of its own, drawn in place from the
-browser's popup), on a touch client too; `@cockpit_md_view off` or a missing binary falls back to the editor
-routing below. `alt-e` opens a file the way a clicked path does (VS Code, or `@cockpit_editor`), except
+browser's popup), on a touch client too; `@cockpit_md_view off` sends it to the editor
+routing below. With no board that runs, or one below `TUI_MIN`, no click opens anything: tmux-open-path says
+`tui_refusal`'s line before it reads the pane's folder (#2146). `alt-e` opens a file the way a clicked path does (VS Code, or `@cockpit_editor`), except
 on a touch client (`@cockpit_is_touch`, see [status-bar.md](status-bar.md)): VS
 Code would open on the PC's screen and show a phone nothing, so the file opens in
 a terminal editor window next to the pane. The editor is `@cockpit_editor`, else

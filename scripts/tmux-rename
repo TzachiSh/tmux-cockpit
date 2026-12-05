@@ -40,10 +40,19 @@ esac
 # 32 ASCII letters, digits, - _ or /, from a letter or digit: nothing a format, a style or a
 # shell reads. The letters are spelled out, since a range can match more than ASCII (#842). A
 # refusal exits 0: run-shell would show a non-zero exit over the message.
+# pane_fail: the one message for a pane that could not be named, with the pane's label. A
+# board tui_state refuses gives no label, and the message says tui_refusal's line (#2146).
+pane_fail() {                 # <words before the pane> <words after it>
+    if tui_state; then dmsg "cockpit: $1 $(label_ask "$id")$2" 2>/dev/null
+    else
+        tui_refusal "$TUI_RC" "$TUI_VER"
+        dmsg "cockpit: $1 the pane$2 · $REPLY" 2>/dev/null
+    fi
+}
 if [ "$kind" = pane ]; then
     if [ -z "$name" ]; then
         tmux set-option -pu -t "$id" @cockpit_role 2>/dev/null ||
-            dmsg "cockpit: could not clear the name of $(label_ask "$id")" 2>/dev/null
+            pane_fail "could not clear the name of" ""
         exit 0
     fi
     an=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789
@@ -57,7 +66,7 @@ if [ "$kind" = pane ]; then
     [ -n "$why" ] || [ "${#name}" -le 32 ] || why=$rule
     [ -z "$why" ] || { dmsg "cockpit: a pane name $why: $name" 2>/dev/null; exit 0; }
     tmux set-option -p -t "$id" @cockpit_role "$name" 2>/dev/null ||
-        dmsg "cockpit: could not name $(label_ask "$id") $name" 2>/dev/null
+        pane_fail "could not name" " $name"
     exit 0
 fi
 

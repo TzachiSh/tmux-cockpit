@@ -11,9 +11,11 @@ case ${COCKPIT_TUI_BIN:-} in
     /*) ;;
     *) COCKPIT_TUI_BIN=$(cd -P "${BASH_SOURCE[0]%/*}/../.." && pwd)/bin/cockpit-tui ;;
 esac
-# tui_state's answer starts empty at each load: a TUI_RC or TUI_VER from the environment is
+# tui_state's answer starts empty in each script: a TUI_RC or TUI_VER this shell did not set is
 # dropped, with its export attribute, so no script takes a parent's answer for its own (#2146).
-unset TUI_RC TUI_VER
+# TUI_SHELL names the shell the answer belongs to. A second load in that shell keeps the answer,
+# and a subshell shares $$, as it is the same run. None of the three is exported.
+[ "${TUI_SHELL-}" = "$$" ] || { unset TUI_RC TUI_VER; TUI_SHELL=$$; }
 # shellcheck source=vnum.sh
 . "${BASH_SOURCE[0]%/*}/vnum.sh" || return 1
 # shellcheck source=fmt.sh
@@ -34,7 +36,10 @@ tui_check() {
 # tui_check and keeps its code in TUI_RC and the version in TUI_VER. A later call forks nothing.
 # It returns TUI_RC. Call it plainly: inside $( ) both variables are lost with the subshell.
 # Neither is exported, and the lib drops an inherited one as it loads, so a child script runs
-# its own check. tm, the board, the panel, tmux-branch and tmux-open-path ask it before a verb.
+# its own check. tm, the board, the panel, tmux-branch, tmux-open-path and tmux-review ask it
+# before a verb, and the two libs that hold workdir_ask and label_ask as they load, so both and
+# every subshell after them read the kept answer and fork nothing. Those libs are not named by
+# file here: tests/changed.sh reads a lib's name in another lib as a dependency (#748).
 tui_state() {
     # shellcheck disable=SC2034  # TUI_VER: its callers pass it to tui_refusal
     [ -n "${TUI_RC:-}" ] || { TUI_VER=$(tui_check); TUI_RC=$?; }
@@ -150,9 +155,10 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # says what is wrong, and REPLY is the line, TUI_WHY then TUI_FIX. One below TUI_MIN (2), which
 # tui-fetch replaces, is older than the plugin, with VERSION and TUI_MIN when the caller gives the
 # version. One that is missing or will not run (1) is that no cockpit-tui runs at its path. tm,
-# cockpit-msg, cockpit-board, cockpit-panel, tmux-branch, tmux-open-path (#2109) and stale_fix
-# print REPLY. cockpit.tmux's load hint and install.sh's doctor rows lay
-# out TUI_WHY in their own shape, with the plugin's folder or the doctor's columns.
+# cockpit-msg, cockpit-board, cockpit-panel, tmux-branch, tmux-open-path (#2109), tmux-review and
+# its deliver, review-gate, tmux-rename and pane_no_dir (#2146), and stale_fix print REPLY.
+# cockpit.tmux's load hint and install.sh's doctor rows lay out TUI_WHY in their own shape, with
+# the plugin's folder or the doctor's columns.
 tui_refusal() {
     case ${1:-} in
         2) TUI_WHY="cockpit-tui${2:+ $2} is older than the plugin${2:+, which needs $TUI_MIN}" ;;

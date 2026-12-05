@@ -5234,6 +5234,15 @@ is "a dead TM_PANE: tmux gives it no folder, so tm makes no session and says so 
 is "a tmux that fails to read TM_PANE: tm makes no session and says so (#1810)" \
    "1|cockpit: could not create session 'noread': tmux could not read the pane $tcpa|none" \
    "$(tc_no noread "$tcpa" "$TCD/ft:$PATH")"
+# #2146: lib/workdir.sh asks the board's version as it loads, once for the run.
+printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo "cockpit-tui 9.9.9"\n' \
+    "$(tq "$TCD/vc.log")" > "$TCD/vc"
+chmod +x "$TCD/vc"; : > "$TCD/vc.log"
+tc_o=$(COCKPIT_TUI_BIN="$TCD/vc" tc_no nocnt %99999)
+is "tm's new-session path asks the board's version once, as lib/workdir.sh loads" \
+   "1|1|cockpit: could not create session 'nocnt': the pane %99999 is gone|none" \
+   "$(grep -cx -- --version "$TCD/vc.log")|$tc_o"
+unset tc_o
 "$TMUX_REAL" -L "$TC" kill-pane -t "$tcdead" >/dev/null 2>&1
 # With a real client on "here", popup-shaped tm must switch THAT client, not
 # attach a second one inside the popup (#45): in_client() wanted $TMUX_PANE,
@@ -15201,6 +15210,7 @@ fi
 # The stub's answer is $WD_CT's row; its cwd is $WD, where a relative "repo" is a directory.
 cat > "$WD/ct" <<EOF
 #!/bin/sh
+[ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 echo "\$*" >> "$WD/ct.log"
 case \$WD_CT in
     ok)      printf '%s\n' "$WD/other" ;;
@@ -15232,10 +15242,20 @@ if command -v timeout >/dev/null 2>&1; then
 else
     skip_ "a binary that hangs is cut off (no timeout)"
 fi
-is "with the stub, then with no binary at all: its dir, then the launch dir" \
-   "$WD/other $WD/launch" \
-   "$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=ok wd --dir \
-       "$WDP") $(COCKPIT_TUI_BIN="$WD/none" wd --dir "$WDP")"
+# #2146: a board tui_state refuses is not asked for a folder. tmux-review says tui_refusal's line
+# and exits 5 in each mode that reads a pane: on stderr, and in a message for --deliver.
+wd_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+wd_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+wd5() {                       # wd5 <args...> -> tmux-review's exit|its stderr
+    local e rc
+    e=$(cd "$WD" && TMUX="$WDSP,0,0" HOME="$WD/home" timeout 20 "$DIR/scripts/tmux-review" "$@" \
+        </dev/null 2>&1 >/dev/null); rc=$?
+    printf '%s|%s' "$rc" "$e"
+}
+is "with the stub its dir, and with no binary at all no dir: exit 5 and tui_refusal's line" \
+   "$WD/other 5|cockpit: no cockpit-tui runs at $WD/none: $wd_fix" \
+   "$(COCKPIT_TUI_BIN="$WD/ct" WD_CT=ok wd --dir "$WDP") $(
+       COCKPIT_TUI_BIN="$WD/none" wd5 --dir "$WDP")"
 is "a pane that is gone prints nothing and asks nothing" "0 " "$(wd_ct ok %99999)"
 # pane_workdir answers 1 for a pane that is gone and for an id that is no pane (#1810), and
 # tmux-review --dir exits with it.
@@ -15285,8 +15305,60 @@ is "a pane whose @cockpit_dir holds is asked too: the binary's rule decides (#46
 "$TMUX_REAL" -L "$WDS" set -p -t "$WDP" @cockpit_dir launch >/dev/null 2>&1
 is "a relative @cockpit_dir does not hold, so the binary is asked" "1 $WD/other" \
    "$(wd_ct ok "$WDP")"
+# #2146: each mode that reads a pane refuses a board that prints no version, and one below
+# TUI_MIN, before it asks for a folder or a label: --version is the only call the board sees.
+# --deliver says it in a message, as its other refusals do, so its stderr stays empty: the
+# #1407 block reads that message.
+: > "$WD/st"
+for wd_v in '' 0.8.3; do
+    printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo %s\n' \
+        "$(tq "$WD/vt.log")" "${wd_v:+cockpit-tui $wd_v}" > "$WD/vt"
+    chmod +x "$WD/vt"
+    wd_w="no cockpit-tui runs at $WD/vt"
+    [ -z "$wd_v" ] || wd_w="cockpit-tui $wd_v is older than the plugin, which needs $wd_min"
+    for wd_m in --dir --delta --request --deliver -p; do
+        : > "$WD/vt.log"; wd_e="cockpit: $wd_w: $wd_fix"
+        case $wd_m in
+            --deliver) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 --deliver "$WDP" "$WD/st"); wd_e='' ;;
+            *) wd_o=$(COCKPIT_TUI_BIN="$WD/vt" wd5 "$wd_m" "$WDP") ;;
+        esac
+        is "tmux-review $wd_m: a board that answers --version with [$wd_v] is refused, exit 5" \
+           "5|$wd_e|--version;" "$wd_o|$(tr '\n' ';' < "$WD/vt.log")"
+    done
+done
+# --loop names its pane in the prompt when it has one, and checks then. --compose reads no pane.
+is "tmux-review --loop with a pane (REVIEW_PANE_ID): a refused board ends it, exit 5" \
+   "5|cockpit: $wd_w: $wd_fix" \
+   "$(REVIEW_PANE_ID="$WDP" COCKPIT_TUI_BIN="$WD/vt" wd5 --loop "$WD/repo" "$WD/st")"
+is "tmux-review --compose reads no pane: a refused board does not end it with exit 5" "ran" \
+   "$(COCKPIT_TUI_BIN="$WD/vt" wd --compose "$WD/st" >/dev/null
+      case $? in 5) echo refused ;; *) echo ran ;; esac)"
+wd_lib() {                    # <board> <code> <args...>: the code, after lib/workdir.sh loads
+    local b=$1 c=$2; shift 2
+    (cd "$WD" && TMUX="$WDSP,0,0" HOME="$WD/home" COCKPIT_TUI_BIN="$b" timeout 20 \
+        bash -c '. "$1/scripts/lib/workdir.sh" || exit 9; shift; '"$c" _ "$DIR" "$@" \
+        </dev/null 2>&1)
+}
+: > "$WD/vt.log"
+is "pane_workdir on an agent pane with a refused board: status 3, no folder, pane_no_dir's line" \
+   "3||$wd_w: $wd_fix|--version;" \
+   "$(wd_lib "$WD/vt" 'd=$(pane_workdir "$1"); rc=$?
+       printf "%s|%s|%s" "$rc" "$d" "$(pane_no_dir "$rc" "$1")"' "$WDP")|$(
+       tr '\n' ';' < "$WD/vt.log")"
+is "a shell pane is not asked, so a refused board leaves it its folder" "0|$WD/launch" \
+   "$(wd_lib "$WD/vt" 'd=$(pane_workdir "$1"); printf "%s|%s" "$?" "$d"' "$WDSH")"
+# The board is asked for its version once, as lib/workdir.sh loads, and every subshell after
+# that reads the kept answer.
+printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo "cockpit-tui 9.9.9"\n' \
+    "$(tq "$WD/vc.log")" > "$WD/vc"
+printf '[ "$1" != workdir ] || echo %s\n' "$(tq "$WD/other")" >> "$WD/vc"
+chmod +x "$WD/vc"; : > "$WD/vc.log"
+is "three agent panes asked in one shell: the board's version is asked once" \
+   "$WD/other $WD/other $WD/other |--version;workdir $WDP;workdir $WDV;workdir $WDST;" \
+   "$(wd_lib "$WD/vc" 'for p; do printf "%s " "$(pane_workdir "$p")"; done' "$WDP" "$WDV" \
+       "$WDST")|$(tr '\n' ';' < "$WD/vc.log")"
 "$TMUX_REAL" -L "$WDS" kill-server >/dev/null 2>&1
-unset -f wd wd_ct wd_pane
+unset -f wd wd_ct wd_pane wd5 wd_lib; unset wd_fix wd_min wd_v wd_w wd_m wd_o wd_e
 fi
 
 echo "== tmux-review: a temp git index is removed when the run is killed =="
@@ -16346,10 +16418,13 @@ rw_lib() {                    # <store text> <code> <line> -> canary|store|line 
     printf '%s|%s|%s|%s' "$(rw_was "$RW/canary" keep)" "$(rw_was "$RW/c.md" "$1")" \
         "$(grep -cxF "$3" "$RW/err")" "$out"
 }
+# --deliver asks the board first (#2146): a stand-in that answers --version and has no label
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\nexit 1\n' \
+    > "$RW/tui"; chmod +x "$RW/tui"
 rw_deliver() {                # <PATH dirs> <XDG_RUNTIME_DIR> -> --deliver's status
     : > "$RW/said"
     (cd "$RW" && env -u TMUX -u TMUX_PANE PATH="$1:$PATH" RW_SAID="$RW/said" \
-        COCKPIT_TUI_BIN="$RW/none" XDG_RUNTIME_DIR="$2" timeout 30 \
+        COCKPIT_TUI_BIN="$RW/tui" XDG_RUNTIME_DIR="$2" timeout 30 \
         "$DIR/scripts/tmux-review" --deliver %1 "$RW/big" </dev/null >/dev/null 2>&1)
     printf '%s' "$?"
 }
@@ -24487,6 +24562,16 @@ case "$(rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" in
             "display-message cockpit: ..." \
          "$(rr_nofzf --loop "$RRDIR" "$STATE/rr-nofzf-store")" ;;
 esac
+# #2146: --loop with no pane reads none, so it makes no board check: with a board that answers
+# no version it still gets as far as the no-revdiff refusal.
+RRV=$(mktmpd); printf '#!/bin/sh\n' > "$RRV/vt"; chmod +x "$RRV/vt"
+rr_o=$(REVIEW_PANE_ID='' COCKPIT_TUI_BIN="$RRV/vt" rr_nofzf --loop "$RRDIR" "$STATE/rr-nov-store")
+case $rr_o in
+    *"display-message cockpit: "*) ok "--loop with no pane makes no board check" ;;
+    *) bad "--loop with no pane makes no board check" "display-message cockpit: ..." "$rr_o" ;;
+esac
+unset rr_o
+rm -rf "$RRV"
 
 # --- #124 config leftovers ---
 echo "== a long session name gets the tab ladder (#124) =="
@@ -26737,9 +26822,18 @@ is "label_ask on a pane that is gone says the pane" "the pane" "$(lb_ask %99999)
 is "label_ask with no binary there says the pane" "the pane" \
    "$(COCKPIT_TUI_BIN="$LBD/none" lb_ask "$LBP")"
 printf '#!/bin/sh\nexit 2\n' > "$LBD/old"; chmod +x "$LBD/old"
-is "label_ask with a binary that has no label (exit 2) says the pane" "the pane" \
+is "label_ask with a binary that answers no version says the pane" "the pane" \
    "$(COCKPIT_TUI_BIN="$LBD/old" lb_ask "$LBP")"
 is "label_ask on a word that is no pane id says the pane" "the pane" "$(lb_ask x)"
+# #2146: a board tui_state refuses is not asked for a label, and label_ask writes nothing about
+# it: its caller says tui_refusal's line.
+lb_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+printf '#!/bin/sh\necho "$*" >> %s\n' "$(tq "$LBD/vt.log")" > "$LBD/vt"; chmod +x "$LBD/vt"
+: > "$LBD/vt.log"
+lb_o=$(COCKPIT_TUI_BIN="$LBD/vt" lb bash -c '. "$1/scripts/lib/label.sh" && label_ask "$2"' _ \
+    "$DIR" "$LBP" 2>"$LBD/vt.err")
+is "label_ask with a board tui_state refuses: the pane, nothing on stderr, and no label call" \
+   "the pane||--version;" "$lb_o|$(cat "$LBD/vt.err")|$(tr '\n' ';' < "$LBD/vt.log")"
 # A refused delivery names the pane by its label; the command it offers keeps the id.
 printf '## a.go:1 (+)\n> x\nfix this\n\n' > "$LBD/store"; : > "$LBD/said"
 lb "$DIR/scripts/tmux-review" --deliver "$LBP" "$LBD/store" >/dev/null 2>&1
@@ -26765,6 +26859,33 @@ lb "$DIR/scripts/tmux-rename" pane %99999 >/dev/null 2>&1
 is "a name that cannot be cleared names the pane by its label, never its id" "1|0" \
    "$(grep -cF 'cockpit: could not clear the name of the pane' "$LBD/said")|$(
       grep -cF '%99999' "$LBD/said")"
+# tmux-rename with a board tui_state refuses: its one message carries tui_refusal's line, and
+# the board is asked for no label (#2146).
+lb_w="no cockpit-tui runs at $LBD/vt: $lb_fix"
+: > "$LBD/said"; : > "$LBD/vt.log"; "$TMUX_REAL" -L "$LB" set-option -g @cockpit_rename_to x1
+COCKPIT_TUI_BIN="$LBD/vt" lb "$DIR/scripts/tmux-rename" pane %99999 >/dev/null 2>&1
+is "a name that cannot be set, with a refused board: one message, with tui_refusal's line" \
+   "1|1|--version;" "$(grep -c . "$LBD/said")|$(
+      grep -cF "cockpit: could not name the pane x1 · $lb_w" "$LBD/said")|$(
+      tr '\n' ';' < "$LBD/vt.log")"
+: > "$LBD/said"; : > "$LBD/vt.log"; "$TMUX_REAL" -L "$LB" set-option -gu @cockpit_rename_to
+COCKPIT_TUI_BIN="$LBD/vt" lb "$DIR/scripts/tmux-rename" pane %99999 >/dev/null 2>&1
+is "a name that cannot be cleared, with a refused board: one message, with tui_refusal's line" \
+   "1|1|--version;" "$(grep -c . "$LBD/said")|$(
+      grep -cF "cockpit: could not clear the name of the pane · $lb_w" "$LBD/said")|$(
+      tr '\n' ';' < "$LBD/vt.log")"
+# --deliver runs from run-shell -b, whose if reads only its status: a refused board is said in
+# its one message, which keeps the comments as its other refusals do, and it exits 5 (#2146).
+printf '## a.go:1 (+)\n> x\nfix this\n\n' > "$LBD/store"; : > "$LBD/said"; : > "$LBD/vt.log"
+COCKPIT_TUI_BIN="$LBD/vt" lb "$DIR/scripts/tmux-review" --deliver "$LBP" "$LBD/store" \
+    >/dev/null 2>"$LBD/vt.err"
+lb_rc=$?
+is "a delivery with a refused board: exit 5, one message with tui_refusal's line, comments kept" \
+   "5|1|1|1||--version;" "$lb_rc|$(grep -c . "$LBD/said")|$(
+      grep -cF "cockpit: refusing to deliver: $lb_w; comments kept at $LBD/store" "$LBD/said")|$(
+      grep -cF -- "--deliver $LBP " "$LBD/said")|$(cat "$LBD/vt.err")|$(
+      tr '\n' ';' < "$LBD/vt.log")"
+unset lb_fix lb_o lb_w lb_rc
 unset -f lb lb_ask
 "$TMUX_REAL" -L "$LB" kill-server >/dev/null 2>&1
 fi
@@ -29162,6 +29283,14 @@ for br_v in '' 0.8.3; do
        "1|cockpit: $br_w: $br_fix|--version;" \
        "$br_rc|${br_o%%$'\n'*}|$(tr '\n' ';' < "$BRN/vcalls")"
 done
+# #2146: a TUI_RC from the environment is no answer. tmux-branch, started with one that says
+# the board passed, still asks its own board, here the one at 0.8.3, and refuses it.
+: > "$BRN/vcalls"
+br_o=$(env -u TMUX TUI_RC=0 TUI_VER=9.9.9 TUI_SHELL=$$ COCKPIT_TUI_BIN="$BRN/vtui" timeout 30 \
+    "$DIR/scripts/tmux-branch" "$BRR" </dev/null 2>&1); br_rc=$?
+is "tmux-branch started with TUI_RC=0 in its environment still refuses a board at 0.8.3" \
+   "1|cockpit: $br_w: $br_fix|--version;" \
+   "$br_rc|${br_o%%$'\n'*}|$(tr '\n' ';' < "$BRN/vcalls")"
 unset br_fix br_min br_v br_w br_o br_rc
 is "and exits 1" "1" "$rc"
 # A relative directory is resolved once: the script cd's, then names the place it is in.
@@ -29819,7 +29948,8 @@ ss_stop() {                   # <session_id> [pane]: one Stop payload through re
         env HOME="$SSH" TMUX_PANE="${2:-$SSP}" XDG_STATE_HOME="$SSD/rg" \
         "$DIR/scripts/review-gate" >/dev/null 2>&1
 }
-printf '#!/bin/sh\nprintf "%%s %%s\\n" "$*" "$TMUX_PANE" >> "${0%%/*}/tui.log"\n' > "$SSD/tui"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
+'printf "%%s %%s\\n" "$*" "$TMUX_PANE" >> "${0%%/*}/tui.log"\n' > "$SSD/tui"
 chmod +x "$SSD/tui"
 SSR="$SSD/repo"; mkdir -p "$SSR"
 # The suite's HOME holds no git identity and its top unsets every GIT_ variable, so the commit
@@ -29851,6 +29981,33 @@ is "a Stop that sets the pane's ◆ recounts it, and agent-state's gate asks lau
 hook --abi $SSABI launch $SSQ
 hook --abi $SSABI launch $SSQ
 hook --abi $SSABI session-id $SSQ" "$(ss_hooks)"
+# #2146: a board below TUI_MIN can still run the hook (its ABI is this one), so the gate reaches
+# tmux-review --delta, which refuses that board with exit 5. The ◆ stays as it was, and the
+# reason is tui_refusal's line, not "cannot run (exit 5)".
+ss_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+ss_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+printf '#!/bin/sh\n[ "$1" != --version ] || echo "cockpit-tui 0.8.3"\n' > "$SSD/old"
+chmod +x "$SSD/old"
+COCKPIT_TUI_BIN="$SSD/old" ss_stop $SSU1 "$SSQ"
+is "a Stop whose tmux-review refuses the board (exit 5) keeps the ◆ and says tui_refusal's line" \
+   "pending|cockpit-tui 0.8.3 is older than the plugin, which needs $ss_min: $ss_fix" \
+   "$(tmux show-option -pqv -t "$SSQ" @cockpit_review)|$(
+      tmux show-option -pqv -t "$SSQ" @cockpit_review_err)"
+tmux set-option -pu -t "$SSQ" @cockpit_review_err
+# The 5 arm's own words stand when the hook's own check passes: this board's first --version
+# answer, tmux-review --delta's, is 0.8.3, and every later one, the hook's, is 9.9.9 (#2146).
+printf '#!/bin/sh\n[ "$1" = --version ] || exit 0\n' > "$SSD/flip"
+printf 'if [ -s %s ]; then echo "cockpit-tui 9.9.9"; else echo "cockpit-tui 0.8.3"; fi\n' \
+    "$(tq "$SSD/flip.n")" >> "$SSD/flip"
+printf 'echo x >> %s\n' "$(tq "$SSD/flip.n")" >> "$SSD/flip"
+chmod +x "$SSD/flip"; : > "$SSD/flip.n"
+COCKPIT_TUI_BIN="$SSD/flip" ss_stop $SSU1 "$SSQ"
+is "a Stop whose tmux-review exits 5 while the hook's own check passes keeps the ◆, says exit 5" \
+   "pending|tmux-review cannot run (exit 5)|2" \
+   "$(tmux show-option -pqv -t "$SSQ" @cockpit_review)|$(
+      tmux show-option -pqv -t "$SSQ" @cockpit_review_err)|$(grep -c x "$SSD/flip.n")"
+tmux set-option -pu -t "$SSQ" @cockpit_review_err
+unset ss_min ss_fix
 # The poller writes the pane as its own call, with no payload: it asks no launch, even with the
 # pane in TMUX_PANE (#1992).
 : > "$SSD/tui.log"
@@ -31296,8 +31453,8 @@ case "$(okrun 0 "$OKT/no-such-tui")" in
             "no cockpit-tui runs at $OKT/no-such-tui: $ok_fix" "$(okrun 0 "$OKT/no-such-tui")" ;;
 esac
 # #2109: several paths ask tui_check before the picker. A board that will not run, and one
-# below TUI_MIN, get tui_refusal's line, and no picker runs. The workdir call before --version
-# is workdir_ask's own, for the pane's folder, behind its own -x test (#2146).
+# below TUI_MIN, get tui_refusal's line, and --version is the only call the board sees: the
+# check comes before the pane's folder is read (#2146).
 ok_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
 for ok_v in '' 0.8.3; do
     printf '#!/bin/sh\necho "$*" >> %s\n[ "$1" != --version ] || echo %s\n' \
@@ -31306,7 +31463,7 @@ for ok_v in '' 0.8.3; do
     ok_w="no cockpit-tui runs at $OKT/vtui"
     [ -z "$ok_v" ] || ok_w="cockpit-tui $ok_v is older than the plugin, which needs $ok_min"
     is "several paths: a board that answers --version with [$ok_v] is refused before the picker" \
-       "rc=0|MSG cockpit: $ok_w: $ok_fix|workdir %1;--version;" \
+       "rc=0|MSG cockpit: $ok_w: $ok_fix|--version;" \
        "$(okrun 0 "$OKT/vtui" | paste -sd'|')|$(tr '\n' ';' < "$OKT/vcalls")"
 done
 unset ok_fix ok_min ok_v ok_w
@@ -31821,8 +31978,10 @@ for rc in 129 3; do
                 "$(POPUP_RC=$rc mvrun a.md %1)" ;;
     esac
 done
-is "no cockpit-tui: a .md goes straight to the editor" "NEWWIN ed $MVQA" \
-    "$(MV_BIN="$MV/none" mvrun a.md %1)"
+mv_fix=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")
+is "no cockpit-tui: a click on a .md opens nothing and says tui_refusal's line (#2146)" \
+    "MSG cockpit: no cockpit-tui runs at $MV/none: $mv_fix" "$(MV_BIN="$MV/none" mvrun a.md %1)"
+unset mv_fix
 is "the popup's title and directory spell each # as ##" "[-d] [$MV/w] [-T] [ h##(x)##{y}.md ]" \
    "$(mvrun 'h#(x)#{y}.md' %1 | grep -o '\[-d\] \[[^]]*\] \[-T\] \[[^]]*\]')"
 is "the popup's title drops a bidi override and control characters" "[-T] [ bq[2Jz.md ]" \
@@ -31855,14 +32014,15 @@ case "$(VIEW_ERR='cockpit-tui: unknown screen view' mvrun '' --view %1 "$MV/w/a.
             "the stale note and the editor" \
          "$(VIEW_ERR='cockpit-tui: unknown screen view' mvrun '' --view %1 "$MV/w/a.md" '')" ;;
 esac
-# The board's version picks the fix (#1987): one below TUI_MIN gets tui-fetch, which replaces it,
-# and one that meets TUI_MIN gets make tui alone.
+# The board's version picks the fix (#1987, #2146): one below TUI_MIN is refused before the
+# viewer, with its version, and one that meets TUI_MIN gets make tui alone.
 mv_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
-mv_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
+mv_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 0.0.1 && printf '%s' "$REPLY")
 mv_build=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
 mv_got=$(MV_VER=0.0.1 VIEW_ERR='cockpit-tui: unknown screen view' \
     mvrun '' --view %1 "$MV/w/a.md" '' | grep -F 'older than the plugin')
-is "a cockpit-tui below TUI_MIN without view names tui-fetch" "MSG cockpit: $mv_stale" "$mv_got"
+is "a cockpit-tui below TUI_MIN is refused before the viewer, with its version" \
+   "MSG cockpit: $mv_stale" "$mv_got"
 mv_got=$(MV_VER=$mv_min VIEW_ERR='cockpit-tui: unknown screen view' \
     mvrun '' --view %1 "$MV/w/a.md" '' | grep -F 'older than the plugin')
 is "a cockpit-tui at TUI_MIN without view names make tui alone" "MSG cockpit: $mv_build" "$mv_got"
@@ -32439,6 +32599,7 @@ is "and nothing in the name ran" "" "$("$TMUX_REAL" -L "$MDI" show -gqv @pwned 2
 # shows, the footer is not there yet; mv_footer has to wait for it.
 cat > "$MVD/tui-late" <<'STUB'
 #!/bin/sh
+[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }
 { printf '# Heading\n\np0\n\np1\n'; sleep 1; printf 'q close\n'; } > /dev/tty
 read -r _ < /dev/tty
 STUB
@@ -35808,7 +35969,10 @@ done | xargs -0 ln -s -t "$NT/bin" 2>/dev/null
 printf '#!/bin/sh\n%s "$@"; rc=$?\necho "$rc $*" >> %s\nexit $rc\n' \
     "$(tq "$(command -v timeout)")" "$(tq "$NT/g.log")" > "$NT/bin/gtimeout"
 chmod +x "$NT/bin/gtimeout"
-printf '#!/bin/sh\nexec sleep 20\n' > "$NT/fake/claude"; cp "$NT/fake/claude" "$NT/fake/tui"
+printf '#!/bin/sh\nexec sleep 20\n' > "$NT/fake/claude"
+# the board answers --version, which lib/workdir.sh asks as it loads (#2146), and hangs on a verb
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\nexec sleep 20\n' \
+    > "$NT/fake/tui"
 chmod +x "$NT/fake/claude" "$NT/fake/tui"
 NTS="cockpit-nt-$$"; SOCKS="$SOCKS $NTS"
 "$TMUX_REAL" -L "$NTS" -f /dev/null new-session -d -s t -c "$NT" 'exec -a claude sleep 300' \
@@ -37005,8 +37169,9 @@ is "the files browser, a shell reader, opens that tree" "files $AIA" \
    "$(cat "$AI/tui.args" 2>/dev/null)"
 is "the board's row names that tree as the pane's dir" "$AIA" \
    "$(ai_env "$COCKPIT_TUI_BIN" --json | jq -r --arg p "$AIP" '.[] | select(.id == $p).dir')"
-is "with no binary, a shell reader keeps @cockpit_dir" "$AIL" \
-   "$(COCKPIT_TUI_BIN="$AI/none" ai_env "$DIR/scripts/tmux-review" --dir "$AIP")"
+is "with no binary, a shell reader is refused and prints no folder: exit 5 (#2146)" "|5" \
+   "$(COCKPIT_TUI_BIN="$AI/none" ai_env "$DIR/scripts/tmux-review" --dir "$AIP" 2>/dev/null
+      echo "|$?")"
 ai_tx 700 Bash "$AICD"
 is "a cd 700 s old is past 600 s: the session's folder stands" "$AIL"$'\t'session "$(ai_src)"
 ai_tx 30 Bash "$(printf '{"command":"git -C %s log -1"}' "$AIB")"
