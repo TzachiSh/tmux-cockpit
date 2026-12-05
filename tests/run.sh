@@ -33953,7 +33953,7 @@ mcw="fail $MC/h/.claude/settings.json:"; mcf='has the wrong type fix or remove i
 is "--check, a marketplace entry that is no object: a fail mod row that names it (#2034)" \
    "$mcw extraKnownMarketplaces.other $mcf" "$(mcbad '.extraKnownMarketplaces.other = 5')"
 is "--check, cockpit's marketplace entry with a source that is no object: the same, by name" \
-   "$mcw extraKnownMarketplaces.tmux-cockpit $mcf" \
+   "$mcw extraKnownMarketplaces.tmux-cockpit.source $mcf" \
    "$(mcbad '.extraKnownMarketplaces["tmux-cockpit"].source = 5')"
 is "--check, extraKnownMarketplaces that is no object: a fail mod row that names it" \
    "$mcw extraKnownMarketplaces $mcf" "$(mcbad '.extraKnownMarketplaces = 5')"
@@ -33962,6 +33962,18 @@ is "--check, enabledPlugins that is no object: a fail mod row that names it" \
 is "--check, the mod's value in enabledPlugins is no boolean: a fail mod row that names it" \
    "$mcw enabledPlugins.cockpit-events@tmux-cockpit $mcf" \
    "$(mcbad '.enabledPlugins["cockpit-events@tmux-cockpit"] = "yes"')"
+# A null is a value of the wrong type, not a key that is absent. An entry's source is not
+# optional, so one that is missing is a fault, named as the source.
+is "--check, extraKnownMarketplaces that is null: a fail mod row, not a key that is absent" \
+   "$mcw extraKnownMarketplaces $mcf" "$(mcbad '.extraKnownMarketplaces = null')"
+is "--check, enabledPlugins that is null: a fail mod row, not a key that is absent" \
+   "$mcw enabledPlugins $mcf" "$(mcbad '.enabledPlugins = null')"
+is "--check, the mod's value in enabledPlugins is null: a fail mod row, not a mod left out" \
+   "$mcw enabledPlugins.cockpit-events@tmux-cockpit $mcf" \
+   "$(mcbad '.enabledPlugins["cockpit-events@tmux-cockpit"] = null')"
+is "--check, cockpit's marketplace entry with no source: a fail mod row that names the source" \
+   "$mcw extraKnownMarketplaces.tmux-cockpit.source $mcf" \
+   "$(mcbad 'del(.extraKnownMarketplaces["tmux-cockpit"].source)')"
 # The stub fails the mod's own filter and hands every other call to the real jq, so the hooks
 # and statusline rows read as they do without it.
 mcset "$MC/hooks.json" "$MCOURS + $MCON"; mkdir -p "$MC/j5"
