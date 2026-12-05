@@ -32786,7 +32786,8 @@ is "a board that has gone missing: the error says none runs at its path, not old
 # signal. The error names the exit, the signal and its stderr's first line, control characters
 # made spaces as exit 1's are, and no stale fix. A binary that tui_check refuses, as the abort
 # stand-in that dies on --version too, keeps stale_fix's line, and an exit above 128 that names
-# no signal keeps the line it had. Those wants read lib/tui.sh's own words.
+# no signal keeps the line it had: 200, which kill -l refuses, and 160, signal 32, for which it
+# prints nothing and returns 0 (#2132). Those wants read lib/tui.sh's own words.
 { printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\n' "$hr_min"
   printf '%s\n' 'echo leak' \
       "printf 'cockpit-tui: hook: panicked at src/hook.rs:9:5:\\tboom\\nmore\\n' >&2" \
@@ -32796,7 +32797,9 @@ printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nk
     "$hr_min" > "$HRD/fake/killmin"
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 200\n' \
     "$hr_min" > "$HRD/fake/twohundred"
-chmod +x "$HRD/fake/sigmin" "$HRD/fake/killmin" "$HRD/fake/twohundred"
+printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui %s"; exit 0; }\nexit 160\n' \
+    "$hr_min" > "$HRD/fake/onesixty"
+chmod +x "$HRD/fake/sigmin" "$HRD/fake/killmin" "$HRD/fake/twohundred" "$HRD/fake/onesixty"
 hr_sig='cockpit-tui: hook: panicked at src/hook.rs:9:5: boom'
 hr_dm='display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start'
 is "a board at TUI_MIN that dies of SIGABRT: status 1, no stdout, the signal and its line (#2120)" \
@@ -32814,6 +32817,10 @@ is "a binary that aborts on --version too keeps stale_fix's line, with no signal
 hr "$HRD/fake/twohundred" "$HRD/pay" >/dev/null
 is "a board at TUI_MIN that exits 200 names no signal and keeps the line it had (#2120)" \
     "$hr_dm exited 200; $(
+        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")" "$(cat "$HRD/tmux.log")"
+hr "$HRD/fake/onesixty" "$HRD/pay" >/dev/null
+is "a board at TUI_MIN that exits 160 names no signal and keeps the line it had (#2132)" \
+    "$hr_dm exited 160; $(
         . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")" "$(cat "$HRD/tmux.log")"
 unset hr_min hr_why hr_gone hr_sig hr_dm
 # Any other exit keeps the stale fix: a board below TUI_MIN, as the 0.5.0 one is, tui-fetch
