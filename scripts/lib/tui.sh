@@ -11,6 +11,9 @@ case ${COCKPIT_TUI_BIN:-} in
     /*) ;;
     *) COCKPIT_TUI_BIN=$(cd -P "${BASH_SOURCE[0]%/*}/../.." && pwd)/bin/cockpit-tui ;;
 esac
+# tui_state's answer starts empty at each load: a TUI_RC or TUI_VER from the environment is
+# dropped, with its export attribute, so no script takes a parent's answer for its own (#2146).
+unset TUI_RC TUI_VER
 # shellcheck source=vnum.sh
 . "${BASH_SOURCE[0]%/*}/vnum.sh" || return 1
 # shellcheck source=fmt.sh
@@ -30,8 +33,8 @@ tui_check() {
 # tui_state: tui_check's answer, kept for the life of the shell (#2146). The first call runs
 # tui_check and keeps its code in TUI_RC and the version in TUI_VER. A later call forks nothing.
 # It returns TUI_RC. Call it plainly: inside $( ) both variables are lost with the subshell.
-# Neither is exported, so a child script runs its own check. tm, the board, the panel,
-# tmux-branch and tmux-open-path ask it before a verb.
+# Neither is exported, and the lib drops an inherited one as it loads, so a child script runs
+# its own check. tm, the board, the panel, tmux-branch and tmux-open-path ask it before a verb.
 tui_state() {
     # shellcheck disable=SC2034  # TUI_VER: its callers pass it to tui_refusal
     [ -n "${TUI_RC:-}" ] || { TUI_VER=$(tui_check); TUI_RC=$?; }
