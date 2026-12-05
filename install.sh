@@ -358,20 +358,22 @@ set*\ @catppuccin_window_current_text\ *)
             # <where>:<enabled>, the marketplaces put in the shape claude's list prints. The types
             # come first: what the row reads is as Claude Code's settings reference gives it
             # (docs/mod.md), marketplaces that are objects with a source object, and plugins whose
-            # value for the mod is a boolean. A key that is absent is no fault. On a wrong type
-            # the filter prints the first such key and ends with exit 7. Here 7 means that alone:
-            # jq's own exits stop at 5, and 6 is one_value's, which this filter does not call. A
-            # read that fails any other way is a failed read, not a mod that is not there (#2034).
+            # value for the mod is a boolean. Of these keys only an entry's source is required:
+            # any other that is absent is no fault, while one that is there and null is a wrong
+            # type like any other. On a fault the filter prints the first such key and ends with
+            # exit 7. Here 7 means that alone: jq's own exits stop at 5, and 6 is one_value's,
+            # which this filter does not call. A read that fails any other way is a failed read,
+            # not a mod that is not there (#2034).
             mst=$(jq -r --arg n "$mk" --arg d "$DIR" --arg p "$pl@$mk" "$mod_where_jq"'
-                    def wrong: (.extraKnownMarketplaces | select(. != null)
+                    def wrong: (select(has("extraKnownMarketplaces")) | .extraKnownMarketplaces
                         | if type != "object" then "extraKnownMarketplaces"
-                          else to_entries[] | select(.value
-                                | if type == "object" then (.source | type) != "object"
-                                  else true end)
-                            | "extraKnownMarketplaces.\(.key)" end),
-                      (.enabledPlugins | select(. != null)
+                          else to_entries[] | "extraKnownMarketplaces.\(.key)" as $k | .value
+                            | if type != "object" then $k
+                              elif (.source | type) != "object" then "\($k).source"
+                              else empty end end),
+                      (select(has("enabledPlugins")) | .enabledPlugins
                         | if type != "object" then "enabledPlugins"
-                          else select(.[$p] != null and (.[$p] | type) != "boolean")
+                          else select(has($p) and (.[$p] | type) != "boolean")
                             | "enabledPlugins.\($p)" end);
                     (first(wrong) | ., ("" | halt_error(7))),
                     ([.extraKnownMarketplaces // {} | to_entries[]

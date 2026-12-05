@@ -531,7 +531,9 @@ marketplace, which it names. It fails, and names the key, when one of the values
 it reads has a type other than the one Claude Code's
 [settings reference](https://code.claude.com/docs/en/settings-reference) gives:
 `extraKnownMarketplaces`, one of its entries or an entry's `source` that is no object,
-`enabledPlugins` that is no object, or a value for the mod there that is no boolean. Of
+`enabledPlugins` that is no object, or a value for the mod there that is no boolean. A
+null is such a value. A key that is absent is not, but for an entry's `source`, which
+each entry has to hold. Of
 a file with a value its schema rejects, Claude Code's
 [settings page](https://code.claude.com/docs/en/settings) says the settings did not
 load (#2034). A read that fails any other way is a fail row as well. Until the
