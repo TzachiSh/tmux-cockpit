@@ -1,7 +1,7 @@
-//! #2119: a panic still ends `cockpit-tui` by SIGABRT, as `panic = "abort"` ended it, now that
-//! the release profile unwinds. These run the binary cargo builds for the tests, which unwinds as
-//! release does, so a panic here dies by the start hook's abort or not at all. Each child runs with
-//! no core file. The last row reads the sources: one module alone sets the panic hook (#2125).
+//! #2119: a panic outside a hook plugin still ends `cockpit-tui` by SIGABRT, as `panic = "abort"`
+//! ended it, now that the release profile unwinds. These run the binary cargo builds for the tests,
+//! which unwinds as release does, so a panic here dies by the start hook's abort or not at all.
+//! Each child runs with no core file. The last row reads the sources: one module alone sets the panic hook (#2125).
 use cockpit_tui::hook::ABI;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};

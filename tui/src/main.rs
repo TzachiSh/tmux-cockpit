@@ -156,7 +156,8 @@ fn utf8_args() -> Vec<String> {
 }
 
 fn main() {
-    // first, so every panic from here on, on any thread, ends the process by SIGABRT (#2119)
+    // first, so every panic from here on, on any thread, ends the process by SIGABRT, except a hook
+    // plugin's, which the dispatcher catches (#2119)
     cockpit_tui::panics::install();
     let args = utf8_args();
     let action: Option<board::Exit> = match args.first().map(String::as_str) {

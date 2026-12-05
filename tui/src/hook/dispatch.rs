@@ -1,8 +1,9 @@
 //! The dispatcher (#2112, #2119): one event through each plugin that holds a grant for it, in
 //! the compiled order of [`super::plugins::ALL`]. A plugin's writes beyond its grant are dropped,
-//! and so is all of a plugin whose `on` fails. Each drop and each failure is one fault, and the
-//! plugins after it still run. `on` is called plainly, so a plugin's panic still ends the
-//! process by SIGABRT ([`crate::panics`]). [`sub`] is a `sub-*` verb's work around it.
+//! and so is all of a plugin whose `on` fails or panics. Each drop, failure and panic is one
+//! fault, and the plugins after it still run. `on` runs through [`crate::panics::in_plugin`], so
+//! its panic is caught, and a panic anywhere else still ends the process by SIGABRT. [`sub`] is a
+//! `sub-*` verb's work around it.
 use super::env::Env;
 use super::event::HookEvent;
 use super::plan::Op;
@@ -21,8 +22,8 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin]) -> Run {
     let mut run = Run::default();
     for p in plugins {
         let Some(g) = grant(*p, ev) else { continue };
-        match p.on(ev, cx) {
-            Ok(fx) => {
+        match crate::panics::in_plugin(|| p.on(ev, cx)) {
+            Ok(Ok(fx)) => {
                 let (kept, beyond): (Vec<Op>, Vec<Op>) = fx.files.into_iter().partition(|op| g.holds(op));
                 run.ops.extend(kept);
                 let mut dirs: Vec<&str> = beyond.iter().map(|op| op.dir().name()).collect();
@@ -34,7 +35,9 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin]) -> Run {
                         .push(format!("plugin {} wrote beyond its grant in {dirs}, dropped", p.name()));
                 }
             }
-            Err(why) => run.faults.push(format!("plugin {} failed: {why}", p.name())),
+            Ok(Err(why)) => run.faults.push(format!("plugin {} failed: {why}", p.name())),
+            Err(Some(at)) => run.faults.push(format!("plugin {} panicked at {at}", p.name())),
+            Err(None) => run.faults.push(format!("plugin {} panicked with no location", p.name())),
         }
     }
     run
@@ -75,6 +78,9 @@ mod tests {
     use crate::hook::event::{Event, read};
     use crate::hook::plan::Dir;
     use crate::hook::plugin::{Cap, Effects, Scope};
+    use std::os::unix::process::ExitStatusExt;
+    use std::panic::Location;
+    use std::sync::OnceLock;
 
     /// A test plugin: its name, its grants, and what its `on` returns, whatever the event.
     struct P(&'static str, &'static [Grant], fn() -> Result<Effects, String>);
@@ -225,5 +231,108 @@ mod tests {
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\n"));
         assert!(!root.join("accounts").exists());
+    }
+
+    /// Where `boom` panicked, kept by `panic_here` first, so a row compares the whole fault line.
+    static BOOM_AT: OnceLock<&'static Location<'static>> = OnceLock::new();
+
+    /// Panics at its caller's call, which it keeps in `BOOM_AT` first: under `#[track_caller]` the
+    /// panic and `Location::caller` both name that call.
+    #[track_caller]
+    fn panic_here() -> ! {
+        let _ = BOOM_AT.set(Location::caller());
+        panic!("zz boom");
+    }
+
+    fn boom() -> Result<Effects, String> {
+        panic_here()
+    }
+
+    fn resumes() -> Result<Effects, String> {
+        std::panic::resume_unwind(Box::new("zz resumed"))
+    }
+
+    fn spawns() -> Result<Effects, String> {
+        let _ = std::thread::spawn(worker).join();
+        fx(vec![])
+    }
+
+    fn worker() {
+        panic!("zz thread");
+    }
+
+    const CHILD: &str = "hook::dispatch::tests::child";
+
+    /// The child half of the rows below, run by `crate::panics::tests::run`. With `PANICS_CHILD`
+    /// unset it returns, so a plain run passes it. Each mode installs the hook first, as main does.
+    /// `caught:<dir>` runs `boom`, `resumes` and then `next` through [`sub`] with the state folder
+    /// `dir`, which the row made and removes, and checks both faults. `after` runs `boom`, then
+    /// panics on its own thread. `thread` runs `boom`, then `spawns`, whose thread panics. Any
+    /// other mode fails before the hook is in.
+    #[test]
+    fn child() {
+        let Ok(how) = std::env::var("PANICS_CHILD") else {
+            return;
+        };
+        let (mode, dir) = how.split_once(':').unwrap_or((how.as_str(), ""));
+        assert!(["caught", "after", "thread"].contains(&mode), "no child mode {how:?}");
+        crate::panics::install();
+        let (boom, next) = (P("boom", START, boom), P("next", START, a));
+        if mode == "caught" {
+            let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
+            let resumes = P("resumes", START, resumes);
+            let done = sub(&Env::state_home(dir), &ev, &[&boom, &resumes, &next]);
+            let at = BOOM_AT.get().expect("boom ran");
+            let want = format!("plugin boom panicked at {at}; plugin resumes panicked with no location");
+            assert_eq!(done, Err(want));
+        } else if mode == "after" {
+            assert_eq!(ops(Verb::SubStart, S1, &[&boom]).1.len(), 1, "boom was not caught");
+            panic!("zz after");
+        } else {
+            ops(Verb::SubStart, S1, &[&boom, &P("spawns", START, spawns)]);
+        }
+    }
+
+    /// #2119: a plugin's panic is caught and fails the verb after the writes the others keep. The
+    /// child checks the whole error: boom's fault, with the panic's file, line and column, then
+    /// the fault of `resumes`, which runs no hook, so it has no place, not one left from boom. And
+    /// `next`'s row is on disk. The hook returns before std's message, so stderr stays empty.
+    #[test]
+    fn a_plugins_panic_fails_the_verb_after_the_writes_the_others_keep() {
+        let f = fixture("dispatch-panic");
+        let how = format!("caught:{}", f.0.to_str().expect("a utf-8 temp dir"));
+        let (status, _, err) = crate::panics::tests::run(CHILD, &how);
+        assert_eq!(status.code(), Some(0), "{status:?} {err}");
+        assert!(err.is_empty(), "{err}");
+        let log = std::fs::read_to_string(f.0.join("tmux-cockpit/subs/s1.log"));
+        assert_eq!(log.ok().as_deref(), Some("a"));
+    }
+
+    /// #2119: once a plugin's panic is caught, a panic outside any plugin still ends the process by
+    /// SIGABRT after its message.
+    #[test]
+    fn a_panic_after_a_caught_one_still_aborts() {
+        let (status, _, err) = crate::panics::tests::run(CHILD, "after");
+        assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
+        assert!(err.contains("zz after") && !err.contains("zz boom"), "{err}");
+    }
+
+    /// #2119: the flag is per thread, so a panic on a thread a plugin spawns ends the process by
+    /// SIGABRT, as any panic outside a plugin does.
+    #[test]
+    fn a_panic_on_a_thread_a_plugin_spawns_aborts() {
+        let (status, _, err) = crate::panics::tests::run(CHILD, "thread");
+        assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
+        assert!(err.contains("zz thread") && !err.contains("zz boom"), "{err}");
+    }
+
+    /// #2119: `resume_unwind` unwinds with no hook, so the panic has no place: the fault says so,
+    /// and the next plugin's write is kept. No hook runs, so this needs no child.
+    #[test]
+    fn a_panic_with_no_location_says_so_and_the_next_plugin_still_applies() {
+        let resumes = P("resumes", START, resumes);
+        let fault = "plugin resumes panicked with no location".to_string();
+        let got = ops(Verb::SubStart, S1, &[&resumes, &P("next", START, a)]);
+        assert_eq!(got, (vec![op(Dir::Subs, "a")], vec![fault]));
     }
 }

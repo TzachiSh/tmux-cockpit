@@ -53,8 +53,8 @@ pub enum Exit {
     Done,
     /// The work failed, and why on stderr: `--abi`, when it cannot write its number, every verb
     /// but `acct-note`, when the walk to the claude above the hook cannot read a process on its
-    /// way (#1750, #1992), a `sub-*` verb whose plugin failed or planned a write beyond its grant
-    /// (#2119), and `acct-note` at a closing edge whose `@cockpit_switch`
+    /// way (#1750, #1992), a `sub-*` verb whose plugin failed, panicked or planned a write beyond
+    /// its grant (#2119), and `acct-note` at a closing edge whose `@cockpit_switch`
     /// [`switch_mode`](crate::data::accounts::switch_mode) refuses or tmux does not answer, or
     /// whose `if-shell` tmux refuses (#1604).
     Failed,
