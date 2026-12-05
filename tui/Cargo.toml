@@ -53,6 +53,10 @@ test-env = { path = "test-env" }
 # still refuses an inner allow, which only this forbid does.
 [lints.clippy]
 disallowed_methods = "forbid"
+# The binary prints on stdout only through out::line and out::print, where a reader that has gone
+# ends it with exit 0 and no panic (#2156). Deny, not forbid: panel_eval, a report run by hand,
+# allows it, and tui/clippy.toml allows it in tests.
+print_stdout = "deny"
 
 # No debug info in test builds (#1498). A panic still names its file and line.
 [profile.test]

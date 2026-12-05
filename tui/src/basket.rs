@@ -203,7 +203,7 @@ pub fn cli(args: &[String]) -> (i32, String) {
 /// [`cli`], printed: the line on stdout, for the launcher to show.
 pub fn main(args: &[String]) -> i32 {
     let (code, line) = cli(args);
-    println!("{line}");
+    crate::out::line(line);
     code
 }
 

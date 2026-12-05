@@ -69,6 +69,9 @@
 //! as the panel does, in its cache dir with the user's settings. The summary's
 //! `environment` line says which, with the claude version and the HOME and XDG
 //! variables.
+// A report for a person, run by hand: its prints are the tool's output, and a gone reader there
+// is no concern, so the package's print_stdout deny (#2156) does not hold here.
+#![allow(clippy::print_stdout)]
 use cockpit_tui::data::gitsafe::REDIRECT;
 use cockpit_tui::data::workdir::{Source, WorkDir};
 use cockpit_tui::highlight;

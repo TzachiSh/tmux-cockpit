@@ -1,7 +1,7 @@
 //! The CLI. It never mutates: it prints `<verb> <pane-id>` and a shell wrapper
 //! runs it.
 use cockpit_tui::panel::{action, app, capture::capture, view};
-use cockpit_tui::{board, data, fleet, theme};
+use cockpit_tui::{board, data, fleet, out, theme};
 
 /// Exit 1 with no stdout is "no tmux", so a wrapper can tell it from `[]`.
 fn panes() -> Vec<data::Pane> {
@@ -201,15 +201,15 @@ fn main() {
             None
         }
         Some("--rows") => {
-            println!("{}", fleet::rows_text(&panes(), &theme::Theme::fixed()));
+            out::line(fleet::rows_text(&panes(), &theme::Theme::fixed()));
             None
         }
         Some("--json") => {
-            println!("{}", fleet::rows_json(&panes()));
+            out::line(fleet::rows_json(&panes()));
             None
         }
         Some("--version") => {
-            println!("cockpit-tui {}", env!("CARGO_PKG_VERSION"));
+            out::line(concat!("cockpit-tui ", env!("CARGO_PKG_VERSION")));
             None
         }
         Some("git-flags") => std::process::exit(data::gitsafe::git_flags(&args[1..])),
@@ -219,7 +219,7 @@ fn main() {
         // the doctor's reconcile row, read through the store's private-folder rule (#1946)
         Some("subs") => std::process::exit(cockpit_tui::data::subagents::main(&args[1..])),
         Some("-h") | Some("--help") => {
-            println!("{USAGE}");
+            out::line(USAGE);
             None
         }
         other => {
@@ -247,7 +247,7 @@ fn main() {
                 );
                 std::process::exit(1);
             }
-            _ => println!("{}", a.line),
+            _ => out::line(&a.line),
         }
     }
 }

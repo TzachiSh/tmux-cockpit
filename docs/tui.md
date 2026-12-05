@@ -3801,6 +3801,10 @@ character `pick::breaks_line` names is written as `escape_debug` writes it (`\n`
 (tmux unreachable, terminal not a tty), `2` usage error (unknown subcommand, bad
 pane id, a bad `COCKPIT_PANEL_MODE`). The binding treats a missing binary and a non-zero exit the same way.
 `3` is new and for `pane <name>` only: more than one pane holds the name (#1408).
+A verb that prints through `out` (every printing verb but those that write stdout themselves:
+pick, files, branch, resume, `accounts dirs`, msg, layout and hook) ends with exit 0 and no line
+when its reader has gone, as in `cockpit-tui --json | head -1`. Any other failed write ends it
+with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic (#2156).
 
 `--rows` and `--json` exit 1 when the `list-panes` call fails, so a wrapper can
 tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
@@ -3946,6 +3950,7 @@ workspace, no crate split.
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
 | `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic outside a hook plugin, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125). `in_plugin()` holds the one `catch_unwind`: the hook dispatcher runs each plugin's call through it, and a panic there becomes the plugin's fault (#2119) |
+| `out` | every line the binary prints on stdout, through `out::line()` and `out::print()` (#2156): a reader that has gone ends the process with exit 0 and no line, and any other failed write with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic. `tui/Cargo.toml` denies clippy's `print_stdout`, so no `println!` comes back. The verbs that write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their own exits |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux

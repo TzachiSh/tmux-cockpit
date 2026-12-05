@@ -1,3 +1,7 @@
+# A test may print, as panel_wrap's hang_child does: tui/Cargo.toml denies print_stdout for the
+# lines the binary prints (#2156). A top-level key, so it stands before the first table.
+allow-print-in-tests = true
+
 # The raw environment writers (#1132). tui/Cargo.toml forbids the lint, so a test writes
 # only through fake::set_var and fake::remove_var, which take the lock's token.
 # tests/tui-clippy-canary.sh calls each path in

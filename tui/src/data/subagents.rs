@@ -515,7 +515,7 @@ pub fn main(args: &[String]) -> i32 {
     let subs = state_dir(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref());
     match reconcile_line(subs.as_deref()) {
         Ok(l) => {
-            println!("{l}");
+            crate::out::line(l);
             0
         }
         Err(e) => {

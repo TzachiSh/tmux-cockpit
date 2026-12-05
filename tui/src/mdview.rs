@@ -1083,8 +1083,8 @@ pub fn main(args: &[String]) -> i32 {
     drop(term);
     restore_tty();
     match out {
-        Out::Edit(n) => println!("edit {n}"),
-        Out::Ask(a, b) => println!("ask {a} {b}"),
+        Out::Edit(n) => crate::out::line(format_args!("edit {n}")),
+        Out::Ask(a, b) => crate::out::line(format_args!("ask {a} {b}")),
         _ => {}
     }
     0

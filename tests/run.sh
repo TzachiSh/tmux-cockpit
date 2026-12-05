@@ -11087,8 +11087,6 @@ until_out sleep lr display-message -p -t "$LRB" '#{window_name}' >/dev/null
 lr_tab() { lr display-message -p -t "$1" '#{E:@cockpit_label}'; }
 lr_border() { lr display-message -p -t "$1" '#{E:pane-border-format}' | plain; }
 lr_json() {                   # <pane>: the board's title for it, off --json
-    # awk reads to the end: an exit at the match closes the pipe while the binary may still
-    # write, and a write that fails ends the binary by SIGABRT (#2119)
     lr_tui --json | awk -v p="\"id\": \"$1\"" \
         'index($0, p) {f=1} f && /"title"/ {sub(/.*"title": "/, ""); sub(/",$/, ""); print; f=0}'
 }

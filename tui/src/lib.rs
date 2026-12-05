@@ -39,3 +39,5 @@ pub mod layouts;
 pub mod resume;
 // the process's one panic hook: a panic outside a hook plugin ends it by SIGABRT, its cleanups first (#2119)
 pub mod panics;
+// every line the binary prints on stdout: a reader that has gone is exit 0, never a panic (#2156)
+pub mod out;
