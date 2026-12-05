@@ -172,4 +172,25 @@ mod tests {
         };
         assert!(got.contains(&list), "{got:?}");
     }
+
+    /// subs::taskstop reads no tool name since #2119. The PostToolUse grant's matcher runs
+    /// subagent-log for TaskStop alone, so another tool's payload of that shape writes nothing.
+    #[test]
+    fn subagent_log_writes_a_taskstops_row_and_nothing_for_another_tool() {
+        let stop = |tool: &str| {
+            format!(
+                r#"{{"session_id":"s1","tool_name":"{tool}","tool_input":{{"task_id":"x"}},"tool_response":{{"task_id":"a1","task_type":"local_agent"}}}}"#
+            )
+        };
+        let kill = Op::Append {
+            dir: Dir::Subs,
+            name: "s1.log".into(),
+            line: "1793700000\tkill\ta1\n".into(),
+        };
+        assert_eq!(
+            ops(Verb::SubTaskstop, &stop("TaskStop"), crate::hook::plugins::ALL),
+            (vec![kill], vec![])
+        );
+        assert_eq!(ops(Verb::SubTaskstop, &stop("Bash"), crate::hook::plugins::ALL), (vec![], vec![]));
+    }
 }
