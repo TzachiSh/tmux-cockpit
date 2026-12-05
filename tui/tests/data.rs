@@ -2249,30 +2249,27 @@ fn the_board_and_info_agree_on_the_asked_prompt() {
     }
 }
 
-/// #454 item 5: with no @cockpit_title the label is the pane's own title (field 17,
-/// which the format already strips of `✳ ` and blanks when it is the host name),
-/// else the window name. Rows: a topic, none, and @cockpit_title over a topic.
+/// #2116: an agent's label is its name as its tab shows it, field 17, the plugin's
+/// @cockpit_agent_name, which holds the order: its session's name, else its folder's. The board
+/// keeps no order of its own, so @cockpit_title, field 5, names no pane. Rows: a name, and a
+/// title with no name, as on a server without the plugin's formats, named by its window.
 #[test]
-fn the_label_falls_back_to_the_pane_title_before_the_window_name() {
-    let r = Rig::new("topic");
+fn the_label_is_the_name_the_tab_shows_else_the_window() {
+    let r = Rig::new("folder");
     let base = |id: &str, title: &str| {
         let mut f: Vec<String> = row(id, "claude", "running", "-", "100").split('\u{1f}').map(String::from).collect();
         f[5] = title.into();
         f.extend(["", "", "", ""].map(String::from));
         f
     };
-    let with = |mut f: Vec<String>, topic: &str| {
-        f.push(topic.into());
+    let with = |mut f: Vec<String>, name: &str| {
+        f.push(name.into());
         f.join("\u{1f}")
     };
-    r.rows(&[
-        with(base("%1", "-"), "migrate the runner"),
-        with(base("%2", "-"), ""),
-        with(base("%3", "fix it"), "a topic"),
-    ]);
+    r.rows(&[with(base("%1", "-"), "fix-2116-labels"), with(base("%3", "fix it"), "")]);
     let ps = list_panes().unwrap();
-    let labels: Vec<&str> = ["%1", "%2", "%3"].iter().map(|id| get(&ps, id).label()).collect();
-    assert_eq!(labels, ["migrate the runner", "win", "fix it"]);
+    let labels: Vec<&str> = ["%1", "%3"].iter().map(|id| get(&ps, id).label()).collect();
+    assert_eq!(labels, ["fix-2116-labels", "win"]);
 }
 
 /// #454 item 12, the owner's pick: a pane knows when its last tool_use came back
@@ -3268,9 +3265,13 @@ fn a_row_one_field_short_of_fields_makes_no_pane_and_no_session() {
 
 // ------------------------------------------------ a pane's own name before its title (#1409)
 
-/// A running claude's FIELDS row to field 12, its `@cockpit_title` `title`.
+/// A running claude's FIELDS row to field 17: its `@cockpit_title` `title`, which is its name too,
+/// field 17, as the plugin's format gives it (#2116).
 fn titled_row(id: &str, wher: &str, pid: &str, title: &str) -> String {
-    [id, wher, "win", "claude", "running", title, "-", "-", "/w", pid, "-", "-", "@1"].join("\u{1f}")
+    let mut f = vec![id, wher, "win", "claude", "running", title, "-", "-", "/w", pid, "-", "-", "@1"];
+    f.resize(17, "");
+    f.push(title);
+    f.join("\u{1f}")
 }
 
 /// [`titled_row`] and its `@cockpit_role`, field 20, `role`.

@@ -702,8 +702,9 @@ if [ -n "$fgown" ]; then
 fi
 # The session's end puts @cockpit_dir back to the value `session` recorded at its start (#323):
 # what the hooks and the agent set goes, a dir set by hand before the agent started stays.
-# @cockpit_cwd and the record go with it, in this same call. Only at SessionEnd, read from the
-# payload: `off` also runs at SessionStart. Not when the reason is clear or resume: a new
+# @cockpit_cwd, the folder's name the hook published from it (#2116) and the record go with it,
+# in this same call. Only at SessionEnd, read from the payload: `off` also runs at
+# SessionStart. Not when the reason is clear or resume: a new
 # session follows in this pane at once, and nothing makes this hook finish before that
 # session's first hook writes, so a restore could land after it. The reasons are clear, resume,
 # logout, prompt_input_exit and other (https://code.claude.com/docs/en/hooks, SessionEnd).
@@ -724,6 +725,7 @@ if [ -n "$ended" ]; then
                     "set-option -pu -t $pane @cockpit_dir" ';') ;;
         esac
         unmark+=(set-option -pqu -t "$pane" @cockpit_cwd ';'
+            set-option -pqu -t "$pane" @cockpit_folder ';'
             set-option -pqu -t "$pane" @cockpit_dir_before ';')
         ;;
     esac

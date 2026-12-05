@@ -151,7 +151,7 @@ fn ascii() -> Theme {
 /// A blocked agent with everything the pane shows, a runner and an ended one.
 fn trio() -> Vec<Pane> {
     let mut a = pane("%3", "api:0", "needs-input");
-    a.title = "server".into();
+    (a.title, a.agent_name) = ("server".into(), "server".into());
     a.msg = "Do you want to run npm test?".into();
     a.asked = "add a token-bucket rate limiter to the router".into();
     a.said = "I added the token-bucket limiter and wired it into the router.".into();
@@ -161,11 +161,11 @@ fn trio() -> Vec<Pane> {
     a.review = "pending".into();
     a.since = Some(252);
     let mut b = pane("%4", "api:1", "running");
-    b.title = "tests".into();
+    (b.title, b.agent_name) = ("tests".into(), "tests".into());
     b.doing = "Bash: cargo test --workspace".into();
     b.since = Some(63);
     let mut c = pane("%5", "web:0", "done");
-    c.title = "ui".into();
+    (c.title, c.agent_name) = ("ui".into(), "ui".into());
     c.ended = true;
     vec![a, b, c]
 }
@@ -592,7 +592,7 @@ fn mock() -> (Vec<Pane>, Vec<Option<String>>) {
     ];
     for (id, wher, title, st, line, since) in more {
         let mut p = pane(id, wher, st);
-        p.title = title.into();
+        (p.title, p.agent_name) = (title.into(), title.into());
         if st == "running" {
             p.doing = line.into();
         } else {

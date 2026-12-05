@@ -42,8 +42,10 @@ fn frame(a: &App) -> String {
     t.backend().to_string()
 }
 
-/// Rows: a shell the board does not count, titled by `select-pane -T`, opened in the panel:
-/// its header and its send question name it `t:1 · fix the tests`, and neither holds its id.
+/// Rows: a shell the board does not count, in a window named `notes`, whose program titled it
+/// by `select-pane -T` and which keeps the `@cockpit_title` of a session that ended in it,
+/// opened in the panel: its header and its send question name it `t:1 · notes`, by its window
+/// as its tab does (#2116), and neither holds its id or either title.
 #[test]
 fn the_header_and_the_confirm_name_the_pane_by_its_label() {
     fake::fixed_env();
@@ -66,13 +68,32 @@ fn the_header_and_the_confirm_name_the_pane_by_its_label() {
     }
     // SAFETY: the one test of this binary, so no other thread reads the env.
     unsafe { fake::set_var(&fake::env_lock(), "COCKPIT_TMUX", format!("tmux -L {}", r.sock)) };
-    let pane = r.tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-c", &first, "sleep 300"]);
+    // #2116: the plugin's shared formats, the real file, loaded without the bar: the board reads an
+    // agent's name off them, and this shell keeps its window's name under them
+    r.tmux(&["set", "-g", "@cockpit_statusbar", "off"]);
+    r.tmux(&["source-file", concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/lib/statusbar.conf")]);
+    let pane = r.tmux(&[
+        "new-window",
+        "-d",
+        "-n",
+        "notes",
+        "-P",
+        "-F",
+        "#{pane_id}",
+        "-c",
+        &first,
+        "sleep 300",
+    ]);
     r.tmux(&["select-pane", "-t", &pane, "-T", "fix the tests"]);
+    r.tmux(&["set-option", "-p", "-t", &pane, "@cockpit_title", "an old session"]);
     let cap = capture(&pane).expect("the live pane read as gone");
     let mut a = App::new(&pane, cap);
     let top = frame(&a).lines().next().unwrap_or_default().to_string();
-    assert!(top.contains(" panel · t:1 · fix the tests "), "{top}");
-    assert!(!top.contains(&pane), "{top}");
+    assert!(top.contains(" panel · t:1 · notes "), "{top}");
+    assert!(
+        !top.contains(&pane) && !top.contains("fix the tests") && !top.contains("an old session"),
+        "{top}"
+    );
     a.view = View::Confirm {
         text: "ls".into(),
         send: true,
@@ -81,6 +102,9 @@ fn the_header_and_the_confirm_name_the_pane_by_its_label() {
         scroll: 0,
     };
     let f = frame(&a);
-    assert!(f.contains("send this to t:1 · fix the tests ("), "{f}");
-    assert!(!f.contains(&pane), "{f}");
+    assert!(f.contains("send this to t:1 · notes ("), "{f}");
+    assert!(
+        !f.contains(&pane) && !f.contains("fix the tests") && !f.contains("an old session"),
+        "{f}"
+    );
 }
