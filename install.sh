@@ -356,21 +356,40 @@ set*\ @catppuccin_window_current_text\ *)
         elif [ "${ch_n:-0}" = 0 ]; then row skip mod 'no cockpit hooks yet'
         elif ! mod_names; then row fail mod "cannot read $mf" 'restore the checkout from git'
         else
-            # <where>:<enabled>, the marketplaces put in the shape claude's list prints.
+            # <where>:<enabled>, the marketplaces put in the shape claude's list prints. The types
+            # come first: what the row reads is as Claude Code's settings reference gives it
+            # (docs/mod.md), marketplaces that are objects with a source object, and plugins whose
+            # value for the mod is a boolean. Of these keys only an entry's source is required:
+            # any other that is absent is no fault, while one that is there and null is a wrong
+            # type like any other. On a fault the filter prints the first such key and ends with
+            # exit 7. Here 7 means that alone: jq's own exits stop at 5, and 6 is one_value's,
+            # which this filter does not call. A read that fails any other way is a failed read,
+            # not a mod that is not there (#2034).
             mst=$(jq -r --arg n "$mk" --arg d "$DIR" --arg p "$pl@$mk" "$mod_where_jq"'
-                    ([(.extraKnownMarketplaces | objects) // {} | to_entries[]
-                      | {name: .key} + ((.value.source | objects) // {})] | mod_where($n; $d))
-                    + ":" + ((.enabledPlugins | objects) // {} | .[$p] | tostring)' \
+                    def wrong: (select(has("extraKnownMarketplaces")) | .extraKnownMarketplaces
+                        | if type != "object" then "extraKnownMarketplaces"
+                          else to_entries[] | "extraKnownMarketplaces.\(.key)" as $k | .value
+                            | if type != "object" then $k
+                              elif (.source | type) != "object" then "\($k).source"
+                              else empty end end),
+                      (select(has("enabledPlugins")) | .enabledPlugins
+                        | if type != "object" then "enabledPlugins"
+                          else select(has($p) and (.[$p] | type) != "boolean")
+                            | "enabledPlugins.\($p)" end);
+                    (first(wrong) | ., ("" | halt_error(7))),
+                    ([.extraKnownMarketplaces // {} | to_entries[]
+                      | {name: .key} + .value.source] | mod_where($n; $d))
+                    + ":" + (.enabledPlugins // {} | .[$p] | tostring)' \
                   "$ch_set" 2>/dev/null); mrc=$?
-            # A read that fails here reads as nothing there, and a marketplace entry that is no
-            # object fails it on valid JSON (#2034).
             case $mrc:$mst in
                 3:*) row fail mod "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
+                7:*) row fail mod "$ch_set: $mst has the wrong type" 'fix or remove it' ;;
                 0:ours:true) row ok mod "$pl from this checkout" ;;
                 0:ours:false) row warn mod "$pl disabled" "claude plugin enable $pl@$mk" ;;
-                0:ours:*|0:none:*|[!0]*) row warn mod "$pl not installed" 'install.sh --hooks' ;;
-                *) mfix="not this checkout; claude plugin marketplace remove $mk,"
-                   row warn mod "$mk is ${mst%:*}" "$mfix then install.sh --hooks" ;;
+                0:ours:null|0:none:*) row warn mod "$pl not installed" 'install.sh --hooks' ;;
+                0:*) mfix="not this checkout; claude plugin marketplace remove $mk,"
+                     row warn mod "$mk is ${mst%:*}" "$mfix then install.sh --hooks" ;;
+                *) row fail mod "cannot read $ch_set" "jq . $ch_set says why" ;;
             esac
         fi
     fi
