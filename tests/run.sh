@@ -11133,6 +11133,14 @@ is "a move names the linked worktree's own folder on the tab, the board and cock
     "zz-linked-wt|zz-linked-wt|zz-linked-wt" "$(lr_tab "$LRB")|$(lr_json "$LRB")|$(lr_wd "$LRB")"
 is "and no window is renamed: its name and automatic-rename are tmux's own" "$lr_wn" \
     "$(lr display-message -p -t "$LRB" '#{window_name}|#{automatic-rename}')"
+# #2118: a folder set by hand reaches the label at once: agent-state dir sets @cockpit_dir and
+# publishes the name of the folder the board then picks, in the same tmux call.
+mkdir "$LRD/zz-hand-folder"
+COCKPIT_TMUX="$TMUX_REAL -L $LR" "$DIR/scripts/agent-state" dir "$LRD/zz-hand-folder" "$LRB" \
+    >/dev/null 2>&1
+is "#2118: agent-state dir names its folder on the tab, the board and cockpit-tui workdir" \
+    "zz-hand-folder|zz-hand-folder|zz-hand-folder" \
+    "$(lr_tab "$LRB")|$(lr_json "$LRB")|$(lr_wd "$LRB")"
 lr kill-server >/dev/null 2>&1
 fi
 
@@ -30485,7 +30493,7 @@ sc_clear; tmux set-option -p -t "$SCP" @cockpit_dir "$SCD/semi\\;"; sc "$SCD/a";
 is "a hand-set dir ending in ; is recorded and put back whole" "$SCD/semi;::" "$(sc_all)"
 # #2116: with the folder the verb publishes its name, @cockpit_folder, the name of the folder the
 # board's rule picks (tui/src/data/workdir.rs), a ; at its end kept. SessionEnd drops it with the
-# dir, the cwd and the record, whatever the record held.
+# dir, the cwd and the record, and a recorded dir comes back with its own name (#2118).
 sc_fold() { tmux show-option -pqv -t "$SCP" @cockpit_folder; }
 sc_clear; sc "$SCD/a"; sc_f=$(sc_fold); scc "$SCD/a" "$SCD/semi;"
 is "#2116: the verb publishes the folder's name, and a move the new one's, its ; kept" "a|semi;" \
@@ -30498,8 +30506,81 @@ for sc_r in empty hand none; do
     case $sc_r in none) tmux set-option -pu -t "$SCP" @cockpit_dir_before ;; esac
     sc_f+="$(sc_fold)>"; sc_end; sc_f+="$(sc_fold):"
 done
-is "#2116: SessionEnd drops the folder's name, with a record of =, of a hand-set dir, or none" \
-    "a>:a>:a>:" "$sc_f"
+is "#2118: SessionEnd drops the folder's name with a record of = or none, names a recorded dir" \
+    "a>:a>w:a>:" "$sc_f"
+# #2118: agent-state dir publishes the name of a dir set by hand with it. With no record (a session
+# begun before #323), SessionEnd keeps a dir that differs from the cwd, and that name with it.
+sc_clear; sc "$SCD/a"
+"$DIR/scripts/agent-state" dir "$SCD/w" "$SCP" >/dev/null 2>&1
+tmux set-option -pu -t "$SCP" @cockpit_dir_before; sc_end
+is "#2118: no record: a dir set by agent-state dir stays, and so does its name" "$SCD/w::|w" \
+    "$(sc_all)|$(sc_fold)"
+# #2118: agent-state dir hands on what the verb says and its exit, here a refusal.
+sc_no="is not an absolute path to a folder, or holds a control character"
+sc_o=$("$DIR/scripts/agent-state" dir zz-rel "$SCP" 2>&1)
+is "#2118: agent-state dir hands on the verb's refusal: its line on stderr, and exit 2" \
+    "2|cockpit-tui: workdir --set: \"zz-rel\" $sc_no" "$?|$sc_o"
+# #2118: SessionEnd puts a recorded dir back through cockpit-tui's workdir --set. One that is gone
+# is not put back: no dir and no name, and the hook's client is told why. A board older than the
+# plugin runs no verb, at SessionEnd or for agent-state dir, which each say so. This tmux logs
+# each message the hook shows, and this board answers --version as 0.8.1 and logs each call.
+# A board that meets TUI_MIN but has no workdir --set answers it with its old usage line and exit
+# 2, which tui_stale reads: both say run make tui. $SCF/old is that board, and logs each call too.
+SCF=$(mktmpd)
+cat > "$SCF/tmux" <<SCFEOF
+#!/bin/sh
+if [ "\$1" = display-message ]; then
+    case "\$*" in *tmux-cockpit:*) printf '%s\n' "\$*" >> "$SCF/shown"; exit 0 ;; esac
+fi
+exec "$SHIM/tmux" "\$@"
+SCFEOF
+cat > "$SCF/tui" <<SCFEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$SCF/calls"
+[ "\$1" != --version ] || echo 'cockpit-tui 0.8.1'
+SCFEOF
+sc_min=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+cat > "$SCF/old" <<SCFEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$SCF/calls"
+case \$1 in
+    --version) echo 'cockpit-tui $sc_min' ;;
+    workdir) echo 'cockpit-tui: workdir [--source] needs one pane id like %3' >&2; exit 2 ;;
+esac
+SCFEOF
+chmod +x "$SCF/tmux" "$SCF/tui" "$SCF/old"
+sc_endf() {                   # [board]: sc_end through $SCF's tmux, with TMUX set
+    : > "$SCF/shown"; : > "$SCF/calls"
+    printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"other"}\n' "$SCU1" |
+        env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX_PANE="$SCP" TMUX="$SOCKDIR/$SUITE_SOCK,0,0" \
+            PATH="$SCF:$PATH" COCKPIT_TUI_BIN="${1:-$COCKPIT_TUI_BIN}" \
+            "$DIR/scripts/agent-state" off
+}
+sc_board() {                  # the board's calls: how many --version, then how many workdir
+    printf '%s,%s' "$(grep -cx -e --version "$SCF/calls")" "$(grep -c '^workdir ' "$SCF/calls")"
+}
+sc_say="display-message -d 0 -l tmux-cockpit: agent-state off:"
+sc_back=", so the folder set before the session is not back"
+sc_stale=$(. "$DIR/scripts/lib/tui.sh" && tui_refusal 2 && printf '%s' "$REPLY")
+sc_mk=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BUILD_MSG")
+mkdir "$SCD/rm"; sc_clear; sc_hand "$SCD/rm"; sc "$SCD/a"; rmdir "$SCD/rm"; sc_endf
+sc_why="cockpit-tui workdir --set exited 2: cockpit-tui: workdir --set: \"$SCD/rm\""
+is "#2118: a recorded dir that is gone is not put back: no dir, no name, and the client is told" \
+    "::||$sc_say $sc_why $sc_no" \
+    "$(sc_all)|$(sc_fold)|$(cat "$SCF/shown")"
+sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_endf "$SCF/tui"
+is "#2118: SessionEnd with a board older than the plugin puts no dir back, and says so" \
+    "::||$sc_say $sc_stale$sc_back|2,0" \
+    "$(sc_all)|$(sc_fold)|$(cat "$SCF/shown")|$(sc_board)"
+: > "$SCF/calls"
+sc_o=$(COCKPIT_TUI_BIN="$SCF/tui" "$DIR/scripts/agent-state" dir "$SCD/w" "$SCP" 2>&1)
+is "#2118: agent-state dir with a board older than the plugin: its line, exit 1, no verb run" \
+    "1|agent-state dir: $sc_stale|2,0" "$?|$sc_o|$(sc_board)"
+sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_endf "$SCF/old"; sc_end9="$(sc_all)|$(cat "$SCF/shown")"
+sc_o=$(COCKPIT_TUI_BIN="$SCF/old" "$DIR/scripts/agent-state" dir "$SCD/w" "$SCP" 2>&1)
+is "#2118: a board that answers workdir --set with its old usage says run make tui, both ways" \
+    "::|$sc_say $sc_mk$sc_back|1|agent-state dir: $sc_mk|4,2" "$sc_end9|$?|$sc_o|$(sc_board)"
+rm -rf "$SCF"; unset -f sc_endf sc_board
 # #2116: the name rides in @cockpit_cwd's set-option call, so a prompt makes as many tmux calls as
 # before: the one read where nothing moved, the read and two writes where it moved.
 SCN=$(mktmpd)

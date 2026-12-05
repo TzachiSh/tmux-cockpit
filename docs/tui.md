@@ -291,13 +291,19 @@ popup.
 transition `agent-state` runs it with `run-shell -C`, in the tmux call it
 already makes, and each board pulls its next tick forward. See "Push wakeups".
 
-Read-only, and owned by bash: `@cockpit_session`, `@cockpit_dir`, `@panestate`,
+Read-only, and owned by bash: `@cockpit_session`, `@panestate`,
 `@panestate_msg`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_title`,
 `@cockpit_role` (a pane's own name, which `scripts/tmux-rename pane` writes),
 `@panestate_rl` (the allowance `scripts/agent-context` writes),
 `@cockpit_cfg` and `@cockpit_cfg_unseen` (the config dir the hooks saw, and their mark that they
 could not record it: `1` when the env scrub hid it, `bad` when it holds a control character),
 `@cockpit_resume_dir` (the folder the session started in, which a layout save keeps), `@thm_*`.
+
+Read-only to the board, and written by other cockpit-tui verbs: `@cockpit_dir` and
+`@cockpit_folder`. The session hook verb (`hook session`) sets both from the payload's folder,
+and `workdir --set` from a folder set by hand, which `agent-state dir` and `SessionEnd` give it
+(#2118). `agent-state`'s `SessionEnd` unsets them as
+[states-and-hooks.md](states-and-hooks.md#working-tree) describes.
 
 ## Environment
 
@@ -3756,7 +3762,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
@@ -4482,6 +4488,21 @@ holding `@cockpit_dir` or not, since a fresh `active-in` tree outranks a
 hook-written one (#462); without an answer it takes `@cockpit_dir`, else the
 pane's cwd. A board `tui_state` refuses is not asked: for an agent pane
 `pane_workdir` then gives status 3 and no folder (#2146).
+
+**`cockpit-tui workdir --set <dir> %N`** (#2118) makes `<dir>` the pane's folder set by
+hand: one `display-message` of the board's own format, then one tmux call that sets
+`@cockpit_dir` and `@cockpit_folder`, the name of the folder the board then picks for the
+pane (goto's per-row code, `pane_dir`, on that row with `<dir>` in place of `@cockpit_dir`).
+So the tab, the border and the board name a folder set by hand at once. `agent-state dir`
+runs it, and so does `SessionEnd`'s restore of a recorded dir. Nothing on stdout. Exit 2 and
+one line on stderr for a `<dir>` that is not an absolute path to a folder that is there, or
+holds a control character, and nothing set: the rule the session hook takes its folder by
+(`data::workdir::settable`). Exit 1 and one line, and nothing set, when the read fails or
+answers with another pane's row (`pane_answer`, the test `one_row` and `label_of` make of
+their reads), or when the write fails (`COCKPIT_READONLY` refuses it); exit 2 with the usage
+for a missing or malformed pane id. It is no hook verb, so the hook ABI stays 5. A board with
+no `--set` answers with its old usage line and exit 2, which `tui_stale` reads as older than
+the plugin: both callers say `TUI_BUILD_MSG`, `make tui`.
 
 **`cockpit-tui label %N`** (#1407) prints how a message names that pane, `session:window ·
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one

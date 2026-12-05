@@ -26,7 +26,7 @@ pub struct Seen {
     /// `session_id`, a session id by [`crate::board::is_session_id`].
     pub sid: Option<String>,
     /// CwdChanged's `new_cwd`, else `cwd`: a whole JSON string naming an existing folder by an
-    /// absolute path with no control byte.
+    /// absolute path with no control byte ([`crate::data::workdir::settable`]).
     pub dir: Option<String>,
     /// `transcript_path` resolved, when [`crate::data::transcript::under`] takes it below the
     /// projects dir of `config`.
@@ -50,7 +50,7 @@ pub fn seen(p: &[u8], config: Option<&Path>, full: bool) -> Seen {
         .filter(|v| !v.is_empty())
         .or_else(|| json_whole(p, "cwd"))
         .and_then(text)
-        .filter(|d| d.starts_with('/') && !d.bytes().any(|b| b < 32 || b == 127) && Path::new(d).is_dir());
+        .filter(|d| crate::data::workdir::settable(d));
     let tp = json_str(p, "transcript_path").and_then(text).and_then(|t| {
         let root = crate::data::transcript::projects_of(config?);
         crate::data::transcript::under(&root, &t)?.to_str().map(str::to_string)

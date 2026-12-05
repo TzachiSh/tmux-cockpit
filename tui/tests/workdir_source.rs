@@ -1,9 +1,10 @@
 //! #1343: `cockpit-tui workdir [--source] %N` on a real tmux, a private `-L` server, never the
 //! user's (AGENTS.md): the board's format reads `@cockpit_dir` and `@cockpit_cwd` off the pane,
-//! and `--source` names which candidate answered.
+//! and `--source` names which candidate answered. #2118: `workdir --set <dir> %N` sets the pane's
+//! folder and publishes its name.
 mod fake;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 struct Rig {
@@ -62,20 +63,34 @@ impl Rig {
         id
     }
 
-    fn run(&self, args: &[&str]) -> (Option<i32>, String) {
+    /// `cockpit-tui <args...>` on the rig's server, home and config dir.
+    fn cmd(&self, args: &[&str]) -> Command {
         let s = self.dir.display();
-        let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-            .args(args)
+        let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+        c.args(args)
             .env("COCKPIT_TMUX", format!("tmux -L {}", self.sock))
             .env("HOME", s.to_string())
             .env("CLAUDE_CONFIG_DIR", format!("{s}/.claude"))
-            .env("COCKPIT_READONLY", "1")
             .env("XDG_STATE_HOME", format!("{s}/state"))
             .env_remove("COCKPIT_LOG")
-            .env_remove("XDG_CACHE_HOME")
-            .output()
-            .unwrap();
+            .env_remove("XDG_CACHE_HOME");
+        c
+    }
+
+    /// [`Rig::cmd`] under COCKPIT_READONLY: its exit code and stdout.
+    fn run(&self, args: &[&str]) -> (Option<i32>, String) {
+        let o = self.cmd(args).env("COCKPIT_READONLY", "1").output().unwrap();
         (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned())
+    }
+
+    /// `workdir --set <dir> <pane>` with writes on: its exit code and stderr.
+    fn set(&self, dir: &str, pane: &str) -> (Option<i32>, String) {
+        said(self.cmd(&["workdir", "--set", dir, pane]).env_remove("COCKPIT_READONLY"))
+    }
+
+    /// The pane's `@cockpit_dir` and `@cockpit_folder`, as `dir|folder`.
+    fn folder(&self, pane: &str) -> String {
+        self.tmux(&["display-message", "-p", "-t", pane, "#{@cockpit_dir}|#{@cockpit_folder}"])
     }
 }
 
@@ -126,6 +141,154 @@ fn a_dangling_declared_dir_falls_to_the_hooks_cwd() {
     let gone = r.at("gone");
     let id = r.agent(&[("@cockpit_dir", &gone), ("@cockpit_cwd", &r.at("hook"))]);
     assert_eq!(r.run(&["workdir", &id]), (Some(0), format!("{}\n", r.at("hook"))));
+}
+
+/// #2118: `workdir --set` makes a folder the pane's own and publishes @cockpit_folder, the name of
+/// the folder the board then picks, in one call. A folder apart from the hooks' cwd is declared and
+/// names itself. The hooks' cwd ranks below a git tree the agent's commands reached a moment ago, so
+/// setting it publishes that tree's name. `workdir` names the same folder after each.
+#[test]
+fn set_publishes_the_name_of_the_folder_the_board_then_picks() {
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+    let Some(r) = Rig::new("set") else {
+        eprintln!("SKIP: no tmux");
+        return;
+    };
+    let (hook, hand, tree) = (r.at("hook"), r.at("hand"), r.at("zz-tree"));
+    // a work tree's top as data::activein reads one: a .git folder holding HEAD
+    std::fs::create_dir_all(format!("{tree}/.git")).unwrap();
+    std::fs::write(format!("{tree}/.git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    let tp = format!("{}/.claude/projects/-zz/{ID}.jsonl", r.dir.display());
+    std::fs::create_dir_all(Path::new(&tp).parent().unwrap()).unwrap();
+    let now = Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"]).output().unwrap();
+    let call = serde_json::json!({"type": "tool_use", "id": "u1", "name": "Bash",
+        "input": {"command": format!("cd {tree} && make")}});
+    let row = serde_json::json!({"type": "assistant", "timestamp": String::from_utf8_lossy(&now.stdout).trim(),
+        "cwd": hook, "message": {"content": [call]}});
+    std::fs::write(&tp, format!("{row}\n")).unwrap();
+    let id = r.agent(&[
+        ("@cockpit_dir", &hook),
+        ("@cockpit_cwd", &hook),
+        ("@cockpit_session", ID),
+        ("@cockpit_transcript", &tp),
+    ]);
+    let after = |dir: &str| (r.set(dir, &id), r.folder(&id), r.run(&["workdir", &id]));
+    let ok = (Some(0), String::new());
+    assert_eq!(
+        after(&hand),
+        (ok.clone(), format!("{hand}|hand"), (Some(0), format!("{hand}\n"))),
+        "a folder apart from the hooks' cwd"
+    );
+    assert_eq!(
+        after(&hook),
+        (ok, format!("{hook}|zz-tree"), (Some(0), format!("{tree}\n"))),
+        "the hooks' cwd, below a tree the agent reached a moment ago"
+    );
+}
+
+/// A command's exit code and stderr.
+fn said(c: &mut Command) -> (Option<i32>, String) {
+    let o = c.output().unwrap();
+    (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned())
+}
+
+/// The one line `workdir --set` refuses `dir` with (#2118).
+fn refused(dir: &str) -> String {
+    format!("cockpit-tui: workdir --set: {dir:?} is not an absolute path to a folder, or holds a control character\n")
+}
+
+/// #2118: `workdir --set` takes only an absolute path to a folder that is there. A relative path
+/// and a gone one each exit 2 with one line on stderr, and nothing is set.
+#[test]
+fn set_refuses_a_relative_folder_and_one_not_there() {
+    let Some(r) = Rig::new("setno") else {
+        eprintln!("SKIP: no tmux");
+        return;
+    };
+    let hook = r.at("hook");
+    let id = r.agent(&[("@cockpit_dir", &hook), ("@cockpit_cwd", &hook)]);
+    for bad in ["hand".to_string(), r.at("gone")] {
+        assert_eq!(
+            (r.set(&bad, &id), r.folder(&id)),
+            ((Some(2), refused(&bad)), format!("{hook}|")),
+            "{bad}"
+        );
+    }
+}
+
+/// #2118: `workdir --set` refuses a folder that is there but holds a control character, as the
+/// session hook refuses one: tmux and the board's read would turn its newline into a space. Exit
+/// 2 with one line, the newline escaped, and nothing is set.
+#[test]
+fn set_refuses_a_folder_with_a_control_character() {
+    let Some(r) = Rig::new("setctl") else {
+        eprintln!("SKIP: no tmux");
+        return;
+    };
+    let hook = r.at("hook");
+    let id = r.agent(&[("@cockpit_dir", &hook), ("@cockpit_cwd", &hook)]);
+    let bad = r.at("a\nb");
+    std::fs::create_dir_all(&bad).unwrap();
+    assert_eq!((r.set(&bad, &id), r.folder(&id)), ((Some(2), refused(&bad)), format!("{hook}|")));
+}
+
+/// #2118: `workdir --set` writes only for a pane whose read answered for itself, the test
+/// `one_row` and `label_of` make of their reads (`pane_answer`). A tmux that answers
+/// `display-message -t %N` with another pane's row gets exit 1 and one line, and neither pane gets
+/// a dir or a name. The stub logs each call it takes: the read reached it, and no write came.
+#[test]
+fn set_writes_nothing_when_tmux_answers_for_another_pane() {
+    let Some(r) = Rig::new("setother") else {
+        eprintln!("SKIP: no tmux");
+        return;
+    };
+    let (a, b) = (r.agent(&[]), r.agent(&[]));
+    let (stub, log) = (r.dir.join("tmux-other"), r.dir.join("tmux-other.log"));
+    let sock = &r.sock;
+    fake::stub_tmux(
+        &stub,
+        &format!(
+            "printf '%s\\n' \"$1 $2 $3 $4\" >> '{}'\n\
+             [ \"$1\" = display-message ] && {{ shift 4; exec tmux -L {sock} -u display-message -p -t {b} \"$@\"; }}\n\
+             exec tmux -L {sock} -u \"$@\"\n",
+            log.display()
+        ),
+    );
+    let hand = r.at("hand");
+    let got = said(
+        r.cmd(&["workdir", "--set", &hand, &a])
+            .env("COCKPIT_TMUX", &stub)
+            .env_remove("COCKPIT_READONLY"),
+    );
+    let calls = std::fs::read_to_string(&log).unwrap_or_default();
+    assert_eq!(
+        (got, calls, r.folder(&a), r.folder(&b)),
+        (
+            (Some(1), format!("cockpit-tui: workdir --set: tmux has no pane {a}\n")),
+            format!("display-message -p -t {a}\n"),
+            "|".to_string(),
+            "|".to_string()
+        )
+    );
+}
+
+/// #2118: under COCKPIT_READONLY `workdir --set` exits 1 with the refused write's line, the exit
+/// it gives for every failed read or write, and nothing is set.
+#[test]
+fn set_under_readonly_exits_1_and_sets_nothing() {
+    let Some(r) = Rig::new("setro") else {
+        eprintln!("SKIP: no tmux");
+        return;
+    };
+    let (id, hand) = (r.agent(&[]), r.at("hand"));
+    let got = said(r.cmd(&["workdir", "--set", &hand, &id]).env("COCKPIT_READONLY", "1"));
+    assert_eq!(
+        (got, r.folder(&id)),
+        (
+            (Some(1), "cockpit-tui: workdir --set: COCKPIT_READONLY is set\n".to_string()),
+            "|".to_string()
+        )
+    );
 }
 
 #[test]

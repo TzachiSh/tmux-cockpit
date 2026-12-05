@@ -106,20 +106,22 @@ pub fn rows_json(ps: &[Pane]) -> String {
 }
 
 fn usage() -> i32 {
-    eprintln!("cockpit-tui: workdir [--source] needs one pane id like %3");
+    eprintln!("cockpit-tui: workdir needs one pane id like %3, after an optional --source, or --set and a folder");
     2
 }
 
 /// `cockpit-tui workdir [--source] %N` (#500): the board's `dir` for that pane, alone on
 /// one line, for scripts; with `--source`, `dir<TAB>source` (#1343). Exit 1 and nothing on
 /// stdout when the pane is not there, is not an agent's or its dir is not on disk; exit 2
-/// for a missing or malformed id.
+/// for a missing or malformed id. `workdir --set <dir> %N` makes `<dir>` the pane's folder set
+/// by hand ([`workdir_set`], #2118).
 pub fn workdir_main(args: &[String]) -> i32 {
     let ok = |p: &String| {
         p.strip_prefix('%')
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     };
     let (source, args) = match args {
+        [flag, dir, pane] if flag == "--set" && ok(pane) => return workdir_set(dir, pane),
         [flag, rest @ ..] if flag == "--source" => (true, rest),
         _ => (false, args),
     };
@@ -133,6 +135,27 @@ pub fn workdir_main(args: &[String]) -> i32 {
         None => return 1,
     }
     0
+}
+
+/// `workdir --set <dir> %N` (#2118): `<dir>` as the pane's @cockpit_dir, with its name published
+/// in the same tmux call ([`crate::data::set_workdir`]), so the tab, the border and the board name
+/// it at once. Nothing on stdout. Exit 2 and one line on stderr for a `<dir>` that is not an
+/// absolute path to a folder that is there, or holds a control character, by the rule the session
+/// hook takes its folder by ([`crate::data::workdir::settable`]), with nothing set; exit 1 and one
+/// line when the read failed or answered for another pane, or the write failed. Not a hook verb:
+/// the hook ABI stays.
+fn workdir_set(dir: &str, pane: &str) -> i32 {
+    if !crate::data::workdir::settable(dir) {
+        eprintln!("cockpit-tui: workdir --set: {dir:?} is not an absolute path to a folder, or holds a control character");
+        return 2;
+    }
+    match crate::data::set_workdir(pane, dir) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("cockpit-tui: workdir --set: {e}");
+            1
+        }
+    }
 }
 
 fn pane_usage() -> i32 {

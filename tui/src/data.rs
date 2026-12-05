@@ -908,12 +908,13 @@ pub(crate) fn folder_name(dir: &str, transcript: Option<&str>) -> String {
         active,
         ..Candidates::from_options(dir, dir)
     });
-    name_of(
-        std::path::Path::new(&w.dir)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or(w.dir.as_str()),
-    )
+    folder_of(&w.dir)
+}
+
+/// A work folder's name as @cockpit_folder holds it (#2116): the last part of `dir`, cleaned, or
+/// `dir` itself where it has none, as `/`. [`folder_name`] and [`set_workdir`] publish it so.
+fn folder_of(dir: &str) -> String {
+    name_of(std::path::Path::new(dir).file_name().and_then(|n| n.to_str()).unwrap_or(dir))
 }
 
 fn age(t: SystemTime) -> Option<u64> {
@@ -2044,6 +2045,42 @@ fn pane_dir(f: &[&str], roots: &[std::path::PathBuf]) -> Option<PaneDir> {
         dir,
         session: unsentinel(f[7]),
     })
+}
+
+/// #2118: `cockpit-tui workdir --set`'s write. `dir`, which the caller took by the writers'
+/// folder rule ([`workdir::settable`]), becomes `pane`'s @cockpit_dir, and in the same tmux
+/// call @cockpit_folder becomes the name ([`folder_of`]) of the folder the board then picks:
+/// [`pane_dir`]'s answer on the pane's FIELDS row, read once, with `dir` in place of
+/// @cockpit_dir (13). So a folder set by hand reaches the tab, the border and the board at once.
+/// `Err` says why nothing was set: tmux failed the read, answered with a row that is not the
+/// pane's own ([`pane_answer`], as [`one_row`] tests its read; a pane that is not there answers
+/// an empty one), gave no whole row, or refused the write ([`tmux_write_said`],
+/// `COCKPIT_READONLY` among its reasons).
+pub(crate) fn set_workdir(pane: &str, dir: &str) -> Result<(), String> {
+    let out = tmux_said(&["display-message", "-p", "-t", pane, FIELDS])?;
+    pane_answer(pane, &out).ok_or_else(|| format!("tmux has no pane {pane}"))?;
+    let mut f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
+    if let Some(d) = f.get_mut(13) {
+        *d = dir;
+    }
+    let w = pane_dir(&f, &transcript::roots(&accounts::listed())).ok_or_else(|| format!("tmux gave no whole row for {pane}"))?;
+    let (dir, name) = (crate::branch::semi_esc(dir.to_string()), crate::branch::semi_esc(folder_of(&w.dir)));
+    tmux_write_said(&[
+        "set-option",
+        "-p",
+        "-t",
+        pane,
+        "@cockpit_dir",
+        &dir,
+        ";",
+        "set-option",
+        "-p",
+        "-t",
+        pane,
+        "@cockpit_folder",
+        &name,
+    ])
+    .map(drop)
 }
 
 /// #519: the board's agent test for one pane (`row_pane`: @panestate, an agentish
