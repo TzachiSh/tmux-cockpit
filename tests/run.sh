@@ -2856,6 +2856,10 @@ lgr "$LGD/nohook/scripts" agent-context "$LGPAY"; lgrc=$?
 is "#2055: agent-context without lib/hook.sh says so, and prints no status line" \
     "0|$LGC/hook.sh, so $LGH|0" \
     "$lgrc|$(cat "$LGLOG")|$(lgb)"
+lgr "$LGD/nohook/scripts" agent-context "$LGPAY" --pass; lgrc=$?
+is "#2115: --pass without lib/hook.sh says so but not of the status line, and hands on its stdin" \
+    "0|$LGC/hook.sh, so ${LGH%, and the status line is empty}|$LGPAY" \
+    "$lgrc|$(cat "$LGLOG")|$(cat "$LGD/out")"
 lgr "$LGD/nohook.fmt/scripts" agent-context "$LGPAY"; lgrc=$?
 is "#2055: agent-context without lib/hook.sh and lib/fmt.sh says nothing and prints nothing" \
     "0||0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
@@ -2871,9 +2875,9 @@ else
     is "#2055: agent-context whose acct-note fails says only that, not that lib/tui.sh failed" \
         "0|1|0" "$lgrc|$(lgn 'cockpit-tui hook acct-note')|$(lgn 'could not load')"
 fi
-# #2091: agent-context asks the board's launch before it reads its payload, as the hooks do
-# (#1992). A board whose launch fails leaves the pane's options as they were, draws no status
-# line, and hook_run says so on the client.
+# #2091: agent-context asks the board's launch before it writes on the pane, as the hooks do
+# (#1992), after it reads its payload (#2115). A board whose launch fails leaves the pane's
+# options as they were, draws no status line, and hook_run says so on the client.
 "$TMUX_REAL" -L "$LG" set -p -t "$LGP" @panestate_ctx 7 \; set -p -t "$LGP" @cockpit_title kept
 : > "$LGD/launch1"
 lgr "$DIR/scripts" agent-context "$LGPAY"; lgrc=$?
@@ -12943,8 +12947,8 @@ is "and a lookalike outside cockpit's root is kept as the user's" '"/opt/x/scrip
 SLE="$SLX/.claude-5"
 mkdir -p "$SLE"
 printf '{}\n' > "$SLE/settings.json"
-is "--check: no statusLine warns, cockpit's is ok, the user's own and a lookalike skip" \
-   "warn ok skip skip" "$(slrow "$SLE") $(slrow "$SLN") $(slrow "$SLO") $(slrow "$SLF")"
+is "--check: no statusLine warns, cockpit's is ok, and the user's own and a lookalike warn" \
+   "warn ok warn warn" "$(slrow "$SLE") $(slrow "$SLN") $(slrow "$SLO") $(slrow "$SLF")"
 # A file jq cannot read is no "not set": --hooks would stop on it. A missing one has none.
 SLB="$SLX/.claude-7"
 mkdir -p "$SLB" "$SLX/.claude-8"
@@ -12962,9 +12966,187 @@ is "--hooks --remove takes cockpit's statusLine out and keeps the user's own and
 is "and the removal names the statusLine alone" "1" \
    "$(printf '%s\n' "$out" | grep -c "^removed   cockpit's statusLine from ")"
 rm -rf "$SLX"
-unset -f slx slseed slrow
+unset -f slseed slrow   # slx stays: the #2115 block below runs it too, and unsets it
 else
     skip_ "install.sh --hooks and the statusLine (jq not installed)"
+fi
+
+echo "== install.sh --wrap-statusline: the user's own statusLine runs after cockpit's (#2115) =="
+# A statusLine of the user's own kept cockpit's agent-context from running, so no title and no
+# usage reached cockpit (#1813). --wrap-statusline makes it cockpit's command with --pass, then
+# ' | {', a newline, the user's command byte for byte, a newline and '}'. agent-context --pass
+# copies its payload to stdout before any guard can end it, and the user's command reads it there
+# and gives the pipe its stdout and exit status. A removal gives the user's command back.
+if ! command -v jq >/dev/null 2>&1; then
+    skip_ "install.sh --wrap-statusline (jq not installed)"
+else
+WX=$(mktmpd)
+SLX=$WX                       # slx, the #1813 block's helper, runs install.sh under it
+WXCMD='"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-context'
+wxseed() {                    # <config dir> <statusLine as JSON>: it, then a model key
+    mkdir -p "$1" && jq -n --argjson s "$2" '{statusLine: $s, model: "opus"}' > "$1/settings.json"
+}
+wxrow() { slx "$1" --check | sed -n 's/^\[ *\([a-z]*\) *\] *statusline *\(.*\)/\1 \2/p'; }
+wxcmd() { jq -j .statusLine.command "$1/settings.json"; }
+# The user's own: quotes, a backslash, a $, a } and a here-doc, and a last line whose comment
+# would swallow a } put on it.
+cat > "$WX/orig" <<'WXEOF'
+cat > "$WXIN" # the payload, read whole; a "quoted" }, a \ and a $ here
+printf '%s|' "$(cat <<'IN'
+{ it's $HOME }
+IN
+)"
+exit 3 # a trailing comment }
+WXEOF
+jq -n --rawfile o "$WX/orig" '$o | rtrimstr("\n")' > "$WX/orig.json"
+printf '%s' "$(cat "$WX/orig")" > "$WX/orig.raw"
+WXW="$WX/.claude-w"
+wxseed "$WXW" "$(jq -c '{type: "command", command: ., padding: 2, refreshInterval: 5}' \
+    "$WX/orig.json")"
+out=$(slx "$WXW" --hooks)
+printf '%s --pass | {\n%s\n}' "$WXCMD" "$(cat "$WX/orig.raw")" > "$WX/want"
+is "--wrap-statusline needs its flag: plain --hooks keeps the user's own and names the flag" \
+   "1|0" "$(printf '%s\n' "$out" | grep -c 'install.sh --hooks --wrap-statusline runs it')|$(
+        wxcmd "$WXW" | cmp -s - "$WX/orig.raw"; echo $?)"
+out=$(slx "$WXW" --hooks --wrap-statusline)
+is "--wrap-statusline wraps the user's own: cockpit's --pass, then theirs byte for byte" \
+   "0|1" "$(wxcmd "$WXW" | cmp -s - "$WX/want"; echo $?)|$(printf '%s\n' "$out" |
+        grep -c '^merged    the wrap of your statusLine into ')"
+is "and keeps the statusLine's other keys and the file's key order" \
+   '["statusLine","model","hooks"]|["type","command","padding","refreshInterval"]|2|5' \
+   "$(jq -c 'keys_unsorted' "$WXW/settings.json")|$(jq -c '.statusLine | keys_unsorted' \
+        "$WXW/settings.json")|$(jq '.statusLine.padding' "$WXW/settings.json")|$(
+        jq '.statusLine.refreshInterval' "$WXW/settings.json")"
+cp "$WXW/settings.json" "$WX/wrapped.json"
+slx "$WXW" --hooks --wrap-statusline >/dev/null
+slx "$WXW" --hooks >/dev/null
+is "a second run, with the flag or without it, changes nothing" "0" \
+   "$(cmp -s "$WXW/settings.json" "$WX/wrapped.json"; echo $?)"
+WXT="$WX/.claude-t"
+wxseed "$WXT" '{"type":"command","command":"my-line"}'
+wxt=$(wxrow "$WXT")
+is "--check: a wrapped statusLine is ok, the user's own warns and names its file and the flag" \
+   "ok|warn|1|1" "$(wxrow "$WXW" | cut -d' ' -f1)|$(printf '%s' "$wxt" | cut -d' ' -f1)|$(
+        printf '%s' "$wxt" | grep -cF "$WXT/settings.json")|$(
+        printf '%s' "$wxt" | grep -cF 'install.sh --hooks --wrap-statusline')"
+out=$(slx "$WXW" --hooks --remove)
+is "--hooks --remove gives the user's own back, byte for byte, and keeps the other keys" \
+   '0|["type","command","padding","refreshInterval"]' \
+   "$(wxcmd "$WXW" | cmp -s - "$WX/orig.raw"; echo $?)|$(jq -c '.statusLine | keys_unsorted' \
+        "$WXW/settings.json")"
+wxs='^removed   cockpit hooks and the wrap of your statusLine from '
+is "and says it took the wrap off" "1" "$(printf '%s\n' "$out" | grep -c "$wxs")"
+slx "$WXW" --hooks --wrap-statusline >/dev/null
+slx "$WXW" --uninstall --hooks >/dev/null
+is "--uninstall --hooks gives it back too" "0" "$(wxcmd "$WXW" | cmp -s - "$WX/orig.raw"; echo $?)"
+# A lookalike outside cockpit's root is the user's own, as #1813's is: no removal unwraps it.
+WXF="$WX/.claude-f"
+wxseed "$WXF" "$(jq -n -c '{type: "command",
+    command: "/opt/x/scripts/agent-context --pass | {\nmy-line\n}"}')"
+wxcmd "$WXF" > "$WX/look"
+slx "$WXF" --hooks --remove >/dev/null
+is "--hooks --remove keeps a wrap's lookalike outside cockpit's root" "0" \
+   "$(wxcmd "$WXF" | cmp -s - "$WX/look"; echo $?)"
+# Refused, the file untouched: a } after a last backslash would join the command's last word,
+# and only a command a shell runs can be wrapped.
+wxno() {                      # <statusLine as JSON>: exit|file untouched|the refusal said once
+    local c="$WX/.claude-n" rc
+    rm -rf "$c"; wxseed "$c" "$1"; cp "$c/settings.json" "$WX/before"
+    slx "$c" --hooks --wrap-statusline > "$WX/no.out"; rc=$?
+    printf '%s|%s|%s' "$rc" "$(cmp -s "$c/settings.json" "$WX/before"; echo $?)" \
+        "$(grep -c "^cannot wrap the statusLine in $c/settings.json: it $2, and the file is" \
+            "$WX/no.out")"
+}
+is "--wrap-statusline refuses a command that ends in a backslash" "1|0|1" \
+   "$(wxno '{"type":"command","command":"my-line \\"}' 'has a command that ends in a backslash')"
+is "and a statusLine of another type" "1|0|1" \
+   "$(wxno '{"type":"static","command":"my-line"}' 'has a type other than command')"
+is "and one with no command" "1|0|1" "$(wxno '{"type":"command"}' 'has no command to run')"
+is "and one that is no JSON object" "1|0|1" "$(wxno '"my-line"' 'is no JSON object')"
+is "and one whose command is no string, which no merge reads" "1|0|0|1" \
+   "$(wxno '{"type":"command","command":7}' x)|$(grep -c '^merge failed; ' "$WX/no.out")"
+is "--wrap-statusline without --hooks, or with a removal, is refused" "2|2" \
+   "$(slx "$WXT" --wrap-statusline >/dev/null; echo $?)|$(
+        slx "$WXT" --hooks --remove --wrap-statusline >/dev/null; echo $?)"
+if need_tmux "a wrapped statusLine run"; then :; else
+# The wrap runs as Claude Code runs a statusLine command, with sh -c, and with bash -c too. A stub
+# board answers hook launch with 0, or with 1 once $WXD/launch1 exists. Each run reads its
+# payload from $WXD/pay, its stdout goes to $WXD/out, and the user's command saves its stdin.
+WXS="cockpit-wx-$$"; SOCKS="$SOCKS $WXS"
+WXD=$(mktmpd)
+"$TMUX_REAL" -L "$WXS" -f /dev/null new-session -d -s t -c "$WXD" -x 80 -y 24 \
+    'exec -a claude sleep 300' >/dev/null 2>&1
+WXP=$("$TMUX_REAL" -L "$WXS" list-panes -t t -F '#{pane_id}')
+cat > "$WXD/board" <<WXBEOF
+#!/bin/sh
+case "\$*" in
+    *" launch") [ ! -e $(tq "$WXD/launch1") ] || exit 1; exit 0 ;;
+esac
+exit 2
+WXBEOF
+chmod +x "$WXD/board"
+mkdir "$WXD/nohook"; cp -R "$DIR/scripts" "$WXD/nohook/"; rm "$WXD/nohook/scripts/lib/hook.sh"
+wxr() {                       # <shell> <cockpit dir> [VAR=value...]: one run, its exit status
+    local s=$1 c=$2
+    shift 2
+    rm -f "$WXD/in"
+    env TMUX="$SOCKDIR/$WXS,0,0" TMUX_PANE="$WXP" COCKPIT_TUI_BIN="$WXD/board" \
+        XDG_STATE_HOME="$WXD/state" TMUX_COCKPIT_DIR="$c" WXIN="$WXD/in" "$@" \
+        "$s" -c "$(wxcmd "$WXR")" < "$WXD/pay" > "$WXD/out" 2> "$WXD/err"
+}
+wxpane() { "$TMUX_REAL" -L "$WXS" show -pqv -t "$WXP" "$1"; }
+wxgot() {                     # <exit>: exit|stdin as sent|stdout
+    printf '%s|%s|%s' "$1" "$(cmp -s "$WXD/in" "$WXD/pay"; echo $?)" "$(cat "$WXD/out")"
+}
+WXR="$WX/.claude-r"
+mkdir -p "$WXR"; cp "$WX/wrapped.json" "$WXR/settings.json"
+printf '%s' '{"session_name":"wx-sh","context_window":{"used_percentage":42},"x":"a b"}' \
+    > "$WXD/pay"
+wxr sh "$DIR"; rc=$?
+is "a wrapped statusLine under sh -c: the user's own reads the payload, prints and exits" \
+   "3|0|{ it's \$HOME }||wx-sh|42" \
+   "$(wxgot "$rc")|$(wxpane @cockpit_title)|$(wxpane @panestate_ctx)"
+printf '%s' '{"session_name":"wx-bash","context_window":{"used_percentage":43}}' > "$WXD/pay"
+wxr bash "$DIR"; rc=$?
+is "and under bash -c" "3|0|{ it's \$HOME }||wx-bash|43" \
+   "$(wxgot "$rc")|$(wxpane @cockpit_title)|$(wxpane @panestate_ctx)"
+# Every way agent-context ends early still hands the user's own its payload.
+printf '%s' '{"session_name":"wx-guard","context_window":{"used_percentage":44}}' > "$WXD/pay"
+wxr sh "$WXD/nohook"; rc=$?
+is "--pass without lib/hook.sh still hands the user's own its payload" \
+   "3|0|{ it's \$HOME }||wx-bash" "$(wxgot "$rc")|$(wxpane @cockpit_title)"
+wxr sh "$DIR" TMUX_PANE=; rc=$?
+is "and so does one with no pane" "3|0|{ it's \$HOME }||wx-bash" \
+   "$(wxgot "$rc")|$(wxpane @cockpit_title)"
+: > "$WXD/launch1"
+wxr sh "$DIR"; rc=$?
+is "and one whose board fails hook launch, which writes nothing on the pane" \
+   "3|0|{ it's \$HOME }||wx-bash" "$(wxgot "$rc")|$(wxpane @cockpit_title)"
+rm "$WXD/launch1"
+wxr sh "$DIR" COCKPIT_TUI_BIN="$WXD/none"; rc=$?
+is "and one with no board" "3|0|{ it's \$HOME }||wx-bash" "$(wxgot "$rc")|$(wxpane @cockpit_title)"
+# A user's own that never reads its stdin ends first, and the payload comes a second later, so
+# agent-context's copy meets a pipe with no reader. Its SIGPIPE, at the default a run under
+# Claude Code may have, must not end it before it writes the title.
+if ! sig_dfl PIPE; then
+    skip_ "a wrapped statusLine whose own never reads its stdin (env cannot reset SIGPIPE)"
+else
+    wxseed "$WXR" "$(jq -n -c --arg h "$WXCMD" '{type: "command",
+        command: ($h + " --pass | {\nprintf mine\n}")}')"
+    mkfifo "$WXD/late"
+    { sleep 1; printf '%s' '{"session_name":"wx-late"}'; } > "$WXD/late" &
+    wxbg=$!
+    env --default-signal=PIPE TMUX="$SOCKDIR/$WXS,0,0" TMUX_PANE="$WXP" \
+        COCKPIT_TUI_BIN="$WXD/board" XDG_STATE_HOME="$WXD/state" TMUX_COCKPIT_DIR="$DIR" \
+        sh -c "$(wxcmd "$WXR")" < "$WXD/late" > "$WXD/out" 2> "$WXD/err"; rc=$?
+    wait "$wxbg"
+    is "a user's own that never reads its stdin: its output, and the title is still written" \
+       "0|mine|wx-late" "$rc|$(cat "$WXD/out")|$(wxpane @cockpit_title)"
+fi
+"$TMUX_REAL" -L "$WXS" kill-server >/dev/null 2>&1
+unset -f wxr wxpane wxgot; unset WXS WXD WXP WXR wxbg
+fi
+unset -f slx wxseed wxrow wxcmd wxno; unset SLX WX WXCMD WXW WXT WXF wxt wxs
 fi
 
 echo "== install.sh --hooks installs the cockpit-events mod from this checkout's marketplace (#1420) =="
@@ -33950,7 +34132,7 @@ is "--hooks: a jq compile error is named, and the settings.json is not called ba
 # With no settings.json, --hooks makes the file once, at its final rename: a run that stops
 # before that leaves none, so its "untouched" is true (#2104). Stubs come first on PATH. jq hands
 # each call to the real one, except that merge fails the merge's call, sl fails the sl_state read
-# after it, and create writes a settings.json during the merge, as another writer would. mktemp
+# before it, and create writes a settings.json during the merge, as another writer would. mktemp
 # answers NF_ANSWER for a file when that is set, mv fails for settings.json under mv, and claude
 # takes every call, as hk_claude's does.
 NF="$J3/nf"; mkdir -p "$NF/bin"; nf_set="$NF/h/.claude/settings.json"
@@ -33999,7 +34181,7 @@ nf_run() {                    # <what the stubs do> [mktemp's answer], under uma
 nf_said() { grep -cxF -- "$1" "$NF/out"; }
 is "--hooks, no settings.json: a merge that fails makes none, as its line says (#2104)" \
    "1|none|none|0|1" "$(nf_run merge)|$(nf_said "merge failed; $nf_set untouched")"
-is "and so does a failed read of the statusLine after it" \
+is "and so does a failed read of the statusLine before it" \
    "1|none|none|0|1" "$(nf_run sl)|$(nf_said "merge failed; $nf_set untouched")"
 nf_w="$nf_set changed since this run started (a concurrent writer raced the merge); nothing"
 nf_w="$nf_w written -- re-run --hooks to merge the current content"

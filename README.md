@@ -101,7 +101,8 @@ missing or misconfigured and writes nothing. More detail, including
    ```
 
    The merge adds cockpit's hooks, and its `statusLine` where there is none;
-   your own are left alone. Re-run it
+   your own are left alone. `--wrap-statusline` runs a `statusLine` of your
+   own after cockpit's, which then still reads the title and usage. Re-run it
    after every plugin update. It also installs the Claude mod, which reports
    a turn ended by Esc ([docs/mod.md](docs/mod.md)). Until the hooks are
    merged, a load of the plugin says which are missing, when no other load

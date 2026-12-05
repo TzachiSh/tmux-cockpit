@@ -3021,7 +3021,8 @@ note.
   nothing. `scripts/review-gate` runs it at its top. On 4 its Stop runs nothing. On a fault the
   concession and the `/goal` rewake cap still run, and the drain, the ◆ and the session id wait
   for a Stop whose launch answers. `scripts/agent-context`, the status line, runs it before it
-  reads its payload (#2091), and on 4 or a fault writes nothing on the pane and prints nothing.
+  writes on the pane (#2091), after it reads its payload (#2115), and on 4 or a fault writes
+  nothing on the pane and prints nothing.
 - `hook_run` returns 0 when the binary exits 0, 4 when it exits 4, shown nowhere, and 1 on any
   other exit, shown once. Each caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
