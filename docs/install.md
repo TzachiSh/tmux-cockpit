@@ -207,6 +207,7 @@ else `~/.claude`; the skill links and `install.sh --check` use the same dir.
 ```sh
 ~/.tmux/plugins/tmux-cockpit/install.sh --hooks             # merge them in
 ~/.tmux/plugins/tmux-cockpit/install.sh --hooks --dry-run   # preview the diff first
+~/.tmux/plugins/tmux-cockpit/install.sh --hooks --wrap-statusline   # and wrap your own statusLine
 ```
 
 It merges additively — your own hooks are never touched, cockpit's are appended
@@ -216,7 +217,17 @@ its own file, is still recognized and never re-appended). Re-run
 `install.sh --hooks` after every plugin update: it also removes hooks a newer
 version no longer ships. It also sets cockpit's `statusLine`, which writes the
 context fill, the usage reading and the session's title, in a `settings.json`
-that has none. One that is there stays, and the run says so (#1813). A `settings.json.bak`
+that has none. One that is there stays, and the run says so (#1813). Then no title or usage
+reaches cockpit, and `install.sh --check` warns on it, with the fix:
+`install.sh --hooks --wrap-statusline` wraps your own instead (#2115). Its command becomes
+`"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-context --pass | {`, a
+line break, your command byte for byte, a line break and `}`. `agent-context --pass` reads the
+payload, hands it on to your command's stdin, and writes the title and usage on the pane. Your
+command's output and exit status are the status line's, and the other keys of your `statusLine`,
+such as `padding`, stay. A `statusLine` that is no object, has no command, has a `type` other
+than `command`, or whose command ends in a backslash is refused, and the file stays as it was.
+`--check` reads the one config folder's `settings.json`: a `statusLine` set in a project's
+settings is not read. A `settings.json.bak`
 is written before the first change (an existing `.bak` is never overwritten). Where
 there was no `settings.json`, the run makes it once the merge has succeeded, with no backup
 (#2104).
@@ -254,8 +265,9 @@ is one of this plugin's scripts (`agent-state`, `review-gate`, `worktree-create`
 `worktree-remove`, or the unslop `SKILL.md` injection) at the shipped
 `${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}` path or this checkout's
 path, matched whole, and a `statusLine` whose command is `scripts/agent-context`
-there. A matcher group left empty and an event left empty are
-dropped; other hooks, other keys and key order stay. It writes a temp file in
+there. A wrapped `statusLine` gets your own command back, byte for byte. A matcher
+group left empty and an event left empty are dropped; other hooks, other keys and key order
+stay. It writes a temp file in
 the same directory and renames it over `settings.json`, after a
 `settings.json.bak-<date>` backup. A missing file, or one with no cockpit
 hooks or statusLine, is a no-op that says so. A file that is not valid JSON, or that does not

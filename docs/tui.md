@@ -318,7 +318,7 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 | `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode`. Unset or empty is `auto`. Any other value: the panel exits 2 before it draws. The board's popup passes it too, so a panel opened from the board gets the same mode |
 | `COCKPIT_PANEL_EFFORT` | the `--effort` of every panel call, from `@cockpit_panel_effort`, and a local Explain's profile and caps (#1666): none at `low`, 0.15 USD and 90 s at `medium`, 0.50 USD and 300 s at `high` and up. `request::Effort::from_env` is its one reader. One of `low`, `medium`, `high`, `xhigh`, `max`; unset, empty or any other value is `medium`, so the text itself never reaches claude's argv. The call goes without `CLAUDE_CODE_EFFORT_LEVEL`, which claude ranks over `--effort` |
 | `COCKPIT_PANEL_NOTE` | set by `scripts/cockpit-board` for `scripts/cockpit-panel`: the file the panel wrapper writes its last line to instead of a `display-message`, a failure starting with `✕`. Unset (`prefix f`), the message goes to the status line as before |
-| `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the pane ids, space-separated, whose hidden panels it just dropped because the pane is gone. The binary counts them in an info note, since a gone pane has no label (#1407); anything but `%N` words is ignored |
+| `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the pane ids, space-separated, whose hidden panels it just dropped because the pane is gone. The binary counts them in an info note, since a gone pane has no label (#1407); anything but `%N` words is ignored. A pane whose `label` gives no answer within its bound keeps its hide, and the wrapper writes that to its log (#2136) |
 | `COCKPIT_PANEL_KEY` | set by `scripts/cockpit-panel` for the binary: the prefix key bound with the note `cockpit: panel`, read as the hidden-panel message reads it (#1121). The `?` list's `^Z` row names it: `hide; prefix <key> on this pane brings it back`. Unset, or a value that is not 1 to 16 bytes of printable ASCII without a space, gives `hide; the panel key on this pane brings it back`. The wrapper drops one from its own environment |
 | `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
 
@@ -2860,12 +2860,16 @@ note.
   stdout and reads its stderr. It returns 0 when the binary exits 0, 4 when it exits 4, a nested
   claude's hook, and 1 on any other exit, and its callers exit 0 (#1992). Any exit but 0 or 4 is
   shown once on the hook's client.
-  From a binary that meets `TUI_MIN`, exit 1 is the verb's own failure, shown with the first
-  line of its stderr (#1986), and exit 3 gets `TUI_ABI_MSG`. The rest get `stale_fix`'s line,
-  exit 1 or 3 from a binary `tui_check` refuses included (#1949, #2099): `TUI_BUILD_MSG` from one
-  that meets `TUI_MIN`, and `tui_refusal`'s line otherwise, `cockpit-tui is older than the plugin`
-  below `TUI_MIN`, since tui-fetch replaces that binary, and `no cockpit-tui runs at <path>` for
-  one that is missing or will not run.
+  From a binary that meets `TUI_MIN`, exit 3 gets `TUI_ABI_MSG`. An exit above 128 that
+  `kill -l` names is a death by that signal, shown with the signal's number and name and the
+  first line of stderr when there is one, as `exited 134, signal 6 (SIGABRT): <line>` (#2120).
+  An exit 2 that `tui_stale` reads as an older board's gets `TUI_BUILD_MSG`, `make tui`
+  (#1987). Every other exit, exit 1 the verb's own failure among them, is shown with that line
+  and no advice, as `exited 101: <line>`, or as `exited 2` when there is no stderr (#1986,
+  #2124). That line has its control characters made spaces. Every exit from a binary
+  `tui_check` refuses gets `tui_refusal`'s line (#1949, #2099): `cockpit-tui is older than the
+  plugin` below `TUI_MIN`, since tui-fetch replaces that binary, and
+  `no cockpit-tui runs at <path>` for one that is missing or will not run.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for `accounts dirs` (#2062)
@@ -3018,7 +3022,8 @@ note.
   nothing. `scripts/review-gate` runs it at its top. On 4 its Stop runs nothing. On a fault the
   concession and the `/goal` rewake cap still run, and the drain, the ◆ and the session id wait
   for a Stop whose launch answers. `scripts/agent-context`, the status line, runs it before it
-  reads its payload (#2091), and on 4 or a fault writes nothing on the pane and prints nothing.
+  writes on the pane (#2091), after it reads its payload (#2115), and on 4 or a fault writes
+  nothing on the pane and prints nothing.
 - `hook_run` returns 0 when the binary exits 0, 4 when it exits 4, shown nowhere, and 1 on any
   other exit, shown once. Each caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
@@ -3821,9 +3826,16 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
   `info`, `workdir`, `sessions`, `panel`, `view`, `basket`), the `git-flags`
   and `diffstat` helpers and the `--rows`, `--json`, `--version` and `-h`
   flags; each screen parses its own few arguments by hand.
-- **`ratatui::init()` paired with `panic = "abort"`**, never a Drop-based
-  terminal guard with abort: no unwinding means Drop never runs. `init()`'s
-  panic hook runs before the abort and restores the terminal.
+- **`panic = "unwind"` with one abort hook**, never a Drop-based terminal
+  guard: `panics::install()`, main's first call, ends the process by SIGABRT
+  on every panic, on any thread, once the cleanups given to it have run.
+  `backend::init()`, `pick::open_screen()` and `Push::start()` give theirs
+  through `panics::on_panic()`, and the newest runs first, so the terminal is
+  restored before the board's channel cleanup. None sets a hook of its own:
+  between a `take_hook` and a `set_hook` std's default hook is in, and a panic
+  on another thread there would end that thread alone (#2125). No unwind
+  reaches a Drop. The release profile unwinds so that the hook dispatcher
+  #2119 brings can catch a plugin's panic.
 - **Emit truecolor unconditionally** from `@thm_*`. Measured on 3.7c: tmux
   downgrades per attached client, to nearest-256 without RGB and to 16 on a
   16-colour client, and the inner `TERM` has no effect. There is no 16-colour
@@ -3930,6 +3942,7 @@ workspace, no crate split.
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
+| `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux

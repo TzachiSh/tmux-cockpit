@@ -161,6 +161,7 @@ dependencies = [
  "libc",
  "pulldown-cmark",
  "ratatui",
+ "serde",
  "serde_json",
  "test-env",
  "unicode-segmentation",

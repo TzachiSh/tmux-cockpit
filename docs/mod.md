@@ -502,7 +502,9 @@ plugin CLI, at user scope:
 3. `claude plugin install cockpit-events@tmux-cockpit --scope user`.
 
 A `tmux-cockpit` marketplace that is another folder or a repository is not
-this checkout's: `install.sh` names it and installs nothing. To move the mod
+this checkout's: `install.sh` names it and installs nothing. One whose source
+names no kind may be this checkout or not: `install.sh` prints a FAILED line, runs no
+other `claude` call and exits 1, here and in the two removals below (#2134). To move the mod
 to this checkout, run `install.sh --uninstall --hooks` from the other one, or
 `claude plugin marketplace remove tmux-cockpit`, first. With no `claude` on
 PATH, `install.sh` says so and skips the mod. A failed call prints a FAILED
@@ -527,7 +529,17 @@ plugin CLI wrote to the `settings.json` in Claude Code's config dir
 checkout's folder and `cockpit-events@tmux-cockpit` is enabled. It warns, with
 the fix, when the mod is not installed (`install.sh --hooks`), is disabled
 (`claude plugin enable cockpit-events@tmux-cockpit`), or comes from another
-marketplace, which it names. Until the cockpit hooks are merged it skips, and
+marketplace, which it names. It fails, and names the key, when one of the values
+it reads has a type other than the one Claude Code's
+[settings reference](https://code.claude.com/docs/en/settings-reference) gives:
+`extraKnownMarketplaces`, one of its entries or an entry's `source` that is no object,
+`enabledPlugins` that is no object, or a value for the mod there that is no boolean. A
+null is such a value. A key that is absent is not, but for an entry's `source` and
+the kind that source names, a string, which each entry has to hold (#2134). Of
+a file with a value its schema rejects, Claude Code's
+[settings page](https://code.claude.com/docs/en/settings) says the settings did not
+load (#2034). A read that fails any other way is a fail row as well. Until the
+cockpit hooks are merged it skips, and
 the hooks row says what to run. A `tmux-cockpit` marketplace known only to
 `plugins/known_marketplaces.json` in that dir, and not to settings.json, reads as
 not installed, and `install.sh --hooks` does not change that.

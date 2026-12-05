@@ -40,6 +40,8 @@ pulldown-cmark = { version = "=0.13.4", default-features = false }
 # default map is a BTreeMap, which would emit them alphabetically. raw_value: the hook
 # writes a description as the payload has it, escapes and all (#1621).
 serde_json = { version = "1.0.151", features = ["preserve_order", "raw_value"] }
+# derive types the payload each hook sub verb reads, from the member walk (#2119): hook/event.rs.
+serde = { version = "1.0.229", features = ["derive"] }
 
 # The lock, its token and the only environment writers a test may call (#1132).
 [dev-dependencies]
@@ -61,9 +63,11 @@ lto = true
 strip = true
 codegen-units = 1
 opt-level = "s"
-# Paired with ratatui::init(), whose panic hook restores the terminal before the
-# abort. Never pair abort with a Drop-based terminal guard: Drop never runs.
-panic = "abort"
+# Unwind, so that the hook dispatcher #2119 brings can catch a plugin's panic. Every panic
+# outside that catch still ends the process by SIGABRT: main's first call, panics::install, sets a
+# hook that runs the cleanups the screens give it, the terminal restore among them, then aborts.
+# No unwind reaches a Drop, so a Drop-based terminal guard has no place here.
+panic = "unwind"
 
 # What cargo-dist builds with. `inherits` alone, deliberately: `dist init` also
 # writes `lto = "thin"`, which would quietly ship every release binary at thin

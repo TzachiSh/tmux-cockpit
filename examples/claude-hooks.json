@@ -37,7 +37,9 @@
     "in @cockpit_title, the title the board, the status line and the border show (#2091).",
     "Claude Code runs one",
     "statusLine, so install.sh --hooks sets this one only in a settings.json that has",
-    "none, and keeps one that is there (#1813).",
+    "none, and keeps one that is there (#1813). install.sh --hooks --wrap-statusline",
+    "wraps one of your own instead: agent-context --pass runs first and hands the",
+    "payload on to your command's stdin (#2115).",
     "",
     "Requires jq. Silently prints '<model> · ctx NN%' and does nothing to the",
     "pane on any input it cannot parse -- see scripts/agent-context."

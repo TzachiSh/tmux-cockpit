@@ -7,6 +7,8 @@
 #                                     settings.json ($CLAUDE_CONFIG_DIR, else ~/.claude),
 #                                     set its statusLine where it has none, and install
 #                                     the cockpit-events mod (docs/mod.md)
+#   ./install.sh --hooks --wrap-statusline [--dry-run]  the same, and a statusLine of the user's own
+#                                     runs after cockpit's agent-context, on its stdout (#2115)
 #   ./install.sh --uninstall --hooks [--dry-run]  also remove exactly what --hooks added
 #   ./install.sh --hooks --remove [--dry-run]     remove only what --hooks added, keep the links
 set -uo pipefail
@@ -27,9 +29,10 @@ fi
 COMMANDS=(tm tmux-branch tmux-open-path)
 
 USAGE='usage: install.sh [--check] [--uninstall] [--hooks [--dry-run]]
+       install.sh --hooks --wrap-statusline [--dry-run]  also wrap your own statusLine
        install.sh --uninstall --hooks [--dry-run]   also drop cockpit'"'"'s hooks, statusLine and mod
        install.sh --hooks --remove [--dry-run]      drop only what --hooks added, keep the links'
-uninstall=0; hooks=0; dry=0; check=0; remove=0; links=1
+uninstall=0; hooks=0; dry=0; check=0; remove=0; wrap=0; links=1
 for a in "$@"; do case "$a" in
     "") ;;
     -h|--help) printf '%s\n' "$USAGE"; exit 0 ;;
@@ -37,14 +40,20 @@ for a in "$@"; do case "$a" in
     --remove)    remove=1 ;;
     --check)     check=1 ;;
     --hooks)     hooks=1 ;;
+    --wrap-statusline) wrap=1 ;;
     --dry-run)   dry=1 ;;
     *) printf 'unknown option: %s\n\n%s\n' "$a" "$USAGE" >&2; exit 2 ;;
 esac; done
 # Flag combinations that would silently ignore one half are refused.
-[ "$check" -eq 1 ] && [ $((uninstall + hooks + dry)) -gt 0 ] && {
+[ "$check" -eq 1 ] && [ $((uninstall + hooks + dry + wrap)) -gt 0 ] && {
     printf -- '--check runs alone\n\n%s\n' "$USAGE" >&2; exit 2; }
 [ "$remove" -eq 1 ] && [ "$hooks" -eq 0 ] && { printf -- '--remove needs --hooks\n' >&2; exit 2; }
 [ "$remove" -eq 1 ] && [ "$uninstall" -eq 1 ] && { printf -- '--remove removes only what --hooks added; --uninstall --hooks removes the links too, use one\n' >&2; exit 2; }
+[ "$wrap" -eq 1 ] && [ "$hooks" -eq 0 ] && {
+    printf -- '--wrap-statusline needs --hooks\n' >&2; exit 2; }
+[ "$wrap" -eq 1 ] && [ $((remove + uninstall)) -gt 0 ] && {
+    printf -- '--wrap-statusline goes with a merge, and a removal takes the wrap off\n' >&2
+    exit 2; }
 # --hooks --remove: the hook removal below, with the links left alone.
 [ "$remove" -eq 1 ] && { uninstall=1; links=0; }
 [ "$dry" -eq 1 ] && [ "$hooks" -eq 0 ] && { printf -- '--dry-run needs --hooks\n' >&2; exit 2; }
@@ -104,17 +113,23 @@ mod_names() {
 }
 # A jq def over a list of marketplaces in the shape `claude plugin marketplace list --json`
 # prints: the one named $n is none, ours (a directory at $d, this checkout), or its source and
-# where it is.
-mod_where_jq='def mod_where($n; $d): [.[] | select(.name == $n)]
+# where it is. A marketplace's kind is a string, no_kind's rule: one whose source names none is
+# no marketplace called null, and mod_where ends with exit 7 on it (#2134).
+mod_where_jq='def no_kind: (.source | type) != "string";
+def mod_where($n; $d): [.[] | select(.name == $n)]
     | if length == 0 then "none"
+      elif (.[0] | no_kind) then ("" | halt_error(7))
       elif .[0].source == "directory" and .[0].path == $d then "ours"
       else "\(.[0].source) \(.[0].path // .[0].repo // .[0].url // "")" end;'
 
 # The line a merge or a removal prints names what it changed (#1813).
-changed() {                   # <hooks changed: 0|1> <statusLine changed: 0|1>
+# A statusLine changed w is the wrap of the user's own, put on or taken off (#2115).
+changed() {                   # <hooks changed: 0|1> <statusLine changed: 0|1|w>
     case $1$2 in
         11) printf 'cockpit hooks and statusLine' ;;
         01) printf "cockpit's statusLine" ;;
+        1w) printf 'cockpit hooks and the wrap of your statusLine' ;;
+        0w) printf 'the wrap of your statusLine' ;;
         *) printf 'cockpit hooks' ;;
     esac
 }
@@ -338,14 +353,17 @@ set*\ @catppuccin_window_current_text\ *)
         esac
         # Cockpit's statusLine writes the usage reading an account is closed by (#1603) and the
         # session's title (#2091). --hooks sets it only where there is none, so the user's own is
-        # kept, and is no fault (#1813).
+        # kept (#1813). Then no title or usage reaches cockpit, a warn whose fix is the wrap, which
+        # runs the user's own after agent-context, and a wrapped one is ok (#2115).
         # A missing file has none. One that jq cannot read says so: --hooks would stop on it.
         slst=$(ch_jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' one_value | sl_state')
         case $?:$slst in
             3:*) row fail statusline "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
             6:*) row fail statusline "$ch_set $one" 'keep one JSON object in it' ;;
             0:ours) row ok statusline "cockpit's agent-context" ;;
-            0:theirs) row skip statusline "your own, not cockpit's agent-context" 'kept by install.sh --hooks' ;;
+            0:wrapped) row ok statusline "your own, run after cockpit's agent-context" ;;
+            0:theirs) row warn statusline "your own in $ch_set: no title or usage reaches cockpit" \
+                          'install.sh --hooks --wrap-statusline' ;;
             0:none) row warn statusline 'not set' 'install.sh --hooks' ;;
             *) row fail statusline "cannot read $ch_set" "jq . $ch_set says why" ;;
         esac
@@ -356,21 +374,42 @@ set*\ @catppuccin_window_current_text\ *)
         elif [ "${ch_n:-0}" = 0 ]; then row skip mod 'no cockpit hooks yet'
         elif ! mod_names; then row fail mod "cannot read $mf" 'restore the checkout from git'
         else
-            # <where>:<enabled>, the marketplaces put in the shape claude's list prints.
+            # <where>:<enabled>, the marketplaces put in the shape claude's list prints. The types
+            # come first: what the row reads is as Claude Code's settings reference gives it
+            # (docs/mod.md), marketplaces that are objects with a source object that names its
+            # kind (#2134), and plugins whose value for the mod is a boolean. Of these keys only
+            # an entry's source and its kind are required:
+            # any other that is absent is no fault, while one that is there and null is a wrong
+            # type like any other. On a fault the filter prints the first such key and ends with
+            # exit 7. Here 7 means that alone: jq's own exits stop at 5, and 6 is one_value's,
+            # which this filter does not call. A read that fails any other way is a failed read,
+            # not a mod that is not there (#2034).
             mst=$(jq -r --arg n "$mk" --arg d "$DIR" --arg p "$pl@$mk" "$mod_where_jq"'
-                    ([(.extraKnownMarketplaces | objects) // {} | to_entries[]
-                      | {name: .key} + ((.value.source | objects) // {})] | mod_where($n; $d))
-                    + ":" + ((.enabledPlugins | objects) // {} | .[$p] | tostring)' \
+                    def wrong: (select(has("extraKnownMarketplaces")) | .extraKnownMarketplaces
+                        | if type != "object" then "extraKnownMarketplaces"
+                          else to_entries[] | "extraKnownMarketplaces.\(.key)" as $k | .value
+                            | if type != "object" then $k
+                              elif (.source | type) != "object" then "\($k).source"
+                              elif (.source | no_kind) then "\($k).source.source"
+                              else empty end end),
+                      (select(has("enabledPlugins")) | .enabledPlugins
+                        | if type != "object" then "enabledPlugins"
+                          else select(has($p) and (.[$p] | type) != "boolean")
+                            | "enabledPlugins.\($p)" end);
+                    (first(wrong) | ., ("" | halt_error(7))),
+                    ([.extraKnownMarketplaces // {} | to_entries[]
+                      | .value.source + {name: .key}] | mod_where($n; $d))
+                    + ":" + (.enabledPlugins // {} | .[$p] | tostring)' \
                   "$ch_set" 2>/dev/null); mrc=$?
-            # A read that fails here reads as nothing there, and a marketplace entry that is no
-            # object fails it on valid JSON (#2034).
             case $mrc:$mst in
                 3:*) row fail mod "$jqv rejected the filter" 'report it: tmux-cockpit issue' ;;
+                7:*) row fail mod "$ch_set: $mst has the wrong type" 'fix or remove it' ;;
                 0:ours:true) row ok mod "$pl from this checkout" ;;
                 0:ours:false) row warn mod "$pl disabled" "claude plugin enable $pl@$mk" ;;
-                0:ours:*|0:none:*|[!0]*) row warn mod "$pl not installed" 'install.sh --hooks' ;;
-                *) mfix="not this checkout; claude plugin marketplace remove $mk,"
-                   row warn mod "$mk is ${mst%:*}" "$mfix then install.sh --hooks" ;;
+                0:ours:null|0:none:*) row warn mod "$pl not installed" 'install.sh --hooks' ;;
+                0:*) mfix="not this checkout; claude plugin marketplace remove $mk,"
+                     row warn mod "$mk is ${mst%:*}" "$mfix then install.sh --hooks" ;;
+                *) row fail mod "cannot read $ch_set" "jq . $ch_set says why" ;;
             esac
         fi
     fi
@@ -646,9 +685,16 @@ mod_step() {                  # install | remove
     mod_call plugin marketplace list --json || return
     # none, ours, or the other marketplace's source and where it is
     at=$(printf '%s' "$mod_out" |
-            jq -er --arg n "$mk" --arg d "$DIR" "$mod_where_jq"' mod_where($n; $d)' 2>/dev/null) ||
-        { printf 'FAILED   claude plugin marketplace list --json printed no list\n' >&2
-          rc=1; return; }
+            jq -er --arg n "$mk" --arg d "$DIR" "$mod_where_jq"' mod_where($n; $d)' 2>/dev/null)
+    case $? in
+        0) ;;
+        # mod_where's exit for a marketplace of no kind: this may be the checkout or not.
+        7) printf 'FAILED   claude %s gives the %s marketplace no source kind\n' \
+               'plugin marketplace list --json' "$mk" >&2
+           rc=1; return ;;
+        *) printf 'FAILED   claude plugin marketplace list --json printed no list\n' >&2
+           rc=1; return ;;
+    esac
     case $1:$at in
         install:none) mod_call plugin marketplace add "$DIR" --scope user || return ;;
         install:ours) ;;
@@ -690,7 +736,8 @@ if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
     settings_one "$settings"
     # A hook is cockpit's when ours_jq's mine says so (lib/claudedir.sh): its command is one of
     # this plugin's scripts at the path the shipped examples use (or this checkout's), anchored at
-    # both ends. So is the statusLine, which goes too (#1813).
+    # both ends. So is the statusLine, which goes too (#1813), and a wrapped one gives back the
+    # user's own command (#2115).
     stripped=$(printf '%s' "$orig" | jq --arg dir "$DIR" --arg pre "$pre" "$ours_jq"'
         if (.hooks | type) == "object" then
             .hooks |= (with_entries(
@@ -702,13 +749,16 @@ if [ "$hooks" -eq 1 ] && [ "$uninstall" -eq 1 ]; then
                   else . end)
                 | select(((.value | type) != "array") or ((.value | length) > 0) or (($orig_hooks[.key] // []) | length) == 0)))
         else . end
-        | if sl_state == "ours" then del(.statusLine) else . end' --argjson orig_hooks "$(printf '%s' "$orig" | jq -c '.hooks // {} | if type == "object" then . else {} end')") \
+        | if sl_state == "ours" then del(.statusLine)
+          elif sl_state == "wrapped" then .statusLine.command |= wrap_inner else . end' --argjson orig_hooks "$(printf '%s' "$orig" | jq -c '.hooks // {} | if type == "object" then . else {} end')") \
         || { printf 'removal failed; %s untouched\n' "$settings" >&2; exit 1; }
     hkc=1
     [ "$(printf '%s' "$stripped" | jq -S -c '.hooks // {}')" = "$(printf '%s' "$orig" | jq -S -c '.hooks // {}')" ] &&
         hkc=0
     slc=1
     [ "$(printf '%s' "$stripped" | jq -c '.statusLine?')" = "$(printf '%s' "$orig" | jq -c '.statusLine?')" ] && slc=0
+    # A statusLine that changed and is still there was unwrapped.
+    [ "$slc" = 0 ] || [ "$(printf '%s' "$stripped" | jq -c '.statusLine?')" = null ] || slc=w
     what=$(changed "$hkc" "$slc")
     if [ "$(printf '%s' "$stripped" | jq -S -c .)" = "$(printf '%s' "$orig" | jq -S -c .)" ]; then
         printf 'hooks     no cockpit hooks or statusLine in %s, nothing to remove\n' "$settings"
@@ -776,6 +826,24 @@ if [ "$hooks" -eq 1 ]; then
     # and a SessionStart `agent-state off`.
     # review-gate stays the last shipped Stop entry: --hooks strips and re-appends it, so a new Stop hook goes before it.
     # The example's statusLine goes in only where there is none: Claude Code runs one (#1813).
+    # Under --wrap-statusline the user's own is wrapped instead: agent-context --pass first, and
+    # the user's command, byte for byte, on its stdout (#2115). It is refused, the file untouched,
+    # when it is no command a shell runs, or when its last byte is a backslash, which would join
+    # the wrap's closing } to the command's last word.
+    sl=$(printf '%s' "$orig" | jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' sl_state') ||
+        { printf 'merge failed; %s untouched\n' "$settings" >&2; exit 1; }
+    if [ "$wrap" -eq 1 ] && [ "$sl" = theirs ]; then
+        why=$(printf '%s' "$orig" | jq -r '.statusLine
+            | if type != "object" then "is no JSON object"
+              elif (.command | type) != "string" or .command == "" then "has no command to run"
+              elif .type != "command" then "has a type other than command"
+              elif .command | endswith("\\") then "has a command that ends in a backslash"
+              else "" end') || { printf 'merge failed; %s untouched\n' "$settings" >&2; exit 1; }
+        [ -z "$why" ] || {
+            printf 'cannot wrap the statusLine in %s: it %s, and the file is untouched\n' \
+                "$settings" "$why" >&2
+            exit 1; }
+    fi
     merged=$(jq -s "$ours_jq"'
         def norm: if type == "object" then . + {matcher: (.matcher // "")} else . end;
         .[0].hooks as $mine | .[1] as $theirs
@@ -793,23 +861,28 @@ if [ "$hooks" -eq 1 ]; then
                     | select(. as $e | (($h[$k] // []) | map(norm) | index($e | norm)) == null) ])
               ))
           ) }
-        + (if ($theirs | sl_state) == "none" then {statusLine: $line} else {} end)' \
-          --arg dir "$DIR" --arg pre "$pre" "$DIR/examples/claude-hooks.json" <(printf '%s' "$orig")) \
+        + (($theirs | sl_state) as $s | if $s == "none" then {statusLine: $line}
+           elif $s == "theirs" and $wrap == "1"
+           then {statusLine: ($theirs.statusLine | .command |= wrap($line.command))}
+           else {} end)' \
+          --arg dir "$DIR" --arg pre "$pre" --arg wrap "$wrap" "$DIR/examples/claude-hooks.json" \
+          <(printf '%s' "$orig")) \
         || { printf 'merge failed; %s untouched\n' "$settings" >&2; exit 1; }
-    sl=$(printf '%s' "$orig" | jq -r --arg dir "$DIR" --arg pre "$pre" "$ours_jq"' sl_state') ||
-        { printf 'merge failed; %s untouched\n' "$settings" >&2; exit 1; }
 
     # Only .hooks and .statusLine, structurally, so a formatting-only difference is not a change.
     hk_same=0
     [ "$(printf '%s' "$merged" | jq -S -c '.hooks // {}')" = "$(printf '%s' "$orig" | jq -S -c '.hooks // {}')" ] &&
         hk_same=1
-    if [ "$hk_same" -eq 1 ] && [ "$sl" != none ]; then
+    slc=0
+    case $wrap:$sl in
+        *:none) slc=1 ;;
+        1:theirs) slc=w ;;
+    esac
+    if [ "$hk_same" -eq 1 ] && [ "$slc" = 0 ]; then
         already_merged=1
     else
         already_merged=0
     fi
-    slc=0
-    [ "$sl" != none ] || slc=1
     what=$(changed "$((1 - hk_same))" "$slc")
 
     if [ "$dry" -eq 1 ]; then
@@ -867,9 +940,9 @@ if [ "$hooks" -eq 1 ]; then
         printf 'merged    %s into %s%s\n' "$what" \
             "$(settings_name "$settings" "$real")" "$bak_note"
     fi
-    [ "$sl" != theirs ] ||
-        printf 'status    your own statusLine in %s is kept: it is not cockpit'"'"'s agent-context\n' \
-            "$settings"
+    [ "$sl" != theirs ] || [ "$wrap" -eq 1 ] ||
+        printf 'status    your own statusLine in %s is kept, and no title or usage reaches %s\n' \
+            "$settings" "cockpit: install.sh --hooks --wrap-statusline runs it after cockpit's"
     mod_step install
     # After the mod's would-run lines, so a preview still ends on this line.
     [ "$dry" -eq 0 ] || printf 'dry-run: nothing written\n'

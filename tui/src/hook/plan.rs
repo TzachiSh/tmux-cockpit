@@ -1,11 +1,6 @@
-//! What a verb writes, from its payload and the time: no IO and no clock. [`super::apply`]
-//! makes the writes, in the hook's folders of the state folder.
-use super::Verb;
-use super::subs::{self, Members, Row};
-
-/// `sub-end` sweeps the hook files nobody wrote for this long, 7 days: a session that never
-/// ended (a killed pane), or a temp a killed hook left.
-pub const SWEEP_AFTER: u64 = 7 * 24 * 3600;
+//! What a verb writes ([`Op`]), and `acct-note`'s writes for its line ([`note`]): no IO and no
+//! clock. [`super::apply`] makes the writes, in the hook's folders of the state folder. The sub
+//! verbs' writes come from [`super::plugins::subagent_log`].
 
 /// A folder of the hook's own, in the state folder's `tmux-cockpit/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,55 +56,6 @@ pub enum Op {
     Remove { dir: Dir, names: Vec<String> },
     /// The files [`Dir::swept`] takes, last written before `before`, a unix second, removed.
     Sweep { dir: Dir, before: u64 },
-}
-
-/// The writes `verb` makes for `payload` at unix second `now`. Nothing for a payload without
-/// what the verb needs: the hook drops that event. A session id is the one every file is named
-/// by, so with none only `sub-end`'s sweeps are left.
-pub fn plan(verb: Verb, payload: &[u8], now: u64) -> Vec<Op> {
-    let p = Members::of(payload);
-    let before = now.saturating_sub(SWEEP_AFTER);
-    let [subs_swept, writes_swept] = [Dir::Subs, Dir::Writes].map(|dir| Op::Sweep { dir, before });
-    let Some(sid) = p.id("session_id") else {
-        return if verb == Verb::SubEnd {
-            vec![subs_swept, writes_swept]
-        } else {
-            vec![]
-        };
-    };
-    let log = format!("{sid}.log");
-    let row = |r: Row| Op::Append {
-        dir: Dir::Subs,
-        name: log.clone(),
-        line: r.line(now),
-    };
-    let agent = p.id("agent_id");
-    match verb {
-        Verb::SubStart => agent.map(|a| row(Row::Start(a))).into_iter().collect(),
-        Verb::SubStop => agent.map(|a| row(Row::Stop(a))).into_iter().collect(),
-        Verb::SubIdle => agent.map(|a| row(Row::Idle(a))).into_iter().collect(),
-        Verb::SubTaskstop => subs::taskstop(&p).map(row).into_iter().collect(),
-        Verb::SubReconcile => vec![match subs::set(&p) {
-            Ok(set) => Op::Replace {
-                dir: Dir::Subs,
-                name: format!("{sid}.live"),
-                text: set.line(now),
-            },
-            Err(why) => row(Row::Bail(why)),
-        }],
-        Verb::SubEnd => vec![
-            Op::Remove {
-                dir: Dir::Subs,
-                names: vec![log.clone(), format!("{sid}.live")],
-            },
-            subs_swept,
-            Op::Remove {
-                dir: Dir::Writes,
-                names: vec![sid.to_string()],
-            },
-            writes_swept,
-        ],
-    }
 }
 
 /// `acct-note` (#1603): scripts/agent-context's line `<pane> <reading>`, the reading as it wrote
@@ -175,10 +121,10 @@ fn lower(kept: &str, new: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::hook) mod tests {
     use super::*;
 
-    const T: u64 = 1_793_700_000;
+    pub(in crate::hook) const T: u64 = 1_793_700_000;
 
     /// #1603: a reading a minute old at T, its 5h window 40% used and the weekly 12%, both open.
     fn reading() -> String {
@@ -325,75 +271,6 @@ mod tests {
         ] {
             assert_eq!(noted(&line, Some("p2")), None, "{line}");
         }
-    }
-
-    fn one(verb: Verb, payload: &str) -> Vec<Op> {
-        plan(verb, payload.as_bytes(), T)
-    }
-
-    fn append(name: &str, line: &str) -> Vec<Op> {
-        vec![Op::Append {
-            dir: Dir::Subs,
-            name: name.into(),
-            line: format!("{T}\t{line}\n"),
-        }]
-    }
-
-    #[test]
-    fn each_agent_event_is_one_row_in_the_sessions_log() {
-        let p = r#"{"session_id":"s1","hook_event_name":"x","agent_id":"a1","agent_type":"x"}"#;
-        assert_eq!(one(Verb::SubStart, p), append("s1.log", "start\ta1"));
-        assert_eq!(one(Verb::SubStop, p), append("s1.log", "stop\ta1"));
-        assert_eq!(one(Verb::SubIdle, p), append("s1.log", "idle\ta1"));
-    }
-
-    #[test]
-    fn an_event_without_a_plain_id_writes_nothing() {
-        for p in [
-            r#"{"session_id":"s1"}"#,
-            r#"{"agent_id":"a1"}"#,
-            r#"{"session_id":"../x","agent_id":"a1"}"#,
-            "garbage",
-            "",
-        ] {
-            assert_eq!(one(Verb::SubStart, p), vec![], "{p}");
-        }
-    }
-
-    #[test]
-    fn a_stop_writes_its_set_or_a_bail_row() {
-        let set = r#"{"session_id":"s1","background_tasks":[{"id":"a1","type":"subagent"}]}"#;
-        assert_eq!(
-            one(Verb::SubReconcile, set),
-            vec![Op::Replace {
-                dir: Dir::Subs,
-                name: "s1.live".into(),
-                text: format!("{T}\ta1\n")
-            }]
-        );
-        assert_eq!(one(Verb::SubReconcile, r#"{"session_id":"s1"}"#), append("s1.log", "bail\tarray"));
-    }
-
-    #[test]
-    fn session_end_drops_its_files_and_list_and_sweeps_with_or_without_a_session() {
-        // 7 days as a figure: a change to SWEEP_AFTER fails this test
-        let sweep = |dir| Op::Sweep { dir, before: T - 604_800 };
-        assert_eq!(
-            one(Verb::SubEnd, r#"{"session_id":"s1"}"#),
-            vec![
-                Op::Remove {
-                    dir: Dir::Subs,
-                    names: vec!["s1.log".into(), "s1.live".into()]
-                },
-                sweep(Dir::Subs),
-                Op::Remove {
-                    dir: Dir::Writes,
-                    names: vec!["s1".into()]
-                },
-                sweep(Dir::Writes)
-            ]
-        );
-        assert_eq!(one(Verb::SubEnd, "{}"), vec![sweep(Dir::Subs), sweep(Dir::Writes)]);
     }
 
     #[test]

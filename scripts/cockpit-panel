@@ -97,8 +97,11 @@ tell() {
 
 # said, not tell: with no state folder there may be no log to tell it to
 [ -n "$STATE" ] || { said fail "cockpit: $NO_STATE_HOME"; exit 0; }
-if [ ! -x "$BIN" ]; then
-    tell "cockpit: the panel needs cockpit-tui: in $DIR, $TUI_FIX"
+# tui_refusal's line for a board that is missing, will not run or is below TUI_MIN (#2109)
+tui_v=$(tui_check); tui_rc=$?
+if [ "$tui_rc" != 0 ]; then
+    tui_refusal "$tui_rc" "$tui_v"
+    tell "cockpit: $REPLY"
     exit 0
 fi
 is_pane "$PANE" || { tell "cockpit: the panel needs a pane id, not [$PANE]"; exit 0; }
@@ -118,8 +121,16 @@ if [ -n "$saved" ] && [ -d "$HDIR" ]; then
         n=${s##*/"$spid"-}; n=${n%.state}
         case "$n" in ''|*[!0-9]*) continue ;; esac
         [ "%$n" = "$PANE" ] && continue
-        # display exits 0 on a gone pane, printing nothing: the id is what tells
-        [ "$(tmux display -p -t "%$n" '#{pane_id}' 2>/dev/null)" = "%$n" ] && continue
+        # The binary tells whether the pane is there: label_run exits 0 for a pane that
+        # answered for itself (data::pane_answer, #1769), so its hide stays. 124, no answer
+        # within the bound, says nothing about the pane: the hide stays and the log says so
+        # (#2136). Anything else drops it.
+        label_run "%$n" >/dev/null
+        case $? in
+            0) continue ;;
+            124) log "label %$n gave no answer within its bound; its hidden panel stays"
+                 continue ;;
+        esac
         rm -f "$s" "${s%.state}.wd" && dropped="$dropped %$n"
     done
 fi

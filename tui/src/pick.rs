@@ -653,11 +653,7 @@ pub fn open_screen(who: &str) -> Result<Terminal<WideCellBackend<std::fs::File>>
         return Err(2);
     }
     backend::exit_on_hangup(restore_tty);
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        restore_tty();
-        hook(info);
-    }));
+    crate::panics::on_panic(restore_tty);
     crossterm::terminal::enable_raw_mode()
         .and_then(|_| {
             let mut t = tty;

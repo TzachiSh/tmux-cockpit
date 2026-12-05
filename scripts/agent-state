@@ -99,9 +99,8 @@ account-auto|account-auto-all)
         stale_fix
         hook_fault "agent-state $1: $REPLY, so auto mode moved nothing"
     else
-        err=${err%%$'\n'*}
-        err=${err//[[:cntrl:]]/ }
-        hook_fault "agent-state $1: cockpit-tui accounts ${words[*]} exited $rc: $err"
+        err_line "$err"
+        hook_fault "agent-state $1: cockpit-tui accounts ${words[*]} exited $rc: $REPLY"
     fi
     exit 0
     ;;

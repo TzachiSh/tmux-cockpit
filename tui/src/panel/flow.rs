@@ -27,8 +27,8 @@
 //!
 //! Every glyph it draws comes from the caller's [`Glyphs`] tier, so the ASCII
 //! tier draws nothing but ASCII from an ASCII source. No line is ever wider
-//! than the width, and nothing here panics: the release profile aborts on a
-//! panic.
+//! than the width, and nothing here panics: a panic ends the process by
+//! SIGABRT ([`crate::panics`], #2119).
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 

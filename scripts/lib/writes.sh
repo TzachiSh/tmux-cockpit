@@ -12,8 +12,8 @@
 # wrote is in no list, and a file in no list flags every pane on the tree, as it did before.
 # Append-only, one short write per line, so hooks writing side by side lose nothing.
 # SessionEnd's agent-state sub-end drops the session's list in cockpit-tui's hook
-# (tui/src/hook/plan.rs, #1621), and every list nobody has written in 7 days: a session that
-# never ended.
+# (tui/src/hook/plugins/subagent_log.rs, #1621), and every list nobody has written in 7 days:
+# a session that never ended.
 
 # shellcheck source=xdg.sh
 . "${BASH_SOURCE[0]%/*}/xdg.sh" || return 1
