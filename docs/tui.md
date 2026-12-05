@@ -3820,11 +3820,15 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
   and `diffstat` helpers and the `--rows`, `--json`, `--version` and `-h`
   flags; each screen parses its own few arguments by hand.
 - **`panic = "unwind"` with one abort hook**, never a Drop-based terminal
-  guard: `hook::panics::install()`, main's first call, ends the process by
-  SIGABRT on every panic, on any thread, once the hooks set over it have run.
-  Those of `backend::init()`, `pick::open_screen()` and `Push::start()`
-  restore the terminal first. No unwind reaches a Drop. The release profile
-  unwinds so that the hook dispatcher #2119 brings can catch a plugin's panic.
+  guard: `panics::install()`, main's first call, ends the process by SIGABRT
+  on every panic, on any thread, once the cleanups given to it have run.
+  `backend::init()`, `pick::open_screen()` and `Push::start()` give theirs
+  through `panics::on_panic()`, and the newest runs first, so the terminal is
+  restored before the board's channel cleanup. None sets a hook of its own:
+  between a `take_hook` and a `set_hook` std's default hook is in, and a panic
+  on another thread there would end that thread alone (#2125). No unwind
+  reaches a Drop. The release profile unwinds so that the hook dispatcher
+  #2119 brings can catch a plugin's panic.
 - **Emit truecolor unconditionally** from `@thm_*`. Measured on 3.7c: tmux
   downgrades per attached client, to nearest-256 without RGB and to 16 on a
   16-colour client, and the inner `TERM` has no effect. There is no 16-colour
@@ -3917,7 +3921,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state and review-gate run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `panics::install()`, the process's panic hook, which main installs first: under the release profile's unwind, every panic ends the process by SIGABRT once the hooks over it have run (#2119) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state and review-gate run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
@@ -3931,6 +3935,7 @@ workspace, no crate split.
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
+| `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux

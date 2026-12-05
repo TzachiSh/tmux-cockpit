@@ -37,3 +37,5 @@ pub mod layout;
 pub mod layouts;
 // the rules of resuming a session in a new pane: running, and the command (#1691)
 pub mod resume;
+// the process's one panic hook: every panic ends it by SIGABRT, its cleanups first (#2119)
+pub mod panics;

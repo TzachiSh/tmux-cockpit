@@ -62,9 +62,8 @@ strip = true
 codegen-units = 1
 opt-level = "s"
 # Unwind, so that the hook dispatcher #2119 brings can catch a plugin's panic. Every panic
-# outside that catch still ends the process by SIGABRT: main's first call, hook::panics::install,
-# sets a hook that aborts once the hooks a screen sets over it have run, the terminal restore
-# among them.
+# outside that catch still ends the process by SIGABRT: main's first call, panics::install, sets a
+# hook that runs the cleanups the screens give it, the terminal restore among them, then aborts.
 # No unwind reaches a Drop, so a Drop-based terminal guard has no place here.
 panic = "unwind"
 

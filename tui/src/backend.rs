@@ -112,16 +112,13 @@ impl<W: Write> Backend for WideCellBackend<W> {
     }
 }
 
-/// `ratatui::init()` with our backend. Its panic hook restores the terminal, then calls the one
-/// before it, which ends in [`crate::hook::panics::install`]'s abort: no unwind reaches a Drop,
-/// hence no Drop guard. `paste` turns on bracketed paste, so a paste arrives as one event, not
-/// as keys. `mouse` turns on [`mouse`] capture, which every [`restore`] turns off again.
+/// `ratatui::init()` with our backend. Its first step gives [`restore`] to the panic hook
+/// ([`crate::panics::on_panic`]), so a panic on any thread restores the terminal before the
+/// message and the abort: no unwind reaches a Drop, hence no Drop guard. `paste` turns on
+/// bracketed paste, so a paste arrives as one event, not as keys. `mouse` turns on [`mouse`]
+/// capture, which every [`restore`] turns off again.
 pub fn init(paste: bool, mouse_on: bool) -> io::Result<Terminal<WideCellBackend<Stdout>>> {
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |info| {
-        restore(paste);
-        hook(info);
-    }));
+    crate::panics::on_panic(move || restore(paste));
     enable_raw_mode()?;
     execute!(stdout(), EnterAlternateScreen)?;
     if paste {

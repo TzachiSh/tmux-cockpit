@@ -21,9 +21,6 @@
 //! writes with no IO, and [`apply`] makes them, the only file writes. `acct-note`'s edge also
 //! reads the file of the pane's account, after tmux names that account. `session` and
 //! `session-id` write tmux options, not files: [`session`] holds their read, plan and writes.
-//!
-//! [`panics`] holds the process's panic hook, which main installs before anything else: under the
-//! release profile's unwind, every panic still ends the process by SIGABRT (#2119).
 use crate::data::Launch;
 use std::io::Write;
 use std::time::SystemTime;
@@ -31,7 +28,6 @@ use std::time::SystemTime;
 mod apply;
 mod env;
 mod input;
-pub mod panics;
 mod plan;
 mod session;
 pub mod subs;
