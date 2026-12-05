@@ -5,6 +5,7 @@
 //! with the first plugin that needs one (rulings 3 and 4 on #2119).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
+use std::panic::RefUnwindSafe;
 
 /// Where a plugin may write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,8 +47,10 @@ pub struct Ctx {
 }
 
 /// A plugin built into the binary (#2112). `on` runs only for an event it holds a grant for, plans
-/// its writes and makes none. Its error says why, as a verb's does.
-pub trait Plugin: Sync {
+/// its writes and makes none. Its error says why, as a verb's does. A panic in it is caught
+/// ([`crate::panics::in_plugin`]), so a plugin is `RefUnwindSafe`: it holds no `Cell` that panic
+/// could leave half written.
+pub trait Plugin: Sync + RefUnwindSafe {
     fn name(&self) -> &'static str;
     fn grants(&self) -> &'static [Grant];
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, String>;

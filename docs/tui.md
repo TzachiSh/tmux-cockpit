@@ -3827,14 +3827,18 @@ tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
   flags; each screen parses its own few arguments by hand.
 - **`panic = "unwind"` with one abort hook**, never a Drop-based terminal
   guard: `panics::install()`, main's first call, ends the process by SIGABRT
-  on every panic, on any thread, once the cleanups given to it have run.
+  on every panic outside a hook plugin, on any thread, once the cleanups given
+  to it have run.
   `backend::init()`, `pick::open_screen()` and `Push::start()` give theirs
   through `panics::on_panic()`, and the newest runs first, so the terminal is
   restored before the board's channel cleanup. None sets a hook of its own:
   between a `take_hook` and a `set_hook` std's default hook is in, and a panic
-  on another thread there would end that thread alone (#2125). No unwind
-  reaches a Drop. The release profile unwinds so that the hook dispatcher
-  #2119 brings can catch a plugin's panic.
+  on another thread there would end that thread alone (#2125). Outside a
+  plugin's own frames no unwind reaches a Drop. The release profile unwinds so
+  that the hook dispatcher catches a plugin's panic: `panics::in_plugin()`
+  sets a per-thread flag around one plugin's call, and the hook returns for a
+  panic under it. A panic that cannot unwind, such as a Drop that panics while
+  a plugin unwinds, still aborts (#2119).
 - **Emit truecolor unconditionally** from `@thm_*`. Measured on 3.7c: tmux
   downgrades per attached client, to nearest-256 without RGB and to 16 on a
   16-colour client, and the inner `TERM` has no effect. There is no 16-colour
@@ -3941,7 +3945,7 @@ workspace, no crate split.
 | `msg` | `cockpit-tui msg send`, `msg read` and `msg who` (#1575, epic #1573): one agent session's message to another, in a private store under XDG state, and the sessions that can receive one ([Messages between sessions](states-and-hooks.md#messages-between-sessions)) |
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
-| `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125) |
+| `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic outside a hook plugin, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125). `in_plugin()` holds the one `catch_unwind`: the hook dispatcher runs each plugin's call through it, and a panic there becomes the plugin's fault (#2119) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux

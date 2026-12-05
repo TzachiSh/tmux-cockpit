@@ -63,10 +63,10 @@ lto = true
 strip = true
 codegen-units = 1
 opt-level = "s"
-# Unwind, so that the hook dispatcher #2119 brings can catch a plugin's panic. Every panic
+# Unwind, so that the hook dispatcher catches a plugin's panic (#2119). Every panic
 # outside that catch still ends the process by SIGABRT: main's first call, panics::install, sets a
 # hook that runs the cleanups the screens give it, the terminal restore among them, then aborts.
-# No unwind reaches a Drop, so a Drop-based terminal guard has no place here.
+# Outside that catch no unwind reaches a Drop, so a Drop-based terminal guard has no place here.
 panic = "unwind"
 
 # What cargo-dist builds with. `inherits` alone, deliberately: `dist init` also

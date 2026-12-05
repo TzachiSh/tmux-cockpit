@@ -1,12 +1,14 @@
 //! The process's one panic hook (#2119). The release profile unwinds, so that the hook dispatcher
-//! #2119 brings can catch one plugin's panic with `catch_unwind`. Every panic still ends the
-//! process by SIGABRT, as `panic = "abort"` ended it: [`install`]'s hook runs the cleanups given to
-//! [`on_panic`], newest first, then the hook before it, std's default, which prints the message,
-//! then [`std::process::abort`]. A screen that takes the terminal gives its restore to [`on_panic`]
-//! (`backend::init`, `pick::open_screen`, `Push::start`) and sets no hook of its own: between a
-//! `take_hook` and a `set_hook` std's default hook is in, and a panic on another thread there would
-//! end that thread alone (#2125). So a panic on any thread restores, prints and dies, in that
-//! order, and no unwind reaches a `Drop`.
+//! catches a plugin's panic: it runs each plugin's `on` through [`in_plugin`]. Every other panic
+//! ends the process by SIGABRT, as `panic = "abort"` ended it: [`install`]'s hook runs the cleanups
+//! given to [`on_panic`], newest first, then the hook before it, std's default, which prints the
+//! message, then [`std::process::abort`]. A screen that takes the terminal gives its restore to
+//! [`on_panic`] (`backend::init`, `pick::open_screen`, `Push::start`) and sets no hook of its own:
+//! between a `take_hook` and a `set_hook` std's default hook is in, and a panic on another thread
+//! there would end that thread alone (#2125). So a panic outside a plugin, on any thread, restores,
+//! prints and dies, in that order, and outside a plugin's own frames no unwind reaches a `Drop`.
+use std::cell::Cell;
+use std::panic::UnwindSafe;
 use std::sync::{Mutex, PoisonError};
 
 /// One cleanup the hook runs before the message.
@@ -32,17 +34,37 @@ type Cleanup = Box<dyn Fn() + Send>;
 ///   on its drop only when a panic began after it was taken
 ///   ([poison.rs:125 and :133](https://doc.rust-lang.org/1.88.0/src/std/sync/poison.rs.html#125)).
 ///   The hook takes its guard while its thread panics, and never drops it, as the process aborts.
-///   [`on_panic`]'s guard sees no panic, as above. So the lock is never poisoned. Each lock still
-///   reads through [`PoisonError::into_inner`], as std reads its own hook lock on the panic path
+///   On a plugin's panic it returns before it takes the lock. [`on_panic`]'s guard sees no panic,
+///   as above. So the lock is never poisoned. Each lock still reads through
+///   [`PoisonError::into_inner`], as std reads its own hook lock on the panic path
 ///   ([panicking.rs:824](https://doc.rust-lang.org/1.88.0/src/std/panicking.rs.html#824)). That
 ///   reads this same list, never a second one.
 static CLEANUPS: Mutex<Vec<Cleanup>> = Mutex::new(Vec::new());
 
-/// Sets the process's panic hook: the cleanups, newest first, then the hook before it, then
-/// [`std::process::abort`]. main calls it first, before any thread starts.
+thread_local! {
+    /// Whether this thread runs a plugin inside [`in_plugin`]. A thread the plugin spawns has its
+    /// own flag, never set, so a panic there aborts.
+    static IN_PLUGIN: Cell<bool> = const { Cell::new(false) };
+    /// The caught panic's place, `file:line:col`, from the hook to [`in_plugin`].
+    static AT: Cell<Option<String>> = const { Cell::new(None) };
+}
+
+/// Sets the process's panic hook. A panic inside [`in_plugin`] leaves its place for the
+/// dispatcher's fault, and the hook returns, so the unwind reaches the catch. Every other panic
+/// runs the cleanups, newest first, then the hook before it, then [`std::process::abort`]. main
+/// calls it first, before any thread starts.
 pub fn install() {
     let message = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        // A flag that cannot be read counts as outside a plugin, so the panic aborts.
+        if IN_PLUGIN.try_with(Cell::get) == Ok(true) {
+            let at = info.location().map(ToString::to_string);
+            // AT holds a String, so the thread's exit destroys it. A plugin run from a destructor
+            // after that finds no AT, and its panic takes the abort path below.
+            if AT.try_with(|a| a.set(at)).is_ok() {
+                return;
+            }
+        }
         let cleanups = CLEANUPS.lock().unwrap_or_else(PoisonError::into_inner);
         for f in cleanups.iter().rev() {
             f();
@@ -60,8 +82,34 @@ pub fn on_panic(f: impl Fn() + Send + 'static) {
     CLEANUPS.lock().unwrap_or_else(PoisonError::into_inner).push(f);
 }
 
+/// Runs `f`, a plugin's call, under the one catch in tui/src. A panic in `f` is `Err`, with its
+/// place, or `None` for an unwind that ran no hook. The flag is set around `f` alone, so a panic in
+/// the dispatcher around it, or on a thread `f` spawns, still aborts. By std 1.88:
+///
+/// - The hook runs first: "If a custom panic hook has been set, it will be invoked before the panic
+///   is caught, before unwinding"
+///   ([catch_unwind](https://doc.rust-lang.org/1.88.0/std/panic/fn.catch_unwind.html)). The hook
+///   returns for a plugin, and the unwind reaches the catch.
+/// - `resume_unwind` "Triggers a panic without invoking the panic hook"
+///   ([resume_unwind](https://doc.rust-lang.org/1.88.0/std/panic/fn.resume_unwind.html)), hence
+///   the `None`.
+/// - A panic that cannot unwind, such as a `Drop` that panics while the plugin unwinds, still
+///   aborts: std prints "thread caused non-unwinding panic. aborting."
+///   ([panicking.rs:850-855](https://doc.rust-lang.org/1.88.0/src/std/panicking.rs.html#850-855)).
+/// - The payload drops after the flag is clear, as dropping it "may in turn panic!"
+///   (catch_unwind), and that panic aborts.
+/// - `f` is `UnwindSafe` with no `AssertUnwindSafe`: a plugin is `RefUnwindSafe`, so it holds no
+///   `Cell` a caught panic could leave half written.
+pub(crate) fn in_plugin<R>(f: impl FnOnce() -> R + UnwindSafe) -> Result<R, Option<String>> {
+    IN_PLUGIN.set(true);
+    let r = std::panic::catch_unwind(f);
+    IN_PLUGIN.set(false);
+    let at = AT.take();
+    r.map_err(|_| at)
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Command, ExitStatus, Stdio};
 
@@ -95,11 +143,11 @@ mod tests {
         std::process::exit(3);
     }
 
-    /// The child half as `how`, in a session of its own and with no core file: its exit status,
-    /// stdout and stderr.
-    fn run(how: &str) -> (ExitStatus, String, String) {
+    /// The test `child` of this binary run again with `PANICS_CHILD` set to `how`, in a session of
+    /// its own and with no core file: its exit status, stdout and stderr.
+    pub(crate) fn run(child: &str, how: &str) -> (ExitStatus, String, String) {
         let mut c = Command::new(std::env::current_exe().unwrap());
-        c.args(["--exact", "panics::tests::child", "--test-threads=1", "--nocapture"])
+        c.args(["--exact", child, "--test-threads=1", "--nocapture"])
             .env("PANICS_CHILD", how)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -125,7 +173,7 @@ mod tests {
     /// SIGABRT, as under `panic = "abort"`. An unwind would end that thread alone.
     #[test]
     fn a_worker_threads_panic_ends_the_process_by_sigabrt() {
-        let (status, _, err) = run("worker");
+        let (status, _, err) = run("panics::tests::child", "worker");
         assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
         assert!(err.contains("zz worker"), "{err}");
     }
@@ -134,7 +182,7 @@ mod tests {
     /// restore runs before its channel cleanup. Then std's message, then the abort.
     #[test]
     fn the_cleanups_run_newest_first_then_the_message_then_the_abort() {
-        let (status, _, err) = run("cleanups");
+        let (status, _, err) = run("panics::tests::child", "cleanups");
         assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
         let at = |s: &str| err.find(s);
         let order = (at("zz second"), at("zz first"), at("panicked at"));
@@ -146,7 +194,7 @@ mod tests {
     /// leaves the alternate screen on stdout, as ratatui's does.
     #[test]
     fn a_panic_after_backend_init_restores_the_terminal_then_aborts() {
-        let (status, out, err) = run("screen");
+        let (status, out, err) = run("panics::tests::child", "screen");
         assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
         assert!(out.contains("\x1b[?1049l"), "{out:?}");
         assert!(err.contains("zz main") && err.contains("panicked at"), "{err}");
