@@ -33802,7 +33802,7 @@ rm "$J3/home/.claude/settings.json"
 is "with no settings.json, a jq compile error is still a fail row in the same two (#2031)" \
    "fail hooks $j3msg;fail statusline $j3msg;" "$(j3rows)"
 # --hooks names the same fault, where its check of the file would call the file bad, and stops
-# before it seeds the settings.json that is not there, so "untouched" is true (#2079).
+# before it makes the settings.json that is not there, so "untouched" is true (#2079).
 j3set="$J3/home/.claude/settings.json"
 # The run links its scripts first, so the row counts the one line among what it prints.
 j3out=$(env -u TMUX -u TMUX_PANE PATH="$J3/shim:$PATH" HOME="$J3/home" XDG_BIN_HOME="$J3/home/bin" \
@@ -33812,6 +33812,74 @@ is "--hooks: a jq compile error is named, and the settings.json is not called ba
    "1|1|none" "$j3rc|$(printf '%s\n' "$j3out" | grep -cxF -- \
         "jq-9.9 rejected the filter; $j3set untouched (report it: tmux-cockpit issue)")|$(
         [ -e "$j3set" ] && echo made || echo none)"
+# With no settings.json, --hooks makes the file once, at its final rename: a run that stops
+# before that leaves none, so its "untouched" is true (#2104). Stubs come first on PATH. jq hands
+# each call to the real one, except that merge fails the merge's call, sl fails the sl_state read
+# after it, and create writes a settings.json during the merge, as another writer would. mktemp
+# answers NF_ANSWER for a file when that is set, mv fails for settings.json under mv, and claude
+# takes every call, as hk_claude's does.
+NF="$J3/nf"; mkdir -p "$NF/bin"; nf_set="$NF/h/.claude/settings.json"
+cat > "$NF/bin/jq" <<'NFEOF'
+#!/bin/sh
+for a; do last=$a; done
+case "$NF_DO:$1" in
+    merge:-s) exit 5 ;;
+    create:-s) mkdir -p "${NF_SET%/*}" && printf '{"theirs":1}\n' > "$NF_SET" ;;
+esac
+case "$NF_DO:$last" in sl:*' sl_state') exit 5 ;; esac
+exec "$NF_JQ" "$@"
+NFEOF
+cat > "$NF/bin/mktemp" <<'NFEOF'
+#!/bin/sh
+[ "$1" != -d ] && [ -n "$NF_ANSWER" ] && { printf '%s\n' "$NF_ANSWER"; exit 0; }
+exec "$NF_MK" "$@"
+NFEOF
+cat > "$NF/bin/mv" <<'NFEOF'
+#!/bin/sh
+for a; do last=$a; done
+[ "$NF_DO" = mv ] && [ "$last" = "$NF_SET" ] && exit 1
+exec "$NF_MV" "$@"
+NFEOF
+printf '#!/bin/sh\n[ "$*" = "plugin marketplace list --json" ] && echo "[]"\nexit 0\n' \
+    > "$NF/bin/claude"
+chmod +x "$NF/bin/"*
+nf_jq=$(command -v jq); nf_mk=$(PATH=/usr/bin:/bin command -v mktemp); nf_mv=$(command -v mv)
+nf_run() {                    # <what the stubs do> [mktemp's answer], under umask 022
+    # -> exit|settings.json: none, theirs, ours or other|its .bak|temp files left beside it
+    local rc s
+    umask 022; rm -rf "${NF:?}/h"; mkdir -p "$NF/h"; printf 'keep\n' > "$NF/canary"
+    env -u CLAUDE_CONFIG_DIR -u TMUX -u TMUX_PANE HOME="$NF/h" XDG_BIN_HOME="$NF/h/bin" \
+        XDG_CONFIG_HOME="$NF/h/cfg" TMUX_TMPDIR="$J3" NF_DO="$1" NF_SET="$nf_set" \
+        NF_ANSWER="${2-}" NF_JQ="$nf_jq" NF_MK="$nf_mk" NF_MV="$nf_mv" PATH="$NF/bin:$PATH" \
+        timeout 60 "$DIR/install.sh" --hooks </dev/null >"$NF/out" 2>&1
+    rc=$?
+    if [ ! -e "$nf_set" ]; then s=none
+    elif grep -q theirs "$nf_set"; then s=theirs
+    elif grep -q 'scripts/agent-state' "$nf_set"; then s=ours
+    else s=other; fi
+    printf '%s|%s|%s|%s' "$rc" "$s" "$([ -e "$nf_set.bak" ] && echo bak || echo none)" \
+        "$(find "$NF/h/.claude" -maxdepth 1 -name 'settings.json.*' ! -name '*.bak' 2>/dev/null \
+            | wc -l | tr -d ' ')"
+}
+nf_said() { grep -cxF -- "$1" "$NF/out"; }
+is "--hooks, no settings.json: a merge that fails makes none, as its line says (#2104)" \
+   "1|none|none|0|1" "$(nf_run merge)|$(nf_said "merge failed; $nf_set untouched")"
+is "and so does a failed read of the statusLine after it" \
+   "1|none|none|0|1" "$(nf_run sl)|$(nf_said "merge failed; $nf_set untouched")"
+nf_w="$nf_set changed since this run started (a concurrent writer raced the merge); nothing"
+nf_w="$nf_w written -- re-run --hooks to merge the current content"
+is "one that another writer made meanwhile is kept, and the run says it changed" \
+   "1|theirs|none|0|1" "$(nf_run create)|$(nf_said "$nf_w")"
+is "a mktemp answering a file of the user's: no settings.json, and that file is kept" \
+   "1|none|none|0|1|keep" "$(nf_run tmp "$NF/canary")|$(nf_said \
+        "write failed; $nf_set untouched (own_tmpfile: nonempty)")|$(cat "$NF/canary")"
+is "a rename that fails: no settings.json and no temp file" \
+   "1|none|none|0|1" "$(nf_run mv)|$(nf_said "write failed; $nf_set untouched")"
+is "a run that succeeds makes it once: no backup, the umask's mode, and its line says new" \
+   "0|ours|none|0|1|644" "$(nf_run ok)|$(grep -c \
+        '^merged    .* into .*/settings\.json (a new file, no backup)$' "$NF/out")|$(
+        stat -c %a "$nf_set")"
+unset -f nf_run nf_said; unset NF nf_set nf_jq nf_mk nf_mv nf_w
 rm -rf "$J3"
 unset -f j3rows
 
