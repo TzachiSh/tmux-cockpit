@@ -91,20 +91,27 @@ pinned_fields() {
 # hook's exit 2 as a block. Any other exit but 0 is shown once on the hook's client: until it is
 # dealt with the verb writes nothing. From a binary that meets TUI_MIN, exit 1 is the verb's own
 # failure (Exit::Failed), shown with its reason, the first line of its stderr (#1986), and exit 3,
-# another ABI or verb, gets TUI_ABI_MSG. Any other exit gets stale_fix's line (#1949, #2099), and so
-# do exit 1 and 3 from a binary tui_check fails: tui_refusal's line for one below TUI_MIN (0.6.0
-# to 0.8.3 on ABI 5), which tui-fetch replaces, and for one that is missing or whose --version
-# fails, and TUI_BUILD_MSG for one that meets TUI_MIN. No tmux call otherwise.
+# another ABI or verb, gets TUI_ABI_MSG. An exit above 128 that kill -l names is a death by that
+# signal, as the verb's exit set is closed (tui/src/hook.rs): it is shown with the signal's number
+# and name and the same line of stderr, when there is one (#2120). That line has its control
+# characters made spaces, so it stays one line. kill -l runs in a subshell, on that path alone. Any
+# other exit gets stale_fix's line (#1949, #2099), and so do exit 1, 3 and a signal's exit from a
+# binary tui_check fails: tui_refusal's line for one below TUI_MIN (0.6.0 to 0.8.3 on ABI 5), which
+# tui-fetch replaces, and for one that is missing or whose --version fails, and TUI_BUILD_MSG for
+# one that meets TUI_MIN. No tmux call otherwise.
 hook_run() {
-    local rc err msg
+    local rc err msg sig
     err=$("$COCKPIT_TUI_BIN" hook --abi "$HOOK_ABI" "$1" 2>&1 >/dev/null) && return 0
     rc=$?
     [ "$rc" != 4 ] || return 4
+    err=${err%%$'\n'*}
+    err=${err//[[:cntrl:]]/ }
     if [ "$rc" = 1 ] && tui_check >/dev/null; then
-        err=${err%%$'\n'*}
-        msg="exited 1: ${err//[[:cntrl:]]/ }"
+        msg="exited 1: $err"
     elif [ "$rc" = 3 ] && tui_check >/dev/null; then
         msg="exited 3; $TUI_ABI_MSG"
+    elif [ "$rc" -gt 128 ] && sig=$(kill -l "$rc" 2>/dev/null) && tui_check >/dev/null; then
+        msg="exited $rc, signal $((rc - 128)) (SIG$sig)${err:+: $err}"
     else
         stale_fix
         msg="exited $rc; $REPLY"
