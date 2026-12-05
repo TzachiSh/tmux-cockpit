@@ -101,6 +101,14 @@ load_fault() {                # <who> <file> <what was not done>
   hook_fault "$1 could not load scripts/lib/$2, so $3"
 }
 
+# err_line <text>: its first line, each control character a space, in REPLY: one line for a tmux
+# message, as hook_run and agent-state's account arms show a cockpit-tui's stderr (#1986, #2087,
+# #2123). Two parameter expansions, so no fork.
+err_line() {                  # <text>
+  REPLY=${1%%$'\n'*}
+  REPLY=${REPLY//[[:cntrl:]]/ }
+}
+
 # The note every cockpit key is bound with, "cockpit: <name>": cockpit.tmux writes it and
 # the review notice reads the jump key's back (#1102), so the text lives here once.
 cockpit_key_note() { printf 'cockpit: %s' "$1"; }    # <name>
