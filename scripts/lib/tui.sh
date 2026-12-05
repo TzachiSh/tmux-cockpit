@@ -110,7 +110,8 @@ hook_run() {
         msg="exited 1: $err"
     elif [ "$rc" = 3 ] && tui_check >/dev/null; then
         msg="exited 3; $TUI_ABI_MSG"
-    elif [ "$rc" -gt 128 ] && sig=$(kill -l "$rc" 2>/dev/null) && tui_check >/dev/null; then
+    elif [ "$rc" -gt 128 ] && sig=$(kill -l "$rc" 2>/dev/null) && [ -n "$sig" ] &&
+        tui_check >/dev/null; then
         msg="exited $rc, signal $((rc - 128)) (SIG$sig)${err:+: $err}"
     else
         stale_fix
