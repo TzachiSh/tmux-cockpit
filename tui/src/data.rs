@@ -2175,19 +2175,27 @@ fn name_of(raw: &str) -> String {
     crate::pick::clean(raw).trim().to_string()
 }
 
+/// Why [`label_of`] gives no label. `cockpit-tui label` exits 1 for the first and 3 for the second.
+pub enum NoLabel {
+    /// tmux has no such pane, or is not reachable
+    Gone,
+    /// The pane answered, but tmux did not answer the read of the agent list ([`agents_read`]).
+    /// The agent test needs the list, so this says nothing about the pane.
+    ListUnread,
+}
+
 /// [`Pane::full_label`] of any pane by its id, off one FIELDS read (#1407). An agent's, by the
 /// board's own test ([`row_pane`]), carries its name; any other is named by its window (#2116).
-/// `None` when tmux has no such pane, or when it does not answer the read of the agent list
-/// ([`agents_read`]): the agent test needs the list, and without it the window would stand in
-/// for an agent's name.
-pub fn label_of(pane: &str) -> Option<Label> {
-    let out = tmux(&["display-message", "-p", "-t", pane, FIELDS])?;
+/// [`NoLabel::ListUnread`] rather than a label while the agent list is unread: without it the
+/// window would stand in for an agent's name.
+pub fn label_of(pane: &str) -> Result<Label, NoLabel> {
+    let out = tmux(&["display-message", "-p", "-t", pane, FIELDS]).ok_or(NoLabel::Gone)?;
     let f: Vec<&str> = out.trim_end_matches('\n').split(SEP).collect();
     // a missing pane exits 0 with every field empty, as for one_row
     if f.len() < FIELDS_N || pane_answer(pane, &out).is_none() {
-        return None;
+        return Err(NoLabel::Gone);
     }
-    agents_read().ok()?;
+    agents_read().map_err(|_| NoLabel::ListUnread)?;
     let p = match row_pane(&f, &mut None, false) {
         Some((p, _)) => p,
         None => Pane {
@@ -2197,7 +2205,7 @@ pub fn label_of(pane: &str) -> Option<Label> {
             ..Default::default()
         },
     };
-    Some(p.full_label())
+    Ok(p.full_label())
 }
 
 /// A pane can hold one multi-megabyte line, and the ANSI parser re-runs over the

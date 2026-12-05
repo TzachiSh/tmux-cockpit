@@ -318,7 +318,7 @@ could not record it: `1` when the env scrub hid it, `bad` when it holds a contro
 | `COCKPIT_PANEL_MODE` | `auto`, `pc` or `tablet`, from `@cockpit_panel_mode`. Unset or empty is `auto`. Any other value: the panel exits 2 before it draws. The board's popup passes it too, so a panel opened from the board gets the same mode |
 | `COCKPIT_PANEL_EFFORT` | the `--effort` of every panel call, from `@cockpit_panel_effort`, and a local Explain's profile and caps (#1666): none at `low`, 0.15 USD and 90 s at `medium`, 0.50 USD and 300 s at `high` and up. `request::Effort::from_env` is its one reader. One of `low`, `medium`, `high`, `xhigh`, `max`; unset, empty or any other value is `medium`, so the text itself never reaches claude's argv. The call goes without `CLAUDE_CODE_EFFORT_LEVEL`, which claude ranks over `--effort` |
 | `COCKPIT_PANEL_NOTE` | set by `scripts/cockpit-board` for `scripts/cockpit-panel`: the file the panel wrapper writes its last line to instead of a `display-message`, a failure starting with `✕`. Unset (`prefix f`), the message goes to the status line as before |
-| `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the pane ids, space-separated, whose hidden panels it just dropped because the pane is gone. The binary counts them in an info note, since a gone pane has no label (#1407); anything but `%N` words is ignored. A pane whose `label` gives no answer within its bound keeps its hide, and the wrapper writes that to its log (#2136) |
+| `COCKPIT_PANEL_DROPPED` | set by `scripts/cockpit-panel` for the binary: the pane ids, space-separated, whose hidden panels it just dropped because the pane is gone. The binary counts them in an info note, since a gone pane has no label (#1407); anything but `%N` words is ignored. A pane whose `label` gives no answer within its bound keeps its hide, and the wrapper writes that to its log (#2136), as does one whose `label` exits 3, the agent list unread (#2116) |
 | `COCKPIT_PANEL_KEY` | set by `scripts/cockpit-panel` for the binary: the prefix key bound with the note `cockpit: panel`, read as the hidden-panel message reads it (#1121). The `?` list's `^Z` row names it: `hide; prefix <key> on this pane brings it back`. Unset, or a value that is not 1 to 16 bytes of printable ASCII without a space, gives `hide; the panel key on this pane brings it back`. The wrapper drops one from its own environment |
 | `COCKPIT_PANEL_CALL` | set to `1` in the panel's `claude -p` child, never read by the binary: a hook can skip the call by it |
 
@@ -3588,10 +3588,9 @@ draws `→ <job>` (`-> <job>` in ASCII) in place of the title on the row, the ti
 and the pane header, so a bind to the wrong job is plain to see, and find (`/`)
 reads it. In place of the title, not beside it: the name column has no room for
 both. What it hides is the agent's session or folder name (#2116). The title the
-bind matched is the job's name, which `→ <job>` shows. A
-bound row's name column grows by the mark's width, so even at
-its 6-column floor the job keeps a few characters. The kill confirm names the job
-too.
+bind matched is the job's name, which `→ <job>` shows. A bound row's name column
+grows by the mark's width, so even at its 6-column floor the job keeps a few
+characters. The kill confirm names the job too.
 
 **`role` (#1409):** the pane's own name, `@cockpit_role` (FIELDS' field 20), which
 `scripts/tmux-rename pane` sets with `set -p`, with control and bidi characters
@@ -4484,13 +4483,15 @@ name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on
 line. A pane the board's agent test counts is named by its session name, `@cockpit_title`,
 else its folder's name, in the order the plugin's `@cockpit_agent_name` gives, and any
 other pane by its window name (#2116), as the board's kill confirm and the panel's header
-read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line; exit 1 and
-nothing on stdout when the pane is gone, tmux is not reachable, or tmux does not answer the
-read of the agent list, `@cockpit_agents_glob`, which the agent test needs; exit 2 for a
-missing or malformed pane id, or a second argument, with the usage on stderr only. The
-shell's one way to a label is `label_ask` (`scripts/lib/label.sh`), which says `the pane`
-whenever the binary cannot answer: a gone pane, a missing binary, an older one with no
-`label`, or a hang past its bound. The shell builds no label of its own.
+read it. Always `·`, as the shell's own notes spell it. Exit 0 with the line, else nothing
+on stdout: exit 1 when the pane is gone or tmux is not reachable; exit 3 when tmux does not
+answer the read of the agent list, `@cockpit_agents_glob`, which the agent test needs, so
+the exit says nothing about the pane and `scripts/cockpit-panel`'s sweep keeps its hide;
+exit 2 for a missing or malformed pane id, or a second argument, with the usage on stderr
+only. The shell's one way to a label is `label_ask` (`scripts/lib/label.sh`), which says
+`the pane` whenever the binary cannot answer: a gone pane, an unread agent list, a missing
+binary, an older one with no `label`, or a hang past its bound. The shell builds no label of
+its own.
 
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
 **`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the
