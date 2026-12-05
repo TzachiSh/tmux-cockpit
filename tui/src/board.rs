@@ -2309,8 +2309,8 @@ pub fn row_extra(p: &Pane, th: &Theme, room: u16, seen: &Seen) -> Vec<Span<'stat
 
 /// #460: a viewer pane bound to a background job is named `→ <job>` in place of
 /// its title, so a bind to the wrong job is plain to see. In place of, not
-/// beside: the name column has no room for both, and what it hides is the window
-/// name or an old @cockpit_title, not the title the bind matched. The title stays
+/// beside: the name column has no room for both, and what it hides is the folder's
+/// name or an old @cockpit_title (#2116), not the title the bind matched. The title stays
 /// in info, `--json` and `--rows`. Else the title of [`Pane::full_label`], cleaned (#1409).
 fn shown_title(p: &Pane, g: &Glyphs) -> String {
     if p.job.is_empty() {

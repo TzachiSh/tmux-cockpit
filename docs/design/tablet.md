@@ -88,7 +88,7 @@ a fleet picker: no fuzzy ranking, no multi-select.
 | state glyph | 1 | 1 | colour role below |
 | review mark | 1 | 1 | `◆` pending, `↵` sent, as on tiles |
 | window | `:idx`, 3 | dropped | the card always shows `sess:idx` |
-| title | 10 | 9 | `title`, falling back to the window name, then `(no title)` |
+| title | 10 | 9 | `title`, else the folder's name, else the window name, then `(no title)` |
 | what | flexible, 33 | flexible, 19 | `▲`: the question (`msg`); `✕`: the error; `●`: `doing`; `✓`: `done` + said; `○`: `idle` |
 | age | 4, right | 4, right | `since`; the tile rail's format (`32s`, `4m12`, `1h04`) |
 

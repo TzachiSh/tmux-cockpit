@@ -175,17 +175,25 @@ If you used the plugin's catppuccin setup, delete all of it:
 
 For an agent pane the tab shows the **session's name**, not the window name: the
 `@cockpit_title` cockpit's status line writes from Claude Code's `session_name`
-([states-and-hooks.md](states-and-hooks.md#context-fill-and-usage-the-statusline)),
-else the conversation topic Claude Code writes to `pane_title`. So with several
-agents running you see what each is working on instead of three tabs all reading
-`claude`:
+([states-and-hooks.md](states-and-hooks.md#context-fill-and-usage-the-statusline)).
+So with several agents running you see what each is working on instead of three
+tabs all reading `claude`:
 
 ```text
  Color scheme for code … ●     Openvpn setup with voi… ○     build ○
 ```
 
-Non-agent panes fall back to the window name, and so does an agent that never
-set a title (its `pane_title` is still the host name).
+An agent with no session name yet shows its **folder's name**: `@cockpit_folder`,
+which the session hook publishes from the folder `cockpit-tui workdir` names, else
+the last part of the pane's current path. A linked worktree shows its own folder's
+name, not its main checkout's. The hook publishes it when the agent moves or a
+session starts, so a folder set by hand reaches the tab at the agent's next move.
+The border, the board and the agents popup show the same name.
+
+A pane that runs no agent shows its window name on the tab and its command on
+the border. `pane_title` never shows: a program sets it to anything, and most
+agents but Claude leave it at the host name. Cockpit never renames a window. A
+name too long for its tab is cut at the end, so it keeps its start.
 
 A pane given a name with the menu's Name this pane (`@cockpit_role`, #1409)
 shows it before the title, `name · title`, on its window's tab while it is the
@@ -194,12 +202,12 @@ the title's place, and the two are cut together. The tab and the border read it
 as a tmux format, which also reads a window's or the server's `@cockpit_role`;
 cockpit sets neither.
 
-The tab reads `pane_title` **inside tmux**, so it works regardless of the outer
+The tab is drawn **inside tmux**, so it works regardless of the outer
 terminal. `examples/full.tmux.conf` ships with `set-titles off`: an agent
 retitles constantly, and forwarding each change out as an OSC title sequence
 (they do not coalesce like cell redraws — measured 609 titles, 27KB/3s under a
 storm) stalls Windows Terminal's draw loop until its tmux client freezes. The
-in-tmux tab above is unaffected. To let the outer window title track the topic
+in-tmux tab above is unaffected. To let the outer window title track the label
 on a terminal that coalesces fine (Ghostty, kitty, iTerm2), uncomment the two
 `set-titles` lines in that file.
 
