@@ -85,9 +85,10 @@ pub(crate) fn holds(d: &str) -> bool {
 }
 
 /// The one rule for a folder a writer may make a pane's @cockpit_dir (#2118): one that [`holds`],
-/// with no control byte. The board's read and the tab turn a \n, \t or \x1f into a space, so such
-/// a folder would read back as another one. The session hook takes a payload's folder by it, and
-/// `workdir --set` the folder it is handed.
+/// with no control byte. The board's read turns a \n, \t or \x1f into a space, and the name the
+/// tab shows (`folder_of`, through `pick::clean`) turns a \t into a space and drops every other
+/// control character, so such a folder would read back as another one, or under another name. The
+/// session hook takes a payload's folder by it, and `workdir --set` the folder it is handed.
 pub(crate) fn settable(d: &str) -> bool {
     !d.bytes().any(|b| b < 32 || b == 127) && holds(d)
 }

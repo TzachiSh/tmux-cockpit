@@ -142,7 +142,8 @@ pub fn workdir_main(args: &[String]) -> i32 {
 /// it at once. Nothing on stdout. Exit 2 and one line on stderr for a `<dir>` that is not an
 /// absolute path to a folder that is there, or holds a control character, by the rule the session
 /// hook takes its folder by ([`crate::data::workdir::settable`]), with nothing set; exit 1 and one
-/// line when the read or the write failed. Not a hook verb: the hook ABI stays.
+/// line when the read failed or answered for another pane, or the write failed. Not a hook verb:
+/// the hook ABI stays.
 fn workdir_set(dir: &str, pane: &str) -> i32 {
     if !crate::data::workdir::settable(dir) {
         eprintln!("cockpit-tui: workdir --set: {dir:?} is not an absolute path to a folder, or holds a control character");

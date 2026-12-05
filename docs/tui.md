@@ -4492,11 +4492,12 @@ So the tab, the border and the board name a folder set by hand at once. `agent-s
 runs it, and so does `SessionEnd`'s restore of a recorded dir. Nothing on stdout. Exit 2 and
 one line on stderr for a `<dir>` that is not an absolute path to a folder that is there, or
 holds a control character, and nothing set: the rule the session hook takes its folder by
-(`data::workdir::settable`). Exit 1 and one line when the read or the write fails
-(`COCKPIT_READONLY` refuses the write); exit 2 with the usage for a missing or malformed pane
-id. It is no hook verb, so the hook ABI stays 5. A board with no `--set` answers with its old
-usage line and exit 2, which `tui_stale` reads as older than the plugin: both callers say
-`TUI_BUILD_MSG`, `make tui`.
+(`data::workdir::settable`). Exit 1 and one line, and nothing set, when the read fails or
+answers with another pane's row (`pane_answer`, the test `one_row` and `label_of` make of
+their reads), or when the write fails (`COCKPIT_READONLY` refuses it); exit 2 with the usage
+for a missing or malformed pane id. It is no hook verb, so the hook ABI stays 5. A board with
+no `--set` answers with its old usage line and exit 2, which `tui_stale` reads as older than
+the plugin: both callers say `TUI_BUILD_MSG`, `make tui`.
 
 **`cockpit-tui label %N`** (#1407) prints how a message names that pane, `session:window ·
 name` (`data::Label::spelled`), cleaned of control and bidi characters, alone on one
