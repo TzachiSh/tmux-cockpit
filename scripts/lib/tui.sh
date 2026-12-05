@@ -18,14 +18,24 @@ esac
 
 # Prints the version it found. 1: missing or will not run; 2: below TUI_MIN. The one answer to
 # whether the board is too old (#1899). Its callers include tm and agent-state's account arms before
-# a verb (#2087), the board, the panel, tmux-branch and tmux-open-path (#2109), and hook_run and
-# stale_fix after a refusal (#1987). tui_refusal words its code.
+# a verb (#2087), tui_state for the scripts that ask before a verb (#2109, #2146), and hook_run
+# and stale_fix after a refusal (#1987). tui_refusal words its code.
 tui_check() {
     local v
     v=$("$COCKPIT_TUI_BIN" --version 2>/dev/null); v=${v##* }; v=${v#v}
     [ -n "$v" ] || return 1
     printf '%s\n' "$v"
     semver_ge "$v" "$TUI_MIN" || return 2
+}
+# tui_state: tui_check's answer, kept for the life of the shell (#2146). The first call runs
+# tui_check and keeps its code in TUI_RC and the version in TUI_VER. A later call forks nothing.
+# It returns TUI_RC. Call it plainly: inside $( ) both variables are lost with the subshell.
+# Neither is exported, so a child script runs its own check. tm, the board, the panel,
+# tmux-branch and tmux-open-path ask it before a verb.
+tui_state() {
+    # shellcheck disable=SC2034  # TUI_VER: its callers pass it to tui_refusal
+    [ -n "${TUI_RC:-}" ] || { TUI_VER=$(tui_check); TUI_RC=$?; }
+    return "$TUI_RC"
 }
 
 # The hook ABI the scripts call cockpit-tui's `hook` with (epic #1618). tui/src/hook.rs's ABI

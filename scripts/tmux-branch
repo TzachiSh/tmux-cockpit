@@ -115,8 +115,7 @@ redraw() { [ -n "${TMUX:-}" ] && tmux refresh-client -S 2>/dev/null; return 0; }
 # is a note on its screen, and it prints nothing once an action ran. A line on stdout comes
 # from a binary older than the plugin, and nothing here acts on it (#1271). One that is missing,
 # will not run or is below TUI_MIN runs no verb: tui_refusal's line says why (#2109).
-tui_v=$(tui_check); tui_rc=$?
-[ "$tui_rc" = 0 ] || { tui_refusal "$tui_rc" "$tui_v"; fail "cockpit: $REPLY"; }
+tui_state || { tui_refusal "$TUI_RC" "$TUI_VER"; fail "cockpit: $REPLY"; }
 
 # One stderr capture for the picker, removed on any exit, taken only when mktemp's answer
 # is a new, empty file of the user's (#1322). Without one the picker runs as before, a stale
