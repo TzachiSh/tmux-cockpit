@@ -515,11 +515,12 @@ any route: a `.clippy.toml` beside `clippy.toml`, a renamed table,
 `cargo clippy --all-features` run by hand builds the canaries and shows their
 errors. That is the canary doing its job.
 
-`tests/tui-hook-canary.sh` checks that a shipped build still catches a hook
+`tests/tui-hook-canary.sh` checks that a release build still catches a hook
 plugin's panic (#2119). `make tui-test` runs it last, or
 `make tui-hook-canary` alone. It builds the release binary with the
-`hook-canary` feature, in its own target folder under the board's, and
-installs nothing, so `make tui-bin` never picks it up. The feature puts a
+`hook-canary` feature, in `hook-canary` under `CARGO_TARGET_DIR`, or under
+`tui/target` when that is unset. It installs nothing, so `make tui-bin`
+never picks it up. The feature puts a
 plugin first in the dispatcher's list whose `on` panics on every
 SubagentStart. With TMUX unset and a scratch state folder, the script feeds
 one start payload to the binary's `hook sub-start` and to

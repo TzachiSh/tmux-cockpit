@@ -61,7 +61,7 @@ jobs:
         run: |
           cargo run --locked --manifest-path contracts/check/Cargo.toml
           cargo test --locked --manifest-path contracts/check/Cargo.toml
-      # The release build is a separate failure mode from the test build: the shipped
-      # binary, LTO on default features, compiles only here. tui-test-clean builds
-      # tests/tui-hook-canary.sh's release binary, with a feature that never ships.
+      # The release build is a separate failure mode from the test build: make tui
+      # builds the release profile, LTO on, with default features. tui-test-clean
+      # builds tests/tui-hook-canary.sh's release binary, with the hook-canary feature.
       - run: make tui

@@ -5,8 +5,9 @@
 # fault as its one line of stderr, and scripts/agent-state sub-start on that binary must exit 0
 # and print nothing. Both must still write the subagent log's start row. Only a profile that
 # unwinds can do this, and the test profile always unwinds, so no cargo test row sees it. The
-# build goes to its own target folder under the board's and installs nothing. Run from make
-# tui-test, last, in the same environment as its other lines. Usage: tests/tui-hook-canary.sh
+# build goes to hook-canary under CARGO_TARGET_DIR, or under tui/target when that is unset, and
+# installs nothing. Run from make tui-test, last, in the same environment as its other lines.
+# Usage: tests/tui-hook-canary.sh
 set -u
 top=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 st=''
