@@ -4486,8 +4486,9 @@ always `·`, as the shell's own notes spell it. Exit 0 with the line; exit 1 and
 stdout when the pane is gone or tmux is not reachable; exit 2 for a missing or malformed
 pane id, or a second argument, with the usage on stderr only. The shell's one way to a
 label is `label_ask` (`scripts/lib/label.sh`), which says `the pane` whenever the binary
-cannot answer: a gone pane, a missing binary, an older one with no `label`, or a hang past
-its bound. The shell builds no label of its own.
+cannot answer: a gone pane, or a hang past its bound. A board `tui_state` refuses is not
+asked: each caller says `tui_refusal`'s line first, from its own check (#2146). The shell
+builds no label of its own.
 
 **`cockpit-tui msg send`** (#1575) passes a message from one agent session to another,
 **`cockpit-tui msg read`** prints it for the receiver, and **`cockpit-tui msg who`** lists the

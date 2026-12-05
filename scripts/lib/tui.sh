@@ -11,9 +11,11 @@ case ${COCKPIT_TUI_BIN:-} in
     /*) ;;
     *) COCKPIT_TUI_BIN=$(cd -P "${BASH_SOURCE[0]%/*}/../.." && pwd)/bin/cockpit-tui ;;
 esac
-# tui_state's answer starts empty at each load: a TUI_RC or TUI_VER from the environment is
+# tui_state's answer starts empty in each script: a TUI_RC or TUI_VER this shell did not set is
 # dropped, with its export attribute, so no script takes a parent's answer for its own (#2146).
-unset TUI_RC TUI_VER
+# TUI_SHELL names the shell the answer belongs to. A second load in that shell keeps the answer,
+# and a subshell shares $$, as it is the same run. None of the three is exported.
+[ "${TUI_SHELL-}" = "$$" ] || { unset TUI_RC TUI_VER; TUI_SHELL=$$; }
 # shellcheck source=vnum.sh
 . "${BASH_SOURCE[0]%/*}/vnum.sh" || return 1
 # shellcheck source=fmt.sh
@@ -34,7 +36,9 @@ tui_check() {
 # tui_check and keeps its code in TUI_RC and the version in TUI_VER. A later call forks nothing.
 # It returns TUI_RC. Call it plainly: inside $( ) both variables are lost with the subshell.
 # Neither is exported, and the lib drops an inherited one as it loads, so a child script runs
-# its own check. tm, the board, the panel, tmux-branch and tmux-open-path ask it before a verb.
+# its own check. tm, the board, the panel, tmux-branch, tmux-open-path and tmux-review ask it
+# before a verb, and lib/workdir.sh and lib/label.sh as they load, so workdir_ask, label_ask and
+# every subshell after them read the kept answer and fork nothing.
 tui_state() {
     # shellcheck disable=SC2034  # TUI_VER: its callers pass it to tui_refusal
     [ -n "${TUI_RC:-}" ] || { TUI_VER=$(tui_check); TUI_RC=$?; }

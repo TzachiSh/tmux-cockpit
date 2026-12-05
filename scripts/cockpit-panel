@@ -41,8 +41,10 @@ STATE='' LOG=''
 . "$DIR/scripts/lib/claudeenv.sh" || exit 1
 BIN=$COCKPIT_TUI_BIN
 
-# The folder the pane works in (#1344): the binary's answer (workdir_ask, bounded), else
-# the pane's cwd. A new session or a move to another repo changes it, the command stays.
+# The folder the pane works in (#1344): the binary's answer (workdir_ask, bounded). When the
+# board runs and has no answer for the pane, the pane's cwd. A board tui_state refuses never
+# gets here, so no cwd stands in for it: the panel's own check below ends the run first
+# (#2146). A new session or a move to another repo changes it, the command stays.
 pane_wd() {                   # <pane> -> a folder, or nothing
     local w; w=$(workdir_ask "$1")
     [ -n "$w" ] || w=$(tmux display -p -t "$1" '#{pane_current_path}' 2>/dev/null)

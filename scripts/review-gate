@@ -123,8 +123,9 @@ flag_pane() {
         # 0 is a change to review, 1 a clean tree or one only other live sessions changed
         # (lib/writes.sh, #1658). Anything else leaves the mark as it is:
         # 2, the diff, the pane's work dir or its repo could not be read (#944, #959, #1286),
-        # 3, tmux-review could not load, and 126, 127 or a signal, it could not run (#959),
-        # are neither. Those say why in @cockpit_review_err (#960).
+        # 3, tmux-review could not load, 5, it refused the board (#2146), and 126, 127 or a
+        # signal, it could not run (#959), are neither. Those say why in @cockpit_review_err
+        # (#960). For 5 the reason is tui_refusal's line, from this hook's own tui_state.
         "$here/tmux-review" --delta "$pane" >/dev/null 2>&1
         rc=$?
         case $rc in
@@ -132,6 +133,11 @@ flag_pane() {
             1) want="" err="" ;;
             2) want=$review err="the diff cannot be read" ;;
             3) want=$review err="tmux-review cannot load" ;;
+            5) want=$review err="tmux-review cannot run (exit 5)"
+               # shellcheck source=lib/tui.sh
+               if . "${d%/*}/lib/tui.sh" 2>/dev/null && ! tui_state; then
+                   tui_refusal "$TUI_RC" "$TUI_VER"; err=$REPLY
+               fi ;;
             *) want=$review err="tmux-review cannot run (exit $rc)" ;;
         esac
     fi
@@ -148,10 +154,18 @@ flag_pane() {
             tmux set-option -p -t "$pane" @cockpit_review_err "$err" 2>/dev/null
             # shellcheck source=lib/fmt.sh
             if . "${d%/*}/lib/fmt.sh" 2>/dev/null; then
-                # the pane by its label (#1407), read in a subshell: only here, on a change
+                # the pane by its label (#1407), only here, on a change. A board tui_state
+                # refuses gives no label, and the message says tui_refusal's line (#2146).
+                who='the pane' why=''
                 # shellcheck source=lib/label.sh
-                who=$(. "${d%/*}/lib/label.sh" 2>/dev/null && label_ask "$pane") || who=
-                hook_fault "the ◆ of ${who:-the pane} cannot be updated: $err"
+                if . "${d%/*}/lib/label.sh" 2>/dev/null; then
+                    if tui_state; then who=$(label_ask "$pane")
+                    else
+                        tui_refusal "$TUI_RC" "$TUI_VER"
+                        [ "$err" = "$REPLY" ] || why=" · $REPLY"
+                    fi
+                fi
+                hook_fault "the ◆ of $who cannot be updated: $err$why"
             fi
         else tmux set-option -pu -t "$pane" @cockpit_review_err 2>/dev/null; fi
     fi

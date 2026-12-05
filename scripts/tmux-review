@@ -83,6 +83,9 @@ tmux-review — review an agent's uncommitted diff, one comment at a time.
                                         Claude Code's env scrub no tmux server answered
   tmux-review --request <pane>          the agent asks: one popup on <pane>; the batch on stdout, exit 10
   tmux-review --dir <pane>              the tree <pane> works in, as the board shows it
+A mode that reads a pane (none, --delta, --request, --dir, --deliver, and --loop with -p) exits 5
+with the reason on stderr when cockpit-tui is missing, will not run or is older than the plugin
+needs.
 In revdiff: its own keys (? lists them); q saves the comments, Q discards.
 After it: d deliver   a approve (no comments)   r review again   b base   x discard   l leave
 USAGE
@@ -107,6 +110,15 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -z "$REVIEW_PANE_ID" ] || is_pane "$REVIEW_PANE_ID" || { usage; exit 2; }
+# The modes that read a pane's folder or its label ask the board first (#2146): for a board
+# tui_state refuses they say tui_refusal's line on stderr and exit 5, so none goes on with a
+# folder the board did not give. --loop names its pane in the prompt when it has one
+# (REVIEW_PANE_ID), and checks then. --compose and --done read no pane.
+case "${1:-}:$REVIEW_PANE_ID" in --delta:*|--request:*|--dir:*|--deliver:*|:*|--loop:?*)
+    if ! tui_state; then
+        tui_refusal "$TUI_RC" "$TUI_VER"; printf 'cockpit: %s\n' "$REPLY" >&2; exit 5
+    fi ;;
+esac
 
 # Each mode sources only the libs it calls. A lib that fails to load exits 3: --delta's 1
 # means a clean tree, or one changed only by other sessions, and 2 a diff it cannot read, and

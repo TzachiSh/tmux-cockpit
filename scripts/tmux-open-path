@@ -67,7 +67,8 @@ note() { [ "$DRY" -eq 1 ] || dmsg "$*"; }
 
 # tui_ready: 0 when the board can run a verb. Else it says why and returns 1: tui_refusal's line
 # for a board that is missing, will not run or is below TUI_MIN (#2109). It loads nothing:
-# lib/workdir.sh, loaded for the pane's folder before either caller runs, brings in lib/tui.sh.
+# its one caller runs right after lib/workdir.sh, which brings in lib/tui.sh, and before the
+# pane's folder is read, so every run but --dry-run asks once and first (#2146).
 tui_ready() {
     tui_state || { tui_refusal "$TUI_RC" "$TUI_VER"; note "cockpit: $REPLY"; return 1; }
 }
@@ -138,7 +139,7 @@ $(shq "$file:${ln:-1}:${col:-1}") >/dev/null 2>&1")"
 # A markdown file opens read-only in cockpit-tui view; e goes on to open_one at
 # the line it showed. run-shell has no terminal, so a popup re-enters with
 # --view; from the picker's popup (one per client) it draws in place.
-# 1: not for the viewer (another file, @cockpit_md_view off, no binary, failed).
+# 1: not for the viewer (another file, @cockpit_md_view off, failed).
 # A third argument "any" lifts the markdown-extension gate: the browser's view
 # verb sends every regular file here (#406).
 md_view() {
@@ -148,8 +149,6 @@ md_view() {
     fi
     [ -f "$file" ] && [ -z "${MD_EDIT:-}" ] || return 1
     [ "$(tmux show-option -gqv @cockpit_md_view)" != off ] || return 1
-    # shellcheck source=lib/tui.sh
-    . "${d%/*}/lib/tui.sh" 2>/dev/null && [ -x "$COCKPIT_TUI_BIN" ] || return 1
     if [ "$PICK" -eq 0 ] && [ "$VIEW" -eq 0 ] && [ "$BROWSE" -eq 0 ]; then
         # a popup needs a client; decided here, as the popup's status is its
         # command's (129 when the client detaches)
@@ -364,7 +363,6 @@ browse_state() {
 browse_folder() {
     local pw ph err key rc sel='' path at=$dir
     local -a STATE=()
-    tui_ready || return 1
     if [ "$BROWSE" -eq 0 ]; then
         pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
         ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
@@ -428,6 +426,9 @@ else
     # @cockpit_dir, else pane_current_path (#1345). Nothing for a pane that is gone.
     # shellcheck source=lib/workdir.sh
     . "${d%/*}/lib/workdir.sh" || exit 1
+    # A board that cannot run is said here, before the pane's folder is read and before any
+    # popup, editor or viewer (#2146). 0: run-shell would show a non-zero exit over the note.
+    tui_ready || exit 0
     dir=$(pane_workdir "$pane")
     # popup titles name the folder used through folder_title (#1887). -T is a format, so each
     # title goes through fesc whole: a trailing ; is escaped only at the end of an argument (#1795).
@@ -589,9 +590,7 @@ if [ ${#FILES[@]} -eq 1 ]; then
     open_one "${FILES[0]}" "${LINES[0]}" "${COLS[0]}"; exit 0
 fi
 
-# Several: a popup re-enters with --pick and rebuilds the list. A board that cannot run it
-# is said before the popup opens.
-tui_ready || exit 0
+# Several: a popup re-enters with --pick and rebuilds the list.
 if [ "$PICK" -eq 0 ]; then
     pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
     ph=$(tmux show-option -gqv @cockpit_popup_height); ph=${ph:-70%}
