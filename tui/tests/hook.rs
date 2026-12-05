@@ -1827,6 +1827,23 @@ fn accounts_auto_moves_a_pane_whose_account_is_closed() {
     );
 }
 
+/// #2116: the move's message names an agent with no session name by its folder's name, field 17,
+/// as its tab and its board row do, through `agent_at`'s read, never by its window.
+#[test]
+fn accounts_auto_names_an_agent_with_no_session_name_by_its_folder() {
+    let f = fixture("acct-auto-folder");
+    let (env, mut row) = auto_rig(&f, Some("auto"), true);
+    row[17] = "zz-folder".into();
+    put_row(&f, &row);
+    assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
+    let said = "cockpit: t:1 · zz-folder moved from main to 2: main closed ";
+    let log = auto_log(&f);
+    assert!(
+        log.len() == 1 && log[0].starts_with(&format!("accounts auto %5: {said}")),
+        "{log:?}"
+    );
+}
+
 /// #1604: in auto mode the switch's every refusal stands, here a turn that runs and no other open
 /// account. Each is logged with the switch's reason and exits 0, as the hook that runs it can do
 /// nothing with an error. Nothing restarts and nothing is shown.
@@ -2408,6 +2425,71 @@ fn a_resume_of_the_id_the_pane_holds_saves_its_start_folder_on_a_real_tmux() {
         tm(&["display-message", "-p", "-t", &pane, marks]),
         format!("{ID}|{}|yes", start.display())
     );
+    server.stop();
+}
+
+/// #2116: the `session` verb publishes @cockpit_folder, the name of the folder the board's rule
+/// picks for the folder the hook wrote, on a real tmux: a private `-L` server, never the user's.
+/// A new session in `zz-hook`, whose transcript holds a Bash call into the git tree `zz-tree` a
+/// moment ago, publishes `zz-tree`. A move to `zz-other`, with no transcript, publishes
+/// `zz-other`.
+#[test]
+fn the_session_verb_publishes_the_folder_the_rule_picks_on_a_real_tmux() {
+    const ID: &str = "11111111-2222-4333-8444-555555555555";
+    let f = fixture("session-folder");
+    let sock = format!("cockpit-hook-folder-{}", std::process::id());
+    let mut server = fake::Server::new(&sock);
+    if !server.start(|c| {
+        c.args(["new-session", "-d", "-s", "h", "-c"]).arg(&f.0).arg("sleep 300");
+    }) {
+        eprintln!("SKIP: no tmux to start a private server");
+        return;
+    }
+    let tm = |a: &[&str]| {
+        let o = Command::new("tmux").args(["-L", &sock]).args(a).output().unwrap();
+        String::from_utf8_lossy(&o.stdout).trim_end().to_string()
+    };
+    let pane = tm(&["display-message", "-p", "-t", "=h:0.0", "#{pane_id}"]);
+    let [hook_dir, tree, other] = ["zz-hook", "zz-tree", "zz-other"].map(|n| f.0.join(n));
+    std::fs::create_dir(&hook_dir).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    // a work tree's top as data::activein reads one: a .git folder holding HEAD
+    std::fs::create_dir_all(tree.join(".git")).unwrap();
+    std::fs::write(tree.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+    let cfg = f.0.join(".claude");
+    let tp = cfg.join(format!("projects/-zz/{ID}.jsonl"));
+    std::fs::create_dir_all(tp.parent().unwrap()).unwrap();
+    let now = Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"]).output().unwrap();
+    let call = serde_json::json!({"type": "tool_use", "id": "u1", "name": "Bash",
+        "input": {"command": format!("cd {} && make", tree.display())}});
+    let row = serde_json::json!({"type": "assistant", "timestamp": String::from_utf8_lossy(&now.stdout).trim(),
+        "cwd": hook_dir, "message": {"content": [call]}});
+    std::fs::write(&tp, format!("{row}\n")).unwrap();
+    let via = format!("tmux -L {sock}");
+    // a COCKPIT_READONLY of the caller's would refuse the writes
+    let env = [
+        ("TMUX_PANE", pane.as_str()),
+        ("COCKPIT_TMUX", via.as_str()),
+        ("COCKPIT_READONLY", ""),
+        ("CLAUDE_CONFIG_DIR", cfg.to_str().unwrap()),
+    ];
+    let prompt = |cwd: &Path, tp: Option<&Path>| {
+        let mut p = serde_json::json!({"session_id": ID, "cwd": cwd, "hook_event_name": "UserPromptSubmit",
+            "prompt": "hi"});
+        if let Some(t) = tp {
+            p["transcript_path"] = serde_json::json!(t);
+        }
+        verb_on(&f.0, "session", &p.to_string(), &env)
+    };
+    let folder = || tm(&["show-option", "-pqv", "-t", &pane, "@cockpit_folder"]);
+    assert_eq!(prompt(&hook_dir, Some(&tp)), (Some(0), String::new()));
+    assert_eq!(
+        folder(),
+        "zz-tree",
+        "a new session whose transcript reached a git tree a moment ago"
+    );
+    assert_eq!(prompt(&other, None), (Some(0), String::new()));
+    assert_eq!(folder(), "zz-other", "a move, with no transcript");
     server.stop();
 }
 

@@ -57,6 +57,8 @@ fn pane(id: &str, wher: &str, title: &str, state: &str) -> Pane {
         id: id.into(),
         wher: wher.into(),
         title: title.into(),
+        // #2116: the name the plugin's format gives an agent with a session name
+        agent_name: title.into(),
         state: state.into(),
         cmd: "claude".into(),
         ..Default::default()
