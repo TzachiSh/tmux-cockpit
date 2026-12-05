@@ -4,9 +4,9 @@
 //! before main, so a write to a pipe with no reader fails with `BrokenPipe` and ends nothing by
 //! itself. Here it ends the process with exit 0 and no line, as ripgrep and bat end. Any other
 //! failed write ends it with exit 1 and `cockpit-tui: cannot print: <error>` on stderr.
-//! tui/Cargo.toml denies clippy's `print_stdout`, so no print macro comes back. The verbs that
-//! write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep
-//! their own exits.
+//! lib.rs and main.rs deny clippy's `print_stdout`, so no print macro comes back. The verbs
+//! that write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook)
+//! keep their own exits.
 use std::fmt::{self, Display};
 use std::io::{self, ErrorKind, Write};
 

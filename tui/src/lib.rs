@@ -4,6 +4,10 @@
 // --document-private-items (make tui-test), so a pub item's doc may link the
 // private helper it leans on (#739).
 #![allow(rustdoc::private_intra_doc_links)]
+// The binary prints on stdout only through out::line and out::print, where a reader that has
+// gone is exit 0 and no panic (#2156). Here and not in tui/Cargo.toml, whose [lints] clippy
+// --all-targets also applies to tui/examples.
+#![deny(clippy::print_stdout)]
 pub mod backend;
 pub mod basket;
 pub mod board;

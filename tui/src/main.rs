@@ -1,5 +1,8 @@
 //! The CLI. It never mutates: it prints `<verb> <pane-id>` and a shell wrapper
 //! runs it.
+// main prints through cockpit_tui::out as the lib does, and each crate root takes its own deny
+// (#2156).
+#![deny(clippy::print_stdout)]
 use cockpit_tui::panel::{action, app, capture::capture, view};
 use cockpit_tui::{board, data, fleet, out, theme};
 
