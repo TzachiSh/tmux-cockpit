@@ -32374,6 +32374,14 @@ for fb_v in '' 0.8.3; do
     is "--folder: a board that answers --version with [$fb_v] is refused before the popup" \
        "1|0|--version;" "$fb_g|$(fbn display-popup)|$(tr '\n' ';' < "$FB/vcalls")"
 done
+# A lib/tui.sh that does not load is said in words, and no popup opens (#2109).
+mkdir -p "$FB/nt/scripts" && cp -R "$DIR/scripts/." "$FB/nt/scripts/"
+rm -f "$FB/nt/scripts/lib/tui.sh"; : > "$FB/calls"
+env PATH="$FB/bin:$PATH" COCKPIT_TUI_BIN="$FB/bin/cockpit-tui" TMUX="$FBSOCK,0,0" \
+    timeout 30 "$FB/nt/scripts/tmux-open-path" --folder "$FBP" </dev/null >"$FB/out" 2>&1
+is "--folder with a lib/tui.sh that does not load says so and opens no popup" "1|0" \
+   "$(grep -cF "cockpit: tmux-open-path could not load lib/tui.sh" "$FB/calls")|$(
+       fbn display-popup)"
 unset fb_fix fb_min fb_v fb_w fb_g
 
 # --browse hands the browser the pane's folder
