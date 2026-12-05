@@ -17,21 +17,24 @@
 //! number.
 //!
 //! A verb runs in four steps, a module each: [`input`] reads the payload under its bounds,
-//! [`mod@env`] reads the environment once, [`plan`] turns the payload and the time into the
-//! writes with no IO, and [`apply`] makes them, the only file writes. A `sub-*` verb's payload is
-//! typed for its verb first ([`event`], #2119), and [`plugins::subagent_log`] reads that.
-//! `acct-note`'s edge also reads the file of the pane's account, after tmux names that account.
-//! `session` and `session-id` write tmux options, not files: [`session`] holds their read, plan
-//! and writes.
+//! [`mod@env`] reads the environment once, the writes are planned with no IO, and [`apply`] makes
+//! them, the only file writes. A `sub-*` verb's payload is typed for its verb first ([`event`],
+//! #2119). The dispatcher ([`dispatch`]) then hands it to each plugin that holds a grant for its
+//! event ([`plugins`]) and keeps the writes each grant allows. `acct-note`'s writes come from
+//! [`plan::note`], and its edge also reads the file of the pane's account, after tmux names that
+//! account. `session` and `session-id` write tmux options, not files: [`session`] holds their
+//! read, plan and writes.
 use crate::data::Launch;
 use std::io::Write;
 use std::time::SystemTime;
 
 mod apply;
+mod dispatch;
 mod env;
 mod event;
 mod input;
 mod plan;
+mod plugin;
 mod plugins;
 mod session;
 pub mod subs;
@@ -50,7 +53,8 @@ pub enum Exit {
     Done,
     /// The work failed, and why on stderr: `--abi`, when it cannot write its number, every verb
     /// but `acct-note`, when the walk to the claude above the hook cannot read a process on its
-    /// way (#1750, #1992), and `acct-note` at a closing edge whose `@cockpit_switch`
+    /// way (#1750, #1992), a `sub-*` verb whose plugin failed or planned a write beyond its grant
+    /// (#2119), and `acct-note` at a closing edge whose `@cockpit_switch`
     /// [`switch_mode`](crate::data::accounts::switch_mode) refuses or tmux does not answer, or
     /// whose `if-shell` tmux refuses (#1604).
     Failed,
@@ -224,8 +228,13 @@ fn edge(c: Call) -> Result<(), String> {
         Call::Session | Call::SessionId => session::run(&payload, env.pane(), env.config(), c == Call::Session),
         Call::Sub(v) => {
             let ev = event::read(v, &payload).map_err(|e| format!("the payload does not type: {e}"))?;
-            files(&env, |_, now| plugins::subagent_log::plan(&ev, now));
-            Ok(())
+            let mut faults = Vec::new();
+            files(&env, |_, now| {
+                let run = dispatch::run(&ev, &plugin::Ctx { now }, plugins::ALL);
+                faults = run.faults;
+                run.ops
+            });
+            dispatch::said(&faults)
         }
         Call::AcctNote => {
             let mut edge = None;

@@ -269,11 +269,9 @@ pub fn desc(v: &RawValue) -> Option<&str> {
 /// reader maps it by: `tool_input.task_id`, the name the model gave when plain, and
 /// `tool_response.command`, the description. Only a teammate's: a shell's or any other task's
 /// description could name one. A failed TaskStop fires no hook. The payload's `tool_response`
-/// is not documented: a change to it drops the rows.
+/// is not documented: a change to it drops the rows. subagent-log's grant runs it for TaskStop
+/// alone (#2119).
 pub fn taskstop<'a>(e: &PostToolUse<'a>) -> Option<Row<'a>> {
-    if e.tool_name? != "TaskStop" {
-        return None;
-    }
     let (input, output) = (e.tool_input.as_ref()?, e.tool_response.as_ref()?);
     match output.task_type? {
         "local_agent" => Some(Row::Kill(output.task_id?)),
