@@ -2852,8 +2852,9 @@ note.
 - The hook ABI is 2. `cockpit-tui hook --abi 2 <verb>` runs one of agent-state's six subagent
   verbs, `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile`,
   on the hook's payload, and writes the subagent log and its `.live` file
-  (docs/states-and-hooks.md, "Subagent event log"). None takes an argument. Each exits 0
-  whatever the payload, and prints nothing.
+  (docs/states-and-hooks.md, "Subagent event log"). None takes an argument. Each prints
+  nothing on stdout and exits 0 whatever the payload, but for one whose `hook_event_name`
+  names another event. That one writes nothing and exits 1 with both names on stderr (#2119).
 - `sub-end` also drops the session's list of written files, `writes/<session_id>` (#1658,
   docs/review.md), and every list nobody has written in 7 days, when `writes/` is a private
   folder (`store::present_dir`, #1921). `scripts/lib/writes.sh` keeps the list's record and its
