@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The canary of #2119: a release build of cockpit-tui must catch a hook plugin's panic. The
+# hook-canary feature puts a plugin first whose on() panics on every SubagentStart. With TMUX
+# unset and a scratch state folder, the binary's hook sub-start must exit 1 with that plugin's
+# fault as its one line of stderr, and scripts/agent-state sub-start on that binary must exit 0
+# and print nothing. Both must still write the subagent log's start row. Only a profile that
+# unwinds can do this, and the test profile always unwinds, so no cargo test row sees it. The
+# build goes to hook-canary under CARGO_TARGET_DIR, or under tui/target when that is unset, and
+# installs nothing. Run from make tui-test, last, in the same environment as its other lines.
+# Usage: tests/tui-hook-canary.sh
+set -u
+top=$(cd "$(dirname "$0")/.." && pwd) || exit 1
+st=''
+# The scratch folder goes on every exit path, a failed build included. HUP, INT and TERM are
+# trapped too, as tests/clean-run.sh traps them (#1127).
+thc_clean() { trap '' HUP INT TERM; [ -z "$st" ] || rm -rf -- "$st"; }
+thc_sig() { trap '' HUP INT TERM; exit $((128 + $1)); }
+trap thc_clean EXIT
+trap 'thc_sig 1' HUP; trap 'thc_sig 2' INT; trap 'thc_sig 15' TERM
+st=$(mktemp -d) || exit 1
+fail() { echo "tui-hook-canary: $*" >&2; exit 1; }
+# shellcheck source=../scripts/lib/cargo-build.sh
+. "$top/scripts/lib/cargo-build.sh" || fail "scripts/lib/cargo-build.sh did not load"
+exe=$(export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$top/tui/target}/hook-canary"
+    cargo_build_exe "$top/tui/Cargo.toml" --features hook-canary 2> "$st/build.log") || {
+    tail -n 20 "$st/build.log" >&2
+    fail "the release build with --features hook-canary failed"
+}
+# HOOK_ABI, the number the scripts call the hook with. With COCKPIT_TUI_BIN absolute, lib/tui.sh
+# runs nothing as it loads.
+COCKPIT_TUI_BIN=$exe
+# shellcheck source=../scripts/lib/tui.sh
+. "$top/scripts/lib/tui.sh" || fail "scripts/lib/tui.sh did not load"
+pay='{"session_id":"s1","agent_id":"a1"}'
+# start_row <state folder>: the subagent log's row for s1, its kind and agent
+start_row() { cut -f2,3 "$1/tmux-cockpit/subs/s1.log" 2> /dev/null | tr '\t' ' '; }
+# Under the env scrub, agent-state reads the state folder from a tmux server: none here.
+run() { env -u TMUX -u TMUX_PANE -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB "$@"; }
+
+err=$(printf '%s\n' "$pay" | run XDG_STATE_HOME="$st/a" "$exe" hook --abi "$HOOK_ABI" sub-start \
+    2>&1 > "$st/a.out")
+rc=$?
+[ "$rc" = 1 ] ||
+    fail "the binary exited $rc, want 1 (134 is SIGABRT: the release profile aborts): $err"
+[ ! -s "$st/a.out" ] || fail "the binary printed on stdout: $(cat "$st/a.out")"
+re='^cockpit-tui: hook: plugin canary panicked at src/hook/plugins/canary\.rs:[0-9]+:[0-9]+$'
+[[ $err =~ $re ]] || fail "the binary's stderr is [$err], want one line: the canary plugin's fault"
+row=$(start_row "$st/a")
+[ "$row" = "start a1" ] || fail "the binary wrote [$row] to subs/s1.log, want start a1"
+
+out=$(printf '%s\n' "$pay" | run XDG_STATE_HOME="$st/b" COCKPIT_TUI_BIN="$exe" \
+    "$top/scripts/agent-state" sub-start 2>&1)
+rc=$?
+[ "$rc" = 0 ] && [ -z "$out" ] ||
+    fail "scripts/agent-state sub-start exited $rc and printed [$out], want 0 and nothing"
+row=$(start_row "$st/b")
+[ "$row" = "start a1" ] || fail "scripts/agent-state wrote [$row] to subs/s1.log, want start a1"
+echo "tui-hook-canary: a release build caught the canary plugin's panic"

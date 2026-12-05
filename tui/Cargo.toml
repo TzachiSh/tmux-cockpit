@@ -83,10 +83,15 @@ test = true
 
 # The canary of #1132: raw environment writes the gate's clippy must refuse. Built only
 # when named with this feature, by tests/tui-clippy-canary.sh: never by a plain build,
-# `cargo test`, `clippy --all-targets` or a release build, which use default features.
+# `cargo test`, the gate's clippy and rustdoc or a release build, none of which names it.
 # The second holds a write under an inner allow, which only a forbid refuses (E0453).
 [features]
 clippy-canary = []
+# The canary of #2119: a hook plugin that panics, first in the dispatcher's list. Only
+# tests/tui-hook-canary.sh builds a binary with it, a release one, to check that the release
+# profile unwinds and the dispatcher catches that panic. The gate's clippy and rustdoc name it
+# too, so its file is linted. cargo test and the shipped build never do.
+hook-canary = []
 
 [[example]]
 name = "clippy_canary"
