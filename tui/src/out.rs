@@ -1,21 +1,22 @@
-//! Every line the binary prints on stdout goes through [`line()`] or [`print()`] (#2156).
-//! `println!` panics when its write fails, and the panic hook turns that panic into SIGABRT and a
-//! core file, as `cockpit-tui --json | head -1` met once head had gone. std ignores SIGPIPE before
-//! main, so a write to a pipe with no reader fails with `BrokenPipe` and ends nothing by itself.
-//! Here it ends the process with exit 0 and no line, as ripgrep and bat end. Any other failed
-//! write ends it with exit 1 and `cockpit-tui: cannot print: <error>` on stderr. tui/Cargo.toml
-//! denies clippy's `print_stdout`, so no `println!` comes back. The verbs that write stdout
-//! themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their exits.
+//! Every line the binary prints on stdout goes through [`line()`] or [`print()`] (#2156). std's
+//! println macro panics when its write fails, and the panic hook turns that panic into SIGABRT
+//! and a core file, as `cockpit-tui --json | head -1` met once head had gone. std ignores SIGPIPE
+//! before main, so a write to a pipe with no reader fails with `BrokenPipe` and ends nothing by
+//! itself. Here it ends the process with exit 0 and no line, as ripgrep and bat end. Any other
+//! failed write ends it with exit 1 and `cockpit-tui: cannot print: <error>` on stderr.
+//! tui/Cargo.toml denies clippy's `print_stdout`, so no print macro comes back. The verbs that
+//! write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep
+//! their own exits.
 use std::fmt::{self, Display};
 use std::io::{self, ErrorKind, Write};
 
-/// `text` and a newline on stdout, where a `println!` stood.
+/// `text` and a newline on stdout, in place of std's println macro.
 pub fn line(text: impl Display) {
     put(format_args!("{text}\n"));
 }
 
-/// `text` on stdout as it is, with no newline, where a `print!` stood: a prompt, or a text that
-/// ends in its own newline.
+/// `text` on stdout as it is, with no newline, in place of std's print macro: a prompt, or a text
+/// that ends in its own newline.
 pub fn print(text: impl Display) {
     put(format_args!("{text}"));
 }
