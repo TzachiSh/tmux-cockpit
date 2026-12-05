@@ -1,6 +1,6 @@
 //! What a verb writes ([`Op`]), and `acct-note`'s writes for its line ([`note`]): no IO and no
 //! clock. [`super::apply`] makes the writes, in the hook's folders of the state folder. The sub
-//! verbs' writes come from [`super::plugins::subagent_log`].
+//! verbs' writes come from the subagent-log plugin ([`super::plugins`]).
 
 /// A folder of the hook's own, in the state folder's `tmux-cockpit/`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +56,15 @@ pub enum Op {
     Remove { dir: Dir, names: Vec<String> },
     /// The files [`Dir::swept`] takes, last written before `before`, a unix second, removed.
     Sweep { dir: Dir, before: u64 },
+}
+
+impl Op {
+    /// The folder the write is in, which a plugin's grant names ([`super::plugin::Scope`]).
+    pub fn dir(&self) -> Dir {
+        match self {
+            Op::Append { dir, .. } | Op::Replace { dir, .. } | Op::Remove { dir, .. } | Op::Sweep { dir, .. } => *dir,
+        }
+    }
 }
 
 /// `acct-note` (#1603): scripts/agent-context's line `<pane> <reading>`, the reading as it wrote

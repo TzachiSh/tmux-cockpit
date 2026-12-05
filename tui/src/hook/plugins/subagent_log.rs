@@ -1,18 +1,51 @@
-//! subagent-log (#361, #403, #1621): the writes of agent-state's six `sub-*` verbs. It writes the
+//! subagent-log (#361, #403, #1621): the plugin of agent-state's six `sub-*` verbs. It writes the
 //! session's subagent log and its `.live` file in `subs/`. At SessionEnd it drops them and the
-//! session's list of written files in `writes/` (#1658), and sweeps both folders.
-use crate::hook::event::{Body, HookEvent};
+//! session's list of written files in `writes/` (#1658), and sweeps both folders. Its grants are
+//! #2112's row with ruling 8 on #2119: `Files(Subs)` on each event, and `Files(Writes)` too at
+//! SessionEnd. PostToolUse runs it for TaskStop alone, by its matcher.
+use crate::hook::event::{Body, Event, HookEvent};
 use crate::hook::plan::{Dir, Op};
+use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::subs::{self, Row};
 
 /// `sub-end` sweeps the hook files nobody wrote for this long, 7 days: a session that never
 /// ended (a killed pane), or a temp a killed hook left.
-pub const SWEEP_AFTER: u64 = 7 * 24 * 3600;
+const SWEEP_AFTER: u64 = 7 * 24 * 3600;
+
+const SUBS: &[Cap] = &[Cap::State(Scope::Files(Dir::Subs))];
+const SUBS_AND_WRITES: &[Cap] = &[Cap::State(Scope::Files(Dir::Subs)), Cap::State(Scope::Files(Dir::Writes))];
+
+#[rustfmt::skip]
+static GRANTS: &[Grant] = &[
+    Grant { event: Event::SubagentStart, matcher: None, caps: SUBS },
+    Grant { event: Event::SubagentStop, matcher: None, caps: SUBS },
+    Grant { event: Event::TeammateIdle, matcher: None, caps: SUBS },
+    Grant { event: Event::PostToolUse, matcher: Some("TaskStop"), caps: SUBS },
+    Grant { event: Event::Stop, matcher: None, caps: SUBS },
+    Grant { event: Event::SessionEnd, matcher: None, caps: SUBS_AND_WRITES },
+];
+
+/// The plugin, with no state of its own.
+pub struct SubagentLog;
+
+impl Plugin for SubagentLog {
+    fn name(&self) -> &'static str {
+        "subagent-log"
+    }
+
+    fn grants(&self) -> &'static [Grant] {
+        GRANTS
+    }
+
+    fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, String> {
+        Ok(Effects { files: plan(ev, cx.now) })
+    }
+}
 
 /// The writes a sub verb makes for its typed payload `ev` at unix second `now`. Nothing for a
 /// payload without what the verb needs: the hook drops that event. A session id is the one every
 /// file is named by, so with none only `sub-end`'s sweeps are left.
-pub fn plan(ev: &HookEvent<'_>, now: u64) -> Vec<Op> {
+fn plan(ev: &HookEvent<'_>, now: u64) -> Vec<Op> {
     let before = now.saturating_sub(SWEEP_AFTER);
     let [subs_swept, writes_swept] = [Dir::Subs, Dir::Writes].map(|dir| Op::Sweep { dir, before });
     let Some(sid) = ev.head.session_id else {
