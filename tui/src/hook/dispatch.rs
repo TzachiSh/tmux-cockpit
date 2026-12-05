@@ -248,6 +248,10 @@ mod tests {
         panic_here()
     }
 
+    fn resumes() -> Result<Effects, String> {
+        std::panic::resume_unwind(Box::new("zz resumed"))
+    }
+
     fn spawns() -> Result<Effects, String> {
         let _ = std::thread::spawn(worker).join();
         fx(vec![])
@@ -261,10 +265,10 @@ mod tests {
 
     /// The child half of the rows below, run by `crate::panics::tests::run`. With `PANICS_CHILD`
     /// unset it returns, so a plain run passes it. Each mode installs the hook first, as main does.
-    /// `caught:<dir>` runs `boom` and then `next` through [`sub`] with the state folder `dir`,
-    /// which the row made and removes, and checks the fault. `after` runs `boom`, then panics on
-    /// its own thread. `thread` runs `boom`, then `spawns`, whose thread panics. Any other mode
-    /// fails before the hook is in.
+    /// `caught:<dir>` runs `boom`, `resumes` and then `next` through [`sub`] with the state folder
+    /// `dir`, which the row made and removes, and checks both faults. `after` runs `boom`, then
+    /// panics on its own thread. `thread` runs `boom`, then `spawns`, whose thread panics. Any
+    /// other mode fails before the hook is in.
     #[test]
     fn child() {
         let Ok(how) = std::env::var("PANICS_CHILD") else {
@@ -276,9 +280,11 @@ mod tests {
         let (boom, next) = (P("boom", START, boom), P("next", START, a));
         if mode == "caught" {
             let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
-            let done = sub(&Env::state_home(dir), &ev, &[&boom, &next]);
+            let resumes = P("resumes", START, resumes);
+            let done = sub(&Env::state_home(dir), &ev, &[&boom, &resumes, &next]);
             let at = BOOM_AT.get().expect("boom ran");
-            assert_eq!(done, Err(format!("plugin boom panicked at {at}")));
+            let want = format!("plugin boom panicked at {at}; plugin resumes panicked with no location");
+            assert_eq!(done, Err(want));
         } else if mode == "after" {
             assert_eq!(ops(Verb::SubStart, S1, &[&boom]).1.len(), 1, "boom was not caught");
             panic!("zz after");
@@ -288,8 +294,9 @@ mod tests {
     }
 
     /// #2119: a plugin's panic is caught and fails the verb after the writes the others keep. The
-    /// child checks the fault line, with the panic's file, line and column, and `next`'s row is on
-    /// disk. The hook returns before std's message, so stderr stays empty.
+    /// child checks the whole error: boom's fault, with the panic's file, line and column, then
+    /// the fault of `resumes`, which runs no hook, so it has no place, not one left from boom. And
+    /// `next`'s row is on disk. The hook returns before std's message, so stderr stays empty.
     #[test]
     fn a_plugins_panic_fails_the_verb_after_the_writes_the_others_keep() {
         let f = fixture("dispatch-panic");
@@ -323,7 +330,7 @@ mod tests {
     /// and the next plugin's write is kept. No hook runs, so this needs no child.
     #[test]
     fn a_panic_with_no_location_says_so_and_the_next_plugin_still_applies() {
-        let resumes = P("resumes", START, || std::panic::resume_unwind(Box::new("zz resumed")));
+        let resumes = P("resumes", START, resumes);
         let fault = "plugin resumes panicked with no location".to_string();
         let got = ops(Verb::SubStart, S1, &[&resumes, &P("next", START, a)]);
         assert_eq!(got, (vec![op(Dir::Subs, "a")], vec![fault]));

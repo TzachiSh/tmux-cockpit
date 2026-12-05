@@ -59,8 +59,10 @@ pub fn install() {
         // A flag that cannot be read counts as outside a plugin, so the panic aborts.
         if IN_PLUGIN.try_with(Cell::get) == Ok(true) {
             let at = info.location().map(ToString::to_string);
-            // AT holds a String, so the thread's exit destroys it. A plugin run from a destructor
-            // after that finds no AT, and its panic takes the abort path below.
+            // AT holds a String, so the thread's exit destroys it. From then on every plugin call
+            // on that thread aborts, panic or not: in_plugin's AT.take() is with(Cell::take) (std
+            // 1.88 library/std/src/thread/local.rs:442), which panics on a destroyed key (:279-281)
+            // with the flag clear. A plugin that panics there aborts here first, with its message.
             if AT.try_with(|a| a.set(at)).is_ok() {
                 return;
             }
@@ -83,8 +85,9 @@ pub fn on_panic(f: impl Fn() + Send + 'static) {
 }
 
 /// Runs `f`, a plugin's call, under the one catch in tui/src. A panic in `f` is `Err`, with its
-/// place, or `None` for an unwind that ran no hook. The flag is set around `f` alone, so a panic in
-/// the dispatcher around it, or on a thread `f` spawns, still aborts. By std 1.88:
+/// place, or `None` for an unwind that ran no hook. It takes the place after each call, so no
+/// place outlives the call it came from. The flag is set around `f` alone, so a panic in the
+/// dispatcher around it, or on a thread `f` spawns, still aborts. By std 1.88:
 ///
 /// - The hook runs first: "If a custom panic hook has been set, it will be invoked before the panic
 ///   is caught, before unwinding"
