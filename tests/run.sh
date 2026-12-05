@@ -34102,6 +34102,15 @@ is "--check, the mod's value in enabledPlugins is null: a fail mod row, not a mo
 is "--check, cockpit's marketplace entry with no source: a fail mod row that names the source" \
    "$mcw extraKnownMarketplaces.tmux-cockpit.source $mcf" \
    "$(mcbad 'del(.extraKnownMarketplaces["tmux-cockpit"].source)')"
+# The entry's key is the marketplace's name: a name field inside its source does not replace it
+# (#2135).
+mcset "$MC/hooks.json" "$MCON + {extraKnownMarketplaces: {other: {source:
+    {source: \"directory\", path: \$d, name: \"tmux-cockpit\"}}}}"
+is "--check, a source's name field under another key: not cockpit's marketplace (#2135)" \
+   "warn cockpit-events not installed install.sh --hooks" "$(mcrow)"
+is "--check, cockpit's own entry with another name in its source: still this checkout's" \
+   "ok cockpit-events from this checkout" \
+   "$(mcbad '.extraKnownMarketplaces["tmux-cockpit"].source.name = "x"')"
 # The stub fails the mod's own filter and hands every other call to the real jq, so the hooks
 # and statusline rows read as they do without it.
 mcset "$MC/hooks.json" "$MCOURS + $MCON"; mkdir -p "$MC/j5"
