@@ -393,7 +393,7 @@ set*\ @catppuccin_window_current_text\ *)
                             | "enabledPlugins.\($p)" end);
                     (first(wrong) | ., ("" | halt_error(7))),
                     ([.extraKnownMarketplaces // {} | to_entries[]
-                      | {name: .key} + .value.source] | mod_where($n; $d))
+                      | .value.source + {name: .key}] | mod_where($n; $d))
                     + ":" + (.enabledPlugins // {} | .[$p] | tostring)' \
                   "$ch_set" 2>/dev/null); mrc=$?
             case $mrc:$mst in
