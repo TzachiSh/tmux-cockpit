@@ -27,10 +27,14 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # quotes: $pre or this checkout. runs tests a hook's command, and ours its tail after root. mine is
 # a hook command of cockpit's: one of this plugin's scripts at root, or the unslop skill's jq line,
 # anchored at both ends. sl_state is the statusLine: none, ours (scripts/agent-context at root,
-# matched whole, as a hook's command is) or theirs. hooks_at(f) gives the hooks of a settings.json
-# under the events f picks, through the shapes Claude Code runs only: hooks an object, an event a
-# list of entries, an entry's hooks a list of objects. unroot puts root, wherever a command spells
-# it, as a NUL, which no command a shell runs holds, so a command reads the same at the shipped
+# matched whole, as a hook's command is), wrapped or theirs. A wrapped one is the user's own that
+# install.sh --hooks --wrap-statusline runs after agent-context --pass (#2115): wrap_head, the
+# user's command byte for byte, then a last line }. wrap($head) makes it, with the example's
+# command as $head, and wrap_inner gives the user's command back. hooks_at(f) gives the hooks of a
+# settings.json under the events f picks, through the shapes Claude Code runs only: hooks an
+# object, an event a list of entries, an entry's hooks a list of objects. unroot puts root,
+# wherever a command spells it, as a NUL, which no command a shell runs holds, so a command reads
+# the same at the shipped
 # root and the checkout's. cmds($e) is the file's commands under $e, unrooted. example_ok is an
 # example sound enough to compare with, in the shapes hooks_at reads: hooks an object, each event a
 # list, each entry's hooks a list, each hook a command string, and one hook at least. Any other
@@ -67,9 +71,14 @@ def lacks($ex): if $ex | example_ok | not then error("the example is not a sound
     else . as $s | [$ex.hooks | to_entries[] | .key as $e | ($s | cmds($e)) as $have
     | .value[].hooks[].command | unroot | select(. as $c | $have | any(. == $c) | not) | $e]
     | unique end;
+def wrap_head: "^" + root + "/scripts/agent-context --pass \\| \\{\n";
+def wrap($head): $head + " --pass | {\n" + . + "\n}";
+def wrap_inner: sub(wrap_head; "") | rtrimstr("\n}");
 def sl_state: if (.statusLine? // null) == null then "none"
-    elif ((.statusLine | objects | .command) // "") | test("^" + root + "/scripts/agent-context$")
-    then "ours" else "theirs" end;
+    else ((.statusLine | objects | .command) // "") as $c
+    | if $c | test("^" + root + "/scripts/agent-context$") then "ours"
+      elif ($c | test(wrap_head)) and ($c | sub(wrap_head; "") | endswith("\n}")) then "wrapped"
+      else "theirs" end end;
 def one_value: [inputs] | if length == 1 then .[0] else "not one JSON value\n" | halt_error(6) end;'
 
 # ch_jq <jq args>: jq -n over ch_set, Claude Code's settings.json, for a filter that starts with
