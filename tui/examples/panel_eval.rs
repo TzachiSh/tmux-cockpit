@@ -1987,8 +1987,7 @@ fn run(o: &Opts, me: std::io::Result<PathBuf>) {
             std::process::exit(2);
         })
     });
-    // A Staged is removed when it drops, so after the last exit: `exit` skips
-    // drops, and so does a panic in a release build (`panic = "abort"`).
+    // A Staged is removed when it drops, so after the last exit: `exit` skips drops.
     let staged = Staged(stage(&cases).unwrap_or_else(|e| {
         eprintln!("panel_eval: {e}");
         std::process::exit(2);

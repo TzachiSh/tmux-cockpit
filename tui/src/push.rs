@@ -192,7 +192,8 @@ pub struct Push;
 
 impl Push {
     /// Call before `ratatui::init()`: the saved termios must be the cooked one,
-    /// and init's panic hook then wraps this one rather than replacing it.
+    /// and init's restore, given to the panic hook after this cleanup, then runs
+    /// before it ([`crate::panics::on_panic`]).
     pub fn start() -> Self {
         unsafe {
             libc::signal(libc::SIGHUP, on_exit_signal as *const () as libc::sighandler_t);
@@ -202,11 +203,7 @@ impl Push {
                 let _ = COOKED.set(t);
             }
         }
-        let prev = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |i| {
-            cleanup();
-            prev(i);
-        }));
+        crate::panics::on_panic(cleanup);
         // A blank COCKPIT_TMUX lists nothing, and argv[0] would be "wait-for".
         let argv = tmux_argv();
         // under the test guard, a caller's server gets no channel and no wait-for (#1089)
