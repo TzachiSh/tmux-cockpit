@@ -172,8 +172,11 @@ build() {                     # 0 built · 2 skipped
 
 # Unpinned, a newer binary (a make tui-bin build) is current too, never downgraded. An rc of
 # the floor's release is older than it (#1747), so the release replaces it. tui_check reads the
-# version, within its bound (#2152): a board that gives none is replaced too.
-have=$(tui_check)
+# version, within its bound (#2152): a board that gives none is replaced too. With no timeout on
+# PATH it asks nothing (4), and tui-fetch says tui_refusal's line and stops, since no binary it
+# fetched or built could be asked either (#2154).
+have=$(tui_check); have_rc=$?
+[ "$have_rc" != 4 ] || { tui_refusal 4; say "$REPLY" >&2; exit 1; }
 if [ -n "$have" ] && { [ "$have" = "$(norm "$TAG")" ] || { [ "$FROM" = default ] &&
        semver_ge "$have" "$(norm "$TAG")"; }; }; then
     say "cockpit-tui $have already current"

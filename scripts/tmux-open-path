@@ -67,7 +67,7 @@ note() { [ "$DRY" -eq 1 ] || dmsg "$*"; }
 
 # tui_ready: 0 when the board can run a verb. Else it says why and returns 1: tui_refusal's line
 # for a board that is missing, will not run, gives no --version within TUI_BOUND or is below
-# TUI_MIN (#2109, #2152). It loads nothing:
+# TUI_MIN, and for one not asked with no timeout on PATH (#2109, #2152, #2154). It loads nothing:
 # its one caller runs right after lib/workdir.sh, which brings in lib/tui.sh, and before the
 # pane's folder is read, so every run but --dry-run asks once and first (#2146).
 tui_ready() {

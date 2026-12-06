@@ -322,7 +322,7 @@ EOT
 # panes' ids and titles differ from the last read (a new viewer, or a job's first title). A
 # box with no background job, or no viewer, pays the scan and nothing else.
 read_jobs() {
-    local out
+    local out rc
     [ -n "$S_SERIOUS" ] || [ "$S_SIG" != "$lastsig" ] || return 1
     [ -n "$S_SERIOUS" ] || [ -n "$S_SIG" ] || { lastsig=""; return 1; }
     # A read nobody waits on stays quiet when it cannot run, and is tried once per change of
@@ -334,9 +334,10 @@ read_jobs() {
     if ! command -v claude >/dev/null 2>&1; then
         [ -n "$S_SERIOUS" ] && poll_err "$E_CLAUDE"; return 1
     fi
-    # timeout, else gtimeout; unbounded with neither (#746).
-    out=$(bound 5 claude agents --json --all 2>/dev/null) \
-        || { [ -n "$S_SERIOUS" ] && poll_err "$E_FAIL"; return 1; }
+    # Under timeout (#746). With none on PATH nothing runs, and the reason says so (#2154).
+    out=$(bound 5 claude agents --json --all 2>/dev/null); rc=$?
+    [ "$rc" != 125 ] || { [ -n "$S_SERIOUS" ] && poll_err "$BOUND_MISS"; return 1; }
+    [ "$rc" = 0 ] || { [ -n "$S_SERIOUS" ] && poll_err "$E_FAIL"; return 1; }
     # An unknown state (research preview) is in no bucket; anything but an array is an error,
     # not "no sessions".
     R_OUT=$(jq -r --arg panes "$S_CAND" "$JQ_PROG" 2>/dev/null <<<"$out") \
@@ -439,7 +440,7 @@ sleeper=""
 # A read error the option holds is one a poller before this one said: this one takes it on, and
 # a good read takes it back. Any other message is another writer's, with its own take-back (#1978).
 lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
-case "$lasterr" in "$E_JQ"|"$E_CLAUDE"|"$E_FAIL"|"$E_JSON") ;; *) lasterr="" ;; esac
+case "$lasterr" in "$E_JQ"|"$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$BOUND_MISS") ;; *) lasterr="" ;; esac
 if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
 
 # Every exit path lets go of the slot; the signal handlers turn into exits so EXIT runs. In place

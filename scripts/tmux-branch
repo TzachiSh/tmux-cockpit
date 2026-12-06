@@ -114,8 +114,8 @@ redraw() { [ -n "${TMUX:-}" ] && tmux refresh-client -S 2>/dev/null; return 0; }
 # cockpit-tui draws the picker and runs every action itself, goto included (#228): a refusal
 # is a note on its screen, and it prints nothing once an action ran. A line on stdout comes
 # from a binary older than the plugin, and nothing here acts on it (#1271). One that is missing,
-# will not run, gives no --version within TUI_BOUND or is below TUI_MIN runs no verb:
-# tui_refusal's line says why (#2109, #2152).
+# will not run, gives no --version within TUI_BOUND or is below TUI_MIN, or one not asked with no
+# timeout on PATH, runs no verb: tui_refusal's line says why (#2109, #2152, #2154).
 tui_state || { tui_refusal "$TUI_RC" "$TUI_VER"; fail "cockpit: $REPLY"; }
 
 # One stderr capture for the picker, removed on any exit, taken only when mktemp's answer

@@ -67,8 +67,8 @@ US=$'\037'
 # board. `tm -l` never needs it, and a new session's folder loads it through lib/workdir.sh.
 # The board is checked here, before any verb (#1899): lib/tui.sh's tui_state, its code in TUI_RC. 0
 # runs and meets TUI_MIN, 1 missing or will not run, 2 older than TUI_MIN, 3 no answer to --version
-# within TUI_BOUND (#2152). A lib/tui.sh that
-# does not load stops tm, as its other libs do, since need_tui's refusal reads TUI_FIX (#1739).
+# within TUI_BOUND (#2152), 4 no timeout on PATH (#2154). A lib/tui.sh that does not load stops
+# tm, as its other libs do, since need_tui's refusal is tui_refusal's line (#1739).
 load_tui() {
   ! declare -F tui_state >/dev/null || { tui_state; return; }
   local d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac

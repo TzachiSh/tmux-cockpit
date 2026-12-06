@@ -6,8 +6,9 @@
 #   cockpit-msg send --session <id> <to> <summary-file> <body-file>
 #   cockpit-msg read --session <id> <msg_id>
 # It finds cockpit-tui by lib/tui.sh's rule. A board that is missing, will not run, gives no
-# --version within TUI_BOUND or is older than TUI_MIN gets one line on stderr and exit 1, and msg
-# does not run. The line is lib/tui.sh's tui_refusal, by tui_check's code (#1739, #2099, #2152).
+# --version within TUI_BOUND or is older than TUI_MIN, and one not asked with no timeout on PATH,
+# get one line on stderr and exit 1, and msg does not run. The line is lib/tui.sh's tui_refusal,
+# by tui_check's code (#1739, #2099, #2152, #2154).
 # send and read keep the store in the state folder lib/hook.sh's scrub_state leaves: under Claude
 # Code's env scrub the tmux server's, as for the hooks (#1622), so a session under the scrub and
 # one without it keep one store (#1751). With the scrub on and no server answering, they say
