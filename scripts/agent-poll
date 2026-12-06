@@ -334,7 +334,8 @@ read_jobs() {
     if ! command -v claude >/dev/null 2>&1; then
         [ -n "$S_SERIOUS" ] && poll_err "$E_CLAUDE"; return 1
     fi
-    # Under timeout (#746). With none on PATH nothing runs, and the reason says so (#2154).
+    # Under timeout (#746). With none on PATH nothing runs, and a read a pane waits on says so
+    # (#2154).
     out=$(bound 5 claude agents --json --all 2>/dev/null); rc=$?
     [ "$rc" != 125 ] || { [ -n "$S_SERIOUS" ] && poll_err "$BOUND_MISS"; return 1; }
     [ "$rc" = 0 ] || { [ -n "$S_SERIOUS" ] && poll_err "$E_FAIL"; return 1; }

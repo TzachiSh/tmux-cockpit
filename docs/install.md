@@ -115,8 +115,8 @@ cannot look up and a FIFO or a folder at a log's or `.live`'s path, which it doe
 the words the board's footer uses (#2038). Any other
 exit, or a line the doctor cannot read, fails with that line. With a `cockpit-tui` that is
 missing, will not run, does not answer `--version` within 2 s or is older than `TUI_MIN`, as
-0.8.3, the board without the verb, is, or with no `timeout` on PATH to ask it with (#2154),
-the row is `skip` and runs no verb, as `layout-save` does.
+0.8.3, the board without the verb, is, the row is `skip` and runs no verb, as `layout-save`
+does. With no `timeout` on PATH to ask the board with, it is `skip` the same way (#2154).
 
 The `layout-save` row is the line `cockpit-tui layout last` prints for the last layout save on
 the server, such as `5m ago (manual): saved 1795951160000-manual.json`, from the record each
@@ -317,5 +317,8 @@ The hooks and the state each one writes: [states-and-hooks.md](states-and-hooks.
 - Claude Code (or any agent that can run a command on lifecycle events).
 - coreutils' `timeout` bounds the hook's payload reads, the agent-view poller's `claude agents`,
   the board's `workdir` call and the `--version` that `tui_check` asks it (#2152). With no
-  `timeout` on PATH none of them runs, and each says `no timeout on PATH` (#2154).
+  `timeout` on PATH none of them runs (#2154). The hooks, the load, the doctor, tui-fetch and
+  the scripts behind the keys say `no timeout on PATH`, and so does the poller when a marked pane
+  waits on its read. The poller's other reads and its own `--version` for the timed saves stay
+  quiet.
 - A Nerd Font is *not* required. The markers are plain Unicode geometry.
