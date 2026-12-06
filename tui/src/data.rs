@@ -198,26 +198,34 @@ pub fn tmux_set(args: &[&str]) {
     let _ = tmux_write(args); // best effort: a failed unpublish is not actionable
 }
 
-/// #291: past this, `tui.log` becomes `tui.log.1` (one generation kept).
+/// #291: past this, `tui.log` becomes `tui.log.1` by [`roll`] (one generation kept).
 pub const LOG_CAP: u64 = 1 << 20;
+
+/// `f`, open for append at `path`, while it holds `cap` bytes or fewer. Past `cap`, `path` moves
+/// to its name with `.1` added, over the one there, and `open`, the caller's own open with its
+/// flags, gives the new file. One fstat per call, on the fd already open. The inode check keeps
+/// two writers that both see a full file from rotating twice: the second would move the first
+/// one's fresh file over the full `.1`. A move or a reopen that fails keeps `f`.
+pub(crate) fn roll(f: File, path: &std::path::Path, cap: u64, open: impl FnOnce() -> std::io::Result<File>) -> File {
+    if let Ok(m) = f.metadata()
+        && m.len() > cap
+    {
+        let mut dot1 = path.as_os_str().to_owned();
+        dot1.push(".1");
+        let rotated =
+            std::fs::metadata(path).is_ok_and(|n| n.ino() == m.ino() && n.dev() == m.dev()) && std::fs::rename(path, dot1).is_ok();
+        if rotated && let Ok(g) = open() {
+            return g;
+        }
+    }
+    f
+}
 
 pub fn log(s: &str) {
     let Ok(p) = std::env::var("COCKPIT_LOG") else { return };
     let open = || OpenOptions::new().append(true).create(true).open(&p);
-    let Ok(mut f) = open() else { return };
-    // One fstat per line, on the fd already open. The inode check keeps two
-    // writers that both see a full log from rotating twice: the second would
-    // move the first one's fresh file over the full `.1`.
-    if let Ok(m) = f.metadata()
-        && m.len() > LOG_CAP
-    {
-        use std::os::unix::fs::MetadataExt;
-        let rotated =
-            std::fs::metadata(&p).is_ok_and(|n| n.ino() == m.ino() && n.dev() == m.dev()) && std::fs::rename(&p, format!("{p}.1")).is_ok();
-        if rotated && let Ok(g) = open() {
-            f = g;
-        }
-    }
+    let Ok(f) = open() else { return };
+    let mut f = roll(f, std::path::Path::new(&p), LOG_CAP, open);
     let us = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or_default()
