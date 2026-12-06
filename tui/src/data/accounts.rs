@@ -407,7 +407,7 @@ pub(crate) fn next_open(pool: &[String], current: &str, said: impl Fn(&str) -> S
 /// `key`, the switch is the board's `m` alone: `false`. `auto`: `true`. Any other value, and a
 /// tmux that does not answer, is an error.
 pub(crate) fn switch_mode() -> Result<bool, String> {
-    let mode = super::tmux_said(&["show-option", "-gqv", "@cockpit_switch"]).map_err(|e| format!("tmux gave no @cockpit_switch: {e}"))?;
+    let mode = super::global_option("@cockpit_switch")?;
     match mode.trim_end_matches('\n') {
         "" | "key" => Ok(false),
         "auto" => Ok(true),
