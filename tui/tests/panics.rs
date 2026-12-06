@@ -3,8 +3,8 @@
 //! which unwinds as release does, so a panic here dies by the start hook's abort or not at all.
 //! Each child runs with no core file. Two rows pin that a failed stderr write is no panic: the
 //! line is dropped and the exit code stays (#2165). Two more pin it for a terminal restore that
-//! fails on the info screen's hangup watch (#2170). The last row reads the sources: one module
-//! alone sets the panic hook (#2125).
+//! fails on the info screen's hangup watch (#2170). The last two rows read the sources: one module
+//! alone sets the panic hook (#2125), and one alone names ratatui's CrosstermBackend (#2176).
 mod fake;
 
 use cockpit_tui::hook::ABI;

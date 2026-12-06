@@ -1,5 +1,7 @@
-//! Works around ratatui-crossterm 0.1.2 misplacing cells after a VS16 emoji (ratatui#2721);
-//! delete the shim once a newer crate ships, but keep `init`/`restore`. See docs/tui.md, "Contracts".
+//! Our backend over ratatui-crossterm's. It works around 0.1.2 misplacing cells after a VS16 emoji
+//! (ratatui#2721), and its cursor show writes its own failure, so ratatui-core's `Terminal` drop
+//! never prints one (#2176). Once a newer crate ships, `draw` goes back to forwarding, and the
+//! backend, `init` and `restore` stay. See docs/tui.md, "Contracts".
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::execute;
 use crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
@@ -75,8 +77,17 @@ impl<W: Write> Backend for WideCellBackend<W> {
         self.inner.hide_cursor()
     }
 
+    /// Shows the cursor. A failed write is one line on stderr through [`crate::out::err_line`],
+    /// which drops a failed write, and the call returns `Ok` all the same (#2176). ratatui-core's
+    /// `Terminal` clears its `hidden_cursor` flag only on `Ok`, and its drop shows a hidden cursor
+    /// and prints an error from here with std's eprintln macro, which panics on a failed stderr,
+    /// where the panic hook aborts. With `Ok` the flag is cleared, so the drop's eprintln never
+    /// runs, and the error is printed once, through `err_line`.
     fn show_cursor(&mut self) -> io::Result<()> {
-        self.inner.show_cursor()
+        if let Err(e) = self.inner.show_cursor() {
+            crate::out::err_line(format_args!("cockpit-tui: cannot show the cursor: {e}"));
+        }
+        Ok(())
     }
 
     fn get_cursor_position(&mut self) -> io::Result<Position> {

@@ -13,7 +13,8 @@
 // std's eprintln macro panics and the panic hook aborts (#2165). Test modules too:
 // allow-print-in-tests stays unset in tui/clippy.toml. A dependency's own print is not covered:
 // tui/clippy.toml refuses the ratatui functions that reach a failed restore's print with that
-// macro (#2170), and ratatui-core's Terminal still prints a failed cursor show on its drop (#2176).
+// macro (#2170), and the backend's cursor show writes its own failure, so ratatui-core's Terminal
+// drop never prints one (#2176).
 #![deny(clippy::print_stderr)]
 pub mod backend;
 pub mod basket;

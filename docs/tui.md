@@ -3822,9 +3822,11 @@ that `backend::init()` opens goes through it too: `backend::restore()` calls
 `ratatui::try_restore()` and writes `cockpit-tui: cannot restore the terminal: <error>`.
 `ratatui::restore()` printed it with std's eprintln macro, and `tui/clippy.toml` refuses it and
 the ratatui functions that reach it (#2170). A screen `pick::open_screen()` opens restores through
-`pick::restore_tty()`, which drops its errors and writes no line. One stderr write is still not
-this crate's: ratatui-core's `Terminal` prints a failed cursor show on its drop with that macro, so
-a screen's exit on a failing tty or stdout and a failing stderr can still end by SIGABRT (#2176).
+`pick::restore_tty()`, which drops its errors and writes no line. A failed cursor show at a
+screen's exit goes through `out::err_line()` too. ratatui-core's `Terminal` shows a hidden cursor
+on its drop and prints a failure with that macro. Our backend writes
+`cockpit-tui: cannot show the cursor: <error>` and returns `Ok`, so the drop's own print never runs
+(#2176).
 
 `--rows` and `--json` exit 1 when the `list-panes` call fails, so a wrapper can
 tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
@@ -3949,7 +3951,7 @@ workspace, no crate split.
 
 | module | owns |
 |--------|------|
-| `backend` | the VS16 wide-glyph shim over the Crossterm backend, `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture, the OSC 52 copy, and `exit_on_hangup()`, the tty hangup watch |
+| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one (#2176), `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture, the OSC 52 copy, and `exit_on_hangup()`, the tty hangup watch |
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |
@@ -3971,7 +3973,7 @@ workspace, no crate split.
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
 | `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic outside a hook plugin, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125). `in_plugin()` holds the one `catch_unwind`: the hook dispatcher runs each plugin's call through it, and a panic there becomes the plugin's fault (#2119) |
-| `out` | the lines that a print macro used to print. On stdout through `out::line()` and `out::print()` (#2156): a reader that has gone ends the process with exit 0 and no line, and any other failed write with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic. The verbs that write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their own writes and exits (#2164). On stderr through `out::err_line()` (#2165), which drops a failed write, so the line is lost and the exit code stays. `lib.rs` and `main.rs` deny clippy's `print_stdout` and `print_stderr`, so no `println!` or `eprintln!` comes back. A failed restore of a screen `backend::init()` opens goes through it too (#2170). ratatui-core's `Terminal` drop still prints a failed cursor show with std's eprintln macro (#2176) |
+| `out` | the lines that a print macro used to print. On stdout through `out::line()` and `out::print()` (#2156): a reader that has gone ends the process with exit 0 and no line, and any other failed write with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic. The verbs that write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their own writes and exits (#2164). On stderr through `out::err_line()` (#2165), which drops a failed write, so the line is lost and the exit code stays. `lib.rs` and `main.rs` deny clippy's `print_stdout` and `print_stderr`, so no `println!` or `eprintln!` comes back. A failed restore of a screen `backend::init()` opens goes through it too (#2170). A failed cursor show at a screen's exit goes through it too: the backend writes it and returns `Ok`, so ratatui-core's `Terminal` drop prints nothing (#2176) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux
@@ -4051,8 +4053,10 @@ preceding VS16 glyph covers, the batch is flushed and that cell starts a fresh
 delegated `draw`, so the backend emits an absolute `MoveTo` while the cell keeps
 its real symbol and style.
 
-The upstream fix is ratatui#2721. Delete the shim (`WideCellBackend`) once a
-ratatui-crossterm newer than 0.1.2 ships; `init()` and `restore()` stay, since
+The upstream fix is ratatui#2721. Once a ratatui-crossterm newer than 0.1.2
+ships, the shim's `draw` goes back to forwarding. `WideCellBackend` itself stays
+for its cursor show, which writes its own failure, so ratatui-core's `Terminal`
+drop never prints one (#2176). `init()` and `restore()` stay too, since
 they also own the panel's bracketed paste. Do not add a CJK `suppress_until` branch: it is unreachable
 given the diff above, and would silently drop a real cell if it ever were
 reached.
