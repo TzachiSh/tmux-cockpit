@@ -15532,9 +15532,10 @@ fi
 rm -rf "$RX"; unset -f rx_run; unset RX
 
 echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411) =="
-# Six scripts clean up in an EXIT trap: tmux-open-path and tmux-branch remove the picker's
-# stderr file, cockpit-panel and cockpit-board their private dir, agent-poll's release unsets
-# its slot, and tui-fetch removes its download dir and build log. Each ran that cleanup with
+# Six scripts clean up in an EXIT trap: tmux-open-path removes the stderr file of its picker,
+# its viewer and its files browser (#2190), tmux-branch its picker's, cockpit-panel and
+# cockpit-board their private dir, agent-poll's release unsets its slot, and tui-fetch removes
+# its download dir and build log. Each ran that cleanup with
 # HUP, INT and TERM caught by a trap or by bash's own handler, so the commands it started took
 # them at their default: a closed popup (tmux sends TERM, then the pty hangs up), a Ctrl-C in a
 # cooked moment or a signal to the group killed them, and what they remove stayed. tui-fetch
@@ -15577,7 +15578,7 @@ case $n in
     rm) exec "$XT_RM" "$@" ;;
     tmux)
         case "$*" in
-            *@cockpit_click_line*) echo 'a.txt b.txt' ;;
+            *@cockpit_click_line*) echo "${XT_LINE-a.txt b.txt}" ;;
             *pane_current_path*) printf '%%1\0370\037\037sh\037\037%s\n' "$XT_W" ;;
             *'set-option -gu'*) echo unset > "$XT_DONE" ;;
         esac ;;
@@ -15585,7 +15586,14 @@ case $n in
     curl) exit 22 ;;
     gh) exit 1 ;;
     cargo) exit 101 ;;
-    tui) case $1 in --version) echo 'cockpit-tui 9.9.9' ;; pick|branch) exit 1 ;; esac ;;
+    tui)
+        case $1 in
+            --version) echo 'cockpit-tui 9.9.9' ;;
+            # XT_PICK: the row the picker takes, its rows read to the end first
+            pick) [ -n "${XT_PICK:-}" ] || exit 1
+                  while IFS= read -r _; do :; done; echo "$XT_PICK" ;;
+            branch) exit 1 ;;
+        esac ;;
 esac
 exit 0
 STAND
@@ -15680,6 +15688,23 @@ else
         xt_ins "$xt_s" "install.sh --hooks: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "$XT/empty.json" --hooks
     done
+    # tmux-open-path's viewer and files browser hold their stderr file while the board runs
+    # (#2190). A signal then ends the script through tui_err's trap, and its EXIT trap removes
+    # the file. With no trap, bash died by the signal and the file stayed in TMPDIR.
+    : > "$XT/w/c.md"
+    for xt_s in HUP TERM INT; do
+        xt_is "$xt_s" \
+            "tmux-open-path's viewer: a $xt_s while it runs ends it by its trap, file gone" \
+            "held|130|" 'tui view*' tmux-open-path --view %1 "$XT/w/c.md" ''
+        xt_is "$xt_s" \
+            "tmux-open-path's files browser: a $xt_s while it runs ends it by its trap, file gone" \
+            "held|130|" 'tui files*' tmux-open-path --browse %1
+    done
+    # The click picker draws the viewer in its own popup: the picker's file goes too, as the
+    # viewer takes the next one.
+    XT_LINE='a.txt c.md' XT_PICK=1 xt_is HUP \
+        "tmux-open-path: a HUP while the click picker's viewer runs leaves neither file" \
+        "held|130|" 'tui view*' tmux-open-path --pick %1
     is "cockpit-panel: a HUP to the group while its binary runs ends it by that signal, dir gone" \
         "held|129|" "$(xt_run HUP 'tui panel*' cockpit-panel -p %1)"
     is "cockpit-board: a HUP to the group while its binary runs ends it by its trap, dir gone" \
@@ -32927,7 +32952,8 @@ STUB
 chmod +x "$MVD/tui-late"
 "$TMUX_REAL" -L "$MDI" set -gu @cockpit_md_view >/dev/null 2>&1
 "$TMUX_REAL" -L "$MDI" set-environment -g COCKPIT_TUI_BIN "$MVD/tui-late" >/dev/null 2>&1
-# kill-server ends this viewer, so md_view never removes its stderr file: it goes in $MVD
+# Its stderr file goes in $MVD, where the rows after it count it: kill-server ends this viewer,
+# and tui_err's EXIT trap removes the file (#2190)
 "$TMUX_REAL" -L "$MDI" set-environment -g TMPDIR "$MVD" >/dev/null 2>&1
 # The editor rows above left the client on an editor window. On tmux master display-popup
 # is a floating pane in its target's window, not drawn over the shown one (tmux 34cd5da4).
@@ -32939,8 +32965,15 @@ else
     bad "a viewer whose footer comes late: the q close row waits for it (#1243)" \
         "# Heading, then p1" "$(mv_state)"
 fi
+mv_tmps() { ls -A "$MVD" | grep -c '^tmp\.'; }
+is "the late viewer's stderr file is in TMPDIR while it runs" "1" "$(mv_tmps)"
 "$TMUX_REAL" -L "$MDO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$MDI" kill-server >/dev/null 2>&1
+# The popup's close sends the script TERM, HUP or both, and its trap waits for the viewer,
+# whose read returns at the hangup (#2190)
+until_out 0 mv_tmps
+is "a viewer whose popup a kill-server closes leaves no stderr file in TMPDIR (#2190)" "0" \
+    "$(mv_tmps)"
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
