@@ -118,10 +118,9 @@ fn the_hooks_account_read_names_a_claude_off_the_agent_list_by_its_tree() {
     let dir = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-tui-account-at-tree-{}", std::process::id())));
     std::fs::create_dir_all(dir.join("bin")).unwrap();
     let d = dir.display().to_string();
-    // the one account, `2`, logged in (#1814)
+    // the one account, `2`, a ~/.claude-<name> folder (#1814, #1846)
     let cfg = dir.join(".claude-2");
     std::fs::create_dir_all(&cfg).unwrap();
-    std::fs::write(cfg.join(".credentials.json"), "").unwrap();
     let cfg = cfg.display().to_string();
     // pane %5 runs claude with pane pid 100, its @panestate (4) unset, its @cockpit_session (7) a
     // session id and its @cockpit_cfg (22) the account's dir
