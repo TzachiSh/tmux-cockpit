@@ -2,8 +2,11 @@
 //! ended it, now that the release profile unwinds. These run the binary cargo builds for the tests,
 //! which unwinds as release does, so a panic here dies by the start hook's abort or not at all.
 //! Each child runs with no core file. Two rows pin that a failed stderr write is no panic: the
-//! line is dropped and the exit code stays (#2165). The last row reads the sources: one module
+//! line is dropped and the exit code stays (#2165). Two more pin it for a terminal restore that
+//! fails on the info screen's hangup watch (#2170). The last row reads the sources: one module
 //! alone sets the panic hook (#2125).
+mod fake;
+
 use cockpit_tui::hook::ABI;
 use std::ffi::OsStr;
 use std::fs::{File, OpenOptions};
@@ -59,6 +62,60 @@ fn a_refused_argument_on_a_stderr_whose_reader_has_gone_exits_2_with_no_signal()
     let (status, _) = run(tui(&[OsStr::from_bytes(b"\xff")]), Stdio::null(), writer.into());
     assert_eq!(status.signal(), None, "{status:?}");
     assert_eq!(status.code(), Some(2), "{status:?}");
+}
+
+/// A stand-in tmux that holds its caller while that process lives, at most 10 s: `$PPID` stays
+/// in /proc until the test reaps it. It then exits 1, so a hangup watch that never fires ends in a
+/// red exit 1, not a hang.
+const HELD: &str = "i=0\nwhile [ -d /proc/$PPID ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i + 1)); done\nexit 1\n";
+
+/// `cockpit-tui info %1` whose terminal hangs up at once, with stdout on /dev/full and stderr as
+/// given: its exit status and what it wrote on a piped stderr. stdin is a pipe whose writer is
+/// dropped before the spawn, so the hangup watch (`backend::exit_on_hangup`) sees POLLHUP at
+/// once, and the restore it runs fails on the full stdout. In a session of its own, /dev/tty names
+/// no terminal and the watch reads stdin. COCKPIT_TMUX is [`HELD`], so the main thread waits in
+/// its first tmux call (`Theme::load`, with NO_COLOR removed) and the watch is the only way out.
+/// The stand-in is not named tmux, so the tmux guard lets it run.
+fn hangup(name: &str, stderr: Stdio) -> (ExitStatus, String) {
+    let s = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-hangup-{name}-{}", std::process::id())));
+    let held = s.join("held");
+    fake::stub_tmux(&held, HELD);
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(writer);
+    let mut c = tui(&["info", "%1"]);
+    c.stdin(reader)
+        .env("COCKPIT_TMUX", held)
+        .env_remove("NO_COLOR")
+        .env_remove("COCKPIT_LOG");
+    // SAFETY: setsid is async-signal-safe.
+    unsafe {
+        c.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })
+    };
+    run(c, full().into(), stderr)
+}
+
+/// #2170: the info screen's hangup watch restores the terminal and exits 0. Its restore fails on
+/// the full stdout and the line that says so fails on the full stderr. The line is dropped
+/// (`out::err_line`), so no panic ends the process: exit 0 and no signal.
+#[test]
+fn a_hangup_whose_restore_fails_on_a_full_stderr_exits_0_with_no_signal() {
+    let (status, _) = hangup("full", full().into());
+    assert_eq!(status.signal(), None, "{status:?}");
+    assert_eq!(status.code(), Some(0), "{status:?}");
+}
+
+/// The same hangup with a stderr that takes the write: the failed restore says why in the crate's
+/// own words, and the exit stays 0.
+#[test]
+fn a_hangup_whose_restore_fails_says_why_on_stderr_and_exits_0() {
+    let (status, err) = hangup("said", Stdio::piped());
+    assert_eq!(status.code(), Some(0), "{status:?} {err}");
+    assert!(err.starts_with("cockpit-tui: cannot restore the terminal: "), "{err}");
 }
 
 /// A hook verb's own code panics. `sub-start` reads its payload on a thread, and
