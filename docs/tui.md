@@ -48,12 +48,12 @@ GitHub's generated notes above the download table.
 Releases carry a Linux x86_64 asset only. On macOS
 and Linux aarch64, tui-fetch finds no asset for the platform and builds from
 source, which needs Rust (below).
-A system or CPU with no release target, such as Linux riscv64, builds from source too, without
-asking for a release (#2191).
 Either way: uname picks the asset, the `.sha256` is fetched first and verified,
 and only a verified file is installed. The verified binary is then asked `--version`, within
 `TUI_BOUND`: another version is refused, and one that is silent or gives no answer in time does
-not run here, so tui-fetch marks the tag tried and builds from source (#2166). A download
+not run here, so tui-fetch marks the tag tried and builds from source (#2166).
+A system or CPU with no release target, such as Linux riscv64, builds from source too, without
+asking for a release (#2191). A download
 through curl, not gh, tries 3 times at most,
 2 s apart, whatever the error: github.com has answered one with HTTP 618 (#1836). A checksum
 mismatch, an unfetchable manifest or a

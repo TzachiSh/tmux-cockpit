@@ -19264,7 +19264,7 @@ is "#2184: and the next run says it from the mark, and closes with the same line
 # #2191: a system or CPU with no release target asks nothing: download answers 2 at once, so the
 # run takes the settled path, marks the tag and builds from source, with or without --required,
 # and SETTLED names the platform. unk's uname answers Linux riscv64, which has no target. The
-# binary is still the 0.2.0 stand-in written at :19219, below TUI_MIN, so --required closes with
+# binary is still the 0.2.0 stand-in the #269 rows write, below TUI_MIN, so --required closes with
 # finish settled. cockpit-tui-v0.8.3 is unmarked and has no release in the tree, so a run that
 # asked would say so, and curlshim counts curl's forks.
 mkdir -p "$TF/unk"
@@ -19289,13 +19289,13 @@ is "#2191: and without --required, from the mark, it builds from source too" "0|
 # nocargo holds what a PATH search would run, cargo aside: for each name, the first file in PATH
 # order that is a regular file through any links and that this user may run. A PATH search skips
 # a file with no execute bit, a dangling link and a directory, and so does this, so a sourced env
-# script first on PATH with no execute bit does not shadow env. A relative entry is left out,
-# since a link to it would name another folder.
+# script first on PATH with no execute bit does not shadow env. -H enters a PATH entry that is a
+# link to a folder. A relative entry is left out, since a link to it would name another folder.
 mkdir -p "$TF/nocargo"
 IFS=: read -ra tf_p <<< "$PATH"
 for tf_d in "${tf_p[@]}"; do
     case $tf_d in /*) [ -d "$tf_d" ] || continue ;; *) continue ;; esac
-    find "$tf_d" -mindepth 1 -maxdepth 1 -xtype f -executable ! -name cargo -print0 2>/dev/null
+    find -H "$tf_d" -mindepth 1 -maxdepth 1 -xtype f -executable ! -name cargo -print0 2>/dev/null
 done | xargs -0 ln -s -t "$TF/nocargo" 2>/dev/null
 tfout=$(PATH="$TF/unk:$TF/nocargo"; tf "$TFR" --required --version cockpit-tui-v0.8.3); tfrc=$?
 tf_nc='^tui-fetch: no cargo either -- install rustup \(https://rustup\.rs\)$'
