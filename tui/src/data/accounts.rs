@@ -159,10 +159,11 @@ const SHOWN_MAX: usize = 120;
 /// #1862: whether `out`, what `claude auth status` printed as it exited 1, says the folder is not
 /// logged in, as the docs give it (<https://code.claude.com/docs/en/cli-reference>): JSON whose
 /// `authMethod` is `none`. Of JSON that parses, only that field is read or shown, as the JSON can
-/// name the account. Else what came back, for the error: no output, output that is not JSON, such
-/// as JSON with more text after it, escaped onto one line
-/// ([`escaped`](crate::layout::restore::escaped)) and cut to [`SHOWN_MAX`] chars whatever it holds,
-/// JSON with no `authMethod` string, or another `authMethod`, shown the same way.
+/// name the account. Else the error says what came back. No output shows nothing more. Output that
+/// is not JSON, such as JSON with more text after it, is shown escaped onto one line
+/// ([`escaped`](crate::layout::restore::escaped)) and cut to [`SHOWN_MAX`] chars, whatever it
+/// holds. JSON with no `authMethod` string shows none of the JSON, only that it holds none. Another
+/// `authMethod` shows that value, escaped and cut the same way.
 fn logged_out(out: &[u8]) -> Result<(), String> {
     let shown = |s: &str| super::trunc(&crate::layout::restore::escaped(s), SHOWN_MAX);
     let text = String::from_utf8_lossy(out);
