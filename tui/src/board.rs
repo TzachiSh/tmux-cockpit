@@ -4281,7 +4281,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     // crossterm caches a failed event-reader init forever: probe before init, or
     // a run with no controlling terminal paints a TUI that ignores every key.
     if let Err(e) = event::poll(Duration::ZERO) {
-        eprintln!("cockpit-tui: no usable terminal: {e}");
+        crate::out::err_line(format_args!("cockpit-tui: no usable terminal: {e}"));
         std::process::exit(1);
     }
     // the SIGHUP arm usually wins; this covers a hangup that brings no signal
@@ -4301,7 +4301,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let mut note = o.note.as_deref().and_then(|f| match read_note(f) {
         Ok(n) => n.map(|n| Note::returned(n, t0)),
         Err(e) => {
-            eprintln!("cockpit-tui: cannot read the note {}: {e}", f.display());
+            crate::out::err_line(format_args!("cockpit-tui: cannot read the note {}: {e}", f.display()));
             None
         }
     });
@@ -4309,7 +4309,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
     let saved = match path.as_deref().map(read_state) {
         Some(Ok(s)) => s.unwrap_or_default(),
         Some(Err(e)) => {
-            eprintln!("cockpit-tui: board.state ignored: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: board.state ignored: {e}"));
             note.get_or_insert(Note::timed(format!("board.state ignored ({e}); starting fresh"), NOTE_TTL, t0));
             Saved::default()
         }
@@ -4328,7 +4328,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
         Err(e) => {
             // Push::start() already listed the channel and exit() skips Drop
             crate::push::cleanup();
-            eprintln!("cockpit-tui: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: {e}"));
             std::process::exit(1);
         }
     };
@@ -4778,7 +4778,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
                 filter,
             },
         ) {
-            eprintln!("cockpit-tui: cannot write {}: {e}", p.display());
+            crate::out::err_line(format_args!("cockpit-tui: cannot write {}: {e}", p.display()));
         }
     }
     action_line.map(|line| Exit { line, expect })

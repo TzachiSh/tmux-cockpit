@@ -3815,6 +3815,12 @@ A verb that prints through `out` (every printing verb but those that write stdou
 pick, files, branch, resume, `accounts dirs`, msg, layout and hook) ends with exit 0 and no line
 when its reader has gone, as in `cockpit-tui --json | head -1`. Any other failed write ends it
 with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic (#2156).
+A line a verb writes on stderr goes through `out::err_line()`, which drops a failed write: the
+line is lost and the verb keeps its exit code, never a panic (#2165). One write is not there:
+`ratatui::restore()` prints a failed restore with std's eprintln macro, so a restore that fails
+on a failed stderr still ends the process by SIGABRT (#2170). It runs in `backend::restore()`,
+at the board's exit, at the info screen's exit, and on the hangup thread when the info screen's
+terminal hangs up (`backend::exit_on_hangup()`).
 
 `--rows` and `--json` exit 1 when the `list-panes` call fails, so a wrapper can
 tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
@@ -3961,7 +3967,7 @@ workspace, no crate split.
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
 | `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic outside a hook plugin, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125). `in_plugin()` holds the one `catch_unwind`: the hook dispatcher runs each plugin's call through it, and a panic there becomes the plugin's fault (#2119) |
-| `out` | the stdout lines that a print macro used to print, through `out::line()` and `out::print()` (#2156): a reader that has gone ends the process with exit 0 and no line, and any other failed write with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic. `lib.rs` and `main.rs` deny clippy's `print_stdout`, so no `println!` comes back. The verbs that write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their own writes and exits (#2164) |
+| `out` | the lines that a print macro used to print. On stdout through `out::line()` and `out::print()` (#2156): a reader that has gone ends the process with exit 0 and no line, and any other failed write with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic. The verbs that write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their own writes and exits (#2164). On stderr through `out::err_line()` (#2165), which drops a failed write, so the line is lost and the exit code stays. `lib.rs` and `main.rs` deny clippy's `print_stdout` and `print_stderr`, so no `println!` or `eprintln!` comes back. `ratatui::restore()` still prints a failed restore with std's eprintln macro (#2170) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux

@@ -138,8 +138,8 @@ pub(crate) mod tests {
             panic!("zz main");
         }
         if how == "cleanups" {
-            super::on_panic(|| eprintln!("zz first"));
-            super::on_panic(|| eprintln!("zz second"));
+            super::on_panic(|| crate::out::err_line("zz first"));
+            super::on_panic(|| crate::out::err_line("zz second"));
         }
         let _ = std::thread::spawn(worker).join();
         // reached only when the worker's panic left the process running

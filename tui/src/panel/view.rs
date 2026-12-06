@@ -1421,7 +1421,7 @@ pub fn run(app: &mut App) {
     }
     // crossterm caches a failed event-reader init forever: probe before init.
     if let Err(e) = event::poll(Duration::ZERO) {
-        eprintln!("cockpit-tui: no usable terminal: {e}");
+        crate::out::err_line(format_args!("cockpit-tui: no usable terminal: {e}"));
         std::process::exit(1);
     }
     // a dead tty writes no action; the claude child goes with us by PDEATHSIG
@@ -1439,7 +1439,7 @@ pub fn run(app: &mut App) {
         Err(e) => {
             // init may fail after raw mode and the paste mode are already on
             crate::backend::restore(true);
-            eprintln!("cockpit-tui: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: {e}"));
             std::process::exit(1);
         }
     };

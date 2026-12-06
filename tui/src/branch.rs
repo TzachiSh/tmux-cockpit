@@ -468,12 +468,12 @@ pub fn main(args: &[String]) -> i32 {
     let dir = match parse_args(args) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("cockpit-tui: branch: {e}\n{USAGE}");
+            crate::out::err_line(format_args!("cockpit-tui: branch: {e}\n{USAGE}"));
             return 2;
         }
     };
     if !branches::is_repo(&dir) {
-        eprintln!("cockpit-tui: branch: not a git repository: {dir}");
+        crate::out::err_line(format_args!("cockpit-tui: branch: not a git repository: {dir}"));
         return 2;
     }
     let mut term = match pick::open_screen("branch") {
@@ -530,7 +530,7 @@ pub fn main(args: &[String]) -> i32 {
     // git's own line, on the terminal the screen gave back, as the script printed it
     if let Some(said) = acted {
         if !said.is_empty() {
-            eprintln!("{said}");
+            crate::out::err_line(format_args!("{said}"));
         }
         return 0;
     }

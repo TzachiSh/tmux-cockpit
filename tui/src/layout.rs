@@ -163,7 +163,7 @@ impl World for Os {
     }
 
     fn progress(&self, line: &str) {
-        eprintln!("{line}");
+        crate::out::err_line(format_args!("{line}"));
     }
 }
 
@@ -343,11 +343,11 @@ pub fn main(args: &[String]) -> i32 {
     match run(args, &Os, &mut io::stdout().lock()) {
         Ok(code) => code,
         Err(Fail::Usage) => {
-            eprintln!("{USAGE}");
+            crate::out::err_line(USAGE);
             2
         }
         Err(Fail::Refused(why)) => {
-            eprintln!("cockpit-tui: layout: {why}");
+            crate::out::err_line(format_args!("cockpit-tui: layout: {why}"));
             1
         }
     }

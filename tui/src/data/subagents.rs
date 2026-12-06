@@ -508,7 +508,7 @@ pub fn reconcile_line(subs: Option<&Path>) -> Result<String, String> {
 /// is, the store's line, with 1. Any other call is refused with 2.
 pub fn main(args: &[String]) -> i32 {
     if !matches!(args, [a] if a == "reconcile") {
-        eprintln!("usage: cockpit-tui subs reconcile");
+        crate::out::err_line("usage: cockpit-tui subs reconcile");
         return 2;
     }
     let var = |k| std::env::var(k).ok();
@@ -519,7 +519,7 @@ pub fn main(args: &[String]) -> i32 {
             0
         }
         Err(e) => {
-            eprintln!("{e}");
+            crate::out::err_line(format_args!("{e}"));
             1
         }
     }

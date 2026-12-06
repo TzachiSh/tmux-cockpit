@@ -174,7 +174,7 @@ pub fn answer(out: &mut impl Write, o: &Outcome) -> i32 {
     match out.write_all(k).and_then(|_| out.write_all(b"\n")).and_then(|_| out.flush()) {
         Ok(()) => ok,
         Err(e) => {
-            eprintln!("cockpit-tui: pick: cannot write the key: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: pick: cannot write the key: {e}"));
             2
         }
     }
@@ -643,13 +643,13 @@ pub fn open_screen(who: &str) -> Result<Terminal<WideCellBackend<std::fs::File>>
     let tty = match std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty") {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("cockpit-tui: {who}: no terminal to draw on: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: {who}: no terminal to draw on: {e}"));
             return Err(2);
         }
     };
     // crossterm caches a failed event-reader init forever: probe before the screen opens
     if let Err(e) = event::poll(std::time::Duration::ZERO) {
-        eprintln!("cockpit-tui: {who}: no usable terminal: {e}");
+        crate::out::err_line(format_args!("cockpit-tui: {who}: no usable terminal: {e}"));
         return Err(2);
     }
     backend::exit_on_hangup(restore_tty);
@@ -662,7 +662,7 @@ pub fn open_screen(who: &str) -> Result<Terminal<WideCellBackend<std::fs::File>>
         })
         .map_err(|e| {
             restore_tty();
-            eprintln!("cockpit-tui: {who}: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: {who}: {e}"));
             2
         })
 }
@@ -685,7 +685,7 @@ pub fn main(args: &[String]) -> i32 {
     let o = match parse_args(args) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("cockpit-tui: pick: {e}\n{USAGE}");
+            crate::out::err_line(format_args!("cockpit-tui: pick: {e}\n{USAGE}"));
             return 2;
         }
     };
@@ -694,7 +694,7 @@ pub fn main(args: &[String]) -> i32 {
         Some(f) => match std::fs::File::open(f).and_then(|f| read_limited(f, MAX_PREVIEW)) {
             Ok(t) => Some(String::from_utf8_lossy(&t).into_owned()),
             Err(e) => {
-                eprintln!("cockpit-tui: pick: cannot read {f}: {e}");
+                crate::out::err_line(format_args!("cockpit-tui: pick: cannot read {f}: {e}"));
                 return 2;
             }
         },
@@ -702,7 +702,7 @@ pub fn main(args: &[String]) -> i32 {
     let input = match read_limited(std::io::stdin().lock(), MAX_INPUT as u64 + 1) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("cockpit-tui: pick: cannot read the rows: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: pick: cannot read the rows: {e}"));
             return 2;
         }
     };
@@ -711,7 +711,7 @@ pub fn main(args: &[String]) -> i32 {
     let note = keyless_note(keyless(&input));
     if rows.is_empty() {
         if let Some(n) = note {
-            eprintln!("{n}");
+            crate::out::err_line(format_args!("{n}"));
         }
         return 1;
     }
@@ -749,7 +749,7 @@ pub fn main(args: &[String]) -> i32 {
     drop(term);
     restore_tty();
     if let Some(n) = note {
-        eprintln!("{n}");
+        crate::out::err_line(format_args!("{n}"));
     }
     answer(&mut std::io::stdout().lock(), &out)
 }

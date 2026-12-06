@@ -546,7 +546,7 @@ pub fn run(
     ) {
         Ok(()) => 0,
         Err(e) => {
-            eprintln!("cockpit-tui: accounts: cannot write the action: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: accounts: cannot write the action: {e}"));
             3
         }
     }

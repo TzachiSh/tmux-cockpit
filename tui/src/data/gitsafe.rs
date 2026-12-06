@@ -291,7 +291,9 @@ pub fn sweep_stale(tmp: &Path) {
             continue;
         };
         if gone.is_ok() {
-            eprintln!("cockpit-tui: level=info msg=\"swept a stale scratch entry\" path={p:?}");
+            crate::out::err_line(format_args!(
+                "cockpit-tui: level=info msg=\"swept a stale scratch entry\" path={p:?}"
+            ));
         }
     }
 }
@@ -582,12 +584,12 @@ pub fn git_flags(args: &[String]) -> i32 {
         [f, dir] if f == "--filters" => match no_filters(dir) {
             Some(w) => w,
             None => {
-                eprintln!("cockpit-tui: refusing: filter driver name contains '='");
+                crate::out::err_line("cockpit-tui: refusing: filter driver name contains '='");
                 return 1;
             }
         },
         _ => {
-            eprintln!("usage: cockpit-tui git-flags [--filters <dir>]");
+            crate::out::err_line("usage: cockpit-tui git-flags [--filters <dir>]");
             return 2;
         }
     };
@@ -604,7 +606,7 @@ pub fn diffstat(args: &[String]) -> i32 {
         [r] => (r, None),
         [r, b, rev] if b == "--base" => (r, Some(rev.as_str())),
         _ => {
-            eprintln!("usage: cockpit-tui diffstat <root> [--base <rev>]");
+            crate::out::err_line("usage: cockpit-tui diffstat <root> [--base <rev>]");
             return 2;
         }
     };

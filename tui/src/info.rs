@@ -250,7 +250,7 @@ pub fn main(args: &[String]) -> i32 {
             && p.strip_prefix('%')
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     }) else {
-        eprintln!("cockpit-tui: info needs one pane id like %3, after an optional --text or --json");
+        crate::out::err_line("cockpit-tui: info needs one pane id like %3, after an optional --text or --json");
         return 2;
     };
     if !flag.is_empty() {
@@ -264,7 +264,7 @@ pub fn main(args: &[String]) -> i32 {
                 0
             }
             Err(e) => {
-                eprintln!("cockpit-tui: {e}");
+                crate::out::err_line(format_args!("cockpit-tui: {e}"));
                 1
             }
         };
@@ -274,13 +274,13 @@ pub fn main(args: &[String]) -> i32 {
     let th = Theme::load();
     let mut s = Screen::open(pane);
     if event::poll(Duration::ZERO).is_err() {
-        eprintln!("cockpit-tui: info: no usable terminal");
+        crate::out::err_line("cockpit-tui: info: no usable terminal");
         return 1;
     }
     let mut term = match crate::backend::init(false, false) {
         Ok(t) => t,
         Err(e) => {
-            eprintln!("cockpit-tui: info: {e}");
+            crate::out::err_line(format_args!("cockpit-tui: info: {e}"));
             return 1;
         }
     };

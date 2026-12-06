@@ -361,7 +361,7 @@ pub(crate) fn ended(mut g: Git, end: Instant) -> Option<(ExitStatus, Vec<u8>)> {
 fn finish(g: Option<Git>, end: Instant, part: &str) -> Ran {
     let ran = wait(g, end);
     if matches!(ran, Ran::TimedOut) {
-        eprintln!("cockpit-tui: repo block: git {part} timed out, left out");
+        crate::out::err_line(format_args!("cockpit-tui: repo block: git {part} timed out, left out"));
     }
     ran
 }

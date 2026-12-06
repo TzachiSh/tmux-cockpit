@@ -9,6 +9,11 @@
 // themselves keep their own writes and exits (#2164). Here and not in tui/Cargo.toml, whose
 // [lints] clippy --all-targets also applies to tui/examples.
 #![deny(clippy::print_stdout)]
+// Every stderr line this crate writes goes through out::err_line, which drops a failed write where
+// std's eprintln macro panics and the panic hook aborts (#2165). Test modules too:
+// allow-print-in-tests stays unset in tui/clippy.toml. A dependency's own print is not covered:
+// ratatui::restore() prints a failed restore with that macro (#2170).
+#![deny(clippy::print_stderr)]
 pub mod backend;
 pub mod basket;
 pub mod board;
@@ -44,5 +49,6 @@ pub mod layouts;
 pub mod resume;
 // the process's one panic hook: a panic outside a hook plugin ends it by SIGABRT, its cleanups first (#2119)
 pub mod panics;
-// what print macros used to print, not the hand writers (#2164): a gone reader is exit 0 (#2156)
+// what print macros used to print: on stdout a gone reader is exit 0, the hand writers aside (#2156, #2164),
+// and on stderr a failed write is dropped (#2165)
 pub mod out;
