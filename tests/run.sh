@@ -36286,11 +36286,12 @@ echo "== the bounded reads end by their bounds, and with no timeout on PATH run 
 # under timeout (#746). On the suite's PATH the stdin read gets a writer that sends neither a
 # newline nor EOF, and the two commands a fake that never answers: each must end at its bound, and
 # rc 124 from the outer cap is a read with no bound. $NT/bin holds every command but timeout, where
-# bound runs nothing (#2154): each site says so in its own words and ends at once, and the board
-# and claude log each call, so one that ran anyway shows. Every run starts at once, each capped
-# from outside. A log path comes in by an environment variable, so no script the block writes
-# holds a path (#893). The subagent hooks' payload is cockpit-tui's own read, bounded with no
-# timeout (#1621): the sub-* block holds it.
+# bound runs nothing (#2154): each site here says so in its own words, agent-poll as a marked pane
+# waits on its read, and ends at once, and the board and claude log each call, so one that ran
+# anyway shows. A 125 that timeout passes on from its command is no missing timeout: bound gives
+# it back as 1. Every run starts at once, each capped from outside. A log path comes in by an
+# environment variable, so no script the block writes holds a path (#893). The subagent hooks'
+# payload is cockpit-tui's own read, bounded with no timeout (#1621): the sub-* block holds it.
 if need_tmux "bounds with no timeout on PATH"; then :; else
 NT=$(mktmpd); mkdir -p "$NT/bin" "$NT/fake" "$NT/w" "$NT/state"
 IFS=: read -ra nt_path <<< "$PATH"
@@ -36308,7 +36309,9 @@ printf '%s\n' '#!/bin/sh' '[ -z "${NT_CLOG-}" ] || echo "$*" >> "$NT_CLOG"' 'exe
 printf '%s\n' '#!/bin/sh' '[ -z "${NT_BLOG-}" ] || echo "$*" >> "$NT_BLOG"' \
     'case $1 in --version) echo "cockpit-tui 9.9.9"; exit 0 ;; hook) exit 0 ;; esac' \
     'exec sleep 20' > "$NT/fake/tui"
-chmod +x "$NT/w/tmux" "$NT/fake/claude" "$NT/fake/tui"
+# x125: a board whose every call exits 125, the code timeout gives when it fails itself.
+printf '%s\n' '#!/bin/sh' 'exit 125' > "$NT/fake/x125"
+chmod +x "$NT/w/tmux" "$NT/fake/claude" "$NT/fake/tui" "$NT/fake/x125"
 NTS="cockpit-nt-$$"; SOCKS="$SOCKS $NTS"
 "$TMUX_REAL" -L "$NTS" -f /dev/null new-session -d -s t -c "$NT" 'exec -a claude sleep 300' \
     >/dev/null 2>&1
@@ -36385,6 +36388,12 @@ is "tui-fetch with no timeout on PATH says tui_refusal 4's line, exits 1 and fet
    "1|tui-fetch: $nt_line" \
    "$(nt_o=$(timeout 8 env PATH="$NT/bin" TMUX="$NTK,0,0" COCKPIT_TUI_BIN="$NT/fake/tui" \
         COCKPIT_TUI_OFFLINE=1 "$DIR/scripts/tui-fetch" 2>&1); printf '%s|%s' "$?" "$nt_o")"
+# On the suite's PATH timeout passes on the board's own 125, and bound gives it back as 1: the
+# board is one that will not run, and the box is not taken for one with no timeout.
+is "a board whose --version exits 125 under timeout will not run, and is no missing timeout" \
+   "rc=1|no cockpit-tui runs at $NT/fake/x125" \
+   "$(COCKPIT_TUI_BIN="$NT/fake/x125" timeout 8 bash -c '. "$1/scripts/lib/tui.sh" && tui_check
+       r=$?; tui_refusal "$r"; printf "rc=%s|%s" "$r" "$TUI_WHY"' _ "$DIR")"
 # The writers. One whose fifo no site opened is still blocked in open(), named bash, on this
 # shell's stdout (#930), so not by name: each that is still this shell's own child, its parent
 # read back, is ended. /proc first, the ppid after the last ")" as a comm may hold spaces; ps
