@@ -75,6 +75,12 @@ pub fn read<R: Read + Send + 'static>(mut r: R, wait: Duration, max: usize, done
     line
 }
 
+/// Whether a payload [`read`] gave stopped at its bound `max`. The read never takes more, so one
+/// of `max` bytes may have had more behind it.
+pub fn cut(payload: &[u8], max: usize) -> bool {
+    payload.len() >= max
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -108,6 +114,12 @@ mod tests {
         let r = Cursor::new(vec![b'x'; 3 * MAX]);
         assert_eq!(read(r, WAIT, MAX, first_line).len(), MAX);
         assert_eq!(read(Cursor::new(b"abcdef\n".to_vec()), WAIT, 4, first_line), b"abcd");
+    }
+
+    #[test]
+    fn a_payload_read_to_its_bound_is_cut() {
+        assert!(cut(&read(Cursor::new(b"abcdef\n".to_vec()), WAIT, 4, first_line), 4));
+        assert!(!cut(&read(Cursor::new(b"abc\n".to_vec()), WAIT, 4, first_line), 4));
     }
 
     #[test]

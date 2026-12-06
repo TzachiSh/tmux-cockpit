@@ -1,6 +1,6 @@
 //! The payload a `sub-*` verb reads, typed for that verb (#2119): the head every event carries,
-//! the session and the event's name so far, and one struct per event with the fields its verb
-//! reads. The verb picks the struct, and a payload that names another event is a fault
+//! the session, the event's name and the prompt so far, and one struct per event with the fields
+//! its verb reads. The verb picks the struct, and a payload that names another event is a fault
 //! ([`HookEvent::agrees`], ruling 4 on #2119).
 //!
 //! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
@@ -24,8 +24,9 @@ pub struct HookEvent<'a> {
     pub body: Body<'a>,
 }
 
-/// The head's ids a sub verb reads: the session, and the event the payload names, which
-/// [`HookEvent::agrees`] compares with the verb's.
+/// The head's ids a sub verb reads: the session, the event the payload names, which
+/// [`HookEvent::agrees`] compares with the verb's, and the prompt, which the trace line names
+/// ([`super::trace`]).
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Head<'a> {
@@ -33,6 +34,8 @@ pub struct Head<'a> {
     pub session_id: Option<&'a str>,
     #[serde(borrow, deserialize_with = "id")]
     pub hook_event_name: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "id")]
+    pub prompt_id: Option<&'a str>,
 }
 
 /// The event's own fields, picked by the verb (ruling 4 on #2119).

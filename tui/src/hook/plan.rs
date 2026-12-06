@@ -13,11 +13,14 @@ pub enum Dir {
     /// `accounts/`: each listed account's newest status-line reading (#1603), which `acct-note`
     /// replaces whole. Nothing sweeps it: it holds one small file per account.
     Accounts,
+    /// `trace/`: a line for each sub verb call whose plugin faulted or dropped a write, in
+    /// `<session_id>.jsonl` ([`super::trace`], #2119).
+    Trace,
 }
 
 impl Dir {
     /// Each folder, in the order the board looks for one the store refuses (#1921).
-    pub const ALL: [Dir; 3] = [Dir::Subs, Dir::Writes, Dir::Accounts];
+    pub const ALL: [Dir; 4] = [Dir::Subs, Dir::Writes, Dir::Accounts, Dir::Trace];
 
     /// The folder's name in `tmux-cockpit/`.
     pub fn name(self) -> &'static str {
@@ -25,12 +28,13 @@ impl Dir {
             Dir::Subs => super::subs::DIR,
             Dir::Writes => "writes",
             Dir::Accounts => crate::data::accounts::DIR,
+            Dir::Trace => super::trace::DIR,
         }
     }
 
     /// Whether `sub-end`'s sweep takes a file of this name. In `subs/` only the hook's own,
     /// `*.log`, `*.live` and a temp's `.*.live.*`. In `writes/` every one: a list is named
-    /// by its session id alone. In `accounts/` none.
+    /// by its session id alone. In `accounts/` and `trace/` none.
     pub fn swept(self, name: &[u8]) -> bool {
         match self {
             Dir::Subs => {
@@ -39,13 +43,13 @@ impl Dir {
                     || name.strip_prefix(b".").is_some_and(|r| r.windows(6).any(|w| w == b".live."))
             }
             Dir::Writes => true,
-            Dir::Accounts => false,
+            Dir::Accounts | Dir::Trace => false,
         }
     }
 }
 
 /// One write in one of the hook's folders. A name is a plain session id, with a suffix in
-/// `subs/`, so it names a file in that folder and nothing else.
+/// `subs/` and `trace/`, so it names a file in that folder and nothing else.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
     /// `line`, its newline included, appended to `name` in one write.

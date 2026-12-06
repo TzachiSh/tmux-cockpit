@@ -400,6 +400,11 @@ unwritten for 7 days, and the same for the `.live` file below. With
 tmux server's global environment, the folder a board started in that server reads (#1622). When
 no server answers they write nothing. A payload whose `hook_event_name` names another event than
 its verb's makes any `sub-*` verb write nothing, and `hook_run` shows why once (#2119).
+A `sub-*` verb whose plugin fails, panics or plans a write beyond its grant still exits 1, and
+`hook_run` shows the fault once. It also appends one JSON line to
+`$XDG_STATE_HOME/tmux-cockpit/trace/<session_id>.jsonl`, by `contracts/trace-line.schema.json`:
+the event, the session, each plugin that ran with its time and folders, and the fault's kind,
+never its text (#2119).
 
 Two more rows say how an agent ended (#403), from `PostToolUse` with the matcher `TaskStop`
 (`sub-taskstop`), and a file beside the log from `Stop` (`sub-reconcile`):
