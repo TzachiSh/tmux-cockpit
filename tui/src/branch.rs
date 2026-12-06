@@ -526,7 +526,7 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     drop(term);
-    pick::restore_tty();
+    crate::backend::restore(crate::backend::Screen::Tty, false);
     // git's own line, on the terminal the screen gave back, as the script printed it
     if let Some(said) = acted {
         if !said.is_empty() {

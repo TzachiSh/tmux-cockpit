@@ -128,15 +128,21 @@ pub(crate) mod tests {
     /// its restore and then fails, as the child has no terminal, and panics on main. `restore` gives
     /// the hook a cleanup that exits 7, then calls `backend::init`, whose restore is newer and so runs
     /// first. It then points stdout and stderr at /dev/full, after libtest has written its own lines,
-    /// and panics on main. Any other value fails before the hook is in, so a misspelt mode cannot
-    /// pass.
+    /// and panics on main. `panel` calls `backend::init` with the panel's paste, which fails as in
+    /// `screen`, and panics on main. `tty` and `raw` take a pty of their own through [`on_pty`].
+    /// `tty` ignores SIGHUP, opens a picker's screen there, gives the terminal up, as a closed popup
+    /// leaves a picker with none, and panics on main. `raw` gives the hook a cleanup that writes the
+    /// pty's mode, calls `backend::init`, which succeeds on the pty, points stdout at /dev/full and
+    /// panics on main: the restore is newer, so it runs before the cleanup reads the mode. A failed
+    /// step of these two exits 4 before the panic. Any other value fails before the hook is in, so a
+    /// misspelt mode cannot pass.
     #[test]
     fn child() {
         let Ok(how) = std::env::var("PANICS_CHILD") else {
             return;
         };
         assert!(
-            ["worker", "cleanups", "screen", "restore"].contains(&how.as_str()),
+            ["worker", "cleanups", "screen", "restore", "panel", "tty", "raw"].contains(&how.as_str()),
             "no child mode {how:?}"
         );
         super::install();
@@ -156,6 +162,35 @@ pub(crate) mod tests {
             }
             panic!("zz main");
         }
+        if how == "panel" {
+            assert!(crate::backend::init(true, false).is_err(), "the child has a terminal");
+            panic!("zz main");
+        }
+        if how == "tty" {
+            // SAFETY: SIG_IGN is a handler signal takes. TIOCNOTTY sends SIGHUP to this process's
+            // own group, the terminal's foreground group since TIOCSCTTY.
+            unsafe { libc::signal(libc::SIGHUP, libc::SIG_IGN) };
+            if on_pty(|_| crate::pick::open_screen("zz").is_err(), true) {
+                std::process::exit(4);
+            }
+            panic!("zz main");
+        }
+        if how == "raw" {
+            let opened = on_pty(
+                |slave| {
+                    super::on_panic(move || crate::out::err_line(pty_mode(slave)));
+                    crate::backend::init(false, false).is_ok()
+                },
+                false,
+            );
+            if !opened {
+                std::process::exit(4);
+            }
+            let full = std::fs::File::options().write(true).open("/dev/full").unwrap();
+            // SAFETY: dup2 points this process's own stdout at an fd it holds open.
+            unsafe { libc::dup2(full.as_raw_fd(), libc::STDOUT_FILENO) };
+            panic!("zz main");
+        }
         if how == "cleanups" {
             super::on_panic(|| crate::out::err_line("zz first"));
             super::on_panic(|| crate::out::err_line("zz second"));
@@ -163,6 +198,55 @@ pub(crate) mod tests {
         let _ = std::thread::spawn(worker).join();
         // reached only when the worker's panic left the process running
         std::process::exit(3);
+    }
+
+    /// The pty of `tty` and `raw`, one set-up for both. openpty makes it 24 by 80, and TIOCSCTTY
+    /// makes it the controlling terminal of this session leader, which `run`'s setsid leaves with
+    /// none. `open` runs then, with the slave's fd. With `detach`, TIOCNOTTY gives the terminal up
+    /// again and sends SIGHUP to the foreground group (man 2const TIOCSCTTY). The pty stays open, but
+    /// with no controlling terminal an open of /dev/tty fails with ENXIO. Both fds stay open for the
+    /// process's life. A step that fails exits 4. Before any of it, an alarm bounds the child: its
+    /// SIGALRM ends a child stuck on the pty after 60 s, whose row is then red on that status, where
+    /// `run`'s wait would hold the suite until the CI job's 30 minutes ran out (man 2 alarm). The
+    /// alarm stays with this process, as a process it forks does not inherit one.
+    fn on_pty<T>(open: impl FnOnce(libc::c_int) -> T, detach: bool) -> T {
+        // SAFETY: alarm only arms this process's own timer.
+        unsafe { libc::alarm(60) };
+        let (mut master, mut slave) = (0, 0);
+        let size = libc::winsize {
+            ws_row: 24,
+            ws_col: 80,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: openpty writes two fds and reads the size; the null name and termios are allowed.
+        // TIOCSCTTY reads its int argument.
+        let taken = unsafe {
+            libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &size) == 0
+                && libc::ioctl(slave, libc::TIOCSCTTY, 0) == 0
+        };
+        if !taken {
+            std::process::exit(4);
+        }
+        let opened = open(slave);
+        // SAFETY: TIOCNOTTY takes no argument, on an fd of this session's terminal.
+        if detach && unsafe { libc::ioctl(slave, libc::TIOCNOTTY) } != 0 {
+            std::process::exit(4);
+        }
+        opened
+    }
+
+    /// The mode of the terminal on `fd`, as `raw` writes it: `zz cooked` with canonical input on,
+    /// `zz raw` with it off.
+    fn pty_mode(fd: libc::c_int) -> &'static str {
+        // SAFETY: termios is plain integers, so all zeroes is a value of it.
+        let mut t: libc::termios = unsafe { std::mem::zeroed() };
+        // SAFETY: tcgetattr writes the terminal's settings into t, which it may borrow.
+        match unsafe { libc::tcgetattr(fd, &mut t) } {
+            0 if (t.c_lflag & libc::ICANON) != 0 => "zz cooked",
+            0 => "zz raw",
+            _ => "zz no termios",
+        }
     }
 
     /// The test `child` of this binary run again with `PANICS_CHILD` set to `how`, in a session of
@@ -230,5 +314,41 @@ pub(crate) mod tests {
     fn a_restore_that_fails_on_a_full_stderr_lets_the_older_cleanups_run() {
         let (status, _, _) = run("panics::tests::child", "restore");
         assert_eq!(status.code(), Some(7), "{status:?}");
+    }
+
+    /// #2181: a panic once the panel's `backend::init` has run turns mouse capture and bracketed
+    /// paste off, shows the cursor and leaves the alternate screen, in that order, at the end of
+    /// stdout. The hook drops no terminal, so only the restore can show the cursor. libtest writes
+    /// its own lines first, so the row reads the end.
+    #[test]
+    fn a_panic_after_the_panels_init_shows_the_cursor_and_turns_mouse_and_paste_off() {
+        let (status, out, err) = run("panics::tests::child", "panel");
+        assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
+        let want = format!("{}\x1b[?2004l\x1b[?25h\x1b[?1049l", crate::backend::MOUSE_OFF);
+        assert!(out.ends_with(&want), "the restore's bytes at the end of stdout: {out:?}");
+    }
+
+    /// #2181: a picker whose terminal is gone, as when its popup closes, says why its restore
+    /// failed: one line on stderr through out::err_line, before the panic message. With no
+    /// controlling terminal, the restore cannot open /dev/tty.
+    #[test]
+    fn a_panic_on_a_pickers_screen_whose_tty_is_gone_says_why_on_stderr() {
+        let (status, _, err) = run("panics::tests::child", "tty");
+        assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
+        let at = |s: &str| err.find(s);
+        let order = (at("cockpit-tui: cannot restore the terminal: "), at("panicked at"));
+        assert!(
+            matches!(order, (Some(a), Some(b)) if a < b),
+            "the restore's line before the panic message: {err}"
+        );
+    }
+
+    /// #2181: a restore whose writes fail still turns raw mode off. The pty reads cooked after the
+    /// restore, though stdout is full: raw mode goes off first, whatever the writes do.
+    #[test]
+    fn a_restore_whose_writer_fails_still_turns_raw_mode_off() {
+        let (status, _, err) = run("panics::tests::child", "raw");
+        assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
+        assert!(err.contains("zz cooked"), "the pty's mode after the restore: {err}");
     }
 }

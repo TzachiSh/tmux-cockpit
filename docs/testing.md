@@ -505,10 +505,10 @@ that. The same file names the ratatui functions that reach the print of
 `ratatui::restore()`, which panics on a failed stderr (#2170): `ratatui::restore`
 and `ratatui::run`, and `ratatui::init`, `ratatui::try_init`,
 `ratatui::init_with_options` and `ratatui::try_init_with_options`, whose panic
-hook calls it. The screens `backend::init` opens (the board, the info screen and
-the panel) restore through `backend::restore`. The pickers' screens, which
-`pick::open_screen` opens on /dev/tty, restore through `pick::restore_tty`,
-which `open_screen` also gives to their hangup watch and to the panic hook.
+hook calls it. Every screen restores through `backend::restore`: on stdout for
+the screens `backend::init` opens (the board, the info screen and the panel), on
+/dev/tty for the ones `pick::open_screen` opens, which also gives it to their
+hangup watch and to the panic hook (#2181).
 
 `tests/tui-clippy-canary.sh` holds that rule, and `make tui-test` runs it after
 its clippy line, or `make tui-clippy-canary` alone. It runs clippy the way the
@@ -565,7 +565,12 @@ path in `clippy.toml` names. `tui/tests/panics.rs` holds another (#2176): only
 it there, and its cursor show writes its own failure, so ratatui-core's
 `Terminal` drop never prints one with eprintln. A terminal over
 `CrosstermBackend` itself would. The lint cannot refuse the type elsewhere while
-the wrapper uses it, as the forbid allows no exception.
+the wrapper uses it, as the forbid allows no exception. It holds a third
+(#2181): only `tui/src/backend.rs` and `tui/src/push.rs` name the calls that
+leave raw mode or the alternate screen. `backend::restore` is the one terminal
+restore, and push.rs's signal handler puts the termios back with
+async-signal-safe calls alone. The lint cannot refuse those calls either, as the
+restore makes them.
 
 clippy 1.88 keeps a target's result when only `clippy.toml` changes, so touch
 a source file before you check an edit to it. The canary script touches its

@@ -1438,7 +1438,7 @@ pub fn run(app: &mut App) {
         Ok(t) => t,
         Err(e) => {
             // init may fail after raw mode and the paste mode are already on
-            crate::backend::restore(true);
+            crate::backend::restore(crate::backend::Screen::Stdout, true);
             crate::out::err_line(format_args!("cockpit-tui: {e}"));
             std::process::exit(1);
         }
@@ -1512,7 +1512,7 @@ pub fn run(app: &mut App) {
         app.stop();
     }
     // the SIGHUP/SIGTERM path breaks out of the loop above and lands here too
-    crate::backend::restore(true);
+    crate::backend::restore(crate::backend::Screen::Stdout, true);
 }
 
 /// One basket row as Compose and ^B draw it: the ref from the pane's folder,

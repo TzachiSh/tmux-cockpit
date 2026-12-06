@@ -3,8 +3,9 @@
 //! which unwinds as release does, so a panic here dies by the start hook's abort or not at all.
 //! Each child runs with no core file. Two rows pin that a failed stderr write is no panic: the
 //! line is dropped and the exit code stays (#2165). Two more pin it for a terminal restore that
-//! fails on the info screen's hangup watch (#2170). The last two rows read the sources: one module
-//! alone sets the panic hook (#2125), and one alone names ratatui's CrosstermBackend (#2176).
+//! fails on the info screen's hangup watch (#2170). The last three rows read the sources: one
+//! module alone sets the panic hook (#2125), one alone names ratatui's CrosstermBackend (#2176),
+//! and one alone leaves raw mode or the alternate screen, beside push.rs's signal handler (#2181).
 mod fake;
 
 use cockpit_tui::hook::ABI;
@@ -194,5 +195,22 @@ fn only_the_backend_module_names_crossterms_backend() {
         src_files_naming(&["CrosstermBackend"]),
         ["backend.rs"],
         "the files under tui/src that name CrosstermBackend"
+    );
+}
+
+/// #2181: one module alone leaves raw mode or the alternate screen, tui/src/backend.rs, whose
+/// `restore` is the one terminal restore of every screen. push.rs is the other: its signal handler
+/// puts the saved termios back with async-signal-safe calls only. A second restore would be a
+/// second rule for the order, the writer and what a failure says. The lint cannot hold this rule:
+/// the restore calls crossterm's functions, and the forbid in tui/Cargo.toml allows no exception.
+/// It matches text, so a comment that names one of them in another file fails it, and a raw write
+/// of the escape with no raw-mode reset passes it. The want holds both files, so a match that finds
+/// nothing fails too.
+#[test]
+fn only_the_backend_module_leaves_raw_mode_or_the_alternate_screen() {
+    assert_eq!(
+        src_files_naming(&["disable_raw_mode", "LeaveAlternateScreen", "try_restore", "tcsetattr"]),
+        ["backend.rs", "push.rs"],
+        "the files under tui/src that leave raw mode or the alternate screen"
     );
 }

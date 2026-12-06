@@ -555,7 +555,7 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     drop(term);
-    pick::restore_tty();
+    crate::backend::restore(crate::backend::Screen::Tty, false);
     let out = if std::env::var_os("COCKPIT_FILES_STATE").is_some_and(|v| v == "1") {
         with_state(out, &f)
     } else {
