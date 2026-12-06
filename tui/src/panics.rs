@@ -205,8 +205,13 @@ pub(crate) mod tests {
     /// none. `open` runs then, with the slave's fd. With `detach`, TIOCNOTTY gives the terminal up
     /// again and sends SIGHUP to the foreground group (man 2const TIOCSCTTY). The pty stays open, but
     /// with no controlling terminal an open of /dev/tty fails with ENXIO. Both fds stay open for the
-    /// process's life. A step that fails exits 4.
+    /// process's life. A step that fails exits 4. Before any of it, an alarm bounds the child: its
+    /// SIGALRM ends a child stuck on the pty after 60 s, whose row is then red on that status, where
+    /// `run`'s wait would hold the suite until the CI job's 30 minutes ran out (man 2 alarm). The
+    /// alarm stays with this process, as a process it forks does not inherit one.
     fn on_pty<T>(open: impl FnOnce(libc::c_int) -> T, detach: bool) -> T {
+        // SAFETY: alarm only arms this process's own timer.
+        unsafe { libc::alarm(60) };
         let (mut master, mut slave) = (0, 0);
         let size = libc::winsize {
             ws_row: 24,
