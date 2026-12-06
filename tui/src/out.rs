@@ -11,11 +11,10 @@
 //!
 //! A stderr line goes through [`err_line()`], which drops a failed write: the line is lost and the
 //! exit code stays. lib.rs and main.rs deny clippy's `print_stdout` and `print_stderr`, so no print
-//! macro comes back. One stderr write is not this crate's: `ratatui::restore()` prints a failed
-//! restore with std's eprintln macro, so a restore that fails on a failed stderr still ends the
-//! process by SIGABRT (#2170). It is called in `backend::restore`, at the board's exit in
-//! `board::run`, at the info screen's exit in `info::main`, and on the terminal's hangup thread:
-//! `info::main` passes it to `backend::exit_on_hangup`, which runs it there before it exits.
+//! macro comes back. A failed terminal restore goes through it too: `backend::restore` writes the
+//! error `ratatui::try_restore()` returns, and tui/clippy.toml refuses the ratatui functions that
+//! print it themselves (#2170). One stderr write is still not this crate's: ratatui-core's
+//! `Terminal` prints a failed cursor show on its drop with std's eprintln macro (#2176).
 use std::fmt::{self, Display};
 use std::io::{self, ErrorKind, Write};
 

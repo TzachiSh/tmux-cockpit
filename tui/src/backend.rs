@@ -112,7 +112,8 @@ impl<W: Write> Backend for WideCellBackend<W> {
     }
 }
 
-/// `ratatui::init()` with our backend. Its first step gives [`restore`] to the panic hook
+/// Raw mode and the alternate screen on our backend, in place of ratatui's own init, whose panic
+/// hook tui/clippy.toml refuses (#2170). Its first step gives [`restore`] to the panic hook
 /// ([`crate::panics::on_panic`]), so a panic on any thread restores the terminal before the
 /// message and the abort: no unwind reaches a Drop, hence no Drop guard. `paste` turns on
 /// bracketed paste, so a paste arrives as one event, not as keys. `mouse` turns on [`mouse`]
@@ -239,14 +240,18 @@ pub fn exit_on_hangup(cleanup: fn()) {
     });
 }
 
-/// `ratatui::restore()`, plus the bracketed paste `init(true, _)` turned on and
-/// any mouse capture still on.
+/// Leaves raw mode and the alternate screen, after the bracketed paste `init(true, _)` turned on
+/// and any mouse capture still on. The one terminal restore of every screen [`init`] opens: at its
+/// exit, in the panic hook and on the hangup watch. A failed restore is one line on stderr through
+/// [`crate::out::err_line`], which drops a failed write, so it never panics (#2170).
 pub fn restore(paste: bool) {
     let _ = mouse(false);
     if paste {
         let _ = execute!(stdout(), DisableBracketedPaste);
     }
-    ratatui::restore();
+    if let Err(e) = ratatui::try_restore() {
+        crate::out::err_line(format_args!("cockpit-tui: cannot restore the terminal: {e}"));
+    }
 }
 
 #[cfg(test)]

@@ -501,12 +501,16 @@ the writers that take its token, `fake::set_var(&held, ..)` and
 `tui/Cargo.toml` forbids clippy's `disallowed_methods`. The gate's clippy
 therefore refuses a raw write anywhere in the package, whether through an alias
 or a function pointer, and no `allow` of the lint or of its groups can lift
-that.
+that. The same file names the ratatui functions that reach the print of
+`ratatui::restore()`, which panics on a failed stderr (#2170): `ratatui::restore`
+and `ratatui::run`, and `ratatui::init`, `ratatui::try_init`,
+`ratatui::init_with_options` and `ratatui::try_init_with_options`, whose panic
+hook calls it. A screen restores through `backend::restore`.
 
 `tests/tui-clippy-canary.sh` holds that rule, and `make tui-test` runs it after
 its clippy line, or `make tui-clippy-canary` alone. It runs clippy the way the
 gate does on two examples that only the `clippy-canary` feature builds.
-`clippy_canary.rs` calls each of the six paths. `clippy_canary_allow.rs` holds
+`clippy_canary.rs` calls each path the file names. `clippy_canary_allow.rs` holds
 a write under an inner allow, which only a forbid refuses (E0453). The script
 fails unless clippy refuses every call and that allow, each with its own
 message on the canary's own line. So the gate goes red when the lint is off by

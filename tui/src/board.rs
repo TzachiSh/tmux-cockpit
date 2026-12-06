@@ -4759,7 +4759,7 @@ pub fn run(o: &Opts) -> Option<Exit> {
             }
         }
     }
-    ratatui::restore();
+    crate::backend::restore(false);
     // the selection the next board opens on, this trip's or the next prefix w's
     // a quit before a good read placed the selection would save row 0 over the kept one
     if let (Some(p), false) = (&path, crate::data::readonly() || panes.is_empty() || want.is_some()) {
