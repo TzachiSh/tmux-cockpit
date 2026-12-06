@@ -15,8 +15,9 @@ me=${BASH_SOURCE[0]}; case $me in (*/*) ;; (*) me=./$me ;; esac
     while [ -L "$me" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$me"); do
         case $t in (/*) me=$t ;; (*) me=${me%/*}/$t ;; esac; done; printf %s "$me")
 DIR="$(cd -P "$(dirname "$me")/.." && pwd)"
+# COCKPIT_TUI_BIN, TUI_MIN, TUI_TAG, TUI_BOUND, bound, vnum and semver_ge come from lib/tui.sh.
 # shellcheck source=lib/tui.sh
-. "$DIR/scripts/lib/tui.sh" || exit 1    # COCKPIT_TUI_BIN, TUI_MIN, TUI_TAG, vnum, semver_ge
+. "$DIR/scripts/lib/tui.sh" || exit 1
 # The repo gh downloads from is the plugin checkout's origin. tmux's environment, which
 # the background fetch inherits, may hold a dotfiles setup's GIT_DIR, and that would
 # name another repo's origin (#522).
@@ -136,9 +137,15 @@ download() {                  # 0 installed · 1 refused · 2 nothing for this p
        xattr -p com.apple.quarantine "$bin" >/dev/null 2>&1; then
         xattr -d com.apple.quarantine "$bin" 2>/dev/null
     fi
-    # A checksum proves the bytes, not the version. Silence means it cannot run
-    # here (build from source); another version means a broken release.
-    got=$("$bin" --version 2>/dev/null)
+    # A checksum proves the bytes, not the version. Silence means it cannot run here (build
+    # from source), and so does no answer within TUI_BOUND, whatever it printed first: the 124
+    # test comes before the output is read (#2166). The bound is tui_check's, since every
+    # tui_check asks this binary under it once it is installed. Another version means a broken
+    # release. bound gives no 125 here: tui-fetch stops before any download when tui_check
+    # finds no timeout on PATH.
+    got=$(bound "$TUI_BOUND" "$bin" --version 2>/dev/null)
+    [ "$?" != 124 ] || {
+        say "the $TAG build for $TARGET did not answer --version within $TUI_BOUND s"; return 2; }
     [ -n "$got" ] || { say "the $TAG build for $TARGET does not run here"; return 2; }
     [ "$(norm "$got")" = "$(norm "$TAG")" ] || {
         say "the $TAG tarball reports '$got' -- nothing installed" >&2; return 1; }

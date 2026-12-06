@@ -19003,7 +19003,7 @@ printf '#!/bin/sh\necho CARGO_RAN >&2; exit 1\n' > "$TF/shim/cargo"
 chmod +x "$TF/curlshim/curl" "$TF/shim/rustc" "$TF/shim/cargo"
 # Every target name gets the same bytes, so the block runs on whatever box the
 # suite is on without re-deriving the uname mapping the script under test owns.
-tf_release() {                # <tag> <version-it-reports> [flip|flat|broken|noasset]
+tf_release() {                # <tag> <version-it-reports> [flip|flat|broken|noasset|hang]
     local d="$TF/r el/$1" t
     mkdir -p "$d"; rm -rf "$TF/build"; mkdir -p "$TF/build"
     if [ "${3:-}" = noasset ]; then
@@ -19015,6 +19015,8 @@ tf_release() {                # <tag> <version-it-reports> [flip|flat|broken|noa
     # holding the binary beside LICENSE and README. `flat` pins that an archive
     # without that wrapper still installs; `broken` is a binary that cannot run
     # here at all, which is a different answer from one that names another version.
+    # `hang` answers --version and then sleeps past every bound (#2166). exec makes the sleep the
+    # process timeout signals, and the answer first is what the order of tui-fetch's checks is for.
     if [ "${3:-}" = broken ]; then
         printf '#!/nonexistent-interpreter\n' > "$TF/build/cockpit-tui"
         chmod +x "$TF/build/cockpit-tui"
@@ -19026,6 +19028,7 @@ tf_release() {                # <tag> <version-it-reports> [flip|flat|broken|noa
     else
         mkdir -p "$TF/build/wrap"
         printf '#!/bin/sh\necho "cockpit-tui %s"\n' "$2" > "$TF/build/wrap/cockpit-tui"
+        [ "${3:-}" != hang ] || printf 'exec sleep 20\n' >> "$TF/build/wrap/cockpit-tui"
         chmod +x "$TF/build/wrap/cockpit-tui"; : > "$TF/build/wrap/LICENSE"
         ( cd "$TF/build" && tar -czf "$d/a.tgz" wrap )
     fi
@@ -19247,6 +19250,23 @@ case "$tfout" in
             "does not run here ... needs Rust >= 1.99" "$tfout" ;;
 esac
 is "and leaves the working binary in place" "cockpit-tui 0.8.4" "$(tf_ver)"
+
+# #2166: a verified binary that answers --version, then hangs. tui-fetch asks it within
+# TUI_BOUND, and one that gives no answer in time does not run here: nothing is installed,
+# the tag is marked and the source build is next. tf is a function, which timeout cannot run,
+# so the capped run writes out its env. The 10 s cap is under the stand-in's 20 s sleep.
+tf_release cockpit-tui-v0.8.9 0.8.9 hang
+tf_b=$(. "$TF/plugin/scripts/lib/tui.sh" && printf '%s' "$TUI_BOUND")
+tf_hl="^tui-fetch: the cockpit-tui-v0\.8\.9 build for [^ ]+ did not answer --version"
+tfout=$(PATH="$TF/shim:$PATH" COCKPIT_TUI_RELEASES="$TFR" timeout 10 \
+    env -u COCKPIT_TUI_OFFLINE COCKPIT_TUI_BIN="$TFB" "$TF/plugin/scripts/tui-fetch" \
+    --version cockpit-tui-v0.8.9 2>&1); tfrc=$?
+is "a binary that hangs on --version: tui-fetch ends in the cap, says why, installs nothing" \
+   "0|1|cockpit-tui 0.8.4" "$tfrc|$(printf '%s\n' "$tfout" |
+       grep -cE "$tf_hl within $tf_b s\$")|$(tf_ver)"
+is "and it marks the tag tried and goes on to the source build" "cockpit-tui-v0.8.9|1" \
+   "$(tf_mark)|$(printf '%s\n' "$tfout" | grep -cF 'needs Rust >= 1.99')"
+unset tf_b tf_hl
 
 # Releases list the Linux x86_64 asset alone (dist-workspace.toml). A Mac keeps its target,
 # so it is told there is none and goes to the source build, as Linux aarch64 does: never the
