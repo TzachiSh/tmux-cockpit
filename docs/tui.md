@@ -3817,9 +3817,10 @@ when its reader has gone, as in `cockpit-tui --json | head -1`. Any other failed
 with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic (#2156).
 A line a verb writes on stderr goes through `out::err_line()`, which drops a failed write: the
 line is lost and the verb keeps its exit code, never a panic (#2165). One write is not there:
-`ratatui::restore()`, called by `backend::restore()`, at the board's exit and at the info
-screen's exit, prints a failed restore with std's eprintln macro, so a restore that fails on a
-failed stderr still ends the process by SIGABRT (#2170).
+`ratatui::restore()` prints a failed restore with std's eprintln macro, so a restore that fails
+on a failed stderr still ends the process by SIGABRT (#2170). It runs in `backend::restore()`,
+at the board's exit, at the info screen's exit, and on the hangup thread when the info screen's
+terminal hangs up (`backend::exit_on_hangup()`).
 
 `--rows` and `--json` exit 1 when the `list-panes` call fails, so a wrapper can
 tell the two quiet answers apart: `[]` with exit 0 is "no agents", exit 1 is
