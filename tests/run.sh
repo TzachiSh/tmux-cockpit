@@ -19160,11 +19160,16 @@ case "$tfout" in
 esac
 is "and leaves the working binary in place" "cockpit-tui 0.8.4" "$(tf_ver)"
 tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.5)
-case "$tfout" in
-    *"has no release build for"*) ok "the marker skips the download on the next press" ;;
-    *) bad "the marker skips the download on the next press" \
-            "cockpit-tui-v0.8.5 has no release build for" "$tfout" ;;
-esac
+# #2184: the skip line and the closing lines, as regexes for tf_n, which counts the lines of
+# tfout that match one.
+tf_n() { printf '%s\n' "$tfout" | grep -cE "$1"; }
+tf_set="has no release build that runs on [^ ]+"
+tf_rq="^tui-fetch: cockpit-tui is required:"
+tf_nr="and no Rust >= 1\.99 to build it —"
+tf_gl="$tf_rq no release reachable with your gh login, $tf_nr"
+tf_bf="and the source build failed \(above\) — fix the build and run install\.sh again"
+is "the marker skips the download on the next press" "1" \
+   "$(tf_n "^tui-fetch: cockpit-tui-v0\.8\.5 $tf_set, as an earlier run found\$")"
 case "$tfout" in
     *"needs Rust >= 1.88"*) \
             ok "and still offers the source build, which the marker must never block" ;;
@@ -19179,21 +19184,21 @@ case "$tfout" in
     *) bad "the floor comes from Cargo.toml, not a second pin in the script" \
             "needs Rust >= 1.99" "$tfout" ;;
 esac
-# --required is the install path (#199): a binary that runs is success, and
-# none at all is exit 1 naming both ways out, whether settled or offline.
+# --required is the install path (#199): a binary that runs is success, and none at all is
+# exit 1. A settled release is named, with rustup as the way out. Only a run that reached no
+# release names gh auth login too (#2184).
 tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.6); tfrc=$?
 is "--required with a working binary left exits 0" "0" "$tfrc"
 mv "$TFB" "$TF/keep"
 tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.6); tfrc=$?
 is "--required with no binary and no way to build one exits 1" "1" "$tfrc"
-case "$tfout" in
-    *"cockpit-tui is required"*"no Rust >= 1.99"*"gh auth login"*rustup*) \
-            ok "and names the floor, gh auth login and rustup" ;;
-    *) bad "and names the floor, gh auth login and rustup" \
-            "cockpit-tui is required ... Rust >= 1.99 ... gh auth login ... rustup" "$tfout" ;;
-esac
+is "and names the release, the floor and rustup, not gh auth login" "1|1|0" \
+   "$(tf_n "$tf_rq cockpit-tui-v0\.8\.6 $tf_set, $tf_nr install rustup\$")|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.6 $tf_set,")|$(tf_n 'gh auth login')"
 tfout=$(PATH="$TF/shim:$PATH"; tf "$TFGONE" --required --version cockpit-tui-v0.4.0); tfrc=$?
 is "--required offline with no binary exits 1 too" "1" "$tfrc"
+is "and closes with no release reachable, gh auth login and rustup (#2184)" "1" \
+   "$(tf_n "$tf_gl run \`gh auth login\`, or install rustup\$")"
 # A gh 404 or no login is transient, yet a required binary must still try
 # cargo: a box with Rust and no gh login is the common source install.
 mkdir -p "$TF/shim99"
@@ -19237,6 +19242,26 @@ case "$tfout" in
     *"no Rust >= "*) bad "and it does not claim there is no Rust" "no 'no Rust >=' line" "$tfout" ;;
     *) ok "and it does not claim there is no Rust" ;;
 esac
+# #2184: a release that answered names itself in the closing line, and gh auth login, which
+# cannot help there, goes. The binary is the 0.2.0 stand-in below TUI_MIN, so finish speaks, and
+# cockpit-tui-v0.8.6 is marked. shim99's rustc meets the floor and its cargo fails.
+tfout=$(PATH="$TF/shim99:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.6); tfrc=$?
+is "#2184: --required, a settled release and a failed build: the release named, no gh login" \
+   "1|1|1|0" "$tfrc|$(tf_n "$tf_rq cockpit-tui-v0\.8\.6 $tf_set, $tf_bf\$")|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.6 $tf_set,")|$(tf_n 'gh auth login')"
+tf_release cockpit-tui-v0.8.2 0.8.2 broken
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.2); tfrc=$?
+is "#2184: --required, a release build that does not run here and no Rust: the release named" \
+   "1|1|1|1|0" "$tfrc|$(
+      tf_n '^tui-fetch: the cockpit-tui-v0\.8\.2 build for [^ ]+ does not run here$')|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.2 $tf_set, $tf_nr install rustup\$")|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.2 $tf_set,")|$(tf_n 'gh auth login')"
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.2); tfrc=$?
+is "#2184: and the next run says it from the mark, and closes with the same line" "1|1|1|1" \
+   "$tfrc|$(tf_n "^tui-fetch: cockpit-tui-v0\.8\.2 $tf_set, as an earlier run found\$")|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.2 $tf_set, $tf_nr install rustup\$")|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.2 $tf_set,")"
+unset tf_set tf_rq tf_nr tf_gl tf_bf
 mv "$TF/keep" "$TFB"
 
 # A verified binary that will not execute here is this box's problem, not a
@@ -19464,7 +19489,7 @@ standin_stop
 is "#1836: a 618 to each file's first request: tui-fetch installs the release" \
     "0|cockpit-tui 1.3.0|4" "$tfrc|$(tf_ver)|$(grep -c . "$TF/si/served")"
 fi
-unset -f tf tf_release tf_ver tf_mark
+unset -f tf tf_release tf_ver tf_mark tf_n
 fi
 
 echo "== release-notes.sh: a release lists the PRs since the final cockpit-tui tag before it =="
