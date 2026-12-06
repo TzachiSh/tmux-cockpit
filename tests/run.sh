@@ -36320,8 +36320,13 @@ NTK=$("$TMUX_REAL" -L "$NTS" display -p '#{socket_path}')
 "$TMUX_REAL" -L "$NTS" set -g @cockpit_agents_glob '|claude|' \; \
     set -p -t "$NTP" @cockpit_agentview 1 >/dev/null 2>&1
 # The no-timeout Stops run in a pane of their own: agent-state's takes the agent view's mark off
-# the pane it runs in, and the poll beside it needs that mark to say why it read nothing.
-NTQ=$("$TMUX_REAL" -L "$NTS" new-window -d -P -F '#{pane_id}' -t t -c "$NT" 'sleep 300')
+# the pane it runs in, and the poll beside it needs that mark to say why it read nothing. The
+# target is t:, since tmux tries a bare t as a window name in the current session before it tries
+# a session, and window 0's automatic name may start with t: new-window then takes index 0 and
+# fails. tmux.1 (3.8): "An empty window name specifies the next unused index if appropriate (for
+# example the new-window and link-window commands)". With no pane the Stops would run in none.
+NTQ=$("$TMUX_REAL" -L "$NTS" new-window -d -P -F '#{pane_id}' -t t: -c "$NT" 'sleep 300')
+[ -n "$NTQ" ] || fatal "the #746 block: tmux made no pane for the no-timeout Stops"
 # The words each site builds its line from, read from the lib.
 nt_bm=$(. "$DIR/scripts/lib/bound.sh"; printf '%s' "${BOUND_MISS-}")
 nt_bf=$(. "$DIR/scripts/lib/bound.sh"; printf '%s' "${BOUND_FIX-}")
