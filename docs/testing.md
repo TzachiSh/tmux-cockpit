@@ -538,7 +538,8 @@ leave one line in `trace/<session_id>.jsonl`, which the script matches
 whole: the canary's panic with its place, then the subagent log's `subs/`
 write (#2119). One more call of the binary, in pane `%5` with a payload of
 `input::MAX` bytes, must leave a line with `"pane":"%5"` and `"cut":true`:
-no cargo test row reaches the pane or the cut that the hook's edge reads.
+no cargo test row has the binary write a trace line, so none reads that
+line's pane or cut.
 Only this build can see the release profile's `panic` setting: "Tests,
 benchmarks, build scripts, and proc macros ignore the panic setting" ([Cargo's
 profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#panic)). The

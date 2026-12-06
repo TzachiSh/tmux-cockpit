@@ -6,10 +6,11 @@
 # and print nothing. Both must still write the subagent log's start row, and leave one trace line
 # with the canary's panic and the subagent log's write (#2119). One more call of the binary, in
 # pane %5 with a payload cut at its bound, must leave a line that names the pane and the cut: no
-# cargo test row reaches the pane or the cut that the hook's edge reads. Only a profile that
-# unwinds can catch the panic, and the test profile always unwinds, so no cargo test row sees it.
-# The build goes to hook-canary under CARGO_TARGET_DIR, or under tui/target when that is unset,
-# and installs nothing. Run from make tui-test, last, in the same environment as its other lines.
+# cargo test row has the binary write a trace line, so none reads that line's pane or cut. Only a
+# profile that unwinds can catch the panic, and the test profile always unwinds, so no cargo test
+# row sees it. The build goes to hook-canary under CARGO_TARGET_DIR, or under tui/target when
+# that is unset, and installs nothing. Run from make tui-test, last, in the same environment as its
+# other lines.
 # Usage: tests/tui-hook-canary.sh
 set -u
 top=$(cd "$(dirname "$0")/.." && pwd) || exit 1
