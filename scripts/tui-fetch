@@ -72,12 +72,16 @@ works() { tui_check >/dev/null; }     # runs AND meets TUI_MIN: a too-old binary
 BUILD_FAILED=0                        # set by build(): cargo ran and failed
 
 # Every non-error exit: under --required, only a binary that runs and meets TUI_MIN is success.
-finish() {
+# With settled, the tag's release answered and none of its builds runs here: the line names it,
+# and leaves out gh auth login, which cannot help there (#2184).
+finish() {                    # [settled]
+    local why="no release reachable with your gh login" gh='run `gh auth login`, or '
+    [ "${1:-}" != settled ] || { why=$SETTLED; gh=''; }
     if [ "$REQUIRED" -eq 1 ] && ! works; then
         if [ "$BUILD_FAILED" -eq 1 ]; then
-            say "cockpit-tui is required: no release reachable with your gh login, and the source build failed (above) — run \`gh auth login\`, or fix the build and run install.sh again" >&2
+            say "cockpit-tui is required: $why, and the source build failed (above) — ${gh}fix the build and run install.sh again" >&2
         else
-            say "cockpit-tui is required: no release reachable with your gh login and no Rust${FLOOR:+ >= $FLOOR} to build it — run \`gh auth login\`, or install rustup" >&2
+            say "cockpit-tui is required: $why, and no Rust${FLOOR:+ >= $FLOOR} to build it — ${gh}install rustup" >&2
         fi
         exit 1
     fi
@@ -92,6 +96,9 @@ case "$(uname -s):$(uname -m)" in
     *) say "no release build for $(uname -s)/$(uname -m) -- cargo build --release --locked --manifest-path $DIR/tui/Cargo.toml"
        finish ;;
 esac
+# The settled answer, true for every return 2 of download: no asset for TARGET, or a verified
+# build that gives no answer to --version. The skip line and finish settled say it (#2184).
+SETTLED="$TAG has no release build that runs on $TARGET"
 
 fetch() {                     # <asset> <dest>
     if [ "$VIA" = 'via gh' ]; then
@@ -101,7 +108,7 @@ fetch() {                     # <asset> <dest>
 }
 
 # 2 is settled (remembered, build from source); 3 is transient (ask again).
-download() {                  # 0 installed · 1 refused · 2 nothing for this platform · 3 could not ask
+download() {                  # 0 installed · 1 refused · 2 no build runs here · 3 could not ask
     local asset line bin got nxt
     asset="cockpit-tui-$TARGET.tar.gz"
     command -v curl >/dev/null 2>&1 || { say "skip: curl is not installed"; return 3; }
@@ -222,10 +229,10 @@ trap 'trap "" HUP INT TERM; rm -rf -- ${tmp:+"$tmp"}; rm -f -- ${log:+"$log"}
 trap 'trap "" HUP INT TERM; sig=HUP; exit 129' HUP
 trap 'trap "" HUP INT TERM; sig=INT; exit 130' INT
 trap 'trap "" HUP INT TERM; sig=TERM; exit 143' TERM
-# .tried marks a tag with no build for this platform. Network failures and
+# .tried marks a tag with no build that runs on this platform. Network failures and
 # checksum refusals leave none: one is transient, the other must repeat.
 if [ "$(cat "$BIN/.tried" 2>/dev/null)" = "$TAG" ]; then
-    say "$TAG has no release build for $TARGET"
+    say "$SETTLED, as an earlier run found"
     rc=2
 else
     download; rc=$?
@@ -239,4 +246,4 @@ case "$rc" in
 esac
 printf '%s\n' "$TAG" > "$BIN/.tried"
 build
-finish
+finish settled
