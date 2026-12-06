@@ -220,12 +220,16 @@ mod tests {
         sub(&env, &ev, plugins, Instant::now(), false)
     }
 
-    /// The one trace line of [`SESSION`] in `root`, the state folder's `tmux-cockpit/`, with its
-    /// second and its times set to 0.
-    fn traced(root: &Path) -> Value {
+    /// The one trace line of [`SESSION`] in `root`, the state folder's `tmux-cockpit/`.
+    fn line_in(root: &Path) -> Value {
         let text = std::fs::read_to_string(root.join(format!("trace/{SESSION}.jsonl"))).expect("a trace file");
         assert_eq!(text.lines().count(), 1, "{text}");
-        let mut line: Value = serde_json::from_str(&text).expect("the line is JSON");
+        serde_json::from_str(&text).expect("the line is JSON")
+    }
+
+    /// [`line_in`] with its second and its times set to 0.
+    fn traced(root: &Path) -> Value {
+        let mut line = line_in(root);
         line["at"] = json!(0);
         line["us"] = json!(0);
         for e in line["plugins"].as_array_mut().expect("the plugins") {
@@ -420,6 +424,23 @@ mod tests {
         assert_eq!(subbed(&f.0, &[&P("two", START, two)]), Err(fault));
         let line = traced(&f.0.join("tmux-cockpit"));
         assert_eq!(line["plugins"][0]["dropped"], json!(["writes", "accounts"]));
+    }
+
+    /// #2119: a line's times are measured. A plugin whose `on` takes 2 ms has an entry of at least
+    /// 2000 microseconds, and the call, which holds that `on`, takes as long. Lower bounds alone, so
+    /// load cannot fail the row.
+    #[test]
+    fn a_line_times_each_plugins_on_and_the_call() {
+        let naps = P("naps", START, || {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            Err("no answer".into())
+        });
+        let f = fixture("dispatch-us");
+        assert_eq!(subbed(&f.0, &[&naps]), Err("plugin naps failed: no answer".to_string()));
+        let line = line_in(&f.0.join("tmux-cockpit"));
+        let us = |v: &Value| v.as_u64().expect("a time in microseconds");
+        assert!(us(&line["plugins"][0]["us"]) >= 2000, "the plugin's on: {line}");
+        assert!(us(&line["us"]) >= 2000, "the call: {line}");
     }
 
     /// Where `boom` panicked, kept by `panic_here` first, so a row compares the whole fault line.
