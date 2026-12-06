@@ -2906,7 +2906,8 @@ note.
   the kept one under the same reset: it is an older one, from a pane whose last answer came
   before. Nor does any reading in an `accounts/` folder that is a link, another user's or open
   to others (`store::own_leaf`, #1921). Nor does any reading while the kept file cannot be read:
-  `accounts` says so. It exits 0 and prints nothing, as the `sub-*` verbs do.
+  `accounts` says so. It prints nothing on stdout and exits 0, but for a closing edge where auto
+  mode fails (#1604, below).
 - `scripts/agent-context` runs it through `hook_run` when the reading it writes differs from
   the one it found: its stamp moves once a minute, and its figures when a share or a reset does.
   Its one tmux call prints the reading it found first.
@@ -3000,8 +3001,7 @@ note.
 - The hook ABI is 4, from 3. `cockpit-tui hook --abi 4 session` and `--abi 4 session-id` read
   at most the payload's first 4096 bytes within 2 s, across lines, and stop at the first newline
   once `session_id`, `transcript_path` and `cwd` have all come, as agent-state's capped read
-  did. The pane is `TMUX_PANE`: neither verb takes an argument. Each exits 0 and prints
-  nothing, as the `sub-*` verbs do.
+  did. The pane is `TMUX_PANE`: neither verb takes an argument. Each exits 0 and prints nothing.
 - `session` is `agent-state session`'s work, moved: the session id, the folder and the
   transcript as pane options, with the same tmux calls in the same order
   (docs/states-and-hooks.md "Session identity"). `session-id` is `review-gate`'s save at

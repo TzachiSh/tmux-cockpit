@@ -21,10 +21,9 @@
 //! them, the only file writes. A `sub-*` verb's payload is typed for its verb first ([`event`],
 //! #2119), and one that names another event fails there, before any write. The dispatcher
 //! ([`dispatch`]) then hands it to each plugin that holds a grant for its event ([`plugins`]) and
-//! keeps the writes each grant allows. `acct-note`'s writes come from
-//! [`plan::note`], and its edge also reads the file of the pane's account, after tmux names that
-//! account. `session` and `session-id` write tmux options, not files: [`session`] holds their
-//! read, plan and writes.
+//! keeps the writes each grant allows. `acct-note`'s writes come from [`plan::note`], and its edge
+//! also reads the file of the pane's account, after tmux names that account. `session` and
+//! `session-id` write tmux options, not files: [`session`] holds their read, plan and writes.
 use crate::data::Launch;
 use std::io::Write;
 use std::time::SystemTime;
@@ -56,9 +55,8 @@ pub enum Exit {
     /// but `acct-note`, when the walk to the claude above the hook cannot read a process on its
     /// way (#1750, #1992), a `sub-*` verb whose payload names another event, or whose plugin
     /// failed, panicked or planned a write beyond its grant (#2119), and `acct-note` at a closing
-    /// edge whose `@cockpit_switch`
-    /// [`switch_mode`](crate::data::accounts::switch_mode) refuses or tmux does not answer, or
-    /// whose `if-shell` tmux refuses (#1604).
+    /// edge whose `@cockpit_switch` [`switch_mode`](crate::data::accounts::switch_mode) refuses or
+    /// tmux does not answer, or whose `if-shell` tmux refuses (#1604).
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
