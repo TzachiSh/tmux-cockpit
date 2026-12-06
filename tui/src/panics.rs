@@ -129,20 +129,23 @@ pub(crate) mod tests {
     /// the hook a cleanup that exits 7, then calls `backend::init`, whose restore is newer and so runs
     /// first. It then points stdout and stderr at /dev/full, after libtest has written its own lines,
     /// and panics on main. `panel` calls `backend::init` with the panel's paste, which fails as in
-    /// `screen`, and panics on main. `tty` and `raw` take a pty of their own through [`on_pty`].
-    /// `tty` ignores SIGHUP, opens a picker's screen there, gives the terminal up, as a closed popup
-    /// leaves a picker with none, and panics on main. `raw` gives the hook a cleanup that writes the
-    /// pty's mode, calls `backend::init`, which succeeds on the pty, points stdout at /dev/full and
-    /// panics on main: the restore is newer, so it runs before the cleanup reads the mode. A failed
-    /// step of these two exits 4 before the panic. Any other value fails before the hook is in, so a
-    /// misspelt mode cannot pass.
+    /// `screen`, and panics on main. `tty`, `raw` and `open` take a pty of their own through
+    /// [`on_pty`]. `tty` ignores SIGHUP, opens a picker's screen there, gives the terminal up, as a
+    /// closed popup leaves a picker with none, and panics on main. `raw` gives the hook a cleanup that
+    /// writes the pty's mode, calls `backend::init`, which succeeds on the pty, points stdout at
+    /// /dev/full and panics on main: the restore is newer, so it runs before the cleanup reads the
+    /// mode. `open` points stdout at /dev/full first, so `backend::init` turns raw mode on through the
+    /// pty and then fails to write the alternate screen's sequence. It writes the pty's mode once init
+    /// has returned and exits 6, with no panic. A failed step of these three exits 4, and so does an
+    /// `open` whose init did not fail. Any other value fails before the hook is in, so a misspelt mode
+    /// cannot pass.
     #[test]
     fn child() {
         let Ok(how) = std::env::var("PANICS_CHILD") else {
             return;
         };
         assert!(
-            ["worker", "cleanups", "screen", "restore", "panel", "tty", "raw"].contains(&how.as_str()),
+            ["worker", "cleanups", "screen", "restore", "panel", "tty", "raw", "open"].contains(&how.as_str()),
             "no child mode {how:?}"
         );
         super::install();
@@ -191,6 +194,21 @@ pub(crate) mod tests {
             unsafe { libc::dup2(full.as_raw_fd(), libc::STDOUT_FILENO) };
             panic!("zz main");
         }
+        if how == "open" {
+            let failed = on_pty(
+                |slave| {
+                    let full = std::fs::File::options().write(true).open("/dev/full").unwrap();
+                    // SAFETY: dup2 points this process's own stdout at an fd it holds open.
+                    unsafe { libc::dup2(full.as_raw_fd(), libc::STDOUT_FILENO) };
+                    let failed = crate::backend::init(false, false).is_err();
+                    crate::out::err_line(pty_mode(slave));
+                    failed
+                },
+                false,
+            );
+            // SAFETY: _exit ends the process at once and runs nothing of it.
+            unsafe { libc::_exit(if failed { 6 } else { 4 }) };
+        }
         if how == "cleanups" {
             super::on_panic(|| crate::out::err_line("zz first"));
             super::on_panic(|| crate::out::err_line("zz second"));
@@ -200,15 +218,15 @@ pub(crate) mod tests {
         std::process::exit(3);
     }
 
-    /// The pty of `tty` and `raw`, one set-up for both. openpty makes it 24 by 80, and TIOCSCTTY
-    /// makes it the controlling terminal of this session leader, which `run`'s setsid leaves with
-    /// none. `open` runs then, with the slave's fd. With `detach`, TIOCNOTTY gives the terminal up
-    /// again and sends SIGHUP to the foreground group (man 2const TIOCSCTTY). The pty stays open, but
-    /// with no controlling terminal an open of /dev/tty fails with ENXIO. Both fds stay open for the
-    /// process's life. A step that fails exits 4. Before any of it, an alarm bounds the child: its
-    /// SIGALRM ends a child stuck on the pty after 60 s, whose row is then red on that status, where
-    /// `run`'s wait would hold the suite until the CI job's 30 minutes ran out (man 2 alarm). The
-    /// alarm stays with this process, as a process it forks does not inherit one.
+    /// The pty of `tty`, `raw` and `open`, one set-up for the three. openpty makes it 24 by 80, and
+    /// TIOCSCTTY makes it the controlling terminal of this session leader, which `run`'s setsid leaves
+    /// with none. The `open` argument runs then, with the slave's fd. With `detach`, TIOCNOTTY gives
+    /// the terminal up again and sends SIGHUP to the foreground group (man 2const TIOCSCTTY). The pty
+    /// stays open, but with no controlling terminal an open of /dev/tty fails with ENXIO. Both fds
+    /// stay open for the process's life. A step that fails exits 4. Before any of it, an alarm bounds
+    /// the child: its SIGALRM ends a child stuck on the pty after 60 s, whose row is then red on that
+    /// status, where `run`'s wait would hold the suite until the CI job's 30 minutes ran out (man 2
+    /// alarm). The alarm stays with this process, as a process it forks does not inherit one.
     fn on_pty<T>(open: impl FnOnce(libc::c_int) -> T, detach: bool) -> T {
         // SAFETY: alarm only arms this process's own timer.
         unsafe { libc::alarm(60) };
@@ -236,8 +254,8 @@ pub(crate) mod tests {
         opened
     }
 
-    /// The mode of the terminal on `fd`, as `raw` writes it: `zz cooked` with canonical input on,
-    /// `zz raw` with it off.
+    /// The mode of the terminal on `fd`, as `raw` and `open` write it: `zz cooked` with canonical
+    /// input on, `zz raw` with it off.
     fn pty_mode(fd: libc::c_int) -> &'static str {
         // SAFETY: termios is plain integers, so all zeroes is a value of it.
         let mut t: libc::termios = unsafe { std::mem::zeroed() };
@@ -350,5 +368,35 @@ pub(crate) mod tests {
         let (status, _, err) = run("panics::tests::child", "raw");
         assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
         assert!(err.contains("zz cooked"), "the pty's mode after the restore: {err}");
+    }
+
+    /// #2188: a `backend::init` that fails once raw mode is on restores before it returns. In `open`
+    /// raw mode goes on through the pty and the write of the alternate screen's sequence fails on the
+    /// full stdout. The pty reads cooked once init has returned, and the restore's own write fails on
+    /// that stdout too, so its line comes first.
+    #[test]
+    fn a_backend_init_that_fails_after_raw_mode_leaves_the_terminal_cooked() {
+        let (status, _, err) = run("panics::tests::child", "open");
+        assert_eq!(status.code(), Some(6), "{status:?} {err}");
+        assert!(err.contains("zz cooked"), "the pty's mode after the failed init: {err}");
+        let at = |s: &str| err.find(s);
+        let order = (at("cockpit-tui: cannot restore the terminal: "), at("zz cooked"));
+        assert!(
+            matches!(order, (Some(a), Some(b)) if a < b),
+            "the restore's line before the pty's mode: {err}"
+        );
+    }
+
+    /// #2188: a `backend::init` whose raw mode fails restores nothing itself, as it changed nothing.
+    /// In `screen` the child has no terminal, so the hook's restore is the one that writes, once.
+    #[test]
+    fn a_backend_init_whose_raw_mode_fails_leaves_the_restore_to_the_hook() {
+        let (status, out, err) = run("panics::tests::child", "screen");
+        assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
+        assert_eq!(
+            out.matches("\x1b[?1049l").count(),
+            1,
+            "one alternate screen leave on stdout: {out:?}"
+        );
     }
 }
