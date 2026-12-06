@@ -113,6 +113,7 @@ pub(crate) fn in_plugin<R>(f: impl FnOnce() -> R + UnwindSafe) -> Result<R, Opti
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::os::fd::AsRawFd;
     use std::os::unix::process::{CommandExt, ExitStatusExt};
     use std::process::{Command, ExitStatus, Stdio};
 
@@ -124,17 +125,35 @@ pub(crate) mod tests {
     /// passes it. Each mode installs the hook first. `worker` panics on a spawned thread while main
     /// waits for it, as a board's worker would. `cleanups` gives the hook two cleanups on main
     /// first, which write `zz first` and `zz second`. `screen` calls `backend::init`, which gives
-    /// its restore and then fails, as the child has no terminal, and panics on main. Any other value
-    /// fails before the hook is in, so a misspelt mode cannot pass.
+    /// its restore and then fails, as the child has no terminal, and panics on main. `restore` gives
+    /// the hook a cleanup that exits 7, then calls `backend::init`, whose restore is newer and so runs
+    /// first. It then points stdout and stderr at /dev/full, after libtest has written its own lines,
+    /// and panics on main. Any other value fails before the hook is in, so a misspelt mode cannot
+    /// pass.
     #[test]
     fn child() {
         let Ok(how) = std::env::var("PANICS_CHILD") else {
             return;
         };
-        assert!(["worker", "cleanups", "screen"].contains(&how.as_str()), "no child mode {how:?}");
+        assert!(
+            ["worker", "cleanups", "screen", "restore"].contains(&how.as_str()),
+            "no child mode {how:?}"
+        );
         super::install();
         if how == "screen" {
             assert!(crate::backend::init(false, false).is_err(), "the child has a terminal");
+            panic!("zz main");
+        }
+        if how == "restore" {
+            // SAFETY: _exit ends the process at once and runs nothing of it.
+            super::on_panic(|| unsafe { libc::_exit(7) });
+            assert!(crate::backend::init(false, false).is_err(), "the child has a terminal");
+            let full = std::fs::File::options().write(true).open("/dev/full").unwrap();
+            // SAFETY: dup2 points this process's own stdout and stderr at an fd it holds open.
+            unsafe {
+                libc::dup2(full.as_raw_fd(), libc::STDOUT_FILENO);
+                libc::dup2(full.as_raw_fd(), libc::STDERR_FILENO);
+            }
             panic!("zz main");
         }
         if how == "cleanups" {
@@ -201,5 +220,15 @@ pub(crate) mod tests {
         assert_eq!(status.signal(), Some(libc::SIGABRT), "{status:?} {err}");
         assert!(out.contains("\x1b[?1049l"), "{out:?}");
         assert!(err.contains("zz main") && err.contains("panicked at"), "{err}");
+    }
+
+    /// #2170: a terminal restore that fails on a failed stderr is no second panic in the hook. In
+    /// `restore` the restore fails on the full stdout and its line on the full stderr. The line is
+    /// dropped, so the cleanup given before the screen's still runs and exits 7. A second panic
+    /// would abort at once and skip it.
+    #[test]
+    fn a_restore_that_fails_on_a_full_stderr_lets_the_older_cleanups_run() {
+        let (status, _, _) = run("panics::tests::child", "restore");
+        assert_eq!(status.code(), Some(7), "{status:?}");
     }
 }

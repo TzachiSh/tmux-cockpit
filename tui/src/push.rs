@@ -78,7 +78,7 @@ fn stop_waiter() {
 }
 
 /// Hand the terminal back using only async-signal-safe calls (`write`,
-/// `tcsetattr`); ratatui::restore() is not.
+/// `tcsetattr`); backend::restore() is not.
 unsafe fn restore_now() {
     const OUT: &[u8] = b"\x1b[?1049l\x1b[?25h";
     unsafe {
@@ -191,7 +191,7 @@ fn wait_loop(argv: Vec<String>, chan: String) {
 pub struct Push;
 
 impl Push {
-    /// Call before `ratatui::init()`: the saved termios must be the cooked one,
+    /// Call before `backend::init()`: the saved termios must be the cooked one,
     /// and init's restore, given to the panic hook after this cleanup, then runs
     /// before it ([`crate::panics::on_panic`]).
     pub fn start() -> Self {

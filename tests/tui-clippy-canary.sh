@@ -1,7 +1,8 @@
 #!/bin/sh
-# The canary of #1132: the gate's clippy must refuse a raw environment write and an
-# inner allow of the lint, each in an example built only with the clippy-canary
-# feature. A canary that clippy passes, or that fails for any other reason, fails
+# The canary of #1132 and #2170: the gate's clippy must refuse a raw environment write,
+# a ratatui call that reaches the print of ratatui's restore, and an inner allow of the
+# lint, each in an example built only with the clippy-canary feature. A canary that
+# clippy passes, or that fails for any other reason, fails
 # this script and names which one: the lint is off, by a .clippy.toml beside
 # tui/clippy.toml, CLIPPY_CONF_DIR, a level below forbid, rustflags or anything else
 # that changes what the real targets are linted with. Run from make tui-test, in the
@@ -38,7 +39,9 @@ check() {
 m='error: use of a disallowed method'
 check clippy_canary "$m \`std::env::set_var\`" "$m \`std::env::remove_var\`" \
     "$m \`libc::setenv\`" "$m \`libc::unsetenv\`" "$m \`libc::putenv\`" \
-    "$m \`libc::clearenv\`"
+    "$m \`libc::clearenv\`" "$m \`ratatui::restore\`" "$m \`ratatui::run\`" \
+    "$m \`ratatui::init\`" "$m \`ratatui::try_init\`" \
+    "$m \`ratatui::init_with_options\`" "$m \`ratatui::try_init_with_options\`"
 check clippy_canary_allow \
     'error[E0453]: allow(clippy::disallowed_methods) incompatible with previous forbid'
 [ "$rc" -eq 0 ] && echo "tui-clippy-canary: both canaries refused"
