@@ -129,10 +129,19 @@ impl<W: Write> Backend for WideCellBackend<W> {
 /// ([`crate::panics::on_panic`]), so a panic on any thread restores the terminal before the
 /// message and the abort: no unwind reaches a Drop, hence no Drop guard. `paste` turns on
 /// bracketed paste, so a paste arrives as one event, not as keys. `mouse` turns on [`mouse`]
-/// capture, which every [`restore`] turns off again.
+/// capture, which every [`restore`] turns off again. A step that fails once raw mode is on runs
+/// the same restore before init returns its error, so a caller's error arm only says why (#2188).
+/// A failed raw mode restores nothing: crossterm stores no mode then, and the terminal is as it was.
 pub fn init(paste: bool, mouse_on: bool) -> io::Result<Terminal<WideCellBackend<Stdout>>> {
-    crate::panics::on_panic(move || restore(Screen::Stdout, paste));
+    let undo = move || restore(Screen::Stdout, paste);
+    crate::panics::on_panic(undo);
     enable_raw_mode()?;
+    enter(paste, mouse_on).inspect_err(|_| undo())
+}
+
+/// [`init`]'s steps once raw mode is on: the alternate screen, the modes asked for, and the
+/// terminal, whose size query can fail too.
+fn enter(paste: bool, mouse_on: bool) -> io::Result<Terminal<WideCellBackend<Stdout>>> {
     execute!(stdout(), EnterAlternateScreen)?;
     if paste {
         execute!(stdout(), EnableBracketedPaste)?;
