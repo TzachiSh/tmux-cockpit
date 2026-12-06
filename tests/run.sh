@@ -16379,7 +16379,8 @@ echo "== install.sh and tui-fetch write, move or remove no file mktemp did not m
 # then removed. mktemp -d is the real one. The site takes the path it takes on a failed mktemp,
 # says which check refused, and the file stays as it was. tui-fetch's curl and gh fail, tmux
 # answers nothing, and rustc and cargo are stubs: nothing is fetched or built, and the row counts
-# cargo's calls.
+# cargo's calls. The closing line then names the build log's temp file, the step that stopped the
+# build, and not Rust (#2191).
 FM=$(mktmpd); mkdir -p "$FM/bin" "$FM/cwd"; printf '{}\n' > "$FM/empty.json"
 fm_mk=$(PATH=/usr/bin:/bin command -v mktemp)
 printf '#!/bin/sh\ncase $1 in -d) exec %s "$@" ;; esac\nprintf "%%s\\n" "$FM_ANSWER"\n' \
@@ -16412,12 +16413,17 @@ fm_canary; rm -f "$FM/calls"
 (cd "$FM/cwd" && env -u TMUX -u TMUX_PANE -u COCKPIT_TUI_OFFLINE FM_ANSWER="$FM/canary" \
     PATH="$FM/bin:$PATH" COCKPIT_TUI_BIN="$FM/p/bin/cockpit-tui" \
     COCKPIT_TUI_RELEASES=http://no-such-host.invalid timeout 60 \
-    "$DIR/scripts/tui-fetch" --required </dev/null >"$FM/out" 2>/dev/null)
+    "$DIR/scripts/tui-fetch" --required </dev/null >"$FM/out" 2>"$FM/ferr")
 fm_n=$( (wc -l < "$FM/calls") 2>/dev/null | tr -d ' ')
 fm_w='tui-fetch: skip: no temp file for the build log (own_tmpfile: nonempty)'
 is "tui-fetch --required: a mktemp answering a file of the user's for the build log leaves it" \
    "kept|1|cargo=0" "$(fm_kept "$FM/canary")|$(grep -cxF "$fm_w" "$FM/out")|cargo=${fm_n:-0}"
-rm -rf "$FM"; unset -f fm_canary fm_kept fm_ins; unset FM fm_mk fm_n fm_w
+fm_c="tui-fetch: cockpit-tui is required: no release reachable with your gh login, and no temp file"
+fm_c="$fm_c for the build log (above) — run \`gh auth login\`, or check TMPDIR and mktemp, then run"
+fm_c="$fm_c install.sh again"
+is "tui-fetch --required: and the closing line names the build log's temp file, not Rust (#2191)" \
+   "1|0" "$(grep -cxF "$fm_c" "$FM/ferr")|$(grep -c 'no Rust' "$FM/ferr")"
+rm -rf "$FM"; unset -f fm_canary fm_kept fm_ins; unset FM fm_mk fm_n fm_w fm_c
 
 echo "== tmux-open-path and tmux-branch write or remove no file mktemp did not make (#1322) =="
 # Each runs cockpit-tui with its stderr in a temp file, then removes the file: tmux-open-path in
@@ -19231,13 +19237,11 @@ case "$tfout" in
     *) bad "and the skip line says the source build follows" \
             "... --required builds from source next" "$tfout" ;;
 esac
-# Rust 1.99 is new enough, so the closing line blames the build, not the toolchain (#243).
-case "$tfout" in
-    *"cockpit-tui is required"*"the source build failed"*) \
-            ok "a build that ran and failed is named as such" ;;
-    *) bad "a build that ran and failed is named as such" \
-            "cockpit-tui is required ... the source build failed" "$tfout" ;;
-esac
+# Rust 1.99 is new enough, so the closing line blames the build, not the toolchain (#243). The line
+# is pinned whole: no release was reached, so it names gh auth login too (#2191).
+tf_gf="$tf_rq no release reachable with your gh login, and the source build failed \(above\) —"
+is "a build that ran and failed is named as such" "1" \
+   "$(tf_n "$tf_gf run \`gh auth login\`, or fix the build and run install\.sh again\$")"
 case "$tfout" in
     *"no Rust >= "*) bad "and it does not claim there is no Rust" "no 'no Rust >=' line" "$tfout" ;;
     *) ok "and it does not claim there is no Rust" ;;
@@ -19302,7 +19306,39 @@ tf_nc='^tui-fetch: no cargo either -- install rustup \(https://rustup\.rs\)$'
 is "#2191: and with no cargo there, the line names rustup alone, and the close names the platform" \
    "1|1|1|none" "$tfrc|$(tf_n "$tf_nc")|$(tf_n "$tf_rq $tf_un, $tf_nr install rustup\$")|$(
       PATH="$TF/unk:$TF/nocargo" command -v cargo || echo none)"
-unset tf_set tf_rq tf_nr tf_gl tf_bf tf_un tf_p tf_d tf_nc
+# With no tui/Cargo.toml the build stops at its first step, so the close names the source tree
+# and not Rust (#2191). The platform and the mark are the #2191 rows' above, the binary is the
+# 0.2.0 stand-in the #269 rows write, and shim99's Rust is never asked. tui-fetch's DIR is the
+# plugin copy's physical path.
+mv "$TF/plugin/tui/Cargo.toml" "$TF/Cargo.toml.aside"
+tfout=$(PATH="$TF/unk:$TF/shim99:$PATH"
+        tf "$TFR" --required --version cockpit-tui-v0.8.3); tfrc=$?
+mv "$TF/Cargo.toml.aside" "$TF/plugin/tui/Cargo.toml"
+tf_tr="tui-fetch: cockpit-tui is required: cockpit-tui-v0.8.3 has no release build that runs on"
+tf_tr="$tf_tr Linux/riscv64, and no source tree at $(cd -P "$TF/plugin" && pwd)/tui to build from"
+is "#2191: --required and no source tree: the closing line names the tree, not Rust" "1|1|0" \
+   "$tfrc|$(printf '%s\n' "$tfout" | grep -cxF "$tf_tr — restore it and run install.sh again")|$(
+      tf_n 'no Rust')"
+# A build that installs and is still refused: cargo-old's cargo names a binary the row writes, which
+# answers 0.2.0, below TUI_MIN, so works fails after the install and the close names the installed
+# build, not a failed build or Rust (#2191). The release host is unreachable, so the run marks
+# nothing, and shim99 gives a rustc that meets the floor. The binary it installs is byte for byte
+# the stand-in the #269 rows write, so later rows find the same binary until the block puts 0.8.4
+# back.
+mkdir -p "$TF/cargo-old" "$TF/old"
+printf '#!/bin/sh\necho "cockpit-tui 0.2.0"\n' > "$TF/old/cockpit-tui"
+tf_js='{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"cockpit-tui"},"executable":"'
+printf '#!/bin/sh\necho %s\n' "$(tq "$tf_js$TF/old/cockpit-tui\"}")" > "$TF/cargo-old/cargo"
+chmod +x "$TF/old/cockpit-tui" "$TF/cargo-old/cargo"
+tfout=$(PATH="$TF/cargo-old:$TF/shim99:$PATH"; tf "$TFGONE" --required); tfrc=$?
+tf_mb=$(. "$DIR/scripts/lib/tui.sh" && printf '%s or newer within %s s' "$TUI_MIN" "$TUI_BOUND")
+tf_rf="tui-fetch: cockpit-tui is required: no release reachable with your gh login, and the build"
+tf_rf="$tf_rf from $(cd -P "$TF/plugin" && pwd)/tui was installed but does not answer --version"
+tf_rf="$tf_rf with $tf_mb — run \`gh auth login\`, or check what $TFB --version says, then run"
+is "#2191: --required, a build installed and still refused: the close names the installed build" \
+   "1|1|1|0" "$tfrc|$(tf_n '^tui-fetch: cockpit-tui built from source -> ')|$(
+      printf '%s\n' "$tfout" | grep -cxF "$tf_rf install.sh again")|$(tf_n 'no Rust')"
+unset tf_set tf_rq tf_nr tf_gl tf_bf tf_un tf_p tf_d tf_nc tf_gf tf_tr tf_js tf_mb tf_rf
 mv "$TF/keep" "$TFB"
 
 # A verified binary that will not execute here is this box's problem, not a
@@ -19968,10 +20004,9 @@ nwout=$(nw env); nwrc=$?
 is "install.sh with no binary calls no gh, curl or cargo under the suite's switch" "" \
     "$(cat "$NW/calls" 2>/dev/null)"
 is "and exits 1, since the binary is required" "1" "$nwrc"
-case "$nwout" in
-    *"cockpit-tui is required"*) ok "and says the binary is required" ;;
-    *) bad "and says the binary is required" "cockpit-tui is required ..." "$nwout" ;;
-esac
+nw_c='tui-fetch: cockpit-tui is required: COCKPIT_TUI_OFFLINE is set, and nothing was fetched or'
+is "and says the binary is required, and that COCKPIT_TUI_OFFLINE stopped the run (#2191)" "1" \
+   "$(printf '%s\n' "$nwout" | grep -cxF "$nw_c built — unset it and run install.sh again")"
 # The control: without the switch the same run reaches the recorders, so the
 # first assertion can fail.
 nw env -u COCKPIT_TUI_OFFLINE >/dev/null
@@ -19979,7 +20014,7 @@ case "$(cat "$NW/calls" 2>/dev/null)" in
     *curl*|*gh*) ok "without the switch the same run would have fetched" ;;
     *) bad "without the switch the same run would have fetched" "a gh or curl call" "none" ;;
 esac
-unset -f nw
+unset -f nw; unset nw_c
 rm -rf "$NW"
 
 echo "== nested runs: a helper runs them, one guards the socket path, one sweeps (#1104) =="
