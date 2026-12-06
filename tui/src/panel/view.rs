@@ -1437,8 +1437,6 @@ pub fn run(app: &mut App) {
     let mut term = match crate::backend::init(true, app.tablet) {
         Ok(t) => t,
         Err(e) => {
-            // init may fail after raw mode and the paste mode are already on
-            crate::backend::restore(crate::backend::Screen::Stdout, true);
             crate::out::err_line(format_args!("cockpit-tui: {e}"));
             std::process::exit(1);
         }
