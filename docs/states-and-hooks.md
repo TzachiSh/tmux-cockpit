@@ -394,7 +394,8 @@ with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log an
 unwritten for 7 days, and the same for the `.live` file below. With
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no `XDG_STATE_HOME` and take it from the
 tmux server's global environment, the folder a board started in that server reads (#1622). When
-no server answers they write nothing.
+no server answers they write nothing. A payload whose `hook_event_name` names another event than
+its verb's makes any `sub-*` verb write nothing, and `hook_run` shows why once (#2119).
 
 Two more rows say how an agent ended (#403), from `PostToolUse` with the matcher `TaskStop`
 (`sub-taskstop`), and a file beside the log from `Stop` (`sub-reconcile`):

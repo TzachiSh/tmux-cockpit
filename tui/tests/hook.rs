@@ -79,22 +79,32 @@ fn verb(state: &Path, v: &str, payload: &str) -> (Option<i32>, String) {
 
 /// [`verb`], with `env` set for the binary too.
 fn verb_on(state: &Path, v: &str, payload: &str, env: &[(&str, &str)]) -> (Option<i32>, String) {
+    let (code, out, _) = verb_said(state, v, payload, env);
+    (code, out)
+}
+
+/// [`verb_on`], with its stderr too.
+fn verb_said(state: &Path, v: &str, payload: &str, env: &[(&str, &str)]) -> (Option<i32>, String, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
         .args(["hook", "--abi", &ABI.to_string(), v])
         .env("XDG_STATE_HOME", state)
         .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .unwrap();
     c.stdin.take().unwrap().write_all(format!("{payload}\n").as_bytes()).unwrap();
     let o = c.wait_with_output().unwrap();
-    (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned())
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stdout).into_owned(),
+        String::from_utf8_lossy(&o.stderr).into_owned(),
+    )
 }
 
 #[test]
-fn a_sub_verb_exits_0_and_prints_nothing_whatever_it_is_fed() {
+fn a_sub_verb_exits_0_and_prints_nothing_for_a_payload_that_names_no_other_event() {
     let f = fixture("fed");
     let state = f.0.join("state");
     for v in ["sub-start", "sub-stop", "sub-idle", "sub-end", "sub-taskstop", "sub-reconcile"] {
@@ -103,6 +113,40 @@ fn a_sub_verb_exits_0_and_prints_nothing_whatever_it_is_fed() {
         }
     }
     assert!(!state.exists(), "a payload with no plain session id writes nothing");
+}
+
+/// Ruling 4 on #2119: a payload whose `hook_event_name` names another event is a fault, though its
+/// session id is plain. The verb exits 1 with both names on stderr and writes nothing. The same
+/// payload with the verb's own event exits 0 and writes as before. sub-end goes first, so the rows
+/// the others write stay for the last check.
+#[test]
+fn a_sub_verb_whose_payload_names_another_event_fails_with_why() {
+    let f = fixture("other-event");
+    let state = f.0.join("state");
+    let verbs = [
+        ("sub-end", "SessionEnd"),
+        ("sub-start", "SubagentStart"),
+        ("sub-stop", "SubagentStop"),
+        ("sub-idle", "TeammateIdle"),
+        ("sub-taskstop", "PostToolUse"),
+        ("sub-reconcile", "Stop"),
+    ];
+    let pay = |e: &str| format!(r#"{{"session_id":"s1","agent_id":"a1","hook_event_name":"{e}"}}"#);
+    for (v, own) in verbs {
+        let why = format!("cockpit-tui: hook: the payload's hook_event_name is Notification, not {own}\n");
+        assert_eq!(
+            verb_said(&state, v, &pay("Notification"), &[]),
+            (Some(1), String::new(), why),
+            "{v}"
+        );
+    }
+    assert!(!state.exists(), "a payload for another event writes nothing");
+    for (v, own) in verbs {
+        assert_eq!(verb_said(&state, v, &pay(own), &[]), (Some(0), String::new(), String::new()), "{v}");
+    }
+    let log = std::fs::read_to_string(state.join("tmux-cockpit/subs/s1.log")).unwrap_or_default();
+    let rows: Vec<&str> = log.lines().filter_map(|l| l.split_once('\t').map(|(_, r)| r)).collect();
+    assert_eq!(rows, ["start\ta1", "stop\ta1", "idle\ta1", "bail\tarray"]);
 }
 
 #[test]

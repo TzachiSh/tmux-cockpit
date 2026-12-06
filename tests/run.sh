@@ -33658,13 +33658,14 @@ SLBEFORE=$(ls "$SLDIR" | tr '\n' ' ')
 sl sub-end '{}' >/dev/null; sl sub-end '{"session_id":"../x"}' >/dev/null
 is "sub-end on no session id, or a malformed one, removes nothing" "$SLBEFORE" \
     "$(ls "$SLDIR" | tr '\n' ' ')"
-# No tmux call: a PATH with a tmux that records its use sees none.
+# No tmux call: a PATH with a tmux that records its use sees none. Each payload names its verb's
+# own event, so each call takes the write path (#2119).
 SLBIN="$SLD/bin"; mkdir -p "$SLBIN"
 printf '#!/bin/sh\ntouch "%s/tmux-ran"\n' "$SLD" > "$SLBIN/tmux"; chmod +x "$SLBIN/tmux"
-for c in sub-start sub-stop sub-idle sub-end; do
-    printf '%s\n' "$(slp $SLS X a1)" |
+for c in sub-start:SubagentStart sub-stop:SubagentStop sub-idle:TeammateIdle sub-end:SessionEnd; do
+    printf '%s\n' "$(slp $SLS "${c#*:}" a1)" |
         env PATH="$SLBIN:$PATH" TMUX_PANE=%1 XDG_STATE_HOME="$SLD/state" \
-        "$DIR/scripts/agent-state" "$c" >/dev/null 2>&1
+        "$DIR/scripts/agent-state" "${c%:*}" >/dev/null 2>&1
 done
 is "none of the four commands calls tmux" "" "$(ls "$SLD/tmux-ran" 2>/dev/null)"
 

@@ -1,7 +1,7 @@
 //! The payload a `sub-*` verb reads, typed for that verb (#2119): the head every event carries,
-//! the session alone so far, and one struct per event with the fields its verb reads. The verb
-//! picks the struct, and a payload's `hook_event_name` is not read until S1c compares it with the
-//! verb (#2119, ruling 4).
+//! the session and the event's name so far, and one struct per event with the fields its verb
+//! reads. The verb picks the struct, and a payload that names another event is a fault
+//! ([`HookEvent::agrees`], ruling 4 on #2119).
 //!
 //! serde derive fills each struct from the member walk ([`Members`]), never from the text, so a
 //! payload the input cut (256 KB) keeps the members before the cut. [`Fields`] hands derive only
@@ -24,12 +24,15 @@ pub struct HookEvent<'a> {
     pub body: Body<'a>,
 }
 
-/// The head's ids a sub verb reads: the session alone.
+/// The head's ids a sub verb reads: the session, and the event the payload names, which
+/// [`HookEvent::agrees`] compares with the verb's.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Head<'a> {
     #[serde(borrow, deserialize_with = "id")]
     pub session_id: Option<&'a str>,
+    #[serde(borrow, deserialize_with = "id")]
+    pub hook_event_name: Option<&'a str>,
 }
 
 /// The event's own fields, picked by the verb (ruling 4 on #2119).
@@ -55,6 +58,20 @@ pub enum Event {
     SessionEnd,
 }
 
+impl Event {
+    /// The event's name as a payload's `hook_event_name` gives it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Event::SubagentStart => "SubagentStart",
+            Event::SubagentStop => "SubagentStop",
+            Event::TeammateIdle => "TeammateIdle",
+            Event::PostToolUse => "PostToolUse",
+            Event::Stop => "Stop",
+            Event::SessionEnd => "SessionEnd",
+        }
+    }
+}
+
 impl Body<'_> {
     /// The event this body is for.
     pub fn event(&self) -> Event {
@@ -75,6 +92,17 @@ impl HookEvent<'_> {
         match &self.body {
             Body::PostToolUse(e) => e.tool_name,
             _ => None,
+        }
+    }
+
+    /// Ruling 4 on #2119: the payload is for the verb's event. `Ok` when its `hook_event_name` is
+    /// that event's name, or none: [`Head`] reads a name that is no plain id as none. A plain name
+    /// of another event is the error, which names both.
+    pub fn agrees(&self) -> Result<(), String> {
+        let want = self.body.event().name();
+        match self.head.hook_event_name {
+            Some(got) if got != want => Err(format!("the payload's hook_event_name is {got}, not {want}")),
+            _ => Ok(()),
         }
     }
 }
@@ -347,5 +375,18 @@ mod tests {
         assert_eq!((e.head.session_id, agent(&e)), (Some("s1"), Some("near1")));
         let e = ev(Verb::SubStart, r#"{"session_id":"s1","agent_id":"ne"#);
         assert_eq!((e.head.session_id, agent(&e)), (Some("s1"), None));
+    }
+
+    /// The payload's `hook_event_name` reads as a plain id or none, as every id does. So a name
+    /// that is no plain id names no event and agrees with any verb. A plain one reads as written.
+    #[test]
+    fn a_name_that_is_no_plain_id_names_no_event() {
+        for v in ["7", "null", r#""""#, r#""a b""#, r#""../x""#, r#""Sub\u0061gentStart""#] {
+            let p = format!(r#"{{"session_id":"s1","hook_event_name":{v}}}"#);
+            let e = ev(Verb::SubStart, &p);
+            assert_eq!((e.head.hook_event_name, e.agrees()), (None, Ok(())), "{v}");
+        }
+        let e = ev(Verb::SubStart, r#"{"session_id":"s1","hook_event_name":"Notification"}"#);
+        assert_eq!(e.head.hook_event_name, Some("Notification"));
     }
 }
