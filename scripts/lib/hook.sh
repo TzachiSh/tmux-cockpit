@@ -38,15 +38,18 @@ read_capped() {               # <cap> <stop-cmd...>
 # a pipe a byte per syscall, about 2.4 s a MB, and a 2 s deadline then cut the array off a long
 # final message. The payload is compact JSON, one line: claude writes it with a newline and
 # closes stdin (2.1.317), so head returns. Bounded all the same, by <secs> (#320): a writer that
-# sends neither must not hold the Stop. bound: timeout, else gtimeout; unbounded with neither
-# (#746). 1 when the bound fires or the read cannot run, and payload is then empty: no part of
-# a cut line is read.
+# sends neither must not hold the Stop. 1 when the bound fires or the read cannot run, and 2 when
+# there is no timeout on PATH, so no read ran (#2154). payload is then empty: no part of a cut
+# line is read.
 read_stop() {                 # <secs>
+    local rc
     payload=""
     # shellcheck source=bound.sh
     . "${BASH_SOURCE[0]%/*}/bound.sh" 2>/dev/null || return 1
     payload=$(bound "$1" head -n 1 2>/dev/null) && return 0
+    rc=$?
     payload=""
+    [ "$rc" != 125 ] || return 2
     return 1
 }
 

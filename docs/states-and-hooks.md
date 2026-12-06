@@ -264,10 +264,11 @@ read` (exit 2: the diff, the pane's work dir or its repo), `tmux-review cannot l
 or `tmux-review cannot run (exit N)` (4 with no state folder, 126, 127 or a
 signal). With such a board the `◆` no longer follows the pane's tree from `@cockpit_dir` or
 its cwd: it stays as it was, and the reason is said once. A Stop whose payload
-`review-gate` cannot read, past its 2 s bound or with `head` failing, cannot tell a paused
-Stop from a finished one: it leaves the `◆` too, with `the Stop payload cannot be read`
-(#315). A message on the status line says it once per new reason, and the next Stop that
-reads the diff unsets the option (#960). Nothing is written while the reason stays the same.
+`review-gate` cannot read, past its 2 s bound, with `head` failing or with no `timeout` on PATH,
+cannot tell a paused Stop from a finished one: it leaves the `◆` too, with `the Stop payload
+cannot be read` (#315), and `: no timeout on PATH` after it in that last case (#2154). A message
+on the status line says it once per new reason, and the next Stop that reads the diff unsets the
+option (#960). Nothing is written while the reason stays the same.
 
 ## Deliberately unwired
 
@@ -301,7 +302,10 @@ puts the in-flight work in the `Stop` payload's `background_tasks`, so
 type `subagent`. `needs-input` and `error` stay sticky, since nothing is written.
 `review-gate` reads the same list with the same match (`subs_count` in
 `scripts/lib/hook.sh`) and leaves the `◆` as it is on that `Stop`: the `Stop`
-that ends the last report-back turn sets or clears it (#315).
+that ends the last report-back turn sets or clears it (#315). With no `timeout` on PATH
+neither reads the payload: `agent-state done` writes `done` and says `agent-state done: no
+timeout on PATH, so the Stop payload was not read` through `hook_fault`, and `review-gate`
+leaves the `◆` with that reason (#2154).
 
 Only subagents hold the pane. An idle teammate stays `running` in Claude Code's
 task registry for the life of the team, and a background shell or monitor can
@@ -710,14 +714,15 @@ runs only when it can matter:
 
 A box with no background job, or with `claude` panes whose titles do not change,
 pays the two reads and nothing else. A read nobody waits on that cannot run, with no
-`claude` or `jq` on the server's PATH, says nothing; one a marked pane waits on is
+`claude`, `jq` or `timeout` on the server's PATH, says nothing; one a marked pane waits on is
 said once in `@cockpit_poll_err`. `install.sh --check` warns with it on its `poller` row while
 it is set, and points here (#1738).
 
 **What `@cockpit_poll_err` holds.** One message at a time, from these writers:
 
-- `no jq on PATH`, `no claude on PATH`: a read a pane waits on (the list above) found no `jq` or
-  no `claude` on the tmux server's PATH. The poller also says it once in a message.
+- `no jq on PATH`, `no claude on PATH`, `no timeout on PATH`: a read a pane waits on (the list
+  above) found no `jq`, no `claude` or no `timeout` (#2154) on the tmux server's PATH. The poller
+  also says it once in a message.
 - `claude agents failed`: `claude agents --json --all` failed or ran past 5 s, on a read a pane
   waits on. The poller also says it once in a message.
 - `claude agents gave unreadable json`: its output was not a list the poller could read. The

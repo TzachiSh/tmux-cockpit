@@ -5559,8 +5559,8 @@ exit 0
 STUB
 chmod +x "$ETMUX/tmux"
 # env bash shebang: without bash on the stub PATH nothing runs at all and the
-# assertions below would pass for the wrong reason.
-ln -s "$(command -v bash)" "$ETMUX/bash"
+# assertions below would pass for the wrong reason. timeout bounds the board's --version (#2154).
+for t in bash timeout; do ln -s "$(command -v $t)" "$ETMUX/$t"; done
 LOG="$ETMUX/log"
 
 : > "$LOG"
@@ -5684,8 +5684,9 @@ exit 0
 VSTUB
 chmod +x "$VTMUX/tmux"
 # env -i below leaves only this dir on PATH, so everything the script and the
-# lib run has to be in it: bash for the shebang, ls/head/grep for the probe.
-for t in bash ls head grep sort readlink; do ln -sf "$(command -v $t)" "$VTMUX/$t"; done
+# lib run has to be in it: bash for the shebang, ls/head/grep for the probe, timeout for the
+# board's --version (#2154).
+for t in bash ls head grep sort readlink timeout; do ln -sf "$(command -v $t)" "$VTMUX/$t"; done
 VOUT="$VTMUX/log"
 mkdir -p "$VSHIM" "$VSK"
 # /bin/sh is dash here, so no ${@: -1}: the last argument comes off a loop.
@@ -5869,7 +5870,7 @@ until_out 2 bp_clients
 paneA=$(tmux -L "$INNER" list-panes -t cliA -F '#{pane_id}')
 sock_path "$INNER" SOCKPATH
 NOCOLD=$(mktmpd)
-for c in git bash tmux; do ln -s "$(command -v $c)" "$NOCOLD/$c"; done
+for c in git bash tmux timeout; do ln -s "$(command -v $c)" "$NOCOLD/$c"; done
 # The picker is cockpit-tui's now (#246); this block is about which directory the
 # script hands it, so a stub that names its -C and leaves like esc stands in.
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
@@ -5903,7 +5904,9 @@ bp_no() {                     # <PATH> <tmux-branch args...> -> rc|its first lin
         "$DIR/scripts/tmux-branch" "$@" </dev/null 2>&1); rc=$?
     printf '%s|%s' "$rc" "${out%%$'\n'*}"
 }
-for c in git bash; do ln -s "$(command -v $c)" "$BPF/$c"; ln -s "$(command -v $c)" "$BPA/$c"; done
+for c in git bash timeout; do
+    ln -s "$(command -v $c)" "$BPF/$c"; ln -s "$(command -v $c)" "$BPA/$c"
+done
 printf '%s\n' '#!/bin/sh' 'case "$*" in *display-message*cockpit_agents_glob*) exit 1 ;; esac' \
     "exec $(tq "$(command -v tmux)") \"\$@\"" > "$BPF/tmux"
 printf '%s\n' '#!/bin/sh' 'case "$*" in *display-message*) exit 1 ;; esac' \
@@ -7147,9 +7150,10 @@ is "the block's own config holds no unquoted line for this checkout" "none" \
       cockpit_conf_bare_line "$DH/.tmux.conf" "$DIR" || echo none)"
 dshim() { printf '#!/bin/sh\necho "%s"\n' "$2" > "$3/$1"; chmod +x "$3/$1"; }
 dshim revdiff "version: 1.13.0" "$DSH"
-# The no-tmux PATH carries only what install.sh itself needs, so "no tmux on
-# PATH" is the absence itself rather than a shim standing in for it.
-for u in bash dirname jq; do ln -s "$(command -v "$u")" "$DNO/$u" 2>/dev/null; done
+# The no-tmux PATH carries only what install.sh itself needs, timeout among them for the
+# board's --version (#2154), so "no tmux on PATH" is the absence itself rather than a shim
+# standing in for it.
+for u in bash dirname jq timeout; do ln -s "$(command -v "$u")" "$DNO/$u" 2>/dev/null; done
 HOME="$DH" "$DIR/install.sh" --hooks >/dev/null 2>&1
 # The suite's claude fails every call, so that --hooks installed no mod (#1420). The box gets
 # the two entries claude's own install writes, so its doctor reads the mod as ok (#1424).
@@ -7474,7 +7478,23 @@ is "a cockpit-tui below TUI_MIN, with layout last: layout-save skips with no fix
 is "and reconcile skips the same way for both, and runs no verb (#1946)" "1|1" \
    "$dcrec|$(printf '%s\n' "$dcout" |
       grep -cE '\] reconcile +cockpit-tui is older than the plugin *$')"
-unset dc_min dcrec dc_fix
+# #2154: with no timeout on PATH tui_check asks the board nothing and gives 4. The cockpit-tui row
+# fails with tui_refusal 4's words and that code's fix, coreutils, and layout-save and reconcile
+# skip with the same words and run no verb. The words are read from the lib.
+DNT="$DC/notimeout"; mkdir -p "$DNT"
+for u in bash dirname jq; do ln -s "$(command -v "$u")" "$DNT/$u" 2>/dev/null; done
+dc_why=$(. "$DIR/scripts/lib/bound.sh"
+    printf '%s, so cockpit-tui at %s was not asked --version' "${BOUND_MISS-}" "$DC/oldtui")
+dc_how=$(. "$DIR/scripts/lib/bound.sh"; printf '%s' "${BOUND_FIX-}")
+dcout=$(COCKPIT_TUI_BIN="$DC/oldtui" dc "$DBIN:$DSH:$SHIM:$DNT")
+is "no timeout on PATH: the cockpit-tui row fails, and its fix is coreutils (#2154)" "1|1" \
+   "$(dcrow "$dcout" "fail cockpit-tui")|$(printf '%s\n' "$dcout" | grep -E '\] cockpit-tui +' |
+      grep -cF -- "$dc_why $dc_how")"
+is "and layout-save and reconcile skip with its words and run no verb (#2154)" "1|1|1|1" \
+   "$(dcrow "$dcout" "skip layout-save")|$(printf '%s\n' "$dcout" | grep -E '\] layout-save +' |
+      grep -cF -- "$dc_why")|$(dcrow "$dcout" "skip reconcile")|$(printf '%s\n' "$dcout" |
+      grep -E '\] reconcile +' | grep -cF -- "$dc_why")"
+unset dc_min dcrec dc_fix dc_why dc_how
 # No optional tool is left (bat went with the previews, #228): a warn row is a
 # revdiff older than the tested one.
 mkdir -p "$DC/oldrd"; dshim revdiff "version: 1.12.0" "$DC/oldrd"
@@ -9229,6 +9249,19 @@ lh_load "$LHD/empty" "$LHD/hang"
 is "a cockpit-tui silent on --version for 2 s: the load hint says so (#2152)" \
    "tmux-cockpit: cockpit-tui at $LHD/hang did not answer --version within 2 s: in $(
        cd -P "$DIR" && pwd), $lh_fix" "$(lh_hint)"
+# #2154: with no timeout on PATH the load asks the board nothing, and the hint is tui_refusal 4's
+# line, whose fix is coreutils, with no plugin folder. Every command of /usr/bin and /bin but
+# timeout, and the words read from the lib.
+mkdir -p "$LHD/notimeout"
+ln -s /usr/bin/* "$LHD/notimeout/" 2>/dev/null
+ln -s /bin/* "$LHD/notimeout/" 2>/dev/null
+rm -f "$LHD/notimeout/timeout"
+lh_nt=$(. "$DIR/scripts/lib/bound.sh"
+    printf '%s, so cockpit-tui at %s was not asked --version: %s' "${BOUND_MISS-}" "$LHD/ct" \
+        "${BOUND_FIX-}")
+LH_PATH="$SHIM:$LHD/notimeout" lh_load "$LHD/empty"
+is "with no timeout on PATH the load hint says so, and its fix is coreutils (#2154)" \
+   "tmux-cockpit: $lh_nt" "$(lh_hint)"
 # A checkout whose scripts/lib/claudedir.sh is empty: the plugin still loads, and says so.
 mkdir -p "$LHD/p/scripts/lib"
 cp "$DIR/cockpit.tmux" "$LHD/p/"
@@ -9243,7 +9276,7 @@ loaded_on "$LH" "an empty scripts/lib/claudedir.sh is named, and the load goes o
        "$(lh_hint)"
 "$TMUX_REAL" -L "$LH" kill-server >/dev/null 2>&1
 unset -f lh_home lh_set lh_load lh_hint lh_hook
-unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix
+unset LH LHD LHP lh_f lh_run lh_chk lh_jq lh_fix lh_nt
 fi
 
 echo "== layout save --auto: a window or pane change, or a new Claude session, saves once, a second after the last of a burst (#1691 task 6) =="
@@ -11322,7 +11355,7 @@ case "$1" in
 esac
 exit 0
 RSTUB
-chmod +x "$RT/tmux"; ln -s "$(command -v bash)" "$RT/bash"
+chmod +x "$RT/tmux"; for t in bash timeout; do ln -s "$(command -v $t)" "$RT/$t"; done
 ed_run() { : > "$RT/log"
     env COCKPIT_TUI_BIN="$OPTUI" PATH="$RT" HOME="$RN" TMUX_LOG="$RT/log" CLICK_DIR="$RN" \
         CLICK_LINE="f.txt" VISUAL=zzstub-visual EDITOR= "$@" \
@@ -12499,7 +12532,7 @@ cp "$ETMUX_TEMPLATE" "$OST/tmux" 2>/dev/null || true
 chmod +x "$OST/tmux" 2>/dev/null
 if [ ! -x "$OST/tmux" ]; then skip_ "one match opens at once"; skip_ "several ask"
 else
-ln -s "$(command -v bash)" "$OST/bash"
+for t in bash timeout; do ln -s "$(command -v $t)" "$OST/$t"; done
 os_run() { : > "$OST/log"
     env -i PATH="$OST" HOME="$HOME" TMUX_LOG="$OST/log" CLICK_DIR="$OS" \
         CLICK_LINE="$1" OPEN_EDITOR=nvim COCKPIT_TUI_BIN="$OPTUI" \
@@ -25899,6 +25932,11 @@ is "unreadable json: the reason is recorded" "claude agents gave unreadable json
 is "a good tick clears it" "" "$(av_err "$AVE3" blocked.json)"
 is "and says nothing" "0" \
    "$(av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c 'cannot poll: $')"
+# #2154: no timeout on PATH is a read error too. One a poller killed with no release left is taken
+# on by the next poller, and its good read takes it back.
+av_tm set-option -g @cockpit_poll_err "no timeout on PATH"
+is "#2154: a good read takes back the no-timeout read error a poller before it left" "" \
+   "$(av_err "$AVE3" blocked.json)"
 # #1978: a hook's message for a pane whose dir is not known, the control character's and the
 # scrub's, stays while a pane holds its cause's mark in @cockpit_cfg_unseen, bad or 1 (#1996),
 # through a poller's good read, and goes at the first sweep after the last such pane.
@@ -31636,8 +31674,8 @@ esac
 exit 0
 STUB
 chmod +x "$OKT/tmux"; ln -s "$(command -v bash)" "$OKT/bash"
-# the stderr capture, and own_tmpfile's checks (#1322)
-for t in mktemp rm cat dirname basename ls; do ln -s "$(command -v $t)" "$OKT/$t"; done
+# the stderr capture, own_tmpfile's checks (#1322), and timeout for the board's --version (#2154)
+for t in mktemp rm cat dirname basename ls timeout; do ln -s "$(command -v $t)" "$OKT/$t"; done
 okrun() {                     # okrun <key> [bin] -- the log after a pick answering <key>
     # OKLC: a LOCPATH dir to run in its en_US.UTF-8 (#842); OKHOME: the HOME, else $OKT;
     # OKLINE: the clicked line, else "a.txt b.txt"
@@ -32161,8 +32199,8 @@ fi
 while read -r _; do :; done; printf '%s\n' "${PICK_KEY-0}"
 STUB
 chmod +x "$MV/bin/tmux" "$MV/bin/cockpit-tui"; ln -s "$(command -v bash)" "$MV/bin/bash"
-# the stderr capture, and own_tmpfile's checks (#1322)
-for t in mktemp rm cat dirname basename ls; do ln -s "$(command -v $t)" "$MV/bin/$t"; done
+# the stderr capture, own_tmpfile's checks (#1322), and timeout for the board's --version (#2154)
+for t in mktemp rm cat dirname basename ls timeout; do ln -s "$(command -v $t)" "$MV/bin/$t"; done
 mvrun() {                     # mvrun <click line> <args...> -- the log after one run
     # MVLC: a LOCPATH dir to run in its en_US.UTF-8 (#842)
     : > "$MVL"; rm -f "$MVL".once*
@@ -33336,8 +33374,9 @@ done
 
 # a touch client with no editor anywhere: one note, no window
 mkdir -p "$FB/nobin"
-# own_tmpfile's checks run basename and ls too (#1322)
-for x in bash cat rm mktemp readlink dirname basename ls; do
+# own_tmpfile's checks run basename and ls too (#1322), and timeout bounds the board's --version
+# (#2154)
+for x in bash cat rm mktemp readlink dirname basename ls timeout; do
     ln -sf "$(command -v $x)" "$FB/nobin/$x"
 done
 ln -sf "$FB/bin/tmux" "$FB/nobin/tmux"
@@ -36243,33 +36282,37 @@ unset GS GSD GSK GS_RE GS_SH GS_P GS_RC GS_RX GS_AB GS_PL GS_SL GS_NO
 unset gs_f gs_n
 fi
 
-echo "== the three bounded reads end by their bounds with timeout, or with only gtimeout (#746) =="
-# agent-state's Stop payload (10 s), workdir_ask (3 s) and agent-poll's claude agents (5 s) were
-# bounded only where GNU timeout exists. Homebrew's coreutils on macOS installs it as gtimeout,
-# which they now use too. Two PATHs: the suite's own, and one with every command but timeout,
-# and gtimeout (the real timeout under that name). The stdin read gets a writer that sends
-# neither a newline nor EOF, the two commands a fake that never answers. The six run at once,
-# each capped from outside: rc 124 is a read with no bound. The subagent hooks' payload is
-# cockpit-tui's own read, bounded with no timeout (#1621): the sub-* block holds it.
-# With neither, as on stock macOS, the reads stay unbounded: docs/install.md says so.
+echo "== the bounded reads end by their bounds, and with no timeout on PATH run nothing and say so (#746, #2154) =="
+# agent-state's Stop payload (10 s), workdir_ask (3 s) and agent-poll's claude agents (5 s) run
+# under timeout (#746). On the suite's PATH the stdin read gets a writer that sends neither a
+# newline nor EOF, and the two commands a fake that never answers: each must end at its bound, and
+# rc 124 from the outer cap is a read with no bound. $NT/bin holds every command but timeout, where
+# bound runs nothing (#2154): each site here says so in its own words, agent-poll as a marked pane
+# waits on its read, and ends at once, and the board and claude log each call, so one that ran
+# anyway shows. A 125 that timeout passes on from its command is no missing timeout: bound gives
+# it back as 1. Every run starts at once, each capped from outside. A log path comes in by an
+# environment variable, so no script the block writes holds a path (#893). The subagent hooks'
+# payload is cockpit-tui's own read, bounded with no timeout (#1621): the sub-* block holds it.
 if need_tmux "bounds with no timeout on PATH"; then :; else
-NT=$(mktmpd); mkdir -p "$NT/bin" "$NT/fake"
+NT=$(mktmpd); mkdir -p "$NT/bin" "$NT/fake" "$NT/w" "$NT/state"
 IFS=: read -ra nt_path <<< "$PATH"
 for nt_d in "${nt_path[@]}"; do
-    [ -d "$nt_d" ] && find "$nt_d" -maxdepth 1 \( -type f -o -type l \) \
-        ! -name timeout ! -name gtimeout -print0
+    [ -d "$nt_d" ] && find "$nt_d" -maxdepth 1 \( -type f -o -type l \) ! -name timeout -print0
 done | xargs -0 ln -s -t "$NT/bin" 2>/dev/null
-# gtimeout: the real timeout under that name, by its own path (a multicall timeout will not
-# run as gtimeout), logging what it was handed and how it ended, so a row sees it ran. Both
-# paths single-quoted, a ' in them as '\'': a space in TMPDIR split the log's (#893).
-printf '#!/bin/sh\n%s "$@"; rc=$?\necho "$rc $*" >> %s\nexit $rc\n' \
-    "$(tq "$(command -v timeout)")" "$(tq "$NT/g.log")" > "$NT/bin/gtimeout"
-chmod +x "$NT/bin/gtimeout"
-printf '#!/bin/sh\nexec sleep 20\n' > "$NT/fake/claude"
-# the board answers --version, which lib/workdir.sh asks as it loads (#2146), and hangs on a verb
-printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\nexec sleep 20\n' \
-    > "$NT/fake/tui"
-chmod +x "$NT/fake/claude" "$NT/fake/tui"
+# First on a no-timeout PATH whose row reads it: a tmux that logs each call to $NT_TLOG, then
+# runs the real one.
+printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*" >> "$NT_TLOG"' 'exec "$NT_TMUX" "$@"' > "$NT/w/tmux"
+# claude logs each call to $NT_CLOG and the board to $NT_BLOG, when set. The board answers
+# --version, which lib/workdir.sh asks as it loads (#2146), and exits 0 on hook, as review-gate's
+# launch and session-id ask it. Both hang on anything else.
+printf '%s\n' '#!/bin/sh' '[ -z "${NT_CLOG-}" ] || echo "$*" >> "$NT_CLOG"' 'exec sleep 20' \
+    > "$NT/fake/claude"
+printf '%s\n' '#!/bin/sh' '[ -z "${NT_BLOG-}" ] || echo "$*" >> "$NT_BLOG"' \
+    'case $1 in --version) echo "cockpit-tui 9.9.9"; exit 0 ;; hook) exit 0 ;; esac' \
+    'exec sleep 20' > "$NT/fake/tui"
+# x125: a board whose every call exits 125, the code timeout gives when it fails itself.
+printf '%s\n' '#!/bin/sh' 'exit 125' > "$NT/fake/x125"
+chmod +x "$NT/w/tmux" "$NT/fake/claude" "$NT/fake/tui" "$NT/fake/x125"
 NTS="cockpit-nt-$$"; SOCKS="$SOCKS $NTS"
 "$TMUX_REAL" -L "$NTS" -f /dev/null new-session -d -s t -c "$NT" 'exec -a claude sleep 300' \
     >/dev/null 2>&1
@@ -36277,9 +36320,22 @@ NTP=$("$TMUX_REAL" -L "$NTS" display -p -t t '#{pane_id}')
 NTK=$("$TMUX_REAL" -L "$NTS" display -p '#{socket_path}')
 "$TMUX_REAL" -L "$NTS" set -g @cockpit_agents_glob '|claude|' \; \
     set -p -t "$NTP" @cockpit_agentview 1 >/dev/null 2>&1
+# The no-timeout Stops run in a pane of their own: agent-state's takes the agent view's mark off
+# the pane it runs in, and the poll beside it needs that mark to say why it read nothing. The
+# target is t:, since tmux tries a bare t as a window name in the current session before it tries
+# a session, and window 0's automatic name may start with t: new-window then takes index 0 and
+# fails. tmux.1 (3.8): "An empty window name specifies the next unused index if appropriate (for
+# example the new-window and link-window commands)". With no pane the Stops would run in none.
+NTQ=$("$TMUX_REAL" -L "$NTS" new-window -d -P -F '#{pane_id}' -t t: -c "$NT" 'sleep 300')
+[ -n "$NTQ" ] || fatal "the #746 block: tmux made no pane for the no-timeout Stops"
+# The words each site builds its line from, read from the lib.
+nt_bm=$(. "$DIR/scripts/lib/bound.sh"; printf '%s' "${BOUND_MISS-}")
+nt_bf=$(. "$DIR/scripts/lib/bound.sh"; printf '%s' "${BOUND_FIX-}")
+nt_line="$nt_bm, so cockpit-tui at $NT/fake/tui was not asked --version: $nt_bf"
+for nt_l in n1.blog n3.blog nstop.tlog npoll.tlog npoll.clog nrg.tlog; do : > "$NT/$nt_l"; done
 nt_w="" nt_r=""
 # never: a fifo no site opens, as a site that fails before reading its stdin leaves (#930).
-for nt_f in stop gstop never; do
+for nt_f in stop nstop nrg never; do
     mkfifo "$NT/$nt_f"; (printf '{"x":1'; exec sleep 20) > "$NT/$nt_f" & nt_w="$nt_w $!"
 done
 nt_run() {                    # <name> <cap> <cmd...>: its exit status in $NT/<name>.rc
@@ -36292,30 +36348,58 @@ nt_run workdir 8 env PATH="$PATH" COCKPIT_TUI_BIN="$NT/fake/tui" \
     bash -c '. "$1/scripts/lib/workdir.sh"; workdir_ask %0' _ "$DIR"
 nt_run poll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/fake:$PATH" TMUX="$NTK,0,0" \
     "$DIR/scripts/agent-poll" --once
-nt_run gstop 16 env -u CLAUDE_CONFIG_DIR PATH="$NT/bin" TMUX="$NTK,0,0" TMUX_PANE="$NTP" \
-    bash -c 'exec "$1/scripts/agent-state" done < "$2"' _ "$DIR" "$NT/gstop"
-nt_run gworkdir 8 env PATH="$NT/bin" COCKPIT_TUI_BIN="$NT/fake/tui" \
-    bash -c '. "$1/scripts/lib/workdir.sh"; workdir_ask %0' _ "$DIR"
-nt_run gpoll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/fake:$NT/bin" TMUX="$NTK,0,0" \
+nt_run nworkdir 8 env PATH="$NT/bin" NT_BLOG="$NT/n3.blog" COCKPIT_TUI_BIN="$NT/fake/tui" \
+    bash -c '. "$1/scripts/lib/workdir.sh"; workdir_ask %0 > "$2"; echo "rc=$?" >> "$2"
+        tui_refusal "$TUI_RC"; echo "$REPLY" >> "$2"' _ "$DIR" "$NT/n3.out"
+nt_run nstop 16 env -u CLAUDE_CONFIG_DIR PATH="$NT/w:$NT/bin" NT_TMUX="$TMUX_REAL" \
+    NT_TLOG="$NT/nstop.tlog" TMUX="$NTK,0,0" TMUX_PANE="$NTQ" \
+    bash -c 'exec "$1/scripts/agent-state" done < "$2"' _ "$DIR" "$NT/nstop"
+nt_run npoll 11 env -u CLAUDE_CONFIG_DIR PATH="$NT/w:$NT/fake:$NT/bin" NT_TMUX="$TMUX_REAL" \
+    NT_TLOG="$NT/npoll.tlog" NT_CLOG="$NT/npoll.clog" TMUX="$NTK,0,0" \
     "$DIR/scripts/agent-poll" --once
+nt_run nrg 16 env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_SESSION_KIND PATH="$NT/w:$NT/bin" \
+    NT_TMUX="$TMUX_REAL" NT_TLOG="$NT/nrg.tlog" TMUX="$NTK,0,0" TMUX_PANE="$NTQ" \
+    XDG_STATE_HOME="$NT/state" COCKPIT_TUI_BIN="$NT/fake/tui" \
+    bash -c 'exec "$1/scripts/review-gate" < "$2"' _ "$DIR" "$NT/nrg"
 # shellcheck disable=SC2086  # a list of pids
 wait $nt_r
-is "a PATH with gtimeout and no timeout (the g rows below test nothing otherwise)" "gtimeout" \
-   "$(PATH="$NT/bin" command -v timeout gtimeout | sed 's|.*/||')"
+is "a PATH with no timeout (the rows on it test nothing otherwise)" "" \
+   "$(PATH="$NT/bin" command -v timeout)"
 for nt_f in stop workdir poll; do
     nt_n=$(case $nt_f in stop) echo "agent-state's Stop read ends by its 10 s bound" ;;
         workdir) echo "workdir_ask ends by its 3 s bound" ;;
         poll) echo "agent-poll's claude agents read ends by its 5 s bound" ;; esac)
     is "$nt_n, with timeout" "0" "$(cat "$NT/$nt_f.rc")"
-    is "$nt_n, with only gtimeout" "0" "$(cat "$NT/g$nt_f.rc")"
 done
-# Every site fails open, so a 0 alone would pass a gtimeout that ran nothing: each must
-# have run its own command under gtimeout, ended at its bound (124).
-is "gtimeout ran each site's command and ended it at its bound: 124 three times" \
-   "124 10 head -n 1|124 3 $NT/fake/tui workdir %0|$(
-   )124 5 claude agents --json --all" \
-   "$(for nt_c in '10 head -n 1' "3 $NT/fake/tui workdir %0" \
-          '5 claude agents --json --all'; do grep -xF "124 $nt_c" "$NT/g.log"; done | paste -sd'|')"
+is "tui_check with no timeout on PATH gives 4, prints nothing and asks the board nothing" \
+   "rc=4|0" "$(timeout 8 env PATH="$NT/bin" NT_BLOG="$NT/n1.blog" COCKPIT_TUI_BIN="$NT/fake/tui" \
+       bash -c '. "$1/scripts/lib/tui.sh" && tui_check; echo "rc=$?"' _ "$DIR" | paste -sd' ')|$(
+       wc -l < "$NT/n1.blog")"
+is "tui_refusal 4 says there is no timeout and the board was not asked, and its fix is coreutils" \
+   "$nt_line|$nt_bf" "$(COCKPIT_TUI_BIN="$NT/fake/tui" bash -c \
+       '. "$1/scripts/lib/tui.sh" && tui_refusal 4 && printf "%s|%s" "$REPLY" "${TUI_HOW-}"' \
+       _ "$DIR")"
+is "workdir_ask with no timeout on PATH gives 3 and nothing, and tui_refusal 4's line" \
+   "rc=3|$nt_line|0" "$(paste -sd'|' "$NT/n3.out")|$(wc -l < "$NT/n3.blog")"
+is "agent-state's Stop with no timeout on PATH ends at once and says it read no payload" "0|1" \
+   "$(cat "$NT/nstop.rc")|$(grep -cxF "display-message -d 0 -l tmux-cockpit: agent-state done: $(
+       )$nt_bm, so the Stop payload was not read" "$NT/nstop.tlog")"
+is "agent-poll with no timeout on PATH ends at once, says so and runs no claude" "0|1|0" \
+   "$(cat "$NT/npoll.rc")|$(grep -cxF "set-option -g @cockpit_poll_err $nt_bm" "$NT/npoll.tlog")|$(
+       wc -l < "$NT/npoll.clog")"
+is "review-gate's Stop with no timeout on PATH ends at once, and the ◆'s reason says so" "0|1" \
+   "$(cat "$NT/nrg.rc")|$(grep -cxF "set-option -p -t $NTQ @cockpit_review_err the Stop payload $(
+       )cannot be read: $nt_bm" "$NT/nrg.tlog")"
+is "tui-fetch with no timeout on PATH says tui_refusal 4's line, exits 1 and fetches nothing" \
+   "1|tui-fetch: $nt_line" \
+   "$(nt_o=$(timeout 8 env PATH="$NT/bin" TMUX="$NTK,0,0" COCKPIT_TUI_BIN="$NT/fake/tui" \
+        COCKPIT_TUI_OFFLINE=1 "$DIR/scripts/tui-fetch" 2>&1); printf '%s|%s' "$?" "$nt_o")"
+# On the suite's PATH timeout passes on the board's own 125, and bound gives it back as 1: the
+# board is one that will not run, and the box is not taken for one with no timeout.
+is "a board whose --version exits 125 under timeout will not run, and is no missing timeout" \
+   "rc=1|no cockpit-tui runs at $NT/fake/x125" \
+   "$(COCKPIT_TUI_BIN="$NT/fake/x125" timeout 8 bash -c '. "$1/scripts/lib/tui.sh" && tui_check
+       r=$?; tui_refusal "$r"; printf "rc=%s|%s" "$r" "$TUI_WHY"' _ "$DIR")"
 # The writers. One whose fifo no site opened is still blocked in open(), named bash, on this
 # shell's stdout (#930), so not by name: each that is still this shell's own child, its parent
 # read back, is ended. /proc first, the ppid after the last ")" as a comm may hold spaces; ps
@@ -36341,7 +36425,7 @@ until_out '' sh -c 'for p; do kill -0 "$p" 2>/dev/null && echo "$p"; done' _ $nt
 is "no fifo writer outlives the block, the one no site opened included" "" \
    "$(for nt_p in $nt_w; do kill -0 "$nt_p" 2>/dev/null && echo "$nt_p"; done)"
 # Whatever the reap did: let a writer still blocked in open() through, so it ends; then reap.
-for nt_f in stop gstop never; do : 2>/dev/null <> "$NT/$nt_f"; done
+for nt_f in stop nstop nrg never; do : 2>/dev/null <> "$NT/$nt_f"; done
 # shellcheck disable=SC2086  # a list of pids
 wait $nt_w 2>/dev/null
 # A pid in the list that is not this shell's child, as a recycled one would be, is left alone:
@@ -36356,38 +36440,7 @@ is "a listed pid whose parent is not this shell is not signalled" "0" \
    "$(cat "$NT/foreign.rc" 2>/dev/null)"
 "$TMUX_REAL" -L "$NTS" kill-server >/dev/null 2>&1
 unset -f nt_run nt_ppid nt_reap
-unset NT NTS NTP NTK nt_w nt_r nt_f nt_d nt_p nt_c nt_path nt_n nt_s
-fi
-
-echo "== the #746 block holds under a TMPDIR with two spaces (#893) =="
-# Its gtimeout shim wrote the timeout and log paths into its script unquoted, so a space in
-# TMPDIR split the log path: the log row went red, and the shim appended to a file named by
-# the path's first word, beside the run's scratch. The block run on its own, nested; a block
-# of its own, as a nested run of the same block would run this row again.
-if need_tmux "the #746 block under a spaced TMPDIR"; then :
-elif ! command -v timeout >/dev/null 2>&1; then skip_ "the #746 block under a spaced TMPDIR (no timeout)"
-else
-SPB=$(mktmpd); SPT="$SPB/my  tmp"; mkdir -p "$SPT" "$SPB/s"
-# Its servers in a socket folder of its own, swept below: in this run's folder, a nested run
-# ended by KILL left servers this run's cleanup does not know (#1145).
-if sock_long "$SPB/s"; then
-    skip_ "the #746 block under a spaced TMPDIR (TMPDIR too long for the nested socket path)"
-else
-( cd "$DIR" && TMPDIR="$SPT" TMUX_TMPDIR="$SPB/s" \
-    exec timeout 120 tests/only.sh '^the three bounded reads end' ) </dev/null > "$SPB/log" 2>&1
-sp_n=$(sed 's/\x1b\[[0-9;]*m//g' "$SPB/log" | grep -E '[0-9]+ passed, [0-9]+ failed' | tail -1)
-is "the #746 block, under a TMPDIR with two spaces, passes whole" "ok" \
-   "$(case $sp_n in "" | *" 0 passed"*) echo "none: $(tail -2 "$SPB/log" | tr '\n' ' ')" ;;
-        *" 0 failed"*) echo ok ;; *) echo "$sp_n" ;; esac)"
-is "and writes nothing beside that TMPDIR" "absent" \
-   "$([ -e "$SPB/my" ] && echo present || echo absent)"
-# tmux makes tmux-<uid> in TMUX_TMPDIR on its first call there; the nested run's server is
-# its first.
-is "and its servers' sockets were in a folder of its own" "own" \
-   "$([ -d "$SPB/s/tmux-$(id -u)" ] && echo own || echo none)"
-sock_sweep "$SPB/s"
-fi
-rm -rf "$SPB"; unset SPB SPT sp_n
+unset NT NTS NTP NTQ NTK nt_w nt_r nt_f nt_d nt_p nt_path nt_n nt_s nt_l nt_bm nt_bf nt_line
 fi
 
 echo "== cmdname.sh: cmd_base cuts a path and leading dashes for the agent tests (#757) =="

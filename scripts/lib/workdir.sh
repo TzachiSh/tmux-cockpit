@@ -38,8 +38,8 @@ workdir_pick() {              # <answer> <@cockpit_dir> <pane_current_path>
 workdir_ask() {               # <pane> -> its dir
     local out
     tui_state || return 3
-    # workdir takes about 12 ms; the bound is a hang guard: timeout, else gtimeout; unbounded
-    # with neither (#746).
+    # workdir takes about 12 ms; the bound is a hang guard (#746). With no timeout on PATH
+    # tui_state refused above, so bound is not reached (#2154).
     out=$(bound 3 "$COCKPIT_TUI_BIN" workdir "$1" \
         </dev/null 2>/dev/null) || return 0
     printf '%s' "$out"

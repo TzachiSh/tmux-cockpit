@@ -58,8 +58,8 @@ BIN=$COCKPIT_TUI_BIN
 say() { if is_pane "$PANE"; then dmsg -t "$PANE" "$1"; else dmsg "$1"; fi; }
 
 # Required, but a broken install gets a message rather than a dead key: tui_refusal's line for
-# a board that is missing, will not run, gives no --version within TUI_BOUND or is below TUI_MIN
-# (#2109, #2152).
+# a board that is missing, will not run, gives no --version within TUI_BOUND or is below TUI_MIN,
+# and for one not asked with no timeout on PATH (#2109, #2152, #2154).
 if ! tui_state; then
     tui_refusal "$TUI_RC" "$TUI_VER"
     say "cockpit: $REPLY" 2>/dev/null

@@ -531,7 +531,8 @@ done)
     # No state is written meanwhile, so sticky states and the counters stay as they are; the
     # count is (#313). The poller has no payload, and a terminal is a person typing the command.
     # The read and the count are lib/hook.sh's, shared with review-gate (#315). A read that
-    # fails counts 0: the Stop fails open to done (#320).
+    # fails counts 0: the Stop fails open to done (#320). With no timeout on PATH no read runs,
+    # and hook_fault says so (#2154).
     # 10 s, not 2 (#743): a 1 MB payload through a 64 KiB pipe on a loaded box, or a writer
     # that pauses, can take past 2 s and showed done with subagents in flight. A bound on
     # progress instead cost a temp file and three more processes on every Stop, and failed a
@@ -540,7 +541,13 @@ done)
         SUBS=0
         # $d is the script's own path, resolved once at the top.
         # shellcheck source=lib/hook.sh
-        if . "${d%/*}/lib/hook.sh" 2>/dev/null && read_stop 10; then subs_count; fi
+        if . "${d%/*}/lib/hook.sh" 2>/dev/null; then
+            read_stop 10; stop_rc=$?
+            if [ "$stop_rc" = 0 ]; then subs_count
+            elif [ "$stop_rc" = 2 ]; then
+                hook_fault "agent-state done: $BOUND_MISS, so the Stop payload was not read"
+            fi
+        fi
         subs_build
         if [ "$SUBS" -gt 0 ]; then tmux "${subs_cmd[@]}" 2>/dev/null; exit 0; fi
     fi
