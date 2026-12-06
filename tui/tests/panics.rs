@@ -196,3 +196,20 @@ fn only_the_backend_module_names_crossterms_backend() {
         "the files under tui/src that name CrosstermBackend"
     );
 }
+
+/// #2181: one module alone leaves raw mode or the alternate screen, tui/src/backend.rs, whose
+/// `restore` is the one terminal restore of every screen. push.rs is the other: its signal handler
+/// puts the saved termios back with async-signal-safe calls only. A second restore would be a
+/// second rule for the order, the writer and what a failure says. The lint cannot hold this rule:
+/// the restore calls crossterm's functions, and the forbid in tui/Cargo.toml allows no exception.
+/// It matches text, so a comment that names one of them in another file fails it, and a raw write
+/// of the escape with no raw-mode reset passes it. The want holds both files, so a match that finds
+/// nothing fails too.
+#[test]
+fn only_the_backend_module_leaves_raw_mode_or_the_alternate_screen() {
+    assert_eq!(
+        src_files_naming(&["disable_raw_mode", "LeaveAlternateScreen", "try_restore", "tcsetattr"]),
+        ["backend.rs", "push.rs"],
+        "the files under tui/src that leave raw mode or the alternate screen"
+    );
+}
