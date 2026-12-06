@@ -69,20 +69,34 @@ fi
 FLOOR=$(sed -n 's/^ *rust-version *= *"\([^"]*\)".*/\1/p' "$DIR/tui/Cargo.toml" 2>/dev/null | head -1)
 
 works() { tui_check >/dev/null; }     # runs AND meets TUI_MIN: a too-old binary is no binary
-BUILD_FAILED=0                        # set by build(): cargo ran and failed
+NOBUILD=''                            # set by build(): the step it stopped at, or refused (below)
 
 # Every non-error exit: under --required, only a binary that runs and meets TUI_MIN is success.
 # With settled, the tag's release answered and none of its builds runs here: the line names it,
-# and leaves out gh auth login, which cannot help there (#2184).
-finish() {                    # [settled]
-    local why="no release reachable with your gh login" gh='run `gh auth login`, or '
-    [ "${1:-}" != settled ] || { why=$SETTLED; gh=''; }
+# and leaves out gh auth login, which cannot help there (#2184). With offline, nothing was asked or
+# built. After "and", the line names the step NOBUILD holds, and its fix (#2191). A NOBUILD with no
+# arm leaves how unset, so set -u stops the script there.
+finish() {                    # [settled|offline]
+    local why="no release reachable with your gh login" gh='run `gh auth login`, or ' how fix
+    case ${1:-} in
+        settled) why=$SETTLED gh='' ;;
+        offline) why='COCKPIT_TUI_OFFLINE is set' gh='' NOBUILD=offline ;;
+    esac
     if [ "$REQUIRED" -eq 1 ] && ! works; then
-        if [ "$BUILD_FAILED" -eq 1 ]; then
-            say "cockpit-tui is required: $why, and the source build failed (above) — ${gh}fix the build and run install.sh again" >&2
-        else
-            say "cockpit-tui is required: $why, and no Rust${FLOOR:+ >= $FLOOR} to build it — ${gh}install rustup" >&2
-        fi
+        case $NOBUILD in
+            offline) how='nothing was fetched or built' fix='unset it and run install.sh again' ;;
+            tree)    how="no source tree at $DIR/tui to build from"
+                     fix='restore it and run install.sh again' ;;
+            rust)    how="no Rust${FLOOR:+ >= $FLOOR} to build it" fix='install rustup' ;;
+            log)     how='no temp file for the build log (above)'
+                     fix='check TMPDIR and mktemp, then run install.sh again' ;;
+            failed)  how='the source build failed (above)'
+                     fix='fix the build and run install.sh again' ;;
+            refused) how="the build from $DIR/tui was installed but does not answer --version with"
+                     how="$how $TUI_MIN or newer within $TUI_BOUND s"
+                     fix="check what $COCKPIT_TUI_BIN --version says, then run install.sh again" ;;
+        esac
+        say "cockpit-tui is required: $why, and $how — $gh$fix" >&2
         exit 1
     fi
     exit 0
@@ -164,10 +178,12 @@ download() {                  # 0 installed · 1 refused · 2 no build runs here
     say "cockpit-tui $(norm "$TAG") -> $COCKPIT_TUI_BIN $VIA"
 }
 
-build() {                     # 0 built · 2 skipped
+build() {                     # 0 built · 2 skipped, NOBUILD naming the step that stopped it
     # rel: with no target no release build ever comes, so the no-cargo line offers none (#2191).
     local rv exe rel="${TARGET:+ or wait for a release build}"
+    NOBUILD=tree
     [ -f "$DIR/tui/Cargo.toml" ] || { say "no source tree at $DIR/tui to build from"; return 2; }
+    NOBUILD=rust
     command -v cargo >/dev/null 2>&1 || {
         say "no cargo either -- install rustup (https://rustup.rs)$rel"; return 2; }
     rv=$(rustc --version 2>/dev/null | awk '{print $2}')
@@ -179,14 +195,18 @@ build() {                     # 0 built · 2 skipped
     # stderr, the rendered diagnostics; cargo's JSON on stdout stays with the
     # helper, which names the file cargo built, never one under a guessed dir (#591). Taken
     # only when it is a new, empty file of the user's own, as the trap removes it (#1322).
+    NOBUILD=log
     own_tmpfile log || {
         say "skip: no temp file for the build log (own_tmpfile: $own_tmpfile_why)"; return 2; }
+    NOBUILD=failed
     # shellcheck source=lib/cargo-build.sh
     exe=$(. "$DIR/scripts/lib/cargo-build.sh" &&
         cargo_build_exe "$DIR/tui/Cargo.toml" 2> "$log") || {
-        BUILD_FAILED=1; say "the source build failed, last 5 lines:" >&2; tail -5 "$log" >&2
+        say "the source build failed, last 5 lines:" >&2; tail -5 "$log" >&2
         return 2; }
-    install -m 755 "$exe" "$COCKPIT_TUI_BIN" || { BUILD_FAILED=1; return 2; }
+    install -m 755 "$exe" "$COCKPIT_TUI_BIN" || return 2
+    # Installed: if works still refuses it, finish names the installed build (#2191).
+    NOBUILD=refused
     say "cockpit-tui built from source -> $COCKPIT_TUI_BIN"
 }
 
@@ -205,7 +225,7 @@ fi
 # Before gh, curl and cargo alike: a test run must never reach the network.
 if [ -n "${COCKPIT_TUI_OFFLINE:-}" ]; then
     say "skip: COCKPIT_TUI_OFFLINE is set, nothing fetched or built"
-    finish
+    finish offline
 fi
 mkdir -p "$BIN" || exit 1
 VIA=$(auth_path)
