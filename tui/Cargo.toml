@@ -48,8 +48,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 test-env = { path = "test-env" }
 
 # Every write of the process environment goes through test-env's writers (#1132), and no code
-# calls a ratatui function that reaches ratatui::restore's print (#2170): tui/clippy.toml names
-# both, and under forbid no `allow` can let one through. tests/tui-clippy-canary.sh fails the
+# calls a ratatui function that reaches the print of ratatui's restore (#2170): tui/clippy.toml
+# names both, and under forbid no `allow` can let one through. tests/tui-clippy-canary.sh fails the
 # gate unless clippy still refuses each of them and an inner allow, which only this forbid does.
 [lints.clippy]
 disallowed_methods = "forbid"
