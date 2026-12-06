@@ -15,6 +15,7 @@ Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
 | `agent-intent.schema.json` | an open decision, approval or claim, its words behind a ref |
 | `agent-message.schema.json` | one message between agents, its payload ids and refs only |
 | `agent-event.schema.json` | one event from an agent adapter to the core, a kind and ids only (docs/events.md) |
+| `trace-line.schema.json` | one line of a hook call's trace: the event, times, counts, and each plugin's folders and fault, no content (#2119) |
 
 ## Rules
 
@@ -24,11 +25,15 @@ Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
   `additionalProperties` is `false` and an old reader refuses it.
 - **Privacy:** shared status holds only ids, states and timestamps. No titles,
   no subjects, no paths and no prompt content. Words an agent wants to share go
-  in a private file, and the record carries a ref to it. One exception:
+  in a private file, and the record carries a ref to it. Two exceptions:
   agent-event `agent` is the adapter's fixed name, a constant in that adapter's code, never derived from a session, project, path or user input.
+  trace-line's `event`, `tool`, and a plugin's `name`, `effects`, `dropped` and fault `kind`
+  hold names fixed in cockpit-tui's code or Claude Code's built-in tool names, and its fault
+  `at` is a place in cockpit-tui's own source, `src/<file>.rs:<line>:<col>`, never a path on
+  the user's machine.
 - **Ids are opaque:** every id field (`agent_id`, `intent_id`, `from_agent`,
   `msg_id`, `from`, `to`, `correlation_id`, the payload's `intent_id`,
-  agent-event's `session`) is 16
+  agent-event's `session`, trace-line's `session` and `prompt_id`) is 16
   to 64 lowercase hex, and so is each `agent-message.subject` token after
   `msg.`. No word or title fits one as written. A hex-encoded one still fits,
   and only the writer keeps it out. Pane ids (`%N`), the github-budget key (16

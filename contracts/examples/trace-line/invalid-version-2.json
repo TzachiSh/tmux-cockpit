@@ -1,0 +1,14 @@
+{
+  "schema_version": 2,
+  "at": "2026-12-06T05:05:57Z",
+  "session": "3fd5f063a82e4ed99645b1d2864fe1a3",
+  "prompt_id": "550e8400e29b41d4a716446655440000",
+  "pane": "%5",
+  "event": "SubagentStart",
+  "cut": false,
+  "us": 2140,
+  "tmux_calls": 1,
+  "plugins": [
+    { "name": "subagent-log", "us": 4, "effects": ["subs"], "dropped": [] }
+  ]
+}

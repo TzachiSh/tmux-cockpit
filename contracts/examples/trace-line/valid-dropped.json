@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "at": "2026-12-06T05:05:57Z",
+  "session": "3fd5f063a82e4ed99645b1d2864fe1a3",
+  "pane": "%5",
+  "event": "SessionEnd",
+  "cut": true,
+  "us": 1870,
+  "tmux_calls": 1,
+  "plugins": [
+    { "name": "subagent-log", "us": 61, "effects": ["subs", "writes"], "dropped": ["accounts"] }
+  ]
+}
