@@ -129,9 +129,9 @@ impl<W: Write> Backend for WideCellBackend<W> {
 /// ([`crate::panics::on_panic`]), so a panic on any thread restores the terminal before the
 /// message and the abort: no unwind reaches a Drop, hence no Drop guard. `paste` turns on
 /// bracketed paste, so a paste arrives as one event, not as keys. `mouse` turns on [`mouse`]
-/// capture, which every [`restore`] turns off again. A step that fails once raw mode is on runs
-/// the same restore before init returns its error, so a caller's error arm only says why (#2188).
-/// A failed raw mode restores nothing: crossterm stores no mode then, and the terminal is as it was.
+/// capture, which every [`restore`] turns off again. A step that fails once raw mode is on runs the
+/// same restore before init returns its error, so no caller's error arm restores the terminal
+/// (#2188). A failed raw mode restores nothing, as crossterm then stores no mode to put back.
 pub fn init(paste: bool, mouse_on: bool) -> io::Result<Terminal<WideCellBackend<Stdout>>> {
     let undo = move || restore(Screen::Stdout, paste);
     crate::panics::on_panic(undo);
@@ -268,12 +268,12 @@ pub enum Screen {
     Tty,
 }
 
-/// Leaves a screen. The one terminal restore of every screen: at its exit, in the panic hook and on
-/// a hangup watch. Raw mode goes off first, whatever the writer does. Then on the screen's writer
-/// mouse capture goes off, bracketed paste with `paste` (the panel's), the cursor is shown, as the
-/// hook and the watches drop no `Terminal`, and the alternate screen is left. The first failure is
-/// one line on stderr through [`crate::out::err_line`], which drops a failed write, so it never
-/// panics (#2170, #2181).
+/// Leaves a screen. The terminal restore of every screen: at its exit, in the panic hook, on a
+/// hangup watch and after a failed open. Raw mode goes off first, whatever the writer does. Then on
+/// the screen's writer mouse capture goes off, bracketed paste with `paste` (the panel's), the
+/// cursor is shown, as the hook and the watches drop no `Terminal`, and the alternate screen is
+/// left. The first failure is one line on stderr through [`crate::out::err_line`], which drops a
+/// failed write, so it never panics (#2170, #2181, #2188).
 pub fn restore(screen: Screen, paste: bool) {
     MOUSE.store(false, Ordering::SeqCst);
     let raw = disable_raw_mode();

@@ -131,14 +131,14 @@ pub(crate) mod tests {
     /// and panics on main. `panel` calls `backend::init` with the panel's paste, which fails as in
     /// `screen`, and panics on main. `tty`, `raw` and `open` take a pty of their own through
     /// [`on_pty`]. `tty` ignores SIGHUP, opens a picker's screen there, gives the terminal up, as a
-    /// closed popup leaves a picker with none, and panics on main. `raw` gives the hook a cleanup that
-    /// writes the pty's mode, calls `backend::init`, which succeeds on the pty, points stdout at
-    /// /dev/full and panics on main: the restore is newer, so it runs before the cleanup reads the
-    /// mode. `open` points stdout at /dev/full first, so `backend::init` turns raw mode on through the
-    /// pty and then fails to write the alternate screen's sequence. It writes the pty's mode once init
-    /// has returned and exits 6, with no panic. A failed step of these three exits 4, and so does an
-    /// `open` whose init did not fail. Any other value fails before the hook is in, so a misspelt mode
-    /// cannot pass.
+    /// closed popup leaves a picker with none, and panics on main. `raw` gives the hook a cleanup
+    /// that writes the pty's mode, calls `backend::init`, which succeeds on the pty, points stdout
+    /// at /dev/full and panics on main: the restore is newer, so it runs before the cleanup reads
+    /// the mode. `open` points stdout at /dev/full first, so `backend::init` fails at the alternate
+    /// screen's write with raw mode on. It then writes the pty's mode and exits 6. These three exit
+    /// 4 on a failed step of [`on_pty`], a picker's screen that does not open (`tty`), or an init
+    /// that fails (`raw`) or succeeds (`open`). A failed open of /dev/full panics (`raw`, `open`).
+    /// Any other value fails before the hook is in, so a misspelt mode cannot pass.
     #[test]
     fn child() {
         let Ok(how) = std::env::var("PANICS_CHILD") else {
