@@ -1,0 +1,335 @@
+//! The hook's trace (#2119, epic #2112): one JSON line for a sub verb's call, appended to
+//! `trace/<session_id>.jsonl` in the hook's folders, by contracts/trace-line.schema.json. A line
+//! holds ids, names, counts and times alone: no prompt, no tool input or response, and no error or
+//! panic text. A call writes its line only when one of its plugins faulted or planned a write
+//! beyond its grant ([`op`]).
+use super::dispatch::{Fault, Ran};
+use super::event::HookEvent;
+use super::plan::{Dir, Op};
+use serde_json::{Map, Value, json};
+use std::time::Duration;
+
+/// The trace's folder in `tmux-cockpit/`.
+pub const DIR: &str = "trace";
+/// The contract's version, each line's `schema_version`.
+pub const VERSION: u32 = 1;
+/// The longest built-in tool name a line writes: the schema's `[A-Z][A-Za-z]{0,63}`.
+const TOOL_MAX: usize = 64;
+/// The most digits a line's pane holds: the schema's `^%[0-9]{1,10}$`.
+const PANE_DIGITS: usize = 10;
+
+/// One sub verb's call, as its line names it.
+pub struct Call<'a> {
+    /// The typed payload, which gives the session, the prompt, the event and the tool.
+    pub ev: &'a HookEvent<'a>,
+    /// The hook's pane ([`super::env::Env::pane`]).
+    pub pane: Option<&'a str>,
+    /// The call's unix second.
+    pub now: u64,
+    /// Whether the payload read stopped at its bound ([`super::input::cut`]).
+    pub cut: bool,
+    /// Microseconds from the call's start to its line, the payload read included.
+    pub us: u64,
+    /// The tmux client calls the call made.
+    pub tmux_calls: u32,
+}
+
+/// `d` in whole microseconds, as a line writes a time. It saturates at u64::MAX, which no call
+/// reaches: `d` is a time since an Instant this process took, and u64::MAX microseconds is
+/// 584 942 years.
+pub fn micros(d: Duration) -> u64 {
+    u64::try_from(d.as_micros()).unwrap_or(u64::MAX)
+}
+
+/// The trace write of call `c`, whose plugins left the records `ran`: its line appended to
+/// `trace/<session_id>.jsonl`, the file named by the session as sent, as `subs/` names a log. None
+/// when no record holds a fault or a drop, and none when [`line()`] gives no line.
+pub fn op(c: &Call, ran: &[Ran]) -> Option<Op> {
+    if !ran.iter().any(|r| r.fault.is_some() || !r.dropped.is_empty()) {
+        return None;
+    }
+    Some(Op::Append {
+        dir: Dir::Trace,
+        name: format!("{}.jsonl", c.ev.head.session_id?),
+        line: line(c, ran)? + "\n",
+    })
+}
+
+/// The line of call `c` with the records `ran`, one JSON object by the contract: its keys in the
+/// schema's order, and an optional key left out when it has no value, never null. None when the
+/// session is no UUID: a line writes it as every contract id is written ([`crate::msg::sid_hex`]).
+fn line(c: &Call, ran: &[Ran]) -> Option<String> {
+    let head = &c.ev.head;
+    let mut l = Map::new();
+    l.insert("schema_version".into(), json!(VERSION));
+    l.insert("at".into(), json!(crate::panel::changes::utc(c.now)));
+    l.insert("session".into(), json!(crate::msg::sid_hex(head.session_id?)?));
+    if let Some(p) = head.prompt_id.and_then(crate::msg::sid_hex) {
+        l.insert("prompt_id".into(), json!(p));
+    }
+    if let Some(p) = c.pane.and_then(pane) {
+        l.insert("pane".into(), json!(p));
+    }
+    l.insert("event".into(), json!(c.ev.body.event().name()));
+    if let Some(t) = c.ev.tool().and_then(tool) {
+        l.insert("tool".into(), json!(t));
+    }
+    l.insert("cut".into(), json!(c.cut));
+    l.insert("us".into(), json!(c.us));
+    l.insert("tmux_calls".into(), json!(c.tmux_calls));
+    l.insert("plugins".into(), ran.iter().map(entry).collect());
+    Some(Value::Object(l).to_string())
+}
+
+/// The entry of record `r`: its name, its `on`'s time, the folders of the writes it kept and of
+/// those dropped, and its fault's kind, with a panic's place when [`place`] keeps it. Never the
+/// fault's text.
+fn entry(r: &Ran) -> Value {
+    let names = |dirs: &[Dir]| dirs.iter().map(|d| d.name()).collect::<Vec<_>>();
+    let mut e = json!({"name": r.name, "us": r.us, "effects": names(&r.kept), "dropped": names(&r.dropped)});
+    let fault = match &r.fault {
+        None => return e,
+        Some(Fault::Error(_)) => json!({"kind": "error"}),
+        Some(Fault::Panic(at)) => match at.as_deref().and_then(place) {
+            Some(at) => json!({"kind": "panic", "at": at}),
+            None => json!({"kind": "panic"}),
+        },
+    };
+    e["fault"] = fault;
+    e
+}
+
+/// A built-in tool's name as sent, when its first letter is A to Z and the rest are ASCII letters,
+/// 64 at most, or `mcp` for every MCP tool (`mcp__<server>__<tool>`), its server and tool left out.
+/// None for any other name: the schema's `^(mcp|[A-Z][A-Za-z]{0,63})$` (#2183).
+fn tool(name: &str) -> Option<&str> {
+    if name.starts_with("mcp__") {
+        return Some("mcp");
+    }
+    let b = name.as_bytes();
+    let built_in = b.first().is_some_and(u8::is_ascii_uppercase) && b.len() <= TOOL_MAX && b.iter().all(u8::is_ascii_alphabetic);
+    built_in.then_some(name)
+}
+
+/// A panic's place, `file:line:col`, when its file is under the crate's `src/`, by the schema's
+/// `^src/[a-z0-9_/]{1,200}\.rs:[0-9]{1,9}:[0-9]{1,9}$`. None for any other place: a dependency's
+/// file is an absolute path, which would name the user's home folder.
+fn place(at: &str) -> Option<&str> {
+    let mut parts = at.rsplitn(3, ':');
+    let (col, row, file) = (parts.next()?, parts.next()?, parts.next()?);
+    let path = file.strip_prefix("src/")?.strip_suffix(".rs")?;
+    let number = |s: &str| (1..=9).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    let named = (1..=200).contains(&path.len()) && path.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'/'));
+    (named && number(row) && number(col)).then_some(at)
+}
+
+/// The pane as a line writes it. `p` is [`super::env::Env::pane`]'s, which takes TMUX_PANE only
+/// when [`crate::board::is_pane_id`] passes it, so it is `%` and one or more digits here. The
+/// schema bounds the digits at 10, so a longer one writes no key.
+fn pane(p: &str) -> Option<&str> {
+    (p.len() <= 1 + PANE_DIGITS).then_some(p)
+}
+
+#[cfg(test)]
+pub(in crate::hook) mod tests {
+    use super::*;
+    use crate::hook::Verb;
+    use crate::hook::event::read;
+
+    /// The examples' session, as a payload sends it.
+    pub(in crate::hook) const SESSION: &str = "3fd5f063-a82e-4ed9-9645-b1d2864fe1a3";
+    /// The examples' prompt, as a payload sends it.
+    const PROMPT: &str = "550e8400-e29b-41d4-a716-446655440000";
+    /// 2026-12-06T05:05:57Z, the examples' second.
+    const AT: u64 = 1_796_533_557;
+    /// The canary's panic, at its place in the crate's `src/`.
+    const CANARY_AT: &str = "src/hook/plugins/canary.rs:29:9";
+    /// A panic's place in a dependency's source, which no line writes.
+    const OUTSIDE: &str = "/usr/local/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde_json-1.0.151/src/de.rs:2417:9";
+
+    fn ran(name: &'static str, us: u64, kept: &[Dir], dropped: &[Dir], fault: Option<Fault>) -> Ran {
+        Ran {
+            name,
+            us,
+            kept: kept.to_vec(),
+            dropped: dropped.to_vec(),
+            fault,
+        }
+    }
+
+    /// A call at the examples' second on the typed payload `ev` in `pane`, with its cut, time and
+    /// tmux calls.
+    fn call<'a>(ev: &'a HookEvent<'a>, pane: Option<&'a str>, (cut, us, tmux_calls): (bool, u64, u32)) -> Call<'a> {
+        Call {
+            ev,
+            pane,
+            now: AT,
+            cut,
+            us,
+            tmux_calls,
+        }
+    }
+
+    /// The line of `verb`'s call on the payload `p` in `pane`, with the call's cut, time and tmux
+    /// calls, and the records `ran`.
+    fn built(verb: Verb, p: &str, pane: Option<&str>, c: (bool, u64, u32), ran: &[Ran]) -> Option<String> {
+        let ev = read(verb, p.as_bytes()).expect("the payload types");
+        line(&call(&ev, pane, c), ran)
+    }
+
+    /// An example file as the writer writes it: one line, its keys in the file's order.
+    fn compact(text: &str) -> String {
+        serde_json::from_str::<Value>(text).expect("the example is JSON").to_string()
+    }
+
+    /// #2119: the writer's line for each valid example's inputs is that example, its key order
+    /// included. Each line is built from a payload through the typed read.
+    #[test]
+    fn the_writers_lines_are_the_contracts_valid_examples() {
+        let said = format!(r#"{{"session_id":"{SESSION}","prompt_id":"{PROMPT}"}}"#);
+        let bare = format!(r#"{{"session_id":"{SESSION}"}}"#);
+        let tool = |t: &str| format!(r#"{{"session_id":"{SESSION}","prompt_id":"{PROMPT}","tool_name":"{t}"}}"#);
+        let log = |us: u64| ran("subagent-log", us, &[Dir::Subs], &[], None);
+        let panic = |at: &str| [ran("canary", 38, &[], &[], Some(Fault::Panic(Some(at.into())))), log(4)];
+        let dropped = ran("subagent-log", 61, &[Dir::Subs, Dir::Writes], &[Dir::Accounts], None);
+        let failed = ran("subagent-log", 3, &[], &[], Some(Fault::Error("no answer".into())));
+        let (stop, mcp) = (tool("TaskStop"), tool("mcp__memory__create_entities"));
+        let cases = [
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-clean.json"),
+                built(Verb::SubStart, &said, Some("%5"), (false, 2140, 1), &[log(4)]),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-dropped.json"),
+                built(Verb::SubEnd, &bare, Some("%5"), (true, 1870, 1), &[dropped]),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-error.json"),
+                built(Verb::SubStop, &said, Some("%5"), (false, 1930, 1), &[failed]),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-panic.json"),
+                built(Verb::SubStart, &bare, None, (false, 2210, 0), &panic(CANARY_AT)),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-panic-no-at.json"),
+                built(Verb::SubStart, &bare, None, (false, 2210, 0), &panic(OUTSIDE)),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-taskstop.json"),
+                built(Verb::SubTaskstop, &stop, Some("%5"), (false, 1990, 1), &[log(5)]),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-mcp.json"),
+                built(Verb::SubTaskstop, &mcp, Some("%5"), (false, 1990, 1), &[log(5)]),
+            ),
+        ];
+        for (file, got) in cases {
+            assert_eq!(got, Some(compact(file)));
+        }
+    }
+
+    /// #2119: a line's `schema_version` is the schema's const.
+    #[test]
+    fn the_line_names_the_schemas_version() {
+        let schema: Value = serde_json::from_str(include_str!("../../../contracts/trace-line.schema.json")).expect("the schema is JSON");
+        assert_eq!(schema["properties"]["schema_version"]["const"], json!(VERSION));
+    }
+
+    /// #2183: every MCP tool is `mcp`, a built-in's name is kept as sent, and any other name writes
+    /// no key: lower case, a space, a digit, none, or past 64 letters.
+    #[test]
+    fn an_mcp_tool_is_written_as_mcp_alone_and_an_odd_name_not_at_all() {
+        assert_eq!(tool("mcp__memory__create_entities"), Some("mcp"));
+        let longest = "A".repeat(64);
+        for kept in ["TaskStop", "Bash", longest.as_str()] {
+            assert_eq!(tool(kept), Some(kept));
+        }
+        let long = "A".repeat(65);
+        for odd in ["bash", "a b", "Task Stop", "Bash2", "", long.as_str()] {
+            assert_eq!(tool(odd), None, "{odd}");
+        }
+    }
+
+    /// A panic's place is kept only under the crate's `src/`: a dependency's absolute path, or a
+    /// place of another shape, writes no `at`.
+    #[test]
+    fn a_panic_outside_the_crates_src_keeps_no_place() {
+        assert_eq!(place(CANARY_AT), Some(CANARY_AT));
+        for odd in [
+            OUTSIDE,
+            "src/hook/Canary.rs:29:9",
+            "src/.rs:29:9",
+            "src/x.rs:29",
+            "lib/x.rs:29:9",
+            "src/x.rs:29:1234567890",
+        ] {
+            assert_eq!(place(odd), None, "{odd}");
+        }
+    }
+
+    /// No free text of a payload or a fault reaches a line: a marker in each, read through the
+    /// typed read for every sub verb, is nowhere in the line, and the line names the session.
+    #[test]
+    fn no_prompt_or_tool_content_reaches_a_line() {
+        let p = format!(
+            r#"{{"session_id":"{SESSION}","prompt_id":"zzmark","prompt":"zzmark","cwd":"/zzmark","transcript_path":"/zzmark.jsonl","agent_id":"zzmark","agent_type":"zzmark","last_assistant_message":"zzmark","tool_name":"zzmark","tool_input":{{"command":"zzmark","task_id":"zzmark"}},"tool_response":{{"task_id":"zzmark","task_type":"zzmark","command":"zzmark","stdout":"zzmark"}},"background_tasks":[{{"id":"zzmark","description":"zzmark"}}]}}"#
+        );
+        let faults = [
+            ran("fails", 1, &[], &[], Some(Fault::Error("zzmark".into()))),
+            ran("panics", 1, &[], &[], Some(Fault::Panic(Some("/zzmark/src/x.rs:1:1".into())))),
+        ];
+        let session = SESSION.replace('-', "");
+        for verb in [
+            Verb::SubStart,
+            Verb::SubStop,
+            Verb::SubIdle,
+            Verb::SubEnd,
+            Verb::SubTaskstop,
+            Verb::SubReconcile,
+        ] {
+            let l = built(verb, &p, Some("%5"), (false, 1, 0), &faults).expect("a line");
+            assert!(!l.contains("zzmark") && l.contains(&session), "{verb:?}: {l}");
+        }
+    }
+
+    /// The longest line the bounds allow is under PIPE_BUF, 4096 bytes, so it lands whole beside
+    /// another hook's (apply's append): an entry for each plugin in [`crate::hook::plugins::ALL`]
+    /// and one for the canary, which the default build leaves out, with every field at its bound.
+    /// A tool name or a pane past its bound writes no key.
+    #[test]
+    fn the_longest_line_the_bounds_allow_is_under_4096_bytes() {
+        let at = format!("src/{}.rs:999999999:999999999", "a".repeat(200));
+        let name = "abcdefghijklmnopqrstuvwxyz-01234";
+        let record = |_| ran(name, u64::MAX, &Dir::ALL, &Dir::ALL, Some(Fault::Panic(Some(at.clone()))));
+        let records: Vec<Ran> = (0..=crate::hook::plugins::ALL.len()).map(record).collect();
+        let longest = |tool: &str, pane: &str| {
+            let p = format!(r#"{{"session_id":"{SESSION}","prompt_id":"{PROMPT}","tool_name":"{tool}"}}"#);
+            let ev = read(Verb::SubTaskstop, p.as_bytes()).expect("the payload types");
+            let l = line(&call(&ev, Some(pane), (true, u64::MAX, u32::MAX)), &records).expect("a line");
+            serde_json::from_str::<Value>(&l).expect("the line is JSON")
+        };
+        let bounded = longest(&"A".repeat(64), &format!("%{}", "9".repeat(10)));
+        assert!(bounded.get("tool").is_some() && bounded.get("pane").is_some(), "{bounded}");
+        assert!(bounded.to_string().len() < 4096, "{}", bounded.to_string().len());
+        let past = longest(&"A".repeat(5000), &format!("%{}", "9".repeat(5000)));
+        assert_eq!((past.get("tool"), past.get("pane")), (None, None));
+        assert!(past.to_string().len() < 4096, "{}", past.to_string().len());
+    }
+
+    /// A session that is no UUID writes no line, as a line names its session as every contract id
+    /// is written. The same call on a UUID session appends one line to `trace/<session_id>.jsonl`.
+    #[test]
+    fn a_session_that_is_no_uuid_writes_no_line() {
+        let failed = [ran("fails", 1, &[], &[], Some(Fault::Error("no answer".into())))];
+        let traced = |p: &str| {
+            let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
+            op(&call(&ev, None, (false, 1, 0)), &failed)
+        };
+        assert_eq!(traced(r#"{"session_id":"s1"}"#), None);
+        let Some(Op::Append { dir, name, line }) = traced(&format!(r#"{{"session_id":"{SESSION}"}}"#)) else {
+            panic!("no line for a UUID session")
+        };
+        assert_eq!((dir, name, line.matches('\n').count()), (Dir::Trace, format!("{SESSION}.jsonl"), 1));
+    }
+}
