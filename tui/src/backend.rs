@@ -241,9 +241,9 @@ pub fn exit_on_hangup(cleanup: fn()) {
 }
 
 /// Leaves raw mode and the alternate screen, after the bracketed paste `init(true, _)` turned on
-/// and any mouse capture still on. The one terminal restore of every screen [`init`] opens: at its
-/// exit, in the panic hook and on the hangup watch. A failed restore is one line on stderr through
-/// [`crate::out::err_line`], which drops a failed write, so it never panics (#2170).
+/// and any mouse capture still on. The terminal restore of each screen [`init`] opens: at its exit,
+/// in the panic hook and on the info screen's hangup watch. A failed restore is one line on stderr
+/// through [`crate::out::err_line`], which drops a failed write, so it never panics (#2170).
 pub fn restore(paste: bool) {
     let _ = mouse(false);
     if paste {

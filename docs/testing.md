@@ -505,7 +505,10 @@ that. The same file names the ratatui functions that reach the print of
 `ratatui::restore()`, which panics on a failed stderr (#2170): `ratatui::restore`
 and `ratatui::run`, and `ratatui::init`, `ratatui::try_init`,
 `ratatui::init_with_options` and `ratatui::try_init_with_options`, whose panic
-hook calls it. A screen restores through `backend::restore`.
+hook calls it. The screens `backend::init` opens (the board, the info screen and
+the panel) restore through `backend::restore`. The pickers' screens, which
+`pick::open_screen` opens on /dev/tty, restore through `pick::restore_tty`,
+which `open_screen` also gives to their hangup watch and to the panic hook.
 
 `tests/tui-clippy-canary.sh` holds that rule, and `make tui-test` runs it after
 its clippy line, or `make tui-clippy-canary` alone. It runs clippy the way the

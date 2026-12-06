@@ -111,7 +111,7 @@ tui-test:
 		--manifest-path tui/Cargo.toml --no-deps --document-private-items --features hook-canary
 	@$(TUI_ENV) tests/tui-hook-canary.sh
 
-# The lint behind #1132 still refuses a raw environment write: tests/tui-clippy-canary.sh.
+# The lint refuses raw environment writes (#1132) and ratatui's restore, run and init calls (#2170).
 SOURCES += tests/tui-clippy-canary.sh
 .PHONY: tui-clippy-canary
 tui-clippy-canary:
