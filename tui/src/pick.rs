@@ -629,14 +629,6 @@ fn list(f: &mut Frame, r: Rect, p: &Pick, th: &Theme, look: &Look) {
 const USAGE: &str = "cockpit-tui pick [--prompt <text>] [--header <text>] \
 [--preview <file>] [--copy]  (rows on stdin: <key>TAB<display>)";
 
-/// Leaves raw mode and the alternate screen, on the tty the screen was drawn on.
-pub fn restore_tty() {
-    let _ = crossterm::terminal::disable_raw_mode();
-    if let Ok(mut t) = std::fs::OpenOptions::new().write(true).open("/dev/tty") {
-        let _ = t.write_all(format!("{}\x1b[?25h\x1b[?1049l", backend::MOUSE_OFF).as_bytes());
-    }
-}
-
 /// The screen both pickers draw on: /dev/tty in raw mode on the alternate
 /// screen with the mouse on. `Err` is the exit code, after saying why on stderr.
 pub fn open_screen(who: &str) -> Result<Terminal<WideCellBackend<std::fs::File>>, i32> {
@@ -652,8 +644,8 @@ pub fn open_screen(who: &str) -> Result<Terminal<WideCellBackend<std::fs::File>>
         crate::out::err_line(format_args!("cockpit-tui: {who}: no usable terminal: {e}"));
         return Err(2);
     }
-    backend::exit_on_hangup(restore_tty);
-    crate::panics::on_panic(restore_tty);
+    backend::exit_on_hangup(|| backend::restore(backend::Screen::Tty, false));
+    crate::panics::on_panic(|| backend::restore(backend::Screen::Tty, false));
     crossterm::terminal::enable_raw_mode()
         .and_then(|_| {
             let mut t = tty;
@@ -661,7 +653,7 @@ pub fn open_screen(who: &str) -> Result<Terminal<WideCellBackend<std::fs::File>>
             Terminal::new(WideCellBackend::new(t))
         })
         .map_err(|e| {
-            restore_tty();
+            backend::restore(backend::Screen::Tty, false);
             crate::out::err_line(format_args!("cockpit-tui: {who}: {e}"));
             2
         })
@@ -747,7 +739,7 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     drop(term);
-    restore_tty();
+    backend::restore(backend::Screen::Tty, false);
     if let Some(n) = note {
         crate::out::err_line(format_args!("{n}"));
     }

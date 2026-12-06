@@ -3825,12 +3825,12 @@ pick, files, branch, resume, `accounts dirs`, msg, layout and hook) ends with ex
 when its reader has gone, as in `cockpit-tui --json | head -1`. Any other failed write ends it
 with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic (#2156).
 A line a verb writes on stderr goes through `out::err_line()`, which drops a failed write: the
-line is lost and the verb keeps its exit code, never a panic (#2165). A failed restore of a screen
-that `backend::init()` opens goes through it too: `backend::restore()` calls
-`ratatui::try_restore()` and writes `cockpit-tui: cannot restore the terminal: <error>`.
-`ratatui::restore()` printed it with std's eprintln macro, and `tui/clippy.toml` refuses it and
-the ratatui functions that reach it (#2170). A screen `pick::open_screen()` opens restores through
-`pick::restore_tty()`, which drops its errors and writes no line. A failed cursor show at a
+line is lost and the verb keeps its exit code, never a panic (#2165). A failed terminal restore
+goes through it too: `backend::restore()` restores every screen, on stdout for the screens that
+`backend::init()` opens and on /dev/tty for the ones `pick::open_screen()` opens, and writes
+`cockpit-tui: cannot restore the terminal: <error>` (#2181). `ratatui::restore()` printed such a
+line with std's eprintln macro, and `tui/clippy.toml` refuses it and the ratatui functions that
+reach it (#2170). A failed cursor show at a
 screen's exit goes through `out::err_line()` too. ratatui-core's `Terminal` shows a hidden cursor
 on its drop and prints a failure with that macro. Our backend writes
 `cockpit-tui: cannot show the cursor: <error>` and returns `Ok`, so the drop's own print never runs
@@ -3959,7 +3959,7 @@ workspace, no crate split.
 
 | module | owns |
 |--------|------|
-| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one (#2176), `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture, the OSC 52 copy, and `exit_on_hangup()`, the tty hangup watch |
+| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one (#2176), `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture, where `restore()` is the one terminal restore of every screen, on stdout or /dev/tty (#2181), the OSC 52 copy, and `exit_on_hangup()`, the tty hangup watch |
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |

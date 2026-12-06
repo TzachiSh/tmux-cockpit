@@ -8,7 +8,7 @@ pub mod code;
 pub mod render;
 
 use crate::chrome;
-use crate::pick::{clean, open_screen, restore_tty, screen};
+use crate::pick::{clean, open_screen, screen};
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Frame;
@@ -1081,7 +1081,7 @@ pub fn main(args: &[String]) -> i32 {
         }
     };
     drop(term);
-    restore_tty();
+    crate::backend::restore(crate::backend::Screen::Tty, false);
     match out {
         Out::Edit(n) => crate::out::line(format_args!("edit {n}")),
         Out::Ask(a, b) => crate::out::line(format_args!("ask {a} {b}")),

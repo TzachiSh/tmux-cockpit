@@ -530,7 +530,7 @@ pub fn run(
         }
     };
     drop(term);
-    pick::restore_tty();
+    crate::backend::restore(crate::backend::Screen::Tty, false);
     let line = match step {
         Step::Start(name) => format!("start {name}"),
         Step::Add => "add".to_string(),

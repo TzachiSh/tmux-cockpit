@@ -2,9 +2,10 @@
 //! (ratatui#2721), and its cursor show writes its own failure, so ratatui-core's `Terminal` drop
 //! never prints one (#2176). Once a newer crate ships, `draw` goes back to forwarding, and the
 //! backend, `init` and `restore` stay. See docs/tui.md, "Contracts".
+use crossterm::cursor::Show;
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
-use crossterm::execute;
-use crossterm::terminal::{EnterAlternateScreen, enable_raw_mode};
+use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
+use crossterm::{execute, queue};
 use ratatui::Terminal;
 use ratatui::backend::{Backend, ClearType, CrosstermBackend, WindowSize};
 use ratatui::buffer::Cell;
@@ -130,7 +131,7 @@ impl<W: Write> Backend for WideCellBackend<W> {
 /// bracketed paste, so a paste arrives as one event, not as keys. `mouse` turns on [`mouse`]
 /// capture, which every [`restore`] turns off again.
 pub fn init(paste: bool, mouse_on: bool) -> io::Result<Terminal<WideCellBackend<Stdout>>> {
-    crate::panics::on_panic(move || restore(paste));
+    crate::panics::on_panic(move || restore(Screen::Stdout, paste));
     enable_raw_mode()?;
     execute!(stdout(), EnterAlternateScreen)?;
     if paste {
@@ -251,18 +252,41 @@ pub fn exit_on_hangup(cleanup: fn()) {
     });
 }
 
-/// Leaves raw mode and the alternate screen, after the bracketed paste `init(true, _)` turned on
-/// and any mouse capture still on. The terminal restore of each screen [`init`] opens: at its exit,
-/// in the panic hook and on the info screen's hangup watch. A failed restore is one line on stderr
-/// through [`crate::out::err_line`], which drops a failed write, so it never panics (#2170).
-pub fn restore(paste: bool) {
-    let _ = mouse(false);
-    if paste {
-        let _ = execute!(stdout(), DisableBracketedPaste);
-    }
-    if let Err(e) = ratatui::try_restore() {
+/// Where a screen draws: stdout for the screens [`init`] opens, /dev/tty for the ones
+/// `pick::open_screen` opens, whose stdout carries the answer.
+pub enum Screen {
+    Stdout,
+    Tty,
+}
+
+/// Leaves a screen. The one terminal restore of every screen: at its exit, in the panic hook and on
+/// a hangup watch. Raw mode goes off first, whatever the writer does. Then on the screen's writer
+/// mouse capture goes off, bracketed paste with `paste` (the panel's), the cursor is shown, as the
+/// hook and the watches drop no `Terminal`, and the alternate screen is left. The first failure is
+/// one line on stderr through [`crate::out::err_line`], which drops a failed write, so it never
+/// panics (#2170, #2181).
+pub fn restore(screen: Screen, paste: bool) {
+    MOUSE.store(false, Ordering::SeqCst);
+    let raw = disable_raw_mode();
+    let modes = match screen {
+        Screen::Stdout => leave(&mut stdout(), paste),
+        Screen::Tty => std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/tty")
+            .and_then(|mut t| leave(&mut t, paste)),
+    };
+    if let Err(e) = raw.and(modes) {
         crate::out::err_line(format_args!("cockpit-tui: cannot restore the terminal: {e}"));
     }
+}
+
+/// [`restore`]'s writes on the screen's writer.
+fn leave(w: &mut impl Write, paste: bool) -> io::Result<()> {
+    w.write_all(MOUSE_OFF.as_bytes())?;
+    if paste {
+        queue!(w, DisableBracketedPaste)?;
+    }
+    execute!(w, Show, LeaveAlternateScreen)
 }
 
 #[cfg(test)]
