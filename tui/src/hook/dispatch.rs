@@ -6,15 +6,35 @@
 //! `sub-*` verb's work around it.
 use super::env::Env;
 use super::event::HookEvent;
-use super::plan::Op;
+use super::plan::{Dir, Op};
 use super::plugin::{Ctx, Grant, Plugin};
 
 /// What one event's dispatch made: the writes the plugins returned within their grants, in plugin
-/// order, and one line for each plugin's fault.
+/// order, and one record for each plugin that ran, in the order it ran.
 #[derive(Default)]
 pub struct Run {
     pub ops: Vec<Op>,
-    pub faults: Vec<String>,
+    pub ran: Vec<Ran>,
+}
+
+/// One plugin that ran ([`run`]): its name, the folders it planned writes in beyond its grant,
+/// each once in [`Dir::ALL`]'s order, and its fault when its `on` failed or panicked. A record
+/// never holds both a drop and a fault, as only an `on` that returns its writes can plan one
+/// beyond its grant.
+#[derive(Debug, PartialEq)]
+pub struct Ran {
+    pub name: &'static str,
+    pub dropped: Vec<Dir>,
+    pub fault: Option<Fault>,
+}
+
+/// How a plugin's `on` failed ([`crate::panics::in_plugin`]).
+#[derive(Debug, PartialEq)]
+pub enum Fault {
+    /// The error `on` returned.
+    Error(String),
+    /// A caught panic, with its place, `file:line:col`, or none for an unwind that ran no hook.
+    Panic(Option<String>),
 }
 
 /// `ev` through each of `plugins` that holds a grant for it, in their order.
@@ -22,23 +42,21 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin]) -> Run {
     let mut run = Run::default();
     for p in plugins {
         let Some(g) = grant(*p, ev) else { continue };
-        match crate::panics::in_plugin(|| p.on(ev, cx)) {
+        let (dropped, fault) = match crate::panics::in_plugin(|| p.on(ev, cx)) {
             Ok(Ok(fx)) => {
                 let (kept, beyond): (Vec<Op>, Vec<Op>) = fx.files.into_iter().partition(|op| g.holds(op));
                 run.ops.extend(kept);
-                let mut dirs: Vec<&str> = beyond.iter().map(|op| op.dir().name()).collect();
-                dirs.sort_unstable();
-                dirs.dedup();
-                if !dirs.is_empty() {
-                    let dirs = dirs.iter().map(|d| format!("{d}/")).collect::<Vec<_>>().join(", ");
-                    run.faults
-                        .push(format!("plugin {} wrote beyond its grant in {dirs}, dropped", p.name()));
-                }
+                let dropped: Vec<Dir> = Dir::ALL.into_iter().filter(|d| beyond.iter().any(|op| op.dir() == *d)).collect();
+                (dropped, None)
             }
-            Ok(Err(why)) => run.faults.push(format!("plugin {} failed: {why}", p.name())),
-            Err(Some(at)) => run.faults.push(format!("plugin {} panicked at {at}", p.name())),
-            Err(None) => run.faults.push(format!("plugin {} panicked with no location", p.name())),
-        }
+            Ok(Err(why)) => (Vec::new(), Some(Fault::Error(why))),
+            Err(at) => (Vec::new(), Some(Fault::Panic(at))),
+        };
+        run.ran.push(Ran {
+            name: p.name(),
+            dropped,
+            fault,
+        });
     }
     run
 }
@@ -52,22 +70,38 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
         .find(|g| g.event == event && g.matcher.is_none_or(|m| tool == Some(m)))
 }
 
-/// How the call ends: done, or failed with every fault on one line, which hook_run shows once.
-fn said(faults: &[String]) -> Result<(), String> {
-    if faults.is_empty() { Ok(()) } else { Err(faults.join("; ")) }
+/// How the call ends: done, or failed with each drop and fault the records hold on one line, in
+/// the plugins' order, which hook_run shows once. A drop names its folders in name order.
+fn said(ran: &[Ran]) -> Result<(), String> {
+    let mut lines = Vec::new();
+    for r in ran {
+        if !r.dropped.is_empty() {
+            let mut dirs: Vec<&str> = r.dropped.iter().map(|d| d.name()).collect();
+            dirs.sort_unstable();
+            let dirs = dirs.iter().map(|d| format!("{d}/")).collect::<Vec<_>>().join(", ");
+            lines.push(format!("plugin {} wrote beyond its grant in {dirs}, dropped", r.name));
+        }
+        match &r.fault {
+            Some(Fault::Error(why)) => lines.push(format!("plugin {} failed: {why}", r.name)),
+            Some(Fault::Panic(Some(at))) => lines.push(format!("plugin {} panicked at {at}", r.name)),
+            Some(Fault::Panic(None)) => lines.push(format!("plugin {} panicked with no location", r.name)),
+            None => {}
+        }
+    }
+    if lines.is_empty() { Ok(()) } else { Err(lines.join("; ")) }
 }
 
 /// A `sub-*` verb's work once its payload types: `ev` through `plugins` ([`run`]), the writes their
 /// grants allow made in the hook's folders ([`super::files`]), then every fault as the verb's one
 /// error ([`said`]), which ends it in exit 1 after those writes.
 pub fn sub(env: &Env, ev: &HookEvent, plugins: &[&dyn Plugin]) -> Result<(), String> {
-    let mut faults: Vec<String> = Vec::new();
+    let mut ran: Vec<Ran> = Vec::new();
     super::files(env, |_, now| {
         let r = run(ev, &Ctx { now }, plugins);
-        faults = r.faults;
+        ran = r.ran;
         r.ops
     });
-    said(&faults)
+    said(&ran)
 }
 
 #[cfg(test)]
@@ -130,10 +164,19 @@ mod tests {
         fx(vec![op(Dir::Subs, "b")])
     }
 
-    fn ops(verb: Verb, payload: &str, plugins: &[&dyn Plugin]) -> (Vec<Op>, Vec<String>) {
+    fn ops(verb: Verb, payload: &str, plugins: &[&dyn Plugin]) -> (Vec<Op>, Vec<Ran>) {
         let ev = read(verb, payload.as_bytes()).expect("the payload types");
         let r = run(&ev, &Ctx { now: 1_793_700_000 }, plugins);
-        (r.ops, r.faults)
+        (r.ops, r.ran)
+    }
+
+    /// The record of a plugin that ran with no drop and no fault.
+    fn clean(name: &'static str) -> Ran {
+        Ran {
+            name,
+            dropped: vec![],
+            fault: None,
+        }
     }
 
     const S1: &str = r#"{"session_id":"s1"}"#;
@@ -141,7 +184,7 @@ mod tests {
     #[test]
     fn a_plugin_runs_only_on_an_event_it_holds_a_grant_for() {
         let p = P("start", START, a);
-        assert_eq!(ops(Verb::SubStart, S1, &[&p]), (vec![op(Dir::Subs, "a")], vec![]));
+        assert_eq!(ops(Verb::SubStart, S1, &[&p]), (vec![op(Dir::Subs, "a")], vec![clean("start")]));
         assert_eq!(ops(Verb::SubStop, S1, &[&p]), (vec![], vec![]));
     }
 
@@ -161,17 +204,30 @@ mod tests {
             fx(vec![op(Dir::Accounts, "x"), op(Dir::Subs, "a"), op(Dir::Accounts, "y")])
         }
         let fault = "plugin rogue wrote beyond its grant in accounts/, dropped".to_string();
-        assert_eq!(
-            ops(Verb::SubStart, S1, &[&P("rogue", START, rogue)]),
-            (vec![op(Dir::Subs, "a")], vec![fault])
-        );
+        let (got, ran) = ops(Verb::SubStart, S1, &[&P("rogue", START, rogue)]);
+        assert_eq!(got, vec![op(Dir::Subs, "a")]);
+        let record = Ran {
+            name: "rogue",
+            dropped: vec![Dir::Accounts],
+            fault: None,
+        };
+        assert_eq!(ran, vec![record]);
+        assert_eq!(said(&ran), Err(fault));
     }
 
     #[test]
     fn a_plugins_error_drops_its_effects_and_the_others_still_apply() {
         let (fails, next) = (P("fails", START, || Err("no answer".into())), P("next", START, a));
         let fault = "plugin fails failed: no answer".to_string();
-        assert_eq!(ops(Verb::SubStart, S1, &[&fails, &next]), (vec![op(Dir::Subs, "a")], vec![fault]));
+        let (got, ran) = ops(Verb::SubStart, S1, &[&fails, &next]);
+        assert_eq!(got, vec![op(Dir::Subs, "a")]);
+        let failed = Ran {
+            name: "fails",
+            dropped: vec![],
+            fault: Some(Fault::Error("no answer".into())),
+        };
+        assert_eq!(ran, vec![failed, clean("next")]);
+        assert_eq!(said(&ran), Err(fault));
     }
 
     #[test]
@@ -185,8 +241,8 @@ mod tests {
     /// goes with its log, and no fault.
     #[test]
     fn subagent_log_drops_a_sessions_files_and_list_at_session_end() {
-        let (got, faults) = ops(Verb::SubEnd, S1, crate::hook::plugins::ALL);
-        assert_eq!(faults, Vec::<String>::new());
+        let (got, ran) = ops(Verb::SubEnd, S1, crate::hook::plugins::ALL);
+        assert_eq!(ran, vec![clean("subagent-log")]);
         let list = Op::Remove {
             dir: Dir::Writes,
             names: vec!["s1".into()],
@@ -210,7 +266,7 @@ mod tests {
         };
         assert_eq!(
             ops(Verb::SubTaskstop, &stop("TaskStop"), crate::hook::plugins::ALL),
-            (vec![kill], vec![])
+            (vec![kill], vec![clean("subagent-log")])
         );
         assert_eq!(ops(Verb::SubTaskstop, &stop("Bash"), crate::hook::plugins::ALL), (vec![], vec![]));
     }
@@ -286,7 +342,9 @@ mod tests {
             let want = format!("plugin boom panicked at {at}; plugin resumes panicked with no location");
             assert_eq!(done, Err(want));
         } else if mode == "after" {
-            assert_eq!(ops(Verb::SubStart, S1, &[&boom]).1.len(), 1, "boom was not caught");
+            let ran = ops(Verb::SubStart, S1, &[&boom]).1;
+            let caught = ran.len() == 1 && matches!(ran[0].fault, Some(Fault::Panic(_)));
+            assert!(caught, "boom was not caught");
             panic!("zz after");
         } else {
             ops(Verb::SubStart, S1, &[&boom, &P("spawns", START, spawns)]);
@@ -332,7 +390,14 @@ mod tests {
     fn a_panic_with_no_location_says_so_and_the_next_plugin_still_applies() {
         let resumes = P("resumes", START, resumes);
         let fault = "plugin resumes panicked with no location".to_string();
-        let got = ops(Verb::SubStart, S1, &[&resumes, &P("next", START, a)]);
-        assert_eq!(got, (vec![op(Dir::Subs, "a")], vec![fault]));
+        let (got, ran) = ops(Verb::SubStart, S1, &[&resumes, &P("next", START, a)]);
+        assert_eq!(got, vec![op(Dir::Subs, "a")]);
+        let resumed = Ran {
+            name: "resumes",
+            dropped: vec![],
+            fault: Some(Fault::Panic(None)),
+        };
+        assert_eq!(ran, vec![resumed, clean("next")]);
+        assert_eq!(said(&ran), Err(fault));
     }
 }
