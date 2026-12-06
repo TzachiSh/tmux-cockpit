@@ -558,9 +558,14 @@ that holds the lock while a child is started (#1142), and which starts of a
 child take the lock (#1206) are in the crate's own docs,
 `tui/test-env/src/lib.rs`.
 
-`tmux_reach.rs` holds the one rule the lint cannot name: no `extern` block under
+`tmux_reach.rs` holds a rule the lint cannot name: no `extern` block under
 `tui/tests` or `tui/examples`. A `setenv` declared there would be a function no
-path in `clippy.toml` names.
+path in `clippy.toml` names. `tui/tests/panics.rs` holds another (#2176): only
+`tui/src/backend.rs` names ratatui's `CrosstermBackend`. `WideCellBackend` wraps
+it there, and its cursor show writes its own failure, so ratatui-core's
+`Terminal` drop never prints one with eprintln. A terminal over
+`CrosstermBackend` itself would. The lint cannot refuse the type elsewhere while
+the wrapper uses it, as the forbid allows no exception.
 
 clippy 1.88 keeps a target's result when only `clippy.toml` changes, so touch
 a source file before you check an edit to it. The canary script touches its

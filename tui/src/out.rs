@@ -14,7 +14,8 @@
 //! macro comes back. A failed restore of a screen `backend::init` opens goes through it too:
 //! `backend::restore` writes the error `ratatui::try_restore()` returns, and tui/clippy.toml
 //! refuses the ratatui functions that print it with eprintln or set a hook that does (#2170).
-//! ratatui-core's `Terminal` still prints a failed cursor show on its drop with that macro (#2176).
+//! A failed cursor show goes through it too: `WideCellBackend::show_cursor` writes the error and
+//! returns `Ok`, so ratatui-core's `Terminal` drop never prints it with that macro (#2176).
 use std::fmt::{self, Display};
 use std::io::{self, ErrorKind, Write};
 
