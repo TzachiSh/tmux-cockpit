@@ -2874,11 +2874,12 @@ note.
   (#1987). Every other exit, exit 1 the verb's own failure among them, is shown with that line
   and no advice, as `exited 101: <line>`, or as `exited 2` when there is no stderr (#1986,
   #2124). That line has its control characters made spaces. Every exit from a binary
-  `tui_check` refuses gets `tui_refusal`'s line (#1949, #2099): `cockpit-tui is older than the
+  `tui_state` refuses gets `tui_refusal`'s line (#1949, #2099): `cockpit-tui is older than the
   plugin` below `TUI_MIN`, since tui-fetch replaces that binary,
   `no cockpit-tui runs at <path>` for one that is missing or will not run, and
   `cockpit-tui at <path> did not answer --version within 2 s` for one that gives no answer
-  (#2152).
+  (#2152). Its checks read `tui_state`, the answer kept for the run, so a refusal asks
+  `--version` once (#2155).
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for `accounts dirs` (#2062)
@@ -3223,7 +3224,7 @@ note.
   pane. A second argument that is not `%<digits>` runs nothing. With neither `COCKPIT_LOG` nor a
   state folder it runs nothing and says `tmux-cockpit: agent-state account-auto: <NO_STATE_HOME>,
   so auto mode moved nothing` through `hook_fault`. It checks the board first with `lib/tui.sh`'s
-  `tui_check` (#1899): one that fails runs no verb, and the same fault says `stale_fix`'s line. So
+  `tui_state` (#1899): one it refuses runs no verb, and the same fault says `stale_fix`'s line. So
   does an answer `tui_stale` reads as older than the plugin, the accounts usage with exit 2, which
   names `make tui` for a board that meets `TUI_MIN` (#2087). Any exit but 0 and 1 says
   `cockpit-tui accounts <words> exited <rc>: <first stderr line>`. Exit 1 is the verb's own

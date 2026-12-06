@@ -23677,7 +23677,8 @@ echo "== agent-state: the end of a turn runs auto mode's account-auto for the pa
 # cockpit-tui, COCKPIT_TUI_BIN in the server's environment, that keeps its arguments and the log
 # it was given, a line a call, then fails. It answers the hooks' own call, hook launch, with 0, and
 # --version with 9.9.9, as account-auto checks the board first (#2087): ATRV, ATRX and ATRE set its
-# version, its exit and its stderr line for the rows that need another board.
+# version, its exit and its stderr line for the rows that need another board, and ATRVL a file it
+# logs each --version to (#2155).
 # Unset, a failed tool, a subagent's StopFailure (#1704) and a hook that is not the pane's own run
 # nothing: each due run's line comes in turn, and none between. A failed account-auto shows
 # nothing in a pane, as run-shell would show a failed command's exit there. account-auto-all, and
@@ -23686,6 +23687,7 @@ if need_tmux "auto mode's trigger"; then :; else
 ATR="cockpit-atr-$$"; SOCKS="$SOCKS $ATR"
 atd=$(cd -P "$(mktmpd)" && pwd)
 printf '%s\n' '#!/bin/sh' '[ "$1" = hook ] && exit 0' \
+    '[ "$1" != --version ] || [ -z "${ATRVL:-}" ] || echo x >> "$ATRVL"' \
     '[ "$1" = --version ] && { echo "cockpit-tui ${ATRV:-9.9.9}"; exit 0; }' \
     'printf "%s|%s\n" "$*" "${COCKPIT_LOG:-}" >> "$ATRD/calls"' \
     '[ -z "${ATRX:-}" ] || { printf "%s\n" "$ATRE" >&2; exit "$ATRX"; }' 'exit 1' > "$atd/tui"
@@ -23796,6 +23798,11 @@ atkv="accounts auto $atp accounts auto-all main"
 is "a board below TUI_MIN: both account arms say the stale line and run no accounts verb (#2087)" \
     "|$atkd account-auto: $atkold$atkf"$'\n'"$atkd account-auto-all: $atkold$atkf|" \
     "$(atk 0.8.1 '' '')"
+# #2155: each arm asks the board's version once, before its verb, and its stale line reads that
+# answer: no second --version.
+: > "$atd/vers"; ATRVL="$atd/vers" atk 0.8.1 '' '' >/dev/null
+is "a board below TUI_MIN: each account arm asks --version once (#2155)" "2" \
+    "$(grep -c . "$atd/vers")"
 atku='cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | add'
 atku="$atku %N | added <dir> [<dev>:<ino>]]"
 is "a board at TUI_MIN that answers with the accounts usage: both arms say run make tui (#2087)" \
@@ -30710,18 +30717,20 @@ sc_why="cockpit-tui workdir --set exited 2: cockpit-tui: workdir --set: \"$SCD/r
 is "#2118: a recorded dir that is gone is not put back: no dir, no name, and the client is told" \
     "::||$sc_say $sc_why $sc_no" \
     "$(sc_all)|$(sc_fold)|$(cat "$SCF/shown")"
+# #2155: each run asks the board's version once, and stale_fix reads that answer: one --version
+# where a second ask made two.
 sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_endf "$SCF/tui"
 is "#2118: SessionEnd with a board older than the plugin puts no dir back, and says so" \
-    "::||$sc_say $sc_stale$sc_back|2,0" \
+    "::||$sc_say $sc_stale$sc_back|1,0" \
     "$(sc_all)|$(sc_fold)|$(cat "$SCF/shown")|$(sc_board)"
 : > "$SCF/calls"
 sc_o=$(COCKPIT_TUI_BIN="$SCF/tui" "$DIR/scripts/agent-state" dir "$SCD/w" "$SCP" 2>&1)
 is "#2118: agent-state dir with a board older than the plugin: its line, exit 1, no verb run" \
-    "1|agent-state dir: $sc_stale|2,0" "$?|$sc_o|$(sc_board)"
+    "1|agent-state dir: $sc_stale|1,0" "$?|$sc_o|$(sc_board)"
 sc_clear; sc_hand "$SCD/w"; sc "$SCD/a"; sc_endf "$SCF/old"; sc_end9="$(sc_all)|$(cat "$SCF/shown")"
 sc_o=$(COCKPIT_TUI_BIN="$SCF/old" "$DIR/scripts/agent-state" dir "$SCD/w" "$SCP" 2>&1)
 is "#2118: a board that answers workdir --set with its old usage says run make tui, both ways" \
-    "::|$sc_say $sc_mk$sc_back|1|agent-state dir: $sc_mk|4,2" "$sc_end9|$?|$sc_o|$(sc_board)"
+    "::|$sc_say $sc_mk$sc_back|1|agent-state dir: $sc_mk|2,2" "$sc_end9|$?|$sc_o|$(sc_board)"
 rm -rf "$SCF"; unset -f sc_endf sc_board
 # #2116: the name rides in @cockpit_cwd's set-option call, so a prompt makes as many tmux calls as
 # before: the one read where nothing moved, the read and two writes where it moved.
@@ -31722,11 +31731,12 @@ is "pick exiting 2 exits 1 with its own line, opening nothing" "rc=1 yes no" \
    "$(PICK_RC=2 okrun 0 |
        head -1) $(grep -q 'cockpit: pick exited 2' "$OKT/err" && echo yes || echo no) $(PICK_RC=2 okrun 0 | grep -q NEWWIN && echo yes || echo no)"
 ok_old() {                    # ok_old <version>: a cockpit-tui at <version> that predates --copy
-    printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui %s"; exit 0; }\n' "$1" \
-        > "$OKT/old-tui-v"
-    printf 'while read -r _; do :; done\necho "cockpit-tui: pick: unknown argument --copy" >&2\n' \
-        >> "$OKT/old-tui-v"
-    printf 'exit 2\n' >> "$OKT/old-tui-v"; chmod +x "$OKT/old-tui-v"
+    {   # each --version logged to ovcalls (#2155)
+        printf '#!/bin/sh\n[ "$1" != --version ] || { echo x >> %s\n' "$(tq "$OKT/ovcalls")"
+        printf '    echo "cockpit-tui %s"; exit 0; }\n' "$1"
+        printf 'while read -r _; do :; done\n'
+        printf 'echo "cockpit-tui: pick: unknown argument --copy" >&2\nexit 2\n'
+    } > "$OKT/old-tui-v"; chmod +x "$OKT/old-tui-v"
 }
 # A cockpit-tui that predates --copy is stale, not crashed: the plugin says so.
 ok_old 9.9.9
@@ -31746,6 +31756,11 @@ is "a cockpit-tui below TUI_MIN is refused before the picker, with its version" 
 ok_old "$ok_min"
 is "a cockpit-tui at TUI_MIN without --copy names make tui alone" "MSG cockpit: $ok_build" \
    "$(okrun 0 "$OKT/old-tui-v" | grep -F 'older than the plugin')"
+# #2155: the stale line reads the answer tui_state kept before the pick: one --version, where
+# stale_fix asked again.
+: > "$OKT/ovcalls"; okrun 0 "$OKT/old-tui-v" >/dev/null
+is "a cockpit-tui at TUI_MIN without --copy is asked --version once (#2155)" "1" \
+   "$(grep -c . "$OKT/ovcalls")"
 unset ok_min ok_stale ok_build
 # Missing is said before the popup opens, so the user never sees it flash.
 case "$(OKARG='' okrun 0 "$OKT/no-such-tui")" in
@@ -33764,6 +33779,45 @@ hr "$HRD/fake/hang" "$HRD/pay" >/dev/null
 is "a board that exits 1 and is silent on --version for 2 s: the error says so (#2152)" \
     "display-message -d 0 -l tmux-cockpit: cockpit-tui hook sub-start exited 1; $hr_h" \
     "$(cat "$HRD/tmux.log")"
+# #2155: one refusal asks the board's version once, whichever of hook_run's checks it reaches: an
+# exit 3, a death by a signal kill -l names, or any other exit. Each stand-in logs its --version,
+# to which it prints nothing, as a board that will not run does, and fails its hook at once.
+for hr_f in 'vthree:exit 3' 'vabort:ulimit -c 0; kill -ABRT $$' 'vone:exit 1'; do
+    printf '#!/bin/sh\n[ "$1" != --version ] || { echo x >> "$HRV"; exit 0; }\n%s\n' \
+        "${hr_f#*:}" > "$HRD/fake/${hr_f%%:*}"
+done
+chmod +x "$HRD/fake/vthree" "$HRD/fake/vabort" "$HRD/fake/vone"
+hr_v() {                      # <stand-in>: how many --version one hook_run refusal asked
+    : > "$HRD/v.log"; HRV="$HRD/v.log" hr "$HRD/fake/$1" "$HRD/pay" > /dev/null
+    grep -c . "$HRD/v.log"
+}
+is "one hook_run refusal asks --version once: exit 3, a signal, exit 1 (#2155)" "1|1|1" \
+    "$(hr_v vthree)|$(hr_v vabort)|$(hr_v vone)"
+# #2155: review-gate's Stop on a board whose launch exits 3 at once and that does not answer
+# --version within TUI_BOUND. hook_run's checks share one wait, so the Stop ends inside the timeout
+# examples/claude-hooks.json gives it, with the error shown: three waits ran past it. The count and
+# the line hold whatever the box's load, and the cap is the Stop's own timeout.
+printf '#!/bin/sh\n[ "$1" != --version ] || { echo x >> "$HRV"; exec sleep 15; }\nexit 3\n' \
+    > "$HRD/fake/vhang"
+chmod +x "$HRD/fake/vhang"
+if ! command -v jq >/dev/null 2>&1; then
+    skip_ "review-gate's Stop on a board whose launch fails ends in its timeout (no jq)"
+else
+    hr_t=$(jq -r '.hooks.Stop[].hooks[] | select(.command | endswith("/scripts/review-gate"))
+        | .timeout' "$DIR/examples/claude-hooks.json")
+    hr_vh="cockpit-tui at $HRD/fake/vhang did not answer --version within 2 s: $(
+        . "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_FIX")"
+    : > "$HRD/tmux.log"; : > "$HRD/v.log"
+    printf '{"session_id":"s1","hook_event_name":"Stop","stop_hook_active":false}\n' |
+        env HRLOG="$HRD/tmux.log" HRV="$HRD/v.log" PATH="$HRD/bin:$PATH" \
+        XDG_STATE_HOME="$HRD/state" TMUX="$HRD/tt/default,1,0" TMUX_PANE=%1 \
+        COCKPIT_TUI_BIN="$HRD/fake/vhang" timeout "$hr_t" "$DIR/scripts/review-gate" \
+        > /dev/null 2>&1
+    hr_rc=$?
+    is "review-gate's Stop on a board whose launch fails ends in its timeout, asks once (#2155)" \
+       "0|1|display-message -d 0 -l tmux-cockpit: cockpit-tui hook launch exited 3; $hr_vh" \
+       "$hr_rc|$(grep -c . "$HRD/v.log")|$(cat "$HRD/tmux.log")"
+fi
 # #2120: an exit above 128 that kill -l names, from a board at TUI_MIN, is a death by that
 # signal. The error names the exit, the signal and its stderr's first line, control characters
 # made spaces as exit 1's are, and no stale fix. A binary that tui_check refuses, as the abort
@@ -33863,8 +33917,8 @@ hr_closed() {                 # the same with its stdout closed: its exit
 is "with its stdout closed, no tmux on PATH, or no tmux server: status 1 each, nothing on stdout" \
     "1|1 0|1 0" "$(hr_closed)|$(hr_odd "$HRD/empty")|$(
         hr_odd "$HRD/real:$PATH" -u TMUX_PANE TMUX_TMPDIR="$HRD/tt")"
-unset -f hr hr_odd hr_closed
-unset hr_r
+unset -f hr hr_odd hr_closed hr_v
+unset hr_r hr_f hr_t hr_vh hr_rc
 
 echo "== hook wiring: the subagent hooks, install.sh --hooks, --check and --uninstall --hooks (#361) =="
 if command -v jq >/dev/null 2>&1; then
