@@ -19261,7 +19261,48 @@ is "#2184: and the next run says it from the mark, and closes with the same line
    "$tfrc|$(tf_n "^tui-fetch: cockpit-tui-v0\.8\.2 $tf_set, as an earlier run found\$")|$(
       tf_n "$tf_rq cockpit-tui-v0\.8\.2 $tf_set, $tf_nr install rustup\$")|$(
       tf_n "$tf_rq cockpit-tui-v0\.8\.2 $tf_set,")"
-unset tf_set tf_rq tf_nr tf_gl tf_bf
+# #2191: a system or CPU with no release target asks nothing: download answers 2 at once, so the
+# run takes the settled path, marks the tag and builds from source, with or without --required,
+# and SETTLED names the platform. unk's uname answers Linux riscv64, which has no target. The
+# binary is still the 0.2.0 stand-in the #269 rows write, below TUI_MIN, so --required closes with
+# finish settled. cockpit-tui-v0.8.3 is unmarked and has no release in the tree, so a run that
+# asked would say so, and curlshim counts curl's forks.
+mkdir -p "$TF/unk"
+printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo riscv64 ;; *) exec %s "$@" ;; esac\n' \
+    /usr/bin/uname > "$TF/unk/uname"
+chmod +x "$TF/unk/uname"
+tf_un="cockpit-tui-v0\.8\.3 has no release build that runs on Linux/riscv64"
+rm -f "$TF/cargo99"; : > "$TF/curlcount"
+tfout=$(PATH="$TF/unk:$TF/shim99:$TF/curlshim:$PATH"
+        tf "$TFR" --required --version cockpit-tui-v0.8.3); tfrc=$?
+is "#2191: --required on a platform with no release target asks nothing and builds from source" \
+   "1|1|1|1|0|0" "$tfrc|$(tf_n "^tui-fetch: $tf_un\$")|$(
+      cat "$TF/cargo99" 2>/dev/null | grep -c 'build --release --locked')|$(
+      tf_n "$tf_rq $tf_un, $tf_bf\$")|$(wc -l < "$TF/curlcount" | tr -d ' ')|$(
+      tf_n 'gh auth login')"
+rm -f "$TF/cargo99"
+tfout=$(PATH="$TF/unk:$TF/shim99:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.3); tfrc=$?
+is "#2191: and without --required, from the mark, it builds from source too" "0|1|1" \
+   "$tfrc|$(tf_n "^tui-fetch: $tf_un, as an earlier run found\$")|$(
+      cat "$TF/cargo99" 2>/dev/null | grep -c 'build --release --locked')"
+# No release build ever comes for such a platform, so with no cargo the line names rustup alone.
+# nocargo holds what a PATH search would run, cargo aside: for each name, the first file in PATH
+# order that is a regular file through any links and that this user may run. A PATH search skips
+# a file with no execute bit, a dangling link and a directory, and so does this, so a sourced env
+# script first on PATH with no execute bit does not shadow env. -H enters a PATH entry that is a
+# link to a folder. A relative entry is left out, since a link to it would name another folder.
+mkdir -p "$TF/nocargo"
+IFS=: read -ra tf_p <<< "$PATH"
+for tf_d in "${tf_p[@]}"; do
+    case $tf_d in /*) [ -d "$tf_d" ] || continue ;; *) continue ;; esac
+    find -H "$tf_d" -mindepth 1 -maxdepth 1 -xtype f -executable ! -name cargo -print0 2>/dev/null
+done | xargs -0 ln -s -t "$TF/nocargo" 2>/dev/null
+tfout=$(PATH="$TF/unk:$TF/nocargo"; tf "$TFR" --required --version cockpit-tui-v0.8.3); tfrc=$?
+tf_nc='^tui-fetch: no cargo either -- install rustup \(https://rustup\.rs\)$'
+is "#2191: and with no cargo there, the line names rustup alone, and the close names the platform" \
+   "1|1|1|none" "$tfrc|$(tf_n "$tf_nc")|$(tf_n "$tf_rq $tf_un, $tf_nr install rustup\$")|$(
+      PATH="$TF/unk:$TF/nocargo" command -v cargo || echo none)"
+unset tf_set tf_rq tf_nr tf_gl tf_bf tf_un tf_p tf_d tf_nc
 mv "$TF/keep" "$TFB"
 
 # A verified binary that will not execute here is this box's problem, not a
@@ -19294,8 +19335,8 @@ is "and it marks the tag tried and goes on to the source build" "cockpit-tui-v0.
 unset tf_b tf_hl
 
 # Releases list the Linux x86_64 asset alone (dist-workspace.toml). A Mac keeps its target,
-# so it is told there is none and goes to the source build, as Linux aarch64 does: never the
-# uname `*)` arm, which only prints a hint and builds nothing.
+# so it asks, is told there is none and goes to the source build, as Linux aarch64 does. A system
+# or CPU with no target at all asks nothing and builds too (#2191, above).
 mkdir -p "$TF/un" "$TF/r el/cockpit-tui-v0.8.8"
 printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exec %s "$@" ;; esac\n' \
     /usr/bin/uname > "$TF/un/uname"

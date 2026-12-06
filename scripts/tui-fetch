@@ -88,17 +88,19 @@ finish() {                    # [settled]
     exit 0
 }
 
-case "$(uname -s):$(uname -m)" in
-    Linux:x86_64|Linux:amd64)    TARGET=x86_64-unknown-linux-musl ;;
-    Linux:aarch64|Linux:arm64)   TARGET=aarch64-unknown-linux-musl ;;
-    Darwin:x86_64)               TARGET=x86_64-apple-darwin ;;
-    Darwin:arm64|Darwin:aarch64) TARGET=aarch64-apple-darwin ;;
-    *) say "no release build for $(uname -s)/$(uname -m) -- cargo build --release --locked --manifest-path $DIR/tui/Cargo.toml"
-       finish ;;
+# PLATFORM is one uname read: the case matches it, and SETTLED names it when no target does (#2191).
+PLATFORM="$(uname -s)/$(uname -m)"
+case $PLATFORM in
+    Linux/x86_64|Linux/amd64)    TARGET=x86_64-unknown-linux-musl ;;
+    Linux/aarch64|Linux/arm64)   TARGET=aarch64-unknown-linux-musl ;;
+    Darwin/x86_64)               TARGET=x86_64-apple-darwin ;;
+    Darwin/arm64|Darwin/aarch64) TARGET=aarch64-apple-darwin ;;
+    *)                           TARGET= ;;
 esac
-# The settled answer, true for every return 2 of download: no asset for TARGET, or a verified
-# build that gives no answer to --version. The skip line and finish settled say it (#2184).
-SETTLED="$TAG has no release build that runs on $TARGET"
+# The settled answer, true for every return 2 of download: no asset for TARGET, a verified build
+# that gives no answer to --version, or no TARGET at all, where download asks nothing and the
+# platform is named instead (#2191). The skip line and finish settled say it (#2184).
+SETTLED="$TAG has no release build that runs on ${TARGET:-$PLATFORM}"
 
 fetch() {                     # <asset> <dest>
     if [ "$VIA" = 'via gh' ]; then
@@ -110,6 +112,8 @@ fetch() {                     # <asset> <dest>
 # 2 is settled (remembered, build from source); 3 is transient (ask again).
 download() {                  # 0 installed · 1 refused · 2 no build runs here · 3 could not ask
     local asset line bin got nxt
+    # No target: no release has a build for this system or CPU, so nothing is asked (#2191).
+    [ -n "$TARGET" ] || { say "$SETTLED"; return 2; }
     asset="cockpit-tui-$TARGET.tar.gz"
     command -v curl >/dev/null 2>&1 || { say "skip: curl is not installed"; return 3; }
     sha256_have || {
@@ -161,9 +165,11 @@ download() {                  # 0 installed · 1 refused · 2 no build runs here
 }
 
 build() {                     # 0 built · 2 skipped
-    local rv exe
+    # rel: with no target no release build ever comes, so the no-cargo line offers none (#2191).
+    local rv exe rel="${TARGET:+ or wait for a release build}"
     [ -f "$DIR/tui/Cargo.toml" ] || { say "no source tree at $DIR/tui to build from"; return 2; }
-    command -v cargo >/dev/null 2>&1 || { say "no cargo either -- install rustup (https://rustup.rs) or wait for a release build"; return 2; }
+    command -v cargo >/dev/null 2>&1 || {
+        say "no cargo either -- install rustup (https://rustup.rs)$rel"; return 2; }
     rv=$(rustc --version 2>/dev/null | awk '{print $2}')
     if [ -n "$FLOOR" ] && [ "$(vnum "$rv")" -lt "$(vnum "$FLOOR")" ]; then
         say "cockpit-tui needs Rust >= $FLOOR to build from source (found ${rv:-none}); install rustup and run install.sh again"
