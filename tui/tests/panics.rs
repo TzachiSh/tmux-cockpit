@@ -144,20 +144,17 @@ fn a_panic_in_a_hook_verb_ends_cockpit_tui_by_sigabrt_after_its_message() {
     assert!(err.contains("panicked at"), "{err}");
 }
 
-/// #2125: one module alone sets the process's panic hook, tui/src/panics.rs. Between a `take_hook`
-/// and a `set_hook` std's default hook is in while other threads run, and a panic on one of them
-/// there would end that thread alone. A screen gives its cleanup to `panics::on_panic` instead.
-/// The want holds panics.rs itself, so a match that finds nothing fails too.
-#[test]
-fn only_the_panics_module_takes_or_sets_the_panic_hook() {
-    fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+/// The .rs files under tui/src whose text holds any of `needles`, each as its path below tui/src,
+/// sorted.
+fn src_files_naming(needles: &[&str]) -> Vec<String> {
+    fn walk(d: &Path, needles: &[&str], out: &mut Vec<PathBuf>) {
         for e in std::fs::read_dir(d).unwrap() {
             let p = e.unwrap().path();
             if p.is_dir() {
-                walk(&p, out);
+                walk(&p, needles, out);
             } else if p.extension().is_some_and(|x| x == "rs") {
                 let text = std::fs::read_to_string(&p).unwrap();
-                if text.contains("take_hook(") || text.contains("set_hook(") {
+                if needles.iter().any(|n| text.contains(n)) {
                     out.push(p);
                 }
             }
@@ -165,13 +162,37 @@ fn only_the_panics_module_takes_or_sets_the_panic_hook() {
     }
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut found = Vec::new();
-    walk(&src, &mut found);
+    walk(&src, needles, &mut found);
     let mut found: Vec<String> = found.iter().map(|p| p.strip_prefix(&src).unwrap().display().to_string()).collect();
     found.sort();
+    found
+}
+
+/// #2125: one module alone sets the process's panic hook, tui/src/panics.rs. Between a `take_hook`
+/// and a `set_hook` std's default hook is in while other threads run, and a panic on one of them
+/// there would end that thread alone. A screen gives its cleanup to `panics::on_panic` instead.
+/// The want holds panics.rs itself, so a match that finds nothing fails too.
+#[test]
+fn only_the_panics_module_takes_or_sets_the_panic_hook() {
     assert_eq!(
-        found,
+        src_files_naming(&["take_hook(", "set_hook("]),
         ["panics.rs"],
-        "the files under {} that take or set the panic hook",
-        src.display()
+        "the files under tui/src that take or set the panic hook"
+    );
+}
+
+/// #2176: one module alone names ratatui's CrosstermBackend, tui/src/backend.rs, where
+/// `WideCellBackend` wraps it. That backend's cursor show writes its own failure and returns
+/// `Ok`, so ratatui-core's `Terminal` drop never prints one with std's eprintln macro, which
+/// panics on a failed stderr. A terminal over CrosstermBackend itself would print it again. The
+/// lint cannot hold this rule: the wrapper's own use is an exception, and the forbid in
+/// tui/Cargo.toml allows none. It matches text, so a comment that names the type in another file
+/// fails it as well. The want holds backend.rs itself, so a match that finds nothing fails too.
+#[test]
+fn only_the_backend_module_names_crossterms_backend() {
+    assert_eq!(
+        src_files_naming(&["CrosstermBackend"]),
+        ["backend.rs"],
+        "the files under tui/src that name CrosstermBackend"
     );
 }

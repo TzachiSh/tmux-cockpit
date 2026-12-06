@@ -258,6 +258,7 @@ pub fn restore(paste: bool) {
 mod tests {
     use super::*;
     use ratatui::style::Modifier;
+    use std::os::fd::AsRawFd;
 
     /// The absolute move Crossterm emits for `MoveTo(x, y)`.
     fn move_to(x: u16, y: u16) -> String {
@@ -378,5 +379,62 @@ mod tests {
         assert!(contains(&out, &move_to(0, 0)), "initial MoveTo(0,0)");
         assert!(!contains(&out, &move_to(1, 0)), "a contiguous run must not re-position");
         assert!(!contains(&out, &move_to(2, 0)), "a contiguous run must not re-position");
+    }
+
+    const CHILD: &str = "backend::tests::child";
+
+    /// The child half of the two rows below, run by `crate::panics::tests::run`. With
+    /// `PANICS_CHILD` unset it returns, so a plain run passes it. Each mode installs the hook first,
+    /// as main does, and draws once on a terminal over this backend whose writer is /dev/null, so
+    /// the draw hides the cursor. It then points that writer at /dev/full, and `cursor` points
+    /// stderr there too. It drops the terminal, whose drop shows the hidden cursor, and ends with
+    /// exit 5, which only a drop that returned reaches. Any other mode fails before the hook is in.
+    #[test]
+    fn child() {
+        let Ok(how) = std::env::var("PANICS_CHILD") else {
+            return;
+        };
+        assert!(["cursor", "cursor-line"].contains(&how.as_str()), "no child mode {how:?}");
+        crate::panics::install();
+        let null = std::fs::File::options().write(true).open("/dev/null").unwrap();
+        let fd = null.as_raw_fd();
+        // a fixed area: a full screen asks for the size of a terminal the child does not have
+        let fixed = ratatui::TerminalOptions {
+            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 1, 1)),
+        };
+        let mut term = Terminal::with_options(WideCellBackend::new(null), fixed).unwrap();
+        term.draw(|_| {}).unwrap();
+        let full = std::fs::File::options().write(true).open("/dev/full").unwrap();
+        // SAFETY: dup2 points an fd this process holds open at another one it holds open.
+        unsafe {
+            libc::dup2(full.as_raw_fd(), fd);
+            if how == "cursor" {
+                libc::dup2(full.as_raw_fd(), libc::STDERR_FILENO);
+            }
+        }
+        drop(term);
+        // SAFETY: _exit ends the process at once and runs nothing of it.
+        unsafe { libc::_exit(5) };
+    }
+
+    /// #2176: a terminal that hid the cursor, dropped on a writer and a stderr that both fail, ends
+    /// with its own exit and no signal. ratatui-core's drop shows the hidden cursor and prints a
+    /// failed show with std's eprintln macro, which panics on the full stderr, where the hook
+    /// aborts. The backend writes the failure through out::err_line, which drops the line, and
+    /// returns Ok, so the drop prints nothing.
+    #[test]
+    fn a_drawn_terminal_whose_cursor_show_fails_on_a_full_stderr_ends_with_no_signal() {
+        let (status, _, _) = crate::panics::tests::run(CHILD, "cursor");
+        assert_eq!(status.code(), Some(5), "{status:?}");
+    }
+
+    /// #2176: the same with a stderr that takes the write. The failed show is one line, in the
+    /// crate's own words, and the drop adds none.
+    #[test]
+    fn a_drawn_terminal_whose_cursor_show_fails_says_why_on_stderr() {
+        let (status, _, err) = crate::panics::tests::run(CHILD, "cursor-line");
+        assert_eq!(status.code(), Some(5), "{status:?} {err}");
+        assert_eq!(err.lines().count(), 1, "{err}");
+        assert!(err.starts_with("cockpit-tui: cannot show the cursor: "), "{err}");
     }
 }
