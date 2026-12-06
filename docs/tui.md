@@ -3061,11 +3061,12 @@ note.
   Nothing sweeps it: a line comes only with a fault.
 - The ABI is checked per binary. A board built before this change answers ABI 5, so it refuses
   every hook verb the scripts call with ABI 6: `launch`, `session`, `session-id`, `acct-note` and
-  the sub verbs. Each call exits 3, and `hook_run` shows "cockpit-tui is not on the plugin's hook
-  ABI 6: run make tui" once. The config load and `install.sh --check` say the same. Agent-state's
-  hooks then write no pane state and no subagent log row, while the poller's writes go on. Such a
-  board still meets `TUI_MIN`, 0.8.4, so unpinned `tui-fetch` keeps it. The fix is `make tui`. No
-  release on ABI 6 exists yet, so no download has it.
+  the sub verbs. Each call exits 3. On each call in tmux, `hook_run` shows `tmux-cockpit:
+  cockpit-tui hook <verb> exited 3; cockpit-tui is not on the plugin's hook ABI 6: run make tui`.
+  The config load and `install.sh --check` say the same. Agent-state's hooks then write no pane
+  state and no subagent log row, while the poller's writes go on. Such a board still meets
+  `TUI_MIN`, 0.8.4, so unpinned `tui-fetch` keeps it. The fix is `make tui`. No release on ABI 6
+  exists yet, so no download has it.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for trust at each start (#1816, for #61)

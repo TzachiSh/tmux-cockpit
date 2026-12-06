@@ -401,7 +401,7 @@ tmux server's global environment, the folder a board started in that server read
 no server answers they write nothing. A payload whose `hook_event_name` names another event than
 its verb's makes any `sub-*` verb write nothing, and `hook_run` shows why once (#2119).
 A `sub-*` verb whose plugin fails, panics or plans a write beyond its grant still exits 1, and
-`hook_run` shows the fault once. It also appends one JSON line to
+`hook_run` shows the fault on each call in tmux. It also appends one JSON line to
 `$XDG_STATE_HOME/tmux-cockpit/trace/<session_id>.jsonl`, by `contracts/trace-line.schema.json`:
 the event, the session, each plugin that ran with its time and folders, and the fault's kind,
 never its text (#2119).
