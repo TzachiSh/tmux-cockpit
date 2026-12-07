@@ -15641,7 +15641,8 @@ printf '#!/bin/sh\ncase $1 in */settings.json.XXXXXX) echo "${1%%.XXXXXX}"; exit
 # Two more mktemps, for #2209's rows. $XT/mh/mktemp runs the real one, prints its answer, closes
 # its stdout and only then holds while its name and arguments match the hold glob: the script has
 # the whole answer and waits on it, inside own_tmpdir or own_tmpfile, before its variable names
-# the file or folder. $XT/mf/mktemp fails after printing the name of $XT/keep.
+# the file or folder. $XT/mf/mktemp logs its arguments in $XT/mf.log, then fails after printing
+# the name of $XT/keep, or for -d the name of $XT/keepd, an empty dir.
 mkdir -p "$XT/mh" "$XT/mf"
 { printf '#!/bin/sh\na=$(%s "$@") || exit\n' "$(tq "$(command -v mktemp)")"
   cat <<'MH'
@@ -15653,7 +15654,9 @@ case "mktemp $*" in ${XT_HOLD:-none})
 esac
 MH
 } > "$XT/mh/mktemp"
-printf '#!/bin/sh\nprintf "%%s\\n" %s\nexit 1\n' "$(tq "$XT/keep")" > "$XT/mf/mktemp"
+{ printf '#!/bin/sh\necho "mktemp $*" >> %s\n' "$(tq "$XT/mf.log")"
+  printf 'case $1 in -d) printf "%%s\\n" %s ;; *) printf "%%s\\n" %s ;; esac\nexit 1\n' \
+      "$(tq "$XT/keepd")" "$(tq "$XT/keep")"; } > "$XT/mf/mktemp"
 chmod +x "$XT/mh/mktemp" "$XT/mf/mktemp"
 # xt_env execs its command, so it runs in a subshell: the stand-in first on PATH, in $XT/w,
 # with $XT/t as TMPDIR and XT_HOLD the stand-in's hold glob.
@@ -15765,6 +15768,13 @@ is "tmux-open-path's files browser: a run that ends as the browser closes leaves
 is "tmux-branch: a mktemp that fails naming an empty file of the user's leaves it (#2209)" \
     "0||kept" "$(PATH=$XT/mf:$PATH xt_end tmux-branch "$XT/w/repo")|$(
         [ -e "$XT/keep" ] && echo kept || echo gone)"
+# The same for a dir: cockpit-board arms its traps before own_tmpdir, and a mktemp -d that fails
+# after naming an empty dir of the user's ends it by the refusal's exit 1, with the dir there.
+# Green on master too, where the refusal came before the traps. The log shows the one mktemp.
+mkdir -p "$XT/keepd"; rm -f "$XT/mf.log"
+is "cockpit-board: a mktemp -d that fails naming an empty dir of the user's leaves it (#2209)" \
+    "1||kept|mktemp -d" "$(PATH=$XT/mf:$PATH xt_end cockpit-board -p %1 -c c0)|$(
+        [ -d "$XT/keepd" ] && echo kept || echo gone)|$(cat "$XT/mf.log" 2>/dev/null)"
 if ! command -v setsid >/dev/null; then skip_ "a signal in an EXIT trap's cleanup (no setsid)"
 elif [ ! -r "/proc/$$/comm" ]; then skip_ "a signal in an EXIT trap's cleanup (no /proc)"
 elif ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
