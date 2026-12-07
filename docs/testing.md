@@ -508,7 +508,8 @@ and `ratatui::run`, and `ratatui::init`, `ratatui::try_init`,
 hook calls it. Every screen restores through `backend::restore`: on stdout for
 the screens `backend::init` opens (the board, the info screen and the panel), on
 /dev/tty for the ones `pick::open_screen` opens, which also gives it to their
-hangup watch and to the panic hook (#2181).
+hangup watch and to the panic hook (#2181). The board's SIGHUP and SIGTERM handler
+is the exception: it restores with push.rs's own async-signal-safe calls (below).
 
 `tests/tui-clippy-canary.sh` holds that rule, and `make tui-test` runs it after
 its clippy line, or `make tui-clippy-canary` alone. It runs clippy the way the

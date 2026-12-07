@@ -3863,7 +3863,9 @@ goes through it too: `backend::restore()` restores every screen, on stdout for t
 `backend::init()` opens and on /dev/tty for the ones `pick::open_screen()` opens, and writes
 `cockpit-tui: cannot restore the terminal: <error>` (#2181). `ratatui::restore()` printed such a
 line with std's eprintln macro, and `tui/clippy.toml` refuses it and the ratatui functions that
-reach it (#2170). A failed cursor show at a
+reach it (#2170). The board's SIGHUP and SIGTERM handler does not call `backend::restore()`,
+which is not async-signal-safe: it hands the terminal back with `push`'s `restore_now()`, which
+ignores a failed `write` or `tcsetattr` and writes no line. A failed cursor show at a
 screen's exit goes through `out::err_line()` too. ratatui-core's `Terminal` shows a hidden cursor
 on its drop and prints a failure with that macro. Our backend writes
 `cockpit-tui: cannot show the cursor: <error>` and returns `Ok`, so the drop's own print never runs
@@ -4064,7 +4066,7 @@ The waiter goes with the board on every exit path:
   no wake pending, goes latch, free, latch instead, and the latched bit stays
   for the server's life. Nothing reads it: the entry is gone and no board
   waits on that name.
-- SIGHUP and SIGTERM kill it from the handler, which runs nothing else, and
+- SIGHUP and SIGTERM kill it from the handler, which runs no tmux command, and
   leave the entry.
 - On Linux, PDEATHSIG kills it when the board is SIGKILLed.
 
