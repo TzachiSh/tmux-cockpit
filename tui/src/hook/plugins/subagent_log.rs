@@ -33,7 +33,7 @@ impl Plugin for SubagentLog {
         GRANTS
     }
 
-    fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, String> {
+    fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()> {
         Ok(Effects { files: plan(ev, cx.now) })
     }
 }

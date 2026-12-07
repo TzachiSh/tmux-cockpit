@@ -37,7 +37,7 @@ pub struct Ran {
 /// How a plugin's `on` failed ([`crate::panics::in_plugin`]).
 #[derive(Debug, PartialEq)]
 pub enum Fault {
-    /// `on` returned an error. A line names no error's text, so the record keeps none.
+    /// `on` returned an error, which carries no text (#2233).
     Error,
     /// A caught panic, with its place, `file:line:col`, or none for an unwind that ran no hook.
     Panic(Option<String>),
@@ -58,7 +58,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin]) -> Run {
                 run.ops.extend(kept);
                 (kept_in, folders(&beyond), None)
             }
-            Ok(Err(_)) => (Vec::new(), Vec::new(), Some(Fault::Error)),
+            Ok(Err(())) => (Vec::new(), Vec::new(), Some(Fault::Error)),
             Err(at) => (Vec::new(), Vec::new(), Some(Fault::Panic(at))),
         };
         run.ran.push(Ran {
@@ -136,7 +136,7 @@ mod tests {
     use std::sync::OnceLock;
 
     /// A test plugin: its name, its grants, and what its `on` returns, whatever the event.
-    struct P(&'static str, &'static [Grant], fn() -> Result<Effects, String>);
+    struct P(&'static str, &'static [Grant], fn() -> Result<Effects, ()>);
 
     impl Plugin for P {
         fn name(&self) -> &'static str {
@@ -147,7 +147,7 @@ mod tests {
             self.1
         }
 
-        fn on(&self, _: &HookEvent, _: &Ctx) -> Result<Effects, String> {
+        fn on(&self, _: &HookEvent, _: &Ctx) -> Result<Effects, ()> {
             (self.2)()
         }
     }
@@ -171,15 +171,15 @@ mod tests {
         }
     }
 
-    fn fx(files: Vec<Op>) -> Result<Effects, String> {
+    fn fx(files: Vec<Op>) -> Result<Effects, ()> {
         Ok(Effects { files })
     }
 
-    fn a() -> Result<Effects, String> {
+    fn a() -> Result<Effects, ()> {
         fx(vec![op(Dir::Subs, "a")])
     }
 
-    fn b() -> Result<Effects, String> {
+    fn b() -> Result<Effects, ()> {
         fx(vec![op(Dir::Subs, "b")])
     }
 
@@ -266,7 +266,7 @@ mod tests {
 
     #[test]
     fn an_effect_beyond_the_grant_is_dropped_and_named_once() {
-        fn rogue() -> Result<Effects, String> {
+        fn rogue() -> Result<Effects, ()> {
             fx(vec![op(Dir::Accounts, "x"), op(Dir::Subs, "a"), op(Dir::Accounts, "y")])
         }
         let (got, ran) = ops(Verb::SubStart, S1, &[&P("rogue", START, rogue)]);
@@ -283,7 +283,7 @@ mod tests {
 
     #[test]
     fn a_plugins_error_drops_its_effects_and_the_others_still_apply() {
-        let (fails, next) = (P("fails", START, || Err("no answer".into())), P("next", START, a));
+        let (fails, next) = (P("fails", START, || Err(())), P("next", START, a));
         let (got, ran) = ops(Verb::SubStart, S1, &[&fails, &next]);
         assert_eq!(got, vec![op(Dir::Subs, "a")]);
         let failed = Ran {
@@ -350,7 +350,7 @@ mod tests {
         assert_eq!(traced(&root)["plugins"][0]["dropped"], json!(["accounts"]));
     }
 
-    fn spills() -> Result<Effects, String> {
+    fn spills() -> Result<Effects, ()> {
         fx(vec![op(Dir::Subs, "a\n"), op(Dir::Accounts, "x\n")])
     }
 
@@ -405,7 +405,7 @@ mod tests {
     /// line keep them in [`Dir::ALL`]'s order.
     #[test]
     fn a_drop_in_two_folders_is_traced_in_folder_order() {
-        fn two() -> Result<Effects, String> {
+        fn two() -> Result<Effects, ()> {
             fx(vec![op(Dir::Accounts, "x\n"), op(Dir::Writes, "y\n"), op(Dir::Subs, "a\n")])
         }
         let ran = ops(Verb::SubStart, S1, &[&P("two", START, two)]).1;
@@ -427,7 +427,7 @@ mod tests {
     fn a_line_times_each_plugins_on_and_the_call() {
         let naps = P("naps", START, || {
             std::thread::sleep(std::time::Duration::from_millis(2));
-            Err("no answer".into())
+            Err(())
         });
         let f = fixture("dispatch-us");
         assert_eq!(subbed(&f.0, &[&naps]), Ok(()));
@@ -523,15 +523,15 @@ mod tests {
         panic!("zz boom");
     }
 
-    fn boom() -> Result<Effects, String> {
+    fn boom() -> Result<Effects, ()> {
         panic_here()
     }
 
-    fn resumes() -> Result<Effects, String> {
+    fn resumes() -> Result<Effects, ()> {
         std::panic::resume_unwind(Box::new("zz resumed"))
     }
 
-    fn spawns() -> Result<Effects, String> {
+    fn spawns() -> Result<Effects, ()> {
         let _ = std::thread::spawn(worker).join();
         fx(vec![])
     }
