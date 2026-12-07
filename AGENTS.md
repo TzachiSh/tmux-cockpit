@@ -103,33 +103,17 @@ PRs by reading those files as its own.
 
 ## Never signal a pid the hook has not verified
 
-A pid published in a tmux option (`@cockpit_tui_pid`) outlives the process that
-wrote it -- SIGKILL, a crash and a power cut unpublish nothing -- and the kernel
-hands that number to something else. `SIGUSR1`'s default action is *terminate*,
-so an unverified `kill` is a way to shoot a random process of the user's. It has
-already happened once, to a probe on the live server.
-
-That pid option is gone: since #224 the board is woken through `tmux wait-for`
-and no hook signals a pid (`tui/src/push.rs`, docs/tui.md "Push wakeups"). The
-rule stays for any pid option added later. Check the name first, in the shape
-`scripts/agent-state` used:
+A pid published in a tmux option outlives the process that wrote it, and the
+kernel hands that number to another process. Never signal such a pid until
+`/proc/<pid>/comm` shows the expected name. No option publishes a pid today
+(#224), and the rule holds for any option added later:
 
 ```sh
-if [ -r "/proc/$pid/comm" ]; then
-    read -r comm 2>/dev/null < "/proc/$pid/comm"
-elif [ ! -d /proc/self ]; then
-    comm=$(ps -o comm= -p "$pid" 2>/dev/null)   # macOS: ps prints a path
-fi
-[ "${comm##*/}" = cockpit-tui ] && kill -USR1 "$pid"
+read -r comm 2>/dev/null < "/proc/$pid/comm" &&
+    [ "$comm" = cockpit-tui ] && kill -USR1 "$pid"
 ```
 
-Test `-r` first rather than falling back from a failed `read`: the pid that needs
-this guard is exactly the one that is absent from `/proc`, so `read || ps` forks
-`ps` on every call. And `2>/dev/null` goes *before* the input redirect, or bash
-reports the failure before that redirect applies.
-
-The publisher's half of the bargain is to unpublish on **every** exit path,
-signal handlers included.
+The publisher unpublishes the pid on every exit path, signal handlers included.
 
 ## When we are stuck, change direction instead of patching more
 
