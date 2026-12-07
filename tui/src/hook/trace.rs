@@ -134,7 +134,7 @@ fn entry(r: &Ran) -> Value {
     let mut e = json!({"name": r.name, "us": r.us, "effects": names(&r.kept), "dropped": names(&r.dropped)});
     let fault = match &r.fault {
         None => return e,
-        Some(Fault::Error(_)) => json!({"kind": "error"}),
+        Some(Fault::Error) => json!({"kind": "error"}),
         Some(Fault::Panic(at)) => match at.as_deref().and_then(place) {
             Some(at) => json!({"kind": "panic", "at": at}),
             None => json!({"kind": "panic"}),
@@ -237,7 +237,7 @@ pub(in crate::hook) mod tests {
         let log = |us: u64| ran("subagent-log", us, &[Dir::Subs], &[], None);
         let panic = |at: &str| [ran("canary", 38, &[], &[], Some(Fault::Panic(Some(at.into())))), log(4)];
         let dropped = ran("subagent-log", 61, &[Dir::Subs, Dir::Writes], &[Dir::Accounts], None);
-        let failed = ran("subagent-log", 3, &[], &[], Some(Fault::Error("no answer".into())));
+        let failed = ran("subagent-log", 3, &[], &[], Some(Fault::Error));
         let (stop, mcp) = (tool("TaskStop"), tool("mcp__memory__create_entities"));
         let cases = [
             (
@@ -313,15 +313,16 @@ pub(in crate::hook) mod tests {
         }
     }
 
-    /// No free text of a payload or a fault reaches a line: a marker in each, read through the
-    /// typed read for every sub verb, is nowhere in the line, and the line names the session.
+    /// No free text of a payload or a fault reaches a line: a marker in each of the payload's
+    /// fields and in a panic's place, read through the typed read for every sub verb, is nowhere in
+    /// the line, and the line names the session. An error fault holds no text.
     #[test]
     fn no_prompt_or_tool_content_reaches_a_line() {
         let p = format!(
             r#"{{"session_id":"{SESSION}","prompt_id":"zzmark","prompt":"zzmark","cwd":"/zzmark","transcript_path":"/zzmark.jsonl","agent_id":"zzmark","agent_type":"zzmark","last_assistant_message":"zzmark","tool_name":"zzmark","tool_input":{{"command":"zzmark","task_id":"zzmark"}},"tool_response":{{"task_id":"zzmark","task_type":"zzmark","command":"zzmark","stdout":"zzmark"}},"background_tasks":[{{"id":"zzmark","description":"zzmark"}}]}}"#
         );
         let faults = [
-            ran("fails", 1, &[], &[], Some(Fault::Error("zzmark".into()))),
+            ran("fails", 1, &[], &[], Some(Fault::Error)),
             ran("panics", 1, &[], &[], Some(Fault::Panic(Some("/zzmark/src/x.rs:1:1".into())))),
         ];
         let session = SESSION.replace('-', "");
@@ -366,7 +367,7 @@ pub(in crate::hook) mod tests {
     /// is written. The same call on a UUID session appends one line to `trace/<session_id>.jsonl`.
     #[test]
     fn a_session_that_is_no_uuid_writes_no_line() {
-        let failed = [ran("fails", 1, &[], &[], Some(Fault::Error("no answer".into())))];
+        let failed = [ran("fails", 1, &[], &[], Some(Fault::Error))];
         let traced = |p: &str| {
             let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
             op(&call(&ev, None, (false, 1, 0)), &failed, Mode::Errors)
@@ -400,7 +401,7 @@ pub(in crate::hook) mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let clean = [ran("subagent-log", 1, &[Dir::Subs], &[], None)];
-        let failed = [ran("fails", 1, &[], &[], Some(Fault::Error("no answer".into())))];
+        let failed = [ran("fails", 1, &[], &[], Some(Fault::Error))];
         let wrote = |records: &[Ran], mode| op(&call(&ev, None, (false, 1, 1)), records, mode).is_some();
         for (mode, want) in [(Mode::On, [true, true]), (Mode::Errors, [false, true]), (Mode::Off, [false, false])] {
             assert_eq!([wrote(&clean, mode), wrote(&failed, mode)], want, "{mode:?}");

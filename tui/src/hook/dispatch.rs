@@ -4,7 +4,8 @@
 //! fault, and the plugins after it still run. `on` runs through [`crate::panics::in_plugin`], so
 //! its panic is caught, and a panic anywhere else still ends the process by SIGABRT. [`sub`] is a
 //! `sub-*` verb's work around it, which writes the trace line `@cockpit_trace` asks for
-//! ([`super::trace`]).
+//! ([`super::trace`]). A fault is that line's alone, and the verb is still done (ruling 5 on
+//! #2119).
 use super::env::Env;
 use super::event::HookEvent;
 use super::plan::{Dir, Op};
@@ -36,8 +37,8 @@ pub struct Ran {
 /// How a plugin's `on` failed ([`crate::panics::in_plugin`]).
 #[derive(Debug, PartialEq)]
 pub enum Fault {
-    /// The error `on` returned.
-    Error(String),
+    /// `on` returned an error. A line names no error's text, so the record keeps none.
+    Error,
     /// A caught panic, with its place, `file:line:col`, or none for an unwind that ran no hook.
     Panic(Option<String>),
 }
@@ -57,7 +58,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin]) -> Run {
                 run.ops.extend(kept);
                 (kept_in, folders(&beyond), None)
             }
-            Ok(Err(why)) => (Vec::new(), Vec::new(), Some(Fault::Error(why))),
+            Ok(Err(_)) => (Vec::new(), Vec::new(), Some(Fault::Error)),
             Err(at) => (Vec::new(), Vec::new(), Some(Fault::Panic(at))),
         };
         run.ran.push(Ran {
@@ -85,38 +86,16 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
         .find(|g| g.event == event && g.matcher.is_none_or(|m| tool == Some(m)))
 }
 
-/// How the call ends: done, or failed with each drop and fault the records hold on one line, in
-/// the plugins' order, which hook_run shows on each call in tmux. A drop names its folders in
-/// name order.
-fn said(ran: &[Ran]) -> Result<(), String> {
-    let mut lines = Vec::new();
-    for r in ran {
-        if !r.dropped.is_empty() {
-            let mut dirs: Vec<&str> = r.dropped.iter().map(|d| d.name()).collect();
-            dirs.sort_unstable();
-            let dirs = dirs.iter().map(|d| format!("{d}/")).collect::<Vec<_>>().join(", ");
-            lines.push(format!("plugin {} wrote beyond its grant in {dirs}, dropped", r.name));
-        }
-        match &r.fault {
-            Some(Fault::Error(why)) => lines.push(format!("plugin {} failed: {why}", r.name)),
-            Some(Fault::Panic(Some(at))) => lines.push(format!("plugin {} panicked at {at}", r.name)),
-            Some(Fault::Panic(None)) => lines.push(format!("plugin {} panicked with no location", r.name)),
-            None => {}
-        }
-    }
-    if lines.is_empty() { Ok(()) } else { Err(lines.join("; ")) }
-}
-
 /// A `sub-*` verb's work once its payload types. In a tmux pane ([`Env::in_pane`]) it first reads
 /// the trace's mode once with `read` ([`trace::mode`], a function for the test), and out of one
 /// the mode is `errors` with no read. Then `ev` goes through `plugins` ([`run`]), and the writes
 /// their grants allow and, after them, the trace line the mode asks for ([`trace::op`]) are made
 /// in the hook's folders ([`super::files`]), and at SessionEnd the trace's sweep, in every mode
-/// ([`trace::sweep`]). Every fault is then the verb's one error ([`said`]),
-/// which ends it in exit 1 after those writes. A read that fails, or names no mode, is the verb's
-/// error before any plugin runs, and nothing is written (ruling 7 on #2119). With no state folder
-/// nothing is read. `start` is when the call began, before its payload read, and `cut` is whether
-/// that read stopped at its bound.
+/// ([`trace::sweep`]). A plugin's fault is then in that line alone, and the verb is done (ruling 5
+/// on #2119): with `off`, or a line that cannot be written, the fault leaves no sign. A read that
+/// fails, or names no mode, is the verb's error before any plugin runs, and nothing is written
+/// (ruling 7 on #2119). With no state folder nothing is read. `start` is when the call began,
+/// before its payload read, and `cut` is whether that read stopped at its bound.
 pub fn sub(
     env: &Env,
     ev: &HookEvent,
@@ -125,7 +104,6 @@ pub fn sub(
     cut: bool,
     read: impl FnOnce() -> Result<Mode, String>,
 ) -> Result<(), String> {
-    let mut ran: Vec<Ran> = Vec::new();
     super::files(env, |_, now| {
         let (mode, tmux_calls) = if env.in_pane() { (read()?, 1) } else { (Mode::Errors, 0) };
         let mut r = run(ev, &Ctx { now }, plugins);
@@ -139,10 +117,8 @@ pub fn sub(
         };
         r.ops.extend(trace::op(&call, &r.ran, mode));
         r.ops.extend(trace::sweep(ev, now));
-        ran = r.ran;
         Ok(r.ops)
-    })?;
-    said(&ran)
+    })
 }
 
 #[cfg(test)]
@@ -293,7 +269,6 @@ mod tests {
         fn rogue() -> Result<Effects, String> {
             fx(vec![op(Dir::Accounts, "x"), op(Dir::Subs, "a"), op(Dir::Accounts, "y")])
         }
-        let fault = "plugin rogue wrote beyond its grant in accounts/, dropped".to_string();
         let (got, ran) = ops(Verb::SubStart, S1, &[&P("rogue", START, rogue)]);
         assert_eq!(got, vec![op(Dir::Subs, "a")]);
         let record = Ran {
@@ -304,13 +279,11 @@ mod tests {
             fault: None,
         };
         assert_eq!(ran, vec![record]);
-        assert_eq!(said(&ran), Err(fault));
     }
 
     #[test]
     fn a_plugins_error_drops_its_effects_and_the_others_still_apply() {
         let (fails, next) = (P("fails", START, || Err("no answer".into())), P("next", START, a));
-        let fault = "plugin fails failed: no answer".to_string();
         let (got, ran) = ops(Verb::SubStart, S1, &[&fails, &next]);
         assert_eq!(got, vec![op(Dir::Subs, "a")]);
         let failed = Ran {
@@ -318,10 +291,9 @@ mod tests {
             us: 0,
             kept: vec![],
             dropped: vec![],
-            fault: Some(Fault::Error("no answer".into())),
+            fault: Some(Fault::Error),
         };
         assert_eq!(ran, vec![failed, clean("next", &[Dir::Subs])]);
-        assert_eq!(said(&ran), Err(fault));
     }
 
     #[test]
@@ -365,22 +337,17 @@ mod tests {
         assert_eq!(ops(Verb::SubTaskstop, &stop("Bash"), crate::hook::plugins::ALL), (vec![], vec![]));
     }
 
-    /// #2119: a write beyond a plugin's grant fails the verb after the writes its grant allows.
-    /// The subs/ row is on disk, accounts/ gets nothing, and the fault is the verb's error, which
-    /// hook_run shows on exit 1.
+    /// #2119, ruling 5: a write beyond a plugin's grant is a fault the trace line holds, and the
+    /// verb is done after the writes the grant allows. The subs/ row is on disk, accounts/ gets
+    /// nothing, and the line names the drop.
     #[test]
-    fn a_fault_fails_the_verb_after_the_writes_its_grant_allows() {
+    fn a_plugins_fault_is_traced_and_the_verb_is_done() {
         let f = fixture("dispatch-fault");
-        let env = Env::state_home(f.0.to_str().expect("a utf-8 temp dir"));
-        let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
-        let fault = "plugin rogue wrote beyond its grant in accounts/, dropped".to_string();
-        assert_eq!(
-            sub(&env, &ev, &[&P("rogue", START, spills)], Instant::now(), false, unread),
-            Err(fault)
-        );
+        assert_eq!(subbed(&f.0, &[&P("rogue", START, spills)]), Ok(()));
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\n"));
         assert!(!root.join("accounts").exists());
+        assert_eq!(traced(&root)["plugins"][0]["dropped"], json!(["accounts"]));
     }
 
     fn spills() -> Result<Effects, String> {
@@ -389,12 +356,11 @@ mod tests {
 
     /// #2119: a call with a fault leaves one trace line in `trace/<session_id>.jsonl`, beside the
     /// writes the grants allow: an entry for each plugin that ran, in order, with the folders of
-    /// its kept and dropped writes. The verb still fails with the fault.
+    /// its kept and dropped writes. The verb is done.
     #[test]
     fn a_plugins_fault_leaves_one_trace_line_after_the_others_write() {
         let f = fixture("dispatch-trace");
-        let fault = "plugin rogue wrote beyond its grant in accounts/, dropped".to_string();
-        assert_eq!(subbed(&f.0, &[&P("rogue", START, spills), &P("next", START, b)]), Err(fault));
+        assert_eq!(subbed(&f.0, &[&P("rogue", START, spills), &P("next", START, b)]), Ok(()));
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\nb"));
         let want = json!({
@@ -419,7 +385,7 @@ mod tests {
     }
 
     /// #2119: the trace line is a write like the others, so a `trace/` that is a link gets no line
-    /// (#1921), and the `subs/` row is still written.
+    /// (#1921), and the `subs/` row is still written. The fault is then lost, and the verb is done.
     #[test]
     fn a_trace_folder_that_is_a_link_gets_no_line_and_subs_is_still_written() {
         use std::os::unix::fs::PermissionsExt;
@@ -430,16 +396,15 @@ mod tests {
             std::fs::set_permissions(d, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         std::os::unix::fs::symlink(&held, root.join("trace")).unwrap();
-        let fault = "plugin rogue wrote beyond its grant in accounts/, dropped".to_string();
-        assert_eq!(subbed(&f.0, &[&P("rogue", START, spills)]), Err(fault));
+        assert_eq!(subbed(&f.0, &[&P("rogue", START, spills)]), Ok(()));
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\n"));
         assert_eq!(std::fs::read_dir(&held).unwrap().count(), 0);
     }
 
     /// #2119: a plugin that plans writes beyond its grant in two folders. Its record and its trace
-    /// line keep them in [`Dir::ALL`]'s order, and the verb's error names them in name order.
+    /// line keep them in [`Dir::ALL`]'s order.
     #[test]
-    fn a_drop_in_two_folders_is_named_in_name_order_and_traced_in_folder_order() {
+    fn a_drop_in_two_folders_is_traced_in_folder_order() {
         fn two() -> Result<Effects, String> {
             fx(vec![op(Dir::Accounts, "x\n"), op(Dir::Writes, "y\n"), op(Dir::Subs, "a\n")])
         }
@@ -449,10 +414,8 @@ mod tests {
             ..clean("two", &[Dir::Subs])
         };
         assert_eq!(ran, vec![record]);
-        let fault = "plugin two wrote beyond its grant in accounts/, writes/, dropped".to_string();
-        assert_eq!(said(&ran), Err(fault.clone()));
         let f = fixture("dispatch-two");
-        assert_eq!(subbed(&f.0, &[&P("two", START, two)]), Err(fault));
+        assert_eq!(subbed(&f.0, &[&P("two", START, two)]), Ok(()));
         let line = traced(&f.0.join("tmux-cockpit"));
         assert_eq!(line["plugins"][0]["dropped"], json!(["writes", "accounts"]));
     }
@@ -467,7 +430,7 @@ mod tests {
             Err("no answer".into())
         });
         let f = fixture("dispatch-us");
-        assert_eq!(subbed(&f.0, &[&naps]), Err("plugin naps failed: no answer".to_string()));
+        assert_eq!(subbed(&f.0, &[&naps]), Ok(()));
         let line = line_in(&f.0.join("tmux-cockpit"));
         let us = |v: &Value| v.as_u64().expect("a time in microseconds");
         assert!(us(&line["plugins"][0]["us"]) >= 2000, "the plugin's on: {line}");
@@ -475,13 +438,12 @@ mod tests {
     }
 
     /// #2119: in a tmux pane the mode decides. `off` writes no line for a call with a fault, which
-    /// still fails the verb after its writes, and `on` writes one for a clean call, which names the
-    /// pane and the one tmux call that read the mode.
+    /// then leaves no sign: the verb is done after its writes. `on` writes one for a clean call,
+    /// which names the pane and the one tmux call that read the mode.
     #[test]
     fn in_a_pane_off_writes_no_line_for_a_fault_and_on_one_for_a_clean_call() {
         let f = fixture("dispatch-off");
-        let fault = "plugin rogue wrote beyond its grant in accounts/, dropped".to_string();
-        assert_eq!(paned(&f.0, &[&P("rogue", START, spills)], || Ok(Mode::Off)), Err(fault));
+        assert_eq!(paned(&f.0, &[&P("rogue", START, spills)], || Ok(Mode::Off)), Ok(()));
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\n"));
         assert!(!root.join("trace").exists());
@@ -550,7 +512,7 @@ mod tests {
         assert_eq!(left(), want);
     }
 
-    /// Where `boom` panicked, kept by `panic_here` first, so a row compares the whole fault line.
+    /// Where `boom` panicked, kept by `panic_here` first, so the child compares boom's whole entry.
     static BOOM_AT: OnceLock<&'static Location<'static>> = OnceLock::new();
 
     /// Panics at its caller's call, which it keeps in `BOOM_AT` first: under `#[track_caller]` the
@@ -582,8 +544,9 @@ mod tests {
 
     /// The child half of the rows below, run by `crate::panics::tests::run`. With `PANICS_CHILD`
     /// unset it returns, so a plain run passes it. Each mode installs the hook first, as main does.
-    /// `caught:<dir>` runs `boom`, `resumes` and then `next` through [`sub`] with the state folder
-    /// `dir`, which the row made and removes, and checks both faults. `after` runs `boom`, then
+    /// `caught:<dir>` runs `boom`, `resumes` and then `next` through [`subbed`] with the state
+    /// folder `dir`, which the row made and removes, and checks that the verb is done and that the
+    /// trace line holds both faults. `after` runs `boom`, then
     /// panics on its own thread. `thread` runs `boom`, then `spawns`, whose thread panics. Any
     /// other mode fails before the hook is in.
     #[test]
@@ -596,12 +559,15 @@ mod tests {
         crate::panics::install();
         let (boom, next) = (P("boom", START, boom), P("next", START, a));
         if mode == "caught" {
-            let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
             let resumes = P("resumes", START, resumes);
-            let done = sub(&Env::state_home(dir), &ev, &[&boom, &resumes, &next], Instant::now(), false, unread);
-            let at = BOOM_AT.get().expect("boom ran");
-            let want = format!("plugin boom panicked at {at}; plugin resumes panicked with no location");
-            assert_eq!(done, Err(want));
+            assert_eq!(subbed(Path::new(dir), &[&boom, &resumes, &next]), Ok(()));
+            let at = BOOM_AT.get().expect("boom ran").to_string();
+            let want = json!([
+                {"name": "boom", "us": 0, "effects": [], "dropped": [], "fault": {"kind": "panic", "at": at}},
+                {"name": "resumes", "us": 0, "effects": [], "dropped": [], "fault": {"kind": "panic"}},
+                {"name": "next", "us": 0, "effects": ["subs"], "dropped": []}
+            ]);
+            assert_eq!(traced(&Path::new(dir).join("tmux-cockpit"))["plugins"], want);
         } else if mode == "after" {
             let ran = ops(Verb::SubStart, S1, &[&boom]).1;
             let caught = ran.len() == 1 && matches!(ran[0].fault, Some(Fault::Panic(_)));
@@ -612,12 +578,13 @@ mod tests {
         }
     }
 
-    /// #2119: a plugin's panic is caught and fails the verb after the writes the others keep. The
-    /// child checks the whole error: boom's fault, with the panic's file, line and column, then
-    /// the fault of `resumes`, which runs no hook, so it has no place, not one left from boom. And
-    /// `next`'s row is on disk. The hook returns before std's message, so stderr stays empty.
+    /// #2119: a plugin's panic is caught and traced, and the verb is done after the writes the
+    /// others keep. The child checks the line: boom's fault, with the panic's file, line and
+    /// column, then the fault of `resumes`, which runs no hook, so it has no place, not one left
+    /// from boom, then `next`'s entry. And `next`'s row is on disk. The hook returns before std's
+    /// message, and the verb prints nothing, so stderr stays empty.
     #[test]
-    fn a_plugins_panic_fails_the_verb_after_the_writes_the_others_keep() {
+    fn a_plugins_panic_is_traced_and_the_others_still_write() {
         let f = fixture("dispatch-panic");
         let how = format!("caught:{}", f.0.to_str().expect("a utf-8 temp dir"));
         let (status, _, err) = crate::panics::tests::run(CHILD, &how);
@@ -650,7 +617,6 @@ mod tests {
     #[test]
     fn a_panic_with_no_location_says_so_and_the_next_plugin_still_applies() {
         let resumes = P("resumes", START, resumes);
-        let fault = "plugin resumes panicked with no location".to_string();
         let (got, ran) = ops(Verb::SubStart, S1, &[&resumes, &P("next", START, a)]);
         assert_eq!(got, vec![op(Dir::Subs, "a")]);
         let resumed = Ran {
@@ -661,6 +627,5 @@ mod tests {
             fault: Some(Fault::Panic(None)),
         };
         assert_eq!(ran, vec![resumed, clean("next", &[Dir::Subs])]);
-        assert_eq!(said(&ran), Err(fault));
     }
 }

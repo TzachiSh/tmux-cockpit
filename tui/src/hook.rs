@@ -54,15 +54,15 @@ pub const ABI: u32 = 6;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exit {
     /// The work is done. A verb's write that cannot happen is no failure: a hook drops it
-    /// and the next event writes again ([`apply`]).
+    /// and the next event writes again ([`apply`]). A `sub-*` verb whose plugin failed, panicked or
+    /// planned a write beyond its grant is done too: the fault is the trace's (#2119).
     Done,
     /// The work failed, and why on stderr: `--abi`, when it cannot write its number, every verb
     /// but `acct-note`, when the walk to the claude above the hook cannot read a process on its
-    /// way (#1750, #1992), a `sub-*` verb whose payload names another event, whose plugin failed,
-    /// panicked or planned a write beyond its grant, or whose read of `@cockpit_trace` in a tmux
-    /// pane failed or found no mode (#2119), and `acct-note` at a closing
-    /// edge whose `@cockpit_switch` [`switch_mode`](crate::data::accounts::switch_mode) refuses or
-    /// tmux does not answer, or whose `if-shell` tmux refuses (#1604).
+    /// way (#1750, #1992), a `sub-*` verb whose payload names another event, or whose read of
+    /// `@cockpit_trace` in a tmux pane failed or found no mode (#2119), and `acct-note` at a
+    /// closing edge whose `@cockpit_switch` [`switch_mode`](crate::data::accounts::switch_mode)
+    /// refuses or tmux does not answer, or whose `if-shell` tmux refuses (#1604).
     Failed,
     /// Refused before any work: another ABI, a verb this binary does not have, or a call of
     /// another shape.
