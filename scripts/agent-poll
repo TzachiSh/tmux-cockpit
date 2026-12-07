@@ -36,6 +36,8 @@ here=${d%/*}
 . "$here/lib/bound.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/tui.sh
 . "$here/lib/tui.sh" 2>/dev/null || exit 0
+# shellcheck source=lib/tmpdir.sh
+. "$here/lib/tmpdir.sh" 2>/dev/null || exit 0
 
 # One poller per Claude config dir (#194). COCKPIT_POLL_KEY is the dir's cksum, empty for the
 # default dir: this poller's slot, @cockpit_poll_pid or @cockpit_poll_pid_<key>, and the panes it
@@ -444,15 +446,14 @@ lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
 case "$lasterr" in "$E_JQ"|"$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$BOUND_MISS") ;; *) lasterr="" ;; esac
 if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
 
-# Every exit path lets go of the slot; the signal handlers turn into exits so EXIT runs. In place
-# before the claim: a HUP just after it publishes our pid would otherwise leave that pid behind.
-# release only unsets a slot that holds our own pid, so running before any claim is harmless.
-# Each trap ignores HUP, INT and TERM first, so a signal cannot cut release short (#1411). A
-# release whose tmux call hangs then ends by a HUP or TERM to that tmux client, or by kill -9.
-trap 'trap "" HUP INT TERM; release' EXIT
-trap 'trap "" HUP INT TERM; exit 143' TERM
-trap 'trap "" HUP INT TERM; exit 130' INT
-trap 'trap "" HUP INT TERM; exit 129' HUP
+# Every exit path lets go of the slot: the script calls cleanup_traps, whose EXIT trap runs
+# release, and HUP, INT and TERM end the script by that signal once release has run (#2219). In
+# place before the claim: a HUP just after it publishes our pid would otherwise leave that pid
+# behind. release only unsets a slot that holds our own pid, so running before any claim is
+# harmless. Each trap ignores HUP, INT and TERM first, so a signal cannot cut release short
+# (#1411). A release whose tmux call hangs then ends by a HUP or TERM to that tmux client, or by
+# kill -9.
+cleanup_traps release
 claim || exit 0
 while :; do
     tick || break
