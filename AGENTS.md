@@ -105,8 +105,9 @@ PRs by reading those files as its own.
 
 A pid published in a tmux option outlives the process that wrote it, and the
 kernel hands that number to another process. Never signal such a pid until
-`/proc/<pid>/comm` shows the expected name. No option publishes a pid today
-(#224), and the rule holds for any option added later:
+`/proc/<pid>/comm` shows the expected name. #224 retired `@cockpit_tui_pid`.
+`@cockpit_poll_pid` is published today and checked by name in `poll_alive`
+(`scripts/lib/hook.sh`). The rule holds for any option added later:
 
 ```sh
 read -r comm 2>/dev/null < "/proc/$pid/comm" &&
