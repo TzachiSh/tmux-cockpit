@@ -61,10 +61,11 @@ fi
 case "$pane" in %[0-9]*) ;; *) exit 0 ;; esac
 # A claude -p that the pane's claude runs stops on this pane too (#1992), so cockpit-tui's launch
 # comes first (lib/tui.sh's hook_run). 4 is that nested claude's Stop: it runs nothing here. 1 is a
-# fault, which hook_run shows once: the concession and the /goal cap still run, since they need no
-# board and an uncapped /goal chain is the costly failure, and the drain and flag_pane, which write
-# on the pane, do not. A nested claude -p whose walk faults is then taken for the pane's own by the
-# concession and the cap. A lib/tui.sh that cannot load is a fault too, which gate_fault says.
+# fault, which hook_run shows on each call in tmux: the concession and the /goal cap still run,
+# since they need no board and an uncapped /goal chain is the costly failure, and the drain and
+# flag_pane, which write on the pane, do not. A nested claude -p whose walk faults is then taken for
+# the pane's own by the concession and the cap. A lib/tui.sh that cannot load is a fault too, which
+# gate_fault says.
 # shellcheck source=lib/tui.sh
 if . "${d%/*}/lib/tui.sh" 2>/dev/null; then hook_run launch < /dev/null; own=$?
 else

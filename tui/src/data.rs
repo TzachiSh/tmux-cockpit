@@ -104,6 +104,12 @@ pub(crate) fn tmux_said(args: &[&str]) -> Result<String, String> {
     tmux_on(&argv, args)
 }
 
+/// What `show-option -gqv` prints for the global tmux option `name`, untrimmed, for the caller
+/// to read. When tmux does not answer, `tmux gave no <name>: <tmux's words>` ([`tmux_said`]).
+pub(crate) fn global_option(name: &str) -> Result<String, String> {
+    tmux_said(&["show-option", "-gqv", name]).map_err(|e| format!("tmux gave no {name}: {e}"))
+}
+
 pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
 
 /// Whether tmux's words say no server runs on the socket: `no server running on <socket>`

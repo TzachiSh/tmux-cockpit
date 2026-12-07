@@ -15538,9 +15538,10 @@ fi
 rm -rf "$RX"; unset -f rx_run; unset RX
 
 echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411) =="
-# Six scripts clean up in an EXIT trap: tmux-open-path and tmux-branch remove the picker's
-# stderr file, cockpit-panel and cockpit-board their private dir, agent-poll's release unsets
-# its slot, and tui-fetch removes its download dir and build log. Each ran that cleanup with
+# Six scripts clean up in an EXIT trap: tmux-open-path removes the stderr file of its picker,
+# its viewer and its files browser (#2190), tmux-branch its picker's, cockpit-panel and
+# cockpit-board their private dir, agent-poll's release unsets its slot, and tui-fetch removes
+# its download dir and build log. Each ran that cleanup with
 # HUP, INT and TERM caught by a trap or by bash's own handler, so the commands it started took
 # them at their default: a closed popup (tmux sends TERM, then the pty hangs up), a Ctrl-C in a
 # cooked moment or a signal to the group killed them, and what they remove stayed. tui-fetch
@@ -15554,8 +15555,8 @@ echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411
 # what is left there is the cleanup's. Four rows send one HUP while the body runs, and the EXIT
 # trap removes what the script made: the board ends through its own signal trap (130), the
 # panel and tui-fetch by that signal (129), which their EXIT trap raises again after the rm. A
-# bash waits on those two in the foreground (install.sh, bootstrap.sh, tmux-open-path's viewer),
-# and it goes on after a Ctrl-C to the group unless its child died by SIGINT. In the last two
+# bash with no INT trap of its own that waits on those two in the foreground goes on after a
+# Ctrl-C to the group unless its child died by SIGINT. In the last two
 # rows a stand-in caller of that kind runs each: it must stop, after the cleanup.
 # install.sh writes settings.json through a temp file beside it, and bootstrap.sh builds tmux
 # and fetches revdiff in a temp dir. Each is removed by an EXIT trap of the same shape (#1417).
@@ -15583,7 +15584,7 @@ case $n in
     rm) exec "$XT_RM" "$@" ;;
     tmux)
         case "$*" in
-            *@cockpit_click_line*) echo 'a.txt b.txt' ;;
+            *@cockpit_click_line*) echo "${XT_LINE-a.txt b.txt}" ;;
             *pane_current_path*) printf '%%1\0370\037\037sh\037\037%s\n' "$XT_W" ;;
             *'set-option -gu'*) echo unset > "$XT_DONE" ;;
         esac ;;
@@ -15591,7 +15592,16 @@ case $n in
     curl) exit 22 ;;
     gh) exit 1 ;;
     cargo) exit 101 ;;
-    tui) case $1 in --version) echo 'cockpit-tui 9.9.9' ;; pick|branch) exit 1 ;; esac ;;
+    tui)
+        case $1 in
+            --version) echo 'cockpit-tui 9.9.9' ;;
+            # XT_PICK: the row the picker takes, its rows read to the end first
+            pick) [ -n "${XT_PICK:-}" ] || exit 1
+                  while IFS= read -r _; do :; done; echo "$XT_PICK" ;;
+            branch) exit 1 ;;
+            # files: an esc, so no line and exit 1, as the real one's pick::answer
+            files) exit 1 ;;
+        esac ;;
 esac
 exit 0
 STAND
@@ -15602,18 +15612,23 @@ printf '#!/usr/bin/env bash\nbash "$@"\necho went-on > "$XT_DONE"\n' > "$XT/call
 bs_box "$XT/bx"; printf '{}\n' > "$XT/empty.json"; mkdir -p "$XT/mk"
 printf '#!/bin/sh\ncase $1 in */settings.json.XXXXXX) echo "${1%%.XXXXXX}"; exit 1 ;; esac\n%s\n' \
     "exec $(tq "$(command -v mktemp)") \"\$@\"" > "$XT/mk/mktemp"; chmod +x "$XT/mk/mktemp"
-xt_run() {                    # <signal> <hold glob> <script|path> [args...] -> mark|status|left
-    local sig=$1 hold=$2 f=$DIR/scripts/$3 c="" a="" g rc p d=()
-    case $3 in /*) f=$3 ;; esac; shift 3
-    rm -rf "${XT:?}/t" "$XT/p"; rm -f "$XT/mark" "$XT/go" "$XT/done"; mkdir -p "$XT/t"
+# xt_env execs its command, so it runs in a subshell: the stand-in first on PATH, in $XT/w,
+# with $XT/t as TMPDIR and XT_HOLD the stand-in's hold glob.
+xt_env() {                    # <hold glob> <command> [args...]
+    local hold=$1 g d=(); shift
     for g in HUP INT TERM; do ! sig_dfl "$g" || d+=(--default-signal="$g"); done
     # COCKPIT_TUI_BIN: XT_BIN when the row sets one (tui-fetch's binary, which is not there)
-    ( cd "$XT/w" && exec env "${d[@]}" -u TMUX -u TMUX_PANE -u COCKPIT_TUI_OFFLINE \
+    cd "$XT/w" && exec env "${d[@]}" -u TMUX -u TMUX_PANE -u COCKPIT_TUI_OFFLINE \
         -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR PATH="$XT/bin:$PATH" TMPDIR="$XT/t" \
         COCKPIT_TUI_BIN="${XT_BIN:-$XT/tui}" COCKPIT_TUI_RELEASES=http://no-such-host.invalid \
         COCKPIT_LOG="$XT/log" XDG_STATE_HOME="$XT/state" XT_HOLD="$hold" XT_MARK="$XT/mark" \
-        XT_GO="$XT/go" XT_DONE="$XT/done" XT_W="$XT/w" XT_RM="$XT_RM" \
-        setsid bash "$f" "$@" ) </dev/null >/dev/null 2>&1 & p=$!
+        XT_GO="$XT/go" XT_DONE="$XT/done" XT_W="$XT/w" XT_RM="$XT_RM" "$@"
+}
+xt_run() {                    # <signal> <hold glob> <script|path> [args...] -> mark|status|left
+    local sig=$1 hold=$2 f=$DIR/scripts/$3 c="" a="" rc p
+    case $3 in /*) f=$3 ;; esac; shift 3
+    rm -rf "${XT:?}/t" "$XT/p"; rm -f "$XT/mark" "$XT/go" "$XT/done"; mkdir -p "$XT/t"
+    ( xt_env "$hold" setsid bash "$f" "$@" ) </dev/null >/dev/null 2>&1 & p=$!
     # signalled only once /proc names it, its comm bash and its argv[1] the script (#1208)
     if ! until_file "$XT/mark" held; then c="no hold"
     else
@@ -15661,6 +15676,22 @@ is "install.sh --hooks --remove: a mktemp that fails naming settings.json leaves
 # Green on master too: its trap was set only once mktemp had made the file.
 is "install.sh --hooks: a mktemp that fails naming settings.json leaves it there" \
     "1|kept" "$(xt_mk "$XT/empty.json" --hooks)"
+# tmux-open-path's viewer and files browser that end as the board closes, with no signal: once
+# md_view or browse_folder has returned, the script exits and its EXIT trap removes the stderr
+# file (#2190). The stand-in's view prints no line and exits 0, a q, and its files an esc. Green
+# on master too, where a plain rm after the board's run removed the file. No name and arguments
+# match the hold glob none, so nothing holds, and timeout bounds the run.
+xt_end() {                    # <script> [args...] -> status|left
+    local f=$DIR/scripts/$1 rc; shift
+    rm -rf "${XT:?}/t"; mkdir -p "$XT/t"
+    ( xt_env none timeout 30 bash "$f" "$@" ) </dev/null >/dev/null 2>&1; rc=$?
+    printf '%s|%s' "$rc" "$(ls -A "$XT/t" | tr '\n' ,)"
+}
+: > "$XT/w/c.md"
+is "tmux-open-path's viewer: a run that ends as the viewer closes leaves no stderr file" "0|" \
+    "$(xt_end tmux-open-path --view %1 "$XT/w/c.md" '')"
+is "tmux-open-path's files browser: a run that ends as the browser closes leaves no stderr file" \
+    "0|" "$(xt_end tmux-open-path --browse %1)"
 if ! command -v setsid >/dev/null; then skip_ "a signal in an EXIT trap's cleanup (no setsid)"
 elif [ ! -r "/proc/$$/comm" ]; then skip_ "a signal in an EXIT trap's cleanup (no /proc)"
 elif ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
@@ -15686,6 +15717,23 @@ else
         xt_ins "$xt_s" "install.sh --hooks: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "$XT/empty.json" --hooks
     done
+    # tmux-open-path's viewer and files browser hold their stderr file while the board runs
+    # (#2190). Before #2190 there was no trap and the file stayed. The EXIT trap removes it, and the
+    # status 130 is the signal trap's mark: with HUP or TERM out of it these rows end 129 and 143
+    # with no file left. A death by SIGINT also ends 130, so the INT rows cannot tell the two apart.
+    for xt_s in HUP TERM INT; do
+        xt_is "$xt_s" \
+            "tmux-open-path's viewer: a $xt_s while it runs ends it by its trap, file gone" \
+            "held|130|" 'tui view*' tmux-open-path --view %1 "$XT/w/c.md" ''
+        xt_is "$xt_s" \
+            "tmux-open-path's files browser: a $xt_s while it runs ends it by its trap, file gone" \
+            "held|130|" 'tui files*' tmux-open-path --browse %1
+    done
+    # The click picker draws the viewer in its own popup: the picker's file goes too, as the
+    # viewer takes the next one.
+    XT_LINE='a.txt c.md' XT_PICK=1 xt_is HUP \
+        "tmux-open-path: a HUP while the click picker's viewer runs leaves neither file" \
+        "held|130|" 'tui view*' tmux-open-path --pick %1
     is "cockpit-panel: a HUP to the group while its binary runs ends it by that signal, dir gone" \
         "held|129|" "$(xt_run HUP 'tui panel*' cockpit-panel -p %1)"
     is "cockpit-board: a HUP to the group while its binary runs ends it by its trap, dir gone" \
@@ -15714,7 +15762,8 @@ else
     xt_box INT "bootstrap.sh: a group Ctrl-C stops the bash that runs it, after its cleanup" \
         "held|130|" 'curl */tmux/tmux/releases/*' "$XT/caller" "$DIR/bootstrap.sh"
 fi
-rm -rf "$XT"; unset -f xt_run xt_is xt_temps xt_ins xt_box xt_mk; unset XT XT_RM xt_c xt_s
+rm -rf "$XT"; unset -f xt_env xt_run xt_is xt_temps xt_ins xt_box xt_mk xt_end
+unset XT XT_RM xt_c xt_s
 
 echo "== tmux-review: tree_diff never writes its temp index through a symlink =="
 # The shared temp dir is the agent's to write too, and it can see tree_diff's
@@ -16385,7 +16434,8 @@ echo "== install.sh and tui-fetch write, move or remove no file mktemp did not m
 # then removed. mktemp -d is the real one. The site takes the path it takes on a failed mktemp,
 # says which check refused, and the file stays as it was. tui-fetch's curl and gh fail, tmux
 # answers nothing, and rustc and cargo are stubs: nothing is fetched or built, and the row counts
-# cargo's calls.
+# cargo's calls. The closing line then names the build log's temp file, the step that stopped the
+# build, and not Rust (#2191).
 FM=$(mktmpd); mkdir -p "$FM/bin" "$FM/cwd"; printf '{}\n' > "$FM/empty.json"
 fm_mk=$(PATH=/usr/bin:/bin command -v mktemp)
 printf '#!/bin/sh\ncase $1 in -d) exec %s "$@" ;; esac\nprintf "%%s\\n" "$FM_ANSWER"\n' \
@@ -16418,12 +16468,17 @@ fm_canary; rm -f "$FM/calls"
 (cd "$FM/cwd" && env -u TMUX -u TMUX_PANE -u COCKPIT_TUI_OFFLINE FM_ANSWER="$FM/canary" \
     PATH="$FM/bin:$PATH" COCKPIT_TUI_BIN="$FM/p/bin/cockpit-tui" \
     COCKPIT_TUI_RELEASES=http://no-such-host.invalid timeout 60 \
-    "$DIR/scripts/tui-fetch" --required </dev/null >"$FM/out" 2>/dev/null)
+    "$DIR/scripts/tui-fetch" --required </dev/null >"$FM/out" 2>"$FM/ferr")
 fm_n=$( (wc -l < "$FM/calls") 2>/dev/null | tr -d ' ')
 fm_w='tui-fetch: skip: no temp file for the build log (own_tmpfile: nonempty)'
 is "tui-fetch --required: a mktemp answering a file of the user's for the build log leaves it" \
    "kept|1|cargo=0" "$(fm_kept "$FM/canary")|$(grep -cxF "$fm_w" "$FM/out")|cargo=${fm_n:-0}"
-rm -rf "$FM"; unset -f fm_canary fm_kept fm_ins; unset FM fm_mk fm_n fm_w
+fm_c="tui-fetch: cockpit-tui is required: no release reachable with your gh login, and no temp file"
+fm_c="$fm_c for the build log (above) — run \`gh auth login\`, or check TMPDIR and mktemp, then run"
+fm_c="$fm_c install.sh again"
+is "tui-fetch --required: and the closing line names the build log's temp file, not Rust (#2191)" \
+   "1|0" "$(grep -cxF "$fm_c" "$FM/ferr")|$(grep -c 'no Rust' "$FM/ferr")"
+rm -rf "$FM"; unset -f fm_canary fm_kept fm_ins; unset FM fm_mk fm_n fm_w fm_c
 
 echo "== tmux-open-path and tmux-branch write or remove no file mktemp did not make (#1322) =="
 # Each runs cockpit-tui with its stderr in a temp file, then removes the file: tmux-open-path in
@@ -19166,11 +19221,16 @@ case "$tfout" in
 esac
 is "and leaves the working binary in place" "cockpit-tui 0.8.4" "$(tf_ver)"
 tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.5)
-case "$tfout" in
-    *"has no release build for"*) ok "the marker skips the download on the next press" ;;
-    *) bad "the marker skips the download on the next press" \
-            "cockpit-tui-v0.8.5 has no release build for" "$tfout" ;;
-esac
+# #2184: the skip line and the closing lines, as regexes for tf_n, which counts the lines of
+# tfout that match one.
+tf_n() { printf '%s\n' "$tfout" | grep -cE "$1"; }
+tf_set="has no release build that runs on [^ ]+"
+tf_rq="^tui-fetch: cockpit-tui is required:"
+tf_nr="and no Rust >= 1\.99 to build it —"
+tf_gl="$tf_rq no release reachable with your gh login, $tf_nr"
+tf_bf="and the source build failed \(above\) — fix the build and run install\.sh again"
+is "the marker skips the download on the next press" "1" \
+   "$(tf_n "^tui-fetch: cockpit-tui-v0\.8\.5 $tf_set, as an earlier run found\$")"
 case "$tfout" in
     *"needs Rust >= 1.88"*) \
             ok "and still offers the source build, which the marker must never block" ;;
@@ -19185,21 +19245,21 @@ case "$tfout" in
     *) bad "the floor comes from Cargo.toml, not a second pin in the script" \
             "needs Rust >= 1.99" "$tfout" ;;
 esac
-# --required is the install path (#199): a binary that runs is success, and
-# none at all is exit 1 naming both ways out, whether settled or offline.
+# --required is the install path (#199): a binary that runs is success, and none at all is
+# exit 1. A settled release is named, with rustup as the way out. Only a run that reached no
+# release names gh auth login too (#2184).
 tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.6); tfrc=$?
 is "--required with a working binary left exits 0" "0" "$tfrc"
 mv "$TFB" "$TF/keep"
 tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.6); tfrc=$?
 is "--required with no binary and no way to build one exits 1" "1" "$tfrc"
-case "$tfout" in
-    *"cockpit-tui is required"*"no Rust >= 1.99"*"gh auth login"*rustup*) \
-            ok "and names the floor, gh auth login and rustup" ;;
-    *) bad "and names the floor, gh auth login and rustup" \
-            "cockpit-tui is required ... Rust >= 1.99 ... gh auth login ... rustup" "$tfout" ;;
-esac
+is "and names the release, the floor and rustup, not gh auth login" "1|1|0" \
+   "$(tf_n "$tf_rq cockpit-tui-v0\.8\.6 $tf_set, $tf_nr install rustup\$")|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.6 $tf_set,")|$(tf_n 'gh auth login')"
 tfout=$(PATH="$TF/shim:$PATH"; tf "$TFGONE" --required --version cockpit-tui-v0.4.0); tfrc=$?
 is "--required offline with no binary exits 1 too" "1" "$tfrc"
+is "and closes with no release reachable, gh auth login and rustup (#2184)" "1" \
+   "$(tf_n "$tf_gl run \`gh auth login\`, or install rustup\$")"
 # A gh 404 or no login is transient, yet a required binary must still try
 # cargo: a box with Rust and no gh login is the common source install.
 mkdir -p "$TF/shim99"
@@ -19232,17 +19292,108 @@ case "$tfout" in
     *) bad "and the skip line says the source build follows" \
             "... --required builds from source next" "$tfout" ;;
 esac
-# Rust 1.99 is new enough, so the closing line blames the build, not the toolchain (#243).
-case "$tfout" in
-    *"cockpit-tui is required"*"the source build failed"*) \
-            ok "a build that ran and failed is named as such" ;;
-    *) bad "a build that ran and failed is named as such" \
-            "cockpit-tui is required ... the source build failed" "$tfout" ;;
-esac
+# Rust 1.99 is new enough, so the closing line blames the build, not the toolchain (#243). The line
+# is pinned whole: no release was reached, so it names gh auth login too (#2191).
+tf_gf="$tf_rq no release reachable with your gh login, and the source build failed \(above\) —"
+is "a build that ran and failed is named as such" "1" \
+   "$(tf_n "$tf_gf run \`gh auth login\`, or fix the build and run install\.sh again\$")"
 case "$tfout" in
     *"no Rust >= "*) bad "and it does not claim there is no Rust" "no 'no Rust >=' line" "$tfout" ;;
     *) ok "and it does not claim there is no Rust" ;;
 esac
+# #2184: a release that answered names itself in the closing line, and gh auth login, which
+# cannot help there, goes. The binary is the 0.2.0 stand-in below TUI_MIN, so finish speaks, and
+# cockpit-tui-v0.8.6 is marked. shim99's rustc meets the floor and its cargo fails.
+tfout=$(PATH="$TF/shim99:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.6); tfrc=$?
+is "#2184: --required, a settled release and a failed build: the release named, no gh login" \
+   "1|1|1|0" "$tfrc|$(tf_n "$tf_rq cockpit-tui-v0\.8\.6 $tf_set, $tf_bf\$")|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.6 $tf_set,")|$(tf_n 'gh auth login')"
+tf_release cockpit-tui-v0.8.2 0.8.2 broken
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.2); tfrc=$?
+is "#2184: --required, a release build that does not run here and no Rust: the release named" \
+   "1|1|1|1|0" "$tfrc|$(
+      tf_n '^tui-fetch: the cockpit-tui-v0\.8\.2 build for [^ ]+ does not run here$')|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.2 $tf_set, $tf_nr install rustup\$")|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.2 $tf_set,")|$(tf_n 'gh auth login')"
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFR" --required --version cockpit-tui-v0.8.2); tfrc=$?
+is "#2184: and the next run says it from the mark, and closes with the same line" "1|1|1|1" \
+   "$tfrc|$(tf_n "^tui-fetch: cockpit-tui-v0\.8\.2 $tf_set, as an earlier run found\$")|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.2 $tf_set, $tf_nr install rustup\$")|$(
+      tf_n "$tf_rq cockpit-tui-v0\.8\.2 $tf_set,")"
+# #2191: a system or CPU with no release target asks nothing: download answers 2 at once, so the
+# run takes the settled path, marks the tag and builds from source, with or without --required,
+# and SETTLED names the platform. unk's uname answers Linux riscv64, which has no target. The
+# binary is still the 0.2.0 stand-in the #269 rows write, below TUI_MIN, so --required closes with
+# finish settled. cockpit-tui-v0.8.3 is unmarked and has no release in the tree, so a run that
+# asked would say so, and curlshim counts curl's forks.
+mkdir -p "$TF/unk"
+printf '#!/bin/sh\ncase "$1" in -s) echo Linux ;; -m) echo riscv64 ;; *) exec %s "$@" ;; esac\n' \
+    /usr/bin/uname > "$TF/unk/uname"
+chmod +x "$TF/unk/uname"
+tf_un="cockpit-tui-v0\.8\.3 has no release build that runs on Linux/riscv64"
+rm -f "$TF/cargo99"; : > "$TF/curlcount"
+tfout=$(PATH="$TF/unk:$TF/shim99:$TF/curlshim:$PATH"
+        tf "$TFR" --required --version cockpit-tui-v0.8.3); tfrc=$?
+is "#2191: --required on a platform with no release target asks nothing and builds from source" \
+   "1|1|1|1|0|0" "$tfrc|$(tf_n "^tui-fetch: $tf_un\$")|$(
+      cat "$TF/cargo99" 2>/dev/null | grep -c 'build --release --locked')|$(
+      tf_n "$tf_rq $tf_un, $tf_bf\$")|$(wc -l < "$TF/curlcount" | tr -d ' ')|$(
+      tf_n 'gh auth login')"
+rm -f "$TF/cargo99"
+tfout=$(PATH="$TF/unk:$TF/shim99:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.3); tfrc=$?
+is "#2191: and without --required, from the mark, it builds from source too" "0|1|1" \
+   "$tfrc|$(tf_n "^tui-fetch: $tf_un, as an earlier run found\$")|$(
+      cat "$TF/cargo99" 2>/dev/null | grep -c 'build --release --locked')"
+# No release build ever comes for such a platform, so with no cargo the line names rustup alone.
+# nocargo holds what a PATH search would run, cargo aside: for each name, the first file in PATH
+# order that is a regular file through any links and that this user may run. A PATH search skips
+# a file with no execute bit, a dangling link and a directory, and so does this, so a sourced env
+# script first on PATH with no execute bit does not shadow env. -H enters a PATH entry that is a
+# link to a folder. A relative entry is left out, since a link to it would name another folder.
+mkdir -p "$TF/nocargo"
+IFS=: read -ra tf_p <<< "$PATH"
+for tf_d in "${tf_p[@]}"; do
+    case $tf_d in /*) [ -d "$tf_d" ] || continue ;; *) continue ;; esac
+    find -H "$tf_d" -mindepth 1 -maxdepth 1 -xtype f -executable ! -name cargo -print0 2>/dev/null
+done | xargs -0 ln -s -t "$TF/nocargo" 2>/dev/null
+tfout=$(PATH="$TF/unk:$TF/nocargo"; tf "$TFR" --required --version cockpit-tui-v0.8.3); tfrc=$?
+tf_nc='^tui-fetch: no cargo either -- install rustup \(https://rustup\.rs\)$'
+is "#2191: and with no cargo there, the line names rustup alone, and the close names the platform" \
+   "1|1|1|none" "$tfrc|$(tf_n "$tf_nc")|$(tf_n "$tf_rq $tf_un, $tf_nr install rustup\$")|$(
+      PATH="$TF/unk:$TF/nocargo" command -v cargo || echo none)"
+# With no tui/Cargo.toml the build stops at its first step, so the close names the source tree
+# and not Rust (#2191). The platform and the mark are the #2191 rows' above, the binary is the
+# 0.2.0 stand-in the #269 rows write, and shim99's Rust is never asked. tui-fetch's DIR is the
+# plugin copy's physical path.
+mv "$TF/plugin/tui/Cargo.toml" "$TF/Cargo.toml.aside"
+tfout=$(PATH="$TF/unk:$TF/shim99:$PATH"
+        tf "$TFR" --required --version cockpit-tui-v0.8.3); tfrc=$?
+mv "$TF/Cargo.toml.aside" "$TF/plugin/tui/Cargo.toml"
+tf_tr="tui-fetch: cockpit-tui is required: cockpit-tui-v0.8.3 has no release build that runs on"
+tf_tr="$tf_tr Linux/riscv64, and no source tree at $(cd -P "$TF/plugin" && pwd)/tui to build from"
+is "#2191: --required and no source tree: the closing line names the tree, not Rust" "1|1|0" \
+   "$tfrc|$(printf '%s\n' "$tfout" | grep -cxF "$tf_tr — restore it and run install.sh again")|$(
+      tf_n 'no Rust')"
+# A build that installs and is still refused: cargo-old's cargo names a binary the row writes, which
+# answers 0.2.0, below TUI_MIN, so works fails after the install and the close names the installed
+# build, not a failed build or Rust (#2191). The release host is unreachable, so the run marks
+# nothing, and shim99 gives a rustc that meets the floor. The binary it installs is byte for byte
+# the stand-in the #269 rows write, so later rows find the same binary until the block puts 0.8.4
+# back.
+mkdir -p "$TF/cargo-old" "$TF/old"
+printf '#!/bin/sh\necho "cockpit-tui 0.2.0"\n' > "$TF/old/cockpit-tui"
+tf_js='{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"cockpit-tui"},"executable":"'
+printf '#!/bin/sh\necho %s\n' "$(tq "$tf_js$TF/old/cockpit-tui\"}")" > "$TF/cargo-old/cargo"
+chmod +x "$TF/old/cockpit-tui" "$TF/cargo-old/cargo"
+tfout=$(PATH="$TF/cargo-old:$TF/shim99:$PATH"; tf "$TFGONE" --required); tfrc=$?
+tf_mb=$(. "$DIR/scripts/lib/tui.sh" && printf '%s or newer within %s s' "$TUI_MIN" "$TUI_BOUND")
+tf_rf="tui-fetch: cockpit-tui is required: no release reachable with your gh login, and the build"
+tf_rf="$tf_rf from $(cd -P "$TF/plugin" && pwd)/tui was installed but does not answer --version"
+tf_rf="$tf_rf with $tf_mb — run \`gh auth login\`, or check what $TFB --version says, then run"
+is "#2191: --required, a build installed and still refused: the close names the installed build" \
+   "1|1|1|0" "$tfrc|$(tf_n '^tui-fetch: cockpit-tui built from source -> ')|$(
+      printf '%s\n' "$tfout" | grep -cxF "$tf_rf install.sh again")|$(tf_n 'no Rust')"
+unset tf_set tf_rq tf_nr tf_gl tf_bf tf_un tf_p tf_d tf_nc tf_gf tf_tr tf_js tf_mb tf_rf
 mv "$TF/keep" "$TFB"
 
 # A verified binary that will not execute here is this box's problem, not a
@@ -19275,8 +19426,8 @@ is "and it marks the tag tried and goes on to the source build" "cockpit-tui-v0.
 unset tf_b tf_hl
 
 # Releases list the Linux x86_64 asset alone (dist-workspace.toml). A Mac keeps its target,
-# so it is told there is none and goes to the source build, as Linux aarch64 does: never the
-# uname `*)` arm, which only prints a hint and builds nothing.
+# so it asks, is told there is none and goes to the source build, as Linux aarch64 does. A system
+# or CPU with no target at all asks nothing and builds too (#2191, above).
 mkdir -p "$TF/un" "$TF/r el/cockpit-tui-v0.8.8"
 printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exec %s "$@" ;; esac\n' \
     /usr/bin/uname > "$TF/un/uname"
@@ -19470,7 +19621,7 @@ standin_stop
 is "#1836: a 618 to each file's first request: tui-fetch installs the release" \
     "0|cockpit-tui 1.3.0|4" "$tfrc|$(tf_ver)|$(grep -c . "$TF/si/served")"
 fi
-unset -f tf tf_release tf_ver tf_mark
+unset -f tf tf_release tf_ver tf_mark tf_n
 fi
 
 echo "== release-notes.sh: a release lists the PRs since the final cockpit-tui tag before it =="
@@ -19908,10 +20059,9 @@ nwout=$(nw env); nwrc=$?
 is "install.sh with no binary calls no gh, curl or cargo under the suite's switch" "" \
     "$(cat "$NW/calls" 2>/dev/null)"
 is "and exits 1, since the binary is required" "1" "$nwrc"
-case "$nwout" in
-    *"cockpit-tui is required"*) ok "and says the binary is required" ;;
-    *) bad "and says the binary is required" "cockpit-tui is required ..." "$nwout" ;;
-esac
+nw_c='tui-fetch: cockpit-tui is required: COCKPIT_TUI_OFFLINE is set, and nothing was fetched or'
+is "and says the binary is required, and that COCKPIT_TUI_OFFLINE stopped the run (#2191)" "1" \
+   "$(printf '%s\n' "$nwout" | grep -cxF "$nw_c built — unset it and run install.sh again")"
 # The control: without the switch the same run reaches the recorders, so the
 # first assertion can fail.
 nw env -u COCKPIT_TUI_OFFLINE >/dev/null
@@ -19919,7 +20069,7 @@ case "$(cat "$NW/calls" 2>/dev/null)" in
     *curl*|*gh*) ok "without the switch the same run would have fetched" ;;
     *) bad "without the switch the same run would have fetched" "a gh or curl call" "none" ;;
 esac
-unset -f nw
+unset -f nw; unset nw_c
 rm -rf "$NW"
 
 echo "== nested runs: a helper runs them, one guards the socket path, one sweeps (#1104) =="
@@ -32908,7 +33058,8 @@ STUB
 chmod +x "$MVD/tui-late"
 "$TMUX_REAL" -L "$MDI" set -gu @cockpit_md_view >/dev/null 2>&1
 "$TMUX_REAL" -L "$MDI" set-environment -g COCKPIT_TUI_BIN "$MVD/tui-late" >/dev/null 2>&1
-# kill-server ends this viewer, so md_view never removes its stderr file: it goes in $MVD
+# Its stderr file goes in $MVD, where the rows after it count it: kill-server ends this viewer,
+# and tui_err's EXIT trap removes the file (#2190)
 "$TMUX_REAL" -L "$MDI" set-environment -g TMPDIR "$MVD" >/dev/null 2>&1
 # The editor rows above left the client on an editor window. On tmux master display-popup
 # is a floating pane in its target's window, not drawn over the shown one (tmux 34cd5da4).
@@ -32920,8 +33071,15 @@ else
     bad "a viewer whose footer comes late: the q close row waits for it (#1243)" \
         "# Heading, then p1" "$(mv_state)"
 fi
+mv_tmps() { ls -A "$MVD" | grep -c '^tmp\.'; }
+is "the late viewer's stderr file is in TMPDIR while it runs" "1" "$(mv_tmps)"
 "$TMUX_REAL" -L "$MDO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$MDI" kill-server >/dev/null 2>&1
+# On tmux 3.8 the popup's close sends TERM, then the pty hangs up. The row below keeps a file
+# when either HUP or TERM is out of tui_err's signal trap, so the close needs both (#2190).
+until_out 0 mv_tmps
+is "a viewer whose popup a kill-server closes leaves no stderr file in TMPDIR (#2190)" "0" \
+    "$(mv_tmps)"
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="

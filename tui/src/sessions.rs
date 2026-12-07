@@ -647,7 +647,7 @@ pub fn main(args: &[String]) -> i32 {
     };
     drop(stop);
     drop(term);
-    pick::restore_tty();
+    crate::backend::restore(crate::backend::Screen::Tty, false);
     match step {
         Step::Act(act) => match emit(&act, file.as_deref()) {
             Ok(()) => 0,

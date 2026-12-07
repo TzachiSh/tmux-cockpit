@@ -51,7 +51,9 @@ source, which needs Rust (below).
 Either way: uname picks the asset, the `.sha256` is fetched first and verified,
 and only a verified file is installed. The verified binary is then asked `--version`, within
 `TUI_BOUND`: another version is refused, and one that is silent or gives no answer in time does
-not run here, so tui-fetch marks the tag tried and builds from source (#2166). A download
+not run here, so tui-fetch marks the tag tried and builds from source (#2166).
+A system or CPU with no release target, such as Linux riscv64, builds from source too, without
+asking for a release (#2191). A download
 through curl, not gh, tries 3 times at most,
 2 s apart, whatever the error: github.com has answered one with HTTP 618 (#1836). A checksum
 mismatch, an unfetchable manifest or a
@@ -2874,7 +2876,7 @@ note.
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
   stdout and reads its stderr. It returns 0 when the binary exits 0, 4 when it exits 4, a nested
   claude's hook, and 1 on any other exit, and its callers exit 0 (#1992). Any exit but 0 or 4 is
-  shown once on the hook's client.
+  shown on the hook's client on each call in tmux, and nowhere outside tmux.
   From a binary that meets `TUI_MIN`, exit 3 gets `TUI_ABI_MSG`. An exit above 128 that
   `kill -l` names is a death by that signal, shown with the signal's number and name and the
   first line of stderr when there is one, as `exited 134, signal 6 (SIGABRT): <line>` (#2120).
@@ -3044,7 +3046,7 @@ note.
   writes on the pane (#2091), after it reads its payload (#2115), and on 4 or a fault writes
   nothing on the pane and prints nothing.
 - `hook_run` returns 0 when the binary exits 0, 4 when it exits 4, shown nowhere, and 1 on any
-  other exit, shown once. Each caller exits 0 whatever it gets.
+  other exit, shown on each call in tmux. Each caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for the hook trace (#2119, epic #2112)
@@ -3847,12 +3849,12 @@ pick, files, branch, resume, `accounts dirs`, msg, layout and hook) ends with ex
 when its reader has gone, as in `cockpit-tui --json | head -1`. Any other failed write ends it
 with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic (#2156).
 A line a verb writes on stderr goes through `out::err_line()`, which drops a failed write: the
-line is lost and the verb keeps its exit code, never a panic (#2165). A failed restore of a screen
-that `backend::init()` opens goes through it too: `backend::restore()` calls
-`ratatui::try_restore()` and writes `cockpit-tui: cannot restore the terminal: <error>`.
-`ratatui::restore()` printed it with std's eprintln macro, and `tui/clippy.toml` refuses it and
-the ratatui functions that reach it (#2170). A screen `pick::open_screen()` opens restores through
-`pick::restore_tty()`, which drops its errors and writes no line. A failed cursor show at a
+line is lost and the verb keeps its exit code, never a panic (#2165). A failed terminal restore
+goes through it too: `backend::restore()` restores every screen, on stdout for the screens that
+`backend::init()` opens and on /dev/tty for the ones `pick::open_screen()` opens, and writes
+`cockpit-tui: cannot restore the terminal: <error>` (#2181). `ratatui::restore()` printed such a
+line with std's eprintln macro, and `tui/clippy.toml` refuses it and the ratatui functions that
+reach it (#2170). A failed cursor show at a
 screen's exit goes through `out::err_line()` too. ratatui-core's `Terminal` shows a hidden cursor
 on its drop and prints a failure with that macro. Our backend writes
 `cockpit-tui: cannot show the cursor: <error>` and returns `Ok`, so the drop's own print never runs
@@ -3981,13 +3983,13 @@ workspace, no crate split.
 
 | module | owns |
 |--------|------|
-| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one (#2176), `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture, the OSC 52 copy, and `exit_on_hangup()`, the tty hangup watch |
+| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one (#2176); `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture; the OSC 52 copy; and `exit_on_hangup()`, the tty hangup watch. `restore()` is the terminal restore of every screen, on stdout or /dev/tty (#2181), except in the board's SIGHUP and SIGTERM handler, which uses `push`'s `restore_now()`. `init()` restores its own failure once raw mode is on (#2188) |
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
-| `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup |
+| `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log plugin, keeping only the writes its grant allows and appending a line to `trace/` when a plugin faults (`hook::trace`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |

@@ -466,7 +466,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<(String, String), 
     let on = on
         .filter(|n| n != accounts::UNSEEN)
         .ok_or_else(|| format!("the board names no account for {pane}, so the switch cannot tell which one it leaves"))?;
-    let raw = crate::data::tmux_said(&["show-option", "-gqv", "@cockpit_pool"]).map_err(|e| format!("tmux gave no @cockpit_pool: {e}"))?;
+    let raw = crate::data::global_option("@cockpit_pool")?;
     let pool = accounts::pool(&raw, &listed)?;
     if !pool.contains(&on) {
         return Err(format!(
@@ -646,8 +646,7 @@ fn pane_at(pane: &str) -> Result<(String, String), String> {
 fn accounts_add(pane: &str) -> Result<(), String> {
     let home = crate::data::accounts::home()?;
     let (win, _) = pane_at(pane)?;
-    let cmd =
-        crate::data::tmux_said(&["show-option", "-gqv", "@cockpit_tui_cmd"]).map_err(|e| format!("tmux gave no @cockpit_tui_cmd: {e}"))?;
+    let cmd = crate::data::global_option("@cockpit_tui_cmd")?;
     let cmd = cmd.trim_end_matches('\n');
     if cmd.is_empty() {
         return Err("@cockpit_tui_cmd is not set, which the plugin sets as it loads".into());
