@@ -159,13 +159,16 @@ decided() { tmux set-option -g @cockpit_restore_decided 1; }
 # is done, or when tm ends first. That start makes the server's environment, which every pane
 # the restore makes takes, so it goes through fresh_tmux.
 PH=''
+# What every picker's EXIT trap runs, through cleanup_traps: the temp dir, and the placeholder
+# session. PH is set and emptied only inside restore, so for the other pickers the placeholder
+# test does nothing.
+tm_rm() { rm -rf "$PICK_DIR"; [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null; }
 restore() {  # restore NAME
   local name=$1 rc verb arg line
   need_tui "tm -r"
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the restore (own_tmpdir: $own_tmpdir_why)"
-  trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"; [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null' EXIT
-  trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+  cleanup_traps tm_rm
   if [ -z "$(list)" ]; then
     # From /, as go's new session, for the reason given there (#1796).
     (cd / && fresh_tmux new-session -d -s "_restore$$" 2>/dev/null) ||
@@ -217,8 +220,7 @@ layouts() {
   need_tui "tm -r"
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the saves picker (own_tmpdir: $own_tmpdir_why)"
-  trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT
-  trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+  cleanup_traps tm_rm
   if [ -n "$(list)" ]; then
     state=$(resurrect_state) ||
       die "cockpit: tm -r could not read the tmux server's options, which say whether tmux-resurrect is loaded"
@@ -258,8 +260,7 @@ accounts() {
   log=$REPLY
   # Global, not local: the EXIT trap runs after this function has returned (#947).
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the accounts picker (own_tmpdir: $own_tmpdir_why)"
-  trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT
-  trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+  cleanup_traps tm_rm
   tui_glyphs
   # As layouts() runs the saves picker: a subshell sets the variables and execs the binary by its
   # path (#1808), and tui_glyphs_export passes the glyphs (#293). The picker runs claude auth
@@ -553,8 +554,7 @@ pick() {
   # it is a fresh dir of the user's own, as the trap removes it (#947).
   own_tmpdir PICK_DIR || die "cockpit: no temp dir for the picker (own_tmpdir: $own_tmpdir_why)"
   d=$PICK_DIR
-  trap 'trap "" HUP INT TERM; rm -rf "$PICK_DIR"' EXIT  # a hangup must not kill the rm (#1397)
-  trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+  cleanup_traps tm_rm
   # ascii is the picker's only other glyph tier: any other value draws the default.
   tui_glyphs
   while :; do

@@ -125,10 +125,8 @@ tui_state || { tui_refusal "$TUI_RC" "$TUI_VER"; fail "cockpit: $REPLY"; }
 own_tmpfile err 2>/dev/null \
     || dmsg ${CLIENT:+-c "$CLIENT"} \
         "cockpit: no temp file for cockpit-tui's errors (own_tmpfile: $own_tmpfile_why)"
-if [ -n "$err" ]; then
-    trap 'trap "" HUP INT TERM; rm -f -- "$err"' EXIT  # a signal must not stop the rm (#1411)
-    trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
-fi
+err_rm() { rm -f -- "$err"; }
+[ -z "$err" ] || cleanup_traps err_rm
 
 # The binary reads $COCKPIT_GLYPHS, never the option (#293): lib/tui.sh's pair passes it.
 tui_glyphs
