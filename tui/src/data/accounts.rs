@@ -6,8 +6,9 @@
 //! one made while the board runs is listed at its next one. Each account's newest status-line
 //! reading is kept in the state folder's [`DIR`], and [`closed_for`] says how long it keeps the
 //! account closed (#1603). [`next_folder`] makes a new account's folder for the picker's Add
-//! account, [`auth_status`] asks claude whether its login finished, and [`trust`] gives it main's
-//! trust values (#1815).
+//! account, [`auth_status`] asks claude whether its login finished, and [`trust`] gives main's
+//! trust values to it, to each account `accounts start` opens a window on, and to the account
+//! `accounts switch` moves a pane to (#1815, #1816, #1725).
 use std::path::{Path, PathBuf};
 
 pub(crate) mod trust;
@@ -157,10 +158,12 @@ const SHOWN_MAX: usize = 120;
 
 /// #1862: whether `out`, what `claude auth status` printed as it exited 1, says the folder is not
 /// logged in, as the docs give it (<https://code.claude.com/docs/en/cli-reference>): JSON whose
-/// `authMethod` is `none`. Only that field is read. The JSON can name the account, so nothing else
-/// of it is shown. Else what came back, for the error: no output, output that is not JSON,
-/// escaped onto one line ([`escaped`](crate::layout::restore::escaped)) and cut to [`SHOWN_MAX`]
-/// chars, JSON with no `authMethod` string, or another `authMethod`, shown the same way.
+/// `authMethod` is `none`. Of JSON that parses, only that field is read or shown, as the JSON can
+/// name the account. Else the error says what came back. No output shows nothing more. Output that
+/// is not JSON, such as JSON with more text after it, is shown escaped onto one line
+/// ([`escaped`](crate::layout::restore::escaped)) and cut to [`SHOWN_MAX`] chars, whatever it
+/// holds. JSON with no `authMethod` string shows none of the JSON, only that it holds none. Another
+/// `authMethod` shows that value, escaped and cut the same way.
 fn logged_out(out: &[u8]) -> Result<(), String> {
     let shown = |s: &str| super::trunc(&crate::layout::restore::escaped(s), SHOWN_MAX);
     let text = String::from_utf8_lossy(out);
