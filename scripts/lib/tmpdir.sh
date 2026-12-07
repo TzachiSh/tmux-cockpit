@@ -146,3 +146,13 @@ _own_tmpfile_ok() {
     own_tmpfile_why=links;    _ot_l=${_ot_l#"${_ot_l%% *}"}; _ot_l=${_ot_l#"${_ot_l%%[! ]*}"}
     [ "${_ot_l%% *}" = 1 ] || return 1
 }
+
+# cleanup_traps <function>: <function> runs from the EXIT trap however the script ends. Both traps
+# ignore HUP, INT and TERM first, so a second signal cannot stop the cleanup (#1397, #1411). HUP,
+# INT and TERM end the script with exit 130. bash runs the INT trap once the foreground command
+# ends, even one that did not die by SIGINT, so a SIGINT ends the script then too. A later call
+# arms both again, with its own function.
+cleanup_traps() {             # <function>
+    trap 'trap "" HUP INT TERM; '"$1" EXIT
+    trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+}

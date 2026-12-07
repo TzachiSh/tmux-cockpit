@@ -79,16 +79,15 @@ tui_ready() {
 # Without one, err is /dev/null, the stale check is off, and the notice says why. err is one global,
 # never a local: the EXIT trap reads it wherever the script ends, as tm's PICK_DIR. tui_err owns the
 # file (#2190). It removes the one an earlier call took, so the click picker's goes when its viewer
-# takes the next, then arms the traps before own_tmpfile, on the /dev/null path too, so a run with
-# no temp file still ends 130 on a signal. Both traps ignore HUP, INT and TERM first: a signal must
-# not stop the rm (#1411). The EXIT trap removes the last file however the script ends, but not one
-# a signal leaves between own_tmpfile's mktemp and its write of err. A path that would leave the
-# shell by exec after a tui_err call runs tui_err_rm first, or the trap never runs.
+# takes the next, then arms cleanup_traps with tui_err_rm before own_tmpfile, on the /dev/null path
+# too, so a run with no temp file still ends 130 on a signal. The EXIT trap removes the last file
+# however the script ends, but not one a signal leaves between own_tmpfile's mktemp and its write
+# of err. A path that would leave the shell by exec after a tui_err call runs tui_err_rm first, or
+# the trap never runs.
 err=''
 tui_err() {
     tui_err_rm
-    trap 'trap "" HUP INT TERM; tui_err_rm' EXIT
-    trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+    cleanup_traps tui_err_rm
     own_tmpfile err 2>/dev/null && return 0
     note "cockpit: no temp file for cockpit-tui's errors (own_tmpfile: $own_tmpfile_why)"
     err=/dev/null
