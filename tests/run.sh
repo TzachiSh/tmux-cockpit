@@ -19388,25 +19388,31 @@ is "#2191: --required, a build installed and still refused: the close names the 
    "1|1|1|0" "$tfrc|$(tf_n '^tui-fetch: cockpit-tui built from source -> ')|$(
       printf '%s\n' "$tfout" | grep -cxF "$tf_rf install.sh again")|$(tf_n 'no Rust')"
 # #2205: on the transient path one answer of the binary decides, the run's first ask: download's
-# skip line and the transient arm both read it. tf_ask writes $TFB as a stand-in that answers 9.9.9
-# to its first n asks and nothing after. It counts every ask in $TF/asks, which no other row reads
-# or resets. The pin cockpit-tui-v0.4.0 makes 9.9.9 not current, and the release host is
+# skip line and the transient arm both read it. tf_ask <n> [<s>] writes $TFB as a stand-in that
+# gives nothing to its first s asks (none when s is not given), answers 9.9.9 to the asks after
+# them up to the nth, and gives nothing after that. It counts every ask in $TF/asks, which no other
+# row reads or resets. The pin cockpit-tui-v0.4.0 makes 9.9.9 not current, and the release host is
 # unreachable, so the sha256.sum fetch fails and the run is transient: it marks nothing, and the
 # mark stays the #2191 rows' cockpit-tui-v0.8.3. shim's rustc is below the copy's floor, so a run
 # that builds stops at the Rust check before any cargo and installs nothing. A1's binary answers
 # one ask: a later ask that decided would make the skip line say the build is next, and the close
 # would name Rust. A2's answers three asks and not the fourth: a finish reached with no build would
 # have NOBUILD empty, and set -u would stop it before any closing line. Both want exit 0, one ask,
-# the skip line that keeps 9.9.9, no closing line and no unbound variable. The stand-in stays at
-# $TFB until the mv below puts 0.8.4 back.
-tf_ask() {                    # <n>
+# the skip line that keeps 9.9.9, no closing line and no unbound variable. A3's gives nothing to
+# its first ask and answers the next three, so the first answer refused it and every later ask
+# passes. A later ask that decided the skip line would make it keep the binary, and one that
+# decided the arm would end the run there, with no build. A3 wants exit 0, two asks, the skip line
+# that says the build is next, the build's Rust line, and no closing line, as finish's ask passes.
+# The stand-in stays at $TFB until the mv below puts 0.8.4 back.
+tf_ask() {                    # <n> [<s>]
     printf '#!/bin/sh\nn=$(cat %s 2>/dev/null)\nn=$((${n:-0} + 1))\necho "$n" > %s\n' \
         "$(tq "$TF/asks")" "$(tq "$TF/asks")" > "$TFB"
-    printf '[ "$n" -gt %s ] || echo "cockpit-tui 9.9.9"\n' "$1" >> "$TFB"
+    printf '[ "$n" -le %s ] || [ "$n" -gt %s ] || echo "cockpit-tui 9.9.9"\n' "${2:-0}" "$1" \
+        >> "$TFB"
     chmod +x "$TFB"; rm -f "$TF/asks"
 }
-tf_kp='^tui-fetch: skip: no release cockpit-tui-v0\.4\.0 \(private repository, or offline\);'
-tf_kp="$tf_kp keeping cockpit-tui 9\.9\.9\$"
+tf_sk='^tui-fetch: skip: no release cockpit-tui-v0\.4\.0 \(private repository, or offline\);'
+tf_kp="$tf_sk keeping cockpit-tui 9\.9\.9\$"
 tf_ask 1
 tfout=$(PATH="$TF/shim:$PATH"; tf "$TFGONE" --required --version cockpit-tui-v0.4.0); tfrc=$?
 is "#2205: --required, a binary that answers its first ask only: that answer decides, one ask" \
@@ -19417,7 +19423,14 @@ tfout=$(PATH="$TF/shim:$PATH"; tf "$TFGONE" --required --version cockpit-tui-v0.
 is "#2205: --required, a binary that answers three asks and not the fourth: exit 0, no stop" \
    "0|1|1|0|0" "$tfrc|$(cat "$TF/asks" 2>/dev/null)|$(tf_n "$tf_kp")|$(tf_n "$tf_rq")|$(
       tf_n 'unbound variable')"
-unset tf_set tf_rq tf_nr tf_gl tf_bf tf_un tf_p tf_d tf_nc tf_gf tf_tr tf_js tf_mb tf_rf tf_kp
+tf_ask 4 1
+tfout=$(PATH="$TF/shim:$PATH"; tf "$TFGONE" --required --version cockpit-tui-v0.4.0); tfrc=$?
+is "#2205: --required, a binary that answers every ask but the first: it builds, then exit 0" \
+   "0|2|1|1|0" "$tfrc|$(cat "$TF/asks" 2>/dev/null)|$(
+      tf_n "$tf_sk --required builds from source next\$")|$(
+      tf_n '^tui-fetch: cockpit-tui needs Rust >= 1\.99 to build from source \(found 1\.85\.0\)')|$(
+      tf_n "$tf_rq")"
+unset tf_set tf_rq tf_nr tf_gl tf_bf tf_un tf_p tf_d tf_nc tf_gf tf_tr tf_js tf_mb tf_rf tf_kp tf_sk
 mv "$TF/keep" "$TFB"
 
 # A verified binary that will not execute here is this box's problem, not a

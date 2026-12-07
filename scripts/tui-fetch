@@ -217,8 +217,9 @@ build() {                     # 0 built · 2 skipped, NOBUILD naming the step th
 # the floor's release is older than it (#1747), so the release replaces it. tui_check reads the
 # version, within its bound (#2152): a board that gives none is replaced too. With no timeout on
 # PATH it asks nothing (4), and tui-fetch says tui_refusal's line and stops, since no binary it
-# fetched or built could be asked either (#2154). have_rc is the run's one answer for the binary it
-# found: download's skip line and the transient arm read it, and ask no more (#2205).
+# fetched or built could be asked either (#2154). have_rc is the run's first answer for the binary
+# it found: download's skip line and the transient arm read it and ask no more, and finish asks
+# again (#2205).
 have=$(tui_check); have_rc=$?
 [ "$have_rc" != 4 ] || { tui_refusal 4; say "$REPLY" >&2; exit 1; }
 if [ -n "$have" ] && { [ "$have" = "$(norm "$TAG")" ] || { [ "$FROM" = default ] &&
