@@ -143,12 +143,13 @@ fi
 # one another user can create first, and its text would be pasted. Taken only when it is a
 # fresh dir of the user's own, as the trap removes it: a refusal ends the panel as a failed
 # mktemp does (#947), and says which check refused.
-d=''; own_tmpdir d || { tell "cockpit: no temp dir for the panel (own_tmpdir: $own_tmpdir_why)"
+d=''
+panel_rm() { rm -rf "$d"; }
+cleanup_traps panel_rm
+own_tmpdir d || { tell "cockpit: no temp dir for the panel (own_tmpdir: $own_tmpdir_why)"
     exit 1; }
 f="$d/act"
 buf="cockpit-panel-$$"
-panel_rm() { rm -rf "$d"; }
-cleanup_traps panel_rm
 
 # The action, run the way the binary asked; `last` says how it went, for a resume.
 act() {

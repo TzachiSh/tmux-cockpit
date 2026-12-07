@@ -71,11 +71,12 @@ fi
 # may get to write it first. Taken only when it is a fresh dir of the user's own, as the
 # trap removes it: a refusal ends the board as a failed mktemp does (#947), and says which
 # check refused.
-d=''; own_tmpdir d || {
-    say "cockpit: no temp dir for the board (own_tmpdir: $own_tmpdir_why)" 2>/dev/null; exit 1; }
-f="$d/act" note="$d/note"
+d=''
 board_rm() { rm -rf "$d"; }
 cleanup_traps board_rm
+own_tmpdir d || {
+    say "cockpit: no temp dir for the board (own_tmpdir: $own_tmpdir_why)" 2>/dev/null; exit 1; }
+f="$d/act" note="$d/note"
 
 # @cockpit_board_return off: every action is one-way, as before the loop.
 back() { [ "$(tmux show-option -gqv @cockpit_board_return 2>/dev/null)" != off ]; }

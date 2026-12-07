@@ -15638,6 +15638,26 @@ printf '%s\n' 'import subprocess, sys' 'p = subprocess.Popen(sys.argv[3:])' \
 bs_box "$XT/bx"; printf '{}\n' > "$XT/empty.json"; mkdir -p "$XT/mk"
 printf '#!/bin/sh\ncase $1 in */settings.json.XXXXXX) echo "${1%%.XXXXXX}"; exit 1 ;; esac\n%s\n' \
     "exec $(tq "$(command -v mktemp)") \"\$@\"" > "$XT/mk/mktemp"; chmod +x "$XT/mk/mktemp"
+# Two more mktemps, for #2209's rows. $XT/mh/mktemp runs the real one, prints its answer, closes
+# its stdout and only then holds while its name and arguments match the hold glob: the script has
+# the whole answer and waits on it, inside own_tmpdir or own_tmpfile, before its variable names
+# the file or folder. $XT/mf/mktemp logs its arguments in $XT/mf.log, then fails after printing
+# the name of $XT/keep, or for -d the name of $XT/keepd, an empty dir.
+mkdir -p "$XT/mh" "$XT/mf"
+{ printf '#!/bin/sh\na=$(%s "$@") || exit\n' "$(tq "$(command -v mktemp)")"
+  cat <<'MH'
+printf '%s\n' "$a"
+exec >&-
+case "mktemp $*" in ${XT_HOLD:-none})
+    echo held > "$XT_MARK"
+    i=0; while [ ! -e "$XT_GO" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done ;;
+esac
+MH
+} > "$XT/mh/mktemp"
+{ printf '#!/bin/sh\necho "mktemp $*" >> %s\n' "$(tq "$XT/mf.log")"
+  printf 'case $1 in -d) printf "%%s\\n" %s ;; *) printf "%%s\\n" %s ;; esac\nexit 1\n' \
+      "$(tq "$XT/keepd")" "$(tq "$XT/keep")"; } > "$XT/mf/mktemp"
+chmod +x "$XT/mh/mktemp" "$XT/mf/mktemp"
 # xt_env execs its command, so it runs in a subshell: the stand-in first on PATH, in $XT/w,
 # with $XT/t as TMPDIR and XT_HOLD the stand-in's hold glob.
 xt_env() {                    # <hold glob> <command> [args...]
@@ -15741,6 +15761,20 @@ is "tmux-open-path's viewer: a run that ends as the viewer closes leaves no stde
     "$(xt_end tmux-open-path --view %1 "$XT/w/c.md" '')"
 is "tmux-open-path's files browser: a run that ends as the browser closes leaves no stderr file" \
     "0|" "$(xt_end tmux-open-path --browse %1)"
+# A mktemp that fails after naming an empty file of the user's, with no signal: tmux-branch goes
+# on with no temp file, and that file stays. Green on master too, where no trap ran on that path:
+# the EXIT trap's drop must not take an answer mktemp failed on (#2209).
+: > "$XT/keep"; chmod 600 "$XT/keep"
+is "tmux-branch: a mktemp that fails naming an empty file of the user's leaves it (#2209)" \
+    "0||kept" "$(PATH=$XT/mf:$PATH xt_end tmux-branch "$XT/w/repo")|$(
+        [ -e "$XT/keep" ] && echo kept || echo gone)"
+# The same for a dir: cockpit-board arms its traps before own_tmpdir, and a mktemp -d that fails
+# after naming an empty dir of the user's ends it by the refusal's exit 1, with the dir there.
+# Green on master too, where the refusal came before the traps. The log shows the one mktemp.
+mkdir -p "$XT/keepd"; rm -f "$XT/mf.log"
+is "cockpit-board: a mktemp -d that fails naming an empty dir of the user's leaves it (#2209)" \
+    "1||kept|mktemp -d" "$(PATH=$XT/mf:$PATH xt_end cockpit-board -p %1 -c c0)|$(
+        [ -d "$XT/keepd" ] && echo kept || echo gone)|$(cat "$XT/mf.log" 2>/dev/null)"
 if ! command -v setsid >/dev/null; then skip_ "a signal in an EXIT trap's cleanup (no setsid)"
 elif [ ! -r "/proc/$$/comm" ]; then skip_ "a signal in an EXIT trap's cleanup (no /proc)"
 elif ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
@@ -15797,6 +15831,23 @@ else
         else is "$xt_n" "held|$xt_w|" "$(xt_py "$xt_s" 'tui board*' cockpit-board -p %1 -c c0)"
         fi
     done
+    # A HUP while mktemp's answer is held inside own_tmpdir or own_tmpfile, before the script's
+    # variable names it (#2209). Before #2209 tm, tmux-branch, cockpit-board and cockpit-panel
+    # armed their traps only after it, and tmux-open-path's trap found err still empty, so the
+    # file or folder stayed. The script dies by the HUP either way: 129 (#2208).
+    xt_h='a HUP while its mktemp holds the answer leaves no'
+    PATH=$XT/mh:$PATH xt_is HUP "tmux-open-path's viewer: $xt_h stderr file (#2209)" \
+        "held|129|" 'mktemp*' tmux-open-path --view %1 "$XT/w/c.md" ''
+    PATH=$XT/mh:$PATH xt_is HUP "tmux-branch: $xt_h stderr file (#2209)" \
+        "held|129|" 'mktemp*' tmux-branch "$XT/w/repo"
+    PATH=$XT/mh:$PATH xt_is HUP "cockpit-board: $xt_h temp dir (#2209)" \
+        "held|129|" 'mktemp -d*' cockpit-board -p %1 -c c0
+    PATH=$XT/mh:$PATH xt_is HUP "cockpit-panel: $xt_h temp dir (#2209)" \
+        "held|129|" 'mktemp -d*' cockpit-panel -p %1
+    PATH=$XT/mh:$PATH xt_is HUP "tm -r: $xt_h temp dir (#2209)" \
+        "held|129|" 'mktemp -d*' tm -r latest
+    PATH=$XT/mh:$PATH xt_is HUP "tm --accounts: $xt_h temp dir (#2209)" \
+        "held|129|" 'mktemp -d*' tm --accounts
     is "tui-fetch: a HUP to the group while it downloads leaves no download dir" \
         "held|129|" "$(XT_BIN=$XT/p/bin/cockpit-tui xt_run HUP 'curl *' tui-fetch)"
     is "tui-fetch: a HUP to the group while it builds leaves no build log" \
@@ -15824,7 +15875,7 @@ else
         "held|130|" 'curl */tmux/tmux/releases/*' "$XT/caller" "$DIR/bootstrap.sh"
 fi
 rm -rf "$XT"; unset -f xt_env xt_run xt_py xt_is xt_temps xt_ins xt_box xt_mk xt_end
-unset XT XT_RM xt_c xt_s xt_e xt_w xt_n
+unset XT XT_RM xt_c xt_s xt_e xt_w xt_n xt_h
 
 echo "== tmux-review: tree_diff never writes its temp index through a symlink =="
 # The shared temp dir is the agent's to write too, and it can see tree_diff's
@@ -29117,6 +29168,50 @@ until_out '' tl_up "$tlpid"
 until_out '' ls -A "$TLE/t3"
 is "a hangup while tm's EXIT trap removes the picker temp dir does not stop the rm" "held||" \
     "$(cat "$TLE/mark" 2>/dev/null)|$(tl_up "$tlpid")|$(ls -A "$TLE/t3")"
+# A HUP while tm's own_tmpdir holds mktemp's answer, before PICK_DIR names it (#2209): the picker,
+# and the saves picker of tm -r. A mktemp first on tm's PATH runs the real one, prints its answer,
+# closes its stdout, writes its process group and holds. The row signals that group only when
+# /proc names its leader as the row's run script, and is red with "no signal: group" otherwise.
+# Before #2209 tm armed its trap after own_tmpdir, and the folder stayed.
+TLH=$(mktmpd); sv_stub "$TLH"
+tl_hold() {                   # <tag> [tm args...] -> mark|tm gone, or why no signal|left
+    local d=$TLH/$1 g='' l='' a c='' p; shift
+    mkdir -p "$d/bin" "$d/t"
+    { printf '#!/bin/sh\na=$(%s "$@") || exit\nprintf "%%s\\n" "$a"\nexec >&-\n' \
+          "$(tq "$(command -v mktemp)")"
+      printf 'read -r _ _ _ _ g _ < /proc/$$/stat; echo "$g" > %s\n' "$(tq "$d/pg")"
+      printf 'echo held > %s\n' "$(tq "$d/mark")"
+      printf 'i=0; while [ ! -e %s ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done\n' \
+          "$(tq "$d/go")"; } > "$d/bin/mktemp"
+    chmod +x "$d/bin/mktemp"
+    sv_tm "$d" TMPDIR="$d/t" COCKPIT_TUI_BIN="$TLH/picker" -- "$@"
+    p=$("$TMUX_REAL" -L "$SVO" display-message -p -t t '#{pane_pid}' 2>/dev/null)
+    if ! until_file "$d/mark" held; then c="no hold"
+    else
+        g=$(cat "$d/pg" 2>/dev/null)
+        # The group's leader, read only while /proc has it (AGENTS.md, a pid is signalled only
+        # once it is verified): its cmdline must hold this row's run script.
+        if [ -n "$g" ] && [ -r "/proc/$g/cmdline" ]; then
+            while IFS= read -r -d '' a; do l="$l $a"; done 2>/dev/null < "/proc/$g/cmdline"
+        fi
+        case $l in
+            *"$d/run"*) kill -HUP -- "-$g" 2>/dev/null || c="no signal: kill" ;;
+            *) c="no signal: group" ;;
+        esac
+    fi
+    until_out '' tl_up "$p"
+    : > "$d/go"
+    until_out '' ls -A "$d/t"
+    printf '%s|%s|%s' "$(cat "$d/mark" 2>/dev/null)" "${c:-$(tl_up "$p")}" "$(ls -A "$d/t")"
+}
+if [ ! -r "/proc/$$/stat" ]; then skip_ "a HUP while tm's mktemp holds its answer (no /proc)"
+else
+    is "a HUP while the picker's mktemp holds its answer leaves no temp dir (#2209)" "held||" \
+        "$(tl_hold pick)"
+    is "a HUP while the saves picker's mktemp holds its answer leaves no temp dir (#2209)" \
+        "held||" "$(tl_hold saves -r)"
+fi
+unset -f tl_hold; unset TLH
 "$TMUX_REAL" -L "$SVS" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$SVO" kill-server >/dev/null 2>&1
 fi
