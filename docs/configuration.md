@@ -294,3 +294,24 @@ shell places and plain text to the board's own list, so such names are unsupport
 A process titled `*` or `c*` counts as an agent at every shell place, among them the
 status bar, jump, review delivery, the background-job poller, the work dir and the
 board's resume key, but not in the board's own list (#880).
+
+## Hook trace
+
+`@cockpit_trace` says which calls of the subagent hooks (`agent-state sub-*`) leave a line in
+`$XDG_STATE_HOME/tmux-cockpit/trace/<session_id>.jsonl` (`~/.local/state` if not absolute): one
+JSON object a line, by `contracts/trace-line.schema.json` (#2119).
+
+- `errors`, the default: a call whose plugin failed, panicked or planned a write beyond its grant.
+- `on`: every call.
+- `off`: none.
+
+```tmux
+set -g @cockpit_trace on
+```
+
+A line holds ids, names, counts and times: never a prompt, a tool's input or response, or an
+error's text. A call with no state folder, or whose session id is no UUID, writes no line in any
+mode. A hook in a tmux pane reads the option at each call, with one tmux call, so a change counts
+from the next call. A hook outside tmux does not read the option and keeps the default. A value
+other than the three, or a server that does not answer the read, fails the call: no plugin runs and
+nothing is written, and `hook_run` shows why on the hook's client while the server answers.

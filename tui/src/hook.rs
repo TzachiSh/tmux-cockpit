@@ -21,8 +21,9 @@
 //! them, the only file writes. A `sub-*` verb's payload is typed for its verb first ([`event`],
 //! #2119), and one that names another event fails there, before any write. The dispatcher
 //! ([`dispatch`]) then hands it to each plugin that holds a grant for its event ([`plugins`]) and
-//! keeps the writes each grant allows. A call whose plugin faults or drops a write also appends one
-//! line to the hook's `trace/` folder ([`trace`]). `acct-note`'s writes come from
+//! keeps the writes each grant allows. A call also appends one line to the hook's `trace/` folder
+//! when `@cockpit_trace` asks for it, which a sub verb in a tmux pane reads with one tmux call
+//! ([`trace`]). `acct-note`'s writes come from
 //! [`plan::note`], and its edge also reads the file of the pane's account, after tmux names that
 //! account. `session` and `session-id` write tmux options, not files: [`session`] holds their
 //! read, plan and writes.
@@ -57,8 +58,9 @@ pub enum Exit {
     Done,
     /// The work failed, and why on stderr: `--abi`, when it cannot write its number, every verb
     /// but `acct-note`, when the walk to the claude above the hook cannot read a process on its
-    /// way (#1750, #1992), a `sub-*` verb whose payload names another event, or whose plugin
-    /// failed, panicked or planned a write beyond its grant (#2119), and `acct-note` at a closing
+    /// way (#1750, #1992), a `sub-*` verb whose payload names another event, whose plugin failed,
+    /// panicked or planned a write beyond its grant, or whose read of `@cockpit_trace` in a tmux
+    /// pane failed or found no mode (#2119), and `acct-note` at a closing
     /// edge whose `@cockpit_switch` [`switch_mode`](crate::data::accounts::switch_mode) refuses or
     /// tmux does not answer, or whose `if-shell` tmux refuses (#1604).
     Failed,
@@ -235,20 +237,19 @@ fn edge(c: Call) -> Result<(), String> {
         Call::Sub(v) => {
             let ev = event::read(v, &payload).map_err(|e| format!("the payload does not type: {e}"))?;
             ev.agrees()?;
-            dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max))
+            dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max), trace::mode)
         }
         Call::AcctNote => {
             let mut edge = None;
             files(&env, |root, now| {
                 let kept = |n: &str| crate::data::accounts::reading(root, n);
                 let note = plan::note(&payload, now, &crate::data::account_at, &kept);
-                note.map(|n| {
+                let op = note.map(|n| {
                     edge = n.edge;
                     n.op
-                })
-                .into_iter()
-                .collect()
-            });
+                });
+                Ok(op.into_iter().collect())
+            })?;
             edge.map_or(Ok(()), |(pane, name)| auto_edge(&pane, &name))
         }
         Call::Launch => Ok(()),
@@ -279,15 +280,17 @@ fn auto_edge(pane: &str, name: &str) -> Result<(), String> {
 /// state folder, or a clock before 1970, writes nothing. `acct-note` also asks tmux for the
 /// pane's account, by the board's rule ([`crate::data::account_at`]), and then reads that
 /// account's file: one it cannot read keeps it from writing. The state folder before it is two
-/// variables read, no file.
-fn files(env: &env::Env, ops: impl FnOnce(&std::path::Path, u64) -> Vec<plan::Op>) {
+/// variables read, no file. An `ops` that fails writes nothing, and its error is the verb's: a sub
+/// verb's read of `@cockpit_trace` (#2119).
+fn files(env: &env::Env, ops: impl FnOnce(&std::path::Path, u64) -> Result<Vec<plan::Op>, String>) -> Result<(), String> {
     let Some(root) = env.root() else {
-        return;
+        return Ok(());
     };
     let Ok(now) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) else {
-        return;
+        return Ok(());
     };
-    apply::apply(&root, &ops(&root, now.as_secs()));
+    apply::apply(&root, &ops(&root, now.as_secs())?);
+    Ok(())
 }
 
 #[cfg(test)]

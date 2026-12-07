@@ -20569,6 +20569,32 @@ SSRC=$(printf '%s\n' "$SSSUB" | ss_hook none 1 "$DIR/scripts/agent-state" sub-st
     echo "rc=$?")
 is "the scrub on and no server answering: exit 0, nothing said, no log anywhere" \
     "rc=0|" "$SSRC|$(ss_all)"
+# #2119: in a pane, a sub verb's cockpit-tui reads @cockpit_trace with one tmux call of its own,
+# after scrub_state's under the scrub. With it on, each call's line is in the folder the scrub
+# picks. A server that does not answer that read gets no write, the scrub off too (ruling 7).
+SSU=aaaaaaaa-1111-4222-8333-444444444444
+SSUSUB='{"session_id":"'"$SSU"'","agent_id":"a1"}'
+ss_new
+printf '%s\n' "$SSUSUB" | ss_hook log 1 "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "the scrub on: in a pane, two tmux calls, scrub_state's and @cockpit_trace's read (#2119)" \
+    "2|srv/tmux-cockpit/subs/$SSU.log " "$(grep -c . "$SSD/calls" 2>/dev/null)|$(ss_all)"
+ss_new
+printf '%s\n' "$SSUSUB" |
+    ss_hook log 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "the scrub off: in a pane, one tmux call, @cockpit_trace's read (#2119)" \
+    "1|own/tmux-cockpit/subs/$SSU.log " "$(grep -c . "$SSD/calls" 2>/dev/null)|$(ss_all)"
+"$TMUX_REAL" -L "$SS" set-option -g @cockpit_trace on
+ss_new
+printf '%s\n' "$SSUSUB" | ss_hook srv 1 "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "the scrub on and @cockpit_trace on: a clean call's line is in the server's folder (#2119)" \
+    "srv/tmux-cockpit/subs/$SSU.log srv/tmux-cockpit/trace/$SSU.jsonl " "$(ss_all)"
+"$TMUX_REAL" -L "$SS" set-option -gu @cockpit_trace
+ss_new
+SSRC=$(printf '%s\n' "$SSSUB" |
+    ss_hook none 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start 2>&1
+    echo "rc=$?")
+is "the scrub off and no server for the trace read: exit 0, nothing said, no log (#2119)" \
+    "rc=0|" "$SSRC|$(ss_all)"
 ss_new
 printf '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write",%s}\n' \
     '"tool_input":{"file_path":"/x/a"}' |
@@ -33869,7 +33895,8 @@ fi
 
 echo "== agent-state sub-*: the documented subagent hooks append to a per-session log (#361) =="
 # SubagentStart, SubagentStop and TeammateIdle each append one line to
-# $XDG_STATE_HOME/tmux-cockpit/subs/<session_id>.log; SessionEnd drops it. No tmux call.
+# $XDG_STATE_HOME/tmux-cockpit/subs/<session_id>.log; SessionEnd drops it. With TMUX unset
+# (above), no tmux call: in a pane the binary reads @cockpit_trace (#2119).
 SLD=$(mktmpd); SLS=aaaaaaaa-1111-4222-8333-444444444444; SLT=bbbbbbbb-1111-4222-8333-444444444444
 SLDIR="$SLD/state/tmux-cockpit/subs"
 sl() {                        # <cmd> <json>  one payload through the hook, exit status last
@@ -33985,8 +34012,9 @@ SLBEFORE=$(ls "$SLDIR" | tr '\n' ' ')
 sl sub-end '{}' >/dev/null; sl sub-end '{"session_id":"../x"}' >/dev/null
 is "sub-end on no session id, or a malformed one, removes nothing" "$SLBEFORE" \
     "$(ls "$SLDIR" | tr '\n' ' ')"
-# No tmux call: a PATH with a tmux that records its use sees none. Each payload names its verb's
-# own event, so each call takes the write path (#2119).
+# No tmux call: a PATH with a tmux that records its use sees none. TMUX is unset, so a pane id alone
+# reads no @cockpit_trace. Each payload names its verb's own event, so each call takes the write
+# path (#2119).
 SLBIN="$SLD/bin"; mkdir -p "$SLBIN"
 printf '#!/bin/sh\ntouch "%s/tmux-ran"\n' "$SLD" > "$SLBIN/tmux"; chmod +x "$SLBIN/tmux"
 for c in sub-start:SubagentStart sub-stop:SubagentStop sub-idle:TeammateIdle sub-end:SessionEnd; do

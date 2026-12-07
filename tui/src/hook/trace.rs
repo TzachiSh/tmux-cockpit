@@ -1,8 +1,8 @@
 //! The hook's trace (#2119, epic #2112): one JSON line for a sub verb's call, appended to
 //! `trace/<session_id>.jsonl` in the hook's folders, by contracts/trace-line.schema.json. A line
 //! holds ids, names, counts and times alone: no prompt, no tool input or response, and no error or
-//! panic text. A call writes its line only when one of its plugins faulted or planned a write
-//! beyond its grant ([`op`]).
+//! panic text. Which calls write one is `@cockpit_trace`'s [`Mode`], which a sub verb in a tmux
+//! pane reads with one tmux call ([`mode()`]).
 use super::dispatch::{Fault, Ran};
 use super::event::HookEvent;
 use super::plan::{Dir, Op};
@@ -17,6 +17,37 @@ pub const VERSION: u32 = 1;
 const TOOL_MAX: usize = 64;
 /// The most digits a line's pane holds: the schema's `^%[0-9]{1,10}$`.
 const PANE_DIGITS: usize = 10;
+/// The tmux option that sets the [`Mode`].
+const OPTION: &str = "@cockpit_trace";
+
+/// Which calls write a line, as `@cockpit_trace` says (#2119).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// `off`: no call.
+    Off,
+    /// `on`: every call.
+    On,
+    /// `errors`, the default: a call whose plugin faulted or planned a write beyond its grant.
+    Errors,
+}
+
+/// The mode `@cockpit_trace` sets, read with one tmux call ([`crate::data::global_option`]). A
+/// tmux that does not answer is an error in that function's words, and then no plugin runs
+/// (ruling 7 on #2119).
+pub fn mode() -> Result<Mode, String> {
+    named(&crate::data::global_option(OPTION)?)
+}
+
+/// The mode tmux's answer `said` names. Unset is `errors`, the option's documented default
+/// (ruling 6 on #2119). A value that names no mode is an error that says so.
+fn named(said: &str) -> Result<Mode, String> {
+    match said.trim_end_matches('\n') {
+        "" | "errors" => Ok(Mode::Errors),
+        "on" => Ok(Mode::On),
+        "off" => Ok(Mode::Off),
+        v => Err(format!("{OPTION} is {v:?}: off, on or errors")),
+    }
+}
 
 /// One sub verb's call, as its line names it.
 pub struct Call<'a> {
@@ -41,11 +72,18 @@ pub fn micros(d: Duration) -> u64 {
     u64::try_from(d.as_micros()).unwrap_or(u64::MAX)
 }
 
-/// The trace write of call `c`, whose plugins left the records `ran`: its line appended to
-/// `trace/<session_id>.jsonl`, the file named by the session as sent, as `subs/` names a log. None
-/// when no record holds a fault or a drop, and none when [`line()`] gives no line.
-pub fn op(c: &Call, ran: &[Ran]) -> Option<Op> {
-    if !ran.iter().any(|r| r.fault.is_some() || !r.dropped.is_empty()) {
+/// The trace write of call `c` in `mode`, whose plugins left the records `ran`: its line appended
+/// to `trace/<session_id>.jsonl`, the file named by the session as sent, as `subs/` names a log.
+/// None when the mode asks for no line: `off`, or `errors` with no record that holds a fault or a
+/// drop. None too when [`line()`] gives no line.
+pub fn op(c: &Call, ran: &[Ran], mode: Mode) -> Option<Op> {
+    let faulted = ran.iter().any(|r| r.fault.is_some() || !r.dropped.is_empty());
+    let wanted = match mode {
+        Mode::Off => false,
+        Mode::On => true,
+        Mode::Errors => faulted,
+    };
+    if !wanted {
         return None;
     }
     Some(Op::Append {
@@ -324,12 +362,41 @@ pub(in crate::hook) mod tests {
         let failed = [ran("fails", 1, &[], &[], Some(Fault::Error("no answer".into())))];
         let traced = |p: &str| {
             let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
-            op(&call(&ev, None, (false, 1, 0)), &failed)
+            op(&call(&ev, None, (false, 1, 0)), &failed, Mode::Errors)
         };
         assert_eq!(traced(r#"{"session_id":"s1"}"#), None);
         let Some(Op::Append { dir, name, line }) = traced(&format!(r#"{{"session_id":"{SESSION}"}}"#)) else {
             panic!("no line for a UUID session")
         };
         assert_eq!((dir, name, line.matches('\n').count()), (Dir::Trace, format!("{SESSION}.jsonl"), 1));
+    }
+
+    /// #2119: `@cockpit_trace` is `off`, `on` or `errors`, and unset is `errors` (ruling 6). Any
+    /// other value is an error that names the option and the three modes (ruling 7).
+    #[test]
+    fn a_mode_is_off_on_or_errors_and_unset_reads_as_errors() {
+        for (answer, mode) in [
+            ("", Mode::Errors),
+            ("errors\n", Mode::Errors),
+            ("on\n", Mode::On),
+            ("off\n", Mode::Off),
+        ] {
+            assert_eq!(named(answer), Ok(mode), "{answer:?}");
+        }
+        assert_eq!(named("loud\n"), Err(r#"@cockpit_trace is "loud": off, on or errors"#.into()));
+    }
+
+    /// #2119: `on` writes a line for every call, `errors` only for one with a fault or a drop, and
+    /// `off` for none.
+    #[test]
+    fn each_mode_writes_the_lines_it_names() {
+        let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
+        let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
+        let clean = [ran("subagent-log", 1, &[Dir::Subs], &[], None)];
+        let failed = [ran("fails", 1, &[], &[], Some(Fault::Error("no answer".into())))];
+        let wrote = |records: &[Ran], mode| op(&call(&ev, None, (false, 1, 1)), records, mode).is_some();
+        for (mode, want) in [(Mode::On, [true, true]), (Mode::Errors, [false, true]), (Mode::Off, [false, false])] {
+            assert_eq!([wrote(&clean, mode), wrote(&failed, mode)], want, "{mode:?}");
+        }
     }
 }

@@ -289,6 +289,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_warn_5h`, `@cockpit_warn_7d` | `10`, `3` | the share left, in whole percent, at or under which a tile's 5-hour and weekly window take the error colour (docs/configuration.md, Allowance warnings). Each is read at the first reading the fetch parses. A value that is not a whole number from 0 to 100 is refused: that window has no line, and the log (`COCKPIT_LOG`) says why. A value already read, a refused one too, stays until the board restarts. A read that fails gives that window no line. It is tried again at the next reading, and the log says so once (#1709) |
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
+| `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/` (#2119): `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none. A sub verb in a tmux pane reads it with one tmux call at each call, so a change needs no reload. Outside tmux it is `errors`. Any other value, or a tmux that does not answer the read, fails the call with exit 1, and no plugin runs (docs/configuration.md, Hook trace) |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`; an entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
 | `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the popup as `COCKPIT_PANEL_MODE`; any other word shows a message and binds `auto` |
@@ -2873,6 +2874,8 @@ note.
   (docs/states-and-hooks.md, "Subagent event log"). None takes an argument. Each prints
   nothing on stdout and exits 0 whatever the payload, but for one whose `hook_event_name`
   names another event. That one writes nothing and exits 1 with both names on stderr (#2119).
+  So does a call in a tmux pane whose `@cockpit_trace` read fails or names no mode (the hook
+  trace's section below).
 - `sub-end` also drops the session's list of written files, `writes/<session_id>` (#1658,
   docs/review.md), and every list nobody has written in 7 days, when `writes/` is a private
   folder (`store::present_dir`, #1921). `scripts/lib/writes.sh` keeps the list's record and its
@@ -3060,16 +3063,23 @@ note.
 
 ### Contract changes for the hook trace (#2119, epic #2112)
 
-- The hook ABI is 6, from 5. A `sub-*` verb whose plugin fails, panics or plans a write beyond its
-  grant appends one line to `trace/<session_id>.jsonl` in the hook's folders, after the writes the
-  grants allow. It still exits 1 with the fault on stderr. A call with no fault writes no line.
+- The hook ABI is 6, from 5. A `sub-*` verb appends one line to `trace/<session_id>.jsonl` in the
+  hook's folders, after the writes the grants allow, as `@cockpit_trace` asks: `errors`, its
+  default, for a call whose plugin fails, panics or plans a write beyond its grant, `on` for every
+  call, `off` for none. A verb whose plugin faults still exits 1 with the fault on stderr.
+- In a tmux pane, TMUX set and TMUX_PANE a pane id, a sub verb reads `@cockpit_trace` with one
+  tmux call, `show-option -gqv`, once it has a state folder and before any plugin runs. A read
+  that fails, or a value other than `off`, `on` and `errors`, fails the call with exit 1 and why
+  on stderr: no plugin runs and nothing is written. Outside a pane it makes no tmux call, and the
+  mode is `errors`.
 - The line is one JSON object by `contracts/trace-line.schema.json`: ids, names, counts and times.
   It never holds a prompt, a tool's input or response, or an error's or panic's text. The session
   and the prompt are 32 hex, every MCP tool is `mcp`, and a panic's place is kept only under the
-  crate's `src/`. cockpit-tui makes no tmux call in a sub verb, so `tmux_calls` is 0.
+  crate's `src/`. `tmux_calls` is 1 for a call that read `@cockpit_trace` and 0 for one that did
+  not.
 - `trace/` is a hook folder like the other three: made 0700, its files 0600, and one that is a
   link, another user's or open to others gets no line. The board's `✕ hooks:` note names it too.
-  Nothing sweeps it: a line comes only with a fault.
+  Nothing sweeps it.
 - The ABI is checked per binary. A board built before this change answers ABI 5, so it refuses
   every hook verb the scripts call with ABI 6: `launch`, `session`, `session-id`, `acct-note` and
   the sub verbs. Each call exits 3. On each call in tmux, `hook_run` shows `tmux-cockpit:
@@ -4004,7 +4014,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log plugin, keeping only the writes its grant allows and appending a line to `trace/` when a plugin faults (`hook::trace`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log plugin, keeping only the writes its grant allows and appending a line to `trace/` as `@cockpit_trace` asks, which a sub verb in a tmux pane reads with one tmux call (`hook::trace`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |

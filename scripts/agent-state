@@ -48,8 +48,9 @@ lib_fault() {
 # (#361). sub-taskstop (PostToolUse, matcher TaskStop) and sub-reconcile (Stop) add what those
 # miss: a TaskStop mid-turn, and the set still in flight at the parent's turn end (#403).
 # cockpit-tui's hook writes them all (tui/src/hook/subs.rs, #1621), through hook_run: no pane,
-# no state, no tmux call but hook_run's error, lib_fault's and, under the env scrub,
-# lib/hook.sh's scrub_state read of the state folder (#1622); always exit 0.
+# no state, no tmux call but hook_run's error, lib_fault's, under the env scrub lib/hook.sh's
+# scrub_state read of the state folder (#1622), and in a pane cockpit-tui's read of
+# @cockpit_trace (#2119); always exit 0.
 case "${1:-}" in
 sub-start|sub-stop|sub-idle|sub-end|sub-taskstop|sub-reconcile)
     # shellcheck source=lib/tui.sh
