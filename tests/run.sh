@@ -15712,7 +15712,7 @@ else
             "$XT/empty.json" --hooks
     done
     # tmux-open-path's viewer and files browser hold their stderr file while the board runs
-    # (#2190). Master has no trap there, so the file stays. Here the EXIT trap removes it, and the
+    # (#2190). Before #2190 there was no trap and the file stayed. The EXIT trap removes it, and the
     # status 130 is the signal trap's mark: with HUP or TERM out of it these rows end 129 and 143
     # with no file left. A death by SIGINT also ends 130, so the INT rows cannot tell the two apart.
     for xt_s in HUP TERM INT; do
