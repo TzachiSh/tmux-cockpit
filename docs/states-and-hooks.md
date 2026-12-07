@@ -470,7 +470,7 @@ longer one arrives cut, with `… [+N chars]` after it, and matches no teammate'
   once per run (`hook::refused_dir`). The log is 0600 whatever the umask, a symlink in the
   way is never followed, the payload is read for 2 s and 256 KB at most, and the hook always
   exits 0. A `cockpit-tui` that cannot run the verb (missing, or older than the scripts)
-  writes nothing, and the hook says so once on the client.
+  writes nothing, and the hook says so on the client on each call in tmux.
 - **Install.** The six entries come with `install.sh --hooks`; an update needs it rerun
   (`sub-taskstop` and `sub-reconcile` came with #403), and `install.sh --check`'s `hooks` row warns
   when any is missing. It names, sorted, each event of examples/claude-hooks.json that lacks one of
@@ -570,10 +570,10 @@ next prompt resumes it, `/goal clear` ends it.
 
 Neither needs cockpit-tui. `review-gate` asks cockpit-tui's `launch` first (#1992), and a
 nested `claude -p`'s Stop runs neither. When the board cannot answer (missing, too old or on
-another hook ABI), or its walk cannot read a process, `hook_run` shows that once, and the count
-and the concession still run. Only the drain, the ◆ and the session id wait for a Stop
-whose launch answers. A nested `claude -p` whose walk faults is then taken for the pane's own:
-its Stop counts toward the cap, or resets the count with `stop_hook_active:false`, and reads a
+another hook ABI), or its walk cannot read a process, `hook_run` shows that on each such Stop in
+tmux, and the count and the concession still run. Only the drain, the ◆ and the session id wait for
+a Stop whose launch answers. A nested `claude -p` whose walk faults is then taken for the pane's
+own: its Stop counts toward the cap, or resets the count with `stop_hook_active:false`, and reads a
 concession.
 
 ## Agent view and background jobs
@@ -985,7 +985,7 @@ timed at 2.08 ms at the median as a hook runs it, and the load of `lib/tui.sh` w
 variable unset against absolute: 0.434 ms of the 22.411 ms render median, and 0.669 ms per load of
 `lib/tui.sh`. That is about 2% of a render, so the lib keeps it (#2121). A pane whose cockpit-tui is
 missing, stale or on another hook ABI gets an empty status line, with no context gauge, allowance or
-title, until the binary is fixed, and `hook_run`'s one message on the client says why. A
+title, until the binary is fixed, and `hook_run` says why on the client at each render in tmux. A
 wrapped one still shows the user's own line (#2115). The hooks stop the same way.
 
 The ids come from the payload's first 4 KB, read across lines up to the newline after

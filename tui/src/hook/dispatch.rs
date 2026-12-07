@@ -71,7 +71,8 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 }
 
 /// How the call ends: done, or failed with each drop and fault the records hold on one line, in
-/// the plugins' order, which hook_run shows once. A drop names its folders in name order.
+/// the plugins' order, which hook_run shows on each call in tmux. A drop names its folders in
+/// name order.
 fn said(ran: &[Ran]) -> Result<(), String> {
     let mut lines = Vec::new();
     for r in ran {
