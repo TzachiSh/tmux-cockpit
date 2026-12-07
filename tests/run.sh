@@ -19395,30 +19395,69 @@ is "#2191: --required and no source tree: the closing line names the tree, not R
       tf_n 'no Rust')"
 # A build that installs and is still refused: cargo-old's cargo names a binary the row writes, which
 # answers 0.2.0, below TUI_MIN, so works fails after the install and the close names the installed
-# build, not a failed build or Rust (#2191). The release host is unreachable, so the run marks
-# nothing, and shim99 gives a rustc that meets the floor. The binary it installs is byte for byte
-# the stand-in the #269 rows write, so later rows find the same binary until the block puts 0.8.4
-# back.
-mkdir -p "$TF/cargo-old" "$TF/old"
-printf '#!/bin/sh\necho "cockpit-tui 0.2.0"\n' > "$TF/old/cockpit-tui"
+# build, not a failed build or Rust (#2191), and in tui_refusal's words its version and TUI_MIN
+# (#2205). The release host is unreachable, so the run marks nothing, and shim99 gives a rustc that
+# meets the floor. The binary it installs is byte for byte the stand-in the #269 rows write, so
+# later rows find the same binary until the next row installs another. tf_cargo <dir> <exe> writes
+# <dir>/cargo, a cargo whose one JSON line names <exe> as the cockpit-tui it built.
 tf_js='{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"cockpit-tui"},"executable":"'
-printf '#!/bin/sh\necho %s\n' "$(tq "$tf_js$TF/old/cockpit-tui\"}")" > "$TF/cargo-old/cargo"
-chmod +x "$TF/old/cockpit-tui" "$TF/cargo-old/cargo"
+tf_je='"}'
+tf_cargo() {                  # <dir> <exe>
+    mkdir -p "$1"
+    printf '#!/bin/sh\necho %s\n' "$(tq "$tf_js$2$tf_je")" > "$1/cargo"
+    chmod +x "$1/cargo"
+}
+mkdir -p "$TF/old"
+printf '#!/bin/sh\necho "cockpit-tui 0.2.0"\n' > "$TF/old/cockpit-tui"
+chmod +x "$TF/old/cockpit-tui"
+tf_cargo "$TF/cargo-old" "$TF/old/cockpit-tui"
 tfout=$(PATH="$TF/cargo-old:$TF/shim99:$PATH"; tf "$TFGONE" --required); tfrc=$?
-tf_mb=$(. "$DIR/scripts/lib/tui.sh" && printf '%s or newer within %s s' "$TUI_MIN" "$TUI_BOUND")
-tf_rf="tui-fetch: cockpit-tui is required: no release reachable with your gh login, and the build"
-tf_rf="$tf_rf from $(cd -P "$TF/plugin" && pwd)/tui was installed but does not answer --version"
-tf_rf="$tf_rf with $tf_mb — run \`gh auth login\`, or check what $TFB --version says, then run"
-is "#2191: --required, a build installed and still refused: the close names the installed build" \
+tf_mn=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_MIN")
+tf_iw="the build from $(cd -P "$TF/plugin" && pwd)/tui was installed, but"
+tf_ck="check what $TFB --version says, then run install.sh again"
+tf_rf="tui-fetch: cockpit-tui is required: no release reachable with your gh login, and $tf_iw"
+tf_rf="$tf_rf cockpit-tui 0.2.0 is older than the plugin, which needs $tf_mn — run"
+tf_rf="$tf_rf \`gh auth login\`, or $tf_ck"
+is "#2205: --required, a build installed below TUI_MIN: the close names its version and TUI_MIN" \
    "1|1|1|0" "$tfrc|$(tf_n '^tui-fetch: cockpit-tui built from source -> ')|$(
-      printf '%s\n' "$tfout" | grep -cxF "$tf_rf install.sh again")|$(tf_n 'no Rust')"
+      printf '%s\n' "$tfout" | grep -cxF "$tf_rf")|$(tf_n 'no Rust')"
+# #2205: the refused close names which of tui_check's refusals it was, in tui_refusal's words, for
+# the answer of finish's own ask. B1 and B2 build on the settled path with unk's uname, Linux
+# riscv64, so the line is the same on every box: the run finds the mark cockpit-tui-v0.8.3 the
+# riscv64 rows above wrote, asks for no release, marks the tag again and builds, and no curl runs.
+# shim99's rustc meets the floor, and tf_cargo's cargo names the binary the row writes, which the
+# build installs at $TFB. Each run's first ask goes to the binary the row before left, B1's to the
+# 0.2.0 stand-in and B2's to B1's, and both answer at once, so neither is current. B1's binary
+# prints nothing and exits 0, tui_check's 1: the close says no cockpit-tui runs at $TFB. B2's sleeps
+# past TUI_BOUND, tui_check's 3: the close names the bound. Each wants exit 1, the built line and
+# its close, whole. B2's binary stays at $TFB until tf_ask writes A1's stand-in below.
+mkdir -p "$TF/mute" "$TF/slow"
+printf '#!/bin/sh\nexit 0\n' > "$TF/mute/cockpit-tui"
+printf '#!/bin/sh\nexec sleep 20\n' > "$TF/slow/cockpit-tui"
+chmod +x "$TF/mute/cockpit-tui" "$TF/slow/cockpit-tui"
+tf_cargo "$TF/cargo-mute" "$TF/mute/cockpit-tui"
+tf_cargo "$TF/cargo-slow" "$TF/slow/cockpit-tui"
+tf_sp="tui-fetch: cockpit-tui is required: cockpit-tui-v0.8.3 has no release build that runs on"
+tf_sp="$tf_sp Linux/riscv64, and $tf_iw"
+tfout=$(PATH="$TF/unk:$TF/cargo-mute:$TF/shim99:$PATH"
+        tf "$TFR" --required --version cockpit-tui-v0.8.3); tfrc=$?
+is "#2205: --required, a build installed that prints no version: the close says none runs there" \
+   "1|1|1" "$tfrc|$(tf_n '^tui-fetch: cockpit-tui built from source -> ')|$(
+      printf '%s\n' "$tfout" | grep -cxF "$tf_sp no cockpit-tui runs at $TFB — $tf_ck")"
+tf_bd=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$TUI_BOUND")
+tfout=$(PATH="$TF/unk:$TF/cargo-slow:$TF/shim99:$PATH"
+        tf "$TFR" --required --version cockpit-tui-v0.8.3); tfrc=$?
+is "#2205: --required, a build installed that gives no answer in time: the close names the bound" \
+   "1|1|1" "$tfrc|$(tf_n '^tui-fetch: cockpit-tui built from source -> ')|$(
+      printf '%s\n' "$tfout" |
+          grep -cxF "$tf_sp cockpit-tui at $TFB did not answer --version within $tf_bd s — $tf_ck")"
 # #2205: on the transient path one answer of the binary decides, the run's first ask: download's
 # skip line and the transient arm both read it. tf_ask <n> [<s>] writes $TFB as a stand-in that
 # gives nothing to its first s asks (none when s is not given), answers 9.9.9 to the asks after
 # them up to the nth, and gives nothing after that. It counts every ask in $TF/asks, which no other
 # row reads or resets. The pin cockpit-tui-v0.4.0 makes 9.9.9 not current, and the release host is
 # unreachable, so the sha256.sum fetch fails and the run is transient: it marks nothing, and the
-# mark stays the #2191 rows' cockpit-tui-v0.8.3. shim's rustc is below the copy's floor, so a run
+# mark stays the riscv64 rows' cockpit-tui-v0.8.3. shim's rustc is below the copy's floor, so a run
 # that builds stops at the Rust check before any cargo and installs nothing. A1's binary answers
 # one ask: a later ask that decided would make the skip line say the build is next, and the close
 # would name Rust. A2's answers three asks and not the fourth: a finish reached with no build would
@@ -19455,7 +19494,8 @@ is "#2205: --required, a binary that answers every ask but the first: it builds,
       tf_n "$tf_sk --required builds from source next\$")|$(
       tf_n '^tui-fetch: cockpit-tui needs Rust >= 1\.99 to build from source \(found 1\.85\.0\)')|$(
       tf_n "$tf_rq")"
-unset tf_set tf_rq tf_nr tf_gl tf_bf tf_un tf_p tf_d tf_nc tf_gf tf_tr tf_js tf_mb tf_rf tf_kp tf_sk
+unset tf_set tf_rq tf_nr tf_gl tf_bf tf_un tf_p tf_d tf_nc tf_gf tf_tr tf_js tf_mn tf_rf tf_kp \
+    tf_sk tf_iw tf_ck tf_sp tf_bd tf_je
 mv "$TF/keep" "$TFB"
 
 # A verified binary that will not execute here is this box's problem, not a
@@ -19683,7 +19723,7 @@ standin_stop
 is "#1836: a 618 to each file's first request: tui-fetch installs the release" \
     "0|cockpit-tui 1.3.0|4" "$tfrc|$(tf_ver)|$(grep -c . "$TF/si/served")"
 fi
-unset -f tf tf_release tf_ver tf_mark tf_n tf_ask
+unset -f tf tf_release tf_ver tf_mark tf_n tf_ask tf_cargo
 fi
 
 echo "== release-notes.sh: a release lists the PRs since the final cockpit-tui tag before it =="
