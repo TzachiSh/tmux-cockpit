@@ -129,17 +129,11 @@ fi
 # The tmux build and the revdiff fetch each work in a temp dir, removed however the script ends:
 # a RETURN trap does not run when a signal kills the shell (#1417). The dir is the script's tmp,
 # which in_own_tmpdir empties when the step returns and the EXIT trap removes if it is still
-# set. Both traps ignore HUP, INT and TERM first, so a signal cannot stop the rm. A signal sent
-# to this pid alone waits for the command in the foreground: bash runs a trap only once that
-# command ends. After the rm, the EXIT trap raises again the signal that stopped the script, so
-# it dies by it: a bash that waits on it in the foreground goes on after a Ctrl-C unless its
-# child died by SIGINT.
-tmp='' sig=''
-trap 'trap "" HUP INT TERM; rm -rf -- ${tmp:+"$tmp"}
-    [ -z "$sig" ] || { trap - "$sig"; kill -s "$sig" $$; }' EXIT
-trap 'trap "" HUP INT TERM; sig=HUP; exit 129' HUP
-trap 'trap "" HUP INT TERM; sig=INT; exit 130' INT
-trap 'trap "" HUP INT TERM; sig=TERM; exit 143' TERM
+# set. A signal sent to this pid alone waits for the command in the foreground: bash runs a
+# trap only once that command ends.
+tmp=''
+bootstrap_rm() { rm -rf -- ${tmp:+"$tmp"}; }
+cleanup_traps bootstrap_rm
 # Runs the step with tmp a fresh dir of the user's own, taken only when it is one, as the rm
 # removes it (#947), and removes the dir when the step returns. A dry run makes no dir: the step
 # only prints what it would do.
