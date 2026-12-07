@@ -74,15 +74,27 @@ tui_ready() {
     tui_state || { tui_refusal "$TUI_RC" "$TUI_VER"; note "cockpit: $REPLY"; return 1; }
 }
 
-# err: the file a cockpit-tui run writes its stderr to, so a binary older than this script
-# is told apart from a crash. Taken only when mktemp's answer is a new, empty file of the
-# user's (#1322), as the caller removes it. Without one, err is /dev/null, the stale check
-# is off, and the notice says why. It sets the caller's err, a local one included.
+# err: the file a cockpit-tui run writes its stderr to, so a binary older than this script is told
+# apart from a crash. Taken only when mktemp's answer is a new, empty file of the user's (#1322).
+# Without one, err is /dev/null, the stale check is off, and the notice says why. err is one global,
+# never a local: the EXIT trap reads it wherever the script ends, as tm's PICK_DIR. tui_err owns the
+# file (#2190). It removes the one an earlier call took, so the click picker's goes when its viewer
+# takes the next, then arms the traps before own_tmpfile, on the /dev/null path too, so a run with
+# no temp file still ends 130 on a signal. Both traps ignore HUP, INT and TERM first: a signal must
+# not stop the rm (#1411). The EXIT trap removes the last file however the script ends, but not one
+# a signal leaves between own_tmpfile's mktemp and its write of err. A path that would leave the
+# shell by exec after a tui_err call runs tui_err_rm first, or the trap never runs.
+err=''
 tui_err() {
+    tui_err_rm
+    trap 'trap "" HUP INT TERM; tui_err_rm' EXIT
+    trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
     own_tmpfile err 2>/dev/null && return 0
     note "cockpit: no temp file for cockpit-tui's errors (own_tmpfile: $own_tmpfile_why)"
     err=/dev/null
 }
+# tui_err's one remover: the file err names, unless it names none or /dev/null.
+tui_err_rm() { case $err in ''|/dev/null) ;; *) rm -f -- "$err" ;; esac; }
 
 # --- open ---------------------------------------------------------------------
 # Every path in a window's, a popup's or a run-shell's command goes through lib/fmt.sh's shq.
@@ -144,7 +156,7 @@ $(shq "$file:${ln:-1}:${col:-1}") >/dev/null 2>&1")"
 # A third argument "any" lifts the markdown-extension gate: the browser's view
 # verb sends every regular file here (#406).
 md_view() {
-    local file=$1 ln=$2 any=${3:-} out rc err size title
+    local file=$1 ln=$2 any=${3:-} out rc size title
     if [ "$any" != any ]; then
         case ${file,,} in *.md|*.markdown|*.mdown|*.mkd) ;; *) return 1 ;; esac
     fi
@@ -178,7 +190,6 @@ md_view() {
             "$COCKPIT_TUI_BIN" view ${ln:+--line "$ln"} -- "$file" 2>"$err"); rc=$?
         [ ! -s "$err" ] || cat "$err" >&2
         if tui_stale "$rc" "$err"; then rc=stale; fi
-        [ "$err" = /dev/null ] || rm -f -- "$err"
         case $rc in
             0) ;;
             stale) stale_fix; note "cockpit: $REPLY"; return 1 ;;
@@ -362,7 +373,7 @@ browse_state() {
 # view. The loop's folder is `at`: `dir` stays the pane's, the editor window's -c
 # in open_one.
 browse_folder() {
-    local pw ph err key rc sel='' path at=$dir
+    local pw ph key rc sel='' path at=$dir
     local -a STATE=()
     if [ "$BROWSE" -eq 0 ]; then
         pw=$(tmux show-option -gqv @cockpit_popup_width);  pw=${pw:-70%}
@@ -391,10 +402,8 @@ browse_folder() {
             key=$(COCKPIT_FILES_STATE=1 "$COCKPIT_TUI_BIN" files "$at" 2>"$err"); rc=$?
             [ ! -s "$err" ] || cat "$err" >&2
             if tui_stale "$rc" "$err"; then
-                [ "$err" = /dev/null ] || rm -f -- "$err"
                 stale_fix; note "cockpit: $REPLY"; return 1
             fi
-            [ "$err" = /dev/null ] || rm -f -- "$err"
         fi
         # a second line is the state; anything else after the answer stays in
         # it, and browse_act refuses a line that is not one
@@ -616,9 +625,6 @@ for i in "${!FILES[@]}"; do
 done
 # Stderr to a file: a cockpit-tui without --copy is told apart from a crash.
 tui_err
-# Both traps ignore HUP, INT and TERM first: a signal must not stop the rm (#1411).
-trap 'trap "" HUP INT TERM; [ "$err" = /dev/null ] || rm -f -- "$err"' EXIT
-trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
 key=$(printf '%s' "$rows" | "$COCKPIT_TUI_BIN" pick --copy --prompt 'open' \
       --header 'open which path' 2>"$err"); rc=$?
 [ ! -s "$err" ] || cat "$err" >&2

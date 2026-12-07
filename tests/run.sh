@@ -15532,9 +15532,10 @@ fi
 rm -rf "$RX"; unset -f rx_run; unset RX
 
 echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411) =="
-# Six scripts clean up in an EXIT trap: tmux-open-path and tmux-branch remove the picker's
-# stderr file, cockpit-panel and cockpit-board their private dir, agent-poll's release unsets
-# its slot, and tui-fetch removes its download dir and build log. Each ran that cleanup with
+# Six scripts clean up in an EXIT trap: tmux-open-path removes the stderr file of its picker,
+# its viewer and its files browser (#2190), tmux-branch its picker's, cockpit-panel and
+# cockpit-board their private dir, agent-poll's release unsets its slot, and tui-fetch removes
+# its download dir and build log. Each ran that cleanup with
 # HUP, INT and TERM caught by a trap or by bash's own handler, so the commands it started took
 # them at their default: a closed popup (tmux sends TERM, then the pty hangs up), a Ctrl-C in a
 # cooked moment or a signal to the group killed them, and what they remove stayed. tui-fetch
@@ -15548,8 +15549,8 @@ echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411
 # what is left there is the cleanup's. Four rows send one HUP while the body runs, and the EXIT
 # trap removes what the script made: the board ends through its own signal trap (130), the
 # panel and tui-fetch by that signal (129), which their EXIT trap raises again after the rm. A
-# bash waits on those two in the foreground (install.sh, bootstrap.sh, tmux-open-path's viewer),
-# and it goes on after a Ctrl-C to the group unless its child died by SIGINT. In the last two
+# bash with no INT trap of its own that waits on those two in the foreground goes on after a
+# Ctrl-C to the group unless its child died by SIGINT. In the last two
 # rows a stand-in caller of that kind runs each: it must stop, after the cleanup.
 # install.sh writes settings.json through a temp file beside it, and bootstrap.sh builds tmux
 # and fetches revdiff in a temp dir. Each is removed by an EXIT trap of the same shape (#1417).
@@ -15577,7 +15578,7 @@ case $n in
     rm) exec "$XT_RM" "$@" ;;
     tmux)
         case "$*" in
-            *@cockpit_click_line*) echo 'a.txt b.txt' ;;
+            *@cockpit_click_line*) echo "${XT_LINE-a.txt b.txt}" ;;
             *pane_current_path*) printf '%%1\0370\037\037sh\037\037%s\n' "$XT_W" ;;
             *'set-option -gu'*) echo unset > "$XT_DONE" ;;
         esac ;;
@@ -15585,7 +15586,16 @@ case $n in
     curl) exit 22 ;;
     gh) exit 1 ;;
     cargo) exit 101 ;;
-    tui) case $1 in --version) echo 'cockpit-tui 9.9.9' ;; pick|branch) exit 1 ;; esac ;;
+    tui)
+        case $1 in
+            --version) echo 'cockpit-tui 9.9.9' ;;
+            # XT_PICK: the row the picker takes, its rows read to the end first
+            pick) [ -n "${XT_PICK:-}" ] || exit 1
+                  while IFS= read -r _; do :; done; echo "$XT_PICK" ;;
+            branch) exit 1 ;;
+            # files: an esc, so no line and exit 1, as the real one's pick::answer
+            files) exit 1 ;;
+        esac ;;
 esac
 exit 0
 STAND
@@ -15596,18 +15606,23 @@ printf '#!/usr/bin/env bash\nbash "$@"\necho went-on > "$XT_DONE"\n' > "$XT/call
 bs_box "$XT/bx"; printf '{}\n' > "$XT/empty.json"; mkdir -p "$XT/mk"
 printf '#!/bin/sh\ncase $1 in */settings.json.XXXXXX) echo "${1%%.XXXXXX}"; exit 1 ;; esac\n%s\n' \
     "exec $(tq "$(command -v mktemp)") \"\$@\"" > "$XT/mk/mktemp"; chmod +x "$XT/mk/mktemp"
-xt_run() {                    # <signal> <hold glob> <script|path> [args...] -> mark|status|left
-    local sig=$1 hold=$2 f=$DIR/scripts/$3 c="" a="" g rc p d=()
-    case $3 in /*) f=$3 ;; esac; shift 3
-    rm -rf "${XT:?}/t" "$XT/p"; rm -f "$XT/mark" "$XT/go" "$XT/done"; mkdir -p "$XT/t"
+# xt_env execs its command, so it runs in a subshell: the stand-in first on PATH, in $XT/w,
+# with $XT/t as TMPDIR and XT_HOLD the stand-in's hold glob.
+xt_env() {                    # <hold glob> <command> [args...]
+    local hold=$1 g d=(); shift
     for g in HUP INT TERM; do ! sig_dfl "$g" || d+=(--default-signal="$g"); done
     # COCKPIT_TUI_BIN: XT_BIN when the row sets one (tui-fetch's binary, which is not there)
-    ( cd "$XT/w" && exec env "${d[@]}" -u TMUX -u TMUX_PANE -u COCKPIT_TUI_OFFLINE \
+    cd "$XT/w" && exec env "${d[@]}" -u TMUX -u TMUX_PANE -u COCKPIT_TUI_OFFLINE \
         -u COCKPIT_POLL_KEY -u CLAUDE_CONFIG_DIR PATH="$XT/bin:$PATH" TMPDIR="$XT/t" \
         COCKPIT_TUI_BIN="${XT_BIN:-$XT/tui}" COCKPIT_TUI_RELEASES=http://no-such-host.invalid \
         COCKPIT_LOG="$XT/log" XDG_STATE_HOME="$XT/state" XT_HOLD="$hold" XT_MARK="$XT/mark" \
-        XT_GO="$XT/go" XT_DONE="$XT/done" XT_W="$XT/w" XT_RM="$XT_RM" \
-        setsid bash "$f" "$@" ) </dev/null >/dev/null 2>&1 & p=$!
+        XT_GO="$XT/go" XT_DONE="$XT/done" XT_W="$XT/w" XT_RM="$XT_RM" "$@"
+}
+xt_run() {                    # <signal> <hold glob> <script|path> [args...] -> mark|status|left
+    local sig=$1 hold=$2 f=$DIR/scripts/$3 c="" a="" rc p
+    case $3 in /*) f=$3 ;; esac; shift 3
+    rm -rf "${XT:?}/t" "$XT/p"; rm -f "$XT/mark" "$XT/go" "$XT/done"; mkdir -p "$XT/t"
+    ( xt_env "$hold" setsid bash "$f" "$@" ) </dev/null >/dev/null 2>&1 & p=$!
     # signalled only once /proc names it, its comm bash and its argv[1] the script (#1208)
     if ! until_file "$XT/mark" held; then c="no hold"
     else
@@ -15655,6 +15670,22 @@ is "install.sh --hooks --remove: a mktemp that fails naming settings.json leaves
 # Green on master too: its trap was set only once mktemp had made the file.
 is "install.sh --hooks: a mktemp that fails naming settings.json leaves it there" \
     "1|kept" "$(xt_mk "$XT/empty.json" --hooks)"
+# tmux-open-path's viewer and files browser that end as the board closes, with no signal: once
+# md_view or browse_folder has returned, the script exits and its EXIT trap removes the stderr
+# file (#2190). The stand-in's view prints no line and exits 0, a q, and its files an esc. Green
+# on master too, where a plain rm after the board's run removed the file. No name and arguments
+# match the hold glob none, so nothing holds, and timeout bounds the run.
+xt_end() {                    # <script> [args...] -> status|left
+    local f=$DIR/scripts/$1 rc; shift
+    rm -rf "${XT:?}/t"; mkdir -p "$XT/t"
+    ( xt_env none timeout 30 bash "$f" "$@" ) </dev/null >/dev/null 2>&1; rc=$?
+    printf '%s|%s' "$rc" "$(ls -A "$XT/t" | tr '\n' ,)"
+}
+: > "$XT/w/c.md"
+is "tmux-open-path's viewer: a run that ends as the viewer closes leaves no stderr file" "0|" \
+    "$(xt_end tmux-open-path --view %1 "$XT/w/c.md" '')"
+is "tmux-open-path's files browser: a run that ends as the browser closes leaves no stderr file" \
+    "0|" "$(xt_end tmux-open-path --browse %1)"
 if ! command -v setsid >/dev/null; then skip_ "a signal in an EXIT trap's cleanup (no setsid)"
 elif [ ! -r "/proc/$$/comm" ]; then skip_ "a signal in an EXIT trap's cleanup (no /proc)"
 elif ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
@@ -15680,6 +15711,23 @@ else
         xt_ins "$xt_s" "install.sh --hooks: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "$XT/empty.json" --hooks
     done
+    # tmux-open-path's viewer and files browser hold their stderr file while the board runs
+    # (#2190). Before #2190 there was no trap and the file stayed. The EXIT trap removes it, and the
+    # status 130 is the signal trap's mark: with HUP or TERM out of it these rows end 129 and 143
+    # with no file left. A death by SIGINT also ends 130, so the INT rows cannot tell the two apart.
+    for xt_s in HUP TERM INT; do
+        xt_is "$xt_s" \
+            "tmux-open-path's viewer: a $xt_s while it runs ends it by its trap, file gone" \
+            "held|130|" 'tui view*' tmux-open-path --view %1 "$XT/w/c.md" ''
+        xt_is "$xt_s" \
+            "tmux-open-path's files browser: a $xt_s while it runs ends it by its trap, file gone" \
+            "held|130|" 'tui files*' tmux-open-path --browse %1
+    done
+    # The click picker draws the viewer in its own popup: the picker's file goes too, as the
+    # viewer takes the next one.
+    XT_LINE='a.txt c.md' XT_PICK=1 xt_is HUP \
+        "tmux-open-path: a HUP while the click picker's viewer runs leaves neither file" \
+        "held|130|" 'tui view*' tmux-open-path --pick %1
     is "cockpit-panel: a HUP to the group while its binary runs ends it by that signal, dir gone" \
         "held|129|" "$(xt_run HUP 'tui panel*' cockpit-panel -p %1)"
     is "cockpit-board: a HUP to the group while its binary runs ends it by its trap, dir gone" \
@@ -15708,7 +15756,8 @@ else
     xt_box INT "bootstrap.sh: a group Ctrl-C stops the bash that runs it, after its cleanup" \
         "held|130|" 'curl */tmux/tmux/releases/*' "$XT/caller" "$DIR/bootstrap.sh"
 fi
-rm -rf "$XT"; unset -f xt_run xt_is xt_temps xt_ins xt_box xt_mk; unset XT XT_RM xt_c xt_s
+rm -rf "$XT"; unset -f xt_env xt_run xt_is xt_temps xt_ins xt_box xt_mk xt_end
+unset XT XT_RM xt_c xt_s
 
 echo "== tmux-review: tree_diff never writes its temp index through a symlink =="
 # The shared temp dir is the agent's to write too, and it can see tree_diff's
@@ -32968,7 +33017,8 @@ STUB
 chmod +x "$MVD/tui-late"
 "$TMUX_REAL" -L "$MDI" set -gu @cockpit_md_view >/dev/null 2>&1
 "$TMUX_REAL" -L "$MDI" set-environment -g COCKPIT_TUI_BIN "$MVD/tui-late" >/dev/null 2>&1
-# kill-server ends this viewer, so md_view never removes its stderr file: it goes in $MVD
+# Its stderr file goes in $MVD, where the rows after it count it: kill-server ends this viewer,
+# and tui_err's EXIT trap removes the file (#2190)
 "$TMUX_REAL" -L "$MDI" set-environment -g TMPDIR "$MVD" >/dev/null 2>&1
 # The editor rows above left the client on an editor window. On tmux master display-popup
 # is a floating pane in its target's window, not drawn over the shown one (tmux 34cd5da4).
@@ -32980,8 +33030,15 @@ else
     bad "a viewer whose footer comes late: the q close row waits for it (#1243)" \
         "# Heading, then p1" "$(mv_state)"
 fi
+mv_tmps() { ls -A "$MVD" | grep -c '^tmp\.'; }
+is "the late viewer's stderr file is in TMPDIR while it runs" "1" "$(mv_tmps)"
 "$TMUX_REAL" -L "$MDO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$MDI" kill-server >/dev/null 2>&1
+# On tmux 3.8 the popup's close sends TERM, then the pty hangs up. The row below keeps a file
+# when either HUP or TERM is out of tui_err's signal trap, so the close needs both (#2190).
+until_out 0 mv_tmps
+is "a viewer whose popup a kill-server closes leaves no stderr file in TMPDIR (#2190)" "0" \
+    "$(mv_tmps)"
 fi
 
 echo "== tmux-open-path --folder: the file browser, and what is done with the line it prints (#363) =="
