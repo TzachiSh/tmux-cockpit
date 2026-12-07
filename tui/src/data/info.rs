@@ -216,8 +216,10 @@ fn default_refs<'a>(rows: impl IntoIterator<Item = &'a str>) -> ((String, String
 }
 
 /// `1.2.3`, the installed binary's version and path, and the version
-/// `@cockpit_tui_version` asks for when it differs (install.sh updates it:
-/// prefix U fetches only with `@cockpit_tui_fetch on`).
+/// `@cockpit_tui_version` asks for when it differs. The row reads only those two, so it names
+/// the condition and not the outcome: install.sh installs the pinned version only from a release
+/// build that runs here, or from a source build when tui/Cargo.toml is that version (#2229).
+/// Prefix U fetches only with `@cockpit_tui_fetch on`.
 fn tui_row(want: &str) -> String {
     let have = env!("CARGO_PKG_VERSION");
     let bin = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default();
@@ -226,7 +228,7 @@ fn tui_row(want: &str) -> String {
     let want = want.strip_prefix("cockpit-tui-").unwrap_or(want);
     let want = want.strip_prefix('v').unwrap_or(want);
     if !want.is_empty() && want != have {
-        format!("{have}  {bin}  (want {want} -- run install.sh)")
+        format!("{have}  {bin}  (want {want} -- install.sh installs it only if its release build runs here or tui/ is that version)")
     } else {
         format!("{have}  {bin}")
     }
