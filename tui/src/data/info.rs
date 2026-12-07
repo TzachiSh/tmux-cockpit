@@ -392,8 +392,14 @@ mod tests {
 
     #[test]
     fn tui_row_names_a_differing_pin_and_install_sh() {
-        assert!(tui_row("cockpit-tui-v9.9.9").ends_with("(want 9.9.9 -- run install.sh)"));
+        assert!(
+            tui_row("cockpit-tui-v9.9.9")
+                .ends_with("(want 9.9.9 -- install.sh installs it only if its release build runs here or tui/ is that version)")
+        );
+        assert!(!tui_row("cockpit-tui-v9.9.9").contains("run install.sh"));
         // The pre-#79 form is no longer read as cockpit-tui- (#223): shown as written.
-        assert!(tui_row(&format!("tui-v{HAVE}")).ends_with(&format!("(want tui-v{HAVE} -- run install.sh)")));
+        assert!(tui_row(&format!("tui-v{HAVE}")).ends_with(&format!(
+            "(want tui-v{HAVE} -- install.sh installs it only if its release build runs here or tui/ is that version)"
+        )));
     }
 }

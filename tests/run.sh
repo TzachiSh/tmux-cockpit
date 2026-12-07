@@ -27274,9 +27274,11 @@ is "the review row names the queued spool" "review    pending  · queued: $PISTA
     "$(printf '%s\n' "$PIOUT" | grep '^review ' | head -n 1)"
 is "the session row" "session   sid-9" "$(printf '%s\n' "$PIOUT" | grep '^session ')"
 is "the title row" "title     Fix-the-parser" "$(printf '%s\n' "$PIOUT" | grep '^title ')"
+pi_tw='(want 9.9.9 -- install.sh installs it only if its release build runs here'
+pi_tw="$pi_tw or tui/ is that version)"
 case "$(printf '%s\n' "$PIOUT" | grep '^tui ')" in
-    *"(want 9.9.9 -- run install.sh)") ok "the tui row names a version that differs" ;;
-    *) bad "the tui row names a version that differs" "(want 9.9.9 -- run install.sh)" \
+    *"$pi_tw") ok "the tui row names a version that differs" ;;
+    *) bad "the tui row names a version that differs" "$pi_tw" \
             "$(printf '%s\n' "$PIOUT" | grep '^tui ')" ;;
 esac
 is "the review dir counts pinned and delivered" \
