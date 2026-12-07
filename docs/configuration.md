@@ -308,6 +308,6 @@ set -g @cockpit_trace on
 A line holds ids, names, counts and times: never a prompt, a tool's input or response, or an
 error's text. A call with no state folder, or whose session id is no UUID, writes no line in any
 mode. A hook in a tmux pane reads the option at each call, with one tmux call, so a change counts
-from the next call. A hook outside tmux makes no tmux call and keeps the default. A value other
-than the three, or a server that does not answer the read, fails the call: no plugin runs and
+from the next call. A hook outside tmux does not read the option and keeps the default. A value
+other than the three, or a server that does not answer the read, fails the call: no plugin runs and
 nothing is written, and `hook_run` shows why on the hook's client while the server answers.
