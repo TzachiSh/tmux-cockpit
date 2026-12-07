@@ -15866,6 +15866,18 @@ else
         else is "$xt_n" "held|$xt_w|" "$(xt_py "$xt_s" 'tui board*' cockpit-board -p %1 -c c0)"
         fi
     done
+    # agent-poll held at its claim's read of the slot, after its traps are armed: a HUP or a TERM
+    # to its pid alone ends it by that signal once release has run (#2219), which only its waiter
+    # can read. Before #2219 its traps exited 129 and 143. The stand-in marks release's unset.
+    for xt_s in HUP TERM; do
+        xt_n="agent-poll: a $xt_s to its pid alone during its claim ends it by that signal,"
+        xt_n+=" after release"
+        case $xt_s in HUP) xt_w=-1 ;; *) xt_w=-15 ;; esac
+        if ! command -v python3 >/dev/null 2>&1; then skip_ "$xt_n (no python3)"
+        else rm -f "$XT/done"; is "$xt_n" "held|$xt_w||unset" "$(xt_py "$xt_s" \
+            'tmux show-option -gqv @cockpit_poll_pid' agent-poll)|$(cat "$XT/done" 2>/dev/null)"
+        fi
+    done
     # A HUP while mktemp's answer is held inside own_tmpdir or own_tmpfile, before the script's
     # variable names it (#2209). Before #2209 tm, tmux-branch, cockpit-board and cockpit-panel
     # armed their traps only after it, and tmux-open-path's trap found err still empty, so the
