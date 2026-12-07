@@ -14,7 +14,8 @@ pub enum Dir {
     /// replaces whole. Nothing sweeps it: it holds one small file per account.
     Accounts,
     /// `trace/`: a line for each sub verb call `@cockpit_trace` asks for, in `<session_id>.jsonl`
-    /// ([`super::trace`], #2119).
+    /// ([`super::trace`], #2119). A file past its [`Dir::cap`] moves to `.1`, and `sub-end` sweeps
+    /// both.
     Trace,
 }
 
@@ -32,9 +33,20 @@ impl Dir {
         }
     }
 
+    /// The size past which a file of this folder moves to its name with `.1` added, by tui.log's
+    /// rotation ([`crate::data::roll`], one generation kept): `trace/`'s alone, at
+    /// [`crate::data::LOG_CAP`] (#2119).
+    pub fn cap(self) -> Option<u64> {
+        match self {
+            Dir::Trace => Some(crate::data::LOG_CAP),
+            Dir::Subs | Dir::Writes | Dir::Accounts => None,
+        }
+    }
+
     /// Whether `sub-end`'s sweep takes a file of this name. In `subs/` only the hook's own,
     /// `*.log`, `*.live` and a temp's `.*.live.*`. In `writes/` every one: a list is named
-    /// by its session id alone. In `accounts/` and `trace/` none.
+    /// by its session id alone. In `trace/` a session's file and the one its cap moved,
+    /// `*.jsonl` and `*.jsonl.1` (#2119). In `accounts/` none.
     pub fn swept(self, name: &[u8]) -> bool {
         match self {
             Dir::Subs => {
@@ -43,7 +55,8 @@ impl Dir {
                     || name.strip_prefix(b".").is_some_and(|r| r.windows(6).any(|w| w == b".live."))
             }
             Dir::Writes => true,
-            Dir::Accounts | Dir::Trace => false,
+            Dir::Trace => name.ends_with(b".jsonl") || name.ends_with(b".jsonl.1"),
+            Dir::Accounts => false,
         }
     }
 }
@@ -68,6 +81,19 @@ impl Op {
         match self {
             Op::Append { dir, .. } | Op::Replace { dir, .. } | Op::Remove { dir, .. } | Op::Sweep { dir, .. } => *dir,
         }
+    }
+}
+
+/// `sub-end` sweeps the hook files nobody wrote for this long, 7 days: a session that never
+/// ended (a killed pane), or a temp a killed hook left.
+const SWEEP_AFTER: u64 = 7 * 24 * 3600;
+
+/// The sweep of `dir` at unix second `now`: the files [`Dir::swept`] takes that nobody wrote for
+/// `SWEEP_AFTER`. subagent-log's two sweeps and the trace's are this one (#2119).
+pub fn sweep(dir: Dir, now: u64) -> Op {
+    Op::Sweep {
+        dir,
+        before: now.saturating_sub(SWEEP_AFTER),
     }
 }
 
@@ -297,6 +323,22 @@ pub(in crate::hook) mod tests {
         ] {
             assert_eq!(Dir::Subs.swept(name.as_bytes()), subs, "{name}");
             assert!(Dir::Writes.swept(name.as_bytes()), "{name}");
+        }
+    }
+
+    /// #2119: in `trace/` the sweep takes a session's file and the one its cap moved, and nothing
+    /// else.
+    #[test]
+    fn only_trace_files_are_swept_in_trace() {
+        for (name, swept) in [
+            ("s.jsonl", true),
+            ("s.jsonl.1", true),
+            ("s.jsonl.2", false),
+            ("s.log", false),
+            ("s.live", false),
+            ("s1", false),
+        ] {
+            assert_eq!(Dir::Trace.swept(name.as_bytes()), swept, "{name}");
         }
     }
 }

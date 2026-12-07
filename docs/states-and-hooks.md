@@ -83,7 +83,7 @@ timer.
 | `WorktreeCreate` | `worktree-create` — `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD; an existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine; subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
 | `WorktreeRemove` | `worktree-remove` — when claude means to remove a tree the hook above made (remove on `ExitWorktree`, verified on 2.1.246; a subagent finishing clean, per the docs), a clean tree on a merged branch goes, tree and branch; a dirty tree or unmerged commits stay, which is claude's own rule for the trees it makes itself. `claude -p` never cleans up worktrees, so a subagent run under `-p` leaves its tree and slug branch behind; `git worktree remove` plus `git branch -d` |
 | `SessionEnd` | `off` — also puts `@cockpit_dir` back to the value the session found at its start, with its name in `@cockpit_folder` (`cockpit-tui workdir --set`, #2118), and clears `@cockpit_cwd`, unless the reason is `clear` or `resume` (see [Working tree](#working-tree)) (#323) |
-| `SessionEnd` (2nd) | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs and lists unwritten for 7 days |
+| `SessionEnd` (2nd) | `sub-end` — drops the session's subagent log and its list of written files ([review.md](review.md#review-the-agents-changes), #1658), and sweeps the logs, lists and trace files unwritten for 7 days |
 
 `needs-input` and `error` read the payload through `lib/subslog.sh` and `lib/hook.sh`. A hook
 that cannot load either writes no state: unread, a subagent's `StopFailure` and a failed tool
@@ -408,7 +408,9 @@ A `sub-*` verb whose plugin fails, panics or plans a write beyond its grant stil
 as `@cockpit_trace` asks: by default for a call with such a fault, with `on` for every call, with
 `off` never (docs/configuration.md, Hook trace). The line holds the event, the session, each plugin
 that ran with its time and folders, and the fault's kind, never its text (#2119). In a tmux pane, a
-`sub-*` verb whose server does not answer that read writes nothing, with the scrub off too.
+`sub-*` verb whose server does not answer that read writes nothing, with the scrub off too. A
+trace file past 1 MiB moves to its name with `.1` added, and `sub-end` deletes the trace files
+unwritten for 7 days.
 
 Two more rows say how an agent ended (#403), from `PostToolUse` with the matcher `TaskStop`
 (`sub-taskstop`), and a file beside the log from `Stop` (`sub-reconcile`):

@@ -4,13 +4,9 @@
 //! #2112's row with ruling 8 on #2119: `Files(Subs)` on each event, and `Files(Writes)` too at
 //! SessionEnd. PostToolUse runs it for TaskStop alone, by its matcher.
 use crate::hook::event::{Body, Event, HookEvent};
-use crate::hook::plan::{Dir, Op};
+use crate::hook::plan::{Dir, Op, sweep};
 use crate::hook::plugin::{Cap, Ctx, Effects, Grant, Plugin, Scope};
 use crate::hook::subs::{self, Row};
-
-/// `sub-end` sweeps the hook files nobody wrote for this long, 7 days: a session that never
-/// ended (a killed pane), or a temp a killed hook left.
-const SWEEP_AFTER: u64 = 7 * 24 * 3600;
 
 const SUBS: &[Cap] = &[Cap::State(Scope::Files(Dir::Subs))];
 const SUBS_AND_WRITES: &[Cap] = &[Cap::State(Scope::Files(Dir::Subs)), Cap::State(Scope::Files(Dir::Writes))];
@@ -46,8 +42,7 @@ impl Plugin for SubagentLog {
 /// payload without what the verb needs: the hook drops that event. A session id is the one every
 /// file is named by, so with none only `sub-end`'s sweeps are left.
 fn plan(ev: &HookEvent<'_>, now: u64) -> Vec<Op> {
-    let before = now.saturating_sub(SWEEP_AFTER);
-    let [subs_swept, writes_swept] = [Dir::Subs, Dir::Writes].map(|dir| Op::Sweep { dir, before });
+    let [subs_swept, writes_swept] = [Dir::Subs, Dir::Writes].map(|dir| sweep(dir, now));
     let Some(sid) = ev.head.session_id else {
         return if matches!(ev.body, Body::SessionEnd) {
             vec![subs_swept, writes_swept]

@@ -204,7 +204,8 @@ pub fn tmux_set(args: &[&str]) {
     let _ = tmux_write(args); // best effort: a failed unpublish is not actionable
 }
 
-/// #291: past this, `tui.log` becomes `tui.log.1` by [`roll`] (one generation kept).
+/// #291: past this, `tui.log` becomes `tui.log.1` by [`roll`] (one generation kept). A hook trace
+/// file is held to it too (`hook::plan::Dir::cap`, #2119).
 pub const LOG_CAP: u64 = 1 << 20;
 
 /// `f`, open for append at `path`, while it holds `cap` bytes or fewer. Past `cap`, `path` moves
