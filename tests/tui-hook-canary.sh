@@ -3,10 +3,14 @@
 # hook-canary feature puts a plugin first whose on() panics on every SubagentStart. With TMUX
 # unset and a scratch state folder, the binary's hook sub-start must exit 1 with that plugin's
 # fault as its one line of stderr, and scripts/agent-state sub-start on that binary must exit 0
-# and print nothing. Both must still write the subagent log's start row. Only a profile that
-# unwinds can do this, and the test profile always unwinds, so no cargo test row sees it. The
-# build goes to hook-canary under CARGO_TARGET_DIR, or under tui/target when that is unset, and
-# installs nothing. Run from make tui-test, last, in the same environment as its other lines.
+# and print nothing. Both must still write the subagent log's start row, and leave one trace line
+# with the canary's panic and the subagent log's write (#2119). One more call of the binary, in
+# pane %5 with a payload cut at its bound, must leave a line that names the pane and the cut: no
+# cargo test row has the binary write a trace line, so none reads that line's pane or cut. Only a
+# profile that unwinds can catch the panic, and the test profile always unwinds, so no cargo test
+# row sees it. The build goes to hook-canary under CARGO_TARGET_DIR, or under tui/target when
+# that is unset, and installs nothing. Run from make tui-test, last, in the same environment as its
+# other lines.
 # Usage: tests/tui-hook-canary.sh
 set -u
 top=$(cd "$(dirname "$0")/.." && pwd) || exit 1
@@ -31,9 +35,19 @@ exe=$(export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$top/tui/target}/hook-canary"
 COCKPIT_TUI_BIN=$exe
 # shellcheck source=../scripts/lib/tui.sh
 . "$top/scripts/lib/tui.sh" || fail "scripts/lib/tui.sh did not load"
-pay='{"session_id":"s1","agent_id":"a1"}'
-# start_row <state folder>: the subagent log's row for s1, its kind and agent
-start_row() { cut -f2,3 "$1/tmux-cockpit/subs/s1.log" 2> /dev/null | tr '\t' ' '; }
+sid=3fd5f063-a82e-4ed9-9645-b1d2864fe1a3
+pay='{"session_id":"'"$sid"'","agent_id":"a1"}'
+# start_row <state folder>: the subagent log's row for the session, its kind and agent
+start_row() { cut -f2,3 "$1/tmux-cockpit/subs/$sid.log" 2> /dev/null | tr '\t' ' '; }
+# trace <state folder>: the session's trace file, which must hold one line, matched whole by tre:
+# the canary's panic with its place in src/, then the subagent log's subs/ write, with no pane,
+# prompt or tool, and no tmux call (#2119).
+trace() { cat "$1/tmux-cockpit/trace/$sid.jsonl" 2> /dev/null; }
+tre='^\{"schema_version":1,"at":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",'
+tre+='"session":"'"${sid//-/}"'","event":"SubagentStart","cut":false,"us":[0-9]+,'
+tre+='"tmux_calls":0,"plugins":\[\{"name":"canary","us":[0-9]+,"effects":\[\],"dropped":\[\],'
+tre+='"fault":\{"kind":"panic","at":"src/hook/plugins/canary\.rs:[0-9]+:[0-9]+"\}\},'
+tre+='\{"name":"subagent-log","us":[0-9]+,"effects":\["subs"\],"dropped":\[\]\}\]\}$'
 # Under the env scrub, agent-state reads the state folder from a tmux server: none here.
 run() { env -u TMUX -u TMUX_PANE -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB "$@"; }
 
@@ -46,7 +60,28 @@ rc=$?
 re='^cockpit-tui: hook: plugin canary panicked at src/hook/plugins/canary\.rs:[0-9]+:[0-9]+$'
 [[ $err =~ $re ]] || fail "the binary's stderr is [$err], want one line: the canary plugin's fault"
 row=$(start_row "$st/a")
-[ "$row" = "start a1" ] || fail "the binary wrote [$row] to subs/s1.log, want start a1"
+[ "$row" = "start a1" ] || fail "the binary wrote [$row] to subs/$sid.log, want start a1"
+line=$(trace "$st/a")
+[[ $line =~ $tre ]] || fail "the binary left [$line] in trace/$sid.jsonl, want the canary's"
+
+# The binary again in pane %5, TMUX still unset, as a sub verb calls no tmux, on a payload of
+# input::MAX bytes, 262144 (tui/src/hook/input.rs): the ids first, then spaces to the bound and no
+# newline, so the read stops at its bound with nothing left in the pipe. Its line must name the
+# pane and the cut, and match tre with those two keys.
+printf -v pad '%*s' $((262144 - ${#pay})) ''
+err=$(printf '%s' "$pay$pad" | run TMUX_PANE=%5 XDG_STATE_HOME="$st/c" "$exe" hook \
+    --abi "$HOOK_ABI" sub-start 2>&1 > /dev/null)
+rc=$?
+[ "$rc" = 1 ] || fail "the binary in pane %5 on a cut payload exited $rc, want 1: $err"
+line=$(trace "$st/c")
+[[ $line == *'"pane":"%5",'* ]] ||
+    fail "the binary in pane %5 left [$line] in trace/$sid.jsonl, want the pane %5"
+[[ $line == *'"cut":true,'* ]] ||
+    fail "the binary on a payload cut at its bound left [$line] in trace/$sid.jsonl, want cut true"
+tpc=${tre/'","event":'/'","pane":"%5","event":'}
+tpc=${tpc/'"cut":false'/'"cut":true'}
+[[ $line =~ $tpc ]] ||
+    fail "the binary's cut call in pane %5 left [$line] in trace/$sid.jsonl, want the canary's"
 
 out=$(printf '%s\n' "$pay" | run XDG_STATE_HOME="$st/b" COCKPIT_TUI_BIN="$exe" \
     "$top/scripts/agent-state" sub-start 2>&1)
@@ -54,5 +89,8 @@ rc=$?
 [ "$rc" = 0 ] && [ -z "$out" ] ||
     fail "scripts/agent-state sub-start exited $rc and printed [$out], want 0 and nothing"
 row=$(start_row "$st/b")
-[ "$row" = "start a1" ] || fail "scripts/agent-state wrote [$row] to subs/s1.log, want start a1"
+[ "$row" = "start a1" ] || fail "scripts/agent-state wrote [$row] to subs/$sid.log, want start a1"
+line=$(trace "$st/b")
+[[ $line =~ $tre ]] ||
+    fail "scripts/agent-state left [$line] in trace/$sid.jsonl, want the canary's"
 echo "tui-hook-canary: a release build caught the canary plugin's panic"

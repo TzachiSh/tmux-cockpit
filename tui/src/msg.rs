@@ -262,7 +262,7 @@ fn session_of(pane: &str, answer: Option<&str>) -> Result<String, String> {
 
 /// A session id as every contract id is written: the one form the hooks save
 /// ([`crate::board::is_session_id`], #1589), its dashes dropped. `None` for any other value.
-fn sid_hex(id: &str) -> Option<String> {
+pub(crate) fn sid_hex(id: &str) -> Option<String> {
     crate::board::is_session_id(id).then(|| id.replace('-', ""))
 }
 

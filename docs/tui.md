@@ -1500,13 +1500,13 @@ of at most 4 KiB, one `\n`-terminated line, cleaned by `pick::clean` (a tab is a
 space, and control, bidi, line separator and paragraph separator characters are
 dropped, #1887). A note that fails those rules is logged and not shown.
 
-A hook folder that is not private gets a `✕` note too. The hook's folders are `subs/`, `writes/`
-and `accounts/` in the state folder's `tmux-cockpit/`. A `subs/` or `accounts/` that is a link,
-another user's or open to others gets no hook write, and nothing reads it: not the board,
-`cockpit-tui accounts` or the doctor (#1921, #1946).
+A hook folder that is not private gets a `✕` note too. The hook's folders are `subs/`, `writes/`,
+`accounts/` and `trace/` (#2119) in the state folder's `tmux-cockpit/`. A `subs/`, `accounts/` or
+`trace/` that is a link, another user's or open to others gets no hook write, and nothing reads it:
+not the board, `cockpit-tui accounts` or the doctor (#1921, #1946).
 `writes/` holds that rule only once #1936 moves its shell writer into the hook. Until then
 scripts/lib/writes.sh refuses only a linked `writes/` when it writes, and reads it as it finds it.
-The board puts the first of the three that the store refuses on its footer as `✕ hooks:` and the
+The board puts the first of the four that the store refuses on its footer as `✕ hooks:` and the
 store's line, with what to do, once per run and never over another note (`hook::refused_dir`):
 
 ```
@@ -3057,6 +3057,28 @@ note.
   other exit, shown on each call in tmux. Each caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for the hook trace (#2119, epic #2112)
+
+- The hook ABI is 6, from 5. A `sub-*` verb whose plugin fails, panics or plans a write beyond its
+  grant appends one line to `trace/<session_id>.jsonl` in the hook's folders, after the writes the
+  grants allow. It still exits 1 with the fault on stderr. A call with no fault writes no line.
+- The line is one JSON object by `contracts/trace-line.schema.json`: ids, names, counts and times.
+  It never holds a prompt, a tool's input or response, or an error's or panic's text. The session
+  and the prompt are 32 hex, every MCP tool is `mcp`, and a panic's place is kept only under the
+  crate's `src/`. cockpit-tui makes no tmux call in a sub verb, so `tmux_calls` is 0.
+- `trace/` is a hook folder like the other three: made 0700, its files 0600, and one that is a
+  link, another user's or open to others gets no line. The board's `✕ hooks:` note names it too.
+  Nothing sweeps it: a line comes only with a fault.
+- The ABI is checked per binary. A board built before this change answers ABI 5, so it refuses
+  every hook verb the scripts call with ABI 6: `launch`, `session`, `session-id`, `acct-note` and
+  the sub verbs. Each call exits 3. On each call in tmux, `hook_run` shows `tmux-cockpit:
+  cockpit-tui hook <verb> exited 3; cockpit-tui is not on the plugin's hook ABI 6: run make tui`.
+  The config load and `install.sh --check` say the same. Agent-state's hooks then write no pane
+  state and no subagent log row, while the poller's writes go on. Such a board still meets
+  `TUI_MIN`, 0.8.4, so unpinned `tui-fetch` keeps it. The fix is `make tui`. No release on ABI 6
+  exists yet, so no download has it.
+- `--json` and `--rows` are unchanged.
+
 ### Contract changes for trust at each start (#1816, for #61)
 
 - `cockpit-tui accounts start <name> %N`, for an account other than `main`, copies main's trust
@@ -3976,7 +3998,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log plugin, keeping only the writes its grant allows (#2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log plugin, keeping only the writes its grant allows and appending a line to `trace/` when a plugin faults (`hook::trace`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |

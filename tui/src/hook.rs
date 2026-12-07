@@ -21,12 +21,14 @@
 //! them, the only file writes. A `sub-*` verb's payload is typed for its verb first ([`event`],
 //! #2119), and one that names another event fails there, before any write. The dispatcher
 //! ([`dispatch`]) then hands it to each plugin that holds a grant for its event ([`plugins`]) and
-//! keeps the writes each grant allows. `acct-note`'s writes come from [`plan::note`], and its edge
-//! also reads the file of the pane's account, after tmux names that account. `session` and
-//! `session-id` write tmux options, not files: [`session`] holds their read, plan and writes.
+//! keeps the writes each grant allows. A call whose plugin faults or drops a write also appends one
+//! line to the hook's `trace/` folder ([`trace`]). `acct-note`'s writes come from
+//! [`plan::note`], and its edge also reads the file of the pane's account, after tmux names that
+//! account. `session` and `session-id` write tmux options, not files: [`session`] holds their
+//! read, plan and writes.
 use crate::data::Launch;
 use std::io::Write;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 mod apply;
 mod dispatch;
@@ -38,12 +40,14 @@ mod plugin;
 mod plugins;
 mod session;
 pub mod subs;
+mod trace;
 
 /// The hook ABI: the number the thin entries and this binary agree on. `HOOK_ABI` in
 /// `scripts/lib/tui.sh` holds the same number, and a run.sh row pins the two. A change to how a
-/// verb is called, its arguments or what it writes raises both in one PR: 5 since `launch` came
-/// and every verb but `acct-note` exits 4 for a nested claude (#1992).
-pub const ABI: u32 = 5;
+/// verb is called, its arguments or what it writes raises both in one PR. It was 5 from `launch`
+/// and the nested claude's exit 4 (#1992). It is 6 since a sub verb whose plugin faults or drops a
+/// write appends a line to the hook's `trace/` folder (#2119).
+pub const ABI: u32 = 6;
 
 /// How a `hook` run ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,9 +143,9 @@ impl Call {
 
 /// The first of the hook's folders in `root`, the state folder's `tmux-cockpit/`, that
 /// [`crate::store::present_dir`] refuses, as it words the refusal. The hook writes nothing in a
-/// refused `subs/` or `accounts/`, and their readers take nothing from it. `writes/` holds that
-/// rule only once #1936 moves its shell writer into the hook. The board puts the line on its
-/// footer (#1921). None while each one is private or missing.
+/// refused `subs/`, `accounts/` or `trace/`, and the readers of the first two take nothing from
+/// it. `writes/` holds that rule only once #1936 moves its shell writer into the hook. The board
+/// puts the line on its footer (#1921). None while each one is private or missing.
 pub fn refused_dir(root: &std::path::Path) -> Option<String> {
     let me = crate::store::euid();
     plan::Dir::ALL
@@ -215,8 +219,10 @@ fn ends(done: Result<(), String>) -> Exit {
 /// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its
 /// work. `launch` has none and reads no stdin: its answer is the gate's. `session` and
 /// `session-id` read and write the pane's options ([`session::run`]), with no state folder and
-/// no clock. The others plan their writes and make them in the hook's folders ([`files`]).
+/// no clock. The others plan their writes and make them in the hook's folders ([`files`]). A sub
+/// verb's trace line counts its time from the edge's start, so the payload read is in it.
 fn edge(c: Call) -> Result<(), String> {
+    let start = Instant::now();
     let (max, done): (usize, input::Done) = match c {
         Call::Launch => return Ok(()),
         Call::Session | Call::SessionId => (session::CAP, session::ids_in),
@@ -229,7 +235,7 @@ fn edge(c: Call) -> Result<(), String> {
         Call::Sub(v) => {
             let ev = event::read(v, &payload).map_err(|e| format!("the payload does not type: {e}"))?;
             ev.agrees()?;
-            dispatch::sub(&env, &ev, plugins::ALL)
+            dispatch::sub(&env, &ev, plugins::ALL, start, input::cut(&payload, max))
         }
         Call::AcctNote => {
             let mut edge = None;

@@ -46,7 +46,8 @@ tracked() {
     # tests/fixtures, skills/ (install.sh links it), and tests/freeze-rig: the
     # #1173 block reads gate.sh and its helpers. The #1420 block reads the
     # marketplace and the mod's plugin.json, the #1423 block its tsconfig.json.
-    # The msg unit tests read the agent-message schema (#1575). The release-notes
+    # The msg unit tests read the agent-message schema (#1575), and the hook trace rows read the
+    # trace-line schema and its examples (#2119). The release-notes
     # block runs .github/release-notes.sh, and the make tui-version block copies .gitignore.
     # The cargo-release action's block runs its check-homes.sh and reads its action.yml.
     # The download block runs .github/download.sh, CI's one release download, and reads the
@@ -58,6 +59,7 @@ tracked() {
                docs/tui.md docs/configuration.md \
                .claude-plugin/marketplace.json mods/cockpit-events/.claude-plugin/plugin.json \
                mods/cockpit-events/tsconfig.json contracts/agent-message.schema.json \
+               contracts/trace-line.schema.json contracts/examples/trace-line/* \
                .github/release-notes.sh .github/download.sh .github/actions/tmux/action.yml \
                .github/workflows/cockpit-tui-release.yml .github/workflows/shellcheck.yml \
                .github/actions/cargo-release/check-homes.sh \
