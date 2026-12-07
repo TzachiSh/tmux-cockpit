@@ -48,8 +48,8 @@ GitHub's generated notes above the download table.
 Releases carry a Linux x86_64 asset only. On macOS
 and Linux aarch64, tui-fetch finds no asset for the platform and builds from
 source, which needs Rust (below).
-Either way: uname picks the asset, and the release's `sha256.sum`, the checksums of all its
-assets, is fetched first. The asset is verified against its line there, and only a verified
+Either way: uname picks the asset, and the release's `sha256.sum` is fetched
+first. The asset is verified against its line there, and only a verified
 file is installed. The verified binary is then asked `--version`, within
 `TUI_BOUND`: another version is refused, and one that is silent or gives no answer in time does
 not run here, so tui-fetch marks the tag tried and builds from source (#2166).
