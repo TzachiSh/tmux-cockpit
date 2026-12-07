@@ -121,12 +121,14 @@ tui_state || { tui_refusal "$TUI_RC" "$TUI_VER"; fail "cockpit: $REPLY"; }
 # One stderr capture for the picker, removed on any exit, taken only when mktemp's answer
 # is a new, empty file of the user's (#1322). Without one the picker runs as before, a stale
 # binary is just "exited", and a message says why: the picker's alternate screen would cover
-# a line on stderr, and the popup closes with the picker.
+# a line on stderr, and the popup closes with the picker. The traps are armed first, on the path
+# with no file too, so a signal while own_tmpfile holds mktemp's answer leaves nothing (#2209).
+err=''
+err_rm() { rm -f -- "$err"; }
+cleanup_traps err_rm
 own_tmpfile err 2>/dev/null \
     || dmsg ${CLIENT:+-c "$CLIENT"} \
         "cockpit: no temp file for cockpit-tui's errors (own_tmpfile: $own_tmpfile_why)"
-err_rm() { rm -f -- "$err"; }
-[ -z "$err" ] || cleanup_traps err_rm
 
 # The binary reads $COCKPIT_GLYPHS, never the option (#293): lib/tui.sh's pair passes it.
 tui_glyphs

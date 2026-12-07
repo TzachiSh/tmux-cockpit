@@ -28,7 +28,11 @@
 # and an empty 0600 file of the user's that was there before passes; taking it loses nothing.
 # A refusal after mktemp answered removes the answer only when that loses nothing too: an empty
 # regular file of the user's that is no symlink (#1587).
-own_tmpdir_why='' own_tmpfile_why=''
+# From mktemp's answer to the write of <var>, own_tmpdir_new or own_tmpfile_new names the answer,
+# and cleanup_traps' EXIT trap removes it by the refusal's rule, so a signal in between leaves
+# nothing (#2209). One that ends mktemp itself after it made the file and before it printed the
+# name leaves it: no name reaches the shell.
+own_tmpdir_why='' own_tmpfile_why='' own_tmpdir_new='' own_tmpfile_new=''
 
 # <caller> <var>: 0 when <var> names a variable own_tmpdir or own_tmpfile can set. Their own
 # locals start with _ot_, so such a name would set the local, not the caller's variable.
@@ -48,26 +52,36 @@ own_tmpdir() {                # <var> [mktemp args...]
     _own_tmp_var own_tmpdir "$_ot_v" || return 2
     shift
     printf -v "$_ot_v" '%s' ''
-    own_tmpdir_why=mktemp;   _ot_a=$(mktemp -d "$@") || return 1
+    # The answer goes to own_tmpdir_new in the assignment that runs mktemp: bash runs a trap
+    # that waits only once that command is done, so an EXIT trap then finds the answer (#2209).
+    own_tmpdir_why=mktemp
+    own_tmpdir_new=$(mktemp -d "$@") || { own_tmpdir_new=''; return 1; }
+    _ot_a=$own_tmpdir_new
     own_tmpdir_why=answer;   [ -n "$_ot_a" ] || return 1
-    if ! _own_tmpdir_ok; then
-        # <var> is empty, so no caller's trap removes the dir mktemp -d made: it goes here, with
-        # rmdir, which takes an empty dir and nothing else, so removing it loses nothing. Only a
-        # dir of the user's, by bash's own tests on the answer as mktemp gave it, so a missing
-        # ls, dirname or basename still removes it; a missing rmdir leaves it. A symlink is never
-        # followed: -L catches link, and a name ending in / or /. is left, since -L follows
-        # link/ and link/. to the target. The cwd stays, which rmdir would take when empty.
-        # Root needs no test of its own: -O refuses / for every user but root, and rmdir cannot
-        # remove it (EBUSY). As above, no defence against a race between these tests and rmdir.
-        case $_ot_a in
-            */|*/.) ;;
-            *) [ ! -L "$_ot_a" ] && [ -d "$_ot_a" ] && [ -O "$_ot_a" ] && ! [ "$_ot_a" -ef . ] \
-                   && rmdir -- "$_ot_a" 2>/dev/null ;;
-        esac
-        return 1
-    fi
+    # <var> is empty, so no caller's trap removes the dir mktemp -d made: the drop does.
+    if ! _own_tmpdir_ok; then _own_tmpdir_drop; return 1; fi
     own_tmpdir_why=''
     printf -v "$_ot_v" '%s' "$_ot_r"
+    own_tmpdir_new=''
+}
+
+# The dir own_tmpdir_new names, own_tmpdir's answer before <var> holds it, goes with rmdir, which
+# takes an empty dir and nothing else, so removing it loses nothing: on a refusal, and from
+# cleanup_traps' EXIT trap when the script ends in between (#2209). Only a dir of the user's, by
+# bash's own tests on the answer as mktemp gave it, so a missing ls, dirname or basename still
+# removes it; a missing rmdir leaves it. A symlink is never followed: -L catches link, and a name
+# ending in / or /. is left, since -L follows link/ and link/. to the target. The cwd stays, which
+# rmdir would take when empty. Root needs no test of its own: -O refuses / for every user but
+# root, and rmdir cannot remove it (EBUSY). As above, no defence against a race between these
+# tests and rmdir. With the global empty no test holds, and no command runs.
+_own_tmpdir_drop() {
+    local _ot_d=$own_tmpdir_new
+    own_tmpdir_new=''
+    case $_ot_d in
+        */|*/.) ;;
+        *) [ ! -L "$_ot_d" ] && [ -d "$_ot_d" ] && [ -O "$_ot_d" ] && ! [ "$_ot_d" -ef . ] \
+               && rmdir -- "$_ot_d" 2>/dev/null ;;
+    esac
 }
 
 # own_tmpdir's checks on mktemp's answer _ot_a, from dash on, in own_tmpdir's locals: 0 with
@@ -103,23 +117,35 @@ own_tmpfile() {               # <var> [mktemp args...]
     shift
     # Empty before any check: a caller's EXIT trap removes what <var> names.
     printf -v "$_ot_v" '%s' ''
-    own_tmpfile_why=mktemp;   _ot_a=$(mktemp "$@") || return 1
+    # As in own_tmpdir: the answer goes to own_tmpfile_new in the assignment that runs mktemp.
+    own_tmpfile_why=mktemp
+    own_tmpfile_new=$(mktemp "$@") || { own_tmpfile_new=''; return 1; }
+    _ot_a=$own_tmpfile_new
     own_tmpfile_why=answer;   [ -n "$_ot_a" ] || return 1
-    if ! _own_tmpfile_ok; then
-        # <var> is empty, so no caller's trap removes the file mktemp made: it goes here, but
-        # only an empty regular file of the user's that is no symlink. Empty is the bar: removing
-        # such a file loses nothing, as taking one does, while a file with content may be one of
-        # the user's that mktemp named. A symlink is never followed, and a fifo or another user's
-        # file stays. Bash's own tests, on the answer as mktemp gave it, so a missing dirname or
-        # ls still removes the file; a missing rm leaves it. As above, no defence against a race:
-        # the name can change between these tests and the rm.
-        [ ! -L "$_ot_a" ] && [ -f "$_ot_a" ] && [ -O "$_ot_a" ] && [ ! -s "$_ot_a" ] \
-            && rm -f -- "$_ot_a"
-        return 1
-    fi
+    # <var> is empty, so no caller's trap removes the file mktemp made: the drop does.
+    if ! _own_tmpfile_ok; then _own_tmpfile_drop; return 1; fi
     own_tmpfile_why=''
     printf -v "$_ot_v" '%s' "$_ot_r"
+    own_tmpfile_new=''
 }
+
+# The file own_tmpfile_new names, own_tmpfile's answer before <var> holds it, goes on a refusal
+# and from cleanup_traps' EXIT trap (#2209), but only an empty regular file of the user's that is
+# no symlink. Empty is the bar: removing such a file loses nothing, as taking one does, while a
+# file with content may be one of the user's that mktemp named. A symlink is never followed, and
+# a fifo or another user's file stays. Bash's own tests, on the answer as mktemp gave it, so a
+# missing dirname or ls still removes the file; a missing rm leaves it. As above, no defence
+# against a race: the name can change between these tests and the rm. With the global empty no
+# test holds, and no command runs.
+_own_tmpfile_drop() {
+    local _ot_d=$own_tmpfile_new
+    own_tmpfile_new=''
+    [ ! -L "$_ot_d" ] && [ -f "$_ot_d" ] && [ -O "$_ot_d" ] && [ ! -s "$_ot_d" ] \
+        && rm -f -- "$_ot_d"
+}
+
+# Both drops, which cleanup_traps' EXIT trap runs first.
+own_tmp_drop() { _own_tmpdir_drop; _own_tmpfile_drop; }
 
 # own_tmpfile's checks on mktemp's answer _ot_a, from resolve on, in own_tmpfile's locals: 0
 # with _ot_r the physical path, 1 when a check refused, own_tmpfile_why naming it.
@@ -155,10 +181,13 @@ _own_tmpfile_ok() {
 # number after exit is the status only if the signal does not end the shell. bash runs the INT
 # trap once the foreground command ends, even one that did not die by SIGINT, so a SIGINT ends
 # the script then too. Every caller arms them in its main shell, the one $$ names. A later call
-# arms them again, with its own function.
+# arms them again, with its own function. Before <function> the EXIT trap runs own_tmp_drop, which
+# removes the answer own_tmpdir or own_tmpfile holds before <var> names it. So a caller calls
+# cleanup_traps before it takes its temp file or dir, and a signal in between leaves nothing
+# (#2209).
 cleanup_traps() {             # <function>
     cleanup_sig=''
-    trap 'trap "" HUP INT TERM; '"$1"'
+    trap 'trap "" HUP INT TERM; own_tmp_drop; '"$1"'
         [ -z "$cleanup_sig" ] || { trap - "$cleanup_sig"; kill -s "$cleanup_sig" $$; }' EXIT
     trap 'trap "" HUP INT TERM; cleanup_sig=HUP; exit 129' HUP
     trap 'trap "" HUP INT TERM; cleanup_sig=INT; exit 130' INT
