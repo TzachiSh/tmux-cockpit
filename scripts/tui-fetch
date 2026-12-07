@@ -69,7 +69,7 @@ fi
 FLOOR=$(sed -n 's/^ *rust-version *= *"\([^"]*\)".*/\1/p' "$DIR/tui/Cargo.toml" 2>/dev/null | head -1)
 
 works() { tui_check >/dev/null; }     # runs AND meets TUI_MIN: a too-old binary is no binary
-NOBUILD=''                            # set by build(): the step it stopped at, or refused (below)
+NOBUILD=''                            # set by build() (its step, or refused) and by finish offline
 
 # Every non-error exit: under --required, only a binary that runs and meets TUI_MIN is success.
 # With settled, the tag's release answered and none of its builds runs here: the line names it,
