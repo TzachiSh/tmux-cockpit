@@ -8,9 +8,8 @@ running tmux server (the attached working session). Rebinding something like
 work, and logging shims flood their session.
 
 Run every experiment on a throwaway private server and kill it after. Run the
-sketch in one tool-shell call. Each call is a new shell, so `$$` differs and
-`$t` is gone. A later call must carry the socket name and the folder over by
-value.
+sketch in one tool-shell call: each call is a new shell, so `$$` differs and
+`$t` is gone, and a later call must carry the socket name and folder by value.
 
 ```sh
 d=$(mktemp -d); t=$(mktemp -d)
@@ -65,14 +64,15 @@ block's own `TMUX_TMPDIR`), not against the live server.
 Reading live state is fine as long as it is read-only: `list-keys`,
 `show-options`, `capture-pane`, `display -p`. Name the live socket with `-S` for
 those commands only: `/tmp/tmux-<uid>/default`, or the first field of the
-owner's `$TMUX` when that names another path. With `TMUX` unset and the private
-`TMUX_TMPDIR`, a bare `tmux` finds no server and `-L` names a private socket.
-`-S` skips that folder, so a write sent with it reaches the live server too.
-Never write to the live server. If a write reached it anyway, undo only that
-command at once and tell the owner what you sent and how you undid it. Use
-`set-option -gu` or `set-hook -gu` for what it set. Bind a key back to what a
-fresh `-f /dev/null` server shows for it (`unbind-key` if nothing), and ask the
-owner whether their own config sets that key.
+owner's `$TMUX` when that names another path (`live=${TMUX%%,*}`, read before
+the unset on the same line). With `TMUX` unset and the private `TMUX_TMPDIR`, a
+bare `tmux` finds no server and `-L` names a private socket. `-S` skips that
+folder, so a write sent with it reaches the live server too. Never write to the
+live server. If a write reached it anyway, undo only that command at once and
+tell the owner what you sent and how you undid it. Unset what it set with the
+same scope flags plus `-u` (`set-option -gu`, `set-hook -gu`). Bind a key back
+to what a fresh `-f /dev/null` server shows for it (`unbind-key` if nothing).
+Then ask the owner whether their own config sets it, and to reload it if so.
 
 ## Touch only your own worktree and branch
 
@@ -113,8 +113,8 @@ until a check shows it is still that process: its name in `/proc/<pid>/comm`
 (the kernel keeps only the first 15 characters, so compare those), or its
 command line or start time where the name is not enough. The rule holds for
 any option added later. `@cockpit_poll_pid` and each `@cockpit_poll_pid_<key>`
-are checked by name in `poll_alive` (`scripts/lib/hook.sh`): call it rather
-than writing a new copy. Its check has this shape:
+are checked by name in `poll_alive` (`scripts/lib/hook.sh`): code that reads
+such a pid calls it rather than writing a new copy. Its check has this shape:
 
 ```sh
 case $pid in ''|*[!0-9]*) false ;; *)
