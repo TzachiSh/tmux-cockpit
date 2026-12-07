@@ -15611,7 +15611,8 @@ echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411
 # 129 (#2208). A bash with no INT trap of its own that waits on a script in the foreground goes
 # on after a Ctrl-C to the group unless its child died by SIGINT. In the caller rows a stand-in
 # caller of that kind runs the board, the panel, tui-fetch, install.sh or bootstrap.sh: it must
-# stop, after the cleanup. Two rows read the board's wait status itself (xt_py, below).
+# stop, after the cleanup. Four rows read the wait status itself (xt_py, below): two the board's
+# and two agent-poll's.
 # install.sh writes settings.json through a temp file beside it, and bootstrap.sh builds tmux
 # and fetches revdiff in a temp dir. Each is removed by an EXIT trap of the same shape (#1417).
 # Their rows run install.sh in a HOME whose settings.json is mode 0400: cp -p gives the temp
@@ -15661,7 +15662,7 @@ exit 0
 STAND
 chmod +x "$XT/bin/stand"; ln -s bin/stand "$XT/tui"
 for xt_c in rm tmux curl gh cargo rustc; do ln -s stand "$XT/bin/$xt_c"; done
-# The caller: a bash that runs the script in the foreground, then goes on, as install.sh:364
+# The caller: a bash with no INT trap of its own runs the script in the foreground, then goes on
 printf '#!/usr/bin/env bash\nbash "$@"\necho went-on > "$XT_DONE"\n' > "$XT/caller"
 # The waiter: python3 starts the script from an argument list, never through a shell, and writes
 # its pid, then its return code: "A negative value -N indicates that the child was terminated by
@@ -15726,7 +15727,8 @@ xt_run() {                    # <signal> <hold glob> <script|path> [args...] -> 
         "$(ls -A "$XT/t" | tr '\n' ,)" "$(cat "$XT/done" 2>/dev/null)"
 }
 # xt_run for the waiter above: the signal goes to the script's pid alone, the bash python3
-# started, once /proc names it bash running the script. Its trap waits for the held binary.
+# started, once /proc names it bash running the script. Its trap waits for the held command:
+# the board's binary, or agent-poll's tmux read.
 xt_py() {                     # <signal> <hold glob> <script> [args...] -> mark|return code|left
     local sig=$1 hold=$2 f=$DIR/scripts/$3 c="" a="" p w; shift 3
     rm -rf "${XT:?}/t"; rm -f "$XT/mark" "$XT/go" "$XT/pid" "$XT/rc"; mkdir -p "$XT/t"
@@ -15839,7 +15841,8 @@ else
     # (#2190). Before #2190 there was no trap and the file stayed. The EXIT trap removes it, then
     # raises the signal again, so the script dies by it: 129, 143 or 130 (#2208). With HUP or TERM
     # out of the signal trap, bash's own handler runs the EXIT trap and the script dies by that
-    # signal too, so these rows cannot see those words: row e of the real-popup block can.
+    # signal too, so these rows cannot see those words. The row "a viewer whose popup a
+    # kill-server closes leaves no stderr file in TMPDIR (#2190)" can.
     xt_e='while it runs ends it by that signal, file gone'
     for xt_s in HUP TERM INT; do
         case $xt_s in HUP) xt_w=129 ;; TERM) xt_w=143 ;; *) xt_w=130 ;; esac
@@ -33456,7 +33459,7 @@ is "the late viewer's stderr file is in TMPDIR while it runs" "1" "$(mv_tmps)"
 "$TMUX_REAL" -L "$MDO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$MDI" kill-server >/dev/null 2>&1
 # On tmux 3.8 the popup's close sends TERM, then the pty hangs up. The row below keeps a file
-# when either HUP or TERM is out of tui_err's signal trap, so the close needs both (#2190).
+# when either HUP or TERM is out of tui_err's signal trap, so that trap needs both (#2190).
 until_out 0 mv_tmps
 is "a viewer whose popup a kill-server closes leaves no stderr file in TMPDIR (#2190)" "0" \
     "$(mv_tmps)"
