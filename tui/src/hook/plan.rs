@@ -13,8 +13,8 @@ pub enum Dir {
     /// `accounts/`: each listed account's newest status-line reading (#1603), which `acct-note`
     /// replaces whole. Nothing sweeps it: it holds one small file per account.
     Accounts,
-    /// `trace/`: a line for each sub verb call whose plugin faulted or dropped a write, in
-    /// `<session_id>.jsonl` ([`super::trace`], #2119).
+    /// `trace/`: a line for each sub verb call `@cockpit_trace` asks for, in `<session_id>.jsonl`
+    /// ([`super::trace`], #2119).
     Trace,
 }
 

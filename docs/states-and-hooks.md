@@ -390,8 +390,9 @@ Badge semantics (owner decision, #336; the board draws them, #313):
 
 `SubagentStart`, `SubagentStop`, `TeammateIdle` and `SessionEnd` also run
 `agent-state sub-start|sub-stop|sub-idle|sub-end` (#361), which hand the payload to
-`cockpit-tui hook` (#1621). They set no pane state and call no tmux but `hook_run`'s error and,
-under the env scrub, one read of the server's environment. Each appends one line to
+`cockpit-tui hook` (#1621). They set no pane state and call no tmux but `hook_run`'s error,
+under the env scrub one read of the server's environment, and in a tmux pane cockpit-tui's one
+read of `@cockpit_trace` (#2119). Each appends one line to
 `$XDG_STATE_HOME/tmux-cockpit/subs/<session_id>.log` (`~/.local/state` if not absolute),
 `<epoch>\t<event>\t<agent_id>`
 with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log and any log
@@ -401,10 +402,12 @@ tmux server's global environment, the folder a board started in that server read
 no server answers they write nothing. A payload whose `hook_event_name` names another event than
 its verb's makes any `sub-*` verb write nothing, and `hook_run` shows why once (#2119).
 A `sub-*` verb whose plugin fails, panics or plans a write beyond its grant still exits 1, and
-`hook_run` shows the fault on each call in tmux. It also appends one JSON line to
-`$XDG_STATE_HOME/tmux-cockpit/trace/<session_id>.jsonl`, by `contracts/trace-line.schema.json`:
-the event, the session, each plugin that ran with its time and folders, and the fault's kind,
-never its text (#2119).
+`hook_run` shows the fault on each call in tmux. A call appends one JSON line to
+`$XDG_STATE_HOME/tmux-cockpit/trace/<session_id>.jsonl`, by `contracts/trace-line.schema.json`,
+as `@cockpit_trace` asks: by default for a call with such a fault, with `on` for every call, with
+`off` never (docs/configuration.md, Hook trace). The line holds the event, the session, each plugin
+that ran with its time and folders, and the fault's kind, never its text (#2119). In a tmux pane, a
+`sub-*` verb whose server does not answer that read writes nothing, with the scrub off too.
 
 Two more rows say how an agent ended (#403), from `PostToolUse` with the matcher `TaskStop`
 (`sub-taskstop`), and a file beside the log from `Stop` (`sub-reconcile`):

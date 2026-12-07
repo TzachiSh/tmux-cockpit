@@ -3,13 +3,13 @@
 //! and so is all of a plugin whose `on` fails or panics. Each drop, failure and panic is one
 //! fault, and the plugins after it still run. `on` runs through [`crate::panics::in_plugin`], so
 //! its panic is caught, and a panic anywhere else still ends the process by SIGABRT. [`sub`] is a
-//! `sub-*` verb's work around it, which writes a trace line for a call with a fault
+//! `sub-*` verb's work around it, which writes the trace line `@cockpit_trace` asks for
 //! ([`super::trace`]).
 use super::env::Env;
 use super::event::HookEvent;
 use super::plan::{Dir, Op};
 use super::plugin::{Ctx, Grant, Plugin};
-use super::trace::{self, Call};
+use super::trace::{self, Call, Mode};
 use std::time::Instant;
 
 /// What one event's dispatch made: the writes the plugins returned within their grants, in plugin
@@ -107,14 +107,26 @@ fn said(ran: &[Ran]) -> Result<(), String> {
     if lines.is_empty() { Ok(()) } else { Err(lines.join("; ")) }
 }
 
-/// A `sub-*` verb's work once its payload types: `ev` through `plugins` ([`run`]), then the writes
-/// their grants allow and, after them, the call's trace line ([`trace::op`]), made in the hook's
-/// folders ([`super::files`]), then every fault as the verb's one error ([`said`]), which ends it
-/// in exit 1 after those writes. `start` is when the call began, before its payload read, and
-/// `cut` is whether that read stopped at its bound. The verb calls no tmux, so its line names none.
-pub fn sub(env: &Env, ev: &HookEvent, plugins: &[&dyn Plugin], start: Instant, cut: bool) -> Result<(), String> {
+/// A `sub-*` verb's work once its payload types. In a tmux pane ([`Env::in_pane`]) it first reads
+/// the trace's mode once with `read` ([`trace::mode`], a function for the test), and out of one
+/// the mode is `errors` with no read. Then `ev` goes through `plugins` ([`run`]), and the writes
+/// their grants allow and, after them, the trace line the mode asks for ([`trace::op`]) are made
+/// in the hook's folders ([`super::files`]). Every fault is then the verb's one error ([`said`]),
+/// which ends it in exit 1 after those writes. A read that fails, or names no mode, is the verb's
+/// error before any plugin runs, and nothing is written (ruling 7 on #2119). With no state folder
+/// nothing is read. `start` is when the call began, before its payload read, and `cut` is whether
+/// that read stopped at its bound.
+pub fn sub(
+    env: &Env,
+    ev: &HookEvent,
+    plugins: &[&dyn Plugin],
+    start: Instant,
+    cut: bool,
+    read: impl FnOnce() -> Result<Mode, String>,
+) -> Result<(), String> {
     let mut ran: Vec<Ran> = Vec::new();
     super::files(env, |_, now| {
+        let (mode, tmux_calls) = if env.in_pane() { (read()?, 1) } else { (Mode::Errors, 0) };
         let mut r = run(ev, &Ctx { now }, plugins);
         let call = Call {
             ev,
@@ -122,12 +134,12 @@ pub fn sub(env: &Env, ev: &HookEvent, plugins: &[&dyn Plugin], start: Instant, c
             now,
             cut,
             us: trace::micros(start.elapsed()),
-            tmux_calls: 0,
+            tmux_calls,
         };
-        r.ops.extend(trace::op(&call, &r.ran));
+        r.ops.extend(trace::op(&call, &r.ran, mode));
         ran = r.ran;
-        r.ops
-    });
+        Ok(r.ops)
+    })?;
     said(&ran)
 }
 
@@ -212,13 +224,26 @@ mod tests {
         }
     }
 
+    /// The mode read of a call out of a tmux pane, which makes none.
+    fn unread() -> Result<Mode, String> {
+        unreachable!("a call out of a tmux pane reads no mode")
+    }
+
     /// `plugins` through [`sub`] on a SubagentStart of the session [`SESSION`], a UUID, with the
-    /// state folder `dir`.
+    /// state folder `dir`, out of a tmux pane.
     fn subbed(dir: &Path, plugins: &[&dyn Plugin]) -> Result<(), String> {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::state_home(dir.to_str().expect("a utf-8 temp dir"));
-        sub(&env, &ev, plugins, Instant::now(), false)
+        sub(&env, &ev, plugins, Instant::now(), false, unread)
+    }
+
+    /// [`subbed`] in the tmux pane %5, with the trace's mode `mode` gives.
+    fn paned(dir: &Path, plugins: &[&dyn Plugin], mode: impl FnOnce() -> Result<Mode, String>) -> Result<(), String> {
+        let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
+        let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
+        let env = Env::in_pane_of(dir.to_str().expect("a utf-8 temp dir"), "%5");
+        sub(&env, &ev, plugins, Instant::now(), false, mode)
     }
 
     /// The one trace line of [`SESSION`] in `root`, the state folder's `tmux-cockpit/`.
@@ -347,7 +372,10 @@ mod tests {
         let env = Env::state_home(f.0.to_str().expect("a utf-8 temp dir"));
         let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
         let fault = "plugin rogue wrote beyond its grant in accounts/, dropped".to_string();
-        assert_eq!(sub(&env, &ev, &[&P("rogue", START, spills)], Instant::now(), false), Err(fault));
+        assert_eq!(
+            sub(&env, &ev, &[&P("rogue", START, spills)], Instant::now(), false, unread),
+            Err(fault)
+        );
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\n"));
         assert!(!root.join("accounts").exists());
@@ -444,6 +472,43 @@ mod tests {
         assert!(us(&line["us"]) >= 2000, "the call: {line}");
     }
 
+    /// #2119: in a tmux pane the mode decides. `off` writes no line for a call with a fault, which
+    /// still fails the verb after its writes, and `on` writes one for a clean call, which names the
+    /// pane and the one tmux call that read the mode.
+    #[test]
+    fn in_a_pane_off_writes_no_line_for_a_fault_and_on_one_for_a_clean_call() {
+        let f = fixture("dispatch-off");
+        let fault = "plugin rogue wrote beyond its grant in accounts/, dropped".to_string();
+        assert_eq!(paned(&f.0, &[&P("rogue", START, spills)], || Ok(Mode::Off)), Err(fault));
+        let root = f.0.join("tmux-cockpit");
+        assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\n"));
+        assert!(!root.join("trace").exists());
+        let f = fixture("dispatch-on");
+        assert_eq!(paned(&f.0, &[&P("next", START, a)], || Ok(Mode::On)), Ok(()));
+        let line = traced(&f.0.join("tmux-cockpit"));
+        let names = (&line["pane"], &line["tmux_calls"], &line["plugins"][0]["name"]);
+        assert_eq!(names, (&json!("%5"), &json!(1), &json!("next")), "{line}");
+    }
+
+    /// #2119, ruling 7: a read of the mode that fails runs no plugin and writes nothing, and its
+    /// words are the verb's error.
+    #[test]
+    fn a_failed_read_of_the_mode_runs_no_plugin_and_writes_nothing() {
+        let f = fixture("dispatch-unread");
+        let why = "tmux gave no @cockpit_trace: no server running on /zz".to_string();
+        assert_eq!(paned(&f.0, &[&P("next", START, a)], || Err(why.clone())), Err(why));
+        assert!(!f.0.join("tmux-cockpit").exists());
+    }
+
+    /// #2119: a call with no state folder writes nothing, so it reads no mode, in a pane too.
+    #[test]
+    fn a_call_with_no_state_folder_reads_no_mode() {
+        let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
+        let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
+        let env = Env::in_pane_of("rel", "%5");
+        assert_eq!(sub(&env, &ev, &[&P("next", START, a)], Instant::now(), false, unread), Ok(()));
+    }
+
     /// Where `boom` panicked, kept by `panic_here` first, so a row compares the whole fault line.
     static BOOM_AT: OnceLock<&'static Location<'static>> = OnceLock::new();
 
@@ -492,7 +557,7 @@ mod tests {
         if mode == "caught" {
             let ev = read(Verb::SubStart, S1.as_bytes()).expect("the payload types");
             let resumes = P("resumes", START, resumes);
-            let done = sub(&Env::state_home(dir), &ev, &[&boom, &resumes, &next], Instant::now(), false);
+            let done = sub(&Env::state_home(dir), &ev, &[&boom, &resumes, &next], Instant::now(), false, unread);
             let at = BOOM_AT.get().expect("boom ran");
             let want = format!("plugin boom panicked at {at}; plugin resumes panicked with no location");
             assert_eq!(done, Err(want));

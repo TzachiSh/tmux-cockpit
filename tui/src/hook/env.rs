@@ -1,6 +1,7 @@
 //! The environment a verb reads, once: the state folder's two variables, by the rule of
-//! lib/xdg.sh's `state_home` (#1588), and for `session` and `session-id` the pane and Claude
-//! Code's config dir (#1624). Under Claude Code's env scrub
+//! lib/xdg.sh's `state_home` (#1588), the pane, and for `session` and `session-id` Claude Code's
+//! config dir (#1624). TMUX with the pane says a sub verb runs in a tmux pane (#2119). Under
+//! Claude Code's env scrub
 //! (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`) a hook has no XDG_STATE_HOME of its own. The sub-*
 //! verbs' entry, scripts/agent-state, sets it from the tmux server's global environment first
 //! (lib/hook.sh's `scrub_state`, #1622), so they read the folder the board reads. acct-note's
@@ -10,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub struct Env {
     state_home: Option<String>,
     home: Option<String>,
+    tmux: Option<String>,
     pane: Option<String>,
     config: Option<PathBuf>,
 }
@@ -19,6 +21,7 @@ pub fn read() -> Env {
     Env {
         state_home: std::env::var("XDG_STATE_HOME").ok(),
         home: std::env::var("HOME").ok(),
+        tmux: std::env::var("TMUX").ok(),
         pane: std::env::var("TMUX_PANE").ok().filter(|p| crate::board::is_pane_id(p)),
         config: crate::data::config_dir_for(var("CLAUDE_CONFIG_DIR").as_deref(), var("HOME").as_deref()),
     }
@@ -31,8 +34,18 @@ impl Env {
         Env {
             state_home: Some(state_home.into()),
             home: None,
+            tmux: None,
             pane: None,
             config: None,
+        }
+    }
+
+    /// [`Env::state_home`] in the tmux pane `pane` of a server, for a test.
+    pub fn in_pane_of(state_home: &str, pane: &str) -> Env {
+        Env {
+            tmux: Some("/zz/default,1,0".into()),
+            pane: Some(pane.into()),
+            ..Env::state_home(state_home)
         }
     }
 }
@@ -50,6 +63,13 @@ impl Env {
     /// that session's active pane.
     pub fn pane(&self) -> Option<&str> {
         self.pane.as_deref()
+    }
+
+    /// Whether the hook runs in a tmux pane, by cockpit-msg's rule ([`crate::msg::in_pane`]): TMUX
+    /// set and the pane an id. Only then does a sub verb read `@cockpit_trace` (#2119), so a hook
+    /// outside tmux reaches no server (#2069).
+    pub fn in_pane(&self) -> bool {
+        crate::msg::in_pane(self.tmux.as_deref(), self.pane()).is_ok()
     }
 
     /// Claude Code's config dir by the one rule ([`crate::data::config_dir_for`]): none with no

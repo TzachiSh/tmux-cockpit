@@ -1,8 +1,8 @@
 //! `cockpit-tui hook` (epic #1618): `--abi` and the closed exit set (#1620), and the `sub-*`
 //! verbs read back by the board's reader (#1621). A hook's exit 2 blocks Claude Code on
 //! PreToolUse, UserPromptSubmit and Stop, so no outcome may map to it. The `sub-*` rows touch no
-//! tmux. The `acct-note` and `accounts` rows (#1603) and the `session` row (#1624) run a stub
-//! tmux. Each row writes only under a
+//! tmux but the trace's, which run a stub tmux in pane %5 (#2119). The `acct-note` and `accounts`
+//! rows (#1603) and the `session` row (#1624) run a stub tmux. Each row writes only under a
 //! fixture dir of its own.
 mod fake;
 
@@ -172,6 +172,70 @@ fn the_board_reads_what_the_sub_verbs_write() {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     let got: Vec<(String, SubState)> = read_in(&dir, now, &subs).into_iter().map(|s| (s.id, s.state)).collect();
     assert_eq!(got, [("a1".to_string(), SubState::Done), ("a2".to_string(), SubState::Stopped)]);
+}
+
+/// #2119: the env of a sub verb in pane %5, whose stub tmux logs each call to `calls` and answers
+/// `STUB_TRACE`, or fails with tmux's words under `STUB_FAIL`.
+fn trace_rig(f: &Fix, stub: (&'static str, &str)) -> Vec<(&'static str, String)> {
+    let d = f.0.display();
+    let body = format!(
+        "printf '%s\\n' \"$*\" >> '{d}/calls'\n\
+         [ -z \"$STUB_FAIL\" ] || {{ echo 'no server running on /zz' >&2; exit 1; }}\n\
+         printf '%s\\n' \"$STUB_TRACE\"\n"
+    );
+    fake::stub_tmux(&f.0.join("stub-tmux"), &body);
+    vec![
+        ("COCKPIT_TMUX", format!("{d}/stub-tmux")),
+        ("TMUX", "/zz/default,1,0".into()),
+        ("TMUX_PANE", "%5".into()),
+        (stub.0, stub.1.into()),
+    ]
+}
+
+/// #2119: a sub verb in a tmux pane reads `@cockpit_trace` with one tmux call at each call. With
+/// `on` each call leaves a line, which names the pane and that one call.
+#[test]
+fn a_sub_verb_in_a_pane_reads_cockpit_trace_once_and_on_leaves_a_line_each_call() {
+    let f = fixture("trace-on");
+    let rig = trace_rig(&f, ("STUB_TRACE", "on"));
+    let env: Vec<(&str, &str)> = rig.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (state, sid) = (f.0.join("state"), "aaaaaaaa-1111-4222-8333-444444444444");
+    for id in ["a1", "a2"] {
+        let p = format!(r#"{{"session_id":"{sid}","agent_id":"{id}"}}"#);
+        assert_eq!(verb_on(&state, "sub-start", &p, &env), (Some(0), String::new()), "{id}");
+    }
+    let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
+    assert_eq!(calls, "show-option -gqv @cockpit_trace\n".repeat(2));
+    let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{sid}.jsonl"))).unwrap_or_default();
+    let lines: Vec<serde_json::Value> = trace.lines().map(|l| serde_json::from_str(l).expect("a JSON line")).collect();
+    assert_eq!(lines.len(), 2, "{trace}");
+    for l in &lines {
+        let names = (&l["pane"], &l["tmux_calls"], &l["plugins"][0]["name"]);
+        assert_eq!(
+            names,
+            (&serde_json::json!("%5"), &serde_json::json!(1), &serde_json::json!("subagent-log")),
+            "{l}"
+        );
+    }
+}
+
+/// #2119, ruling 7: in a tmux pane, a read of `@cockpit_trace` that fails, and a value that names
+/// no mode, fail the sub verb with why, and no plugin runs, so nothing is written.
+#[test]
+fn a_sub_verb_whose_trace_read_fails_or_names_no_mode_runs_no_plugin_and_exits_1() {
+    let f = fixture("trace-bad");
+    let state = f.0.join("state");
+    let p = r#"{"session_id":"aaaaaaaa-1111-4222-8333-444444444444","agent_id":"a1"}"#;
+    for (stub, why) in [
+        (("STUB_FAIL", "1"), "tmux gave no @cockpit_trace: no server running on /zz"),
+        (("STUB_TRACE", "loud"), r#"@cockpit_trace is "loud": off, on or errors"#),
+    ] {
+        let rig = trace_rig(&f, stub);
+        let env: Vec<(&str, &str)> = rig.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let want = (Some(1), String::new(), format!("cockpit-tui: hook: {why}\n"));
+        assert_eq!(verb_said(&state, "sub-start", p, &env), want, "{stub:?}");
+    }
+    assert!(!state.exists(), "no plugin ran");
 }
 
 #[test]
