@@ -62,17 +62,16 @@ registered in `SOCKS` (an `-L` name) or `SOCKP` (a socket path under the
 block's own `TMUX_TMPDIR`), not against the live server.
 
 Reading live state is fine as long as it is read-only: `list-keys`,
-`show-options`, `capture-pane`, `display -p`. Name the live socket with `-S` for
-those commands only: `/tmp/tmux-<uid>/default`, or the first field of the
-owner's `$TMUX` when that names another path (`live=${TMUX%%,*}`, read before
-the unset on the same line). With `TMUX` unset and the private `TMUX_TMPDIR`, a
-bare `tmux` finds no server and `-L` names a private socket. `-S` skips that
-folder, so a write sent with it reaches the live server too. Never write to the
-live server. If a write reached it anyway, undo only that command at once and
-tell the owner what you sent and how you undid it. Unset what it set with the
-same scope flags plus `-u` (`set-option -gu`, `set-hook -gu`). Bind a key back
-to what a fresh `-f /dev/null` server shows for it (`unbind-key` if nothing).
-Then ask the owner whether their own config sets it, and to reload it if so.
+`show-options`, `capture-pane`, `display -p`. From a tool shell, name the live
+socket with `-S /tmp/tmux-<uid>/default` for those read-only commands only. With
+`TMUX` unset and the private `TMUX_TMPDIR`, a bare `tmux` finds no server and
+`-L` names a private socket. `-S` skips that folder, so a write sent with it
+reaches the live server too. Never write to the live server. If a write reached
+it anyway, undo only that command at once and tell the owner what you sent and
+how you undid it. Unset what it set with the same scope flags plus `-u`
+(`set-option -gu`, `set-hook -gu`). Bind a key back to what a fresh
+`-f /dev/null` server shows for it (`unbind-key` if nothing). Then ask the owner
+whether their own config sets it, and to reload it if so.
 
 ## Touch only your own worktree and branch
 
@@ -91,12 +90,13 @@ belongs to whoever made it for that branch, and `git worktree list` shows it.
   unless you take the branch over as below.
 - Reading is always allowed: fetching a PR's head, checking it out detached in a
   worktree you create, building and testing it there, and reviewing it.
-- If the owner is gone (no running session or lane answers), you may take the
-  branch over. Say so in a PR comment first and put your name first in the PR
-  body, then work in a new worktree you create from the remote branch.
-- Every worktree shares one `.git`: no `git stash`, no `git worktree prune`, no
-  fetch without `--no-write-fetch-head`. Fetch PR heads into your own refs or no
-  ref. Add or remove only your own worktrees, by path.
+- If the owner is gone (no session or lane answers the message or the PR
+  comment), you may take the branch over. Say so in a PR comment first and put
+  your name first in the PR body, then work in a new worktree you create from
+  the remote branch.
+- Every worktree shares one `.git`. Never run `git stash`, `git worktree prune`
+  (the worktree hooks prune) or a fetch without `--no-write-fetch-head`. Fetch
+  PR heads into your own refs or no ref. Add or remove only your own worktrees.
 
 Every session shares the main checkout's `.omc/notepad.md` and
 `.omc/project-memory.json`. Start each entry you write there with your session
