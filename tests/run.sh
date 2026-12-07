@@ -36904,7 +36904,7 @@ is "a board whose --version exits 125 under timeout will not run, and is no miss
 # The writers. One whose fifo no site opened is still blocked in open(), named bash, on this
 # shell's stdout (#930), so not by name: each that is still this shell's own child, its parent
 # read back, is ended. /proc first, the ppid after the last ")" as a comm may hold spaces; ps
-# only where there is no /proc at all (macOS), as AGENTS.md has it. A parent it cannot read
+# only where there is no /proc at all (macOS). A parent it cannot read
 # back signals nothing.
 nt_ppid() {                   # <pid> -> its parent's pid, or nothing
     local s=""
