@@ -8,9 +8,8 @@ running tmux server (the attached working session). Rebinding something like
 work, and logging shims flood their session.
 
 Run every experiment on a throwaway private server and kill it after. Run the
-sketch in one tool-shell call. Each call is a new shell, so `$$` differs and
-`$t` is gone. A later call must carry the socket name and the folder over by
-value.
+sketch in one tool-shell call: each call is a new shell, so `$$` differs and
+`$t` is gone, and a later call must carry the socket name and folder by value.
 
 ```sh
 d=$(mktemp -d); t=$(mktemp -d)
@@ -29,20 +28,19 @@ probe then runs the live scripts.
 
 Start every tool-shell command line with
 `unset TMUX TMUX_PANE TMUX_COCKPIT_DIR`, before anything in it can call tmux.
-The tool shell keeps no state, so an unset in an earlier call is gone. The
-unset alone does not stop a bare `tmux`. It then uses `/tmp/tmux-<uid>/default`,
-the live server's socket. So the same line also exports `TMUX_TMPDIR` set to an
-existing empty folder of your own, where a bare `tmux` finds no server (#1091).
+The tool shell keeps no state, so an unset in an earlier call is gone. A bare
+`tmux` after the unset still uses `/tmp/tmux-<uid>/default`, the live server's
+socket. So the same line also exports `TMUX_TMPDIR` set to an existing empty
+folder of your own, where a bare `tmux` finds no server (#1091).
 A probe that starts an agent or loads the plugin also puts a scratch `HOME` in
 front of that command, never exported. With `TMUX_COCKPIT_DIR` unset, the hooks
 in `examples/claude-hooks.json` fall back to `$HOME/.tmux/plugins/tmux-cockpit`,
 which under the real `HOME` is the live plugin.
 
 Never `eval`, `source` or `sed`-extract any part of `cockpit.tmux` or `scripts/`
-in a tool shell. Check plugin lines only by loading a whole copy on a private
-`-L` server. #1091 records a lane that ran a `sed` range of `cockpit.tmux`
-through `eval` with `TMUX` set, and it rebound the owner's keys on the live
-server.
+in a tool shell: it can reach the live server and rebind the owner's keys
+(#1091). Check plugin lines only by loading a whole copy on a private
+`-L` server.
 
 `TMUX_TMPDIR` must name a folder that already exists. tmux keeps its sockets in
 `tmux-<uid>` under it. From tmux 3.2 to 3.8 it skips a folder that is not there
@@ -52,94 +50,99 @@ and uses `/tmp/tmux-<uid>`, the live server's folder. Give the same
 one.
 
 Put the unsets and the folder in one `env` call. An inner `env -u VAR` undoes an
-outer `env VAR=x`, since the inner call runs last. `tests/run.sh` already does
-all of this for its own servers.
+outer `env VAR=x`, since the inner call runs last.
 
 Start the server and every `new-window` or `split-window` with `-c` set to a
 temp directory. Without it, the panes inherit your shell's cwd, which is often
-the checkout. A probe of a broken command then writes there: an unquoted
-mutation once ran `touch` on a wrapper's argv and left `panel` and `%0` in the
-main checkout.
+the checkout, and a probe of a broken command writes files there.
 
 The test suite already follows this: `tests/run.sh` shims `tmux` onto a private
-`-L` socket, "never the user's". Add new tests there, on a private socket
-registered in `SOCKS`, not against the live server.
+socket, "never the user's". Add new tests there, on a private socket
+registered in `SOCKS` (an `-L` name) or `SOCKP` (a socket path under the
+block's own `TMUX_TMPDIR`), not against the live server.
 
 Reading live state is fine as long as it is read-only: `list-keys`,
 `show-options`, `capture-pane`, `display -p`. From a tool shell, name the live
-socket with `-S /tmp/tmux-<uid>/default` for those read-only commands only.
-With `TMUX` unset and the private `TMUX_TMPDIR` above, a bare `tmux` finds no
-server, and `-L` names a socket in the private folder. `-S` skips that folder,
-so a write sent with it reaches the live server too. Never write to the live
-server. If you already changed it, save
-`tmux -S /tmp/tmux-<uid>/default list-keys -T root` first and restore the stock
-bindings immediately afterward.
-
-Branch work goes in a `~/.cache/cockpit-wt/<branch>` worktree; the main checkout
-stays on `master`.
+socket with `-S /tmp/tmux-<uid>/default` for those read-only commands only. With
+`TMUX` unset and the private `TMUX_TMPDIR`, a bare `tmux` finds no server and
+`-L` names a private socket. `-S` skips that folder, so a write sent with it
+reaches the live server too. Never write to the live server. If a write reached
+it anyway, undo only that command at once and tell the owner what you sent and
+how you undid it. Unset what it set with the same scope flags plus `-u`
+(`set-option -gu`, `set-hook -gu`). Bind a key back to what a fresh
+`-f /dev/null` server shows for it (`unbind-key` if nothing). Then ask the owner
+whether their own config sets it, and to reload it if so.
 
 ## Touch only your own worktree and branch
 
 Several Claude sessions work on this repo at once, each with its own lanes.
-The owner of a branch is the session or lane named on its PR: the PR body and
-comments open with that name. A worktree belongs to whoever made it for that
-branch. `git worktree list` shows where each one is.
+The owner of a branch is the first name on the opening line of its PR body.
+Names after it (a coordinator, the orchestrator) are not owners. A worktree
+belongs to whoever made it for that branch, and `git worktree list` shows it.
 
+- Branch work goes in a `~/.cache/cockpit-wt/<branch>` worktree. The main
+  checkout stays on `master`.
 - Never `reset`, `merge`, `rebase`, commit or push in another owner's worktree,
   or push to another owner's branch. Unpushed commits live only in the owner's
   worktree, and a `git reset` there loses them.
-- If the owner needs master merged in or a fix made, message that session.
+- If the branch needs master merged in or a fix made, ask its owner: a message
+  to that session, or a PR comment if it does not answer. Do not do it yourself
+  unless you take the branch over as below.
 - Reading is always allowed: fetching a PR's head, checking it out detached in a
   worktree you create, building and testing it there, and reviewing it.
-- If the owner is gone (no running session or lane answers), you may take the
-  branch over. Say so in a PR comment first, then work in a new worktree you
-  create from the remote branch. From then on you are its owner.
+- If the owner is gone (no session or lane answers the message or the PR
+  comment), you may take the branch over. Say so in a PR comment first and put
+  your name first in the PR body, then work in a new worktree you create from
+  the remote branch.
+- Every worktree shares one `.git`. Never run `git stash`, `git worktree prune`
+  (the worktree hooks prune) or a fetch without `--no-write-fetch-head`. Fetch
+  PR heads into your own refs or no ref. Add or remove only your own worktrees.
 
 Every session shares the main checkout's `.omc/notepad.md` and
 `.omc/project-memory.json`. Start each entry you write there with your session
 name. After a `/clear` or a compaction, an entry without your session name is
-not your state, even if it looks like it. One session once took over another's
-PRs by reading those files as its own.
+not your state, even if it looks like it. One session took over another's PRs
+by reading those entries as its own.
 
 ## Never signal a pid the hook has not verified
 
 A pid published in a tmux option outlives the process that wrote it, and the
-kernel hands that number to another process. Never signal such a pid until a
-check shows it is still that process: its name in `/proc/<pid>/comm` (cut to
-15 characters), or its command line or start time where the name is not
-enough. #224 retired `@cockpit_tui_pid`. `@cockpit_poll_pid` is published
-today and checked by name in `poll_alive` (`scripts/lib/hook.sh`). The rule
-holds for any option added later:
+kernel hands that number to another process, so a signal sent to it can end an
+unrelated process of the user's. Never signal such a pid, or treat it as alive,
+until a check shows it is still that process: its name in `/proc/<pid>/comm`
+(the kernel keeps only the first 15 characters, so compare those), or its
+command line or start time where the name is not enough. The rule holds for
+any option added later. `@cockpit_poll_pid` and each `@cockpit_poll_pid_<key>`
+are checked by name in `poll_alive` (`scripts/lib/hook.sh`): code that reads
+such a pid calls it rather than writing a new copy. Its check has this shape:
 
 ```sh
-read -r comm 2>/dev/null < "/proc/$pid/comm" &&
-    [ "$comm" = agent-poll ] && kill "$pid"
+case $pid in ''|*[!0-9]*) false ;; *)
+    read -r comm 2>/dev/null < "/proc/$pid/comm" && [ "$comm" = agent-poll ] ;;
+esac
 ```
 
 `2>/dev/null` goes before the `<`, or bash reports a missing `/proc` entry.
 The publisher unpublishes the pid on every exit path, signal handlers included.
 SIGKILL and a crash still leave it behind, so the reader checks anyway.
 
-## When we are stuck, change direction instead of patching more
+## When you are stuck, change direction instead of patching more
 
-Digging deeper into an approach that is not working costs more each round. The
-job is to notice it and step back.
+You are stuck when the same bug survives two fix attempts, a fix needs another
+patch on top to work, a test stays flaky, or the behaviour still differs from
+what it should be after those attempts. Then:
 
-You are stuck when the same bug survives two or three fix attempts, each fix
-needs another patch on top, a test stays flaky, or the behaviour still differs
-from what it should be.
-
-Then:
-
-1. Stop and write down what we are trying to do, what we tried, and why each try
-   failed.
-2. Research before the next attempt. Use web search and prefer primary sources:
-   docs, issue trackers, the source of well-known projects. Cite a source for
-   each claim. Look at how others solve the same problem, which alternatives or
-   better ways exist, and which pitfalls they hit and why.
-3. Compare that with our approach. Come back with the options, a recommendation
-   and the cost of switching. For a big switch, wait for the owner's OK before
-   changing anything.
+1. Stop and write down, on the issue or PR, what you are trying to do, what you
+   tried and why each try failed. Start the next attempt from that note.
+2. Research before the next attempt. Use web search and prefer primary
+   sources: docs, issue trackers, the source of tmux and well-known projects,
+   and this repo's history. Cite a source for each claim. Look at how others
+   solve the same problem, which better ways exist, and which pitfalls they
+   hit and why.
+3. Compare that with your approach. Come back with the options, a
+   recommendation and the cost of switching. Wait for the owner's OK before a
+   switch that changes the design, a user-facing option or format, or the open
+   PR's purpose.
 
 Say plainly what is uncertain. A guess written as a finding sends the next
 attempt the wrong way.
@@ -155,15 +158,17 @@ an older format, no fallback to the old path. An old way kept "for one release"
 stays for years and doubles every later change.
 
 **No rollbacks.** A merged change is never reverted and no branch is
-force-pushed. Get it right before the merge: a small PR, the proof check 6
-asks for, a reviewer's verdict at the exact head, and CI run on a merge into
-the current master. If master goes red anyway, every merge stops until the
-next PR fixes it, with a test that fails without that fix. A red row that a
-rerun turns green is a flake: file it as an issue, and merges go on. On your
-own open branch, a new commit that undoes an earlier one is fine, and so is
-dropping an unpushed commit: nothing merged is undone.
+force-pushed. Get it right before the merge: a small PR, the proof that
+check 6 below asks for, a reviewer's verdict at the exact head, and CI run on a
+merge into the current master. If master goes red anyway, every merge stops
+until the next PR fixes it, with a test that fails without that fix. A red
+row that a rerun turns green is a flake: file it as an issue, and merges go
+on. On your own open branch, a new commit that undoes an earlier one is fine,
+and so is dropping an unpushed commit: nothing merged is undone. Once a commit
+is pushed, fix it with a new commit, never an amend or a rebase.
 
-A reviewer checks each PR against this list and names any miss in the verdict:
+A reviewer checks each PR against this list and names each failed check by
+number in the verdict:
 
 1. **One purpose.** The title names one change, and every file in the diff is
    needed for it. A rename or refactor is its own PR.
@@ -185,8 +190,9 @@ A reviewer checks each PR against this list and names any miss in the verdict:
 5. **No dead code.** Every function, option and helper the PR leaves behind
    has a caller, and every test it adds runs in CI. No commented-out code.
 6. **Proof.** A PR that changes behaviour commits a test that fails without
-   the change when run the way CI runs it, and each mechanism has a mutant
-   that turns a named test red. A rename, refactor or docs PR changes no
+   the change when run the way CI runs it. For each branch or value the change
+   adds, the PR body names a mutant (a small hand edit that breaks it) and the
+   test it turns red. A rename, refactor or docs PR changes no
    behaviour: its proof is the same CI totals as master, with no test edited
    beyond the rename.
 7. **Small.** The reviewer can read the whole diff in one sitting. If not, it
