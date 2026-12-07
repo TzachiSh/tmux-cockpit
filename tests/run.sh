@@ -15477,8 +15477,8 @@ unset -f wd wd_ct wd_pane wd5 wd_lib; unset wd_fix wd_min wd_v wd_w wd_m wd_o wd
 fi
 
 echo "== tmux-review: a temp git index is removed when the run is killed =="
-# tree_diff's mktemp index outlives a TERM unless a trap removes it. The git
-# shim TERMs the script mid-add, once the index copy exists.
+# tree_diff's mktemp index outlives a signal unless a trap removes it. The git
+# shim signals the script mid-add, once the index copy exists.
 TDK=$(mktmpd); mkdir -p "$TDK/repo" "$TDK/tmp" "$TDK/bin"
 ( cd "$TDK/repo" || exit
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@e
@@ -15486,15 +15486,50 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@e GIT_COMMITTER_NAME=t GIT_COMMITTER
   printf 'b\n' >> f ) >/dev/null 2>&1
 cat > "$TDK/bin/git" <<STUB
 #!/usr/bin/env bash
-case " \$* " in *" add "*) kill -TERM "\$PPID"; exit 0 ;; esac
+case " \$* " in *" add "*) kill -"\${TDK_SIG:-TERM}" "\$PPID"; exit 0 ;; esac
 exec $(command -v git) "\$@"
 STUB
 chmod +x "$TDK/bin/git"
-PATH="$TDK/bin:$PATH" TMPDIR="$TDK/tmp" bash \
-    -c '. "$1/git.sh"; . "$1/review-diff.sh"; tree_diff "$2"' _ "$DIR/scripts/lib" "$TDK/repo" \
-    >/dev/null 2>&1; tdrc=$?
-is "the run was killed mid-diff (exit 143)" "143" "$tdrc"
-is "and its temp index is gone" "" "$(ls -A "$TDK/tmp")"
+# <signal> [sub] -> status|left in its TMPDIR. tree_diff runs in bash -c's main shell, or with sub
+# in a command substitution there, as review-revdiff.sh runs it. The shim sends the signal to its
+# parent, the shell that runs tree_diff. The signal is at its default for bash -c, so the trap
+# that scratch_index arms takes it. A child that dies by a signal can make the shell that waits
+# on it print a line: none reaches the suite's output.
+td_kill() {
+    local d=() rc
+    ! sig_dfl "$1" || d=(--default-signal="$1")
+    rm -rf "$TDK/tmp"; mkdir -p "$TDK/tmp"
+    if [ "${2-}" = sub ]; then
+        rc=$( { env "${d[@]}" TDK_SIG="$1" PATH="$TDK/bin:$PATH" TMPDIR="$TDK/tmp" bash -c \
+            '. "$1/git.sh"; . "$1/review-diff.sh"; o=$(tree_diff "$2"); echo "after rc=$?"' \
+            _ "$DIR/scripts/lib" "$TDK/repo" 2>/dev/null; } 2>/dev/null)
+    else
+        { env "${d[@]}" TDK_SIG="$1" PATH="$TDK/bin:$PATH" TMPDIR="$TDK/tmp" bash \
+            -c '. "$1/git.sh"; . "$1/review-diff.sh"; tree_diff "$2"' _ "$DIR/scripts/lib" \
+            "$TDK/repo" >/dev/null 2>&1; } 2>/dev/null; rc=$?
+    fi
+    printf '%s|%s' "$rc" "$(ls -A "$TDK/tmp")"
+}
+tdo=$(td_kill TERM)
+is "the run was killed mid-diff by a TERM (143)" "143" "${tdo%%|*}"
+is "and its temp index is gone" "" "${tdo#*|}"
+# The trap cleans up, then the run dies by the signal it got (#2208, #2218): 129 for a HUP and
+# 130 for an INT, where scratch_index's own traps exited 143 for each.
+if ! sig_dfl HUP && [ "$(trap -p HUP)" = "trap -- '' SIGHUP" ]; then
+    skip_ "a HUP mid-diff (SIGHUP is ignored and env cannot reset it)"
+else
+    is "a HUP mid-diff ends the run by that signal (129), its temp index gone (#2218)" "129|" \
+       "$(td_kill HUP)"
+    # In a command substitution the trap's signal goes to the subshell, not to the bash around
+    # it: that bash goes on and reads 129. Sent to $$, it would end that bash too.
+    is "a HUP mid-diff in a \$(...) ends only the subshell (129), its temp index gone (#2218)" \
+       "after rc=129|" "$(td_kill HUP sub)"
+fi
+if ! sig_dfl INT; then skip_ "an INT mid-diff (env cannot reset SIGINT)"
+else is "an INT mid-diff ends the run by that signal (130), its temp index gone (#2218)" "130|" \
+        "$(td_kill INT)"
+fi
+unset -f td_kill; unset tdo
 rm -rf "$TDK"
 
 echo "== scratch_index: once its EXIT trap runs, no HUP, INT or TERM stops the rm (#1400) =="
@@ -15848,6 +15883,11 @@ else
         "held|129|" 'mktemp -d*' tm -r latest
     PATH=$XT/mh:$PATH xt_is HUP "tm --accounts: $xt_h temp dir (#2209)" \
         "held|129|" 'mktemp -d*' tm --accounts
+    # tree_diff's scratch_index arms its traps before own_tmpdir too (#2218). Before #2218 it
+    # armed them only after, so the dir stayed.
+    printf '%s\n' '. "$1/git.sh"; . "$1/review-diff.sh"; tree_diff "$2" --numstat' > "$XT/td.sh"
+    PATH=$XT/mh:$PATH xt_is HUP "tree_diff: $xt_h temp dir (#2218)" \
+        "held|129|" 'mktemp -d*' "$XT/td.sh" "$DIR/scripts/lib" "$XT/w/repo"
     is "tui-fetch: a HUP to the group while it downloads leaves no download dir" \
         "held|129|" "$(XT_BIN=$XT/p/bin/cockpit-tui xt_run HUP 'curl *' tui-fetch)"
     is "tui-fetch: a HUP to the group while it builds leaves no build log" \
@@ -15956,6 +15996,17 @@ for td_a in "" nope . .. .:empty link sib:badls; do
        "$([ -d "$TDE/cwd" ] && [ -z "$(ls -A "$TDE/cwd")" ] && echo empty || echo changed)"
     rm -rf "$TDE"
 done
+# scratch_index arms its traps before own_tmpdir (#2218), so a refusal clears them again: the
+# shell that ran tree_diff is left with no EXIT trap, and a later signal ends it as before. Green
+# on master too, where no trap came before the refusal.
+TDE=$(mktmpd); mkdir -p "$TDE/bin" "$TDE/repo"
+( cd "$TDE/repo" && git init -q -b main . && printf 'a\n' > f && git add f ) >/dev/null 2>&1
+printf '#!/bin/sh\nexit 1\n' > "$TDE/bin/mktemp"; chmod +x "$TDE/bin/mktemp"
+is "a mktemp that fails: tree_diff returns 1 and leaves no EXIT trap armed (#2218)" "1|" \
+   "$(PATH="$TDE/bin:$PATH" bash -c '. "$1/git.sh"; . "$1/review-diff.sh"
+      tree_diff "$2" --numstat >/dev/null 2>&1; echo "$?|"; trap -p EXIT' _ \
+      "$DIR/scripts/lib" "$TDE/repo" 2>/dev/null)"
+rm -rf "$TDE"
 unset -f td_k; unset TDE td_a td_o td_w
 
 echo "== own_tmpdir takes mktemp's answer only when it is a fresh dir of the user's own (#947) =="
@@ -26874,7 +26925,7 @@ cat > "$GD/bin/git" <<STUB
 case " \$* " in *" add "*) kill -TERM "\$AP_PID"; exit 0 ;; esac
 exec $(command -v git) "\$@"
 STUB
-is "approve killed mid-add exits 143, its temp dir gone" "143|" \
+is "approve killed mid-add by a TERM: 143, its temp dir gone" "143|" \
    "$(PATH="$GD/bin:$PATH" TMPDIR="$GD/tmp" bash -c 'export AP_PID=$$; . "$1/git.sh"
       . "$1/review-diff.sh"; approve "$2"' _ "$DIR/scripts/lib" "$GD/p" >/dev/null 2>&1
       echo "$?")|$(ls -A "$GD/tmp")"

@@ -301,7 +301,9 @@ tree_diff() {
 
 # tree_diff's and approve's way out, on every path: the temp dir gone, the
 # traps cleared. Reads the caller's $tmp.
-scratch_done() { rm -rf -- "$tmp"; trap - EXIT HUP INT TERM; }
+scratch_done() { scratch_rm; trap - EXIT HUP INT TERM; }
+# The temp dir, from cleanup_traps' EXIT trap and from scratch_done. Reads the caller's $tmp.
+scratch_rm() { rm -rf -- "$tmp"; }
 
 # The private dir and what goes in it, for a caller that adds to a copy of
 # the index. Sets the caller's tmp (the dir), idx (the copy, $tmp/index, absent
@@ -315,11 +317,12 @@ scratch_index() {             # <dir> <gitdir>
     local dir=$1 gd=$2
     # rm -rf is armed only on an empty dir of the user's own (#943): an empty answer once
     # became $PWD/, and its trap removed the caller's cwd. lib/tmpdir.sh holds the checks, and
-    # the path it gives is absolute, as git reads GIT_INDEX_FILE from -C's dir. No trap is
-    # set unless all hold.
-    own_tmpdir tmp || return 1
-    trap 'trap "" HUP INT TERM; rm -rf -- "$tmp"' EXIT  # a hangup must not kill the rm (#1400)
-    trap 'trap "" HUP INT TERM; exit 143' HUP INT TERM
+    # the path it gives is absolute, as git reads GIT_INDEX_FILE from -C's dir. The traps come
+    # first, so a signal while own_tmpdir holds mktemp's answer leaves no dir, and a refusal
+    # clears them again (#2218). A hangup must not kill the rm (#1400): cleanup_traps' traps
+    # ignore it.
+    cleanup_traps scratch_rm
+    own_tmpdir tmp || { scratch_done; return 1; }
     idx=$tmp/index
     { (set -C; cat -- "$gd/index" > "$idx") && touch -r "$gd/index" -- "$idx"; } 2>/dev/null \
         || rm -f -- "$idx"

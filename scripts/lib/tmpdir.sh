@@ -180,7 +180,8 @@ _own_tmpfile_ok() {
 # bash that waits on the script stops after a Ctrl-C too, unless it traps INT itself, and the
 # number after exit is the status only if the signal does not end the shell. bash runs the INT
 # trap once the foreground command ends, even one that did not die by SIGINT, so a SIGINT ends
-# the script then too. Every caller arms them in its main shell, the one $$ names. A later call
+# the script then too. A caller in a command substitution arms them there: the signal goes to
+# $BASHPID, the shell that runs the trap, which is $$ in a main shell (#2218). A later call
 # arms them again, with its own function. Before <function> the EXIT trap runs own_tmp_drop, which
 # removes the answer own_tmpdir or own_tmpfile holds before <var> names it. So a caller calls
 # cleanup_traps before it takes its temp file or dir, and a signal in between leaves nothing
@@ -188,7 +189,7 @@ _own_tmpfile_ok() {
 cleanup_traps() {             # <function>
     cleanup_sig=''
     trap 'trap "" HUP INT TERM; own_tmp_drop; '"$1"'
-        [ -z "$cleanup_sig" ] || { trap - "$cleanup_sig"; kill -s "$cleanup_sig" $$; }' EXIT
+        [ -z "$cleanup_sig" ] || { trap - "$cleanup_sig"; kill -s "$cleanup_sig" $BASHPID; }' EXIT
     trap 'trap "" HUP INT TERM; cleanup_sig=HUP; exit 129' HUP
     trap 'trap "" HUP INT TERM; cleanup_sig=INT; exit 130' INT
     trap 'trap "" HUP INT TERM; cleanup_sig=TERM; exit 143' TERM
