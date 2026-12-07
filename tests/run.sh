@@ -6078,6 +6078,7 @@ case "$1 $2" in
       hash) printf 'restored 1 of 1 panes, 0 already there or running, 0 failed #[x]\n'
             printf 'switch $7\n' > "$COCKPIT_ACTION"; exit 0 ;;
       term) kill -TERM "$PPID"; exit 0 ;;
+      int)  kill -INT "$PPID"; exit 0 ;;
     esac ;;
 esac
 exit 0
@@ -6085,9 +6086,14 @@ STUB
 } > "$TMR/ct"
 chmod +x "$TMR/tmux" "$TMR/ct"
 tmr() {  # tmr ARGS... -- tm with both stubs, no client, a fresh log; stdout and stderr together
+    local tmr_sig=()
+    # INT at its default where env can set it: a background shard starts with it ignored, and tm
+    # could not trap it then (sig_dfl).
+    ! sig_dfl INT || tmr_sig=(--default-signal=INT)
     : > "$TMR/log"
-    env -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" COCKPIT_TUI_BIN="$TMR/ct" \
-        TM_LOG="$TMR/log" CLAUDECODE=1 "$DIR/scripts/tm" "$@" </dev/null 2>&1
+    env "${tmr_sig[@]}" -u TMUX -u TMUX_PANE HOME="$TMR" PATH="$TMR:/usr/bin:/bin" \
+        COCKPIT_TUI_BIN="$TMR/ct" TM_LOG="$TMR/log" CLAUDECODE=1 "$DIR/scripts/tm" "$@" \
+        </dev/null 2>&1
 }
 tmlog() { sed 's/_restore[0-9][0-9]*/_restore#/' "$TMR/log"; }
 # Bare tm -r is the saves picker, which needs a terminal; an empty save or two are still refused.
@@ -6291,6 +6297,19 @@ is "tm ended during the restore still removes the placeholder" \
    "130|NEW new-session -d -s _restore# claudecode=unset
 TUI layout restore latest action=set
 KILL =_restore#" "$rc|$(tmlog)"
+# An INT to tm alone while the binary runs, which then exits 0 and so did not die by it: bash runs
+# a trap set on SIGINT once the foreground command ends, however it ends (the manual's Signals
+# section), so tm ends 130 with the placeholder gone. With INT out of its trap, bash drops the
+# signal and tm goes on to exit 1. A binary that died by SIGINT would end tm either way.
+tm_int="an INT to tm during the restore ends it by its trap, though the binary exits 0"
+if sig_dfl INT; then
+    out=$(CT_MODE=int tmr -r latest); rc=$?
+    is "$tm_int" \
+       "130|NEW new-session -d -s _restore# claudecode=unset
+TUI layout restore latest action=set
+KILL =_restore#" "$rc|$(tmlog)"
+else skip_ "$tm_int (env cannot reset SIGINT)"; fi
+unset tm_int
 
 # The offer: only to a person at a terminal, by the save's name; ↵ restores it, n goes on to
 # the name prompt. Without a terminal there is no offer, and a name piped in still names it.
