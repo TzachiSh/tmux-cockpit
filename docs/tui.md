@@ -2876,7 +2876,7 @@ note.
 - `hook_run` in `scripts/lib/tui.sh` is the thin entry. It never execs the binary, drops its
   stdout and reads its stderr. It returns 0 when the binary exits 0, 4 when it exits 4, a nested
   claude's hook, and 1 on any other exit, and its callers exit 0 (#1992). Any exit but 0 or 4 is
-  shown once on the hook's client.
+  shown on the hook's client on each call in tmux, and nowhere outside tmux.
   From a binary that meets `TUI_MIN`, exit 3 gets `TUI_ABI_MSG`. An exit above 128 that
   `kill -l` names is a death by that signal, shown with the signal's number and name and the
   first line of stderr when there is one, as `exited 134, signal 6 (SIGABRT): <line>` (#2120).
@@ -3046,7 +3046,7 @@ note.
   writes on the pane (#2091), after it reads its payload (#2115), and on 4 or a fault writes
   nothing on the pane and prints nothing.
 - `hook_run` returns 0 when the binary exits 0, 4 when it exits 4, shown nowhere, and 1 on any
-  other exit, shown once. Each caller exits 0 whatever it gets.
+  other exit, shown on each call in tmux. Each caller exits 0 whatever it gets.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for trust at each start (#1816, for #61)

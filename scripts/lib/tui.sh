@@ -124,8 +124,9 @@ pinned_fields() {
 # it prints reaches Claude Code. Its return is the contract (#1992): 0 when the verb did its work,
 # 4 when the claude above the hook is nested, a claude -p that the pane's claude runs, and 1 on any
 # fault. Exit 4 is shown nowhere. Each caller exits 0 whatever it gets, since Claude Code reads a
-# hook's exit 2 as a block. Any other exit but 0 is shown once on the hook's client: until it is
-# dealt with the verb writes nothing. From a binary that meets TUI_MIN, exit 3, another ABI or
+# hook's exit 2 as a block. Any other exit but 0 is shown on the hook's client on each call in
+# tmux, and nowhere outside tmux: until it is dealt with the verb writes nothing. From a binary
+# that meets TUI_MIN, exit 3, another ABI or
 # verb, gets TUI_ABI_MSG. An exit above 128 that kill -l names is a death by that signal, as the
 # verb's exit set is closed (tui/src/hook.rs): it is shown with the signal's number and name and
 # the first line of its stderr, when there is one (#2120). kill -l runs in a subshell, on that
