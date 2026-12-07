@@ -147,12 +147,20 @@ _own_tmpfile_ok() {
     [ "${_ot_l%% *}" = 1 ] || return 1
 }
 
-# cleanup_traps <function>: <function> runs from the EXIT trap however the script ends. Both traps
-# ignore HUP, INT and TERM first, so a second signal cannot stop the cleanup (#1397, #1411). HUP,
-# INT and TERM end the script with exit 130. bash runs the INT trap once the foreground command
-# ends, even one that did not die by SIGINT, so a SIGINT ends the script then too. A later call
-# arms both again, with its own function.
+# cleanup_traps <function>: <function> runs from the EXIT trap however the script ends. Each trap
+# ignores HUP, INT and TERM first, so no signal stops the cleanup once it has begun (#1397,
+# #1411). HUP, INT and TERM end the script by that same signal (#2208): its trap exits 129, 130
+# or 143, and the EXIT trap, after <function>, resets the signal and sends it to the shell. So a
+# bash that waits on the script stops after a Ctrl-C too, unless it traps INT itself, and the
+# number after exit is the status only if the signal does not end the shell. bash runs the INT
+# trap once the foreground command ends, even one that did not die by SIGINT, so a SIGINT ends
+# the script then too. Every caller arms them in its main shell, the one $$ names. A later call
+# arms them again, with its own function.
 cleanup_traps() {             # <function>
-    trap 'trap "" HUP INT TERM; '"$1" EXIT
-    trap 'trap "" HUP INT TERM; exit 130' INT TERM HUP
+    cleanup_sig=''
+    trap 'trap "" HUP INT TERM; '"$1"'
+        [ -z "$cleanup_sig" ] || { trap - "$cleanup_sig"; kill -s "$cleanup_sig" $$; }' EXIT
+    trap 'trap "" HUP INT TERM; cleanup_sig=HUP; exit 129' HUP
+    trap 'trap "" HUP INT TERM; cleanup_sig=INT; exit 130' INT
+    trap 'trap "" HUP INT TERM; cleanup_sig=TERM; exit 143' TERM
 }
