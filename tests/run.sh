@@ -19547,10 +19547,11 @@ is "#2205: --required, a build installed that gives no answer in time: the close
 # #2205: on the transient path one answer of the binary decides, the run's first ask: download's
 # skip line and the transient arm both read it. tf_ask <n> [<s>] writes $TFB as a stand-in that
 # gives nothing to its first s asks (none when s is not given), answers 9.9.9 to the asks after
-# them up to the nth, and gives nothing after that. It counts every ask in $TF/asks, which no other
-# row reads or resets. The pin cockpit-tui-v0.4.0 makes 9.9.9 not current, and the release host is
-# unreachable, so the sha256.sum fetch fails and the run is transient: it marks nothing, and the
-# mark stays the riscv64 rows' cockpit-tui-v0.8.3. shim's rustc is below the copy's floor, so a run
+# them up to the nth, and gives nothing after that. It counts every ask in $TF/asks, which A1 to A3
+# and #2212's R4 below read, each after its own tf_ask, and no other row reads or resets. The pin
+# cockpit-tui-v0.4.0 makes 9.9.9 not current, and the release host is unreachable, so the
+# sha256.sum fetch fails and the run is transient: it marks nothing, and the mark stays the riscv64
+# rows' cockpit-tui-v0.8.3. shim's rustc is below the copy's floor, so a run
 # that builds stops at the Rust check before any cargo and installs nothing. A1's binary answers
 # one ask: a later ask that decided would make the skip line say the build is next, and the close
 # would name Rust. A2's answers three asks and not the fourth: a finish reached with no build would
@@ -19560,7 +19561,7 @@ is "#2205: --required, a build installed that gives no answer in time: the close
 # passes. A later ask that decided the skip line would make it keep the binary, and one that
 # decided the arm would end the run there, with no build. A3 wants exit 0, two asks, the skip line
 # that says the build is next, the build's Rust line, and no closing line, as finish's ask passes.
-# The stand-in stays at $TFB until the mv below puts 0.8.4 back.
+# The stand-in stays at $TFB until #2212's R1 below writes its own.
 tf_ask() {                    # <n> [<s>]
     printf '#!/bin/sh\nn=$(cat %s 2>/dev/null)\nn=$((${n:-0} + 1))\necho "$n" > %s\n' \
         "$(tq "$TF/asks")" "$(tq "$TF/asks")" > "$TFB"
@@ -19587,8 +19588,57 @@ is "#2205: --required, a binary that answers every ask but the first: it builds,
       tf_n "$tf_sk --required builds from source next\$")|$(
       tf_n '^tui-fetch: cockpit-tui needs Rust >= 1\.99 to build from source \(found 1\.85\.0\)')|$(
       tf_n "$tf_rq")"
+# #2212: a pin the tree is not, on the settled path. A source build installs the tree's version,
+# which never equals such a pin, so each later run found no current binary, read the mark and built
+# again. R1 to R4 run on unk's uname, Linux riscv64, so download answers 2 at once and no curl
+# runs. pincount's cargo counts each build in $TF/builds, which only R1 to R4 read, then runs
+# cargo-tree's, which names $TF/tree/cockpit-tui: a stand-in that answers 9.9.9, the version the
+# copy's Cargo.toml names for these rows. shim99's rustc meets the copy's floor. R1 starts from a
+# 9.8.7 stand-in, which works and is not the tree's version, so it builds and installs 9.9.9. R2
+# runs again from R1's mark and keeps that build: one build over the two runs. R3 pins a tag with no
+# mark, so download's settled answer reaches the same keep. R4 is --required on R3's mark, with
+# tf_ask's stand-in, which answers 9.9.9 to its first ask only: that answer decides, so no second
+# ask comes, and finish, whose NOBUILD would be empty, never runs. The mv below puts 0.8.4 back at
+# $TFB, and the copy's Cargo.toml gets back the line the floor rows above wrote, so the rows after
+# these read no version there.
+mkdir -p "$TF/tree" "$TF/pincount"
+printf '#!/bin/sh\necho "cockpit-tui 9.9.9"\n' > "$TF/tree/cockpit-tui"
+chmod +x "$TF/tree/cockpit-tui"
+tf_cargo "$TF/cargo-tree" "$TF/tree/cockpit-tui"
+printf '#!/bin/sh\necho x >> %s\nexec %s "$@"\n' "$(tq "$TF/builds")" \
+    "$(tq "$TF/cargo-tree/cargo")" > "$TF/pincount/cargo"
+chmod +x "$TF/pincount/cargo"
+printf 'version = "9.9.9"\nrust-version = "1.99"\n' > "$TF/plugin/tui/Cargo.toml"
+printf '#!/bin/sh\necho "cockpit-tui 9.8.7"\n' > "$TFB"; chmod +x "$TFB"
+: > "$TF/builds"
+tf_pp="$TF/unk:$TF/pincount:$TF/shim99:$PATH"
+tf_bt='^tui-fetch: cockpit-tui built from source -> '
+tf_kt="tui-fetch: cockpit-tui 9.9.9 is the version $(cd -P "$TF/plugin" && pwd)/tui builds: no"
+tf_kt="$tf_kt source build"
+tfout=$(PATH="$tf_pp"; tf "$TFR" --version cockpit-tui-v0.8.10); tfrc=$?
+is "#2212: a pin the tree is not, a working binary of another version: the tree is built" \
+   "0|1|1|cockpit-tui 9.9.9" "$tfrc|$(wc -l < "$TF/builds" | tr -d ' ')|$(tf_n "$tf_bt")|$(
+      tf_ver)"
+tfout=$(PATH="$tf_pp"; tf "$TFR" --version cockpit-tui-v0.8.10); tfrc=$?
+is "#2212: and the next run, from the mark, keeps that build: one build over the two runs" \
+   "0|1|1|0|1" "$tfrc|$(wc -l < "$TF/builds" | tr -d ' ')|$(
+      tf_n "^tui-fetch: cockpit-tui-v0\.8\.10 $tf_set, as an earlier run found\$")|$(
+      tf_n "$tf_bt")|$(printf '%s\n' "$tfout" | grep -cxF "$tf_kt")"
+: > "$TF/builds"
+tfout=$(PATH="$tf_pp"; tf "$TFR" --version cockpit-tui-v0.8.11); tfrc=$?
+is "#2212: a new pin with the tree's build in place: download's settled answer keeps it" \
+   "0|0|1|0|1|cockpit-tui-v0.8.11" "$tfrc|$(wc -l < "$TF/builds" | tr -d ' ')|$(
+      tf_n "^tui-fetch: cockpit-tui-v0\.8\.11 $tf_set\$")|$(tf_n "$tf_bt")|$(
+      printf '%s\n' "$tfout" | grep -cxF "$tf_kt")|$(tf_mark)"
+: > "$TF/builds"
+tf_ask 1
+tfout=$(PATH="$tf_pp"; tf "$TFR" --required --version cockpit-tui-v0.8.11); tfrc=$?
+is "#2212: --required, the tree's version on the first ask only: that answer decides, one ask" \
+   "0|1|0|1|0" "$tfrc|$(cat "$TF/asks" 2>/dev/null)|$(wc -l < "$TF/builds" | tr -d ' ')|$(
+      printf '%s\n' "$tfout" | grep -cxF "$tf_kt")|$(tf_n ': how: unbound variable$')"
+printf 'rust-version = "1.99"\n' > "$TF/plugin/tui/Cargo.toml"
 unset tf_set tf_rq tf_nr tf_gl tf_bf tf_un tf_p tf_d tf_nc tf_gf tf_tr tf_js tf_mn tf_rf tf_kp \
-    tf_sk tf_iw tf_ck tf_sp tf_bd tf_je
+    tf_sk tf_iw tf_ck tf_sp tf_bd tf_je tf_pp tf_bt tf_kt
 mv "$TF/keep" "$TFB"
 
 # A verified binary that will not execute here is this box's problem, not a
