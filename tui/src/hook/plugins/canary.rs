@@ -25,7 +25,7 @@ impl Plugin for Canary {
         GRANTS
     }
 
-    fn on(&self, _: &HookEvent, _: &Ctx) -> Result<Effects, String> {
+    fn on(&self, _: &HookEvent, _: &Ctx) -> Result<Effects, ()> {
         panic!("the hook canary panics on every SubagentStart")
     }
 }
