@@ -29,7 +29,8 @@ probe then runs the live scripts.
 
 Start every tool-shell command line with
 `unset TMUX TMUX_PANE TMUX_COCKPIT_DIR`, before anything in it can call tmux.
-An unset in an earlier call is gone. The unset alone does not stop a bare
+The tool shell keeps no state, so an unset in an earlier call is gone. The
+unset alone does not stop a bare
 `tmux`: it then uses `/tmp/tmux-<uid>/default`, the live server's socket. So
 the same line also exports `TMUX_TMPDIR` set to an existing empty folder of
 your own, where a bare `tmux` finds no server (#1091).
@@ -39,8 +40,8 @@ in `examples/claude-hooks.json` fall back to `$HOME/.tmux/plugins/tmux-cockpit`,
 which under the real `HOME` is the live plugin.
 
 Never `eval`, `source` or `sed`-extract any part of `cockpit.tmux` or `scripts/`
-in a tool shell: with `TMUX` set, that rebinds the owner's keys on the live
-server (#1091). Check plugin lines only by loading a whole copy on a private
+in a tool shell: it can reach the live server and rebind the owner's keys
+(#1091). Check plugin lines only by loading a whole copy on a private
 `-L` server.
 
 `TMUX_TMPDIR` must name a folder that already exists. tmux keeps its sockets in
@@ -65,13 +66,13 @@ block's own `TMUX_TMPDIR`), not against the live server.
 Reading live state is fine as long as it is read-only: `list-keys`,
 `show-options`, `capture-pane`, `display -p`. From a tool shell, name the live
 socket with `-S` for those read-only commands only: the first field of the
-inherited `$TMUX`, read before the unset (usually `/tmp/tmux-<uid>/default`).
+inherited `$TMUX` (`${TMUX%%,*}`), read before the unset.
 With `TMUX` unset and the private `TMUX_TMPDIR` above, a bare `tmux` finds no
 server, and `-L` names a socket in the private folder. `-S` skips that folder,
 so a write sent with it reaches the live server too. Never write to the live
-server. If a write reached it anyway, tell the owner at once. Then compare
-`list-keys`, `show-options -g` and `show-hooks -g` with a fresh `-f /dev/null`
-server that loads the plugin, and set back each entry that differs.
+server. If a write reached it anyway, undo only that command at once
+(`unbind-key`, `set-option -gu`, `set-hook -gu` for what it set), and tell the
+owner the exact command you sent and how you undid it.
 
 ## Touch only your own worktree and branch
 
@@ -86,7 +87,8 @@ belongs to whoever made it for that branch, and `git worktree list` shows it.
   or push to another owner's branch. Unpushed commits live only in the owner's
   worktree, and a `git reset` there loses them.
 - If the branch needs master merged in or a fix made, ask its owner: a message
-  to that session, or a PR comment if it does not answer. Do not do it yourself.
+  to that session, or a PR comment if it does not answer. Do not do it yourself
+  unless you take the branch over as below.
 - Reading is always allowed: fetching a PR's head, checking it out detached in a
   worktree you create, building and testing it there, and reviewing it.
 - If the owner is gone (no running session or lane answers), you may take the
@@ -126,18 +128,17 @@ SIGKILL and a crash still leave it behind, so the reader checks anyway.
 
 ## When you are stuck, change direction instead of patching more
 
-Each extra patch on an approach that is not working costs more than the last.
-
 You are stuck when the same bug survives two fix attempts, a fix needs another
-patch on top to work, a test stays flaky after a fix aimed at it, or the
-behaviour still differs from what it should be after those attempts. Then:
+patch on top to work, a test stays flaky, or the behaviour still differs from
+what it should be after those attempts. Then:
 
 1. Stop and write down, on the issue or PR, what you are trying to do, what you
    tried and why each try failed. Start the next attempt from that note.
-2. Research before the next attempt, from primary sources: docs, issue
-   trackers, the source of tmux or of well-known projects, and this repo's
-   history. Cite a source for each claim. Look at how others solve the same
-   problem, which better ways exist, and which pitfalls they hit and why.
+2. Research before the next attempt. Use web search and prefer primary
+   sources: docs, issue trackers, the source of tmux and well-known projects,
+   and this repo's history. Cite a source for each claim. Look at how others
+   solve the same problem, which better ways exist, and which pitfalls they
+   hit and why.
 3. Compare that with your approach. Come back with the options, a
    recommendation and the cost of switching. Wait for the owner's OK before a
    switch that changes the design, a user-facing option or format, or the open
@@ -157,15 +158,14 @@ an older format, no fallback to the old path. An old way kept "for one release"
 stays for years and doubles every later change.
 
 **No rollbacks.** A merged change is never reverted and no branch is
-force-pushed. Get it right before the merge: a small PR, the proof that check
-6 below asks for, a reviewer's verdict at the exact head, and CI run on a merge
-into the current master. If master goes red anyway, every merge stops until the
-next PR fixes it. A code fix commits a test that fails without it. A fix to a
-wrong test says in the PR body why the old row was wrong. A red row that a
-rerun turns green is a flake: file it as an issue, and merges go on. On your
-own open branch, a new commit that undoes an earlier one is fine, and so is
-dropping an unpushed commit: nothing merged is undone. Once a commit is pushed,
-fix it with a new commit, never an amend or a rebase.
+force-pushed. Get it right before the merge: a small PR, the proof that
+check 6 below asks for, a reviewer's verdict at the exact head, and CI run on a
+merge into the current master. If master goes red anyway, every merge stops
+until the next PR fixes it, with a test that fails without that fix. A red
+row that a rerun turns green is a flake: file it as an issue, and merges go
+on. On your own open branch, a new commit that undoes an earlier one is fine,
+and so is dropping an unpushed commit: nothing merged is undone. Once a commit
+is pushed, fix it with a new commit, never an amend or a rebase.
 
 A reviewer checks each PR against this list and names each failed check by
 number in the verdict:
