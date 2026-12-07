@@ -6292,9 +6292,9 @@ is "an attach that fails leaves no line waiting in the option, and exits non-zer
    "1|SET set-option -g @cockpit_attach_line restored 2 of 3 panes, 0 already there or running, 1 failed
 SET set-option -gu @cockpit_attach_line" "$rc|$(grep '^SET .*@cockpit_attach_line' "$TMR/log")"
 out=$(CT_MODE=term tmr -r latest); rc=$?
-# tm's trap exits 130 for any of the three signals, as the picker's does.
+# tm cleans up, then dies by the TERM, as by any of the three signals: 143 (#2208).
 is "tm ended during the restore still removes the placeholder" \
-   "130|NEW new-session -d -s _restore# claudecode=unset
+   "143|NEW new-session -d -s _restore# claudecode=unset
 TUI layout restore latest action=set
 KILL =_restore#" "$rc|$(tmlog)"
 # An INT to tm alone while the binary runs, which then exits 0 and so did not die by it: bash runs
@@ -15572,11 +15572,11 @@ echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411
 # server, or fails as curl, gh and cargo: nothing reaches a server, the network or a build.
 # The signal goes to the script's group while it holds. Each run has a TMPDIR of its own, so
 # what is left there is the cleanup's. Four rows send one HUP while the body runs, and the EXIT
-# trap removes what the script made: the board ends through its own signal trap (130), the
-# panel and tui-fetch by that signal (129), which their EXIT trap raises again after the rm. A
-# bash with no INT trap of its own that waits on those two in the foreground goes on after a
-# Ctrl-C to the group unless its child died by SIGINT. In the last two
-# rows a stand-in caller of that kind runs each: it must stop, after the cleanup.
+# trap removes what the script made, then raises the signal again, so the script dies by it:
+# 129 (#2208). A bash with no INT trap of its own that waits on a script in the foreground goes
+# on after a Ctrl-C to the group unless its child died by SIGINT. In the caller rows a stand-in
+# caller of that kind runs the board, the panel, tui-fetch, install.sh or bootstrap.sh: it must
+# stop, after the cleanup. Two rows read the board's wait status itself (xt_py, below).
 # install.sh writes settings.json through a temp file beside it, and bootstrap.sh builds tmux
 # and fetches revdiff in a temp dir. Each is removed by an EXIT trap of the same shape (#1417).
 # Their rows run install.sh in a HOME whose settings.json is mode 0400: cp -p gives the temp
@@ -15628,6 +15628,13 @@ chmod +x "$XT/bin/stand"; ln -s bin/stand "$XT/tui"
 for xt_c in rm tmux curl gh cargo rustc; do ln -s stand "$XT/bin/$xt_c"; done
 # The caller: a bash that runs the script in the foreground, then goes on, as install.sh:364
 printf '#!/usr/bin/env bash\nbash "$@"\necho went-on > "$XT_DONE"\n' > "$XT/caller"
+# The waiter: python3 starts the script from an argument list, never through a shell, and writes
+# its pid, then its return code: "A negative value -N indicates that the child was terminated by
+# signal N (POSIX only)" (docs.python.org/3/library/subprocess.html, Popen.returncode). bash's $?
+# reads 129 for an exit 129 and for a death by HUP alike.
+printf '%s\n' 'import subprocess, sys' 'p = subprocess.Popen(sys.argv[3:])' \
+    'open(sys.argv[1], "w").write(str(p.pid))' 'open(sys.argv[2], "w").write(str(p.wait()))' \
+    > "$XT/wait.py"
 bs_box "$XT/bx"; printf '{}\n' > "$XT/empty.json"; mkdir -p "$XT/mk"
 printf '#!/bin/sh\ncase $1 in */settings.json.XXXXXX) echo "${1%%.XXXXXX}"; exit 1 ;; esac\n%s\n' \
     "exec $(tq "$(command -v mktemp)") \"\$@\"" > "$XT/mk/mktemp"; chmod +x "$XT/mk/mktemp"
@@ -15662,6 +15669,29 @@ xt_run() {                    # <signal> <hold glob> <script|path> [args...] -> 
     wait "$p" 2>/dev/null; rc=$?
     printf '%s|%s|%s%s' "$(cat "$XT/mark" 2>/dev/null)" "${c:-$rc}" \
         "$(ls -A "$XT/t" | tr '\n' ,)" "$(cat "$XT/done" 2>/dev/null)"
+}
+# xt_run for the waiter above: the signal goes to the script's pid alone, the bash python3
+# started, once /proc names it bash running the script. Its trap waits for the held binary.
+xt_py() {                     # <signal> <hold glob> <script> [args...] -> mark|return code|left
+    local sig=$1 hold=$2 f=$DIR/scripts/$3 c="" a="" p w; shift 3
+    rm -rf "${XT:?}/t"; rm -f "$XT/mark" "$XT/go" "$XT/pid" "$XT/rc"; mkdir -p "$XT/t"
+    ( xt_env "$hold" python3 -I "$XT/wait.py" "$XT/pid" "$XT/rc" bash "$f" "$@" ) \
+        </dev/null >/dev/null 2>&1 & w=$!
+    if ! until_file "$XT/mark" held; then c="no hold"
+    elif ! until_file "$XT/pid" '[123456789]*'; then c="no pid"
+    else
+        p=$(cat "$XT/pid")
+        read -r c 2>/dev/null < "/proc/$p/comm"
+        a=$(tr '\0' '\n' 2>/dev/null < "/proc/$p/cmdline" | sed -n 2p)
+        if [ "$c" != bash ] || [ "$a" != "$f" ]; then
+            c="no signal: comm [$c] argv [$a]"
+        else c=""; kill -"$sig" "$p" 2>/dev/null || c="no signal: kill $sig"
+        fi
+    fi
+    : > "$XT/go"
+    wait "$w" 2>/dev/null
+    printf '%s|%s|%s' "$(cat "$XT/mark" 2>/dev/null)" "${c:-$(cat "$XT/rc" 2>/dev/null)}" \
+        "$(ls -A "$XT/t" | tr '\n' ,)"
 }
 xt_is() {                     # <signal> <row> <want> <hold glob> <script> [args...]
     # XT_ALSO: a function whose output the row reads too, after a |
@@ -15737,26 +15767,36 @@ else
             "$XT/empty.json" --hooks
     done
     # tmux-open-path's viewer and files browser hold their stderr file while the board runs
-    # (#2190). Before #2190 there was no trap and the file stayed. The EXIT trap removes it, and the
-    # status 130 is the signal trap's mark: with HUP or TERM out of it these rows end 129 and 143
-    # with no file left. A death by SIGINT also ends 130, so the INT rows cannot tell the two apart.
+    # (#2190). Before #2190 there was no trap and the file stayed. The EXIT trap removes it, then
+    # raises the signal again, so the script dies by it: 129, 143 or 130 (#2208). With HUP or TERM
+    # out of the signal trap, bash's own handler runs the EXIT trap and the script dies by that
+    # signal too, so these rows cannot see those words: row e of the real-popup block can.
+    xt_e='while it runs ends it by that signal, file gone'
     for xt_s in HUP TERM INT; do
-        xt_is "$xt_s" \
-            "tmux-open-path's viewer: a $xt_s while it runs ends it by its trap, file gone" \
-            "held|130|" 'tui view*' tmux-open-path --view %1 "$XT/w/c.md" ''
-        xt_is "$xt_s" \
-            "tmux-open-path's files browser: a $xt_s while it runs ends it by its trap, file gone" \
-            "held|130|" 'tui files*' tmux-open-path --browse %1
+        case $xt_s in HUP) xt_w=129 ;; TERM) xt_w=143 ;; *) xt_w=130 ;; esac
+        xt_is "$xt_s" "tmux-open-path's viewer: a $xt_s $xt_e" \
+            "held|$xt_w|" 'tui view*' tmux-open-path --view %1 "$XT/w/c.md" ''
+        xt_is "$xt_s" "tmux-open-path's files browser: a $xt_s $xt_e" \
+            "held|$xt_w|" 'tui files*' tmux-open-path --browse %1
     done
     # The click picker draws the viewer in its own popup: the picker's file goes too, as the
     # viewer takes the next one.
     XT_LINE='a.txt c.md' XT_PICK=1 xt_is HUP \
         "tmux-open-path: a HUP while the click picker's viewer runs leaves neither file" \
-        "held|130|" 'tui view*' tmux-open-path --pick %1
+        "held|129|" 'tui view*' tmux-open-path --pick %1
     is "cockpit-panel: a HUP to the group while its binary runs ends it by that signal, dir gone" \
         "held|129|" "$(xt_run HUP 'tui panel*' cockpit-panel -p %1)"
-    is "cockpit-board: a HUP to the group while its binary runs ends it by its trap, dir gone" \
-        "held|130|" "$(xt_run HUP 'tui board*' cockpit-board -p %1 -c c0)"
+    is "cockpit-board: a HUP to the group while its binary runs ends it by that signal, dir gone" \
+        "held|129|" "$(xt_run HUP 'tui board*' cockpit-board -p %1 -c c0)"
+    # A HUP or a TERM to the board alone while its binary runs: its trap waits for the binary,
+    # then the board cleans up and dies by that signal, which only its waiter can read (#2208).
+    for xt_s in HUP TERM; do
+        xt_n="cockpit-board: a $xt_s to its pid alone ends it by that signal, dir gone"
+        case $xt_s in HUP) xt_w=-1 ;; *) xt_w=-15 ;; esac
+        if ! command -v python3 >/dev/null 2>&1; then skip_ "$xt_n (no python3)"
+        else is "$xt_n" "held|$xt_w|" "$(xt_py "$xt_s" 'tui board*' cockpit-board -p %1 -c c0)"
+        fi
+    done
     is "tui-fetch: a HUP to the group while it downloads leaves no download dir" \
         "held|129|" "$(XT_BIN=$XT/p/bin/cockpit-tui xt_run HUP 'curl *' tui-fetch)"
     is "tui-fetch: a HUP to the group while it builds leaves no build log" \
@@ -15766,6 +15806,8 @@ else
         "held|130|" 'curl *' "$XT/caller" "$DIR/scripts/tui-fetch"
     xt_is INT "cockpit-panel: a group Ctrl-C stops the bash that runs it, after its cleanup" \
         "held|130|" 'tui panel*' "$XT/caller" "$DIR/scripts/cockpit-panel" -p %1
+    xt_is INT "cockpit-board: a group Ctrl-C stops the bash that runs it, after its cleanup" \
+        "held|130|" 'tui board*' "$XT/caller" "$DIR/scripts/cockpit-board" -p %1 -c c0
     xt_box HUP "bootstrap.sh: a HUP to the group while it downloads tmux leaves no build dir" \
         "held|129|" 'curl */tmux/tmux/releases/*' "$DIR/bootstrap.sh"
     if bs_fetches_revdiff; then
@@ -15781,8 +15823,8 @@ else
     xt_box INT "bootstrap.sh: a group Ctrl-C stops the bash that runs it, after its cleanup" \
         "held|130|" 'curl */tmux/tmux/releases/*' "$XT/caller" "$DIR/bootstrap.sh"
 fi
-rm -rf "$XT"; unset -f xt_env xt_run xt_is xt_temps xt_ins xt_box xt_mk xt_end
-unset XT XT_RM xt_c xt_s
+rm -rf "$XT"; unset -f xt_env xt_run xt_py xt_is xt_temps xt_ins xt_box xt_mk xt_end
+unset XT XT_RM xt_c xt_s xt_e xt_w xt_n
 
 echo "== tmux-review: tree_diff never writes its temp index through a symlink =="
 # The shared temp dir is the agent's to write too, and it can see tree_diff's
