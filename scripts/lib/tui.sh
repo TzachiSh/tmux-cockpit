@@ -184,7 +184,7 @@ TUI_BUILD_MSG="cockpit-tui is older than the plugin: run make tui"
 # its deliver, review-gate, tmux-rename and pane_no_dir (#2146), and stale_fix print REPLY.
 # cockpit.tmux's load hint lays out TUI_WHY with the plugin's folder and TUI_FIX, and prints REPLY
 # for 4, whose fix runs in no folder. install.sh's doctor rows put TUI_WHY and TUI_HOW in their
-# columns.
+# columns. tui-fetch's refused close puts TUI_WHY after the build it installed (#2205).
 tui_refusal() {
     TUI_HOW=$TUI_FIX
     case ${1:-} in

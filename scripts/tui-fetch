@@ -68,16 +68,19 @@ fi
 
 FLOOR=$(sed -n 's/^ *rust-version *= *"\([^"]*\)".*/\1/p' "$DIR/tui/Cargo.toml" 2>/dev/null | head -1)
 
-works() { tui_check >/dev/null; }     # runs AND meets TUI_MIN: a too-old binary is no binary
+# works: tui_check's answer, kept in have (the version it printed) and have_rc (its code), the one
+# pair the run reads (#2205). 0 when the binary runs AND meets TUI_MIN: a too-old binary is none.
+works() { have=$(tui_check); have_rc=$?; return "$have_rc"; }
 NOBUILD=''                            # set by build() (its step, or refused) and by finish offline
 
 # Every non-error exit: under --required, only a binary that runs and meets TUI_MIN is success.
 # With settled, the tag's release answered and none of its builds runs here: the line names it,
 # and leaves out gh auth login, which cannot help there (#2184). With offline, nothing was asked or
-# built. After "and", the line names the step NOBUILD holds, and its fix (#2191). finish runs with
-# NOBUILD set: offline sets it here, and its two other callers run build first, which sets it
-# before its first step (#2205). A NOBUILD with no arm, from a step build gains without one, leaves
-# how unset, so set -u stops the script there.
+# built. After "and", the line names the step NOBUILD holds, and its fix (#2191). For refused, it
+# names the build installed and, in tui_refusal's words, the answer of finish's own ask, which works
+# keeps (#2205). finish runs with NOBUILD set: offline sets it here, and its two other callers run
+# build first, which sets it before its first step (#2205). A NOBUILD with no arm, from a step build
+# gains without one, leaves how unset, so set -u stops the script there.
 finish() {                    # [settled|offline]
     local why="no release reachable with your gh login" gh='run `gh auth login`, or ' how fix
     case ${1:-} in
@@ -94,8 +97,8 @@ finish() {                    # [settled|offline]
                      fix='check TMPDIR and mktemp, then run install.sh again' ;;
             failed)  how='the source build failed (above)'
                      fix='fix the build and run install.sh again' ;;
-            refused) how="the build from $DIR/tui was installed but does not answer --version with"
-                     how="$how $TUI_MIN or newer within $TUI_BOUND s"
+            refused) tui_refusal "$have_rc" "$have"
+                     how="the build from $DIR/tui was installed, but $TUI_WHY"
                      fix="check what $COCKPIT_TUI_BIN --version says, then run install.sh again" ;;
         esac
         say "cockpit-tui is required: $why, and $how — $gh$fix" >&2
@@ -208,19 +211,20 @@ build() {                     # 0 built · 2 skipped, NOBUILD naming the step th
         say "the source build failed, last 5 lines:" >&2; tail -5 "$log" >&2
         return 2; }
     install -m 755 "$exe" "$COCKPIT_TUI_BIN" || return 2
-    # Installed: if works still refuses it, finish names the installed build (#2191).
+    # Installed: if works still refuses it, finish names the installed build and, in tui_refusal's
+    # words, why works refused it (#2191, #2205).
     NOBUILD=refused
     say "cockpit-tui built from source -> $COCKPIT_TUI_BIN"
 }
 
 # Unpinned, a newer binary (a make tui-bin build) is current too, never downgraded. An rc of
-# the floor's release is older than it (#1747), so the release replaces it. tui_check reads the
-# version, within its bound (#2152): a board that gives none is replaced too. With no timeout on
-# PATH it asks nothing (4), and tui-fetch says tui_refusal's line and stops, since no binary it
-# fetched or built could be asked either (#2154). have_rc is the run's first answer for the binary
-# it found: download's skip line and the transient arm read it and ask no more, and finish asks
-# again (#2205).
-have=$(tui_check); have_rc=$?
+# the floor's release is older than it (#1747), so the release replaces it. works reads the
+# version through tui_check, within its bound (#2152): a board that gives none is replaced too.
+# With no timeout on PATH it asks nothing (4), and tui-fetch says tui_refusal's line and stops,
+# since no binary it fetched or built could be asked either (#2154). have_rc is the run's first
+# answer for the binary it found: download's skip line and the transient arm read it and ask no
+# more, and finish asks again through works, whose answer the refused close names (#2205).
+works
 [ "$have_rc" != 4 ] || { tui_refusal 4; say "$REPLY" >&2; exit 1; }
 if [ -n "$have" ] && { [ "$have" = "$(norm "$TAG")" ] || { [ "$FROM" = default ] &&
        semver_ge "$have" "$(norm "$TAG")"; }; }; then
