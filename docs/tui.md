@@ -48,8 +48,9 @@ GitHub's generated notes above the download table.
 Releases carry a Linux x86_64 asset only. On macOS
 and Linux aarch64, tui-fetch finds no asset for the platform and builds from
 source, which needs Rust (below).
-Either way: uname picks the asset, the `.sha256` is fetched first and verified,
-and only a verified file is installed. The verified binary is then asked `--version`, within
+Either way: uname picks the asset, and the release's `sha256.sum` is fetched
+first. The asset is verified against its line there, and only a verified
+file is installed. The verified binary is then asked `--version`, within
 `TUI_BOUND`: another version is refused, and one that is silent or gives no answer in time does
 not run here, so tui-fetch marks the tag tried and builds from source (#2166).
 A system or CPU with no release target, such as Linux riscv64, builds from source too, without
@@ -61,11 +62,11 @@ leaves no mark, so the next run downloads and checks again. When the checksums c
 fetched, tui-fetch keeps the binary too, and the next run asks again. Under `--required`, with
 no working binary, it builds from source in the same run. Where no release build runs here (no
 asset, no release target, or a release binary that gives no answer), tui-fetch marks the tag
-tried and builds from source, and a source build that completes installs over the binary that
-was there. Only a build that stops before that keeps it: no source tree, no cargo or too old a
-Rust, no temp file for the build log, or a failed build. A later run that finds no current
-binary reads the mark, says the tag has no release build that runs here, and builds again
-without asking.
+tried and builds from source. On either path, a source build that completes installs over the
+binary that was there. Only a build that stops before that keeps it: no source tree, no cargo or
+too old a Rust, no temp file for the build log, or a failed build. A later run that finds no
+current binary reads the mark, says the tag has no release build that runs here, and builds
+again without asking for a release.
 The repository is private, so the fetch rides your own `gh` login when
 `gh auth token` finds one (the plugin never carries a token); without one the
 release URL 404s and the fetch skips. `COCKPIT_TUI_REPO` overrides the
