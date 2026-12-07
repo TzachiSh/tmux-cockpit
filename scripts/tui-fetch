@@ -66,7 +66,13 @@ if [ "$FROM" = option ] && ! semver_ge "$(norm "$TAG")" "$TUI_MIN"; then
     exit 1
 fi
 
-FLOOR=$(sed -n 's/^ *rust-version *= *"\([^"]*\)".*/\1/p' "$DIR/tui/Cargo.toml" 2>/dev/null | head -1)
+# cargo_field <name>: the quoted value of the first <name> = "..." line in tui/Cargo.toml, empty
+# when it has none. FLOOR is the Rust floor, read here and never pinned twice, and the settled tail
+# reads the tree's version (#2212).
+cargo_field() {               # <name>
+    sed -n 's/^ *'"$1"' *= *"\([^"]*\)".*/\1/p' "$DIR/tui/Cargo.toml" 2>/dev/null | head -1
+}
+FLOOR=$(cargo_field rust-version)
 
 # works: tui_check's answer, kept in have (the version it printed) and have_rc (its code), the one
 # pair the run reads (#2205). 0 when the binary runs AND meets TUI_MIN: a too-old binary is none.
@@ -128,7 +134,7 @@ fetch() {                     # <asset> <dest>
     fetch_url 30 "$2" "$RELEASES/$TAG/$1" 2>/dev/null
 }
 
-# 2 is settled (remembered, build from source); 3 is transient (ask again).
+# 2 is settled (remembered, and the tail below decides the build); 3 is transient (ask again).
 download() {                  # 0 installed · 1 refused · 2 no build runs here · 3 could not ask
     local asset line bin got nxt
     # No target: no release has a build for this system or CPU, so nothing is asked (#2191).
@@ -168,8 +174,8 @@ download() {                  # 0 installed · 1 refused · 2 no build runs here
        xattr -p com.apple.quarantine "$bin" >/dev/null 2>&1; then
         xattr -d com.apple.quarantine "$bin" 2>/dev/null
     fi
-    # A checksum proves the bytes, not the version. Silence means it cannot run here (build
-    # from source), and so does no answer within TUI_BOUND, whatever it printed first: the 124
+    # A checksum proves the bytes, not the version. Silence means it cannot run here (return 2,
+    # settled), and so does no answer within TUI_BOUND, whatever it printed first: the 124
     # test comes before the output is read (#2166). The bound is tui_check's, since every
     # tui_check asks this binary under it once it is installed. Another version means a broken
     # release. bound gives no 125 here: tui-fetch stops before any download when tui_check
@@ -275,5 +281,16 @@ case "$rc" in
        build; finish ;;
 esac
 printf '%s\n' "$TAG" > "$BIN/.tried"
+# A source build installs the tree's version, the one tui/Cargo.toml names. A binary that answered
+# the run's first ask with that version and works is the build this run would make, so it stays and
+# nothing is built: without this a pin the tree is not never matched the build, and every run after
+# the first built again (#2212). have_rc 0 means the binary printed a version, so a tree with no
+# version keeps nothing. The first answer decides, as on the transient arm: finish would ask again,
+# and with NOBUILD empty no arm of it names why.
+TREE=$(cargo_field version)
+if [ "$have_rc" = 0 ] && [ "$have" = "$TREE" ]; then
+    say "cockpit-tui $have is the version $DIR/tui builds: no source build"
+    exit 0
+fi
 build
 finish settled

@@ -46,14 +46,14 @@ GitHub's generated notes above the download table.
 `.github/release-notes.sh <tag>` does it by hand for an older release.
 
 Releases carry a Linux x86_64 asset only. On macOS
-and Linux aarch64, tui-fetch finds no asset for the platform and builds from
-source, which needs Rust (below).
+and Linux aarch64, tui-fetch finds no asset for the platform and takes the
+source path described below, which needs Rust.
 Either way: uname picks the asset, and the release's `sha256.sum` is fetched
 first. The asset is verified against its line there, and only a verified
 file is installed. The verified binary is then asked `--version`, within
 `TUI_BOUND`: another version is refused, and one that is silent or gives no answer in time does
-not run here, so tui-fetch marks the tag tried and builds from source (#2166).
-A system or CPU with no release target, such as Linux riscv64, builds from source too, without
+not run here, so tui-fetch marks the tag tried and takes that source path (#2166).
+A system or CPU with no release target, such as Linux riscv64, takes it too, without
 asking for a release (#2191). A download
 through curl, not gh, tries 3 times at most,
 2 s apart, whatever the error: github.com has answered one with HTTP 618 (#1836).
@@ -62,11 +62,13 @@ leaves no mark, so the next run downloads and checks again. When the checksums c
 fetched, tui-fetch keeps the binary too, and the next run asks again. Under `--required`, with
 no working binary, it builds from source in the same run. Where no release build runs here (no
 asset, no release target, or a release binary that gives no answer), tui-fetch marks the tag
-tried and builds from source. On either path, a source build that completes installs over the
+tried and builds from source, unless the binary in place runs and answers the version
+`tui/Cargo.toml` names: that binary is the build it would install, so it keeps it and builds
+nothing (#2212). On either path, a source build that completes installs over the
 binary that was there. Only a build that stops before that keeps it: no source tree, no cargo or
 too old a Rust, no temp file for the build log, or a failed build. A later run that finds no
-current binary reads the mark, says the tag has no release build that runs here, and builds
-again without asking for a release.
+current binary reads the mark, says the tag has no release build that runs here, and takes the
+same path without asking for a release.
 The repository is private, so the fetch rides your own `gh` login when
 `gh auth token` finds one (the plugin never carries a token); without one the
 release URL 404s and the fetch skips. `COCKPIT_TUI_REPO` overrides the
