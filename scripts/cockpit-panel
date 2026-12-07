@@ -149,7 +149,7 @@ f="$d/act"
 buf="cockpit-panel-$$"
 # Both traps ignore HUP, INT and TERM first, so a signal cannot stop the rm (#1411). After it,
 # the EXIT trap raises again the signal that stopped the panel, so it dies by it:
-# tmux-open-path's viewer waits on the panel in the foreground, and bash goes on after a
+# a bash with no INT trap of its own that waits on the panel in the foreground goes on after a
 # Ctrl-C unless its child died by SIGINT.
 sig=''
 trap 'trap "" HUP INT TERM; rm -rf "$d"

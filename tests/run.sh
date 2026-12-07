@@ -15549,8 +15549,8 @@ echo "== EXIT traps: once one runs, no HUP, INT or TERM stops its cleanup (#1411
 # what is left there is the cleanup's. Four rows send one HUP while the body runs, and the EXIT
 # trap removes what the script made: the board ends through its own signal trap (130), the
 # panel and tui-fetch by that signal (129), which their EXIT trap raises again after the rm. A
-# bash waits on those two in the foreground (install.sh, bootstrap.sh, tmux-open-path's viewer),
-# and it goes on after a Ctrl-C to the group unless its child died by SIGINT. In the last two
+# bash with no INT trap of its own that waits on those two in the foreground goes on after a
+# Ctrl-C to the group unless its child died by SIGINT. In the last two
 # rows a stand-in caller of that kind runs each: it must stop, after the cleanup.
 # install.sh writes settings.json through a temp file beside it, and bootstrap.sh builds tmux
 # and fetches revdiff in a temp dir. Each is removed by an EXIT trap of the same shape (#1417).
@@ -15712,8 +15712,9 @@ else
             "$XT/empty.json" --hooks
     done
     # tmux-open-path's viewer and files browser hold their stderr file while the board runs
-    # (#2190). A signal then ends the script through tui_err's trap, and its EXIT trap removes
-    # the file. With no trap, bash died by the signal and the file stayed in TMPDIR.
+    # (#2190). Master has no trap there, so the file stays. Here the EXIT trap removes it, and the
+    # status 130 is the signal trap's mark: with HUP or TERM out of it these rows end 129 and 143
+    # with no file left. A death by SIGINT also ends 130, so the INT rows cannot tell the two apart.
     for xt_s in HUP TERM INT; do
         xt_is "$xt_s" \
             "tmux-open-path's viewer: a $xt_s while it runs ends it by its trap, file gone" \
@@ -32992,8 +32993,8 @@ mv_tmps() { ls -A "$MVD" | grep -c '^tmp\.'; }
 is "the late viewer's stderr file is in TMPDIR while it runs" "1" "$(mv_tmps)"
 "$TMUX_REAL" -L "$MDO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$MDI" kill-server >/dev/null 2>&1
-# The popup's close sends the script TERM, HUP or both, and its trap waits for the viewer,
-# whose read returns at the hangup (#2190)
+# On tmux 3.8 the popup's close sends TERM, then the pty hangs up. The row below keeps a file
+# when either HUP or TERM is out of tui_err's signal trap, so the close needs both (#2190).
 until_out 0 mv_tmps
 is "a viewer whose popup a kill-server closes leaves no stderr file in TMPDIR (#2190)" "0" \
     "$(mv_tmps)"
