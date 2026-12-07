@@ -42,7 +42,7 @@ pub fn mode() -> Result<Mode, String> {
 /// The mode tmux's answer `said` names. Unset is `errors`, the option's documented default
 /// (ruling 6 on #2119). A value that names no mode is an error that says so.
 fn named(said: &str) -> Result<Mode, String> {
-    match said.trim_end_matches('\n') {
+    match said {
         "" | "errors" => Ok(Mode::Errors),
         "on" => Ok(Mode::On),
         "off" => Ok(Mode::Off),
@@ -383,15 +383,10 @@ pub(in crate::hook) mod tests {
     /// other value is an error that names the option and the three modes (ruling 7).
     #[test]
     fn a_mode_is_off_on_or_errors_and_unset_reads_as_errors() {
-        for (answer, mode) in [
-            ("", Mode::Errors),
-            ("errors\n", Mode::Errors),
-            ("on\n", Mode::On),
-            ("off\n", Mode::Off),
-        ] {
+        for (answer, mode) in [("", Mode::Errors), ("errors", Mode::Errors), ("on", Mode::On), ("off", Mode::Off)] {
             assert_eq!(named(answer), Ok(mode), "{answer:?}");
         }
-        assert_eq!(named("loud\n"), Err(r#"@cockpit_trace is "loud": off, on or errors"#.into()));
+        assert_eq!(named("loud"), Err(r#"@cockpit_trace is "loud": off, on or errors"#.into()));
     }
 
     /// #2119: `on` writes a line for every call, `errors` only for one with a fault or a drop, and

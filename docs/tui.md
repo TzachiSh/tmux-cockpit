@@ -3075,7 +3075,7 @@ note.
   session id that is no UUID, a `trace/` the store refuses), the fault leaves no sign but the
   board's `✕ hooks:` note on a refused `trace/`.
 - In a tmux pane, TMUX set and TMUX_PANE a pane id, a sub verb reads `@cockpit_trace` with one
-  tmux call, `show-option -gqv`, once it has a state folder and before any plugin runs. A read
+  tmux call, `show-options -gq -F`, once it has a state folder and before any plugin runs. A read
   that fails, or a value other than `off`, `on` and `errors`, fails the call with exit 1 and why
   on stderr: no plugin runs and nothing is written. Outside a pane it makes no tmux call, and the
   mode is `errors`.

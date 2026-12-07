@@ -104,10 +104,66 @@ pub(crate) fn tmux_said(args: &[&str]) -> Result<String, String> {
     tmux_on(&argv, args)
 }
 
-/// What `show-option -gqv` prints for the global tmux option `name`, untrimmed, for the caller
-/// to read. When tmux does not answer, `tmux gave no <name>: <tmux's words>` ([`tmux_said`]).
+/// The global tmux option `name` as [`global_options`] reads it: its value, empty when unset.
 pub(crate) fn global_option(name: &str) -> Result<String, String> {
-    tmux_said(&["show-option", "-gqv", name]).map_err(|e| format!("tmux gave no {name}: {e}"))
+    Ok(global_options(&[name])?.remove(0))
+}
+
+/// The global tmux options `names`, read in one tmux call (#2119): for each, `show-options -gq -F`
+/// with its [`option_record`], so each answer names its option. One value a name, in the order
+/// asked, empty for one that is unset, which prints no record. When tmux does not answer, or its
+/// answer holds a line that is no record of a name asked for or a second record of one, the error
+/// is `tmux gave no <names>: <tmux's words, or that line>` ([`tmux_said`]). No name makes no call:
+/// tmux with no command at all is new-session.
+pub(crate) fn global_options(names: &[&str]) -> Result<Vec<String>, String> {
+    if names.is_empty() {
+        return Ok(vec![]);
+    }
+    let gave = |e: &str| format!("tmux gave no {}: {e}", names.join(", "));
+    let mut argv: Vec<String> = vec![];
+    for name in names {
+        if !argv.is_empty() {
+            argv.push(";".into());
+        }
+        argv.extend([
+            "show-options".into(),
+            "-gq".into(),
+            "-F".into(),
+            option_record(name),
+            (*name).into(),
+        ]);
+    }
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let out = tmux_said(&argv).map_err(|e| gave(&e))?;
+    records(&out, names).map_err(|line| gave(&format!("{line:?}")))
+}
+
+/// One record of `show-options -F` for the option read under `key`: the key, `\x1f`, and the
+/// option's value with each newline made a `\x1f`, so no value splits into a record of its own.
+fn option_record(key: &str) -> String {
+    format!("{key}\u{1f}#{{s/\n/\u{1f}/:option_value}}")
+}
+
+/// The value of each of `names` in `out`, the answer of [`global_options`]'s call, empty for a
+/// name with no record. Err holds the first line that is no record of a name asked for, or a
+/// second record of one.
+fn records(out: &str, names: &[&str]) -> Result<Vec<String>, String> {
+    let mut values: Vec<Option<String>> = vec![None; names.len()];
+    let body = out.strip_suffix('\n').unwrap_or(out);
+    if body.is_empty() {
+        return Ok(vec![String::new(); names.len()]);
+    }
+    // split, not lines: lines would take a value's trailing \r off with the newline
+    for line in body.split('\n') {
+        let at = line
+            .split_once('\u{1f}')
+            .and_then(|(k, v)| Some((names.iter().position(|n| *n == k)?, v)));
+        match at {
+            Some((i, v)) if values[i].is_none() => values[i] = Some(v.to_string()),
+            _ => return Err(line.to_string()),
+        }
+    }
+    Ok(values.into_iter().map(Option::unwrap_or_default).collect())
 }
 
 pub(crate) const UNREACHABLE: &str = "tmux is not reachable";
@@ -1250,9 +1306,8 @@ const ROLE: &str = "@cockpit_role";
 
 /// #1408: the panes whose own `@cockpit_role` is `name`, in tmux's order. Each pane's value is
 /// read with `show-options -p`, all in one tmux call: a format reads the window's value for a
-/// pane with none, and a server's ahead of the pane's own. Each answer is one line,
-/// `<id>\x1f<value>`, with a newline in the value made a `\x1f`, so no value splits into a
-/// record of its own. A pane gone since the list prints nothing. `None` when tmux is not
+/// pane with none, and a server's ahead of the pane's own. Each answer is one line, the pane's
+/// [`option_record`]. A pane gone since the list prints nothing. `None` when tmux is not
 /// reachable.
 pub fn panes_named(name: &str) -> Option<Vec<String>> {
     let ids = tmux(&["list-panes", "-a", "-F", "#{pane_id}"])?;
@@ -1261,7 +1316,7 @@ pub fn panes_named(name: &str) -> Option<Vec<String>> {
         if !argv.is_empty() {
             argv.push(";".into());
         }
-        let rec = format!("{id}\u{1f}#{{s/\n/\u{1f}/:option_value}}");
+        let rec = option_record(id);
         argv.extend(["show-options", "-pq", "-t", id, "-F", rec.as_str(), ROLE].map(String::from));
     }
     // no pane, no call: tmux with no command at all is new-session
@@ -3290,6 +3345,20 @@ mod tests {
         assert!(!no_server("error connecting to /tmp/tmux-1000/default (Permission denied)"));
         assert!(!no_server("tmux is not reachable"));
         assert!(!no_server(""));
+    }
+
+    /// #2119: [`global_options`]'s answer, one record a name. Out of order each reads its own, a
+    /// name with no record is empty, and a value whose newlines became `\x1f` stays whole. A line
+    /// that is no record of a name asked for, or a second record of one, is the error's line.
+    #[test]
+    fn global_options_reads_each_option_from_its_own_record() {
+        let names = ["@a", "@b-c", "@d"];
+        let got = records("@d\u{1f}x\u{1f}y\n@a\u{1f}on\n", &names);
+        assert_eq!(got, Ok(vec!["on".into(), String::new(), "x\u{1f}y".into()]));
+        assert_eq!(records("", &names), Ok(vec![String::new(); 3]));
+        assert_eq!(records("@b-c\u{1f}off\nstray\n", &names), Err("stray".into()));
+        assert_eq!(records("@e\u{1f}on\n", &names), Err("@e\u{1f}on".into()));
+        assert_eq!(records("@a\u{1f}on\n@a\u{1f}off\n", &names), Err("@a\u{1f}off".into()));
     }
 
     /// tests/fixtures/transcript-rule.tsv's cfg lines: the dir lib/claudedir.sh finds for
