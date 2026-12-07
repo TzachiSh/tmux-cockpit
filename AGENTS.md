@@ -29,11 +29,10 @@ probe then runs the live scripts.
 
 Start every tool-shell command line with
 `unset TMUX TMUX_PANE TMUX_COCKPIT_DIR`, before anything in it can call tmux.
-The tool shell keeps no state, so an unset in an earlier call is gone. The
-unset alone does not stop a bare
-`tmux`: it then uses `/tmp/tmux-<uid>/default`, the live server's socket. So
-the same line also exports `TMUX_TMPDIR` set to an existing empty folder of
-your own, where a bare `tmux` finds no server (#1091).
+The tool shell keeps no state, so an unset in an earlier call is gone. A bare
+`tmux` after the unset still uses `/tmp/tmux-<uid>/default`, the live server's
+socket. So the same line also exports `TMUX_TMPDIR` set to an existing empty
+folder of your own, where a bare `tmux` finds no server (#1091).
 A probe that starts an agent or loads the plugin also puts a scratch `HOME` in
 front of that command, never exported. With `TMUX_COCKPIT_DIR` unset, the hooks
 in `examples/claude-hooks.json` fall back to `$HOME/.tmux/plugins/tmux-cockpit`,
@@ -64,15 +63,17 @@ registered in `SOCKS` (an `-L` name) or `SOCKP` (a socket path under the
 block's own `TMUX_TMPDIR`), not against the live server.
 
 Reading live state is fine as long as it is read-only: `list-keys`,
-`show-options`, `capture-pane`, `display -p`. From a tool shell, name the live
-socket with `-S` for those read-only commands only: the first field of the
-inherited `$TMUX` (`${TMUX%%,*}`), read before the unset.
-With `TMUX` unset and the private `TMUX_TMPDIR` above, a bare `tmux` finds no
-server, and `-L` names a socket in the private folder. `-S` skips that folder,
-so a write sent with it reaches the live server too. Never write to the live
-server. If a write reached it anyway, undo only that command at once
-(`unbind-key`, `set-option -gu`, `set-hook -gu` for what it set), and tell the
-owner the exact command you sent and how you undid it.
+`show-options`, `capture-pane`, `display -p`. Name the live socket with
+`-S "$live"` for those commands only, where the line opens with
+`live=${TMUX%,*,*};` before the unset (`$TMUX` is socket,pid,session). An empty
+`$live` means there is no live server. With `TMUX` unset and the private
+`TMUX_TMPDIR`, a bare `tmux` finds no server and `-L` names a private socket.
+`-S` skips that folder, so a write sent with it reaches the live server too.
+Never write to the live server. If a write reached it anyway, undo only that
+command at once and tell the owner what you sent and how you undid it. Use
+`set-option -gu` or `set-hook -gu` for what it set. Bind a key back to what a
+fresh `-f /dev/null` server shows for it (`unbind-key` if nothing), and ask the
+owner whether their own config sets that key.
 
 ## Touch only your own worktree and branch
 
@@ -92,8 +93,8 @@ belongs to whoever made it for that branch, and `git worktree list` shows it.
 - Reading is always allowed: fetching a PR's head, checking it out detached in a
   worktree you create, building and testing it there, and reviewing it.
 - If the owner is gone (no running session or lane answers), you may take the
-  branch over. Say so in a PR comment first, then work in a new worktree you
-  create from the remote branch. From then on you are its owner.
+  branch over. Say so in a PR comment first and put your name first in the PR
+  body, then work in a new worktree you create from the remote branch.
 - Every worktree shares one `.git`: no `git stash`, no `git worktree prune`,
   no fetch without `--no-write-fetch-head`. Fetch PR heads into refs of your
   own. Add or remove only your own worktrees, by path.
@@ -101,8 +102,7 @@ belongs to whoever made it for that branch, and `git worktree list` shows it.
 Every session shares the main checkout's `.omc/notepad.md` and
 `.omc/project-memory.json`. Start each entry you write there with your session
 name. After a `/clear` or a compaction, an entry without your session name is
-not your state, even if it looks like it (this once led a session to take over
-another's PRs).
+not your state, even if it looks like it.
 
 ## Never signal a pid the hook has not verified
 
@@ -112,9 +112,9 @@ unrelated process of the user's. Never signal such a pid, or treat it as alive,
 until a check shows it is still that process: its name in `/proc/<pid>/comm`
 (the kernel keeps only the first 15 characters, so compare those), or its
 command line or start time where the name is not enough. The rule holds for
-any option added later. #224 retired `@cockpit_tui_pid`. `@cockpit_poll_pid`
-is checked by name in `poll_alive` (`scripts/lib/hook.sh`): call it rather than
-writing a new copy. Its check has this shape:
+any option added later. `@cockpit_poll_pid` and each `@cockpit_poll_pid_<key>`
+are checked by name in `poll_alive` (`scripts/lib/hook.sh`): call it rather
+than writing a new copy. Its check has this shape:
 
 ```sh
 case $pid in ''|*[!0-9]*) false ;; *)
