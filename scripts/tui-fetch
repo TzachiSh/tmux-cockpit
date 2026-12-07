@@ -74,8 +74,10 @@ NOBUILD=''                            # set by build() (its step, or refused) an
 # Every non-error exit: under --required, only a binary that runs and meets TUI_MIN is success.
 # With settled, the tag's release answered and none of its builds runs here: the line names it,
 # and leaves out gh auth login, which cannot help there (#2184). With offline, nothing was asked or
-# built. After "and", the line names the step NOBUILD holds, and its fix (#2191). A NOBUILD with no
-# arm leaves how unset, so set -u stops the script there.
+# built. After "and", the line names the step NOBUILD holds, and its fix (#2191). finish runs with
+# NOBUILD set: offline sets it here, and its two other callers run build first, which sets it
+# before its first step (#2205). A NOBUILD with no arm, from a step build gains without one, leaves
+# how unset, so set -u stops the script there.
 finish() {                    # [settled|offline]
     local why="no release reachable with your gh login" gh='run `gh auth login`, or ' how fix
     case ${1:-} in
@@ -138,7 +140,8 @@ download() {                  # 0 installed · 1 refused · 2 no build runs here
         say "skip: no temp dir for the download (own_tmpdir: $own_tmpdir_why)"; return 3; }
     # Checksums before the tarball: "could not verify" is not "verified".
     fetch sha256.sum "$tmp/sums" || {
-        if [ "$REQUIRED" -eq 1 ] && ! works; then nxt="--required builds from source next"
+        if [ "$REQUIRED" -eq 1 ] && [ "$have_rc" != 0 ]; then
+            nxt="--required builds from source next"
         else nxt="keeping cockpit-tui ${have:-none}"; fi
         case $VIA in
             'via gh') say "skip: no release $TAG via gh (or offline); $nxt" ;;
@@ -214,7 +217,8 @@ build() {                     # 0 built · 2 skipped, NOBUILD naming the step th
 # the floor's release is older than it (#1747), so the release replaces it. tui_check reads the
 # version, within its bound (#2152): a board that gives none is replaced too. With no timeout on
 # PATH it asks nothing (4), and tui-fetch says tui_refusal's line and stops, since no binary it
-# fetched or built could be asked either (#2154).
+# fetched or built could be asked either (#2154). have_rc is the run's one answer for the binary it
+# found: download's skip line and the transient arm read it, and ask no more (#2205).
 have=$(tui_check); have_rc=$?
 [ "$have_rc" != 4 ] || { tui_refusal 4; say "$REPLY" >&2; exit 1; }
 if [ -n "$have" ] && { [ "$have" = "$(norm "$TAG")" ] || { [ "$FROM" = default ] &&
@@ -266,9 +270,11 @@ fi
 case "$rc" in
     0) rm -f "$BIN/.tried"; exit 0 ;;
     1) exit 1 ;;
-    # Transient, so no .tried; but a required binary still gets the source build.
-    3) if [ "$REQUIRED" -eq 1 ] && ! works; then build; fi
-       finish ;;
+    # Transient, so no .tried. A required binary that did not work when the run asked gets the
+    # source build, then finish. Any other run ends here, so one answer decides this arm and
+    # download's skip line, and finish never runs with NOBUILD unset (#2205).
+    3) [ "$REQUIRED" -eq 1 ] && [ "$have_rc" != 0 ] || exit 0
+       build; finish ;;
 esac
 printf '%s\n' "$TAG" > "$BIN/.tried"
 build
