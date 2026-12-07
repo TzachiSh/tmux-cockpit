@@ -402,11 +402,12 @@ tmux server's global environment, the folder a board started in that server read
 no server answers they write nothing. A payload whose `hook_event_name`
 names another event than its verb's makes any `sub-*` verb write
 nothing, and `hook_run` shows why on each call in tmux (#2119).
-A `sub-*` verb whose plugin fails, panics or plans a write beyond its grant still exits 1, and
-`hook_run` shows the fault on each call in tmux. A call appends one JSON line to
+A `sub-*` verb whose plugin fails, panics or plans a write beyond its grant exits 0 and prints
+nothing: its trace line is the fault's one record. A call appends one JSON line to
 `$XDG_STATE_HOME/tmux-cockpit/trace/<session_id>.jsonl`, by `contracts/trace-line.schema.json`,
 as `@cockpit_trace` asks: by default for a call with such a fault, with `on` for every call, with
-`off` never (docs/configuration.md, Hook trace). The line holds the event, the session, each plugin
+`off` never, so with `off` a fault leaves no sign (docs/configuration.md, Hook trace). The line
+holds the event, the session, each plugin
 that ran with its time and folders, and the fault's kind, never its text (#2119). In a tmux pane, a
 `sub-*` verb whose server does not answer that read writes nothing, with the scrub off too. A
 trace file past 1 MiB moves to its name with `.1` added, and `sub-end` deletes the trace files

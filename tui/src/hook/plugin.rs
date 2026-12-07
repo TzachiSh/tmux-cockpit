@@ -47,9 +47,9 @@ pub struct Ctx {
 }
 
 /// A plugin built into the binary (#2112). `on` runs only for an event it holds a grant for, plans
-/// its writes and makes none. Its error says why, as a verb's does. A panic in it is caught
-/// ([`crate::panics::in_plugin`]), so a plugin is `RefUnwindSafe`: it holds no `Cell` that panic
-/// could leave half written.
+/// its writes and makes none. Its error is its fault, which the trace line holds by kind alone,
+/// and the verb is still done (#2119). A panic in it is caught ([`crate::panics::in_plugin`]), so
+/// a plugin is `RefUnwindSafe`: it holds no `Cell` that panic could leave half written.
 pub trait Plugin: Sync + RefUnwindSafe {
     fn name(&self) -> &'static str;
     fn grants(&self) -> &'static [Grant];

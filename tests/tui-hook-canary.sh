@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The canary of #2119: a release build of cockpit-tui must catch a hook plugin's panic. The
 # hook-canary feature puts a plugin first whose on() panics on every SubagentStart. With TMUX
-# unset and a scratch state folder, the binary's hook sub-start must exit 1 with that plugin's
-# fault as its one line of stderr, and scripts/agent-state sub-start on that binary must exit 0
-# and print nothing. Both must still write the subagent log's start row, and leave one trace line
-# with the canary's panic and the subagent log's write (#2119). One more call of the binary, in
+# unset and a scratch state folder, the binary's hook sub-start and scripts/agent-state sub-start
+# on that binary must each exit 0 and print nothing: the fault is the trace's alone. Both
+# must still write the subagent log's start row, and leave one trace line with the canary's panic
+# and the subagent log's write (#2119). One more call of the binary, in
 # pane %5 with a payload cut at its bound, must leave a line that names the pane and the cut: no
 # cargo test row feeds the binary a payload cut at its bound, so none reads a cut line. Only a
 # profile that unwinds can catch the panic, and the test profile always unwinds, so no cargo test
@@ -54,11 +54,10 @@ run() { env -u TMUX -u TMUX_PANE -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB "$@"; }
 err=$(printf '%s\n' "$pay" | run XDG_STATE_HOME="$st/a" "$exe" hook --abi "$HOOK_ABI" sub-start \
     2>&1 > "$st/a.out")
 rc=$?
-[ "$rc" = 1 ] ||
-    fail "the binary exited $rc, want 1 (134 is SIGABRT: the release profile aborts): $err"
+[ "$rc" = 0 ] ||
+    fail "the binary exited $rc, want 0 (134 is SIGABRT: the release profile aborts): $err"
 [ ! -s "$st/a.out" ] || fail "the binary printed on stdout: $(cat "$st/a.out")"
-re='^cockpit-tui: hook: plugin canary panicked at src/hook/plugins/canary\.rs:[0-9]+:[0-9]+$'
-[[ $err =~ $re ]] || fail "the binary's stderr is [$err], want one line: the canary plugin's fault"
+[ -z "$err" ] || fail "the binary's stderr is [$err], want none: the canary's fault is the trace's"
 row=$(start_row "$st/a")
 [ "$row" = "start a1" ] || fail "the binary wrote [$row] to subs/$sid.log, want start a1"
 line=$(trace "$st/a")
@@ -72,7 +71,7 @@ printf -v pad '%*s' $((262144 - ${#pay})) ''
 err=$(printf '%s' "$pay$pad" | run TMUX_PANE=%5 XDG_STATE_HOME="$st/c" "$exe" hook \
     --abi "$HOOK_ABI" sub-start 2>&1 > /dev/null)
 rc=$?
-[ "$rc" = 1 ] || fail "the binary in pane %5 on a cut payload exited $rc, want 1: $err"
+[ "$rc" = 0 ] || fail "the binary in pane %5 on a cut payload exited $rc, want 0: $err"
 line=$(trace "$st/c")
 [[ $line == *'"pane":"%5",'* ]] ||
     fail "the binary in pane %5 left [$line] in trace/$sid.jsonl, want the pane %5"

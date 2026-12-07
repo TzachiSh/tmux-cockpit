@@ -532,9 +532,9 @@ never picks it up. The feature puts a
 plugin first in the dispatcher's list whose `on` panics on every
 SubagentStart. With TMUX unset and a scratch state folder, the script feeds
 one start payload of a UUID session to the binary's `hook sub-start` and to
-`scripts/agent-state sub-start`. The binary must exit 1 with the canary's
-fault as its one line of stderr, and agent-state must exit 0 and print
-nothing. Both must still write the subagent log's `start` row. Both must
+`scripts/agent-state sub-start`. Each must exit 0 and print nothing, as the
+canary's fault is the trace's alone. Both must still write the subagent
+log's `start` row. Both must
 leave one line in `trace/<session_id>.jsonl`, which the script matches
 whole: the canary's panic with its place, then the subagent log's `subs/`
 write (#2119). One more call of the binary, in pane `%5` with a payload of

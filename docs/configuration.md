@@ -303,7 +303,7 @@ JSON object a line, by `contracts/trace-line.schema.json` (#2119).
 
 - `errors`, the default: a call whose plugin failed, panicked or planned a write beyond its grant.
 - `on`: every call.
-- `off`: none.
+- `off`: none. A plugin's fault then leaves no sign: the hook exits 0 and prints nothing.
 
 ```tmux
 set -g @cockpit_trace on
@@ -311,7 +311,9 @@ set -g @cockpit_trace on
 
 A line holds ids, names, counts and times: never a prompt, a tool's input or response, or an
 error's text. A call with no state folder, or whose session id is no UUID, writes no line in any
-mode. A hook in a tmux pane reads the option at each call, with one tmux call, so a change counts
+mode, and its fault is lost. So is the fault of a call whose `trace/` the store refuses, which
+the board's footer names as `✕ hooks:`. A hook in a tmux pane reads the option at each call, with
+one tmux call, so a change counts
 from the next call. A hook outside tmux does not read the option and keeps the default. A value
 other than the three, or a server that does not answer the read, fails the call: no plugin runs and
 nothing is written, and `hook_run` shows why on the hook's client while the server answers.
