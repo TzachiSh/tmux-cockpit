@@ -104,17 +104,21 @@ PRs by reading those files as its own.
 ## Never signal a pid the hook has not verified
 
 A pid published in a tmux option outlives the process that wrote it, and the
-kernel hands that number to another process. Never signal such a pid until
-`/proc/<pid>/comm` shows the expected name. #224 retired `@cockpit_tui_pid`.
-`@cockpit_poll_pid` is published today and checked by name in `poll_alive`
-(`scripts/lib/hook.sh`). The rule holds for any option added later:
+kernel hands that number to another process. Never signal such a pid until a
+check shows it is still that process: its name in `/proc/<pid>/comm` (cut to
+15 characters), or its command line or start time where the name is not
+enough. #224 retired `@cockpit_tui_pid`. `@cockpit_poll_pid` is published
+today and checked by name in `poll_alive` (`scripts/lib/hook.sh`). The rule
+holds for any option added later:
 
 ```sh
 read -r comm 2>/dev/null < "/proc/$pid/comm" &&
-    [ "$comm" = cockpit-tui ] && kill -USR1 "$pid"
+    [ "$comm" = agent-poll ] && kill "$pid"
 ```
 
+`2>/dev/null` goes before the `<`, or bash reports a missing `/proc` entry.
 The publisher unpublishes the pid on every exit path, signal handlers included.
+SIGKILL and a crash still leave it behind, so the reader checks anyway.
 
 ## When we are stuck, change direction instead of patching more
 
