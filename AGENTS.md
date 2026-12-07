@@ -58,15 +58,14 @@ temp directory. Without it, the panes inherit your shell's cwd, which is often
 the checkout, and a probe of a broken command writes files there.
 
 The test suite already follows this: `tests/run.sh` shims `tmux` onto a private
-`-L` socket, "never the user's". Add new tests there, on a private socket
+socket, "never the user's". Add new tests there, on a private socket
 registered in `SOCKS` (an `-L` name) or `SOCKP` (a socket path under the
 block's own `TMUX_TMPDIR`), not against the live server.
 
 Reading live state is fine as long as it is read-only: `list-keys`,
-`show-options`, `capture-pane`, `display -p`. Name the live socket with
-`-S "$live"` for those commands only, where the line opens with
-`live=${TMUX%,*,*};` before the unset (`$TMUX` is socket,pid,session). An empty
-`$live` means there is no live server. With `TMUX` unset and the private
+`show-options`, `capture-pane`, `display -p`. Name the live socket with `-S` for
+those commands only: `/tmp/tmux-<uid>/default`, or the first field of the
+owner's `$TMUX` when that names another path. With `TMUX` unset and the private
 `TMUX_TMPDIR`, a bare `tmux` finds no server and `-L` names a private socket.
 `-S` skips that folder, so a write sent with it reaches the live server too.
 Never write to the live server. If a write reached it anyway, undo only that
@@ -95,14 +94,15 @@ belongs to whoever made it for that branch, and `git worktree list` shows it.
 - If the owner is gone (no running session or lane answers), you may take the
   branch over. Say so in a PR comment first and put your name first in the PR
   body, then work in a new worktree you create from the remote branch.
-- Every worktree shares one `.git`: no `git stash`, no `git worktree prune`,
-  no fetch without `--no-write-fetch-head`. Fetch PR heads into refs of your
-  own. Add or remove only your own worktrees, by path.
+- Every worktree shares one `.git`: no `git stash`, no `git worktree prune`, no
+  fetch without `--no-write-fetch-head`. Fetch PR heads into your own refs or no
+  ref. Add or remove only your own worktrees, by path.
 
 Every session shares the main checkout's `.omc/notepad.md` and
 `.omc/project-memory.json`. Start each entry you write there with your session
 name. After a `/clear` or a compaction, an entry without your session name is
-not your state, even if it looks like it.
+not your state, even if it looks like it. One session took over another's PRs
+by reading those entries as its own.
 
 ## Never signal a pid the hook has not verified
 
