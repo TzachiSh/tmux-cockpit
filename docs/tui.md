@@ -55,10 +55,18 @@ not run here, so tui-fetch marks the tag tried and builds from source (#2166).
 A system or CPU with no release target, such as Linux riscv64, builds from source too, without
 asking for a release (#2191). A download
 through curl, not gh, tries 3 times at most,
-2 s apart, whatever the error: github.com has answered one with HTTP 618 (#1836). A checksum
-mismatch, an unfetchable manifest or a
-platform with no asset all leave whatever binary is already there and say so
-once. The repository is private, so the fetch rides your own `gh` login when
+2 s apart, whatever the error: github.com has answered one with HTTP 618 (#1836).
+A checksum mismatch keeps the binary that is there, installs and builds nothing, and exits 1. It
+leaves no mark, so the next run downloads and checks again. When the checksums cannot be
+fetched, tui-fetch keeps the binary too, and the next run asks again. Under `--required`, with
+no working binary, it builds from source in the same run. Where no release build runs here (no
+asset, no release target, or a release binary that gives no answer), tui-fetch marks the tag
+tried and builds from source, and a source build that completes installs over the binary that
+was there. Only a build that stops before that keeps it: no source tree, no cargo or too old a
+Rust, no temp file for the build log, or a failed build. A later run that finds no current
+binary reads the mark, says the tag has no release build that runs here, and builds again
+without asking.
+The repository is private, so the fetch rides your own `gh` login when
 `gh auth token` finds one (the plugin never carries a token); without one the
 release URL 404s and the fetch skips. `COCKPIT_TUI_REPO` overrides the
 `owner/repo` gh downloads from.
