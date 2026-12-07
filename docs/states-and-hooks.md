@@ -398,8 +398,9 @@ with the event `start`, `stop` or `idle`. `sub-end` deletes the session's log an
 unwritten for 7 days, and the same for the `.live` file below. With
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, the hooks see no `XDG_STATE_HOME` and take it from the
 tmux server's global environment, the folder a board started in that server reads (#1622). When
-no server answers they write nothing. A payload whose `hook_event_name` names another event than
-its verb's makes any `sub-*` verb write nothing, and `hook_run` shows why once (#2119).
+no server answers they write nothing. A payload whose `hook_event_name`
+names another event than its verb's makes any `sub-*` verb write
+nothing, and `hook_run` shows why on each call in tmux (#2119).
 A `sub-*` verb whose plugin fails, panics or plans a write beyond its grant still exits 1, and
 `hook_run` shows the fault on each call in tmux. It also appends one JSON line to
 `$XDG_STATE_HOME/tmux-cockpit/trace/<session_id>.jsonl`, by `contracts/trace-line.schema.json`:
