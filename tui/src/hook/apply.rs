@@ -3,8 +3,8 @@
 //! event writes again. A folder is held to the store's private-folder rule
 //! ([`crate::store::own_leaf`]): one made is 0700, and one found that is a link, another user's
 //! or open to others gets no write, remove or sweep (#1921). Each file is 0600 whatever the
-//! umask, a link at a log name gets no write, and the rename replaces a link at the `.live` name
-//! rather than write through it.
+//! umask, a link at a log name gets no write, and a rename replaces a link at the `.live` name, or
+//! at the `.1` name a capped file moves to, rather than write through it.
 use super::plan::{Dir, Op};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -18,7 +18,7 @@ pub fn apply(root: &Path, ops: &[Op]) {
     for op in ops {
         match op {
             Op::Append { dir, name, line } => {
-                let _ = append(&root.join(dir.name()), name, line);
+                let _ = append(&root.join(dir.name()), name, line, dir.cap());
             }
             Op::Replace { dir, name, text } => {
                 let _ = replace(&root.join(dir.name()), name, text);
@@ -53,18 +53,28 @@ fn made(dir: &Path) -> bool {
     crate::store::own_leaf(dir, crate::store::euid()).is_ok()
 }
 
-/// One write: under PIPE_BUF a row lands whole beside another hook's.
-fn append(dir: &Path, name: &str, line: &str) -> io::Result<()> {
+/// One write: under PIPE_BUF a row lands whole beside another hook's. In a folder with a `cap`
+/// ([`Dir::cap`]), a file past it first moves to its name with `.1` added, by tui.log's rotation
+/// ([`crate::data::roll`]), and the row starts a new file through the same open.
+fn append(dir: &Path, name: &str, line: &str, cap: Option<u64>) -> io::Result<()> {
     if !made(dir) {
         return Ok(());
     }
-    OpenOptions::new()
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(dir.join(name))?
-        .write_all(line.as_bytes())
+    let path = dir.join(name);
+    let open = || {
+        OpenOptions::new()
+            .append(true)
+            .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&path)
+    };
+    let f = open()?;
+    let mut f = match cap {
+        Some(cap) => crate::data::roll(f, &path, cap, open),
+        None => f,
+    };
+    f.write_all(line.as_bytes())
 }
 
 /// Written to `.<name>.<pid>`, created new, then renamed over `name`: a reader sees the old
@@ -126,7 +136,7 @@ pub(in crate::hook) mod tests {
     }
 
     /// `p` and its parents made, then set 0700: a private folder, as the hook makes it (#1921).
-    fn own(p: &Path) {
+    pub(in crate::hook) fn own(p: &Path) {
         fs::create_dir_all(p).unwrap();
         fs::set_permissions(p, fs::Permissions::from_mode(0o700)).unwrap();
     }
@@ -144,7 +154,7 @@ pub(in crate::hook) mod tests {
     }
 
     /// An empty file at `p`, last written `days` before `now`.
-    fn aged(p: &Path, now: u64, days: u64) {
+    pub(in crate::hook) fn aged(p: &Path, now: u64, days: u64) {
         fs::write(p, "").unwrap();
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(now - days * 24 * 3600);
         File::options()
@@ -285,6 +295,39 @@ pub(in crate::hook) mod tests {
         };
         apply(&f.0, &[row("s.log", "1\tstart\ta1\n"), live]);
         assert_eq!((mode(&dir), fs::read_dir(&dir).unwrap().count()), (0o755, 0));
+    }
+
+    /// #2119: a trace file past `LOG_CAP` moves to `.1`, over a link there rather than through it,
+    /// and the line starts a new 0600 file. A `subs/` log has no cap, so the line is appended.
+    #[test]
+    fn only_a_trace_file_past_1_mib_moves_to_dot_1() {
+        let f = fixture("cap");
+        let full = "x".repeat(crate::data::LOG_CAP as usize + 1);
+        fs::write(f.0.join("victim"), "keep").unwrap();
+        for (dir, name) in [("trace", "s.jsonl"), ("subs", "s.log")] {
+            own(&f.0.join(dir));
+            fs::write(f.0.join(dir).join(name), &full).unwrap();
+        }
+        symlink(f.0.join("victim"), f.0.join("trace/s.jsonl.1")).unwrap();
+        let row = |dir, name: &str| Op::Append {
+            dir,
+            name: name.into(),
+            line: "new\n".into(),
+        };
+        apply(&f.0, &[row(Dir::Trace, "s.jsonl"), row(Dir::Subs, "s.log")]);
+        let text = |p: &str| fs::read_to_string(f.0.join(p)).unwrap();
+        assert_eq!(text("victim"), "keep");
+        assert!(
+            fs::symlink_metadata(f.0.join("trace/s.jsonl.1")).unwrap().is_file(),
+            "the link is replaced"
+        );
+        assert!(text("trace/s.jsonl.1") == full, "the full file moved to .1");
+        assert_eq!(
+            (text("trace/s.jsonl"), mode(&f.0.join("trace/s.jsonl"))),
+            ("new\n".to_string(), 0o600)
+        );
+        assert!(text("subs/s.log") == format!("{full}new\n"), "the subs log grew");
+        assert!(!f.0.join("subs/s.log.1").exists());
     }
 
     /// #1921: a hook folder found open to others is neither removed from nor swept.

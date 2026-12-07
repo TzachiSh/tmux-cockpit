@@ -2,9 +2,10 @@
 //! `trace/<session_id>.jsonl` in the hook's folders, by contracts/trace-line.schema.json. A line
 //! holds ids, names, counts and times alone: no prompt, no tool input or response, and no error or
 //! panic text. Which calls write one is `@cockpit_trace`'s [`Mode`], which a sub verb in a tmux
-//! pane reads with one tmux call ([`mode()`]).
+//! pane reads with one tmux call ([`mode()`]). A file past 1 MiB moves to `.1` ([`Dir::cap`]), and
+//! SessionEnd sweeps the files nobody wrote for 7 days ([`sweep`]).
 use super::dispatch::{Fault, Ran};
-use super::event::HookEvent;
+use super::event::{Body, HookEvent};
 use super::plan::{Dir, Op};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
@@ -91,6 +92,12 @@ pub fn op(c: &Call, ran: &[Ran], mode: Mode) -> Option<Op> {
         name: format!("{}.jsonl", c.ev.head.session_id?),
         line: line(c, ran)? + "\n",
     })
+}
+
+/// The trace's sweep at SessionEnd ([`super::plan::sweep`]), in every mode, so `off` still clears
+/// the old files (#2119). None at any other event.
+pub fn sweep(ev: &HookEvent, now: u64) -> Option<Op> {
+    matches!(ev.body, Body::SessionEnd).then(|| super::plan::sweep(Dir::Trace, now))
 }
 
 /// The line of call `c` with the records `ran`, one JSON object by the contract: its keys in the

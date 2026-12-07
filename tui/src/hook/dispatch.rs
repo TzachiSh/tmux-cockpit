@@ -111,7 +111,8 @@ fn said(ran: &[Ran]) -> Result<(), String> {
 /// the trace's mode once with `read` ([`trace::mode`], a function for the test), and out of one
 /// the mode is `errors` with no read. Then `ev` goes through `plugins` ([`run`]), and the writes
 /// their grants allow and, after them, the trace line the mode asks for ([`trace::op`]) are made
-/// in the hook's folders ([`super::files`]). Every fault is then the verb's one error ([`said`]),
+/// in the hook's folders ([`super::files`]), and at SessionEnd the trace's sweep, in every mode
+/// ([`trace::sweep`]). Every fault is then the verb's one error ([`said`]),
 /// which ends it in exit 1 after those writes. A read that fails, or names no mode, is the verb's
 /// error before any plugin runs, and nothing is written (ruling 7 on #2119). With no state folder
 /// nothing is read. `start` is when the call began, before its payload read, and `cut` is whether
@@ -137,6 +138,7 @@ pub fn sub(
             tmux_calls,
         };
         r.ops.extend(trace::op(&call, &r.ran, mode));
+        r.ops.extend(trace::sweep(ev, now));
         ran = r.ran;
         Ok(r.ops)
     })?;
@@ -147,7 +149,7 @@ pub fn sub(
 mod tests {
     use super::*;
     use crate::hook::Verb;
-    use crate::hook::apply::tests::fixture;
+    use crate::hook::apply::tests::{aged, fixture, own};
     use crate::hook::event::{Event, read};
     use crate::hook::plugin::{Cap, Effects, Scope};
     use crate::hook::trace::tests::SESSION;
@@ -507,6 +509,45 @@ mod tests {
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of("rel", "%5");
         assert_eq!(sub(&env, &ev, &[&P("next", START, a)], Instant::now(), false, unread), Ok(()));
+    }
+
+    /// #2119: SessionEnd sweeps the trace files nobody wrote for 7 days, with `off` and no plugin
+    /// too, as the sweep is the dispatcher's. Another event sweeps nothing.
+    #[test]
+    fn session_end_sweeps_trace_files_nobody_wrote_for_7_days() {
+        let f = fixture("dispatch-sweep");
+        let trace = f.0.join("tmux-cockpit/trace");
+        own(&trace);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("a clock after 1970")
+            .as_secs();
+        for (name, days) in [("old.jsonl", 8), ("old.jsonl.1", 8), ("recent.jsonl", 6)] {
+            aged(&trace.join(name), now, days);
+        }
+        let left = || {
+            let mut v: Vec<String> = std::fs::read_dir(&trace)
+                .expect("trace/")
+                .map(|e| e.expect("an entry").file_name().to_string_lossy().into_owned())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(paned(&f.0, &[&P("next", START, a)], || Ok(Mode::On)), Ok(()));
+        let mut want = vec![
+            "old.jsonl".to_string(),
+            "old.jsonl.1".into(),
+            "recent.jsonl".into(),
+            format!("{SESSION}.jsonl"),
+        ];
+        want.sort();
+        assert_eq!(left(), want, "a SubagentStart sweeps nothing");
+        let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
+        let end = read(Verb::SubEnd, p.as_bytes()).expect("the payload types");
+        let env = Env::in_pane_of(f.0.to_str().expect("a utf-8 temp dir"), "%5");
+        assert_eq!(sub(&env, &end, &[], Instant::now(), false, || Ok(Mode::Off)), Ok(()));
+        want.retain(|n| !n.starts_with("old."));
+        assert_eq!(left(), want);
     }
 
     /// Where `boom` panicked, kept by `panic_here` first, so a row compares the whole fault line.

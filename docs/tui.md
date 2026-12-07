@@ -3079,7 +3079,9 @@ note.
   not.
 - `trace/` is a hook folder like the other three: made 0700, its files 0600, and one that is a
   link, another user's or open to others gets no line. The board's `✕ hooks:` note names it too.
-  Nothing sweeps it.
+  A file past `LOG_CAP`, 1 MiB, moves to its name with `.1` added, by tui.log's rotation
+  (`data::roll`), so one generation is kept. `sub-end` deletes the trace files nobody wrote for 7
+  days, `*.jsonl` and `*.jsonl.1`, in every mode and with no tmux call of its own.
 - The ABI is checked per binary. A board built before this change answers ABI 5, so it refuses
   every hook verb the scripts call with ABI 6: `launch`, `session`, `session-id`, `acct-note` and
   the sub verbs. Each call exits 3. On each call in tmux, `hook_run` shows `tmux-cockpit:
