@@ -248,18 +248,11 @@ if [ "$VIA" = 'via gh' ]; then
 fi
 # What download and build leave in TMPDIR, removed however the script ends: a RETURN trap
 # does not run when a signal kills the shell (#1411). Each stays empty until its function
-# makes it. Both traps ignore HUP, INT and TERM first, so a signal cannot stop the rm. A
-# signal sent to this pid alone waits for the command in the foreground (curl, the sleep
-# between fetch_url's tries, gh or cargo): bash runs a trap only once that command ends. After
-# the rm, the EXIT trap raises again the signal that stopped the script, so it dies by it:
-# install.sh and bootstrap.sh wait on it in the foreground, and bash goes on after a Ctrl-C
-# unless its child died by SIGINT.
-tmp='' log='' sig=''
-trap 'trap "" HUP INT TERM; rm -rf -- ${tmp:+"$tmp"}; rm -f -- ${log:+"$log"}
-    [ -z "$sig" ] || { trap - "$sig"; kill -s "$sig" $$; }' EXIT
-trap 'trap "" HUP INT TERM; sig=HUP; exit 129' HUP
-trap 'trap "" HUP INT TERM; sig=INT; exit 130' INT
-trap 'trap "" HUP INT TERM; sig=TERM; exit 143' TERM
+# makes it. A signal sent to this pid alone waits for the command in the foreground (curl, the
+# sleep between fetch_url's tries, gh or cargo): bash runs a trap only once that command ends.
+tmp='' log=''
+fetch_rm() { rm -rf -- ${tmp:+"$tmp"}; rm -f -- ${log:+"$log"}; }
+cleanup_traps fetch_rm
 # .tried marks a tag with no build that runs on this platform. Network failures and
 # checksum refusals leave none: one is transient, the other must repeat.
 if [ "$(cat "$BIN/.tried" 2>/dev/null)" = "$TAG" ]; then

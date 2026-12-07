@@ -533,20 +533,14 @@ set*\ @catppuccin_window_current_text\ *)
     exit "$worst"
 fi
 
-# The temp file a write below puts beside settings.json, removed however the script ends: both
-# traps ignore HUP, INT and TERM first, so a signal cannot stop the rm (#1417, as #1411's). A
-# signal sent to this pid alone waits for the command in the foreground: bash runs a trap only
-# once that command ends. After the rm, the EXIT trap raises again the signal that stopped the
-# script, so it dies by it: bootstrap.sh waits on it in the foreground, and bash goes on after a
-# Ctrl-C unless its child died by SIGINT. own_tmpfile sets tmp only once it has taken mktemp's
-# answer as a new, empty file of the user's own (#1322), so a mktemp that fails, or answers a file
-# that exists, never hands the rm what it printed.
-tmp='' sig=''
-trap 'trap "" HUP INT TERM; rm -f -- ${tmp:+"$tmp"}
-    [ -z "$sig" ] || { trap - "$sig"; kill -s "$sig" $$; }' EXIT
-trap 'trap "" HUP INT TERM; sig=HUP; exit 129' HUP
-trap 'trap "" HUP INT TERM; sig=INT; exit 130' INT
-trap 'trap "" HUP INT TERM; sig=TERM; exit 143' TERM
+# The temp file a write below puts beside settings.json, removed however the script ends
+# (#1417, as #1411's). A signal sent to this pid alone waits for the command in the foreground:
+# bash runs a trap only once that command ends. own_tmpfile sets tmp only once it has taken
+# mktemp's answer as a new, empty file of the user's own (#1322), so a mktemp that fails, or
+# answers a file that exists, never hands the rm what it printed.
+tmp=''
+install_rm() { rm -f -- ${tmp:+"$tmp"}; }
+cleanup_traps install_rm
 
 rc=0
 if [ "$uninstall" -eq 0 ] && [ "$dry" -eq 0 ]; then
