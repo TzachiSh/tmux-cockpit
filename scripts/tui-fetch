@@ -228,8 +228,9 @@ build() {                     # 0 built · 2 skipped, NOBUILD naming the step th
 # version through tui_check, within its bound (#2152): a board that gives none is replaced too.
 # With no timeout on PATH it asks nothing (4), and tui-fetch says tui_refusal's line and stops,
 # since no binary it fetched or built could be asked either (#2154). have_rc is the run's first
-# answer for the binary it found: download's skip line and the transient arm read it and ask no
-# more, and finish asks again through works, whose answer the refused close names (#2205).
+# answer for the binary it found: download's skip line, the transient arm and the settled tail read
+# it and ask no more, and finish asks again through works, whose answer the refused close names
+# (#2205, #2212).
 works
 [ "$have_rc" != 4 ] || { tui_refusal 4; say "$REPLY" >&2; exit 1; }
 if [ -n "$have" ] && { [ "$have" = "$(norm "$TAG")" ] || { [ "$FROM" = default ] &&
@@ -281,12 +282,13 @@ case "$rc" in
        build; finish ;;
 esac
 printf '%s\n' "$TAG" > "$BIN/.tried"
-# A source build installs the tree's version, the one tui/Cargo.toml names. A binary that answered
-# the run's first ask with that version and works is the build this run would make, so it stays and
-# nothing is built: without this a pin the tree is not never matched the build, and every run after
-# the first built again (#2212). have_rc 0 means the binary printed a version, so a tree with no
-# version keeps nothing. The first answer decides, as on the transient arm: finish would ask again,
-# and with NOBUILD empty no arm of it names why.
+# A source build installs the tree's version, the one tui/Cargo.toml names. A binary that works and
+# answered the run's first ask with the version a source build would install stays, and nothing is
+# built: without this a pin the tree is not never matched the build, and every run after the first
+# built again (#2212). The check reads the version only, so a tree with new code under the same
+# version is not built again here: make tui builds and installs it. have_rc 0 means the binary
+# printed a version, so a tree with no version keeps nothing. The first answer decides, as on the
+# transient arm: finish would ask again, and with NOBUILD empty no arm of it names why.
 TREE=$(cargo_field version)
 if [ "$have_rc" = 0 ] && [ "$have" = "$TREE" ]; then
     say "cockpit-tui $have is the version $DIR/tui builds: no source build"

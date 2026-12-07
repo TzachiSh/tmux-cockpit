@@ -63,9 +63,11 @@ fetched, tui-fetch keeps the binary too, and the next run asks again. Under `--r
 no working binary, it builds from source in the same run. Where no release build runs here (no
 asset, no release target, or a release binary that gives no answer), tui-fetch marks the tag
 tried and builds from source, unless the binary in place runs and answers the version
-`tui/Cargo.toml` names: that binary is the build it would install, so it keeps it and builds
-nothing (#2212). On either path, a source build that completes installs over the
-binary that was there. Only a build that stops before that keeps it: no source tree, no cargo or
+`tui/Cargo.toml` names, which is the version a source build would install: then it keeps that
+binary and builds nothing (#2212). The check reads the version only, so a tree with new code under
+the same version is not built again: `make tui` builds and installs it. On either path, a source
+build that completes installs over the binary that was there. Only a build that stops before that
+keeps it: no source tree, no cargo or
 too old a Rust, no temp file for the build log, or a failed build. A later run that finds no
 current binary reads the mark, says the tag has no release build that runs here, and takes the
 same path without asking for a release.
