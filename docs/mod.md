@@ -26,8 +26,8 @@ hooks keep every other state change.
 Settings `Stop` does not fire on an interrupted turn, so before the mod the
 pane stayed `running` until the next prompt. The mod never sends `turn.end`
 with outcome `answer`: a normal turn still ends through `Stop`, which knows
-about background subagents (the #310 hold). `input.ended` writes no `done` and
-leaves `@cockpit_subs` alone, so that hold stays `Stop`'s.
+about background work (the #310 and #1561 hold). `input.ended` writes no `done`
+and leaves `@cockpit_subs` and `@cockpit_bg` alone, so that hold stays `Stop`'s.
 
 Each line is one agent-event object, `schema_version` 2, with `agent` `claude`,
 the pane from `TMUX_PANE`, the session id with its dashes taken out, and the

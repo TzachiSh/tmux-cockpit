@@ -62,7 +62,7 @@ timer.
 | `SessionStart` | `off` — a resumed pane must not inherit old state |
 | `SessionStart` (2nd) | `session` — saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)) |
 | `SessionStart` (3rd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
-| `UserPromptSubmit` | `running` |
+| `UserPromptSubmit` | `running`, and it unsets `@cockpit_bg` (see [Subagent count](#subagent-count)) |
 | `UserPromptSubmit` (2nd) | `session` — the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt |
 | `CwdChanged` | `session` — saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input` — `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489); for `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see above) |
@@ -75,9 +75,9 @@ timer.
 | `TeammateIdle` | `wake` — a teammate idling wakes its lead with no hook of its own; `done` → `running`, sticky states and a pending `◆` kept |
 | `TeammateIdle` (2nd) | `sub-idle` — the subagent log |
 | `PreToolUse` | `running` — marks the pane busy as a tool begins; over an ask with a key, only from the agent that asked (#1403) |
-| `Stop` | `done`, unless the payload's `background_tasks` lists a subagent: then no state changes (see [Background subagents](#background-subagents)). Either way `@cockpit_subs` takes the count (see [Subagent count](#subagent-count)) |
+| `Stop` | `done`, unless the payload's `background_tasks` lists a subagent, shell, monitor or workflow: then no state changes (see [Background work](#background-work)). Either way `@cockpit_subs` takes the subagent count and `@cockpit_bg` the count of all four (see [Subagent count](#subagent-count)) |
 | `Stop` (2nd) | `sub-reconcile` — writes the payload's `background_tasks`, the set still in flight, to the session's `.live` file beside the subagent log; an agent the log had running that is not in it has ended; no pane state. Before `review-gate`: `--hooks` re-appends review-gate's entry on every run, so an entry after it would swap places each time |
-| `Stop` (3rd) | `review-gate` — flags `◆` when the finished diff is unreviewed, and leaves it as it is on a `Stop` paused on background subagents (see [Background subagents](#background-subagents)); hands a queued review to the agent at this turn boundary (`additionalContext` on stdout, once); caps a `/goal` rewake chain at `@cockpit_rewake_cap` and honours `review-gate --concede` (see [A goal that will not be met](#a-goal-that-will-not-be-met)) |
+| `Stop` (3rd) | `review-gate` — flags `◆` when the finished diff is unreviewed, and leaves it as it is on a `Stop` paused on background work (see [Background work](#background-work)); hands a queued review to the agent at this turn boundary (`additionalContext` on stdout, once); caps a `/goal` rewake chain at `@cockpit_rewake_cap` and honours `review-gate --concede` (see [A goal that will not be met](#a-goal-that-will-not-be-met)) |
 | `StopFailure` | `error` — a turn killed by an API error fires this, **not** `Stop`; unwired, it left a bright "working" marker forever. The only hook that leaves `error`: a failed tool is `running` (#1331). A subagent's failed API call fires it on the parent session too, and that payload names the subagent's `agent_id` (read from Claude Code 2.1.335's code, not from a run): a payload that names an agent writes nothing (#1704). An older Claude Code sends no `agent_id` there, and a helper query of Claude Code's sends none either, as far as its code shows (unconfirmed, #2042), so both still read as the turn's |
 | `Notification` | `notify` (parses the JSON on stdin) |
 | `WorktreeCreate` | `worktree-create` — `claude --worktree <name>` and `EnterWorktree` put the tree under `~/.cache/cockpit-wt/<name>` on branch `<name>` (branched from the launch checkout's HEAD; an existing branch is checked out), so the session's cwd is the tree it works in and every cockpit read describes that tree. One namespace for every repo on the machine; subagents with `isolation: worktree` land there too, with their slug branches. Not with `--worktree --tmux` together, which skips the hook |
@@ -291,15 +291,19 @@ Measured with in-process teammates (the default); in split-pane team mode the
 hook lands on the teammate's own pane, so an idle teammate may read `running`
 until its next turn.
 
-## Background subagents
+## Background work
 
-A main turn can end while background subagents still work ("Waiting for 3
+A main turn can end while background work still runs ("Waiting for 3
 background agents to finish"). That `Stop` is a pause: Claude Code wakes the
-session when each subagent reports back, which fires `UserPromptSubmit`, and
-the `Stop` that ends the last report-back turn writes `done`. Claude Code
-puts the in-flight work in the `Stop` payload's `background_tasks`, so
-`agent-state done` reads it and leaves the pane as it is while any entry has
-type `subagent`. `needs-input` and `error` stay sticky, since nothing is written.
+session when a subagent reports back, a background shell ends or a monitor
+prints an event, each with a `UserPromptSubmit` that carries a
+`<task-notification>` (measured for the shell and the monitor on Claude Code
+2.1.332, #1562), and the `Stop` of the turn after the last of them writes
+`done`. Claude Code puts the in-flight work in the `Stop` payload's
+`background_tasks`, so `agent-state done` reads it and leaves the pane as it
+is while any entry has type `subagent`, `shell`, `monitor` or `workflow`
+(#1561). A `workflow` holds by the same rule, though no payload of one is
+recorded yet. `needs-input` and `error` stay sticky, since nothing is written.
 `review-gate` reads the same list with the same match (`subs_count` in
 `scripts/lib/hook.sh`) and leaves the `◆` as it is on that `Stop`: the `Stop`
 that ends the last report-back turn sets or clears it (#315). With no `timeout` on PATH
@@ -307,19 +311,23 @@ neither reads the payload: `agent-state done` writes `done` and says `agent-stat
 timeout on PATH, so the Stop payload was not read` through `hook_fault`, and `review-gate`
 leaves the `◆` with that reason (#2154).
 
-Only subagents hold the pane. An idle teammate stays `running` in Claude Code's
-task registry for the life of the team, and a background shell or monitor can
-run forever; holding on either would leave a pane "working" that nothing will
-wake. A `workflow`, `cloud session` or `MCP task` does not hold it either: the
-hooks reference names only a background subagent's report-back as a wake of
-the main session, and a cloud session runs on another machine for as long as
-it likes. Holding on work with no sure wake risks a pane stuck "working"; not
-holding only shows `done` early. A subagent that never stops is listed by
-every `Stop` until the session ends, and `SessionEnd` clears the pane.
+A teammate does not hold the pane: an idle one stays `running` in Claude
+Code's task registry for the life of the team, so holding on it would leave a
+pane "working" that nothing will wake. A `cloud session` or `MCP task` does
+not hold it either, nor does a type the list does not name: no recorded payload
+shows them waking the session, and their type strings are not recorded. They
+stay out until the owner rules on them (D2 on #1560). The list is
+`subs_count` in `scripts/lib/hook.sh`.
 
-The board softens that early `done` in what it draws, not in the state (#454): a
-lead whose @panestate is `done` while one of its subagents or teammates is
-running draws `●` and undimmed, since its work goes on. The row goes by the
+The cost of holding: a task that never ends, such as a dev server, holds the
+pane `running` until the session ends, and `SessionEnd` clears it. A task
+stopped from the tasks dialog fires no hook, so the pane stays held until the
+next prompt (measured, #1565).
+
+The board softens a `done` that comes while a subagent or teammate still works
+in what it draws, not in the state (#454): a lead whose @panestate is `done`
+while one of its subagents or teammates is running draws `●` and undimmed,
+since its work goes on. The row goes by the
 count the badge shows (#1999): the files in the session's `subagents/` folder
 that say one runs, or, with no files to read, the hook's `@cockpit_subs`.
 @panestate stays `done`, the status bar and `--json` say `done`, and the row's
@@ -347,6 +355,27 @@ pane's state changes, so a sticky `needs-input` pane still takes it.
   idles while its subagents work.
 - `compact` keeps it: compaction does not stop a subagent, and the next `Stop`
   rewrites the count.
+
+Beside it the same `Stop` writes `@cockpit_bg`, the number of entries that
+hold the pane (see [Background work](#background-work)): subagents, shells,
+monitors and workflows, counted together. It lives from a `Stop` to the
+next prompt: rewritten whole at every `Stop`, unset at 0, and unset at
+`UserPromptSubmit`, a typed prompt or a task's wake, since every turn opens
+with one and the `Stop` that ends the turn writes it again. `SessionStart`
+and `SessionEnd` clear it too, and the idle notification keeps it. A turn cut
+with Esc fires no `Stop`, so nothing writes the count again after that
+prompt. Its one reader is the idle notification (`idle_prompt`): while
+`@cockpit_bg` is set it leaves the pane as it is, where it would otherwise go
+idle. Claude Code sends that notification 60 s after a `Stop` while a shell
+still runs (measured), and the shell's end wakes the session after it. Since the count
+takes subagents too, a pane that background subagents hold stays `running`
+through the idle notification as well; before #1561 it went idle after 60 s.
+
+The known cost: a prompt typed while a shell still runs, then Esc, leaves no
+count, so the idle notification sends the pane idle while the shell runs on,
+and the shell's end wakes the session and turns it `running` again. That is
+how such a pane behaved before #1561. It shows less than is true, never a pane
+stuck on `running`.
 
 The bar's fleet summary, `#{E:@cockpit_fleet}`, ends with `✦N`, the sum over
 every agent pane, in the running colour. It is empty at 0 and hidden in touch
@@ -786,8 +815,8 @@ after itself, so `cockpit-tui accounts auto` reads the state this hook wrote. A 
 `error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
 `limit`, so a reading that does not close the account at that point is logged with what it said.
 A failed tool's `error` is `running` by then (#1331), a subagent's StopFailure writes nothing
-(#1704), and a Stop that holds the pane for background subagents writes no state, so none of them
-runs it.
+(#1704), and a Stop that holds the pane for background work (a subagent, shell, monitor or
+workflow task, #1561) writes no state, so none of them runs it.
 
 A Stop's hooks run in parallel (<https://code.claude.com/docs/en/hooks>, "Hook handler fields":
 "When an event fires, its matching hooks run in parallel"). With no subagent files to read, the
