@@ -5102,7 +5102,6 @@ mod tests {
     /// prompt override for each prompt, as a developer who keeps overrides starts them: no
     /// test opens one. The rig's main reads them on purpose; its tests do not.
     #[test]
-    #[cfg(target_os = "linux")]
     fn the_tests_leave_the_callers_prompt_overrides_alone() {
         assert_eq!(fake::tests_leave_alone(&["XDG_CONFIG_HOME"]), Vec::<String>::new());
     }
