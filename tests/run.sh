@@ -5224,7 +5224,8 @@ tc_no() {                     # <name> <TM_PANE> [PATH] -> rc|its last line|made
     printf '%s|%s|%s' "$rc" "${out##*$'\n'}" "$(tc_has "$1")"
 }
 mkdir "$TCD/ft"
-printf '%s\n' '#!/bin/sh' 'case "$*" in *display-message*cockpit_agents_glob*) exit 1 ;; esac' \
+printf '%s\n' '#!/bin/sh' \
+    'case "$*" in *display-message*@cockpit_dir*pane_current_path*) exit 1 ;; esac' \
     "exec $(tq "$(command -v tmux)") \"\$@\"" > "$TCD/ft/tmux"
 chmod +x "$TCD/ft/tmux"
 "$TMUX_REAL" -L "$TC" set -g remain-on-exit on
@@ -5249,6 +5250,16 @@ is "tm's new-session path asks the board's version once, as lib/workdir.sh loads
    "1|1|cockpit: could not create session 'nocnt': the pane %99999 is gone|none" \
    "$(grep -cx -- --version "$TCD/vc.log")|$tc_o"
 unset tc_o
+# #2168: the board's test is the only test of an agent pane, so a shell pane asks it too. With
+# a board that does not run, tm makes no session there and says why, where it used to start one
+# in the pane's folder.
+tcpb=$("$TMUX_REAL" -L "$TC" display-message -p -t here:1 '#{pane_id}')
+tc_ref=$(COCKPIT_TUI_BIN="$TCD/nope" && . "$DIR/scripts/lib/tui.sh" && tui_refusal 1 &&
+    printf '%s' "$REPLY")
+is "a shell TM_PANE with a board that does not run: tm makes no session and says why (#2168)" \
+   "1|cockpit: could not create session 'noboard': $tc_ref|none" \
+   "$(COCKPIT_TUI_BIN="$TCD/nope" tc_no noboard "$tcpb")"
+unset tc_ref tcpb
 "$TMUX_REAL" -L "$TC" kill-pane -t "$tcdead" >/dev/null 2>&1
 # With a real client on "here", popup-shaped tm must switch THAT client, not
 # attach a second one inside the popup (#45): in_client() wanted $TMUX_PANE,
@@ -5907,7 +5918,8 @@ bp_no() {                     # <PATH> <tmux-branch args...> -> rc|its first lin
 for c in git bash timeout; do
     ln -s "$(command -v $c)" "$BPF/$c"; ln -s "$(command -v $c)" "$BPA/$c"
 done
-printf '%s\n' '#!/bin/sh' 'case "$*" in *display-message*cockpit_agents_glob*) exit 1 ;; esac' \
+printf '%s\n' '#!/bin/sh' \
+    'case "$*" in *display-message*@cockpit_dir*pane_current_path*) exit 1 ;; esac' \
     "exec $(tq "$(command -v tmux)") \"\$@\"" > "$BPF/tmux"
 printf '%s\n' '#!/bin/sh' 'case "$*" in *display-message*) exit 1 ;; esac' \
     "exec $(tq "$(command -v tmux)") \"\$@\"" > "$BPA/tmux"
@@ -6863,7 +6875,7 @@ cat > "$RLK/tb/tmux" <<'STUB'
 for a; do l=$a; done
 case $1 in
     display-message) case $l in *session_attached*) echo 1 ;;
-        *pane_current_path*) printf '%%1\0370\037\037sh\037\037%s\n' "$RLK_REPO" ;; esac ;;
+        *pane_current_path*) printf '%%1\037\037%s\n' "$RLK_REPO" ;; esac ;;
     display-popup) for r in "$XDG_STATE_HOME"/tmux-cockpit/review/*/; do echo 21 > "${r}rc"; done ;;
 esac
 exit 0
@@ -15291,7 +15303,14 @@ wd_pane() {                   # wd_pane <argv0> [shown] -> a new pane in the lau
 WDP=$(wd_pane claude)        # an agent with a session: its transcript names the repo
 WDV=$(wd_pane 2.1.246)       # a live Claude renamed to its version, same transcript
 WDN=$(wd_pane claude)        # an agent with no session id: no transcript to read
-for p in "$WDP" "$WDV"; do
+# An agent the shell cannot see (#2168): claude in the pane's process tree under a foreground
+# sleep, with no @panestate. Only the board's walk of the tree counts it. A copy of bash, not of
+# sleep: a multi-call coreutils sleep picks its program by its name and quits as claude.
+cp "$(command -v bash)" "$WD/claude"
+WDW=$("$TMUX_REAL" -L "$WDS" new-window -P -F '#{pane_id}' -d -t t: -c "$WD/launch" \
+    "sh -c $(tq "$(tq "$WD/claude") --norc --noprofile -c 'sleep 300; :' & exec sleep 300")")
+until_out sleep "$TMUX_REAL" -L "$WDS" display-message -p -t "$WDW" '#{pane_current_command}'
+for p in "$WDP" "$WDV" "$WDW"; do
     "$TMUX_REAL" -L "$WDS" set -p -t "$p" @cockpit_session wd470 >/dev/null 2>&1
 done
 sock_path "$WDS" WDSP
@@ -15315,6 +15334,8 @@ else
        "$(wd --dir "$WDV")"
     is "an agent with no session id has no transcript: its launch dir" "$WD/launch" \
        "$(wd --dir "$WDN")"
+    is "a pane whose tree runs claude under another command is an agent too: its transcript's cwd" \
+       "$WD/repo" "$(wd --dir "$WDW")"
 fi
 # The stub's answer is $WD_CT's row; its cwd is $WD, where a relative "repo" is a directory.
 cat > "$WD/ct" <<EOF
@@ -15376,43 +15397,12 @@ is "a pane that is gone prints nothing and asks nothing" "0 " "$(wd_ct ok %99999
 # tmux-review --dir exits with it.
 is "tmux-review --dir exits 1, printing nothing, for a pane that is gone and an id that is none" \
    "1| 1|" "$(wd --dir %99999; printf '%s|' "$?") $(wd --dir nopane; printf '%s|' "$?")"
-is "a shell pane is not asked: the board does not count it" "0 $WD/launch" \
-   "$(wd_ct ok "$WDSH")"
-# The board's live test, without its ps walk: a live Claude renames itself to its version, and
-# the hooks' @panestate marks a pane whatever it runs. A name with one dot is not a version.
-is "a pane running as 2.1.246 is an agent, so it is asked" "1 $WD/other" "$(wd_ct ok "$WDV")"
-# The board lowercases the command before the glob (#508): Claude and CLAUDE are claude.
-for argv0 in Claude CLAUDE; do
-    is "a pane running as $argv0 is an agent, so it is asked" "1 $WD/other" \
-       "$(wd_ct ok "$(wd_pane "$argv0")")"
-done
-WDV1=$(wd_pane 2.1)
-is "a pane running as 2.1 is not version-shaped, so it is not asked" "0 $WD/launch" \
-   "$(wd_ct ok "$WDV1")"
-# tmux drops leading dashes, then cuts a path only when the name starts with /, so a relative
-# path and /x/--name reach workdir_agent with them: cmd_base's cuts are what count it (#757).
-is "a pane running as ./2.1.318 is an agent, so it is asked" "1 $WD/other" \
-   "$(wd_ct ok "$(wd_pane ./2.1.318)")"
-is "...and one running as /x/--2.1.318, which tmux shows as --2.1.318" "1 $WD/other" \
-   "$(wd_ct ok "$(wd_pane /x/--2.1.318 --2.1.318)")"
-# In a UTF-8 locale such as en_US, workdir_agent's old regex [0-9] matched ²; version_cmd
-# counts ASCII digits only, as agentish does (#830). tmux trims a trailing ², hence 1.².1;
-# ١ (Arabic-Indic one) is a second digit of the class (#757).
-if WDLOC=$(utf8_loc); then
-    for wdu in 1.².1 1.١.1; do
-        WDU=$(wd_pane "$wdu")
-        is "in en_US.UTF-8 a pane running as $wdu is no agent, so it is not asked" \
-           "0 $WD/launch" \
-           "$( { export LOCPATH=$WDLOC LC_ALL=en_US.UTF-8; wd_ct ok "$WDU"; } 2>/dev/null)"
-    done
-else
-    bad "a UTF-8 locale whose regex [0-9] matches ² and ١ loads (localedef en_US.UTF-8)" \
-        "loaded" "none"
-fi
+# The shell keeps no agent test of its own (#2168): it asks the binary for every pane, and the
+# binary's exit 1 for a pane it does not count leaves the launch dir.
+is "a shell pane is asked too: the binary's exit 1 leaves its launch dir" "1 $WD/launch" \
+   "$(wd_ct noagent "$WDSH")"
 WDST=$(wd_pane snooze)
 "$TMUX_REAL" -L "$WDS" set -p -t "$WDST" @panestate running >/dev/null 2>&1
-is "a pane carrying @panestate is an agent whatever it runs, so it is asked" "1 $WD/other" \
-   "$(wd_ct ok "$WDST")"
 "$TMUX_REAL" -L "$WDS" set -p -t "$WDP" @cockpit_dir "$WD/launch" >/dev/null 2>&1
 # #462: a fresh active-in tree outranks a hook-written @cockpit_dir, so the binary decides
 is "a pane whose @cockpit_dir holds is asked too: the binary's rule decides (#462)" \
@@ -15460,7 +15450,7 @@ is "pane_workdir on an agent pane with a refused board: status 3, no folder, pan
    "$(wd_lib "$WD/vt" 'd=$(pane_workdir "$1"); rc=$?
        printf "%s|%s|%s" "$rc" "$d" "$(pane_no_dir "$rc" "$1")"' "$WDP")|$(
        tr '\n' ';' < "$WD/vt.log")"
-is "a shell pane is not asked, so a refused board leaves it its folder" "0|$WD/launch" \
+is "a shell pane with a refused board: status 3, no folder" "3|" \
    "$(wd_lib "$WD/vt" 'd=$(pane_workdir "$1"); printf "%s|%s" "$?" "$d"' "$WDSH")"
 # The board is asked for its version once, as lib/workdir.sh loads, and every subshell after
 # that reads the kept answer.
@@ -15640,7 +15630,7 @@ case $n in
     tmux)
         case "$*" in
             *@cockpit_click_line*) echo "${XT_LINE-a.txt b.txt}" ;;
-            *pane_current_path*) printf '%%1\0370\037\037sh\037\037%s\n' "$XT_W" ;;
+            *pane_current_path*) printf '%%1\037\037%s\n' "$XT_W" ;;
             *'set-option -gu'*) echo unset > "$XT_DONE" ;;
         esac ;;
     rustc) echo 'rustc 99.0.0' ;;
@@ -16680,7 +16670,7 @@ cat > "$OP/bin/tmux" <<'OPTMUX'
     for a; do l=$a; done; printf '%s\n' "$l" >> "$OP_SAID" ;; esac
 case "$*" in
     *@cockpit_click_line*) echo 'a.txt b.txt' ;;
-    *pane_current_path*) printf '%%1\0370\037\037sh\037\037%s\n' "$OP_W" ;;
+    *pane_current_path*) printf '%%1\037\037%s\n' "$OP_W" ;;
 esac
 exit 0
 OPTMUX
@@ -19042,9 +19032,8 @@ is "a lib edit runs every block that runs its sourcer (sourcer<lib missed) (#734
 # and no file naming pane.sh (#734).
 chg_set() { chg_pick "$1" | tr , '\n' | sort -u; }
 # A file reaches pane.sh by naming it, or by naming a lib that reaches it at any depth, as
-# changed.sh's lib_users follows names (#748): tmux-open-path only through workdir.sh (#1345),
-# and agent-poll only through cmdname.sh, whose comment names workdir.sh. The libs grow to a
-# fixed point.
+# changed.sh's lib_users follows names (#748): tmux-open-path only through workdir.sh (#1345).
+# The libs grow to a fixed point.
 chg_pat=(-e pane.sh) chg_was=()
 while [ "${chg_pat[*]}" != "${chg_was[*]}" ]; do
     chg_was=("${chg_pat[@]}") chg_pat=(-e pane.sh)
@@ -30359,7 +30348,7 @@ HR=$(mktmpd)
 mkdir -p "$HR/home/foo/.git" "$HR/home/plain" "$HR/home/a/b/.git" "$HR/home/#(id)/.git" \
     "$HR/home/my.repo/.git" "$HR/pane" "$HR/.git" "$HR/cwd"
 printf 'x' > "$HR/wt" ; mkdir -p "$HR/home/wt"; cp "$HR/wt" "$HR/home/wt/.git"
-printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\0370\\037\\037sh\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
+printf '#!/bin/sh\n[ "$1" != -u ] || shift\ncase "$1" in new-session) shift; printf "%%s\\n" "$*" >> "$HR_LOG" ;; list-sessions) echo alpha ;; display-message) case "$*" in *pane_current_path*) printf "%%%%1\\037\\037%%s\\n" "$HR_PANE" ;; *pane_id*) echo %%1 ;; *) echo 0 ;; esac ;; has-session) exit 1 ;; esac\nexit 0\n' > "$HR/tmux"
 { printf '#!/bin/sh\n[ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }\n'
   printf 'printf "new-session -\\n" > "$COCKPIT_ACTION"\n'
   printf 'printf "%%s" "$HR_NAME" > "$COCKPIT_ACTION.text"\nexit 0\n'; } > "$HR/ct"
@@ -33435,6 +33424,8 @@ is "and nothing in the name ran" "" "$("$TMUX_REAL" -L "$MDI" show -gqv @pwned 2
 cat > "$MVD/tui-late" <<'STUB'
 #!/bin/sh
 [ "$1" != --version ] || { echo "cockpit-tui 9.9.9"; exit 0; }
+# #2168: the pane's folder is asked of the board, for a shell pane too: the real one exits 1
+[ "$1" != workdir ] || exit 1
 { printf '# Heading\n\np0\n\np1\n'; sleep 1; printf 'q close\n'; } > /dev/tty
 read -r _ < /dev/tty
 STUB
@@ -33512,6 +33503,8 @@ cat > "$FB/bin/cockpit-tui" <<STUB
 #!/bin/sh
 # #1987: --version answers what "ver" holds (FBVER, else 9.9.9)
 [ "\$1" != --version ] || { printf 'cockpit-tui %s\n' "\$(cat "$FB/ver")"; exit 0; }
+# #2168: the pane's folder is asked of the board, for a shell pane too: the real one exits 1
+[ "\$1" != workdir ] || exit 1
 printf '%s\n' "\$*" > "$FB/tui.args"
 printf '%s\n' "\$*" >> "$FB/tui.calls"
 cat "$FB/errtext" >&2
@@ -36777,14 +36770,6 @@ is "agent-poll: ./codex is an agent (codex does not bind: not claude)" "1 no-bin
    "$(gs_poll "$GS_RX")"
 is "agent-poll: and an absolute path and a plain name still are, and bind" "1 bind|1 bind" \
    "$(gs_poll "$GS_AB")|$(gs_poll "$GS_PL")"
-# workdir.sh: WD_AGENT from its own WORKDIR_FMT and workdir_row.
-gs_wd() {                     # <pane> -> WD_AGENT
-    TMUX="$GSK,0,0" bash -c '. "$1/scripts/lib/workdir.sh" || exit 2
-        workdir_row "$(tmux display-message -p -t "$2" "$WORKDIR_FMT")"; printf %s "$WD_AGENT"' \
-        _ "$DIR" "$1"
-}
-is "workdir.sh: WD_AGENT on ./claude ./codex <abs> <plain>" "1 1 1 1" \
-   "$(gs_wd "$GS_RC") $(gs_wd "$GS_RX") $(gs_wd "$GS_AB") $(gs_wd "$GS_PL")"
 # statusbar.conf: the line that sets @cockpit_is_agent, sourced as shipped.
 grep '^set -g @cockpit_is_agent ' "$DIR/scripts/lib/statusbar.conf" > "$GSD/isagent.conf"
 gs source-file "$GSD/isagent.conf" >/dev/null 2>&1
@@ -36836,7 +36821,7 @@ gs set -g @cockpit_agents_glob '|claude|codex|' >/dev/null 2>&1
 gs set -p -t "$GS_RC" @gs_empty '' >/dev/null 2>&1
 gs_empty() {
     local f c
-    for f in scripts/agent-poll scripts/lib/workdir.sh scripts/lib/statusbar.conf \
+    for f in scripts/agent-poll scripts/lib/statusbar.conf \
              scripts/agent-state scripts/lib/review-deliver.sh \
              scripts/tmux-jump cockpit.tmux examples/full.tmux.conf tui/src/data/sessions.rs; do
         while IFS= read -r c; do
@@ -36844,9 +36829,9 @@ gs_empty() {
         done < <(grep -oE "$GS_RE" "$DIR/$f")
     done | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'
 }
-is "an empty name is no agent at any site: every clause, 11 of them, says 0" "0:11 " "$(gs_empty)"
+is "an empty name is no agent at any site: every clause, 10 of them, says 0" "0:10 " "$(gs_empty)"
 gs kill-server >/dev/null 2>&1
-unset -f gs gs_typed gs_each gs_poll gs_wd gs_clauses gs_agree gs_empty
+unset -f gs gs_typed gs_each gs_poll gs_clauses gs_agree gs_empty
 unset GS GSD GSK GS_RE GS_SH GS_P GS_RC GS_RX GS_AB GS_PL GS_SL GS_NO
 unset gs_f gs_n
 fi
@@ -37013,8 +36998,8 @@ unset NT NTS NTP NTQ NTK nt_w nt_r nt_f nt_d nt_p nt_path nt_n nt_s nt_l nt_bm n
 fi
 
 echo "== cmdname.sh: cmd_base cuts a path and leading dashes for the agent tests (#757) =="
-# The functions themselves, beside the pane rows in the agent-poll bind blocks and the #470
-# workdir block. tmux's parse_window_name (format.c) drops leading dashes, then cuts a path
+# The functions themselves, beside the pane rows in the agent-poll bind blocks. tmux's
+# parse_window_name (format.c) drops leading dashes, then cuts a path
 # only when the name starts with /, so ./2.1.318 and /x/--2.1.318 (shown as --2.1.318) reach
 # these cuts from a pane. The Rust twin is pinned through claude_cmd in
 # tui/tests/basket_claude_cmd.rs. A subshell keeps CMD_BASE and the functions out of the suite.
@@ -37022,30 +37007,24 @@ cn_run() {                    # cn_run <fn> <names...>: one word per name, 1|0 o
     (
         . "$DIR/scripts/lib/cmdname.sh" || exit 1
         eval "$(sed -n '/^claude_cmd() {/,/^}/p' "$DIR/scripts/agent-poll")"
-        eval "$(sed -n '/^workdir_agent() {/,/^}/p' "$DIR/scripts/lib/workdir.sh")"
         f=$1; shift; out=
         for n in "$@"; do
             if [ "$f" = cmd_base ]; then cmd_base "$n"; out+=" $CMD_BASE"
-            elif [ "$f" = workdir_agent ]; then
-                if workdir_agent 0 "" "$n"; then out+=" 1"; else out+=" 0"; fi
             elif "$f" "$n"; then out+=" 1"; else out+=" 0"; fi
         done
         printf '%s' "${out# }"
     )
 }
-is "agent-poll's claude_cmd and workdir.sh's workdir_agent are there to read" "2 functions" \
+is "agent-poll's claude_cmd is there to read" "1 function" \
    "$(eval "$(sed -n '/^claude_cmd() {/,/^}/p' "$DIR/scripts/agent-poll")"
-      eval "$(sed -n '/^workdir_agent() {/,/^}/p' "$DIR/scripts/lib/workdir.sh")"
-      n=0; for f in claude_cmd workdir_agent; do [ "$(type -t $f)" = function ] && n=$((n+1)); done
-      echo "$n functions")"
+      n=0; [ "$(type -t claude_cmd)" = function ] && n=1
+      echo "$n function")"
 is "cmd_base: /x/2.1.318, -claude and --2.1.318 lose the path and the dashes" \
    "2.1.318 claude 2.1.318" "$(cn_run cmd_base /x/2.1.318 -claude --2.1.318)"
 is "version_cmd reads the cut name: /x/2.1.318 and --2.1.318 are version titles, -claude not" \
    "1 0 1" "$(cn_run version_cmd /x/2.1.318 -claude --2.1.318)"
 is "agent-poll's claude_cmd reads the cut name: all three are claude's" \
    "1 1 1" "$(cn_run claude_cmd /x/2.1.318 -claude --2.1.318)"
-is "workdir.sh's workdir_agent reads the cut name: the two version titles are agents" \
-   "1 0 1" "$(cn_run workdir_agent /x/2.1.318 -claude --2.1.318)"
 # A glob range [0-9] matches ² in en_US.UTF-8 when globasciiranges is off, as in bash before 5;
 # version_cmd spells its digits out, so it counts ASCII digits whatever the bash (#830). utf8_loc
 # proves the regex range widens; the row first proves the glob range does too, or it answers
