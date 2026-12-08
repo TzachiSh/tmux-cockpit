@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced, never run. Builtins only, bash 3.2 safe: agent-poll loads it and calls
-# it once per pane on every tick, and workdir.sh once for the pane it reads.
+# it once per pane on every tick, and tmux-review for each live session it reads (#1658).
 
 # A command name as the agent tests read it: the last path part, without its
 # leading dashes. Sets CMD_BASE, so a loop over panes forks nothing. The shell
