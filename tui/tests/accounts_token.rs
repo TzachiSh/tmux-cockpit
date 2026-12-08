@@ -100,7 +100,7 @@ fn piped(tag: &str, input: &[u8]) -> (Option<ExitStatus>, String, String, PathBu
 }
 
 /// The settings of the terminal on `fd`.
-fn settings(fd: &OwnedFd) -> libc::termios {
+fn settings(fd: &impl AsRawFd) -> libc::termios {
     // SAFETY: termios is plain integers, so all zeroes is a value of it.
     let mut t: libc::termios = unsafe { std::mem::zeroed() };
     // SAFETY: tcgetattr writes the settings into t.
@@ -328,6 +328,73 @@ fn a_paste_over_the_cap_on_a_terminal_is_refused_and_read_to_its_end() {
         )
     );
     assert!(!file);
+}
+
+/// The child half of `a_panic_during_the_terminal_read_puts_the_settings_back`. With
+/// `TOKEN_PANIC_CHILD` unset it returns, so a plain run passes it. Set, it installs the panic hook,
+/// opens a pty, gives the hook a cleanup that writes whether the pty's settings are as they were,
+/// and reads a line there with `backend::secret_line`. A thread panics once canonical input is
+/// off, so the panic comes inside the read. The hook runs its cleanups newest first, so the read's
+/// restore runs before the cleanup looks. An alarm ends a child stuck in the read after 20 s.
+#[test]
+fn a_child_that_panics_inside_the_terminal_read() {
+    if std::env::var_os("TOKEN_PANIC_CHILD").is_none() {
+        return;
+    }
+    // SAFETY: alarm only arms this process's own timer.
+    unsafe { libc::alarm(20) };
+    cockpit_tui::panics::install();
+    let (mut m, mut s) = (0, 0);
+    // SAFETY: openpty writes two fds; the null name, termios and size are allowed.
+    let r = unsafe { libc::openpty(&mut m, &mut s, std::ptr::null_mut(), std::ptr::null(), std::ptr::null()) };
+    assert_eq!(r, 0);
+    // SAFETY: openpty made both fds, and each is owned once from here, for the process's life.
+    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(m), OwnedFd::from_raw_fd(s)) };
+    let before = settings(&slave);
+    let fd = slave.as_raw_fd();
+    cockpit_tui::panics::on_panic(move || {
+        // SAFETY: fd is the pty's slave, open until the process ends.
+        let now = settings(&unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) });
+        let word = if same(&before, &now) { "zz put back" } else { "zz left changed" };
+        let _ = writeln!(std::io::stderr(), "{word}");
+    });
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        while settings(&slave).c_lflag & libc::ICANON != 0 && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("zz inside the read");
+    });
+    let _ = cockpit_tui::backend::secret_line(fd, 64);
+    drop(master);
+    std::process::exit(3);
+}
+
+/// A panic inside the terminal read puts the settings back before the process ends by SIGABRT:
+/// the read gives its restore to the panic hook, as no unwind reaches its Drop guard (#1817).
+#[test]
+fn a_panic_during_the_terminal_read_puts_the_settings_back() {
+    let mut c = Command::new(std::env::current_exe().unwrap());
+    c.args([
+        "--exact",
+        "a_child_that_panics_inside_the_terminal_read",
+        "--test-threads=1",
+        "--nocapture",
+    ])
+    .env("TOKEN_PANIC_CHILD", "1")
+    .stdin(Stdio::null());
+    // SAFETY: setrlimit is async-signal-safe and reads one struct: no core file for a meant abort.
+    unsafe {
+        c.pre_exec(|| {
+            libc::setrlimit(libc::RLIMIT_CORE, &libc::rlimit { rlim_cur: 0, rlim_max: 0 });
+            Ok(())
+        })
+    };
+    let o = c.output().unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.signal(), Some(libc::SIGABRT), "{:?} {err}", o.status);
+    assert!(err.contains("zz inside the read"), "{err}");
+    assert!(err.contains("zz put back"), "{err}");
 }
 
 #[test]

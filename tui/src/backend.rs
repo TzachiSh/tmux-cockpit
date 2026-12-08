@@ -303,10 +303,12 @@ fn leave(w: &mut impl Write, paste: bool) -> io::Result<()> {
 /// rpassword reads a password (<https://docs.rs/rpassword/latest/src/rpassword/unix.rs.html>), so
 /// a secret typed or pasted there is never drawn. Enter ends it, and so does Ctrl-D on an empty
 /// line. Backspace drops the last byte. Of a line longer than `cap` bytes it keeps `cap` + 1, for
-/// the caller to refuse. The saved settings go back on every return, as [`Saved`] goes. Ctrl-C
-/// reaches the read as a byte while ISIG is off: the settings go back first, then this raises
-/// SIGINT, whose default action ends the process, as the key would have. Err says why, and holds no
-/// byte read.
+/// the caller to refuse. The saved settings go back on each return, as [`Saved`] goes, and on a
+/// panic, through the cleanup the read gives [`crate::panics::on_panic`]. Ctrl-C reaches the read
+/// as a byte while ISIG is off: the settings go back first, then this raises SIGINT, whose default
+/// action ends the process, as the key would have. A SIGINT, SIGTERM or SIGHUP sent from outside
+/// during the read ends the process with echo still off, as nothing handles it: `stty sane` puts
+/// the terminal back. Err says why, and holds no byte read.
 pub fn secret_line(fd: libc::c_int, cap: usize) -> Result<Vec<u8>, String> {
     match unechoed(fd, cap)? {
         Some(line) => Ok(line),
@@ -339,6 +341,12 @@ fn unechoed(fd: libc::c_int, cap: usize) -> Result<Option<Vec<u8>>, String> {
     if unsafe { libc::tcgetattr(fd, &mut was) } != 0 {
         return Err(format!("cannot read the terminal's settings: {}", io::Error::last_os_error()));
     }
+    // A panic aborts with no unwind to a Drop, so the hook gets the restore too, as `init` gives
+    // its own. It stays for the process's life, as init's does, and puts back what was saved here.
+    crate::panics::on_panic(move || {
+        // SAFETY: tcsetattr reads the saved settings, a copy this cleanup owns.
+        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &was) };
+    });
     let _saved = Saved { fd, termios: was };
     let mut quiet = was;
     quiet.c_lflag &= !(libc::ECHO | libc::ICANON | libc::ECHONL | libc::ISIG);
