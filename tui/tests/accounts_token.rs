@@ -234,6 +234,17 @@ fn a_token_between_two_byte_escapes_is_joined_by_the_columns_it_draws() {
     takes(&whole(&lines));
 }
 
+/// A token after a device control string (an XTGETTCAP query), cut where the 80th column is drawn:
+/// the string takes no column, so the token is joined (#2254).
+#[test]
+fn a_token_after_a_device_control_string_is_joined_by_the_columns_it_draws() {
+    let t = fake("cap");
+    let mut lines = body(&t, &t);
+    lines[6] = format!("  \x1bP+q544e\x1b\\{}", &t[..78]);
+    lines.insert(7, t[78..].to_string());
+    takes(&whole(&lines));
+}
+
 /// A printer that cuts at 100 columns: the token is cut in its body, cut with text after its tail,
 /// or cut in its start. Each is refused, and no line that holds a part of the token is shown, the
 /// line that ends in its start neither (#2254).
