@@ -468,7 +468,7 @@ were read.
 `hooks/account.js` (#1817) sends a claude's model requests on another account
 with no restart. It reads the account from the pane's `@cockpit_bill` and the
 path of its setup-token file from `@cockpit_bill_file` (docs/configuration.md,
-An account's setup-token), which #1817's account switch is to write. The mod's
+An account's setup-token), which `cockpit-tui accounts switch` writes. The mod's
 `http.fetch` hook reads both with one tmux call at each engine request that is
 exactly `POST /v1/messages`. `/v1/messages/count_tokens` and every other request
 stay on the session's own login, and a model request on a pane with no bill

@@ -393,6 +393,26 @@ fn acct_note_keeps_a_reading_for_its_panes_account_where_accounts_reads_it() {
     );
 }
 
+/// #1817: acct-note files no reading for a pane the account mod bills to another account, here
+/// 3 over its login 2: no run has shown whose allowance the status line reports then.
+#[test]
+fn acct_note_files_no_reading_for_a_billed_pane() {
+    let f = fixture("acct-billed");
+    let state = f.0.join("state");
+    let env = acct_rig(&f, "");
+    claude_dir(&f.0, "3");
+    let row = std::fs::read_to_string(f.0.join("row")).unwrap();
+    let mut r: Vec<&str> = row.trim_end_matches('\n').split('\u{1f}').collect();
+    r[29] = "3";
+    std::fs::write(f.0.join("row"), r.join("\u{1f}") + "\n").unwrap();
+    let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let note = format!("%5 {}", open_reading());
+    assert_eq!(verb_on(&state, "acct-note", &note, &env), (Some(0), String::new()));
+    for n in ["2", "3"] {
+        assert!(!state.join("tmux-cockpit/accounts").join(n).exists(), "no reading under {n}");
+    }
+}
+
 #[test]
 fn acct_note_keeps_no_older_reading_over_a_fuller_one() {
     use std::os::unix::fs::PermissionsExt;

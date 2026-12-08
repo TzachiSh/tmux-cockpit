@@ -83,6 +83,15 @@ pub fn token_path(config_home: Option<&str>, home: Option<&str>, account: &str) 
     )
 }
 
+/// Account `account`'s token file, [`token_path`] under this process's `XDG_CONFIG_HOME` and `HOME`.
+/// Err with neither. [`capture`]'s, and `accounts switch`'s, which hands the path to the account mod
+/// (#1817).
+pub(crate) fn path_for(account: &str) -> Result<PathBuf, String> {
+    let var = |k| std::env::var(k).ok();
+    token_path(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), account)
+        .ok_or_else(|| "no config folder: neither XDG_CONFIG_HOME nor HOME is an absolute path".to_string())
+}
+
 /// `token` as the whole of `path`, a line, in its private folder: made when missing, refused when
 /// it is no private folder of this user, and the file written 0600 through `<account>~tmp` beside it.
 pub fn place(path: &Path, token: &str) -> Result<(), String> {
@@ -100,9 +109,7 @@ pub fn place(path: &Path, token: &str) -> Result<(), String> {
 /// for no config folder and for a name that is no account, both before stdin is read, for an input
 /// that cannot be read, and for each refusal of [`token_in`] and [`place`].
 pub(crate) fn capture(account: &str) -> Result<(), String> {
-    let var = |k| std::env::var(k).ok();
-    let path = token_path(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), account)
-        .ok_or("no config folder: neither XDG_CONFIG_HOME nor HOME is an absolute path")?;
+    let path = path_for(account)?;
     let listed = crate::data::accounts::read()?.accounts;
     super::account_run(&listed, account)?;
     let token = input(account)

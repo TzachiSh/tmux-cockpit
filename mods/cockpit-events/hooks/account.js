@@ -1,7 +1,7 @@
 // The account mod (#1817, docs/mod.md "Account switch"): it sends this pane's model requests on
 // the setup-token of the account the cockpit bills the pane to, so a switch of account keeps the
 // same claude. The account and its token file are the pane's @cockpit_bill and @cockpit_bill_file,
-// which #1817's accounts switch is to write, and this module reads them, with one tmux call, at
+// which `cockpit-tui accounts switch` writes, and this module reads them, with one tmux call, at
 // each model request. With no bill the request goes on to the engine as it came. The owner
 // allowed the token file, and A's identity on B's requests, on 2026-12-08:
 // https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223

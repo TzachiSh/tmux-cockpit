@@ -178,7 +178,18 @@ set -g @cockpit_pool "main 2 3"
 ```
 
 It takes the first account in that order that is not the pane's own and is not closed, as
-`cockpit-tui accounts` lists it. It restarts the pane's claude under that account, in the same pane
+`cockpit-tui accounts` lists it.
+
+When the pane's claude has the account mod loaded (docs/mod.md, Account switch), the switch restarts
+nothing. It bills the pane to that account, and the mod sends the pane's next model requests on the
+account's setup-token (see An account's setup-token below), in the same claude and conversation. It
+says `%N is billed to <b> through the account mod` on stderr. A pick that is the pane's own login
+account drops the bill instead. The tile then names `<b>`. While a pane has a bill, its status line
+files no reading for any account, as no run has shown whose allowance it reports then.
+
+Otherwise it restarts, and says why on stderr: `%N restarts under <b>, not through the account mod:
+<why>`. The reason is that its claude has not loaded the account mod, or that the mod refused the
+account's token, with the mod's own reason. It restarts claude under that account, in the same pane
 and folder, as a new session. Onto an account other than `main`, it first copies main's trust the
 same way a start from the picker does, and restarts the pane either way. The old conversation stays
 in the old account's folder, and the new claude does not resume it. The pane then runs claude
@@ -238,8 +249,9 @@ At each turn end of a pane's own claude, done or stopped on an error, its hook h
 when the pane's account is closed by its kept reading. A pane whose account is open, or that the
 board names no account for, stays, and nothing is said. A reading that cannot be read, or that is
 no reading, leaves auto mode unable to tell, so the pane stays and the log says why. A move shows
-`cockpit: <pane> moved from <a> to <b>: <a> closed <time>` and goes to the log, as does each
-refusal and why the move copied no trust. Any other value of `@cockpit_switch` is an error in the
+`cockpit: <pane> moved from <a> to <b>: <a> closed <time>`, with `, restarted: <why>` after it
+when the move took the restart, and goes to the log, as does each refusal and why the move copied
+no trust. Any other value of `@cockpit_switch` is an error in the
 log, and nothing moves.
 
 A pane that is already idle when its account closes has no turn end to wait for. Auto mode moves
@@ -266,7 +278,8 @@ tried again at the turn end after the task's end wakes the session.
 The closing edge comes once, when the account closes. An idle pane the switch refuses then stays
 until its next turn end. Two panes on one account can pass the closing reading at the same moment,
 and auto mode then runs twice. A pane that both runs move is restarted twice and ends on the same
-account with no turn lost, as the second restart ends a claude that has only just started.
+account with no turn lost, as the second restart ends a claude that has only just started. A
+move through the account mod restarts nothing, so a second one only bills the pane again.
 
 Auto mode needs a board with `accounts auto` and `accounts auto-all`. A board below `TUI_MIN`
 runs neither, and one that answers either with its usage, as cockpit-tui 0.8.4 does, is older than

@@ -24243,7 +24243,11 @@ is "accounts switch leaves a pane that is running a turn (#1725)" \
     "$aswwhy switch it once it is done" "$(asw_run "$aswr")"
 is "the pane it left keeps its process (#1725)" \
     "$aswpid" "$("$TMUX_REAL" -L "$ASW" display -p -t "$aswr" '#{pane_pid}' 2>/dev/null)"
-is "accounts switch on a done pane says nothing (#1725)" "" "$(asw_run "$aswp")"
+# #1817: the done pane's claude has not loaded the account mod, so the switch restarts it, and its
+# last line says so.
+is "a pane whose claude has not loaded the account mod restarts, and stderr says why (#1817)" \
+    "cockpit-tui: accounts: $aswp restarts under 3, not through the account mod: its claude has not loaded the account mod" \
+    "$(asw_run "$aswp")"
 until_file "$aswd/out" '?*'
 is "the switch runs a new claude under 3, in the pane's folder, with no login variable (#1725)" \
     "$aswh/.claude-3|$aswf||none" "$(cat "$aswd/out" 2>/dev/null)"
@@ -24254,14 +24258,17 @@ is "the new claude's first hook write lands after the forget, and stays (#1604)"
 is "the switched pane keeps its id, and no pane is added (#1725)" "$aswp $aswr" \
     "$("$TMUX_REAL" -L "$ASW" list-panes -a -F '#{pane_id}' 2>/dev/null | paste -sd' ')"
 # #1604: auto mode shows its move on tmux's client as written. The pane runs a fake claude again,
-# done on 3, whose kept reading closes it, and its title holds a #[ that a message drawn without
-# its # doubled reads as a style. A client attached through an outer server draws the status line,
-# and display-time 0 holds the message there.
+# done and billed to 3 by its account mod over its login main (#1817), and 3's kept reading closes
+# it. Its title holds a #[ that a message drawn without its # doubled reads as a style. The mod
+# refused 3's token, so the move is a restart, and the line says why. A client attached through an
+# outer server draws the status line, and display-time 0 holds the message there.
 ASWO="cockpit-aswo-$$"; SOCKS="$SOCKS $ASWO"
 printf '%s_100_%s_-_-\n' "$(( $(date +%s) / 60 * 60 ))" "$(( $(date +%s) + 3600 ))" \
     > "$aswd/state/tmux-cockpit/accounts/3"
 "$TMUX_REAL" -L "$ASW" respawn-pane -k -t "$aswp" -c "$aswd" "cd \"\$ASWF\" && $SUITE_PANE" \; \
-    set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_cfg "$aswh/.claude-3" \; \
+    set -p -t "$aswp" @panestate done \; set -p -t "$aswp" @cockpit_bill 3 \; \
+    set -p -t "$aswp" @cockpit_bill_mod loaded \; \
+    set -p -t "$aswp" @cockpit_bill_said 'refused 3 it was answered 401' \; \
     set -p -t "$aswp" @cockpit_title 'a#[reverse]b' \; set -g @cockpit_switch auto \; \
     set -g display-time 0 >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$ASW" display-message -p -t "$aswp" '#{pane_current_command}' \
@@ -24282,10 +24289,85 @@ case "$aswcap" in
             "$aswm" "$(printf '%s\n' "$aswcap" | grep -F 'moved from' | tail -n 1)|$(tail -n 1 \
             "$aswd/log" 2>/dev/null)" ;;
 esac
+aswrow="auto mode's restart after a refused token says why on the client (#1817)"
+aswm=", restarted: the account mod refused 3's token: it was answered 401"
+case "$aswcap" in
+    *"moved from 3 to main: 3 closed "*"$aswm"*) ok "$aswrow" ;;
+    *) bad "$aswrow" "... 3 closed <d>$aswm" \
+            "$(printf '%s\n' "$aswcap" | grep -F 'moved from' | tail -n 1)" ;;
+esac
 "$TMUX_REAL" -L "$ASWO" kill-server >/dev/null 2>&1
 "$TMUX_REAL" -L "$ASW" kill-server >/dev/null 2>&1
 rm -rf "$aswd"
 unset -f asw_run
+fi
+
+echo "== accounts switch hands a pane with the account mod to the mod (#1817) =="
+# A pane whose claude has the account mod loaded (@cockpit_bill_mod loaded, as agent-state's
+# account-mod writes it) is not restarted: `accounts switch` writes the next open account and its
+# token file into @cockpit_bill and @cockpit_bill_file, and the mod bills the pane's model
+# requests to it. The pane is a fake claude, done on main, the default folder, in a pool main 2 3
+# with no reading, so 2 is next. A second switch picks main, its own login, and drops the bill. A
+# token the mod refused restarts the pane, naming the refusal. The restart forgets
+# what the mod wrote with the claude it ends. No token file is made: the switch only names it.
+if need_tmux "accounts switch through the account mod"; then :; else
+AMS="cockpit-ams-$$"; SOCKS="$SOCKS $AMS"
+amsd=$(cd -P "$(mktmpd)" && pwd); amsh="$amsd/h"
+mkdir -p "$amsh/.claude" "$amsh/.claude-2" "$amsh/.claude-3"
+(umask 077; mkdir -p "$amsd/state/tmux-cockpit/accounts")
+printf '%s\n' '#!/bin/sh' 'printf "%s|\n" "${CLAUDE_CONFIG_DIR-}" > "$AMSOUT"' \
+    'exec tail --pid="$AMSPID" -f "$SUITE_IDLE"' > "$amsd/zzclaude"
+chmod +x "$amsd/zzclaude"
+SUITE_IDLE="$SUITE_IDLE" fresh_server -L "$AMS" -f /dev/null -- -d -s t -x 120 -y 30 -c "$amsd" \
+    "$SUITE_PANE"
+amsp=$("$TMUX_REAL" -L "$AMS" display -p -t t: '#{pane_id}' 2>/dev/null)
+"$TMUX_REAL" -L "$AMS" set -g @cockpit_statusbar off \; \
+    source-file "$DIR/scripts/lib/statusbar.conf" >/dev/null 2>&1
+# <mark>: the pane done with a session id, as its hooks leave it, and the account mod's mark.
+ams_done() {
+    "$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done \; \
+        set -p -t "$amsp" @cockpit_session 3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d \; \
+        set -p -t "$amsp" @cockpit_bill_mod "$1" >/dev/null 2>&1
+}
+ams_done loaded
+"$TMUX_REAL" -L "$AMS" set -g @cockpit_pool "main 2 3" \; set -g @cockpit_agents_glob '|claude|' \; \
+    set-environment -g AMSOUT "$amsd/out" \; set-environment -g AMSPID "$$" >/dev/null 2>&1
+ams_run() {
+    HOME="$amsh" XDG_STATE_HOME="$amsd/state" XDG_CONFIG_HOME="$amsd/cfg" \
+        COCKPIT_CLAUDE="$amsd/zzclaude" TMUX="$SOCKDIR/$AMS,0,0" \
+        "$COCKPIT_TUI_BIN" accounts switch "$1" 2>&1
+}
+ams_pid() { "$TMUX_REAL" -L "$AMS" display -p -t "$amsp" '#{pane_pid}' 2>/dev/null; }
+ams_bill() {
+    "$TMUX_REAL" -L "$AMS" display -p -t "$amsp" \
+        '#{@cockpit_bill}|#{@cockpit_bill_file}|#{@cockpit_bill_mod}|#{@cockpit_bill_said}' 2>/dev/null
+}
+amspid=$(ams_pid)
+amso=$(ams_run "$amsp")
+is "accounts switch on a pane with the account mod keeps its claude's process (#1817)" \
+    "$amspid" "$(ams_pid)"
+is "it writes the next open account and its token file into the pane's bill options (#1817)" \
+    "2|$amsd/cfg/tmux-cockpit/tokens/2|loaded||cockpit-tui: accounts: $amsp is billed to 2 through the account mod" \
+    "$(ams_bill)|$amso"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
+amso=$(ams_run "$amsp")
+is "a switch onto the pane's own login account clears the bill and restarts nothing (#1817)" \
+    "$amspid|||loaded||cockpit-tui: accounts: $amsp is billed to its login account main again" \
+    "$(ams_pid)|$(ams_bill)|$amso"
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" \; \
+    set -p -t "$amsp" @cockpit_bill 2 \; set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \
+    set -p -t "$amsp" @cockpit_bill_said 'refused 2 it was answered 401' >/dev/null 2>&1
+ams_done loaded
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+is "a pane whose mod refused the token restarts under the next open account, and stderr names the refusal (#1817)" \
+    "cockpit-tui: accounts: $amsp restarts under main, not through the account mod: the account mod refused 2's token: it was answered 401" \
+    "$(ams_run "$amsp")"
+is "the restart forgets the bill, its file, the mod's mark and what the mod said (#1817)" \
+    "|||" "$(ams_bill)"
+"$TMUX_REAL" -L "$AMS" kill-server >/dev/null 2>&1
+rm -rf "$amsd"
+unset -f ams_done ams_run ams_pid ams_bill
 fi
 
 echo "== agent-state account-mod writes what the account mod said, on its own pane (#1817) =="
@@ -28659,9 +28741,11 @@ echo "== cockpit-board: switch %N runs accounts switch on the pane, its answer t
 # The wrapper half of the board's switch key, driven by a stub binary that writes the action
 # file, as the resume block does. The stub's accounts switch keeps its arguments. With SW_NO set
 # it refuses as the real one does, its reason on stderr's last line and exit 1, after a line the
-# arm must not show. The board comes back on the pane with the answer as its note: ✓ on a
-# restart, ✕ and the switch's reason on a refusal, the pane named by its label (#1407), which
-# the board keeps until a key.
+# arm must not show. Else it moves the pane, and its last line says how, after a line the note
+# must not show: a restart and why not through the account mod, or with SW_MOD set a bill
+# through the mod (#1817). The board comes back on the pane with the answer as its note: ✓ and
+# how it moved, ✕ and the switch's reason on a refusal, the pane named by its label (#1407),
+# which the board keeps until a key.
 if need_tmux "the board's switch verb"; then :; else
 SWB="cockpit-swb-$$"; SOCKS="$SOCKS $SWB"; SWD=$(mktmpd)
 mkdir -p "$SWD/state"
@@ -28672,8 +28756,14 @@ cat > "$SWD/bin" <<SWBIN
 [ "\$1" != label ] || { printf 'lbl%s\n' "\${2#%}"; exit 0; }
 if [ "\$1 \${2:-}" = "accounts switch" ]; then
     printf '%s\n' "\$*" > "$SWD/sargv"
-    [ -n "\${SW_NO:-}" ] || exit 0
     echo 'cockpit-tui: accounts: claude runs on account 3 in %9, so no trust was copied' >&2
+    if [ -n "\${SW_MOD:-}" ]; then
+        echo "cockpit-tui: accounts: \$3 is billed to 2 through the account mod" >&2; exit 0
+    fi
+    if [ -z "\${SW_NO:-}" ]; then
+        echo "cockpit-tui: accounts: \$3 restarts under 2, not through the account mod: its claude has not loaded the account mod" >&2
+        exit 0
+    fi
     echo "cockpit-tui: accounts: \$3 is running a turn, which a restart would lose" >&2
     exit 1
 fi
@@ -28697,13 +28787,21 @@ sw_run() {                    # one trip with switch $SWP: the board's second ar
     until_file "$SWD/done" 'x'
     sed -n '2,$p' "$SWD/bargv"
 }
-swok="✓ cockpit: lbl${SWP#%} restarts under the next open account"
+swok="✓ cockpit: lbl${SWP#%} restarts under the next open account: its claude has not loaded the account mod"
 swo=$(sw_run)
 case $swo in
     "board --select $SWP --note "*$'\n'"$swok")
-        ok "switch %N comes back to the board on the pane with a ✓ note (#1725)" ;;
-    *) bad "switch %N comes back to the board on the pane with a ✓ note (#1725)" \
+        ok "switch %N comes back to the board on the pane with a ✓ note and why it restarted (#1725, #1817)" ;;
+    *) bad "switch %N comes back to the board on the pane with a ✓ note and why it restarted (#1725, #1817)" \
            "board --select $SWP --note <file>, then $swok" "$swo" ;;
+esac
+swmod="✓ cockpit: lbl${SWP#%} is billed to 2 through the account mod"
+swo=$(SW_ENV=SW_MOD=1 sw_run)
+case $swo in
+    "board --select $SWP --note "*$'\n'"$swmod")
+        ok "a switch through the account mod comes back as a ✓ note naming the account (#1817)" ;;
+    *) bad "a switch through the account mod comes back as a ✓ note naming the account (#1817)" \
+           "board --select $SWP --note <file>, then $swmod" "$swo" ;;
 esac
 is "switch %N runs accounts switch on the pane the board named (#1725)" \
     "accounts switch $SWP" "$(cat "$SWD/sargv" 2>/dev/null)"

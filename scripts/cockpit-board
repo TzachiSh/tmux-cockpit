@@ -278,16 +278,26 @@ while :; do
                     "$(label_ask "$target")" > "$note"
             fi
             ;;
-        # #1725: the board's `m`. `cockpit-tui accounts switch` restarts the pane's claude under
-        # the next open account of @cockpit_pool, in the same pane, which keeps its id. It checks
-        # the pane, its account and the pool itself, and the last line of its stderr is why it
-        # moved nothing. A line on stderr when it did, such as why it copied no trust, is logged.
-        # Its reason names the pane by its id, and the note puts the label in for it (#1407).
+        # #1725: the board's `m`. `cockpit-tui accounts switch` moves the pane's claude to the
+        # next open account of @cockpit_pool, in the same pane, which keeps its id. It checks the
+        # pane, its account and the pool itself, and the last line of its stderr is why it moved
+        # nothing. When it moved the pane, that last line says how (#1817): billed through the
+        # account mod, back on the login, or restarted and why not through the mod. Every line it
+        # said is logged. Its lines name the pane by its id, and the note puts the label in for it
+        # (#1407).
         switch)
             lbl=$(label_ask "$target")
             if why=$("$BIN" accounts switch "$target" 2>&1 >/dev/null); then
-                printf '✓ cockpit: %s restarts under the next open account\n' "$lbl" > "$note"
-                log "switched $target ($lbl) to the next open account${why:+: $why}"
+                did=${why##*$'\n'}
+                did=${did#cockpit-tui: accounts: }
+                did=${did//"$target"/"$lbl"}
+                case $did in
+                    *', not through the account mod: '*)
+                        printf '✓ cockpit: %s restarts under the next open account: %s\n' "$lbl" \
+                            "${did#*, not through the account mod: }" > "$note" ;;
+                    *) printf '✓ cockpit: %s\n' "$did" > "$note" ;;
+                esac
+                log "switched $target ($lbl): $why"
             else
                 why=${why##*$'\n'}
                 why=${why//"$target"/"$lbl"}

@@ -436,14 +436,24 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 /// open account or a reading it cannot read, and a folder tmux could not enter
 /// ([`folder_refused`]). [`launch`] restarts it, and the same tmux call then unsets what the hooks
 /// wrote about the claude it ends ([`forget_claude`](crate::data::forget_claude), #1604), so the
-/// tile shows no state and names no account until the new claude's hooks run. The account it moved
-/// to, and the pane's label.
-fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<(String, String), String> {
+/// tile shows no state and names no account until the new claude's hooks run.
+///
+/// #1817: a claude whose account mod is loaded is not restarted. [`switch_way`] decides from the
+/// pane's `@cockpit_bill_mod` and `@cockpit_bill_said`, which the mod writes through agent-state's
+/// `account-mod`. The switch writes the next account and its token file
+/// ([`path_for`](accounts_token::path_for)) into `@cockpit_bill` and `@cockpit_bill_file`, and
+/// the mod sends the pane's model requests on that token. A pick that is the pane's own login
+/// account unsets them. Otherwise it restarts as above, the one fallback the owner allowed: "The
+/// restart switch stays as the fallback when the mod is off or a token is dead"
+/// (<https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223>, answer 3).
+/// Each way ends with one line through `note` that says what it did, and the restart's line says
+/// why. What it did, with the account it moved to and the pane's label.
+fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
     let listed = accounts::read()?.accounts;
     let root = kept_root(&listed)?;
-    let (p, on) = crate::data::agent_at(pane, &listed)
+    let (p, on, login) = crate::data::agent_at(pane, &listed)
         .filter(|(p, _)| crate::data::agentid::is_claude(&p.cmd, true))
         .ok_or_else(|| format!("{pane} runs no claude, so there is nothing to switch"))?;
     // #1984: a subagent file the read could not read leaves whether one runs unknown, and so does
@@ -481,6 +491,70 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<(String, String), 
     let next = accounts::next_open(&pool, &on, |n| {
         accounts::said(accounts::reading(&root, n), now, crate::data::Lines::NONE)
     })?;
+    let label = p.full_label().spelled("·");
+    let marks = crate::data::tmux(&[
+        "display-message",
+        "-p",
+        "-t",
+        pane,
+        "#{@cockpit_bill_mod}\u{1f}#{@cockpit_bill_said}",
+    ])
+    .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
+    let (mark, said) = marks
+        .trim_end_matches('\n')
+        .split_once('\u{1f}')
+        .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
+    let bill = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said"];
+    let why = match switch_way(&next, login.as_deref(), mark, said) {
+        Way::Mod => {
+            let file = accounts_token::path_for(&next)?;
+            let file = file.to_str().ok_or_else(|| format!("{}: not UTF-8", file.display()))?;
+            let to = next.as_str();
+            let args = [
+                "set-option",
+                "-p",
+                "-t",
+                pane,
+                bill[0],
+                to,
+                ";",
+                "set-option",
+                "-p",
+                "-t",
+                pane,
+                bill[1],
+                file,
+                ";",
+                "set-option",
+                "-pqu",
+                "-t",
+                pane,
+                bill[2],
+            ];
+            crate::data::tmux_write(&args).ok_or_else(|| format!("tmux did not bill {pane} to {next}"))?;
+            note(&format!("{pane} is billed to {next} through the account mod"));
+            return Ok(Moved {
+                to: next,
+                label,
+                restart: None,
+            });
+        }
+        Way::Clear => {
+            let args: Vec<&str> = bill
+                .iter()
+                .flat_map(|&o| [";", "set-option", "-pqu", "-t", pane, o])
+                .skip(1)
+                .collect();
+            crate::data::tmux_write(&args).ok_or_else(|| format!("tmux did not bill {pane} to {next}"))?;
+            note(&format!("{pane} is billed to its login account {next} again"));
+            return Ok(Moved {
+                to: next,
+                label,
+                restart: None,
+            });
+        }
+        Way::Restart(why) => why,
+    };
     let (dir, set) = account_run(&listed, &next)?;
     let work = crate::data::pane_work(pane, &cwd).0;
     if let Some(why) = folder_refused(&work.dir) {
@@ -489,7 +563,48 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<(String, String), 
     let mut args = switch_args(pane, &next, &work.dir, set, &crate::panel::request::claude_path())?;
     args.extend(crate::data::forget_claude(pane));
     launch(&next, dir, set.is_some(), &args, note).ok_or_else(|| format!("tmux did not restart {pane} under {next}"))?;
-    Ok((next, p.full_label().spelled("·")))
+    note(&format!("{pane} restarts under {next}, not through the account mod: {why}"));
+    Ok(Moved {
+        to: next,
+        label,
+        restart: Some(why),
+    })
+}
+
+/// #1817: what [`accounts_switch`] did: the account the pane moved to, its label, and for a
+/// restart why it did not go through the account mod.
+struct Moved {
+    to: String,
+    label: String,
+    restart: Option<String>,
+}
+
+/// #1817: how [`accounts_switch`] moves a pane to account `next`.
+#[derive(Debug, PartialEq)]
+enum Way {
+    /// The account mod sends the pane's model requests on `next`'s token.
+    Mod,
+    /// `next` is the pane's own login account: the bill goes.
+    Clear,
+    /// The restart, with why the account mod cannot take the switch.
+    Restart(String),
+}
+
+/// #1817: the way a switch to `next` goes for a pane whose login account is `login`, off what
+/// the account mod wrote through agent-state's `account-mod`: `mark`, `@cockpit_bill_mod`, and
+/// `said`, `@cockpit_bill_said`. A refusal in `said` (`refused <account> <why>`) restarts and
+/// names it. A mod marked `loaded` takes the switch, or drops the bill when `next` is the login.
+/// No mark is a claude without the mod, and it restarts.
+fn switch_way(next: &str, login: Option<&str>, mark: &str, said: &str) -> Way {
+    if let Some(r) = said.strip_prefix("refused ") {
+        let (bill, why) = r.split_once(' ').unwrap_or((r, "it named no reason"));
+        return Way::Restart(format!("the account mod refused {bill}'s token: {why}"));
+    }
+    match mark {
+        "loaded" if login == Some(next) => Way::Clear,
+        "loaded" => Way::Mod,
+        _ => Way::Restart("its claude has not loaded the account mod".to_string()),
+    }
 }
 
 /// #1604: [`accounts_auto`], its error also logged, as agent-state's `account-auto` runs it with
@@ -575,8 +690,9 @@ fn auto_pane(pane: &str, limit: bool) -> Result<(), String> {
     let closed = format!("{on} closed {}", fmt_dur(left));
     let note = |e: &str| log(&format!("accounts auto {pane}: {e}"));
     match accounts_switch(pane, &note) {
-        Ok((to, label)) => {
-            let said = format!("cockpit: {label} moved from {on} to {to}: {closed}");
+        Ok(Moved { to, label, restart }) => {
+            let how = restart.map(|why| format!(", restarted: {why}")).unwrap_or_default();
+            let said = format!("cockpit: {label} moved from {on} to {to}: {closed}{how}");
             log(&format!("accounts auto {pane}: {said}"));
             let shown = crate::pick::shown_text(&said);
             crate::data::tmux_set(&["display-message", "-t", pane, "-l", shown.as_str()]);
@@ -889,10 +1005,36 @@ pub fn account_lines(accounts: &[(&str, &str)], reading: impl Fn(&str) -> crate:
 
 #[cfg(test)]
 mod tests {
-    use super::{account_lines, add_args, start_args, switch_args};
+    use super::{Way, account_lines, add_args, start_args, switch_args, switch_way};
     use crate::data::accounts::STRIPPED;
 
     const T: u64 = 1_793_700_000;
+
+    /// #1817: a claude whose account mod is loaded moves by its bill, and a pick that is its own
+    /// login drops the bill. Neither restarts it.
+    #[test]
+    fn a_loaded_account_mod_takes_the_switch_or_drops_the_bill() {
+        assert_eq!(switch_way("3", Some("main"), "loaded", ""), Way::Mod);
+        assert_eq!(switch_way("3", Some("main"), "loaded", "on 2"), Way::Mod);
+        assert_eq!(switch_way("main", Some("main"), "loaded", "on 2"), Way::Clear);
+    }
+
+    /// #1817: no mark, and a mark it does not know, restart and say why.
+    #[test]
+    fn a_claude_without_the_account_mod_restarts_and_says_why() {
+        let none = Way::Restart("its claude has not loaded the account mod".into());
+        assert_eq!(switch_way("3", Some("main"), "", ""), none);
+        assert_eq!(switch_way("3", Some("main"), "on", ""), none);
+    }
+
+    /// #1817: a token the mod refused restarts the pane and names the refusal, even onto the login.
+    #[test]
+    fn a_refused_token_restarts_and_names_the_refusal() {
+        let said = "refused 2 it was answered 401";
+        let why = "the account mod refused 2's token: it was answered 401";
+        assert_eq!(switch_way("3", Some("main"), "loaded", said), Way::Restart(why.into()));
+        assert_eq!(switch_way("main", Some("main"), "loaded", said), Way::Restart(why.into()));
+    }
 
     #[test]
     fn each_account_says_closed_its_reading_or_none() {
