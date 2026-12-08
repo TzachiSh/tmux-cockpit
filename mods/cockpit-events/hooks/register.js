@@ -2,7 +2,10 @@
 // hooks cannot: a main turn that ended interrupted or on an API error, and a main turn's
 // answer, which ends an ask the person left with Esc. It hands one agent-event line to
 // scripts/cockpit-event and never waits for it. It also holds the receiving half of the wake
-// limit (wakes.js, #1583) and the send tool, which wakes another session (send.js, #1583).
+// limit (wakes.js, #1583) and the send tool, which wakes another session (send.js, #1583). The
+// account mod sends the pane's model requests on the account the cockpit bills it to (account.js,
+// #1817).
+import { account, accountStart } from './account.js'
 import { toEvent } from './map.js'
 import { send, sendTool } from './send.js'
 import { countAtStart, wakes } from './wakes.js'
@@ -21,12 +24,15 @@ export const register = on => {
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
   // throws" (API types, On). The session's wake count starts in the queue and nothing waits for it
   // (wakes.js). The send tool is registered before the start goes on, as the API types'
-  // example does, so it is listed by turn one (send.js).
+  // example does, so it is listed by turn one (send.js). The account mod's loaded mark lands
+  // before any request it could switch (account.js).
   on('session.start', async ($, e, next) => {
     void countAtStart($)
     await sendTool($, MSG)
+    await accountStart($).catch(() => {})
     return next(e)
   })
+  account(on)
   wakes(on)
   send(on, MSG)
 }
