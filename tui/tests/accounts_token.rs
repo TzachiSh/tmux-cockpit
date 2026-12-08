@@ -115,13 +115,14 @@ fn same(a: &libc::termios, b: &libc::termios) -> bool {
 
 /// What `accounts token 2` did with its stdin on a pty, `keys` typed once it has turned canonical
 /// input off: its exit, stdout and stderr, what the pty echoed back, whether the settings are as
-/// they were before, and the folder.
+/// they were before, the bytes it left unread, and the folder.
 struct OnTty {
     status: Option<ExitStatus>,
     out: String,
     err: String,
     echoed: Vec<u8>,
     put_back: bool,
+    unread: libc::c_int,
     dir: PathBuf,
 }
 
@@ -139,16 +140,27 @@ fn on_tty(tag: &str, keys: &[u8]) -> OnTty {
     while settings(&slave).c_lflag & libc::ICANON != 0 && start.elapsed() < Duration::from_secs(10) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    // SAFETY: write reads keys.len() bytes of keys.
-    assert_eq!(
-        unsafe { libc::write(master.as_raw_fd(), keys.as_ptr().cast(), keys.len()) },
-        keys.len() as isize
-    );
+    // SAFETY: fcntl sets a flag on the master, which is ours.
+    unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    // The keys go in as the pty takes them, as the line discipline holds 4096 bytes at most.
+    let mut sent = 0;
+    while sent < keys.len() && start.elapsed() < Duration::from_secs(20) {
+        let rest = &keys[sent..];
+        // SAFETY: write reads at most rest.len() bytes of rest.
+        let n = unsafe { libc::write(master.as_raw_fd(), rest.as_ptr().cast(), rest.len()) };
+        if n > 0 {
+            sent += n as usize;
+        } else {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    assert_eq!(sent, keys.len(), "the pty took {sent} of {} bytes", keys.len());
     let status = wait(&mut child);
     let (out, err) = outputs(&mut child);
     let put_back = same(&before, &settings(&slave));
-    // SAFETY: fcntl sets a flag on the master, which is ours.
-    unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    let mut unread: libc::c_int = 0;
+    // SAFETY: FIONREAD writes the count of bytes waiting on the slave into unread.
+    assert_eq!(unsafe { libc::ioctl(slave.as_raw_fd(), libc::FIONREAD, &mut unread) }, 0);
     let mut echoed = vec![];
     let mut buf = [0u8; 4096];
     loop {
@@ -165,6 +177,7 @@ fn on_tty(tag: &str, keys: &[u8]) -> OnTty {
         err,
         echoed,
         put_back,
+        unread,
         dir,
     }
 }
@@ -292,6 +305,28 @@ fn ctrl_d_on_an_empty_line_puts_the_settings_back_and_is_refused() {
         format!("{PROMPT}cockpit-tui: accounts: nothing was written: the input is empty\n")
     );
     assert_eq!(r.out, "");
+    assert!(!file);
+}
+
+/// A paste on the terminal longer than the cap is refused, none of it is echoed, and the rest of
+/// the line past the cap is read and dropped, so nothing is left for the shell (#1817).
+#[test]
+fn a_paste_over_the_cap_on_a_terminal_is_refused_and_read_to_its_end() {
+    let keys = format!("{}{}\r", fake("long"), "A".repeat(5000));
+    let r = on_tty("long", keys.as_bytes());
+    let file = token_file(&r.dir).exists();
+    let _ = std::fs::remove_dir_all(&r.dir);
+    assert_eq!(r.status.and_then(|s| s.code()), Some(1), "{}", r.err);
+    assert_eq!(r.unread, 0);
+    assert!(r.put_back);
+    assert_eq!(r.echoed.len(), 0);
+    assert_eq!(
+        (r.out.as_str(), r.err.as_str()),
+        (
+            "",
+            format!("{PROMPT}cockpit-tui: accounts: nothing was written: the input is longer than a setup-token can be\n").as_str()
+        )
+    );
     assert!(!file);
 }
 

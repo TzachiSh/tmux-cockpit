@@ -2918,8 +2918,9 @@ note.
   ICANON, ECHONL and ISIG off, as rpassword reads a password (`backend::secret_line`). Enter ends
   the line, Ctrl-D on an empty line ends it empty, and Backspace drops the last byte. The terminal
   gets its settings back on every way out, and a newline on stderr then ends the prompt's line.
-  Ctrl-C puts the settings back, then raises SIGINT. With no terminal on stdin it reads stdin to
-  its end, with no prompt.
+  Ctrl-C puts the settings back, then raises SIGINT. A line over 4096 bytes is read to its end and
+  refused, so none of it is left for the shell. With no terminal on stdin it reads stdin to its
+  end, with no prompt.
 - The input, trimmed of the whitespace around it, must be one setup-token: `sk-ant-oat01-` or
   `sk-ant-oat02-`, then one or more ASCII letters, digits, `_` or `-`. No byte of the input is
   printed on any path. The owner chose this paste flow on 2026-12-08, and the screen parser of the
@@ -5545,3 +5546,4 @@ These notes replace older wording above where the two disagree.
 - The same holds for every script, not only tui-fetch: `scripts/lib/tui.sh`
   replaces a `COCKPIT_TUI_BIN` that is not absolute with the plugin's own
   `bin/cockpit-tui` before anything runs it.
+
