@@ -647,7 +647,6 @@ fn accounts_add(pane: &str) -> Result<(), String> {
     let home = crate::data::accounts::home()?;
     let (win, _) = pane_at(pane)?;
     let cmd = crate::data::global_option("@cockpit_tui_cmd")?;
-    let cmd = cmd.trim_end_matches('\n');
     if cmd.is_empty() {
         return Err("@cockpit_tui_cmd is not set, which the plugin sets as it loads".into());
     }
@@ -657,7 +656,7 @@ fn accounts_add(pane: &str) -> Result<(), String> {
         .ok_or_else(|| format!("{}: not UTF-8", dir.display()))
         .and_then(|d| {
             let mark = crate::data::accounts::made_mark(&dir)?;
-            add_args(&win, &home, n, d, &mark, &crate::panel::request::claude_path(), cmd)
+            add_args(&win, &home, n, d, &mark, &crate::panel::request::claude_path(), &cmd)
         })
         .and_then(|args| {
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
