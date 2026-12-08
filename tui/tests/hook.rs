@@ -2030,7 +2030,9 @@ fn accounts_auto_moves_a_pane_whose_account_is_closed() {
     assert!(shown.starts_with(&format!("display-message\n-t\n%5\n-l\n{doubled}")), "{shown:?}");
     let log = auto_log(&f);
     assert!(
-        log.len() == 1 && log[0].starts_with(&format!("accounts auto %5: {said}")),
+        log.len() == 1
+            && log[0].starts_with(&format!("accounts auto %5: {said}"))
+            && log[0].ends_with(", restarted: its claude has not loaded the account mod"),
         "{log:?}"
     );
 }
@@ -2047,7 +2049,9 @@ fn accounts_auto_names_an_agent_with_no_session_name_by_its_folder() {
     let said = "cockpit: t:1 · zz-folder moved from main to 2: main closed ";
     let log = auto_log(&f);
     assert!(
-        log.len() == 1 && log[0].starts_with(&format!("accounts auto %5: {said}")),
+        log.len() == 1
+            && log[0].starts_with(&format!("accounts auto %5: {said}"))
+            && log[0].ends_with(", restarted: its claude has not loaded the account mod"),
         "{log:?}"
     );
 }
