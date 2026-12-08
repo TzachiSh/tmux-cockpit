@@ -123,6 +123,18 @@ email is drawn on screen, and nothing logs it.
   status line already carries the same figures for free.
 - **Swapping the live login file and refreshing tokens,** claude-swap's main mode. It
   handles tokens. One directory per login needs none of that.
+- **A mod that holds a `claude setup-token` token for each pool account (#1817).** It would
+  have moved a pane to another account with no restart. The authentication page
+  (https://code.claude.com/docs/en/authentication) says the token is for "CI pipelines, scripts,
+  or other environments where interactive browser login isn't available", that
+  `claude setup-token` "does not save the token anywhere", and that claude takes it from
+  `CLAUDE_CODE_OAUTH_TOKEN`. No file or descriptor variable is documented for it
+  (https://code.claude.com/docs/en/env-vars). The token would then sit in claude's environment,
+  and every Bash command, hook and MCP server of that claude would inherit it unless
+  `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is on, which also hides `CLAUDE_CONFIG_DIR` from the hooks.
+  The cockpit would keep a second long-lived secret, against its rule that it never reads, copies
+  or logs a token. The owner chose a restart with no stored token on 2026-12-03:
+  https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7360911901.
 - **Comparing each `<dir>/.claude.json`'s login to catch a directory logged into another
   account.** That file can hold MCP secrets, and the panel treats it as secret-bearing
   (`tui/src/panel/request.rs`). The picker takes only its email from it, and the trust copy only
