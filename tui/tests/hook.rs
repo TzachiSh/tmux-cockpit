@@ -174,14 +174,16 @@ fn the_board_reads_what_the_sub_verbs_write() {
     assert_eq!(got, [("a1".to_string(), SubState::Done), ("a2".to_string(), SubState::Stopped)]);
 }
 
-/// #2119: the env of a sub verb in pane %5, whose stub tmux logs each call to `calls` and answers
-/// `STUB_TRACE`, or fails with tmux's words under `STUB_FAIL`.
+/// #2119: the env of a sub verb in pane %5, whose stub tmux logs each call to `calls`, its first
+/// two arguments and its last, as the record in between holds a newline. It answers `STUB_TRACE`
+/// as `@cockpit_trace`'s record, or fails with tmux's words under `STUB_FAIL`.
 fn trace_rig(f: &Fix, stub: (&'static str, &str)) -> Vec<(&'static str, String)> {
     let d = f.0.display();
     let body = format!(
-        "printf '%s\\n' \"$*\" >> '{d}/calls'\n\
+        "for a; do l=$a; done\n\
+         printf '%s %s %s\\n' \"$1\" \"$2\" \"$l\" >> '{d}/calls'\n\
          [ -z \"$STUB_FAIL\" ] || {{ echo 'no server running on /zz' >&2; exit 1; }}\n\
-         printf '%s\\n' \"$STUB_TRACE\"\n"
+         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\n' \"$STUB_TRACE\"\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
     vec![
@@ -205,7 +207,7 @@ fn a_sub_verb_in_a_pane_reads_cockpit_trace_once_and_on_leaves_a_line_each_call(
         assert_eq!(verb_on(&state, "sub-start", &p, &env), (Some(0), String::new()), "{id}");
     }
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
-    assert_eq!(calls, "show-option -gqv @cockpit_trace\n".repeat(2));
+    assert_eq!(calls, "show-options -gq @cockpit_trace\n".repeat(2));
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{sid}.jsonl"))).unwrap_or_default();
     let lines: Vec<serde_json::Value> = trace.lines().map(|l| serde_json::from_str(l).expect("a JSON line")).collect();
     assert_eq!(lines.len(), 2, "{trace}");
@@ -371,7 +373,8 @@ fn edge_rig(f: &Fix, mode: Option<&str>) -> Vec<(&'static str, String)> {
     let body = format!(
         "case \"$1\" in\n\
          display-message) cat '{d}/row' ;;\n\
-         show-option) case \"$*\" in *@cockpit_switch*) cat '{d}/switch' 2>/dev/null || : ;; esac ;;\n\
+         show-options) case \"$*\" in *@cockpit_switch*) [ ! -f '{d}/switch' ] ||\n\
+           printf '@cockpit_switch\\037%s\\n' \"$(cat '{d}/switch')\" ;; esac ;;\n\
          if-shell) printf '%s\\n' \"$@\" > '{d}/if-shell'\n\
            [ -z \"$STUB_IFFAIL\" ] || {{ echo 'zz no pane' >&2; exit 1; }} ;;\n\
          esac\n"
@@ -915,7 +918,7 @@ fn accounts_start_refuses_a_claude_path_that_starts_with_a_dash() {
 /// the board's list-panes with `rows` when that file is there, each list-panes adding a line to
 /// `list-panes` (#1816), the agent list with `claude`, or nothing under `STUB_NOGLOB` (#2056), and
 /// `@cockpit_tui_cmd` with `'/b/c t'` unless `STUB_NOCMD` is set. Under `STUB_NOLIST` its
-/// list-panes, under `STUB_OPTFAIL` its show-option of `@cockpit_tui_cmd`, and under
+/// list-panes, under `STUB_OPTFAIL` its show-options of `@cockpit_tui_cmd`, and under
 /// `STUB_GLOBFAIL` its show-option of the agent list, fail with words of their own. It writes
 /// new-window's arguments to `new-window`, and fails it under `STUB_FAIL`. Its
 /// `TMUX_COCKPIT_DIR` is a plugin folder whose install.sh writes its arguments and
@@ -938,9 +941,11 @@ fn add_rig(f: &Fix) -> Vec<(&'static str, String)> {
          list-panes) echo >> '{d}/list-panes'\n\
            [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
            cat '{d}/rows' 2>/dev/null || : ;;\n\
-         show-option) case \"$*\" in\n\
+         show-options) case \"$*\" in\n\
            *@cockpit_tui_cmd*) [ -z \"$STUB_OPTFAIL\" ] || {{ echo 'zz no option' >&2; exit 1; }}\n\
-             [ -n \"$STUB_NOCMD\" ] || printf \"'/b/c t'\\n\" ;;\n\
+             [ -n \"$STUB_NOCMD\" ] || printf '@cockpit_tui_cmd\\037%s\\n' \"'/b/c t'\" ;;\n\
+         esac ;;\n\
+         show-option) case \"$*\" in\n\
            *@cockpit_agents_glob*) [ -z \"$STUB_GLOBFAIL\" ] || {{ echo 'zz no glob' >&2; exit 1; }}\n\
              [ -n \"$STUB_NOGLOB\" ] || printf '|claude|\\n' ;;\n\
            *) printf '|claude|\\n' ;;\n\
@@ -1640,8 +1645,9 @@ fn accounts_start_opens_no_window_in_a_folder_that_cant_be_entered() {
 /// #1725: [`start_rig`]'s home, `main` and `2`, with `3` too, and a stub tmux for
 /// `accounts switch`. `display-message` gives `%7` nothing, as tmux does for a pane that is gone,
 /// another pane window `@3` and the folder `cwd` holds, and the board's FIELDS read the file
-/// `row-<pane>` for a pane that has one (#1604), else `row`. `show-option` gives `@cockpit_pool`,
-/// the file `pool`, `@cockpit_switch`, the file `switch` (#1604), and the agent list `|claude|`. A
+/// `row-<pane>` for a pane that has one (#1604), else `row`. `show-options` gives `@cockpit_pool`,
+/// the file `pool`, and `@cockpit_switch`, the file `switch` (#1604), each as its record, and
+/// `show-option` the agent list `|claude|`. A
 /// `display-message -l` goes to the file `message`, one argument a line. `list-panes` lists the
 /// file `rows`, or none, and fails under `STUB_NOLIST` (#1604). Each respawn-pane or new-window
 /// goes to a file named for it, one argument a line, and fails under `STUB_FAIL`. The row is pane
@@ -1660,9 +1666,11 @@ fn switch_rig(f: &Fix) -> (Vec<(&'static str, String)>, Vec<String>) {
            *) t=; p=; for a; do [ \"$p\" != -t ] || t=$a; p=$a; done\n\
               if [ -f '{d}/row-'\"$t\" ]; then cat '{d}/row-'\"$t\"; else cat '{d}/row'; fi ;;\n\
          esac ;;\n\
+         show-options) case \"$*\" in\n\
+           *@cockpit_pool*) printf '@cockpit_pool\\037%s\\n' \"$(cat '{d}/pool')\" ;;\n\
+           *@cockpit_switch*) [ ! -f '{d}/switch' ] || printf '@cockpit_switch\\037%s\\n' \"$(cat '{d}/switch')\" ;;\n\
+         esac ;;\n\
          show-option) case \"$*\" in\n\
-           *@cockpit_pool*) cat '{d}/pool' ;;\n\
-           *@cockpit_switch*) cat '{d}/switch' 2>/dev/null || : ;;\n\
            *@cockpit_agents_glob*) printf '|claude|\\n' ;;\n\
          esac ;;\n\
          list-panes) [ -z \"$STUB_NOLIST\" ] || {{ echo 'zz no list' >&2; exit 1; }}\n\
