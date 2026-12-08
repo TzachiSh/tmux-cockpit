@@ -54,7 +54,7 @@ fn a_claude_the_agent_list_leaves_out_is_no_claude() {
     // Set as the server starts.
     // SHELL: dash if there, else /bin/sh, so CI, whose SHELL is bash, exercises the
     // default-shell line (#896). Where /bin/sh execs the command (a host with no
-    // /usr/bin/dash, such as macOS), the test passes and proves nothing about that line.
+    // /usr/bin/dash), the test passes and proves nothing about that line.
     let dash = std::path::Path::new("/usr/bin/dash").exists();
     let ok = s._server.start(|c| {
         c.env("SHELL", if dash { "/usr/bin/dash" } else { "/bin/sh" })
@@ -104,7 +104,6 @@ fn a_comm_that_cannot_be_written_is_a_skip_naming_the_cause() {
     let rows = [
         ("no such file under /proc", "/proc/thread-self/absent-1066", true),
         ("a file where a folder must be", "/proc/self/comm/absent-1066", true),
-        #[cfg(target_os = "linux")]
         ("this thread's own comm", "/proc/thread-self/comm", false),
     ];
     for (row, at, skips) in rows {
@@ -118,7 +117,6 @@ fn a_comm_that_cannot_be_written_is_a_skip_naming_the_cause() {
 /// suite under nohup or with them blocked hands them down: the rig's server, told to
 /// go by a TERM it sends itself, is gone afterwards with its panes.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_rig_rows_leave_no_server_handed_a_blocked_term_and_hup() {
     let rows = ["a_claude_the_agent_list_leaves_out_is_no_claude"];
     let pid = fake::rows_pass_handed(&rows, &[libc::SIGTERM, libc::SIGHUP]);

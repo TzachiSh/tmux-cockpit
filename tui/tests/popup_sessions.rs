@@ -94,7 +94,6 @@ fn a_cockpit_popup_is_no_agent_of_its_window_and_a_users_modal_pane_is() {
 /// suite under nohup or with them blocked hands them down: the rig's server, told to
 /// go by a TERM it sends itself, is gone afterwards with its panes.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_rig_rows_leave_no_server_handed_a_blocked_term_and_hup() {
     let rows = ["a_cockpit_popup_is_no_agent_of_its_window_and_a_users_modal_pane_is"];
     let pid = fake::rows_pass_handed(&rows, &[libc::SIGTERM, libc::SIGHUP]);

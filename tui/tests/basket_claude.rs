@@ -72,7 +72,7 @@ fn claude_and_its_version_title_read_at_mentions_and_nothing_else_does() {
     // Set in the command that starts the server, so the first pane has it too.
     // SHELL: dash if there, else /bin/sh, so CI, whose SHELL is bash, exercises the
     // default-shell line (#896). Where /bin/sh execs the command (a host with no
-    // /usr/bin/dash, such as macOS), the test passes and proves nothing about that line.
+    // /usr/bin/dash), the test passes and proves nothing about that line.
     let dash = std::path::Path::new("/usr/bin/dash").exists();
     let ok = s._server.start(|c| {
         c.env("SHELL", if dash { "/usr/bin/dash" } else { "/bin/sh" })
@@ -144,7 +144,6 @@ fn claude_and_its_version_title_read_at_mentions_and_nothing_else_does() {
 /// bounded settle is red; let go, settle ends on the exec'd bash, whose whole
 /// argv is the one wanted. As tests/run.sh block 313 holds pane_runs (#1079).
 #[test]
-#[cfg(target_os = "linux")]
 fn settle_does_not_end_on_the_default_shells_c_stage() {
     use std::os::unix::ffi::OsStrExt;
     let sock = format!("cockpit-settle-{}", std::process::id());
@@ -213,7 +212,6 @@ fn settle_does_not_end_on_the_default_shells_c_stage() {
 /// ETXTBSY (#541). That race cannot be held, so the row reads its cause: this thread's
 /// count of bytes written (wchar in /proc/thread-self/io) grows by less than the copy.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_panes_bash_copy_is_written_by_a_cp_child() {
     use std::os::unix::fs::PermissionsExt;
     let io = "/proc/thread-self/io";
@@ -279,7 +277,6 @@ fn settle_names_a_pane_whose_process_ended() {
 /// suite under nohup or with them blocked hands them down: the rig's server, told to
 /// go by a TERM it sends itself, is gone afterwards with its panes.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_rig_rows_leave_no_server_handed_a_blocked_term_and_hup() {
     let rows = [
         "claude_and_its_version_title_read_at_mentions_and_nothing_else_does",

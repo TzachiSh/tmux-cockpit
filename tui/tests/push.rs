@@ -201,7 +201,6 @@ fn woke(log: &PathBuf, n: usize) -> bool {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn a_wake_reaches_the_loop_and_sigterm_takes_the_waiter_along() {
     let Some(mut rig) = rig("push") else { return };
     let (a, log) = rig.hold();
@@ -228,7 +227,6 @@ fn a_wake_reaches_the_loop_and_sigterm_takes_the_waiter_along() {
 /// #1610: nothing reads `@cockpit_tui_pid` since #224, so a start leaves it as it was.
 /// The start registers in one tmux command: once its entry is listed, that has run.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_board_start_leaves_a_preset_cockpit_tui_pid_alone() {
     let Some(mut rig) = rig("pushpid") else { return };
     rig.tmux(&["set-option", "-g", "@cockpit_tui_pid", "999999"]);
@@ -249,7 +247,6 @@ fn a_board_start_leaves_a_preset_cockpit_tui_pid_alone() {
 /// SIGKILL runs nothing of ours: PDEATHSIG takes the waiter, and the entry it
 /// leaves is dropped by the next board to start, which then wakes as usual.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_sigkilled_board_leaves_no_waiter_and_the_next_one_drops_its_entry() {
     let Some(mut rig) = rig("pushk") else { return };
     let (a, _) = rig.hold();
@@ -273,7 +270,6 @@ fn a_sigkilled_board_leaves_no_waiter_and_the_next_one_drops_its_entry() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn one_wake_reaches_two_boards() {
     let Some(mut rig) = rig("push2") else { return };
     let (a, la) = rig.hold();
@@ -299,7 +295,6 @@ fn one_wake_reaches_two_boards() {
 /// The `q` half, in-process: `Drop` runs `cleanup()`, not the signal arm. It
 /// unlists only its own entry and frees its channel: nothing latched remains.
 #[test]
-#[cfg(target_os = "linux")]
 fn q_unlists_its_own_channel_and_only_its_own() {
     let w = EnvLock::Write(ENV.write().unwrap_or_else(|e| e.into_inner()));
     let Some(rig) = rig_env("push3", w) else { return };
@@ -386,7 +381,6 @@ fn a_start_drops_dead_entries_and_keeps_its_own_and_live_ones() {
 /// caught, read from its /proc status while `info` is held inside its tmux read (a stub
 /// that waits for `go`). The control, handed USR1 ignored, shows the read sees the bit.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_cockpit_tui_leaves_sigusr1_at_its_default() {
     let _env = env_read();
     let top = fake::Scratch::fresh(std::env::temp_dir().join(format!("cockpit-tui-usr1-{}", std::process::id())));
@@ -474,7 +468,6 @@ fn the_usr1_stub_ends_once_its_folder_is_gone() {
 /// TERM, HUP and USR1 ignored and blocked. Each holds there by its own reset, and the rig's
 /// server, told to go by a TERM it sends itself, is gone afterwards with its pane.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_signalling_rows_hold_in_a_binary_handed_an_ignored_and_blocked_term_hup_and_usr1() {
     let rows = [
         "a_wake_reaches_the_loop_and_sigterm_takes_the_waiter_along",

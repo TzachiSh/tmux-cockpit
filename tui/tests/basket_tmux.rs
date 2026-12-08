@@ -148,7 +148,6 @@ fn a_gone_panes_basket_error_names_no_id() {
 /// suite under nohup or with them blocked hands them down: the rig's server, told to
 /// go by a TERM it sends itself, is gone afterwards with its panes.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_rig_rows_leave_no_server_handed_a_blocked_term_and_hup() {
     let rows = ["the_basket_round_trips_through_a_pane_option"];
     let pid = fake::rows_pass_handed(&rows, &[libc::SIGTERM, libc::SIGHUP]);

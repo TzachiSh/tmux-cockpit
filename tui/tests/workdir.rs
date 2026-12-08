@@ -227,7 +227,6 @@ fn a_kept_cockpit_log_gets_no_line() {
 /// #1066: this binary's tests, started again by hand with a canary XDG_CACHE_HOME holding
 /// an agents cache, as a caller who exports one starts them: no test opens or writes it.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_tests_leave_the_callers_cache_alone() {
     assert_eq!(fake::tests_leave_alone(&["XDG_CACHE_HOME"]), Vec::<String>::new());
 }

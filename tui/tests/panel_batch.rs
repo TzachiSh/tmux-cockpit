@@ -263,7 +263,6 @@ fn a_question_after_a_guess_keeps_the_batch_when_its_retry_is_cancelled() {
 /// #1066: this binary's tests, started again by hand with a canary XDG_CONFIG_HOME holding
 /// a prompt override for each prompt, as a caller who exports one starts them: no test opens or writes it.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_tests_leave_the_callers_config_alone() {
     assert_eq!(fake::tests_leave_alone(&["XDG_CONFIG_HOME"]), Vec::<String>::new());
 }

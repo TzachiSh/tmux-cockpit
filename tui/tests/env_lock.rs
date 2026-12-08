@@ -25,7 +25,6 @@ fn child_case() -> Option<String> {
 
 /// `check` on a thread of its own while this thread holds the lock with `var` set, as a
 /// sibling row sets it, then put back: the thread's panic text, or `None` where it passed.
-#[cfg(target_os = "linux")]
 fn beside_a_write(var: &str, check: fn()) -> Option<String> {
     let held = fake::env_lock();
     let old = std::env::var_os(var);
@@ -51,7 +50,6 @@ fn beside_a_write(var: &str, check: fn()) -> Option<String> {
 /// #1110: a guard-less check started while a sibling holds the lock and a variable it reads
 /// set waits for the lock, so it reads what the sibling put back, never the sibling's value.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_guard_less_check_reads_once_a_writer_lets_go() {
     let rows: [(&str, &str, fn()); 2] = [
         ("checked_state, a sibling's COCKPIT_LOG", "COCKPIT_LOG", fake::checked_state),

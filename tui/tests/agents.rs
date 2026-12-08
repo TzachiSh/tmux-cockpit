@@ -534,7 +534,7 @@ fn so_does_one_with_no_shell_to_exec() {
     let (err, rig) = gave_up("nosh");
     let r = rig.display();
     // spelt out, not built by `exec_failed`, so that the row pins the words: ENOENT
-    // as std words an OS error, with the text glibc, musl and macOS give it (#988)
+    // as std words an OS error, with the text glibc and musl give it (#988)
     let why = format!(
         "No shell from {r}/no-such-sh: No such file or directory (os error 2). \
          The line below is this binary's own read.\n"
@@ -900,7 +900,7 @@ fn the_reader_guards_age_version_syntax_start_and_proc() {
     std::fs::write(&p, at(t, 1)).unwrap();
     let s = read_file(&p, &root, t).unwrap();
     assert!(s.by_pid.is_empty() && s.none.is_empty(), "start 6 vs key 5");
-    // no proc root (macOS): every entry is absent
+    // no proc root: every entry is absent
     let s = read_file(&p, &r.dir.join("nope"), t).unwrap();
     assert!(s.by_pid.is_empty() && s.none.is_empty());
 }
@@ -1568,7 +1568,7 @@ fn failed_spawn_child() {
         lim.rlim_cur = 0;
         assert_eq!(libc::setrlimit(libc::RLIMIT_NPROC, &lim), 0, "lower RLIMIT_NPROC");
     }
-    // root, CAP_SYS_RESOURCE or macOS (NPROC counts processes there): the spawn works
+    // root or CAP_SYS_RESOURCE: the spawn works
     let got = match std::panic::catch_unwind(flush) {
         Ok(()) => "skip".to_string(),
         Err(_) => format!("false {}", lookups()),
@@ -1592,7 +1592,7 @@ fn a_failed_lookup_spawn_leaves_no_count() {
     assert_eq!(st.code(), Some(0), "the child ran to its end");
     let got = std::fs::read_to_string(r.dir.join("counted")).unwrap();
     if got == "skip" {
-        eprintln!("RLIMIT_NPROC did not stop the spawn (root or macOS?) -- skipping");
+        eprintln!("RLIMIT_NPROC did not stop the spawn (root or CAP_SYS_RESOURCE?) -- skipping");
         return;
     }
     assert_eq!(got, "false 0", "(the spawn failed, lookups left counted)");

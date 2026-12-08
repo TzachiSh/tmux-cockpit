@@ -264,7 +264,7 @@ puts it in the start command.
 
 ### Running the tui tests
 
-Run them with `make tui-test` from the checkout: on the six targets
+Run them with `make tui-test` from the checkout: on the four targets
 `.cargo/config.toml` names, cargo's runner gives each test binary a tmux socket
 folder of its own and clears your session's variables. With
 `COCKPIT_TEST_CLAUDE_GUARD=0`, on another target (#1090), or with a test binary
@@ -317,9 +317,9 @@ switch and not one for each program for that reason: a second one that
 gate.
 
 cargo takes one runner, and the guard is the repo's. The config names it under
-six targets by their exact names: `x86_64-unknown-linux-gnu`,
-`aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl`,
-`aarch64-unknown-linux-musl`, `x86_64-apple-darwin` and `aarch64-apple-darwin`.
+four targets by their exact names: `x86_64-unknown-linux-gnu`,
+`aarch64-unknown-linux-gnu`, `x86_64-unknown-linux-musl` and
+`aarch64-unknown-linux-musl`.
 On any other target no runner applies and the tests run with no guard. The row
 `this_run_is_behind_the_guard_where_one_was_asked_for` in
 `tui/tests/claude_guard.rs` fails there, and its message names the target and
@@ -421,7 +421,7 @@ running (#1061).
 That folder is `/tmp/ct.<6>`, made by `mktemp -d`, so mode 700 and a name
 nobody can guess, before the binary starts: tmux puts its socket in `/tmp` when
 `TMUX_TMPDIR` names a folder that is not there. It is in `/tmp` and nowhere
-else, since a socket's path fails past 107 bytes (103 on macOS) and a TMPDIR
+else, since a socket's path fails past 107 bytes and a TMPDIR
 runs long. It holds tmux's own `tmux-<uid>` folder and sockets, nothing else.
 Where `/tmp` takes no folder the binary is not started, and two lines say
 so: mktemp's own, then the runner's. After

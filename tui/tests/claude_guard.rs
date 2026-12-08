@@ -831,8 +831,7 @@ fn end_stand_in(up: &Path, exe: &Path) {
     let Some(pid) = pid else { return };
     let args = match std::fs::read(format!("/proc/{pid}/cmdline")) {
         Ok(a) => String::from_utf8_lossy(&a).replace('\0', " "),
-        Err(_) if Path::new("/proc/self").is_dir() => String::new(),
-        Err(_) => command_output("ps", &["-o", "args=", "-p", &pid.to_string()]),
+        Err(_) => String::new(),
     };
     if args.contains(&*exe.to_string_lossy()) {
         // SAFETY: a pid whose command line names this row's own stand-in.
@@ -1176,7 +1175,7 @@ fn this_run_is_behind_the_guard_where_one_was_asked_for() {
     }
 }
 
-/// A cargo config with a key for one target, as the repo's has six.
+/// A cargo config with a key for one target, as the repo's has four.
 const KEYED: &str = "[env]\nA = \"1\"\n\n[target.x86_64-unknown-linux-gnu]\nrunner = \"r\"\n";
 
 #[test]
@@ -1322,7 +1321,7 @@ fn a_cargo_started_in_the_checkout_sets_the_switch_to_1() {
 }
 
 /// A developer's own runner under a `cfg(..)` key, as one of their configs may
-/// hold. `cfg(not(any()))` holds on every target, macOS too, and is a spelling
+/// hold. `cfg(not(any()))` holds on every target, and is a spelling
 /// no config holds. cargo merges two tables of one name and this one wins, so
 /// a repo key under this exact spelling is the one this row cannot see. Under
 /// any other cfg key, `cfg(all())` and `cfg(unix)` among them, the two clash and
@@ -1767,7 +1766,7 @@ fn tmux_refused(why: &str, risk: &str, exe: &Path) -> String {
                    -u XDG_CACHE_HOME -u XDG_STATE_HOME TMUX_TMPDIR=\"$d\"";
     format!(
         "tmux refused (#1066): {why}. {risk}\n\
-         Run make tui-test from the checkout: it clears these on the six targets \
+         Run make tui-test from the checkout: it clears these on the four targets \
          .cargo/config.toml names (another: #1090). Or, in tui/: {cleared} cargo test\n\
          This binary alone: {cleared} '{}'",
         exe.display()

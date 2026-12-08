@@ -309,7 +309,6 @@ fn the_tmux_folder_holds_sockets_and_nothing_else() {
 /// with the same socket name in TMUX: the one with another TMUX_TMPDIR, as a server
 /// another run leaked under a reused pid would have, is not taken.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_process_with_another_tmux_tmpdir_is_never_taken_for_a_rigs() {
     let own = fake::checked_tmux();
     let child = 999_999_999u32;

@@ -139,7 +139,6 @@ fn a_tmux_that_does_not_start_reads_none_for_every_tile() {
 /// suite under nohup or with them blocked hands them down: the rig's server, told to
 /// go by a TERM it sends itself, is gone afterwards with its panes.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_rig_rows_leave_no_server_handed_a_blocked_term_and_hup() {
     let rows = [
         "every_tile_is_one_tmux_call",
