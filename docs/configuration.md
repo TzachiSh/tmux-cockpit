@@ -312,11 +312,31 @@ set -g @cockpit_trace on
 A line holds ids, names, counts and times: never a prompt, a tool's input or response, or an
 error's text. A call with no state folder, or whose session id is no UUID, writes no line in any
 mode, and its fault is lost. So is the fault of a call whose `trace/` the store refuses, which
-the board's footer names as `✕ hooks:`. A hook in a tmux pane reads the option at each call, with
-one tmux call, so a change counts
-from the next call. A hook outside tmux does not read the option and keeps the default. A value
+the board's footer names as `✕ hooks:`. A hook in a tmux pane reads the option and the plugin
+switches below at each call, with one tmux call, so a change counts from the next call. A hook outside tmux does not read the option and keeps the default. A value
 other than the three, or a server that does not answer the read, fails the call: no plugin runs and
 nothing is written, and `hook_run` shows why on the hook's client while the server answers.
 
 A trace file past 1 MiB moves to its name with `.1` added, so one older file is kept beside it.
 When a session ends, the hook deletes the trace files nobody wrote for 7 days, whatever the mode.
+
+## Plugin switches
+
+`@cockpit_plugin_<name>` switches one plugin of the subagent hooks (#2119). The one plugin is
+`subagent-log`, which writes the subagent log (docs/states-and-hooks.md, "Subagent event log").
+
+- `on`, the default: the plugin runs.
+- `off`: the plugin does not run, so the board gets no subagent rows. At a session's end it
+  deletes nothing either: the session's log stays, and so do the logs and lists nobody wrote for
+  7 days, as that sweep is the plugin's. The trace's own sweep still runs.
+- `observe`: the plugin runs and none of its writes is made. Under the default `@cockpit_trace`
+  each call where it planned a write leaves a trace line that names the dropped folders.
+
+```tmux
+set -g @cockpit_plugin_subagent-log observe
+```
+
+A hook in a tmux pane reads the switches in the same tmux call as `@cockpit_trace`, so a change
+counts from the next call. Outside tmux every plugin is `on`. A value other than the three fails
+the call as an unknown `@cockpit_trace` does: no plugin runs and nothing is written. An option
+for a name not listed here is never read.

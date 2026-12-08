@@ -1,15 +1,16 @@
 //! The dispatcher (#2112, #2119): one event through each plugin that holds a grant for it, in
-//! the compiled order of [`super::plugins::ALL`]. A plugin's writes beyond its grant are dropped,
-//! and so is all of a plugin whose `on` fails or panics. Each drop, failure and panic is one
-//! fault, and the plugins after it still run. `on` runs through [`crate::panics::in_plugin`], so
-//! its panic is caught, and a panic anywhere else still ends the process by SIGABRT. [`sub`] is a
-//! `sub-*` verb's work around it, which writes the trace line `@cockpit_trace` asks for
-//! ([`super::trace`]). A fault is that line's alone, and the verb is still done (ruling 5 on
-//! #2119).
+//! the compiled order of [`super::plugins::ALL`], but a plugin its switch turns `off`. A plugin's
+//! writes beyond its grant are dropped, all of an observed plugin's writes, and all of a plugin
+//! whose `on` fails or panics. Each drop, failure and panic is one fault, and the plugins after it
+//! still run. `on` runs through [`crate::panics::in_plugin`], so its panic is caught, and a panic
+//! anywhere else still ends the process by SIGABRT. [`sub`] is a `sub-*` verb's work around it,
+//! which reads `@cockpit_trace` and the switches in one tmux call and writes the trace line the
+//! mode asks for ([`super::trace`]). A fault is that line's alone, and the verb is still done
+//! (ruling 5 on #2119).
 use super::env::Env;
 use super::event::HookEvent;
 use super::plan::{Dir, Op};
-use super::plugin::{Ctx, Grant, Plugin};
+use super::plugin::{Cap, Ctx, Grant, Plugin, Switch};
 use super::trace::{self, Call, Mode};
 use std::time::Instant;
 
@@ -43,11 +44,25 @@ pub enum Fault {
     Panic(Option<String>),
 }
 
-/// `ev` through each of `plugins` that holds a grant for it, in their order.
-fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin]) -> Run {
+/// `ev` through each of `plugins` that holds a grant for it, in their order, each as its switch in
+/// `switches` says. An `off` plugin does not run and has no record. An observed one runs under a
+/// grant of [`Cap::Observe`], which holds no write, so each write it plans is dropped and named.
+fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch]) -> Run {
     let mut run = Run::default();
-    for p in plugins {
-        let Some(g) = grant(*p, ev) else { continue };
+    for (p, s) in plugins.iter().zip(switches) {
+        let Some(granted) = grant(*p, ev) else { continue };
+        let observed;
+        let g = match s {
+            Switch::Off => continue,
+            Switch::On => granted,
+            Switch::Observe => {
+                observed = Grant {
+                    caps: &[Cap::Observe],
+                    ..*granted
+                };
+                &observed
+            }
+        };
         let clock = Instant::now();
         let done = crate::panics::in_plugin(|| p.on(ev, cx));
         let us = trace::micros(clock.elapsed());
@@ -87,26 +102,32 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 }
 
 /// A `sub-*` verb's work once its payload types. In a tmux pane ([`Env::in_pane`]) it first reads
-/// the trace's mode once with `read` ([`trace::mode`], a function for the test), and out of one
-/// the mode is `errors` with no read. Then `ev` goes through `plugins` ([`run`]), and the writes
-/// their grants allow and, after them, the trace line the mode asks for ([`trace::op`]) are made
-/// in the hook's folders ([`super::files`]), and at SessionEnd the trace's sweep, in every mode
-/// ([`trace::sweep`]). A plugin's fault is then in that line alone, and the verb is done (ruling 5
-/// on #2119): with `off`, or a line that cannot be written, the fault leaves no sign. A read that
-/// fails, or names no mode, is the verb's error before any plugin runs, and nothing is written
-/// (ruling 7 on #2119). With no state folder nothing is read. `start` is when the call began,
-/// before its payload read, and `cut` is whether that read stopped at its bound.
+/// the trace's mode and each plugin's switch with `read` ([`settings`]), and out of one the mode
+/// is `errors` and every switch `on`, with no read. Then `ev` goes through `plugins` ([`run`]),
+/// and the writes their grants allow and, after them, the trace line the mode asks for
+/// ([`trace::op`]) are made in the hook's folders ([`super::files`]), and at SessionEnd the
+/// trace's sweep, in every mode ([`trace::sweep`]). A plugin's fault is then in that line alone,
+/// and the verb is done (ruling 5 on #2119): with `off`, or a line that cannot be written, the
+/// fault leaves no sign. A read that fails, or names no mode or no switch, is the verb's error
+/// before any plugin runs, and nothing is written (ruling 7 on #2119). With no state folder nothing
+/// is read. `start` is when the call began, before its payload read, and `cut` is whether that read
+/// stopped at its bound.
 pub fn sub(
     env: &Env,
     ev: &HookEvent,
     plugins: &[&dyn Plugin],
     start: Instant,
     cut: bool,
-    read: impl FnOnce() -> Result<Mode, String>,
+    read: impl FnOnce(&[&str]) -> Result<Vec<String>, String>,
 ) -> Result<(), String> {
     super::files(env, |_, now| {
-        let (mode, tmux_calls) = if env.in_pane() { (read()?, 1) } else { (Mode::Errors, 0) };
-        let mut r = run(ev, &Ctx { now }, plugins);
+        let (mode, switches, tmux_calls) = if env.in_pane() {
+            let (mode, switches) = settings(plugins, read)?;
+            (mode, switches, 1)
+        } else {
+            (Mode::Errors, vec![Switch::On; plugins.len()], 0)
+        };
+        let mut r = run(ev, &Ctx { now }, plugins, &switches);
         let call = Call {
             ev,
             pane: env.pane(),
@@ -121,13 +142,28 @@ pub fn sub(
     })
 }
 
+/// The trace's mode and each of `plugins`' switches, in their order, as `read` answers for the
+/// options it is handed: `@cockpit_trace`, then each plugin's ([`super::plugin::option`]). In the
+/// binary `read` is [`crate::data::global_options`], one tmux call, and its failure is in that
+/// function's words. A value that names no mode or no switch is an error, and then no plugin runs
+/// (ruling 7 on #2119).
+fn settings(plugins: &[&dyn Plugin], read: impl FnOnce(&[&str]) -> Result<Vec<String>, String>) -> Result<(Mode, Vec<Switch>), String> {
+    let options: Vec<String> = plugins.iter().map(|p| super::plugin::option(p.name())).collect();
+    let mut names = vec![trace::OPTION];
+    names.extend(options.iter().map(String::as_str));
+    let said = read(&names)?;
+    let mode = trace::named(&said[0])?;
+    let switches = plugins.iter().zip(&said[1..]).map(|(p, v)| super::plugin::switch(p.name(), v));
+    Ok((mode, switches.collect::<Result<_, _>>()?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hook::Verb;
     use crate::hook::apply::tests::{aged, fixture, own};
     use crate::hook::event::{Event, read};
-    use crate::hook::plugin::{Cap, Effects, Scope};
+    use crate::hook::plugin::{Effects, Scope};
     use crate::hook::trace::tests::SESSION;
     use serde_json::{Value, json};
     use std::os::unix::process::ExitStatusExt;
@@ -187,7 +223,7 @@ mod tests {
     /// set to 0.
     fn ops(verb: Verb, payload: &str, plugins: &[&dyn Plugin]) -> (Vec<Op>, Vec<Ran>) {
         let ev = read(verb, payload.as_bytes()).expect("the payload types");
-        let r = run(&ev, &Ctx { now: 1_793_700_000 }, plugins);
+        let r = run(&ev, &Ctx { now: 1_793_700_000 }, plugins, &vec![Switch::On; plugins.len()]);
         (r.ops, r.ran.into_iter().map(|r| Ran { us: 0, ..r }).collect())
     }
 
@@ -202,9 +238,17 @@ mod tests {
         }
     }
 
-    /// The mode read of a call out of a tmux pane, which makes none.
-    fn unread() -> Result<Mode, String> {
+    /// The read of a call out of a tmux pane, which makes none.
+    fn unread(_: &[&str]) -> Result<Vec<String>, String> {
         unreachable!("a call out of a tmux pane reads no mode")
+    }
+
+    /// A read that answers `said`, one value for each option it is handed, the trace's first.
+    fn says<'a>(said: &'a [&'a str]) -> impl FnOnce(&[&str]) -> Result<Vec<String>, String> + 'a {
+        move |names| {
+            assert_eq!(names.len(), said.len(), "{names:?}");
+            Ok(said.iter().map(|s| s.to_string()).collect())
+        }
     }
 
     /// `plugins` through [`sub`] on a SubagentStart of the session [`SESSION`], a UUID, with the
@@ -216,12 +260,12 @@ mod tests {
         sub(&env, &ev, plugins, Instant::now(), false, unread)
     }
 
-    /// [`subbed`] in the tmux pane %5, with the trace's mode `mode` gives.
-    fn paned(dir: &Path, plugins: &[&dyn Plugin], mode: impl FnOnce() -> Result<Mode, String>) -> Result<(), String> {
+    /// [`subbed`] in the tmux pane %5, with the trace's mode and the switches `read` gives.
+    fn paned(dir: &Path, plugins: &[&dyn Plugin], read: impl FnOnce(&[&str]) -> Result<Vec<String>, String>) -> Result<(), String> {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(dir.to_str().expect("a utf-8 temp dir"), "%5");
-        sub(&env, &ev, plugins, Instant::now(), false, mode)
+        sub(&env, &ev, plugins, Instant::now(), false, read)
     }
 
     /// The one trace line of [`SESSION`] in `root`, the state folder's `tmux-cockpit/`.
@@ -443,12 +487,12 @@ mod tests {
     #[test]
     fn in_a_pane_off_writes_no_line_for_a_fault_and_on_one_for_a_clean_call() {
         let f = fixture("dispatch-off");
-        assert_eq!(paned(&f.0, &[&P("rogue", START, spills)], || Ok(Mode::Off)), Ok(()));
+        assert_eq!(paned(&f.0, &[&P("rogue", START, spills)], says(&["off", ""])), Ok(()));
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\n"));
         assert!(!root.join("trace").exists());
         let f = fixture("dispatch-on");
-        assert_eq!(paned(&f.0, &[&P("next", START, a)], || Ok(Mode::On)), Ok(()));
+        assert_eq!(paned(&f.0, &[&P("next", START, a)], says(&["on", ""])), Ok(()));
         let line = traced(&f.0.join("tmux-cockpit"));
         let names = (&line["pane"], &line["tmux_calls"], &line["plugins"][0]["name"]);
         assert_eq!(names, (&json!("%5"), &json!(1), &json!("next")), "{line}");
@@ -459,9 +503,47 @@ mod tests {
     #[test]
     fn a_failed_read_of_the_mode_runs_no_plugin_and_writes_nothing() {
         let f = fixture("dispatch-unread");
-        let why = "tmux gave no @cockpit_trace: no server running on /zz".to_string();
-        assert_eq!(paned(&f.0, &[&P("next", START, a)], || Err(why.clone())), Err(why));
+        let why = "tmux gave no @cockpit_trace, @cockpit_plugin_next: no server running on /zz".to_string();
+        assert_eq!(paned(&f.0, &[&P("next", START, a)], |_| Err(why.clone())), Err(why));
         assert!(!f.0.join("tmux-cockpit").exists());
+    }
+
+    /// #2119: an `off` plugin does not run and leaves no record, and the plugin after it still
+    /// writes. With `on` the line lists that plugin alone.
+    #[test]
+    fn an_off_plugin_does_not_run_and_the_next_still_writes() {
+        let f = fixture("dispatch-switch-off");
+        let plugins: [&dyn Plugin; 2] = [&P("fails", START, || Err(())), &P("next", START, a)];
+        assert_eq!(paned(&f.0, &plugins, says(&["on", "off", ""])), Ok(()));
+        let root = f.0.join("tmux-cockpit");
+        assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a"));
+        let want = json!([{"name": "next", "us": 0, "effects": ["subs"], "dropped": []}]);
+        assert_eq!(traced(&root)["plugins"], want);
+    }
+
+    /// #2119: an observed plugin runs, and each write it plans is dropped and named. So under the
+    /// default `errors` its call leaves a line, and nothing is written in subs/.
+    #[test]
+    fn an_observed_plugin_runs_and_its_writes_are_dropped_and_named() {
+        let f = fixture("dispatch-switch-observe");
+        assert_eq!(paned(&f.0, &[&P("next", START, a)], says(&["", "observe"])), Ok(()));
+        let root = f.0.join("tmux-cockpit");
+        assert!(!root.join("subs").exists());
+        let want = json!([{"name": "next", "us": 0, "effects": [], "dropped": ["subs"]}]);
+        assert_eq!(traced(&root)["plugins"], want);
+    }
+
+    /// #2119: the one read asks for `@cockpit_trace`, then each plugin's switch, in plugin order.
+    #[test]
+    fn the_read_names_the_trace_and_each_plugins_switch_in_order() {
+        let f = fixture("dispatch-switch-names");
+        let mut asked = Vec::new();
+        let read = |names: &[&str]| -> Result<Vec<String>, String> {
+            asked = names.iter().map(|n| n.to_string()).collect();
+            Ok(vec![String::new(); names.len()])
+        };
+        assert_eq!(paned(&f.0, &[&P("first", START, a), &P("second", START, b)], read), Ok(()));
+        assert_eq!(asked, ["@cockpit_trace", "@cockpit_plugin_first", "@cockpit_plugin_second"]);
     }
 
     /// #2119: a call with no state folder writes nothing, so it reads no mode, in a pane too.
@@ -495,7 +577,7 @@ mod tests {
             v.sort();
             v
         };
-        assert_eq!(paned(&f.0, &[&P("next", START, a)], || Ok(Mode::On)), Ok(()));
+        assert_eq!(paned(&f.0, &[&P("next", START, a)], says(&["on", ""])), Ok(()));
         let mut want = vec![
             "old.jsonl".to_string(),
             "old.jsonl.1".into(),
@@ -507,7 +589,7 @@ mod tests {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let end = read(Verb::SubEnd, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(f.0.to_str().expect("a utf-8 temp dir"), "%5");
-        assert_eq!(sub(&env, &end, &[], Instant::now(), false, || Ok(Mode::Off)), Ok(()));
+        assert_eq!(sub(&env, &end, &[], Instant::now(), false, says(&["off"])), Ok(()));
         want.retain(|n| !n.starts_with("old."));
         assert_eq!(left(), want);
     }

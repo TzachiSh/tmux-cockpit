@@ -1,6 +1,8 @@
 //! The plugins built into the binary, in the order the dispatcher runs them (#2112): compiled in
-//! and in process, with no file or option that changes the list. The `hook-canary` feature puts
-//! the release canary first (#2119), so a plugin still runs after one that panicked.
+//! and in process, with no file or option that changes the list. A plugin's own option,
+//! `@cockpit_plugin_<name>`, turns it off or has it observe ([`super::plugin::Switch`]). The
+//! `hook-canary` feature puts the release canary first (#2119), so a plugin still runs after one
+//! that panicked.
 #[cfg(feature = "hook-canary")]
 mod canary;
 mod subagent_log;
