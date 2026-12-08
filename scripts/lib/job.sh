@@ -17,11 +17,12 @@ job_mark() {
     REPLY=$'\e]8;;cockpit-job:'"$1"$'\e\\\xc2\xb7\e]8;;\e\\'
 }
 
-# job_seen <screen>: REPLY the session id of the last marker in a capture-pane -e of a pane.
-# 1, REPLY empty, with none.
+# job_seen <screen>: REPLY the session id of the last marker in a capture-pane -e of a pane, an
+# OSC 8 link start (ESC ] 8 ; params ; cockpit-job:<id>). The bare text names nothing. 1, REPLY
+# empty, with none.
 job_seen() {
-    local LC_ALL=C
+    local LC_ALL=C re=$'.*\e]8;[^\e]*;cockpit-job:('"$SID_RE"')([^A-Za-z0-9_-]|$)'
     REPLY=""
-    [[ $1 =~ .*cockpit-job:($SID_RE)([^A-Za-z0-9_-]|$) ]] || return 1
+    [[ $1 =~ $re ]] || return 1
     REPLY=${BASH_REMATCH[1]}
 }

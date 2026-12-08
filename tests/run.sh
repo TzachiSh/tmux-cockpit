@@ -25370,10 +25370,12 @@ printf '%s\n' "\$*" >> $(tq "$AVREC/slept")
 AVSLEOF
     chmod +x "$AVSLP/sleep"
     # av_mk's pane: the screen cleared, the job marker of session $1 drawn as a worker's status
-    # line draws it (none for ""), wait-for channel $2 signalled through tmux $4, then $3 runs.
+    # line draws it (none for ""), then text $5, wait-for channel $2 signalled through tmux $4,
+    # then $3 runs.
     cat > "$AVREC/np" <<'AVNPEOF'
 printf '\033[H\033[2J'
 [ -z "$1" ] || printf '\033]8;;cockpit-job:%s\033\\\302\267\033]8;;\033\\' "$1"
+[ -z "$5" ] || printf '%s' "$5"
 "$4" wait-for -S "$2"
 exec -a "$3" sleep 300
 AVNPEOF
@@ -25600,13 +25602,14 @@ av_np() {                     # av_np <title> [command]: a pane; its id
     printf '%s' "$p"
 }
 # A pane running <command> (claude) whose screen shows the job marker of session <sid> (#2255),
-# as a worker's status line draws it, or none for "". Given a pane, that pane is respawned so. It
-# returns once the marker is drawn, which the pane says on a wait-for channel. Its id.
-av_mk() {                     # av_mk <sid|""> [command] [pane]
+# as a worker's status line draws it, or none for "", then <text>. Given a pane, that pane is
+# respawned so. It returns once the screen is drawn, which the pane says on a wait-for channel.
+# Its id.
+av_mk() {                     # av_mk <sid|""> [command] [pane] [text]
     local p=${3:-} c
     AVMKN=$((${AVMKN:-0} + 1))
     c="exec bash $(tq "$AVREC/np") $(tq "$1") avmk$BASHPID-$AVMKN $(tq "${2:-claude}")"
-    c="$c $(tq "$TMUX_REAL")"
+    c="$c $(tq "$TMUX_REAL") $(tq "${4:-}")"
     if [ -n "$p" ]; then av_tm respawn-pane -k -t "$p" "$c"
     else p=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' "$c"); fi
     timeout 10 "$TMUX_REAL" -L "$AV" wait-for "avmk$BASHPID-$AVMKN"
@@ -25896,6 +25899,11 @@ AVRL=$(av_mk ""); av_tm select-pane -t "$AVRL" -T "claude agents"
 av_nth 1
 is "a pane that shows agent view's list is not scanned again" "1|" "$(av_scans)"
 av_tm kill-pane -t "$AVRL"
+# Only an OSC 8 link names a job: the same text bare on a screen, as a log shows it, does not.
+AVRT=$(av_mk "" claude "" "cockpit-job:s-aa"); av_tm select-pane -t "$AVRT" -T "nothing here"
+av_nth 1
+is "the bare text cockpit-job:<id> on a screen binds nothing" "|||" "$(avj "$AVRT")"
+av_tm kill-pane -t "$AVRT"
 AVRF=$(av_mk ""); av_tm set-option -p -t "$AVRF" @cockpit_fg 1
 av_tm select-pane -t "$AVRF" -T "my own name"
 av_nth 1
