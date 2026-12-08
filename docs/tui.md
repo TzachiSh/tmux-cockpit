@@ -2920,7 +2920,10 @@ note.
   the start of one, that ends a line short of the edge may be cut at another width: a next line
   whose first word, a border and blanks aside, goes on with it in token characters refuses the
   capture. A line that ends in the start of a token is shown only once the next line does not go
-  on with it. No line that holds a part of a token is shown, a refused one neither.
+  on with it. A line whose bytes and drawn text hold `sk-ant-oat0` a different number of times,
+  as when a token is in an escape's payload or an escape splits its start, is not shown, and a
+  line not ended yet shows nothing more (#2254). No line that holds a part of a token is shown, a
+  refused one neither.
 - It writes the token, a line, to `tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, else
   `~/.config` (`fleet::accounts_token::token_path`, by `store::xdg_dir`), through
   `<name>~tmp` beside it, 0600, renamed into place (`store::replace_file`). The folder is a

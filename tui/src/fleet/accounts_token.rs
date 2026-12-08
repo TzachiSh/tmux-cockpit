@@ -12,8 +12,10 @@
 //! the start of one, that ends a line short of the edge may have been cut at another width: when
 //! the next line's first word, a border and blanks aside, goes on with it in token characters, the
 //! capture is refused and that line is not shown, nor the next ones while they go on. A line that
-//! ends in the start of a token waits for the next line before it is shown. So no line that holds
-//! a part of a token is shown. [`Capture`] holds these rules, with no file, terminal or process.
+//! ends in the start of a token waits for the next line before it is shown. A line whose bytes and
+//! drawn text hold a token start a different number of times, as when one is in an escape's payload
+//! or an escape splits one, is not shown either. So no line that holds a part of a token is
+//! shown. [`Capture`] holds these rules, with no file, terminal or process.
 //!
 //! The token goes to its file and nowhere else: never argv, the environment, a log or a tmux
 //! option. The folder is a private folder ([`own_leaf`](crate::store::own_leaf)), and the file is
@@ -74,7 +76,7 @@ impl Capture {
         if open && let Some(h) = self.held.take() {
             out.extend(h.show);
         }
-        if self.wrap.is_none() && self.held.is_none() {
+        if self.wrap.is_none() && self.held.is_none() && !masked(&self.buf) {
             let cut = safe(&self.buf);
             if cut > self.shown {
                 out.extend_from_slice(&self.buf[self.shown..cut]);
@@ -161,8 +163,8 @@ impl Capture {
                 }
                 return;
             }
-            let show = if hide {
-                vec![]
+            let show = if hide || masked(raw) {
+                if shown > 0 { b"\n".to_vec() } else { vec![] }
             } else {
                 [&raw[shown.min(raw.len())..], &b"\n"[..]].concat()
             };
@@ -311,6 +313,16 @@ fn started(tail: &[char]) -> String {
         }
     }
     String::new()
+}
+
+/// Whether the bytes of a line and the text they draw hold [`START`] a different number of times.
+/// A token start in an escape's payload is in the bytes and not in the text, and one that an escape
+/// splits is in the text and not in the bytes. Either way one reading misses it, so those bytes are
+/// not shown.
+fn masked(raw: &[u8]) -> bool {
+    let count = |b: &[u8]| b.windows(START.len()).filter(|w| *w == START).count();
+    let vis: String = visible(raw).into_iter().collect();
+    count(raw) != count(vis.as_bytes())
 }
 
 /// How much of a line not ended yet can be shown now: up to where a token could start.

@@ -283,6 +283,104 @@ fn a_line_after_a_token_is_shown_before_it_ends_only_once_it_cannot_go_on_with_i
     assert_eq!(String::from_utf8(prompt).unwrap(), "> paste it here: ");
 }
 
+/// `lines` each ended, each as its own chunk.
+fn apart(lines: &[String]) -> Vec<String> {
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+/// `lines` ended and joined into one chunk.
+fn joined(lines: &[String]) -> String {
+    lines.iter().map(|l| format!("{l}\n")).collect()
+}
+
+/// A line shown in part before it ends, that then ends in a token's start short of the edge, and a
+/// next line that goes on with it: a newline ends the shown part, and the rest is not shown (#2254).
+#[test]
+fn a_line_shown_in_part_whose_token_start_the_next_line_goes_on_with_is_ended() {
+    let t = fake("cap");
+    let chunks = [
+        "Your OAuth token: ".to_string(),
+        format!("{}\n{}\n", &t[..13], &t[13..]),
+        "\nDone.\n".to_string(),
+    ];
+    let (shown, got) = run(&chunks);
+    assert_eq!(shown, "Your OAuth token: \n\nDone.\n");
+    assert_eq!(
+        got,
+        Err("a token ends a line and the next line goes on with token characters, so it may be cut".to_string())
+    );
+}
+
+/// A line shown in part before it ends, that then fills the 80 columns with a token's start at the
+/// edge: a newline ends the shown part, and the token is joined from the next line (#2254).
+#[test]
+fn a_line_shown_in_part_that_ends_at_the_edge_in_a_token_start_is_ended() {
+    let t = fake("cap");
+    let lines = body(&t, &t);
+    let lead = format!("{:<67}", "Copy the token, then type Enter:");
+    let rest = format!("{}\n{}\n{}", &t[..13], &t[13..], joined(&lines[7..]));
+    let shown = takes(&[joined(&lines[..6]), lead.clone(), rest]);
+    assert!(shown.contains(&format!("{lead}\n\nStore this token")), "{shown}");
+}
+
+/// A line shown in part before it ends, that then holds a whole token: a newline ends the shown
+/// part, and the token is not shown (#2254).
+#[test]
+fn a_line_shown_in_part_that_then_holds_a_token_is_ended() {
+    let t = fake("cap");
+    let lines = body(&t, &t);
+    let rest = format!("{t}\n{}", joined(&lines[7..]));
+    let shown = takes(&[joined(&lines[..6]), "Token: ".to_string(), rest]);
+    assert!(shown.contains("Token: \n\nStore this token"), "{shown}");
+}
+
+/// An output whose last line ends in a token's start: the line is shown at the end (#2254).
+#[test]
+fn a_last_line_that_ends_in_a_token_start_is_shown_at_the_end() {
+    let t = fake("cap");
+    let mut lines = body(&t, &t);
+    lines.extend([String::new(), "Each token starts with sk-".to_string()]);
+    let shown = takes(&apart(&lines));
+    assert!(shown.ends_with("\nEach token starts with sk-\n"), "{shown}");
+}
+
+/// An output that ends on a token at the 80-column edge: it may be cut, so it is refused (#2254).
+#[test]
+fn an_output_that_ends_on_a_token_at_the_edge_is_refused() {
+    let t = fake("cap");
+    let mut lines = body(&t, &t)[..6].to_vec();
+    lines.push(format!("  {}", &t[..78]));
+    refuses(
+        &apart(&lines),
+        "the token reaches the 80-column edge and the next line does not go on with it, so it may be cut",
+    );
+}
+
+/// A token in the link of a terminal hyperlink: the text drawn holds no token, the bytes do, so
+/// the line is not shown (#2254).
+#[test]
+fn a_line_with_a_token_in_an_escape_payload_is_not_shown() {
+    let t = fake("cap");
+    let mut lines = body(&t, &t);
+    lines.insert(
+        2,
+        format!("Open \x1b]8;;https://example.invalid/?t={t}\x1b\\the sign-in page\x1b]8;;\x1b\\"),
+    );
+    let shown = takes(&whole(&lines));
+    assert!(!shown.contains("the sign-in page"), "{shown}");
+}
+
+/// A line not ended yet whose token start an escape splits: none of it is shown before it ends,
+/// and none after (#2254).
+#[test]
+fn a_line_not_ended_yet_with_a_token_start_an_escape_splits_is_not_shown() {
+    let t = fake("cap");
+    let lines = body(&t, &t);
+    let open = format!("  {}\x1b[1m{}", &t[..4], &t[4..]);
+    let rest = format!("\x1b[0m\n{}", joined(&lines[7..]));
+    takes(&[joined(&lines[..6]), open, rest]);
+}
+
 #[test]
 fn a_token_folder_with_group_or_other_bits_is_refused_and_nothing_is_written() {
     let dir = std::env::temp_dir().join(format!("cockpit-accounts-token-{}", std::process::id()));
