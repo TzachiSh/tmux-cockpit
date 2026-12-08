@@ -144,7 +144,7 @@ when none at the pinned version is on `PATH`, sha256 verified, with no sudo.
 Nothing is downloaded when tmux loads the plugin or when you press a key.
 Each of its downloads, the tmux build's included, tries 3 times at most, 2 s apart, whatever
 the error (#1836). Offline it skips the tool and carries on; a checksum it cannot fetch or cannot
-match installs nothing. On macOS with brew it runs `brew install` for revdiff.
+match installs nothing.
 bat is not used any more (the previews it coloured went in #228).
 
 The `cockpit-tui` binary is required: `install.sh` fetches it with your `gh`
@@ -308,7 +308,7 @@ The hooks and the state each one writes: [states-and-hooks.md](states-and-hooks.
   the review gate.
 - **revdiff** for the `prefix + r` review; tested with v1.13.0. Without it
   `prefix + r` says "revdiff not found" and `tmux-review --request` exits 1.
-  Install it with `brew install umputun/apps/revdiff`, from a
+  Install it with `bootstrap.sh` or from a
   [release package](https://github.com/umputun/revdiff/releases) (deb, rpm or
   an archive). With Go 1.26 or newer, v1.13.0 installs as `app`:
   `go install github.com/umputun/revdiff/app@v1.13.0`, then rename it to

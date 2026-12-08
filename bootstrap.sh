@@ -438,16 +438,10 @@ BIN="${XDG_BIN_HOME:-$HOME/.local/bin}"
 # ver_ge calls an unparseable word ("unknown", "dev") modern, so those are left alone too.
 if [ -n "$rv_have" ] && ver_ge "$rv_have" 1 13; then
     note "revdiff $rv_have already present"
-elif [ "$(uname -s)" = Darwin ] && have brew; then
-    if ask "install revdiff with brew?" y; then
-        run "brew install umputun/apps/revdiff" brew install umputun/apps/revdiff
-    else skipped+=("revdiff"); fi
 else
     case "$(uname -s)/$(uname -m)" in
         Linux/x86_64|Linux/amd64)    rv_os=linux_amd64 ;;
         Linux/aarch64|Linux/arm64)   rv_os=linux_arm64 ;;
-        Darwin/x86_64)               rv_os=darwin_amd64 ;;
-        Darwin/arm64|Darwin/aarch64) rv_os=darwin_arm64 ;;
         *) rv_os='' ;;
     esac
     if [ -z "$rv_os" ]; then
