@@ -661,7 +661,7 @@ fi
 # guard refuses an unchanged state, so a pane that stays waiting keeps its first stamp. Any
 # other transition clears it. Wall clock, the one clock a reader in another process shares
 # (tmux's own activity times are epochs too); the reader counts a stamp from the future as 0.
-# A builtin first, so bash 4.2+ forks nothing; macOS's bash 3.2 pays one `date`.
+# A builtin first, so bash 4.2+ forks nothing; a bash before 4.2 pays one `date`.
 if [ "$state" = needs-input ]; then
     now=${EPOCHSECONDS:-}
     [ -n "$now" ] || printf -v now '%(%s)T' -1 2>/dev/null

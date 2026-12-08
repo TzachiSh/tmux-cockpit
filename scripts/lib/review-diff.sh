@@ -26,9 +26,8 @@ BIGCAP=$(( 32 * 1024 * 1024 ))
 # GNU stat ends each record with a NUL, and the tr swap makes the awk's lines
 # of them, with a NUL where a name had a newline. The path is all after the
 # size's tab, tabs included. The probe is the flag the call uses: BusyBox has
-# -c but no --printf, and a failed stat lists nothing. BusyBox's -c and BSD's
-# -f end records with a newline only, so there a big name holding one is still
-# split.
+# -c but no --printf, and a failed stat lists nothing. BusyBox's -c ends
+# records with a newline only, so there a big name holding one is still split.
 big_files() {                 # <dir>
     local dir=$1
     local -a sz=(--printf $'%s\t%n\\0') swap=(tr '\n\0' '\0\n')

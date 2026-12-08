@@ -547,7 +547,7 @@ if [ "$uninstall" -eq 0 ] && [ "$dry" -eq 0 ]; then
     mkdir -p "$BIN" || { printf 'cannot create %s\n' "$BIN" >&2; exit 1; }
 fi
 
-# No -f: BSD readlink lacks it, and one level answers "did we make this".
+# No -f: one level answers "did we make this".
 link_target() { readlink "$1" 2>/dev/null; }
 
 # Creates, or on --uninstall removes, one link, and only ever one that points here.

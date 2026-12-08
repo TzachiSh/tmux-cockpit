@@ -17,7 +17,7 @@ set -uo pipefail
 # bash 4+: on 3.2 `declare -A` fails and the assignment quietly makes an
 # indexed array, so fail loudly instead. 3, as for a lib that fails to load (#959).
 if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
-    printf '%s needs bash 4 or newer (found %s). On macOS: brew install bash\n' \
+    printf '%s needs bash 4 or newer (found %s).\n' \
            "${BASH_SOURCE[0]##*/}" "${BASH_VERSION:-unknown}" >&2
     exit 3
 fi

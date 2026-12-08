@@ -4093,6 +4093,11 @@ sed 's/"${BASH_VERSINFO\[0\]:-0}" -lt 4/3 -lt 4/' "$DIR/scripts/tmux-review" \
     > "$RGCP/scripts/tmux-review"
 is "--delta under bash older than 4 exits 3" "D=3" \
     "$("$RGCP/scripts/tmux-review" --delta "$RGAP" >/dev/null 2>&1; echo "D=$?")"
+# Its one line names the need and the version found, and no install route (#2246).
+is "and says it needs bash 4, naming the version it found and nothing else" \
+    "tmux-review needs bash 4 or newer (found V)." \
+    "$("$RGCP/scripts/tmux-review" --delta "$RGAP" 2>&1 >/dev/null |
+        sed 's/ (found .*)\.$/ (found V)./')"
 RG_GATE="$RGCP/scripts/review-gate" rg_run "$RGPAY"
 is "and the Stop hook leaves the pending mark under bash 3" "pending|GRC=0" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)|$(rg_rc)"
