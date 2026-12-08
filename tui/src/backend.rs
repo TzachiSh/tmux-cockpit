@@ -300,10 +300,10 @@ fn leave(w: &mut impl Write, paste: bool) -> io::Result<()> {
 }
 
 /// #1817: one line from the terminal on `fd`, read with ECHO, ICANON, ECHONL and ISIG off, as
-/// rpassword reads a password (https://docs.rs/rpassword/latest/src/rpassword/unix.rs.html), so a
-/// secret typed or pasted there is never drawn. Enter ends it, and so does Ctrl-D on an empty line.
-/// Backspace drops the last byte. Of a line longer than `cap` bytes it keeps `cap` + 1, for the
-/// caller to refuse. The saved settings go back on every return, as [`Saved`] goes. Ctrl-C
+/// rpassword reads a password (<https://docs.rs/rpassword/latest/src/rpassword/unix.rs.html>), so
+/// a secret typed or pasted there is never drawn. Enter ends it, and so does Ctrl-D on an empty
+/// line. Backspace drops the last byte. Of a line longer than `cap` bytes it keeps `cap` + 1, for
+/// the caller to refuse. The saved settings go back on every return, as [`Saved`] goes. Ctrl-C
 /// reaches the read as a byte while ISIG is off: the settings go back first, then this raises
 /// SIGINT, whose default action ends the process, as the key would have. Err says why, and holds no
 /// byte read.
