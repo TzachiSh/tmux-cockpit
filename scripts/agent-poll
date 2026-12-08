@@ -2,9 +2,10 @@
 # agent-poll: the state source for panes that show a background job (#174, #448). A job's
 # turn runs in a background worker that reports no state to the terminal showing it, so the
 # pane is written from `claude agents --json --all`:
-#   - a pane whose title names exactly one background job (the bind rule, JQ_PROG below) shows
-#     that job's state, and carries @cockpit_job <id>, @cockpit_job_name <name> and
-#     @cockpit_job_session <the job's sessionId> while bound;
+#   - a pane whose screen shows a job's marker, or else whose title names exactly one background
+#     job (the bind rule, bind_key in JQ_PROG below), shows that job's state, and carries
+#     @cockpit_job <id>, @cockpit_job_name <name> and @cockpit_job_session <the job's sessionId>
+#     while bound;
 #   - any other pane marked @cockpit_agentview (by agent-state notify) shows the worst background
 #     session, blocked > failed > working > done; none or stopped is idle.
 # One poller per tmux server and Claude config dir (#194), its pid in the global
@@ -38,6 +39,8 @@ here=${d%/*}
 . "$here/lib/tui.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/tmpdir.sh
 . "$here/lib/tmpdir.sh" 2>/dev/null || exit 0
+# shellcheck source=lib/job.sh
+. "$here/lib/job.sh" 2>/dev/null || exit 0
 
 # One poller per Claude config dir (#194). COCKPIT_POLL_KEY is the dir's cksum, empty for the
 # default dir: this poller's slot, @cockpit_poll_pid or @cockpit_poll_pid_<key>, and the panes it
@@ -170,21 +173,27 @@ PANE_FMT="$PANE_FMT$T.#{@cockpit_job}$T.#{@cockpit_job_name}$T.#{@cockpit_job_st
 PANE_FMT="$PANE_FMT$T.#{@cockpit_job_session}"
 PANE_FMT="$PANE_FMT$T.#{@panestate}$T.#{$SLOT}$T.#{@cockpit_cfg}$T.#{pane_title}"
 
-# jq program. Input: claude's JSON. $panes: "<pane id> TAB <@cockpit_fg> TAB <title>" lines of
-# the panes that may be bound. Output, tab-separated: `W worst blockedname` (today's worst of
-# all), then per pane `M pane jobid state .sid name` (bound) or `D pane` (its title names two or
-# more jobs). sid is the job's sessionId when it is [A-Za-z0-9_-]{1,64}, else empty: the board
-# reads the job's transcript by it, a path (#448). The "." keeps an empty one a field. \A and
-# \z, not ^ and $: jq's $ also matches before a final newline, which would split the line.
-# The bind rule (#448): the title, minus an optional leading "✳ " and with whitespace runs
-# collapsed, equals one background job's name, collapsed the same way; done jobs count; a
-# job without an id does not; an agent view's own title never binds. A pane with a foreground
-# session's mark (@cockpit_fg, the epoch second of its last hook state change) binds only to a
-# job that started after it: its own session, sent to the background with the left arrow. A
-# startedAt that is no number counts as the epoch.
+# jq program. Input: claude's JSON. $panes: "<pane id> TAB <@cockpit_fg> TAB <marker's session
+# id> TAB <title>" lines of the panes that may be bound. Output, tab-separated: `W worst
+# blockedname` (today's worst of all), then per pane `M pane jobid state .sid name` (bound) or
+# `D pane` (its key names two or more jobs). sid is the job's sessionId when it is SID_RE whole
+# ($sid_re, lib/job.sh), else empty: the board reads the job's transcript by it, a path (#448).
+# The "." keeps an empty one a field. \A and \z, not ^ and $: jq's $ also matches before a final
+# newline, which would split the line.
+# The bind rule, bind_key, first rung that answers: 1. the job marker the pane's screen shows
+# names the job by its sessionId (#2255); 2. an agent view's own title (its job list, which
+# shows no marker) binds nothing; 3. the title, minus an optional leading "✳ " and with
+# whitespace runs collapsed, equals one background job's name, collapsed the same way (#448).
+# Done jobs count; a job without an id or a name does not. A pane with a foreground session's
+# mark (@cockpit_fg, the epoch second of its last hook state change) binds only to a job that
+# started after it: its own session, sent to the background with the left arrow. A startedAt
+# that is no number counts as the epoch.
 JQ_PROG='
   def clean: tostring | gsub("[\u0000-\u001f\u007f]"; " ");
   def norm: clean | [splits("\\s+")] | map(select(length > 0)) | join(" ");
+  def bind_key: if .sid != "" then {by: "sid", v: .sid}
+      elif .t == "" or .t == "claude agents" or (.t | endswith(" · claude agents")) then empty
+      else {by: "name", v: .t} end;
   if type != "array" then error("not an array") else . end
   | [.[] | select(.kind == "background")] as $b
   | [$b[] | select(.state == "blocked")] as $bl
@@ -196,17 +205,16 @@ JQ_PROG='
   | [$b[] | select((.id | type) == "string" and (.id | length) > 0)
      | {id: (.id | clean), state: ((.state // "none") | clean), name: ((.name // "") | norm),
         sid: ((.sessionId // "") | tostring
-              | if test("\\A[A-Za-z0-9_-]{1,64}\\z") then . else "" end),
+              | if test("\\A(" + $sid_re + ")\\z") then . else "" end),
         at: (if (.startedAt | type) == "number" then .startedAt / 1000 else 0 end)}
      | select(.name != "")] as $jobs
   | [$panes | split("\n")[] | select(length > 0) | split("\t")
-     | {pane: .[0], fg: .[1],
-        t: (.[2:] | join(" ") | if startswith("✳ ") then .[2:] else . end | norm)}
-     | select(.t != "" and .t != "claude agents"
-              and (.t | endswith(" · claude agents") | not))] as $ps
+     | {pane: .[0], fg: .[1], sid: .[2],
+        t: (.[3:] | join(" ") | if startswith("✳ ") then .[2:] else . end | norm)}
+     | bind_key as $k | .key = $k] as $ps
   | "W\t\($w)\t" + (if $w == "blocked"
         then (($bl[0].name // $bl[0].id // "session") | clean) else "" end),
-    ($ps[] | . as $p | [$jobs[] | select(.name == $p.t)] as $m
+    ($ps[] | . as $p | [$jobs[] | select(.[$p.key.by] == $p.key.v)] as $m
      | if ($m | length) == 1
           and ($p.fg == "" or ($p.fg | test("^[0-9]{10,}$") and $m[0].at > ($p.fg | tonumber)))
        then "M\t\($p.pane)\t\($m[0].id)\t\($m[0].state)\t.\($m[0].sid)\t\($m[0].name[0:120])"
@@ -237,7 +245,8 @@ unbind() {                    # <pane> <marked: 1|""> <fg mark|""> <@panestate> 
 
 # What one tick works from, set by scan_panes and read_jobs.
 lastsig="" watched=""
-S_LIVE="" S_BOUND="" S_CAND="" S_SIG="" S_ROWS=$'\n' S_SERIOUS="" S_OWN="" R_OUT=""
+S_LIVE="" S_BOUND="" S_CAND="" S_SIG="" S_ROWS=$'\n' S_SERIOUS="" S_OWN="" S_CL="" S_SKIP=""
+R_OUT=""
 
 # Is this pane command Claude Code's? The shell twin of tui/src/basket.rs claude_cmd, which
 # calls data.rs version_shaped as this calls lib/cmdname.sh's version_cmd (#776): after
@@ -250,14 +259,16 @@ claude_cmd() {
 }
 
 # One list-panes. Fills the S_ variables: S_LIVE the marked agent panes, S_BOUND the panes that
-# carry a job and may keep it, S_CAND "pane TAB title" for the panes that may be bound, S_SIG
-# the claude panes' ids and titles, S_ROWS one line per pane with what it carries,
-# S_SERIOUS set when a pane is waiting on a read. Panes that cannot hold what they carry
-# are cleaned here. 1: no server and no pane.
+# carry a job and may keep it, S_CAND "pane TAB fg mark TAB marker TAB title" for the panes that
+# may be bound, S_SIG the claude panes' ids, markers and titles, S_ROWS one line per pane with
+# what it carries, S_SERIOUS set when a pane is waiting on a read. Panes that cannot hold what
+# they carry are cleaned here. S_SKIP: the markers could not be read, and this tick binds and
+# unbinds nothing. 1: no server and no pane.
 scan_panes() {
     local rows id cmd allow glob view fg job jname jstate jsess pstate owner cfg title marked
     local seen=0 job_kept="" fgc
     S_LIVE="" S_BOUND="" S_CAND="" S_SIG="" S_ROWS=$'\n' S_SERIOUS="" S_OWN="" S_MINE=""
+    S_CL="" S_SKIP=""
     # -f: cockpit's own popup is a pane on tmux next-3.9, and no agent (#1248)
     rows=$(tmux list-panes -a -f "$COCKPIT_NOT_POPUP" -F "$PANE_FMT" 2>/dev/null) || return 1
     while IFS=$T read -r id cmd allow glob view fg job jname jstate jsess pstate owner cfg title
@@ -295,17 +306,14 @@ scan_panes() {
         # claude_cmd: any case, as every agents-glob test since #508, or a version title (#761).
         # Only an agent binds: a claude pane the glob leaves out is the user's "not an agent",
         # and its foreground mark is already gone above (#774). A version title set glob=1.
+        # Whether it may be bound waits for its marker: bind_panes, after the loop.
         if [ "$glob" = 1 ] && claude_cmd "$cmd"; then
-            S_SIG="$S_SIG$id$T$allow$T$title"$'\n'
-            if [ "$allow" = 1 ] && [ -n "$title" ]; then
-                # A session waiting on the user fires no hook, so a ▲ that the poller hid would
-                # stay hidden: its mark compares as "never". (error is sticky and may bind.)
-                fgc=$fg; [ -z "$fg" ] || [ "$pstate" != needs-input ] || fgc=never
-                S_CAND="$S_CAND$id$T$fgc$T$title"$'\n'
-                case " $watched " in *" $id "*) S_SERIOUS=1 ;; esac
-                if [ -n "$job" ]; then S_BOUND="$S_BOUND $id"; S_SERIOUS=1; fi
-                job_kept=1
-            fi
+            # A session waiting on the user fires no hook, so a ▲ that the poller hid would
+            # stay hidden: its mark compares as "never". (error is sticky and may bind.)
+            fgc=$fg; [ -z "$fg" ] || [ "$pstate" != needs-input ] || fgc=never
+            S_CL="$S_CL$id$T.$allow$T.$fgc$T.$job$T.$marked$T.$fg$T.$pstate$T.$jstate"
+            S_CL="$S_CL$T.$title"$'\n'
+            job_kept=1
         fi
         if [ -n "$job" ] && [ -z "$job_kept" ]; then
             unbind "$id" "$marked" "$fg" "$pstate" "$jstate"; job=""; jname=""; jstate=""; jsess=""
@@ -315,7 +323,44 @@ scan_panes() {
     done <<EOT
 $rows
 EOT
-    [ "$seen" = 1 ]
+    [ "$seen" = 1 ] || return 1
+    bind_panes
+    return 0
+}
+
+# The claude panes of S_CL, with the job marker each one's screen shows: one capture-pane -e of
+# each in a single tmux call, a US line after each. A pane with a marker, or a title tmux lets
+# it set, may be bound (bind_key in JQ_PROG picks the rung): S_CAND, S_BOUND. Any other pane's
+# job goes. A failed call, as from a pane that closed since the list, sets S_SKIP.
+bind_panes() {
+    local call=() caps id allow fgc job marked fg pstate jstate title sid
+    [ -n "$S_CL" ] || return 0
+    while IFS=$T read -r id _; do
+        [ -n "$id" ] && call+=(capture-pane -p -e -t "$id" \; display-message -p "$US" \;)
+    done <<EOT
+$S_CL
+EOT
+    unset 'call[${#call[@]}-1]'
+    caps=$(tmux "${call[@]}" 2>/dev/null) || { S_SKIP=1; return 0; }
+    while IFS=$T read -r id allow fgc job marked fg pstate jstate title; do
+        [ -n "$id" ] || continue
+        allow=${allow#.}; fgc=${fgc#.}; job=${job#.}; marked=${marked#.}; fg=${fg#.}
+        pstate=${pstate#.}; jstate=${jstate#.}; title=${title#.}
+        sid=""
+        job_seen "${caps%%"$US"*}" && sid=$REPLY
+        caps=${caps#*"$US"}
+        [ "$allow" = 1 ] || title=""
+        S_SIG="$S_SIG$id$T$sid$T$title"$'\n'
+        if [ -n "$sid" ] || [ -n "$title" ]; then
+            S_CAND="$S_CAND$id$T$fgc$T$sid$T$title"$'\n'
+            case " $watched " in *" $id "*) S_SERIOUS=1 ;; esac
+            if [ -n "$job" ]; then S_BOUND="$S_BOUND $id"; S_SERIOUS=1; fi
+        elif [ -n "$job" ]; then
+            unbind "$id" "$marked" "$fg" "$pstate" "$jstate"
+        fi
+    done <<EOT
+$S_CL
+EOT
 }
 
 # Should claude be read, and what does it say? Sets R_OUT to the jq output. 1: not now.
@@ -343,8 +388,8 @@ read_jobs() {
     [ "$rc" = 0 ] || { [ -n "$S_SERIOUS" ] && poll_err "$E_FAIL"; return 1; }
     # An unknown state (research preview) is in no bucket; anything but an array is an error,
     # not "no sessions".
-    R_OUT=$(jq -r --arg panes "$S_CAND" "$JQ_PROG" 2>/dev/null <<<"$out") \
-        || { [ -n "$S_SERIOUS" ] && poll_err "$E_JSON"; return 1; }
+    R_OUT=$(jq -r --arg panes "$S_CAND" --arg sid_re "$SID_RE" "$JQ_PROG" 2>/dev/null \
+        <<<"$out") || { [ -n "$S_SERIOUS" ] && poll_err "$E_JSON"; return 1; }
     return 0
 }
 
@@ -434,7 +479,7 @@ tick() {
         return 0
     fi
     idle=0
-    read_jobs && apply_jobs
+    [ -n "$S_SKIP" ] || { read_jobs && apply_jobs; }
     return 0
 }
 

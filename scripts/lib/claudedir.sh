@@ -29,8 +29,10 @@ pre='\$\{TMUX_COCKPIT_DIR:-\$HOME/\.tmux/plugins/tmux-cockpit\}'
 # anchored at both ends. sl_state is the statusLine: none, ours (scripts/agent-context at root,
 # matched whole, as a hook's command is), wrapped or theirs. A wrapped one is the user's own that
 # install.sh --hooks --wrap-statusline runs after agent-context --pass (#2115): wrap_head, the
-# user's command byte for byte, then a last line }. wrap($head) makes it, with the example's command
-# as $head, and wrap_inner gives the user's command back. hooks_at(f) gives the hooks of a
+# user's command byte for byte, then a last line wrap_tail. The outer group's fd 4 is the real
+# stdout, and agent-context gets it as fd 3 for the job marker (#2255); the pipe's exit status is
+# the user's command's. wrap($head) makes it, with the example's command as $head, and wrap_inner
+# gives the user's command back. hooks_at(f) gives the hooks of a
 # settings.json under the events f picks, through the shapes Claude Code runs only: hooks an object,
 # an event a list of entries, an entry's hooks a list of objects. unroot puts root, wherever a
 # command spells it, as a NUL, which no command a shell runs holds, so a command reads the same at
@@ -70,13 +72,15 @@ def lacks($ex): if $ex | example_ok | not then error("the example is not a sound
     else . as $s | [$ex.hooks | to_entries[] | .key as $e | ($s | cmds($e)) as $have
     | .value[].hooks[].command | unroot | select(. as $c | $have | any(. == $c) | not) | $e]
     | unique end;
-def wrap_head: "^" + root + "/scripts/agent-context --pass \\| \\{\n";
-def wrap($head): $head + " --pass | {\n" + . + "\n}";
-def wrap_inner: sub(wrap_head; "") | rtrimstr("\n}");
+def wrap_head: "^\\{ " + root + "/scripts/agent-context --pass 3>&4 \\| \\{\n";
+def wrap_tail: "\n}; } 4>&1";
+def wrap($head): "{ " + $head + " --pass 3>&4 | {\n" + . + wrap_tail;
+def wrap_inner: sub(wrap_head; "") | rtrimstr(wrap_tail);
 def sl_state: if (.statusLine? // null) == null then "none"
     else ((.statusLine | objects | .command) // "") as $c
     | if $c | test("^" + root + "/scripts/agent-context$") then "ours"
-      elif ($c | test(wrap_head)) and ($c | sub(wrap_head; "") | endswith("\n}")) then "wrapped"
+      elif ($c | test(wrap_head)) and ($c | sub(wrap_head; "") | endswith(wrap_tail))
+      then "wrapped"
       else "theirs" end end;
 def one_value: [inputs] | if length == 1 then .[0] else "not one JSON value\n" | halt_error(6) end;'
 

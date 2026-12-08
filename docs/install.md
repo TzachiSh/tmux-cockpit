@@ -223,9 +223,12 @@ context fill, the usage reading and the session's title, in a `settings.json`
 that has none. One that is there stays, and the run says so (#1813). Then no title or usage
 reaches cockpit, and `install.sh --check` warns on it, with the fix:
 `install.sh --hooks --wrap-statusline` wraps your own instead (#2115). Its command becomes
-`"${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-context --pass | {`, a
-line break, your command byte for byte, a line break and `}`. `agent-context --pass` reads the
-payload, hands it on to your command's stdin, and writes the title and usage on the pane. Your
+`{ "${TMUX_COCKPIT_DIR:-$HOME/.tmux/plugins/tmux-cockpit}"/scripts/agent-context --pass 3>&4 | {`,
+a line break, your command byte for byte, a line break and `}; } 4>&1`.
+`agent-context --pass` reads the payload, hands it on to your command's stdin, and writes the
+title and usage on the pane. In a background job's worker it writes the job marker to fd 3, the
+status line's own stdout, ahead of your line (#2255). A wrap made by cockpit-tui-v0.8.5-rc.3 has
+no fd 3 and reads as your own: put your command back and rerun `--wrap-statusline`. Your
 command's output and exit status are the status line's, and the other keys of your `statusLine`,
 such as `padding`, stay. A `statusLine` that is no object, has no command, has a `type` other
 than `command`, or whose command ends in a backslash is refused, and the file stays as it was.

@@ -1220,11 +1220,12 @@ the list for `v` to come back.
 
 **Background jobs (#448).** A pane that shows a background job (the agent view,
 `claude attach`) takes its state from the job, not from hooks: `scripts/agent-poll`
-binds it when the pane's title names exactly one job, and records the job on the pane
-as `@cockpit_job` (id), `@cockpit_job_name` (name) and `@cockpit_job_session` (the
-job's session id), all cleared when the bind ends. The board draws the name (#460). The
-viewer runs no hook, so the pane has no `@cockpit_session`: the board reads the job's
-session instead, and the row's dir, branch, doing line and subagents come from the job's
+binds it by the job marker on its screen (#2255), else when the pane's title names exactly one
+job, and records the job on the pane as `@cockpit_job` (id), `@cockpit_job_name` (name)
+and `@cockpit_job_session` (the job's session id), all cleared when the bind ends. The
+board draws the name (#460). The viewer runs no hook, so the pane has no
+`@cockpit_session`: the board reads the job's session instead, and the row's dir, branch,
+doing line and subagents come from the job's
 transcript, not the viewer's launch dir (#448). A row's state is the bound job's alone,
 never the transcript's. The info screen's `session` row is the pane's own session, else
 the job's, as `--json`'s is (#1267). The rule, its residual false bind and how the poller

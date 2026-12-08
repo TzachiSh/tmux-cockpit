@@ -13269,8 +13269,9 @@ fi
 
 echo "== install.sh --wrap-statusline: the user's own statusLine runs after cockpit's (#2115) =="
 # A statusLine of the user's own kept cockpit's agent-context from running, so no title and no
-# usage reached cockpit (#1813). --wrap-statusline makes it cockpit's command with --pass, then
-# ' | {', a newline, the user's command byte for byte, a newline and '}'. agent-context --pass
+# usage reached cockpit (#1813). --wrap-statusline makes it '{ ', cockpit's command with --pass
+# and '3>&4 | {', a newline, the user's command byte for byte, a newline and '}; } 4>&1': fd 3 is
+# the real stdout, for a worker's job marker (#2255). agent-context --pass
 # copies its payload to stdout before any guard can end it, and the user's command reads it there
 # and gives the pipe its stdout and exit status. A removal gives the user's command back.
 if ! command -v jq >/dev/null 2>&1; then
@@ -13300,7 +13301,7 @@ WXW="$WX/.claude-w"
 wxseed "$WXW" "$(jq -c '{type: "command", command: ., padding: 2, refreshInterval: 5}' \
     "$WX/orig.json")"
 out=$(slx "$WXW" --hooks)
-printf '%s --pass | {\n%s\n}' "$WXCMD" "$(cat "$WX/orig.raw")" > "$WX/want"
+printf '{ %s --pass 3>&4 | {\n%s\n}; } 4>&1' "$WXCMD" "$(cat "$WX/orig.raw")" > "$WX/want"
 is "--wrap-statusline needs its flag: plain --hooks keeps the user's own and names the flag" \
    "1|0" "$(printf '%s\n' "$out" | grep -c 'install.sh --hooks --wrap-statusline runs it')|$(
         wxcmd "$WXW" | cmp -s - "$WX/orig.raw"; echo $?)"
@@ -13338,11 +13339,17 @@ is "--uninstall --hooks gives it back too" "0" "$(wxcmd "$WXW" | cmp -s - "$WX/o
 # A lookalike outside cockpit's root is the user's own, as #1813's is: no removal unwraps it.
 WXF="$WX/.claude-f"
 wxseed "$WXF" "$(jq -n -c '{type: "command",
-    command: "/opt/x/scripts/agent-context --pass | {\nmy-line\n}"}')"
+    command: "{ /opt/x/scripts/agent-context --pass 3>&4 | {\nmy-line\n}; } 4>&1"}')"
 wxcmd "$WXF" > "$WX/look"
 slx "$WXF" --hooks --remove >/dev/null
 is "--hooks --remove keeps a wrap's lookalike outside cockpit's root" "0" \
    "$(wxcmd "$WXF" | cmp -s - "$WX/look"; echo $?)"
+# The wrap of 0.8.5-rc.3, with no fd 3, is no wrap now (#2255): it reads as the user's own.
+WXO="$WX/.claude-o"
+wxseed "$WXO" "$(jq -n -c --arg h "$WXCMD" '{type: "command",
+    command: ($h + " --pass | {\nmy-line\n}")}')"
+is "--check: a wrap without fd 3, as rc.3 made it, warns as the user's own" "warn" \
+   "$(wxrow "$WXO" | cut -d' ' -f1)"
 # Refused, the file untouched: a } after a last backslash would join the command's last word,
 # and only a command a shell runs can be wrapped.
 wxno() {                      # <statusLine as JSON>: exit|file untouched|the refusal said once
@@ -13406,6 +13413,14 @@ printf '%s' '{"session_name":"wx-bash","context_window":{"used_percentage":43}}'
 wxr bash "$DIR"; rc=$?
 is "and under bash -c" "3|0|{ it's \$HOME }||wx-bash|43" \
    "$(wxgot "$rc")|$(wxpane @cockpit_title)|$(wxpane @panestate_ctx)"
+# In a background worker the job marker leads the user's line, on the wrap's own stdout (#2255).
+WXMARK=$'\e]8;;cockpit-job:s-wx\e\\\xc2\xb7\e]8;;\e\\'
+printf '%s' '{"session_id":"s-wx","context_window":{"used_percentage":45}}' > "$WXD/pay"
+wxr sh "$DIR" TMUX_PANE= CLAUDE_CODE_SESSION_KIND=bg; rc=$?
+is "a wrapped statusLine in a worker under sh -c prints the marker, then the user's own" \
+   "3|0|$WXMARK{ it's \$HOME }|" "$(wxgot "$rc")"
+wxr bash "$DIR" TMUX_PANE= CLAUDE_CODE_SESSION_KIND=bg; rc=$?
+is "and in a worker under bash -c" "3|0|$WXMARK{ it's \$HOME }|" "$(wxgot "$rc")"
 # Every way agent-context ends early still hands the user's own its payload.
 printf '%s' '{"session_name":"wx-guard","context_window":{"used_percentage":44}}' > "$WXD/pay"
 wxr sh "$WXD/nohook"; rc=$?
@@ -13428,7 +13443,7 @@ if ! sig_dfl PIPE; then
     skip_ "a wrapped statusLine whose own never reads its stdin (env cannot reset SIGPIPE)"
 else
     wxseed "$WXR" "$(jq -n -c --arg h "$WXCMD" '{type: "command",
-        command: ($h + " --pass | {\nprintf mine\n}")}')"
+        command: ("{ " + $h + " --pass 3>&4 | {\nprintf mine\n}; } 4>&1")}')"
     mkfifo "$WXD/late"
     { sleep 1; printf '%s' '{"session_name":"wx-late"}'; } > "$WXD/late" &
     wxbg=$!
@@ -13440,9 +13455,9 @@ else
        "0|mine|wx-late" "$rc|$(cat "$WXD/out")|$(wxpane @cockpit_title)"
 fi
 "$TMUX_REAL" -L "$WXS" kill-server >/dev/null 2>&1
-unset -f wxr wxpane wxgot; unset WXS WXD WXP WXR wxbg
+unset -f wxr wxpane wxgot; unset WXS WXD WXP WXR wxbg WXMARK
 fi
-unset -f slx wxseed wxrow wxcmd wxno; unset SLX WX WXCMD WXW WXT WXF wxt wxs
+unset -f slx wxseed wxrow wxcmd wxno; unset SLX WX WXCMD WXW WXT WXF WXO wxt wxs
 fi
 
 echo "== install.sh --hooks installs the cockpit-events mod from this checkout's marketplace (#1420) =="
@@ -25429,6 +25444,27 @@ is "review-gate Stop in a bg worker: exit 0, no tmux call" "0 0" \
    "$(printf '%s' "$AVPAY" | av_bg "$DIR/scripts/review-gate")"
 is "agent-context in a bg worker: exit 0, no tmux call" "0 0" \
    "$(av_bg "$DIR/scripts/agent-context" < "$DIR/tests/fixtures/statusline.json")"
+# Its status line is the one the pane that shows the job draws: it carries the job marker, an
+# OSC 8 link to cockpit-job:<session_id> on the "·", for agent-poll's bind (#2255). Under --pass
+# the marker goes to fd 3, the wrap's own stdout, and the payload on to the user's line.
+AVMARK=$'\e]8;;cockpit-job:s-aa\e\\\xc2\xb7\e]8;;\e\\'
+AVCTX='{"session_id":"s-aa","model":{"display_name":"Opus"},'
+AVCTX+='"context_window":{"used_percentage":42}}'
+avctx() {                     # avctx [args]: agent-context in a bg worker, the payload on stdin
+    : > "$AVLOG"
+    env -u TMUX -u TMUX_PANE CLAUDE_CODE_SESSION_KIND=bg PATH="$AVREC:$PATH" \
+        XDG_STATE_HOME="$AVREC/state" "$DIR/scripts/agent-context" "$@" 2>/dev/null
+}
+avout=$(printf '%s' "$AVCTX" | avctx)
+is "agent-context in a bg worker prints the job marker in its line, with no tmux call (#2255)" \
+   "Opus $AVMARK ctx 42%|0" "$avout|$(wc -l < "$AVLOG" | tr -d ' ')"
+avout=$(printf '%s' "$AVCTX" | sed 's|"s-aa"|"../s aa"|' | avctx)
+is "a session_id that is no plain id prints no marker: the line as a pane's" "Opus · ctx 42%" \
+   "$avout"
+avout=$(printf '%s' "$AVCTX" | avctx --pass 3> "$AVREC/fd3")
+is "under --pass in a bg worker the marker goes to fd 3, the payload to stdout unchanged" \
+   "$AVMARK|$AVCTX" "$(cat "$AVREC/fd3")|$avout"
+unset -f avctx; unset AVMARK AVCTX avout
 # --concede is the agent's own call, not a hook: it still says it recorded nothing.
 is "review-gate --concede in a bg worker still refuses, with no tmux call" "1 0" \
    "$(av_bg "$DIR/scripts/review-gate" --concede why </dev/null)"
@@ -25547,6 +25583,27 @@ av_np() {                     # av_np <title> [command]: a pane; its id
     av_tm select-pane -t "$p" -T "$1"
     printf '%s' "$p"
 }
+# A claude pane titled <title> whose screen shows the job marker (#2255) of each session id sent
+# to it by av_mark, as a worker's status line draws it, and no marker for an empty one.
+av_mp() {                     # av_mp <title>: the pane; its id
+    local p
+    cat > "$AVREC/marks" <<'AVMEOF'
+while read -r s; do
+    printf '\033[H\033[2J'
+    [ -z "$s" ] || printf '\033]8;;cockpit-job:%s\033\\\302\267\033]8;;\033\\' "$s"
+done
+AVMEOF
+    p=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' \
+        "exec -a claude bash $(tq "$AVREC/marks")")
+    av_tm select-pane -t "$p" -T "$1"
+    printf '%s' "$p"
+}
+av_mark() {                   # av_mark <pane> <session id|"">: drawn, and waited for
+    [ -z "$2" ] || av_tm send-keys -t "$1" -l "$2"
+    av_tm send-keys -t "$1" Enter
+    if [ -n "$2" ]; then av_wait "av_tm capture-pane -p -e -t $1 | grep -qF 'cockpit-job:$2'"
+    else av_wait "! av_tm capture-pane -p -e -t $1 | grep -qF 'cockpit-job:'"; fi
+}
 # One bind row of the #756, #761 and #774 blocks: a pane titled alpha running <command>, one
 # poll with bind.json, then its job|name|state against <want> (#791).
 av_bindrow() {                # av_bindrow <label> <command> <want>
@@ -25605,6 +25662,29 @@ av_wait '[ "$(av_tm display -p -t "$AVSEMI" "#{pane_title}")" = "semi;" ]'
 av_bind
 is "a name ending in a semicolon is recorded whole" "mm|semi;|running|" "$(avj "$AVSEMI")"
 av_tm kill-pane -t "$AVSEMI"
+# The job marker binds first, by the job's sessionId, whatever the title says (#2255). bind.json
+# gives job aa the session s-aa and cc s-cc.
+AVMK1=$(av_mp "my own name"); av_mark "$AVMK1" s-aa; av_bind
+is "a pane titled with the user's own name binds the job its marker names (#2255)" \
+   "aa|alpha|running|" "$(avj "$AVMK1")"
+av_mark "$AVMK1" s-cc; av_bind
+is "...follows its marker to another job, the title unchanged" "cc|gamma|done|" "$(avj "$AVMK1")"
+av_mark "$AVMK1" ""; av_bind
+is "...and unbinds when no marker is on its screen" "|||" "$(avj "$AVMK1")"
+av_tm kill-pane -t "$AVMK1"
+AVMK2=$(av_mp "gamma"); av_mark "$AVMK2" s-aa; av_bind
+is "a pane whose title names one job and whose marker names another binds the marker's" \
+   "aa|alpha|running|" "$(avj "$AVMK2")"
+# A tick whose marker read fails, as for a pane that closed after the list, binds and unbinds
+# nothing: the screens are not known.
+AVCAP=$(mktmpd)
+printf '#!/bin/sh\ncase " $* " in *" capture-pane "*) exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$AVCAP/tmux"
+chmod +x "$AVCAP/tmux"
+AVMK3=$(av_mp "my own name"); av_mark "$AVMK3" s-aa; av_bind
+av_once bind.json PATH="$AVCAP:$AVBIN:$PATH" >/dev/null
+is "a tick whose marker read fails keeps the bind" "aa|alpha|running|" "$(avj "$AVMK3")"
+av_tm kill-pane -t "$AVMK2" \; kill-pane -t "$AVMK3"
 # A marked pane: bound, its job's state; unbound, the worst of all as before.
 AVMK=$(av_np "alpha"); av_tm set-option -p -t "$AVMK" @cockpit_agentview 1
 AVMU=$(av_np "nothing"); av_tm set-option -p -t "$AVMU" @cockpit_agentview 1
@@ -26419,9 +26499,18 @@ is "...and is bound to neither" "|||" "$(avj "$AVV")"
 jq '[.[] | select(.id != "ee")]' "$AVF/bind.json" > "$AVLIVE.tmp" && mv "$AVLIVE.tmp" "$AVLIVE"
 av_wait '[ "$(avj "$AVV")" = "dd|twin|running|" ]'
 is "...and binds the tick the other one is gone" "dd|twin|running|" "$(avj "$AVV")"
-# A read nobody waits on that fails is tried once per change of the panes, not every tick.
 av_tm select-pane -t "$AVV" -T "nothing"
 av_wait '[ "$(avj "$AVV")" = "|||" ]'
+# A marker is part of what a change of the panes is (#2255): a pane that binds nothing, read once,
+# is read again when a marker shows on its screen, its title unchanged.
+AVMKS=$(av_mp "nothing")
+av_after 2
+av_mark "$AVMKS" s-aa
+av_wait '[ "$(avj "$AVMKS")" = "aa|alpha|running|" ]'
+is "a marker that shows with no title change is read on the next tick (#2255)" \
+   "aa|alpha|running|" "$(avj "$AVMKS")"
+av_tm kill-pane -t "$AVMKS"
+# A read nobody waits on that fails is tried once per change of the panes, not every tick.
 pid_sig TERM "$AVTP" "$AVTPS" >/dev/null
 av_wait "av_gone $AVTP" || av_kill "$AVTP"; wait "$AVTP" 2>/dev/null
 : > "$AVTRACE"; : > "$AVCLOG"
