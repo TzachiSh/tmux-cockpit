@@ -175,15 +175,18 @@ fn the_board_reads_what_the_sub_verbs_write() {
 }
 
 /// #2119: the env of a sub verb in pane %5, whose stub tmux logs each call to `calls`, its first
-/// two arguments and its last, as the record in between holds a newline. It answers `STUB_TRACE`
-/// as `@cockpit_trace`'s record, or fails with tmux's words under `STUB_FAIL`.
+/// two arguments and each option it names, as the records in between hold a newline. It answers
+/// `STUB_TRACE` as `@cockpit_trace`'s record and `STUB_SWITCH` as subagent-log's switch, or fails
+/// with tmux's words under `STUB_FAIL`.
 fn trace_rig(f: &Fix, stub: (&'static str, &str)) -> Vec<(&'static str, String)> {
     let d = f.0.display();
     let body = format!(
-        "for a; do l=$a; done\n\
-         printf '%s %s %s\\n' \"$1\" \"$2\" \"$l\" >> '{d}/calls'\n\
+        "us=$(printf '\\037'); n=\n\
+         for a; do case $a in *\"$us\"*) ;; @*) n=\"$n $a\" ;; esac; done\n\
+         printf '%s %s%s\\n' \"$1\" \"$2\" \"$n\" >> '{d}/calls'\n\
          [ -z \"$STUB_FAIL\" ] || {{ echo 'no server running on /zz' >&2; exit 1; }}\n\
-         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\n' \"$STUB_TRACE\"\n"
+         [ -z \"$STUB_TRACE\" ] || printf '@cockpit_trace\\037%s\\n' \"$STUB_TRACE\"\n\
+         [ -z \"$STUB_SWITCH\" ] || printf '@cockpit_plugin_subagent-log\\037%s\\n' \"$STUB_SWITCH\"\n"
     );
     fake::stub_tmux(&f.0.join("stub-tmux"), &body);
     vec![
@@ -194,8 +197,8 @@ fn trace_rig(f: &Fix, stub: (&'static str, &str)) -> Vec<(&'static str, String)>
     ]
 }
 
-/// #2119: a sub verb in a tmux pane reads `@cockpit_trace` with one tmux call at each call. With
-/// `on` each call leaves a line, which names the pane and that one call.
+/// #2119: a sub verb in a tmux pane reads `@cockpit_trace` and subagent-log's switch with one tmux
+/// call at each call. With `on` each call leaves a line, which names the pane and that one call.
 #[test]
 fn a_sub_verb_in_a_pane_reads_cockpit_trace_once_and_on_leaves_a_line_each_call() {
     let f = fixture("trace-on");
@@ -207,7 +210,7 @@ fn a_sub_verb_in_a_pane_reads_cockpit_trace_once_and_on_leaves_a_line_each_call(
         assert_eq!(verb_on(&state, "sub-start", &p, &env), (Some(0), String::new()), "{id}");
     }
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
-    assert_eq!(calls, "show-options -gq @cockpit_trace\n".repeat(2));
+    assert_eq!(calls, "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log\n".repeat(2));
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{sid}.jsonl"))).unwrap_or_default();
     let lines: Vec<serde_json::Value> = trace.lines().map(|l| serde_json::from_str(l).expect("a JSON line")).collect();
     assert_eq!(lines.len(), 2, "{trace}");
@@ -229,7 +232,10 @@ fn a_sub_verb_whose_trace_read_fails_or_names_no_mode_runs_no_plugin_and_exits_1
     let state = f.0.join("state");
     let p = r#"{"session_id":"aaaaaaaa-1111-4222-8333-444444444444","agent_id":"a1"}"#;
     for (stub, why) in [
-        (("STUB_FAIL", "1"), "tmux gave no @cockpit_trace: no server running on /zz"),
+        (
+            ("STUB_FAIL", "1"),
+            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log: no server running on /zz",
+        ),
         (("STUB_TRACE", "loud"), r#"@cockpit_trace is "loud": off, on or errors"#),
     ] {
         let rig = trace_rig(&f, stub);
@@ -237,6 +243,63 @@ fn a_sub_verb_whose_trace_read_fails_or_names_no_mode_runs_no_plugin_and_exits_1
         let want = (Some(1), String::new(), format!("cockpit-tui: hook: {why}\n"));
         assert_eq!(verb_said(&state, "sub-start", p, &env), want, "{stub:?}");
     }
+    assert!(!state.exists(), "no plugin ran");
+}
+
+/// #2119: subagent-log's switch rides the trace's one read. With `off` two calls of sub-start make
+/// two tmux calls, each asking for both options, exit 0, and write no subagent log row.
+#[test]
+fn a_sub_verb_reads_its_plugin_switches_in_the_one_call() {
+    let f = fixture("switch-off");
+    let rig = trace_rig(&f, ("STUB_SWITCH", "off"));
+    let env: Vec<(&str, &str)> = rig.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let state = f.0.join("state");
+    for id in ["a1", "a2"] {
+        let p = format!(r#"{{"session_id":"aaaaaaaa-1111-4222-8333-444444444444","agent_id":"{id}"}}"#);
+        assert_eq!(verb_on(&state, "sub-start", &p, &env), (Some(0), String::new()), "{id}");
+    }
+    let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
+    assert_eq!(calls, "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log\n".repeat(2));
+    assert!(!state.join("tmux-cockpit/subs").exists(), "subagent-log ran");
+}
+
+/// #2119: an observed subagent-log runs and its row is dropped, and under the default `errors`
+/// the call's line names that drop.
+#[test]
+fn an_observed_subagent_log_writes_nothing_and_the_default_trace_names_it() {
+    let f = fixture("switch-observe");
+    let rig = trace_rig(&f, ("STUB_SWITCH", "observe"));
+    let env: Vec<(&str, &str)> = rig.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (state, sid) = (f.0.join("state"), "aaaaaaaa-1111-4222-8333-444444444444");
+    let p = format!(r#"{{"session_id":"{sid}","agent_id":"a1"}}"#);
+    assert_eq!(verb_on(&state, "sub-start", &p, &env), (Some(0), String::new()));
+    assert!(!state.join("tmux-cockpit/subs").exists(), "a subagent log row");
+    let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{sid}.jsonl"))).unwrap_or_default();
+    let lines: Vec<serde_json::Value> = trace.lines().map(|l| serde_json::from_str(l).expect("a JSON line")).collect();
+    assert_eq!(lines.len(), 1, "{trace}");
+    let got = &lines[0]["plugins"][0];
+    let want = (
+        &serde_json::json!("subagent-log"),
+        &serde_json::json!([]),
+        &serde_json::json!(["subs"]),
+    );
+    assert_eq!((&got["name"], &got["effects"], &got["dropped"]), want, "{got}");
+}
+
+/// #2119, ruling 7: a switch that names no mode fails the sub verb with why, and no plugin runs,
+/// so nothing is written.
+#[test]
+fn a_switch_that_names_no_mode_fails_the_sub_verb_and_runs_no_plugin() {
+    let f = fixture("switch-bad");
+    let rig = trace_rig(&f, ("STUB_SWITCH", "loud"));
+    let env: Vec<(&str, &str)> = rig.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let state = f.0.join("state");
+    let p = r#"{"session_id":"aaaaaaaa-1111-4222-8333-444444444444","agent_id":"a1"}"#;
+    let why = r#"cockpit-tui: hook: @cockpit_plugin_subagent-log is "loud": on, off or observe"#;
+    assert_eq!(
+        verb_said(&state, "sub-start", p, &env),
+        (Some(1), String::new(), format!("{why}\n"))
+    );
     assert!(!state.exists(), "no plugin ran");
 }
 
