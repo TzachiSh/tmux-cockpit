@@ -159,12 +159,12 @@ decided() { tmux set-option -g @cockpit_restore_decided 1; }
 # is done, or when tm ends first. That start makes the server's environment, which every pane
 # the restore makes takes, so it goes through fresh_tmux.
 PH=''
-# Set before a picker arms its traps, which it does before own_tmpdir names a dir: under set -u an
-# unset name would cut the EXIT trap short (#2209).
+# Set before restore or a picker arms its traps, which each does before own_tmpdir names a dir:
+# under set -u an unset name would cut the EXIT trap short (#2209).
 PICK_DIR=''
-# What every picker's EXIT trap runs, through cleanup_traps: the temp dir, and the placeholder
-# session. PH is set and emptied only inside restore, so for the other pickers the placeholder
-# test does nothing.
+# What the EXIT trap of restore and of each picker runs, through cleanup_traps: the temp dir,
+# and the placeholder session. PH is set and emptied only inside restore, so for the pickers the
+# placeholder test does nothing.
 tm_rm() { rm -rf "$PICK_DIR"; [ -z "$PH" ] || tmux kill-session -t "=$PH" 2>/dev/null; }
 restore() {  # restore NAME
   local name=$1 rc verb arg line
