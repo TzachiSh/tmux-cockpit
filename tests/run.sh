@@ -737,8 +737,6 @@ pid_start() {                 # <pid> -> its start time, or nothing when it is g
     case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
     if [ -r "/proc/$1/stat" ]; then
         read -r s 2>/dev/null < "/proc/$1/stat"; s=${s##*) }; read -ra a <<<"$s"; s=${a[19]:-}
-    elif [ ! -d /proc/self ]; then
-        s=$(ps -o lstart= -p "$1" 2>/dev/null)   # no /proc: to the second, so the pid as well
     fi
     printf '%s' "$s"
 }
@@ -1818,7 +1816,7 @@ msenv="$MS/state/tmux-cockpit/msg/$MSHB/$msid1.json"
 msts=$(cat "$msenv" 2>/dev/null); msts=${msts#*'"timestamp":"'}; msts=${msts:0:10}
 case $msts in "$msday0" | "$msday1") msts=today ;; esac
 is "msg send stores an envelope of mode 600 stamped with today's UTC date" "600|today" \
-    "$(stat -c '%a' "$msenv" 2>/dev/null || stat -f '%Lp' "$msenv" 2>/dev/null)|$msts"
+    "$(stat -c '%a' "$msenv" 2>/dev/null)|$msts"
 # A read prints the body as stored, every time, and only to the session it was sent to. The
 # fetch row above was the first read of msid1, so the row below is the second (#1677). The
 # final . keeps the body's last newline.
@@ -3381,15 +3379,13 @@ fi
 # start drops it and still wakes. The pid is this private server's own pane, read rows ago:
 # its name is checked at the kill, since a board that died meanwhile frees the number (#1213).
 # With /proc, so is the TMUX in its environment: other runs' boards, and the owner's, are named
-# cockpit-tui too. With ps alone there is no environment to read: the name is all.
+# cockpit-tui too.
 BWC="" BWE=""
 if [ -r "/proc/$BWPID1/comm" ]; then
     read -r BWC 2>/dev/null < "/proc/$BWPID1/comm"
     while IFS= read -r -d '' BWX; do
         case "$BWX" in "TMUX=$SOCKDIR/$BW,"*) BWE=1 ;; esac
     done 2>/dev/null < "/proc/$BWPID1/environ"
-elif [ ! -d /proc/self ]; then
-    BWC=$(ps -o comm= -p "$BWPID1" 2>/dev/null); BWC=${BWC##*/}; BWE=1
 fi
 is "board 1's pane pid still names this server's cockpit-tui at its SIGKILL (#1213)" \
    "cockpit-tui|1" "$BWC|$BWE"
@@ -4770,7 +4766,7 @@ is "local path is ~-shortened" " ~"      "$("$DIR/scripts/tmux-where" path 1 "$H
 # A dead pid with cmd=ssh used to print the LOCAL path -- the confidently-wrong
 # answer this script exists to prevent, since tmux has already said the pane is
 # in ssh. The walk failing says nothing about the pane: the pid may have exited,
-# or there may be no /proc at all (macOS, BSD). Fail closed instead.
+# or there may be no /proc at all. Fail closed instead.
 is "an ssh pane whose walk fails says ssh, not a local path" " 󰢹 ssh" \
    "$("$DIR/scripts/tmux-where" path 999999 /tmp/x ssh 2>&1 | plain)"
 is "and reports no branch for it"      "" \
@@ -8373,14 +8369,13 @@ is "cockpit_conf_tpm: an @plugin line in ~/.tmux.conf beside an XDG tmux.conf is
 # trailing comment, as on docs/install.md's line, is not part of it. A ' #' inside the quotes
 # ends the path too, the first one: rc 2, where tmux would keep it.
 is "cockpit_conf_tpm: the run lines that start tpm" \
-   "clone:0 debian:0 brew:0 docs:0 spaced:0 git-clone:2 no-slash:2 home-bin:2 dot:2 $(:
+   "clone:0 debian:0 docs:0 spaced:0 git-clone:2 no-slash:2 home-bin:2 dot:2 $(:
    )hash-in-quotes:2 " \
    "$(. "$DIR/scripts/lib/confline.sh"; unset XDG_CONFIG_HOME; HOME="$CL/h14"
       cl_p="$HOME/.tmux/plugins/tmux-cockpit"; cl_l="set -g @plugin 'o/tmux-cockpit'"
       mkdir -p "$cl_p"
       for cl_f in "clone|run '~/.tmux/plugins/tpm/tpm'" \
           "debian|run '/usr/share/tmux-plugin-manager/tpm'" \
-          "brew|run '/opt/homebrew/opt/tpm/share/tpm/tpm'" \
           "docs|run '~/.tmux/plugins/tpm/tpm'             # last" \
           "spaced|run-shell '/my tools/tpm/tpm'" \
           "git-clone|run 'git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm'" \
@@ -12932,8 +12927,7 @@ case "$(cat "$HK14/dotfiles/settings.json")" in
     *) bad "and the merge landed at the resolved (dotfiles) target" "an agent-state command" \
             "$(head -c200 "$HK14/dotfiles/settings.json")" ;;
 esac
-mode=$(stat -c '%a' "$HK14/dotfiles/settings.json" 2>/dev/null ||
-    stat -f '%Lp' "$HK14/dotfiles/settings.json" 2>/dev/null)
+mode=$(stat -c '%a' "$HK14/dotfiles/settings.json" 2>/dev/null)
 is "and the resolved target keeps its original mode" "644" "$mode"
 rm -rf "$HK14"
 
@@ -14432,7 +14426,7 @@ echo "== tree_diff never writes the agent's index =="
 # untracked files into the same diff). An `add -N` against the real index would
 # rewrite the agent's own index under it mid-commit. Pinned by mtime and size.
 RI=$(mktmpd); "$DIR/tests/fixtures/review/mkfix.sh" untracked "$RI" >/dev/null 2>&1
-ri_stamp() { stat -c '%Y %s' "$RI/.git/index" 2>/dev/null || stat -f '%m %z' "$RI/.git/index"; }
+ri_stamp() { stat -c '%Y %s' "$RI/.git/index"; }
 touch -d '2020-01-01 00:00:00' "$RI/.git/index" 2>/dev/null ||
     touch -t 202001010000 "$RI/.git/index"
 ri_before=$(ri_stamp)
@@ -14491,7 +14485,7 @@ for a in "$@"; do
 done
 if [ -n "$pre" ]; then
     cat "$pre" > "$d/pre.$n"
-    { stat -c %a "$pre" 2>/dev/null || stat -f %Lp "$pre"; } > "$d/premode.$n"
+    stat -c %a "$pre" > "$d/premode.$n"
 fi
 [ -f "$d/out.$n" ] && [ -n "$out" ] && cat "$d/out.$n" > "$out"
 [ -f "$d/err.$n" ] && cat "$d/err.$n" >&2
@@ -16836,7 +16830,7 @@ rw_w='cockpit: could not create the review file (own_tmpfile: nonempty), refusin
 is "--deliver: a mktemp answering a file of the user's leaves it, refuses, a message says why" \
    "kept|1|1" "$(rw_was "$RW/canary" keep)|$rw_rc|$(grep -cF "$rw_w" "$RW/said")"
 # A guard for own_tmpfile's physical path: the new spill is told from the older ones by its
-# name, and through a linked runtime folder (macOS /tmp) the two spellings differ.
+# name, and through a linked runtime folder the two spellings differ.
 ln -s real "$RW/link"
 for rw_t in 1 2 3; do
     : > "$RW/real/tmux-cockpit-review-1-old00$rw_t"
@@ -17013,7 +17007,7 @@ for busy in needs-input running; do
                 "$(cat "$RDSTORE.deliver" 2>/dev/null)" ;;
     esac
     is "the spool is born 0600" "600" \
-        "$(stat -c '%a' "$RDSTORE.deliver" 2>/dev/null || stat -f '%Lp' "$RDSTORE.deliver")"
+        "$(stat -c '%a' "$RDSTORE.deliver")"
     is "no buffer is left behind" "" \
         "$("$TMUX_REAL" -L "$RDS" list-buffers -F '#{buffer_name}' 2>/dev/null |
         grep 'cockpit-review')"
@@ -17156,9 +17150,9 @@ else
     bad "the spillover file is a real file, not a symlink" \
         "a regular file" "$([ -L "$BIGFILE" ] && echo symlink || echo missing)"
 fi
-bigowner=$(stat -c '%U' "$BIGFILE" 2>/dev/null || stat -f '%Su' "$BIGFILE" 2>/dev/null)
+bigowner=$(stat -c '%U' "$BIGFILE" 2>/dev/null)
 is "the spillover file is owned by us" "$(id -un)" "$bigowner"
-bigperm=$(stat -c '%a' "$BIGFILE" 2>/dev/null || stat -f '%Lp' "$BIGFILE" 2>/dev/null)
+bigperm=$(stat -c '%a' "$BIGFILE" 2>/dev/null)
 is "the spillover file is 0600" "600" "$bigperm"
 is "the spillover file holds the full composed review" \
    "$("$DIR/scripts/tmux-review" --compose "$BIGSTORE")" "$(cat "$BIGFILE")"
@@ -17574,7 +17568,7 @@ else
     bad "the review's comment store exists while the popup is open" \
         "one */comments.md under $FDTMPDIR/tmux-cockpit/review" "none"
 fi
-fdmode() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1" 2>/dev/null || echo none; }
+fdmode() { stat -c '%a' "$1" 2>/dev/null || echo none; }
 # The store holds the whole review and its dir the delivered archive: private.
 is "the session dir is born 0700" "700" "$(fdmode "${storefile%/*}")"
 is "the store is born 0600" "600" "$(fdmode "$storefile")"
@@ -17747,7 +17741,7 @@ case "$(cat "$rkspool" 2>/dev/null)" in
          "composed header + keep me" "$(cat "$rkspool" 2>/dev/null)" ;;
 esac
 is "the spool is born 0600" "600" \
-   "$(stat -c '%a' "$rkspool" 2>/dev/null || stat -f '%Lp' "$rkspool")"
+   "$(stat -c '%a' "$rkspool")"
 is "review-gate's handle is armed on the busy pane" "$rkspool" \
    "$("$TMUX_REAL" -L "$RK" show-option -pqv -t "$RK_AGENT" @cockpit_review_spool)"
 case "$("$TMUX_REAL" -L "$RK" capture-pane -p -J -t "$RK_AGENT")" in
@@ -20485,8 +20479,6 @@ is "sock_long with no folder: a red row of its own" "sock_long takes one folder 
 # A folder of 79 bytes less the uid's, so a suite's socket under it, with a 7-digit pid, is 107.
 nh_f="$NH/$(printf 'f%.0s' $(seq 1 $((79 - ${#UID} - ${#NH} - 1))))"
 if need_tmux "sock_long's limit"; then :
-elif [ "$(uname -s)" = Darwin ]; then
-    skip_ "sock_long's limit (macOS's socket path limit is 103; not measured, #1146)"
 elif [ "${#nh_f}" -ne $((79 - ${#UID})) ]; then skip_ "sock_long's limit (TMPDIR too long)"
 else
 # On the run's exit cleanup's list before it starts, for a block cut short (#1104).
@@ -23095,7 +23087,7 @@ cat > "$PND/p/bin/cockpit-tui" <<PNSTUB
 [ "\$1" = label ] && { printf 'lbl%s\n' "\${2#%}"; exit 0; }
 [ "\$1" = workdir ] && exit 1
 dir=\${COCKPIT_ACTION%/*}
-{ stat -c %a "\$dir" 2>/dev/null || stat -f %Lp "\$dir"; } > "$PND/dmode"
+stat -c %a "\$dir" > "$PND/dmode"
 printf evil > "\$COCKPIT_ACTION.clean"
 [ -e "$PND/basket" ] && cp "$PND/basket" "\$COCKPIT_ACTION.basket"
 cat "$PND/line" > "\$COCKPIT_ACTION"
@@ -23340,7 +23332,7 @@ if ph_gone "$PHB"; then ok "^Z closes the panel"; else
 fi
 until_out '?*' ls -- "$PHF" >/dev/null
 is "and keeps its state in the pane's own 0600 file, version 2" "600 cockpit-panel-state 2" \
-   "$({ stat -c %a "$PHF" 2>/dev/null || stat -f %Lp "$PHF"; }) $(head -n 1 "$PHF" 2>/dev/null)"
+   "$(stat -c %a "$PHF") $(head -n 1 "$PHF" 2>/dev/null)"
 
 # Another pane starts fresh and leaves the hidden one alone.
 ph_open "$PHC"
@@ -25461,12 +25453,11 @@ av_kill() {                   # av_kill <pid>: SIGKILL a poller of ours, and the
     # A red row's poller was SIGKILLed alone, and its `sleep 3600` lived on (#613). Bash reaps a
     # job that exits on its own during any later command, and its pid can then be handed on: the
     # poller is signalled only while it is still this shell's child (AGENTS.md: never signal an
-    # unverified pid). Not here (no /proc and no ps): left alone. It is stopped first, and read
+    # unverified pid). Not here (no /proc): left alone. It is stopped first, and read
     # once it shows stopped, so it starts no child while they are read. Each child is killed only
     # if it is still the process that was read: the same pid with the same start time.
     local k kids="" me=$BASHPID pp i
-    pp=$(awk '{sub(/.*\) /, ""); print $2}' "/proc/$1/stat" 2>/dev/null) \
-        || pp=$(ps -o ppid= -p "$1" 2>/dev/null)
+    pp=$(awk '{sub(/.*\) /, ""); print $2}' "/proc/$1/stat" 2>/dev/null)
     [ "${pp// /}" = "$me" ] || return 0
     kill -STOP "$1" 2>/dev/null
     for i in $(seq 1 100); do
@@ -31980,7 +31971,7 @@ else
     fi
 fi
 # The pane's own command line, from a copy of the prelude that writes it down and ends: with
-# the tail on PATH, and with one that refuses --pid, as BSD's and macOS's do.
+# the tail on PATH, and with one that refuses --pid.
 {
     cat "$SG/tests/pre.sh"
     printf '%s\n' 'echo "$$" > "$TMPDIR/pid"' \
@@ -34294,7 +34285,7 @@ sl() {                        # <cmd> <json>  one payload through the hook, exit
 slp() { printf '{"session_id":"%s","hook_event_name":"%s","agent_id":"%s","agent_type":"x"}' "$1" \
         "$2" "$3"
 }
-sl_modes() { stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"; }
+sl_modes() { stat -c '%a' "$1"; }
 is "sub-start exits 0 and prints nothing" "rc=0" \
     "$(sl sub-start "$(slp $SLS SubagentStart afix-224)")"
 sl sub-stop "$(slp $SLS SubagentStop afix-224)" >/dev/null
@@ -37064,14 +37055,12 @@ is "a board whose --version exits 125 under timeout will not run, and is no miss
        r=$?; tui_refusal "$r"; printf "rc=%s|%s" "$r" "$TUI_WHY"' _ "$DIR")"
 # The writers. One whose fifo no site opened is still blocked in open(), named bash, on this
 # shell's stdout (#930), so not by name: each that is still this shell's own child, its parent
-# read back, is ended. /proc first, the ppid after the last ")" as a comm may hold spaces; ps
-# only where there is no /proc at all (macOS). A parent it cannot read
-# back signals nothing.
+# read back, is ended. The ppid is read from /proc, after the last ")" as a comm may hold
+# spaces. A parent it cannot read back signals nothing.
 nt_ppid() {                   # <pid> -> its parent's pid, or nothing
     local s=""
     if [ -r "/proc/$1/stat" ]; then
         read -r s 2>/dev/null < "/proc/$1/stat"; s=${s##*) }; s=${s#* }; s=${s%% *}
-    elif [ ! -d /proc/self ]; then s=$(ps -o ppid= -p "$1" 2>/dev/null); s=${s//[[:space:]]/}
     fi
     printf '%s' "$s"
 }

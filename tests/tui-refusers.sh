@@ -10,7 +10,7 @@
 # "TMUX_TMPDIR not set", then the counts.
 #
 # Linux only: it needs `unshare -rm`. Where that fails (no unshare, or no user
-# namespaces: macOS, a locked-down container) it says so in one line and exits
+# namespaces, as in a locked-down container) it says so in one line and exits
 # 1 before it builds or starts anything. It never runs a binary outside the
 # namespace, since there a plain tmux would reach /tmp/tmux-<uid>.
 # Usage: tests/tui-refusers.sh
