@@ -3379,7 +3379,7 @@ fi
 # start drops it and still wakes. The pid is this private server's own pane, read rows ago:
 # its name is checked at the kill, since a board that died meanwhile frees the number (#1213).
 # With /proc, so is the TMUX in its environment: other runs' boards, and the owner's, are named
-# cockpit-tui too. With ps alone there is no environment to read: the name is all.
+# cockpit-tui too.
 BWC="" BWE=""
 if [ -r "/proc/$BWPID1/comm" ]; then
     read -r BWC 2>/dev/null < "/proc/$BWPID1/comm"
