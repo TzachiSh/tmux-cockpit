@@ -63,10 +63,8 @@ gate_clean() {
     if [ -n "$CLIENT_PID" ]; then
         if [ -r "/proc/$CLIENT_PID/comm" ]; then
             read -r c 2>/dev/null < "/proc/$CLIENT_PID/comm"
-        elif [ ! -d /proc/self ]; then
-            c=$(ps -o comm= -p "$CLIENT_PID" 2>/dev/null)   # macOS: ps prints a path
         fi
-        [ "${c##*/}" != script ] || kill -9 "$CLIENT_PID" 2>/dev/null
+        [ "$c" != script ] || kill -9 "$CLIENT_PID" 2>/dev/null
     fi
     # kill-server does not always unlink the socket, and a run must not
     # litter the socket dir with a file per run.
