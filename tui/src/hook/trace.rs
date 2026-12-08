@@ -2,8 +2,9 @@
 //! `trace/<session_id>.jsonl` in the hook's folders, by contracts/trace-line.schema.json. A line
 //! holds ids, names, counts and times alone: no prompt, no tool input or response, and no error or
 //! panic text. Which calls write one is `@cockpit_trace`'s [`Mode`], which a sub verb in a tmux
-//! pane reads with one tmux call ([`mode()`]). A file past 1 MiB moves to `.1` ([`Dir::cap`]), and
-//! SessionEnd sweeps the files nobody wrote for 7 days ([`sweep`]).
+//! pane reads in its one tmux call, with the plugins' switches ([`super::dispatch::sub`]). A file
+//! past 1 MiB moves to `.1` ([`Dir::cap`]), and SessionEnd sweeps the files nobody wrote for 7
+//! days ([`sweep`]).
 use super::dispatch::{Fault, Ran};
 use super::event::{Body, HookEvent};
 use super::plan::{Dir, Op};
@@ -19,7 +20,7 @@ const TOOL_MAX: usize = 64;
 /// The most digits a line's pane holds: the schema's `^%[0-9]{1,10}$`.
 const PANE_DIGITS: usize = 10;
 /// The tmux option that sets the [`Mode`].
-const OPTION: &str = "@cockpit_trace";
+pub const OPTION: &str = "@cockpit_trace";
 
 /// Which calls write a line, as `@cockpit_trace` says (#2119).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,16 +33,9 @@ pub enum Mode {
     Errors,
 }
 
-/// The mode `@cockpit_trace` sets, read with one tmux call ([`crate::data::global_option`]). A
-/// tmux that does not answer is an error in that function's words, and then no plugin runs
-/// (ruling 7 on #2119).
-pub fn mode() -> Result<Mode, String> {
-    named(&crate::data::global_option(OPTION)?)
-}
-
 /// The mode tmux's answer `said` names. Unset is `errors`, the option's documented default
 /// (ruling 6 on #2119). A value that names no mode is an error that says so.
-fn named(said: &str) -> Result<Mode, String> {
+pub fn named(said: &str) -> Result<Mode, String> {
     match said {
         "" | "errors" => Ok(Mode::Errors),
         "on" => Ok(Mode::On),
