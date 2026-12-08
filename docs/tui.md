@@ -3308,8 +3308,8 @@ note.
   '#{&&:#{@cockpit_switch},#{@cockpit_state_cmd}}' "run-shell -b \"exec #{@cockpit_state_cmd}
   account-auto %N\""`, with ` limit` after a StopFailure whose `error` is `rate_limit`. A failed
   tool's `error` is `running` by then, and a subagent's StopFailure writes nothing (#1704), so
-  neither runs it. A done that holds the pane for background subagents writes no state and runs
-  nothing.
+  neither runs it. A done that holds the pane for a background subagent, shell, monitor or
+  workflow task (#1561) writes no state and runs nothing.
 - `cockpit-tui accounts auto-all <name>` reads `@cockpit_switch` by the same rule. Unset or `key`,
   it exits 0 and asks tmux for nothing more. On `auto` it runs the per-pane move above on each
   pane the board names account `<name>` for (`data::agents_on`), in tmux's order: a busy pane's

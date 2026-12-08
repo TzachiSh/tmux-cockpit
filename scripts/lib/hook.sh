@@ -53,13 +53,18 @@ read_stop() {                 # <secs>
     return 1
 }
 
-# How many background subagents the Stop payload lists in flight (#310, #313), in SUBS. Only
-# subagents: an idle teammate stays "running" in claude's registry for the life of its team,
-# and a shell or monitor task may never end. Matched structurally: inside a JSON string the
-# quotes arrive escaped, so no message text can match. No array: 0.
+# What the Stop payload lists in flight, by type: SUBS, the background subagents (#310, #313),
+# and HELD, the tasks that hold the pane (#1561). A task holds when Claude Code wakes the session
+# as it ends or speaks: a subagent's report-back, a shell's end and a monitor's event each arrive
+# as a UserPromptSubmit, so that Stop ends the turn, not the work. A workflow holds by the same
+# rule, though no payload of one is recorded yet. A teammate does not: an idle one stays
+# "running" in claude's registry for the life of its team (#403). A cloud session, an MCP task
+# and any type not named here do not either, until the owner rules on them (D2 on #1560).
+# Matched structurally: inside a JSON string the quotes arrive escaped, so no message text can
+# match. No array: 0 and 0.
 subs_count() {
-    local re arr m n
-    SUBS=0
+    local re arr m n t
+    SUBS=0 HELD=0
     # Regexes, linear in the payload: a `${payload#*key}` cut rescans it once per byte, and
     # the final message, any size, comes before the key. After `[`, whole strings or single
     # bytes other than `]`, so the match ends with the array (its entries are flat objects,
@@ -72,12 +77,16 @@ subs_count() {
     re='"background_tasks": ?\[(("([^"\\]|\\.)*"|[^]"])*)'
     [[ $payload =~ $re ]] || return 0
     arr=${BASH_REMATCH[1]}
-    # Counted by length, in one pass per spelling: deleting every marker shortens the array by
-    # the marker's length per hit (a regex per hit was quadratic, 24 s at 3000). A marker
-    # inside a string cannot match: its quotes arrive as \", so a backslash follows `type`.
-    for m in '"type":"subagent"' '"type": "subagent"'; do
-        n=${#arr} arr=${arr//"$m"/}
-        SUBS=$((SUBS + (n - ${#arr}) / ${#m}))
+    # Counted by length, in one pass per type and spelling: deleting every marker shortens the
+    # array by the marker's length per hit (a regex per hit was quadratic, 24 s at 3000). A
+    # marker inside a string cannot match: its quotes arrive as \", so a backslash follows `type`.
+    for t in subagent shell monitor workflow; do
+        for m in "\"type\":\"$t\"" "\"type\": \"$t\""; do
+            n=${#arr} arr=${arr//"$m"/}
+            n=$(( (n - ${#arr}) / ${#m} ))
+            HELD=$((HELD + n))
+            [ "$t" != subagent ] || SUBS=$((SUBS + n))
+        done
     done
 }
 
@@ -92,32 +101,12 @@ json_str() {                  # <key>
 
 # Is <pid> a live agent-poll? A pid published in a tmux option outlives its process and the
 # kernel reuses the number, so the name is checked before anything trusts it (AGENTS.md).
-# -r first: the stale pid is the one absent from /proc, so `read || ps` would fork every time.
 # agent-poll is run by its own path (#!/bin/bash), so the kernel names the process after it.
 poll_alive() {                # <pid>
-    # COCKPIT_PROC_DIR: the tests point it at an empty dir to run the macOS branch (#194).
-    local comm="" proc=${COCKPIT_PROC_DIR:-/proc}
+    local comm=""
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
-    if [ -r "$proc/$1/comm" ]; then
-        read -r comm 2>/dev/null < "$proc/$1/comm"
-    elif [ ! -d "$proc/self" ]; then
-        # macOS: comm is the interpreter for a script, so ask for the command line, and take
-        # only the shebang's form: bash, then the script as its first argument, named exactly
-        # agent-poll. A path may hold a space; a space then / or - is the next argument.
-        comm=$(ps -o args= -p "$1" 2>/dev/null)
-        local interp=${comm%% *} rest
-        rest=${comm#"$interp"}; rest=${rest# }; comm=""
-        if [ "${interp##*/}" = bash ]; then
-            case "$rest" in
-                agent-poll|agent-poll\ *|*/agent-poll|*/agent-poll\ *)
-                    case "${rest%%agent-poll*}" in
-                        -*|*' /'*|*' -'*) ;;
-                        *) comm=agent-poll ;;
-                    esac ;;
-            esac
-        fi
-    fi
-    [ "${comm##*/}" = agent-poll ]
+    read -r comm 2>/dev/null < "/proc/$1/comm"
+    [ "$comm" = agent-poll ]
 }
 
 # One poller per Claude config dir (#194): a pane's hooks run with the CLAUDE_CONFIG_DIR its

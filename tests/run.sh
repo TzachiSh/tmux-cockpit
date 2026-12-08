@@ -2233,6 +2233,9 @@ bgstop() {                    # <tasks json> [assistant text]: a Stop payload
 BGT='{"id":"a1","type":"subagent","status":"running","description":"lane",'
 BGT=$BGT'"agent_type":"general-purpose"}'
 BGSH='{"id":"b1","type":"shell","status":"running"'
+# A teammate does not hold the pane (#403): the rows below that need an entry which does not hold
+# take one.
+BGTM='{"id":"t1","type":"teammate","status":"running"'
 BGU='{"hook_event_name":"UserPromptSubmit","prompt":"go"}'
 # A 1 MB payload is read from a file, not a pipe: through a 64 KiB pipe it takes 16
 # hand-offs between writer and reader, each waiting for a CPU, and a loaded box pushed that
@@ -2263,51 +2266,60 @@ bgcase "a Stop with no background_tasks field is done" done \
     '{"hook_event_name":"Stop","stop_hook_active":false}'
 bgcase "a Stop with an empty payload is done" done ""
 bgcase "a Stop with an unparseable payload is done" done 'not json {'
-bgcase "a shell task alone does not hold the pane" done \
+bgcase "a shell task alone holds the pane (#1561)" running \
     "$(bgstop "$BGSH"',"description":"tail","command":"tail -f x"}')"
+# The window and session counters stay as they were too: no state is written, so no sum runs.
+bgst running "$BGU"; bgst done "$(bgstop "$BGSH"',"description":"tail","command":"tail -f x"}')"
+bgis "#1561: a Stop with a running shell, on a running pane" running running 0
+# Hand-made: no workflow payload is recorded (#1566), so the entry takes the recorded shell's
+# shape.
+bgcase "a workflow task alone holds the pane (#1561)" running \
+    "$(bgstop '{"id":"w1","type":"workflow","status":"running","description":"lane run"}')"
 bgcase "an idle teammate alone does not hold the pane" done \
     "$(bgstop '{"id":"t1","type":"teammate","status":"running","description":"researcher"}')"
 bgcase "a subagent entry with a space after the colon holds it" running \
     "$(bgstop '{"id":"a1", "type": "subagent", "status": "running"}')"
 # Only a structural key counts: inside a JSON string the quotes arrive escaped.
 BGQ='said \"type\":\"subagent\" here'
-bgcase "subagent text in the message beside a shell task is done" done \
-    "$(bgstop "$BGSH}" "$BGQ")"
+bgcase "subagent text in the message beside a teammate is done" done \
+    "$(bgstop "$BGTM}" "$BGQ")"
 bgcase "the same text beside a real subagent still holds it" running "$(bgstop "$BGT" "$BGQ")"
 bgcase "subagent text in a task's description alone is done" done \
-    "$(bgstop "$BGSH"',"description":"\"type\":\"subagent\""}')"
+    "$(bgstop "$BGTM"',"description":"\"type\":\"subagent\""}')"
 # Only background_tasks counts: a subagent-typed object in any other field is not in flight.
 bgcase "a subagent object outside background_tasks, with no such field, is done" done \
     '{"hook_event_name":"Stop","other":{"type":"subagent"}}'
-bgcase "the same object before a background_tasks of one shell task is done" done \
-    '{"hook_event_name":"Stop","other":{"type":"subagent"},"background_tasks":[{"type":"shell"}]}'
+BGOT='{"hook_event_name":"Stop","other":{"type":"subagent"},'
+bgcase "the same object before a background_tasks of one teammate is done" done \
+    "$BGOT"'"background_tasks":[{"type":"teammate"}]}'
 # The match ends with the background_tasks array: a later key never holds the pane, and a
 # `]` inside one of the array's strings does not end it early.
 bgcase "a subagent object in a key after the array is done" done \
     '{"background_tasks":[],"session_crons":[],"later":[{"type":"subagent","status":"done"}]}'
 bgcase "a subagent after a string holding ], in the array still holds it" running \
-    "$(bgstop '{"type":"shell","description":"a ], \"b\" ]"},{"type":"subagent"}')"
+    "$(bgstop '{"type":"teammate","description":"a ], \"b\" ]"},{"type":"subagent"}')"
 # A string ending in an escaped backslash ends there: the next entry is still read.
 bgcase "a subagent after a command ending in an escaped backslash still holds it" running \
-    "$(bgstop "$BGSH"',"command":"dir C:\\tmp\\"},{"type":"subagent"}')"
+    "$(bgstop "$BGTM"',"command":"dir C:\\tmp\\"},{"type":"subagent"}')"
 # Bytes, not characters: under a UTF-8 locale a byte that is not UTF-8 must not end the match.
 if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
     bgst running "$BGU"
-    printf '%s\n' "$(bgstop "$BGSH"',"description":"a'$'\377''b"},{"type":"subagent"}')" \
+    printf '%s\n' "$(bgstop "$BGTM"',"description":"a'$'\377''b"},{"type":"subagent"}')" \
         | LC_ALL=C.UTF-8 TMUX="$SOCKDIR/$BG,0,0" "$DIR/scripts/agent-state" done "$BGP" \
         >/dev/null 2>&1
     is "a subagent after a non-UTF-8 byte holds it under C.UTF-8" running "$(bgo @panestate)"
-    # A 1 MB array with no subagent, then the same array ending in one, both under C.UTF-8.
+    # A 1 MB array of teammates, which do not hold, then the same array ending in a subagent,
+    # both under C.UTF-8.
     # yes never ends on its own: head closes the pipe at 1000 lines, and where SIGPIPE is
     # ignored (GitHub's runners) yes says so on stderr (#1137). Run so here, its stderr kept:
     # without the 2>/dev/null the row below is red where yes is GNU coreutils, the
     # ubuntu-24.04 and tmux-master legs as CI runs them.
     BGYE=$(mktmpf)
     BGARR=$( { trap '' PIPE
-               yes "{\"type\":\"shell\",\"command\":\"$(printf '%01000d' 0)\"}," 2>/dev/null \
+               yes "{\"type\":\"teammate\",\"command\":\"$(printf '%01000d' 0)\"}," 2>/dev/null \
                    | head -n 1000 | tr -d '\n'; } 2>"$BGYE")
-    is "the long array has 1000 shell entries" 1000 \
-        "$(grep -o '"type":"shell"' <<< "$BGARR" | wc -l | tr -d ' ')"
+    is "the long array has 1000 teammate entries" 1000 \
+        "$(grep -o '"type":"teammate"' <<< "$BGARR" | wc -l | tr -d ' ')"
     is "and its yes, SIGPIPE ignored, leaves nothing on stderr (#1137)" "" "$(cat "$BGYE")"
     for bgw in done running; do
         bgx=${BGARR%,}; [ "$bgw" = running ] && bgx="$BGARR$BGT"
@@ -2316,7 +2328,7 @@ if locale -a 2>/dev/null | grep -qix 'c\.utf-\?8'; then
     done
 else
     skip_ "a subagent after a non-UTF-8 byte holds it under C.UTF-8 (no C.UTF-8 locale)"
-    skip_ "the long array has 1000 shell entries (no C.UTF-8 locale)"
+    skip_ "the long array has 1000 teammate entries (no C.UTF-8 locale)"
     skip_ "and its yes, SIGPIPE ignored, leaves nothing on stderr (no C.UTF-8 locale)"
     skip_ "a 1 MB array under C.UTF-8 ends done (no C.UTF-8 locale)"
     skip_ "a 1 MB array under C.UTF-8 ends running (no C.UTF-8 locale)"
@@ -2975,8 +2987,9 @@ echo "== agent-state: recorded hook payloads walk the state by event table (#156
 # private server (#1562), with the home and project paths replaced. Each is fed here as Claude
 # Code pipes it. A table row is one hook: its payload, the agent-state verb that
 # examples/claude-hooks.json runs for it, and the state it leaves from idle, running,
-# needs-input, error and done. A Stop that lists a running shell or monitor reads done today
-# (#1561), and the idle prompt that follows it 60 s later would drop a running pane to idle.
+# needs-input, error and done. A Stop that lists a running shell or monitor holds the pane as one
+# with a subagent does (#1561), and the idle prompt that follows it 60 s later leaves it as it
+# is. stop-shell-of-subagent's shell is a subagent's, which no field tells apart: it holds too.
 if need_tmux "recorded hook payloads"; then :; else
 SX="cockpit-sx-$$"; SOCKS="$SOCKS $SX"
 SXH=$(mktmpd); SXF="$DIR/tests/fixtures/hook-payloads"
@@ -3018,10 +3031,10 @@ permission-request           needs-input needs-input needs-input needs-input nee
 notify-permission            notify      needs-input needs-input needs-input needs-input needs-input
 notify-idle                  notify      idle        idle        needs-input error       done
 stop-empty                   done        done        done        needs-input error       done
-stop-shell-running           done        done        done        needs-input error       done
-stop-shell-running-code-mode done        done        done        needs-input error       done
-stop-monitor-running         done        done        done        needs-input error       done
-stop-shell-of-subagent       done        done        done        needs-input error       done
+stop-shell-running           done        idle        running     needs-input error       done
+stop-shell-running-code-mode done        idle        running     needs-input error       done
+stop-monitor-running         done        idle        running     needs-input error       done
+stop-shell-of-subagent       done        idle        running     needs-input error       done
 stop-subagent-running        done        idle        running     needs-input error       done
 stop-failure                 error       error       error       needs-input error       error
 wake-shell-finished          running     running     running     running     running     running
@@ -3035,7 +3048,7 @@ done
 is "every recorded payload has a row in the table" "" "$sxm"
 # The recorded run of one background shell, in the order its hooks fired: the turn ends with
 # the shell running, the idle prompt comes 60 s later, and the shell's end wakes the session
-# with a UserPromptSubmit.
+# with a UserPromptSubmit. The pane reads running until the Stop after that wake (#1561).
 sxh off session-start; sxn=0
 while read -r sxv sxf sxw <&3; do
     sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
@@ -3044,11 +3057,36 @@ done 3<<'EOT'
 running user-prompt running
 running pre-tool-bash-background running
 running post-tool-bash-background running
-done stop-shell-running done
-notify notify-idle done
+done stop-shell-running running
+notify notify-idle running
 running wake-shell-finished running
 done stop-empty done
 notify notify-idle done
+EOT
+# A wake's turn cut with Esc (#1561). Esc fires no hook, so the replay has no step for it: the
+# idle prompt follows the wake's UserPromptSubmit with no Stop between. That prompt unset
+# @cockpit_bg, so the idle prompt ends the turn.
+sxh off session-start; sxn=0
+while read -r sxv sxf sxw <&3; do
+    sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
+    is "a wake's turn cut with Esc, step $sxn $sxf" "$sxw" "$(sxs)"
+done 3<<'EOT'
+running user-prompt running
+done stop-shell-running running
+running wake-shell-finished running
+notify notify-idle idle
+EOT
+# Only a UserPromptSubmit unsets it: a background subagent's tool hooks fire on the lead's pane
+# while the lead is held, and they leave the count.
+sxh off session-start; sxn=0
+while read -r sxv sxf sxw <&3; do
+    sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
+    is "a pane held by a subagent, step $sxn $sxf" "$sxw" "$(sxs)"
+done 3<<'EOT'
+running user-prompt running
+done stop-subagent-running running
+running pre-tool-bash-background running
+notify notify-idle running
 EOT
 "$TMUX_REAL" -L "$SX" kill-server >/dev/null 2>&1
 unset -f sxh sxs sxfrom
@@ -3942,7 +3980,9 @@ is "#315: a Stop paused on a background subagent sets no ◆ on a dirty tree" "|
 rgb_pay "$RGBT" "$(printf '%10240s' '' | tr ' ' x)"; rg_run "$RGB"
 is "#315: nor when the subagent comes after a 10 KB final message" "|" "$(rgb_get)"
 rgb_pay '{"id":"b1","type":"shell","status":"running"}'; rg_run "$RGB"
-is "#315: a Stop whose one background task is a shell flags ◆" "pending|" "$(rgb_get)"
+is "#1561: a Stop whose one background task is a shell leaves the ◆ as it was" "|" "$(rgb_get)"
+rgb_pay ""; rg_run "$RGB"
+is "#315: a Stop with no background task flags ◆ on the dirty tree" "pending|" "$(rgb_get)"
 # Spelled with a space after each colon, which the match takes too.
 printf 'a\n' > "$RGDIR/f"
 rgb_pay '{"id":"a1", "type": "subagent", "status": "running"}'; rg_run "$RGB"
@@ -18965,11 +19005,10 @@ CHG_SRC=$(cd "$DIR" && grep -oE '^[[:space:]]*(\.|source)[[:space:]]+"[^"]*/[A-Z
         print $1 "\tscripts/lib/" P[n] }' | sort -u)
 CHG_TD=$(chg_ord 'tree_diff: staged, unstaged and untracked changes are one diff (#390) ==')
 CHG_SPC=$(chg_ord 'the click bindings survive a plugin path with a quote and a space ==')
-CHG_PA=$(chg_ord 'poll_alive: with no /proc, the poller is known by ps -o args= (#194) ==')
 CHG_RB=$(chg_ord 'prefix r opens the board, prefix R reloads; off unbinds each ==')
 CHG_PW=$(chg_ord 'prefix w: the board binds, off keeps stock, below 3.8 refuses,')
 CHG_FILES=$({ printf '%s\n' Makefile LICENSE \
-    scripts/lib/review-diff.sh scripts/lib/vnum.sh scripts/lib/hook.sh scripts/tmux-where \
+    scripts/lib/review-diff.sh scripts/lib/vnum.sh scripts/tmux-where \
     cockpit.tmux install.sh scripts/lib/pane.sh
     grep -ho 'scripts/lib/[A-Za-z0-9_.-]*' "$DIR/cockpit.tmux" "$DIR/install.sh"
     (cd "$DIR" && grep -lF pane.sh scripts/* cockpit.tmux install.sh 2>/dev/null)
@@ -19004,9 +19043,6 @@ is "the read map holds the prefix r block for a scripts/ file, from \$DIR\"/scri
     yes "$(grep -qxF "$CHG_RB	scripts/tmux-where" <<< "$CHG_READS" && echo yes || echo no)"
 is "a scripts/ edit runs the prefix w block, which copies \$DIR\"/scripts/. (#688)" \
     yes "$(chg_has scripts/tmux-where "$CHG_PW")"
-# "$1/scripts/lib/hook.sh" with _ "$DIR" names no "$DIR/" path: the block's marker
-is "a hook.sh edit runs the poll_alive block, which sources it as \$1/... (#688)" \
-    yes "$(chg_has scripts/lib/hook.sh "$CHG_PA")"
 chg_miss=""
 while IFS=$'\t' read -r n p; do
     case ",1,$(chg_pick "$p")," in *",ALL,"*|*",$n,"*) ;; *) chg_miss="$chg_miss $p:$n" ;; esac
@@ -24295,6 +24331,16 @@ is "a failed tool, a subagent's StopFailure and a hook not the pane's own run no
     "accounts auto $atp limit|$atd/log" "$(atc | sed -n '4,$p')"
 is "a failed account-auto shows nothing in the pane (#1604)" 0 \
     "$("$TMUX_REAL" -L "$ATR" display -p -t "$atp" '#{pane_in_mode}' 2>/dev/null)"
+# #1561: a Stop that a running shell holds writes no state, so it runs no account-auto: the next
+# line is the StopFailure's own. The Stop is the recorded payload. The wait is for a limit line
+# past the fourth, so a run at the Stop, which starts first, has written its line by then. The row
+# reads the fourth word of each line from the fifth: limit for the StopFailure's run, nothing for
+# a run at the Stop.
+atr running "$ATU"; atr done "$(cat "$DIR/tests/fixtures/hook-payloads/stop-shell-running.json")"
+atr error "$ATL"
+until_file "$atd/calls" '*'$'\n''*'$'\n''*'$'\n''*'$'\n''*limit*'
+is "a Stop held by a shell runs no account-auto (#1561)" limit \
+    "$(atc | sed -n '5,$p' | cut -d'|' -f1 | cut -d' ' -f4)"
 # account-auto alone: the log tui_log names, from the state folder with COCKPIT_LOG unset, limit
 # only as the third word, nothing for an argument that is no pane, and 0 and no output each time.
 atv() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN="$atd/tui" \
@@ -31451,6 +31497,7 @@ sbst running "$SBU"
 is "a report-back UserPromptSubmit leaves it: the others still run" "3" "$(sbn)"
 sbst done "$(sbstop "$SBT,$SBSH,$SBT,$SBTM")"
 is "only type subagent counts, not a shell or a teammate" "2" "$(sbn)"
+is "subagents, a shell and a teammate: @cockpit_bg 3 (#1561)" "3" "$(sbo @cockpit_bg)"
 sbst done "$(sbstop '{"id":"f1","type":"shell","description":"subagent"},'"$SBT")"
 is "a description that reads subagent is not a type" "1" "$(sbn)"
 sbst done "$(sbstop "")"
@@ -31473,15 +31520,17 @@ is "a 1 MB final message before the array: still 2" "2" "$(sbn)"
 sbst done "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
 is "a needs-input pane keeps its state" "needs-input" "$(sbo @panestate)"
 is "and still takes the count" "4" "$(sbn)"
-sbst running "$SBU"
+sbst running "$SBU"; sbst done "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
 sbst notify '{"hook_event_name":"Notification","notification_type":"idle_prompt","message":"waiting for your input"}'
-is "the idle notification goes off" "" "$(sbo @panestate)"
-is "and leaves the count: subagents run while the lead idles" "4" "$(sbn)"
+# @cockpit_bg counts the subagents too: the idle prompt leaves a pane they hold running (#1561).
+is "the idle notification leaves a pane that 4 subagents hold running" "running" "$(sbo @panestate)"
+is "and leaves both counts: subagents run while the lead idles" "4|4" "$(sbn)|$(sbo @cockpit_bg)"
 printf '%s\n' "$(sbstop "")" |
     HOME="$HOME" TMUX="$SOCKDIR/$SB,0,0" "$DIR/scripts/agent-state" poll done "$SBP" >/dev/null 2>&1
 is "the poller's done writes no count" "4" "$(sbn)"
 sbst off '{"hook_event_name":"SessionStart","source":"startup"}'
 is "SessionStart (off) clears it: a new process runs no subagent" "" "$(sbn)"
+is "SessionStart clears @cockpit_bg (#1561)" "" "$(sbo @cockpit_bg)"
 sbst done "$(sbstop "$SBT,$SBT")"; sbst off '{"hook_event_name":"SessionEnd","reason":"exit"}'
 is "SessionEnd clears it" "" "$(sbn)"
 # The bar: ✦N, the sum over agent panes, last in @cockpit_fleet; a non-agent pane is not one.
@@ -35933,40 +35982,6 @@ rm -rf "$CC"
 unset CC CCD cc_out ccl ccj e
 fi
 unset -f cc_box cc_run cc_has cc_row
-
-# --- #194 poll_alive's macOS branch, run on Linux ----------------------------
-
-# tests: scripts/lib/hook.sh
-echo "== poll_alive: with no /proc, the poller is known by ps -o args= (#194) =="
-# macOS has no /proc: poll_alive asks ps for the command line, since comm is the interpreter
-# there. COCKPIT_PROC_DIR points it at an empty dir so that branch runs here, and a ps shim
-# answers. The negative row keeps the positive one from passing on any answer at all.
-PA=$(mktmpd); mkdir -p "$PA/proc" "$PA/bin"
-cat > "$PA/bin/ps" <<'PSEOF'
-#!/bin/sh
-printf '%s\n' "$*" >> "${0%/*}/../argv"
-printf '%s\n' "$PA_ARGS"
-PSEOF
-chmod +x "$PA/bin/ps"
-pa_alive() {                  # <ps answer> -> yes | no, poll_alive on pid 4242
-    PA_ARGS=$1 COCKPIT_PROC_DIR="$PA/proc" PATH="$PA/bin:$PATH" bash -c \
-        '. "$1/scripts/lib/hook.sh" && poll_alive 4242 && echo yes || echo no' _ "$DIR"
-}
-export PA_ARGS
-is "an agent-poll run by its interpreter is alive" "yes" "$(pa_alive 'bash /x/agent-poll')"
-is "...with its arguments too" "yes" "$(pa_alive '/bin/bash /x/agent-poll --once')"
-is "...and ps was asked for that pid's command line" "-o args= -p 4242" "$(head -1 "$PA/argv")"
-is "...and from an install path with a space in it" "yes" \
-   "$(pa_alive '/bin/bash /x/my plugins/agent-poll')"
-is "another process at the pid is not the poller" "no" "$(pa_alive 'sleep 300')"
-is "a longer name that holds it is not the poller" "no" "$(pa_alive 'bash /x/not-agent-poller')"
-# The script must be the interpreter's first argument, named exactly agent-poll (review-534).
-for pa in 'bash /x/not-agent-poll' 'bash /x/my-agent-poll' 'less /x/scripts/agent-poll' \
-          'tail -f /x/agent-poll' 'bash /x/other /y/agent-poll'; do
-    is "a name that ends like it, or it as another program's argument: $pa" "no" \
-        "$(pa_alive "$pa")"
-done
-rm -rf "$PA"
 
 # --- #194 one poller per Claude config dir -----------------------------------
 

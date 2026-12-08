@@ -90,11 +90,12 @@ here=$(cd -P "$(dirname "$d")" && pwd)
 
 # The payload's whole line, as agent-state done reads it (#315): background_tasks, the work
 # still in flight, comes after last_assistant_message, which can be any size. 2 s, as
-# read_capped's deadline, inside the hook's own 5 s timeout. SUBS is empty when the read fails,
-# and whether the Stop is paused is then not known. stop_rc keeps read_stop's code: 2, no timeout
+# read_capped's deadline, inside the hook's own 5 s timeout. HELD, the tasks that hold the pane
+# (subs_count, #1561), is empty when the read fails, and whether the Stop is paused is then not
+# known. stop_rc keeps read_stop's code: 2, no timeout
 # on PATH, is named in the reason (#2154).
 read_stop 2; stop_rc=$?
-if [ "$stop_rc" = 0 ]; then subs_count; else SUBS=""; fi
+if [ "$stop_rc" = 0 ]; then subs_count; else HELD=""; fi
 # The fields come from its first 4 KB, as agent-state session reads its ids (#308, #315): an id
 # past the cap is not seen, and the glob below never walks a long final message.
 # The Stop example puts the fields used here before last_assistant_message. Common fields it
@@ -116,15 +117,15 @@ flag_pane() {
     whole=${cur##*"$sep"}; cur=${cur%"$sep"*}
     review=${cur%%"$sep"*}; err_cur=${cur#*"$sep"}
 
-    # A Stop paused on background subagents is no turn's end (#315): Claude Code wakes the
-    # session as each one reports back, and the Stop that ends the last of them decides. The
-    # mark and its reason stay as they are. A payload that could not be read cannot tell
-    # which Stop this is: the mark stays, and the reason says so, and names no timeout on PATH
-    # when that is why (#2154).
-    if [ -z "$SUBS" ]; then
+    # A Stop paused on background work is no turn's end (#315, #1561): Claude Code wakes the
+    # session as a subagent reports back, a shell ends or a monitor speaks, and the Stop of the
+    # turn after the last of them decides. The mark and its reason stay as they are. A payload
+    # that could not be read cannot tell which Stop this is: the mark stays, and the reason
+    # says so, and names no timeout on PATH when that is why (#2154).
+    if [ -z "$HELD" ]; then
         want=$review err="the Stop payload cannot be read"
         [ "$stop_rc" != 2 ] || err="$err: $BOUND_MISS"
-    elif [ "$SUBS" -gt 0 ]; then want=$review err=$err_cur
+    elif [ "$HELD" -gt 0 ]; then want=$review err=$err_cur
     else
         # 0 is a change to review, 1 a clean tree or one only other live sessions changed
         # (lib/writes.sh, #1658). Anything else leaves the mark as it is:
