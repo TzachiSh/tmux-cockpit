@@ -5,10 +5,10 @@
 //! command's screen leaked in three review rounds of #2254:
 //! <https://github.com/TzachiSh/tmux-cockpit/issues/1817#issuecomment-7518847166>.
 //!
-//! On a terminal it asks for the token on stderr and reads one line with echo off
-//! (`read_hidden`), and puts the terminal's settings back on every way out, Ctrl-C included.
-//! Else it reads stdin to its end, at most [`CAP`] bytes. The input, trimmed, must be one
-//! setup-token ([`token_in`]). No byte of the input is ever printed: each refusal is fixed words.
+//! On a terminal it asks for the token on stderr and reads one line with echo off through
+//! [`secret_line`](crate::backend::secret_line), which puts the terminal's settings back on every
+//! way out, Ctrl-C included. Else it reads stdin to its end. It takes at most [`CAP`] bytes.
+//! The input, trimmed, must be one setup-token ([`token_in`]). No byte of the input is ever printed: each refusal is fixed words.
 //!
 //! The token goes to its file and nowhere else: never argv, the environment, a log or a tmux
 //! option. The folder is a private folder ([`own_leaf`](crate::store::own_leaf)), and the file is
@@ -46,101 +46,30 @@ pub fn token_in(input: &[u8]) -> Result<String, &'static str> {
     }
 }
 
-/// How a read from the terminal ended.
-enum Typed {
-    Line(Vec<u8>),
-    /// Ctrl-C, which reaches the read as a byte while ISIG is off.
-    Interrupt,
-}
-
-/// The settings of the terminal on `fd` as they were, put back when this goes.
-struct Saved {
-    fd: libc::c_int,
-    termios: libc::termios,
-}
-
-impl Drop for Saved {
-    fn drop(&mut self) {
-        // SAFETY: tcsetattr reads the saved settings, which this owns.
-        unsafe { libc::tcsetattr(self.fd, libc::TCSANOW, &self.termios) };
-    }
-}
-
-/// One line from the terminal on `fd`, with ECHO, ICANON, ECHONL and ISIG off, as rpassword reads a
-/// password (https://docs.rs/rpassword/latest/src/rpassword/unix.rs.html). Enter ends it, and so
-/// does Ctrl-D on an empty line. Backspace drops the last byte. Ctrl-C ends it as
-/// [`Typed::Interrupt`], for the caller to raise SIGINT once the settings are back. Every return
-/// puts the settings back first, as [`Saved`] goes.
-fn read_hidden(fd: libc::c_int) -> Result<Typed, String> {
-    // SAFETY: termios is plain integers, so all zeroes is a value of it.
-    let mut was: libc::termios = unsafe { std::mem::zeroed() };
-    // SAFETY: tcgetattr writes the terminal's settings into `was`.
-    if unsafe { libc::tcgetattr(fd, &mut was) } != 0 {
-        return Err(format!("cannot read the terminal's settings: {}", std::io::Error::last_os_error()));
-    }
-    let _saved = Saved { fd, termios: was };
-    let mut quiet = was;
-    quiet.c_lflag &= !(libc::ECHO | libc::ICANON | libc::ECHONL | libc::ISIG);
-    quiet.c_cc[libc::VMIN] = 1;
-    quiet.c_cc[libc::VTIME] = 0;
-    // SAFETY: tcsetattr reads `quiet`.
-    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) } != 0 {
-        return Err(format!("cannot turn echo off: {}", std::io::Error::last_os_error()));
-    }
-    let mut line = vec![];
-    loop {
-        let mut b = 0u8;
-        // SAFETY: read writes at most one byte into `b`.
-        match unsafe { libc::read(fd, (&raw mut b).cast(), 1) } {
-            1 => {}
-            0 => break,
-            _ => {
-                let e = std::io::Error::last_os_error();
-                if e.kind() == std::io::ErrorKind::Interrupted {
-                    continue;
-                }
-                return Err(format!("cannot read the input: {e}"));
-            }
-        }
-        match b {
-            b'\n' | b'\r' => break,
-            0x03 => return Ok(Typed::Interrupt),
-            0x04 if line.is_empty() => break,
-            0x7f | 0x08 => {
-                line.pop();
-            }
-            _ if line.len() < CAP => line.push(b),
-            _ => return Err(LONG.to_string()),
-        }
-    }
-    Ok(Typed::Line(line))
-}
-
-/// What the owner gives on stdin: one line typed or pasted on a terminal, asked for on stderr, or
-/// else all of stdin, at most [`CAP`] bytes.
+/// What the owner gives on stdin, at most [`CAP`] bytes: one line typed or pasted on a terminal,
+/// asked for on stderr and read with echo off by [`secret_line`](crate::backend::secret_line), or
+/// else all of stdin.
 fn input(account: &str) -> Result<Vec<u8>, String> {
     // SAFETY: isatty only asks about fd 0.
-    if unsafe { libc::isatty(libc::STDIN_FILENO) } != 1 {
+    let read = if unsafe { libc::isatty(libc::STDIN_FILENO) } != 1 {
         let mut all = vec![];
         std::io::stdin()
             .lock()
             .take(CAP as u64 + 1)
             .read_to_end(&mut all)
             .map_err(|e| format!("cannot read the input: {e}"))?;
-        return if all.len() > CAP { Err(LONG.to_string()) } else { Ok(all) };
+        all
+    } else {
+        let _ = write!(std::io::stderr(), "Paste {account}'s setup-token, then press Enter: ");
+        let line = crate::backend::secret_line(libc::STDIN_FILENO, CAP);
+        // Enter was not echoed, so this ends the prompt's line.
+        crate::out::err_line("");
+        line?
+    };
+    if read.len() > CAP {
+        return Err(LONG.to_string());
     }
-    let _ = write!(std::io::stderr(), "Paste {account}'s setup-token, then press Enter: ");
-    let typed = read_hidden(libc::STDIN_FILENO);
-    // Enter was not echoed, so this ends the prompt's line.
-    crate::out::err_line("");
-    match typed? {
-        Typed::Line(line) => Ok(line),
-        Typed::Interrupt => {
-            // SAFETY: raise sends SIGINT to this process, whose default action ends it.
-            unsafe { libc::raise(libc::SIGINT) };
-            Err("interrupted".to_string())
-        }
-    }
+    Ok(read)
 }
 
 /// Account `account`'s token file: `tmux-cockpit/tokens/<account>` in the config folder of

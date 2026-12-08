@@ -263,7 +263,7 @@ fn on_a_terminal_the_token_is_read_with_echo_off_and_the_settings_put_back() {
 }
 
 /// Ctrl-C on the terminal puts its settings back, then ends the process by SIGINT, with nothing
-/// written and no byte typed shown (#1817).
+/// written and no byte typed shown (#1817). The read is `backend::secret_line`.
 #[test]
 fn ctrl_c_on_a_terminal_puts_the_settings_back_and_ends_by_sigint() {
     let t = fake("intr");
@@ -273,7 +273,8 @@ fn ctrl_c_on_a_terminal_puts_the_settings_back_and_ends_by_sigint() {
     assert_eq!(r.status.and_then(|s| s.signal()), Some(libc::SIGINT), "{}", r.err);
     assert!(r.put_back);
     assert_eq!(String::from_utf8_lossy(&r.echoed), "");
-    assert_eq!((r.out.as_str(), r.err.as_str()), ("", PROMPT));
+    // SIGINT ends it before the newline that ends the prompt's line.
+    assert_eq!((r.out.as_str(), r.err.as_str()), ("", PROMPT.trim_end_matches('\n')));
     assert!(!file);
 }
 
