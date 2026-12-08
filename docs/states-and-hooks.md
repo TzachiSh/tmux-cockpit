@@ -815,8 +815,8 @@ after itself, so `cockpit-tui accounts auto` reads the state this hook wrote. A 
 `error` is `rate_limit` (<https://code.claude.com/docs/en/hooks>, "StopFailure input") adds
 `limit`, so a reading that does not close the account at that point is logged with what it said.
 A failed tool's `error` is `running` by then (#1331), a subagent's StopFailure writes nothing
-(#1704), and a Stop that holds the pane for background subagents writes no state, so none of them
-runs it.
+(#1704), and a Stop that holds the pane for background work (a subagent, shell, monitor or
+workflow task, #1561) writes no state, so none of them runs it.
 
 A Stop's hooks run in parallel (<https://code.claude.com/docs/en/hooks>, "Hook handler fields":
 "When an event fires, its matching hooks run in parallel"). With no subagent files to read, the
