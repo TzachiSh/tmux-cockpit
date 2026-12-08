@@ -644,7 +644,8 @@ Code draws the link only for a terminal it thinks takes hyperlinks: spike 751881
 with `TERM_PROGRAM` and `COLORTERM` style variables or `FORCE_HYPERLINK=1`, and lost it with
 `TERM=tmux-256color` alone. For a pane whose terminal variables are bare, set
 `FORCE_HYPERLINK=1` in its environment. A wrapped status line writes the marker too (#2115);
-one wrapped by cockpit-tui-v0.8.5-rc.3 needs `install.sh --hooks --wrap-statusline` rerun.
+for one wrapped by cockpit-tui-v0.8.5-rc.3, put your command back, then rerun
+`install.sh --hooks --wrap-statusline` (docs/install.md).
 
 **The retry.** `claude attach` draws the marker about 250 ms after its title changes, and a
 re-layout hides it for about 450 ms. So a claude pane with no marker that is bound, or whose
