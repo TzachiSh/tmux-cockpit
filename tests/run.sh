@@ -4098,10 +4098,24 @@ is "and says it needs bash 4, naming the version it found and nothing else" \
     "tmux-review needs bash 4 or newer (found V)." \
     "$("$RGCP/scripts/tmux-review" --delta "$RGAP" 2>&1 >/dev/null |
         sed 's/ (found .*)\.$/ (found V)./')"
+# The three other scripts with the same refusal, each a copy with its version test forced true:
+# the refusal comes first, so a copy needs nothing beside it.
+mkdir -p "$RGCP/b3"
+sed 's/"${BASH_VERSINFO\[0\]:-0}" -lt 4/3 -lt 4/' "$DIR/scripts/tm" > "$RGCP/b3/tm"
+sed 's/"${BASH_VERSINFO\[0\]:-0}" -lt 4/3 -lt 4/' "$DIR/scripts/tmux-branch" \
+    > "$RGCP/b3/tmux-branch"
+sed 's/"${BASH_VERSINFO\[0\]:-0}" -lt 4/3 -lt 4/' "$DIR/scripts/tmux-open-path" \
+    > "$RGCP/b3/tmux-open-path"
+chmod +x "$RGCP/b3/tm" "$RGCP/b3/tmux-branch" "$RGCP/b3/tmux-open-path"
+for rg_s in tm tmux-branch tmux-open-path; do
+    is "$rg_s under bash older than 4 says it needs bash 4, naming the version it found" \
+        "$rg_s needs bash 4 or newer (found V)." \
+        "$("$RGCP/b3/$rg_s" 2>&1 >/dev/null </dev/null | sed 's/ (found .*)\.$/ (found V)./')"
+done
 RG_GATE="$RGCP/scripts/review-gate" rg_run "$RGPAY"
 is "and the Stop hook leaves the pending mark under bash 3" "pending|GRC=0" \
     "$("$TMUX_REAL" -L "$RG" show-option -pqv -t "$RGAP" @cockpit_review)|$(rg_rc)"
-unset RGCP rgl rg_lib
+unset RGCP rgl rg_lib rg_s
 # #960: a Stop whose --delta cannot tell says why in @cockpit_review_err, written and said
 # only when the reason changes. A tmux on PATH logs each write of the option (S) and each
 # message dmsg sends (M), then runs the shim. A copy of scripts/ breaks tmux-review.
