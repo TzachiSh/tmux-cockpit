@@ -24307,10 +24307,13 @@ is "accounts token prints no part of the token (#1817)" \
         "Store this token securely. You won't be able to see it again." \
         "cockpit-tui: accounts: 2's token is in $tkcf")|rc=0" "$tkco"
 tkcn=$(tkc_run "$tkcd/c3" 2 'Error: sign-in was cancelled.')
+# The empty line between the two token lines keeps the export line, whose first word is made of
+# token characters, from going on with the first token. It holds no token, so it is shown.
 tkct=$(tkc_run "$tkcd/c3" 2 "  $TKCTOK" '' "export CLAUDE_CODE_OAUTH_TOKEN=${TKCTOK}x")
 is "accounts token refuses no token and two tokens, and writes nothing (#1817)" \
     "Error: sign-in was cancelled.
 cockpit-tui: accounts: nothing was written: no setup-token in the output|rc=1
+
 cockpit-tui: accounts: nothing was written: 2 different tokens in the output|rc=1
 no folder" "$tkcn
 $tkct
