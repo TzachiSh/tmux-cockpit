@@ -209,7 +209,9 @@ cockpit-tui accounts token 2
 ```
 
 On a terminal it reads one line with echo off, so the paste does not show, and gives the terminal
-its settings back after Enter, Ctrl-D or Ctrl-C. Else it reads its whole stdin, as in
+its settings back after Enter, Ctrl-D, Ctrl-C and a panic. A SIGINT, SIGTERM or SIGHUP sent from
+outside while it reads ends it with echo still off: run `stty sane` to get echo back. Else it
+reads its whole stdin, as in
 `cockpit-tui accounts token 2 < token.txt`. The input, blanks around it aside, must be one token:
 `sk-ant-oat01-` or `sk-ant-oat02-`, then letters, digits, `_` and `-`. It writes the token to
 `tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, or under `~/.config` when that is unset or

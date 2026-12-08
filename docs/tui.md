@@ -2917,8 +2917,10 @@ note.
   `Paste <name>'s setup-token, then press Enter: ` on stderr and reads one line with ECHO,
   ICANON, ECHONL and ISIG off, as rpassword reads a password (`backend::secret_line`). Enter ends
   the line, Ctrl-D on an empty line ends it empty, and Backspace drops the last byte. The terminal
-  gets its settings back on every way out, and a newline on stderr then ends the prompt's line.
-  Ctrl-C puts the settings back, then raises SIGINT. A line over 4096 bytes is read to its end and
+  gets its settings back after Enter, Ctrl-D, Ctrl-C (the byte) and a panic, and a newline on
+  stderr then ends the prompt's line. Ctrl-C puts the settings back, then raises SIGINT. A SIGINT,
+  SIGTERM or SIGHUP sent from outside during the read ends the process with echo still off, and
+  `stty sane` puts it back. A line over 4096 bytes is read to its end and
   refused, so none of it is left for the shell. With no terminal on stdin it reads stdin to its
   end, with no prompt.
 - The input, trimmed of the whitespace around it, must be one setup-token: `sk-ant-oat01-` or
@@ -4052,7 +4054,7 @@ workspace, no crate split.
 
 | module | owns |
 |--------|------|
-| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one (#2176); `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture; the OSC 52 copy; `exit_on_hangup()`, the tty hangup watch; and `secret_line()`, a line read from a terminal with echo off, its settings put back on every way out, Ctrl-C included (#1817). `restore()` is the terminal restore of every screen, on stdout or /dev/tty (#2181), except in the board's SIGHUP and SIGTERM handler, which uses `push`'s `restore_now()`. `init()` restores its own failure once raw mode is on (#2188) |
+| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one (#2176); `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture; the OSC 52 copy; `exit_on_hangup()`, the tty hangup watch; and `secret_line()`, a line read from a terminal with echo off, its settings put back after Enter, Ctrl-D, Ctrl-C and a panic (#1817). `restore()` is the terminal restore of every screen, on stdout or /dev/tty (#2181), except in the board's SIGHUP and SIGTERM handler, which uses `push`'s `restore_now()`. `init()` restores its own failure once raw mode is on (#2188) |
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |

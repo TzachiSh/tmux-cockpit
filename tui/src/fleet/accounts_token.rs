@@ -6,9 +6,10 @@
 //! <https://github.com/TzachiSh/tmux-cockpit/issues/1817#issuecomment-7518847166>.
 //!
 //! On a terminal it asks for the token on stderr and reads one line with echo off through
-//! [`secret_line`](crate::backend::secret_line), which puts the terminal's settings back on every
-//! way out, Ctrl-C included. Else it reads stdin to its end. It takes at most [`CAP`] bytes.
-//! The input, trimmed, must be one setup-token ([`token_in`]). No byte of the input is ever printed: each refusal is fixed words.
+//! [`secret_line`](crate::backend::secret_line), which puts the terminal's settings back after
+//! Enter, Ctrl-D, Ctrl-C and a panic. Else it reads stdin to its end. It takes at most [`CAP`]
+//! bytes. The input, trimmed, must be one setup-token ([`token_in`]). No byte of the input is ever
+//! printed: each refusal is fixed words.
 //!
 //! The token goes to its file and nowhere else: never argv, the environment, a log or a tmux
 //! option. The folder is a private folder ([`own_leaf`](crate::store::own_leaf)), and the file is
