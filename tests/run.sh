@@ -20793,9 +20793,10 @@ SSRC=$(printf '%s\n' "$SSSUB" | ss_hook none 1 "$DIR/scripts/agent-state" sub-st
     echo "rc=$?")
 is "the scrub on and no server answering: exit 0, nothing said, no log anywhere" \
     "rc=0|" "$SSRC|$(ss_all)"
-# #2119: in a pane, a sub verb's cockpit-tui reads @cockpit_trace with one tmux call of its own,
-# after scrub_state's under the scrub. With it on, each call's line is in the folder the scrub
-# picks. A server that does not answer that read gets no write, the scrub off too (ruling 7).
+# #2119: in a pane, a sub verb's cockpit-tui reads @cockpit_trace and each plugin's switch with
+# one tmux call of its own, after scrub_state's under the scrub. With @cockpit_trace on, each
+# call's line is in the folder the scrub picks. A server that does not answer that read gets no
+# write, the scrub off too (ruling 7).
 SSU=aaaaaaaa-1111-4222-8333-444444444444
 SSUSUB='{"session_id":"'"$SSU"'","agent_id":"a1"}'
 ss_new
@@ -20819,6 +20820,29 @@ SSRC=$(printf '%s\n' "$SSSUB" |
     echo "rc=$?")
 is "the scrub off and no server for the trace read: exit 0, nothing said, no log (#2119)" \
     "rc=0|" "$SSRC|$(ss_all)"
+# #2119: subagent-log's switch, @cockpit_plugin_subagent-log, rides that one read. off runs no
+# plugin, observe drops its row and the default trace names the drop, and a value that names no
+# switch fails the hook, which agent-state still ends with 0.
+"$TMUX_REAL" -L "$SS" set-option -g @cockpit_plugin_subagent-log off
+ss_new
+printf '%s\n' "$SSUSUB" |
+    ss_hook log 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "a plugin switched off: in a pane, one tmux call and no subagent log row (#2119)" \
+    "1|" "$(grep -c . "$SSD/calls" 2>/dev/null)|$(ss_all)"
+"$TMUX_REAL" -L "$SS" set-option -g @cockpit_plugin_subagent-log observe
+ss_new
+printf '%s\n' "$SSUSUB" |
+    ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
+is "observe: no subagent log row, and the default trace names the dropped write (#2119)" \
+    "own/tmux-cockpit/trace/$SSU.jsonl " "$(ss_all)"
+"$TMUX_REAL" -L "$SS" set-option -g @cockpit_plugin_subagent-log loud
+ss_new
+SSRC=$(printf '%s\n' "$SSUSUB" |
+    ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start 2>&1
+    echo "rc=$?")
+is "a switch that names no mode: agent-state exits 0 and writes nothing (#2119)" \
+    "rc=0|" "$SSRC|$(ss_all)"
+"$TMUX_REAL" -L "$SS" set-option -gu @cockpit_plugin_subagent-log
 ss_new
 printf '{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write",%s}\n' \
     '"tool_input":{"file_path":"/x/a"}' |

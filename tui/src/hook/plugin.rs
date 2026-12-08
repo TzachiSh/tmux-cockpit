@@ -1,8 +1,8 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
 //! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
 //! and keeps none of its writes. S1 holds only what subagent-log uses (AGENTS.md check 5).
-//! `Cap::Observe` comes back with the `@cockpit_plugin_<name>` observe option, and a typed error
-//! with the first plugin that needs one (rulings 3 and 4 on #2119).
+//! `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` runs it not, and `observe` runs
+//! it under [`Cap::Observe`], so none of its writes is kept (#2119).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
 use std::panic::RefUnwindSafe;
@@ -19,6 +19,8 @@ pub enum Scope {
 pub enum Cap {
     /// Write in the scope.
     State(Scope),
+    /// Write nothing: an observed plugin's grant ([`Switch::Observe`]).
+    Observe,
 }
 
 /// What a plugin may do on one event. A tool event's matcher is the tool's exact name. With none,
@@ -33,6 +35,33 @@ impl Grant {
     /// Whether the grant's caps hold `op`: its folder is one they name.
     pub fn holds(&self, op: &Op) -> bool {
         self.caps.contains(&Cap::State(Scope::Files(op.dir())))
+    }
+}
+
+/// What `@cockpit_plugin_<name>` sets for a plugin (#2119).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    /// `on`, the default: the plugin runs as built.
+    On,
+    /// `off`: the plugin does not run.
+    Off,
+    /// `observe`: the plugin runs, and each write it plans is dropped and named.
+    Observe,
+}
+
+/// The tmux option that switches the plugin `name`: the name as the trace writes it.
+pub fn option(name: &str) -> String {
+    format!("@cockpit_plugin_{name}")
+}
+
+/// The switch tmux's answer `said` names for the plugin `name`. Unset is `on`, the option's
+/// documented default (#2119). A value that names no switch is an error that says so.
+pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
+    match said {
+        "" | "on" => Ok(Switch::On),
+        "off" => Ok(Switch::Off),
+        "observe" => Ok(Switch::Observe),
+        v => Err(format!("{} is {v:?}: on, off or observe", option(name))),
     }
 }
 
@@ -55,4 +84,29 @@ pub trait Plugin: Sync + RefUnwindSafe {
     fn name(&self) -> &'static str;
     fn grants(&self) -> &'static [Grant];
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #2119: unset and `on` run the plugin, `off` and `observe` are theirs, and any other value,
+    /// one tmux made of a newline too, is an error that names the plugin's option.
+    #[test]
+    fn a_switch_is_on_off_or_observe_and_unset_reads_as_on() {
+        let name = "subagent-log";
+        assert_eq!(option(name), "@cockpit_plugin_subagent-log");
+        for (said, want) in [
+            ("", Switch::On),
+            ("on", Switch::On),
+            ("off", Switch::Off),
+            ("observe", Switch::Observe),
+        ] {
+            assert_eq!(switch(name, said), Ok(want), "{said:?}");
+        }
+        for (said, shown) in [("loud", r#""loud""#), ("off\u{1f}on", r#""off\u{1f}on""#)] {
+            let why = format!("@cockpit_plugin_subagent-log is {shown}: on, off or observe");
+            assert_eq!(switch(name, said), Err(why), "{said:?}");
+        }
+    }
 }
