@@ -1474,7 +1474,6 @@ fn canary_files(var: &str) -> &'static [&'static str] {
 /// where a test fails there. Returns what the child touched, as `<var>: <path>`:
 /// nothing, where no test reads or writes the caller's copy (#1066). In that
 /// child it returns nothing at once, so the row that calls it starts no other.
-/// Linux only.
 #[allow(dead_code)]
 pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
     if in_a_whole_child() {
