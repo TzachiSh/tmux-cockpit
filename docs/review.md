@@ -82,10 +82,11 @@ have already been through.
 
 `◆` is written by `review-gate`, the third `Stop` hook, at the turn boundary
 where the agent finishes: it sets `@cockpit_review = pending` when the pane's
-tree still differs from its review base. A `Stop` paused on background subagents
-is no such boundary: the mark stays as it is until the `Stop` that ends the last
-report-back turn (#315). The mark clears when the agent starts
-working again, when that diff goes empty at a later `Stop`, or when you approve
+tree still differs from its review base. A `Stop` paused on background work, a
+subagent, shell, monitor or workflow task still running, is no such boundary: the
+mark stays as it is until the `Stop` of the turn after the last of them wakes the
+session (#315, #1561). The mark clears when the agent starts working again,
+when that diff goes empty at a later `Stop`, or when you approve
 with `a`. The same step marks the window's tab with `◆` and recounts `◆N` in
 `#{E:@cockpit_fleet}`, which tells you how many finished agents nobody has read
 across every session, attached or not. Nothing polls, and a redraw still runs no shell.

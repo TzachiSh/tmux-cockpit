@@ -253,6 +253,10 @@ writes which subagents are still in flight runs beside the one that runs auto mo
 that has just ended can still read as running. The switch then refuses, the log says why, and the
 next turn end tries again.
 
+A turn end that a background shell, monitor or workflow task holds does not run auto mode either.
+The hook writes no state on that `Stop`, so the turn has not ended for it (#1561). The pane is
+tried again at the turn end after the task's end wakes the session.
+
 The closing edge comes once, when the account closes. An idle pane the switch refuses then stays
 until its next turn end. Two panes on one account can pass the closing reading at the same moment,
 and auto mode then runs twice. A pane that both runs move is restarted twice and ends on the same
