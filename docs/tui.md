@@ -3336,7 +3336,9 @@ note.
   stderr, exits 1 and writes nothing.
 - `acct-note` files no reading for a pane with `@cockpit_bill` set
   (`data::note_account_at`), as no run has shown whose allowance the status line reports then.
-- Auto mode's client line gains `, restarted: <why>` when the move took the restart.
+- Auto mode's client line gains `, restarted: <why>` when the move took the restart. The
+  switch's own line, `%N restarts under <b>, ...` or `%N is billed to <b> ...`, goes to stderr by
+  hand only: auto mode logs the move's line alone, so its log names the restart's why once.
 - FIELDS gains field 29, `@cockpit_bill`. `--json` and `--rows` are unchanged.
 
 ### Contract changes for auto mode (#1604, for #61)

@@ -1800,7 +1800,7 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     let (env, mut row) = switch_rig(&f);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
     keep_reading(&f, "2", &reading_at(now, 100));
-    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("3")));
     let p3 = std::fs::canonicalize(f.0.join(".claude-3")).unwrap();
     let set = format!("env {} 'CLAUDE_CONFIG_DIR={}' '/o p/zz-claude'", stripped(), p3.display());
     let cwd = format!("{}/w/a b'c", f.0.display());
@@ -1816,7 +1816,7 @@ fn accounts_switch_restarts_the_pane_under_the_next_open_account() {
     std::fs::remove_file(&respawn).unwrap();
     row[4] = "error".into();
     put_row(&f, &row);
-    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("3")));
     assert!(respawn.exists(), "an error state moves");
 }
 
@@ -1907,6 +1907,12 @@ fn accounts_auto_all_logs_a_word_that_names_no_account() {
     assert!(!f.0.join("respawn-pane").exists(), "nothing restarts");
 }
 
+/// #1817: what `accounts switch %5` says on stderr when it restarts the pane under account `to`,
+/// as its claude has not loaded the account mod.
+fn restarts(to: &str) -> String {
+    format!("cockpit-tui: accounts: %5 restarts under {to}, not through the account mod: its claude has not loaded the account mod\n")
+}
+
 /// #1604: what `accounts switch` unsets on `pane` after its respawn, one argument a line as the
 /// stub writes them: each option the hooks write about the claude a restart ends. The folder's
 /// options are not among them.
@@ -1930,6 +1936,10 @@ fn forgot(pane: &str) -> String {
         "@cockpit_review_spool",
         "@cockpit_review_err",
         "@cockpit_title",
+        "@cockpit_bill",
+        "@cockpit_bill_file",
+        "@cockpit_bill_mod",
+        "@cockpit_bill_said",
     ]
     .iter()
     .map(|o| format!(";\nset-option\n-pqu\n-t\n{pane}\n{o}\n"))
@@ -2020,7 +2030,9 @@ fn accounts_auto_moves_a_pane_whose_account_is_closed() {
     assert!(shown.starts_with(&format!("display-message\n-t\n%5\n-l\n{doubled}")), "{shown:?}");
     let log = auto_log(&f);
     assert!(
-        log.len() == 1 && log[0].starts_with(&format!("accounts auto %5: {said}")),
+        log.len() == 1
+            && log[0].starts_with(&format!("accounts auto %5: {said}"))
+            && log[0].ends_with(", restarted: its claude has not loaded the account mod"),
         "{log:?}"
     );
 }
@@ -2037,7 +2049,9 @@ fn accounts_auto_names_an_agent_with_no_session_name_by_its_folder() {
     let said = "cockpit: t:1 · zz-folder moved from main to 2: main closed ";
     let log = auto_log(&f);
     assert!(
-        log.len() == 1 && log[0].starts_with(&format!("accounts auto %5: {said}")),
+        log.len() == 1
+            && log[0].starts_with(&format!("accounts auto %5: {said}"))
+            && log[0].ends_with(", restarted: its claude has not loaded the account mod"),
         "{log:?}"
     );
 }
@@ -2165,7 +2179,7 @@ fn accounts_auto_logs_why_it_copied_no_trust() {
     std::fs::remove_file(f.0.join("respawn-pane")).unwrap();
     assert_eq!(
         accounts_on(&["switch", "%5"], &env),
-        (Some(0), format!("cockpit-tui: accounts: {why}\n"))
+        (Some(0), format!("cockpit-tui: accounts: {why}\n{}", restarts("2")))
     );
 }
 
@@ -2218,7 +2232,7 @@ fn accounts_switch_leaves_a_claude_whose_subagent_still_runs() {
     session_with_subagent(&pj, true);
     row[14] = "2".into();
     put_row(&f, &row);
-    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("2")));
     assert!(f.0.join("respawn-pane").exists(), "its subagent is done: it moves");
 }
 
@@ -2234,7 +2248,7 @@ fn accounts_switch_leaves_a_claude_whose_hooks_count_subagents_in_flight() {
     switch_refused(&f, &env, SUBS_RUN);
     row[14] = "0".into();
     put_row(&f, &row);
-    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), String::new()));
+    assert_eq!(accounts_on(&["switch", "%5"], &env), (Some(0), restarts("2")));
 }
 
 /// #1984: the switch reads a pane's subagents as the board's fetch does. With no

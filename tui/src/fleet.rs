@@ -250,7 +250,7 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["dirs"] => accounts_dirs(),
         ["pick"] => return picker(),
         ["start", name, pane] if crate::panel::is_pane(pane) => accounts_start(name, pane),
-        ["switch", pane] if crate::panel::is_pane(pane) => accounts_switch(pane, &stderr_note).map(drop),
+        ["switch", pane] if crate::panel::is_pane(pane) => accounts_switch(pane, &stderr_note).map(|m| stderr_note(&m.said)),
         ["auto", pane] if crate::panel::is_pane(pane) => auto_logged(pane, false),
         ["auto", pane, "limit"] if crate::panel::is_pane(pane) => auto_logged(pane, true),
         ["auto-all", name] => auto_all_logged(name),
@@ -446,8 +446,10 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 /// account unsets them. Otherwise it restarts as above, the one fallback the owner allowed: "The
 /// restart switch stays as the fallback when the mod is off or a token is dead"
 /// (<https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223>, answer 3).
-/// Each way ends with one line through `note` that says what it did, and the restart's line says
-/// why. What it did, with the account it moved to and the pane's label.
+/// Each way returns one line in `said` that says what it did, and the restart's line says why. The
+/// switch by hand says it on stderr. Auto mode does not log it, as its own line names the move and
+/// the restart's why ([`auto_pane`]). `note` carries only why the restart copied no trust. What it
+/// did, with the account it moved to and the pane's label.
 fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
     use crate::data::accounts;
     let (_, cwd) = pane_at(pane)?;
@@ -532,8 +534,8 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
                 bill[2],
             ];
             crate::data::tmux_write(&args).ok_or_else(|| format!("tmux did not bill {pane} to {next}"))?;
-            note(&format!("{pane} is billed to {next} through the account mod"));
             return Ok(Moved {
+                said: format!("{pane} is billed to {next} through the account mod"),
                 to: next,
                 label,
                 restart: None,
@@ -546,8 +548,8 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
                 .skip(1)
                 .collect();
             crate::data::tmux_write(&args).ok_or_else(|| format!("tmux did not bill {pane} to {next}"))?;
-            note(&format!("{pane} is billed to its login account {next} again"));
             return Ok(Moved {
+                said: format!("{pane} is billed to its login account {next} again"),
                 to: next,
                 label,
                 restart: None,
@@ -563,8 +565,8 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
     let mut args = switch_args(pane, &next, &work.dir, set, &crate::panel::request::claude_path())?;
     args.extend(crate::data::forget_claude(pane));
     launch(&next, dir, set.is_some(), &args, note).ok_or_else(|| format!("tmux did not restart {pane} under {next}"))?;
-    note(&format!("{pane} restarts under {next}, not through the account mod: {why}"));
     Ok(Moved {
+        said: format!("{pane} restarts under {next}, not through the account mod: {why}"),
         to: next,
         label,
         restart: Some(why),
@@ -572,11 +574,12 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
 }
 
 /// #1817: what [`accounts_switch`] did: the account the pane moved to, its label, and for a
-/// restart why it did not go through the account mod.
+/// restart why it did not go through the account mod, and the line that says what it did.
 struct Moved {
     to: String,
     label: String,
     restart: Option<String>,
+    said: String,
 }
 
 /// #1817: how [`accounts_switch`] moves a pane to account `next`.
@@ -690,7 +693,7 @@ fn auto_pane(pane: &str, limit: bool) -> Result<(), String> {
     let closed = format!("{on} closed {}", fmt_dur(left));
     let note = |e: &str| log(&format!("accounts auto {pane}: {e}"));
     match accounts_switch(pane, &note) {
-        Ok(Moved { to, label, restart }) => {
+        Ok(Moved { to, label, restart, .. }) => {
             let how = restart.map(|why| format!(", restarted: {why}")).unwrap_or_default();
             let said = format!("cockpit: {label} moved from {on} to {to}: {closed}{how}");
             log(&format!("accounts auto {pane}: {said}"));
