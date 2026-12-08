@@ -308,7 +308,7 @@ The hooks and the state each one writes: [states-and-hooks.md](states-and-hooks.
   the review gate.
 - **revdiff** for the `prefix + r` review; tested with v1.13.0. Without it
   `prefix + r` says "revdiff not found" and `tmux-review --request` exits 1.
-  Install it with `bootstrap.sh` or from a
+  Install it with `brew install umputun/apps/revdiff`, from a
   [release package](https://github.com/umputun/revdiff/releases) (deb, rpm or
   an archive). With Go 1.26 or newer, v1.13.0 installs as `app`:
   `go install github.com/umputun/revdiff/app@v1.13.0`, then rename it to

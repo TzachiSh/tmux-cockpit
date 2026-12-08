@@ -172,7 +172,7 @@ if [ "$check" -eq 1 ]; then
     rv=$(PATH=${fp:-$PATH} command -v revdiff 2>/dev/null)
     v=''; [ -z "$rv" ] || v=$("$rv" --version 2>/dev/null)
     v=${v#version: }; v=${v%% *}
-    revfix='bootstrap.sh, or'
+    revfix='bootstrap.sh, or brew install umputun/apps/revdiff, or'
     revfix="$revfix go install github.com/umputun/revdiff/app@v1.13.0 (rename app to revdiff);"
     revfix="$revfix see docs/install.md#requirements"
     if [ -z "$rv" ]; then row fail revdiff 'not found' "$revfix"
