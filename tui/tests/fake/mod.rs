@@ -1578,7 +1578,8 @@ pub fn held_pane(sock: &str, dir: &Path, name: &str) -> (String, Vec<String>) {
 /// shell: the gap inside an exec, where the kernel sets comm before the argv
 /// tmux reads (#1056). Where a process cannot write its own comm, the row would
 /// hold no such gap: it says SKIP with the cause ([`comm_skip`]) and starts a
-/// [`held_pane`]. So it does where there is no /proc, as `ps` gives no argv.
+/// [`held_pane`]. So it does where there is no /proc, where `names` reads
+/// nothing.
 #[allow(dead_code)]
 pub fn named_pane(sock: &str, dir: &Path, name: &str) -> (String, Vec<String>) {
     if !Path::new("/proc/self").is_dir() {
@@ -1639,9 +1640,8 @@ pub fn comm_skip(comm: &Path) -> Option<String> {
 /// default shell reads comm bash and argv[0] bash before the bash it execs
 /// exists; only the rest of its argv tells them apart (#1184).
 /// Red, naming both reads last and the pane's screen, when it never gets there.
-/// On Linux no row pins the comm check, as the argv is the new one only after
-/// comm is. Without /proc there is no argv to read (`ps` gives one name): the
-/// check is comm alone, the whole name.
+/// No row pins the comm check, as the argv is the new one only after comm is.
+/// Without /proc `names` reads nothing, and the wait is red at once.
 #[allow(dead_code)]
 pub fn settle(sock: &str, pane: &str, comm: &str, argv: &[&str]) {
     if let Err(e) = settle_within(sock, pane, comm, argv, 500) {
@@ -1663,10 +1663,13 @@ pub fn settle_within(sock: &str, pane: &str, comm: &str, argv: &[&str], tries: u
     for _ in 0..tries {
         last = names(&pid);
         let (got, args) = &last;
-        // /proc's comm is cut to 15 bytes; `ps` keeps the whole name
-        let comm_ok = got == comm || (args.is_some() && got == comm.get(..15).unwrap_or(comm));
+        let Some(args) = args else {
+            return Err(format!("pane {pane}: no /proc, so its process {pid} cannot be read"));
+        };
+        // /proc's comm is cut to 15 bytes
+        let comm_ok = got == comm || got == comm.get(..15).unwrap_or(comm);
         // and the whole argv: a -c shell shares comm and argv[0] with the shell it execs
-        if comm_ok && args.as_deref().is_none_or(|a| a == argv) {
+        if comm_ok && args.as_slice() == argv {
             return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1680,8 +1683,8 @@ pub fn settle_within(sock: &str, pane: &str, comm: &str, argv: &[&str], tries: u
 }
 
 /// What [`settle`] reads of a process: its comm, and its cmdline split at each
-/// NUL, the argv tmux names a pane by. Where there is no /proc there is no name
-/// and no argv to check: `None`.
+/// NUL, the argv tmux names a pane by. Where there is no /proc it reads nothing:
+/// an empty comm and `None`.
 #[allow(dead_code)]
 fn names(pid: &str) -> (String, Option<Vec<String>>) {
     if !Path::new("/proc/self").is_dir() {
