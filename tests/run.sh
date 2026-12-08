@@ -24288,8 +24288,10 @@ amma=$("$TMUX_REAL" -L "$AMM" display -p -t t: '#{pane_id}' 2>/dev/null)
 ammb=$("$TMUX_REAL" -L "$AMM" split-window -d -P -F '#{pane_id}' -t t: -c "$ammd" \
     'exec sleep 3600' 2>/dev/null)
 amm_run() {
-    TMUX="$SOCKDIR/$AMM,0,0" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$@" 2>&1
-    printf '|rc=%s' "$?"
+    local out rc
+    out=$(TMUX="$SOCKDIR/$AMM,0,0" TMUX_PANE="$ammb" "$DIR/scripts/agent-state" account-mod "$@" 2>&1)
+    rc=$?
+    printf '%s|rc=%s' "$out" "$rc"
 }
 amm_opts() {
     "$TMUX_REAL" -L "$AMM" list-panes -t t: -F '#{pane_id}=#{@cockpit_bill_mod}/#{@cockpit_bill_said}' \
@@ -24304,11 +24306,11 @@ is "account-mod writes what the mod said on its own pane alone (#1817)" \
 "$TMUX_REAL" -L "$AMM" set -pu -t "$amma" @cockpit_bill_mod \; \
     set -pu -t "$amma" @cockpit_bill_said >/dev/null 2>&1
 ammu='agent-state account-mod: usage: account-mod %N loaded|on <account>|refused <account> <why>|rc=1'
+ammo="$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b')"
+ammo="$ammo $(amm_run "$amma" refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2)"
+ammo="$ammo $(amm_run "$amma" on) $(amm_run "$amma" refused 2) $(amm_opts)"
 is "account-mod refuses a word it does not know and writes nothing (#1817)" \
-    "$ammu $ammu $ammu $ammu $ammu $ammu $ammu $amma=/ $ammb=/" \
-    "$(amm_run "$amma" gone) $(amm_run 5 loaded) $(amm_run "$amma" on 'a b') $(amm_run "$amma" \
-    refused 2 "x$(printf '\033')y") $(amm_run "$amma" loaded 2) $(amm_run "$amma" on) \
-    $(amm_run "$amma" refused 2) $(amm_opts)"
+    "$ammu $ammu $ammu $ammu $ammu $ammu $ammu $amma=/ $ammb=/" "$ammo"
 "$TMUX_REAL" -L "$AMM" kill-server >/dev/null 2>&1
 rm -rf "$ammd"
 unset -f amm_run amm_opts
