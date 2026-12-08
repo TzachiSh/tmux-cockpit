@@ -150,6 +150,7 @@ release() {
 # failing the same way.
 E_JQ="no jq on PATH" E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
 E_JSON="claude agents gave unreadable json"
+E_CAP="tmux could not read the claude panes' screens"
 poll_err() {                  # <reason> | ""
     if [ "$1" = "$lasterr" ]; then
         [ -n "$1" ] && poll_err_write "$1" &&
@@ -345,7 +346,8 @@ list_title() {
 # The claude panes of S_CL, with the job marker each one's screen shows: one capture-pane -e of
 # each in a single tmux call, a US line after each. A pane with a marker, or a title tmux lets
 # it set, may be bound (bind_key in JQ_PROG picks the rung): S_CAND, S_BOUND. Any other pane's
-# job goes. A failed call, as from a pane that closed since the list, sets S_SKIP.
+# job goes. A failed call, as from a pane that closed since the list, sets S_SKIP, and S_SERIOUS
+# when one of them is bound: nothing is known of the screens.
 # A pane with no marker is scanned again (S_PEND, tick) when it is bound or its title moved
 # since the last tick, unless it is a foreground session's (@cockpit_fg) or shows agent view's
 # own list (list_title), which no job draws on: an attach draws the marker about 250 ms after
@@ -360,7 +362,15 @@ bind_panes() {
 $S_CL
 EOT
     unset 'call[${#call[@]}-1]'
-    caps=$(tmux "${call[@]}" 2>/dev/null) || { S_SKIP=1; return 0; }
+    if ! caps=$(tmux "${call[@]}" 2>/dev/null); then
+        S_SKIP=1
+        while IFS=$T read -r id _ _ job _; do
+            [ -z "${job#.}" ] || S_SERIOUS=1
+        done <<EOT
+$S_CL
+EOT
+        return 0
+    fi
     while IFS=$T read -r id allow fgc job marked fg pstate jstate title; do
         [ -n "$id" ] || continue
         allow=${allow#.}; fgc=${fgc#.}; job=${job#.}; marked=${marked#.}; fg=${fg#.}
@@ -515,9 +525,10 @@ tick() {
         [ -n "$S_PEND" ] || break
         sleep "$w"; scan_panes || return 1
     done
-    # A failed read keeps the last titles.
+    # A failed read keeps the last titles, and says so while a pane waits on it; the next good
+    # read takes it back (poll_err "" in apply_jobs).
     if [ -n "$S_SKIP" ]; then
-        NT=(); return 0
+        NT=(); [ -n "$S_SERIOUS" ] && poll_err "$E_CAP"; return 0
     fi
     LT=(); for k in "${!NT[@]}"; do LT[$k]=${NT[$k]}; done; NT=()
     for k in $S_PEND; do
@@ -534,7 +545,9 @@ sleeper=""
 # A read error the option holds is one a poller before this one said: this one takes it on, and
 # a good read takes it back. Any other message is another writer's, with its own take-back (#1978).
 lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
-case "$lasterr" in "$E_JQ"|"$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$BOUND_MISS") ;; *) lasterr="" ;; esac
+case "$lasterr" in "$E_JQ"|"$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_CAP"|"$BOUND_MISS") ;;
+    *) lasterr="" ;;
+esac
 if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
 
 # Every exit path lets go of the slot: the script calls cleanup_traps, whose EXIT trap runs

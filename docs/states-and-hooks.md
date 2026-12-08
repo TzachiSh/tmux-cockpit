@@ -639,7 +639,8 @@ pane that shows the job draws that line, and `capture-pane -p -e` gives the link
 the poller reads every claude pane's screen in one tmux call and takes the last marker on it.
 `bind_key` in `scripts/agent-poll` owns the order: a pane with a marker binds the job whose
 `sessionId` it names, whatever its title says; else an agent view's own list title binds
-nothing; else the title rule below. A tick whose read fails binds and unbinds nothing. Claude
+nothing; else the title rule below. A tick whose read fails binds and unbinds nothing, and says
+so in `@cockpit_poll_err` while a pane waits on it. Claude
 Code draws the link only for a terminal it thinks takes hyperlinks: spike 7518814753 kept it
 with `TERM_PROGRAM` and `COLORTERM` style variables or `FORCE_HYPERLINK=1`, and lost it with
 `TERM=tmux-256color` alone. For a pane whose terminal variables are bare, set
@@ -791,6 +792,9 @@ it is set, and points here (#1738).
   waits on. The poller also says it once in a message.
 - `claude agents gave unreadable json`: its output was not a list the poller could read. The
   poller also says it once in a message.
+- `tmux could not read the claude panes' screens`: the one `capture-pane` call that reads the
+  job markers failed while a pane waited on it (#2255). That tick binds and unbinds nothing, and the
+  next good read takes it back. The poller also says it once in a message.
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
   poller (above). A poller refused at its start writes it, and so does a hook that would start one.
 - `a config dir with a control character is not used: ...`: a hook saw such a dir and left its

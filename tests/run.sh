@@ -25695,6 +25695,10 @@ chmod +x "$AVCAP/tmux"
 AVMK3=$(av_mk s-aa); av_bind
 av_once bind.json PATH="$AVCAP:$AVSLP:$AVBIN:$PATH" >/dev/null
 is "a tick whose marker read fails keeps the bind" "aa|alpha|running|" "$(avj "$AVMK3")"
+is "...and says so in @cockpit_poll_err" "tmux could not read the claude panes' screens" \
+   "$(av_tm show-option -gqv @cockpit_poll_err)"
+av_bind
+is "...which the next good read takes back" "" "$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm kill-pane -t "$AVMK2" \; kill-pane -t "$AVMK3"
 # A marked pane: bound, its job's state; unbound, the worst of all as before.
 AVMK=$(av_np "alpha"); av_tm set-option -p -t "$AVMK" @cockpit_agentview 1
