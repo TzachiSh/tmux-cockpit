@@ -954,7 +954,7 @@ const CLEARED: &str = "d=$(mktemp -d) && env -u TMUX -u TMUX_PANE -u TMUX_COCKPI
 
 /// The message a check refuses with, three lines: what is set or unset and what
 /// that would do, the gate and a bare cargo run that clear it, and this binary
-/// alone. cargo's runner clears these for a test binary on the six targets
+/// alone. cargo's runner clears these for a test binary on the four targets
 /// .cargo/config.toml names (#1066), and clears nothing with
 /// COCKPIT_TEST_CLAUDE_GUARD=0 or on another target (#1090), so a run there
 /// meets this from any shell: TMUX_TMPDIR is unset in one outside tmux too.
@@ -963,7 +963,7 @@ fn refusal(what: &str, why: &[String], risk: &str) -> String {
     let exe = std::env::current_exe().unwrap();
     format!(
         "{what} refused (#1066): {}. {risk}\n\
-         Run make tui-test from the checkout: it clears these on the six targets \
+         Run make tui-test from the checkout: it clears these on the four targets \
          .cargo/config.toml names (another: #1090). Or, in tui/: {CLEARED} cargo test\n\
          This binary alone: {CLEARED} {}",
         why.join(", "),
@@ -1475,7 +1475,6 @@ fn canary_files(var: &str) -> &'static [&'static str] {
 /// nothing, where no test reads or writes the caller's copy (#1066). In that
 /// child it returns nothing at once, so the row that calls it starts no other.
 /// Linux only.
-#[cfg(target_os = "linux")]
 #[allow(dead_code)]
 pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
     if in_a_whole_child() {
@@ -1681,31 +1680,25 @@ pub fn settle_within(sock: &str, pane: &str, comm: &str, argv: &[&str], tries: u
 }
 
 /// What [`settle`] reads of a process: its comm, and its cmdline split at each
-/// NUL, the argv tmux names a pane by. Where there is no /proc, `ps` gives one
-/// name (macOS prints a path, cut here to its last part), so there is no argv
-/// to check: `None`.
+/// NUL, the argv tmux names a pane by. Where there is no /proc there is no name
+/// and no argv to check: `None`.
 #[allow(dead_code)]
 fn names(pid: &str) -> (String, Option<Vec<String>>) {
-    if Path::new("/proc/self").is_dir() {
-        let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
-        let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
-        // each argument ends in a NUL; an empty cmdline is no argument at all
-        let raw = raw.strip_suffix(&[0]).unwrap_or(&raw);
-        let argv = raw.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned());
-        let argv = if raw.is_empty() { vec![] } else { argv.collect() };
-        return (comm.trim_end().to_string(), Some(argv));
+    if !Path::new("/proc/self").is_dir() {
+        return (String::new(), None);
     }
-    let out = std::process::Command::new("ps").args(["-o", "comm=", "-p", pid]).output();
-    let c = out
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    (c.rsplit('/').next().unwrap_or_default().to_string(), None)
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).unwrap_or_default();
+    let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    // each argument ends in a NUL; an empty cmdline is no argument at all
+    let raw = raw.strip_suffix(&[0]).unwrap_or(&raw);
+    let argv = raw.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned());
+    let argv = if raw.is_empty() { vec![] } else { argv.collect() };
+    (comm.trim_end().to_string(), Some(argv))
 }
 
 /// Until the thread `tid` of `t` sleeps or has ended: 4000 tries of 5 ms at most, a
 /// failsafe only, since a row's verdict is the thread's own end. A thread that waits
 /// for a lock sleeps there.
-#[cfg(target_os = "linux")]
 #[allow(dead_code)]
 pub fn asleep_or_done(t: &std::thread::JoinHandle<()>, tid: i32) {
     let state = || std::fs::read_to_string(format!("/proc/self/task/{tid}/stat")).unwrap_or_default();

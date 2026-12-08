@@ -151,7 +151,6 @@ fn a_kept_state_folder_is_refused() {
 /// suite under nohup or with them blocked hands them down: the rig's server, told to
 /// go by a TERM it sends itself, is gone afterwards with its panes.
 #[test]
-#[cfg(target_os = "linux")]
 fn the_rig_rows_leave_no_server_handed_a_blocked_term_and_hup() {
     let rows = ["the_hook_options_reach_the_pane_through_the_format"];
     let pid = fake::rows_pass_handed(&rows, &[libc::SIGTERM, libc::SIGHUP]);

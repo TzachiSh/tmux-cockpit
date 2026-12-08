@@ -92,7 +92,7 @@ done
 # The binary gets a socket folder of its own, mode 700, made before it starts,
 # since tmux puts a socket in /tmp when TMUX_TMPDIR names no folder. It is in
 # /tmp, never in a caller's TMUX_TMPDIR or TMPDIR: a socket's path fails past
-# 107 bytes, 103 on macOS, and those run long. It holds sockets and nothing else.
+# 107 bytes, and those run long. It holds sockets and nothing else.
 t=$(mktemp -d /tmp/ct.XXXXXX) || {
     echo "$me: error: no tmux folder in /tmp, the binary was not started binary=$1" >&2
     exit 1

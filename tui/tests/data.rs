@@ -865,7 +865,6 @@ fn planted_row_handed() -> (Result<u32, String>, usize) {
 /// #1075: the planted row passes in a binary started with TERM ignored and blocked,
 /// held there by its own git's reset, and leaves nothing behind.
 #[test]
-#[cfg(target_os = "linux")]
 fn planted_git_config_never_runs_in_a_binary_handed_an_ignored_term() {
     let (run, left) = planted_row_handed();
     assert_eq!((run.as_ref().err(), left), (None, 0), "{run:?}");
@@ -876,7 +875,6 @@ fn planted_git_config_never_runs_in_a_binary_handed_an_ignored_term() {
 /// stdio: the forced row's child. Spawned under fake's lock, held for the spawn alone,
 /// so it takes no write a sibling holds under it, as a data rig's PATH with its failing
 /// `git` first (#1206).
-#[cfg(target_os = "linux")]
 fn forced_child(row: &str, tmp: &Path, env: &[(&str, &str)]) -> std::process::Child {
     use std::os::unix::process::CommandExt;
     let mut c = std::process::Command::new(std::env::current_exe().unwrap());
@@ -898,7 +896,6 @@ fn forced_child(row: &str, tmp: &Path, env: &[(&str, &str)]) -> std::process::Ch
 /// TERM ignored and the reset skipped, forms; once it has, the child is killed, and the
 /// clean-up leaves none of its processes.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_forced_hang_of_the_planted_filter_is_ended_once_it_forms() {
     let name = format!("cockpit-tui-handed-git-forced-{}", std::process::id());
     let tmp = fake::Scratch::fresh(std::env::temp_dir().join(name));
@@ -920,7 +917,6 @@ fn a_forced_hang_of_the_planted_filter_is_ended_once_it_forms() {
 }
 
 /// The child half of the row below, [`fake::sees_no_canary`] by this name in this binary.
-#[cfg(target_os = "linux")]
 const SEES_NO_CANARY: &str = "a_child_sees_no_canary";
 
 #[test]
@@ -935,7 +931,6 @@ fn a_child_sees_no_canary() {
 /// With the fix it cannot go red by luck: the child cannot start while the row holds the
 /// lock. Each green run waits out [`fake::POLLS`] once.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_forced_child_starts_once_a_writer_lets_go() {
     let name = format!("cockpit-tui-forced-canary-{}", std::process::id());
     let tmp = fake::Scratch::fresh(std::env::temp_dir().join(name));
@@ -2431,7 +2426,6 @@ fn a_kept_agents_cache_is_refused() {
 /// it would panic. Since #1110 none can: the `_held` check needs the lock's token, and the
 /// guard-less one takes the lock itself.
 #[test]
-#[cfg(target_os = "linux")]
 fn a_rig_checks_only_once_it_holds_the_lock() {
     let held = Rig::new("held");
     let log = held.dir.join("tui.log").display().to_string();
