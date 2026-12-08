@@ -5,6 +5,7 @@ use crate::data::{Pane, State, fmt_dur};
 use crate::theme::Theme;
 
 pub mod accounts_pick;
+pub mod accounts_token;
 
 /// The glyph pair: status glyph + review mark, the two leading columns.
 pub const MARK: u16 = 2;
@@ -234,13 +235,15 @@ pub fn label_main(args: &[String]) -> i32 {
 /// `accounts add %N` makes a new account's folder and opens a window that logs in under it, which
 /// then runs `accounts added <dir> <dev>:<ino>` (#1815). `accounts dirs` prints each account's name
 /// and folder for a script ([`accounts_dirs`], #2062), and with no account it prints nothing and
-/// exits 0. Exit 1, the reason on stderr, when there is no account for any other verb, when `HOME`
-/// cannot be read, when `accounts dirs` cannot print its list or a folder holds a newline, when
-/// the claude path holds `=` or starts with `-`, when the folder `accounts start` would open in is
-/// gone or can't be entered (#1796), or when tmux refuses the window, and 2 for any other
-/// arguments. `accounts switch` also exits 1 for each refusal it names, and `accounts auto` and
-/// `auto-all` only for what [`auto_logged`] and [`auto_all_logged`] say. `accounts added` says
-/// each step it could not take and exits 1 then.
+/// exits 0. `accounts token <name>` keeps the setup-token on its stdin in account `<name>`'s token
+/// file ([`accounts_token::capture`], #1817). Exit 1, the reason on stderr, when there is no
+/// account for any other verb, when `HOME` cannot be read, when `accounts dirs` cannot print its
+/// list or a folder holds a newline, when the claude path holds `=` or starts with `-`, when the
+/// folder `accounts start` would open in is gone or can't be entered (#1796), or when tmux refuses
+/// the window, and 2 for any other arguments. `accounts switch` and `accounts token` also exit 1
+/// for each refusal they name, and `accounts auto` and `auto-all` only for what [`auto_logged`]
+/// and [`auto_all_logged`] say. `accounts added` says each step it could not take and exits 1
+/// then.
 pub fn accounts_main(args: &[String]) -> i32 {
     let run = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         [] => accounts_list(),
@@ -254,9 +257,10 @@ pub fn accounts_main(args: &[String]) -> i32 {
         ["add", pane] if crate::panel::is_pane(pane) => accounts_add(pane),
         ["added", dir] => return accounts_added(dir, None),
         ["added", dir, mark] => return accounts_added(dir, Some(*mark)),
+        ["token", name] => accounts_token::capture(name),
         _ => {
             crate::out::err_line(
-                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs]",
+                "cockpit-tui: accounts: usage: cockpit-tui accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name>]",
             );
             return 2;
         }

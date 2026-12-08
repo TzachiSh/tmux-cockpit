@@ -2909,6 +2909,27 @@ note.
   refusal asks `--version` once (#2155).
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for `accounts token` (#1817, for #61)
+
+- `cockpit-tui accounts token <name>` reads what `claude setup-token` prints on its stdin and
+  shows every line of it on stdout as it comes, but the lines that hold a token. A line not ended
+  yet, such as a prompt that waits for input, is shown up to where a token could start. A token
+  that reaches the 80-column edge, with only a blank and a box border after it, goes on in the
+  next line when that line holds only token characters, a border and blanks aside.
+- It writes the token, a line, to `tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, else
+  `~/.config` (`fleet::accounts_token::token_path`, by `store::xdg_dir`), through
+  `<name>~tmp` beside it, 0600, renamed into place (`store::replace_file`). The folder is a
+  private folder, made 0700 when missing (`store::own_leaf`). Then it prints
+  `cockpit-tui: accounts: <name>'s token is in <path>` on stdout and exits 0.
+- It writes nothing and exits 1, the reason on stderr after `cockpit-tui: accounts: `, for a
+  name that is no account (`"<name>" is not an account`, before stdin is read), for no config
+  folder, for a stdout that takes no write, and with `nothing was written: <why>` for
+  `no setup-token in the output`, `<n> different tokens in the output`, a token that reaches
+  the edge with a next line that does not go on with it, and a folder that is no private folder.
+- The new module `fleet::accounts_token` holds the capture, `Capture`, with no file, terminal
+  or process, and `token_path` and `place`. Nothing reads the token file yet.
+- `--json` and `--rows` are unchanged.
+
 ### Contract changes for `accounts dirs` (#2062)
 
 - `cockpit-tui accounts dirs` prints each account as its name, a tab, then its folder, a line
@@ -3830,7 +3851,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
@@ -3876,9 +3897,10 @@ character `pick::breaks_line` names is written as `escape_debug` writes it (`\n`
 pane id, a bad `COCKPIT_PANEL_MODE`). The binding treats a missing binary and a non-zero exit the same way.
 `3` is new and for `pane <name>` only: more than one pane holds the name (#1408).
 A verb that prints through `out` (every printing verb but those that write stdout themselves:
-pick, files, branch, resume, `accounts dirs`, msg, layout and hook) ends with exit 0 and no line
-when its reader has gone, as in `cockpit-tui --json | head -1`. Any other failed write ends it
-with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic (#2156).
+pick, files, branch, resume, `accounts dirs`, `accounts token`, msg, layout and hook) ends with
+exit 0 and no line when its reader has gone, as in `cockpit-tui --json | head -1`. Any other
+failed write ends it with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a
+panic (#2156).
 A line a verb writes on stderr goes through `out::err_line()`, which drops a failed write: the
 line is lost and the verb keeps its exit code, never a panic (#2165). A failed terminal restore
 goes through it too: `backend::restore()` restores every screen, on stdout for the screens that
@@ -4020,7 +4042,7 @@ workspace, no crate split.
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |
-| `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
+| `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, the capture of an account's setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log plugin, keeping only the writes its grant allows and appending a line to `trace/` as `@cockpit_trace` asks, which a sub verb in a tmux pane reads with one tmux call (`hook::trace`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
@@ -4038,7 +4060,7 @@ workspace, no crate split.
 | `layout` | `cockpit-tui layout save` (`--auto` too), `layout list`, `layout last` and `layout pinned` (epic #1691): the tmux layout as one JSON file per save under XDG state, the last save's record in `@cockpit_layout_last`, and `data::layout_panes`, its one read ([Layout saves](#layout-saves-1691)); `layout/restore`, `layout plan <save>` and `layout restore <save>`: what a restore of a save does on the live server, per window and pane, and the restore itself ([The plan of a restore](#the-plan-of-a-restore), [The restore](#the-restore)) |
 | `resume` | `cockpit-tui resume running`, `resume live` and `resume command` (epic #1691): whether a session runs already, which sessions run, and the line that resumes one in a folder under its account ([Resume rules](#resume-rules-1691)); `resume::in_folder`, what a pane runs to enter its folder before its program starts (#1796) |
 | `panics` | the process's one panic hook (#2119): `install()`, main's first call, and `on_panic()`, through which `backend::init()`, `pick::open_screen()` and `Push::start()` give it their terminal restore or channel cleanup. Under the release profile's unwind every panic outside a hook plugin, on any thread, runs those cleanups newest first, then std's message, then ends the process by SIGABRT. No other module takes or sets the panic hook (#2125). `in_plugin()` holds the one `catch_unwind`: the hook dispatcher runs each plugin's call through it, and a panic there becomes the plugin's fault in the trace (#2119) |
-| `out` | the lines that a print macro used to print. On stdout through `out::line()` and `out::print()` (#2156): a reader that has gone ends the process with exit 0 and no line, and any other failed write with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic. The verbs that write stdout themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their own writes and exits (#2164). On stderr through `out::err_line()` (#2165), which drops a failed write, so the line is lost and the exit code stays. `lib.rs` and `main.rs` deny clippy's `print_stdout` and `print_stderr`, so no `println!` or `eprintln!` comes back. A failed restore of a screen `backend::init()` opens goes through it too (#2170). A failed cursor show at a screen's exit goes through it too: the backend writes it and returns `Ok`, so ratatui-core's `Terminal` drop prints nothing (#2176) |
+| `out` | the lines that a print macro used to print. On stdout through `out::line()` and `out::print()` (#2156): a reader that has gone ends the process with exit 0 and no line, and any other failed write with exit 1 and `cockpit-tui: cannot print: <error>` on stderr, never a panic. The verbs that write stdout themselves (pick, files, branch, resume, `accounts dirs`, `accounts token`, msg, layout, hook) keep their own writes and exits (#2164, #1817). On stderr through `out::err_line()` (#2165), which drops a failed write, so the line is lost and the exit code stays. `lib.rs` and `main.rs` deny clippy's `print_stdout` and `print_stderr`, so no `println!` or `eprintln!` comes back. A failed restore of a screen `backend::init()` opens goes through it too (#2170). A failed cursor show at a screen's exit goes through it too: the backend writes it and returns `Ok`, so ratatui-core's `Terminal` drop prints nothing (#2176) |
 
 Every action the user takes on a pane, a session or a repository stays a shell script:
 the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tmux

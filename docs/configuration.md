@@ -197,6 +197,25 @@ The board's `m` runs the same switch on the selected agent. Its footer lists the
 on a claude whose hooks say its turn is over, as the switch does not read the pane's own session
 transcript, and a refusal stays on the footer until a key.
 
+### An account's setup-token (#1817)
+
+`cockpit-tui accounts token <name>` keeps the setup-token of account `<name>`, as
+`cockpit-tui accounts` names it, for the account switch #1817 is still to add. Pipe
+`claude setup-token` into it, and sign in as that account when it asks:
+
+```sh
+claude setup-token | cockpit-tui accounts token 2
+```
+
+It shows every line `claude setup-token` prints but the token's, and writes the token to
+`tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, or under `~/.config` when that is unset or
+not an absolute path: a 0600 file in a 0700 folder. The token is never shown, logged, put in a
+tmux option or passed on a command line. Run it again to replace the token. It writes nothing,
+and says why, when the name is no account, when the output holds no token or two different
+ones, when a token runs to the 80-column edge and the next line does not go on with it, as the
+token may be cut, and when the folder is there but is a link, is not yours, or is open to your
+group or others. Nothing reads the file yet.
+
 ### Auto mode
 
 `@cockpit_switch` says when the switch runs. `key`, the default, leaves it to the board's `m`.

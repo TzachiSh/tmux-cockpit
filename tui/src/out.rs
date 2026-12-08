@@ -6,8 +6,8 @@
 //! write to a pipe with no reader fails with `BrokenPipe` and ends nothing by itself. Here it ends
 //! the process with exit 0 and no line, as ripgrep and bat end. Any other failed write ends it with
 //! exit 1 and `cockpit-tui: cannot print: <error>` on stderr. The verbs that write stdout
-//! themselves (pick, files, branch, resume, `accounts dirs`, msg, layout, hook) keep their own
-//! writes and exits (#2164).
+//! themselves (pick, files, branch, resume, `accounts dirs`, `accounts token`, msg, layout,
+//! hook) keep their own writes and exits (#2164, #1817).
 //!
 //! A stderr line goes through [`err_line()`], which drops a failed write: the line is lost and the
 //! exit code stays. lib.rs and main.rs deny clippy's `print_stdout` and `print_stderr`, so no print

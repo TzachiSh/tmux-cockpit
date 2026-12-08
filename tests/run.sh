@@ -24215,6 +24215,49 @@ rm -rf "$aswd"
 unset -f asw_run
 fi
 
+echo "== accounts token keeps a setup-token in its account's file and shows the rest (#1817) =="
+# `claude setup-token | cockpit-tui accounts token <account>` shows each line of the output but the
+# token's, and writes the token to <config>/tmux-cockpit/tokens/<account>, 0600 in a 0700 folder.
+# The printer here is printf with a made-up token, never claude. Each run sets umask 022, as a
+# login shell does, so a file or folder made with the caller's umask would show as 644 or 755.
+tkcd=$(cd -P "$(mktmpd)" && pwd)
+mkdir -p "$tkcd/h/.claude" "$tkcd/h/.claude-2"
+TKCTOK=sk-ant-oat01-zzFAKErow0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP_-0123
+# <config folder> <account> <line>...: the lines piped to accounts token, its stdout and stderr,
+# then |rc=<its exit>
+tkc_run() {
+    local cfg=$1 acct=$2 out rc
+    shift 2
+    out=$( (umask 022; printf '%s\n' "$@" 2>/dev/null | HOME="$tkcd/h" XDG_CONFIG_HOME="$cfg" \
+        "$COCKPIT_TUI_BIN" accounts token "$acct") 2>&1)
+    rc=$?
+    printf '%s|rc=%s' "$out" "$rc"
+}
+tkcf="$tkcd/c1/tmux-cockpit/tokens/2"
+tkco=$(tkc_run "$tkcd/c1" 2 'Your OAuth token (valid for one year):' '' "  $TKCTOK" '' \
+    "Store this token securely. You won't be able to see it again.")
+is "accounts token writes the token 0600 in a 0700 folder under a umask of 022 (#1817)" \
+    "600 700|$TKCTOK" "$(stat -c %a "$tkcf" "${tkcf%/*}" 2>&1 | paste -sd' ')|$(cat "$tkcf" 2>&1)"
+is "accounts token prints no part of the token (#1817)" \
+    "$(printf '%s\n' 'Your OAuth token (valid for one year):' '' '' \
+        "Store this token securely. You won't be able to see it again." \
+        "cockpit-tui: accounts: 2's token is in $tkcf")|rc=0" "$tkco"
+tkcn=$(tkc_run "$tkcd/c3" 2 'Error: sign-in was cancelled.')
+tkct=$(tkc_run "$tkcd/c3" 2 "  $TKCTOK" "export CLAUDE_CODE_OAUTH_TOKEN=${TKCTOK}x")
+is "accounts token refuses no token and two tokens, and writes nothing (#1817)" \
+    "Error: sign-in was cancelled.
+cockpit-tui: accounts: nothing was written: no setup-token in the output|rc=1
+cockpit-tui: accounts: nothing was written: 2 different tokens in the output|rc=1
+no folder" "$tkcn
+$tkct
+$([ -e "$tkcd/c3" ] && echo folder made || echo no folder)"
+is "accounts token refuses a name that is not an account (#1817)" \
+    'cockpit-tui: accounts: "9" is not an account|rc=1|no folder' \
+    "$(tkc_run "$tkcd/c4" 9 "  $TKCTOK")|$([ -e "$tkcd/c4" ] && echo folder made || echo no folder)"
+rm -rf "$tkcd"
+unset -f tkc_run
+unset tkcd tkcf tkco tkcn tkct TKCTOK
+
 echo "== agent-state: the end of a turn runs auto mode's account-auto for the pane (#1604) =="
 # With @cockpit_switch set, a done or error hook of the pane's own claude (TMUX_PANE is the pane)
 # has tmux run `agent-state account-auto <pane>` through run-shell -b, last in its one tmux call,
