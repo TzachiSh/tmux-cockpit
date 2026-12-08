@@ -2286,8 +2286,9 @@ bgcase "subagent text in a task's description alone is done" done \
 # Only background_tasks counts: a subagent-typed object in any other field is not in flight.
 bgcase "a subagent object outside background_tasks, with no such field, is done" done \
     '{"hook_event_name":"Stop","other":{"type":"subagent"}}'
+BGOT='{"hook_event_name":"Stop","other":{"type":"subagent"},'
 bgcase "the same object before a background_tasks of one teammate is done" done \
-    '{"hook_event_name":"Stop","other":{"type":"subagent"},"background_tasks":[{"type":"teammate"}]}'
+    "$BGOT"'"background_tasks":[{"type":"teammate"}]}'
 # The match ends with the background_tasks array: a later key never holds the pane, and a
 # `]` inside one of the array's strings does not end it early.
 bgcase "a subagent object in a key after the array is done" done \
@@ -3058,6 +3059,31 @@ notify notify-idle running
 running wake-shell-finished running
 done stop-empty done
 notify notify-idle done
+EOT
+# A wake's turn cut with Esc (#1561). Esc fires no hook, so the replay has no step for it: the
+# idle prompt follows the wake's UserPromptSubmit with no Stop between. That prompt unset
+# @cockpit_bg, so the idle prompt ends the turn.
+sxh off session-start; sxn=0
+while read -r sxv sxf sxw <&3; do
+    sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
+    is "a wake's turn cut with Esc, step $sxn $sxf" "$sxw" "$(sxs)"
+done 3<<'EOT'
+running user-prompt running
+done stop-shell-running running
+running wake-shell-finished running
+notify notify-idle idle
+EOT
+# Only a UserPromptSubmit unsets it: a background subagent's tool hooks fire on the lead's pane
+# while the lead is held, and they leave the count.
+sxh off session-start; sxn=0
+while read -r sxv sxf sxw <&3; do
+    sxn=$((sxn + 1)); sxh "$sxv" "$sxf"
+    is "a pane held by a subagent, step $sxn $sxf" "$sxw" "$(sxs)"
+done 3<<'EOT'
+running user-prompt running
+done stop-subagent-running running
+running pre-tool-bash-background running
+notify notify-idle running
 EOT
 "$TMUX_REAL" -L "$SX" kill-server >/dev/null 2>&1
 unset -f sxh sxs sxfrom
@@ -31472,7 +31498,7 @@ is "a 1 MB final message before the array: still 2" "2" "$(sbn)"
 sbst done "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
 is "a needs-input pane keeps its state" "needs-input" "$(sbo @panestate)"
 is "and still takes the count" "4" "$(sbn)"
-sbst running "$SBU"
+sbst running "$SBU"; sbst done "$(sbstop "$SBT,$SBT,$SBT,$SBT")"
 sbst notify '{"hook_event_name":"Notification","notification_type":"idle_prompt","message":"waiting for your input"}'
 # @cockpit_bg counts the subagents too: the idle prompt leaves a pane they hold running (#1561).
 is "the idle notification leaves a pane that 4 subagents hold running" "running" "$(sbo @panestate)"

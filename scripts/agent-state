@@ -291,7 +291,8 @@ fi
 # compare-then-set, and the fleet's ✦ sum with the first: a Stop that holds the pane, or meets a
 # sticky state, writes no state and so runs no sums of its own. Only digits reach the formats. A
 # Stop that holds runs it alone; any other rides in the one invocation below, so done still costs
-# one tmux call. @cockpit_bg is read by the idle prompt's guard below (the `off)` arm).
+# one tmux call. @cockpit_bg is read by the idle prompt's guard below (the `off)` arm). A
+# UserPromptSubmit puts its unset of @cockpit_bg in subs_cmd instead (the `running)` arm).
 subs_cmd=()
 subs_build() {
     local cond body bcond bbody T
@@ -447,6 +448,14 @@ running)
     # shellcheck source=lib/hook.sh
     if [ -z "$poll" ] && [ ! -t 0 ] && . "${d%/*}/lib/hook.sh" 2>/dev/null; then
         read_capped 4096 true
+        # Every turn opens with a UserPromptSubmit, a typed prompt or a task's wake, and the Stop
+        # that ends it writes @cockpit_bg whole. Between the two the count says nothing, so it
+        # goes here (#1561): a turn cut with Esc fires no Stop, and the idle prompt then ends it.
+        # Outside the transition's guard, in subs_cmd's place in the one tmux call below: a held
+        # pane already reads running, and that set is refused. Only this event: a background
+        # subagent's tool hooks fire on the lead's pane while the lead is held.
+        is_event UserPromptSubmit &&
+            subs_cmd=(if-shell -F -t "$pane" '#{@cockpit_bg}' "set-option -pu -t $pane @cockpit_bg")
         # agent_key's subs_id is lib/subslog.sh's (#1487). A load that fails keys no call, as
         # one of hook.sh does.
         # shellcheck source=lib/subslog.sh
@@ -576,7 +585,8 @@ case "$state" in
     wake)        when="#{?$cur,#{==:$cur,done},1}" ;;
     # Claude goes idle while blocked on a prompt too, so idle must not clear an alert. Nor
     # does it end a turn that a background task holds (#1561): the idle prompt comes 60 s after
-    # that Stop, and the task's end wakes the session after it. @cockpit_bg is that Stop's count.
+    # that Stop, and the task's end wakes the session after it. @cockpit_bg is that Stop's count,
+    # until the next prompt.
     off)         when=1
                  [ -n "$idle" ] &&
                      when="#{?#{||:#{m/r:^(done|needs-input|error)\$,$cur},#{@cockpit_bg}},0,1}" ;;

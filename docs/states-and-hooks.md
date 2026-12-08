@@ -62,7 +62,7 @@ timer.
 | `SessionStart` | `off` — a resumed pane must not inherit old state |
 | `SessionStart` (2nd) | `session` — saves the payload's `session_id` as `@cockpit_session` and `transcript_path` as `@cockpit_transcript` (see [Session identity](#session-identity)) |
 | `SessionStart` (3rd) | injects `skills/unslop/SKILL.md` as context (through `jq`): the writing rules every agent on the box follows, with no per-machine paste |
-| `UserPromptSubmit` | `running` |
+| `UserPromptSubmit` | `running`, and it unsets `@cockpit_bg` (see [Subagent count](#subagent-count)) |
 | `UserPromptSubmit` (2nd) | `session` — the same save, so `/clear` and `--resume` (a new `session_id`) are followed from the first prompt |
 | `CwdChanged` | `session` — saves the payload's `new_cwd` as `@cockpit_dir`, so the board shows the repo the agent `cd`'d into (see [Working tree](#working-tree)) |
 | `PermissionRequest` | `needs-input` — `@panestate_msg` names the tool, the whole name up to 128 bytes (#1489); for `Bash` only the command's program, `Bash: git`, never its arguments or paths (#1330). The program is the first word with its path dropped, and only when that whole word is letters, digits and `._/+-`: anything else, `FOO=1 git` included, reads plain `Bash` (#1334). `@panestate_ask` keeps the ask's key (#1403, see above) |
@@ -358,15 +358,24 @@ pane's state changes, so a sticky `needs-input` pane still takes it.
 
 Beside it the same `Stop` writes `@cockpit_bg`, the number of entries that
 hold the pane (see [Background work](#background-work)): subagents, shells,
-monitors and workflows, counted together. It lives as `@cockpit_subs` does:
-rewritten whole at every `Stop`, unset at 0, cleared at `SessionStart` and
-`SessionEnd`, kept at `UserPromptSubmit` and at the idle notification. Its one
-reader is the idle notification (`idle_prompt`): while `@cockpit_bg` is set
-it leaves the pane as it is, where it would otherwise go idle. Claude Code
-sends that notification 60 s after a `Stop` while a shell still runs
-(measured), and the shell's end wakes the session after it. Since the count
+monitors and workflows, counted together. It lives from a `Stop` to the
+next prompt: rewritten whole at every `Stop`, unset at 0, and unset at
+`UserPromptSubmit`, a typed prompt or a task's wake, since every turn opens
+with one and the `Stop` that ends the turn writes it again. `SessionStart`
+and `SessionEnd` clear it too, and the idle notification keeps it. A turn cut
+with Esc fires no `Stop`, so nothing writes the count again after that
+prompt. Its one reader is the idle notification (`idle_prompt`): while
+`@cockpit_bg` is set it leaves the pane as it is, where it would otherwise go
+idle. Claude Code sends that notification 60 s after a `Stop` while a shell
+still runs (measured), and the shell's end wakes the session after it. Since the count
 takes subagents too, a pane that background subagents hold stays `running`
 through the idle notification as well; before #1561 it went idle after 60 s.
+
+The known cost: a prompt typed while a shell still runs, then Esc, leaves no
+count, so the idle notification sends the pane idle while the shell runs on,
+and the shell's end wakes the session and turns it `running` again. That is
+how such a pane behaved before #1561. It shows less than is true, never a pane
+stuck on `running`.
 
 The bar's fleet summary, `#{E:@cockpit_fleet}`, ends with `✦N`, the sum over
 every agent pane, in the running colour. It is empty at 0 and hidden in touch
