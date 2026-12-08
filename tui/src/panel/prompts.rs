@@ -145,8 +145,6 @@ pub fn fix() -> String {
 pub fn platform() -> String {
     let what = if super::is_termux() {
         "an Android tablet or phone running Termux"
-    } else if cfg!(target_os = "macos") {
-        "a macOS terminal"
     } else {
         "a Linux terminal"
     };

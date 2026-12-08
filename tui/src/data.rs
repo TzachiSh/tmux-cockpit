@@ -1020,7 +1020,7 @@ struct Procs {
     comm: HashMap<String, String>,
 }
 
-/// `-axww`: macOS truncates to the terminal width even into a pipe. `comm` may
+/// `-axww`: every process, with no limit on the line's width. `comm` may
 /// hold spaces, so only the two leading numeric fields are split.
 fn procs() -> Procs {
     let out = Command::new("ps")
@@ -1077,7 +1077,7 @@ fn comm_norm(comm: &str) -> String {
 /// #492: the pids under `pid` (itself first off the stack, as [`tree`] orders
 /// them) from `<root>/<pid>/task/<tid>/children`, reading only that subtree,
 /// where `ps -axww` lists every process on the box. `None` when `root` is not a
-/// proc with `children` (macOS, or a kernel without CONFIG_PROC_CHILDREN) or a
+/// proc with `children` (a kernel without CONFIG_PROC_CHILDREN, or no proc at all) or a
 /// process vanished mid-walk: the caller then asks `ps`, which is always right.
 fn proc_tree(root: &std::path::Path, pid: &str) -> Option<Vec<String>> {
     if !root.join("self/task").is_dir() {
@@ -3000,9 +3000,7 @@ mod tests {
     }
 
     /// Kills the child on drop, so a failed assert cannot leave it running.
-    #[cfg(target_os = "linux")]
     struct Reap(std::process::Child);
-    #[cfg(target_os = "linux")]
     impl Drop for Reap {
         fn drop(&mut self) {
             let _ = Command::new("pkill").args(["-KILL", "-P", &self.0.id().to_string()]).status();
@@ -3012,12 +3010,10 @@ mod tests {
     }
 
     /// How often `lineage_on_the_real_proc_matches_ps` looks for the child.
-    #[cfg(target_os = "linux")]
     const LINEAGE_POLLS: usize = 300;
 
     /// A child named past 15 chars: the walk and `ps` agree on pids and on the
     /// truncated name.
-    #[cfg(target_os = "linux")]
     #[test]
     fn lineage_on_the_real_proc_matches_ps() {
         let dir = std::env::temp_dir().join(format!("cockpit-lin-{}", std::process::id()));

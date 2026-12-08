@@ -20,8 +20,9 @@ pub const FILE_MAX: u64 = 64 * 1024;
 const HEAD: &str = "cockpit-store 1";
 
 /// Dotted tokens, each non-empty `[a-z0-9_-]`: a NATS subject with no
-/// wildcard, and a file name with no `/` and no leading dot. Lower case only:
-/// macOS folds case, so `agent.A` and `agent.a` would share one file there.
+/// wildcard, and a file name with no `/` and no leading dot. Lower case only, a
+/// rule chosen while macOS was supported: its file system folds case, so `agent.A`
+/// and `agent.a` would have shared one file there.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Key(String);
 

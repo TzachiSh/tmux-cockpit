@@ -45,9 +45,9 @@ it: a job after dist's own (`.github/workflows/release-notes.yml`) writes
 GitHub's generated notes above the download table.
 `.github/release-notes.sh <tag>` does it by hand for an older release.
 
-Releases carry a Linux x86_64 asset only. On Linux aarch64, tui-fetch
-finds no asset for the platform and takes the
-source path described below, where a build needs Rust and a kept binary does not.
+Releases carry a Linux x86_64 asset only. On Linux aarch64, tui-fetch finds no
+asset for the platform and takes the source path described below, where a build
+needs Rust and a kept binary does not.
 Either way: uname picks the asset, and the release's `sha256.sum` is fetched
 first. The asset is verified against its line there, and only a verified
 file is installed. The verified binary is then asked `--version`, within
@@ -4095,14 +4095,13 @@ The waiter goes with the board on every exit path:
   waits on that name.
 - SIGHUP and SIGTERM kill it from the handler, which runs no tmux command, and
   leave the entry.
-- On Linux, PDEATHSIG kills it when the board is SIGKILLed.
+- PDEATHSIG kills it when the board is SIGKILLed.
 
 A left entry costs a hook one `wait-for -S` inside tmux, toggling one latched
 bit on a channel nobody waits on. The next board's start drops every entry
-whose pid is not a running cockpit-tui (read from `/proc/<pid>/comm`, or
-`ps -o comm=`), and sends that channel one last `-S`, which releases a waiter
-left where there is no PDEATHSIG. Only entries of the exact form
-`cockpit-board-<digits>` are read.
+whose pid is not a running cockpit-tui (read from `/proc/<pid>/comm`), and
+sends that channel one last `-S`, which releases a waiter left behind. Only
+entries of the exact form `cockpit-board-<digits>` are read.
 
 ### The VS16 backend shim
 
@@ -4150,7 +4149,7 @@ and is fine.
 forever, so a loop blocked in `event::read` never sees its signal flag again.
 The board and the panel each run a thread that `poll`s the tty for `POLLHUP`
 or `POLLERR` and exits when it comes; the action file is left unwritten. A
-`POLLNVAL` (Darwin's `poll` takes no devices) leaves the process unwatched.
+`POLLNVAL` (an fd `poll` cannot watch) leaves the process unwatched.
 
 **A crash left nothing behind.** `display-popup -E` closes the popup the moment
 the command exits, so a panic disappears with it. The log is at
@@ -4704,9 +4703,7 @@ memory only (#1597). The file:
 - A reader treats the file as absent when `at` is more than 90 s old, `v` is not
   1, it does not parse, it is not a regular file (a FIFO, a symlink) or it is over
   1 MiB. It drops an entry whose session is not 1 to 64 letters, digits and
-  dashes. It drops a key whose pid's start differs from the key's. On macOS
-  there is no `/proc`, so every entry is absent there and the board keeps its
-  answer in memory for 60 s instead.
+  dashes. It drops a key whose pid's start differs from the key's.
 - While any agent pane lacks `@cockpit_session` the board asks at most once a
   minute, so the file is under 90 s old for as long as it matters. A second board
   starts from a fresh file.

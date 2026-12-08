@@ -230,20 +230,10 @@ fn descends(mut pid: i64, anc: i64) -> bool {
     false
 }
 
-/// /proc first; `ps` only where there is no /proc at all (macOS).
+/// The parent of `pid`, from `/proc/<pid>/stat`; `None` for a pid that is gone.
 fn ppid(pid: i64) -> Option<i64> {
-    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        return super::agents::stat_field(&stat, 1)?.parse().ok();
-    }
-    if Path::new("/proc/self").is_dir() {
-        return None;
-    }
-    let o = Command::new("ps")
-        .args(["-o", "ppid=", "-p", &pid.to_string()])
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    String::from_utf8_lossy(&o.stdout).trim().parse().ok()
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    super::agents::stat_field(&stat, 1)?.parse().ok()
 }
 
 /// `tail -n 300`: a final line with no newline still counts as a line.

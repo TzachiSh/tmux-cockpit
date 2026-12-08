@@ -94,15 +94,9 @@ unsafe fn restore_now() {
 fn is_board(pid: u32) -> bool {
     let comm = match std::fs::read_to_string(format!("/proc/{pid}/comm")) {
         Ok(c) => c,
-        Err(_) if std::path::Path::new("/proc/self").is_dir() => return false,
-        // macOS: no /proc, and ps prints a path
-        Err(_) => Command::new("ps")
-            .args(["-o", "comm=", "-p", &pid.to_string()])
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default(),
+        Err(_) => return false,
     };
-    comm.trim().rsplit('/').next() == Some("cockpit-tui")
+    comm.trim() == "cockpit-tui"
 }
 
 /// The tmux argv that lists `chan`, after dropping the entries in `listed` of
@@ -138,7 +132,6 @@ fn wait_loop(argv: Vec<String>, chan: String) {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        #[cfg(target_os = "linux")]
         {
             use std::os::unix::process::CommandExt;
             // SAFETY: prctl, getppid and _exit are async-signal-safe. A SIGKILLed

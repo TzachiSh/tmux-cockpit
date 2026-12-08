@@ -190,7 +190,7 @@ pub(crate) fn all_digits(s: &str) -> bool {
 }
 
 /// Field 22 of `<root>/<pid>/stat`, in clock ticks since boot.
-/// `None` without a proc root (macOS) or for a pid that is gone.
+/// `None` without a proc root or for a pid that is gone.
 pub fn start_of(root: &Path, pid: &str) -> Option<String> {
     if !all_digits(pid) {
         return None;
@@ -241,7 +241,7 @@ fn read_capped(path: &Path) -> Option<String> {
 /// The file at `path`, or `None` when it is absent, unparseable, `v` is not 1
 /// or `at` is more than [`FILE_TTL_S`] before `now`. A key whose pid's start
 /// time in `root` differs, or cannot be read, is dropped: a reused pid never
-/// matches, and on macOS nothing does.
+/// matches.
 pub fn read_file(path: &Path, root: &Path, now: u64) -> Option<Snapshot> {
     let text = read_capped(path)?;
     let v: Value = serde_json::from_str(&text).ok()?;
@@ -577,12 +577,9 @@ fn claude_agents_json(deadline: Duration) -> Option<Vec<u8>> {
         // its own group, so the kill takes anything it forked that holds stdout
         .process_group(0);
     // From the fork to the store in CHILD a hang-up finds no child to kill (#607).
-    // On Linux a board that dies there takes the child along. The check after the
-    // prctl is for a board already gone by the time the child runs it. No test
-    // can reach that check on purpose. PR_SET_PDEATHSIG is Linux-only: on macOS
-    // the window stays open, and a child forked just before the board dies keeps
-    // running until it answers or exits (#619).
-    #[cfg(target_os = "linux")]
+    // A board that dies there takes the child along. The check after the prctl is
+    // for a board already gone by the time the child runs it. No test can reach
+    // that check on purpose.
     {
         let me = std::process::id();
         // SAFETY: prctl, getppid and _exit are async-signal-safe.
@@ -614,9 +611,7 @@ fn exited(child: &std::process::Child) -> bool {
     // SAFETY: waitid writes only into `info`.
     let r = unsafe { libc::waitid(libc::P_PID, child.id() as libc::id_t, &mut info, flags) };
     // Under WNOHANG a child with nothing to report leaves si_signo 0, and SIGCHLD
-    // once it has exited. POSIX says to zero it; Linux does, and xnu's waitid
-    // leaves `info` untouched instead, which is why it is zeroed above. Darwin's
-    // copyout sets si_signo to SIGCHLD whenever it reports an exit (#619).
+    // once it has exited. POSIX says to zero `info` first, as it is above (#619).
     r != 0 || info.si_signo != 0
 }
 
