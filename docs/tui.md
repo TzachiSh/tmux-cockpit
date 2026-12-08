@@ -2139,8 +2139,9 @@ Explain draws it (#935, "Explain shows it" below).
 - **Commits.** `git log <last-seen>..HEAD` under gitsafe's flags, the same
   bounded spawn as the write call's repo block, within 1 s for all git calls.
   Each item cites the commit's first 12 hex digits. A last-seen sha that is not
-  behind HEAD but that a ref still holds (another branch after a checkout, or
-  HEAD moved back) lists the commits on HEAD that are not behind it. One that
+  behind HEAD but that a ref still holds (another branch after a checkout)
+  lists the commits on HEAD that are not behind it. When HEAD is behind that
+  sha, one line counts how far it went back instead (below). One that
   no branch, tag, remote-tracking ref or stash holds any more (a force-push or
   a reset whose old commits nothing else keeps, a deleted branch), or that is
   not in the repo, gives one item instead: `history rewritten since <time>`.
@@ -2221,8 +2222,13 @@ Explain shows it (`panel::look`):
   note.
 - **HEAD moved back.** After `git checkout HEAD~1` the old tip is still held by
   its branch: no commit is listed, no rewrite either. The list reads `nothing
-  new listed`, with the detached-HEAD note on a GitHub repo, and last-seen
-  becomes HEAD~1, so checking the tip out again lists its commit again.
+  new listed` with one line, `HEAD moved back 1 commit from <sha>`, the
+  last-seen sha's first 12 hex digits and the count from `git rev-list --count
+  HEAD..<last-seen>` (#2267). The detached-HEAD note follows on a GitHub repo.
+  A count that runs past the 1 s leaves the git note in its place, and one that
+  fails leaves nothing. Last-seen becomes HEAD~1, so checking the tip out again
+  lists its commit again. A HEAD on another line, neither behind nor ahead of
+  last-seen, gets no such line: its own commits are listed.
 
 ### The panel on a small screen
 

@@ -841,16 +841,21 @@ fn a_git_timeout_keeps_the_list_and_says_so() {
 }
 
 /// After `git checkout HEAD~1` the old tip is still held by its branch: no
-/// commit and no rewrite, and the checkout detached HEAD.
+/// commit and no rewrite, one line saying how far HEAD went back (#2267), and
+/// the checkout detached HEAD.
 #[test]
 fn the_head_moved_back_lists_nothing_new() {
     let r = Rig::new("back");
-    r.seen(&commit(&r.repo, "two"), T0);
+    let tip = commit(&r.repo, "two");
+    r.seen(&tip, T0);
     git(&r.repo, &["checkout", "-q", "HEAD~1"]);
     let mut a = r.app();
     explain(&mut a, '1');
     settle(&mut a);
     let head = format!("nothing new listed since you last looked, {SINCE}");
-    let detached = ["GitHub: HEAD is detached, CI left out".to_string()];
-    assert_eq!(a.changes_shown(), shown(&head, &detached));
+    let lines = [
+        format!("HEAD moved back 1 commit from {}", &tip[..12]),
+        "GitHub: HEAD is detached, CI left out".to_string(),
+    ];
+    assert_eq!(a.changes_shown(), shown(&head, &lines));
 }

@@ -959,16 +959,37 @@ fn a_last_seen_sha_on_another_branch_is_no_rewrite_after_a_checkout() {
     let got = collect(&mut r.collector(), &d);
     let want = [(Kind::Commit, short(&main), "on main".to_string())];
     assert_eq!(of(&got, &[Kind::Rewritten, Kind::Commit]), want);
+    // a HEAD on another line is listed, never counted as moved back (#2267)
+    assert_eq!(got.notes, vec![Note::NoGithubRemote]);
 }
 
 #[test]
 fn a_last_seen_tip_after_checking_out_its_parent_is_no_rewrite() {
     let r = Rig::new("parent");
     let d = r.repo("r", false);
-    r.seen(&d, &commit(&d, "two"), T0);
+    let tip = commit(&d, "two");
+    r.seen(&d, &tip, T0);
     git(&d, &["checkout", "-q", "--detach", "HEAD~1"]);
     let got = collect(&mut r.collector(), &d);
-    assert_eq!((got.items, got.notes), (vec![], vec![Note::NoGithubRemote]));
+    let back = format!("HEAD moved back 1 commit from {}", short(&tip));
+    let lines = got.lines();
+    assert_eq!((got.items.len(), lines), (0, vec![back, Note::NoGithubRemote.to_string()]));
+}
+
+/// #2267: HEAD two commits behind the last-seen tip, which its branch still
+/// holds, lists no commit and says how far it went back, in one line.
+#[test]
+fn a_head_moved_back_two_commits_says_so_with_the_last_seen_sha() {
+    let r = Rig::new("back2");
+    let d = r.repo("r", false);
+    commit(&d, "one");
+    let tip = commit(&d, "two");
+    r.seen(&d, &tip, T0);
+    git(&d, &["checkout", "-q", "--detach", "HEAD~2"]);
+    let got = collect(&mut r.collector(), &d);
+    let want = format!("HEAD moved back 2 commits from {}", short(&tip));
+    let lines = got.lines();
+    assert_eq!((got.items.len(), lines), (0, vec![want, Note::NoGithubRemote.to_string()]));
 }
 
 #[test]
