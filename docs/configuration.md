@@ -200,22 +200,24 @@ transcript, and a refusal stays on the footer until a key.
 ### An account's setup-token (#1817)
 
 `cockpit-tui accounts token <name>` keeps the setup-token of account `<name>`, as
-`cockpit-tui accounts` names it, for the account switch #1817 is still to add. Pipe
-`claude setup-token` into it, and sign in as that account when it asks:
+`cockpit-tui accounts` names it, for the account switch #1817 is still to add. Run
+`claude setup-token`, sign in as that account, and copy the token it shows. Then run the command
+and paste the token when it asks:
 
 ```sh
-claude setup-token | cockpit-tui accounts token 2
+cockpit-tui accounts token 2
 ```
 
-It shows every line `claude setup-token` prints but the token's, and writes the token to
+On a terminal it reads one line with echo off, so the paste does not show, and gives the terminal
+its settings back after Enter, Ctrl-D or Ctrl-C. Else it reads its whole stdin, as in
+`cockpit-tui accounts token 2 < token.txt`. The input, blanks around it aside, must be one token:
+`sk-ant-oat01-` or `sk-ant-oat02-`, then letters, digits, `_` and `-`. It writes the token to
 `tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, or under `~/.config` when that is unset or
-not an absolute path: a 0600 file in a 0700 folder. The token is never shown, logged, put in a
-tmux option or passed on a command line. Run it again to replace the token. It writes nothing,
-and says why, when the name is no account, when the output holds no token or two different
-ones, when a token runs to the 80-column edge and the next line does not go on with it, or ends a
-line and the next line goes on with token characters, as the token may be cut, and when the folder
-is there but is a link, is not yours, or is open to your group or others. No line that holds a
-part of a token is shown, not even then. Nothing reads the file yet.
+not an absolute path: a 0600 file in a 0700 folder. Run it again to replace the token. It writes
+nothing, and says why, when the name is no account, when the input is empty, is not one token or
+is over 4096 bytes, and when the folder is there but is a link, is not yours, or is open to your
+group or others. It never prints a byte of its input, and the token is never logged, put in a
+tmux option or passed on a command line. Nothing reads the file yet.
 
 ### Auto mode
 

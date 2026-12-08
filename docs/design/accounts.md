@@ -14,9 +14,10 @@ An account is a `CLAUDE_CONFIG_DIR`, the way Claude Code keeps several logins ap
 `rate_limits` field Claude Code passes to the status line
 (https://code.claude.com/docs/en/statusline). The cockpit holds directory paths and account
 names, and draws each login's email on the accounts picker, never logging it. It keeps one
-setup-token per pool account, which the owner pipes from `claude setup-token` into `cockpit-tui
-accounts token <account>`, in a 0600 file in a 0700 folder (#1817). The owner allowed that file
-on 2026-12-08: https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223.
+setup-token per pool account, which the owner copies from `claude setup-token` and pastes into
+`cockpit-tui accounts token <account>`, in a 0600 file in a 0700 folder (#1817). The owner
+allowed that file on 2026-12-08:
+https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223.
 No cockpit code reads it yet: the account mod that #1817 adds next is to be its one reader. The
 cockpit never shows or logs a token, never opens claude's own credentials, and never calls
 Anthropic's usage endpoint.

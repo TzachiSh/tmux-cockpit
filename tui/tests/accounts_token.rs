@@ -1,75 +1,27 @@
-//! #1817: `accounts token`'s capture of a setup-token from what `claude setup-token` prints, with
-//! no terminal, no claude and no real token. Each case's output is made here around a made-up
-//! token: first the nine shapes the #1817 rig's stand-in printer gave, five the capture takes and
-//! four it refuses, then the cases #2254's review added, then where an account's token file is.
-use cockpit_tui::fleet::accounts_token::{Capture, place, token_path};
+//! #1817: `accounts token` takes the setup-token the owner pastes, with no claude and no real
+//! token. The tests run the built binary on a pipe and on a pty this process opens, each with a
+//! made-up token, and check that no byte of it reaches stdout, stderr or the terminal.
+use cockpit_tui::fleet::accounts_token::{place, token_path};
+use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
 const ALPHA: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
 
-/// A made-up token of 108 characters, the shape of a setup-token, told apart by `tag`.
-fn fake(tag: &str) -> String {
-    let head = format!("sk-ant-oat01-zzFAKE{tag}");
+/// A made-up token of 108 characters after `prefix`'s shape, told apart by `tag`.
+fn made(prefix: &str, tag: &str) -> String {
+    let head = format!("{prefix}zzFAKE{tag}");
     let tail: String = (0..108 - head.len()).map(|i| ALPHA[(i * 7 + tag.len()) % 64] as char).collect();
     head + &tail
 }
 
-/// What the printer says around `token`, its export line naming `export`.
-fn body(token: &str, export: &str) -> Vec<String> {
-    vec![
-        "\x1b[1mClaude Code setup-token (stand-in)\x1b[0m".to_string(),
-        "Opening the browser to sign in...".to_string(),
-        "\x1b[32m✓\x1b[0m Long-lived authentication token created successfully!".to_string(),
-        String::new(),
-        "Your OAuth token (valid for one year):".to_string(),
-        String::new(),
-        format!("  \x1b[1m{token}\x1b[0m"),
-        String::new(),
-        "Store this token securely. You won't be able to see it again.".to_string(),
-        String::new(),
-        format!("Use this token by setting: export CLAUDE_CODE_OAUTH_TOKEN={export}"),
-    ]
-}
-
-/// Each line cut every `width` characters, as a program writing into a pipe cuts it, its colours
-/// dropped first so that the cut counts what is drawn.
-fn cut(lines: &[String], width: usize) -> Vec<String> {
-    let mut out = vec![];
-    for line in lines {
-        let mut plain: Vec<char> = vec![];
-        let mut it = line.chars().peekable();
-        while let Some(c) = it.next() {
-            if c == '\x1b' && it.peek() == Some(&'[') {
-                while it.next().is_some_and(|c| c != 'm') {}
-            } else {
-                plain.push(c);
-            }
-        }
-        let mut rest = plain.as_slice();
-        while rest.len() > width {
-            out.push(rest[..width].iter().collect());
-            rest = &rest[width..];
-        }
-        out.push(rest.iter().collect());
-    }
-    out
-}
-
-/// The output fed in `chunks`: what the capture showed, and what it took.
-fn run(chunks: &[String]) -> (String, Result<String, String>) {
-    let mut cap = Capture::new();
-    let mut shown = vec![];
-    for c in chunks {
-        shown.extend(cap.feed(c.as_bytes()));
-    }
-    let (rest, got) = cap.end();
-    shown.extend(rest);
-    (String::from_utf8(shown).unwrap(), got)
-}
-
-/// `lines` as one chunk, each line ended.
-fn whole(lines: &[String]) -> Vec<String> {
-    vec![lines.iter().map(|l| format!("{l}\n")).collect()]
+/// A made-up `oat01-` token.
+fn fake(tag: &str) -> String {
+    made("sk-ant-oat01-", tag)
 }
 
 /// No 12 characters of `token` in a row are in `shown`.
@@ -78,307 +30,268 @@ fn hidden(shown: &str, token: &str) -> bool {
     t.windows(12).all(|w| !shown.contains(&w.iter().collect::<String>()))
 }
 
-/// A case the capture takes: the token whole, none of it shown, and the lines around it shown.
-fn takes(chunks: &[String]) -> String {
-    let token = fake("cap");
-    let (shown, got) = run(chunks);
-    assert_eq!(got, Ok(token.clone()), "{shown}");
-    assert!(hidden(&shown, &token), "{shown}");
-    for words in ["Long-lived authentication token created", "You won't be able to see it again"] {
-        assert!(shown.contains(words), "{words}: {shown}");
+/// A fresh folder named after `tag`, with a home that lists account `2`.
+fn rig(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("cockpit-accounts-token-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("h/.claude-2")).unwrap();
+    std::fs::create_dir_all(dir.join("h/.claude")).unwrap();
+    dir
+}
+
+/// `cockpit-tui accounts token 2` with only `rig`'s home, its config folder and PATH.
+fn token_cmd(dir: &Path) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+    c.args(["accounts", "token", "2"])
+        .env_clear()
+        .env("HOME", dir.join("h"))
+        .env("XDG_CONFIG_HOME", dir.join("c"))
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    // SAFETY: signal is async-signal-safe. A runner that ignores SIGINT must not hide that the
+    // binary raises it.
+    unsafe {
+        c.pre_exec(|| {
+            libc::signal(libc::SIGINT, libc::SIG_DFL);
+            Ok(())
+        })
+    };
+    c
+}
+
+/// Account 2's token file under `dir`.
+fn token_file(dir: &Path) -> PathBuf {
+    dir.join("c/tmux-cockpit/tokens/2")
+}
+
+/// The child's exit, or `None` when it has not ended within 10 s and is killed.
+fn wait(child: &mut Child) -> Option<ExitStatus> {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(10) {
+        if let Some(s) = child.try_wait().unwrap() {
+            return Some(s);
+        }
+        std::thread::sleep(Duration::from_millis(10));
     }
-    shown
+    let _ = child.kill();
+    let _ = child.wait();
+    None
 }
 
-/// A case the capture refuses: why, and no token shown.
-fn refuses(chunks: &[String], why: &str) {
-    let (shown, got) = run(chunks);
-    assert_eq!(got, Err(why.to_string()), "{shown}");
-    assert!(hidden(&shown, &fake("cap")) && hidden(&shown, &fake("cap2nd")), "{shown}");
+/// What the child wrote on stdout and on stderr.
+fn outputs(child: &mut Child) -> (String, String) {
+    let (mut out, mut err) = (String::new(), String::new());
+    child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    child.stderr.take().unwrap().read_to_string(&mut err).unwrap();
+    (out, err)
 }
 
-#[test]
-fn a_plain_output_shows_every_line_but_the_tokens() {
-    let t = fake("cap");
-    let shown = takes(&whole(&body(&t, &t)));
-    assert!(
-        shown.contains("Your OAuth token (valid for one year):\n\n\nStore this token"),
-        "{shown}"
-    );
+/// `input` piped to `accounts token 2` in `rig(tag)`: the exit, stdout, stderr and the folder.
+fn piped(tag: &str, input: &[u8]) -> (Option<ExitStatus>, String, String, PathBuf) {
+    let dir = rig(tag);
+    let mut child = token_cmd(&dir).stdin(Stdio::piped()).spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let _ = stdin.write_all(input);
+    drop(stdin);
+    let status = wait(&mut child);
+    let (out, err) = outputs(&mut child);
+    (status, out, err, dir)
 }
 
-#[test]
-fn a_token_cut_at_80_columns_is_joined_from_its_lines() {
-    let t = fake("cap");
-    takes(&whole(&cut(&body(&t, &t), 80)));
+/// The settings of the terminal on `fd`.
+fn settings(fd: &OwnedFd) -> libc::termios {
+    // SAFETY: termios is plain integers, so all zeroes is a value of it.
+    let mut t: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: tcgetattr writes the settings into t.
+    assert_eq!(unsafe { libc::tcgetattr(fd.as_raw_fd(), &mut t) }, 0);
+    t
 }
 
-#[test]
-fn a_cut_inside_the_start_of_a_token_is_joined_too() {
-    let t = fake("cap");
-    let lead = "Copy the token below into the cockpit capture prompt when it asks: x  ";
-    assert_eq!(lead.len(), 70);
-    let mut lines = body(&t, &t)[..9].to_vec();
-    lines.push(format!("{lead}{t}"));
-    takes(&whole(&cut(&lines, 80)));
+/// Whether two settings are the same in every flag and control character.
+fn same(a: &libc::termios, b: &libc::termios) -> bool {
+    (a.c_iflag, a.c_oflag, a.c_cflag, a.c_lflag, a.c_cc) == (b.c_iflag, b.c_oflag, b.c_cflag, b.c_lflag, b.c_cc)
 }
 
-#[test]
-fn a_token_over_two_rows_of_a_box_is_joined() {
-    let t = fake("cap");
-    let text = [
-        "Your OAuth token (valid for one year):",
-        "",
-        &t[..76],
-        &t[76..],
-        "",
-        "Store this token securely. You won't be able to see it again.",
-    ];
-    let mut lines = vec!["✓ Long-lived authentication token created successfully!".to_string()];
-    lines.push(format!("╭{}╮", "─".repeat(78)));
-    lines.extend(text.iter().map(|t| format!("│ {t:<76} │")));
-    lines.push(format!("╰{}╯", "─".repeat(78)));
-    takes(&whole(&lines));
+/// What `accounts token 2` did with its stdin on a pty, `keys` typed once it has turned canonical
+/// input off: its exit, stdout and stderr, what the pty echoed back, whether the settings are as
+/// they were before, and the folder.
+struct OnTty {
+    status: Option<ExitStatus>,
+    out: String,
+    err: String,
+    echoed: Vec<u8>,
+    put_back: bool,
+    dir: PathBuf,
 }
 
-#[test]
-fn a_line_that_waits_for_input_is_shown_before_it_ends() {
-    let t = fake("cap");
-    let head = body(&t, &t);
-    let first = format!("{}\n{}\nPaste code here if prompted > ", head[0], head[1]);
-    let mut cap = Capture::new();
-    let before = String::from_utf8(cap.feed(first.as_bytes())).unwrap();
-    assert!(
-        before.ends_with("Opening the browser to sign in...\nPaste code here if prompted > "),
-        "{before}"
-    );
-    let rest: String = std::iter::once("\n".to_string())
-        .chain(head[2..].iter().map(|l| format!("{l}\n")))
-        .collect();
-    takes(&[first, rest]);
-}
-
-#[test]
-fn a_token_that_ends_at_the_edge_with_text_after_it_is_refused() {
-    let t = fake("cap");
-    let lead = format!("{:<52}", "Your OAuth token, on the next lines in full:");
-    let mut lines = vec!["✓ Long-lived authentication token created successfully!".to_string()];
-    lines.extend(cut(&[format!("{lead}{t}")], 80));
-    lines.push("Store this token securely. You won't be able to see it again.".to_string());
-    refuses(
-        &whole(&lines),
-        "the token reaches the 80-column edge and the next line does not go on with it, so it may be cut",
-    );
-}
-
-#[test]
-fn an_output_with_no_token_is_refused() {
-    let mut lines = body("(none: sign-in was cancelled)", "(none)")[..6].to_vec();
-    lines.push("Error: sign-in was cancelled.".to_string());
-    refuses(&whole(&lines), "no setup-token in the output");
-}
-
-#[test]
-fn an_output_with_two_different_tokens_is_refused() {
-    refuses(&whole(&body(&fake("cap"), &fake("cap2nd"))), "2 different tokens in the output");
-}
-
-/// A token cut at the 80-column edge whose tail the next line holds with text after it: the
-/// capture is refused, and that line is not shown at all (#2254).
-#[test]
-fn a_line_that_holds_the_tail_of_a_cut_token_and_text_is_not_shown() {
-    let t = fake("cap");
-    let lead = "Copy this token when it asks: ";
-    let mut lines = vec!["Your OAuth token:".to_string()];
-    lines.extend(cut(&[format!("{lead}{t} then press Enter.")], 80));
-    assert_eq!(lines[2], format!("{} then press Enter.", &t[50..]));
-    let (shown, got) = run(&whole(&lines));
-    assert_eq!(shown, "Your OAuth token:\n");
+fn on_tty(tag: &str, keys: &[u8]) -> OnTty {
+    let dir = rig(tag);
+    let (mut m, mut s) = (0, 0);
+    // SAFETY: openpty writes two fds; the null name, termios and size are allowed.
+    let r = unsafe { libc::openpty(&mut m, &mut s, std::ptr::null_mut(), std::ptr::null(), std::ptr::null()) };
+    assert_eq!(r, 0);
+    // SAFETY: openpty made both fds, and each is owned once from here.
+    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(m), OwnedFd::from_raw_fd(s)) };
+    let before = settings(&slave);
+    let mut child = token_cmd(&dir).stdin(Stdio::from(slave.try_clone().unwrap())).spawn().unwrap();
+    let start = Instant::now();
+    while settings(&slave).c_lflag & libc::ICANON != 0 && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // SAFETY: write reads keys.len() bytes of keys.
     assert_eq!(
-        got,
-        Err("the token reaches the 80-column edge and the next line does not go on with it, so it may be cut".to_string())
+        unsafe { libc::write(master.as_raw_fd(), keys.as_ptr().cast(), keys.len()) },
+        keys.len() as isize
     );
+    let status = wait(&mut child);
+    let (out, err) = outputs(&mut child);
+    let put_back = same(&before, &settings(&slave));
+    // SAFETY: fcntl sets a flag on the master, which is ours.
+    unsafe { libc::fcntl(master.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    let mut echoed = vec![];
+    let mut buf = [0u8; 4096];
+    loop {
+        // SAFETY: read writes at most buf.len() bytes into buf.
+        let n = unsafe { libc::read(master.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) };
+        if n <= 0 {
+            break;
+        }
+        echoed.extend_from_slice(&buf[..n as usize]);
+    }
+    OnTty {
+        status,
+        out,
+        err,
+        echoed,
+        put_back,
+        dir,
+    }
 }
 
-/// The start of a token at the 80-column edge, and a next line of token characters that does not
-/// make a token with it: refused, and neither line shown (#2254).
-#[test]
-fn a_token_start_at_the_edge_that_the_next_line_makes_no_token_of_is_refused() {
-    let lead = format!("{:<70}", "The token follows:");
-    let lines = [format!("{lead}sk-ant-oat"), "Zebra".to_string(), "Done.".to_string()];
-    let (shown, got) = run(&whole(&lines));
-    assert_eq!(shown, "Done.\n");
-    assert_eq!(got, Err("a token cut at the 80-column edge could not be put together".to_string()));
+const PROMPT: &str = "Paste 2's setup-token, then press Enter: \n";
+
+/// What a refusal of `why` prints: on stderr alone, and no byte of the input.
+fn refused(tag: &str, input: &[u8], why: &str) {
+    let (status, out, err, dir) = piped(tag, input);
+    let file = token_file(&dir).exists();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(status.and_then(|s| s.code()), Some(1), "{err}");
+    assert_eq!(
+        (out.as_str(), err.as_str()),
+        ("", format!("cockpit-tui: accounts: nothing was written: {why}\n").as_str())
+    );
+    assert!(!file);
 }
 
-/// A token in a terminal link (OSC 8), cut where the 80th column is drawn: the link's escapes take
-/// no column, so the cut is at the edge and the token is joined (#2254).
+/// An `oat01-` and an `oat02-` token from a pipe are kept, trimmed, 0600 in a 0700 folder, with
+/// no prompt, and stdout holds only where they went (#1817).
 #[test]
-fn a_token_in_a_terminal_link_is_joined_by_the_columns_it_draws() {
+fn an_oat01_and_an_oat02_token_from_a_pipe_are_kept_with_no_prompt() {
+    for prefix in ["sk-ant-oat01-", "sk-ant-oat02-"] {
+        let t = made(prefix, "pipe");
+        let (status, out, err, dir) = piped(&prefix[7..12], format!("  {t}\n").as_bytes());
+        let file = token_file(&dir);
+        let kept = std::fs::read_to_string(&file).unwrap_or_default();
+        let modes = [&file, &file.parent().unwrap().to_path_buf()]
+            .map(|p| std::fs::metadata(p).map(|m| m.permissions().mode() & 0o777).unwrap_or(0));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(status.is_some_and(|s| s.success()), "{prefix}: {err}");
+        assert_eq!(kept, format!("{t}\n"));
+        assert_eq!(modes, [0o600, 0o700]);
+        assert_eq!(out, format!("cockpit-tui: accounts: 2's token is in {}\n", file.display()));
+        assert_eq!(err, "");
+    }
+}
+
+/// An input that is not one setup-token, a wrong prefix or text around a token, is refused, and
+/// no byte of it is shown (#1817).
+#[test]
+fn a_wrong_prefix_or_text_around_a_token_is_refused() {
     let t = fake("cap");
-    let (open, close) = ("\x1b]8;;https://example.invalid/t\x1b\\", "\x1b]8;;\x1b\\");
-    let mut lines = body(&t, &t);
-    lines[6] = format!("  {open}{}", &t[..78]);
-    lines.insert(7, format!("{}{close}", &t[78..]));
-    takes(&whole(&lines));
-}
-
-/// A token between two-byte escapes (save and restore the cursor), cut where the 80th column is
-/// drawn: the escapes take no column, so the token is joined (#2254).
-#[test]
-fn a_token_between_two_byte_escapes_is_joined_by_the_columns_it_draws() {
-    let t = fake("cap");
-    let mut lines = body(&t, &t);
-    lines[6] = format!("\x1b7  {}", &t[..78]);
-    lines.insert(7, format!("{}\x1b8", &t[78..]));
-    takes(&whole(&lines));
-}
-
-/// A token after a device control string (an XTGETTCAP query), cut where the 80th column is drawn:
-/// the string takes no column, so the token is joined (#2254).
-#[test]
-fn a_token_after_a_device_control_string_is_joined_by_the_columns_it_draws() {
-    let t = fake("cap");
-    let mut lines = body(&t, &t);
-    lines[6] = format!("  \x1bP+q544e\x1b\\{}", &t[..78]);
-    lines.insert(7, t[78..].to_string());
-    takes(&whole(&lines));
-}
-
-/// A printer that cuts at 100 columns: the token is cut in its body, cut with text after its tail,
-/// or cut in its start. Each is refused, and no line that holds a part of the token is shown, the
-/// line that ends in its start neither (#2254).
-#[test]
-fn a_token_cut_at_another_width_is_refused_and_no_part_of_it_is_shown() {
-    let t = fake("cap");
-    let near = format!("{:<95}", "Your OAuth token:");
-    for (lead, after) in [
-        ("Your OAuth token: ", ""),
-        ("Your OAuth token: ", " then press Enter."),
-        (near.as_str(), ""),
+    for (tag, input) in [
+        ("api", made("sk-ant-api03-", "cap")),
+        ("oat3", made("sk-ant-oat03-", "cap")),
+        ("text", format!("token: {t}")),
     ] {
-        let mut lines = vec!["Done signing in.".to_string()];
-        lines.extend(cut(&[format!("{lead}{t}{after}")], 100));
-        lines.extend(["".to_string(), "Store this token.".to_string()]);
-        let (shown, got) = run(&whole(&lines));
-        assert_eq!(shown, "Done signing in.\n\nStore this token.\n", "{lines:?}");
-        assert_eq!(
-            got,
-            Err("a token ends a line and the next line goes on with token characters, so it may be cut".to_string()),
-            "{lines:?}"
-        );
+        assert!(hidden(
+            "cockpit-tui: accounts: nothing was written: the input is not one setup-token",
+            &input
+        ));
+        refused(tag, input.as_bytes(), "the input is not one setup-token");
     }
 }
 
-/// After a token that ends its line, the next line is shown before it ends only once its first
-/// word cannot go on with the token (#2254).
+/// Two tokens are refused, and neither is shown (#1817).
 #[test]
-fn a_line_after_a_token_is_shown_before_it_ends_only_once_it_cannot_go_on_with_it() {
-    let t = fake("cap");
-    let mut cap = Capture::new();
-    let tail = cap.feed(format!("Your OAuth token: {}\n{} then", &t[..82], &t[82..]).as_bytes());
-    assert_eq!(String::from_utf8(tail).unwrap(), "");
-    let mut cap = Capture::new();
-    let prompt = cap.feed(format!("Your OAuth token: {t}\n> paste it here: ").as_bytes());
-    assert_eq!(String::from_utf8(prompt).unwrap(), "> paste it here: ");
+fn two_tokens_are_refused() {
+    refused(
+        "two",
+        format!("{}\n{}\n", fake("cap"), fake("cap2nd")).as_bytes(),
+        "the input is not one setup-token",
+    );
 }
 
-/// `lines` each ended, each as its own chunk.
-fn apart(lines: &[String]) -> Vec<String> {
-    lines.iter().map(|l| format!("{l}\n")).collect()
-}
-
-/// `lines` ended and joined into one chunk.
-fn joined(lines: &[String]) -> String {
-    lines.iter().map(|l| format!("{l}\n")).collect()
-}
-
-/// A line shown in part before it ends, that then ends in a token's start short of the edge, and a
-/// next line that goes on with it: a newline ends the shown part, and the rest is not shown (#2254).
+/// An empty input, or one of blanks alone, is refused (#1817).
 #[test]
-fn a_line_shown_in_part_whose_token_start_the_next_line_goes_on_with_is_ended() {
-    let t = fake("cap");
-    let chunks = [
-        "Your OAuth token: ".to_string(),
-        format!("{}\n{}\n", &t[..13], &t[13..]),
-        "\nDone.\n".to_string(),
-    ];
-    let (shown, got) = run(&chunks);
-    assert_eq!(shown, "Your OAuth token: \n\nDone.\n");
+fn an_empty_input_is_refused() {
+    refused("empty", b"", "the input is empty");
+    refused("blank", b" \n\t\n", "the input is empty");
+}
+
+/// An input over the cap is refused, a token padded past it too (#1817).
+#[test]
+fn an_input_over_the_cap_is_refused() {
+    let input = format!("{}{}", fake("cap"), " ".repeat(5000));
+    refused("long", input.as_bytes(), "the input is longer than a setup-token can be");
+}
+
+/// On a terminal it asks on stderr, reads the pasted token with echo off, so the pty echoes no byte
+/// back, keeps it, and puts the terminal's settings back as they were (#1817).
+#[test]
+fn on_a_terminal_the_token_is_read_with_echo_off_and_the_settings_put_back() {
+    let t = fake("tty");
+    let r = on_tty("tty", format!("{t}\r").as_bytes());
+    let kept = std::fs::read_to_string(token_file(&r.dir)).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&r.dir);
+    assert!(r.status.is_some_and(|s| s.success()), "{}", r.err);
+    assert_eq!(String::from_utf8_lossy(&r.echoed), "");
+    assert!(r.put_back);
+    assert_eq!(kept, format!("{t}\n"));
+    assert_eq!(r.err, PROMPT);
+    assert!(hidden(&r.out, &t));
+}
+
+/// Ctrl-C on the terminal puts its settings back, then ends the process by SIGINT, with nothing
+/// written and no byte typed shown (#1817).
+#[test]
+fn ctrl_c_on_a_terminal_puts_the_settings_back_and_ends_by_sigint() {
+    let t = fake("intr");
+    let r = on_tty("intr", format!("{}\x03", &t[..40]).as_bytes());
+    let file = token_file(&r.dir).exists();
+    let _ = std::fs::remove_dir_all(&r.dir);
+    assert_eq!(r.status.and_then(|s| s.signal()), Some(libc::SIGINT), "{}", r.err);
+    assert!(r.put_back);
+    assert_eq!(String::from_utf8_lossy(&r.echoed), "");
+    assert_eq!((r.out.as_str(), r.err.as_str()), ("", PROMPT));
+    assert!(!file);
+}
+
+/// Ctrl-D on an empty line ends the read as an empty input, which is refused, and the settings
+/// are put back (#1817).
+#[test]
+fn ctrl_d_on_an_empty_line_puts_the_settings_back_and_is_refused() {
+    let r = on_tty("eof", b"\x04");
+    let file = token_file(&r.dir).exists();
+    let _ = std::fs::remove_dir_all(&r.dir);
+    assert_eq!(r.status.and_then(|s| s.code()), Some(1), "{}", r.err);
+    assert!(r.put_back);
     assert_eq!(
-        got,
-        Err("a token ends a line and the next line goes on with token characters, so it may be cut".to_string())
+        r.err,
+        format!("{PROMPT}cockpit-tui: accounts: nothing was written: the input is empty\n")
     );
-}
-
-/// A line shown in part before it ends, that then fills the 80 columns with a token's start at the
-/// edge: a newline ends the shown part, and the token is joined from the next line (#2254).
-#[test]
-fn a_line_shown_in_part_that_ends_at_the_edge_in_a_token_start_is_ended() {
-    let t = fake("cap");
-    let lines = body(&t, &t);
-    let lead = format!("{:<67}", "Copy the token, then type Enter:");
-    let rest = format!("{}\n{}\n{}", &t[..13], &t[13..], joined(&lines[7..]));
-    let shown = takes(&[joined(&lines[..6]), lead.clone(), rest]);
-    assert!(shown.contains(&format!("{lead}\n\nStore this token")), "{shown}");
-}
-
-/// A line shown in part before it ends, that then holds a whole token: a newline ends the shown
-/// part, and the token is not shown (#2254).
-#[test]
-fn a_line_shown_in_part_that_then_holds_a_token_is_ended() {
-    let t = fake("cap");
-    let lines = body(&t, &t);
-    let rest = format!("{t}\n{}", joined(&lines[7..]));
-    let shown = takes(&[joined(&lines[..6]), "Token: ".to_string(), rest]);
-    assert!(shown.contains("Token: \n\nStore this token"), "{shown}");
-}
-
-/// An output whose last line ends in a token's start: the line is shown at the end (#2254).
-#[test]
-fn a_last_line_that_ends_in_a_token_start_is_shown_at_the_end() {
-    let t = fake("cap");
-    let mut lines = body(&t, &t);
-    lines.extend([String::new(), "Each token starts with sk-".to_string()]);
-    let shown = takes(&apart(&lines));
-    assert!(shown.ends_with("\nEach token starts with sk-\n"), "{shown}");
-}
-
-/// An output that ends on a token at the 80-column edge: it may be cut, so it is refused (#2254).
-#[test]
-fn an_output_that_ends_on_a_token_at_the_edge_is_refused() {
-    let t = fake("cap");
-    let mut lines = body(&t, &t)[..6].to_vec();
-    lines.push(format!("  {}", &t[..78]));
-    refuses(
-        &apart(&lines),
-        "the token reaches the 80-column edge and the next line does not go on with it, so it may be cut",
-    );
-}
-
-/// A token in the link of a terminal hyperlink: the text drawn holds no token, the bytes do, so
-/// the line is not shown (#2254).
-#[test]
-fn a_line_with_a_token_in_an_escape_payload_is_not_shown() {
-    let t = fake("cap");
-    let mut lines = body(&t, &t);
-    lines.insert(
-        2,
-        format!("Open \x1b]8;;https://example.invalid/?t={t}\x1b\\the sign-in page\x1b]8;;\x1b\\"),
-    );
-    let shown = takes(&whole(&lines));
-    assert!(!shown.contains("the sign-in page"), "{shown}");
-}
-
-/// A line not ended yet whose token start an escape splits: none of it is shown before it ends,
-/// and none after (#2254).
-#[test]
-fn a_line_not_ended_yet_with_a_token_start_an_escape_splits_is_not_shown() {
-    let t = fake("cap");
-    let lines = body(&t, &t);
-    let open = format!("  {}\x1b[1m{}", &t[..4], &t[4..]);
-    let rest = format!("\x1b[0m\n{}", joined(&lines[7..]));
-    takes(&[joined(&lines[..6]), open, rest]);
+    assert_eq!(r.out, "");
+    assert!(!file);
 }
 
 #[test]
