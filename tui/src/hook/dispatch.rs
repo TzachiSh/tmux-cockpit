@@ -260,12 +260,12 @@ mod tests {
         sub(&env, &ev, plugins, Instant::now(), false, unread)
     }
 
-    /// [`subbed`] in the tmux pane %5, with the trace's mode and the switches `read` gives.
-    fn paned(dir: &Path, plugins: &[&dyn Plugin], read: impl FnOnce(&[&str]) -> Result<Vec<String>, String>) -> Result<(), String> {
+    /// [`subbed`] in the tmux pane %5, with the trace's mode and the switches `opts` gives.
+    fn paned(dir: &Path, plugins: &[&dyn Plugin], opts: impl FnOnce(&[&str]) -> Result<Vec<String>, String>) -> Result<(), String> {
         let p = format!(r#"{{"session_id":"{SESSION}"}}"#);
         let ev = read(Verb::SubStart, p.as_bytes()).expect("the payload types");
         let env = Env::in_pane_of(dir.to_str().expect("a utf-8 temp dir"), "%5");
-        sub(&env, &ev, plugins, Instant::now(), false, read)
+        sub(&env, &ev, plugins, Instant::now(), false, opts)
     }
 
     /// The one trace line of [`SESSION`] in `root`, the state folder's `tmux-cockpit/`.
@@ -538,11 +538,11 @@ mod tests {
     fn the_read_names_the_trace_and_each_plugins_switch_in_order() {
         let f = fixture("dispatch-switch-names");
         let mut asked = Vec::new();
-        let read = |names: &[&str]| -> Result<Vec<String>, String> {
+        let opts = |names: &[&str]| -> Result<Vec<String>, String> {
             asked = names.iter().map(|n| n.to_string()).collect();
             Ok(vec![String::new(); names.len()])
         };
-        assert_eq!(paned(&f.0, &[&P("first", START, a), &P("second", START, b)], read), Ok(()));
+        assert_eq!(paned(&f.0, &[&P("first", START, a), &P("second", START, b)], opts), Ok(()));
         assert_eq!(asked, ["@cockpit_trace", "@cockpit_plugin_first", "@cockpit_plugin_second"]);
     }
 
