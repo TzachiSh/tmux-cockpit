@@ -1,10 +1,13 @@
 // The account mod's contract (account.js, #1817): which model requests go out on the billed
 // account's setup-token, which stay on the login, and what refuses a token before anything is
 // sent. Each hook a test registers stands for the engine beneath the mod: the pane's tmux, stat,
-// id, the token file, the store and the network. Every token is made up, and no request leaves.
+// id, the token file and the store. The network is the `next` that `ask` hands the mod's own
+// http.fetch hook (world). Every token is made up, and no request leaves.
 import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
+
+import { account } from '../hooks/account.js'
 
 const TOKEN = 'sk-ant-oat01-zzFAKEaccountmod0123456789abcdefghijklmnopqrstuvwxyz_-0123'
 const FILE = '/c/tmux-cockpit/tokens/2'
@@ -33,7 +36,8 @@ let panes = 0
 
 // The world beneath the mod: a pane billed to account 2, whose token file holds TOKEN, and the
 // network, which answers each request in turn from `answers` (200 once they run out) and keeps
-// what it was sent.
+// what it was sent. The pane's options, stat, id, the token file, the store and redact answer the
+// kit's `$` through `on`, and `mod`, the `$` that `ask` hands account()'s own hook.
 function world($: Engine, on: On, w: World = {}) {
   const sent: { url: string; headers: Record<string, string>; init: unknown }[] = []
   const told: string[][] = []
@@ -41,57 +45,91 @@ function world($: Engine, on: On, w: World = {}) {
   const store: Record<string, unknown> = {}
   let stats = 0
   const pane = `%${++panes}`
-  on('env.get', (_, e) => ({
-    value:
-      e.name === 'TMUX_PANE' ? pane
-      : e.name === 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC' && w.quiet ? '1'
-      : undefined,
-  }))
+  const env = (name: string) =>
+    name === 'TMUX_PANE' ? pane
+    : name === 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC' && w.quiet ? '1'
+    : undefined
+  const text = () => w.text ?? `${TOKEN}\n`
+  const redact = (t: string) => t.replaceAll('maskme', '[masked]')
+  const run = (argv: readonly string[]) => {
+    const [cmd, ...args] = argv
+    if (cmd === 'tmux') {
+      if (w.tmux === 'throw') throw new Error('no tmux here')
+      return { ...RUN, stdout: `${w.bill ?? '2'}${US}${FILE}\n` }
+    }
+    if (cmd === '/usr/bin/id') return { ...RUN, stdout: '1000\n' }
+    if (cmd === '/usr/bin/stat') {
+      stats += 1
+      const file = stats > 1 && w.after !== undefined ? w.after : (w.file ?? STAT_OK)
+      if (file === 'missing') return { ...RUN, exitCode: 1 }
+      return { ...RUN, stdout: `${file}\n${w.dir ?? DIR_OK}\n` }
+    }
+    if (cmd?.endsWith('/../../scripts/agent-state')) {
+      told.push(args)
+      return RUN
+    }
+    throw new Error(`no such command here: ${cmd}`)
+  }
+  on('env.get', (_, e) => ({ value: env(e.name) }))
   on('store.get', (_, e) => ({ value: store[e.key] }))
   on('store.set', (_, e) => {
     store[e.key] = e.value
     return { value: undefined }
   })
-  on('fs.read', () => ({ value: w.text ?? `${TOKEN}\n` }))
-  on('session.redact', (_, e) => ({ value: e.text.replaceAll('maskme', '[masked]') }))
-  on('process.run', (_, e) => {
-    const [cmd, ...args] = e.argv
-    if (cmd === 'tmux') {
-      if (w.tmux === 'throw') throw new Error('no tmux here')
-      return { value: { ...RUN, stdout: `${w.bill ?? '2'}${US}${FILE}\n` } }
-    }
-    if (cmd === '/usr/bin/id') return { value: { ...RUN, stdout: '1000\n' } }
-    if (cmd === '/usr/bin/stat') {
-      stats += 1
-      const file = stats > 1 && w.after !== undefined ? w.after : (w.file ?? STAT_OK)
-      if (file === 'missing') return { value: { ...RUN, exitCode: 1 } }
-      return { value: { ...RUN, stdout: `${file}\n${w.dir ?? DIR_OK}\n` } }
-    }
-    if (cmd?.endsWith('/../../scripts/agent-state')) {
-      told.push(args)
-      return { value: RUN }
-    }
-    throw new Error(`no such command here: ${cmd}`)
-  })
-  on('http.fetch', (_, e) => {
-    sent.push({ url: e.url, headers: { ...(e.init?.headers ?? {}) }, init: e.init })
-    const a = answers.shift() ?? { status: 200 }
-    return { value: { status: a.status, ok: a.status < 300, headers: {}, text: '' } }
-  })
+  on('fs.read', () => ({ value: text() }))
+  on('session.redact', (_, e) => ({ value: redact(e.text) }))
+  on('process.run', (_, e) => ({ value: run(e.argv) }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   // What the start hook's other parts need (send.js, wakes.js), which these tests leave alone.
   on('session.id', () => ({ value: `sid${pane}` }))
   on('tool.register', (_, e) => ({ value: { tool: `mcp__cockpit-events__${e.name}` } }))
   const started = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  // The engine's model request cannot come from the kit: a test's `$` carries the engine's events
+  // alone (API types, testing's Engine: "[N in keyof EventCalls]"), and http.fetch is a call on `$`
+  // the host serves (OpEventOf), so `$.http` is undefined there. So `ask` runs account()'s own
+  // http.fetch hook, as send.test.ts runs serve's, with `mod` and a `next` of its own whose origin
+  // is the engine's. A hook that throws runs its .catch handler with `next.called` and
+  // `next.error` (API types, CatchHandler, Caught), and with no .catch it is absent and the request
+  // goes on beneath (Registration).
+  const mod = {
+    plugin: { root: '/mod' },
+    env: { get: async (name: string) => env(name) },
+    store: {
+      get: async (key: string) => store[key],
+      set: async (key: string, value: unknown) => void (store[key] = value),
+    },
+    fs: { read: async () => text() },
+    session: { redact: async (t: string) => redact(t) },
+    process: { run: async (argv: readonly string[]) => run(argv) },
+  }
+  const net = (e: { url: string; init?: { headers?: Record<string, string> } }) => {
+    sent.push({ url: e.url, headers: { ...(e.init?.headers ?? {}) }, init: e.init })
+    const a = answers.shift() ?? { status: 200 }
+    return { value: { status: a.status, ok: a.status < 300, headers: {}, text: '' } }
+  }
+  type Hook = (...args: unknown[]) => Promise<{ deny?: string; value?: { status: number } }>
+  let hook: Hook = () => Promise.reject(new Error('account() hooked no http.fetch'))
+  let caught: Hook | undefined
+  account((event: string, ...rest: unknown[]) => {
+    if (event === 'http.fetch') hook = rest[rest.length - 1] as Hook
+    return { catch: (handler: Hook) => void (event === 'http.fetch' && (caught = handler)) }
+  })
   // One engine request: its status, or the words that refused it.
   const ask = async (url = MODEL, method = 'POST') => {
+    const e = { url, init: { method, headers: { ...LOGIN }, body: '{}' } }
+    let last: ReturnType<typeof net> | undefined
+    const beneath = async (x: typeof e) => (last = net(x))
+    const origin = { plugin: 'engine' }
+    let r: { deny?: string; value?: { status: number } } | undefined
     try {
-      const r: any = await $.http.fetch({ url, init: { method, headers: { ...LOGIN }, body: '{}' } } as never)
-      if (r?.deny !== undefined) return { denied: String(r.deny) }
-      return { status: (r?.value ?? r).status as number }
-    } catch (err) {
-      return { denied: String((err as Error)?.message ?? err) }
+      r = await hook(mod, e, Object.assign(beneath, { origin }))
+    } catch (error) {
+      const called = last !== undefined
+      const replay = async (x: typeof e) => (called ? last : beneath(x))
+      r = caught ? await caught(mod, e, Object.assign(replay, { origin, called, error })) : await beneath(e)
     }
+    if (r?.deny !== undefined) return { denied: String(r.deny) }
+    return { status: r?.value?.status }
   }
   // What account-mod was told for this pane.
   const mark = (...words: string[]) => ['account-mod', pane, ...words]
