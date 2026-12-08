@@ -212,9 +212,10 @@ It shows every line `claude setup-token` prints but the token's, and writes the 
 not an absolute path: a 0600 file in a 0700 folder. The token is never shown, logged, put in a
 tmux option or passed on a command line. Run it again to replace the token. It writes nothing,
 and says why, when the name is no account, when the output holds no token or two different
-ones, when a token runs to the 80-column edge and the next line does not go on with it, as the
-token may be cut, and when the folder is there but is a link, is not yours, or is open to your
-group or others. Nothing reads the file yet.
+ones, when a token runs to the 80-column edge and the next line does not go on with it, or ends a
+line and the next line goes on with token characters, as the token may be cut, and when the folder
+is there but is a link, is not yours, or is open to your group or others. No line that holds a
+part of a token is shown, not even then. Nothing reads the file yet.
 
 ### Auto mode
 

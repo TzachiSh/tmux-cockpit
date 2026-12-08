@@ -7,9 +7,13 @@
 //! A program that writes into a pipe may cut a long line at 80 columns. A token that reaches the
 //! 80-column edge, with nothing after it but a box border, may go on in the next line: a next line
 //! of token characters alone (a border and blanks aside) is joined to it and not shown, and any
-//! other next line refuses the capture, as the token may be cut. A line that ends at the edge with
-//! the first characters of a token is held the same way. [`Capture`] holds these rules, with no
-//! file, terminal or process.
+//! other next line refuses the capture, as the token may be cut, and is not shown either. A line
+//! that ends at the edge with the first characters of a token is held the same way. A token, or
+//! the start of one, that ends a line short of the edge may have been cut at another width: when
+//! the next line's first word, a border and blanks aside, goes on with it in token characters, the
+//! capture is refused and that line is not shown, nor the next ones while they go on. A line that
+//! ends in the start of a token waits for the next line before it is shown. So no line that holds
+//! a part of a token is shown. [`Capture`] holds these rules, with no file, terminal or process.
 //!
 //! The token goes to its file and nowhere else: never argv, the environment, a log or a tmux
 //! option. The folder is a private folder ([`own_leaf`](crate::store::own_leaf)), and the file is
@@ -31,6 +35,8 @@ const TEMPLATE: &str = "sk-ant-oat0#-";
 const BORDERS: [char; 4] = ['│', '┃', '║', '|'];
 /// Why a token that reaches the edge is refused when the next line does not go on with it.
 const CUT: &str = "the token reaches the 80-column edge and the next line does not go on with it, so it may be cut";
+/// Why a token that ends a line short of the edge is refused when the next line goes on with it.
+const GOES_ON: &str = "a token ends a line and the next line goes on with token characters, so it may be cut";
 
 /// The setup-token captured from a printer's output, as [`Capture::feed`] gets it piece by piece.
 #[derive(Default)]
@@ -38,6 +44,8 @@ pub struct Capture {
     tokens: Vec<String>,
     /// A token, or the start of one, that reached the edge: the next line may go on with it.
     wrap: Option<String>,
+    /// A token, or the start of one, that ended a line short of the edge.
+    held: Option<Held>,
     problem: Option<&'static str>,
     /// The bytes of the line not ended yet, and how many of them are shown.
     buf: Vec<u8>,
@@ -58,7 +66,15 @@ impl Capture {
             self.line(&raw[..nl], self.shown, &mut out);
             self.shown = 0;
         }
-        if self.wrap.is_none() {
+        let open = self.held.as_ref().is_some_and(|h| {
+            let vis = visible(&self.buf);
+            let (word, after) = first_word(&vis);
+            !after.is_empty() && !goes_on(&h.text, word)
+        });
+        if open && let Some(h) = self.held.take() {
+            out.extend(h.show);
+        }
+        if self.wrap.is_none() && self.held.is_none() {
             let cut = safe(&self.buf);
             if cut > self.shown {
                 out.extend_from_slice(&self.buf[self.shown..cut]);
@@ -75,6 +91,9 @@ impl Capture {
         if !self.buf.is_empty() {
             let raw = std::mem::take(&mut self.buf);
             self.line(&raw, self.shown, &mut out);
+        }
+        if let Some(h) = self.held.take() {
+            out.extend(h.show);
         }
         if self.wrap.is_some() {
             self.problem = self.problem.or(Some(CUT));
@@ -93,8 +112,24 @@ impl Capture {
 
     /// One whole line, `shown` of its bytes already shown.
     fn line(&mut self, raw: &[u8], shown: usize, out: &mut Vec<u8>) {
-        let text = strip_ansi(&String::from_utf8_lossy(raw));
-        let vis: Vec<char> = text.trim_end_matches('\r').chars().collect();
+        let vis = visible(raw);
+        let mut hide = false;
+        if let Some(held) = self.held.take() {
+            let (word, after) = first_word(&vis);
+            if goes_on(&held.text, word) {
+                self.problem = self.problem.or(Some(GOES_ON));
+                hide = true;
+                if held.cut {
+                    out.push(b'\n');
+                }
+                if ends(after) {
+                    self.held = Some(Held::quiet(held.text + &word.iter().collect::<String>()));
+                    return;
+                }
+            } else {
+                out.extend(held.show);
+            }
+        }
         if let Some(mut joined) = self.wrap.take() {
             let piece = trim(trim(&vis, char::is_whitespace), |c| BORDERS.contains(&c));
             let piece = trim(piece, char::is_whitespace);
@@ -105,10 +140,12 @@ impl Capture {
                     self.wrap = Some(joined);
                 } else {
                     self.finish(&joined);
+                    self.held = Some(Held::quiet(joined));
                 }
                 return;
             }
             self.problem = self.problem.or(Some(CUT));
+            hide = true;
         }
         let found = tokens(&vis);
         let Some(&(last_start, last_end)) = found.last() else {
@@ -124,8 +161,20 @@ impl Capture {
                 }
                 return;
             }
-            out.extend_from_slice(&raw[shown.min(raw.len())..]);
-            out.push(b'\n');
+            let show = if hide {
+                vec![]
+            } else {
+                [&raw[shown.min(raw.len())..], &b"\n"[..]].concat()
+            };
+            if part.is_empty() {
+                out.extend(show);
+            } else {
+                self.held = Some(Held {
+                    text: part,
+                    show,
+                    cut: shown > 0,
+                });
+            }
             return;
         };
         if shown > 0 {
@@ -138,7 +187,10 @@ impl Capture {
         if edge(&vis, last_end) {
             self.wrap = Some(last);
         } else {
-            self.tokens.push(last);
+            self.tokens.push(last.clone());
+            if ends(&vis[last_end..]) {
+                self.held = Some(Held::quiet(last));
+            }
         }
     }
 
@@ -151,6 +203,58 @@ impl Capture {
             self.problem = self.problem.or(Some("a token cut at the 80-column edge could not be put together"));
         }
     }
+}
+
+/// A token, or the start of one, that ended a line short of the edge, as [`Capture`] holds it until
+/// the next line says whether it goes on.
+struct Held {
+    text: String,
+    /// What to show of the line it ended when the next line does not go on with it.
+    show: Vec<u8>,
+    /// Part of that line is shown already, so a newline ends it when the rest is not shown.
+    cut: bool,
+}
+
+impl Held {
+    /// `text`, from a line that has nothing left to show.
+    fn quiet(text: String) -> Held {
+        Held {
+            text,
+            show: vec![],
+            cut: false,
+        }
+    }
+}
+
+/// What a line shows on a terminal: its bytes as text, the escapes out by
+/// [`strip_escapes`](crate::panel::action::strip_escapes).
+fn visible(raw: &[u8]) -> Vec<char> {
+    crate::panel::action::strip_escapes(&String::from_utf8_lossy(raw)).chars().collect()
+}
+
+/// The first word of `vis`, after a blank, a box border and a blank, as far as it is made of token
+/// characters, and the rest of the line after it.
+fn first_word(vis: &[char]) -> (&[char], &[char]) {
+    let start = |s: &[char]| s.iter().position(|c| !c.is_whitespace()).unwrap_or(s.len());
+    let mut rest = &vis[start(vis)..];
+    if rest.first().is_some_and(|c| BORDERS.contains(c)) {
+        rest = &rest[1..];
+    }
+    let rest = &rest[start(rest)..];
+    rest.split_at(rest.iter().take_while(|&&c| is_piece(c)).count())
+}
+
+/// Whether a line whose first word is `word` goes on with `held`, the token or the start of one
+/// that the line before ended in: the two make a token, or the start of one.
+fn goes_on(held: &str, word: &[char]) -> bool {
+    let joined: Vec<char> = held.chars().chain(word.iter().copied()).collect();
+    !word.is_empty() && (tokens(&joined).first().is_some_and(|&(s, _)| s == 0) || started(&joined).chars().count() == joined.len())
+}
+
+/// Nothing but blanks and one box border in `after`, the rest of a line.
+fn ends(after: &[char]) -> bool {
+    let after = trim(after, char::is_whitespace);
+    after.is_empty() || (after.len() == 1 && BORDERS.contains(&after[0]))
 }
 
 /// A character a token is made of after its start: ASCII letters, digits, `_` and `-`.
@@ -216,62 +320,6 @@ fn safe(buf: &[u8]) -> usize {
         .unwrap_or(buf.len())
 }
 
-/// `text` with its terminal escapes taken out: CSI and OSC sequences and two-byte escapes. An
-/// escape that is none of them stays.
-fn strip_ansi(text: &str) -> String {
-    let c: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < c.len() {
-        match escape_len(&c[i..]) {
-            Some(n) => i += n,
-            None => {
-                out.push(c[i]);
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-/// How long the escape `s` starts with is, or `None` for no escape: `ESC [`, parameters,
-/// intermediates and a final byte, then `ESC ]` up to a BEL or `ESC \\`, then `ESC` and one of
-/// `@` to `_`, the first that matches.
-fn escape_len(s: &[char]) -> Option<usize> {
-    let at = |i: usize| s.get(i).copied();
-    if at(0) != Some('\x1b') {
-        return None;
-    }
-    if at(1) == Some('[') {
-        let mut i = 2;
-        while at(i).is_some_and(|c| c.is_ascii_digit() || c == ';' || c == '?') {
-            i += 1;
-        }
-        while at(i).is_some_and(|c| (' '..='/').contains(&c)) {
-            i += 1;
-        }
-        if at(i).is_some_and(|c| ('@'..='~').contains(&c)) {
-            return Some(i + 1);
-        }
-    }
-    if at(1) == Some(']') {
-        let mut i = 2;
-        while let Some(c) = at(i) {
-            if c == '\x07' {
-                return Some(i + 1);
-            }
-            if c == '\x1b' {
-                if at(i + 1) == Some('\\') {
-                    return Some(i + 2);
-                }
-                break;
-            }
-            i += 1;
-        }
-    }
-    at(1).filter(|c| ('@'..='_').contains(c)).map(|_| 2)
-}
-
 /// `s` without the leading and trailing characters `drop` names.
 fn trim(s: &[char], drop: impl Fn(char) -> bool + Copy) -> &[char] {
     let start = s.iter().position(|&c| !drop(c)).unwrap_or(s.len());
@@ -315,14 +363,15 @@ pub fn place(path: &Path, token: &str) -> Result<(), String> {
 
 /// `cockpit-tui accounts token <account>`: stdin through [`Capture`], its lines shown on stdout,
 /// then the token kept by [`place`] in [`token_path`], and where it went on stdout. Err, with
-/// nothing written, for a name that is no account, before stdin is read, for no config folder, for
-/// a stdout that takes no write, and for each refusal of [`Capture::end`] and [`place`].
+/// nothing written, for no config folder and for a name that is no account, both before stdin is
+/// read, for a stdin that cannot be read, for a stdout that takes no write, and for each refusal of
+/// [`Capture::end`] and [`place`].
 pub(crate) fn capture(account: &str) -> Result<(), String> {
-    let listed = crate::data::accounts::read()?.accounts;
-    super::account_run(&listed, account)?;
     let var = |k| std::env::var(k).ok();
     let path = token_path(var("XDG_CONFIG_HOME").as_deref(), var("HOME").as_deref(), account)
         .ok_or("no config folder: neither XDG_CONFIG_HOME nor HOME is an absolute path")?;
+    let listed = crate::data::accounts::read()?.accounts;
+    super::account_run(&listed, account)?;
     let mut stdout = std::io::stdout().lock();
     let mut show = |b: &[u8]| {
         stdout

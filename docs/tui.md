@@ -2916,17 +2916,23 @@ note.
   shows every line of it on stdout as it comes, but the lines that hold a token. A line not ended
   yet, such as a prompt that waits for input, is shown up to where a token could start. A token
   that reaches the 80-column edge, with only a blank and a box border after it, goes on in the
-  next line when that line holds only token characters, a border and blanks aside.
+  next line when that line holds only token characters, a border and blanks aside. A token, or
+  the start of one, that ends a line short of the edge may be cut at another width: a next line
+  whose first word, a border and blanks aside, goes on with it in token characters refuses the
+  capture. A line that ends in the start of a token is shown only once the next line does not go
+  on with it. No line that holds a part of a token is shown, a refused one neither.
 - It writes the token, a line, to `tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, else
   `~/.config` (`fleet::accounts_token::token_path`, by `store::xdg_dir`), through
   `<name>~tmp` beside it, 0600, renamed into place (`store::replace_file`). The folder is a
   private folder, made 0700 when missing (`store::own_leaf`). Then it prints
   `cockpit-tui: accounts: <name>'s token is in <path>` on stdout and exits 0.
-- It writes nothing and exits 1, the reason on stderr after `cockpit-tui: accounts: `, for a
-  name that is no account (`"<name>" is not an account`, before stdin is read), for no config
-  folder, for a stdout that takes no write, and with `nothing was written: <why>` for
-  `no setup-token in the output`, `<n> different tokens in the output`, a token that reaches
-  the edge with a next line that does not go on with it, and a folder that is no private folder.
+- It writes nothing and exits 1, the reason on stderr after `cockpit-tui: accounts: `, for no
+  config folder and for a name that is no account (`"<name>" is not an account`), both before
+  stdin is read, for a stdin that cannot be read, for a stdout that takes no write, and with
+  `nothing was written: <why>` for `no setup-token in the output`, `<n> different tokens in the
+  output`, a token that reaches the edge with a next line that does not go on with it or that
+  cannot be put together, a token that ends a line with a next line that goes on with it, and a
+  folder that is no private folder.
 - The new module `fleet::accounts_token` holds the capture, `Capture`, with no file, terminal
   or process, and `token_path` and `place`. Nothing reads the token file yet.
 - `--json` and `--rows` are unchanged.

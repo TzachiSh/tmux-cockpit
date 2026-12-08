@@ -24267,7 +24267,7 @@ is "accounts token prints no part of the token (#1817)" \
         "Store this token securely. You won't be able to see it again." \
         "cockpit-tui: accounts: 2's token is in $tkcf")|rc=0" "$tkco"
 tkcn=$(tkc_run "$tkcd/c3" 2 'Error: sign-in was cancelled.')
-tkct=$(tkc_run "$tkcd/c3" 2 "  $TKCTOK" "export CLAUDE_CODE_OAUTH_TOKEN=${TKCTOK}x")
+tkct=$(tkc_run "$tkcd/c3" 2 "  $TKCTOK" '' "export CLAUDE_CODE_OAUTH_TOKEN=${TKCTOK}x")
 is "accounts token refuses no token and two tokens, and writes nothing (#1817)" \
     "Error: sign-in was cancelled.
 cockpit-tui: accounts: nothing was written: no setup-token in the output|rc=1
@@ -24278,9 +24278,37 @@ $([ -e "$tkcd/c3" ] && echo folder made || echo no folder)"
 is "accounts token refuses a name that is not an account (#1817)" \
     'cockpit-tui: accounts: "9" is not an account|rc=1|no folder' \
     "$(tkc_run "$tkcd/c4" 9 "  $TKCTOK")|$([ -e "$tkcd/c4" ] && echo folder made || echo no folder)"
+tkcm="the token reaches the 80-column edge and the next line does not go on with it,"
+tkcc=$(tkc_run "$tkcd/c5" 2 'Your OAuth token:' "Copy this token when it asks: ${TKCTOK:0:50}" \
+    "${TKCTOK:50} then press Enter.")
+is "accounts token shows no line that holds a part of a cut token (#1817)" \
+    "Your OAuth token:
+cockpit-tui: accounts: nothing was written: $tkcm so it may be cut|rc=1|no folder" \
+    "$tkcc|$([ -e "$tkcd/c5" ] && echo folder made || echo no folder)"
+# No config folder is refused before stdin is read, a stdin that is a folder cannot be read, and a
+# stdout on /dev/full takes no write. Each says why and writes nothing.
+tkcr=$( (printf '%s\n' "  $TKCTOK" 2>/dev/null |
+    env -u XDG_CONFIG_HOME HOME=h "$COCKPIT_TUI_BIN" accounts token 2) 2>&1)
+tkcr="$tkcr|rc=$?"
+tkcx=$(HOME="$tkcd/h" XDG_CONFIG_HOME="$tkcd/c6" "$COCKPIT_TUI_BIN" accounts token 2 \
+    < "$tkcd" 2>&1)
+tkcx="$tkcx|rc=$?"
+tkcw=$(printf '%s\n' 'Your OAuth token (valid for one year):' '' "  $TKCTOK" 2>/dev/null |
+    HOME="$tkcd/h" XDG_CONFIG_HOME="$tkcd/c6" "$COCKPIT_TUI_BIN" accounts token 2 2>&1 > /dev/full)
+tkcw="$tkcw|rc=$?"
+tkce=$(printf 'cockpit-tui: accounts: %s|rc=1\n' \
+    'no config folder: neither XDG_CONFIG_HOME nor HOME is an absolute path' \
+    'cannot read the output: Is a directory (os error 21), nothing was written' \
+    'cannot show the output: No space left on device (os error 28), nothing was written')
+is "accounts token says why when it has no config folder or cannot read or show (#1817)" \
+    "$tkce
+no folder" "$tkcr
+$tkcx
+$tkcw
+$([ -e "$tkcd/c6" ] && echo folder made || echo no folder)"
 rm -rf "$tkcd"
 unset -f tkc_run
-unset tkcd tkcf tkco tkcn tkct TKCTOK
+unset tkcd tkcf tkco tkcn tkct tkcm tkcc tkcr tkcx tkcw tkce TKCTOK
 
 echo "== agent-state: the end of a turn runs auto mode's account-auto for the pane (#1604) =="
 # With @cockpit_switch set, a done or error hook of the pane's own claude (TMUX_PANE is the pane)
