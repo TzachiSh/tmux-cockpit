@@ -646,6 +646,12 @@ with `TERM_PROGRAM` and `COLORTERM` style variables or `FORCE_HYPERLINK=1`, and 
 `FORCE_HYPERLINK=1` in its environment. A wrapped status line writes the marker too (#2115);
 one wrapped by cockpit-tui-v0.8.5-rc.3 needs `install.sh --hooks --wrap-statusline` rerun.
 
+**The retry.** `claude attach` draws the marker about 250 ms after its title changes, and a
+re-layout hides it for about 450 ms. So a claude pane with no marker that is bound, or whose
+title changed since the last tick, is scanned again at 50, 100, 200, 400 and 800 ms in the same
+tick, unless it carries `@cockpit_fg` or shows agent view's own list. The bind is applied from
+the last scan.
+
 **The bind rule (#448).** A pane with no marker is bound to job J only when all of these hold:
 
 1. `pane_current_command` is `claude`, in any case (`Claude` and `CLAUDE` too, as the

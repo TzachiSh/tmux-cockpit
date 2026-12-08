@@ -25361,6 +25361,22 @@ printf '%s\n' "\$*" >> "$AVLOG"
 exec "$TMUX_REAL" "\$@"
 SHIMEOF
     chmod +x "$AVREC/tmux"
+    # The retry's waits (agent-poll's tick, #2255) for av_once: each sleep logs what it was asked
+    # and returns at once, so a poll is counted, never timed.
+    AVSLP=$(mktmpd)
+    cat > "$AVSLP/sleep" <<AVSLEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> $(tq "$AVREC/slept")
+AVSLEOF
+    chmod +x "$AVSLP/sleep"
+    # av_mk's pane: the screen cleared, the job marker of session $1 drawn as a worker's status
+    # line draws it (none for ""), wait-for channel $2 signalled through tmux $4, then $3 runs.
+    cat > "$AVREC/np" <<'AVNPEOF'
+printf '\033[H\033[2J'
+[ -z "$1" ] || printf '\033]8;;cockpit-job:%s\033\\\302\267\033]8;;\033\\' "$1"
+"$4" wait-for -S "$2"
+exec -a "$3" sleep 300
+AVNPEOF
 }
 
 av_wait() {                   # av_wait '<test command>': polls it up to 30s, the box may be loaded
@@ -25484,7 +25500,7 @@ av_tm() { "$TMUX_REAL" -L "$AV" "$@"; }
 avo()   { av_tm show-option -pqv -t "${2:-$AVP}" "$1"; }
 av_once() {                   # av_once <fixture.json> [env NAME=value...]: one poll, its exit code
     local j=$1; shift
-    env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$AVT" PATH="$AVBIN:$PATH" \
+    env -u TMUX_PANE -u CLAUDE_CODE_SESSION_KIND TMUX="$AVT" PATH="$AVSLP:$AVBIN:$PATH" \
         AV_JSON="$AVF/$j" "$@" "$DIR/scripts/agent-poll" --once </dev/null >/dev/null 2>&1
     echo $?
 }
@@ -25583,26 +25599,18 @@ av_np() {                     # av_np <title> [command]: a pane; its id
     av_tm select-pane -t "$p" -T "$1"
     printf '%s' "$p"
 }
-# A claude pane titled <title> whose screen shows the job marker (#2255) of each session id sent
-# to it by av_mark, as a worker's status line draws it, and no marker for an empty one.
-av_mp() {                     # av_mp <title>: the pane; its id
-    local p
-    cat > "$AVREC/marks" <<'AVMEOF'
-while read -r s; do
-    printf '\033[H\033[2J'
-    [ -z "$s" ] || printf '\033]8;;cockpit-job:%s\033\\\302\267\033]8;;\033\\' "$s"
-done
-AVMEOF
-    p=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' \
-        "exec -a claude bash $(tq "$AVREC/marks")")
-    av_tm select-pane -t "$p" -T "$1"
+# A pane running <command> (claude) whose screen shows the job marker of session <sid> (#2255),
+# as a worker's status line draws it, or none for "". Given a pane, that pane is respawned so. It
+# returns once the marker is drawn, which the pane says on a wait-for channel. Its id.
+av_mk() {                     # av_mk <sid|""> [command] [pane]
+    local p=${3:-} c
+    AVMKN=$((${AVMKN:-0} + 1))
+    c="exec bash $(tq "$AVREC/np") $(tq "$1") avmk$BASHPID-$AVMKN $(tq "${2:-claude}")"
+    c="$c $(tq "$TMUX_REAL")"
+    if [ -n "$p" ]; then av_tm respawn-pane -k -t "$p" "$c"
+    else p=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' "$c"); fi
+    timeout 10 "$TMUX_REAL" -L "$AV" wait-for "avmk$BASHPID-$AVMKN"
     printf '%s' "$p"
-}
-av_mark() {                   # av_mark <pane> <session id|"">: drawn, and waited for
-    [ -z "$2" ] || av_tm send-keys -t "$1" -l "$2"
-    av_tm send-keys -t "$1" Enter
-    if [ -n "$2" ]; then av_wait "av_tm capture-pane -p -e -t $1 | grep -qF 'cockpit-job:$2'"
-    else av_wait "! av_tm capture-pane -p -e -t $1 | grep -qF 'cockpit-job:'"; fi
 }
 # One bind row of the #756, #761 and #774 blocks: a pane titled alpha running <command>, one
 # poll with bind.json, then its job|name|state against <want> (#791).
@@ -25664,15 +25672,15 @@ is "a name ending in a semicolon is recorded whole" "mm|semi;|running|" "$(avj "
 av_tm kill-pane -t "$AVSEMI"
 # The job marker binds first, by the job's sessionId, whatever the title says (#2255). bind.json
 # gives job aa the session s-aa and cc s-cc.
-AVMK1=$(av_mp "my own name"); av_mark "$AVMK1" s-aa; av_bind
+AVMK1=$(av_mk s-aa); av_tm select-pane -t "$AVMK1" -T "my own name"; av_bind
 is "a pane titled with the user's own name binds the job its marker names (#2255)" \
    "aa|alpha|running|" "$(avj "$AVMK1")"
-av_mark "$AVMK1" s-cc; av_bind
+av_mk s-cc claude "$AVMK1" >/dev/null; av_bind
 is "...follows its marker to another job, the title unchanged" "cc|gamma|done|" "$(avj "$AVMK1")"
-av_mark "$AVMK1" ""; av_bind
+av_mk "" claude "$AVMK1" >/dev/null; av_bind
 is "...and unbinds when no marker is on its screen" "|||" "$(avj "$AVMK1")"
 av_tm kill-pane -t "$AVMK1"
-AVMK2=$(av_mp "gamma"); av_mark "$AVMK2" s-aa; av_bind
+AVMK2=$(av_mk s-aa); av_tm select-pane -t "$AVMK2" -T "gamma"; av_bind
 is "a pane whose title names one job and whose marker names another binds the marker's" \
    "aa|alpha|running|" "$(avj "$AVMK2")"
 # A tick whose marker read fails, as for a pane that closed after the list, binds and unbinds
@@ -25681,8 +25689,8 @@ AVCAP=$(mktmpd)
 printf '#!/bin/sh\ncase " $* " in *" capture-pane "*) exit 1 ;; esac\nexec %s "$@"\n' \
     "$(tq "$TMUX_REAL")" > "$AVCAP/tmux"
 chmod +x "$AVCAP/tmux"
-AVMK3=$(av_mp "my own name"); av_mark "$AVMK3" s-aa; av_bind
-av_once bind.json PATH="$AVCAP:$AVBIN:$PATH" >/dev/null
+AVMK3=$(av_mk s-aa); av_bind
+av_once bind.json PATH="$AVCAP:$AVSLP:$AVBIN:$PATH" >/dev/null
 is "a tick whose marker read fails keeps the bind" "aa|alpha|running|" "$(avj "$AVMK3")"
 av_tm kill-pane -t "$AVMK2" \; kill-pane -t "$AVMK3"
 # A marked pane: bound, its job's state; unbound, the worst of all as before.
@@ -25850,6 +25858,49 @@ is "...and binds its own pane, its name kept" "ww|W|" "$(avjs "$AVJW")"
 AVJU=$(av_np "alpha"); av_bind; av_tm set-option -pu -t "$AVJU" @cockpit_job_session; av_bind
 is "a bound pane missing only its job session gets it on the next poll" "aa|alpha|s-aa" \
    "$(avjs "$AVJU")"
+av_tm kill-server >/dev/null 2>&1
+# The retry (#2255): a claude pane with no marker that is bound, or whose title changed since the
+# last tick (every title, to a --once poll), is scanned again in the same tick, and the bind is
+# applied from the last scan. Counted, never timed: AVSLP's sleep logs each wait and returns at
+# once, and AVNTH's tmux hides the markers from every capture before the Nth.
+av_srv retry
+av_mk "" sleep "$AVP" >/dev/null
+AVNTH=$(mktmpd)
+cat > "$AVNTH/tmux" <<AVNTHEOF
+#!/bin/sh
+case " \$* " in *" capture-pane "*) ;; *) exec $(tq "$TMUX_REAL") "\$@" ;; esac
+n=\$((\$(cat $(tq "$AVNTH/caps")) + 1)); echo "\$n" > $(tq "$AVNTH/caps")
+[ "\$n" -lt "\$(cat $(tq "$AVNTH/from"))" ] || exec $(tq "$TMUX_REAL") "\$@"
+o=\$($(tq "$TMUX_REAL") "\$@") || exit
+printf '%s\n' "\$o" | sed 's/cockpit-job:/cockpit-gone:/g'
+AVNTHEOF
+chmod +x "$AVNTH/tmux"
+av_nth() {                    # av_nth <N>: one poll whose screens show their markers from scan N on
+    echo 0 > "$AVNTH/caps"; echo "$1" > "$AVNTH/from"; : > "$AVREC/slept"
+    av_once bind.json PATH="$AVNTH:$AVSLP:$AVBIN:$PATH" >/dev/null
+}
+av_scans() { printf '%s|%s' "$(cat "$AVNTH/caps")" "$(tr '\n' ' ' < "$AVREC/slept")"; }
+AVRP=$(av_mk s-aa); av_tm select-pane -t "$AVRP" -T "my own name"
+av_nth 3
+is "a marker that shows on the 3rd scan binds in that tick" "aa|alpha|running|" "$(avj "$AVRP")"
+is "...after two waits, and no scan more" "3|0.05 0.05 " "$(av_scans)"
+av_nth 6
+is "a bound pane whose marker shows again by the last rescan keeps its job" \
+   "aa|alpha|running|" "$(avj "$AVRP")"
+av_nth 7
+is "a bound pane with no marker through all 6 scans loses its job" "|||" "$(avj "$AVRP")"
+is "...and the waits are 0.05 0.05 0.1 0.2 0.4" "6|0.05 0.05 0.1 0.2 0.4 " "$(av_scans)"
+av_nth 1
+is "a pane with a marker is not scanned again" "aa|1|" "$(avo @cockpit_job "$AVRP")|$(av_scans)"
+AVRL=$(av_mk ""); av_tm select-pane -t "$AVRL" -T "claude agents"
+av_nth 1
+is "a pane that shows agent view's list is not scanned again" "1|" "$(av_scans)"
+av_tm kill-pane -t "$AVRL"
+AVRF=$(av_mk ""); av_tm set-option -p -t "$AVRF" @cockpit_fg 1
+av_tm select-pane -t "$AVRF" -T "my own name"
+av_nth 1
+is "a pane with a foreground session's mark (@cockpit_fg) is not scanned again" "1|" \
+   "$(av_scans)"
 av_tm kill-server >/dev/null 2>&1
 # A cut option name in the unbind's list (#1450): tmux ends the list at it, and the next poll
 # unbinds again only a pane that still has @cockpit_job, so @cockpit_job goes last. The clock
@@ -26503,9 +26554,9 @@ av_tm select-pane -t "$AVV" -T "nothing"
 av_wait '[ "$(avj "$AVV")" = "|||" ]'
 # A marker is part of what a change of the panes is (#2255): a pane that binds nothing, read once,
 # is read again when a marker shows on its screen, its title unchanged.
-AVMKS=$(av_mp "nothing")
+AVMKS=$(av_mk ""); av_tm select-pane -t "$AVMKS" -T "nothing"
 av_after 2
-av_mark "$AVMKS" s-aa
+av_mk s-aa claude "$AVMKS" >/dev/null
 av_wait '[ "$(avj "$AVMKS")" = "aa|alpha|running|" ]'
 is "a marker that shows with no title change is read on the next tick (#2255)" \
    "aa|alpha|running|" "$(avj "$AVMKS")"
