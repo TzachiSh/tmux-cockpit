@@ -13,15 +13,14 @@
 #   tm -h            this help
 set -uo pipefail
 
-# mapfile needs bash 4; macOS still ships 3.2.
+# mapfile needs bash 4.
 if [ "${BASH_VERSINFO[0]:-0}" -lt 4 ]; then
-    printf '%s needs bash 4 or newer (found %s). On macOS: brew install bash\n' \
+    printf '%s needs bash 4 or newer (found %s).\n' \
            "${BASH_SOURCE[0]##*/}" "${BASH_VERSION:-unknown}" >&2
     exit 1
 fi
 
-# Not readlink -f: BSD readlink lacks -f before macOS 12.3, which would leave
-# SELF empty and the popup it opens running nothing.
+# SELF is this script's path, its folder resolved by cd -P: the popup it opens runs it.
 SELF="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
 # A popup closes as tm exits, and takes its lines with it: there, a failure waits for a key, as

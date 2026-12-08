@@ -99,7 +99,7 @@ _own_tmpdir_ok() {
     # The answer names its dir directly: its resolved parent plus its last name is the
     # resolved path. A link is refused however it is spelled: link, and link/ or link/., which
     # -L would follow to the target. An answer whose last name is . is refused here too. The
-    # parents may be links (macOS /tmp and /var are): they are resolved, not refused.
+    # parents may be links: they are resolved, not refused.
     own_tmpdir_why=symlink
     _ot_p=$(CDPATH='' cd -P -- "$(dirname -- "$_ot_a")" 2>/dev/null && pwd -P) || return 1
     _ot_b=$(basename -- "$_ot_a")
@@ -153,7 +153,7 @@ own_tmp_drop() { _own_tmpdir_drop; _own_tmpfile_drop; }
 _own_tmpfile_ok() {
     # The folder resolved, CDPATH cleared, and the last name put back. Nothing cds to the
     # answer itself, so a leading - needs no check of its own. The folder and its parents may
-    # be links (macOS /tmp and /var are): they are resolved, not refused.
+    # be links: they are resolved, not refused.
     own_tmpfile_why=resolve
     _ot_p=$(CDPATH='' cd -P -- "$(dirname -- "$_ot_a")" 2>/dev/null && pwd -P) \
         && [ -n "$_ot_p" ] || return 1
@@ -164,10 +164,9 @@ _own_tmpfile_ok() {
     own_tmpfile_why=owner;    [ -O "$_ot_r" ] || return 1
     own_tmpfile_why=nonempty; [ ! -s "$_ot_r" ] || return 1
     # The mode and the link count, from one ls -l line. An ls that fails is a refusal. After
-    # the mode, . is an SELinux context and @ macOS attributes; + is an ACL, which may let
-    # others in, and is refused.
+    # the mode, . is an SELinux context; + is an ACL, which may let others in, and is refused.
     own_tmpfile_why=mode;     _ot_l=$(ls -ld -- "$_ot_r" 2>/dev/null) || return 1
-    case ${_ot_l%% *} in -rw-------|-rw-------.|-rw-------@) ;; *) return 1 ;; esac
+    case ${_ot_l%% *} in -rw-------|-rw-------.) ;; *) return 1 ;; esac
     # One link: a second name for the file would take the caller's writes.
     own_tmpfile_why=links;    _ot_l=${_ot_l#"${_ot_l%% *}"}; _ot_l=${_ot_l#"${_ot_l%%[! ]*}"}
     [ "${_ot_l%% *}" = 1 ] || return 1

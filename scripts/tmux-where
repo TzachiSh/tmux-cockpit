@@ -216,7 +216,7 @@ if ssh_cmd; then
     exit 0
 fi
 
-# No /proc (macOS) or the pid exited, but tmux says ssh: never fall back to
+# No /proc or the pid exited, but tmux says ssh: never fall back to
 # this machine's path and branch.
 if [ "$cmd" = ssh ]; then
     case "$mode" in

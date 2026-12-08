@@ -116,10 +116,10 @@ deliver() {
     bytes=$(printf '%s' "$payload" | wc -c)
 
     # Over 2048 bytes the review becomes a file the agent reads. A mktemp name: a
-    # fixed name in a shared tmpdir (macOS has no XDG_RUNTIME_DIR) is a
+    # fixed name in a shared tmpdir (/tmp, with no XDG_RUNTIME_DIR) is a
     # symlink-disclosure vector. own_tmpfile takes it only as a new, empty 0600
-    # file of the user's, as printf overwrites it. The X run ends the template:
-    # BSD mktemp refuses anything after it.
+    # file of the user's, as printf overwrites it. The X run ends the template,
+    # so the ?????? glob below finds the older ones.
     if [ "$bytes" -gt 2048 ]; then
         local runtime file why
         runtime=${XDG_RUNTIME_DIR:-/tmp}
@@ -132,7 +132,7 @@ deliver() {
         printf '%s' "$payload" > "$file"
         # Nothing else deletes these. Keep this pane's two newest older ones: an
         # earlier pointer may still sit unsent in the prompt. Listed in $file's folder,
-        # as own_tmpfile resolved it: through a link ($runtime /tmp on macOS) the new
+        # as own_tmpfile resolved it: through a link in $runtime's path the new
         # file's name would differ from $file, and it would count as an older one.
         local f i; local -a by=()
         for f in "${file%/*}/tmux-cockpit-review-${pane#%}-"??????; do

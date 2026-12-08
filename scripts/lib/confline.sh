@@ -3,7 +3,7 @@
 # Written to bash 3.2's syntax, as bootstrap.sh is. Under bash 3.2.57 (#1060) this file,
 # bootstrap.sh and install.sh pass bash -n, and cockpit_conf_line and cockpit_bare_carries
 # print what bash 5.3 prints for 39 folder shapes, four of them holding a '. The two
-# scripts were parsed under 3.2 and never run under it, and macOS's own bash was not used.
+# scripts were parsed under 3.2 and never run under it.
 # Sourced by bootstrap.sh, which appends it to a config, and install.sh, which prints it.
 #
 # tmux hands a run-shell argument to sh, so the path must reach sh as one quoted word:
