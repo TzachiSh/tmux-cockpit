@@ -45,8 +45,8 @@ it: a job after dist's own (`.github/workflows/release-notes.yml`) writes
 GitHub's generated notes above the download table.
 `.github/release-notes.sh <tag>` does it by hand for an older release.
 
-Releases carry a Linux x86_64 asset only. On macOS
-and Linux aarch64, tui-fetch finds no asset for the platform and takes the
+Releases carry a Linux x86_64 asset only. On Linux aarch64, tui-fetch
+finds no asset for the platform and takes the
 source path described below, where a build needs Rust and a kept binary does not.
 Either way: uname picks the asset, and the release's `sha256.sum` is fetched
 first. The asset is verified against its line there, and only a verified
