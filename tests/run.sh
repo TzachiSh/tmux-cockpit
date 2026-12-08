@@ -2268,6 +2268,9 @@ bgcase "a Stop with an empty payload is done" done ""
 bgcase "a Stop with an unparseable payload is done" done 'not json {'
 bgcase "a shell task alone holds the pane (#1561)" running \
     "$(bgstop "$BGSH"',"description":"tail","command":"tail -f x"}')"
+# The window and session counters stay as they were too: no state is written, so no sum runs.
+bgst running "$BGU"; bgst done "$(bgstop "$BGSH"',"description":"tail","command":"tail -f x"}')"
+bgis "#1561: a Stop with a running shell, on a running pane" running running 0
 # Hand-made: no workflow payload is recorded (#1566), so the entry takes the recorded shell's
 # shape.
 bgcase "a workflow task alone holds the pane (#1561)" running \
