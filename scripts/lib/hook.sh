@@ -101,32 +101,12 @@ json_str() {                  # <key>
 
 # Is <pid> a live agent-poll? A pid published in a tmux option outlives its process and the
 # kernel reuses the number, so the name is checked before anything trusts it (AGENTS.md).
-# -r first: the stale pid is the one absent from /proc, so `read || ps` would fork every time.
 # agent-poll is run by its own path (#!/bin/bash), so the kernel names the process after it.
 poll_alive() {                # <pid>
-    # COCKPIT_PROC_DIR: the tests point it at an empty dir to run the macOS branch (#194).
-    local comm="" proc=${COCKPIT_PROC_DIR:-/proc}
+    local comm=""
     case "$1" in ''|*[!0-9]*) return 1 ;; esac
-    if [ -r "$proc/$1/comm" ]; then
-        read -r comm 2>/dev/null < "$proc/$1/comm"
-    elif [ ! -d "$proc/self" ]; then
-        # macOS: comm is the interpreter for a script, so ask for the command line, and take
-        # only the shebang's form: bash, then the script as its first argument, named exactly
-        # agent-poll. A path may hold a space; a space then / or - is the next argument.
-        comm=$(ps -o args= -p "$1" 2>/dev/null)
-        local interp=${comm%% *} rest
-        rest=${comm#"$interp"}; rest=${rest# }; comm=""
-        if [ "${interp##*/}" = bash ]; then
-            case "$rest" in
-                agent-poll|agent-poll\ *|*/agent-poll|*/agent-poll\ *)
-                    case "${rest%%agent-poll*}" in
-                        -*|*' /'*|*' -'*) ;;
-                        *) comm=agent-poll ;;
-                    esac ;;
-            esac
-        fi
-    fi
-    [ "${comm##*/}" = agent-poll ]
+    read -r comm 2>/dev/null < "/proc/$1/comm"
+    [ "$comm" = agent-poll ]
 }
 
 # One poller per Claude config dir (#194): a pane's hooks run with the CLAUDE_CONFIG_DIR its
