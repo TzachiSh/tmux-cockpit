@@ -501,8 +501,11 @@ tick() {
         [ -n "$S_PEND" ] || break
         sleep "$w"; scan_panes || return 1
     done
+    # A failed read keeps the last titles.
+    if [ -n "$S_SKIP" ]; then
+        NT=(); return 0
+    fi
     LT=(); for k in "${!NT[@]}"; do LT[$k]=${NT[$k]}; done; NT=()
-    [ -z "$S_SKIP" ] || return 0
     for k in $S_PEND; do
         case " $S_BOUND " in *" $k "*) continue ;; esac
         pane_row "$k"
