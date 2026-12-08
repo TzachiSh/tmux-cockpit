@@ -1361,8 +1361,7 @@ fn rig_of(p: u32, pid: u32, tmpdir: Option<&std::ffi::OsStr>) -> Option<Rig> {
     found.filter(|_| ours)
 }
 
-/// The processes [`rig_process`] takes for `pid`, read from /proc. Linux only, as are
-/// the rows that ask.
+/// The processes [`rig_process`] takes for `pid`, read from /proc.
 #[allow(dead_code)]
 pub fn servers_left(pid: u32) -> Vec<u32> {
     let Ok(d) = std::fs::read_dir("/proc") else { return vec![] };
@@ -1474,7 +1473,6 @@ fn canary_files(var: &str) -> &'static [&'static str] {
 /// where a test fails there. Returns what the child touched, as `<var>: <path>`:
 /// nothing, where no test reads or writes the caller's copy (#1066). In that
 /// child it returns nothing at once, so the row that calls it starts no other.
-/// Linux only.
 #[allow(dead_code)]
 pub fn tests_leave_alone(vars: &[&str]) -> Vec<String> {
     if in_a_whole_child() {
