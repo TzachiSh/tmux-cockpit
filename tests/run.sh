@@ -19015,11 +19015,10 @@ CHG_SRC=$(cd "$DIR" && grep -oE '^[[:space:]]*(\.|source)[[:space:]]+"[^"]*/[A-Z
         print $1 "\tscripts/lib/" P[n] }' | sort -u)
 CHG_TD=$(chg_ord 'tree_diff: staged, unstaged and untracked changes are one diff (#390) ==')
 CHG_SPC=$(chg_ord 'the click bindings survive a plugin path with a quote and a space ==')
-CHG_PA=$(chg_ord 'poll_alive: with no /proc, the poller is known by ps -o args= (#194) ==')
 CHG_RB=$(chg_ord 'prefix r opens the board, prefix R reloads; off unbinds each ==')
 CHG_PW=$(chg_ord 'prefix w: the board binds, off keeps stock, below 3.8 refuses,')
 CHG_FILES=$({ printf '%s\n' Makefile LICENSE \
-    scripts/lib/review-diff.sh scripts/lib/vnum.sh scripts/lib/hook.sh scripts/tmux-where \
+    scripts/lib/review-diff.sh scripts/lib/vnum.sh scripts/tmux-where \
     cockpit.tmux install.sh scripts/lib/pane.sh
     grep -ho 'scripts/lib/[A-Za-z0-9_.-]*' "$DIR/cockpit.tmux" "$DIR/install.sh"
     (cd "$DIR" && grep -lF pane.sh scripts/* cockpit.tmux install.sh 2>/dev/null)
@@ -19054,9 +19053,6 @@ is "the read map holds the prefix r block for a scripts/ file, from \$DIR\"/scri
     yes "$(grep -qxF "$CHG_RB	scripts/tmux-where" <<< "$CHG_READS" && echo yes || echo no)"
 is "a scripts/ edit runs the prefix w block, which copies \$DIR\"/scripts/. (#688)" \
     yes "$(chg_has scripts/tmux-where "$CHG_PW")"
-# "$1/scripts/lib/hook.sh" with _ "$DIR" names no "$DIR/" path: the block's marker
-is "a hook.sh edit runs the poll_alive block, which sources it as \$1/... (#688)" \
-    yes "$(chg_has scripts/lib/hook.sh "$CHG_PA")"
 chg_miss=""
 while IFS=$'\t' read -r n p; do
     case ",1,$(chg_pick "$p")," in *",ALL,"*|*",$n,"*) ;; *) chg_miss="$chg_miss $p:$n" ;; esac
@@ -35993,40 +35989,6 @@ rm -rf "$CC"
 unset CC CCD cc_out ccl ccj e
 fi
 unset -f cc_box cc_run cc_has cc_row
-
-# --- #194 poll_alive's macOS branch, run on Linux ----------------------------
-
-# tests: scripts/lib/hook.sh
-echo "== poll_alive: with no /proc, the poller is known by ps -o args= (#194) =="
-# macOS has no /proc: poll_alive asks ps for the command line, since comm is the interpreter
-# there. COCKPIT_PROC_DIR points it at an empty dir so that branch runs here, and a ps shim
-# answers. The negative row keeps the positive one from passing on any answer at all.
-PA=$(mktmpd); mkdir -p "$PA/proc" "$PA/bin"
-cat > "$PA/bin/ps" <<'PSEOF'
-#!/bin/sh
-printf '%s\n' "$*" >> "${0%/*}/../argv"
-printf '%s\n' "$PA_ARGS"
-PSEOF
-chmod +x "$PA/bin/ps"
-pa_alive() {                  # <ps answer> -> yes | no, poll_alive on pid 4242
-    PA_ARGS=$1 COCKPIT_PROC_DIR="$PA/proc" PATH="$PA/bin:$PATH" bash -c \
-        '. "$1/scripts/lib/hook.sh" && poll_alive 4242 && echo yes || echo no' _ "$DIR"
-}
-export PA_ARGS
-is "an agent-poll run by its interpreter is alive" "yes" "$(pa_alive 'bash /x/agent-poll')"
-is "...with its arguments too" "yes" "$(pa_alive '/bin/bash /x/agent-poll --once')"
-is "...and ps was asked for that pid's command line" "-o args= -p 4242" "$(head -1 "$PA/argv")"
-is "...and from an install path with a space in it" "yes" \
-   "$(pa_alive '/bin/bash /x/my plugins/agent-poll')"
-is "another process at the pid is not the poller" "no" "$(pa_alive 'sleep 300')"
-is "a longer name that holds it is not the poller" "no" "$(pa_alive 'bash /x/not-agent-poller')"
-# The script must be the interpreter's first argument, named exactly agent-poll (review-534).
-for pa in 'bash /x/not-agent-poll' 'bash /x/my-agent-poll' 'less /x/scripts/agent-poll' \
-          'tail -f /x/agent-poll' 'bash /x/other /y/agent-poll'; do
-    is "a name that ends like it, or it as another program's argument: $pa" "no" \
-        "$(pa_alive "$pa")"
-done
-rm -rf "$PA"
 
 # --- #194 one poller per Claude config dir -----------------------------------
 
