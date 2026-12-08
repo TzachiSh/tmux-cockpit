@@ -101,7 +101,7 @@ fn is_board(pid: u32) -> bool {
 
 /// The tmux argv that lists `chan`, after dropping the entries in `listed` of
 /// boards that are gone. Each dropped channel gets one `-S`, which releases a
-/// waiter that a SIGKILLed board left behind where no PDEATHSIG took it along.
+/// waiter that a SIGKILLed board left behind.
 pub fn register_args(listed: &str, chan: &str) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     for e in listed.split(" ; ") {

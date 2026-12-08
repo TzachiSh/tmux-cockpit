@@ -611,7 +611,8 @@ fn exited(child: &std::process::Child) -> bool {
     // SAFETY: waitid writes only into `info`.
     let r = unsafe { libc::waitid(libc::P_PID, child.id() as libc::id_t, &mut info, flags) };
     // Under WNOHANG a child with nothing to report leaves si_signo 0, and SIGCHLD
-    // once it has exited. POSIX says to zero `info` first, as it is above (#619).
+    // once it has exited. Linux zeroes si_signo itself under WNOHANG, as POSIX.1-2008
+    // TC1 asks of waitid, and `info` is zeroed above all the same (#619).
     r != 0 || info.si_signo != 0
 }
 
