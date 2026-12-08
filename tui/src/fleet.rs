@@ -454,7 +454,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
     let listed = accounts::read()?.accounts;
     let root = kept_root(&listed)?;
     let (p, on, login) = crate::data::agent_at(pane, &listed)
-        .filter(|(p, _)| crate::data::agentid::is_claude(&p.cmd, true))
+        .filter(|(p, _, _)| crate::data::agentid::is_claude(&p.cmd, true))
         .ok_or_else(|| format!("{pane} runs no claude, so there is nothing to switch"))?;
     // #1984: a subagent file the read could not read leaves whether one runs unknown, and so does
     // a `@cockpit_subs` that is not a count (#2029). Nothing in this process reads subagents
