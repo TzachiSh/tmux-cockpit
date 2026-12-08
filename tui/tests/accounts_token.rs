@@ -313,7 +313,7 @@ fn ctrl_d_on_an_empty_line_puts_the_settings_back_and_is_refused() {
 #[test]
 fn a_paste_over_the_cap_on_a_terminal_is_refused_and_read_to_its_end() {
     let keys = format!("{}{}\r", fake("long"), "A".repeat(5000));
-    let r = on_tty("long", keys.as_bytes());
+    let r = on_tty("long-tty", keys.as_bytes());
     let file = token_file(&r.dir).exists();
     let _ = std::fs::remove_dir_all(&r.dir);
     assert_eq!(r.status.and_then(|s| s.code()), Some(1), "{}", r.err);
