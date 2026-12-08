@@ -66,8 +66,8 @@ impl Env {
     }
 
     /// Whether the hook runs in a tmux pane, by cockpit-msg's rule ([`crate::msg::in_pane`]): TMUX
-    /// set and the pane an id. Only then does a sub verb read `@cockpit_trace` (#2119), so a hook
-    /// outside tmux reaches no server (#2069).
+    /// set and the pane an id. Only then does a sub verb read `@cockpit_trace` and the plugins'
+    /// switches (#2119), so a hook outside tmux reaches no server (#2069).
     pub fn in_pane(&self) -> bool {
         crate::msg::in_pane(self.tmux.as_deref(), self.pane()).is_ok()
     }
