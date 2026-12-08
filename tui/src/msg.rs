@@ -177,19 +177,17 @@ fn run(args: &[String], w: &dyn World, out: &mut dyn Write) -> Result<(), Fail> 
     Ok(())
 }
 
-/// The sessions that can receive: a [`who_line`] for each pane that publishes a session, all
-/// off one list of the panes, in its order. The list is written once every line is known, so a
-/// refusal before that write prints none of it.
+/// The sessions that can receive: a [`who_line`] for each of the [`receivers`], all off one
+/// list of the panes, in its order. The list is written once every line is known, so a refusal
+/// before that write prints none of it.
 fn who(w: &dyn World, out: &mut dyn Write) -> Result<(), String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
-    let panes = w.panes();
-    let panes = panes.ok_or_else(|| "cannot list the panes of this tmux server: tmux failed".to_string())?;
+    let panes = listed_panes(w)?;
     if !panes.iter().any(|p| p.id == pane) {
         return Err(format!("pane {pane} is not a pane of this tmux server"));
     }
     let mut list = String::new();
-    for p in &panes {
-        let Some(sid) = sid_hex(&p.session) else { continue };
+    for (sid, p) in receivers(&panes) {
         // git -C runs only in a folder: an empty one would read the cwd's repo
         let branch = if crate::data::workdir::holds(&p.dir) {
             branch_of(&p.dir, w.git(&p.dir, &BRANCH))?
@@ -272,9 +270,18 @@ fn is_id(s: &str) -> bool {
     (16..=64).contains(&s.len()) && crate::panel::changes::is_hex(s)
 }
 
-/// Whether a pane of `list`, one `@cockpit_session` a line, publishes `to`.
-fn publishes(list: &str, to: &str) -> bool {
-    list.split('\n').filter_map(sid_hex).any(|s| s == to)
+/// The panes of [`World::panes`], the list who prints and send checks, or the refusal for a tmux
+/// that failed.
+fn listed_panes(w: &dyn World) -> Result<Vec<PaneDir>, String> {
+    w.panes()
+        .ok_or_else(|| "cannot list the panes of this tmux server: tmux failed".to_string())
+}
+
+/// The sessions that can receive (#1668): each pane of `panes` that publishes a session, with
+/// that session's id, in the list's order. who prints each, and send takes a `<to>` only when it
+/// is one of them.
+fn receivers(panes: &[PaneDir]) -> impl Iterator<Item = (String, &PaneDir)> {
+    panes.iter().filter_map(|p| sid_hex(&p.session).map(|s| (s, p)))
 }
 
 /// `tmux-cockpit` in the state folder, by [`crate::store::state_root`], the one XDG rule (#1508),
@@ -287,9 +294,7 @@ pub(crate) fn state_root(state: Option<&str>, home: Option<&str>) -> Result<Path
 /// needs no folder runs first, so a send refused by one makes none. The launcher's path is one of
 /// them, so a send that could not print its fetch line stores nothing (#1583, #1751).
 fn send(w: &dyn World, me: &str, to: &str, launcher: &str, summary: &Path, body: &Path) -> Result<(String, String), String> {
-    let list = w.tmux(&["list-panes", "-a", "-F", "#{@cockpit_session}"]);
-    let list = list.ok_or_else(|| "cannot list the panes of this tmux server: tmux failed".to_string())?;
-    if !publishes(&list, to) {
+    if !receivers(&listed_panes(w)?).any(|(s, _)| s == to) {
         return Err("no pane of this tmux server publishes the session given as <to>".into());
     }
     let line = summary_line(&read_given(summary, "summary", SUMMARY_READ)?)?;
@@ -647,9 +652,8 @@ mod tests {
 
     struct Fake {
         vars: Vec<(&'static str, String)>,
-        /// display-message's answer, and list-panes'
+        /// display-message's answer
         pane: Option<String>,
-        list: Option<String>,
         /// pane_dirs' list, and git's answer for each folder (#1575)
         panes: Option<Vec<PaneDir>>,
         git: Vec<(String, Said)>,
@@ -669,7 +673,6 @@ mod tests {
             self.calls.borrow_mut().push(args.join(" "));
             match args.first() {
                 Some(&"display-message") => self.pane.clone(),
-                Some(&"list-panes") => self.list.clone(),
                 _ => None,
             }
         }
@@ -698,7 +701,8 @@ mod tests {
         }
     }
 
-    /// A run from pane %1, which publishes A, on a server that lists A and B.
+    /// A run from pane %1, which publishes A, on a server whose list holds %1 publishing A and %2
+    /// publishing B.
     fn world(t: &Path) -> Fake {
         Fake {
             vars: vec![
@@ -707,8 +711,7 @@ mod tests {
                 ("XDG_STATE_HOME", t.join("state").display().to_string()),
             ],
             pane: Some(format!("%1\u{1f}{UA}\n")),
-            list: Some(format!("{UA}\n{UB}\n\n")),
-            panes: None,
+            panes: Some(vec![listed("%1", UA, ""), listed("%2", UB, "")]),
             git: Vec::new(),
             random: Some(RAND),
             now: UNIX_EPOCH + Duration::from_secs(NOW),
@@ -935,16 +938,22 @@ mod tests {
     }
 
     #[test]
-    fn publishes_reads_only_uuids_off_the_list() {
-        let list = format!("{UA}\n\nnot-a-uuid\n{HB}\n");
-        assert!(publishes(&list, HA));
-        assert!(!publishes(&list, HB), "a bare hex id is no UUID");
-        assert!(publishes(&format!("{UB}\n"), HB));
-        assert!(
-            !publishes(&UB.to_uppercase(), HB),
-            "an upper-case UUID is not the form the hooks save"
-        );
-        assert!(!publishes("", HA));
+    fn receivers_reads_only_uuids_off_the_list() {
+        let upper = UB.to_uppercase();
+        let ids = [
+            ("%1", UA),
+            ("%2", ""),
+            ("%3", "not-a-uuid"),
+            ("%4", HB),
+            ("%5", upper.as_str()),
+            ("%6", UB),
+            ("%7", UA),
+        ];
+        let panes: Vec<PaneDir> = ids.iter().map(|(id, s)| listed(id, s, "")).collect();
+        let got: Vec<(String, &str)> = receivers(&panes).map(|(s, p)| (s, p.id.as_str())).collect();
+        let want = [(HA.to_string(), "%1"), (HB.to_string(), "%6"), (HA.to_string(), "%7")];
+        assert_eq!(got, want, "no empty session, bare hex id or upper-case UUID, and the list's order");
+        assert_eq!(receivers(&[]).count(), 0);
     }
 
     #[test]
@@ -1275,11 +1284,24 @@ mod tests {
         for d in ["refs".to_string(), "msg".into(), format!("msg/{HB}")] {
             assert_eq!(mode(&r.join(&d)), 0o700, "{d}");
         }
-        let calls = [
-            "display-message -p -t %1 #{pane_id}\u{1f}#{@cockpit_session}",
-            "list-panes -a -F #{@cockpit_session}",
-        ];
+        let calls = ["display-message -p -t %1 #{pane_id}\u{1f}#{@cockpit_session}", "panes"];
         assert_eq!(*w.calls.borrow(), calls);
+    }
+
+    #[test]
+    fn send_refuses_a_session_no_pane_of_the_list_publishes() {
+        let t = Tmp::new("sendlist");
+        let mut w = world(&t);
+        w.panes = Some(vec![listed("%1", UA, "")]);
+        let unknown = no("no pane of this tmux server publishes the session given as <to>");
+        assert_eq!(send_ab(&w, &t, "hi\n", "b\n"), (unknown, String::new()));
+        let calls = ["display-message -p -t %1 #{pane_id}\u{1f}#{@cockpit_session}", "panes"];
+        assert_eq!(
+            *w.calls.borrow(),
+            calls,
+            "the receivers come off who's list, not a list-panes of send's own"
+        );
+        assert!(!t.root().exists(), "a refused send makes no folder");
     }
 
     #[test]
@@ -1324,13 +1346,13 @@ mod tests {
         let w = world(&t);
         assert_eq!(send_ab(&w, &t, "\n", "b\n").0, no("the summary is empty"));
         let mut w = world(&t);
-        w.list = None;
+        w.panes = None;
         assert_eq!(
             send_ab(&w, &t, "hi\n", "b\n").0,
             no("cannot list the panes of this tmux server: tmux failed")
         );
         let mut w = world(&t);
-        w.list = Some(format!("{UA}\n"));
+        w.panes = Some(vec![listed("%1", UA, "")]);
         let unknown = no("no pane of this tmux server publishes the session given as <to>");
         assert_eq!(send_ab(&w, &t, "hi\n", "b\n").0, unknown);
         let (s, b) = (t.join("sum").display().to_string(), t.join("body").display().to_string());

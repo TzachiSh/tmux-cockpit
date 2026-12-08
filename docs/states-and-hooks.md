@@ -1067,9 +1067,9 @@ in a pane of a tmux server: `$TMUX` must be set and `$TMUX_PANE` must be a pane 
 
 `cockpit-tui msg send --launcher <path> --session <id> <to> <summary-file> <body-file>` sends from
 the pane `$TMUX_PANE` names, and `<id>` must be the session that pane publishes. `<to>` must be a
-session that a pane of the same server publishes. The summary is one line of UTF-8, a final newline
-allowed, not empty, at most 200 bytes, with no tab, control or bidi character, no line or paragraph
-separator (U+2028, U+2029) and no backtick: the notice a receiver is woken with keeps backticks for
+session `msg who` lists (#1668). The summary is one line of UTF-8, a final newline allowed, not
+empty, at most 200 bytes, with no tab, control or bidi character, no line or paragraph separator
+(U+2028, U+2029) and no backtick: the notice a receiver is woken with keeps backticks for
 the command it names (#1583). The summary and the body must be regular files. Once the message is
 stored, the send prints three lines: the new `msg_id`, the summary as stored, and the command that
 prints the body for the receiver, `<path> read --session <to> <msg_id>`. `<path>` is the
@@ -1099,10 +1099,10 @@ not a symbolic link.
 `cockpit-tui msg who` lists the sessions that can receive: one line for each pane that publishes a
 session, `<id>`, its branch and its work folder split by tabs, in the order tmux lists the panes.
 A session two panes publish has a line for each. The panes are the ones the board lists, from one
-`list-panes`, so a cockpit popup is none of them (#1248), while `send` takes a session a popup
-publishes. `$TMUX_PANE` must be in that list. The folder is the pane's work folder by the board's
-rule (`data::workdir::choose`, #1343) on the fields of that one read. For an agent pane with no
-`@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
+`list-panes`, so a cockpit popup is none of them (#1248), and `send` checks its `<to>` against the
+same list (#1668). `$TMUX_PANE` must be in that list. The folder is the pane's work folder by the
+board's rule (`data::workdir::choose`, #1343) on the fields of that one read. For an agent pane with
+no `@cockpit_dir` that holds, the rule also reads the session's transcript file, and its agent test
 reads the server's `@cockpit_agents_glob`. A row that a newline in a field cuts short is no pane,
 here as on the board (#1374). The branch is what `git symbolic-ref --quiet --short HEAD` prints in
 the folder, git run in C and without `GIT_DIR` or the other variables that point it at another

@@ -1769,7 +1769,7 @@ echo "== cockpit-tui msg send between the sessions of a private server (#1575) =
 # run it (#1751), from panes that publish a session as the hooks do. Each run names its pane by
 # TMUX_PANE, as an agent's shell does, and keeps its store in the block's own XDG_STATE_HOME. The
 # unit tests in tui/src/msg.rs hold every rule that needs no tmux; these rows hold the caller
-# check through @cockpit_session, the receiver check over list-panes, a read of a sent message from
+# check through @cockpit_session, the receiver check over who's list, a read of a sent message from
 # the receiver's pane and from the sender's, the fetch command a send prints, cockpit-msg's read,
 # run by a shell from the receiver's pane (#1583, #1751), a send the board itself refuses (#1751),
 # and who's list over list-panes.
@@ -1858,8 +1858,25 @@ msno="cockpit-tui: msg: send runs only through scripts/cockpit-msg, which names 
 msno="$msno fetch line: run cockpit-msg send"
 is "cockpit-tui msg send run as the board itself is refused, names cockpit-msg, stores nothing" \
     "1|$msno|.|$msn0" "$msrc|$msdir|$(cat "$MS/o"; printf .)|$(msenvs)"
+# C: a session only a cockpit popup publishes, from a modal pane started with lib/fmt.sh's mark
+# over N's window, as the #1248 blocks make one (their mp_modal comes later in this file). send
+# takes its receivers from who's list, which leaves cockpit's popups out (#1668), so it refuses C
+# and stores nothing for it, and the who row below lists no line for C.
+MSC=$("$TMUX_REAL" -L "$MSS" new-pane -O -t "$MSN" -c "$MS" -P -F '#{pane_id}' \
+    'COCKPIT_POPUP=1 exec sleep 300')
+[ -n "$MSC" ] && "$TMUX_REAL" -L "$MSS" set -p -t "$MSC" @cockpit_session \
+    5d6e7f80-9a1b-4c2d-8e3f-a4b5c6d7e8f9
+MSHC=5d6e7f809a1b4c2d8e3fa4b5c6d7e8f9
+is "new-pane -O made a modal pane, the ground the popup row of the msg block stands on" "1" \
+    "$([ -n "$MSC" ] && "$TMUX_REAL" -L "$MSS" display -p -t "$MSC" '#{pane_modal_flag}')"
+msc=$(ms "$MSA" send --session "$MSHA" "$MSHC" sum body)
+mscs=none; [ -e "$MS/state/tmux-cockpit/msg/$MSHC" ] && mscs=stored
+is "msg send refuses a session only a cockpit popup publishes, and stores nothing for it" \
+    "1|cockpit-tui: msg: no pane of this tmux server publishes the session given as <to>|none" \
+    "$msc|$mscs"
 # who: B's folder is declared in a repo on who-branch, and A's is the block's folder, in no repo
-# under the ceiling. N publishes no session and U no lower-case one, so neither is listed.
+# under the ceiling. N publishes no session, U no lower-case one, and C only from a cockpit popup,
+# so none of them is listed.
 # GIT_DIR names B's repo: who's git drops it (#475), so A's folder still reads as in no repo.
 git init -q "$MS/repo" && git -C "$MS/repo" symbolic-ref HEAD refs/heads/who-branch
 "$TMUX_REAL" -L "$MSS" set -p -t "$MSB" @cockpit_dir "$MS/repo"
