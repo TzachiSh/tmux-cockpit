@@ -558,7 +558,7 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
                 let args = [&["for-each-ref"][..], &one, &["--contains", &s.head]].concat();
                 match capture::wait(capture::spawn_git(top, &[], &args), end) {
                     Ran::Ok(refs) if !refs.trim().is_empty() => {
-                        if moved_back(c, top, &s.head, &head, end) {
+                        if moved_back(&mut c.notes, top, &s.head, &head, end) {
                             return;
                         }
                     }
@@ -627,13 +627,14 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
 /// so one [`Note::MovedBack`] counts the commits it went back, and `true` ends
 /// the listing. `false` for a HEAD on another line, whose own commits are
 /// listed. A count that runs past the budget leaves the git note, one that
-/// fails leaves nothing, as a failed log does (#2267).
-fn moved_back(c: &mut Changes, top: &str, from: &str, head: &str, end: Instant) -> bool {
+/// fails leaves nothing, as a failed log does (#2267). It takes the notes
+/// alone, as `from` borrows the last-seen record.
+fn moved_back(notes: &mut Vec<Note>, top: &str, from: &str, head: &str, end: Instant) -> bool {
     let args = ["merge-base", "--is-ancestor", head, from];
     match capture::wait(capture::spawn_git(top, &[], &args), end) {
         Ran::Ok(_) => {}
         Ran::TimedOut => {
-            c.notes.push(Note::GitTimedOut);
+            notes.push(Note::GitTimedOut);
             return true;
         }
         Ran::Failed(_) => return false,
@@ -642,13 +643,13 @@ fn moved_back(c: &mut Changes, top: &str, from: &str, head: &str, end: Instant) 
     match capture::wait(capture::spawn_git(top, &[], &["rev-list", "--count", &range]), end) {
         Ran::Ok(out) => {
             if let Ok(n) = out.trim().parse() {
-                c.notes.push(Note::MovedBack {
+                notes.push(Note::MovedBack {
                     n,
                     from: from[..12].to_string(),
                 });
             }
         }
-        Ran::TimedOut => c.notes.push(Note::GitTimedOut),
+        Ran::TimedOut => notes.push(Note::GitTimedOut),
         Ran::Failed(_) => {}
     }
     true
