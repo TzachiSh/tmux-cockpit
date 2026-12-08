@@ -25899,6 +25899,13 @@ AVRL=$(av_mk ""); av_tm select-pane -t "$AVRL" -T "claude agents"
 av_nth 1
 is "a pane that shows agent view's list is not scanned again" "1|" "$(av_scans)"
 av_tm kill-pane -t "$AVRL"
+# The list title is one rule (list_title), with whitespace runs collapsed as the title rung reads
+# a title.
+AVRL=$(av_mk ""); av_tm select-pane -t "$AVRL" -T "2 awaiting input ·  claude agents"
+av_nth 1
+is "a list title with a doubled space binds nothing and is not scanned again" "|||1|" \
+   "$(avj "$AVRL")$(av_scans)"
+av_tm kill-pane -t "$AVRL"
 # Only an OSC 8 link names a job: the same text bare on a screen, as a log shows it, does not.
 AVRT=$(av_mk "" claude "" "cockpit-job:s-aa"); av_tm select-pane -t "$AVRT" -T "nothing here"
 av_nth 1

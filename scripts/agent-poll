@@ -181,9 +181,10 @@ PANE_FMT="$PANE_FMT$T.#{@panestate}$T.#{$SLOT}$T.#{@cockpit_cfg}$T.#{pane_title}
 # The "." keeps an empty one a field. \A and \z, not ^ and $: jq's $ also matches before a final
 # newline, which would split the line.
 # The bind rule, bind_key, first rung that answers: 1. the job marker the pane's screen shows
-# names the job by its sessionId (#2255); 2. an agent view's own title (its job list, which
-# shows no marker) binds nothing; 3. the title, minus an optional leading "✳ " and with
-# whitespace runs collapsed, equals one background job's name, collapsed the same way (#448).
+# names the job by its sessionId (#2255); 2. an agent view's own list title, which shows no
+# marker and which bind_panes blanks (list_title), binds nothing; 3. the title, minus an optional
+# leading "✳ " and with whitespace runs collapsed, equals one background job's name, collapsed
+# the same way (#448).
 # Done jobs count; a job without an id or a name does not. A pane with a foreground session's
 # mark (@cockpit_fg, the epoch second of its last hook state change) binds only to a job that
 # started after it: its own session, sent to the background with the left arrow. A startedAt
@@ -192,7 +193,7 @@ JQ_PROG='
   def clean: tostring | gsub("[\u0000-\u001f\u007f]"; " ");
   def norm: clean | [splits("\\s+")] | map(select(length > 0)) | join(" ");
   def bind_key: if .sid != "" then {by: "sid", v: .sid}
-      elif .t == "" or .t == "claude agents" or (.t | endswith(" · claude agents")) then empty
+      elif .t == "" then empty
       else {by: "name", v: .t} end;
   if type != "array" then error("not an array") else . end
   | [.[] | select(.kind == "background")] as $b
@@ -331,16 +332,27 @@ EOT
     return 0
 }
 
+# list_title <title>: 0 when it is agent view's own list title, "claude agents" or
+# "<anything> · claude agents", after the optional leading "✳ " and with control characters
+# as spaces and whitespace runs collapsed, the way JQ_PROG's norm reads a title.
+list_title() {
+    local IFS=$' \t\n' w t=${1#"✳ "}
+    read -r -a w <<<"${t//[[:cntrl:]]/ }"
+    case "${w[*]}" in "claude agents"|*" · claude agents") return 0 ;; esac
+    return 1
+}
+
 # The claude panes of S_CL, with the job marker each one's screen shows: one capture-pane -e of
 # each in a single tmux call, a US line after each. A pane with a marker, or a title tmux lets
 # it set, may be bound (bind_key in JQ_PROG picks the rung): S_CAND, S_BOUND. Any other pane's
 # job goes. A failed call, as from a pane that closed since the list, sets S_SKIP.
 # A pane with no marker is scanned again (S_PEND, tick) when it is bound or its title moved
 # since the last tick, unless it is a foreground session's (@cockpit_fg) or shows agent view's
-# own list, which no job draws on: an attach draws the marker about 250 ms after its title,
-# and a re-layout hides it for about 450 ms (#2255). Its job waits for the last scan.
+# own list (list_title), which no job draws on: an attach draws the marker about 250 ms after
+# its title, and a re-layout hides it for about 450 ms (#2255). Its job waits for the last scan.
+# A list title is blanked before it is a candidate, so it binds nothing.
 bind_panes() {
-    local call=() caps id allow fgc job marked fg pstate jstate title sid
+    local call=() caps id allow fgc job marked fg pstate jstate title sid list
     [ -n "$S_CL" ] || return 0
     while IFS=$T read -r id _; do
         [ -n "$id" ] && call+=(capture-pane -p -e -t "$id" \; display-message -p "$US" \;)
@@ -357,12 +369,14 @@ EOT
         job_seen "${caps%%"$US"*}" && sid=$REPLY
         caps=${caps#*"$US"}
         NT[$id]=$title
-        if [ -z "$sid" ] && [ -z "$fg" ] && { [ -n "$job" ] || [ "${LT[$id]-}" != "$title" ]; } \
-            && case ${title#"✳ "} in "claude agents"|*" · claude agents") false ;; esac; then
+        list=""; list_title "$title" && list=1
+        if [ -z "$sid" ] && [ -z "$fg" ] && [ -z "$list" ] \
+            && { [ -n "$job" ] || [ "${LT[$id]-}" != "$title" ]; }; then
             S_PEND="$S_PEND $id"
         fi
         [ "$allow" = 1 ] || title=""
         S_SIG="$S_SIG$id$T$sid$T$title"$'\n'
+        [ -z "$list" ] || title=""
         if [ -n "$sid" ] || [ -n "$title" ]; then
             S_CAND="$S_CAND$id$T$fgc$T$sid$T$title"$'\n'
             case " $watched " in *" $id "*) S_SERIOUS=1 ;; esac
