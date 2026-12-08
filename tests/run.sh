@@ -1029,7 +1029,7 @@ bs_pinned() {
         ln -s "$DIR/scripts" "$o/p/scripts"
 }
 # bs_fetches_revdiff: bootstrap.sh fetches a prebuilt revdiff here, so its fetch_tool runs. That
-# is Linux on x86_64 or arm64: on macOS the brew stub takes the step.
+# is Linux on x86_64 or arm64.
 bs_fetches_revdiff() {
     case "$(uname -s)/$(uname -m)" in
         Linux/x86_64|Linux/amd64|Linux/aarch64|Linux/arm64) return 0 ;;
@@ -7763,7 +7763,7 @@ mkrel() {                     # mkrel [noasset]
     # revdiff is fetched on every run, so a release tree without it would fail them all.
     d="$REL/umputun/revdiff/releases/download/v1.13.0"; mkdir -p "$d"
     printf '#!/bin/sh\necho "version: 1.13.0"\n' > "$BS/pack/revdiff"; chmod +x "$BS/pack/revdiff"
-    for a in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
+    for a in linux_amd64 linux_arm64; do
         ( cd "$BS/pack" && tar -czf "$d/revdiff_1.13.0_$a.tar.gz" revdiff )
     done
     ( cd "$d" && sha256sum revdiff_1.13.0_*.tar.gz > revdiff_1.13.0_checksums.txt )
@@ -8028,7 +8028,7 @@ printf '#!/bin/sh\ntouch %s\nexit 99\n' "$(tq "$CL/SUDO_RAN")" > "$CL/shim/sudo"
 chmod +x "$CL/shim/sudo"
 cl_d="$CLREL/umputun/revdiff/releases/download/v1.13.0"; mkdir -p "$cl_d"
 printf '#!/bin/sh\necho "version: 1.13.0"\n' > "$CL/pack/revdiff"; chmod +x "$CL/pack/revdiff"
-for cl_a in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
+for cl_a in linux_amd64 linux_arm64; do
     ( cd "$CL/pack" && tar -czf "$cl_d/revdiff_1.13.0_$cl_a.tar.gz" revdiff )
 done
 ( cd "$cl_d" && sha256sum revdiff_1.13.0_*.tar.gz > revdiff_1.13.0_checksums.txt )
@@ -29647,12 +29647,11 @@ done
 rvshim() { printf '#!/bin/sh\necho "%s"\n' "$2" > "$3/$1"; chmod +x "$3/$1"; }
 rvshim revdiff "version: 1.13.0" "$RV/new"; rvshim revdiff "version: 1.12.9" "$RV/old"
 rvshim revdiff "unknown" "$RV/unk"
-mkdir -p "$RV/rel" "$RV/relold" "$RV/dev" "$RV/un" "$RV/brew"
+mkdir -p "$RV/rel" "$RV/relold" "$RV/dev" "$RV/un"
 rvshim revdiff "dev" "$RV/dev"; mkdir -p "$RV/empty"
 printf '#!/bin/sh\nexit 1\n' > "$RV/empty/revdiff"; chmod +x "$RV/empty/revdiff"
 printf '#!/bin/sh\ncase "$1" in -s) echo "$FAKE_S" ;; -m) echo "$FAKE_M" ;; *) exec /usr/bin/uname "$@" ;; esac\n' > "$RV/un/uname"
-printf '#!/bin/sh\necho "$*" >> "%s"\n' "$RV/brew.log" > "$RV/brew/brew"
-chmod +x "$RV/un/uname" "$RV/brew/brew"
+chmod +x "$RV/un/uname"
 rvshim revdiff "version: v1.13.0-abc1234-20260905T044327" "$RV/rel"
 rvshim revdiff "version: v1.12.0-abc1234-20260905T044327" "$RV/relold"
 # The server row below starts a server under TMUX_TMPDIR, and its socket,
@@ -29662,8 +29661,8 @@ rvshim revdiff "version: v1.12.0-abc1234-20260905T044327" "$RV/relold"
 # a dir under the caller's XDG_RUNTIME_DIR (SUITE_XRD; the suite's own is $STATE, as long
 # as TMPDIR), removed with the suite's temp dirs; else the row skips.
 # tmux binds the resolved path, so a short symlink to a long TMPDIR is still long
-# (#812): measured after `pwd -P`, in bytes. macOS's sun_path holds 104, Linux's 108.
-RVMAX=107; [ "$(uname -s)" = Darwin ] && RVMAX=103
+# (#812): measured after `pwd -P`, in bytes. Linux's sun_path holds 108.
+RVMAX=107
 rv_sockn() {
     local d; d=$(cd "$1" 2>/dev/null && pwd -P) || d=$1
     printf '%s/tmux-%s/%s' "$d" "$(id -u)" "$SUITE_SOCK" | wc -c
@@ -29730,7 +29729,7 @@ rvrel() {                     # rvrel [flip]
     local a
     rm -f "$RVD"/*; printf '#!/bin/sh\necho "version: 1.13.0"\n' > "$RV/pack/revdiff"
     chmod +x "$RV/pack/revdiff"
-    for a in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
+    for a in linux_amd64 linux_arm64; do
         printf '#!/bin/sh\necho "version: 1.13.0 %s"\n' "$a" > "$RV/pack/revdiff"
         ( cd "$RV/pack" && tar -czf "$RVD/revdiff_1.13.0_$a.tar.gz" revdiff )
     done
@@ -29802,20 +29801,13 @@ is "and says so on one line" "1" \
 is "and the run exits 1" "1" "$rc"
 # The uname-to-asset mapping: each fake asset says which one it is.
 rvrel
-for m in "Linux x86_64 linux_amd64" "Linux aarch64 linux_arm64" "Linux arm64 linux_arm64" \
-         "Darwin arm64 darwin_arm64" "Darwin x86_64 darwin_amd64"; do
+for m in "Linux x86_64 linux_amd64" "Linux aarch64 linux_arm64" "Linux arm64 linux_arm64"; do
     set -- $m; rm -f "$RVB/revdiff"
     out=$(FAKE_S=$1 FAKE_M=$2 rvbs "$RV/un:$RV/none")
     is "uname $1 $2 fetches the $3 asset" "version: 1.13.0 $3" \
         "$("$RVB/revdiff" --version 2>/dev/null)"
 done
-# macOS with brew: brew installs it, and nothing is fetched into $BIN.
-rm -f "$RVB/revdiff" "$RV/brew.log"
-out=$(FAKE_S=Darwin FAKE_M=arm64 rvbs "$RV/un:$RV/brew:$RV/none")
-is "macOS with brew runs brew install umputun/apps/revdiff" "1" \
-    "$(grep -cx 'install umputun/apps/revdiff' "$RV/brew.log")"
-is "and fetches nothing into \$BIN" "absent" \
-    "$([ -e "$RVB/revdiff" ] && echo present || echo absent)"
+rm -f "$RVB/revdiff"
 rm -rf "$RVD"; mkdir -p "$RVD"
 out=$(rvbs "$RV/none"); rc=$?
 is "offline (no release host) installs nothing" "absent" \
