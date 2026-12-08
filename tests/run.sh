@@ -24346,6 +24346,16 @@ is "a failed tool, a subagent's StopFailure and a hook not the pane's own run no
     "accounts auto $atp limit|$atd/log" "$(atc | sed -n '4,$p')"
 is "a failed account-auto shows nothing in the pane (#1604)" 0 \
     "$("$TMUX_REAL" -L "$ATR" display -p -t "$atp" '#{pane_in_mode}' 2>/dev/null)"
+# #1561: a Stop that a running shell holds writes no state, so it runs no account-auto: the next
+# line is the StopFailure's own. The Stop is the recorded payload. The wait is for a limit line
+# past the fourth, so a run at the Stop, which starts first, has written its line by then. The row
+# reads the fourth word of each line from the fifth: limit for the StopFailure's run, nothing for
+# a run at the Stop.
+atr running "$ATU"; atr done "$(cat "$DIR/tests/fixtures/hook-payloads/stop-shell-running.json")"
+atr error "$ATL"
+until_file "$atd/calls" '*'$'\n''*'$'\n''*'$'\n''*'$'\n''*limit*'
+is "a Stop held by a shell runs no account-auto (#1561)" limit \
+    "$(atc | sed -n '5,$p' | cut -d'|' -f1 | cut -d' ' -f4)"
 # account-auto alone: the log tui_log names, from the state folder with COCKPIT_LOG unset, limit
 # only as the third word, nothing for an argument that is no pane, and 0 and no output each time.
 atv() { env -u COCKPIT_LOG HOME="$atd" XDG_STATE_HOME="$atd/st" COCKPIT_TUI_BIN="$atd/tui" \
