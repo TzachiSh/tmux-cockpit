@@ -27,7 +27,10 @@ type World = {
   dir?: string // stat's row for its folder
   after?: string // stat's row for the file after the read, when it changed
   text?: string // what the token file holds
-  tmux?: 'throw' // tmux cannot be run
+  tmux?: 'throw' | 'fail' // tmux cannot be run, or answers with an error
+  read?: 'throw' // the token file cannot be read
+  store?: 'get' | 'set' // the store rejects a read, or a write
+  nopane?: boolean // TMUX_PANE unset
 }
 
 // Each world has a pane of its own: the mod keeps what it last told agent-state per pane, for as
@@ -46,7 +49,7 @@ function world($: Engine, on: On, w: World = {}) {
   let stats = 0
   const pane = `%${++panes}`
   const env = (name: string) =>
-    name === 'TMUX_PANE' ? pane
+    name === 'TMUX_PANE' ? (w.nopane ? undefined : pane)
     : name === 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC' && w.quiet ? '1'
     : undefined
   const text = () => w.text ?? `${TOKEN}\n`
@@ -55,6 +58,7 @@ function world($: Engine, on: On, w: World = {}) {
     const [cmd, ...args] = argv
     if (cmd === 'tmux') {
       if (w.tmux === 'throw') throw new Error('no tmux here')
+      if (w.tmux === 'fail') return { ...RUN, exitCode: 1, stderr: `can't find pane: ${pane}\n` }
       return { ...RUN, stdout: `${w.bill ?? '2'}${US}${FILE}\n` }
     }
     if (cmd === '/usr/bin/id') return { ...RUN, stdout: '1000\n' }
@@ -95,10 +99,21 @@ function world($: Engine, on: On, w: World = {}) {
     plugin: { root: '/mod' },
     env: { get: async (name: string) => env(name) },
     store: {
-      get: async (key: string) => store[key],
-      set: async (key: string, value: unknown) => void (store[key] = value),
+      get: async (key: string) => {
+        if (w.store === 'get') throw new Error('the store cannot be read')
+        return store[key]
+      },
+      set: async (key: string, value: unknown) => {
+        if (w.store === 'set') throw new Error('the store cannot be written')
+        store[key] = value
+      },
     },
-    fs: { read: async () => text() },
+    fs: {
+      read: async () => {
+        if (w.read === 'throw') throw new Error('EACCES')
+        return text()
+      },
+    },
     session: { redact: async (t: string) => redact(t) },
     process: { run: async (argv: readonly string[]) => run(argv) },
   }
@@ -115,11 +130,11 @@ function world($: Engine, on: On, w: World = {}) {
     return { catch: (handler: Hook) => void (event === 'http.fetch' && (caught = handler)) }
   })
   // One engine request: its status, or the words that refused it.
-  const ask = async (url = MODEL, method = 'POST') => {
+  const ask = async (url = MODEL, method = 'POST', plugin = 'engine') => {
     const e = { url, init: { method, headers: { ...LOGIN }, body: '{}' } }
     let last: ReturnType<typeof net> | undefined
     const beneath = async (x: typeof e) => (last = net(x))
-    const origin = { plugin: 'engine' }
+    const origin = { plugin }
     let r: { deny?: string; value?: { status: number } } | undefined
     try {
       r = await hook(mod, e, Object.assign(beneath, { origin }))
@@ -181,6 +196,9 @@ const files: [World, string][] = [
   [{ file: 'missing' }, 'the file is missing or not reachable'],
   [{ after: 'regular file|600|1000|108|43|1700000001' }, 'the file changed while it was read'],
   [{ text: 'sk-ant-api03-zzFAKEnotasetuptoken\n' }, 'it does not hold a setup-token'],
+  [{ file: 'directory|600|1000|4096|42|1700000000' }, 'not a regular file'],
+  [{ dir: 'symbolic link|777|1000|9|41|1700000000' }, 'its folder is a symbolic link or not a folder'],
+  [{ read: 'throw' }, 'the file could not be read'],
 ]
 for (const [how, why] of files) {
   test(`a token file is refused before a send: ${why}`, async ($, on) => {
@@ -227,6 +245,63 @@ test('a hook that fails before the send refuses the request, and nothing goes on
     expect(await w.ask()).toEqual({ denied: expect.stringContaining("the account mod's hook failed") })
     expect(w.sent).toEqual([])
   })
+
+test('a tmux that answers with an error refuses the request, and nothing goes on the login',
+  async ($, on) => {
+    const w = world($, on, { tmux: 'fail' })
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining("the account mod's hook failed") })
+    expect(w.sent).toEqual([])
+  })
+
+test('a bill that names no account is refused, and nothing is sent', async ($, on) => {
+  const w = world($, on, { bill: 'a b' })
+  const why = 'the bill names no account'
+  const said = `cockpit: a b's token was refused: ${why}. Nothing was sent.`
+  expect(await w.ask()).toEqual({ denied: expect.stringContaining(said) })
+  expect(w.sent).toEqual([])
+  expect(w.told).toEqual([w.mark('refused', 'a b', why)])
+})
+
+test('a 401 whose mark the store cannot keep says so, and the next prompt goes out again',
+  async ($, on) => {
+    const w = world($, on, { store: 'set' })
+    w.answers.push({ status: 401 })
+    const why = 'it was answered 401, and the mod could not keep that mark'
+    const again = 'It was sent once, and the next prompt goes out on it again'
+    const said = `cockpit: 2's token was refused: ${why}. ${again}.`
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining(said) })
+    expect(await w.ask()).toEqual({ status: 200 })
+    expect(w.sent).toHaveLength(2)
+  })
+
+test('a store that cannot be read before the send refuses the token, and nothing is sent',
+  async ($, on) => {
+    const w = world($, on, { store: 'get' })
+    const why = 'the switch hook failed'
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
+    expect(w.sent).toEqual([])
+    expect(w.told).toEqual([w.mark('refused', '2', why)])
+  })
+
+const untouched: [string, string, string, World][] = [
+  ['with no TMUX_PANE', MODEL, 'POST', { nopane: true }],
+  ['a GET to the model path', MODEL, 'GET', {}],
+]
+for (const [what, url, method, how] of untouched) {
+  test(`${what}: a billed pane's request goes on to the engine as it came`, async ($, on) => {
+    const w = world($, on, how)
+    expect(await w.ask(url, method)).toEqual({ status: 200 })
+    expect(w.sent.map(s => s.headers)).toEqual([LOGIN])
+    expect(w.told).toEqual([])
+  })
+}
+
+test("a request that is not the engine's goes on as it came on a billed pane", async ($, on) => {
+  const w = world($, on)
+  expect(await w.ask(MODEL, 'POST', 'cockpit-events')).toEqual({ status: 200 })
+  expect(w.sent.map(s => s.headers)).toEqual([LOGIN])
+  expect(w.told).toEqual([])
+})
 
 test('no token is in anything the mod hands on', async ($, on) => {
   const w = world($, on)

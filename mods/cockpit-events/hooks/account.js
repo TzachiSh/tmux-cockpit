@@ -12,7 +12,9 @@
 //
 // The token is read from its file for one request and lives in this module's memory for that
 // request alone: it never goes in a tmux option, an argument, the environment, a file or a log.
-// Every text this module hands on goes through $.session.redact first.
+// The deny and each why go through $.session.redact first. The account's name goes to agent-state
+// as the bill names it: agent-state takes only letters, digits, _ and -, a name holds no secret, and
+// a redacted name would no longer match its account.
 
 const MODEL_PATH = '/v1/messages'
 const FIRST_PARTY = 'https://api.anthropic.com'
@@ -97,7 +99,8 @@ async function statPair($, file, dir) {
   if (fk !== 'regular file') return { why: 'not a regular file' }
   if (fm !== '600') return { why: `file mode ${fm}, not 600` }
   if (fu !== me) return { why: 'the file is not owned by this user' }
-  if (dk !== 'directory' || dm !== '700') return { why: `folder mode ${dm}, not 700` }
+  if (dk !== 'directory') return { why: 'its folder is a symbolic link or not a folder' }
+  if (dm !== '700') return { why: `folder mode ${dm}, not 700` }
   if (du !== me) return { why: 'the folder is not owned by this user' }
   return { sig: rows[0] }
 }
@@ -142,14 +145,20 @@ async function plan($, name, file, e) {
   return { headers, key: t.key }
 }
 
-// answered: why a switched response refuses the token from now on, or undefined: a 401, kept by the
-// file's key.
+// answered: why a switched response refuses the token, and what that means for the next prompt, or
+// undefined: a 401, kept by the file's key. A store that cannot keep the mark is said in the deny,
+// as the next prompt then goes out on the same token again.
 async function answered($, r, p) {
   if (r.deny !== undefined || r.value.status !== 401) return undefined
   const why = 'it was answered 401'
-  const marks = (await $.store.get(MARKS_KEY)) ?? {}
-  await $.store.set(MARKS_KEY, { ...marks, [p.key]: why })
-  return why
+  try {
+    const marks = (await $.store.get(MARKS_KEY)) ?? {}
+    await $.store.set(MARKS_KEY, { ...marks, [p.key]: why })
+  } catch {
+    const lost = `${why}, and the mod could not keep that mark`
+    return { why: lost, done: 'It was sent once, and the next prompt goes out on it again' }
+  }
+  return { why, done: 'It was sent once, and nothing more goes on it' }
 }
 
 // The pane's bill, `{ name, file }`, name '' for none. Throws when tmux does not answer: the hook
@@ -172,8 +181,8 @@ async function engine($, e, next) {
   const p = await plan($, name, file, e).catch(() => ({ why: 'the switch hook failed' }))
   if (p.why !== undefined) return refuse($, pane, name, p.why)
   const r = await next({ ...e, init: { ...e.init, headers: p.headers } })
-  const why = await answered($, r, p).catch(() => 'the switch hook failed')
-  if (why !== undefined) return refuse($, pane, name, why, 'It was sent once, and nothing more goes on it')
+  const a = await answered($, r, p)
+  if (a !== undefined) return refuse($, pane, name, a.why, a.done)
   if (r.deny === undefined) await tell($, pane, 'said', ['on', name])
   return r
 }

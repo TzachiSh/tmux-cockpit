@@ -472,7 +472,11 @@ An account's setup-token), which #1817's account switch is to write. The mod's
 `http.fetch` hook reads both with one tmux call at each engine request that is
 exactly `POST /v1/messages`. `/v1/messages/count_tokens` and every other request
 stay on the session's own login, and a model request on a pane with no bill
-goes on to the engine as it came, its `authorization` included.
+goes on to the engine as it came, its `authorization` included. Under tmux every
+model request, billed or not, waits on that tmux call, bounded at 1500 ms. When
+the call fails or tmux answers with an error, as for a `TMUX_PANE` that names a
+closed pane, the mod cannot tell whether the pane has a bill, and refuses the
+request through the hook's `.catch`, on a pane with no bill too.
 
 For a billed request it drops `authorization` and `x-api-key`, sets
 `authorization: Bearer <token>` and keeps every other header. It refuses the
@@ -483,14 +487,18 @@ request, and sends nothing, with
 - the request is not to `https://api.anthropic.com`,
 - the token file or its folder fails `/usr/bin/stat`'s check, before and after
   the read, links not followed: a regular file of mode 600 owned by this user,
-  in a folder of mode 700 owned by this user, unchanged across the read,
+  in a folder of mode 700 owned by this user, unchanged across the read, and a
+  folder that is a symbolic link or no folder has its own why,
 - the file holds no setup-token, in `cockpit-tui accounts token`'s shape,
 - the file was refused before, by its path and stat line.
 
 No check before the send can tell a dead token in the setup-token shape, so its
 first request goes out. A switched response of 401 marks the file refused in
 the mod's `$.store`, and the mod denies it with `... It was sent once, and
-nothing more goes on it.`: the next prompt is refused before it is sent. A hook
+nothing more goes on it.`: the next prompt is refused before it is sent. When
+the store cannot keep that mark, the deny says so, `... it was answered 401, and
+the mod could not keep that mark. It was sent once, and the next prompt goes out
+on it again.`, and the next prompt goes out on that token once more. A hook
 that fails before the request went out refuses it through the hook's `.catch`,
 since a hook that fails is skipped and the request would go out on the login
 (API types, http.fetch).
@@ -502,8 +510,10 @@ after a request went out on a token and `refused <account> <why>` when it
 refused one.
 
 The token lives in the module's memory for one request. It never goes in a tmux
-option, an argument, the environment, a file or a log, and every text the mod
-hands on goes through `$.session.redact` first.
+option, an argument, the environment, a file or a log. The deny and each why go
+through `$.session.redact` first. The account's name goes to agent-state as the
+bill names it, unredacted: agent-state takes only letters, digits, `_` and `-`,
+a name holds no secret, and a redacted name would no longer match its account.
 
 ## How it runs
 

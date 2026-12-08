@@ -126,7 +126,9 @@ account-auto|account-auto-all)
 # never hold, or a why with a control character writes nothing, and it exits 1 with why.
 account-mod)
     pane=${2:-} am_acct=${4:-}
-    case $pane in %|%*[!0-9]*) pane= ;; %*) ;; *) pane= ;; esac
+    # shellcheck source=lib/pane.sh
+    . "${d%/*}/lib/pane.sh" || exit 1
+    is_pane "$pane" || pane=
     case $am_acct in ''|*[!A-Za-z0-9_-]*) am_acct= ;; esac
     case $#:${3:-} in
         3:loaded) am_opt=@cockpit_bill_mod am_val=$3 ;;
