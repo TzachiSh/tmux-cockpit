@@ -1421,7 +1421,7 @@ mod tests {
         for d in ["refs".to_string(), "msg".into(), format!("msg/{HB}")] {
             std::fs::set_permissions(r.join(d), std::fs::Permissions::from_mode(0o700)).unwrap();
         }
-        let unlink = if cfg!(target_os = "linux") { libc::EISDIR } else { libc::EPERM };
+        let unlink = libc::EISDIR;
         let blocked = |name: &str| no(&format!("cannot write {}: {}", temp(name).display(), os_error(unlink)));
         assert_eq!(send_ab(&world(&t), &t, "hi\n", "b\n").0, blocked("txt"));
         std::fs::remove_dir_all(temp("txt")).unwrap();
@@ -1708,7 +1708,7 @@ mod tests {
         std::fs::set_permissions(&read, std::fs::Permissions::from_mode(0o700)).unwrap();
         let tmp = read.join(format!(".{ID}.{}.new", std::process::id()));
         std::fs::create_dir_all(tmp.join("x")).unwrap();
-        let unlink = if cfg!(target_os = "linux") { libc::EISDIR } else { libc::EPERM };
+        let unlink = libc::EISDIR;
         let why = format!(
             "cannot mark message {ID} read: cannot write {}: {}",
             tmp.display(),

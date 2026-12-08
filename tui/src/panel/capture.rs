@@ -272,7 +272,6 @@ pub(crate) fn spawn_git(dir: &str, extra: &[String], args: &[&str]) -> Option<Gi
 pub(crate) fn bounded(mut c: Command) -> std::io::Result<Git> {
     c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0);
     // The panel quitting mid-block takes its git calls with it.
-    #[cfg(target_os = "linux")]
     {
         let parent = std::process::id() as libc::pid_t;
         // SAFETY: the closure runs between fork and exec and calls only prctl,

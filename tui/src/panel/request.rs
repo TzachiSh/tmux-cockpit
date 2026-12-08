@@ -659,7 +659,6 @@ fn start(call: &Call, p: &Profile, system: &str, model: &str) -> Result<std::pro
     }
     // A panel killed past Drop (abort, a torn-down popup) must not leave claude
     // running. The signal follows the spawning thread, so spawn from the main one.
-    #[cfg(target_os = "linux")]
     {
         let parent = std::process::id() as libc::pid_t;
         // SAFETY: the closure runs between fork and exec and calls only prctl,

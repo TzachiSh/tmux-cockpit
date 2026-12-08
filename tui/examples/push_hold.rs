@@ -5,7 +5,6 @@
 fn main() {
     // A board's start drops the entries of pids that are not cockpit-tui, so a
     // holder must wear the board's name for a second holder to keep its entry.
-    #[cfg(target_os = "linux")]
     // SAFETY: PR_SET_NAME reads a NUL-terminated string of at most 16 bytes.
     unsafe {
         libc::prctl(libc::PR_SET_NAME, c"cockpit-tui".as_ptr());

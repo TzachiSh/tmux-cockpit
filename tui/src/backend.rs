@@ -220,7 +220,7 @@ pub fn flush_input() {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Watch {
     HungUp,
-    /// POLLNVAL: Darwin's poll(2) does not take devices, so no watch is possible.
+    /// POLLNVAL: the fd is not one poll(2) can watch, so no watch is possible.
     Unwatchable,
     Failed,
 }
@@ -372,7 +372,7 @@ mod tests {
         assert_eq!(w.join().unwrap(), Watch::HungUp);
         // SAFETY: as above.
         unsafe { libc::close(rd) };
-        // far past any open fd, so no parallel test can own it: POLLNVAL, like a tty on Darwin
+        // far past any open fd, so no parallel test can own it: POLLNVAL
         assert_eq!(wait_hangup(999_999), Watch::Unwatchable);
     }
 
