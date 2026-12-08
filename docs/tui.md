@@ -2225,10 +2225,12 @@ Explain shows it (`panel::look`):
   new listed` with one line, `HEAD moved back 1 commit from <sha>`, the
   last-seen sha's first 12 hex digits and the count from `git rev-list --count
   HEAD..<last-seen>` (#2267). The detached-HEAD note follows on a GitHub repo.
-  A count that runs past the 1 s leaves the git note in its place, and one that
-  fails leaves nothing. Last-seen becomes HEAD~1, so checking the tip out again
-  lists its commit again. A HEAD on another line, neither behind nor ahead of
-  last-seen, gets no such line: its own commits are listed.
+  A check or count that runs past the 1 s leaves the git note in its place, and
+  last-seen stays. Last-seen becomes HEAD~1 otherwise, so checking the tip out
+  again lists its commit again. A HEAD on another line, neither behind nor
+  ahead of last-seen (the check exits 1), gets no such line: its own commits are
+  listed. A check that fails any other way, or a count that fails, lists
+  nothing and says nothing, as a failed log does.
 
 ### The panel on a small screen
 

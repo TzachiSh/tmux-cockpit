@@ -626,8 +626,9 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
 /// A HEAD that is an ancestor of the last-seen sha `from`: no commit is new,
 /// so one [`Note::MovedBack`] counts the commits it went back, and `true` ends
 /// the listing. `false` for a HEAD on another line, whose own commits are
-/// listed. A count that runs past the budget leaves the git note, one that
-/// fails leaves nothing, as a failed log does (#2267). It takes the notes
+/// listed, git having answered no (exit 1). A check or count that runs past
+/// the budget leaves the git note; one that fails otherwise leaves nothing,
+/// as a failed log does, and ends the listing too (#2267). It takes the notes
 /// alone, as `from` borrows the last-seen record.
 fn moved_back(notes: &mut Vec<Note>, top: &str, from: &str, head: &str, end: Instant) -> bool {
     let args = ["merge-base", "--is-ancestor", head, from];
@@ -637,7 +638,9 @@ fn moved_back(notes: &mut Vec<Note>, top: &str, from: &str, head: &str, end: Ins
             notes.push(Note::GitTimedOut);
             return true;
         }
-        Ran::Failed(_) => return false,
+        // 1 is git's "no"; any other failure is no answer, so nothing is listed
+        Ran::Failed(Some(1)) => return false,
+        Ran::Failed(_) => return true,
     }
     let range = format!("{head}..{from}");
     match capture::wait(capture::spawn_git(top, &[], &["rev-list", "--count", &range]), end) {
