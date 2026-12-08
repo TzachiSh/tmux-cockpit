@@ -118,8 +118,6 @@ PLATFORM="$(uname -s)/$(uname -m)"
 case $PLATFORM in
     Linux/x86_64|Linux/amd64)    TARGET=x86_64-unknown-linux-musl ;;
     Linux/aarch64|Linux/arm64)   TARGET=aarch64-unknown-linux-musl ;;
-    Darwin/x86_64)               TARGET=x86_64-apple-darwin ;;
-    Darwin/arm64|Darwin/aarch64) TARGET=aarch64-apple-darwin ;;
     *)                           TARGET= ;;
 esac
 # The settled answer, true for every return 2 of download: no asset for TARGET, a verified build
@@ -169,11 +167,6 @@ download() {                  # 0 installed · 1 refused · 2 no build runs here
     bin=$(find "$tmp" -type f -name cockpit-tui 2>/dev/null | head -1)
     [ -n "$bin" ] || { say "$asset holds no cockpit-tui" >&2; return 1; }
     chmod +x "$bin"
-    # `xattr -d` fails loudly on a file without the attribute.
-    if [ "$(uname -s)" = Darwin ] && command -v xattr >/dev/null 2>&1 &&
-       xattr -p com.apple.quarantine "$bin" >/dev/null 2>&1; then
-        xattr -d com.apple.quarantine "$bin" 2>/dev/null
-    fi
     # A checksum proves the bytes, not the version. Silence means it cannot run here (return 2,
     # settled), and so does no answer within TUI_BOUND, whatever it printed first: the 124
     # test comes before the output is read (#2166). The bound is tui_check's, since every

@@ -19296,8 +19296,7 @@ tf_release() {                # <tag> <version-it-reports> [flip|flat|broken|noa
         chmod +x "$TF/build/wrap/cockpit-tui"; : > "$TF/build/wrap/LICENSE"
         ( cd "$TF/build" && tar -czf "$d/a.tgz" wrap )
     fi
-    for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-apple-darwin \
-        aarch64-apple-darwin; do
+    for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
         cp "$d/a.tgz" "$d/cockpit-tui-$t.tar.gz"
     done
     rm -f "$d/a.tgz"
@@ -19760,24 +19759,6 @@ is "a binary that hangs on --version: tui-fetch ends in the cap, says why, insta
 is "and it marks the tag tried and goes on to the source build" "cockpit-tui-v0.8.9|1" \
    "$(tf_mark)|$(printf '%s\n' "$tfout" | grep -cF 'needs Rust >= 1.99')"
 unset tf_b tf_hl
-
-# Releases list the Linux x86_64 asset alone (dist-workspace.toml). A Mac keeps its target,
-# so it asks, is told there is none and goes to the source build, as Linux aarch64 does. A system
-# or CPU with no target at all asks nothing and builds too (#2191, above).
-mkdir -p "$TF/un" "$TF/r el/cockpit-tui-v0.8.8"
-printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) exec %s "$@" ;; esac\n' \
-    /usr/bin/uname > "$TF/un/uname"
-chmod +x "$TF/un/uname"
-printf '%s  cockpit-tui-x86_64-unknown-linux-musl.tar.gz\n' 0000 \
-    > "$TF/r el/cockpit-tui-v0.8.8/sha256.sum"
-tfout=$(PATH="$TF/un:$TF/shim:$PATH"; tf "$TFR" --version cockpit-tui-v0.8.8)
-is "a Mac against a Linux-only release is told its target has no binary" "1" \
-    "$(printf '%s\n' "$tfout" | grep -cxF \
-        'tui-fetch: no binary for this platform in cockpit-tui-v0.8.8 (aarch64-apple-darwin)')"
-case "$tfout" in
-    *"needs Rust >= 1.99"*) ok "and goes on to the source build" ;;
-    *) bad "and goes on to the source build" "needs Rust >= 1.99" "$tfout" ;;
-esac
 
 tf_release cockpit-tui-v0.9.0 0.9.0 flat
 tfout=$(tf "$TFR" --version cockpit-tui-v0.9.0)
