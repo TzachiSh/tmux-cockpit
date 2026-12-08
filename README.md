@@ -186,10 +186,15 @@ matches `@cockpit_agents`, so a crashed agent does not leave a stale marker.
 agent view, or `claude attach`) runs no hook of its own: the job's turn runs in a
 worker, and nothing a worker does may touch tmux. One poller per server, started
 by the config load and by window events, reads `claude agents --json --all`
-and writes the state. A pane is bound to a job when it runs `claude`, has
-`allow-set-title` on, and its title (the optional `✳ ` off, whitespace runs
-collapsed) equals the name of exactly one background job. The pane then shows that
-job's state, and `@cockpit_job`, `@cockpit_job_name` and `@cockpit_job_session` say
+and writes the state. A pane is bound to the job whose session id the job marker on
+its screen names: the worker's status line draws its `·` as an OSC 8 link to
+`cockpit-job:<session_id>` (#2255; a pane whose terminal variables are bare needs
+`FORCE_HYPERLINK=1`; for a wrap from cockpit-tui-v0.8.5-rc.3, put your command back,
+then rerun `install.sh --hooks --wrap-statusline`, as docs/install.md says). With no
+marker, it is bound when it runs `claude`, has `allow-set-title` on, and its title
+(the optional `✳ ` off, whitespace runs collapsed) equals the name of exactly one
+background job. The pane then shows that job's state, and `@cockpit_job`,
+`@cockpit_job_name` and `@cockpit_job_session` say
 which job (the session is how the board reads the job's transcript). Any other
 pane marked as an agent view shows the worst state of all jobs, as before. A
 title is a hint, not an identity: a fresh `claude attach Y` that has not yet

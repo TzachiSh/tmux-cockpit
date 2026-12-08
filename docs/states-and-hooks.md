@@ -632,7 +632,29 @@ read job state from outside, and writes each pane through `agent-state poll`. A 
 `state` maps `blocked` to `needs-input` (the ask is `<name> needs you`), `failed` to
 `error`, `working` to `running`, `done` to `done`; anything else is idle.
 
-**The bind rule (#448).** Pane P is bound to job J only when all of these hold:
+**The job marker (#2255).** A worker's status line carries its job: `scripts/agent-context`
+prints the `·` as an OSC 8 link to `cockpit-job:<session_id>`, only for an id that is
+`[A-Za-z0-9_-]{1,64}` whole (`scripts/lib/job.sh`), and a foreground session prints none. The
+pane that shows the job draws that line, and `capture-pane -p -e` gives the link back. Each tick
+the poller reads every claude pane's screen in one tmux call and takes the last marker on it.
+`bind_key` in `scripts/agent-poll` owns the order: a pane with a marker binds the job whose
+`sessionId` it names, whatever its title says; else an agent view's own list title binds
+nothing; else the title rule below. A tick whose read fails binds and unbinds nothing, and says
+so in `@cockpit_poll_err` while a pane waits on it. Claude
+Code draws the link only for a terminal it thinks takes hyperlinks: spike 7518814753 kept it
+with `TERM_PROGRAM` and `COLORTERM` style variables or `FORCE_HYPERLINK=1`, and lost it with
+`TERM=tmux-256color` alone. For a pane whose terminal variables are bare, set
+`FORCE_HYPERLINK=1` in its environment. A wrapped status line writes the marker too (#2115);
+for one wrapped by cockpit-tui-v0.8.5-rc.3, put your command back, then rerun
+`install.sh --hooks --wrap-statusline` (docs/install.md).
+
+**The retry.** `claude attach` draws the marker about 250 ms after its title changes, and a
+re-layout hides it for about 450 ms. So a claude pane with no marker that is bound, or whose
+title changed since the last tick, is scanned again at 50, 100, 200, 400 and 800 ms in the same
+tick, unless it carries `@cockpit_fg` or shows agent view's own list. The bind is applied from
+the last scan.
+
+**The bind rule (#448).** A pane with no marker is bound to job J only when all of these hold:
 
 1. `pane_current_command` is `claude`, in any case (`Claude` and `CLAUDE` too, as the
    agents glob matches since #508), or the native install's version-shaped title such as
@@ -660,8 +682,8 @@ transcript: its work dir, branch, doing line and subagents (#448). The state sta
 poller's: the transcript never sets it on a bound pane. The board draws the name,
 `→ <name>`, in place of the pane's title, and the info screen and `--json` carry it
 (#460). All three are cleared, with `@cockpit_job_state` (what the poller last wrote), as
-soon as the rule stops holding: the title changed, the pane left `claude`, or a second job
-took the name. The state is taken back only if `@panestate` still holds what the poller
+soon as the rule stops holding: the marker or the title changed, the pane left `claude`, or a
+second job took the name. The state is taken back only if `@panestate` still holds what the poller
 wrote, and never on a pane a foreground session owns. A pane marked `@cockpit_agentview`
 that is not bound shows the worst state of all background jobs (blocked, then failed,
 working, done), as before. An unmarked pane that is not bound is not the poller's.
@@ -671,6 +693,7 @@ on every frame, and a `claude attach Y` on an idle job may emit none. A pane tha
 `claude attach X` and then runs a live `claude attach Y` shows X's title until Y emits
 one, so it is bound to X, with X's state. The pane command is `claude`, so the rule
 cannot tell. A second signal, `@cockpit_job` set by a cockpit-run attach, would close it (#461).
+A pane whose screen shows the job marker has no such residual: the marker binds it.
 
 **A foreground session is not bound to a job of its own name.** A hook of a pane's own
 session (one with `TMUX_PANE`) sets `@cockpit_fg` on the pane, to the epoch second of the
@@ -769,6 +792,9 @@ it is set, and points here (#1738).
   waits on. The poller also says it once in a message.
 - `claude agents gave unreadable json`: its output was not a list the poller could read. The
   poller also says it once in a message.
+- `tmux could not read the claude panes' screens`: the one `capture-pane` call that reads the
+  job markers failed while a pane waited on it (#2255). That tick binds and unbinds nothing, and the
+  next good read takes it back. The poller also says it once in a message.
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
   poller (above). A poller refused at its start writes it, and so does a hook that would start one.
 - `a config dir with a control character is not used: ...`: a hook saw such a dir and left its
