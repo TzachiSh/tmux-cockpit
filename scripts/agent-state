@@ -287,21 +287,27 @@ if [ -z "$poll" ] && [ "$pane" = "${TMUX_PANE:-}" ]; then
     hook_run launch < /dev/null || exit 0
 fi
 
-# subs_cmd <- the tmux command for @cockpit_subs <- SUBS, compare-then-set, and the fleet's
-# ✦ sum with it: a Stop that holds the pane, or meets a sticky state, writes no state and so
-# runs no sums of its own. Only digits reach the formats. A Stop that holds runs it alone;
-# any other rides in the one invocation below, so done still costs one tmux call.
+# subs_cmd <- the tmux commands for @cockpit_subs <- SUBS and @cockpit_bg <- HELD (#1561), each
+# compare-then-set, and the fleet's ✦ sum with the first: a Stop that holds the pane, or meets a
+# sticky state, writes no state and so runs no sums of its own. Only digits reach the formats. A
+# Stop that holds runs it alone; any other rides in the one invocation below, so done still costs
+# one tmux call. @cockpit_bg is read by the idle prompt's guard below (the `off)` arm).
 subs_cmd=()
 subs_build() {
-    local cond body T
+    local cond body bcond bbody T
     if [ "$SUBS" -gt 0 ]; then
         cond="#{!=:#{@cockpit_subs},$SUBS}" body="set-option -p -t $pane @cockpit_subs $SUBS"
     else
         cond='#{@cockpit_subs}' body="set-option -pu -t $pane @cockpit_subs"
     fi
+    if [ "$HELD" -gt 0 ]; then
+        bcond="#{!=:#{@cockpit_bg},$HELD}" bbody="set-option -p -t $pane @cockpit_bg $HELD"
+    else
+        bcond='#{@cockpit_bg}' bbody="set-option -pu -t $pane @cockpit_bg"
+    fi
     T=$pane body="$body ; $defs"
     fleet_sums
-    subs_cmd=(if-shell -F -t "$pane" "$cond" "$body")
+    subs_cmd=(if-shell -F -t "$pane" "$cond" "$body" ';' if-shell -F -t "$pane" "$bcond" "$bbody")
 }
 
 # tool_key -> REPLY: the payload's own tool_name, read before "tool_input", whose input may hold
@@ -527,10 +533,11 @@ wake)
     # TeammateIdle wakes the lead with no hook of its own, so lift done back to running.
     ;;
 done)
-    # A Stop while background subagents run ends the turn, not the work (#310): claude wakes
-    # the session as each reports back, and the last report-back turn's Stop writes done.
+    # A Stop while a task that holds runs ends the turn, not the work (#310, #1561): claude wakes
+    # the session as a subagent reports back, a shell ends or a monitor speaks, and the Stop of
+    # the turn after the last of them writes done. Which types hold is lib/hook.sh's subs_count.
     # No state is written meanwhile, so sticky states and the counters stay as they are; the
-    # count is (#313). The poller has no payload, and a terminal is a person typing the command.
+    # counts are (#313). The poller has no payload, and a terminal is a person typing the command.
     # The read and the count are lib/hook.sh's, shared with review-gate (#315). A read that
     # fails counts 0: the Stop fails open to done (#320). With no timeout on PATH no read runs,
     # and hook_fault says so (#2154).
@@ -539,7 +546,7 @@ done)
     # progress instead cost a temp file and three more processes on every Stop, and failed a
     # single long pause that this one reads. The cost: a writer that never ends holds 10 s.
     if [ -z "$poll" ] && [ ! -t 0 ]; then
-        SUBS=0
+        SUBS=0 HELD=0
         # $d is the script's own path, resolved once at the top.
         # shellcheck source=lib/hook.sh
         if . "${d%/*}/lib/hook.sh" 2>/dev/null; then
@@ -550,7 +557,7 @@ done)
             fi
         fi
         subs_build
-        if [ "$SUBS" -gt 0 ]; then tmux "${subs_cmd[@]}" 2>/dev/null; exit 0; fi
+        if [ "$HELD" -gt 0 ]; then tmux "${subs_cmd[@]}" 2>/dev/null; exit 0; fi
     fi
     ;;
 esac
@@ -567,9 +574,12 @@ case "$state" in
     error)       when="#{?#{m/r:^(error|needs-input)\$,$cur},0,1}" ;;
     done)        when="#{?#{m/r:^(done|needs-input|error)\$,$cur},0,1}" ;;
     wake)        when="#{?$cur,#{==:$cur,done},1}" ;;
-    # Claude goes idle while blocked on a prompt too, so idle must not clear an alert.
+    # Claude goes idle while blocked on a prompt too, so idle must not clear an alert. Nor
+    # does it end a turn that a background task holds (#1561): the idle prompt comes 60 s after
+    # that Stop, and the task's end wakes the session after it. @cockpit_bg is that Stop's count.
     off)         when=1
-                 [ -n "$idle" ] && when="#{?#{m/r:^(done|needs-input|error)\$,$cur},0,1}" ;;
+                 [ -n "$idle" ] &&
+                     when="#{?#{||:#{m/r:^(done|needs-input|error)\$,$cur},#{@cockpit_bg}},0,1}" ;;
     # An interrupted turn (#1330): from any state, sticky ones too, with off's idle body below,
     # so the review marks and the subagent count stay.
     interrupted) when=1 idle=1 ;;
@@ -610,8 +620,9 @@ if [ "$state" = off ] || [ "$state" = interrupted ]; then
     # No early exit when already clear: a fresh agent's SessionStart must still light its ○ dot.
     body="if -F -t $pane '#{?$cur,0,1}' {} { set-option -pu -t $pane @panestate }"
     # An ended session takes its review marks with it; an idle one keeps them. And its subagent
-    # count (#313): SessionStart's off is a new process, which runs none. Not at idle: the lead
-    # idles while its subagents work, and a report-back's UserPromptSubmit leaves the others.
+    # count (#313) and @cockpit_bg (#1561): SessionStart's off is a new process, which runs
+    # none. Not at idle: the lead idles while its subagents work, and a report-back's
+    # UserPromptSubmit leaves the others.
     # The rest of the record stays (#2073). After a SessionEnd that ends claude, the pane has no
     # @panestate and runs no agent, so the board makes no row of it (tui/src/data.rs row_pane). The
     # next session's hooks write it again: its session hook reads @cockpit_session to tell a
@@ -623,7 +634,7 @@ if [ "$state" = off ] || [ "$state" = interrupted ]; then
     # unmark sets first in this call, and agent-state session's writes have no order against it:
     # "its matching hooks run in parallel" (https://code.claude.com/docs/en/hooks). A SessionEnd for
     # clear or resume has that session right behind it (below).
-    [ -n "$idle" ] || body="$body ; set-option -pqu -t $pane @cockpit_review ; set-option -pqu -t $pane @cockpit_review_spool ; set-option -pqu -t $pane @cockpit_subs"
+    [ -n "$idle" ] || body="$body ; set-option -pqu -t $pane @cockpit_review ; set-option -pqu -t $pane @cockpit_review_spool ; set-option -pqu -t $pane @cockpit_subs ; set-option -pqu -t $pane @cockpit_bg"
 elif [ "$state" = recount ]; then
     body=""
 else
