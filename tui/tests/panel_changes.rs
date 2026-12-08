@@ -6,6 +6,7 @@ mod fake;
 use cockpit_tui::panel::changes::{CAP, Changes, Collector, Gh, Item, Kind, More, Note};
 use cockpit_tui::panel::changes::{GH_BUDGET, GIT_BUDGET, REFRESH_SECS, SEARCHES_PER_MINUTE};
 use cockpit_tui::panel::changes::{github_repo, mark_seen, read_seen, repo_key, seen_dir, utc};
+use cockpit_tui::panel::look::mark_at;
 use fake::{Scratch, assert_gh_is_the_rigs, rig_path, rigs_gh, write_exec};
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -990,6 +991,77 @@ fn a_head_moved_back_two_commits_says_so_with_the_last_seen_sha() {
     let want = format!("HEAD moved back 2 commits from {}", short(&tip));
     let lines = got.lines();
     assert_eq!((got.items.len(), lines), (0, vec![want, Note::NoGithubRemote.to_string()]));
+}
+
+/// The child half of the rows below, in a process whose PATH starts with a git
+/// that sleeps on one of moved_back's calls (#2267): `count` sleeps on its
+/// rev-list --count, `ancestor` on its merge-base --is-ancestor, the one whose
+/// last word is the last-seen sha, which the child writes to CHANGES_BACK_FROM.
+#[test]
+fn moved_back_slow_child() {
+    let Some(mode) = std::env::var_os("CHANGES_BACK_SLOW") else {
+        return;
+    };
+    let from = std::env::var_os("CHANGES_BACK_FROM").expect("CHANGES_BACK_FROM");
+    let r = Rig::new(&format!("backslow-{}", mode.to_string_lossy()));
+    let d = r.repo("r", false);
+    let tip = commit(&d, "two");
+    r.seen(&d, &tip, T0);
+    std::fs::write(&from, &tip).unwrap();
+    git(&d, &["checkout", "-q", "--detach", "HEAD~1"]);
+    let mut c = r.collector();
+    c.git_budget = Duration::from_secs(2);
+    let t = std::time::Instant::now();
+    let got = collect(&mut c, &d);
+    let took = t.elapsed();
+    // one git note, no moved-back line, no item, and last-seen stays put
+    assert_eq!(got.notes, vec![Note::GitTimedOut, Note::NoGithubRemote]);
+    assert_eq!(got.items.len(), 0);
+    assert_eq!(mark_at(&got, T0 + 60), None);
+    assert!(took < Duration::from_secs(10), "the collect took {took:?}");
+    eprintln!("the-slow-move-back-left-the-git-note");
+}
+
+/// Runs [`moved_back_slow_child`] in `mode` under a git that sleeps on that call.
+fn moved_back_slow(mode: &str) {
+    let tag = format!("cockpit-changes-backslow-{mode}-{}", std::process::id());
+    let s = Scratch::fresh(std::env::temp_dir().join(tag));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&path).map(|d| d.join("git")).find(|g| g.is_file());
+    let real = real.expect("a git on PATH");
+    let body = format!(
+        "#!/bin/sh\nfor a; do last=$a; done\nfor a; do\n  case \"$CHANGES_BACK_SLOW $a\" in\n  \
+         'count --count') exec sleep 20 ;;\n  \
+         'ancestor --is-ancestor') [ \"$last\" = \"$(cat \"$CHANGES_BACK_FROM\" 2>/dev/null)\" ] && exec sleep 20 ;;\n  \
+         esac\ndone\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    write_exec(&s.join("git"), &body);
+    let first = std::iter::once(s.to_path_buf()).chain(std::env::split_paths(&path));
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "moved_back_slow_child", "--nocapture"])
+        .env("PATH", std::env::join_paths(first).unwrap())
+        .env("CHANGES_BACK_SLOW", mode)
+        .env("CHANGES_BACK_FROM", s.join("from"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(said.lines().any(|l| l == "the-slow-move-back-left-the-git-note"), "{said}");
+}
+
+/// #2267: the count of a moved-back HEAD past the git budget leaves the line
+/// out and says git took too long.
+#[test]
+fn a_moved_back_count_past_the_budget_leaves_the_git_note() {
+    moved_back_slow("count");
+}
+
+/// #2267: the moved-back check itself past the git budget ends the listing
+/// with one git note, never a second from a log run after the budget.
+#[test]
+fn a_moved_back_check_past_the_budget_leaves_one_git_note() {
+    moved_back_slow("ancestor");
 }
 
 #[test]
