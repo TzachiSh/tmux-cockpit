@@ -1361,8 +1361,7 @@ fn rig_of(p: u32, pid: u32, tmpdir: Option<&std::ffi::OsStr>) -> Option<Rig> {
     found.filter(|_| ours)
 }
 
-/// The processes [`rig_process`] takes for `pid`, read from /proc. Linux only, as are
-/// the rows that ask.
+/// The processes [`rig_process`] takes for `pid`, read from /proc.
 #[allow(dead_code)]
 pub fn servers_left(pid: u32) -> Vec<u32> {
     let Ok(d) = std::fs::read_dir("/proc") else { return vec![] };

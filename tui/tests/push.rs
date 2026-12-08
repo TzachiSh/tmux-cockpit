@@ -40,8 +40,7 @@ fn example(name: &str) -> PathBuf {
     p.join("examples").join(name)
 }
 
-/// The `tmux wait-for <chan>` processes alive, read from /proc. Linux only, as
-/// are the tests that count them.
+/// The `tmux wait-for <chan>` processes alive, read from /proc.
 fn waiters(chan: &str) -> usize {
     let want = format!("wait-for\0{chan}\0");
     std::fs::read_dir("/proc")
