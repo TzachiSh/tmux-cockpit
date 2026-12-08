@@ -49,6 +49,9 @@ LIBDIR=${d%/*}/lib
 . "$LIBDIR/fmt.sh" || exit 3
 # shellcheck source=lib/workdir.sh
 . "$LIBDIR/workdir.sh" || exit 3
+# version_cmd, which lib/writes.sh's writes_elsewhere calls to tell a live session (#1658).
+# shellcheck source=lib/cmdname.sh
+. "$LIBDIR/cmdname.sh" || exit 3
 # How a message or the prompt names a pane (#1407): label_ask, cockpit-tui's label.
 # shellcheck source=lib/label.sh
 . "$LIBDIR/label.sh" || exit 3

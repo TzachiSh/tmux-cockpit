@@ -4,16 +4,15 @@
 # same one. cockpit-tui owns the rule (`cockpit-tui workdir %N`, the board's
 # Pane.dir, data::workdir::choose: a declared @cockpit_dir, else the git tree the
 # agent's tool calls reached in the last 600 s (#462), else the hooks' cwd or the
-# transcript's, else pane_current_path). pane_workdir asks it for every agent pane. A board
-# tui_state refuses is not asked and gives no folder (#2146). One that runs and has no answer
-# for the pane leaves the rule without the transcript.
+# transcript's, else pane_current_path). pane_workdir asks it for every pane: its test of an
+# agent pane, data.rs row_pane, walks the process tree, and the shell keeps no second one
+# (#2168). A board tui_state refuses is not asked and gives no folder (#2146). One that runs
+# and has no answer for the pane leaves the rule without the transcript.
 
 # shellcheck source=pane.sh
 . "${BASH_SOURCE[0]%/*}/pane.sh" || return 1
 # shellcheck source=tui.sh
 . "${BASH_SOURCE[0]%/*}/tui.sh" || return 1
-# shellcheck source=cmdname.sh
-. "${BASH_SOURCE[0]%/*}/cmdname.sh" || return 1
 
 # shellcheck source=bound.sh
 . "${BASH_SOURCE[0]%/*}/bound.sh" || return 1
@@ -45,40 +44,22 @@ workdir_ask() {               # <pane> -> its dir
     printf '%s' "$out"
 }
 
-# What tells an agent pane, read in one format: the agent glob's verdict, @panestate
-# and the command name. Then the pane's @cockpit_dir and cwd. m/i, as at every
-# agent-glob site and on the board: names match in any case, Claude is claude (#508).
+# The pane's id, @cockpit_dir and cwd, read in one format.
 _wd=$'\037'
-WORKDIR_FMT="#{pane_id}$_wd#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}"
-WORKDIR_FMT+="$_wd#{@panestate}$_wd#{pane_current_command}"
-WORKDIR_FMT+="$_wd#{@cockpit_dir}$_wd#{pane_current_path}"
+WORKDIR_FMT="#{pane_id}$_wd#{@cockpit_dir}$_wd#{pane_current_path}"
 unset _wd
 
-# The board's live test (tui/src/data.rs list_fleet, agentish): the glob, a
-# version-shaped name (a live Claude renames itself to one like 2.1.246), or a
-# @panestate the hooks set. The board's walk of the process tree is left out: it
-# forks ps. The version test is lib/cmdname.sh's version_cmd, ASCII digits only as
-# agentish counts them; its own regex's [0-9] matched ² in a UTF-8 locale (#830).
-workdir_agent() {             # <glob 1|0> <@panestate> <pane_current_command>
-    if [ "$1" = 1 ] || [ -n "$2" ]; then return 0; fi
-    version_cmd "$3"
-}
-
-# One WORKDIR_FMT row into WD_ID, WD_AGENT (1|0), WD_OPT and WD_CWD.
+# One WORKDIR_FMT row into WD_ID, WD_OPT and WD_CWD.
 workdir_row() {               # <row>
-    local r=$1 us=$'\037' glob st cmd
+    local r=$1 us=$'\037'
     WD_ID=${r%%"$us"*}; r=${r#*"$us"}
-    glob=${r%%"$us"*}; r=${r#*"$us"}
-    st=${r%%"$us"*}; r=${r#*"$us"}
-    cmd=${r%%"$us"*}; r=${r#*"$us"}
     WD_OPT=${r%%"$us"*}; WD_CWD=${r#*"$us"}
-    if workdir_agent "$glob" "$st" "$cmd"; then WD_AGENT=1; else WD_AGENT=0; fi
 }
 
 # Status 0 and the pane's folder, which is empty when nothing names one: tmux gives a dead pane
 # no cwd, so one with no @cockpit_dir has none. 1 and nothing for a pane that is gone or an id
-# that is no pane, 2 and nothing when tmux fails the read (#1810), and 3 and nothing for an
-# agent pane when tui_state refuses the board (#2146). tmux's own words stay out: callers run
+# that is no pane, 2 and nothing when tmux fails the read (#1810), and 3 and nothing for any
+# pane when tui_state refuses the board (#2146, #2168). tmux's own words stay out: callers run
 # under run-shell, where any output shows.
 pane_workdir() {              # <pane>
     local out dir=''
@@ -88,10 +69,10 @@ pane_workdir() {              # <pane>
     out=$(tmux display-message -p -t "$1" "$WORKDIR_FMT" 2>/dev/null) || return 2
     workdir_row "$out"
     [ -n "$WD_ID" ] || return 1
-    # Every agent pane asks, @cockpit_dir holding or not: a tree its tool calls reached
-    # outranks a hook-written one (#462). A shell pane has no transcript: the binary
-    # answers none for it (exit 1), so it is not asked.
-    if [ "$WD_AGENT" = 1 ]; then dir=$(workdir_ask "$1") || return 3; fi
+    # Every pane asks, @cockpit_dir holding or not: a tree an agent's tool calls reached
+    # outranks a hook-written one (#462). The binary tells an agent pane, its process tree
+    # too, and answers none (exit 1) for any other (#2168).
+    dir=$(workdir_ask "$1") || return 3
     workdir_pick "$dir" "$WD_OPT" "$WD_CWD"; printf '%s\n' "$WORKDIR"
 }
 

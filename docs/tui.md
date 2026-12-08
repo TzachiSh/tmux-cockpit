@@ -4578,11 +4578,12 @@ agent's, or its dir is not on disk (#507): a removed launch dir, or a name that 
 not UTF-8, which the lossy decode turns into a path that does not exist. The board
 still draws that path; a script gets no dir to cd into. Exit 2 for a missing or
 malformed pane id, with the usage on stderr only. Every shell reader of a pane's
-folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every agent pane, a
+folder (`pane_workdir`, `scripts/lib/workdir.sh`) asks it for every pane, a
 holding `@cockpit_dir` or not, since a fresh `active-in` tree outranks a
-hook-written one (#462); without an answer it takes `@cockpit_dir`, else the
-pane's cwd. A board `tui_state` refuses is not asked: for an agent pane
-`pane_workdir` then gives status 3 and no folder (#2146).
+hook-written one (#462), and its test of an agent pane is the only one (#2168);
+without an answer it takes `@cockpit_dir`, else the pane's cwd. A board
+`tui_state` refuses is not asked: for every pane `pane_workdir` then gives
+status 3 and no folder (#2146).
 
 **`cockpit-tui workdir --set <dir> %N`** (#2118) makes `<dir>` the pane's folder set by
 hand: one `display-message` of the board's own format, then one tmux call that sets
