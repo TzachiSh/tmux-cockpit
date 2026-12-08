@@ -197,6 +197,30 @@ The board's `m` runs the same switch on the selected agent. Its footer lists the
 on a claude whose hooks say its turn is over, as the switch does not read the pane's own session
 transcript, and a refusal stays on the footer until a key.
 
+### An account's setup-token (#1817)
+
+`cockpit-tui accounts token <name>` keeps the setup-token of account `<name>`, as
+`cockpit-tui accounts` names it, for the account switch #1817 is still to add. Run
+`claude setup-token`, sign in as that account, and copy the token it shows. Then run the command
+and paste the token when it asks:
+
+```sh
+cockpit-tui accounts token 2
+```
+
+On a terminal it reads one line with echo off, so the paste does not show, and gives the terminal
+its settings back after Enter, Ctrl-D, Ctrl-C and a panic. A SIGINT, SIGTERM or SIGHUP sent from
+outside while it reads ends it with echo still off: run `stty sane` to get echo back. Else it
+reads its whole stdin, as in
+`cockpit-tui accounts token 2 < token.txt`. The input, blanks around it aside, must be one token:
+`sk-ant-oat01-` or `sk-ant-oat02-`, then letters, digits, `_` and `-`. It writes the token to
+`tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, or under `~/.config` when that is unset or
+not an absolute path: a 0600 file in a 0700 folder. Run it again to replace the token. It writes
+nothing, and says why, when the name is no account, when the input is empty, is not one token or
+is over 4096 bytes, and when the folder is there but is a link, is not yours, or is open to your
+group or others. It never prints a byte of its input, and the token is never logged, put in a
+tmux option or passed on a command line. Nothing reads the file yet.
+
 ### Auto mode
 
 `@cockpit_switch` says when the switch runs. `key`, the default, leaves it to the board's `m`.

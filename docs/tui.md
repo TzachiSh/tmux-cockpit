@@ -2910,6 +2910,39 @@ note.
   refusal asks `--version` once (#2155).
 - `--json` and `--rows` are unchanged.
 
+### Contract changes for `accounts token` (#1817, for #61)
+
+- `cockpit-tui accounts token <name>` takes the setup-token the owner copied from
+  `claude setup-token`. With a terminal on stdin it prints
+  `Paste <name>'s setup-token, then press Enter: ` on stderr and reads one line with ECHO,
+  ICANON, ECHONL and ISIG off, as rpassword reads a password (`backend::secret_line`). Enter ends
+  the line, Ctrl-D on an empty line ends it empty, and Backspace drops the last byte. The terminal
+  gets its settings back after Enter, Ctrl-D, Ctrl-C (the byte) and a panic, and a newline on
+  stderr then ends the prompt's line. Ctrl-C puts the settings back, then raises SIGINT. A SIGINT,
+  SIGTERM or SIGHUP sent from outside during the read ends the process with echo still off, and
+  `stty sane` puts it back. A line over 4096 bytes is read to its end and
+  refused, so none of it is left for the shell. With no terminal on stdin it reads stdin to its
+  end, with no prompt.
+- The input, trimmed of the whitespace around it, must be one setup-token: `sk-ant-oat01-` or
+  `sk-ant-oat02-`, then one or more ASCII letters, digits, `_` or `-`. No byte of the input is
+  printed on any path. The owner chose this paste flow on 2026-12-08, and the screen parser of the
+  first draft went with the owner's OK the same day:
+  https://github.com/TzachiSh/tmux-cockpit/issues/1817#issuecomment-7518847166.
+- It writes the token, a line, to `tmux-cockpit/tokens/<name>` under `XDG_CONFIG_HOME`, else
+  `~/.config` (`fleet::accounts_token::token_path`, by `store::xdg_dir`), through
+  `<name>~tmp` beside it, 0600, renamed into place (`store::replace_file`). The folder is a
+  private folder, made 0700 when missing (`store::own_leaf`). Then it prints
+  `cockpit-tui: accounts: <name>'s token is in <path>` on stdout through `out::line()` and exits 0.
+- It writes nothing and exits 1, the reason on stderr after `cockpit-tui: accounts: `, for no
+  config folder and for a name that is no account (`"<name>" is not an account`), both before
+  stdin is read, and with `nothing was written: <why>` for an input that cannot be read, for
+  `the input is empty`, `the input is not one setup-token`,
+  `the input is longer than a setup-token can be` (over 4096 bytes), and a folder that is no
+  private folder.
+- The new module `fleet::accounts_token` holds the read, the token check, `token_path` and
+  `place`. Nothing reads the token file yet.
+- `--json` and `--rows` are unchanged.
+
 ### Contract changes for `accounts dirs` (#2062)
 
 - `cockpit-tui accounts dirs` prints each account as its name, a tab, then its folder, a line
@@ -3835,7 +3868,7 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
@@ -4021,11 +4054,11 @@ workspace, no crate split.
 
 | module | owns |
 |--------|------|
-| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one (#2176); `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture; the OSC 52 copy; and `exit_on_hangup()`, the tty hangup watch. `restore()` is the terminal restore of every screen, on stdout or /dev/tty (#2181), except in the board's SIGHUP and SIGTERM handler, which uses `push`'s `restore_now()`. `init()` restores its own failure once raw mode is on (#2188) |
+| `backend` | the VS16 wide-glyph shim over the Crossterm backend, whose cursor show writes its own failure so that ratatui-core's `Terminal` drop never prints one (#2176); `init()` / `restore()` with the panel's bracketed paste and tablet-mode mouse capture; the OSC 52 copy; `exit_on_hangup()`, the tty hangup watch; and `secret_line()`, a line read from a terminal with echo off, its settings put back after Enter, Ctrl-D, Ctrl-C and a panic (#1817). `restore()` is the terminal restore of every screen, on stdout or /dev/tty (#2181), except in the board's SIGHUP and SIGTERM handler, which uses `push`'s `restore_now()`. `init()` restores its own failure once raw mode is on (#2188) |
 | `data` | every tmux and transcript read, `Pane`, the truncation helpers |
 | `board` | the tile grid and its event loop |
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |
-| `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen |
+| `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log plugin, keeping only the writes its grant allows and appending a line to `trace/` as `@cockpit_trace` asks, which a sub verb in a tmux pane reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
@@ -5512,3 +5545,4 @@ These notes replace older wording above where the two disagree.
 - The same holds for every script, not only tui-fetch: `scripts/lib/tui.sh`
   replaces a `COCKPIT_TUI_BIN` that is not absolute with the plugin's own
   `bin/cockpit-tui` before anything runs it.
+

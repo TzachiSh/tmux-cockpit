@@ -1,7 +1,8 @@
 //! Our backend over ratatui-crossterm's. It works around 0.1.2 misplacing cells after a VS16 emoji
 //! (ratatui#2721), and its cursor show writes its own failure, so ratatui-core's `Terminal` drop
 //! never prints one (#2176). Once a newer crate ships, `draw` goes back to forwarding, and the
-//! backend, `init` and `restore` stay. See docs/tui.md, "Contracts".
+//! backend, `init` and `restore` stay. See docs/tui.md, "Contracts". [`secret_line`] reads a
+//! secret from a terminal with echo off (#1817).
 use crossterm::cursor::Show;
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode};
@@ -296,6 +297,94 @@ fn leave(w: &mut impl Write, paste: bool) -> io::Result<()> {
         queue!(w, DisableBracketedPaste)?;
     }
     execute!(w, Show, LeaveAlternateScreen)
+}
+
+/// #1817: one line from the terminal on `fd`, read with ECHO, ICANON, ECHONL and ISIG off, as
+/// rpassword reads a password (<https://docs.rs/rpassword/latest/src/rpassword/unix.rs.html>), so
+/// a secret typed or pasted there is never drawn. Enter ends it, and so does Ctrl-D on an empty
+/// line. Backspace drops the last byte. Of a line longer than `cap` bytes it keeps `cap` + 1, for
+/// the caller to refuse. The saved settings go back on each return, as [`Saved`] goes, and on a
+/// panic, through the cleanup the read gives [`crate::panics::on_panic`]. Ctrl-C reaches the read
+/// as a byte while ISIG is off: the settings go back first, then this raises SIGINT, whose default
+/// action ends the process, as the key would have. A SIGINT, SIGTERM or SIGHUP sent from outside
+/// during the read ends the process with echo still off, as nothing handles it: `stty sane` puts
+/// the terminal back. Err says why, and holds no byte read.
+pub fn secret_line(fd: libc::c_int, cap: usize) -> Result<Vec<u8>, String> {
+    match unechoed(fd, cap)? {
+        Some(line) => Ok(line),
+        None => {
+            // SAFETY: raise sends SIGINT to this process, whose default action ends it.
+            unsafe { libc::raise(libc::SIGINT) };
+            Err("interrupted".to_string())
+        }
+    }
+}
+
+/// The settings of the terminal on `fd` as they were, put back when this goes.
+struct Saved {
+    fd: libc::c_int,
+    termios: libc::termios,
+}
+
+impl Drop for Saved {
+    fn drop(&mut self) {
+        // SAFETY: tcsetattr reads the saved settings, which this owns.
+        unsafe { libc::tcsetattr(self.fd, libc::TCSANOW, &self.termios) };
+    }
+}
+
+/// [`secret_line`]'s read, with the settings back when it returns: the line, or `None` for Ctrl-C.
+fn unechoed(fd: libc::c_int, cap: usize) -> Result<Option<Vec<u8>>, String> {
+    // SAFETY: termios is plain integers, so all zeroes is a value of it.
+    let mut was: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: tcgetattr writes the terminal's settings into `was`.
+    if unsafe { libc::tcgetattr(fd, &mut was) } != 0 {
+        return Err(format!("cannot read the terminal's settings: {}", io::Error::last_os_error()));
+    }
+    // A panic aborts with no unwind to a Drop, so the hook gets the restore too, as `init` gives
+    // its own. It stays for the process's life, as init's does, and puts back what was saved here.
+    crate::panics::on_panic(move || {
+        // SAFETY: tcsetattr reads the saved settings, a copy this cleanup owns.
+        unsafe { libc::tcsetattr(fd, libc::TCSANOW, &was) };
+    });
+    let _saved = Saved { fd, termios: was };
+    let mut quiet = was;
+    quiet.c_lflag &= !(libc::ECHO | libc::ICANON | libc::ECHONL | libc::ISIG);
+    quiet.c_cc[libc::VMIN] = 1;
+    quiet.c_cc[libc::VTIME] = 0;
+    // SAFETY: tcsetattr reads `quiet`.
+    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) } != 0 {
+        return Err(format!("cannot turn echo off: {}", io::Error::last_os_error()));
+    }
+    let mut line = vec![];
+    loop {
+        let mut b = 0u8;
+        // SAFETY: read writes at most one byte into `b`.
+        match unsafe { libc::read(fd, (&raw mut b).cast(), 1) } {
+            1 => {}
+            0 => break,
+            _ => {
+                let e = io::Error::last_os_error();
+                if e.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(format!("cannot read the input: {e}"));
+            }
+        }
+        match b {
+            b'\n' | b'\r' => break,
+            0x03 => return Ok(None),
+            0x04 if line.is_empty() => break,
+            0x7f | 0x08 => {
+                line.pop();
+            }
+            // Past the cap the rest of the line is read and dropped, so none of it is left for
+            // the shell to read.
+            _ if line.len() <= cap => line.push(b),
+            _ => {}
+        }
+    }
+    Ok(Some(line))
 }
 
 #[cfg(test)]
