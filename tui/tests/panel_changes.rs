@@ -6,7 +6,7 @@ mod fake;
 use cockpit_tui::panel::changes::{CAP, Changes, Collector, Gh, Item, Kind, More, Note};
 use cockpit_tui::panel::changes::{GH_BUDGET, GIT_BUDGET, REFRESH_SECS, SEARCHES_PER_MINUTE};
 use cockpit_tui::panel::changes::{github_repo, mark_seen, read_seen, repo_key, seen_dir, utc};
-use cockpit_tui::panel::look::mark_at;
+use cockpit_tui::panel::look::{Looks, mark_at};
 use fake::{Scratch, assert_gh_is_the_rigs, rig_path, rigs_gh, write_exec};
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -1059,7 +1059,10 @@ fn moved_back_fails_child() {
 /// (`first`), for-each-ref (`refs`), the log (`log`), a rev-list --count
 /// (`total`, `backcount`) or the folder call (`folders`), or exits 128
 /// from (`catfail`, saying so on stderr) or sleeps on (`catslow`) the
-/// cat-file -e that asks whether git has the sha. Each call it sleeps on or
+/// cat-file -e that asks whether git has the sha. For #2275 it sleeps on
+/// (`totalslow`), exits 128 from (`lowtotal`, below the cap) or answers `x`
+/// to (`totaljunk`, `backjunk`) a rev-list --count, and exits 128 from
+/// (`head128`) or answers `x` to (`headjunk`) rev-parse --verify. Each call it sleeps on or
 /// fails it logs, one a line, to CHANGES_BACK_FROM.hit, so a row can tell its
 /// own call from an earlier one that ran out of time (review-2269). Then the
 /// real git at `{}`.
@@ -1069,11 +1072,13 @@ const BACK_GIT: &str = "#!/bin/sh\n\
      hit() { printf '%s\\n' \"$*\" >> \"$CHANGES_BACK_FROM.hit\"; }\n\
      for a; do\n\
      \x20 case \"$CHANGES_BACK_SLOW $a\" in\n\
-     \x20 'count --count'|'catslow cat-file') hit \"$@\"; exec sleep 20 ;;\n\
+     \x20 'count --count'|'catslow cat-file'|'totalslow --count') hit \"$@\"; exec sleep 20 ;;\n\
      \x20 'ancestor --is-ancestor') [ \"$last\" = \"$from\" ] && hit \"$@\" && exec sleep 20 ;;\n\
      \x20 'fails --is-ancestor') [ \"$last\" = \"$from\" ] && hit \"$@\" && exit 128 ;;\n\
      \x20 'first --is-ancestor') [ \"$last\" != \"$from\" ] && hit \"$@\" && exit 128 ;;\n\
      \x20 'refs for-each-ref'|'log --format=%H%x1f%s'|'total --count'|'backcount --count'|'folders --name-only') hit \"$@\"; exit 128 ;;\n\
+     \x20 'lowtotal --count'|'head128 --verify') hit \"$@\"; exit 128 ;;\n\
+     \x20 'totaljunk --count'|'backjunk --count'|'headjunk --verify') hit \"$@\"; echo x; exit 0 ;;\n\
      \x20 'catfail cat-file') hit \"$@\"; echo 'fatal: stand-in' >&2; exit 128 ;;\n\
      \x20 esac\n\
      done\n\
@@ -1139,6 +1144,9 @@ fn a_moved_back_check_that_fails_lists_nothing() {
 /// The note a failed git call leaves, as the list shows it (#2271).
 const GIT_FAILED: &str = "git: failed, commits left out";
 
+/// The note a repo with no GitHub remote leaves.
+const GITHUB_NONE: &str = "GitHub: origin is not a github.com repo, left out";
+
 /// The child half of the failed-call rows below (#2271): the fixture each
 /// [`BACK_GIT`] mode needs, a failed call in it, and what the list says.
 #[test]
@@ -1148,7 +1156,8 @@ fn git_fails_child() {
     };
     let mode = mode.to_string_lossy().into_owned();
     let modes = ["first", "refs", "log", "total", "folders", "backcount", "catfail", "catslow"];
-    if !modes.contains(&mode.as_str()) {
+    let more = ["totalslow", "totaljunk", "lowtotal", "head128", "headjunk", "backjunk"];
+    if !modes.contains(&mode.as_str()) && !more.contains(&mode.as_str()) {
         return;
     }
     let from = std::env::var_os("CHANGES_BACK_FROM").expect("CHANGES_BACK_FROM");
@@ -1164,7 +1173,7 @@ fn git_fails_child() {
             feat
         }
         // HEAD one behind the last-seen tip
-        "backcount" => {
+        "backcount" | "backjunk" => {
             let tip = commit(&d, "two");
             git(&d, &["checkout", "-q", "--detach", "HEAD~1"]);
             tip
@@ -1174,7 +1183,8 @@ fn git_fails_child() {
         // HEAD ahead: past the cap for the count, one commit with a file else
         _ => {
             let seen = git(&d, &["rev-parse", "HEAD"]);
-            let n = if mode == "total" { CAP + 1 } else { 1 };
+            let past = ["total", "totalslow", "totaljunk"].contains(&mode.as_str());
+            let n = if past { CAP + 1 } else { 1 };
             for i in 0..n {
                 commit_files(&d, &format!("c{i}"), &[&format!("docs/f{i}.md")]);
             }
@@ -1185,26 +1195,38 @@ fn git_fails_child() {
     std::fs::write(&from, &seen).unwrap();
     let head = git(&d, &["rev-parse", "HEAD"]);
     let mut c = r.collector();
-    if mode == "catslow" {
+    if mode == "catslow" || mode == "totalslow" {
         c.git_budget = Duration::from_secs(2);
     }
     let got = collect(&mut c, &d);
     let (items, note, mark) = match mode.as_str() {
-        "total" => (CAP, GIT_FAILED.to_string(), None),
-        "folders" => (1, "git: failed, folders left out".to_string(), Some(T0 + 60)),
-        "catslow" => (0, Note::GitTimedOut.to_string(), None),
-        _ => (0, GIT_FAILED.to_string(), None),
+        // the count past the cap leaves the mark free (#2275)
+        "total" | "totaljunk" => (CAP, Some("git: failed, count left out"), Some(T0 + 60)),
+        "totalslow" => (CAP, Some("git: took too long, count left out"), Some(T0 + 60)),
+        "lowtotal" => (1, None, Some(T0 + 60)),
+        "folders" => (1, Some("git: failed, folders left out"), Some(T0 + 60)),
+        "catslow" => (0, Some("git: took too long, commits left out"), None),
+        _ => (0, Some(GIT_FAILED), None),
     };
     let notes: Vec<String> = got.notes.iter().map(Note::to_string).collect();
-    let want = vec![note, Note::NoGithubRemote.to_string()];
+    let want: Vec<String> = note.into_iter().chain([GITHUB_NONE]).map(str::to_string).collect();
     assert_eq!((got.items.len(), notes), (items, want), "{mode}");
     assert_eq!(mark_at(&got, T0 + 60), mark, "{mode}");
+    if items == CAP {
+        assert!(got.lines().contains(&"and 1 or more".to_string()), "{mode}: {:?}", got.lines());
+    }
+    if mode.starts_with("head") {
+        // a HEAD git failed to read is no "no commit yet": the list is shown (#2275)
+        assert_eq!(got.head, None, "{mode}");
+        assert!(Looks::landed(r.collector(), got.clone()).shown().is_some(), "{mode}");
+    }
     let (call, last) = match mode.as_str() {
         "first" => ("merge-base --is-ancestor", Some(head.as_str())),
         "refs" => ("for-each-ref", None),
         "log" => ("--format=%H%x1f%s", None),
         "folders" => ("--name-only", None),
         "catfail" | "catslow" => ("cat-file -e", Some(seen.as_str())),
+        "head128" | "headjunk" => ("rev-parse --verify -q HEAD", None),
         _ => ("rev-list --count", None),
     };
     hit_only(&from, call, last);
@@ -1234,10 +1256,50 @@ fn a_failed_log_says_git_failed() {
     git_fails("log");
 }
 
-/// #2271: a failed count past the cap says git failed beside the commits shown.
+/// #2271, #2275: a failed count past the cap keeps the commits shown with
+/// `and 1 or more`, says the count failed, and leaves the mark free.
 #[test]
-fn a_failed_count_past_the_cap_says_git_failed() {
+fn a_failed_count_past_the_cap_says_so_and_leaves_the_mark_free() {
     git_fails("total");
+}
+
+/// #2275: a count past the cap that runs past the budget says so, and the
+/// mark moves.
+#[test]
+fn a_slow_count_past_the_cap_says_so_and_leaves_the_mark_free() {
+    git_fails("totalslow");
+}
+
+/// #2275: a count past the cap that exits 0 with no number says it failed.
+#[test]
+fn a_count_past_the_cap_with_no_number_says_it_failed() {
+    git_fails("totaljunk");
+}
+
+/// #2275: below the cap the count's answer is not used, so its failure says
+/// nothing.
+#[test]
+fn a_failed_count_below_the_cap_says_nothing() {
+    git_fails("lowtotal");
+}
+
+/// #2275: rev-parse --verify -q HEAD exiting 128 is git failing, not a repo
+/// with no commit: the note, and the list is shown.
+#[test]
+fn a_head_git_fails_to_read_says_git_failed() {
+    git_fails("head128");
+}
+
+/// #2275: rev-parse --verify -q HEAD answering no sha says git failed.
+#[test]
+fn a_head_read_that_is_no_sha_says_git_failed() {
+    git_fails("headjunk");
+}
+
+/// #2275: a moved-back count that exits 0 with no number says git failed.
+#[test]
+fn a_moved_back_count_with_no_number_says_git_failed() {
+    git_fails("backjunk");
 }
 
 /// #2271: a failed folder call keeps the commits, says so, and lets the list

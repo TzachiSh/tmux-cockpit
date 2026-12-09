@@ -144,10 +144,11 @@ impl Looks {
 
 /// A list with no repo key (outside any repo) or no head (no commit yet): no
 /// mark could ever be written, so it would open every Explain as a first look
-/// (#1269). The panel shows none. A head missing because git took too long is
-/// not that: the list keeps its GitHub items and says git was slow.
+/// (#1269). The panel shows none. A head missing because git took too long or
+/// failed ([`Note::commits_left_out`]) is not that: the list keeps its GitHub
+/// items and says what git did (#2275).
 fn unmarkable(c: &Changes) -> bool {
-    c.key.is_none() || (c.head.is_none() && !c.notes.contains(&Note::GitTimedOut))
+    c.key.is_none() || (c.head.is_none() && !c.notes.iter().any(Note::commits_left_out))
 }
 
 /// The time a mark of `c` carries, `at` being when its collect started; `None`

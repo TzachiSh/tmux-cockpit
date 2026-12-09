@@ -2150,8 +2150,7 @@ Explain draws it (#935, "Explain shows it" below).
   answer of git's, or git never starting) lists nothing and adds the note
   `git: failed, commits left out` (#2271). The first check also fails for a
   sha git does not have, so then `git cat-file -e` asks, and a missing sha
-  gives the rewrite item. A count that fails with the commits past the cap
-  adds the same note.
+  gives the rewrite item.
 - **Folders.** One line under the commits names the top-level folders and
   root files the listed commits touched, `in: tui/, docs/, README.md` (#1612).
   It comes from `git log --no-renames --root --name-only` over those commits, a
@@ -2165,6 +2164,13 @@ Explain draws it (#935, "Explain shows it" below).
   folders left out`, which does not stop the list being marked seen. One that
   fails (a treeless partial clone, say) drops the line the same way, with the
   note `git: failed, folders left out`.
+- **The count past the cap.** With more than 20 commits, `git rev-list
+  --count` gives the exact number past them, `and K more`. A count past the
+  time limit keeps the 20 commits with `and 1 or more` and adds the note `git:
+  took too long, count left out`. One that fails, or answers with no number,
+  does the same with `git: failed, count left out` (#2275). Neither stops the
+  list being marked seen, as the folder notes do not: the listed commits are
+  the same with or without the count.
 - **GitHub.** With `origin` on github.com: `gh pr list` and `gh issue list`,
   searched for `updated:>=<last seen>`, and `gh run list` for the branch's
   latest run, each with `-R github.com/<owner>/<repo>` and started from `/`, so
@@ -2201,8 +2207,11 @@ Explain shows it (`panel::look`):
   from the collector's own lines, under `what changed since you last looked,
   <time>` (`nothing new listed since ...` when empty, `first look here` with no
   record). A pane outside any repo, or in a repo with no commit yet, gets no
-  list: nothing there could be marked seen. A HEAD git took too long to read
-  is not that: the list keeps its GitHub items and the timeout note. The
+  list: nothing there could be marked seen. A HEAD git took too long to read,
+  or failed to read, is not that: the list keeps its GitHub items and the git
+  note. Only `git rev-parse --verify -q HEAD` exiting 1 means no commit yet;
+  any other failure, or an answer that is no sha, adds `git: failed, commits
+  left out` (#2275). The
   request carries the same heading and lines as a `<changes>` part after
   `<agent>`, escaped like every section. A collect that gave no list by its
   limit sends `not in: the list of what changed did not come in time`, and a
