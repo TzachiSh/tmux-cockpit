@@ -24309,7 +24309,8 @@ echo "== accounts switch hands a pane with the account mod to the mod (#1817) ==
 # requests to it. The pane is a fake claude, done on main, the default folder, in a pool main 2 3
 # with no reading, so 2 is next. A second switch picks main, its own login, and drops the bill. A
 # token the mod refused restarts the pane, naming the refusal. The restart forgets
-# what the mod wrote with the claude it ends. No token file is made: the switch only names it.
+# what the mod wrote with the claude it ends, and so does a SessionEnd that ends claude, so a new
+# claude without the mod restarts. No token file is made: the switch only names it.
 if need_tmux "accounts switch through the account mod"; then :; else
 AMS="cockpit-ams-$$"; SOCKS="$SOCKS $AMS"
 amsd=$(cd -P "$(mktmpd)" && pwd); amsh="$amsd/h"
@@ -24365,9 +24366,32 @@ is "a pane whose mod refused the token restarts under the next open account, and
     "$(ams_run "$amsp")"
 is "the restart forgets the bill, its file, the mod's mark and what the mod said (#1817)" \
     "|||" "$(ams_bill)"
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+# <reason>: agent-state off at the pane's SessionEnd for that reason, as its claude's hook runs it
+ams_end() {
+    printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"%s"}\n' \
+        3f2a9c0d-1e4b-4a67-8c9d-0e1f2a3b4c5d "$1" |
+        env -u CLAUDE_CONFIG_DIR HOME="$amsh" TMUX_PANE="$amsp" TMUX="$SOCKDIR/$AMS,0,0" \
+            "$DIR/scripts/agent-state" off >/dev/null 2>&1
+}
+ams_done loaded
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill 2 \; \
+    set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \
+    set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
+ams_end clear
+amso=$(ams_bill)
+ams_end prompt_input_exit
+is "a session's end forgets the bill, its file, the mod's mark and what the mod said, and a /clear keeps them (#1817)" \
+    "2|$amsd/cfg/t|loaded|on 2;|||" "$amso;$(ams_bill)"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @panestate done >/dev/null 2>&1
+is "a new claude in the pane after that end restarts on a switch, as it has not loaded the account mod (#1817)" \
+    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: its claude has not loaded the account mod" \
+    "$(ams_run "$amsp")"
 "$TMUX_REAL" -L "$AMS" kill-server >/dev/null 2>&1
 rm -rf "$amsd"
-unset -f ams_done ams_run ams_pid ams_bill
+unset -f ams_done ams_run ams_pid ams_bill ams_end
 fi
 
 echo "== agent-state account-mod writes what the account mod said, on its own pane (#1817) =="

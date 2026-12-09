@@ -3326,6 +3326,12 @@ note.
   the fallback the owner allowed
   (https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223, answer 3). A
   read tmux does not answer refuses the switch.
+- The bill and the marks go with the claude they were written for. agent-state's `off` at a
+  SessionEnd unsets `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and
+  `@cockpit_bill_said` for every reason but `clear` and `resume`, after which the same claude goes
+  on. A loaded mark left behind would hand a new claude without the mod to the mod's way, a bill
+  nothing reads. The switch's restart unsets them too. A claude that ends with no SessionEnd,
+  killed or crashed, leaves them until one of those runs.
 - The pane's account, for the switch's pick, `account_at` and auto mode, is its bill when
   `@cockpit_bill` names a listed account, else its login. A bill that names no account names
   none.
