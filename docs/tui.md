@@ -3316,7 +3316,9 @@ note.
 
 - After its gates and its pick, `accounts switch %N` reads `%N`'s `@cockpit_bill_mod` and
   `@cockpit_bill_said` in one tmux call, and `fleet::switch_way` decides. A `said` that starts
-  with `refused ` restarts, with the reason `the account mod refused <bill>'s token: <why>`. Else
+  with `refused ` restarts, with the reason `the account mod refused <bill>'s token: <why>`. One
+  that names no reason, which agent-state never writes, refuses the switch: `%N's
+  @cockpit_bill_said reads "refused <bill>", a refusal that names no reason`. Else
   `loaded` hands the pane to the mod: a pick that is the pane's login account unsets
   `@cockpit_bill`, `@cockpit_bill_file` and `@cockpit_bill_said` and says `%N is billed to its
   login account <b> again`. Any other pick sets `@cockpit_bill <b>` and `@cockpit_bill_file

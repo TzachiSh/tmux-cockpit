@@ -508,7 +508,7 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
         .split_once('\u{1f}')
         .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
     let bill = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said"];
-    let why = match switch_way(&next, login.as_deref(), mark, said) {
+    let why = match switch_way(&next, login.as_deref(), mark, said).map_err(|e| format!("{pane}'s {e}"))? {
         Way::Mod => {
             let file = accounts_token::path_for(&next)?;
             let file = file.to_str().ok_or_else(|| format!("{}: not UTF-8", file.display()))?;
@@ -597,18 +597,22 @@ enum Way {
 /// #1817: the way a switch to `next` goes for a pane whose login account is `login`, off what
 /// the account mod wrote through agent-state's `account-mod`: `mark`, `@cockpit_bill_mod`, and
 /// `said`, `@cockpit_bill_said`. A refusal in `said` (`refused <account> <why>`) restarts and
-/// names it. A mod marked `loaded` takes the switch, or drops the bill when `next` is the login.
-/// No mark is a claude without the mod, and it restarts.
-fn switch_way(next: &str, login: Option<&str>, mark: &str, said: &str) -> Way {
+/// names it, and one that names no reason is an error that names `@cockpit_bill_said`, which
+/// agent-state never writes. A mod marked `loaded` takes the switch, or drops the bill when `next`
+/// is the login. No mark is a claude without the mod, and it restarts.
+fn switch_way(next: &str, login: Option<&str>, mark: &str, said: &str) -> Result<Way, String> {
     if let Some(r) = said.strip_prefix("refused ") {
-        let (bill, why) = r.split_once(' ').unwrap_or((r, "it named no reason"));
-        return Way::Restart(format!("the account mod refused {bill}'s token: {why}"));
+        let (bill, why) = r
+            .split_once(' ')
+            .filter(|(_, why)| !why.is_empty())
+            .ok_or_else(|| format!("@cockpit_bill_said reads \"{said}\", a refusal that names no reason"))?;
+        return Ok(Way::Restart(format!("the account mod refused {bill}'s token: {why}")));
     }
-    match mark {
+    Ok(match mark {
         "loaded" if login == Some(next) => Way::Clear,
         "loaded" => Way::Mod,
         _ => Way::Restart("its claude has not loaded the account mod".to_string()),
-    }
+    })
 }
 
 /// #1604: [`accounts_auto`], its error also logged, as agent-state's `account-auto` runs it with
@@ -1018,15 +1022,15 @@ mod tests {
     /// login drops the bill. Neither restarts it.
     #[test]
     fn a_loaded_account_mod_takes_the_switch_or_drops_the_bill() {
-        assert_eq!(switch_way("3", Some("main"), "loaded", ""), Way::Mod);
-        assert_eq!(switch_way("3", Some("main"), "loaded", "on 2"), Way::Mod);
-        assert_eq!(switch_way("main", Some("main"), "loaded", "on 2"), Way::Clear);
+        assert_eq!(switch_way("3", Some("main"), "loaded", ""), Ok(Way::Mod));
+        assert_eq!(switch_way("3", Some("main"), "loaded", "on 2"), Ok(Way::Mod));
+        assert_eq!(switch_way("main", Some("main"), "loaded", "on 2"), Ok(Way::Clear));
     }
 
     /// #1817: no mark, and a mark it does not know, restart and say why.
     #[test]
     fn a_claude_without_the_account_mod_restarts_and_says_why() {
-        let none = Way::Restart("its claude has not loaded the account mod".into());
+        let none = Ok(Way::Restart("its claude has not loaded the account mod".into()));
         assert_eq!(switch_way("3", Some("main"), "", ""), none);
         assert_eq!(switch_way("3", Some("main"), "on", ""), none);
     }
@@ -1036,8 +1040,18 @@ mod tests {
     fn a_refused_token_restarts_and_names_the_refusal() {
         let said = "refused 2 it was answered 401";
         let why = "the account mod refused 2's token: it was answered 401";
-        assert_eq!(switch_way("3", Some("main"), "loaded", said), Way::Restart(why.into()));
-        assert_eq!(switch_way("main", Some("main"), "loaded", said), Way::Restart(why.into()));
+        assert_eq!(switch_way("3", Some("main"), "loaded", said), Ok(Way::Restart(why.into())));
+        assert_eq!(switch_way("main", Some("main"), "loaded", said), Ok(Way::Restart(why.into())));
+    }
+
+    /// #1817: a refusal with no reason is no reading of what the mod said: the switch is refused,
+    /// naming the option, rather than restarted on a reason made up for it.
+    #[test]
+    fn a_refusal_that_names_no_reason_is_an_error() {
+        for said in ["refused 2", "refused 2 "] {
+            let e = format!("@cockpit_bill_said reads \"{said}\", a refusal that names no reason");
+            assert_eq!(switch_way("3", Some("main"), "loaded", said), Err(e));
+        }
     }
 
     #[test]
