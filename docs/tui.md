@@ -545,7 +545,13 @@ whether the answer's flow draws (#1570): `none` with no fence tagged `mermaid`,
 what its drawing leaves out, else `drawn`. A held-out row keeps all of them but
 `lead_missing`, which it counts in `lead_missing_n`. The summary's `mermaid`
 line gives each value's share of the Explain answers. It is a measure: no case
-passes or fails by it. A row whose case gives a `--- changes` section adds
+passes or fails by it. When every flow in an answer parses, `flow_here` says
+whether one has a step the drawing marks as the user's (a step with a status
+that is neither done nor claimed, the first such one), and `flow_need` whether
+one holds a `NEED FROM YOU` note (#2298). Both are null with no flow, and with
+any flow that fails to parse. A held-out row keeps both, and the summary's
+`flow marks` line gives each one's share of the answers that have them. It is a
+measure too. A row whose case gives a `--- changes` section adds
 `grounding` (#1613): `none` when the answer and its `<prompt>` cite no sha and no
 `#N`, `grounded` when each one is in the list, else `ungrounded`. A sha is a word
 of 7 to 40 lowercase hex digits with a digit and a letter in it. One of 7 to 11
