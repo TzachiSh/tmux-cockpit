@@ -123,7 +123,7 @@ function world($: Engine, on: On, w: World = {}) {
       },
     },
     session: { redact: async (t: string) => redact(t) },
-    ui: { log: (text: string, o?: { to?: string }) => void logs.push({ text, to: o?.to ?? 'transcript' }) },
+    ui: { log: (text: string, o: { to: string }) => void logs.push({ text, to: o.to }) },
     process: { run: async (argv: readonly string[]) => run(argv) },
   }
   const net = (e: { url: string; init?: { headers?: Record<string, string> } }) => {

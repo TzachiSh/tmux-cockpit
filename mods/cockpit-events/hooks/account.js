@@ -73,7 +73,7 @@ async function tell($, pane, option, words) {
     why = `agent-state account-mod could not be run: ${said(err)}`
   }
   const mark = `the account mod's ${words[0]} mark, ${OPTION[option]},`
-  $.ui.log(await $.session.redact(`cockpit: ${mark} was not written on ${pane}: ${why}`))
+  $.ui.log(await $.session.redact(`cockpit: ${mark} was not written on ${pane}: ${why}`), { to: 'transcript' })
 }
 
 // The mark at the session's start: the mod is loaded. register.js's one session.start hook awaits
