@@ -214,24 +214,38 @@ test('a mark that keeps failing is said on the transcript once, then in the debu
     expect(w.told).toHaveLength(4)
   })
 
+// Every step goes through ask, so every mark here is told by the module this file imports. A
+// session start reaches the hooks module the kit loaded, whose failing marks are its own: a start
+// and a request never share one, so only requests can show two words on one key.
 test('a mark failing on two words of one pane is said once per word, and a write clears its own word alone',
   async ($, on) => {
-    const w = world($, on, { state: 'fail' })
-    await w.started()
+    const w = world($, on, { state: 'fail', file: 'regular file|644|1000|108|42|1700000000' })
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining('file mode 644, not 600') })
+    w.w.file = undefined
     expect(await w.ask()).toEqual({ status: 200 })
     w.w.state = undefined
-    await w.started()
+    expect(await w.ask()).toEqual({ status: 200 })
     w.w.state = 'fail'
-    await w.started()
+    w.w.file = 'regular file|644|1000|108|42|1700000000'
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining('file mode 644, not 600') })
+    w.w.file = undefined
+    w.w.bill = '3'
     expect(await w.ask()).toEqual({ status: 200 })
     const why = 'agent-state account-mod exited 1: no server running on [masked]'
-    const loaded = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
-    const on2 = `cockpit: the account mod's on mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
+    const line = (word: string) =>
+      `cockpit: the account mod's ${word} mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([
-      { text: loaded, to: 'transcript' },
-      { text: on2, to: 'transcript' },
-      { text: loaded, to: 'transcript' },
-      { text: on2, to: 'debug' },
+      { text: line('refused'), to: 'transcript' },
+      { text: line('on'), to: 'transcript' },
+      { text: line('refused'), to: 'debug' },
+      { text: line('on'), to: 'transcript' },
+    ])
+    expect(w.told).toEqual([
+      w.mark('refused', '2', 'file mode 644, not 600'),
+      w.mark('on', '2'),
+      w.mark('on', '2'),
+      w.mark('refused', '2', 'file mode 644, not 600'),
+      w.mark('on', '3'),
     ])
   })
 
