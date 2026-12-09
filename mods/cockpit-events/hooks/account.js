@@ -67,8 +67,8 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 // said with its code and the first line of stderr, through $.session.redact. A run that rejects is
 // said with REJECTED alone: the types give a rejection no shape, only a message, and a hook's deny
 // is any text (process.run, ValueOrDeny), so it could hold the argv and its account. A line that
-// redact rejects says NO_MASK in place of its why (masked). The line names the mark's first word and its option, never
-// the account or the why.
+// redact rejects says NO_MASK in place of its why (masked). The line names the mark's first word
+// and its option, never the account or the why.
 async function tell($, pane, option, words) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
