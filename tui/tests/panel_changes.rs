@@ -1062,7 +1062,8 @@ fn moved_back_fails_child() {
 /// cat-file -e that asks whether git has the sha. For #2275 it sleeps on
 /// (`totalslow`), exits 128 from (`lowtotal`, below the cap) or answers `x`
 /// to (`totaljunk`, `backjunk`) a rev-list --count, and exits 128 from
-/// (`head128`) or answers `x` to (`headjunk`) rev-parse --verify. Each call it sleeps on or
+/// (`head128`) or answers `x` to (`headjunk`) rev-parse --verify. For #2277 it exits 1
+/// from rev-parse --verify (`head1`), as a repo with no commit does. Each call it sleeps on or
 /// fails it logs, one a line, to CHANGES_BACK_FROM.hit, so a row can tell its
 /// own call from an earlier one that ran out of time (review-2269). Then the
 /// real git at `{}`.
@@ -1078,6 +1079,7 @@ const BACK_GIT: &str = "#!/bin/sh\n\
      \x20 'first --is-ancestor') [ \"$last\" != \"$from\" ] && hit \"$@\" && exit 128 ;;\n\
      \x20 'refs for-each-ref'|'log --format=%H%x1f%s'|'total --count'|'backcount --count'|'folders --name-only') hit \"$@\"; exit 128 ;;\n\
      \x20 'lowtotal --count'|'head128 --verify') hit \"$@\"; exit 128 ;;\n\
+     \x20 'head1 --verify') hit \"$@\"; exit 1 ;;\n\
      \x20 'totaljunk --count'|'backjunk --count'|'headjunk --verify') hit \"$@\"; echo x; exit 0 ;;\n\
      \x20 'catfail cat-file') hit \"$@\"; echo 'fatal: stand-in' >&2; exit 128 ;;\n\
      \x20 esac\n\
@@ -1156,7 +1158,7 @@ fn git_fails_child() {
     };
     let mode = mode.to_string_lossy().into_owned();
     let modes = ["first", "refs", "log", "total", "folders", "backcount", "catfail", "catslow"];
-    let more = ["totalslow", "totaljunk", "lowtotal", "head128", "headjunk", "backjunk"];
+    let more = ["totalslow", "totaljunk", "lowtotal", "head128", "headjunk", "backjunk", "head1"];
     if !modes.contains(&mode.as_str()) && !more.contains(&mode.as_str()) {
         return;
     }
@@ -1204,6 +1206,7 @@ fn git_fails_child() {
         "total" | "totaljunk" => (CAP, Some("git: failed, count left out"), Some(T0 + 60)),
         "totalslow" => (CAP, Some("git: took too long, count left out"), Some(T0 + 60)),
         "lowtotal" => (1, None, Some(T0 + 60)),
+        "head1" => (0, None, None),
         "folders" => (1, Some("git: failed, folders left out"), Some(T0 + 60)),
         "catslow" => (0, Some("git: took too long, commits left out"), None),
         _ => (0, Some(GIT_FAILED), None),
@@ -1216,9 +1219,11 @@ fn git_fails_child() {
         assert!(got.lines().contains(&"and 1 or more".to_string()), "{mode}: {:?}", got.lines());
     }
     if mode.starts_with("head") {
-        // a HEAD git failed to read is no "no commit yet": the list is shown (#2275)
+        // a HEAD git failed to read is no "no commit yet": the list is shown (#2275);
+        // git's exit 1 is, and the list is not (#2277)
         assert_eq!(got.head, None, "{mode}");
-        assert!(Looks::landed(r.collector(), got.clone()).shown().is_some(), "{mode}");
+        let shown = Looks::landed(r.collector(), got.clone()).shown().is_some();
+        assert_eq!(shown, mode != "head1", "{mode}");
     }
     let (call, last) = match mode.as_str() {
         "first" => ("merge-base --is-ancestor", Some(head.as_str())),
@@ -1226,7 +1231,7 @@ fn git_fails_child() {
         "log" => ("--format=%H%x1f%s", None),
         "folders" => ("--name-only", None),
         "catfail" | "catslow" => ("cat-file -e", Some(seen.as_str())),
-        "head128" | "headjunk" => ("rev-parse --verify -q HEAD", None),
+        "head128" | "headjunk" | "head1" => ("rev-parse --verify -q HEAD", None),
         _ => ("rev-list --count", None),
     };
     hit_only(&from, call, last);
@@ -1288,6 +1293,13 @@ fn a_failed_count_below_the_cap_says_nothing() {
 #[test]
 fn a_head_git_fails_to_read_says_git_failed() {
     git_fails("head128");
+}
+
+/// #2277, a green control: rev-parse --verify -q HEAD exiting 1 is a repo with no
+/// commit yet, with no note, and the list is not shown.
+#[test]
+fn a_head_read_that_exits_1_is_no_commit_yet() {
+    git_fails("head1");
 }
 
 /// #2275: rev-parse --verify -q HEAD answering no sha says git failed.

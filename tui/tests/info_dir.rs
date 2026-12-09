@@ -553,3 +553,107 @@ fn a_relative_xdg_state_home_is_ignored_for_the_review_dir() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains(&format!("review dir {}", sess.display())), "{text}");
 }
+
+/// #2277: info's base rows for a pane in a one-commit repo, with a git first on
+/// PATH that exits `code` from rev-parse --verify and logs that call (none: no
+/// stand-in): the screen's base rows and the logged calls.
+fn base_under_verify(g: &EnvHeld, tag: &str, code: Option<u8>) -> (Vec<String>, Vec<String>) {
+    let (base, _, hits) = base_and_text_under_verify(g, tag, code);
+    (base, hits)
+}
+
+/// [`base_under_verify`], and `info --text %1`'s `base` lines from the built binary
+/// under the same rig.
+fn base_and_text_under_verify(g: &EnvHeld, tag: &str, code: Option<u8>) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let t = Tmp::new(tag);
+    let d = t.sub("r");
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git")
+            .args(["-C", d.as_str()])
+            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status();
+        assert!(o.unwrap().success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "one"]);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&path).map(|p| p.join("git")).find(|p| p.is_file());
+    let real = real.expect("a git on PATH");
+    let hit = t.0.join("hit");
+    let env = rig(&t, &d, "", &d);
+    if let Some(code) = code {
+        let body = format!(
+            "#!/bin/sh\nfor a; do [ \"$a\" = --verify ] && {{ printf '%s\\n' \"$*\" >> '{}'; exit {code}; }}; done\nexec '{}' \"$@\"\n",
+            hit.display(),
+            real.display()
+        );
+        let bin = t.0.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("git"), body).unwrap();
+        std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    }
+    set(g, &t, &env);
+    let glyphs = &cockpit_tui::theme::Theme::fixed().g;
+    let r = cockpit_tui::info::rows(&gather("%1").unwrap(), glyphs, 400);
+    let base = r.into_iter().filter(|(k, _)| k == "base").map(|(_, v)| v).collect();
+    let log = std::fs::read_to_string(&hit).unwrap_or_default();
+    let hits: Vec<String> = log.lines().map(String::from).collect();
+    let _ = std::fs::remove_file(&hit);
+    fake::checked_state_held(g);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["info", "--text", "%1"])
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| l.starts_with("base "))
+        .map(String::from)
+        .collect();
+    (base, text, hits)
+}
+
+/// The one logged call is info's read of HEAD.
+fn read_head_once(hits: &[String]) {
+    let ok = hits.len() == 1 && hits[0].contains("rev-parse") && hits[0].ends_with(" HEAD");
+    assert!(ok, "the stand-in hit {hits:?}");
+}
+
+/// #2277: git failing to read HEAD (exit 128) shows in the base row, never as
+/// a repo with no commit.
+#[test]
+fn a_head_git_fails_to_read_shows_in_the_base_row() {
+    let g = fake::env_lock();
+    let (base, hits) = base_under_verify(&g, "verify128", Some(128));
+    assert_eq!(base, ["git: failed to read HEAD"]);
+    read_head_once(&hits);
+}
+
+/// #2277: `info --text` prints the same failed base row, where tests/run.sh reads it.
+#[test]
+fn a_head_git_fails_to_read_shows_in_info_text() {
+    let g = fake::env_lock();
+    let (_, text, _) = base_and_text_under_verify(&g, "verify128text", Some(128));
+    assert!(text.len() == 1 && text[0].ends_with("git: failed to read HEAD"), "{text:?}");
+}
+
+/// #2277, a green control: rev-parse --verify exiting 1 is a repo with no commit
+/// yet, which has no base row.
+#[test]
+fn a_head_read_that_exits_1_has_no_base_row() {
+    let g = fake::env_lock();
+    let (base, hits) = base_under_verify(&g, "verify1", Some(1));
+    assert_eq!(base, Vec::<String>::new());
+    read_head_once(&hits);
+}
+
+/// #2277, a green control: a repo with a commit has its base row.
+#[test]
+fn a_repo_with_a_commit_has_its_base_row() {
+    let g = fake::env_lock();
+    let (base, hits) = base_under_verify(&g, "verify0", None);
+    assert!(base.len() == 1 && !base[0].starts_with("git:"), "{base:?}");
+    assert_eq!(hits, Vec::<String>::new());
+}
