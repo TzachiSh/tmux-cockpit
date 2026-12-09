@@ -571,8 +571,16 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
                 Ran::Ok(_) => true,
                 Ran::Failed(Some(1)) => false,
                 Ran::TimedOut => return c.notes.push(Note::GitTimedOut),
-                // git exits 128 for a sha it does not have too: ask whether it has it
+                // git exits 128 for a sha it does not have too: ask whether it has it.
+                // git-cat-file(1) promises only this for -e: "Exit with zero status if
+                // <object> exists and is a valid object. If <object> is of an invalid
+                // format, exit with non-zero status and emit an error on stderr." The 1 is
+                // git's source, v2.53.0: builtin/cat-file.c:162-165 sets ret to
+                // !odb_has_object(..) for -e and :271 returns it, while die() exits 128
+                // (usage.c:82-87). Checked with git 2.53.0: a missing 40-hex sha gives 1
+                // and no stderr. The never-in-the-repo row holds this on each CI image.
                 Ran::Failed(_) => match capture::wait(capture::spawn_git(top, &[], &["cat-file", "-e", &s.head]), end) {
+                    // missing: the rewrite item
                     Ran::Failed(Some(1)) => {
                         let item = rewritten(s);
                         return c.push(item, 0);
