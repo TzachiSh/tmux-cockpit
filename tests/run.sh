@@ -26598,6 +26598,11 @@ is "the bind ends with the marker" "|||" "$(avj "$AVV")"
 # changed: the count starts once that tick is over, at the next one.
 av_after 1; n0=$(av_reads); av_after 4
 is "...and the reads stop with it" "$n0" "$(av_reads)"
+# A title binds nothing (#2255), so it is no part of what a change of the panes is: a title change
+# on a claude pane with no marker, nothing waiting, gives no read.
+n0=$(av_reads); av_tm select-pane -t "$AVV" -T "a new title"; av_after 3
+is "a title change on a pane with no marker, nothing waiting, is not read for (#2255)" "$n0" \
+   "$(av_reads)"
 # A marker is part of what a change of the panes is (#2255): a pane that binds nothing, read once,
 # is read again when a marker shows on its screen, its title unchanged.
 AVMKS=$(av_mk ""); av_tm select-pane -t "$AVMKS" -T "nothing"
