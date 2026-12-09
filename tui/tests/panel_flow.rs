@@ -1604,13 +1604,13 @@ fn the_explain_prompt_teaches_its_answer_template_in_order() {
     assert!(failed.is_empty(), "failed: {failed:?}\n{parts:?}");
 }
 
-/// The reply of the prompt's example whose text holds `marker`.
-fn example_reply(marker: &str) -> &'static str {
+/// The text inside `<tag>` of the prompt's example whose text holds `marker`.
+fn example_part(marker: &str, tag: &str) -> &'static str {
     EXPLAIN
         .split("<example>")
         .find(|e| e.contains(marker))
-        .and_then(|e| e.split_once("<reply>"))
-        .and_then(|(_, r)| r.split_once("</reply>"))
+        .and_then(|e| e.split_once(&format!("<{tag}>")))
+        .and_then(|(_, r)| r.split_once(&format!("</{tag}>")))
         .map_or("", |(r, _)| r)
 }
 
@@ -1618,16 +1618,6 @@ fn example_reply(marker: &str) -> &'static str {
 fn headings(reply: &str) -> Vec<&'static str> {
     let opens = |l: &str, h: &str| l == h || (matches!(h, "Pick:" | "Switch if:") && l.starts_with(&format!("{h} ")));
     reply.lines().filter_map(|l| HEADINGS.into_iter().find(|h| opens(l, h))).collect()
-}
-
-/// The screen of the prompt's example whose text holds `marker`.
-fn example_screen(marker: &str) -> &'static str {
-    EXPLAIN
-        .split("<example>")
-        .find(|e| e.contains(marker))
-        .and_then(|e| e.split_once("<screen>"))
-        .and_then(|(_, s)| s.split_once("</screen>"))
-        .map_or("", |(s, _)| s)
 }
 
 /// Whether a screen shows a command the way Claude Code draws one: a `● Bash(...)` line, then its output
@@ -1641,18 +1631,13 @@ fn draws_a_bash_call(screen: &str) -> bool {
 
 /// The examples show the template: a full one, a short one, and a plain answer with no headings. The
 /// full one is a firmware build too big for flash, its screen drawn as Claude Code draws a command, with a
-/// <changes> part its What changed cites from; the examples of earlier rounds are gone, and the menu reply
-/// names one way, since it has no Options (#935 W8, round 4).
+/// <changes> part its What changed cites from; the examples of earlier rounds are gone, and the menu reply,
+/// whose screen offers two reasonable ways, lays them out as Options (#935 W8, round 4).
 #[test]
 fn the_explain_prompts_examples_follow_its_template() {
     const FULL: &str = "will not fit in region 'FLASH'";
-    let full = example_reply(FULL);
-    let changes = EXPLAIN
-        .split("<example>")
-        .find(|e| e.contains(FULL))
-        .and_then(|e| e.split_once("<changes>"))
-        .and_then(|(_, c)| c.split_once("</changes>"))
-        .map_or("", |(c, _)| c);
+    let full = example_part(FULL, "reply");
+    let changes = example_part(FULL, "changes");
     let cited: Vec<&str> = full
         .split_once("What changed:\n")
         .map_or("", |(_, rest)| rest.split("\n\n").next().unwrap_or(""))
@@ -1660,8 +1645,23 @@ fn the_explain_prompts_examples_follow_its_template() {
         .filter_map(|l| l.strip_prefix("- "))
         .filter_map(|l| l.split(' ').find(|w| w.len() >= 7 && w.chars().all(|c| c.is_ascii_hexdigit())))
         .collect();
-    let menu = example_reply("make this edit to config.py");
-    let plain = example_reply("how much is 15% of 240");
+    const MENU: &str = "make this edit to config.py";
+    let menu = example_part(MENU, "reply");
+    let plain = example_part("how much is 15% of 240", "reply");
+    // The menu's choices on its screen, by number, and the ones the reply's Options lines offer.
+    let choices: Vec<&str> = example_part(MENU, "screen")
+        .lines()
+        .filter_map(|l| l.trim_start_matches(['❯', ' ']).split_once(". ").map(|(n, _)| n))
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        .collect();
+    let options = menu
+        .split_once("\n\nOptions:\n")
+        .map_or("", |(_, rest)| rest.split("\nPick:").next().unwrap_or(""));
+    let offered: Vec<&str> = options
+        .lines()
+        .filter_map(|l| l.strip_prefix("- "))
+        .filter_map(|l| l.split(' ').find(|w| choices.contains(w)))
+        .collect();
     let before = |a: &str, b: &str| matches!((full.find(a), full.find(b)), (Some(x), Some(y)) if x < y);
     let checks = [
         (
@@ -1695,15 +1695,20 @@ fn the_explain_prompts_examples_follow_its_template() {
         ),
         (
             "the full screen: a Bash call as Claude Code draws it",
-            draws_a_bash_call(example_screen(FULL)),
+            draws_a_bash_call(example_part(FULL, "screen")),
         ),
         (
-            "the menu reply: Status alone",
-            headings(menu) == ["Status:"] && menu.contains("\n\nStatus:\n"),
+            "the menu reply: Status, then Options, Pick and Switch if",
+            headings(menu) == ["Status:", "Options:", "Pick:", "Switch if:"] && menu.contains("\n\nStatus:\n"),
         ),
         (
-            "the menu reply: one way, no other key",
-            menu.contains("Tap 1") && !menu.contains(" or 3"),
+            "the menu reply: each Options line offers a different choice of the menu, two or more",
+            offered.len() >= 2 && offered.len() == options.lines().count() && {
+                let mut d = offered.clone();
+                d.sort_unstable();
+                d.dedup();
+                d.len() == offered.len()
+            },
         ),
         ("the plain reply: no headings", !plain.is_empty() && headings(plain).is_empty()),
     ];

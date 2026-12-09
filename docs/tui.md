@@ -374,9 +374,13 @@ means the shipped prompt, and so does no config folder: `HOME` and
 be read (permissions, invalid UTF-8) also falls back to the shipped prompt, and
 the reason goes to `tui.log`.
 
-**The Explain template is frozen.** The answer template and examples in
-`tui/prompts/explain.txt` are frozen after the fourth round of #935's W8, by the
-owner's decision Q1 of 2026-12-08
+**The Explain template is frozen.** In `tui/prompts/explain.txt`, every line
+from "Next, decide whether to ask or to answer" to the end of the file is frozen
+after the fourth round of #935's W8: the rules for asking, the answer template's
+intro, its leave-out line and its six parts, the rules for the `<prompt>` and
+the flow, and the examples. The lines before it (the role, the setup and the
+input parts) follow what the panel sends. This is the owner's decision Q1 of
+2026-12-08
 (https://github.com/TzachiSh/tmux-cockpit/issues/935#issuecomment-7530830911).
 A PR may change them only when the owner reopens the template on #935: on an
 Explain eval that shows a regression against round 4's, on a new measure such
