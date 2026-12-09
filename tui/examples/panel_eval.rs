@@ -1480,7 +1480,7 @@ fn finished(answer: Result<String, Fail>, events: Option<&Events>, reads: bool) 
                 ..Finished::default()
             },
             Err(e) => Finished {
-                err: Some(e),
+                err: Some(e.to_string()),
                 ..Finished::default()
             },
         },
@@ -1488,7 +1488,7 @@ fn finished(answer: Result<String, Fail>, events: Option<&Events>, reads: bool) 
         Err(f) => {
             let f = f.to_string();
             Finished {
-                err: Some(unwrap_json(&f).err().unwrap_or(f)),
+                err: Some(unwrap_json(&f).err().map_or(f, |e| e.to_string())),
                 ..Finished::default()
             }
         }
@@ -3227,24 +3227,60 @@ fn result_event(out: &str) -> Option<Option<serde_json::Value>> {
 /// ([`result_event`]; [`spent`], the panel's one rule for a result's cost and
 /// tokens). Text that is not json is the reply as it stands (a stand-in claude).
 /// Json with no string result, an empty one or one marked `is_error` is a failed
-/// call: grading it would find tags in the json.
-fn unwrap_json(out: &str) -> Result<(String, Spent), String> {
+/// call ([`JsonError`]): grading it would find tags in the json.
+fn unwrap_json(out: &str) -> Result<(String, Spent), JsonError> {
     let v = match result_event(out) {
         None => return Ok((out.to_string(), Spent::default())),
-        Some(None) => return Err(NOT_CLAUDE_JSON.into()),
+        Some(None) => return Err(JsonError::NotClaudeJson),
         Some(Some(v)) => v,
     };
     let result = v["result"].as_str();
     let subtype = v["subtype"].as_str();
     if v["is_error"] == true {
-        return Err(result.or(subtype).unwrap_or("an error result").into());
+        return Err(JsonError::IsError(result.or(subtype).unwrap_or("an error result").into()));
     }
     let text = match result {
-        Some(t) if t.trim().is_empty() => return Err("no answer".into()),
+        Some(t) if t.trim().is_empty() => return Err(JsonError::NoAnswer),
         Some(t) => t,
-        None => return Err(subtype.unwrap_or(NOT_CLAUDE_JSON).into()),
+        None => return Err(subtype.map_or(JsonError::NotClaudeJson, |s| JsonError::Subtype(s.into()))),
     };
     Ok((text.to_string(), spent(&v)))
+}
+
+/// Why [`unwrap_json`] found no reply, by kind. Its text is the result's own
+/// for an error result, which may quote the input, and fixed words or claude's
+/// subtype name for every other kind.
+#[derive(Debug)]
+enum JsonError {
+    /// marked `is_error`: its result text, else its subtype, else "an error result"
+    IsError(String),
+    /// a result that is empty or only white space
+    NoAnswer,
+    /// json that holds no result event, or a result that is no string and has no subtype
+    NotClaudeJson,
+    /// a result with no text and a subtype, such as `error_max_turns`
+    Subtype(String),
+}
+
+impl std::fmt::Display for JsonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            JsonError::IsError(t) | JsonError::Subtype(t) => f.write_str(t),
+            JsonError::NoAnswer => f.write_str("no answer"),
+            JsonError::NotClaudeJson => f.write_str(NOT_CLAUDE_JSON),
+        }
+    }
+}
+
+impl JsonError {
+    /// The error as a judge call names it (#2289): its kind's own words, and
+    /// for an error result "an error result", never the result's text (#1714).
+    fn class(&self) -> String {
+        match self {
+            JsonError::IsError(_) => "an error result".into(),
+            JsonError::NoAnswer | JsonError::NotClaudeJson | JsonError::Subtype(_) => self.to_string(),
+        }
+    }
 }
 
 /// Mean and median call time over the rows that recorded one.
@@ -4628,9 +4664,9 @@ mod tests {
     #[test]
     fn a_json_error_result_is_a_failed_call() {
         let j = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"overloaded"}"#;
-        assert_eq!(unwrap_json(j).unwrap_err(), "overloaded");
+        assert_eq!(unwrap_json(j).unwrap_err().to_string(), "overloaded");
         let bare = r#"{"type":"result","subtype":"error_max_turns","is_error":true}"#;
-        assert_eq!(unwrap_json(bare).unwrap_err(), "error_max_turns");
+        assert_eq!(unwrap_json(bare).unwrap_err().to_string(), "error_max_turns");
     }
 
     #[test]
@@ -4640,25 +4676,29 @@ mod tests {
         let (text, u) = unwrap_json(j).unwrap();
         assert_eq!((text.as_str(), u.cost_usd), ("<prompt>p</prompt>", Some(0.5)));
         let none = r#"[{"type":"assistant","text":"<prompt>no</prompt>"}]"#;
-        assert_eq!(unwrap_json(none).unwrap_err(), "not a claude json result");
+        assert_eq!(unwrap_json(none).unwrap_err().to_string(), "not a claude json result");
     }
 
     #[test]
     fn json_without_a_string_result_is_a_failed_call() {
         let turns = r#"{"type":"result","subtype":"error_max_turns","is_error":false}"#;
-        assert_eq!(unwrap_json(turns).unwrap_err(), "error_max_turns");
+        assert_eq!(unwrap_json(turns).unwrap_err().to_string(), "error_max_turns");
         let other = r#"{"a":"<prompt>p</prompt>"}"#;
-        assert_eq!(unwrap_json(other).unwrap_err(), "not a claude json result");
+        assert_eq!(unwrap_json(other).unwrap_err().to_string(), "not a claude json result");
         let typed = r#"{"type":"assistant","result":"<prompt>p</prompt>"}"#;
-        assert_eq!(unwrap_json(typed).unwrap_err(), "not a claude json result", "not a result event");
+        assert_eq!(
+            unwrap_json(typed).unwrap_err().to_string(),
+            "not a claude json result",
+            "not a result event"
+        );
         let number = r#"{"type":"result","result":7}"#;
-        assert_eq!(unwrap_json(number).unwrap_err(), "not a claude json result");
+        assert_eq!(unwrap_json(number).unwrap_err().to_string(), "not a claude json result");
     }
 
     #[test]
     fn an_empty_json_result_is_no_answer() {
         let j = r#"{"type":"result","is_error":false,"result":" \n"}"#;
-        assert_eq!(unwrap_json(j).unwrap_err(), "no answer");
+        assert_eq!(unwrap_json(j).unwrap_err().to_string(), "no answer");
     }
 
     #[test]
@@ -9443,6 +9483,39 @@ esac
             let input = [judge_input(c, "<prompt>x</prompt>", None)];
             let judged = judge::judge_all(&fake(&dir.0, ERROR_RESULT), "haiku", &input, 1, &dir.0);
             assert_eq!(judged[0].verdict.clone().unwrap_err(), "an error result");
+        }
+
+        /// The error a judge call on a held-out case gives when its stand-in claude
+        /// prints `json`: the class alone (#2289).
+        fn judge_error_for(name: &str, json: &str) -> String {
+            let dir = scratch(name);
+            let cases = parse_cases(QUIET).unwrap();
+            let c = cases.iter().find(|c| c.id == "held-q").unwrap();
+            let input = [judge_input(c, "<prompt>x</prompt>", None)];
+            let script = format!("#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' '{json}'\n");
+            let judged = judge::judge_all(&fake(&dir.0, &script), "haiku", &input, 1, &dir.0);
+            judged[0].verdict.clone().unwrap_err()
+        }
+
+        /// An empty result is "no answer", not an error result (#2289).
+        #[test]
+        fn a_judge_error_names_an_empty_result_no_answer() {
+            let json = r#"{"type":"result","is_error":false,"result":" "}"#;
+            assert_eq!(judge_error_for("quiet-judge-empty", json), "no answer");
+        }
+
+        /// Json that holds no result event is "not a claude json result" (#2289).
+        #[test]
+        fn a_judge_error_names_json_with_no_result_not_claude_json() {
+            let json = r#"{"type":"assistant","text":"x"}"#;
+            assert_eq!(judge_error_for("quiet-judge-notjson", json), "not a claude json result");
+        }
+
+        /// A result with no text is named by its subtype (#2289).
+        #[test]
+        fn a_judge_error_names_a_textless_result_by_its_subtype() {
+            let json = r#"{"type":"result","subtype":"error_max_turns","is_error":false}"#;
+            assert_eq!(judge_error_for("quiet-judge-subtype", json), "error_max_turns");
         }
 
         #[test]

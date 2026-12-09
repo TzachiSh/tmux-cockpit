@@ -335,8 +335,8 @@ fn call_quiet(
 
 /// One judge call of `model` on `input`, with `system` as its system prompt, in
 /// `cwd`, made and removed here: the answer's text and the call's cost. Its errors
-/// name what went wrong and never carry the judge's answer or its stderr, either of
-/// which may quote the input.
+/// name what went wrong ([`super::JsonError::class`]) and never carry the judge's
+/// answer or its stderr, either of which may quote the input.
 pub fn ask_quiet(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> (Result<String, String>, Option<f64>) {
     let o = match call_quiet(claude, argv(model, system), input, cwd, None) {
         Ok(o) => o,
@@ -345,7 +345,7 @@ pub fn ask_quiet(claude: &str, model: &str, input: &str, system: &Path, cwd: &Pa
     match unwrap_json(&String::from_utf8_lossy(&o.stdout)) {
         Ok((answer, u)) if o.status.success() => (Ok(answer), u.cost_usd),
         Ok((_, u)) => (Err(format!("claude {}", o.status)), u.cost_usd),
-        Err(_) => (Err("an error result".into()), None),
+        Err(e) => (Err(e.class()), None),
     }
 }
 
