@@ -8,7 +8,7 @@
 //
 // What it saw goes to the cockpit through agent-state's account-mod, on this pane alone: loaded at
 // the session's start, on <account> after a request went out on a token, and refused <account>
-// <why> when it refused one. A mark it could not write is said through $.ui.log (below).
+// <why> when it refused one.
 //
 // The token is read from its file for one request and lives in this module's memory for that
 // request alone: it never goes in a tmux option, an argument, the environment, a file or a log.
