@@ -13444,8 +13444,8 @@ printf '%s' '{"session_name":"wx-bash","context_window":{"used_percentage":43}}'
 wxr bash "$DIR"; rc=$?
 is "and under bash -c" "3|0|{ it's \$HOME }||wx-bash|43" \
    "$(wxgot "$rc")|$(wxpane @cockpit_title)|$(wxpane @panestate_ctx)"
-# In a background worker, CLAUDE_JOB_DIR set, the job marker leads the user's line, on the wrap's
-# own stdout (#2255).
+# In a background worker, CLAUDE_JOB_DIR set and TMUX_PANE unset, the job marker leads the user's
+# line, on the wrap's own stdout (#2255).
 WXMARK=$'\e]8;;cockpit-job:s-wx\e\\\xc2\xb7\e]8;;\e\\'
 printf '%s' '{"session_id":"s-wx","context_window":{"used_percentage":45}}' > "$WXD/pay"
 wxr sh "$DIR" TMUX_PANE= CLAUDE_JOB_DIR="$WXD/job"; rc=$?
@@ -13902,6 +13902,14 @@ is "the model and the percent come from the one parse" "Fable 5 · ctx 100%" \
         < "$DIR/tests/fixtures/statusline-overshoot.json")"
 is "an overshooting fallback ratio clamps to 100" "100" \
    "$("$TMUX_REAL" -L "$CX" show-option -pqv -t "$CXP" @panestate_ctx)"
+# #2255: a pane on a tmux server started from a background worker's shell inherits CLAUDE_JOB_DIR.
+# Its run has a pane, so it is a pane session's: it writes the pane's figure.
+"$TMUX_REAL" -L "$CX" set-option -pu -t "$CXP" @panestate_ctx >/dev/null 2>&1
+cxo=$(CLAUDE_JOB_DIR="$STATE/cx-job" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+    "$DIR/scripts/agent-context" < "$DIR/tests/fixtures/statusline-overshoot.json")
+is "#2255: CLAUDE_JOB_DIR set with TMUX_PANE=%N: the pane session's line and figure" \
+   "Fable 5 · ctx 100%|100" \
+   "$cxo|$("$TMUX_REAL" -L "$CX" show-option -pqv -t "$CXP" @panestate_ctx)"
 # used_percentage counts input tokens only (the statusline docs); the fallback
 # must too, or 300 in + 500 out of 1000 reads 80% instead of 30%.
 printf '%s' '{"context_window":{"context_window_size":1000,"current_usage":{"input_tokens":100,"output_tokens":500,"cache_creation_input_tokens":100,"cache_read_input_tokens":100}}}' \
@@ -25572,9 +25580,10 @@ is "a session_id that is no plain id prints no marker: the line as a pane's" "Op
 avout=$(printf '%s' "$AVCTX" | avctx --pass 3> "$AVREC/fd3")
 is "under --pass in a bg worker the marker goes to fd 3, the payload to stdout unchanged" \
    "$AVMARK|$AVCTX" "$(cat "$AVREC/fd3")|$avout"
-# A run is a worker's when CLAUDE_JOB_DIR is set, whatever TMUX says (#2255's spike: Claude Code
-# sets it for every background session and for no other). One without it and with no pane prints
-# master's empty line, outside tmux and under tmux with TMUX_PANE unset.
+# A run is a worker's when CLAUDE_JOB_DIR is set and TMUX_PANE is not, whatever TMUX says (#2255's
+# spike: Claude Code sets it for every background session, with no TMUX_PANE, and for no other).
+# One without it and with no pane prints master's empty line, outside tmux and under tmux with
+# TMUX_PANE unset.
 avgate() {                    # avgate [NAME=value...]: agent-context, "<its line>|<tmux calls>"
     : > "$AVLOG"
     avout=$(printf '%s' "$AVCTX" | env -u TMUX -u TMUX_PANE -u CLAUDE_JOB_DIR \

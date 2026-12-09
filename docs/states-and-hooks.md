@@ -636,11 +636,13 @@ read job state from outside, and writes each pane through `agent-state poll`. A 
 **The job marker (#2255).** A worker's status line carries its job: `scripts/agent-context`
 prints the `·` as an OSC 8 link to `cockpit-job:<session_id>`, only for an id that is
 `[A-Za-z0-9_-]{1,64}` whole (`scripts/lib/job.sh`). agent-context takes a run for a
-worker's when `CLAUDE_JOB_DIR` is set. A spike on Claude Code 2.1.340 (#2255) found it set in
-the status line run of a `claude --bg` job, of one shown by `claude attach`, of one sent from
-agent view and of a spare, and unset in a pane's session, in a session outside tmux and in one
-under tmux with `TMUX_PANE` unset. A run without it is a pane session's and prints no marker,
-and one with no pane prints nothing, as before. The
+worker's when `CLAUDE_JOB_DIR` is set and `TMUX_PANE` is not. A spike on Claude Code 2.1.340
+(#2255) found `CLAUDE_JOB_DIR` set, with `TMUX_PANE` unset, in the status line run of a
+`claude --bg` job, of one shown by `claude attach`, of one sent from agent view and of a
+spare, and unset in a pane's session, in a session outside tmux and in one under tmux with
+`TMUX_PANE` unset. A pane on a tmux server started from a worker's shell inherits
+`CLAUDE_JOB_DIR`, so a run with a pane is a pane session's. Any other run is a pane session's
+and prints no marker, and one with no pane prints nothing, as before. The
 pane that shows the job draws that line, and `capture-pane -p -e` gives the link back. Each tick
 the poller reads every claude pane's screen in one tmux call and takes the last marker on it.
 A pane with a marker binds the job whose `sessionId` it names, and nothing else binds: a
