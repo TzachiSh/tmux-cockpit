@@ -87,7 +87,7 @@ fn one<'a>(mut hits: impl Iterator<Item = &'a str>, what: &str) -> Result<String
 /// folder wins over the shipped text, so a judge reads the template lines the panel
 /// was sent.
 pub fn template() -> String {
-    prompts::load("explain", prompts::EXPLAIN).0
+    prompts::load(prompts::EXPLAIN_STEM, prompts::EXPLAIN).0
 }
 
 /// A judge's system text over `template`, explain.txt's text: `intro`, each of
