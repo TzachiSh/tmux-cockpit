@@ -3586,9 +3586,15 @@ fn prompt_diff(root: &Path, base: &str) -> Result<String, String> {
 /// git in the crate's root `root`, run with `args` on the prompt files: the
 /// files git tracks in `tui/prompts`, the one place that names the folder.
 /// `--overlap`'s diff and the copied-span check's known text both go through
-/// it, so the two read the same files. A git that fails is an error.
+/// it, so the two read the same files. git runs with none of the variables
+/// that point it at another repo ([`REDIRECT`], #2285). A git that fails is an
+/// error.
 fn prompt_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let o = std::process::Command::new("git")
+    let mut git = std::process::Command::new("git");
+    for v in REDIRECT {
+        git.env_remove(v);
+    }
+    let o = git
         .arg("-C")
         .arg(root)
         .args(args)
@@ -8989,6 +8995,48 @@ esac
         std::fs::write(d.0.join(".git"), "gitdir: /nonexistent/panel-eval-diff-badrepo\n").unwrap();
         let e = prompt_diff(&d.0, "HEAD").unwrap_err();
         assert!(e.starts_with("git ls-files "), "{e}");
+    }
+
+    /// Not a test of its own: the child [`the_diff_reads_its_own_repo_whatever_git_dir_says`]
+    /// starts. It prints each line [`prompt_diff`] adds in PANEL_EVAL_PROMPT_DIFF_ROOT
+    /// against HEAD, or the error.
+    #[test]
+    fn prompt_diff_child() {
+        if let Some(root) = std::env::var_os("PANEL_EVAL_PROMPT_DIFF_ROOT") {
+            // libtest's `test ... ` has no newline yet: records start on their own line
+            println!();
+            match prompt_diff(Path::new(&root), "HEAD") {
+                Ok(d) => overlap::added_lines(&d).iter().for_each(|l| println!("ADDED\t{l}")),
+                Err(e) => println!("ERROR\t{e}"),
+            }
+            std::process::exit(0);
+        }
+    }
+
+    /// A GIT_DIR and GIT_WORK_TREE the caller set to another repo do not move
+    /// the diff (#2285): `prompt_diff` reads the scratch repo's prompt files,
+    /// never that repo's.
+    #[test]
+    fn the_diff_reads_its_own_repo_whatever_git_dir_says() {
+        let d = prompt_repo("diff-own", &[("prompts/p.txt", "a\n")], &["prompts/p.txt"]);
+        commit_base(&d);
+        std::fs::write(d.0.join("prompts/p.txt"), "a\nscratch line\n").unwrap();
+        let other = prompt_repo("diff-other", &[("prompts/p.txt", "b\n")], &["prompts/p.txt"]);
+        commit_base(&other);
+        std::fs::write(other.0.join("prompts/p.txt"), "b\nother line\n").unwrap();
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::prompt_diff_child", "--nocapture", "--test-threads=1"])
+            .env("PANEL_EVAL_PROMPT_DIFF_ROOT", &d.0)
+            .env("GIT_DIR", other.0.join(".git"))
+            .env("GIT_WORK_TREE", &other.0)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        let got: Vec<&str> = out
+            .lines()
+            .filter(|l| l.starts_with("ADDED\t") || l.starts_with("ERROR\t"))
+            .collect();
+        assert_eq!(got, ["ADDED\tscratch line"], "{out}");
     }
 
     /// A held-out write case and a held-out Explain case, every text section
