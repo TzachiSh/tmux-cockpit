@@ -24369,6 +24369,28 @@ is "the restart forgets the bill, its file, the mod's mark and what the mod said
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
+amspid=$(ams_pid)
+# A switch moves nothing, and says why, when tmux does not answer the read of the mod's marks or
+# answers it with no separator, and when tmux does not take the bill or its drop. A shim in front
+# of tmux, as COCKPIT_TMUX, refuses those calls alone.
+printf '%s\n' '#!/bin/sh' 'case "${AMSFAIL-}:$*" in' \
+    '    marks:*@cockpit_bill_mod*) exit 1 ;;' '    nous:*@cockpit_bill_mod*) echo loaded; exit 0 ;;' \
+    '    bill:*set-option*@cockpit_bill*) exit 1 ;;' 'esac' "exec '$TMUX_REAL' \"\$@\"" \
+    > "$amsd/zztmux"
+chmod +x "$amsd/zztmux"
+ams_fail() { AMSFAIL=$1 COCKPIT_TMUX="$amsd/zztmux" ams_run "$amsp"; }
+ams_done loaded
+amsno="cockpit-tui: accounts: tmux did not say whether $amsp's claude has the account mod"
+is "a switch that tmux does not tell whether the mod is loaded moves nothing, and says so (#1817)" \
+    "$amspid|$amsno;$amsno|||loaded|" "$(ams_pid)|$(ams_fail marks);$(ams_fail nous)|$(ams_bill)"
+amso="$(ams_fail bill);$(ams_bill)"
+"$TMUX_REAL" -L "$AMS" set -p -t "$amsp" @cockpit_bill 2 \; \
+    set -p -t "$amsp" @cockpit_bill_file "$amsd/cfg/t" \; \
+    set -p -t "$amsp" @cockpit_bill_said 'on 2' >/dev/null 2>&1
+amso="$amso;$(ams_fail bill);$(ams_bill)"
+is "a switch whose bill or its drop tmux does not take moves nothing, and says so (#1817)" \
+    "cockpit-tui: accounts: tmux did not bill $amsp to 2;||loaded|;cockpit-tui: accounts: tmux did not bill $amsp to main;2|$amsd/cfg/t|loaded|on 2" \
+    "$amso"
 # <reason>: agent-state off at the pane's SessionEnd for that reason, as its claude's hook runs it
 ams_end() {
     printf '{"session_id":"%s","hook_event_name":"SessionEnd","reason":"%s"}\n' \
@@ -24391,7 +24413,7 @@ is "a new claude in the pane after that end restarts on a switch, as it has not 
     "$(ams_run "$amsp")"
 "$TMUX_REAL" -L "$AMS" kill-server >/dev/null 2>&1
 rm -rf "$amsd"
-unset -f ams_done ams_run ams_pid ams_bill ams_end
+unset -f ams_done ams_run ams_pid ams_bill ams_end ams_fail
 fi
 
 echo "== agent-state account-mod writes what the account mod said, on its own pane (#1817) =="
@@ -28819,6 +28841,11 @@ case $swo in
     *) bad "switch %N comes back to the board on the pane with a ✓ note and why it restarted (#1725, #1817)" \
            "board --select $SWP --note <file>, then $swok" "$swo" ;;
 esac
+# Every line the switch said is logged, under the pane and its label (#1817).
+is "switch %N logs every line the switch said, under the pane and its label (#1817)" \
+    "switched $SWP (lbl${SWP#%}): cockpit-tui: accounts: claude runs on account 3 in %9, so no trust was copied
+cockpit-tui: accounts: $SWP restarts under 2, not through the account mod: its claude has not loaded the account mod" \
+    "$(command grep -A1 ' cockpit-board: switched ' "$SWD/tui.log" 2>/dev/null | sed 's/^[0-9]* cockpit-board: //')"
 swmod="✓ cockpit: lbl${SWP#%} is billed to 2 through the account mod"
 swo=$(SW_ENV=SW_MOD=1 sw_run)
 case $swo in
