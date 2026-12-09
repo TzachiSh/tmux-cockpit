@@ -26594,7 +26594,9 @@ is "a marker change is seen, and the pane follows it to the other job" "cc|gamma
 av_mk "" claude "$AVV" >/dev/null
 av_wait '[ "$(avj "$AVV")" = "|||" ]'
 is "the bind ends with the marker" "|||" "$(avj "$AVV")"
-n0=$(av_reads); av_after 4
+# The tick that unbinds a pane whose marker went reads claude after the unbind, the panes having
+# changed: the count starts once that tick is over, at the next one.
+av_after 1; n0=$(av_reads); av_after 4
 is "...and the reads stop with it" "$n0" "$(av_reads)"
 # A marker is part of what a change of the panes is (#2255): a pane that binds nothing, read once,
 # is read again when a marker shows on its screen, its title unchanged.
