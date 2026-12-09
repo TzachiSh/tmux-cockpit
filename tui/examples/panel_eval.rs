@@ -9130,6 +9130,10 @@ esac
         /// A stand-in claude that echoes its request's phrase on stderr and fails.
         const ECHOER: &str = "#!/bin/sh\ngrep -o 'fix that qz-echo' | head -n 1 >&2\nexit 1\n";
 
+        /// A stand-in claude that answers an error result quoting its request's phrase.
+        const ERROR_RESULT: &str = "#!/bin/sh\nq=$(grep -o 'fix that qz-echo' | head -n 1)\n\
+            printf '{\"type\":\"result\",\"is_error\":true,\"result\":\"%s\"}\\n' \"$q\"\n";
+
         /// Case `id` of `cases` answered with `reply`, graded.
         fn ended<'a>(cases: &'a [Case], id: &str, reply: &'a str) -> Ended<'a> {
             let c = cases.iter().find(|c| c.id == id).unwrap();
@@ -9318,7 +9322,8 @@ esac
         }
 
         /// The round trip: a stand-in judge, sent the held-out case's request,
-        /// echoes it on stderr and fails; its line and row show none of it.
+        /// echoes it on stderr and fails. Its error names the exit alone (#1714),
+        /// and its line and row show none of it.
         #[test]
         fn a_held_out_judge_error_prints_only_its_class() {
             let dir = scratch("quiet-judge");
@@ -9329,12 +9334,24 @@ esac
             let echoer = fake(&dir.0, ECHOER);
             let judged = judge::judge_all(&echoer, "haiku", &input, 1, &dir.0);
             let why = judged[0].verdict.clone().unwrap_err();
-            assert_eq!(leaked(&why), ["qz-echo"], "the stand-in echoed the request: {why}");
+            assert_eq!(why, "claude exit status: 1");
             let row = row_of(&ended(&cases, "held-q", reply));
             assert_eq!(verdict_line(&row, &judged[0]), "judge ERR  held-q  held out: call failed");
             let mut rows = vec![(row, judge::Input::default())];
             judge_apply(&mut rows, &[0], &judged, "haiku");
             assert_eq!(leaked(&rows[0].0.to_string()), Vec::<&str>::new(), "{}", rows[0].0);
+        }
+
+        /// A stand-in judge, sent the held-out case's request, answers an error
+        /// result that quotes it. The judge's error names the class alone (#1714).
+        #[test]
+        fn a_judge_error_result_quoting_a_held_out_case_is_not_its_error() {
+            let dir = scratch("quiet-judge-result");
+            let cases = parse_cases(QUIET).unwrap();
+            let c = cases.iter().find(|c| c.id == "held-q").unwrap();
+            let input = [judge_input(c, "<prompt>x</prompt>", None)];
+            let judged = judge::judge_all(&fake(&dir.0, ERROR_RESULT), "haiku", &input, 1, &dir.0);
+            assert_eq!(judged[0].verdict.clone().unwrap_err(), "an error result");
         }
 
         #[test]

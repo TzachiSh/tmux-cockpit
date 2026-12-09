@@ -791,7 +791,8 @@ with the keyword checks, and each
 `rubric` (the rubric's hash). The keyword checks still decide `pass`: the judge
 sits beside them, never in place of them. A judge call that gives no verdict
 leaves `judge` null and is counted as an error, and a run whose every judge call
-failed exits with 1. Each call is capped with `--max-budget-usd 0.05`. With
+failed exits with 1. The error names the exit or an error result alone, never
+the judge's stderr or its result text, which may quote the case (#1714). Each call is capped with `--max-budget-usd 0.05`. With
 `--judge` the `--out` rows are written once the judge is done, so a sweep killed
 before then writes none.
 
