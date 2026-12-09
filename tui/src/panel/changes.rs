@@ -94,6 +94,13 @@ pub enum Note {
     /// The folder call failed other than by the budget: as [`Note::FoldersTimedOut`]
     /// (#2271).
     FoldersFailed,
+    /// The count of the commits past the cap ran past the git budget: the listed
+    /// commits stay with `and 1 or more`, and the list can still be marked seen,
+    /// as the commits listed are the same with or without it (#2275).
+    CountTimedOut,
+    /// The count past the cap failed, or gave no number: as
+    /// [`Note::CountTimedOut`] (#2275).
+    CountFailed,
     /// origin is not a github.com repo, so gh is never started.
     NoGithubRemote,
     NoGh,
@@ -131,6 +138,8 @@ impl std::fmt::Display for Note {
             Note::GitFailed => f.write_str("git: failed, commits left out"),
             Note::FoldersTimedOut => f.write_str("git: took too long, folders left out"),
             Note::FoldersFailed => f.write_str("git: failed, folders left out"),
+            Note::CountTimedOut => f.write_str("git: took too long, count left out"),
+            Note::CountFailed => f.write_str("git: failed, count left out"),
             Note::NoGithubRemote => gh(f, "origin is not a github.com repo"),
             Note::NoGh => gh(f, "no gh on PATH"),
             Note::NotLoggedIn => gh(f, "gh is not logged in"),
@@ -502,7 +511,13 @@ impl Collector {
                 c.head = Some(h.trim().to_string());
                 commits(&mut c, &top, end);
             }
-            _ => {} // no commits yet
+            // No commits yet. With -q, git v2.53.0 exits 1 for a HEAD that does not
+            // resolve: builtin/rev-parse.c:1150-1162 calls die_no_single_rev(quiet),
+            // which exits 1 when quiet (:580-586), while die() exits 128 (usage.c:82-87).
+            // Checked with git 2.53.0: an unborn repo gives 1.
+            Ran::Failed(Some(1)) => {}
+            // an exit 128, no git, or an answer that is no sha: git failed
+            _ => c.notes.push(Note::GitFailed),
         }
         c.key = Some(key.clone());
         let Some(repo) = url.ok().as_deref().and_then(github_repo) else {
@@ -641,14 +656,19 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
     for (i, hidden) in all.into_iter().take(CAP) {
         c.push(i, hidden);
     }
-    // a failed count matters only past the cap, where it leaves the exact rest out
-    if matches!(count, Ran::Failed(_)) && listed > CAP {
-        c.notes.push(Note::GitFailed);
-    }
-    let total = count.ok().and_then(|n| n.trim().parse::<usize>().ok());
+    // The count matters only past the cap. With no number the listed commits are
+    // the same, so its notes leave the mark free, as the folder notes do (#2275).
+    let total = match count {
+        Ran::Ok(n) => n.trim().parse::<usize>().map_err(|_| Note::CountFailed),
+        Ran::TimedOut => Err(Note::CountTimedOut),
+        Ran::Failed(_) => Err(Note::CountFailed),
+    };
     match total {
-        Some(t) if t > CAP => c.more.push((Kind::Commit, More::Exactly(t - CAP))),
-        None if listed > CAP => c.more.push((Kind::Commit, More::AtLeast(1))),
+        Ok(t) if t > CAP => c.more.push((Kind::Commit, More::Exactly(t - CAP))),
+        Err(note) if listed > CAP => {
+            c.more.push((Kind::Commit, More::AtLeast(1)));
+            c.notes.push(note);
+        }
         _ => {}
     }
     match capture::wait(names, end) {
@@ -687,14 +707,14 @@ fn moved_back(notes: &mut Vec<Note>, top: &str, from: &str, head: &str, end: Ins
     }
     let range = format!("{head}..{from}");
     match capture::wait(capture::spawn_git(top, &[], &["rev-list", "--count", &range]), end) {
-        Ran::Ok(out) => {
-            if let Ok(n) = out.trim().parse() {
-                notes.push(Note::MovedBack {
-                    n,
-                    from: from[..12].to_string(),
-                });
-            }
-        }
+        Ran::Ok(out) => match out.trim().parse() {
+            Ok(n) => notes.push(Note::MovedBack {
+                n,
+                from: from[..12].to_string(),
+            }),
+            // exit 0 with no number is no answer either (#2275)
+            Err(_) => notes.push(Note::GitFailed),
+        },
         Ran::TimedOut => notes.push(Note::GitTimedOut),
         Ran::Failed(_) => notes.push(Note::GitFailed),
     }
