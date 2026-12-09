@@ -8,13 +8,15 @@
 //
 // What it saw goes to the cockpit through agent-state's account-mod, on this pane alone: loaded at
 // the session's start, on <account> after a request went out on a token, and refused <account>
-// <why> when it refused one.
+// <why> when it refused one. A mark it could not write is said through $.ui.log (below).
 //
 // The token is read from its file for one request and lives in this module's memory for that
 // request alone: it never goes in a tmux option, an argument, the environment, a file or a log.
 // The deny and each why go through $.session.redact first. The account's name goes to agent-state
 // as the bill names it: agent-state takes only letters, digits, _ and -, a name holds no secret, and
 // a redacted name would no longer match its account.
+
+import { said } from './send.js'
 
 const MODEL_PATH = '/v1/messages'
 const FIRST_PARTY = 'https://api.anthropic.com'
@@ -25,6 +27,9 @@ const ACCOUNT = /^[A-Za-z0-9_-]+$/
 const US = String.fromCharCode(31)
 const STATE = '/../../scripts/agent-state'
 const RUN_MS = 1500
+// The option each mark of account-mod writes.
+const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
+const NO_PANE = 'cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set'
 // $.store key: each token file refused after a send, by its path and stat line, with why. The
 // store is the login's config folder's, and a token file that changes is a new key.
 const MARKS_KEY = 'account.refused'
@@ -49,21 +54,35 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 
 // tell: agent-state account-mod for `pane`, unless that option already holds the word. Awaited
 // and bounded, so the mark lands before the turn-end hooks read it. A run that fails is told
-// again next time.
+// again next time, and each failure is said on the transcript through $.ui.log, a line "drawn like
+// a system notice", dim and not sent to the model, which the debug log has too (API types of Claude
+// Code 2.1.339, $.ui.log). A run that rejects is said with what it rejected with, an exit but 0
+// with that code and the first line of stderr. The line names the mark's first word and its option, never the account or
+// the why, and goes through $.session.redact.
 async function tell($, pane, option, words) {
   const at = `${pane} ${option}`
-  const said = words.join(' ')
-  if (told.get(at) === said) return
+  const word = words.join(' ')
+  if (told.get(at) === word) return
   const argv = [$.plugin.root + STATE, 'account-mod', pane, ...words]
-  const r = await $.process.run(argv, { timeoutMs: RUN_MS }).catch(() => undefined)
-  if (r?.exitCode === 0) told.set(at, said)
+  let why
+  try {
+    const r = await $.process.run(argv, { timeoutMs: RUN_MS })
+    if (r.exitCode === 0) return void told.set(at, word)
+    why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
+  } catch (err) {
+    why = `agent-state account-mod could not be run: ${said(err)}`
+  }
+  const mark = `the account mod's ${words[0]} mark, ${OPTION[option]},`
+  $.ui.log(await $.session.redact(`cockpit: ${mark} was not written on ${pane}: ${why}`))
 }
 
 // The mark at the session's start: the mod is loaded. register.js's one session.start hook awaits
 // it.
 export async function accountStart($) {
   const pane = await $.env.get('TMUX_PANE')
-  if (!pane) return
+  // Outside tmux no switch can reach the claude, so the debug log alone, "nothing on screen" (API
+  // types, UiLogSink).
+  if (!pane) return $.ui.log(NO_PANE, { to: 'debug' })
   told.delete(`${pane} mod`)
   await tell($, pane, 'mod', ['loaded'])
 }

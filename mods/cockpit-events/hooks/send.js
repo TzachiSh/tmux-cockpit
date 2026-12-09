@@ -35,7 +35,7 @@ const dashed = h =>
 // A failure's reason: the message of what a $ call rejected with, or of a hook's failure. The API
 // types give a $ call's rejection no shape, and HookFailure's message is optional, so a failure
 // with no message says so (#1583).
-const said = err => (typeof err?.message === 'string' ? err.message : 'the failure named no reason')
+export const said = err => (typeof err?.message === 'string' ? err.message : 'the failure named no reason')
 const NOT_STORED = 'The message was not stored.'
 const MAY_BE = 'The message may be stored, and no notice went out.'
 const IF_SAID = 'No notice went out, and the message is stored only if that line says so.'
