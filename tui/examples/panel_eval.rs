@@ -58,7 +58,10 @@
 //! reads one at a time with `--cases`. An Explain case's `--- changes` section is the
 //! what-changed list its App carries (#1613), and its row says whether the answer
 //! cites only that list. Every Explain answer's row names the W8 template's sections
-//! it holds, in reply order, and the summary gives each one's share (#935).
+//! it holds, in reply order, and the summary gives each one's share (#935). An
+//! answer whose flows all parse says whether one marks the user's step and whether
+//! one says what the user must do, and the summary gives both shares of those
+//! answers (#2298). An answer with any flow that fails to parse is not scored.
 //!
 //! Each call is hermetic by default (#598): `claude --setting-sources ""`, so
 //! no user, project or local settings load, and with them no CLAUDE.md, no
@@ -1055,6 +1058,9 @@ struct Grade {
     ready_wrong: bool,
     /// For an Explain answer (#1570): whether its flow draws, one of [`MERMAID`].
     mermaid: Option<&'static str>,
+    /// For an Explain answer whose flows all draw (#2298): whether one marks the
+    /// user's step and whether one says what the user must do ([`flow_marks`]).
+    flow_marks: Option<Marks>,
     /// For an Explain answer whose case lists what changed (#1613): whether it
     /// cites only listed items, one of [`GROUNDING`].
     grounding: Option<&'static str>,
@@ -1075,12 +1081,7 @@ const MERMAID: [&str; 4] = ["none", "drawn", "dropped", "not_drawn"];
 /// `not_drawn` when any of them fails [`flow::parse`], `dropped` when one's
 /// ledger names what its drawing leaves out, else `drawn`.
 fn mermaid_draws(answer: &str) -> &'static str {
-    let lines: Vec<&str> = answer.lines().collect();
-    let flows: Vec<_> = highlight::split(&lines)
-        .iter()
-        .filter_map(|p| highlight::flow_body(p, &lines))
-        .map(|body| flow::parse(&body))
-        .collect();
+    let flows = flows(answer);
     if flows.is_empty() {
         "none"
     } else if flows.iter().any(Result::is_err) {
@@ -1090,6 +1091,42 @@ fn mermaid_draws(answer: &str) -> &'static str {
     } else {
         "drawn"
     }
+}
+
+/// Each flow in an Explain answer, parsed: every fence that draws as one
+/// ([`highlight::flow_body`], the one rule for which fence is a flow), through
+/// [`flow::parse`], in reply order. [`mermaid_draws`] and [`flow_marks`] read it.
+fn flows(answer: &str) -> Vec<Result<flow::Flow, String>> {
+    let lines: Vec<&str> = answer.lines().collect();
+    highlight::split(&lines)
+        .iter()
+        .filter_map(|p| highlight::flow_body(p, &lines))
+        .map(|body| flow::parse(&body))
+        .collect()
+}
+
+/// What an Explain answer's flows mark (#2298), read through [`flow::Flow`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Marks {
+    /// A flow has a step the drawing marks as the user's: [`flow::Flow::current`].
+    here: bool,
+    /// A flow holds a NEED FROM YOU note: [`flow::Flow::need`].
+    need: bool,
+}
+
+/// What an Explain answer's flows mark (#2298): `None` with no flow, and with any
+/// flow that fails [`flow::parse`], so an answer is scored only when all its flows
+/// draw; else whether any of them marks the user's step and whether any says
+/// what the user must do.
+fn flow_marks(answer: &str) -> Option<Marks> {
+    let flows: Vec<flow::Flow> = flows(answer).into_iter().collect::<Result<_, _>>().ok()?;
+    if flows.is_empty() {
+        return None;
+    }
+    Some(Marks {
+        here: flows.iter().any(|f| f.current().is_some()),
+        need: flows.iter().any(|f| !f.need.is_empty()),
+    })
 }
 
 /// Whether an Explain answer cites only what its case's list holds (#1613), as its
@@ -1180,6 +1217,7 @@ fn grade(c: &Case, raw: &str) -> Grade {
         g.ready = Some(ready.is_some());
         g.ready_wrong = c.agent_prompt.is_some_and(|want| want != ready.is_some());
         g.mermaid = Some(mermaid_draws(answer));
+        g.flow_marks = flow_marks(answer);
         g.sections = Some(sections::found(answer, ready.is_some()));
         g.options_shape = sections::options_shape(answer);
         // the answer as shown, its `<prompt>` included, against the case's list only
@@ -1605,7 +1643,7 @@ fn show_case<T>(held: bool, full: impl FnOnce() -> T, blind: impl FnOnce() -> T)
 /// The `--out` fields a held-out case's row keeps (#792): none holds its
 /// phrases. Every other field, one added later included, is null on that row:
 /// the reply holds a passing case's must phrases, and the reads its searches.
-const HELD_FIELDS: [&str; 43] = [
+const HELD_FIELDS: [&str; 45] = [
     "id",
     "expect",
     "run",
@@ -1641,6 +1679,9 @@ const HELD_FIELDS: [&str; 43] = [
     "lead_missing_n",
     // #1570: one of the four words of [`MERMAID`], never the reply's text
     "mermaid",
+    // #2298: booleans read from the parsed flows, never their text
+    "flow_here",
+    "flow_need",
     // #1613: one of the three words of [`GROUNDING`], never a sha or #N it cites
     "grounding",
     // #935 W8: names of [`sections::NAMES`] and booleans, never the reply's text
@@ -1853,6 +1894,8 @@ impl Ended<'_> {
             row["ready_wrong"] = g.map(|g| g.ready_wrong).into();
             row["lead_missing"] = g.map(|g| g.lead_missing.clone()).into();
             row["mermaid"] = g.and_then(|g| g.mermaid).into();
+            row["flow_here"] = g.and_then(|g| g.flow_marks).map(|m| m.here).into();
+            row["flow_need"] = g.and_then(|g| g.flow_marks).map(|m| m.need).into();
             let found = g.and_then(|g| g.sections.clone());
             row["sections_in_order"] = found.as_deref().map(sections::in_order).into();
             row["sections_found"] = found.into();
@@ -3795,6 +3838,18 @@ fn share_line(done: &[(usize, u128, Option<Grade>)], words: &[&str], pick: fn(&G
     Some(words.iter().map(share).collect::<Vec<_>>().join("  "))
 }
 
+/// The summary's `flow marks` line (#2298): of the answers whose flows all draw,
+/// the share that marks the user's step and the share that says what the user must
+/// do; `None` for a run with none, whose summary is as before.
+fn marks_line(done: &[(usize, u128, Option<Grade>)]) -> Option<String> {
+    let got: Vec<Marks> = done.iter().filter_map(|(_, _, g)| g.as_ref()?.flow_marks).collect();
+    if got.is_empty() {
+        return None;
+    }
+    let share = |f: fn(&Marks) -> bool| pct(Of(got.iter().filter(|&m| f(m)).count(), got.len()));
+    Some(format!("here {}  need {}", share(|m| m.here), share(|m| m.need)))
+}
+
 /// The summary's `sections` line (#935 W8): each template section's share of the
 /// Explain answers, the share in order, and the share of Options blocks of the
 /// template's shape, then the answers and the asking replies; `None` for a run with
@@ -3865,6 +3920,9 @@ fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64]
     println!("facts present   {}", pct(t.facts));
     if let Some(l) = share_line(done, &MERMAID, |g| g.mermaid) {
         println!("mermaid         {l}");
+    }
+    if let Some(l) = marks_line(done) {
+        println!("flow marks      {l}");
     }
     if let Some(l) = share_line(done, &GROUNDING, |g| g.grounding) {
         println!("grounding       {l}");
@@ -10605,6 +10663,110 @@ esac
             let want = "\nmermaid         none 20% (1/5)  drawn 20% (1/5)  dropped 40% (2/5)  not_drawn 20% (1/5)\n";
             assert!(out.contains(want), "{out}");
             assert_eq!(row_by_id(&rows, "xp-mm3")["mermaid"], json!("not_drawn"), "{rows}");
+        }
+
+        // ------------------------------------------- #2298: what a drawn flow marks
+
+        /// Stand-in flow bodies: a done step cites `#12`, so it is done, not claimed.
+        const DONE: &str = "sequenceDiagram\nA->>B: go\n%% status: done #12";
+        const NEED: &str = "Note over A: NEED FROM YOU: tap 2";
+
+        /// The `flow_here` and `flow_need` fields of the tune and the held-out row
+        /// for `reply`, which must agree: they hold no case text.
+        fn marks_of(reply: &str) -> (Option<Value>, Option<Value>) {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            let tune = row_of(&ended(&cases, "xp-tune", reply));
+            let held = row_of(&ended(&cases, "xp-held", reply));
+            for k in ["flow_here", "flow_need"] {
+                assert_eq!(held.get(k), tune.get(k), "{k} {reply:?}: {held}");
+            }
+            (tune.get("flow_here").cloned(), tune.get("flow_need").cloned())
+        }
+
+        /// #2298: a flow whose running step is the user's and that holds a NEED FROM
+        /// YOU note marks both.
+        #[test]
+        fn a_flow_with_a_current_step_and_a_need_marks_both() {
+            let body = format!("{DONE}\nB->>A: wait\n%% status: running\n{NEED}");
+            let got = marks_of(&with_fences("mermaid", &[body.as_str()]));
+            assert_eq!(got, (Some(json!(true)), Some(json!(true))));
+        }
+
+        /// #2298: a flow whose steps all carry a status, every one done, with no need
+        /// marks neither: a status alone is no current step.
+        #[test]
+        fn a_flow_with_every_step_done_and_no_need_marks_neither() {
+            let body = format!("{DONE}\nB->>A: back\n%% status: done #13");
+            let got = marks_of(&with_fences("mermaid", &[body.as_str()]));
+            assert_eq!(got, (Some(json!(false)), Some(json!(false))));
+        }
+
+        /// #2298: a flow with a running step and no need marks the step alone.
+        #[test]
+        fn a_flow_with_a_current_step_alone_marks_here_only() {
+            let body = format!("{DONE}\nB->>A: wait\n%% status: running");
+            let got = marks_of(&with_fences("mermaid", &[body.as_str()]));
+            assert_eq!(got, (Some(json!(true)), Some(json!(false))));
+        }
+
+        /// #2298: a flow whose steps are all done and that holds a need marks the need
+        /// alone.
+        #[test]
+        fn a_flow_with_a_need_alone_marks_need_only() {
+            let body = format!("{DONE}\n{NEED}");
+            let got = marks_of(&with_fences("mermaid", &[body.as_str()]));
+            assert_eq!(got, (Some(json!(false)), Some(json!(true))));
+        }
+
+        /// #2298: an Explain answer with no flow, a fence of another tag or one flow
+        /// that fails to parse has both fields, null.
+        #[test]
+        fn an_answer_without_a_drawn_flow_has_null_flow_marks() {
+            let bad = "sequenceDiagram\nA->>B: x\nfrobnicate A";
+            for reply in ["It waits.".to_string(), with_fences("sh", &[DONE]), with_fences("mermaid", &[bad])] {
+                assert_eq!(marks_of(&reply), (Some(Value::Null), Some(Value::Null)), "{reply:?}");
+            }
+        }
+
+        /// #2298: an answer is scored only when all its flows draw: a flow that marks
+        /// both beside one that fails to parse leaves both fields null.
+        #[test]
+        fn a_flow_beside_one_that_fails_to_parse_has_null_flow_marks() {
+            let both = format!("{DONE}\nB->>A: wait\n%% status: running\n{NEED}");
+            let bad = "sequenceDiagram\nA->>B: x\nfrobnicate A";
+            let got = marks_of(&with_fences("mermaid", &[both.as_str(), bad]));
+            assert_eq!(got, (Some(Value::Null), Some(Value::Null)));
+        }
+
+        /// A stand-in claude whose Explain answer's flow turns on its request's word.
+        const MARKS_CLAUDE: &str = r#"#!/bin/sh
+[ "$1" = --version ] && { echo 9.9.9; exit 0; }
+ans() { printf '{"type":"result","is_error":false,"result":"%s"}\n' "$1"; }
+case "$(cat)" in
+*zq-both*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: go\n%% status: done #12\nB->>A: wait\n%% status: running\nNote over A: NEED FROM YOU: tap 2\n```\n' ;;
+*zq-here*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: go\n%% status: done #12\nB->>A: wait\n%% status: running\n```\n' ;;
+*zq-need*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: go\n%% status: done #12\nNote over A: NEED FROM YOU: tap 2\n```\n' ;;
+*zq-neither*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: go\n%% status: done #12\n```\n' ;;
+*) ans 'It waits.\n' ;;
+esac
+"#;
+
+        /// #2298: a run's summary gives, of the answers whose flows draw, the share
+        /// that marks the user's step and the share that holds a need.
+        #[test]
+        fn a_run_summary_gives_the_flow_marks_of_the_drawn_flows() {
+            let case = |id: &str, word: &str| {
+                format!(
+                    "=== {id}\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\n\
+                     expect: write\nholdout: yes\n--- request\nwhat now {word}\n"
+                )
+            };
+            let words = ["zq-none", "zq-both", "zq-here", "zq-need", "zq-neither"];
+            let cases: String = words.iter().enumerate().map(|(i, w)| case(&format!("xp-fm{i}"), w)).collect();
+            let (code, out, err, rows) = rig_run_with("xp-marks", &cases, MARKS_CLAUDE, &[]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            assert!(out.contains("\nflow marks      here 50% (2/4)  need 50% (2/4)\n"), "{out}");
+            assert_eq!(row_by_id(&rows, "xp-fm1")["flow_need"], json!(true), "{rows}");
         }
 
         // ------------------------------------------- #1613: whether an answer cites the list
