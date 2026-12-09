@@ -3504,7 +3504,7 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     pick(&mut cases, o);
     let lines = match &o.from_to {
         Some((from, to)) => overlap::new_lines(&read(from)?, &read(to)?),
-        None => overlap::added_lines(&prompt_diff(&o.base)?),
+        None => overlap::added_lines(&prompt_diff(Path::new(env!("CARGO_MANIFEST_DIR")), &o.base)?),
     };
     let claude = std::env::var("COCKPIT_CLAUDE")
         .ok()
@@ -3559,10 +3559,25 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     Ok(i32::from(copied + flagged + failed > 0))
 }
 
-/// What `git diff BASE` changes in the prompt files ([`prompt_git`]), the
-/// working tree against `base`, with no context lines.
-fn prompt_diff(base: &str) -> Result<String, String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+/// What `git diff BASE` changes in the prompt files ([`prompt_git`]) under the
+/// crate's root `root`, the working tree against `base`, with no context lines.
+/// That diff holds tracked files alone, so a prompt file git does not track yet
+/// (`ls-files --others --exclude-standard`) is an error that names it (#1802):
+/// none of its lines would reach a check. An ignored file, a swap file say, is
+/// no prompt file ([`prompt_texts`]).
+fn prompt_diff(root: &Path, base: &str) -> Result<String, String> {
+    let others = prompt_git(root, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let untracked: Vec<_> = others
+        .split(|b| *b == 0)
+        .filter(|f| !f.is_empty())
+        .map(String::from_utf8_lossy)
+        .collect();
+    if !untracked.is_empty() {
+        return Err(format!(
+            "git does not track {}: its lines are in no diff; git add it",
+            untracked.join(", ")
+        ));
+    }
     let diff = prompt_git(root, &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", base])?;
     Ok(String::from_utf8_lossy(&diff).into_owned())
 }
@@ -8882,6 +8897,55 @@ esac
         std::fs::write(d.0.join(".git"), "gitdir: /nonexistent/panel-eval-prompt-badrepo\n").unwrap();
         let e = prompt_texts(&d.0).unwrap_err();
         assert!(e.starts_with("git ls-files -z: "), "{e}");
+    }
+
+    /// [`prompt_repo`]'s index committed, the base `--overlap`'s diff reads.
+    fn commit_base(d: &judge::Scratch) {
+        git_in(&d.0, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]);
+    }
+
+    /// A prompt file git does not track is in no `git diff`, so `--overlap`'s
+    /// diff is an error that names it (#1802), never a diff that leaves its
+    /// lines out. An ignored swap file and an untracked file outside `prompts`
+    /// are not named.
+    #[test]
+    fn an_untracked_prompt_file_stops_the_diff_naming_it() {
+        let files = [
+            ("prompts/old.txt", "a\n"),
+            ("prompts/new.txt", "new rule line\n"),
+            ("prompts/.old.txt.swp", "ignored swap\n"),
+            (".gitignore", "*.swp\n"),
+            ("other.txt", "untracked elsewhere\n"),
+        ];
+        let d = prompt_repo("diff-untracked", &files, &["prompts/old.txt", ".gitignore"]);
+        commit_base(&d);
+        let e = prompt_diff(&d.0, "HEAD").unwrap_err();
+        assert_eq!(e, "git does not track prompts/new.txt: its lines are in no diff; git add it");
+    }
+
+    /// With every prompt file tracked, the diff is `git diff BASE`'s, an
+    /// ignored swap file beside it no error.
+    #[test]
+    fn the_diff_of_tracked_prompt_files_passes_an_ignored_file() {
+        let files = [
+            ("prompts/old.txt", "a\n"),
+            ("prompts/.old.txt.swp", "ignored swap\n"),
+            (".gitignore", "*.swp\n"),
+        ];
+        let d = prompt_repo("diff-tracked", &files, &["prompts/old.txt", ".gitignore"]);
+        commit_base(&d);
+        std::fs::write(d.0.join("prompts/old.txt"), "a\nb\n").unwrap();
+        assert_eq!(overlap::added_lines(&prompt_diff(&d.0, "HEAD").unwrap()), ["b"]);
+    }
+
+    /// A folder git cannot read as a repo is an error from the untracked
+    /// listing, never a diff read as if nothing were untracked.
+    #[test]
+    fn the_diff_where_git_cannot_list_untracked_files_is_an_error() {
+        let d = scratch("diff-badrepo");
+        std::fs::write(d.0.join(".git"), "gitdir: /nonexistent/panel-eval-diff-badrepo\n").unwrap();
+        let e = prompt_diff(&d.0, "HEAD").unwrap_err();
+        assert!(e.starts_with("git ls-files "), "{e}");
     }
 
     /// A held-out write case and a held-out Explain case, every text section

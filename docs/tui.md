@@ -948,7 +948,9 @@ judges keep haiku). It is opt-in and never part of the default run. The
 changed lines are the ones `git diff BASE -- tui/prompts` adds, the working
 tree against `--base` (`HEAD` by default), or with `--from OLD --to NEW` the
 lines of `NEW` that `OLD` lacks, which covers the override file; `--base`
-beside `--from` is refused. Each changed line goes to the judge with each
+beside `--from` is refused. A prompt file git does not track yet is in no
+such diff, so a `--base` run refuses it with exit 2 and names it (#1802):
+`git add` it first. Each changed line goes to the judge with each
 `holdout: yes` case, from `tui/evals/panel/holdout-blind.txt` (`--only`
 narrows the cases). The cases file gives none, since a loud file refuses a
 held-out case (#861). An `explain.txt` edit is checked against the held-out
