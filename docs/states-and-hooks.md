@@ -641,8 +641,8 @@ worker's when `CLAUDE_JOB_DIR` is set and `TMUX_PANE` is not. A spike on Claude 
 `claude --bg` job, of one shown by `claude attach`, of one sent from agent view and of a
 spare, and unset in a pane's session, in a session outside tmux and in one under tmux with
 `TMUX_PANE` unset. A pane on a tmux server started from a worker's shell inherits
-`CLAUDE_JOB_DIR`, so a run with a pane is a pane session's. Any other run is a pane session's
-and prints no marker, and one with no pane prints nothing, as before. The
+`CLAUDE_JOB_DIR`, so a run with a pane is a pane session's. A run that is not a worker's
+prints no marker, and one with no pane prints nothing, as before. The
 pane that shows the job draws that line, and `capture-pane -p -e` gives the link back. Each tick
 the poller reads every claude pane's screen in one tmux call and takes the last marker on it.
 A pane with a marker binds the job whose `sessionId` it names, and nothing else binds: a
