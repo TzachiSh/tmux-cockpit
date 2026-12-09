@@ -509,11 +509,11 @@ start into `@cockpit_bill_mod`, and into `@cockpit_bill_said` `on <account>`
 after a request went out on a token and `refused <account> <why>` when it
 refused one.
 
-A mark that is not written is said through `$.ui.log`. The API types of Claude
-Code 2.1.339 give its line as one "drawn like a system notice", dim and not sent
-to the model, which the debug log also has. Each line goes through
-`$.session.redact`, and names the mark's first word and its option, never the
-account or the why:
+A mark that agent-state did not write is said on the transcript through
+`$.ui.log`. The API types of Claude Code 2.1.339 give that line as one "drawn
+like a system notice", dim and not sent to the model, which the debug log also
+has. It goes through `$.session.redact`, and names the mark's first word and its
+option, never the account or the why:
 
 - A run of agent-state that rejects: `cockpit: the account mod's <word> mark,
   <option>, was not written on %N: agent-state account-mod could not be run:
@@ -521,10 +521,11 @@ account or the why:
   no reason", as for the send tool.
 - An exit but 0: `... was not written on %N: agent-state account-mod exited
   <code>: <the first line of stderr>`, or "nothing on stderr".
-- A session start with no `TMUX_PANE` writes no `loaded` mark, and says
-  `cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set` in the
-  debug log alone, "nothing on screen" (API types, UiLogSink): outside tmux no
-  switch reaches the claude.
+
+A session start with no `TMUX_PANE` writes no `loaded` mark, and says
+`cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set` in the
+debug log alone, "nothing on screen" (API types, UiLogSink), as outside tmux no
+switch reaches the claude.
 
 A mark that was not written is tried again the next time it is due: `loaded`
 at the next session start, `on` and `refused` at the next request that writes
