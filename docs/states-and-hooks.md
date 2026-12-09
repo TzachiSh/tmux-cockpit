@@ -621,8 +621,9 @@ concession.
 ## Agent view and background jobs
 
 A pane that shows a background job, in the agent view or by `claude attach`, fires no
-hook of its own. The job's turn runs in a worker (`CLAUDE_CODE_SESSION_KIND=bg`) that
-has no `TMUX_PANE`, and the viewer relays only `agent_needs_input` and
+hook of its own. The job's turn runs in a worker that has no `TMUX_PANE`. Its process
+carries `CLAUDE_CODE_SESSION_KIND=bg`, but its status line run does not see that variable
+(#2255). The viewer relays only `agent_needs_input` and
 `agent_completed`. A worker's hook exits 0 without touching tmux: the worker's
 parent chain ends at a supervisor shared by every job, so a walk to a pane would
 write to whichever viewer started the supervisor. That stays.
@@ -634,7 +635,12 @@ read job state from outside, and writes each pane through `agent-state poll`. A 
 
 **The job marker (#2255).** A worker's status line carries its job: `scripts/agent-context`
 prints the `·` as an OSC 8 link to `cockpit-job:<session_id>`, only for an id that is
-`[A-Za-z0-9_-]{1,64}` whole (`scripts/lib/job.sh`), and a foreground session prints none. The
+`[A-Za-z0-9_-]{1,64}` whole (`scripts/lib/job.sh`). agent-context takes a run for a
+worker's when `CLAUDE_JOB_DIR` is set. A spike on Claude Code 2.1.340 (#2255) found it set in
+the status line run of a `claude --bg` job, of one shown by `claude attach`, of one sent from
+agent view and of a spare, and unset in a pane's session, in a session outside tmux and in one
+under tmux with `TMUX_PANE` unset. A run without it is a pane session's and prints no marker,
+and one with no pane prints nothing, as before. The
 pane that shows the job draws that line, and `capture-pane -p -e` gives the link back. Each tick
 the poller reads every claude pane's screen in one tmux call and takes the last marker on it.
 A pane with a marker binds the job whose `sessionId` it names, and nothing else binds: a

@@ -296,8 +296,9 @@ beside_left() {
         "$(ls -ld "$BESIDE" 2>&1)"
 }
 # The suite itself runs inside the user's tmux, so its own $TMUX would send
-# every bare call straight back to the live server. Drop it.
-unset TMUX TMUX_PANE
+# every bare call straight back to the live server. Drop it. CLAUDE_JOB_DIR goes too: a suite
+# run from a background session's shell would make every status line a worker's (#2255).
+unset TMUX TMUX_PANE CLAUDE_JOB_DIR
 # The hooks and the transcript reader take the projects tree from it: the tests use $HOME's.
 unset CLAUDE_CONFIG_DIR
 # The hooks say when Claude Code's scrub hides that dir from them (#1429).
@@ -13443,13 +13444,14 @@ printf '%s' '{"session_name":"wx-bash","context_window":{"used_percentage":43}}'
 wxr bash "$DIR"; rc=$?
 is "and under bash -c" "3|0|{ it's \$HOME }||wx-bash|43" \
    "$(wxgot "$rc")|$(wxpane @cockpit_title)|$(wxpane @panestate_ctx)"
-# In a background worker the job marker leads the user's line, on the wrap's own stdout (#2255).
+# In a background worker, CLAUDE_JOB_DIR set, the job marker leads the user's line, on the wrap's
+# own stdout (#2255).
 WXMARK=$'\e]8;;cockpit-job:s-wx\e\\\xc2\xb7\e]8;;\e\\'
 printf '%s' '{"session_id":"s-wx","context_window":{"used_percentage":45}}' > "$WXD/pay"
-wxr sh "$DIR" TMUX_PANE=; rc=$?
+wxr sh "$DIR" TMUX_PANE= CLAUDE_JOB_DIR="$WXD/job"; rc=$?
 is "a wrapped statusLine in a worker under sh -c prints the marker, then the user's own" \
    "3|0|$WXMARK{ it's \$HOME }|" "$(wxgot "$rc")"
-wxr bash "$DIR" TMUX_PANE=; rc=$?
+wxr bash "$DIR" TMUX_PANE= CLAUDE_JOB_DIR="$WXD/job"; rc=$?
 is "and in a worker under bash -c" "3|0|$WXMARK{ it's \$HOME }|" "$(wxgot "$rc")"
 # Every way agent-context ends early still hands the user's own its payload.
 printf '%s' '{"session_name":"wx-guard","context_window":{"used_percentage":44}}' > "$WXD/pay"
@@ -25529,12 +25531,13 @@ av_term() {                   # av_term <pid> <socket name>: TERM it if it is th
 
 echo "== agent-view: a background worker's hooks touch nothing (#174) =="
 av_setup
-# A hook in an agent-view background worker (CLAUDE_CODE_SESSION_KIND=bg) has no TMUX_PANE and
-# the pane belongs to the front end, which relays its own notifications. The worker's hook
-# exits 0 and never reaches tmux.
+# A hook in an agent-view background worker (CLAUDE_CODE_SESSION_KIND=bg, CLAUDE_JOB_DIR set) has
+# no TMUX_PANE and the pane belongs to the front end, which relays its own notifications. The
+# worker's hook exits 0 and never reaches tmux.
 av_bg() {                     # av_bg <script> [args] -> "<rc> <tmux calls>", payload on stdin
     : > "$AVLOG"
-    env -u TMUX -u TMUX_PANE CLAUDE_CODE_SESSION_KIND=bg PATH="$AVREC:$PATH" \
+    env -u TMUX -u TMUX_PANE CLAUDE_CODE_SESSION_KIND=bg CLAUDE_JOB_DIR="$AVREC/job" \
+        PATH="$AVREC:$PATH" \
         XDG_STATE_HOME="$AVREC/state" "$@" >/dev/null 2>&1
     printf '%s %s' "$?" "$(wc -l < "$AVLOG" | tr -d ' ')"
 }
@@ -25555,9 +25558,9 @@ is "agent-context in a bg worker: exit 0, no tmux call" "0 0" \
 AVMARK=$'\e]8;;cockpit-job:s-aa\e\\\xc2\xb7\e]8;;\e\\'
 AVCTX='{"session_id":"s-aa","model":{"display_name":"Opus"},'
 AVCTX+='"context_window":{"used_percentage":42}}'
-avctx() {                     # avctx [args]: agent-context with no pane, the payload on stdin
+avctx() {                     # avctx [args]: agent-context in a worker, the payload on stdin
     : > "$AVLOG"
-    env -u TMUX -u TMUX_PANE PATH="$AVREC:$PATH" \
+    env -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$AVREC/job" PATH="$AVREC:$PATH" \
         XDG_STATE_HOME="$AVREC/state" "$DIR/scripts/agent-context" "$@" 2>/dev/null
 }
 avout=$(printf '%s' "$AVCTX" | avctx)
@@ -25569,7 +25572,23 @@ is "a session_id that is no plain id prints no marker: the line as a pane's" "Op
 avout=$(printf '%s' "$AVCTX" | avctx --pass 3> "$AVREC/fd3")
 is "under --pass in a bg worker the marker goes to fd 3, the payload to stdout unchanged" \
    "$AVMARK|$AVCTX" "$(cat "$AVREC/fd3")|$avout"
-unset -f avctx; unset AVMARK AVCTX avout
+# A run is a worker's when CLAUDE_JOB_DIR is set, whatever TMUX says (#2255's spike: Claude Code
+# sets it for every background session and for no other). One without it and with no pane prints
+# master's empty line, outside tmux and under tmux with TMUX_PANE unset.
+avgate() {                    # avgate [NAME=value...]: agent-context, "<its line>|<tmux calls>"
+    : > "$AVLOG"
+    avout=$(printf '%s' "$AVCTX" | env -u TMUX -u TMUX_PANE -u CLAUDE_JOB_DIR \
+        PATH="$AVREC:$PATH" XDG_STATE_HOME="$AVREC/state" "$@" "$DIR/scripts/agent-context" \
+        2>/dev/null)
+    printf '%s|%s' "$avout" "$(wc -l < "$AVLOG" | tr -d ' ')"
+}
+is "#2255: CLAUDE_JOB_DIR set, TMUX set and no TMUX_PANE: the worker line, no tmux call" \
+   "Opus $AVMARK ctx 42%|0" "$(avgate CLAUDE_JOB_DIR="$AVREC/job" TMUX="$AVREC/none,0,0")"
+is "#2255: no CLAUDE_JOB_DIR and no TMUX_PANE, outside tmux: the empty line, no tmux call" \
+   "|0" "$(avgate)"
+is "#2255: no CLAUDE_JOB_DIR, TMUX set and no TMUX_PANE: the empty line, no tmux call" \
+   "|0" "$(avgate TMUX="$AVREC/none,0,0")"
+unset -f avctx avgate; unset AVMARK AVCTX avout
 # --concede is the agent's own call, not a hook: it still says it recorded nothing.
 is "review-gate --concede in a bg worker still refuses, with no tmux call" "1 0" \
    "$(av_bg "$DIR/scripts/review-gate" --concede why </dev/null)"
