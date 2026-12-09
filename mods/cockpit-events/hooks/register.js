@@ -29,7 +29,7 @@ export const register = on => {
   on('session.start', async ($, e, next) => {
     void countAtStart($)
     await sendTool($, MSG)
-    await accountStart($).catch(() => {})
+    await accountStart($)
     return next(e)
   })
   account(on)

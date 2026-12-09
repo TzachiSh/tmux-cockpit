@@ -791,9 +791,13 @@ with the keyword checks, and each
 `rubric` (the rubric's hash). The keyword checks still decide `pass`: the judge
 sits beside them, never in place of them. A judge call that gives no verdict
 leaves `judge` null and is counted as an error, and a run whose every judge call
-failed exits with 1. Each call is capped with `--max-budget-usd 0.05`. With
-`--judge` the `--out` rows are written once the judge is done, so a sweep killed
-before then writes none.
+failed exits with 1. The error names its class alone: the exit as
+`claude exit status: N`, `an error result` for a result marked as an error,
+`no answer` for an empty one, `not a claude json result`, or a result's
+subtype such as `error_max_turns`. It never carries the judge's stderr or an
+error result's text, which may quote the case (#1714, #2289). Each call is
+capped with `--max-budget-usd 0.05`. With `--judge` the `--out` rows are
+written once the judge is done, so a sweep killed before then writes none.
 
 **The due judge** (#935 W8). With `--judge`, an Explain answer goes to its own
 question instead of the rubric: which of the W8 template's sections the
@@ -948,7 +952,9 @@ judges keep haiku). It is opt-in and never part of the default run. The
 changed lines are the ones `git diff BASE -- tui/prompts` adds, the working
 tree against `--base` (`HEAD` by default), or with `--from OLD --to NEW` the
 lines of `NEW` that `OLD` lacks, which covers the override file; `--base`
-beside `--from` is refused. Each changed line goes to the judge with each
+beside `--from` is refused. A prompt file git does not track yet is in no
+such diff, so a `--base` run refuses it with exit 2 and names it (#1802):
+`git add` it first. Each changed line goes to the judge with each
 `holdout: yes` case, from `tui/evals/panel/holdout-blind.txt` (`--only`
 narrows the cases). The cases file gives none, since a loud file refuses a
 held-out case (#861). An `explain.txt` edit is checked against the held-out
@@ -2146,6 +2152,11 @@ Explain draws it (#935, "Explain shows it" below).
   no branch, tag, remote-tracking ref or stash holds any more (a force-push or
   a reset whose old commits nothing else keeps, a deleted branch), or that is
   not in the repo, gives one item instead: `history rewritten since <time>`.
+  A git call here that fails other than by the time limit (an exit that is no
+  answer of git's, or git never starting) lists nothing and adds the note
+  `git: failed, commits left out` (#2271). The first check also fails for a
+  sha git does not have, so then `git cat-file -e` asks, and a missing sha
+  gives the rewrite item.
 - **Folders.** One line under the commits names the top-level folders and
   root files the listed commits touched, `in: tui/, docs/, README.md` (#1612).
   It comes from `git log --no-renames --root --name-only` over those commits, a
@@ -2157,7 +2168,15 @@ Explain draws it (#935, "Explain shows it" below).
   `in, for the 20 listed: ...`. A folder call past the time limit leaves the
   commits as they are, drops the line and adds the note `git: took too long,
   folders left out`, which does not stop the list being marked seen. One that
-  fails (a treeless partial clone, say) leaves the line out quietly.
+  fails (a treeless partial clone, say) drops the line the same way, with the
+  note `git: failed, folders left out`.
+- **The count past the cap.** With more than 20 commits, `git rev-list
+  --count` gives the exact number past them, `and K more`. A count past the
+  time limit keeps the 20 commits with `and 1 or more` and adds the note `git:
+  took too long, count left out`. One that fails, or answers with no number,
+  does the same with `git: failed, count left out` (#2275). Neither stops the
+  list being marked seen, as the folder notes do not: the listed commits are
+  the same with or without the count.
 - **GitHub.** With `origin` on github.com: `gh pr list` and `gh issue list`,
   searched for `updated:>=<last seen>`, and `gh run list` for the branch's
   latest run, each with `-R github.com/<owner>/<repo>` and started from `/`, so
@@ -2194,8 +2213,11 @@ Explain shows it (`panel::look`):
   from the collector's own lines, under `what changed since you last looked,
   <time>` (`nothing new listed since ...` when empty, `first look here` with no
   record). A pane outside any repo, or in a repo with no commit yet, gets no
-  list: nothing there could be marked seen. A HEAD git took too long to read
-  is not that: the list keeps its GitHub items and the timeout note. The
+  list: nothing there could be marked seen. A HEAD git took too long to read,
+  or failed to read, is not that: the list keeps its GitHub items and the git
+  note. Only `git rev-parse --verify -q HEAD` exiting 1 means no commit yet;
+  any other failure, or an answer that is no sha, adds `git: failed, commits
+  left out` (#2275). The
   request carries the same heading and lines as a `<changes>` part after
   `<agent>`, escaped like every section. A collect that gave no list by its
   limit sends `not in: the list of what changed did not come in time`, and a
@@ -2213,7 +2235,7 @@ Explain shows it (`panel::look`):
   help overlay, which are drawn in its place. A failed or cancelled Explain leaves it
   as it was, and a second question shows the same list with no new git or gh
   call. It takes the head and the time the collect started. With commits left
-  out (git took too long) nothing is written. After a passing GitHub failure (a
+  out (git took too long or failed) nothing is written. After a passing GitHub failure (a
   timeout, gh failing, the floor, the search limit) the head moves and the
   time stays, so the next look searches GitHub from where the user last saw it.
 - **Limits.** The panel holds one `Collector` for its life, so the 60 s floor
@@ -2230,8 +2252,9 @@ Explain shows it (`panel::look`):
   last-seen stays. Last-seen becomes HEAD~1 otherwise, so checking the tip out
   again lists its commit again. A HEAD on another line, neither behind nor
   ahead of last-seen (the check exits 1), gets no such line: its own commits are
-  listed. A check that fails any other way, or a count that fails, lists
-  nothing and says nothing, as a failed log does.
+  listed. A check that fails any other way, or a count that fails or gives no
+  number, lists nothing and adds `git: failed, commits left out`, and
+  last-seen stays.
 
 ### The panel on a small screen
 
@@ -3955,7 +3978,8 @@ Every failure is `None`.
 - `cockpit-tui diffstat <root> [--base <rev>]` prints
   `<add>\t<del>\t<new>\t<pm>`, the board's diff count against `<rev>` (default
   HEAD; an unborn HEAD counts the tree as new; `+a -d` are tracked lines only, as on the board). Exit 1 when `<root>` is not a
-  repo, the diff fails or the base starts with `-`; 2 on a usage error.
+  repo, git fails to read HEAD (no `--base`), the diff fails or the base starts
+  with `-`; 2 on a usage error.
 
 **Log format:** one line per event, `<unix_micros> <text>`, append-only, only
 when `COCKPIT_LOG` is set. The text is escaped as `layout::restore::escaped` escapes it: each
@@ -4623,7 +4647,9 @@ flags: the base is `review_base` from `review-diff.sh` (since-review, branch,
 uncommitted), so the screen names what `prefix r` diffs against. Both read
 their ref rows split on the US byte, so an empty upstream field keeps its
 place and `origin/HEAD` serves as the base when the branch has no upstream,
-ahead of a local `main` or `master`.
+ahead of a local `main` or `master`. A repo with no commit yet has no `base`
+row. When git fails to read HEAD (any answer but a sha or `rev-parse`'s exit 1),
+the row reads `git: failed to read HEAD` (#2277).
 
 Text from outside (a transcript, a title, a path) is cleaned by `pick::clean`
 before it is drawn (a tab is a space, and control, bidi, line separator and

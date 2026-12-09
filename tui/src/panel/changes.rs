@@ -18,6 +18,7 @@
 //!   [`Note`]; nothing is printed and nothing panics.
 use super::capture::{self, Ran};
 use super::redact::redact_clean;
+use crate::data::gitsafe::{self, Head, is_sha};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::OpenOptions;
@@ -83,9 +84,24 @@ pub enum More {
 pub enum Note {
     NotARepo,
     GitTimedOut,
+    /// A git call the list rests on failed other than by the budget (an exit
+    /// git gives for no error of the repo's, or git never started): the
+    /// commits are left out and last-seen stays, as with [`Note::GitTimedOut`]
+    /// (#2271).
+    GitFailed,
     /// The folder call ran past the git budget: the commits stay, their folder
     /// line is left out, and the list can still be marked seen.
     FoldersTimedOut,
+    /// The folder call failed other than by the budget: as [`Note::FoldersTimedOut`]
+    /// (#2271).
+    FoldersFailed,
+    /// The count of the commits past the cap ran past the git budget: the listed
+    /// commits stay with `and 1 or more`, and the list can still be marked seen,
+    /// as the commits listed are the same with or without it (#2275).
+    CountTimedOut,
+    /// The count past the cap failed, or gave no number: as
+    /// [`Note::CountTimedOut`] (#2275).
+    CountFailed,
     /// origin is not a github.com repo, so gh is never started.
     NoGithubRemote,
     NoGh,
@@ -120,7 +136,11 @@ impl std::fmt::Display for Note {
         match self {
             Note::NotARepo => f.write_str("changes: not in a git work tree"),
             Note::GitTimedOut => f.write_str("git: took too long, commits left out"),
+            Note::GitFailed => f.write_str("git: failed, commits left out"),
             Note::FoldersTimedOut => f.write_str("git: took too long, folders left out"),
+            Note::FoldersFailed => f.write_str("git: failed, folders left out"),
+            Note::CountTimedOut => f.write_str("git: took too long, count left out"),
+            Note::CountFailed => f.write_str("git: failed, count left out"),
             Note::NoGithubRemote => gh(f, "origin is not a github.com repo"),
             Note::NoGh => gh(f, "no gh on PATH"),
             Note::NotLoggedIn => gh(f, "gh is not logged in"),
@@ -141,6 +161,14 @@ impl std::fmt::Display for Note {
                 write!(f, "GitHub: {used} searches a minute used, again in {again_in} s")
             }
         }
+    }
+}
+
+impl Note {
+    /// Commits left out, by the budget or a failed call: last-seen stays where
+    /// it was, so the next look lists them again (#2271).
+    pub fn commits_left_out(&self) -> bool {
+        matches!(self, Note::GitTimedOut | Note::GitFailed)
     }
 }
 
@@ -242,11 +270,6 @@ pub fn cited(kind: Kind, cite: &str) -> bool {
 /// Lowercase hex digits only, as git writes an object name and the contracts an id (#1575).
 pub fn is_hex(s: &str) -> bool {
     s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-/// A full object name, SHA-1 or SHA-256, lowercase.
-fn is_sha(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && is_hex(s)
 }
 
 /// Outside text as an item shows it, and the secrets it hid: redacted, then one
@@ -473,18 +496,24 @@ impl Collector {
         };
         let key = repo_key(&top);
         c.seen = self.store.as_deref().and_then(|s| read_seen(s, &key));
-        let head = capture::spawn_git(&top, &[], &["rev-parse", "--verify", "-q", "HEAD"]);
         let branch = capture::spawn_git(&top, &[], &["symbolic-ref", "-q", "--short", "HEAD"]);
         let url = capture::spawn_git(&top, &[], &["config", "--get", "remote.origin.url"]);
+        // HEAD by the one reading of it (#2277), inside the same budget
+        let head = gitsafe::head(|a| match capture::wait(capture::spawn_git(&top, &[], a), end) {
+            Ran::Ok(s) => Some((Some(0), s.into_bytes())),
+            Ran::Failed(code) => Some((code, vec![])),
+            Ran::TimedOut => None,
+        });
         let wait = |g| capture::wait(g, end);
-        let (head, branch, url) = (wait(head), wait(branch), wait(url));
+        let (branch, url) = (wait(branch), wait(url));
         match head {
-            Ran::TimedOut => c.notes.push(Note::GitTimedOut),
-            Ran::Ok(h) if is_sha(h.trim()) => {
-                c.head = Some(h.trim().to_string());
+            None => c.notes.push(Note::GitTimedOut),
+            Some(Head::Commit(h)) => {
+                c.head = Some(h);
                 commits(&mut c, &top, end);
             }
-            _ => {} // no commits yet
+            Some(Head::Unborn) => {} // no commits yet
+            Some(Head::Failed) => c.notes.push(Note::GitFailed),
         }
         c.key = Some(key.clone());
         let Some(repo) = url.ok().as_deref().and_then(github_repo) else {
@@ -550,8 +579,26 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
         Some(s) => {
             let args = ["merge-base", "--is-ancestor", &s.head, &head];
             let behind = match capture::wait(capture::spawn_git(top, &[], &args), end) {
+                Ran::Ok(_) => true,
+                Ran::Failed(Some(1)) => false,
                 Ran::TimedOut => return c.notes.push(Note::GitTimedOut),
-                ran => matches!(ran, Ran::Ok(_)),
+                // git exits 128 for a sha it does not have too: ask whether it has it.
+                // git-cat-file(1) promises only this for -e: "Exit with zero status if
+                // <object> exists and is a valid object. If <object> is of an invalid
+                // format, exit with non-zero status and emit an error on stderr." The 1 is
+                // git's source, v2.53.0: builtin/cat-file.c:162-165 sets ret to
+                // !odb_has_object(..) for -e and :271 returns it, while die() exits 128
+                // (usage.c:82-87). Checked with git 2.53.0: a missing 40-hex sha gives 1
+                // and no stderr. The never-in-the-repo row holds this on each CI image.
+                Ran::Failed(_) => match capture::wait(capture::spawn_git(top, &[], &["cat-file", "-e", &s.head]), end) {
+                    // missing: the rewrite item
+                    Ran::Failed(Some(1)) => {
+                        let item = rewritten(s);
+                        return c.push(item, 0);
+                    }
+                    Ran::TimedOut => return c.notes.push(Note::GitTimedOut),
+                    _ => return c.notes.push(Note::GitFailed),
+                },
             };
             if !behind {
                 let one = ["--count=1", "--format=%(objectname)"];
@@ -563,12 +610,12 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
                         }
                     }
                     Ran::TimedOut => return c.notes.push(Note::GitTimedOut),
-                    // none holds it, or git does not know the sha
-                    _ => {
-                        let text = format!("history rewritten since {}", utc(s.at));
-                        let cite = s.head[..12].to_string();
-                        let kind = Kind::Rewritten;
-                        return c.push(Item { kind, cite, text }, 0);
+                    // the check above answered, so git has the sha: this failure is git's
+                    Ran::Failed(_) => return c.notes.push(Note::GitFailed),
+                    // no ref holds it
+                    Ran::Ok(_) => {
+                        let item = rewritten(s);
+                        return c.push(item, 0);
                     }
                 }
             }
@@ -590,7 +637,7 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
     let log = match log {
         Ran::Ok(s) => s,
         Ran::TimedOut => return c.notes.push(Note::GitTimedOut),
-        Ran::Failed(_) => return,
+        Ran::Failed(_) => return c.notes.push(Note::GitFailed),
     };
     let all: Vec<(Item, usize)> = log
         .split('\0')
@@ -605,10 +652,19 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
     for (i, hidden) in all.into_iter().take(CAP) {
         c.push(i, hidden);
     }
-    let total = count.ok().and_then(|n| n.trim().parse::<usize>().ok());
+    // The count matters only past the cap. With no number the listed commits are
+    // the same, so its notes leave the mark free, as the folder notes do (#2275).
+    let total = match count {
+        Ran::Ok(n) => n.trim().parse::<usize>().map_err(|_| Note::CountFailed),
+        Ran::TimedOut => Err(Note::CountTimedOut),
+        Ran::Failed(_) => Err(Note::CountFailed),
+    };
     match total {
-        Some(t) if t > CAP => c.more.push((Kind::Commit, More::Exactly(t - CAP))),
-        None if listed > CAP => c.more.push((Kind::Commit, More::AtLeast(1))),
+        Ok(t) if t > CAP => c.more.push((Kind::Commit, More::Exactly(t - CAP))),
+        Err(note) if listed > CAP => {
+            c.more.push((Kind::Commit, More::AtLeast(1)));
+            c.notes.push(note);
+        }
         _ => {}
     }
     match capture::wait(names, end) {
@@ -618,8 +674,8 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
             c.hidden += folders_hidden;
         }
         Ran::TimedOut => c.notes.push(Note::FoldersTimedOut),
-        // a treeless clone, say: the line is left out, as a failed log leaves its commits
-        Ran::Failed(_) => {}
+        // a treeless clone, say: the line is left out, and the list says so
+        Ran::Failed(_) => c.notes.push(Note::FoldersFailed),
     }
 }
 
@@ -627,8 +683,8 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
 /// so one [`Note::MovedBack`] counts the commits it went back, and `true` ends
 /// the listing. `false` for a HEAD on another line, whose own commits are
 /// listed, git having answered no (exit 1). A check or count that runs past
-/// the budget leaves the git note; one that fails otherwise leaves nothing,
-/// as a failed log does, and ends the listing too (#2267). It takes the notes
+/// the budget leaves the git note, one that fails otherwise the failed-git
+/// note (#2271), and either ends the listing (#2267). It takes the notes
 /// alone, as `from` borrows the last-seen record.
 fn moved_back(notes: &mut Vec<Note>, top: &str, from: &str, head: &str, end: Instant) -> bool {
     let args = ["merge-base", "--is-ancestor", head, from];
@@ -640,22 +696,33 @@ fn moved_back(notes: &mut Vec<Note>, top: &str, from: &str, head: &str, end: Ins
         }
         // 1 is git's "no"; any other failure is no answer, so nothing is listed
         Ran::Failed(Some(1)) => return false,
-        Ran::Failed(_) => return true,
+        Ran::Failed(_) => {
+            notes.push(Note::GitFailed);
+            return true;
+        }
     }
     let range = format!("{head}..{from}");
     match capture::wait(capture::spawn_git(top, &[], &["rev-list", "--count", &range]), end) {
-        Ran::Ok(out) => {
-            if let Ok(n) = out.trim().parse() {
-                notes.push(Note::MovedBack {
-                    n,
-                    from: from[..12].to_string(),
-                });
-            }
-        }
+        Ran::Ok(out) => match out.trim().parse() {
+            Ok(n) => notes.push(Note::MovedBack {
+                n,
+                from: from[..12].to_string(),
+            }),
+            // exit 0 with no number is no answer either (#2275)
+            Err(_) => notes.push(Note::GitFailed),
+        },
         Ran::TimedOut => notes.push(Note::GitTimedOut),
-        Ran::Failed(_) => {}
+        Ran::Failed(_) => notes.push(Note::GitFailed),
     }
     true
+}
+
+/// The item for a last-seen sha that no ref holds, or that git does not have.
+fn rewritten(s: &Seen) -> Item {
+    let text = format!("history rewritten since {}", utc(s.at));
+    let cite = s.head[..12].to_string();
+    let kind = Kind::Rewritten;
+    Item { kind, cite, text }
 }
 
 /// The top-level entries in `log -z --name-only --format=%x00` output: an

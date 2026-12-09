@@ -1480,7 +1480,7 @@ fn finished(answer: Result<String, Fail>, events: Option<&Events>, reads: bool) 
                 ..Finished::default()
             },
             Err(e) => Finished {
-                err: Some(e),
+                err: Some(e.to_string()),
                 ..Finished::default()
             },
         },
@@ -1488,7 +1488,7 @@ fn finished(answer: Result<String, Fail>, events: Option<&Events>, reads: bool) 
         Err(f) => {
             let f = f.to_string();
             Finished {
-                err: Some(unwrap_json(&f).err().unwrap_or(f)),
+                err: Some(unwrap_json(&f).err().map_or(f, |e| e.to_string())),
                 ..Finished::default()
             }
         }
@@ -1914,7 +1914,7 @@ fn main() {
         return;
     }
     if o.overlap {
-        std::process::exit(overlap_main(&o));
+        std::process::exit(overlap_main(&o, Path::new(env!("CARGO_MANIFEST_DIR"))));
     }
     run(&o, std::env::current_exe());
 }
@@ -3211,6 +3211,11 @@ fn print_compare(sides: &[(&PathBuf, &[Row]); 2]) {
 /// reason both readers of [`result_event`] give.
 const NOT_CLAUDE_JSON: &str = "not a claude json result";
 
+/// What a judge calls a result claude marked as an error, the one class that
+/// never carries the result's text (#1714): [`JsonError::class`] and the yes or
+/// no judges' reader both name it so (#2297).
+const ERROR_RESULT: &str = "an error result";
+
 /// The result event of `claude -p --output-format json`: an object whose
 /// `type` is `result`, or an array's (`--verbose`) last such. `None` for text
 /// that is not json, `Some(None)` for json that holds no result event.
@@ -3227,24 +3232,60 @@ fn result_event(out: &str) -> Option<Option<serde_json::Value>> {
 /// ([`result_event`]; [`spent`], the panel's one rule for a result's cost and
 /// tokens). Text that is not json is the reply as it stands (a stand-in claude).
 /// Json with no string result, an empty one or one marked `is_error` is a failed
-/// call: grading it would find tags in the json.
-fn unwrap_json(out: &str) -> Result<(String, Spent), String> {
+/// call ([`JsonError`]): grading it would find tags in the json.
+fn unwrap_json(out: &str) -> Result<(String, Spent), JsonError> {
     let v = match result_event(out) {
         None => return Ok((out.to_string(), Spent::default())),
-        Some(None) => return Err(NOT_CLAUDE_JSON.into()),
+        Some(None) => return Err(JsonError::NotClaudeJson),
         Some(Some(v)) => v,
     };
     let result = v["result"].as_str();
     let subtype = v["subtype"].as_str();
     if v["is_error"] == true {
-        return Err(result.or(subtype).unwrap_or("an error result").into());
+        return Err(JsonError::IsError(result.or(subtype).unwrap_or(ERROR_RESULT).into()));
     }
     let text = match result {
-        Some(t) if t.trim().is_empty() => return Err("no answer".into()),
+        Some(t) if t.trim().is_empty() => return Err(JsonError::NoAnswer),
         Some(t) => t,
-        None => return Err(subtype.unwrap_or(NOT_CLAUDE_JSON).into()),
+        None => return Err(subtype.map_or(JsonError::NotClaudeJson, |s| JsonError::Subtype(s.into()))),
     };
     Ok((text.to_string(), spent(&v)))
+}
+
+/// Why [`unwrap_json`] found no reply, by kind. Its text is the result's own
+/// for an error result, which may quote the input, and fixed words or claude's
+/// subtype name for every other kind.
+#[derive(Debug)]
+enum JsonError {
+    /// marked `is_error`: its result text, else its subtype, else [`ERROR_RESULT`]
+    IsError(String),
+    /// a result that is empty or only white space
+    NoAnswer,
+    /// json that holds no result event, or a result that is no string and has no subtype
+    NotClaudeJson,
+    /// a result with no text and a subtype, such as `error_max_turns`
+    Subtype(String),
+}
+
+impl std::fmt::Display for JsonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            JsonError::IsError(t) | JsonError::Subtype(t) => f.write_str(t),
+            JsonError::NoAnswer => f.write_str("no answer"),
+            JsonError::NotClaudeJson => f.write_str(NOT_CLAUDE_JSON),
+        }
+    }
+}
+
+impl JsonError {
+    /// The error as a judge call names it (#2289): its kind's own words, and
+    /// for an error result [`ERROR_RESULT`], never the result's text (#1714).
+    fn class(&self) -> String {
+        match self {
+            JsonError::IsError(_) => ERROR_RESULT.into(),
+            JsonError::NoAnswer | JsonError::NotClaudeJson | JsonError::Subtype(_) => self.to_string(),
+        }
+    }
 }
 
 /// Mean and median call time over the rows that recorded one.
@@ -3395,10 +3436,10 @@ fn purpose_calibrate(file: &Path, o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
-/// `--overlap` (#710): the exit code of [`overlap_check`], or 2 when it could
-/// not run.
-fn overlap_main(o: &Opts) -> i32 {
-    overlap_check(o).unwrap_or_else(|e| {
+/// `--overlap` (#710) on the prompt files under the crate's root `root`: the
+/// exit code of [`overlap_check`], or 2 when it could not run.
+fn overlap_main(o: &Opts, root: &Path) -> i32 {
+    overlap_check(o, root).unwrap_or_else(|e| {
         eprintln!("panel_eval: --overlap: {e}");
         2
     })
@@ -3454,12 +3495,12 @@ fn overlap_case(c: &Case) -> String {
 /// The copied-span check (#1798), beside the judge: prints a `COPY` record,
 /// the case id and the line, never the case's text, for each changed line
 /// that copies a held-out case ([`overlap::copies`]), and returns how many.
-/// The known text is the prompt files' lines but the changed ones, and the
-/// tune cases' sections.
-fn copy_check(lines: &[String], cases: &[Case], tune: &[Case]) -> Result<usize, String> {
+/// The known text is the lines of the prompt files under `root` but the
+/// changed ones, and the tune cases' sections.
+fn copy_check(lines: &[String], cases: &[Case], tune: &[Case], root: &Path) -> Result<usize, String> {
     let text = |c: &Case| overlap_sections(c).map(|(_, t)| t);
     let tune: Vec<String> = tune.iter().flat_map(text).collect();
-    let known = overlap::known(&prompt_texts(Path::new(env!("CARGO_MANIFEST_DIR")))?, lines, &tune);
+    let known = overlap::known(&prompt_texts(root)?, lines, &tune);
     let held: Vec<overlap::Spans> = cases
         .iter()
         .map(|c| overlap::Spans::of(text(c).iter().map(String::as_str)))
@@ -3497,14 +3538,14 @@ fn prompt_texts(root: &Path) -> Result<Vec<String>, String> {
 /// a `FLAG` record per flagged pair, with the case id and the line, never the
 /// case's text, then an `overlap` record of counts. Returns 1 when a pair is
 /// copied, flagged or left unchecked by a failed call.
-fn overlap_check(o: &Opts) -> Result<i32, String> {
+fn overlap_check(o: &Opts, root: &Path) -> Result<i32, String> {
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
     // the tune cases before `--only`: it narrows the cases checked, never the known text
     let (mut cases, tune): (Vec<Case>, Vec<Case>) = load(&o.cases, o.blind.as_deref())?.cases.into_iter().partition(|c| c.holdout);
     pick(&mut cases, o);
     let lines = match &o.from_to {
         Some((from, to)) => overlap::new_lines(&read(from)?, &read(to)?),
-        None => overlap::added_lines(&prompt_diff(&o.base)?),
+        None => overlap::added_lines(&prompt_diff(root, &o.base)?),
     };
     let claude = std::env::var("COCKPIT_CLAUDE")
         .ok()
@@ -3514,7 +3555,7 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     if cases.is_empty() && !lines.is_empty() {
         return Err(format!("{} changed lines and no held-out case to check them against", lines.len()));
     }
-    let copied = copy_check(&lines, &cases, &tune)?;
+    let copied = copy_check(&lines, &cases, &tune, root)?;
     let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), &overlap::framed_question());
     let texts: Vec<String> = cases.iter().map(overlap_case).collect();
     let pairs: Vec<(&str, &str)> = lines
@@ -3559,10 +3600,26 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     Ok(i32::from(copied + flagged + failed > 0))
 }
 
-/// What `git diff BASE` changes in the prompt files ([`prompt_git`]), the
-/// working tree against `base`, with no context lines.
-fn prompt_diff(base: &str) -> Result<String, String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+/// What `git diff BASE` changes in the prompt files ([`prompt_git`]) under the
+/// crate's root `root`, the working tree against `base`, with no context lines.
+/// That diff holds tracked files alone, so a prompt file git does not track yet
+/// (`ls-files --others --exclude-standard`) is an error that names it (#1802):
+/// none of its lines would reach a check. An ignored file, a swap file say, is
+/// no prompt file ([`prompt_texts`]).
+fn prompt_diff(root: &Path, base: &str) -> Result<String, String> {
+    let others = prompt_git(root, &["ls-files", "-z", "--others", "--exclude-standard"])?;
+    let untracked: Vec<_> = others
+        .split(|b| *b == 0)
+        .filter(|f| !f.is_empty())
+        .map(String::from_utf8_lossy)
+        .collect();
+    if !untracked.is_empty() {
+        let (its, it) = if untracked.len() == 1 { ("its", "it") } else { ("their", "them") };
+        return Err(format!(
+            "git does not track {}: {its} lines are in no diff; git add {it}",
+            untracked.join(", ")
+        ));
+    }
     let diff = prompt_git(root, &["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U0", base])?;
     Ok(String::from_utf8_lossy(&diff).into_owned())
 }
@@ -3570,9 +3627,15 @@ fn prompt_diff(base: &str) -> Result<String, String> {
 /// git in the crate's root `root`, run with `args` on the prompt files: the
 /// files git tracks in `tui/prompts`, the one place that names the folder.
 /// `--overlap`'s diff and the copied-span check's known text both go through
-/// it, so the two read the same files. A git that fails is an error.
+/// it, so the two read the same files. git runs with none of the variables
+/// that point it at another repo ([`REDIRECT`], #2285). A git that fails is an
+/// error.
 fn prompt_git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    let o = std::process::Command::new("git")
+    let mut git = std::process::Command::new("git");
+    for v in REDIRECT {
+        git.env_remove(v);
+    }
+    let o = git
         .arg("-C")
         .arg(root)
         .args(args)
@@ -4606,9 +4669,9 @@ mod tests {
     #[test]
     fn a_json_error_result_is_a_failed_call() {
         let j = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"result":"overloaded"}"#;
-        assert_eq!(unwrap_json(j).unwrap_err(), "overloaded");
+        assert_eq!(unwrap_json(j).unwrap_err().to_string(), "overloaded");
         let bare = r#"{"type":"result","subtype":"error_max_turns","is_error":true}"#;
-        assert_eq!(unwrap_json(bare).unwrap_err(), "error_max_turns");
+        assert_eq!(unwrap_json(bare).unwrap_err().to_string(), "error_max_turns");
     }
 
     #[test]
@@ -4618,25 +4681,29 @@ mod tests {
         let (text, u) = unwrap_json(j).unwrap();
         assert_eq!((text.as_str(), u.cost_usd), ("<prompt>p</prompt>", Some(0.5)));
         let none = r#"[{"type":"assistant","text":"<prompt>no</prompt>"}]"#;
-        assert_eq!(unwrap_json(none).unwrap_err(), "not a claude json result");
+        assert_eq!(unwrap_json(none).unwrap_err().to_string(), "not a claude json result");
     }
 
     #[test]
     fn json_without_a_string_result_is_a_failed_call() {
         let turns = r#"{"type":"result","subtype":"error_max_turns","is_error":false}"#;
-        assert_eq!(unwrap_json(turns).unwrap_err(), "error_max_turns");
+        assert_eq!(unwrap_json(turns).unwrap_err().to_string(), "error_max_turns");
         let other = r#"{"a":"<prompt>p</prompt>"}"#;
-        assert_eq!(unwrap_json(other).unwrap_err(), "not a claude json result");
+        assert_eq!(unwrap_json(other).unwrap_err().to_string(), "not a claude json result");
         let typed = r#"{"type":"assistant","result":"<prompt>p</prompt>"}"#;
-        assert_eq!(unwrap_json(typed).unwrap_err(), "not a claude json result", "not a result event");
+        assert_eq!(
+            unwrap_json(typed).unwrap_err().to_string(),
+            "not a claude json result",
+            "not a result event"
+        );
         let number = r#"{"type":"result","result":7}"#;
-        assert_eq!(unwrap_json(number).unwrap_err(), "not a claude json result");
+        assert_eq!(unwrap_json(number).unwrap_err().to_string(), "not a claude json result");
     }
 
     #[test]
     fn an_empty_json_result_is_no_answer() {
         let j = r#"{"type":"result","is_error":false,"result":" \n"}"#;
-        assert_eq!(unwrap_json(j).unwrap_err(), "no answer");
+        assert_eq!(unwrap_json(j).unwrap_err().to_string(), "no answer");
     }
 
     #[test]
@@ -8403,6 +8470,7 @@ esac
             .env("PANEL_EVAL_OVERLAP_ARGS", args)
             .env("COCKPIT_CLAUDE", p("claude"))
             .env("OVERLAP_STUB_LOG", p("calls.log"))
+            .env("PANEL_EVAL_OVERLAP_ROOT", env!("CARGO_MANIFEST_DIR"))
             .env("TMPDIR", p("tmp"));
         c
     }
@@ -8415,7 +8483,8 @@ esac
             println!();
             let mut o = opts(args.split('\n').map(String::from)).unwrap();
             o.blind = std::env::var_os("PANEL_EVAL_OVERLAP_BLIND").map(PathBuf::from);
-            std::process::exit(overlap_main(&o));
+            let root = std::env::var_os("PANEL_EVAL_OVERLAP_ROOT").expect("PANEL_EVAL_OVERLAP_ROOT");
+            std::process::exit(overlap_main(&o, Path::new(&root)));
         }
     }
 
@@ -8884,6 +8953,137 @@ esac
         assert!(e.starts_with("git ls-files -z: "), "{e}");
     }
 
+    /// [`prompt_repo`]'s index committed, the base `--overlap`'s diff reads.
+    fn commit_base(d: &judge::Scratch) {
+        git_in(&d.0, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "base"]);
+    }
+
+    /// A prompt file git does not track is in no `git diff`, so `--overlap`'s
+    /// diff is an error that names it (#1802), never a diff that leaves its
+    /// lines out. An ignored swap file and an untracked file outside `prompts`
+    /// are not named.
+    #[test]
+    fn an_untracked_prompt_file_stops_the_diff_naming_it() {
+        let files = [
+            ("prompts/old.txt", "a\n"),
+            ("prompts/new.txt", "new rule line\n"),
+            ("prompts/.old.txt.swp", "ignored swap\n"),
+            (".gitignore", "*.swp\n"),
+            ("other.txt", "untracked elsewhere\n"),
+        ];
+        let d = prompt_repo("diff-untracked", &files, &["prompts/old.txt", ".gitignore"]);
+        commit_base(&d);
+        let e = prompt_diff(&d.0, "HEAD").unwrap_err();
+        assert_eq!(e, "git does not track prompts/new.txt: its lines are in no diff; git add it");
+    }
+
+    /// Two untracked prompt files are named together, and the refusal speaks of
+    /// them in the plural (#2284).
+    #[test]
+    fn two_untracked_prompt_files_are_named_as_them() {
+        let files = [("prompts/old.txt", "a\n"), ("prompts/a.txt", "one\n"), ("prompts/b.txt", "two\n")];
+        let d = prompt_repo("diff-untracked-two", &files, &["prompts/old.txt"]);
+        commit_base(&d);
+        let e = prompt_diff(&d.0, "HEAD").unwrap_err();
+        assert_eq!(
+            e,
+            "git does not track prompts/a.txt, prompts/b.txt: their lines are in no diff; git add them"
+        );
+    }
+
+    /// `--overlap` with no `--from`, on a scratch repo holding an untracked
+    /// prompt file, runs to exit 2 and names the file on stderr (#2284). It stops
+    /// before the ledger and the judge: the stand-in claude is never called.
+    #[test]
+    fn overlap_on_an_untracked_prompt_file_exits_2_naming_it() {
+        let d = overlap_dir("ov-untracked");
+        let repo = prompt_repo(
+            "ov-untracked-repo",
+            &[("prompts/old.txt", "a\n"), ("prompts/new.txt", "b\n")],
+            &["prompts/old.txt"],
+        );
+        commit_base(&repo);
+        let p = |f: &str| d.0.join(f).display().to_string();
+        let args = ["--overlap", "--cases", &p("cases.txt"), "--ledger", &p("cost.tsv")].join("\n");
+        let o = overlap_command(&d.0, "", &[])
+            .env("PANEL_EVAL_OVERLAP_ARGS", args)
+            .env("PANEL_EVAL_OVERLAP_ROOT", &repo.0)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(2), "{err}");
+        let want = "panel_eval: --overlap: git does not track prompts/new.txt: its lines are in no diff; git add it";
+        assert!(err.lines().any(|l| l == want), "{err}");
+        assert_eq!(calls(&d.0), 0);
+    }
+
+    /// With every prompt file tracked, the diff is `git diff BASE`'s, an
+    /// ignored swap file beside it no error.
+    #[test]
+    fn the_diff_of_tracked_prompt_files_passes_an_ignored_file() {
+        let files = [
+            ("prompts/old.txt", "a\n"),
+            ("prompts/.old.txt.swp", "ignored swap\n"),
+            (".gitignore", "*.swp\n"),
+        ];
+        let d = prompt_repo("diff-tracked", &files, &["prompts/old.txt", ".gitignore"]);
+        commit_base(&d);
+        std::fs::write(d.0.join("prompts/old.txt"), "a\nb\n").unwrap();
+        assert_eq!(overlap::added_lines(&prompt_diff(&d.0, "HEAD").unwrap()), ["b"]);
+    }
+
+    /// A folder git cannot read as a repo is an error from the untracked
+    /// listing, never a diff read as if nothing were untracked.
+    #[test]
+    fn the_diff_where_git_cannot_list_untracked_files_is_an_error() {
+        let d = scratch("diff-badrepo");
+        std::fs::write(d.0.join(".git"), "gitdir: /nonexistent/panel-eval-diff-badrepo\n").unwrap();
+        let e = prompt_diff(&d.0, "HEAD").unwrap_err();
+        assert!(e.starts_with("git ls-files "), "{e}");
+    }
+
+    /// Not a test of its own: the child [`the_diff_reads_its_own_repo_whatever_git_dir_says`]
+    /// starts. It prints each line [`prompt_diff`] adds in PANEL_EVAL_PROMPT_DIFF_ROOT
+    /// against HEAD, or the error.
+    #[test]
+    fn prompt_diff_child() {
+        if let Some(root) = std::env::var_os("PANEL_EVAL_PROMPT_DIFF_ROOT") {
+            // libtest's `test ... ` has no newline yet: records start on their own line
+            println!();
+            match prompt_diff(Path::new(&root), "HEAD") {
+                Ok(d) => overlap::added_lines(&d).iter().for_each(|l| println!("ADDED\t{l}")),
+                Err(e) => println!("ERROR\t{e}"),
+            }
+            std::process::exit(0);
+        }
+    }
+
+    /// A GIT_DIR and GIT_WORK_TREE the caller set to another repo do not move
+    /// the diff (#2285): `prompt_diff` reads the scratch repo's prompt files,
+    /// never that repo's.
+    #[test]
+    fn the_diff_reads_its_own_repo_whatever_git_dir_says() {
+        let d = prompt_repo("diff-own", &[("prompts/p.txt", "a\n")], &["prompts/p.txt"]);
+        commit_base(&d);
+        std::fs::write(d.0.join("prompts/p.txt"), "a\nscratch line\n").unwrap();
+        let other = prompt_repo("diff-other", &[("prompts/p.txt", "b\n")], &["prompts/p.txt"]);
+        commit_base(&other);
+        std::fs::write(other.0.join("prompts/p.txt"), "b\nother line\n").unwrap();
+        let o = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tests::prompt_diff_child", "--nocapture", "--test-threads=1"])
+            .env("PANEL_EVAL_PROMPT_DIFF_ROOT", &d.0)
+            .env("GIT_DIR", other.0.join(".git"))
+            .env("GIT_WORK_TREE", &other.0)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&o.stdout);
+        let got: Vec<&str> = out
+            .lines()
+            .filter(|l| l.starts_with("ADDED\t") || l.starts_with("ERROR\t"))
+            .collect();
+        assert_eq!(got, ["ADDED\tscratch line"], "{out}");
+    }
+
     /// A held-out write case and a held-out Explain case, every text section
     /// of each flow marked, so a row can tell which sections reach the judge.
     const OVERLAP_SECTIONS: &str = "=== held-w\nkind: ops\nwindow: bash · bash · /home/u\nexpect: write\nholdout: yes\n\
@@ -9065,6 +9265,10 @@ esac
 
         /// A stand-in claude that echoes its request's phrase on stderr and fails.
         const ECHOER: &str = "#!/bin/sh\ngrep -o 'fix that qz-echo' | head -n 1 >&2\nexit 1\n";
+
+        /// A stand-in claude that answers an error result quoting its request's phrase.
+        const ERROR_RESULT: &str = "#!/bin/sh\nq=$(grep -o 'fix that qz-echo' | head -n 1)\n\
+            printf '{\"type\":\"result\",\"is_error\":true,\"result\":\"%s\"}\\n' \"$q\"\n";
 
         /// Case `id` of `cases` answered with `reply`, graded.
         fn ended<'a>(cases: &'a [Case], id: &str, reply: &'a str) -> Ended<'a> {
@@ -9254,7 +9458,8 @@ esac
         }
 
         /// The round trip: a stand-in judge, sent the held-out case's request,
-        /// echoes it on stderr and fails; its line and row show none of it.
+        /// echoes it on stderr and fails. Its error names the exit alone (#1714),
+        /// and its line and row show none of it.
         #[test]
         fn a_held_out_judge_error_prints_only_its_class() {
             let dir = scratch("quiet-judge");
@@ -9265,12 +9470,57 @@ esac
             let echoer = fake(&dir.0, ECHOER);
             let judged = judge::judge_all(&echoer, "haiku", &input, 1, &dir.0);
             let why = judged[0].verdict.clone().unwrap_err();
-            assert_eq!(leaked(&why), ["qz-echo"], "the stand-in echoed the request: {why}");
+            assert_eq!(why, "claude exit status: 1");
             let row = row_of(&ended(&cases, "held-q", reply));
             assert_eq!(verdict_line(&row, &judged[0]), "judge ERR  held-q  held out: call failed");
             let mut rows = vec![(row, judge::Input::default())];
             judge_apply(&mut rows, &[0], &judged, "haiku");
             assert_eq!(leaked(&rows[0].0.to_string()), Vec::<&str>::new(), "{}", rows[0].0);
+        }
+
+        /// A stand-in judge, sent the held-out case's request, answers an error
+        /// result that quotes it. The judge's error names the class alone (#1714).
+        #[test]
+        fn a_judge_error_result_quoting_a_held_out_case_is_not_its_error() {
+            let dir = scratch("quiet-judge-result");
+            let cases = parse_cases(QUIET).unwrap();
+            let c = cases.iter().find(|c| c.id == "held-q").unwrap();
+            let input = [judge_input(c, "<prompt>x</prompt>", None)];
+            let judged = judge::judge_all(&fake(&dir.0, ERROR_RESULT), "haiku", &input, 1, &dir.0);
+            assert_eq!(judged[0].verdict.clone().unwrap_err(), "an error result");
+        }
+
+        /// The error a judge call on a held-out case gives when its stand-in claude
+        /// prints `json`: the class alone (#2289).
+        fn judge_error_for(name: &str, json: &str) -> String {
+            let dir = scratch(name);
+            let cases = parse_cases(QUIET).unwrap();
+            let c = cases.iter().find(|c| c.id == "held-q").unwrap();
+            let input = [judge_input(c, "<prompt>x</prompt>", None)];
+            let script = format!("#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' '{json}'\n");
+            let judged = judge::judge_all(&fake(&dir.0, &script), "haiku", &input, 1, &dir.0);
+            judged[0].verdict.clone().unwrap_err()
+        }
+
+        /// An empty result is "no answer", not an error result (#2289).
+        #[test]
+        fn a_judge_error_names_an_empty_result_no_answer() {
+            let json = r#"{"type":"result","is_error":false,"result":" "}"#;
+            assert_eq!(judge_error_for("quiet-judge-empty", json), "no answer");
+        }
+
+        /// Json that holds no result event is "not a claude json result" (#2289).
+        #[test]
+        fn a_judge_error_names_json_with_no_result_not_claude_json() {
+            let json = r#"{"type":"assistant","text":"x"}"#;
+            assert_eq!(judge_error_for("quiet-judge-notjson", json), "not a claude json result");
+        }
+
+        /// A result with no text is named by its subtype (#2289).
+        #[test]
+        fn a_judge_error_names_a_textless_result_by_its_subtype() {
+            let json = r#"{"type":"result","subtype":"error_max_turns","is_error":false}"#;
+            assert_eq!(judge_error_for("quiet-judge-subtype", json), "error_max_turns");
         }
 
         #[test]

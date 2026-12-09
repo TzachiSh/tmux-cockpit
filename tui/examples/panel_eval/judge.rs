@@ -281,38 +281,14 @@ pub fn each<T: Send>(n: usize, jobs: usize, f: impl Fn(usize) -> T + Sync) -> Ve
     out.into_inner().unwrap().into_iter().map(|r| r.expect("every index run")).collect()
 }
 
+/// One judge call on `i` through [`ask_quiet`], so its error never carries the
+/// judge's stderr or an error result's text, either of which may quote a
+/// held-out case (#1714).
 fn judge_one(claude: &str, model: &str, i: &Input, system: &Path, cwd: &Path) -> Judged {
-    use std::io::Write;
-    let fail = |e: String| Judged {
-        verdict: Err(e),
-        cost_usd: None,
-    };
-    if let Err(e) = std::fs::create_dir(cwd) {
-        return fail(format!("{}: {e}", cwd.display()));
-    }
-    let mut c = claude_command(claude.as_ref(), argv(model, system), true);
-    c.current_dir(cwd).stdin(std::process::Stdio::piped());
-    c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-    let child = c.spawn().and_then(|mut ch| {
-        ch.stdin.take().expect("piped").write_all(prompt(i).as_bytes())?;
-        ch.wait_with_output()
-    });
-    let _ = std::fs::remove_dir_all(cwd);
-    let o = match child {
-        Ok(o) => o,
-        Err(e) => return fail(format!("{claude}: {e}")),
-    };
-    let text = String::from_utf8_lossy(&o.stdout).into_owned();
-    match unwrap_json(&text) {
-        Ok((answer, u)) if o.status.success() => Judged {
-            verdict: parse(&answer),
-            cost_usd: u.cost_usd,
-        },
-        Ok((_, u)) => Judged {
-            verdict: Err(format!("exit {}: {}", o.status, String::from_utf8_lossy(&o.stderr).trim())),
-            cost_usd: u.cost_usd,
-        },
-        Err(e) => fail(e),
+    let (answer, cost_usd) = ask_quiet(claude, model, &prompt(i), system, cwd);
+    Judged {
+        verdict: answer.and_then(|a| parse(&a)),
+        cost_usd,
     }
 }
 
@@ -359,8 +335,8 @@ fn call_quiet(
 
 /// One judge call of `model` on `input`, with `system` as its system prompt, in
 /// `cwd`, made and removed here: the answer's text and the call's cost. Its errors
-/// name what went wrong and never carry the judge's answer or its stderr, either of
-/// which may quote the input.
+/// name what went wrong ([`super::JsonError::class`]) and never carry the judge's
+/// answer or its stderr, either of which may quote the input.
 pub fn ask_quiet(claude: &str, model: &str, input: &str, system: &Path, cwd: &Path) -> (Result<String, String>, Option<f64>) {
     let o = match call_quiet(claude, argv(model, system), input, cwd, None) {
         Ok(o) => o,
@@ -369,7 +345,7 @@ pub fn ask_quiet(claude: &str, model: &str, input: &str, system: &Path, cwd: &Pa
     match unwrap_json(&String::from_utf8_lossy(&o.stdout)) {
         Ok((answer, u)) if o.status.success() => (Ok(answer), u.cost_usd),
         Ok((_, u)) => (Err(format!("claude {}", o.status)), u.cost_usd),
-        Err(_) => (Err("an error result".into()), None),
+        Err(e) => (Err(e.class()), None),
     }
 }
 
@@ -451,7 +427,7 @@ pub fn yes_no(out: &str) -> (Result<bool, String>, Option<f64>) {
         return (Err("no answer that fits the schema after its retries".into()), usd);
     }
     if v["is_error"] == true {
-        return (Err("an error result".into()), usd);
+        return (Err(super::ERROR_RESULT.into()), usd);
     }
     let answer = v["structured_output"]["answer"].as_str().and_then(verdict_word);
     (answer.ok_or_else(|| "no structured answer".to_string()), usd)

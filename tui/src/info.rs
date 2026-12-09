@@ -4,7 +4,7 @@
 //! a text-entry screen, so esc and q both close it.
 use crate::chrome;
 use crate::data::fmt_dur;
-use crate::data::info::{Facts, gather};
+use crate::data::info::{BaseRead, Facts, gather};
 use crate::panel::view::wrap;
 use crate::theme::{Glyphs, Theme};
 use crossterm::event::{self, Event, KeyCode, KeyEventKind};
@@ -83,8 +83,10 @@ pub fn rows(x: &Facts, g: &Glyphs, w: usize) -> Vec<(String, String)> {
         format!("  {} queued: {}", g.dot, x.spool)
     };
     r.push(("review", format!("{}{spool}", if x.review.is_empty() { dash } else { &x.review })));
-    if let Some(b) = &x.base {
-        r.push(("base", format!("{}  ({})", b.label, b.rev)));
+    match &x.base {
+        BaseRead::Base(b) => r.push(("base", format!("{}  ({})", b.label, b.rev))),
+        BaseRead::Failed => r.push(("base", "git: failed to read HEAD".into())),
+        BaseRead::Absent => {}
     }
     r.push(("session", if x.sid.is_empty() { dash.into() } else { x.sid.clone() }));
     r.push(("title", if x.title.is_empty() { dash.into() } else { x.title.clone() }));

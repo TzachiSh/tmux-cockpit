@@ -31,6 +31,8 @@ type World = {
   read?: 'throw' // the token file cannot be read
   store?: 'get' | 'set' // the store rejects a read, or a write
   nopane?: boolean // TMUX_PANE unset
+  state?: 'throw' | 'fail' // agent-state cannot be run, or exits 1
+  redact?: 'throw' // session.redact rejects
 }
 
 // Each world has a pane of its own: the mod keeps what it last told agent-state per pane, for as
@@ -44,6 +46,7 @@ let panes = 0
 function world($: Engine, on: On, w: World = {}) {
   const sent: { url: string; headers: Record<string, string>; init: unknown }[] = []
   const told: string[][] = []
+  const logs: { text: string; to: string }[] = []
   const answers: Answer[] = []
   const store: Record<string, unknown> = {}
   let stats = 0
@@ -53,7 +56,13 @@ function world($: Engine, on: On, w: World = {}) {
     : name === 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC' && w.quiet ? '1'
     : undefined
   const text = () => w.text ?? `${TOKEN}\n`
-  const redact = (t: string) => t.replaceAll('maskme', '[masked]')
+  const redact = (t: string) => {
+    if (w.redact === 'throw') throw new Error('could not mask maskme')
+    return t.replaceAll('maskme', '[masked]')
+  }
+  // A hook's deny is what rejects the caller's promise (API types, ValueOrDeny), as a throw is
+  // skipped.
+  const masked = (t: string) => (w.redact === 'throw' ? { deny: 'could not mask maskme' } : { value: redact(t) })
   const run = (argv: readonly string[]) => {
     const [cmd, ...args] = argv
     if (cmd === 'tmux') {
@@ -69,7 +78,9 @@ function world($: Engine, on: On, w: World = {}) {
       return { ...RUN, stdout: `${file}\n${w.dir ?? DIR_OK}\n` }
     }
     if (cmd?.endsWith('/../../scripts/agent-state')) {
+      if (w.state === 'throw') throw new Error('spawn EACCES')
       told.push(args)
+      if (w.state === 'fail') return { ...RUN, exitCode: 1, stderr: 'no server running on maskme\nmore\n' }
       return RUN
     }
     throw new Error(`no such command here: ${cmd}`)
@@ -81,8 +92,12 @@ function world($: Engine, on: On, w: World = {}) {
     return { value: undefined }
   })
   on('fs.read', () => ({ value: text() }))
-  on('session.redact', (_, e) => ({ value: redact(e.text) }))
+  on('session.redact', (_, e) => masked(e.text))
   on('process.run', (_, e) => ({ value: run(e.argv) }))
+  on('ui.log', (_, e) => {
+    logs.push({ text: e.text, to: e.to })
+    return { value: undefined }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   // What the start hook's other parts need (send.js, wakes.js), which these tests leave alone.
   on('session.id', () => ({ value: `sid${pane}` }))
@@ -115,6 +130,7 @@ function world($: Engine, on: On, w: World = {}) {
       },
     },
     session: { redact: async (t: string) => redact(t) },
+    ui: { log: (text: string, o: { to: string }) => void logs.push({ text, to: o.to }) },
     process: { run: async (argv: readonly string[]) => run(argv) },
   }
   const net = (e: { url: string; init?: { headers?: Record<string, string> } }) => {
@@ -148,7 +164,7 @@ function world($: Engine, on: On, w: World = {}) {
   }
   // What account-mod was told for this pane.
   const mark = (...words: string[]) => ['account-mod', pane, ...words]
-  return { sent, told, answers, store, started, ask, mark, w }
+  return { sent, told, logs, answers, store, started, ask, mark, pane, w }
 }
 
 const refused = (why: string) => `cockpit: 2's token was refused: ${why}. Nothing was sent.`
@@ -160,6 +176,104 @@ test('the session start marks the mod loaded', async ($, on) => {
   await w.started()
   expect(w.told).toEqual([w.mark('loaded')])
 })
+
+test('a session start with no TMUX_PANE writes no mark, and says so in the debug log alone',
+  async ($, on) => {
+    const w = world($, on, { nopane: true })
+    await w.started()
+    expect(w.told).toEqual([])
+    const text = 'cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set'
+    expect(w.logs).toEqual([{ text, to: 'debug' }])
+  })
+
+test('a loaded mark that agent-state exits 1 on is said on the transcript, with its first stderr line masked',
+  async ($, on) => {
+    const w = world($, on, { state: 'fail' })
+    await w.started()
+    const why = 'agent-state account-mod exited 1: no server running on [masked]'
+    const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
+    expect(w.logs).toEqual([{ text, to: 'transcript' }])
+  })
+
+test('a mark that keeps failing is said on the transcript once, then in the debug log, until it is written',
+  async ($, on) => {
+    const w = world($, on, { state: 'fail' })
+    await w.started()
+    await w.started()
+    w.w.state = undefined
+    await w.started()
+    w.w.state = 'fail'
+    await w.started()
+    const why = 'agent-state account-mod exited 1: no server running on [masked]'
+    const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
+    expect(w.logs).toEqual([
+      { text, to: 'transcript' },
+      { text, to: 'debug' },
+      { text, to: 'transcript' },
+    ])
+    expect(w.told).toHaveLength(4)
+  })
+
+// Every step goes through ask, so every mark here is told by the module this file imports. A
+// session start reaches the hooks module the kit loaded, whose failing marks are its own: a start
+// and a request never share one, so only requests can show two words on one key.
+test('a mark failing on two words of one pane is said once per word, and a write clears its own word alone',
+  async ($, on) => {
+    const w = world($, on, { state: 'fail', file: 'regular file|644|1000|108|42|1700000000' })
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining('file mode 644, not 600') })
+    w.w.file = undefined
+    expect(await w.ask()).toEqual({ status: 200 })
+    w.w.state = undefined
+    expect(await w.ask()).toEqual({ status: 200 })
+    w.w.state = 'fail'
+    w.w.file = 'regular file|644|1000|108|42|1700000000'
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining('file mode 644, not 600') })
+    w.w.file = undefined
+    w.w.bill = '3'
+    expect(await w.ask()).toEqual({ status: 200 })
+    const why = 'agent-state account-mod exited 1: no server running on [masked]'
+    const line = (word: string) =>
+      `cockpit: the account mod's ${word} mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
+    expect(w.logs).toEqual([
+      { text: line('refused'), to: 'transcript' },
+      { text: line('on'), to: 'transcript' },
+      { text: line('refused'), to: 'debug' },
+      { text: line('on'), to: 'transcript' },
+    ])
+    expect(w.told).toEqual([
+      w.mark('refused', '2', 'file mode 644, not 600'),
+      w.mark('on', '2'),
+      w.mark('on', '2'),
+      w.mark('refused', '2', 'file mode 644, not 600'),
+      w.mark('on', '3'),
+    ])
+  })
+
+test('a mark whose line redact rejects is said with a fixed line, and no stderr',
+  async ($, on) => {
+    const w = world($, on, { state: 'fail', redact: 'throw' })
+    await w.started()
+    const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: its why could not be masked`
+    expect(w.logs).toEqual([{ text, to: 'transcript' }])
+  })
+
+test('a refusal whose why redact rejects is denied and marked with a fixed why',
+  async ($, on) => {
+    const w = world($, on, { file: 'regular file|644|1000|108|42|1700000000', redact: 'throw' })
+    const why = 'its why could not be masked'
+    expect(await w.ask()).toEqual({ denied: refused(why) })
+    expect(w.sent).toEqual([])
+    expect(w.told).toEqual([w.mark('refused', '2', why)])
+  })
+
+test('an on mark whose agent-state cannot be run is said on the transcript, and the request stands',
+  async ($, on) => {
+    const w = world($, on, { state: 'throw' })
+    expect(await w.ask()).toEqual({ status: 200 })
+    const why = 'agent-state account-mod was refused, did not start or timed out'
+    const text = `cockpit: the account mod's on mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
+    expect(w.logs).toEqual([{ text, to: 'transcript' }])
+  })
 
 test('with no @cockpit_bill a model request reaches the engine as it came, authorization included',
   async ($, on) => {
