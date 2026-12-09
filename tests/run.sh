@@ -296,9 +296,8 @@ beside_left() {
         "$(ls -ld "$BESIDE" 2>&1)"
 }
 # The suite itself runs inside the user's tmux, so its own $TMUX would send
-# every bare call straight back to the live server. Drop it. CLAUDE_JOB_DIR goes too: a suite
-# run from a background session's shell would make every status line a worker's (#2255).
-unset TMUX TMUX_PANE CLAUDE_JOB_DIR
+# every bare call straight back to the live server. Drop it.
+unset TMUX TMUX_PANE
 # The hooks and the transcript reader take the projects tree from it: the tests use $HOME's.
 unset CLAUDE_CONFIG_DIR
 # The hooks say when Claude Code's scrub hides that dir from them (#1429).
@@ -325,7 +324,7 @@ unset XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME
 unset COCKPIT_LOG VISUAL EDITOR
 # Switches: each changes what a script does, and so a row's verdict.
 unset COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_POLL_KEY
-unset REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND
+unset REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR
 # The tmux the board runs. A board a block starts without its own value would send its
 # commands, set-option among them, to whatever the caller's names: "tmux -L work" is a
 # documented use. Unset, the board runs the tmux on PATH, which is the suite's shim.
@@ -20582,7 +20581,7 @@ echo "== the suite sees none of its caller's folders, log, editors or switches (
 cvs="XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME COCKPIT_LOG"
 cvs="$cvs VISUAL EDITOR COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE"
 cvs="$cvs COCKPIT_PROC_DIR COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE"
-cvs="$cvs CLAUDE_CODE_SESSION_KIND COCKPIT_TMUX COCKPIT_CLAUDE COCKPIT_ACTION"
+cvs="$cvs CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR COCKPIT_TMUX COCKPIT_CLAUDE COCKPIT_ACTION"
 for cv in $cvs; do
     is "$cv is not in the suite's environment" "unset" "${!cv-unset}"
 done
@@ -20636,7 +20635,8 @@ nest_run "^the suite sees none of its caller|^install\.sh --check: one row|$(:
     COCKPIT_PANEL_NOTE="$CW/c/note" \
     COCKPIT_REVIEW_BASE=canary COCKPIT_PROC_DIR="$CW/c/proc" COCKPIT_POLL_KEY=canary \
     REVDIFF_CONFIG="$CW/c/revdiff" REVDIFF_EXCLUDE=canary CLAUDE_CODE_SESSION_KIND=canary \
-    COCKPIT_TMUX="$cw_ct/tmux" COCKPIT_CLAUDE="$CW/c/claude" COCKPIT_ACTION="$CW/c/act"
+    CLAUDE_JOB_DIR="$CW/c/job" COCKPIT_TMUX="$cw_ct/tmux" COCKPIT_CLAUDE="$CW/c/claude" \
+    COCKPIT_ACTION="$CW/c/act"
 is "the blocks that wrote there, run under the canaries: exit 0, no row failed" "0 0" \
    "$NEST_RC $NEST_FAIL$(nest_fails)"
 # A block renamed out of the pattern would drop from the run with every row still green.
@@ -20667,7 +20667,7 @@ is "COCKPIT_CLAUDE: the suite did not see it, and the caller's claude was not ru
 is "COCKPIT_ACTION: the suite did not see it, and the caller's file is empty" "1 0" \
    "$(cw_unseen COCKPIT_ACTION) $(wc -c < "$CW/c/act" | tr -d ' ')"
 for cw in COCKPIT_READONLY COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR \
-        COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND; do
+        COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR; do
     is "$cw: the suite did not see it" "1" "$(cw_unseen "$cw")"
 done
 sock_sweep "$CW/s"

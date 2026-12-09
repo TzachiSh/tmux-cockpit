@@ -88,8 +88,8 @@ The suite drops what its caller's environment could hand to a script under test
 `XDG_CACHE_HOME` and `XDG_DATA_HOME`; the file `COCKPIT_LOG`; the editors
 `VISUAL` and `EDITOR`; the switches `COCKPIT_READONLY`, `COCKPIT_PANEL_NOTE`,
 `COCKPIT_REVIEW_BASE`, `COCKPIT_PROC_DIR`, `COCKPIT_POLL_KEY`,
-`REVDIFF_CONFIG`, `REVDIFF_EXCLUDE`, `CLAUDE_CODE_SESSION_KIND` and
-`COCKPIT_ACTION`; and the programs `COCKPIT_TMUX` and `COCKPIT_CLAUDE`. A block
+`REVDIFF_CONFIG`, `REVDIFF_EXCLUDE`, `CLAUDE_CODE_SESSION_KIND`,
+`CLAUDE_JOB_DIR` and `COCKPIT_ACTION`; and the programs `COCKPIT_TMUX` and `COCKPIT_CLAUDE`. A block
 that needs one sets it itself.
 
 It also drops every exported `GIT_` name (#1099), by prefix: `GIT_DIR`,
