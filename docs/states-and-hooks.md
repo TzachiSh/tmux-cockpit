@@ -113,13 +113,19 @@ and one that cannot load `lib/tui.sh` hands over no queued review and leaves the
 text goes to the client, never to stdout, which is the hook's JSON or the status line. Until the
 install is fixed, each fault comes back: `review-gate`'s on each `Stop` and `agent-context`'s on
 each render. The fault loads `lib/fmt.sh` itself, so a fault without it stays unsaid.
+A `Stop` with no pane that cannot load `lib/xdg.sh` or `lib/hook.sh` has no client to show it
+on. That is an agent-view worker's `Stop`, one run under tmux from no pane, or one outside tmux
+(#2255). It writes one line to stderr and exits 1, with or without `lib/fmt.sh`. Claude Code
+takes that as a non-blocking error: the agent still stops, and the hook's "hook failed" notice
+shows the line. Exit 0 would hide it, and exit 2 would block the stop.
 `review-gate --concede` is the agent's own call: it keeps its stderr line and exits 1.
 
-A hook that runs outside tmux, with no `TMUX`, shows a fault nowhere (#2069). A fault matters
-only to a pane cockpit tracks, and such a hook has none and no client, while a bare `tmux` would
-show it on the default server's client. Claude Code shows no stderr of a hook that exits 0, so
-the fault stays unsaid. Under Claude Code's env scrub `TMUX` stays, since the scrub's state read
-asks the server through it (#1622), so a hook in tmux still shows its fault.
+A hook that runs outside tmux, with no `TMUX`, shows a fault on no tmux client (#2069). A fault
+matters only to a pane cockpit tracks, and such a hook has none and no client, while a bare
+`tmux` would show it on the default server's client. Claude Code shows no stderr of a hook that
+exits 0, so the fault stays unsaid, apart from `review-gate`'s lib fault above. Under Claude
+Code's env scrub `TMUX` stays, since the scrub's state read asks the server through it (#1622),
+so a hook in tmux still shows its fault.
 
 A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn — nothing hands it
@@ -624,7 +630,8 @@ A pane that shows a background job, in the agent view or by `claude attach`, fir
 hook of its own. The job's turn runs in a worker that has no `TMUX_PANE`. Its process
 carries `CLAUDE_CODE_SESSION_KIND=bg`, but its status line run does not see that variable
 (#2255). The viewer relays only `agent_needs_input` and
-`agent_completed`. A worker's hook exits 0 without touching tmux: the worker's
+`agent_completed`. A worker's hook touches no tmux, and exits 0 unless `review-gate` cannot load
+its libs (above): the worker's
 parent chain ends at a supervisor shared by every job, so a walk to a pane would
 write to whichever viewer started the supervisor. That stays.
 
