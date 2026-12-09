@@ -36,6 +36,7 @@ const MARKS_KEY = 'account.refused'
 
 let uid // this user's id, read once per load
 const told = new Map() // `<pane> <option>` -> the last word account-mod wrote there
+const failing = new Set() // `<pane> <word>`: a mark said on the transcript, not written since
 
 // pathOf: a URL's path, '' for no URL.
 function pathOf(url) {
@@ -54,26 +55,34 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 
 // tell: agent-state account-mod for `pane`, unless that option already holds the word. Awaited
 // and bounded, so the mark lands before the turn-end hooks read it. A run that fails is told
-// again next time, and each failure is said on the transcript through $.ui.log, a line "drawn like
-// a system notice", dim and not sent to the model, which the debug log has too (API types of Claude
-// Code 2.1.339, $.ui.log). A run that rejects is said with what it rejected with, an exit but 0
-// with that code and the first line of stderr. The line names the mark's first word and its option, never the account or
-// the why, and goes through $.session.redact.
+// again next time, and each failure is said through $.ui.log, a line "drawn like a system notice",
+// dim and not sent to the model, which the debug log has too (API types of Claude Code 2.1.339,
+// $.ui.log). On the transcript once per pane and mark word, until a write of that word succeeds,
+// and in the debug log alone each time after, "nothing on screen" (UiLogSink). A run that rejects
+// is said with what it rejected with, Claude Code's own error and no text of the conversation, and
+// an exit but 0 with that code and the first line of stderr. The line names the mark's first word
+// and its option, never the account or the why, and goes through $.session.redact.
 async function tell($, pane, option, words) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
   if (told.get(at) === word) return
   const argv = [$.plugin.root + STATE, 'account-mod', pane, ...words]
+  const key = `${pane} ${words[0]}`
   let why
   try {
     const r = await $.process.run(argv, { timeoutMs: RUN_MS })
-    if (r.exitCode === 0) return void told.set(at, word)
+    if (r.exitCode === 0) {
+      failing.delete(key)
+      return void told.set(at, word)
+    }
     why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
   } catch (err) {
     why = `agent-state account-mod could not be run: ${said(err)}`
   }
   const mark = `the account mod's ${words[0]} mark, ${OPTION[option]},`
-  $.ui.log(await $.session.redact(`cockpit: ${mark} was not written on ${pane}: ${why}`), { to: 'transcript' })
+  const to = failing.has(key) ? 'debug' : 'transcript'
+  failing.add(key)
+  $.ui.log(await $.session.redact(`cockpit: ${mark} was not written on ${pane}: ${why}`), { to })
 }
 
 // The mark at the session's start: the mod is loaded. register.js's one session.start hook awaits

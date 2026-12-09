@@ -188,6 +188,25 @@ test('a loaded mark that agent-state exits 1 on is said on the transcript, with 
     expect(w.logs).toEqual([{ text, to: 'transcript' }])
   })
 
+test('a mark that keeps failing is said on the transcript once, then in the debug log, until it is written',
+  async ($, on) => {
+    const w = world($, on, { state: 'fail' })
+    await w.started()
+    await w.started()
+    w.w.state = undefined
+    await w.started()
+    w.w.state = 'fail'
+    await w.started()
+    const why = 'agent-state account-mod exited 1: no server running on [masked]'
+    const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
+    expect(w.logs).toEqual([
+      { text, to: 'transcript' },
+      { text, to: 'debug' },
+      { text, to: 'transcript' },
+    ])
+    expect(w.told).toHaveLength(4)
+  })
+
 test('an on mark whose agent-state cannot be run is said on the transcript, and the request stands',
   async ($, on) => {
     const w = world($, on, { state: 'throw' })

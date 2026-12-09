@@ -517,8 +517,11 @@ option, never the account or the why:
 
 - A run of agent-state that rejects: `cockpit: the account mod's <word> mark,
   <option>, was not written on %N: agent-state account-mod could not be run:
-  <what it rejected with>`. A rejection with no message reads "the failure named
-  no reason", as for the send tool.
+  <what it rejected with>`. What it rejected with is Claude Code's own error,
+  for a refused `$.process.run` too, and no text of the conversation or the
+  model. It is kept because it tells a refused run apart from an exit. A
+  rejection with no message reads "the failure named no reason", as for the send
+  tool.
 - An exit but 0: `... was not written on %N: agent-state account-mod exited
   <code>: <the first line of stderr>`, or "nothing on stderr".
 
@@ -529,7 +532,10 @@ switch reaches the claude.
 
 A mark that was not written is tried again the next time it is due: `loaded`
 at the next session start, `on` and `refused` at the next request that writes
-them.
+them. Its failure is said on the transcript once per pane and mark word. Each
+failure after that goes to the debug log alone, until a write of that word
+succeeds on that pane. The debug log has every one of these lines, as the
+transcript's lines go there too (API types, UiLogSink).
 
 The token lives in the module's memory for one request. It never goes in a tmux
 option, an argument, the environment, a file or a log. The deny and each why go
