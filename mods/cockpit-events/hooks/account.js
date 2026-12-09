@@ -16,8 +16,6 @@
 // as the bill names it: agent-state takes only letters, digits, _ and -, a name holds no secret, and
 // a redacted name would no longer match its account.
 
-import { said } from './send.js'
-
 const MODEL_PATH = '/v1/messages'
 const FIRST_PARTY = 'https://api.anthropic.com'
 // accounts token's rule for what it keeps (token_in, tui/src/fleet/accounts_token.rs): a token
@@ -30,6 +28,11 @@ const RUN_MS = 1500
 // The option each mark of account-mod writes.
 const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
 const NO_PANE = 'cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set'
+// What a mark's line says in place of its why: for a run of agent-state that rejects (refused by a
+// hook, not started, or still running at RUN_MS: API types, $.process.run), and for a line
+// $.session.redact rejects.
+const REJECTED = 'agent-state account-mod was refused, did not start or timed out'
+const NO_MASK = 'the line that says why could not be masked'
 // $.store key: each token file refused after a send, by its path and stat line, with why. The
 // store is the login's config folder's, and a token file that changes is a new key.
 const MARKS_KEY = 'account.refused'
@@ -58,10 +61,12 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 // again next time, and each failure is said through $.ui.log, a line "drawn like a system notice",
 // dim and not sent to the model, which the debug log has too (API types of Claude Code 2.1.339,
 // $.ui.log). On the transcript once per pane and mark word, until a write of that word succeeds,
-// and in the debug log alone each time after, "nothing on screen" (UiLogSink). A run that rejects
-// is said with what it rejected with, Claude Code's own error and no text of the conversation, and
-// an exit but 0 with that code and the first line of stderr. The line names the mark's first word
-// and its option, never the account or the why, and goes through $.session.redact.
+// and in the debug log alone each time after, "nothing on screen" (UiLogSink). An exit but 0 is
+// said with its code and the first line of stderr, through $.session.redact. A run that rejects is
+// said with REJECTED alone: the types give a rejection no shape, only a message, and a hook's deny
+// is any text (process.run, ValueOrDeny), so it could hold the argv and its account. A line that
+// redact rejects is said as NO_MASK. The line names the mark's first word and its option, never
+// the account or the why.
 async function tell($, pane, option, words) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
@@ -76,13 +81,13 @@ async function tell($, pane, option, words) {
       return void told.set(at, word)
     }
     why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
-  } catch (err) {
-    why = `agent-state account-mod could not be run: ${said(err)}`
+  } catch {
+    why = REJECTED
   }
-  const mark = `the account mod's ${words[0]} mark, ${OPTION[option]},`
+  const lead = `cockpit: the account mod's ${words[0]} mark, ${OPTION[option]}, was not written on ${pane}:`
   const to = failing.has(key) ? 'debug' : 'transcript'
   failing.add(key)
-  $.ui.log(await $.session.redact(`cockpit: ${mark} was not written on ${pane}: ${why}`), { to })
+  $.ui.log(await $.session.redact(`${lead} ${why}`).catch(() => `${lead} ${NO_MASK}`), { to })
 }
 
 // The mark at the session's start: the mod is loaded. register.js's one session.start hook awaits

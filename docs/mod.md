@@ -516,14 +516,22 @@ has. It goes through `$.session.redact`, and names the mark's first word and its
 option, never the account or the why:
 
 - A run of agent-state that rejects: `cockpit: the account mod's <word> mark,
-  <option>, was not written on %N: agent-state account-mod could not be run:
-  <what it rejected with>`. What it rejected with is Claude Code's own error,
-  for a refused `$.process.run` too, and no text of the conversation or the
-  model. It is kept because it tells a refused run apart from an exit. A
-  rejection with no message reads "the failure named no reason", as for the send
-  tool.
+  <option>, was not written on %N: agent-state account-mod was refused, did not
+  start or timed out`. That text is fixed. The API types give `$.process.run`
+  a rejection when the command "cannot start or is still running" at its
+  timeout, and a hook's `{ deny }` rejects it with any reason (`ValueOrDeny`).
+  They give the rejection no shape to tell these apart, and its message could
+  hold the argv, whose account `$.session.redact` does not mask, as it masks
+  credentials only. The fixed text still tells a rejected run apart from an
+  exit.
 - An exit but 0: `... was not written on %N: agent-state account-mod exited
-  <code>: <the first line of stderr>`, or "nothing on stderr".
+  <code>: <the first line of stderr>`, or "nothing on stderr". agent-state's
+  account-mod writes only its fixed usage line or tmux's error there.
+- A line that `$.session.redact` rejects: `... was not written on %N: the line
+  that says why could not be masked`, with no stderr in it.
+
+`register.js` does not catch what `accountStart` rejects with, so Claude Code
+reports that hook's failure by name (API types, the events' hook failures).
 
 A session start with no `TMUX_PANE` writes no `loaded` mark, and says
 `cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set` in the

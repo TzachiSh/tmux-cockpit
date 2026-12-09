@@ -32,6 +32,7 @@ type World = {
   store?: 'get' | 'set' // the store rejects a read, or a write
   nopane?: boolean // TMUX_PANE unset
   state?: 'throw' | 'fail' // agent-state cannot be run, or exits 1
+  redact?: 'throw' // session.redact rejects
 }
 
 // Each world has a pane of its own: the mod keeps what it last told agent-state per pane, for as
@@ -55,7 +56,13 @@ function world($: Engine, on: On, w: World = {}) {
     : name === 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC' && w.quiet ? '1'
     : undefined
   const text = () => w.text ?? `${TOKEN}\n`
-  const redact = (t: string) => t.replaceAll('maskme', '[masked]')
+  const redact = (t: string) => {
+    if (w.redact === 'throw') throw new Error('could not mask maskme')
+    return t.replaceAll('maskme', '[masked]')
+  }
+  // A hook's deny is what rejects the caller's promise (API types, ValueOrDeny), as a throw is
+  // skipped.
+  const masked = (t: string) => (w.redact === 'throw' ? { deny: 'could not mask maskme' } : { value: redact(t) })
   const run = (argv: readonly string[]) => {
     const [cmd, ...args] = argv
     if (cmd === 'tmux') {
@@ -85,7 +92,7 @@ function world($: Engine, on: On, w: World = {}) {
     return { value: undefined }
   })
   on('fs.read', () => ({ value: text() }))
-  on('session.redact', (_, e) => ({ value: redact(e.text) }))
+  on('session.redact', (_, e) => masked(e.text))
   on('process.run', (_, e) => ({ value: run(e.argv) }))
   on('ui.log', (_, e) => {
     logs.push({ text: e.text, to: e.to })
@@ -207,11 +214,40 @@ test('a mark that keeps failing is said on the transcript once, then in the debu
     expect(w.told).toHaveLength(4)
   })
 
+test('a mark failing on two words of one pane is said once per word, and a write clears its own word alone',
+  async ($, on) => {
+    const w = world($, on, { state: 'fail' })
+    await w.started()
+    expect(await w.ask()).toEqual({ status: 200 })
+    w.w.state = undefined
+    await w.started()
+    w.w.state = 'fail'
+    await w.started()
+    expect(await w.ask()).toEqual({ status: 200 })
+    const why = 'agent-state account-mod exited 1: no server running on [masked]'
+    const loaded = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: ${why}`
+    const on2 = `cockpit: the account mod's on mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
+    expect(w.logs).toEqual([
+      { text: loaded, to: 'transcript' },
+      { text: on2, to: 'transcript' },
+      { text: loaded, to: 'transcript' },
+      { text: on2, to: 'debug' },
+    ])
+  })
+
+test('a mark whose line redact rejects is said with a fixed line, and no stderr',
+  async ($, on) => {
+    const w = world($, on, { state: 'fail', redact: 'throw' })
+    await w.started()
+    const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: the line that says why could not be masked`
+    expect(w.logs).toEqual([{ text, to: 'transcript' }])
+  })
+
 test('an on mark whose agent-state cannot be run is said on the transcript, and the request stands',
   async ($, on) => {
     const w = world($, on, { state: 'throw' })
     expect(await w.ask()).toEqual({ status: 200 })
-    const why = 'agent-state account-mod could not be run: spawn EACCES'
+    const why = 'agent-state account-mod was refused, did not start or timed out'
     const text = `cockpit: the account mod's on mark, @cockpit_bill_said, was not written on ${w.pane}: ${why}`
     expect(w.logs).toEqual([{ text, to: 'transcript' }])
   })
