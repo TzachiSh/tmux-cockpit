@@ -1848,7 +1848,7 @@ fn accounts_auto_all_moves_the_idle_panes_on_the_account_and_logs_the_busy_one()
     let moved = text_of(&f.0.join("respawn-pane")).unwrap_or_default();
     assert!(moved.starts_with("respawn-pane\n-k\n-t\n%5\n"), "{moved:?}");
     let log = auto_log(&f);
-    let busy = "%6 is running a turn, which a restart would lose: switch it once it is done";
+    let busy = "%6 is running a turn: switch it once it is done";
     let moves = "accounts auto %5: cockpit: t:1 · l#[i]ne moved from main to 2: main closed ";
     assert!(
         log.len() == 2
@@ -2074,7 +2074,7 @@ fn accounts_auto_logs_what_the_switch_refuses() {
     }
     assert_eq!(accounts_on(&["auto", "%5"], &env), (Some(0), String::new()));
     let log = auto_log(&f);
-    let busy = ": %5 is running a turn, which a restart would lose: switch it once it is done";
+    let busy = ": %5 is running a turn: switch it once it is done";
     assert!(
         log.len() == 2 && log[0].starts_with("accounts auto %5: stays, main closed "),
         "{log:?}"
@@ -2190,8 +2190,8 @@ fn accounts_switch_leaves_a_turn_that_may_run() {
     let f = fixture("acct-switch-busy");
     let (env, mut row) = switch_rig(&f);
     for (state, why) in [
-        ("running", "is running a turn, which a restart would lose"),
-        ("needs-input", "waits for an answer, and a restart would lose its turn"),
+        ("running", "is running a turn"),
+        ("needs-input", "waits for an answer in its turn"),
         ("-", "has no state from its hooks yet, so a turn may be running"),
     ] {
         row[4] = state.into();
@@ -2201,7 +2201,7 @@ fn accounts_switch_leaves_a_turn_that_may_run() {
 }
 
 /// #1984: the refusal for a claude whose background subagents still run.
-const SUBS_RUN: &str = "%5 has background subagents still running, which a restart would end: switch it once they are done";
+const SUBS_RUN: &str = "%5 has background subagents still running: switch it once they are done";
 
 /// #1984: in the project folder `pj`, the session `s1`'s transcript, and beside it, in its
 /// `subagents/` folder, one background subagent whose meta file says it has `finished` or not, as

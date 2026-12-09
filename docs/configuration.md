@@ -199,7 +199,8 @@ never takes a pane.
 
 It moves only a claude whose turn is over, done or stopped on an error, which is how a turn that
 hits its limit ends, and none of whose background subagents still runs, since a restart would
-lose a turn still running and end those subagents. Otherwise it moves nothing and says why. The
+lose a turn still running and end those subagents, and through the account mod one turn's
+requests go out on one account. Otherwise it moves nothing and says why. The
 reasons include no pool, the pane's account left out of it, no other account open, a reading it
 cannot read, a pane that is busy, still runs background subagents or has subagent files it cannot
 read, runs no claude or has no account (`?`), and a folder tmux could not enter.

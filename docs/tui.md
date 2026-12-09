@@ -3279,8 +3279,8 @@ note.
   hit a limit leaves. Each refusal exits 1 with the reason on stderr and restarts nothing. It
   refuses a pane that is not there or runs no claude, and one running a turn, waiting for an
   answer, or with no state from its hooks yet. It refuses a done or error one whose background
-  subagents still run (`<pane> has background subagents still running, which a restart would
-  end: switch it once they are done`, #1984), and one whose subagent files it cannot all read: a
+  subagents still run (`<pane> has background subagents still running: switch it once they
+  are done`, #1984), and one whose subagent files it cannot all read: a
   hook log or `.live` that is there and cannot be read, the `subagents/` folder it cannot list,
   a meta file it cannot look up, open or read, or one that is no meta, and a transcript it cannot
   look up or that is not a regular file (#2026). It refuses one whose `@cockpit_subs` is set and

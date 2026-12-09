@@ -24238,7 +24238,7 @@ asw_run() {
         TMUX="$SOCKDIR/$ASW,0,0" "$COCKPIT_TUI_BIN" accounts switch "$1" 2>&1
 }
 aswpid=$("$TMUX_REAL" -L "$ASW" display -p -t "$aswr" '#{pane_pid}' 2>/dev/null)
-aswwhy="cockpit-tui: accounts: $aswr is running a turn, which a restart would lose:"
+aswwhy="cockpit-tui: accounts: $aswr is running a turn:"
 is "accounts switch leaves a pane that is running a turn (#1725)" \
     "$aswwhy switch it once it is done" "$(asw_run "$aswr")"
 is "the pane it left keeps its process (#1725)" \
@@ -28788,7 +28788,7 @@ if [ "\$1 \${2:-}" = "accounts switch" ]; then
         echo "cockpit-tui: accounts: \$3 restarts under 2, not through the account mod: its claude has not loaded the account mod" >&2
         exit 0
     fi
-    echo "cockpit-tui: accounts: \$3 is running a turn, which a restart would lose" >&2
+    echo "cockpit-tui: accounts: \$3 is running a turn: switch it once it is done" >&2
     exit 1
 fi
 printf '%s\n' "\$*" >> "$SWD/bargv"
@@ -28829,7 +28829,7 @@ case $swo in
 esac
 is "switch %N runs accounts switch on the pane the board named (#1725)" \
     "accounts switch $SWP" "$(cat "$SWD/sargv" 2>/dev/null)"
-swno="✕ cockpit: not switched: lbl${SWP#%} is running a turn, which a restart would lose"
+swno="✕ cockpit: not switched: lbl${SWP#%} is running a turn: switch it once it is done"
 swo=$(SW_ENV=SW_NO=1 sw_run)
 case $swo in
     "board --select $SWP --note "*$'\n'"$swno")
