@@ -3333,7 +3333,9 @@ note.
   `@cockpit_bill_said` for every reason but `clear` and `resume`, after which the same claude goes
   on. A loaded mark left behind would hand a new claude without the mod to the mod's way, a bill
   nothing reads. The switch's restart unsets them too. A claude that ends with no SessionEnd,
-  killed or crashed, leaves them until one of those runs.
+  killed or crashed, leaves them until one of those runs. In that gap a new claude without the
+  mod in that pane is taken as loaded: a switch says `%N is billed to <b> through the account
+  mod`, while the pane's requests stay on its login, until its next restart or session end.
 - The pane's account, for the switch's pick, `account_at` and auto mode, is its bill when
   `@cockpit_bill` names a listed account, else its login. A bill that names no account names
   none.
