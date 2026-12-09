@@ -3211,6 +3211,11 @@ fn print_compare(sides: &[(&PathBuf, &[Row]); 2]) {
 /// reason both readers of [`result_event`] give.
 const NOT_CLAUDE_JSON: &str = "not a claude json result";
 
+/// What a judge calls a result claude marked as an error, the one class that
+/// never carries the result's text (#1714): [`JsonError::class`] and the yes or
+/// no judges' reader both name it so (#2297).
+const ERROR_RESULT: &str = "an error result";
+
 /// The result event of `claude -p --output-format json`: an object whose
 /// `type` is `result`, or an array's (`--verbose`) last such. `None` for text
 /// that is not json, `Some(None)` for json that holds no result event.
@@ -3237,7 +3242,7 @@ fn unwrap_json(out: &str) -> Result<(String, Spent), JsonError> {
     let result = v["result"].as_str();
     let subtype = v["subtype"].as_str();
     if v["is_error"] == true {
-        return Err(JsonError::IsError(result.or(subtype).unwrap_or("an error result").into()));
+        return Err(JsonError::IsError(result.or(subtype).unwrap_or(ERROR_RESULT).into()));
     }
     let text = match result {
         Some(t) if t.trim().is_empty() => return Err(JsonError::NoAnswer),
@@ -3252,7 +3257,7 @@ fn unwrap_json(out: &str) -> Result<(String, Spent), JsonError> {
 /// subtype name for every other kind.
 #[derive(Debug)]
 enum JsonError {
-    /// marked `is_error`: its result text, else its subtype, else "an error result"
+    /// marked `is_error`: its result text, else its subtype, else [`ERROR_RESULT`]
     IsError(String),
     /// a result that is empty or only white space
     NoAnswer,
@@ -3274,10 +3279,10 @@ impl std::fmt::Display for JsonError {
 
 impl JsonError {
     /// The error as a judge call names it (#2289): its kind's own words, and
-    /// for an error result "an error result", never the result's text (#1714).
+    /// for an error result [`ERROR_RESULT`], never the result's text (#1714).
     fn class(&self) -> String {
         match self {
-            JsonError::IsError(_) => "an error result".into(),
+            JsonError::IsError(_) => ERROR_RESULT.into(),
             JsonError::NoAnswer | JsonError::NotClaudeJson | JsonError::Subtype(_) => self.to_string(),
         }
     }

@@ -427,7 +427,7 @@ pub fn yes_no(out: &str) -> (Result<bool, String>, Option<f64>) {
         return (Err("no answer that fits the schema after its retries".into()), usd);
     }
     if v["is_error"] == true {
-        return (Err("an error result".into()), usd);
+        return (Err(super::ERROR_RESULT.into()), usd);
     }
     let answer = v["structured_output"]["answer"].as_str().and_then(verdict_word);
     (answer.ok_or_else(|| "no structured answer".to_string()), usd)
