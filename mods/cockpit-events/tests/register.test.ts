@@ -6,6 +6,8 @@ import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
 
+import { register } from '../hooks/register.js'
+
 const SID = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 const HEX = '0f1e2d3c4b5a69788796a5b4c3d2e1f0'
 const SECRET = 'SECRET-ANSWER-7f3'
@@ -203,4 +205,37 @@ test('outside tmux nothing is run', async ($, on) => {
   await $.turn.complete(end('error'))
   await w.until(1)
   expect(w.outcomes()).toEqual(['error'])
+})
+
+// register.js's session.start hook, called by hand: register() with an on of the test's own keeps
+// that hook, as account.test.ts keeps account()'s. Its $ holds only what the start's three parts
+// read (wakes.js countAtStart, send.js sendTool, account.js accountStart). A failure of the account
+// mark is not caught there, so the hook rejects and Claude Code reports it by name (API types,
+// "the failure is reported by name").
+test('a session start whose account mark rejects makes the start hook reject, uncaught', async () => {
+  type Hook = (...args: unknown[]) => Promise<unknown>
+  let start: Hook | undefined
+  register((event: string, ...rest: unknown[]) => {
+    if (event === 'session.start') start = rest[rest.length - 1] as Hook
+    return { catch: () => undefined }
+  })
+  const store: Record<string, unknown> = {}
+  const mod = {
+    plugin: { root: '/mod' },
+    env: {
+      get: async (name: string) => {
+        if (name === 'TMUX_PANE') throw new Error('env.get refused TMUX_PANE')
+        return undefined
+      },
+    },
+    session: { id: async () => SID },
+    store: {
+      get: async (key: string) => store[key],
+      set: async (key: string, value: unknown) => void (store[key] = value),
+    },
+    tool: { register: async () => ({ tool: 'mcp__cockpit-events__send' }) },
+  }
+  const e = { cwd: '/' }
+  expect(start).toBeDefined()
+  await expect(start!(mod, e, async (x: unknown) => x)).rejects.toThrow('env.get refused TMUX_PANE')
 })

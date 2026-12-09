@@ -25,12 +25,22 @@ const ACCOUNT = /^[A-Za-z0-9_-]+$/
 const US = String.fromCharCode(31)
 const STATE = '/../../scripts/agent-state'
 const RUN_MS = 1500
+// The option each mark of account-mod writes.
+const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
+const NO_PANE = 'cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set'
+// What a mark's line says in place of its why for a run of agent-state that rejects (refused by a
+// hook, not started, or still running at RUN_MS: API types, $.process.run).
+const REJECTED = 'agent-state account-mod was refused, did not start or timed out'
+// What a mark's line, a deny and a refused mark say in place of a why that $.session.redact
+// rejected.
+const NO_MASK = 'its why could not be masked'
 // $.store key: each token file refused after a send, by its path and stat line, with why. The
 // store is the login's config folder's, and a token file that changes is a new key.
 const MARKS_KEY = 'account.refused'
 
 let uid // this user's id, read once per load
 const told = new Map() // `<pane> <option>` -> the last word account-mod wrote there
+const failing = new Set() // `<pane> <word>`: a mark said on the transcript, not written since
 
 // pathOf: a URL's path, '' for no URL.
 function pathOf(url) {
@@ -49,21 +59,56 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 
 // tell: agent-state account-mod for `pane`, unless that option already holds the word. Awaited
 // and bounded, so the mark lands before the turn-end hooks read it. A run that fails is told
-// again next time.
+// again next time, and each failure is said through $.ui.log, a line "drawn like a system notice",
+// dim and not sent to the model, which the debug log has too (API types of Claude Code 2.1.339,
+// $.ui.log). On the transcript once per pane and mark word, until a write of that word succeeds,
+// and in the debug log alone each time after, "nothing on screen" (UiLogSink). An exit but 0 is
+// said with its code and the first line of stderr, through $.session.redact. A run that rejects is
+// said with REJECTED alone: the types give a rejection no shape, only a message, and a hook's deny
+// is any text (process.run, ValueOrDeny), so it could hold the argv and its account. A line that
+// redact rejects says NO_MASK in place of its why (masked). The line names the mark's first word and its option, never
+// the account or the why.
 async function tell($, pane, option, words) {
   const at = `${pane} ${option}`
-  const said = words.join(' ')
-  if (told.get(at) === said) return
+  const word = words.join(' ')
+  if (told.get(at) === word) return
   const argv = [$.plugin.root + STATE, 'account-mod', pane, ...words]
-  const r = await $.process.run(argv, { timeoutMs: RUN_MS }).catch(() => undefined)
-  if (r?.exitCode === 0) told.set(at, said)
+  const key = `${pane} ${words[0]}`
+  let why
+  try {
+    const r = await $.process.run(argv, { timeoutMs: RUN_MS })
+    if (r.exitCode === 0) {
+      failing.delete(key)
+      return void told.set(at, word)
+    }
+    why = `agent-state account-mod exited ${r.exitCode}: ${r.stderr.split('\n')[0] || 'nothing on stderr'}`
+  } catch {
+    why = REJECTED
+  }
+  const lead = `cockpit: the account mod's ${words[0]} mark, ${OPTION[option]}, was not written on ${pane}:`
+  const to = failing.has(key) ? 'debug' : 'transcript'
+  failing.add(key)
+  $.ui.log(await masked($, `${lead} ${why}`, `${lead} ${NO_MASK}`), { to })
+}
+
+// masked: `text` through $.session.redact, or `fixed`, a text of the mod's own with no why in it,
+// when redact rejects (it "rejects, as does one that could not be masked": API types,
+// session.redact).
+async function masked($, text, fixed) {
+  try {
+    return await $.session.redact(text)
+  } catch {
+    return fixed
+  }
 }
 
 // The mark at the session's start: the mod is loaded. register.js's one session.start hook awaits
 // it.
 export async function accountStart($) {
   const pane = await $.env.get('TMUX_PANE')
-  if (!pane) return
+  // Outside tmux no switch can reach the claude, so the debug log alone, "nothing on screen" (API
+  // types, UiLogSink).
+  if (!pane) return $.ui.log(NO_PANE, { to: 'debug' })
   told.delete(`${pane} mod`)
   await tell($, pane, 'mod', ['loaded'])
 }
@@ -71,8 +116,9 @@ export async function accountStart($) {
 // refuse: the deny for a request on `name`'s token, told to the cockpit first. `done` says what
 // went out: nothing, or for a refusal off the answer, the one request it answered.
 async function refuse($, pane, name, why, done = 'Nothing was sent') {
-  const text = await $.session.redact(`cockpit: ${name}'s token was refused: ${why}. ${done}.`)
-  await tell($, pane, 'said', ['refused', name, await $.session.redact(why)])
+  const deny = w => `cockpit: ${name}'s token was refused: ${w}. ${done}.`
+  const text = await masked($, deny(why), deny(NO_MASK))
+  await tell($, pane, 'said', ['refused', name, await masked($, why, NO_MASK)])
   return { deny: text }
 }
 

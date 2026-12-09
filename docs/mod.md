@@ -509,9 +509,46 @@ start into `@cockpit_bill_mod`, and into `@cockpit_bill_said` `on <account>`
 after a request went out on a token and `refused <account> <why>` when it
 refused one.
 
+A mark that agent-state did not write is said on the transcript through
+`$.ui.log`. The API types of Claude Code 2.1.339 give that line as one "drawn
+like a system notice", dim and not sent to the model, which the debug log also
+has. It goes through `$.session.redact`, and names the mark's first word and its
+option, never the account or the why:
+
+- A run of agent-state that rejects: `cockpit: the account mod's <word> mark,
+  <option>, was not written on %N: agent-state account-mod was refused, did not
+  start or timed out`. That text is fixed. The API types give `$.process.run`
+  a rejection when the command "cannot start or is still running" at its
+  timeout, and a hook's `{ deny }` rejects it with any reason (`ValueOrDeny`).
+  They give the rejection no shape to tell these apart, and its message could
+  hold the argv, whose account `$.session.redact` does not mask, as it masks
+  credentials only. The fixed text still tells a rejected run apart from an
+  exit.
+- An exit but 0: `... was not written on %N: agent-state account-mod exited
+  <code>: <the first line of stderr>`, or "nothing on stderr". agent-state's
+  account-mod writes only its fixed usage line or tmux's error there.
+- A line that `$.session.redact` rejects: `... was not written on %N: its why
+  could not be masked`, with no stderr in it.
+
+`register.js` does not catch what `accountStart` rejects with, so Claude Code
+reports that hook's failure by name (API types, the events' hook failures).
+
+A session start with no `TMUX_PANE` writes no `loaded` mark, and says
+`cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set` in the
+debug log alone, "nothing on screen" (API types, UiLogSink), as outside tmux no
+switch reaches the claude.
+
+A mark that was not written is tried again the next time it is due: `loaded`
+at the next session start, `on` and `refused` at the next request that writes
+them. Its failure is said on the transcript once per pane and mark word. Each
+failure after that goes to the debug log alone, until a write of that word
+succeeds on that pane. The debug log has every one of these lines, as the
+transcript's lines go there too (API types, UiLogSink).
+
 The token lives in the module's memory for one request. It never goes in a tmux
 option, an argument, the environment, a file or a log. The deny and each why go
-through `$.session.redact` first. The account's name goes to agent-state as the
+through `$.session.redact` first. A why that redact rejects is replaced by `its
+why could not be masked`, in the deny and in the `refused` mark alike. The account's name goes to agent-state as the
 bill names it, unredacted: agent-state takes only letters, digits, `_` and `-`,
 a name holds no secret, and a redacted name would no longer match its account.
 
