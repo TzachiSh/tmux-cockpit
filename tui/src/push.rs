@@ -6,6 +6,10 @@
 //! ever signalled: a stale entry costs one `wait-for -S` on a channel nobody
 //! waits on, and the next board to start drops it.
 use crate::data::{log, readonly, tmux, tmux_argv, tmux_set};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -263,5 +267,187 @@ pub fn cleanup() {
 impl Drop for Push {
     fn drop(&mut self) {
         cleanup();
+    }
+}
+
+// The poller's wake (#2255, docs/tui.md "Push wakeups"). `scripts/agent-poll` makes one FIFO in
+// [`poller_dir`], `<server pid>.<key or 0>`, and waits on it with its tick as the timeout;
+// `cockpit-tui poke` writes one byte to each, and is the one writer. A FIFO and not a tmux
+// channel: an agent-view worker's hook may not touch tmux (#174), and its poke comes next.
+// O_NONBLOCK, so a poke never waits: ENXIO (no reader), ENOENT (gone since the folder was read)
+// and EAGAIN (a full pipe, whose reader has wakes waiting) are no-ops.
+
+/// The poller's wake folder, `tmux-cockpit/wake` in the state folder, or None with no state folder.
+pub fn poller_dir(state_home: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
+    Some(crate::store::state_root(state_home, home)?.join("wake"))
+}
+
+/// One byte to each FIFO in `dir`. A missing folder is a no-op. Err holds one line per FIFO that
+/// failed for any reason but the three no-ops.
+pub fn poke(dir: &Path) -> Result<(), String> {
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(format!("cannot read {}: {e}", dir.display())),
+    };
+    let mut errs = Vec::new();
+    for entry in entries {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                errs.push(format!("cannot read {}: {e}", dir.display()));
+                continue;
+            }
+        };
+        // file_type is the entry's own, as lstat gives it: a link to a FIFO is no FIFO here.
+        match entry.file_type() {
+            Ok(t) if t.is_fifo() => {}
+            _ => continue,
+        }
+        let p = entry.path();
+        if let Err(e) = poke_one(&p) {
+            errs.push(format!("cannot wake {}: {e}", p.display()));
+        }
+    }
+    if errs.is_empty() { Ok(()) } else { Err(errs.join("\n")) }
+}
+
+/// One byte to the FIFO at `p`, never waiting.
+fn poke_one(p: &Path) -> io::Result<()> {
+    let r = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(p)
+        .and_then(|mut f| f.write_all(b"x"));
+    match r {
+        Err(e) if matches!(e.raw_os_error(), Some(libc::ENXIO | libc::ENOENT | libc::EAGAIN)) => Ok(()),
+        r => r,
+    }
+}
+
+/// `cockpit-tui poke`: 0 when every FIFO was poked or skipped, 1 with what failed on stderr, and
+/// in tmux the first failure on the client too.
+pub fn poke_main(args: &[String]) -> i32 {
+    if !args.is_empty() {
+        crate::out::err_line("cockpit-tui poke: takes no argument");
+        return 2;
+    }
+    let state = std::env::var("XDG_STATE_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    let Some(d) = poller_dir(state.as_deref(), home.as_deref()) else {
+        crate::out::err_line("cockpit-tui poke: no state folder: neither XDG_STATE_HOME nor HOME is an absolute path");
+        return 1;
+    };
+    match poke(&d) {
+        Ok(()) => 0,
+        Err(e) => {
+            crate::out::err_line(format_args!("cockpit-tui poke: {e}"));
+            // tmux's hooks drop its output, so in tmux the first fault goes to the client as well.
+            if std::env::var_os("TMUX").is_some() {
+                let first = e.lines().next().unwrap_or_default();
+                let shown = crate::pick::shown_text(&format!("tmux-cockpit: cockpit-tui poke: {first}"));
+                crate::data::tmux_set(&["display-message", "-d", "0", "-l", shown.as_str()]);
+            }
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::File;
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("cockpit-wake-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn make_fifo(p: &Path) {
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: mkfifo on a NUL-terminated path this test owns.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    }
+
+    /// The FIFO opened for reading without waiting for a writer.
+    fn reader(p: &Path) -> File {
+        OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(p).unwrap()
+    }
+
+    #[test]
+    fn a_reader_gets_one_byte() {
+        let d = tmp("reader");
+        let f = d.join("1.0");
+        make_fifo(&f);
+        let mut r = reader(&f);
+        assert_eq!(poke(&d), Ok(()));
+        let mut b = [0u8; 8];
+        assert_eq!(r.read(&mut b).unwrap(), 1);
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn no_reader_is_a_no_op() {
+        let d = tmp("noreader");
+        make_fifo(&d.join("1.0"));
+        assert_eq!(poke(&d), Ok(()));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_missing_folder_is_a_no_op_and_makes_none() {
+        let d = tmp("missing").join("wake");
+        assert_eq!(poke(&d), Ok(()));
+        assert!(!d.exists());
+        fs::remove_dir_all(d.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_full_pipe_is_a_no_op() {
+        let d = tmp("full");
+        let f = d.join("1.0");
+        make_fifo(&f);
+        let _r = reader(&f);
+        let mut w = OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&f).unwrap();
+        let chunk = [b'x'; 4096];
+        loop {
+            match w.write(&chunk) {
+                Ok(_) => {}
+                Err(e) if e.raw_os_error() == Some(libc::EAGAIN) => break,
+                Err(e) => panic!("filling the pipe: {e}"),
+            }
+        }
+        assert_eq!(poke(&d), Ok(()));
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_regular_file_is_left_unwritten() {
+        let d = tmp("regular");
+        let f = d.join("1.0");
+        fs::write(&f, "").unwrap();
+        assert_eq!(poke(&d), Ok(()));
+        assert_eq!(fs::read(&f).unwrap(), b"");
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_fifo_it_may_not_open_is_an_error() {
+        let d = tmp("denied");
+        let f = d.join("1.0");
+        make_fifo(&f);
+        let _r = reader(&f);
+        fs::set_permissions(&f, fs::Permissions::from_mode(0o000)).unwrap();
+        // root opens it all the same: the error is then not there to see
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            let e = poke(&d).unwrap_err();
+            assert!(e.starts_with(&format!("cannot wake {}: ", f.display())), "{e}");
+        }
+        fs::remove_dir_all(&d).unwrap();
     }
 }

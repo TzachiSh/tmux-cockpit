@@ -1399,7 +1399,8 @@ if need_tmux "popup source pane"; then :; else
 SP="cockpit-sp-$$"; SPO="cockpit-spo-$$"; SOCKS="$SOCKS $SP $SPO"; SPD=$(mktmpd)
 # The board passes no pane to the binary, so for it the stub logs its caller's -p. It answers
 # the scripts' hook ABI, as the binary built from this tree does, so the load shows no hint (#1620),
-# and the load's `layout pinned` with no save, unlogged: the rows read the log by line.
+# and the load's `layout pinned` with no save, unlogged: the rows read the log by line. So is
+# the poke tmux's [11] hooks run on a new window (#2255).
 sp_abi=$(. "$DIR/scripts/lib/tui.sh" && printf '%s' "$HOOK_ABI")
 cat > "$SPD/cockpit-tui" <<STUB
 #!/bin/sh
@@ -1407,6 +1408,7 @@ cat > "$SPD/cockpit-tui" <<STUB
 [ "\$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }
 [ "\$1" = hook ] && { echo "$sp_abi"; exit 0; }
 [ "\$1" = layout ] && exit 0
+[ "\$1" = poke ] && exit 0
 [ "\$1" = board ] && set -- board "\$(ps -o args= -p \$PPID | grep -o -- '-p %[0-9]*')"
 printf '%s\\n' "\$*" >> "$SPD/log"
 STUB
@@ -26496,7 +26498,8 @@ is "...after running its exit trap" "1" "$(grep -c '^+* release$' "$AVTR")"
 av_tm set-option -g @cockpit_bg_poll 1
 # A signal can land after `sleep &` has forked and before `sleeper=$!` has saved the pid. A DEBUG
 # trap (set -T carries it into the sourced script) makes that moment exact: it sends the poller
-# its own TERM just before that assignment.
+# its own TERM just before that assignment. The sleep is the 250 ms after a poke (#2255), so the
+# wait pokes until the poller is gone.
 # The sleep must not outlive the poller. The trap records the sleep's pid from $! itself: a sleep
 # that records its own pid can be killed before it first runs, and then there is nothing to read.
 # It records the sleep's start beside it, read while the sleep is the poller's child, for the
@@ -26511,6 +26514,7 @@ env -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVF/done.json" \
     bash -c 'set -T; trap "$1" DEBUG; . "$0"' "$DIR/scripts/agent-poll" "$AVST" \
     </dev/null >/dev/null 2>&1 &
 AVA=$!
+av_wait '"$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1; av_gone "$AVA"'
 av_reap "$AVA" && AVLEFT=yes || AVLEFT=no
 is "a TERM between the fork and the saved pid still ends the poller" "yes" "$AVLEFT"
 AVSC="" AVSCS=""; read -r AVSC AVSCS 2>/dev/null < "$AVSP"
@@ -26537,7 +26541,8 @@ is "a HUP right after the claim ends the poller" "yes" "$AVLEFT"
 is "...and the slot it had just taken is empty again" "" "$(av_pub)"
 av_tm set-option -g @cockpit_bg_poll 1
 # Two starts at once: one poller is left, and it holds the slot. From here the tick is an
-# hour, so only a signal can end a poller and only release can end its sleep.
+# hour, so only a signal can end a poller and only release can end its sleep, the 250 ms after
+# a poke (#2255).
 av_tm set-option -g @cockpit_bg_poll 3600
 av_tm set-option -gu @cockpit_poll_pid
 av_startx; AVA=$AVPID AVAS=$AVPS; av_startx; AVB=$AVPID AVBS=$AVPS
@@ -26551,7 +26556,9 @@ is "...and it holds the slot" "$AVL" "$(av_pub)"
 # Its sleep child goes with it.
 # The sleep itself, in one look: a first look that found a tick's short-lived child and a second
 # that found nothing left AVCH empty, and `av_gone` then died on its missing pid.
-av_wait 'AVCH=$(pgrep -xP "$AVL" sleep | head -1); [ -n "$AVCH" ]'
+# Each look pokes first, so the poller is in that sleep most of the time.
+av_wait '"$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
+    AVCH=$(pgrep -xP "$AVL" sleep | head -1); [ -n "$AVCH" ]'
 AVCHS=$(pid_kid "$AVCH" "$AVL")   # read while the poller is its parent (#1227)
 pid_sig TERM "$AVL" "$AVLS" >/dev/null; av_reap "$AVL"
 av_wait "av_gone $AVCH" && AVLEFT=yes || AVLEFT=no
@@ -26710,6 +26717,71 @@ wait "$AVTP" 2>/dev/null
 is "the poller leaves when its server does" "yes" "$AVLEFT"
 fi
 
+echo "== agent-poll: a poke wakes the poller through its FIFO at once (#2255) =="
+# The poller waits on wake/<server pid>.<key or 0> in its state folder (WKS here, not the suite's
+# HOME), and cockpit-tui poke writes it a byte. tmux pokes it from cockpit.tmux's [11] hooks,
+# loaded on this private server, whose global XDG_STATE_HOME is WKS. @cockpit_bg_poll is 30, so a
+# tick within 5 s of a title change is the wake's. Each poke is under timeout: one that waits on a
+# FIFO ends 124. The ticks are counted from the poller's bash -x trace, as the sweeps block does.
+av_setup
+if need_tmux "the poller's wake" || [ ! -d /proc/self ]; then :; else
+av_srv wake
+WKS=$(mktmpd); WK="$WKS/tmux-cockpit/wake"; WKTR="$AVREC/wake.trace"; : > "$WKTR"
+av_tm set-option -g @cockpit_bg_poll 30
+av_tm set-environment -g XDG_STATE_HOME "$WKS"
+WKSP=$(av_tm display-message -p '#{pid}')
+wk_poke() {                   # <state folder>: one poke, its exit status
+    XDG_STATE_HOME="$1" timeout 5 "$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
+}
+wk_ticks() { grep -c '^+* tick$' "$WKTR"; }
+wk_mkfifo() { mkdir -p "${1%/*}" && mkfifo -m 600 "$1"; }
+# W2, W3, W6: poke alone, each on a state folder of its own.
+WK2=$(mktmpd); wk_mkfifo "$WK2/tmux-cockpit/wake/1.0"
+wk_poke "$WK2"
+is "#2255: poke on a FIFO with no reader exits 0 at once" "0" "$?"
+WK3=$(mktmpd)
+wk_poke "$WK3"; wkrc=$?
+is "#2255: poke with no wake folder exits 0 and makes none" "0|" "$wkrc|$(ls -A "$WK3")"
+WK6=$(mktmpd); wk_mkfifo "$WK6/tmux-cockpit/wake/1.0"
+exec 8<>"$WK6/tmux-cockpit/wake/1.0"
+timeout 2 sh -c 'head -c 1048576 /dev/zero > "$1"' sh "$WK6/tmux-cockpit/wake/1.0" 2>/dev/null
+wk_poke "$WK6"
+is "#2255: poke on a full pipe exits 0 at once" "0" "$?"
+exec 8<&-
+# W5: a FIFO named for a pid that is not running goes when a poller starts; one named for a
+# running pid stays, and so does a file that is no FIFO.
+wk_mkfifo "$WK/99999999.0"; wk_mkfifo "$WK/$$.7"; : > "$WK/99999998.0"
+env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" AV_JSON="$AVF/bind.json" \
+    "${AVDFL[@]}" bash -x "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>"$WKTR" &
+WKP=$!; WKPS=$(pid_start "$WKP")
+av_wait '[ -p "$WK/$WKSP.0" ] && [ "$(wk_ticks)" -ge 1 ]'
+is "#2255: a starting poller makes its FIFO and drops one whose server is not running" \
+    "yes|no|yes|yes" "$([ -p "$WK/$WKSP.0" ] && echo yes || echo no)|$(
+        [ -e "$WK/99999999.0" ] && echo yes || echo no)|$([ -p "$WK/$$.7" ] && echo yes ||
+        echo no)|$([ -f "$WK/99999998.0" ] && echo yes || echo no)"
+rm -f -- "$WK/$$.7" "$WK/99999998.0"   # W1's pokes then open the poller's FIFO alone
+# W1: the plugin's hooks, then a title change.
+av_tm run-shell "$DIR/cockpit.tmux" >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -L "$AV" show-option -gqv @cockpit_tui_cmd >/dev/null
+sleep 0.5; n0=$(wk_ticks)
+av_tm select-pane -t "$AVP" -T "wake one"
+WKYES=no; for _ in $(seq 1 50); do
+    [ "$(wk_ticks)" -gt "$n0" ] && { WKYES=yes; break; }; sleep 0.1
+done
+is "#2255: a title change wakes the poller: a tick within 5 s, with @cockpit_bg_poll 30" \
+    "yes" "$WKYES"
+# W4: TERM in the wait, the FIFO there before it.
+WKHAD=$([ -p "$WK/$WKSP.0" ] && echo yes || echo no)
+pid_sig TERM "$WKP" "$WKPS" >/dev/null
+av_wait "av_gone $WKP" || av_kill "$WKP"; wait "$WKP" 2>/dev/null
+is "#2255: a poller sent TERM in its wait removes its FIFO and frees its slot" "yes|no|" \
+    "$WKHAD|$([ -e "$WK/$WKSP.0" ] && echo yes || echo no)|$(
+        av_tm show-option -gqv @cockpit_poll_pid)"
+av_tm kill-server >/dev/null 2>&1
+unset -f wk_poke wk_ticks wk_mkfifo
+unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD wkrc n0
+fi
+
 echo "== agent-view: a poller that cannot read the sessions leaves the reason (#174) =="
 av_setup
 if need_tmux "agent-view poll_err"; then :; else
@@ -26717,7 +26789,8 @@ av_srv err
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
 av_path() {                   # av_path <dir> <jq|no> <claude|no>: a PATH of just what it needs
     local c
-    for c in env bash timeout sleep cat; do ln -s "$(command -v $c)" "$1/$c"; done
+    # mkdir, mkfifo and rm make the poller's wake (#2255)
+    for c in env bash timeout sleep cat mkdir mkfifo rm; do ln -s "$(command -v $c)" "$1/$c"; done
     ln -s "$TMUX_REAL" "$1/tmux"
     [ "$2" = jq ] && ln -s "$(command -v jq)" "$1/jq"
     [ "$3" = claude ] && ln -s "$AVF/claude" "$1/claude"

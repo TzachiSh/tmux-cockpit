@@ -13,7 +13,8 @@
 # the life of the server: nothing a background job does may touch tmux (#174), so no hook could
 # start it when a job appears. A tick is a list-panes; claude is read only when it can matter.
 #   usage: agent-poll [--once]    --once: one poll, no publishing, then exit (the tests).
-# Every @cockpit_bg_poll seconds (default 10; "off" never starts). It leaves when the server
+# Every @cockpit_bg_poll seconds (default 10; "off" never starts), and 250 ms after a poke, which
+# tmux's hooks send (wake_open below, #2255). It leaves when the server
 # goes and on every signal; a failed or missing claude or jq writes nothing and the poller
 # waits for the next tick. Writes go through `agent-state poll`. The default poller also runs
 # the timed layout save, `cockpit-tui layout save --auto timer`, every @cockpit_layout_interval
@@ -40,6 +41,8 @@ here=${d%/*}
 . "$here/lib/tmpdir.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/job.sh
 . "$here/lib/job.sh" 2>/dev/null || exit 0
+# shellcheck source=lib/xdg.sh
+. "$here/lib/xdg.sh" 2>/dev/null || exit 0
 
 # One poller per Claude config dir (#194). COCKPIT_POLL_KEY is the dir's cksum, empty for the
 # default dir: this poller's slot, @cockpit_poll_pid or @cockpit_poll_pid_<key>, and the panes it
@@ -134,7 +137,38 @@ release() {
     # A signal between `sleep &` and `sleeper=$!` leaves the pid unsaved; the sleep is still a
     # live job of ours. A loop, not `kill $(jobs -p)`: with no job that would still run kill.
     local j; for j in $(jobs -p); do kill "$j" 2>/dev/null; done
+    # The wake FIFO goes too, while it is still ours: a poller that took the slot over makes its
+    # own under the same name, and that one stays.
+    if [ -n "$fifo" ]; then
+        [ "$fifo" -ef /dev/fd/7 ] && rm -f -- "$fifo"
+        exec 7<&-
+    fi
     return 0
+}
+
+# The wake (#2255): a FIFO of this poller's in the state folder's tmux-cockpit/wake, named
+# <server pid>.<KEY or 0>, which `cockpit-tui poke` writes one byte to (tmux's hooks in
+# cockpit.tmux, [11]). The loop waits on it with the tick as the timeout. It is open read-write on
+# fd 7, so neither the open nor a poke waits for the other end. Made after the claim: a FIFO of
+# this name is then a dead poller's, and goes first, as does one whose server pid is not running.
+# Sets fifo; 1 when a step fails, and the poller does not start (E_WAKE).
+fifo=""
+wake_open() {
+    local dir pid f n
+    state_home || return 1
+    dir=$REPLY/tmux-cockpit/wake
+    pid=$(tmux display-message -p '#{pid}' 2>/dev/null)
+    case $pid in '' | *[!0-9]*) return 1 ;; esac
+    (umask 077 && mkdir -p -- "$dir") 2>/dev/null || return 1
+    for f in "$dir"/*; do
+        n=${f##*/}
+        case $n in *[!0-9.]* | *.*.*) continue ;; [0-9]*.[0-9]*) ;; *) continue ;; esac
+        [ -p "$f" ] && [ ! -d "/proc/${n%%.*}" ] && rm -f -- "$f"
+    done
+    f=$dir/$pid.${KEY:-0}
+    rm -f -- "$f" && mkfifo -m 600 -- "$f" 2>/dev/null || return 1
+    exec 7<>"$f" 2>/dev/null || { rm -f -- "$f"; return 1; }
+    fifo=$f
 }
 
 # Why the last read failed, in @cockpit_poll_err, and said once in a message: without it a poller
@@ -150,6 +184,7 @@ release() {
 E_JQ="no jq on PATH" E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
 E_JSON="claude agents gave unreadable json"
 E_CAP="tmux could not read the claude panes' screens"
+E_WAKE="no wake FIFO for the poller in the state folder"
 poll_err() {                  # <reason> | ""
     if [ "$1" = "$lasterr" ]; then
         [ -n "$1" ] && poll_err_write "$1" &&
@@ -516,7 +551,7 @@ sleeper=""
 # A read error the option holds is one a poller before this one said: this one takes it on, and
 # a good read takes it back. Any other message is another writer's, with its own take-back (#1978).
 lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
-case "$lasterr" in "$E_JQ"|"$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_CAP"|"$BOUND_MISS") ;;
+case "$lasterr" in "$E_JQ"|"$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_CAP"|"$E_WAKE"|"$BOUND_MISS") ;;
     *) lasterr="" ;;
 esac
 if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
@@ -530,12 +565,21 @@ if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
 # kill -9.
 cleanup_traps release
 claim || exit 0
+# A poller with no wake would read only every @cockpit_bg_poll seconds. It says so and does not
+# start, rather than poll on its tick alone (#2255). The message outlives it: the next poller
+# takes it on at its start (above), and takes it back once its own wake is made.
+if ! wake_open; then poll_err "$E_WAKE"; lasterr=""; exit 0; fi
+[ "$lasterr" != "$E_WAKE" ] || poll_err ""
 while :; do
     tick || break
     interval; [ "$every" = off ] && break
     timed_save
+    # Until a poke or the tick. A signal ends the read at once, and the trap runs. After a poke,
+    # 250 ms for the rest of a burst, then what came in meanwhile is read: one tick for all of it.
+    read -r -t "$every" -n 1 -u 7 _ || continue
     # A background sleep + wait, so a signal ends the poller now, not after the sleep.
-    sleep "$every" & sleeper=$!
+    sleep 0.25 & sleeper=$!
     wait "$sleeper" 2>/dev/null
     sleeper=""      # reaped: release must not signal a number the kernel may have reused
+    while read -r -t 0 -u 7; do read -r -t 0.01 -n 4096 -u 7 _; done
 done

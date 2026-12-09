@@ -755,8 +755,8 @@ the scrub on under GitHub Actions unless it is `0`, `false`, `no` or `off`, and 
 says nothing there. To keep a custom dir, set
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0` or leave it unset.
 
-Each tick is two tmux reads (the interval option and `list-panes -a`) and a sleep, a few
-milliseconds. `claude agents`, about 0.3 s,
+Each tick is two tmux reads (the interval option and `list-panes -a`) and a wait on the
+poller's wake (below), a few milliseconds. `claude agents`, about 0.3 s,
 runs only when it can matter:
 
 - a marked agent view or a bound pane is waiting for a state;
@@ -783,6 +783,9 @@ it is set, and points here (#1738).
 - `tmux could not read the claude panes' screens`: the one `capture-pane` call that reads the
   job markers failed while a pane waited on it (#2255). That tick binds and unbinds nothing, and the
   next good read takes it back. The poller also says it once in a message.
+- `no wake FIFO for the poller in the state folder`: a poller could not make its wake (below):
+  no state folder, or the FIFO could not be made or opened. It does not start, and says so once
+  in a message (#2255).
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
   poller (above). A poller refused at its start writes it, and so does a hook that would start one.
 - `a config dir with a control character is not used: ...`: a hook saw such a dir and left its
@@ -802,6 +805,9 @@ cause end, and only while the option holds that exact text, so no writer takes b
   failing tick when another poller takes the same text back, by a good read or by leaving, a dir
   poller that took on the default poller's at its start among them. One left by a poller killed
   with no release stays until a poller started later takes it on and reads well.
+- `no wake FIFO for the poller in the state folder` stays when its poller leaves. The next poller
+  takes it on at its start, and takes it back once it has made its own wake. One that fails the
+  same way puts it back, not said again.
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
   the refused dir may then take the slot. A refused poller keeps the one it wrote.
 - The control character's message goes at the first sweep that finds no pane marked
@@ -816,7 +822,19 @@ cause end, and only while the option holds that exact text, so no writer takes b
 Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`. A read error
 whose cause lasts comes back at its poller's next failing tick.
 
-Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at the next one.
+**The wake.** The poller waits on a FIFO of its own, `<server pid>.<key or 0>` in
+`tmux-cockpit/wake` in the state folder, with its tick as the timeout (#2255). `cockpit-tui
+poke` writes one byte to each FIFO there, and tmux runs it from `[11]` hooks on
+`pane-title-changed`, `after-split-window`, `after-new-window`, `pane-exited`,
+`window-layout-changed` and `after-resize-pane`. A poke wakes the poller, which waits 250 ms
+for the rest of a burst, reads what came in meanwhile, and runs one tick: at most four ticks a
+second, however many pokes. A poller removes its FIFO on every exit, signals included, and one
+starting removes a FIFO of its own name and any whose server pid is not running. A poller that
+cannot make its FIFO does not start, rather than read on its tick alone, and says so in
+`@cockpit_poll_err` (above).
+
+Lag is up to one tick, 10 s by default, for a change no hook pokes: a job that blocks shows on
+its pane at the next one.
 
 ## Auto mode at a turn's end
 
