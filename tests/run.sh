@@ -324,7 +324,7 @@ unset XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME
 unset COCKPIT_LOG VISUAL EDITOR
 # Switches: each changes what a script does, and so a row's verdict.
 unset COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR COCKPIT_POLL_KEY
-unset REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND
+unset REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR
 # The tmux the board runs. A board a block starts without its own value would send its
 # commands, set-option among them, to whatever the caller's names: "tmux -L work" is a
 # documented use. Unset, the board runs the tmux on PATH, which is the suite's shim.
@@ -13443,13 +13443,14 @@ printf '%s' '{"session_name":"wx-bash","context_window":{"used_percentage":43}}'
 wxr bash "$DIR"; rc=$?
 is "and under bash -c" "3|0|{ it's \$HOME }||wx-bash|43" \
    "$(wxgot "$rc")|$(wxpane @cockpit_title)|$(wxpane @panestate_ctx)"
-# In a background worker the job marker leads the user's line, on the wrap's own stdout (#2255).
+# In a background worker, CLAUDE_JOB_DIR set and TMUX_PANE unset, the job marker leads the user's
+# line, on the wrap's own stdout (#2255).
 WXMARK=$'\e]8;;cockpit-job:s-wx\e\\\xc2\xb7\e]8;;\e\\'
 printf '%s' '{"session_id":"s-wx","context_window":{"used_percentage":45}}' > "$WXD/pay"
-wxr sh "$DIR" TMUX_PANE= CLAUDE_CODE_SESSION_KIND=bg; rc=$?
+wxr sh "$DIR" TMUX_PANE= CLAUDE_JOB_DIR="$WXD/job"; rc=$?
 is "a wrapped statusLine in a worker under sh -c prints the marker, then the user's own" \
    "3|0|$WXMARK{ it's \$HOME }|" "$(wxgot "$rc")"
-wxr bash "$DIR" TMUX_PANE= CLAUDE_CODE_SESSION_KIND=bg; rc=$?
+wxr bash "$DIR" TMUX_PANE= CLAUDE_JOB_DIR="$WXD/job"; rc=$?
 is "and in a worker under bash -c" "3|0|$WXMARK{ it's \$HOME }|" "$(wxgot "$rc")"
 # Every way agent-context ends early still hands the user's own its payload.
 printf '%s' '{"session_name":"wx-guard","context_window":{"used_percentage":44}}' > "$WXD/pay"
@@ -13900,6 +13901,14 @@ is "the model and the percent come from the one parse" "Fable 5 · ctx 100%" \
         < "$DIR/tests/fixtures/statusline-overshoot.json")"
 is "an overshooting fallback ratio clamps to 100" "100" \
    "$("$TMUX_REAL" -L "$CX" show-option -pqv -t "$CXP" @panestate_ctx)"
+# #2255: a pane on a tmux server started from a background worker's shell inherits CLAUDE_JOB_DIR.
+# Its run has a pane, so it is a pane session's: it writes the pane's figure.
+"$TMUX_REAL" -L "$CX" set-option -pu -t "$CXP" @panestate_ctx >/dev/null 2>&1
+cxo=$(CLAUDE_JOB_DIR="$STATE/cx-job" TMUX="$CXTMUX" TMUX_PANE="$CXP" \
+    "$DIR/scripts/agent-context" < "$DIR/tests/fixtures/statusline-overshoot.json")
+is "#2255: CLAUDE_JOB_DIR set with TMUX_PANE=%N: the pane session's line and figure" \
+   "Fable 5 · ctx 100%|100" \
+   "$cxo|$("$TMUX_REAL" -L "$CX" show-option -pqv -t "$CXP" @panestate_ctx)"
 # used_percentage counts input tokens only (the statusline docs); the fallback
 # must too, or 300 in + 500 out of 1000 reads 80% instead of 30%.
 printf '%s' '{"context_window":{"context_window_size":1000,"current_usage":{"input_tokens":100,"output_tokens":500,"cache_creation_input_tokens":100,"cache_read_input_tokens":100}}}' \
@@ -20572,7 +20581,7 @@ echo "== the suite sees none of its caller's folders, log, editors or switches (
 cvs="XDG_STATE_HOME XDG_CONFIG_HOME XDG_BIN_HOME XDG_CACHE_HOME XDG_DATA_HOME COCKPIT_LOG"
 cvs="$cvs VISUAL EDITOR COCKPIT_READONLY COCKPIT_PANEL_NOTE COCKPIT_REVIEW_BASE"
 cvs="$cvs COCKPIT_PROC_DIR COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE"
-cvs="$cvs CLAUDE_CODE_SESSION_KIND COCKPIT_TMUX COCKPIT_CLAUDE COCKPIT_ACTION"
+cvs="$cvs CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR COCKPIT_TMUX COCKPIT_CLAUDE COCKPIT_ACTION"
 for cv in $cvs; do
     is "$cv is not in the suite's environment" "unset" "${!cv-unset}"
 done
@@ -20626,7 +20635,8 @@ nest_run "^the suite sees none of its caller|^install\.sh --check: one row|$(:
     COCKPIT_PANEL_NOTE="$CW/c/note" \
     COCKPIT_REVIEW_BASE=canary COCKPIT_PROC_DIR="$CW/c/proc" COCKPIT_POLL_KEY=canary \
     REVDIFF_CONFIG="$CW/c/revdiff" REVDIFF_EXCLUDE=canary CLAUDE_CODE_SESSION_KIND=canary \
-    COCKPIT_TMUX="$cw_ct/tmux" COCKPIT_CLAUDE="$CW/c/claude" COCKPIT_ACTION="$CW/c/act"
+    CLAUDE_JOB_DIR="$CW/c/job" COCKPIT_TMUX="$cw_ct/tmux" COCKPIT_CLAUDE="$CW/c/claude" \
+    COCKPIT_ACTION="$CW/c/act"
 is "the blocks that wrote there, run under the canaries: exit 0, no row failed" "0 0" \
    "$NEST_RC $NEST_FAIL$(nest_fails)"
 # A block renamed out of the pattern would drop from the run with every row still green.
@@ -20657,7 +20667,7 @@ is "COCKPIT_CLAUDE: the suite did not see it, and the caller's claude was not ru
 is "COCKPIT_ACTION: the suite did not see it, and the caller's file is empty" "1 0" \
    "$(cw_unseen COCKPIT_ACTION) $(wc -c < "$CW/c/act" | tr -d ' ')"
 for cw in COCKPIT_READONLY COCKPIT_REVIEW_BASE COCKPIT_PROC_DIR \
-        COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND; do
+        COCKPIT_POLL_KEY REVDIFF_CONFIG REVDIFF_EXCLUDE CLAUDE_CODE_SESSION_KIND CLAUDE_JOB_DIR; do
     is "$cw: the suite did not see it" "1" "$(cw_unseen "$cw")"
 done
 sock_sweep "$CW/s"
@@ -25572,12 +25582,13 @@ av_term() {                   # av_term <pid> <socket name>: TERM it if it is th
 
 echo "== agent-view: a background worker's hooks touch nothing (#174) =="
 av_setup
-# A hook in an agent-view background worker (CLAUDE_CODE_SESSION_KIND=bg) has no TMUX_PANE and
-# the pane belongs to the front end, which relays its own notifications. The worker's hook
-# exits 0 and never reaches tmux.
+# A hook in an agent-view background worker (CLAUDE_CODE_SESSION_KIND=bg, CLAUDE_JOB_DIR set) has
+# no TMUX_PANE and the pane belongs to the front end, which relays its own notifications. The
+# worker's hook exits 0 and never reaches tmux.
 av_bg() {                     # av_bg <script> [args] -> "<rc> <tmux calls>", payload on stdin
     : > "$AVLOG"
-    env -u TMUX -u TMUX_PANE CLAUDE_CODE_SESSION_KIND=bg PATH="$AVREC:$PATH" \
+    env -u TMUX -u TMUX_PANE CLAUDE_CODE_SESSION_KIND=bg CLAUDE_JOB_DIR="$AVREC/job" \
+        PATH="$AVREC:$PATH" \
         XDG_STATE_HOME="$AVREC/state" "$@" >/dev/null 2>&1
     printf '%s %s' "$?" "$(wc -l < "$AVLOG" | tr -d ' ')"
 }
@@ -25598,9 +25609,9 @@ is "agent-context in a bg worker: exit 0, no tmux call" "0 0" \
 AVMARK=$'\e]8;;cockpit-job:s-aa\e\\\xc2\xb7\e]8;;\e\\'
 AVCTX='{"session_id":"s-aa","model":{"display_name":"Opus"},'
 AVCTX+='"context_window":{"used_percentage":42}}'
-avctx() {                     # avctx [args]: agent-context in a bg worker, the payload on stdin
+avctx() {                     # avctx [args]: agent-context in a worker, the payload on stdin
     : > "$AVLOG"
-    env -u TMUX -u TMUX_PANE CLAUDE_CODE_SESSION_KIND=bg PATH="$AVREC:$PATH" \
+    env -u TMUX -u TMUX_PANE CLAUDE_JOB_DIR="$AVREC/job" PATH="$AVREC:$PATH" \
         XDG_STATE_HOME="$AVREC/state" "$DIR/scripts/agent-context" "$@" 2>/dev/null
 }
 avout=$(printf '%s' "$AVCTX" | avctx)
@@ -25612,7 +25623,24 @@ is "a session_id that is no plain id prints no marker: the line as a pane's" "Op
 avout=$(printf '%s' "$AVCTX" | avctx --pass 3> "$AVREC/fd3")
 is "under --pass in a bg worker the marker goes to fd 3, the payload to stdout unchanged" \
    "$AVMARK|$AVCTX" "$(cat "$AVREC/fd3")|$avout"
-unset -f avctx; unset AVMARK AVCTX avout
+# A run is a worker's when CLAUDE_JOB_DIR is set and TMUX_PANE is not, whatever TMUX says (#2255's
+# spike: Claude Code sets it for every background session, with no TMUX_PANE, and for no other).
+# One without it and with no pane prints master's empty line, outside tmux and under tmux with
+# TMUX_PANE unset.
+avgate() {                    # avgate [NAME=value...]: agent-context, "<its line>|<tmux calls>"
+    : > "$AVLOG"
+    avout=$(printf '%s' "$AVCTX" | env -u TMUX -u TMUX_PANE -u CLAUDE_JOB_DIR \
+        PATH="$AVREC:$PATH" XDG_STATE_HOME="$AVREC/state" "$@" "$DIR/scripts/agent-context" \
+        2>/dev/null)
+    printf '%s|%s' "$avout" "$(wc -l < "$AVLOG" | tr -d ' ')"
+}
+is "#2255: CLAUDE_JOB_DIR set, TMUX set and no TMUX_PANE: the worker line, no tmux call" \
+   "Opus $AVMARK ctx 42%|0" "$(avgate CLAUDE_JOB_DIR="$AVREC/job" TMUX="$AVREC/none,0,0")"
+is "#2255: no CLAUDE_JOB_DIR and no TMUX_PANE, outside tmux: the empty line, no tmux call" \
+   "|0" "$(avgate)"
+is "#2255: no CLAUDE_JOB_DIR, TMUX set and no TMUX_PANE: the empty line, no tmux call" \
+   "|0" "$(avgate TMUX="$AVREC/none,0,0")"
+unset -f avctx avgate; unset AVMARK AVCTX avout
 # --concede is the agent's own call, not a hook: it still says it recorded nothing.
 is "review-gate --concede in a bg worker still refuses, with no tmux call" "1 0" \
    "$(av_bg "$DIR/scripts/review-gate" --concede why </dev/null)"
@@ -25720,17 +25748,11 @@ is "with jq and claude both on the minimal PATH the poll does write" "0 needs-in
 av_tm kill-server >/dev/null 2>&1
 fi
 
-echo "== agent-poll: a pane whose title names one background job shows that job (#448) =="
+echo "== agent-poll: a pane whose screen shows a job's marker shows that job (#448, #2255) =="
 av_setup
-# The bind rule: the pane runs claude, allow-set-title is on, and its title (an optional leading
-# "✳ " off, whitespace runs collapsed) equals the name of exactly one background job with an id,
-# done ones counted. Everything else keeps what it had: unmarked, nothing; marked, the worst.
-av_np() {                     # av_np <title> [command]: a pane; its id
-    local p
-    p=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' "exec -a ${2:-claude} sleep 300")
-    av_tm select-pane -t "$p" -T "$1"
-    printf '%s' "$p"
-}
+# The bind rule: the pane runs claude, and its screen shows the job marker (#2255) of exactly one
+# background job with an id, done ones counted. The title never binds. Everything else keeps what
+# it had: unmarked, nothing; marked, the worst.
 # A pane running <command> (claude) whose screen shows the job marker of session <sid> (#2255),
 # as a worker's status line draws it, or none for "", then <text>. Given a pane, that pane is
 # respawned so. It returns once the screen is drawn, which the pane says on a wait-for channel.
@@ -25745,11 +25767,11 @@ av_mk() {                     # av_mk <sid|""> [command] [pane] [text]
     timeout 10 "$TMUX_REAL" -L "$AV" wait-for "avmk$BASHPID-$AVMKN"
     printf '%s' "$p"
 }
-# One bind row of the #756, #761 and #774 blocks: a pane titled alpha running <command>, one
-# poll with bind.json, then its job|name|state against <want> (#791).
+# One bind row of the #756, #761 and #774 blocks: a pane running <command> that shows job aa's
+# marker, one poll with bind.json, then its job|name|state against <want> (#791).
 av_bindrow() {                # av_bindrow <label> <command> <want>
     local p
-    p=$(av_np alpha "$2")
+    p=$(av_mk s-aa "$2")
     av_once bind.json >/dev/null
     is "$1" "$3" "$(printf '%s|%s|%s' "$(avo @cockpit_job "$p")" \
         "$(avo @cockpit_job_name "$p")" "$(avo @panestate "$p")")"
@@ -25763,48 +25785,44 @@ if need_tmux "agent-poll bind"; then :; else
 av_srv bind
 av_tm set -g @cockpit_agents_glob '|claude|codex|'
 av_bind() { av_once bind.json >/dev/null; }
-# A table test: each row is a title, the pane's command, and what the pane shows after one poll.
-av_case() {                   # av_case <label> <title> <want> [command]
-    local p; p=$(av_np "$2" "${4:-claude}"); av_bind
+# A table test: each row is the session a pane's marker names, what the pane shows after one
+# poll, and the pane's command and title. Each job of named.json has the session n-<its name>,
+# the name's runs of other than letters and digits made one "_".
+jq 'map(.sessionId = "n-" + ((.name // "") | tostring | [splits("[^A-Za-z0-9]+")]
+    | map(select(length > 0)) | join("_")))' "$AVF/bind.json" > "$AVREC/named.json"
+av_case() {                   # av_case <label> <sid|""> <want> [command] [title]
+    local p; p=$(av_mk "$2" "${4:-claude}")
+    [ -z "${5:-}" ] || av_tm select-pane -t "$p" -T "$5"
+    av_once bind.json AV_JSON="$AVREC/named.json" >/dev/null
     is "$1" "$3" "$(avj "$p")"
     av_tm kill-pane -t "$p"
 }
-av_case "an exact match shows the job's state (working -> running)" "alpha" "aa|alpha|running|"
-av_case "...with the leading glyph" "✳ alpha" "aa|alpha|running|"
-av_case "a blocked job -> needs-input, with its name in the ask" "fix the parser" \
+av_case "a marker binds its job, which shows its state (working -> running)" n-alpha \
+    "aa|alpha|running|"
+av_case "a blocked job -> needs-input, with its name in the ask" n-fix_the_parser \
     "bb|fix the parser|needs-input|fix the parser needs you"
-av_case "a failed job -> error" "✳ two spaces" "ff|two spaces|error|"
-av_case "a done job counts: done" "gamma" "cc|gamma|done|"
-av_case "a stopped job is idle: the state stays clear, the job is shown" "idle job" "jj|idle job||"
-av_case "an unknown state is idle too" "odd" "kk|odd||"
-av_case "whitespace runs in the title collapse" "✳   two    spaces  " "ff|two spaces|error|"
-av_case "...and in the name" "wide gap" "gg|wide gap|running|"
-av_case "a glyph with a double space still strips" "✳  alpha" "aa|alpha|running|"
-# Not bound: the pane keeps what it had (nothing).
-av_case "no: a title that is only part of a name" "alph" "|||"
-av_case "no: case differs" "ALPHA" "|||"
-av_case "no: two jobs carry the name (one done)" "twin" "|||"
-av_case "no: the name is an interactive session's" "front" "|||"
-av_case "no: the job has no id" "noid" "|||"
-av_case "no: the agent view's own title" "claude agents" "|||"
-av_case "no: ... with a count" "2 awaiting input · claude agents" "|||"
-av_case "no: an empty title" "" "|||"
-av_case "no: the glyph alone" "✳ " "|||"
-av_case "no: the pane is not running claude (a shell with a stale title)" "alpha" "|||" sleep
-av_case "no: another agent from the agents glob is not claude" "alpha" "|||" codex
-AVOFF=$(av_np "alpha"); av_tm set-option -p -t "$AVOFF" allow-set-title off; av_bind
-is "no: allow-set-title is off on the pane, its title is stale for good" "|||" "$(avj "$AVOFF")"
-av_tm set-option -pu -t "$AVOFF" allow-set-title; av_bind
-is "...and on again, it binds" "aa|alpha|running|" "$(avj "$AVOFF")"
+av_case "a failed job -> error" n-two_spaces "ff|two spaces|error|"
+av_case "a done job counts: done" n-gamma "cc|gamma|done|"
+av_case "a stopped job is idle: the state stays clear, the job is shown" n-idle_job "jj|idle job||"
+av_case "an unknown state is idle too" n-odd "kk|odd||"
+av_case "whitespace runs in the job's name collapse" n-wide_gap "gg|wide gap|running|"
 # A name ending in ";" is a tmux separator as an argument: it is recorded as it is.
-AVSEMI=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' \
-    "printf '\\033]0;semi;\\033\\\\'; exec -a claude sleep 300")
-av_wait '[ "$(av_tm display -p -t "$AVSEMI" "#{pane_title}")" = "semi;" ]'
-av_bind
-is "a name ending in a semicolon is recorded whole" "mm|semi;|running|" "$(avj "$AVSEMI")"
-av_tm kill-pane -t "$AVSEMI"
-# The job marker binds first, by the job's sessionId, whatever the title says (#2255). bind.json
-# gives job aa the session s-aa and cc s-cc.
+av_case "a name ending in a semicolon is recorded whole" n-semi "mm|semi;|running|"
+# Not bound: the pane keeps what it had (nothing).
+av_case "no: a marker that names only the start of a session" n-alph "|||"
+av_case "no: case differs" n-ALPHA "|||"
+av_case "no: two jobs carry the session" n-twin "|||"
+av_case "no: the session is an interactive one's" n-front "|||"
+av_case "no: the job has no id" n-noid "|||"
+av_case "no: a pane with no marker, titled with a job's name (#2255)" "" "|||" claude alpha
+# Agent view's own list title has no say in a bind: list_title only keeps a pane with no marker
+# from being scanned again, so a marker on such a pane binds its job.
+av_case "a pane titled as agent view's list binds the job its marker names" n-alpha \
+    "aa|alpha|running|" claude "claude agents"
+av_case "no: the pane is not running claude (a shell that shows a marker)" n-alpha "|||" sleep
+av_case "no: another agent from the agents glob is not claude" n-alpha "|||" codex
+# The marker binds by the job's sessionId, whatever the title says (#2255). bind.json gives job aa
+# the session s-aa and cc s-cc.
 AVMK1=$(av_mk s-aa); av_tm select-pane -t "$AVMK1" -T "my own name"; av_bind
 is "a pane titled with the user's own name binds the job its marker names (#2255)" \
    "aa|alpha|running|" "$(avj "$AVMK1")"
@@ -25831,17 +25849,14 @@ av_bind
 is "...which the next good read takes back" "" "$(av_tm show-option -gqv @cockpit_poll_err)"
 av_tm kill-pane -t "$AVMK2" \; kill-pane -t "$AVMK3"
 # A marked pane: bound, its job's state; unbound, the worst of all as before.
-AVMK=$(av_np "alpha"); av_tm set-option -p -t "$AVMK" @cockpit_agentview 1
-AVMU=$(av_np "nothing"); av_tm set-option -p -t "$AVMU" @cockpit_agentview 1
-AVMD=$(av_np "twin"); av_tm set-option -p -t "$AVMD" @cockpit_agentview 1
+AVMK=$(av_mk s-aa); av_tm set-option -p -t "$AVMK" @cockpit_agentview 1
+AVMU=$(av_mk ""); av_tm set-option -p -t "$AVMU" @cockpit_agentview 1
 av_bind
 is "a marked pane that is bound shows its job, not the worst of all" "aa|alpha|running|" \
    "$(avj "$AVMK")"
 is "a marked pane that is not bound keeps the worst of all" \
    "||needs-input|fix the parser needs you" \
    "$(avj "$AVMU")"
-is "a marked pane whose title names two jobs keeps the worst of all" \
-   "||needs-input|fix the parser needs you" "$(avj "$AVMD")"
 # Compare-then-set: a second poll of the same bind writes nothing (every set redraws).
 AVSETS="$AVREC/bsets"; : > "$AVSETS"
 av_tm set-environment -g CKLOG "$AVSETS" >/dev/null 2>&1
@@ -25851,48 +25866,47 @@ av_bind; : > "$AVSETS"; av_bind
 is "a poll that changes nothing writes nothing, bound panes included" "0" \
    "$(wc -l < "$AVSETS" | tr -d ' ')"
 av_tm set-hook -gu after-set-option
-# The bind ends when the title moves on: the job and its name are cleared with the state.
-AVMV=$(av_np "alpha"); av_bind
-is "bound before the title changes" "aa|alpha|running|" "$(avj "$AVMV")"
-av_tm select-pane -t "$AVMV" -T "something else"; av_bind
-is "a title that moved on unbinds: job, name and state cleared" "|||" "$(avj "$AVMV")"
-av_tm select-pane -t "$AVMV" -T "gamma"; av_bind
-av_tm select-pane -t "$AVMV" -T "claude agents"; av_bind
-is "back to the agent view unbinds" "|||" "$(avj "$AVMV")"
-av_tm select-pane -t "$AVMV" -T "alpha"; av_bind
-av_tm respawn-pane -k -t "$AVMV" 'exec -a bash sleep 300'
-av_tm select-pane -t "$AVMV" -T "alpha"
-av_bind
+# The bind ends when the marker goes: the job and its name are cleared with the state.
+AVMV=$(av_mk s-aa); av_bind
+is "bound before the marker goes" "aa|alpha|running|" "$(avj "$AVMV")"
+av_mk "" claude "$AVMV" >/dev/null; av_bind
+is "a marker that went unbinds: job, name and state cleared" "|||" "$(avj "$AVMV")"
+av_mk s-cc claude "$AVMV" >/dev/null; av_bind
+av_mk "" claude "$AVMV" >/dev/null; av_tm select-pane -t "$AVMV" -T "claude agents"; av_bind
+is "back to agent view's list unbinds" "|||" "$(avj "$AVMV")"
+av_mk s-aa claude "$AVMV" >/dev/null; av_bind
+av_mk s-aa bash "$AVMV" >/dev/null; av_bind
 is "a pane that left claude unbinds, its stale state taken back" "|||" "$(avj "$AVMV")"
-# A second job taking the name unbinds too, and a marked pane falls back to the worst of all.
-AVMW=$(av_np "alpha"); av_tm set-option -p -t "$AVMW" @cockpit_agentview 1; av_bind
-av_tm select-pane -t "$AVMW" -T "twin"; av_bind
+# A marked pane that unbinds falls back to the worst of all.
+AVMW=$(av_mk s-aa); av_tm set-option -p -t "$AVMW" @cockpit_agentview 1; av_bind
+av_mk "" claude "$AVMW" >/dev/null; av_bind
 is "a marked pane that unbinds falls back to the worst of all" \
    "||needs-input|fix the parser needs you" \
    "$(avj "$AVMW")"
 # The unbind takes back only a state the poller wrote.
-AVTB=$(av_np "alpha"); av_bind
+AVTB=$(av_mk s-aa); av_bind
 av_tm set-option -p -t "$AVTB" @panestate needs-input
-av_tm select-pane -t "$AVTB" -T "something else"; av_bind
+av_mk "" claude "$AVTB" >/dev/null; av_bind
 is "a state someone else wrote since is left when the bind ends" "||needs-input|" "$(avj "$AVTB")"
-AVTC=$(av_np "alpha"); av_bind
+AVTC=$(av_mk s-aa); av_bind
 av_tm set-option -p -t "$AVTC" @cockpit_fg 1
-av_tm select-pane -t "$AVTC" -T "something else"; av_bind
+av_mk "" claude "$AVTC" >/dev/null; av_bind
 is "a pane a foreground session owns keeps its state when the bind ends" "||running|" \
    "$(avj "$AVTC")"
-# A foreground session's pane is its hooks', whatever its title says: they write the state,
-# and a job of the same name must not overwrite it.
+# A foreground session's pane is its hooks': its own status line shows no marker, so no job's
+# state overwrites what they write, whatever its title says.
 av_fg() {                     # av_fg <pane> <notification type> [message]: a hook of that session
     printf '{"notification_type":"%s","message":"%s"}' "$2" "${3:-}" \
         | env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
             "$DIR/scripts/agent-state" notify >/dev/null 2>&1
 }
-AVF1=$(av_np "alpha"); av_fg "$AVF1" permission_prompt "perm fg"; av_bind
+AVF1=$(av_mk ""); av_tm select-pane -t "$AVF1" -T "alpha"
+av_fg "$AVF1" permission_prompt "perm fg"; av_bind
 is "a foreground pane titled like a job keeps its hooks' state" "||needs-input|perm fg" \
    "$(avj "$AVF1")"
-AVF2=$(av_np "alpha"); av_tm set-option -p -t "$AVF2" @cockpit_agentview 1; av_bind
+AVF2=$(av_mk s-aa); av_tm set-option -p -t "$AVF2" @cockpit_agentview 1; av_bind
 is "a viewer bound to a job..." "aa|alpha|running|" "$(avj "$AVF2")"
-av_fg "$AVF2" permission_prompt "perm fg"; av_bind
+av_fg "$AVF2" permission_prompt "perm fg"; av_mk "" claude "$AVF2" >/dev/null; av_bind
 is "...turned foreground session (its hook unmarked it) is no longer the poller's" \
    "||needs-input|perm fg" "$(avj "$AVF2")"
 av_tm select-pane -t "$AVF2" -T "something else"; av_bind
@@ -25902,22 +25916,20 @@ av_fgoff() {                  # av_fgoff <pane> <event>: that session's `off` ho
         | env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" \
             "$DIR/scripts/agent-state" off >/dev/null 2>&1
 }
-# The left arrow in a foreground session sends it to the background and leaves the process in
-# the pane, no SessionEnd: the pane shows its own job from then on, which started after the
-# session's last state change. A job that started before it is some other session's.
-jq 'map(.startedAt = 99999999999999)' "$AVF/bind.json" > "$AVREC/late.json"
-av_late() { av_once bind.json AV_JSON="$AVREC/late.json" >/dev/null; }
 av_fgst() {                   # av_fgst <pane> <verb>: that session's state hook
     env TMUX="$AVT" TMUX_PANE="$1" PATH="$AVBIN:$PATH" "$DIR/scripts/agent-state" "$2" \
         </dev/null >/dev/null 2>&1
 }
-AVF4=$(av_np "alpha"); av_fgst "$AVF4" running; av_fgst "$AVF4" done; av_late
-is "a foreground pane whose title names a job that started after its last hook binds it" \
+# The left arrow in a foreground session sends it to the background and leaves the process in
+# the pane, no SessionEnd: its worker's line, with the job's marker, is the pane's from then on.
+AVF4=$(av_mk ""); av_fgst "$AVF4" running; av_fgst "$AVF4" done
+av_mk s-aa claude "$AVF4" >/dev/null; av_bind
+is "a foreground session sent to the background binds the job its marker names" \
    "aa|alpha|running|" "$(avj "$AVF4")"
 is "...and is no foreground session's pane any more" "" "$(avo @cockpit_fg "$AVF4")"
 # The mark is the epoch second of the last state change: set by a hook that changes nothing
 # (the pane has none), refreshed by one that does.
-AVF6=$(av_np "x"); av_tm set-option -p -t "$AVF6" @panestate needs-input
+AVF6=$(av_mk ""); av_tm set-option -p -t "$AVF6" @panestate needs-input
 av_fg "$AVF6" permission_prompt "same"
 is "a foreground hook that changes no state still marks the pane" "yes" \
    "$([ -n "$(avo @cockpit_fg "$AVF6")" ] && echo yes || echo no)"
@@ -25927,72 +25939,43 @@ env TMUX="$AVT" TMUX_PANE="$AVF6" PATH="$AVBIN:$PATH" "$DIR/scripts/agent-state"
 AVEPOCH=$(avo @cockpit_fg "$AVF6")
 is "...and a state change refreshes it to the present" "yes" \
    "$([ "$AVEPOCH" -gt 1700000000 ] && echo yes || echo no)"
-AVF7=$(av_np "alpha"); av_fg "$AVF7" permission_prompt "perm fg"; av_late
-is "a session waiting on the user is never bound: its ▲ stays" "||needs-input|perm fg" \
-   "$(avj "$AVF7")"
-jq 'map(.startedAt = "2026-11-05T10:00:00Z")' "$AVF/bind.json" > "$AVREC/iso.json"
-AVISO=$(av_np "alpha"); av_once bind.json AV_JSON="$AVREC/iso.json" >/dev/null
-is "a startedAt that is no number breaks nothing: the pane still binds" "aa|alpha|running|" \
-   "$(avj "$AVISO")"
-AVF5=$(av_np "alpha"); av_fg "$AVF5" permission_prompt "perm fg"; av_bind
-is "a job that started before the session's last hook is not its own" "||needs-input|perm fg" \
-   "$(avj "$AVF5")"
-av_tm set-option -p -t "$AVF5" @cockpit_fg 1; av_late
-is "a mark that is no epoch second never binds" "||needs-input|perm fg" "$(avj "$AVF5")"
-AVF3=$(av_np "alpha"); av_fg "$AVF3" permission_prompt "perm fg"; av_fgoff "$AVF3" SessionStart
+AVF3=$(av_mk ""); av_fg "$AVF3" permission_prompt "perm fg"; av_fgoff "$AVF3" SessionStart
 is "a SessionStart's off keeps the foreground mark" "yes" \
    "$([ -n "$(avo @cockpit_fg "$AVF3")" ] && echo yes || echo no)"
-av_fgoff "$AVF3" SessionEnd; av_bind
-is "a pane whose foreground session ended binds the job it attaches to" "aa|alpha|running|" \
+av_fgoff "$AVF3" SessionEnd; av_mk s-aa claude "$AVF3" >/dev/null; av_bind
+is "a pane whose foreground session ended binds the job its marker names" "aa|alpha|running|" \
    "$(avj "$AVF3")"
 is "...the mark gone with the session" "" "$(avo @cockpit_fg "$AVF3")"
 av_tm set-option -p -t "$AVF1" @cockpit_fg 1000000000
-av_tm respawn-pane -k -t "$AVF1" 'exec -a bash sleep 300'; av_bind
+av_mk "" bash "$AVF1" >/dev/null; av_bind
 is "the foreground mark goes when the pane leaves the agent" "" "$(avo @cockpit_fg "$AVF1")"
-av_tm respawn-pane -k -t "$AVF1" 'exec -a claude sleep 300'
-av_tm select-pane -t "$AVF1" -T "alpha"; av_bind
+av_mk s-aa claude "$AVF1" >/dev/null; av_bind
 is "...and a viewer later in that pane binds" "aa|alpha|running|" "$(avj "$AVF1")"
 # The bind carries the job's session, @cockpit_job_session: the viewer pane has no session of
 # its own, and the board reads the job's transcript by it (its repo, doing, subagents).
-AVJS=$(av_np "alpha"); av_bind
+AVJS=$(av_mk s-aa); av_bind
 is "a bound pane carries its job's session" "s-aa" "$(avo @cockpit_job_session "$AVJS")"
-av_tm select-pane -t "$AVJS" -T "gamma"; av_bind
+av_mk s-cc claude "$AVJS" >/dev/null; av_bind
 is "...a bind to another job carries that job's" "s-cc" "$(avo @cockpit_job_session "$AVJS")"
-av_tm select-pane -t "$AVJS" -T "something else"; av_bind
+av_mk "" claude "$AVJS" >/dev/null; av_bind
 is "...and the unbind takes it" "" "$(avo @cockpit_job_session "$AVJS")"
-AVJF=$(av_np "alpha"); av_tm set-option -p -t "$AVJF" @cockpit_agentview 1; av_bind
+AVJF=$(av_mk s-aa); av_tm set-option -p -t "$AVJF" @cockpit_agentview 1; av_bind
 av_fg "$AVJF" permission_prompt "perm fg"
 is "a foreground hook takes the job's session with the bind" "" \
    "$(avo @cockpit_job_session "$AVJF")"
-# A session id goes into a path on the board: only [A-Za-z0-9_-]{1,64} is recorded.
+# Every job's session here is "../s aa", which no marker can name: job_seen holds a marker to
+# SID_RE whole, so a pane binds only a job whose session is a plain id.
 jq 'map(.sessionId = "../s aa")' "$AVF/bind.json" > "$AVREC/oddsid.json"
-AVJO=$(av_np "alpha"); av_once bind.json AV_JSON="$AVREC/oddsid.json" >/dev/null
-is "a job session that is no plain id is not recorded; the bind still is" "aa|" \
+AVJO=$(av_mk s-aa); av_once bind.json AV_JSON="$AVREC/oddsid.json" >/dev/null
+is "a marker that names no listed session binds no pane" "|" \
    "$(avo @cockpit_job "$AVJO")|$(avo @cockpit_job_session "$AVJO")"
-# A trailing newline is no plain id either (#1267): jq's `$` matches before one, and the sid,
-# unlike the name, is not cleaned, so it split the M line and the bind lost its name.
-jq 'map(if .id == "aa" then .sessionId = "s-ab\n" else . end)' "$AVF/bind.json" \
-    > "$AVREC/nlsid.json"
 avjs() {                      # avjs <pane>: "<job>|<job name>|<job session>"
     printf '%s|%s|%s' "$(avo @cockpit_job "$1")" "$(avo @cockpit_job_name "$1")" \
         "$(avo @cockpit_job_session "$1")"
 }
-AVJN=$(av_np "alpha"); av_once bind.json AV_JSON="$AVREC/nlsid.json" >/dev/null
-is "a job session ending in a newline is not recorded; the bind keeps its name" "aa|alpha|" \
-   "$(avjs "$AVJN")"
-# ...and the split line's tail, for a job named W, read as a second W line and blanked the
-# worst of all: no pane was written that tick.
-jq '. + [{"pid": 50, "id": "ww", "cwd": "/x", "kind": "background", "startedAt": 1,
-    "sessionId": "s-ww\n", "name": "W", "status": "idle", "state": "working"}]' \
-    "$AVF/bind.json" > "$AVREC/wsid.json"
-AVJW=$(av_np "W"); AVJM=$(av_np "nothing"); av_tm set-option -p -t "$AVJM" @cockpit_agentview 1
-av_once bind.json AV_JSON="$AVREC/wsid.json" >/dev/null
-is "...a job named W with such a session still leaves the worst of all written" \
-   "||needs-input|fix the parser needs you" "$(avj "$AVJM")"
-is "...and binds its own pane, its name kept" "ww|W|" "$(avjs "$AVJW")"
 # A pane bound before the poller recorded sessions (an older poller, then an upgrade) has the
 # job and its name but no session: the next poll fills it in, with nothing else changed.
-AVJU=$(av_np "alpha"); av_bind; av_tm set-option -pu -t "$AVJU" @cockpit_job_session; av_bind
+AVJU=$(av_mk s-aa); av_bind; av_tm set-option -pu -t "$AVJU" @cockpit_job_session; av_bind
 is "a bound pane missing only its job session gets it on the next poll" "aa|alpha|s-aa" \
    "$(avjs "$AVJU")"
 av_tm kill-server >/dev/null 2>&1
@@ -26033,8 +26016,7 @@ AVRL=$(av_mk ""); av_tm select-pane -t "$AVRL" -T "claude agents"
 av_nth 1
 is "a pane that shows agent view's list is not scanned again" "1|" "$(av_scans)"
 av_tm kill-pane -t "$AVRL"
-# The list title is one rule (list_title), with whitespace runs collapsed as the title rung reads
-# a title.
+# The list title is one rule (list_title), with whitespace runs collapsed.
 AVRL=$(av_mk ""); av_tm select-pane -t "$AVRL" -T "2 awaiting input ·  claude agents"
 av_nth 1
 is "a list title with a doubled space binds nothing and is not scanned again" "|||1|" \
@@ -26590,7 +26572,7 @@ if need_tmux "agent-poll bind before wake"; then :; else
 av_srv wake
 av_tm set -g @cockpit_agents_glob '|claude|codex|'
 AVWK="$AVREC/woke"; : > "$AVWK"
-AVWP=$(av_np "alpha")
+AVWP=$(av_mk s-aa)
 AVWF="'#{@cockpit_job}' '#{@cockpit_job_name}'"   # the pane's job and name, at the wake
 # The log's path comes from the server environment, escaped so the shell expands it, not tmux.
 av_tm set-environment -g CKWK "$AVWK"
@@ -26598,9 +26580,9 @@ av_tm set -g @cockpit_board_wake \
     "run-shell -t $AVWP \"printf '%s|%s\\\\n' $AVWF >> \\\"\\\$CKWK\\\"\" ; "
 av_once bind.json >/dev/null
 is "a new bind's wake already sees its job and name" "aa|alpha" "$(sed -n 1p "$AVWK")"
-av_tm select-pane -t "$AVWP" -T "fix the parser"
+av_mk s-cc claude "$AVWP" >/dev/null
 av_once bind.json >/dev/null
-is "a bind that moves to another job: its wake sees the new one" "bb|fix the parser" \
+is "a bind that moves to another job: its wake sees the new one" "cc|gamma" \
     "$(sed -n 2p "$AVWK")"
 av_tm kill-server >/dev/null 2>&1
 fi
@@ -26672,7 +26654,7 @@ av_after 3
 is "no claude pane at all: still no read, and the poller stays" "1 yes" \
    "$(av_reads) $(kill -0 "$AVTP" 2>/dev/null && echo yes || echo no)"
 # A viewer that appears later is served with no restart: nothing in a job could have started one.
-AVV=$(av_np "alpha")
+AVV=$(av_mk s-aa)
 av_wait '[ "$(avj "$AVV")" = "aa|alpha|running|" ]'
 is "a viewer pane that appears later is bound, by the poller already running" "aa|alpha|running|" \
    "$(avj "$AVV")"
@@ -26680,27 +26662,22 @@ is "...still the one poller" "$AVTP" "$(av_pub)"
 n0=$(av_reads)
 av_wait "[ \$(av_reads) -ge $((n0 + 3)) ]" && AVYES=yes || AVYES=no
 is "a bound pane is read every tick" "yes" "$AVYES"
-av_tm select-pane -t "$AVV" -T "gamma"
+av_mk s-cc claude "$AVV" >/dev/null
 av_wait '[ "$(avj "$AVV")" = "cc|gamma|done|" ]'
-is "a title change is seen, and the pane follows it to the other job" "cc|gamma|done|" \
+is "a marker change is seen, and the pane follows it to the other job" "cc|gamma|done|" \
    "$(avj "$AVV")"
-av_tm select-pane -t "$AVV" -T "nothing"
+av_mk "" claude "$AVV" >/dev/null
 av_wait '[ "$(avj "$AVV")" = "|||" ]'
-is "the bind ends with the title" "|||" "$(avj "$AVV")"
-n0=$(av_reads); av_after 4
+is "the bind ends with the marker" "|||" "$(avj "$AVV")"
+# The tick that unbinds a pane whose marker went reads claude after the unbind, the panes having
+# changed: the count starts once that tick is over, at the next one.
+av_after 1; n0=$(av_reads); av_after 4
 is "...and the reads stop with it" "$n0" "$(av_reads)"
-# A title that named two jobs is watched: the pane binds when one goes, with no title change.
-av_tm select-pane -t "$AVV" -T "twin"
-av_wait '[ "$(av_reads)" -gt "$n0" ]'
-n0=$(av_reads)
-av_wait "[ \$(av_reads) -ge $((n0 + 3)) ]" && AVYES=yes || AVYES=no
-is "a title naming two jobs is read every tick" "yes" "$AVYES"
-is "...and is bound to neither" "|||" "$(avj "$AVV")"
-jq '[.[] | select(.id != "ee")]' "$AVF/bind.json" > "$AVLIVE.tmp" && mv "$AVLIVE.tmp" "$AVLIVE"
-av_wait '[ "$(avj "$AVV")" = "dd|twin|running|" ]'
-is "...and binds the tick the other one is gone" "dd|twin|running|" "$(avj "$AVV")"
-av_tm select-pane -t "$AVV" -T "nothing"
-av_wait '[ "$(avj "$AVV")" = "|||" ]'
+# A title binds nothing (#2255), so it is no part of what a change of the panes is: a title change
+# on a claude pane with no marker, nothing waiting, gives no read.
+n0=$(av_reads); av_tm select-pane -t "$AVV" -T "a new title"; av_after 3
+is "a title change on a pane with no marker, nothing waiting, is not read for (#2255)" "$n0" \
+   "$(av_reads)"
 # A marker is part of what a change of the panes is (#2255): a pane that binds nothing, read once,
 # is read again when a marker shows on its screen, its title unchanged.
 AVMKS=$(av_mk ""); av_tm select-pane -t "$AVMKS" -T "nothing"
@@ -26720,9 +26697,9 @@ AVTP=$!
 av_wait '[ "$(av_reads)" -ge 1 ]'
 av_after 5
 is "a failing read nobody waits on is not run again every tick" "1" "$(av_reads)"
-av_tm select-pane -t "$AVV" -T "something new"
+av_mk s-cc claude "$AVV" >/dev/null
 av_wait '[ "$(av_reads)" -ge 2 ]' && AVYES=yes || AVYES=no
-is "...but is tried again when a title changes" "yes" "$AVYES"
+is "...but is tried again when a marker shows" "yes" "$AVYES"
 is "...and says nothing: no marked pane was waiting" "" \
    "$(av_tm show-option -gqv @cockpit_poll_err)"
 # The server going takes the poller with it.
@@ -36781,11 +36758,10 @@ av_bindrow "a pane running /x/--2.1.318 binds its job: the dashes are cut" /x/--
     "aa|alpha|running"
 # The glob (|claude|codex|) never names a version title, so the poller dropped such a pane's
 # marks as "not an agent any more" and then bound it unmarked (review-770). It is an agent,
-# as on the board: a foreground mark newer than the job's start keeps the pane unbound.
-BVF=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' "exec -a 2.1.318 sleep 300")
-av_tm select-pane -t "$BVF" -T alpha; av_tm set-option -p -t "$BVF" @cockpit_fg 2000000000
+# as on the board: its foreground mark stays.
+BVF=$(av_mk "" 2.1.318); av_tm set-option -p -t "$BVF" @cockpit_fg 2000000000
 av_once bind.json >/dev/null
-is "a version-titled foreground pane keeps its mark and is not bound to an older job" \
+is "a version-titled foreground pane keeps its mark and is not bound" \
    "|2000000000" "$(avo @cockpit_job "$BVF")|$(avo @cockpit_fg "$BVF")"
 BVV=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' "exec -a 2.1.318 sleep 300")
 av_tm set-option -p -t "$BVV" @cockpit_agentview 1
@@ -36809,8 +36785,7 @@ av_bindrow "...but a version title binds whatever the glob says" 2.1.318 "aa|alp
 # A claude pane bound while the glob named claude, after the user drops claude from it: it
 # is no agent now, so the bind ends whole (review-787). Job, name, job state and state clear.
 av_tm set -g @cockpit_agents_glob '|claude|codex|'
-BGB=$(av_tm new-window -d -c "$AVWD" -P -F '#{pane_id}' "exec -a claude sleep 300")
-av_tm select-pane -t "$BGB" -T alpha; av_once bind.json >/dev/null
+BGB=$(av_mk s-aa); av_once bind.json >/dev/null
 is "glob |claude|codex|: the claude pane binds" "aa|alpha|running" \
     "$(avo @cockpit_job "$BGB")|$(avo @cockpit_job_name "$BGB")|$(avo @panestate "$BGB")"
 av_tm set -g @cockpit_agents_glob '|codex|'; av_once bind.json >/dev/null
@@ -37060,7 +37035,7 @@ gs_poll() {                   # <pane> -> "<glob field> <bind|no-bind>"
     ( SLOT=@x; eval "$(sed -n '/^T=\$/p;/^PANE_FMT=/p' "$DIR/scripts/agent-poll")"
       . "$DIR/scripts/lib/cmdname.sh"
       eval "$(sed -n '/^claude_cmd() {/,/^}/p' "$DIR/scripts/agent-poll")"
-      IFS=$'\t' read -r _ cmd _ glob _ <<< "$(gs display -p -t "$1" "$PANE_FMT")"
+      IFS=$'\t' read -r _ cmd glob _ <<< "$(gs display -p -t "$1" "$PANE_FMT")"
       cmd=${cmd#.}; glob=${glob#.}
       [ "$glob" = 1 ] || ! version_cmd "$cmd" || glob=1
       if [ "$glob" = 1 ] && claude_cmd "$cmd"; then b=bind; else b=no-bind; fi

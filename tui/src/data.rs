@@ -430,7 +430,7 @@ pub struct Pane {
     /// or a kill that let no hook run). The board draws it dimmed as ended.
     pub ended: bool,
     /// #460: `@cockpit_job_name`, the background job agent-poll bound this viewer
-    /// pane to by its title; cleaned, since a title is untrusted. `""` when unbound.
+    /// pane to by its job marker; cleaned, since a job's name is untrusted. `""` when unbound.
     pub job: String,
     /// #2116: an agent's name, field 17, the plugin's `@cockpit_agent_name`: its session's name,
     /// else its folder's, the one [`workdir::choose`] picked at the agent's last move or session
