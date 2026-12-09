@@ -791,10 +791,13 @@ with the keyword checks, and each
 `rubric` (the rubric's hash). The keyword checks still decide `pass`: the judge
 sits beside them, never in place of them. A judge call that gives no verdict
 leaves `judge` null and is counted as an error, and a run whose every judge call
-failed exits with 1. The error names the exit or an error result alone, never
-the judge's stderr or its result text, which may quote the case (#1714). Each call is capped with `--max-budget-usd 0.05`. With
-`--judge` the `--out` rows are written once the judge is done, so a sweep killed
-before then writes none.
+failed exits with 1. The error names its class alone: the exit as
+`claude exit status: N`, `an error result` for a result marked as an error,
+`no answer` for an empty one, `not a claude json result`, or a result's
+subtype such as `error_max_turns`. It never carries the judge's stderr or an
+error result's text, which may quote the case (#1714, #2289). Each call is
+capped with `--max-budget-usd 0.05`. With `--judge` the `--out` rows are
+written once the judge is done, so a sweep killed before then writes none.
 
 **The due judge** (#935 W8). With `--judge`, an Explain answer goes to its own
 question instead of the rubric: which of the W8 template's sections the
