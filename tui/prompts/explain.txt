@@ -75,7 +75,7 @@ A permission menu is open for an edit to config.py, and Claude Code writes nothi
 Options:
 - Tap 1 to allow this one edit.
 - Tap 3 to refuse it and type what Claude Code should do instead.
-Pick: the first once you have read the edit and it is what you asked for, since it allows this one edit and nothing more.
+Pick: the first, once the edit is the one you asked for, since it allows this one edit and nothing more.
 Switch if: you cannot find the edit; then tap 3 and ask Claude Code to show it first.</reply></example>
 <example><screen>● Bash(cargo build --release)
   ⎿     Compiling probe-fw v0.4.0 (/home/dev/probe-fw)
