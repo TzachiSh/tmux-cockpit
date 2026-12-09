@@ -1220,8 +1220,8 @@ the list for `v` to come back.
 
 **Background jobs (#448).** A pane that shows a background job (the agent view,
 `claude attach`) takes its state from the job, not from hooks: `scripts/agent-poll`
-binds it by the job marker on its screen (#2255), else when the pane's title names exactly one
-job, and records the job on the pane as `@cockpit_job` (id), `@cockpit_job_name` (name)
+binds it by the job marker on its screen (#2255), never by its title, and records the job on
+the pane as `@cockpit_job` (id), `@cockpit_job_name` (name)
 and `@cockpit_job_session` (the job's session id), all cleared when the bind ends. The
 board draws the name (#460). The viewer runs no hook, so the pane has no
 `@cockpit_session`: the board reads the job's session instead, and the row's dir, branch,
@@ -3695,8 +3695,8 @@ session id is found is each one's own: `@cockpit_session`, else a bound viewer's
 and never for `workdir`.
 
 **`job` (#460):** `@cockpit_job_name`, the background job agent-poll bound this
-viewer pane to by its title (docs/states-and-hooks.md), with control and bidi
-characters dropped since it comes from a pane title; `""` when unbound. The board
+viewer pane to by its job marker (docs/states-and-hooks.md), with control and bidi
+characters dropped since a job's name is untrusted; `""` when unbound. The board
 draws `→ <job>` (`-> <job>` in ASCII) in place of the title on the row, the tile
 and the pane header, so a bind to the wrong job is plain to see, and find (`/`)
 reads it. In place of the title, not beside it: the name column has no room for

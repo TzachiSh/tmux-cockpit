@@ -190,18 +190,14 @@ and writes the state. A pane is bound to the job whose session id the job marker
 its screen names: the worker's status line draws its `·` as an OSC 8 link to
 `cockpit-job:<session_id>` (#2255; a pane whose terminal variables are bare needs
 `FORCE_HYPERLINK=1`; for a wrap from cockpit-tui-v0.8.5-rc.3, put your command back,
-then rerun `install.sh --hooks --wrap-statusline`, as docs/install.md says). With no
-marker, it is bound when it runs `claude`, has `allow-set-title` on, and its title
-(the optional `✳ ` off, whitespace runs collapsed) equals the name of exactly one
-background job. The pane then shows that job's state, and `@cockpit_job`,
+then rerun `install.sh --hooks --wrap-statusline`, as docs/install.md says). A
+pane's title never binds it. The pane then shows that job's state, and `@cockpit_job`,
 `@cockpit_job_name` and `@cockpit_job_session` say
 which job (the session is how the board reads the job's transcript). Any other
-pane marked as an agent view shows the worst state of all jobs, as before. A
-title is a hint, not an identity: a fresh `claude attach Y` that has not yet
-printed a title still shows the old name, and so the old job, until it does (a second
-signal would close that: #461). The board draws the bound job's name, `→ <name>`, in
-place of the pane's title, and the info screen and `--json` carry it (#460). A pane
-running a foreground session is never bound, whatever its title. The
+pane marked as an agent view shows the worst state of all jobs, as before. The board
+draws the bound job's name, `→ <name>`, in place of the pane's title, and the info
+screen and `--json` carry it (#460). A pane running a foreground session shows no
+marker, so it is never bound. The
 details are in [docs/states-and-hooks.md](docs/states-and-hooks.md#agent-view-and-background-jobs).
 
 Actions (jump, review, the board, the path picker) are shell scripts bound to keys.
