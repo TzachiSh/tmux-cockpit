@@ -112,6 +112,12 @@ pub(crate) enum Head {
 /// builtin/rev-parse.c:1150-1162 calls die_no_single_rev(quiet), which exits 1
 /// when quiet (:580-586), while die() exits 128 (usage.c:82-87). Checked with git
 /// 2.53.0: an unborn repo gives 1.
+///
+/// Two places tell an unborn repo from other git output and stay as they are.
+/// `fleet::parse` reads it from the one rev-parse `fleet::probe` runs per pane on
+/// every board scan; asking here too would add a git process per pane per scan.
+/// capture's `git status --branch` header "No commits yet on X" is only shown as
+/// "X (no commits yet)", and decides nothing.
 pub(crate) fn head(run: impl FnOnce(&[&str]) -> Option<(Option<i32>, Vec<u8>)>) -> Option<Head> {
     let (code, out) = run(&["rev-parse", "--verify", "-q", "HEAD"])?;
     let out = String::from_utf8_lossy(&out);
