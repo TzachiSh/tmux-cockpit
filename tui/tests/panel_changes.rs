@@ -1014,6 +1014,10 @@ fn moved_back_slow_child() {
     let took = t.elapsed();
     // one git note, no moved-back line, no item, and last-seen stays put
     assert_eq!(got.notes, vec![Note::GitTimedOut, Note::NoGithubRemote]);
+    match mode.to_str() {
+        Some("count") => hit_only(&from, "rev-list --count", None),
+        _ => hit_only(&from, "merge-base --is-ancestor", Some(tip.as_str())),
+    }
     assert_eq!(got.items.len(), 0);
     assert_eq!(mark_at(&got, T0 + 60), None);
     assert!(took < Duration::from_secs(10), "the collect took {took:?}");
@@ -1037,20 +1041,53 @@ fn moved_back_fails_child() {
     git(&d, &["checkout", "-q", "main"]);
     commit(&d, "on main");
     let got = collect(&mut r.collector(), &d);
-    // a failed check is no answer: nothing listed, nothing counted, no note
-    assert_eq!((got.items.len(), got.notes.clone()), (0, vec![Note::NoGithubRemote]));
+    // a failed check is no answer: nothing listed or counted, the failed-git
+    // note, and last-seen stays (#2271)
+    let notes: Vec<String> = got.notes.iter().map(Note::to_string).collect();
+    let want = vec![GIT_FAILED.to_string(), Note::NoGithubRemote.to_string()];
+    assert_eq!((got.items.len(), notes), (0, want));
+    assert_eq!(mark_at(&got, T0 + 60), None);
+    hit_only(&from, "merge-base --is-ancestor", Some(feat.as_str()));
     eprintln!("the-failed-check-listed-nothing");
 }
 
 /// A git that, by CHANGES_BACK_SLOW, sleeps on moved_back's rev-list --count
 /// (`count`), or sleeps on (`ancestor`) or exits 128 from (`fails`) its
 /// merge-base --is-ancestor: the one whose last word is the last-seen sha,
-/// which the child writes to CHANGES_BACK_FROM. Then the real git at `{}`.
-const BACK_GIT: &str = "#!/bin/sh\nfor a; do last=$a; done\nfor a; do\n  case \"$CHANGES_BACK_SLOW $a\" in\n  \
-     'count --count') exec sleep 20 ;;\n  \
-     'ancestor --is-ancestor') [ \"$last\" = \"$(cat \"$CHANGES_BACK_FROM\" 2>/dev/null)\" ] && exec sleep 20 ;;\n  \
-     'fails --is-ancestor') [ \"$last\" = \"$(cat \"$CHANGES_BACK_FROM\" 2>/dev/null)\" ] && exit 128 ;;\n  \
-     esac\ndone\nexec '{}' \"$@\"\n";
+/// which the child writes to CHANGES_BACK_FROM. Or it exits 128 from one call
+/// of commits() (#2271): the first is-ancestor check, whose last word is HEAD
+/// (`first`), for-each-ref (`refs`), the log (`log`), a rev-list --count
+/// (`total`, `backcount`) or the folder call (`folders`), or exits 128
+/// from (`catfail`, saying so on stderr) or sleeps on (`catslow`) the
+/// cat-file -e that asks whether git has the sha. Each call it sleeps on or
+/// fails it logs, one a line, to CHANGES_BACK_FROM.hit, so a row can tell its
+/// own call from an earlier one that ran out of time (review-2269). Then the
+/// real git at `{}`.
+const BACK_GIT: &str = "#!/bin/sh\n\
+     for a; do last=$a; done\n\
+     from=$(cat \"$CHANGES_BACK_FROM\" 2>/dev/null)\n\
+     hit() { printf '%s\\n' \"$*\" >> \"$CHANGES_BACK_FROM.hit\"; }\n\
+     for a; do\n\
+     \x20 case \"$CHANGES_BACK_SLOW $a\" in\n\
+     \x20 'count --count'|'catslow cat-file') hit \"$@\"; exec sleep 20 ;;\n\
+     \x20 'ancestor --is-ancestor') [ \"$last\" = \"$from\" ] && hit \"$@\" && exec sleep 20 ;;\n\
+     \x20 'fails --is-ancestor') [ \"$last\" = \"$from\" ] && hit \"$@\" && exit 128 ;;\n\
+     \x20 'first --is-ancestor') [ \"$last\" != \"$from\" ] && hit \"$@\" && exit 128 ;;\n\
+     \x20 'refs for-each-ref'|'log --format=%H%x1f%s'|'total --count'|'backcount --count'|'folders --name-only') hit \"$@\"; exit 128 ;;\n\
+     \x20 'catfail cat-file') hit \"$@\"; echo 'fatal: stand-in' >&2; exit 128 ;;\n\
+     \x20 esac\n\
+     done\n\
+     exec '{}' \"$@\"\n";
+
+/// Wants [`BACK_GIT`] to have slept on or failed one call only: the one
+/// holding `call`, ending in the word `last` when given (review-2269).
+fn hit_only(from: &std::ffi::OsStr, call: &str, last: Option<&str>) {
+    let log = std::fs::read_to_string(format!("{}.hit", from.to_string_lossy())).unwrap_or_default();
+    let hits: Vec<&str> = log.lines().collect();
+    let ends = |h: &str| last.is_none_or(|l| h.ends_with(&format!(" {l}")));
+    let ok = hits.len() == 1 && hits[0].contains(call) && ends(hits[0]);
+    assert!(ok, "the stand-in hit {hits:?}, want one {call} ending in {last:?}");
+}
 
 /// Runs `child` under [`BACK_GIT`] in `mode` and wants its `marker` line.
 fn moved_back_under(mode: &str, child: &str, marker: &str) {
@@ -1092,10 +1129,141 @@ fn a_moved_back_check_past_the_budget_leaves_one_git_note() {
 }
 
 /// #2267: the moved-back check failing (exit 128) is no answer, so a HEAD on
-/// another line is not listed as if git had said it diverged.
+/// another line is not listed as if git had said it diverged. #2271: the
+/// list says git failed.
 #[test]
 fn a_moved_back_check_that_fails_lists_nothing() {
     moved_back_under("fails", "moved_back_fails_child", "the-failed-check-listed-nothing");
+}
+
+/// The note a failed git call leaves, as the list shows it (#2271).
+const GIT_FAILED: &str = "git: failed, commits left out";
+
+/// The child half of the failed-call rows below (#2271): the fixture each
+/// [`BACK_GIT`] mode needs, a failed call in it, and what the list says.
+#[test]
+fn git_fails_child() {
+    let Some(mode) = std::env::var_os("CHANGES_BACK_SLOW") else {
+        return;
+    };
+    let mode = mode.to_string_lossy().into_owned();
+    let modes = ["first", "refs", "log", "total", "folders", "backcount", "catfail", "catslow"];
+    if !modes.contains(&mode.as_str()) {
+        return;
+    }
+    let from = std::env::var_os("CHANGES_BACK_FROM").expect("CHANGES_BACK_FROM");
+    let r = Rig::new(&format!("gitfails-{mode}"));
+    let d = r.repo("r", false);
+    let seen = match mode.as_str() {
+        // HEAD on another line than the last-seen sha
+        "refs" => {
+            git(&d, &["checkout", "-q", "-b", "feat"]);
+            let feat = commit(&d, "on feat");
+            git(&d, &["checkout", "-q", "main"]);
+            commit(&d, "on main");
+            feat
+        }
+        // HEAD one behind the last-seen tip
+        "backcount" => {
+            let tip = commit(&d, "two");
+            git(&d, &["checkout", "-q", "--detach", "HEAD~1"]);
+            tip
+        }
+        // a last-seen sha git does not have: the first check fails, cat-file asks
+        "catfail" | "catslow" => "ab".repeat(20),
+        // HEAD ahead: past the cap for the count, one commit with a file else
+        _ => {
+            let seen = git(&d, &["rev-parse", "HEAD"]);
+            let n = if mode == "total" { CAP + 1 } else { 1 };
+            for i in 0..n {
+                commit_files(&d, &format!("c{i}"), &[&format!("docs/f{i}.md")]);
+            }
+            seen
+        }
+    };
+    r.seen(&d, &seen, T0);
+    std::fs::write(&from, &seen).unwrap();
+    let head = git(&d, &["rev-parse", "HEAD"]);
+    let mut c = r.collector();
+    if mode == "catslow" {
+        c.git_budget = Duration::from_secs(2);
+    }
+    let got = collect(&mut c, &d);
+    let (items, note, mark) = match mode.as_str() {
+        "total" => (CAP, GIT_FAILED.to_string(), None),
+        "folders" => (1, "git: failed, folders left out".to_string(), Some(T0 + 60)),
+        "catslow" => (0, Note::GitTimedOut.to_string(), None),
+        _ => (0, GIT_FAILED.to_string(), None),
+    };
+    let notes: Vec<String> = got.notes.iter().map(Note::to_string).collect();
+    let want = vec![note, Note::NoGithubRemote.to_string()];
+    assert_eq!((got.items.len(), notes), (items, want), "{mode}");
+    assert_eq!(mark_at(&got, T0 + 60), mark, "{mode}");
+    let (call, last) = match mode.as_str() {
+        "first" => ("merge-base --is-ancestor", Some(head.as_str())),
+        "refs" => ("for-each-ref", None),
+        "log" => ("--format=%H%x1f%s", None),
+        "folders" => ("--name-only", None),
+        "catfail" | "catslow" => ("cat-file -e", Some(seen.as_str())),
+        _ => ("rev-list --count", None),
+    };
+    hit_only(&from, call, last);
+    eprintln!("the-failed-call-said-so");
+}
+
+fn git_fails(mode: &str) {
+    moved_back_under(mode, "git_fails_child", "the-failed-call-said-so");
+}
+
+/// #2271: the first is-ancestor check exiting 128 for a sha git has lists
+/// nothing and says git failed.
+#[test]
+fn a_failed_first_check_says_git_failed() {
+    git_fails("first");
+}
+
+/// #2271: for-each-ref exiting 128 is no rewrite.
+#[test]
+fn a_failed_ref_search_says_git_failed_with_no_rewrite() {
+    git_fails("refs");
+}
+
+/// #2271: a failed log lists nothing and says git failed.
+#[test]
+fn a_failed_log_says_git_failed() {
+    git_fails("log");
+}
+
+/// #2271: a failed count past the cap says git failed beside the commits shown.
+#[test]
+fn a_failed_count_past_the_cap_says_git_failed() {
+    git_fails("total");
+}
+
+/// #2271: a failed folder call keeps the commits, says so, and lets the list
+/// be marked seen.
+#[test]
+fn a_failed_folder_call_says_so_and_keeps_the_commits() {
+    git_fails("folders");
+}
+
+/// #2271: a moved-back count that fails leaves the line out and says git failed.
+#[test]
+fn a_failed_moved_back_count_says_git_failed() {
+    git_fails("backcount");
+}
+
+/// #2271: cat-file -e failing with an error on stderr, after the first check
+/// failed, is git failing: no rewrite item.
+#[test]
+fn a_cat_file_that_fails_says_git_failed() {
+    git_fails("catfail");
+}
+
+/// #2271: cat-file -e past the budget leaves the git timeout note.
+#[test]
+fn a_cat_file_past_the_budget_leaves_the_git_note() {
+    git_fails("catslow");
 }
 
 #[test]
