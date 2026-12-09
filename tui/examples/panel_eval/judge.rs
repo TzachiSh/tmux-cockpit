@@ -281,38 +281,14 @@ pub fn each<T: Send>(n: usize, jobs: usize, f: impl Fn(usize) -> T + Sync) -> Ve
     out.into_inner().unwrap().into_iter().map(|r| r.expect("every index run")).collect()
 }
 
+/// One judge call on `i` through [`ask_quiet`], so its error never carries the
+/// judge's stderr or an error result's text, either of which may quote a
+/// held-out case (#1714).
 fn judge_one(claude: &str, model: &str, i: &Input, system: &Path, cwd: &Path) -> Judged {
-    use std::io::Write;
-    let fail = |e: String| Judged {
-        verdict: Err(e),
-        cost_usd: None,
-    };
-    if let Err(e) = std::fs::create_dir(cwd) {
-        return fail(format!("{}: {e}", cwd.display()));
-    }
-    let mut c = claude_command(claude.as_ref(), argv(model, system), true);
-    c.current_dir(cwd).stdin(std::process::Stdio::piped());
-    c.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
-    let child = c.spawn().and_then(|mut ch| {
-        ch.stdin.take().expect("piped").write_all(prompt(i).as_bytes())?;
-        ch.wait_with_output()
-    });
-    let _ = std::fs::remove_dir_all(cwd);
-    let o = match child {
-        Ok(o) => o,
-        Err(e) => return fail(format!("{claude}: {e}")),
-    };
-    let text = String::from_utf8_lossy(&o.stdout).into_owned();
-    match unwrap_json(&text) {
-        Ok((answer, u)) if o.status.success() => Judged {
-            verdict: parse(&answer),
-            cost_usd: u.cost_usd,
-        },
-        Ok((_, u)) => Judged {
-            verdict: Err(format!("exit {}: {}", o.status, String::from_utf8_lossy(&o.stderr).trim())),
-            cost_usd: u.cost_usd,
-        },
-        Err(e) => fail(e),
+    let (answer, cost_usd) = ask_quiet(claude, model, &prompt(i), system, cwd);
+    Judged {
+        verdict: answer.and_then(|a| parse(&a)),
+        cost_usd,
     }
 }
 
