@@ -9267,7 +9267,7 @@ esac
         const ECHOER: &str = "#!/bin/sh\ngrep -o 'fix that qz-echo' | head -n 1 >&2\nexit 1\n";
 
         /// A stand-in claude that answers an error result quoting its request's phrase.
-        const ERROR_RESULT: &str = "#!/bin/sh\nq=$(grep -o 'fix that qz-echo' | head -n 1)\n\
+        const CLAUDE_ERROR_RESULT: &str = "#!/bin/sh\nq=$(grep -o 'fix that qz-echo' | head -n 1)\n\
             printf '{\"type\":\"result\",\"is_error\":true,\"result\":\"%s\"}\\n' \"$q\"\n";
 
         /// Case `id` of `cases` answered with `reply`, graded.
@@ -9486,7 +9486,7 @@ esac
             let cases = parse_cases(QUIET).unwrap();
             let c = cases.iter().find(|c| c.id == "held-q").unwrap();
             let input = [judge_input(c, "<prompt>x</prompt>", None)];
-            let judged = judge::judge_all(&fake(&dir.0, ERROR_RESULT), "haiku", &input, 1, &dir.0);
+            let judged = judge::judge_all(&fake(&dir.0, CLAUDE_ERROR_RESULT), "haiku", &input, 1, &dir.0);
             assert_eq!(judged[0].verdict.clone().unwrap_err(), "an error result");
         }
 
