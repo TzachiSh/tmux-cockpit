@@ -200,7 +200,7 @@ transcript, and a refusal stays on the footer until a key.
 ### An account's setup-token (#1817)
 
 `cockpit-tui accounts token <name>` keeps the setup-token of account `<name>`, as
-`cockpit-tui accounts` names it, for the account switch #1817 is still to add. Run
+`cockpit-tui accounts` names it, for the account mod (docs/mod.md, Account switch). Run
 `claude setup-token`, sign in as that account, and copy the token it shows. Then run the command
 and paste the token when it asks:
 
@@ -219,7 +219,9 @@ not an absolute path: a 0600 file in a 0700 folder. Run it again to replace the 
 nothing, and says why, when the name is no account, when the input is empty, is not one token or
 is over 4096 bytes, and when the folder is there but is a link, is not yours, or is open to your
 group or others. It never prints a byte of its input, and the token is never logged, put in a
-tmux option or passed on a command line. Nothing reads the file yet.
+tmux option or passed on a command line. The account mod reads the file at each model request
+of a pane billed to that account, and refuses the request, sending nothing, when the file or its
+folder is not as written here or the file holds no setup-token.
 
 ### Auto mode
 

@@ -5,8 +5,10 @@ Claude Code. It tells the cockpit what the settings hooks never hear: a turn
 that was interrupted, and an ask the person left with Esc. It is the Claude
 adapter of the agent-event schema (docs/events.md). `install.sh --hooks`
 installs it beside the settings hooks (see Installing it). It also holds the
-receiving half of the wake limit (see Wake limit), and a tool that sends a
-message to another session and wakes it (see Send tool).
+receiving half of the wake limit (see Wake limit), a tool that sends a
+message to another session and wakes it (see Send tool), and the account
+mod, which sends a pane's model requests on the account the cockpit bills it
+to (see Account switch).
 
 Its plugin name and its folder are both `cockpit-events`. Claude Code reserves
 plugin names that start with `claude-` for Anthropic's own plugins.
@@ -461,6 +463,58 @@ were read.
   and on a private server, setting the variable themselves, and no CI test runs
   a real session.
 
+## Account switch
+
+`hooks/account.js` (#1817) sends a claude's model requests on another account
+with no restart. It reads the account from the pane's `@cockpit_bill` and the
+path of its setup-token file from `@cockpit_bill_file` (docs/configuration.md,
+An account's setup-token), which #1817's account switch is to write. The mod's
+`http.fetch` hook reads both with one tmux call at each engine request that is
+exactly `POST /v1/messages`. `/v1/messages/count_tokens` and every other request
+stay on the session's own login, and a model request on a pane with no bill
+goes on to the engine as it came, its `authorization` included. Under tmux every
+model request, billed or not, waits on that tmux call, bounded at 1500 ms. When
+the call fails or tmux answers with an error, as for a `TMUX_PANE` that names a
+closed pane, the mod cannot tell whether the pane has a bill, and refuses the
+request through the hook's `.catch`, on a pane with no bill too.
+
+For a billed request it drops `authorization` and `x-api-key`, sets
+`authorization: Bearer <token>` and keeps every other header. It refuses the
+request, and sends nothing, with
+`cockpit: <account>'s token was refused: <why>. Nothing was sent.`, when:
+
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` is set,
+- the request is not to `https://api.anthropic.com`,
+- the token file or its folder fails `/usr/bin/stat`'s check, before and after
+  the read, links not followed: a regular file of mode 600 owned by this user,
+  in a folder of mode 700 owned by this user, unchanged across the read, and a
+  folder that is a symbolic link or no folder has its own why,
+- the file holds no setup-token, in `cockpit-tui accounts token`'s shape,
+- the file was refused before, by its path and stat line.
+
+No check before the send can tell a dead token in the setup-token shape, so its
+first request goes out. A switched response of 401 marks the file refused in
+the mod's `$.store`, and the mod denies it with `... It was sent once, and
+nothing more goes on it.`: the next prompt is refused before it is sent. When
+the store cannot keep that mark, the deny says so, `... it was answered 401, and
+the mod could not keep that mark. It was sent once, and the next prompt goes out
+on it again.`, and the next prompt goes out on that token once more. A hook
+that fails before the request went out refuses it through the hook's `.catch`,
+since a hook that fails is skipped and the request would go out on the login
+(API types, http.fetch).
+
+What the mod saw goes to the cockpit through `agent-state account-mod <pane>`,
+awaited with a 1500 ms bound, on its own pane alone: `loaded` at the session's
+start into `@cockpit_bill_mod`, and into `@cockpit_bill_said` `on <account>`
+after a request went out on a token and `refused <account> <why>` when it
+refused one.
+
+The token lives in the module's memory for one request. It never goes in a tmux
+option, an argument, the environment, a file or a log. The deny and each why go
+through `$.session.redact` first. The account's name goes to agent-state as the
+bill names it, unredacted: agent-state takes only letters, digits, `_` and `-`,
+a name holds no secret, and a redacted name would no longer match its account.
+
 ## How it runs
 
 - `register.js` hooks `turn.complete`, and keeps no state between those events.
@@ -469,7 +523,9 @@ were read.
   starts the wake count through `wakes.js` and registers the send tool through
   `send.js`. `wakes.js` adds the wake limit's other hooks, on `session.receive`,
   `prompt.submit`, `session.load` and `session.end`, and keeps its queue
-  in a module variable. `send.js` adds the send tool's hook on `tool.run`,
+  in a module variable. The start hook also awaits `account.js`'s `loaded`
+  mark, and `account.js` adds the account mod's `http.fetch` hook. `send.js`
+  adds the send tool's hook on `tool.run`,
   matched on that tool's name alone: Claude Code's API types say a hook that may
   match a tool turns off for that tool the move to the background and its live
   output.
@@ -594,7 +650,9 @@ next() answered", Claude Code 2.1.334). The engine's side of those swaps, that
 it runs the hook and binds the id the hook hands up, is what the real-session
 slot for #1583 measures.
 `tests/send.test.ts` runs the send tool against a stub registration, store,
-process run and delivery.
+process run and delivery. `tests/account.test.ts` runs the account mod against
+a stub tmux, `stat`, `id`, token file, store and network, with made-up
+tokens, so no request leaves the machine.
 CI does not run these, since it has no Claude Code. They run by hand, and after
 a Claude Code upgrade.
 

@@ -1,0 +1,198 @@
+// The account mod (#1817, docs/mod.md "Account switch"): it sends this pane's model requests on
+// the setup-token of the account the cockpit bills the pane to, so a switch of account keeps the
+// same claude. The account and its token file are the pane's @cockpit_bill and @cockpit_bill_file,
+// which #1817's accounts switch is to write, and this module reads them, with one tmux call, at
+// each model request. With no bill the request goes on to the engine as it came. The owner
+// allowed the token file, and A's identity on B's requests, on 2026-12-08:
+// https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223
+//
+// What it saw goes to the cockpit through agent-state's account-mod, on this pane alone: loaded at
+// the session's start, on <account> after a request went out on a token, and refused <account>
+// <why> when it refused one.
+//
+// The token is read from its file for one request and lives in this module's memory for that
+// request alone: it never goes in a tmux option, an argument, the environment, a file or a log.
+// The deny and each why go through $.session.redact first. The account's name goes to agent-state
+// as the bill names it: agent-state takes only letters, digits, _ and -, a name holds no secret, and
+// a redacted name would no longer match its account.
+
+const MODEL_PATH = '/v1/messages'
+const FIRST_PARTY = 'https://api.anthropic.com'
+// accounts token's rule for what it keeps (token_in, tui/src/fleet/accounts_token.rs): a token
+// file holding anything else is refused before any of it is sent.
+const TOKEN = /^sk-ant-oat0[12]-[A-Za-z0-9_-]+$/
+const ACCOUNT = /^[A-Za-z0-9_-]+$/
+const US = String.fromCharCode(31)
+const STATE = '/../../scripts/agent-state'
+const RUN_MS = 1500
+// $.store key: each token file refused after a send, by its path and stat line, with why. The
+// store is the login's config folder's, and a token file that changes is a new key.
+const MARKS_KEY = 'account.refused'
+
+let uid // this user's id, read once per load
+const told = new Map() // `<pane> <option>` -> the last word account-mod wrote there
+
+// pathOf: a URL's path, '' for no URL.
+function pathOf(url) {
+  const m = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/[^/?#]*([^?#]*)/.exec(url)
+  return m === null ? '' : m[1] || '/'
+}
+
+// hostOf: a URL's host and port, any user part dropped.
+function hostOf(url) {
+  const m = /^[A-Za-z][A-Za-z0-9+.-]*:\/\/([^/?#]*)/.exec(url)
+  return m === null ? 'no host' : m[1].slice(m[1].lastIndexOf('@') + 1).toLowerCase() || 'no host'
+}
+
+// firstParty: the URL is https://api.anthropic.com itself: no port, no user part, no other host.
+const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
+
+// tell: agent-state account-mod for `pane`, unless that option already holds the word. Awaited
+// and bounded, so the mark lands before the turn-end hooks read it. A run that fails is told
+// again next time.
+async function tell($, pane, option, words) {
+  const at = `${pane} ${option}`
+  const said = words.join(' ')
+  if (told.get(at) === said) return
+  const argv = [$.plugin.root + STATE, 'account-mod', pane, ...words]
+  const r = await $.process.run(argv, { timeoutMs: RUN_MS }).catch(() => undefined)
+  if (r?.exitCode === 0) told.set(at, said)
+}
+
+// The mark at the session's start: the mod is loaded. register.js's one session.start hook awaits
+// it.
+export async function accountStart($) {
+  const pane = await $.env.get('TMUX_PANE')
+  if (!pane) return
+  told.delete(`${pane} mod`)
+  await tell($, pane, 'mod', ['loaded'])
+}
+
+// refuse: the deny for a request on `name`'s token, told to the cockpit first. `done` says what
+// went out: nothing, or for a refusal off the answer, the one request it answered.
+async function refuse($, pane, name, why, done = 'Nothing was sent') {
+  const text = await $.session.redact(`cockpit: ${name}'s token was refused: ${why}. ${done}.`)
+  await tell($, pane, 'said', ['refused', name, await $.session.redact(why)])
+  return { deny: text }
+}
+
+async function uidOf($) {
+  if (uid === undefined) {
+    const r = await $.process.run(['/usr/bin/id', '-u'], { env: { LC_ALL: 'C' }, timeoutMs: RUN_MS })
+    if (r.exitCode !== 0) throw new Error('id -u failed')
+    uid = r.stdout.trim()
+  }
+  return uid
+}
+
+// statPair: the token file and its folder as stat sees them, links not followed: why it is
+// refused, or the file's stat line (kind, mode, owner, size, inode, mtime) as `sig`.
+async function statPair($, file, dir) {
+  const argv = ['/usr/bin/stat', '-c', '%F|%a|%u|%s|%i|%Y', '--', file, dir]
+  const r = await $.process.run(argv, { env: { LC_ALL: 'C' }, timeoutMs: RUN_MS })
+  const rows = r.stdout.trim().split('\n')
+  if (r.exitCode !== 0 || rows.length !== 2) return { why: 'the file is missing or not reachable' }
+  const [fk, fm, fu] = rows[0].split('|')
+  const [dk, dm, du] = rows[1].split('|')
+  const me = await uidOf($)
+  if (fk === 'symbolic link') return { why: 'it is a symbolic link' }
+  if (fk !== 'regular file') return { why: 'not a regular file' }
+  if (fm !== '600') return { why: `file mode ${fm}, not 600` }
+  if (fu !== me) return { why: 'the file is not owned by this user' }
+  if (dk !== 'directory') return { why: 'its folder is a symbolic link or not a folder' }
+  if (dm !== '700') return { why: `folder mode ${dm}, not 700` }
+  if (du !== me) return { why: 'the folder is not owned by this user' }
+  return { sig: rows[0] }
+}
+
+// readToken: the token in `file`, checked before and after the read, or why it is refused.
+async function readToken($, file) {
+  if (!file.startsWith('/') || [...file].some(c => c < ' '))
+    return { why: 'the file is missing or not reachable' }
+  const dir = file.slice(0, file.lastIndexOf('/')) || '/'
+  const before = await statPair($, file, dir)
+  if (before.why !== undefined) return before
+  let text
+  try {
+    text = await $.fs.read(file)
+  } catch {
+    return { why: 'the file could not be read' }
+  }
+  const after = await statPair($, file, dir)
+  if (after.sig !== before.sig) return { why: 'the file changed while it was read' }
+  const token = text.trim()
+  if (!TOKEN.test(token)) return { why: 'it does not hold a setup-token' }
+  return { token, key: `${file}|${before.sig}` }
+}
+
+// plan: the headers a model request goes out with on `name`'s token, or why it is refused.
+async function plan($, name, file, e) {
+  if (!ACCOUNT.test(name)) return { why: 'the bill names no account' }
+  if (await $.env.get('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'))
+    return { why: 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is set' }
+  if (!firstParty(e.url))
+    return { why: `a model request to ${hostOf(e.url)} is not to ${FIRST_PARTY}` }
+  const t = await readToken($, file)
+  if (t.why !== undefined) return t
+  const marks = (await $.store.get(MARKS_KEY)) ?? {}
+  if (typeof marks[t.key] === 'string') return { why: marks[t.key] }
+  const headers = {}
+  for (const [k, v] of Object.entries(e.init?.headers ?? {})) {
+    const n = k.toLowerCase()
+    if (n !== 'authorization' && n !== 'x-api-key') headers[k] = v
+  }
+  headers.authorization = `Bearer ${t.token}`
+  return { headers, key: t.key }
+}
+
+// answered: why a switched response refuses the token, and what that means for the next prompt, or
+// undefined: a 401, kept by the file's key. A store that cannot keep the mark is said in the deny,
+// as the next prompt then goes out on the same token again.
+async function answered($, r, p) {
+  if (r.deny !== undefined || r.value.status !== 401) return undefined
+  const why = 'it was answered 401'
+  try {
+    const marks = (await $.store.get(MARKS_KEY)) ?? {}
+    await $.store.set(MARKS_KEY, { ...marks, [p.key]: why })
+  } catch {
+    const lost = `${why}, and the mod could not keep that mark`
+    return { why: lost, done: 'It was sent once, and the next prompt goes out on it again' }
+  }
+  return { why, done: 'It was sent once, and nothing more goes on it' }
+}
+
+// The pane's bill, `{ name, file }`, name '' for none. Throws when tmux does not answer: the hook
+// then fails and its .catch refuses, as the pane may hold a bill.
+async function billOf($, pane) {
+  const argv = ['tmux', 'display-message', '-p', '-t', pane, `#{@cockpit_bill}${US}#{@cockpit_bill_file}`]
+  const r = await $.process.run(argv, { timeoutMs: RUN_MS })
+  const [name, file] = r.stdout.replace(/\n$/, '').split(US)
+  if (r.exitCode !== 0 || file === undefined) throw new Error("tmux did not give the pane's bill")
+  return { name, file }
+}
+
+async function engine($, e, next) {
+  const method = (e.init?.method ?? 'GET').toUpperCase()
+  const pane = await $.env.get('TMUX_PANE')
+  // /v1/messages/count_tokens and every other request stay on the login (#1817 rig, check 3).
+  if (method !== 'POST' || pathOf(e.url) !== MODEL_PATH || !pane) return next(e)
+  const { name, file } = await billOf($, pane)
+  if (name === '') return next(e)
+  const p = await plan($, name, file, e).catch(() => ({ why: 'the switch hook failed' }))
+  if (p.why !== undefined) return refuse($, pane, name, p.why)
+  const r = await next({ ...e, init: { ...e.init, headers: p.headers } })
+  const a = await answered($, r, p)
+  if (a !== undefined) return refuse($, pane, name, a.why, a.done)
+  if (r.deny === undefined) await tell($, pane, 'said', ['on', name])
+  return r
+}
+
+export const account = on => {
+  // A hook that fails is skipped and the request goes on (API types, http.fetch), which would send
+  // it on the login. So a failure before the request went out refuses it. After, the guard's own
+  // .catch of the types replays what went out, and nothing is sent again.
+  on('http.fetch', ($, e, next) => (next.origin.plugin === 'engine' ? engine($, e, next) : next(e))).catch(
+    (_, e, next) =>
+      next.called ? next(e) : { deny: "cockpit: the account mod's hook failed, so this request was refused." },
+  )
+}

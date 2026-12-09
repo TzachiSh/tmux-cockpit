@@ -18,9 +18,9 @@ setup-token per pool account, which the owner copies from `claude setup-token` a
 `cockpit-tui accounts token <account>`, in a 0600 file in a 0700 folder (#1817). The owner
 allowed that file on 2026-12-08:
 https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223.
-No cockpit code reads it yet: the account mod that #1817 adds next is to be its one reader. The
-cockpit never shows or logs a token, never opens claude's own credentials, and never calls
-Anthropic's usage endpoint.
+The account mod is its one reader, at each model request of a pane billed to that account
+(docs/mod.md, Account switch). The cockpit never shows or logs a token, never opens claude's own
+credentials, and never calls Anthropic's usage endpoint.
 
 Claude Code sends `rate_limits` only on some plans. The status line page, under "Fields that may
 be absent", says it "appears only for claude.ai Pro, Max, and Ultra subscribers, or behind a

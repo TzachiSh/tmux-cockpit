@@ -1,0 +1,313 @@
+// The account mod's contract (account.js, #1817): which model requests go out on the billed
+// account's setup-token, which stay on the login, and what refuses a token before anything is
+// sent. Each hook a test registers stands for the engine beneath the mod: the pane's tmux, stat,
+// id, the token file and the store. The network is the `next` that `ask` hands the mod's own
+// http.fetch hook (world). Every token is made up, and no request leaves.
+import type { On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
+import { expect, test } from 'claude-code/testing'
+
+import { account } from '../hooks/account.js'
+
+const TOKEN = 'sk-ant-oat01-zzFAKEaccountmod0123456789abcdefghijklmnopqrstuvwxyz_-0123'
+const FILE = '/c/tmux-cockpit/tokens/2'
+const US = String.fromCharCode(31)
+const MODEL = 'https://api.anthropic.com/v1/messages'
+const COUNT = 'https://api.anthropic.com/v1/messages/count_tokens'
+const LOGIN = { authorization: '[redacted]', 'x-api-key': '[redacted]', 'anthropic-beta': 'b1,b2' }
+const RUN = { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+const STAT_OK = 'regular file|600|1000|108|42|1700000000'
+const DIR_OK = 'directory|700|1000|4096|41|1700000000'
+
+type Answer = { status: number }
+type World = {
+  bill?: string // the pane's @cockpit_bill
+  quiet?: boolean // CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set
+  file?: string // stat's row for the token file
+  dir?: string // stat's row for its folder
+  after?: string // stat's row for the file after the read, when it changed
+  text?: string // what the token file holds
+  tmux?: 'throw' | 'fail' // tmux cannot be run, or answers with an error
+  read?: 'throw' // the token file cannot be read
+  store?: 'get' | 'set' // the store rejects a read, or a write
+  nopane?: boolean // TMUX_PANE unset
+}
+
+// Each world has a pane of its own: the mod keeps what it last told agent-state per pane, for as
+// long as it is loaded, so a pane shared between tests would hide a mark.
+let panes = 0
+
+// The world beneath the mod: a pane billed to account 2, whose token file holds TOKEN, and the
+// network, which answers each request in turn from `answers` (200 once they run out) and keeps
+// what it was sent. The pane's options, stat, id, the token file, the store and redact answer the
+// kit's `$` through `on`, and `mod`, the `$` that `ask` hands account()'s own hook.
+function world($: Engine, on: On, w: World = {}) {
+  const sent: { url: string; headers: Record<string, string>; init: unknown }[] = []
+  const told: string[][] = []
+  const answers: Answer[] = []
+  const store: Record<string, unknown> = {}
+  let stats = 0
+  const pane = `%${++panes}`
+  const env = (name: string) =>
+    name === 'TMUX_PANE' ? (w.nopane ? undefined : pane)
+    : name === 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC' && w.quiet ? '1'
+    : undefined
+  const text = () => w.text ?? `${TOKEN}\n`
+  const redact = (t: string) => t.replaceAll('maskme', '[masked]')
+  const run = (argv: readonly string[]) => {
+    const [cmd, ...args] = argv
+    if (cmd === 'tmux') {
+      if (w.tmux === 'throw') throw new Error('no tmux here')
+      if (w.tmux === 'fail') return { ...RUN, exitCode: 1, stderr: `can't find pane: ${pane}\n` }
+      return { ...RUN, stdout: `${w.bill ?? '2'}${US}${FILE}\n` }
+    }
+    if (cmd === '/usr/bin/id') return { ...RUN, stdout: '1000\n' }
+    if (cmd === '/usr/bin/stat') {
+      stats += 1
+      const file = stats > 1 && w.after !== undefined ? w.after : (w.file ?? STAT_OK)
+      if (file === 'missing') return { ...RUN, exitCode: 1 }
+      return { ...RUN, stdout: `${file}\n${w.dir ?? DIR_OK}\n` }
+    }
+    if (cmd?.endsWith('/../../scripts/agent-state')) {
+      told.push(args)
+      return RUN
+    }
+    throw new Error(`no such command here: ${cmd}`)
+  }
+  on('env.get', (_, e) => ({ value: env(e.name) }))
+  on('store.get', (_, e) => ({ value: store[e.key] }))
+  on('store.set', (_, e) => {
+    store[e.key] = e.value
+    return { value: undefined }
+  })
+  on('fs.read', () => ({ value: text() }))
+  on('session.redact', (_, e) => ({ value: redact(e.text) }))
+  on('process.run', (_, e) => ({ value: run(e.argv) }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  // What the start hook's other parts need (send.js, wakes.js), which these tests leave alone.
+  on('session.id', () => ({ value: `sid${pane}` }))
+  on('tool.register', (_, e) => ({ value: { tool: `mcp__cockpit-events__${e.name}` } }))
+  const started = () => $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  // The engine's model request cannot come from the kit: a test's `$` carries the engine's events
+  // alone (API types, testing's Engine: "[N in keyof EventCalls]"), and http.fetch is a call on `$`
+  // the host serves (OpEventOf), so `$.http` is undefined there. So `ask` runs account()'s own
+  // http.fetch hook, as send.test.ts runs serve's, with `mod` and a `next` of its own whose origin
+  // is the engine's. A hook that throws runs its .catch handler with `next.called` and
+  // `next.error` (API types, CatchHandler, Caught), and with no .catch it is absent and the request
+  // goes on beneath (Registration).
+  const mod = {
+    plugin: { root: '/mod' },
+    env: { get: async (name: string) => env(name) },
+    store: {
+      get: async (key: string) => {
+        if (w.store === 'get') throw new Error('the store cannot be read')
+        return store[key]
+      },
+      set: async (key: string, value: unknown) => {
+        if (w.store === 'set') throw new Error('the store cannot be written')
+        store[key] = value
+      },
+    },
+    fs: {
+      read: async () => {
+        if (w.read === 'throw') throw new Error('EACCES')
+        return text()
+      },
+    },
+    session: { redact: async (t: string) => redact(t) },
+    process: { run: async (argv: readonly string[]) => run(argv) },
+  }
+  const net = (e: { url: string; init?: { headers?: Record<string, string> } }) => {
+    sent.push({ url: e.url, headers: { ...(e.init?.headers ?? {}) }, init: e.init })
+    const a = answers.shift() ?? { status: 200 }
+    return { value: { status: a.status, ok: a.status < 300, headers: {}, text: '' } }
+  }
+  type Hook = (...args: unknown[]) => Promise<{ deny?: string; value?: { status: number } }>
+  let hook: Hook = () => Promise.reject(new Error('account() hooked no http.fetch'))
+  let caught: Hook | undefined
+  account((event: string, ...rest: unknown[]) => {
+    if (event === 'http.fetch') hook = rest[rest.length - 1] as Hook
+    return { catch: (handler: Hook) => void (event === 'http.fetch' && (caught = handler)) }
+  })
+  // One engine request: its status, or the words that refused it.
+  const ask = async (url = MODEL, method = 'POST', plugin = 'engine') => {
+    const e = { url, init: { method, headers: { ...LOGIN }, body: '{}' } }
+    let last: ReturnType<typeof net> | undefined
+    const beneath = async (x: typeof e) => (last = net(x))
+    const origin = { plugin }
+    let r: { deny?: string; value?: { status: number } } | undefined
+    try {
+      r = await hook(mod, e, Object.assign(beneath, { origin }))
+    } catch (error) {
+      const called = last !== undefined
+      const replay = async (x: typeof e) => (called ? last : beneath(x))
+      r = caught ? await caught(mod, e, Object.assign(replay, { origin, called, error })) : await beneath(e)
+    }
+    if (r?.deny !== undefined) return { denied: String(r.deny) }
+    return { status: r?.value?.status }
+  }
+  // What account-mod was told for this pane.
+  const mark = (...words: string[]) => ['account-mod', pane, ...words]
+  return { sent, told, answers, store, started, ask, mark, w }
+}
+
+const refused = (why: string) => `cockpit: 2's token was refused: ${why}. Nothing was sent.`
+const answered = (why: string) =>
+  `cockpit: 2's token was refused: ${why}. It was sent once, and nothing more goes on it.`
+
+test('the session start marks the mod loaded', async ($, on) => {
+  const w = world($, on)
+  await w.started()
+  expect(w.told).toEqual([w.mark('loaded')])
+})
+
+test('with no @cockpit_bill a model request reaches the engine as it came, authorization included',
+  async ($, on) => {
+    const w = world($, on, { bill: '' })
+    expect(await w.ask()).toEqual({ status: 200 })
+    const init = { method: 'POST', headers: LOGIN, body: '{}' }
+    expect(w.sent).toEqual([{ url: MODEL, headers: LOGIN, init }])
+    expect(w.told).toEqual([])
+  })
+
+test('count_tokens on a billed pane stays on the login', async ($, on) => {
+  const w = world($, on)
+  expect(await w.ask(COUNT)).toEqual({ status: 200 })
+  expect(w.sent.map(s => s.headers)).toEqual([LOGIN])
+  expect(w.told).toEqual([])
+})
+
+test('a model request goes out on the billed token',
+  async ($, on) => {
+    const w = world($, on)
+    expect(await w.ask()).toEqual({ status: 200 })
+    expect(w.sent.map(s => s.headers)).toEqual([
+      { authorization: `Bearer ${TOKEN}`, 'anthropic-beta': 'b1,b2' },
+    ])
+    expect(w.told).toEqual([w.mark('on', '2')])
+  })
+
+const files: [World, string][] = [
+  [{ file: 'regular file|644|1000|108|42|1700000000' }, 'file mode 644, not 600'],
+  [{ dir: 'directory|755|1000|4096|41|1700000000' }, 'folder mode 755, not 700'],
+  [{ file: 'symbolic link|777|1000|9|42|1700000000' }, 'it is a symbolic link'],
+  [{ file: 'regular file|600|0|108|42|1700000000' }, 'the file is not owned by this user'],
+  [{ dir: 'directory|700|0|4096|41|1700000000' }, 'the folder is not owned by this user'],
+  [{ file: 'missing' }, 'the file is missing or not reachable'],
+  [{ after: 'regular file|600|1000|108|43|1700000001' }, 'the file changed while it was read'],
+  [{ text: 'sk-ant-api03-zzFAKEnotasetuptoken\n' }, 'it does not hold a setup-token'],
+  [{ file: 'directory|600|1000|4096|42|1700000000' }, 'not a regular file'],
+  [{ dir: 'symbolic link|777|1000|9|41|1700000000' }, 'its folder is a symbolic link or not a folder'],
+  [{ read: 'throw' }, 'the file could not be read'],
+]
+for (const [how, why] of files) {
+  test(`a token file is refused before a send: ${why}`, async ($, on) => {
+    const w = world($, on, how)
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
+    expect(w.sent).toEqual([])
+    expect(w.told).toEqual([w.mark('refused', '2', why)])
+  })
+}
+
+test('a 401 on the token refuses it, and the next prompt is refused before it is sent',
+  async ($, on) => {
+    const w = world($, on)
+    w.answers.push({ status: 401 })
+    const why = 'it was answered 401'
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining(answered(why)) })
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
+    expect(w.sent).toHaveLength(1)
+    expect(w.told).toEqual([w.mark('refused', '2', why)])
+  })
+
+test('with CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC set a bill is refused and nothing is sent',
+  async ($, on) => {
+    const w = world($, on, { quiet: true })
+    const why = 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is set'
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
+    expect(w.sent).toEqual([])
+  })
+
+test('a model request to another host is refused with the host, masked, and nothing is sent',
+  async ($, on) => {
+    const w = world($, on)
+    const r = await w.ask('https://maskme.example/v1/messages')
+    const why = 'a model request to [masked].example is not to https://api.anthropic.com'
+    expect(r).toEqual({ denied: expect.stringContaining(refused(why)) })
+    expect(w.told).toEqual([w.mark('refused', '2', why)])
+    expect(w.sent).toEqual([])
+  })
+
+test('a hook that fails before the send refuses the request, and nothing goes on the login',
+  async ($, on) => {
+    const w = world($, on)
+    w.w.tmux = 'throw'
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining("the account mod's hook failed") })
+    expect(w.sent).toEqual([])
+  })
+
+test('a tmux that answers with an error refuses the request, and nothing goes on the login',
+  async ($, on) => {
+    const w = world($, on, { tmux: 'fail' })
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining("the account mod's hook failed") })
+    expect(w.sent).toEqual([])
+  })
+
+test('a bill that names no account is refused, and nothing is sent', async ($, on) => {
+  const w = world($, on, { bill: 'a b' })
+  const why = 'the bill names no account'
+  const said = `cockpit: a b's token was refused: ${why}. Nothing was sent.`
+  expect(await w.ask()).toEqual({ denied: expect.stringContaining(said) })
+  expect(w.sent).toEqual([])
+  expect(w.told).toEqual([w.mark('refused', 'a b', why)])
+})
+
+test('a 401 whose mark the store cannot keep says so, and the next prompt goes out again',
+  async ($, on) => {
+    const w = world($, on, { store: 'set' })
+    w.answers.push({ status: 401 })
+    const why = 'it was answered 401, and the mod could not keep that mark'
+    const again = 'It was sent once, and the next prompt goes out on it again'
+    const said = `cockpit: 2's token was refused: ${why}. ${again}.`
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining(said) })
+    expect(await w.ask()).toEqual({ status: 200 })
+    expect(w.sent).toHaveLength(2)
+  })
+
+test('a store that cannot be read before the send refuses the token, and nothing is sent',
+  async ($, on) => {
+    const w = world($, on, { store: 'get' })
+    const why = 'the switch hook failed'
+    expect(await w.ask()).toEqual({ denied: expect.stringContaining(refused(why)) })
+    expect(w.sent).toEqual([])
+    expect(w.told).toEqual([w.mark('refused', '2', why)])
+  })
+
+const untouched: [string, string, string, World][] = [
+  ['with no TMUX_PANE', MODEL, 'POST', { nopane: true }],
+  ['a GET to the model path', MODEL, 'GET', {}],
+]
+for (const [what, url, method, how] of untouched) {
+  test(`${what}: a billed pane's request goes on to the engine as it came`, async ($, on) => {
+    const w = world($, on, how)
+    expect(await w.ask(url, method)).toEqual({ status: 200 })
+    expect(w.sent.map(s => s.headers)).toEqual([LOGIN])
+    expect(w.told).toEqual([])
+  })
+}
+
+test("a request that is not the engine's goes on as it came on a billed pane", async ($, on) => {
+  const w = world($, on)
+  expect(await w.ask(MODEL, 'POST', 'cockpit-events')).toEqual({ status: 200 })
+  expect(w.sent.map(s => s.headers)).toEqual([LOGIN])
+  expect(w.told).toEqual([])
+})
+
+test('no token is in anything the mod hands on', async ($, on) => {
+  const w = world($, on)
+  await w.started()
+  w.answers.push({ status: 200 }, { status: 401 })
+  const said = [await w.ask(), await w.ask(), await w.ask()]
+  expect(said[0]).toEqual({ status: 200 })
+  expect(JSON.stringify([said, w.told, w.store])).not.toContain('zzFAKEaccountmod')
+})
