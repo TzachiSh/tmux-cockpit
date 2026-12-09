@@ -752,13 +752,13 @@ milliseconds. `claude agents`, about 0.3 s,
 runs only when it can matter:
 
 - a marked agent view or a bound pane is waiting for a state;
-- a pane's title named two jobs, and may now name one (the other was removed);
-- the ids and titles of the `claude` panes differ from the last read, which is when a
-  new viewer, or a job's first title, appears. A read nobody waits on that fails is tried
-  once per such change, not every tick.
+- the ids of the `claude` panes and the job markers on them differ from the last read, which
+  is when a new viewer, or a job's first marker, appears. A read nobody waits on that fails is
+  tried once per such change, not every tick.
 
-A box with no background job, or with `claude` panes whose titles do not change,
-pays the two reads and nothing else. A read nobody waits on that cannot run, with no
+A box with no background job, or with `claude` panes whose markers do not change, pays those
+reads, one `capture-pane` call when it has `claude` panes, and nothing else. A read nobody
+waits on that cannot run, with no
 `claude`, `jq` or `timeout` on the server's PATH, says nothing; one a marked pane waits on is
 said once in `@cockpit_poll_err`. `install.sh --check` warns with it on its `poller` row while
 it is set, and points here (#1738).
