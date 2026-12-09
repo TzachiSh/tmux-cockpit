@@ -1,7 +1,7 @@
 //! What the info screen shows about one pane (#252): the facts, read once. The
 //! git root and the review base are ports of tmux-review's `git_root` and
 //! `review_base`, so the screen and `prefix r` name the same tree and base.
-use super::gitsafe::git;
+use super::gitsafe::{Head, git, head, run_raw};
 use super::workdir::{Candidates, Source, choose};
 use crate::pick::clean;
 use std::path::PathBuf;
@@ -20,6 +20,18 @@ pub struct Base {
     pub rev: String,
     pub label: String,
     pub mode: String,
+}
+
+/// The review base as HEAD allows it (#2277): none, git failed to read HEAD, or a
+/// base. A failed read has no base to show.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum BaseRead {
+    /// no repo, or no commit yet
+    #[default]
+    Absent,
+    /// git failed to read HEAD
+    Failed,
+    Base(Base),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -46,8 +58,8 @@ pub struct Facts {
     pub doing: Vec<Doing>,
     pub review: String,
     pub spool: String,
-    /// `None` when HEAD does not resolve (no commit yet)
-    pub base: Option<Base>,
+    /// by gitsafe's one reading of HEAD (#2277)
+    pub base: BaseRead,
     pub sid: String,
     pub title: String,
     pub tui: String,
@@ -342,12 +354,19 @@ pub fn gather(pane: &str) -> Result<Facts, String> {
         x.msg = q;
     }
     let sess = session_dir(&x.id, &root);
-    if !root.is_empty() && !git(&root, &[], None, &["rev-parse", "-q", "--verify", "HEAD"]).trim().is_empty() {
-        let chosen = sess
-            .as_ref()
-            .and_then(|s| std::fs::read_to_string(s.join("comments.md.base")).ok())
-            .unwrap_or_default();
-        x.base = Some(review_base(&root, chosen.trim_end_matches('\n'), "", ""));
+    if !root.is_empty() {
+        x.base = match head(|a| Some(run_raw(&root, &[], None, a))) {
+            Some(Head::Commit(_)) => {
+                let chosen = sess
+                    .as_ref()
+                    .and_then(|s| std::fs::read_to_string(s.join("comments.md.base")).ok())
+                    .unwrap_or_default();
+                BaseRead::Base(review_base(&root, chosen.trim_end_matches('\n'), "", ""))
+            }
+            Some(Head::Unborn) => BaseRead::Absent,
+            // an exit 128, no git, or an answer that is no sha: said, never a base
+            _ => BaseRead::Failed,
+        };
     }
     if let Some(sess) = sess.filter(|s| s.is_dir()) {
         let n = (count(&sess.join("comments.md")), count(&sess.join("delivered.md")));

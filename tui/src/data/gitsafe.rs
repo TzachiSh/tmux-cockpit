@@ -77,15 +77,50 @@ pub const PATHSPEC: [&str; 4] = [
 
 /// stdout, and whether git exited 0: a failed diff must not read as clean.
 fn run(dir: &str, extra: &[String], index: Option<&Path>, args: &[&str]) -> (bool, String) {
-    let (ok, out) = run_raw(dir, extra, index, args);
-    (ok, String::from_utf8_lossy(&out).into_owned())
+    let (code, out) = run_raw(dir, extra, index, args);
+    (code == Some(0), String::from_utf8_lossy(&out).into_owned())
 }
 
-/// [`run`] with stdout as git wrote it: a path need not be UTF-8.
-fn run_raw<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, args: &[S]) -> (bool, Vec<u8>) {
+/// [`run`] with stdout as git wrote it, a path need not be UTF-8, and git's exit
+/// code: `None` when git never ran or a signal ended it.
+pub(crate) fn run_raw<S: AsRef<OsStr>>(dir: &str, extra: &[String], index: Option<&Path>, args: &[S]) -> (Option<i32>, Vec<u8>) {
     let mut c = command(dir, extra, index, args);
     c.stderr(Stdio::null());
-    c.output().map(|o| (o.status.success(), o.stdout)).unwrap_or_default()
+    c.output().map(|o| (o.status.code(), o.stdout)).unwrap_or_default()
+}
+
+/// A full object name, SHA-1 or SHA-256, lowercase.
+pub(crate) fn is_sha(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && crate::panel::changes::is_hex(s)
+}
+
+/// What git says of a repo's HEAD, as [`head`] reads it (#2277).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Head {
+    /// HEAD's sha.
+    Commit(String),
+    /// No commit yet: git's exit 1.
+    Unborn,
+    /// Any other exit, git never ran, or an answer that is no sha.
+    Failed,
+}
+
+/// Whether a repo has a commit yet, the one reading of it (#2277). `run` runs git
+/// in the repo with the args it is given and hands back its exit code and stdout,
+/// as [`run_raw`] does, or `None` past the caller's budget; `None` back is that
+/// timeout. With -q, git v2.53.0 exits 1 for a HEAD that does not resolve:
+/// builtin/rev-parse.c:1150-1162 calls die_no_single_rev(quiet), which exits 1
+/// when quiet (:580-586), while die() exits 128 (usage.c:82-87). Checked with git
+/// 2.53.0: an unborn repo gives 1.
+pub(crate) fn head(run: impl FnOnce(&[&str]) -> Option<(Option<i32>, Vec<u8>)>) -> Option<Head> {
+    let (code, out) = run(&["rev-parse", "--verify", "-q", "HEAD"])?;
+    let out = String::from_utf8_lossy(&out);
+    let sha = out.trim();
+    Some(match code {
+        Some(0) if is_sha(sha) => Head::Commit(sha.to_string()),
+        Some(1) => Head::Unborn,
+        _ => Head::Failed,
+    })
 }
 
 /// The git of every read here: the [`REDIRECT`] and [`PATHSPEC`] variables gone, [`SAFE`]
@@ -348,8 +383,8 @@ pub fn tree_stat_with(
     // --ignore-submodules and overrides diff.ignoreSubmodules, so only a
     // pathspec keeps it out, read from a file: a path need not be UTF-8, and
     // thousands of them would pass ARG_MAX.
-    let (ok, staged) = run_raw(root, &[], None, &["ls-files", "-s", "-z"]);
-    if !ok {
+    let (code, staged) = run_raw(root, &[], None, &["ls-files", "-s", "-z"]);
+    if code != Some(0) {
         return None;
     }
     let excludes = gitlink_excludes(&staged);
@@ -393,9 +428,18 @@ pub fn tree_stat_with(
             args.push("--");
             args.extend(ex.iter().map(String::as_str));
         }
-        run_raw(root, &filters, Some(&idx), &args)
+        let (code, out) = run_raw(root, &filters, Some(&idx), &args);
+        (code == Some(0), out)
     };
-    let unborn = base.is_none() && !run(root, &[], None, &["rev-parse", "--verify", "-q", "HEAD"]).0;
+    // a HEAD git failed to read is no unborn tree: no count, as a failed diff (#2277)
+    let unborn = match base {
+        Some(_) => false,
+        None => match head(|a| Some(run_raw(root, &[], None, a))) {
+            Some(Head::Commit(_)) => false,
+            Some(Head::Unborn) => true,
+            _ => return None,
+        },
+    };
     // An unborn tree has no commit to diff: the staged lines (the index against
     // nothing) and the worktree's change to them, both, every time (#657 review).
     let outs: Vec<(bool, Vec<u8>)> = if unborn {
@@ -410,8 +454,8 @@ pub fn tree_stat_with(
     // index does not hold is untracked: the intent-to-add above only lets the diff
     // see it, and it counts once, in `?N new`, its lines nowhere. A staged new
     // file is tracked and counts.
-    let (ok, others) = run_raw(root, &filters, None, &["ls-files", "-o", "--exclude-standard", "-z"]);
-    if !ok {
+    let (code, others) = run_raw(root, &filters, None, &["ls-files", "-o", "--exclude-standard", "-z"]);
+    if code != Some(0) {
         return None;
     }
     let untracked: std::collections::HashSet<&[u8]> = others.split(|b| *b == 0).filter(|p| !p.is_empty()).collect();
@@ -435,7 +479,8 @@ pub fn tree_stat_with(
             "--diff-filter=D",
             base.unwrap_or("HEAD"),
         ];
-        run_raw(root, &filters, None, &args)
+        let (code, out) = run_raw(root, &filters, None, &args);
+        (code == Some(0), out)
     };
     if !ok {
         return None;
@@ -517,8 +562,8 @@ fn base_lines(root: &str, filters: &[String], base: Option<&str>, unborn: bool, 
     let num = |x: &[u8]| std::str::from_utf8(x).ok().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
     let mut lines = 0;
     for batch in batches(&specs, ARGS_BUDGET) {
-        let (ok, out) = run_raw(root, filters, None, &[&args[..], batch].concat());
-        if !ok {
+        let (code, out) = run_raw(root, filters, None, &[&args[..], batch].concat());
+        if code != Some(0) {
             return None;
         }
         lines += out

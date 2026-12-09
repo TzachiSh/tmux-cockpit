@@ -4,7 +4,7 @@
 #[allow(dead_code)] // for its Scratch guard only, not write_exec
 mod fake;
 
-use cockpit_tui::data::info::{Base, Doing, Facts, cksum, git_root, review_base};
+use cockpit_tui::data::info::{Base, BaseRead, Doing, Facts, cksum, git_root, review_base};
 use cockpit_tui::info::{self, Out, Screen};
 use cockpit_tui::theme::Theme;
 use crossterm::event::KeyCode;
@@ -62,7 +62,7 @@ fn facts() -> Facts {
         ],
         review: "pending".into(),
         spool: "2".into(),
-        base: Some(Base {
+        base: BaseRead::Base(Base {
             rev: "HEAD".into(),
             label: "uncommitted".into(),
             mode: "uncommitted".into(),
@@ -154,7 +154,7 @@ fn rows_follow_the_shell_and_a_non_agent_has_no_btw() {
         doing: vec![],
         dir: None,
         rev_dir: None,
-        base: None,
+        base: BaseRead::Absent,
         ..facts()
     };
     let r = info::rows(&plain, &th.g, 76);

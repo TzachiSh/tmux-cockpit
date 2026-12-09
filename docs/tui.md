@@ -2246,8 +2246,9 @@ Explain shows it (`panel::look`):
   last-seen stays. Last-seen becomes HEAD~1 otherwise, so checking the tip out
   again lists its commit again. A HEAD on another line, neither behind nor
   ahead of last-seen (the check exits 1), gets no such line: its own commits are
-  listed. A check that fails any other way, or a count that fails, lists
-  nothing and adds `git: failed, commits left out`, and last-seen stays.
+  listed. A check that fails any other way, or a count that fails or gives no
+  number, lists nothing and adds `git: failed, commits left out`, and
+  last-seen stays.
 
 ### The panel on a small screen
 
@@ -4593,7 +4594,9 @@ flags: the base is `review_base` from `review-diff.sh` (since-review, branch,
 uncommitted), so the screen names what `prefix r` diffs against. Both read
 their ref rows split on the US byte, so an empty upstream field keeps its
 place and `origin/HEAD` serves as the base when the branch has no upstream,
-ahead of a local `main` or `master`.
+ahead of a local `main` or `master`. A repo with no commit yet has no `base`
+row. When git fails to read HEAD (any answer but a sha or `rev-parse`'s exit 1),
+the row reads `git: failed to read HEAD` (#2277).
 
 Text from outside (a transcript, a title, a path) is cleaned by `pick::clean`
 before it is drawn (a tab is a space, and control, bidi, line separator and

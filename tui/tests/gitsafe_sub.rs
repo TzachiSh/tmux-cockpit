@@ -462,3 +462,54 @@ fn a_plain_mv_past_arg_max_counts_what_git_does() {
     let s = r.stat().expect("a stat, not a failed spawn");
     assert_eq!((s.0, s.1, s.2), (0, del, new));
 }
+
+/// `cockpit-tui diffstat` on a one-commit repo with a change, under a git first
+/// on PATH that exits `code` from rev-parse --verify and logs that call (#2277):
+/// the exit, stdout, and the logged calls.
+fn diffstat_under_verify(tag: &str, code: u8) -> (Option<i32>, String, Vec<String>) {
+    let r = Repo::new(tag);
+    r.commit("a.txt", "a\n", "first");
+    r.write("a.txt", "a\nb\n");
+    let bin = Repo::plain(&format!("{tag}-bin"));
+    let tmp = Repo::plain(&format!("{tag}-tmp"));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&path).map(|d| d.join("git")).find(|g| g.is_file());
+    let real = real.expect("a git on PATH");
+    let hit = bin.0.join("hit");
+    let body = format!(
+        "#!/bin/sh\nfor a; do [ \"$a\" = --verify ] && {{ printf '%s\\n' \"$*\" >> '{}'; exit {code}; }}; done\nexec '{}' \"$@\"\n",
+        hit.display(),
+        real.display()
+    );
+    let shim = bin.0.join("git");
+    std::fs::write(&shim, body).unwrap();
+    std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let first = std::iter::once(bin.0.clone()).chain(std::env::split_paths(&path));
+    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+        .args(["diffstat", &r.dir()])
+        .env("PATH", std::env::join_paths(first).unwrap())
+        .env("TMPDIR", &tmp.0)
+        .output()
+        .unwrap();
+    let log = std::fs::read_to_string(&hit).unwrap_or_default();
+    let hits = log.lines().map(String::from).collect();
+    (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), hits)
+}
+
+/// #2277: a HEAD git failed to read (exit 128) is no repo with no commit: no
+/// count, as when the diff itself fails, never the diff against nothing.
+#[test]
+fn a_head_git_fails_to_read_gives_no_diff_count() {
+    let (code, out, hits) = diffstat_under_verify("verify128", 128);
+    assert_eq!((code, out), (Some(1), String::new()));
+    assert!(hits.len() == 1 && hits[0].contains("rev-parse --verify -q HEAD"), "{hits:?}");
+}
+
+/// #2277, a green control: rev-parse --verify exiting 1 is a repo with no
+/// commit yet, counted against nothing.
+#[test]
+fn a_head_read_that_exits_1_counts_as_no_commit_yet() {
+    let (code, out, hits) = diffstat_under_verify("verify1", 1);
+    assert_eq!((code, out.is_empty()), (Some(0), false), "{out}");
+    assert!(hits.len() == 1 && hits[0].contains("rev-parse --verify -q HEAD"), "{hits:?}");
+}

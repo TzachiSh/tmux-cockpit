@@ -18,6 +18,7 @@
 //!   [`Note`]; nothing is printed and nothing panics.
 use super::capture::{self, Ran};
 use super::redact::redact_clean;
+use crate::data::gitsafe::{self, Head, is_sha};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::OpenOptions;
@@ -271,11 +272,6 @@ pub fn is_hex(s: &str) -> bool {
     s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// A full object name, SHA-1 or SHA-256, lowercase.
-fn is_sha(s: &str) -> bool {
-    matches!(s.len(), 40 | 64) && is_hex(s)
-}
-
 /// Outside text as an item shows it, and the secrets it hid: redacted, then one
 /// line, then cut. Redaction comes first, so a cut never splits a key into a run
 /// too short to match.
@@ -500,24 +496,24 @@ impl Collector {
         };
         let key = repo_key(&top);
         c.seen = self.store.as_deref().and_then(|s| read_seen(s, &key));
-        let head = capture::spawn_git(&top, &[], &["rev-parse", "--verify", "-q", "HEAD"]);
         let branch = capture::spawn_git(&top, &[], &["symbolic-ref", "-q", "--short", "HEAD"]);
         let url = capture::spawn_git(&top, &[], &["config", "--get", "remote.origin.url"]);
+        // HEAD by the one reading of it (#2277), inside the same budget
+        let head = gitsafe::head(|a| match capture::wait(capture::spawn_git(&top, &[], a), end) {
+            Ran::Ok(s) => Some((Some(0), s.into_bytes())),
+            Ran::Failed(code) => Some((code, vec![])),
+            Ran::TimedOut => None,
+        });
         let wait = |g| capture::wait(g, end);
-        let (head, branch, url) = (wait(head), wait(branch), wait(url));
+        let (branch, url) = (wait(branch), wait(url));
         match head {
-            Ran::TimedOut => c.notes.push(Note::GitTimedOut),
-            Ran::Ok(h) if is_sha(h.trim()) => {
-                c.head = Some(h.trim().to_string());
+            None => c.notes.push(Note::GitTimedOut),
+            Some(Head::Commit(h)) => {
+                c.head = Some(h);
                 commits(&mut c, &top, end);
             }
-            // No commits yet. With -q, git v2.53.0 exits 1 for a HEAD that does not
-            // resolve: builtin/rev-parse.c:1150-1162 calls die_no_single_rev(quiet),
-            // which exits 1 when quiet (:580-586), while die() exits 128 (usage.c:82-87).
-            // Checked with git 2.53.0: an unborn repo gives 1.
-            Ran::Failed(Some(1)) => {}
-            // an exit 128, no git, or an answer that is no sha: git failed
-            _ => c.notes.push(Note::GitFailed),
+            Some(Head::Unborn) => {} // no commits yet
+            Some(Head::Failed) => c.notes.push(Note::GitFailed),
         }
         c.key = Some(key.clone());
         let Some(repo) = url.ok().as_deref().and_then(github_repo) else {
