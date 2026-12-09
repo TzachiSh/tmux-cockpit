@@ -507,7 +507,8 @@ What the mod saw goes to the cockpit through `agent-state account-mod <pane>`,
 awaited with a 1500 ms bound, on its own pane alone: `loaded` at the session's
 start into `@cockpit_bill_mod`, and into `@cockpit_bill_said` `on <account>`
 after a request went out on a token and `refused <account> <why>` when it
-refused one.
+refused one. A bill that names no account is refused with no mark, since
+agent-state takes no such name and writes nothing.
 
 The token lives in the module's memory for one request. It never goes in a tmux
 option, an argument, the environment, a file or a log. The deny and each why go

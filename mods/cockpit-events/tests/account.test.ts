@@ -259,7 +259,7 @@ test('a bill that names no account is refused, and nothing is sent', async ($, o
   const said = `cockpit: a b's token was refused: ${why}. Nothing was sent.`
   expect(await w.ask()).toEqual({ denied: expect.stringContaining(said) })
   expect(w.sent).toEqual([])
-  expect(w.told).toEqual([w.mark('refused', 'a b', why)])
+  expect(w.told).toEqual([])
 })
 
 test('a 401 whose mark the store cannot keep says so, and the next prompt goes out again',

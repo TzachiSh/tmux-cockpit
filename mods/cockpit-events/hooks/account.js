@@ -8,7 +8,8 @@
 //
 // What it saw goes to the cockpit through agent-state's account-mod, on this pane alone: loaded at
 // the session's start, on <account> after a request went out on a token, and refused <account>
-// <why> when it refused one.
+// <why> when it refused one. A bill that names no account gets no mark: agent-state refuses that
+// name and writes nothing.
 //
 // The token is read from its file for one request and lives in this module's memory for that
 // request alone: it never goes in a tmux option, an argument, the environment, a file or a log.
@@ -68,11 +69,13 @@ export async function accountStart($) {
   await tell($, pane, 'mod', ['loaded'])
 }
 
-// refuse: the deny for a request on `name`'s token, told to the cockpit first. `done` says what
-// went out: nothing, or for a refusal off the answer, the one request it answered.
+// refuse: the deny for a request on `name`'s token, told to the cockpit first when `name` is an
+// account. `done` says what went out: nothing, or for a refusal off the answer, the one request
+// it answered.
 async function refuse($, pane, name, why, done = 'Nothing was sent') {
   const text = await $.session.redact(`cockpit: ${name}'s token was refused: ${why}. ${done}.`)
-  await tell($, pane, 'said', ['refused', name, await $.session.redact(why)])
+  if (ACCOUNT.test(name))
+    await tell($, pane, 'said', ['refused', name, await $.session.redact(why)])
   return { deny: text }
 }
 
