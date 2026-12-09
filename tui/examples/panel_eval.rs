@@ -4385,6 +4385,20 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
 
+    /// #1721: a write run's source names the explore section's override, which an
+    /// explore-first write reads ([`prompts::write_explore_noted`]).
+    #[test]
+    fn the_prompt_source_names_the_write_explore_override_for_a_write_run() {
+        let d = config("src-write-explore");
+        let p = d.join("tmux-cockpit/prompts");
+        std::fs::write(p.join("write.explore.txt"), "x").unwrap();
+        assert_eq!(
+            prompt_source(&d, &[CaseFlow::Write]),
+            p.join("write.explore.txt").display().to_string()
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// #1721: an Explain run's source names the Explain overrides, the template's and
     /// the reading section's, and a write run's names neither.
     #[test]

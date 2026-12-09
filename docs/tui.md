@@ -385,9 +385,9 @@ calls `claude` once per case, so it is run by hand and never from `make test`;
 override file above and run again: the rig reads the overrides, and its unit
 tests under `cargo test` do not (#1088). The
 summary prints a hash of the system prompt it sent, with each override file a
-call of the run's cases can read (#1721): the write files for a write case,
-`explain.txt` and `explain.explore.txt` for an Explain case, or `shipped`
-with none. It also prints a pass count per case
+call of the run's cases can read (#1721): `write.txt`, `write.examples.txt`
+and `write.explore.txt` for a write case, `explain.txt` and
+`explain.explore.txt` for an Explain case, or `shipped` with none. It also prints a pass count per case
 over the runs (3 by default: one run is not enough to judge a change). It also
 prints asking as FPR (asked on a write case) and FNR (no question on an ask
 case), with either cases in neither; `pass^k`, the share of cases that passed

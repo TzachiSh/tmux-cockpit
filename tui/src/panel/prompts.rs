@@ -14,10 +14,10 @@ pub const WRITE_EXPLORE: &str = include_str!("../../prompts/write.explore.txt");
 pub const EXPLAIN_EXPLORE: &str = include_str!("../../prompts/explain.explore.txt");
 pub const ASK_CODE: &str = include_str!("../../prompts/ask-code.txt");
 
-/// The file stems [`load`] reads, under the config's prompts folder: the loaders
-/// below read these names, and [`WRITE_FILES`] and [`EXPLAIN_FILES`] group them by
-/// the call that reads them, so a report of overrides names what a call can read
-/// (#1721).
+/// The write and Explain file stems [`load`] reads, under the config's prompts
+/// folder: their loaders below read these names, and [`WRITE_FILES`] and
+/// [`EXPLAIN_FILES`] group them by the call that reads them, so a report of
+/// overrides names what a call can read (#1721).
 pub const WRITE_STEM: &str = "write";
 pub const WRITE_EXAMPLES_STEM: &str = "write.examples";
 pub const WRITE_EXPLORE_STEM: &str = "write.explore";
