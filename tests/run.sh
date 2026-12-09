@@ -25744,7 +25744,10 @@ av_case "no: two jobs carry the session" n-twin "|||"
 av_case "no: the session is an interactive one's" n-front "|||"
 av_case "no: the job has no id" n-noid "|||"
 av_case "no: a pane with no marker, titled with a job's name (#2255)" "" "|||" claude alpha
-av_case "no: agent view's own list" "" "|||" claude "claude agents"
+# Agent view's own list title has no say in a bind: list_title only keeps a pane with no marker
+# from being scanned again, so a marker on such a pane binds its job.
+av_case "a pane titled as agent view's list binds the job its marker names" n-alpha \
+    "aa|alpha|running|" claude "claude agents"
 av_case "no: the pane is not running claude (a shell that shows a marker)" n-alpha "|||" sleep
 av_case "no: another agent from the agents glob is not claude" n-alpha "|||" codex
 # The marker binds by the job's sessionId, whatever the title says (#2255). bind.json gives job aa
@@ -25889,10 +25892,11 @@ AVJF=$(av_mk s-aa); av_tm set-option -p -t "$AVJF" @cockpit_agentview 1; av_bind
 av_fg "$AVJF" permission_prompt "perm fg"
 is "a foreground hook takes the job's session with the bind" "" \
    "$(avo @cockpit_job_session "$AVJF")"
-# A session id goes into a path on the board: a job whose session is no plain id binds no pane.
+# Every job's session here is "../s aa", which no marker can name: job_seen holds a marker to
+# SID_RE whole, so a pane binds only a job whose session is a plain id.
 jq 'map(.sessionId = "../s aa")' "$AVF/bind.json" > "$AVREC/oddsid.json"
 AVJO=$(av_mk s-aa); av_once bind.json AV_JSON="$AVREC/oddsid.json" >/dev/null
-is "a job whose session is no plain id binds no pane" "|" \
+is "a marker that names no listed session binds no pane" "|" \
    "$(avo @cockpit_job "$AVJO")|$(avo @cockpit_job_session "$AVJO")"
 avjs() {                      # avjs <pane>: "<job>|<job name>|<job session>"
     printf '%s|%s|%s' "$(avo @cockpit_job "$1")" "$(avo @cockpit_job_name "$1")" \
