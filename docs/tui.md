@@ -374,6 +374,15 @@ means the shipped prompt, and so does no config folder: `HOME` and
 be read (permissions, invalid UTF-8) also falls back to the shipped prompt, and
 the reason goes to `tui.log`.
 
+**The Explain template is frozen.** The answer template and examples in
+`tui/prompts/explain.txt` are frozen after the fourth round of #935's W8, by the
+owner's decision Q1 of 2026-12-08
+(https://github.com/TzachiSh/tmux-cockpit/issues/935#issuecomment-7530830911).
+A PR may change them only when the owner reopens the template on #935: on an
+Explain eval that shows a regression against round 4's, on a new measure such
+as the flow cases of that decision's Q2, or when the panel changes a section or
+the parser that reads it. An override file above is the place to try a wording.
+
 **The write prompt's evaluation.** `cargo run --example panel_eval` (in `tui/`)
 runs the labelled cases in `tui/evals/panel/cases.txt` through the panel's own
 prompt, envelope, model route, `claude -p` call and reply parser. It prints, per

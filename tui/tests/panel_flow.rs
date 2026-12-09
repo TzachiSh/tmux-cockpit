@@ -1640,27 +1640,54 @@ fn draws_a_bash_call(screen: &str) -> bool {
 }
 
 /// The examples show the template: a full one, a short one, and a plain answer with no headings. The
-/// full one is an install that the Node version stopped, its screen drawn as Claude Code draws a command;
-/// the failing-tests and rejected-push examples before it are gone (#935 W8, round 3).
+/// full one is a firmware build too big for flash, its screen drawn as Claude Code draws a command, with a
+/// <changes> part its What changed cites from; the examples of earlier rounds are gone, and the menu reply
+/// names one way, since it has no Options (#935 W8, round 4).
 #[test]
 fn the_explain_prompts_examples_follow_its_template() {
-    const FULL: &str = "The engine \"node\" is incompatible";
+    const FULL: &str = "will not fit in region 'FLASH'";
     let full = example_reply(FULL);
+    let changes = EXPLAIN
+        .split("<example>")
+        .find(|e| e.contains(FULL))
+        .and_then(|e| e.split_once("<changes>"))
+        .and_then(|(_, c)| c.split_once("</changes>"))
+        .map_or("", |(c, _)| c);
+    let cited: Vec<&str> = full
+        .split_once("What changed:\n")
+        .map_or("", |(_, rest)| rest.split("\n\n").next().unwrap_or(""))
+        .lines()
+        .filter_map(|l| l.strip_prefix("- "))
+        .filter_map(|l| l.split(' ').find(|w| w.len() >= 7 && w.chars().all(|c| c.is_ascii_hexdigit())))
+        .collect();
     let menu = example_reply("make this edit to config.py");
     let plain = example_reply("how much is 15% of 240");
     let before = |a: &str, b: &str| matches!((full.find(a), full.find(b)), (Some(x), Some(y)) if x < y);
     let checks = [
         (
-            "the failing-tests and push examples are gone",
-            !EXPLAIN.contains("Ran pytest") && !EXPLAIN.contains("[rejected] main -> main"),
+            "the examples of earlier rounds are gone",
+            [
+                "Ran pytest",
+                "[rejected] main -> main",
+                "The engine \"node\" is incompatible",
+                "git commit -am",
+            ]
+            .iter()
+            .all(|old| !EXPLAIN.contains(old)),
         ),
         (
-            "the full reply: Status, Options, Pick and Switch if, in order",
-            headings(full) == ["Status:", "Options:", "Pick:", "Switch if:"],
+            "the full reply: Status, What changed, Options, Pick and Switch if, in order",
+            headings(full) == ["Status:", "What changed:", "Options:", "Pick:", "Switch if:"],
         ),
         (
             "the full reply: a blank line before each part",
-            full.contains("\n\nStatus:\n") && full.contains("\n\nOptions:\n"),
+            ["\n\nStatus:\n", "\n\nWhat changed:\n", "\n\nOptions:\n"]
+                .iter()
+                .all(|h| full.contains(h)),
+        ),
+        (
+            "the full example: What changed cites only items its <changes> part lists",
+            !changes.is_empty() && !cited.is_empty() && cited.iter().all(|c| changes.lines().any(|l| l.contains(c))),
         ),
         (
             "the full reply: the <prompt> last",
@@ -1674,6 +1701,10 @@ fn the_explain_prompts_examples_follow_its_template() {
             "the menu reply: Status alone",
             headings(menu) == ["Status:"] && menu.contains("\n\nStatus:\n"),
         ),
+        (
+            "the menu reply: one way, no other key",
+            menu.contains("Tap 1") && !menu.contains(" or 3"),
+        ),
         ("the plain reply: no headings", !plain.is_empty() && headings(plain).is_empty()),
     ];
     let failed: Vec<&str> = checks.iter().filter(|(_, ok)| !ok).map(|(name, _)| *name).collect();
@@ -1682,7 +1713,8 @@ fn the_explain_prompts_examples_follow_its_template() {
 
 /// The prompt decides to ask or to answer before its template: its rules for asking come first and ask
 /// rather than guess, an assumption is only for when no question is left, and the template is for an
-/// answer, so no line reads as "always answer" (#935 W8, rounds 2 and 3).
+/// answer, so no line reads as "always answer", and a short request that names nothing reads two ways
+/// (#935 W8, rounds 2 to 4).
 #[test]
 fn the_explain_prompt_decides_to_ask_or_answer_before_its_template() {
     let lines: Vec<&str> = EXPLAIN.lines().collect();
@@ -1691,6 +1723,9 @@ fn the_explain_prompt_decides_to_ask_or_answer_before_its_template() {
         .iter()
         .position(|l| l.starts_with("Ask when ") && l.contains("do not pick one and answer on a guess"));
     let intro = lines.iter().position(|l| l.contains("this template"));
+    let two_ways = lines
+        .iter()
+        .position(|l| l.starts_with("A short request that names nothing") && l.contains("reads two ways"));
     let part1 = template_lines().first().copied().unwrap_or("");
     let checks = [
         (
@@ -1699,6 +1734,10 @@ fn the_explain_prompt_decides_to_ask_or_answer_before_its_template() {
         ),
         ("a rule says when to ask, and not to guess", ask.is_some()),
         ("no rule asks only", !lines.iter().any(|l| l.starts_with("Ask only"))),
+        (
+            "a request that names nothing reads two ways, before the template",
+            matches!((two_ways, intro), (Some(n), Some(i)) if n < i),
+        ),
         (
             "the rules for asking come before the template",
             matches!((ask, intro), (Some(a), Some(i)) if a < i),
@@ -1724,6 +1763,8 @@ fn the_explain_prompt_decides_to_ask_or_answer_before_its_template() {
 
 /// Parts 2 to 6 of the template keep their openings and each say "Only when" they go in, and the line after
 /// the template's intro leaves out a part whose condition does not hold, headings included (#935 W8, round 3).
+/// That line holds back no part for where its material came from, and part 4 is due when the question asks what
+/// changed or a listed item is what the answer is about (round 4).
 #[test]
 fn the_explain_prompts_template_writes_a_part_only_when_its_condition_holds() {
     let parts = template_lines();
@@ -1747,6 +1788,14 @@ fn the_explain_prompts_template_writes_a_part_only_when_its_condition_holds() {
         ),
         ("parts 2 to 6 each go in only when", (2..=6).all(|n| part(n).contains("Only when"))),
         ("a line leaves out a part whose condition does not hold", leave_out.is_some()),
+        (
+            "it holds back no part for its source",
+            leave_out.is_some_and(|l| !lines[l].contains("<changes>")),
+        ),
+        (
+            "4: due when the question asks what changed, or an item is what the answer is about",
+            part(4).ends_with(": the question asks what changed, or an item is the commit, PR or CI run the answer is about."),
+        ),
         (
             "it follows the template's intro",
             matches!((intro, leave_out), (Some(i), Some(l)) if l == i + 1),
