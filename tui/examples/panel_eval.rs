@@ -1914,7 +1914,7 @@ fn main() {
         return;
     }
     if o.overlap {
-        std::process::exit(overlap_main(&o));
+        std::process::exit(overlap_main(&o, Path::new(env!("CARGO_MANIFEST_DIR"))));
     }
     run(&o, std::env::current_exe());
 }
@@ -3395,10 +3395,10 @@ fn purpose_calibrate(file: &Path, o: &Opts) -> Result<(), String> {
     Ok(())
 }
 
-/// `--overlap` (#710): the exit code of [`overlap_check`], or 2 when it could
-/// not run.
-fn overlap_main(o: &Opts) -> i32 {
-    overlap_check(o).unwrap_or_else(|e| {
+/// `--overlap` (#710) on the prompt files under the crate's root `root`: the
+/// exit code of [`overlap_check`], or 2 when it could not run.
+fn overlap_main(o: &Opts, root: &Path) -> i32 {
+    overlap_check(o, root).unwrap_or_else(|e| {
         eprintln!("panel_eval: --overlap: {e}");
         2
     })
@@ -3454,12 +3454,12 @@ fn overlap_case(c: &Case) -> String {
 /// The copied-span check (#1798), beside the judge: prints a `COPY` record,
 /// the case id and the line, never the case's text, for each changed line
 /// that copies a held-out case ([`overlap::copies`]), and returns how many.
-/// The known text is the prompt files' lines but the changed ones, and the
-/// tune cases' sections.
-fn copy_check(lines: &[String], cases: &[Case], tune: &[Case]) -> Result<usize, String> {
+/// The known text is the lines of the prompt files under `root` but the
+/// changed ones, and the tune cases' sections.
+fn copy_check(lines: &[String], cases: &[Case], tune: &[Case], root: &Path) -> Result<usize, String> {
     let text = |c: &Case| overlap_sections(c).map(|(_, t)| t);
     let tune: Vec<String> = tune.iter().flat_map(text).collect();
-    let known = overlap::known(&prompt_texts(Path::new(env!("CARGO_MANIFEST_DIR")))?, lines, &tune);
+    let known = overlap::known(&prompt_texts(root)?, lines, &tune);
     let held: Vec<overlap::Spans> = cases
         .iter()
         .map(|c| overlap::Spans::of(text(c).iter().map(String::as_str)))
@@ -3497,14 +3497,14 @@ fn prompt_texts(root: &Path) -> Result<Vec<String>, String> {
 /// a `FLAG` record per flagged pair, with the case id and the line, never the
 /// case's text, then an `overlap` record of counts. Returns 1 when a pair is
 /// copied, flagged or left unchecked by a failed call.
-fn overlap_check(o: &Opts) -> Result<i32, String> {
+fn overlap_check(o: &Opts, root: &Path) -> Result<i32, String> {
     let read = |p: &Path| std::fs::read_to_string(p).map_err(|e| format!("{}: {e}", p.display()));
     // the tune cases before `--only`: it narrows the cases checked, never the known text
     let (mut cases, tune): (Vec<Case>, Vec<Case>) = load(&o.cases, o.blind.as_deref())?.cases.into_iter().partition(|c| c.holdout);
     pick(&mut cases, o);
     let lines = match &o.from_to {
         Some((from, to)) => overlap::new_lines(&read(from)?, &read(to)?),
-        None => overlap::added_lines(&prompt_diff(Path::new(env!("CARGO_MANIFEST_DIR")), &o.base)?),
+        None => overlap::added_lines(&prompt_diff(root, &o.base)?),
     };
     let claude = std::env::var("COCKPIT_CLAUDE")
         .ok()
@@ -3514,7 +3514,7 @@ fn overlap_check(o: &Opts) -> Result<i32, String> {
     if cases.is_empty() && !lines.is_empty() {
         return Err(format!("{} changed lines and no held-out case to check them against", lines.len()));
     }
-    let copied = copy_check(&lines, &cases, &tune)?;
+    let copied = copy_check(&lines, &cases, &tune, root)?;
     let mut cache = overlap::Cache::open(&ledger.with_file_name("overlap-cache.tsv"), &overlap::framed_question());
     let texts: Vec<String> = cases.iter().map(overlap_case).collect();
     let pairs: Vec<(&str, &str)> = lines
@@ -3573,8 +3573,9 @@ fn prompt_diff(root: &Path, base: &str) -> Result<String, String> {
         .map(String::from_utf8_lossy)
         .collect();
     if !untracked.is_empty() {
+        let (its, it) = if untracked.len() == 1 { ("its", "it") } else { ("their", "them") };
         return Err(format!(
-            "git does not track {}: its lines are in no diff; git add it",
+            "git does not track {}: {its} lines are in no diff; git add {it}",
             untracked.join(", ")
         ));
     }
@@ -8418,6 +8419,7 @@ esac
             .env("PANEL_EVAL_OVERLAP_ARGS", args)
             .env("COCKPIT_CLAUDE", p("claude"))
             .env("OVERLAP_STUB_LOG", p("calls.log"))
+            .env("PANEL_EVAL_OVERLAP_ROOT", env!("CARGO_MANIFEST_DIR"))
             .env("TMPDIR", p("tmp"));
         c
     }
@@ -8430,7 +8432,8 @@ esac
             println!();
             let mut o = opts(args.split('\n').map(String::from)).unwrap();
             o.blind = std::env::var_os("PANEL_EVAL_OVERLAP_BLIND").map(PathBuf::from);
-            std::process::exit(overlap_main(&o));
+            let root = std::env::var_os("PANEL_EVAL_OVERLAP_ROOT").expect("PANEL_EVAL_OVERLAP_ROOT");
+            std::process::exit(overlap_main(&o, Path::new(&root)));
         }
     }
 
@@ -8921,6 +8924,46 @@ esac
         commit_base(&d);
         let e = prompt_diff(&d.0, "HEAD").unwrap_err();
         assert_eq!(e, "git does not track prompts/new.txt: its lines are in no diff; git add it");
+    }
+
+    /// Two untracked prompt files are named together, and the refusal speaks of
+    /// them in the plural (#2284).
+    #[test]
+    fn two_untracked_prompt_files_are_named_as_them() {
+        let files = [("prompts/old.txt", "a\n"), ("prompts/a.txt", "one\n"), ("prompts/b.txt", "two\n")];
+        let d = prompt_repo("diff-untracked-two", &files, &["prompts/old.txt"]);
+        commit_base(&d);
+        let e = prompt_diff(&d.0, "HEAD").unwrap_err();
+        assert_eq!(
+            e,
+            "git does not track prompts/a.txt, prompts/b.txt: their lines are in no diff; git add them"
+        );
+    }
+
+    /// `--overlap` with no `--from`, on a scratch repo holding an untracked
+    /// prompt file, runs to exit 2 and names the file on stderr (#2284). It stops
+    /// before the ledger and the judge: the stand-in claude is never called.
+    #[test]
+    fn overlap_on_an_untracked_prompt_file_exits_2_naming_it() {
+        let d = overlap_dir("ov-untracked");
+        let repo = prompt_repo(
+            "ov-untracked-repo",
+            &[("prompts/old.txt", "a\n"), ("prompts/new.txt", "b\n")],
+            &["prompts/old.txt"],
+        );
+        commit_base(&repo);
+        let p = |f: &str| d.0.join(f).display().to_string();
+        let args = ["--overlap", "--cases", &p("cases.txt"), "--ledger", &p("cost.tsv")].join("\n");
+        let o = overlap_command(&d.0, "", &[])
+            .env("PANEL_EVAL_OVERLAP_ARGS", args)
+            .env("PANEL_EVAL_OVERLAP_ROOT", &repo.0)
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(2), "{err}");
+        let want = "panel_eval: --overlap: git does not track prompts/new.txt: its lines are in no diff; git add it";
+        assert!(err.lines().any(|l| l == want), "{err}");
+        assert_eq!(calls(&d.0), 0);
     }
 
     /// With every prompt file tracked, the diff is `git diff BASE`'s, an
