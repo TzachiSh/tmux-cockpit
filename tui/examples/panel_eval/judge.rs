@@ -696,10 +696,7 @@ pub fn calibrate(file: &Path, model: &str, split: Split, jobs: usize, out: Optio
     let held = holdout(&all);
     let rows = all.into_iter().zip(held);
     let pick: Vec<(Label, bool)> = rows.filter(|(_, h)| split.keeps(*h)).collect();
-    let claude = std::env::var("COCKPIT_CLAUDE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or("claude".into());
+    let claude = cockpit_tui::panel::request::claude_path();
     let root = Scratch::new()?;
     println!("judge {model} on {} rows of {name} ({split:?})", pick.len());
     let inputs: Vec<Input> = pick.iter().map(|(l, _)| l.input.clone()).collect();

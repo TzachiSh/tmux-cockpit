@@ -3450,10 +3450,7 @@ fn calibrate(file: &Path, o: &Opts) -> Result<(), String> {
 fn purpose_calibrate(file: &Path, o: &Opts) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let rows = purpose::read_fixture(&text)?;
-    let claude = std::env::var("COCKPIT_CLAUDE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or("claude".into());
+    let claude = cockpit_tui::panel::request::claude_path();
     let ledger = ledger_path(o)?;
     let mut cache = purpose::Cache::open(&ledger.with_file_name("purpose-cache.tsv"));
     let qs: Vec<String> = rows.iter().map(|(q, _)| q.clone()).collect();
@@ -3590,10 +3587,7 @@ fn overlap_check(o: &Opts, root: &Path) -> Result<i32, String> {
         Some((from, to)) => overlap::new_lines(&read(from)?, &read(to)?),
         None => overlap::added_lines(&prompt_diff(root, &o.base)?),
     };
-    let claude = std::env::var("COCKPIT_CLAUDE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or("claude".into());
+    let claude = cockpit_tui::panel::request::claude_path();
     let ledger = ledger_path(o)?;
     if cases.is_empty() && !lines.is_empty() {
         return Err(format!("{} changed lines and no held-out case to check them against", lines.len()));
@@ -8558,6 +8552,41 @@ esac
             .env("PANEL_EVAL_OVERLAP_ROOT", env!("CARGO_MANIFEST_DIR"))
             .env("TMPDIR", p("tmp"));
         c
+    }
+
+    /// #1806: the eval takes the claude to run from the board's one rule,
+    /// `cockpit_tui::panel::request::claude_path`, and never reads the variable on its
+    /// own. A line of the example's sources may name the variable only to set or remove
+    /// it for a child: a line that holds `.env(` or `env_remove(`. The sources are
+    /// panel_eval.rs and each module it declares under `panel_eval/`, and the row checks
+    /// those declarations against its list, so a new module cannot slip past it.
+    #[test]
+    fn no_example_reads_cockpit_claude_itself() {
+        let needle = concat!("COCKPIT", "_CLAUDE");
+        let files = [
+            ("panel_eval.rs", include_str!("panel_eval.rs")),
+            ("panel_eval/due.rs", include_str!("panel_eval/due.rs")),
+            ("panel_eval/judge.rs", include_str!("panel_eval/judge.rs")),
+            ("panel_eval/overlap.rs", include_str!("panel_eval/overlap.rs")),
+            ("panel_eval/purpose.rs", include_str!("panel_eval/purpose.rs")),
+            ("panel_eval/quality.rs", include_str!("panel_eval/quality.rs")),
+            ("panel_eval/sections.rs", include_str!("panel_eval/sections.rs")),
+        ];
+        let declared: Vec<&str> = files[0]
+            .1
+            .lines()
+            .filter_map(|l| l.strip_prefix("#[path = \"")?.strip_suffix("\"]"))
+            .filter(|p| p.starts_with("panel_eval/"))
+            .collect();
+        let listed: Vec<&str> = files[1..].iter().map(|(name, _)| *name).collect();
+        assert_eq!(declared, listed, "each module under panel_eval/ is in this row's list");
+        let reads: Vec<String> = files
+            .iter()
+            .flat_map(|(name, src)| src.lines().enumerate().map(move |(i, l)| (name, i + 1, l)))
+            .filter(|(_, _, l)| l.contains(needle) && !l.contains(".env(") && !l.contains("env_remove("))
+            .map(|(name, n, l)| format!("{name}:{n}: {}", l.trim()))
+            .collect();
+        assert_eq!(reads, Vec::<String>::new());
     }
 
     /// Not a test of its own: the child [`overlap_run`] starts.
