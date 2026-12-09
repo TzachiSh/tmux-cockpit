@@ -6,6 +6,7 @@ mod fake;
 use cockpit_tui::panel::changes::{CAP, Changes, Collector, Gh, Item, Kind, More, Note};
 use cockpit_tui::panel::changes::{GH_BUDGET, GIT_BUDGET, REFRESH_SECS, SEARCHES_PER_MINUTE};
 use cockpit_tui::panel::changes::{github_repo, mark_seen, read_seen, repo_key, seen_dir, utc};
+use cockpit_tui::panel::look::mark_at;
 use fake::{Scratch, assert_gh_is_the_rigs, rig_path, rigs_gh, write_exec};
 use std::ffi::OsString;
 use std::os::unix::fs::PermissionsExt;
@@ -959,16 +960,142 @@ fn a_last_seen_sha_on_another_branch_is_no_rewrite_after_a_checkout() {
     let got = collect(&mut r.collector(), &d);
     let want = [(Kind::Commit, short(&main), "on main".to_string())];
     assert_eq!(of(&got, &[Kind::Rewritten, Kind::Commit]), want);
+    // a HEAD on another line is listed, never counted as moved back (#2267)
+    assert_eq!(got.notes, vec![Note::NoGithubRemote]);
 }
 
 #[test]
 fn a_last_seen_tip_after_checking_out_its_parent_is_no_rewrite() {
     let r = Rig::new("parent");
     let d = r.repo("r", false);
-    r.seen(&d, &commit(&d, "two"), T0);
+    let tip = commit(&d, "two");
+    r.seen(&d, &tip, T0);
     git(&d, &["checkout", "-q", "--detach", "HEAD~1"]);
     let got = collect(&mut r.collector(), &d);
-    assert_eq!((got.items, got.notes), (vec![], vec![Note::NoGithubRemote]));
+    let back = format!("HEAD moved back 1 commit from {}", short(&tip));
+    let lines = got.lines();
+    assert_eq!((got.items.len(), lines), (0, vec![back, Note::NoGithubRemote.to_string()]));
+}
+
+/// #2267: HEAD two commits behind the last-seen tip, which its branch still
+/// holds, lists no commit and says how far it went back, in one line.
+#[test]
+fn a_head_moved_back_two_commits_says_so_with_the_last_seen_sha() {
+    let r = Rig::new("back2");
+    let d = r.repo("r", false);
+    commit(&d, "one");
+    let tip = commit(&d, "two");
+    r.seen(&d, &tip, T0);
+    git(&d, &["checkout", "-q", "--detach", "HEAD~2"]);
+    let got = collect(&mut r.collector(), &d);
+    let want = format!("HEAD moved back 2 commits from {}", short(&tip));
+    let lines = got.lines();
+    assert_eq!((got.items.len(), lines), (0, vec![want, Note::NoGithubRemote.to_string()]));
+}
+
+/// The child half of the timeout rows below, in a process whose PATH starts
+/// with [`BACK_GIT`] in mode `count` or `ancestor` (#2267).
+#[test]
+fn moved_back_slow_child() {
+    let Some(mode) = std::env::var_os("CHANGES_BACK_SLOW").filter(|m| m != "fails") else {
+        return;
+    };
+    let from = std::env::var_os("CHANGES_BACK_FROM").expect("CHANGES_BACK_FROM");
+    let r = Rig::new(&format!("backslow-{}", mode.to_string_lossy()));
+    let d = r.repo("r", false);
+    let tip = commit(&d, "two");
+    r.seen(&d, &tip, T0);
+    std::fs::write(&from, &tip).unwrap();
+    git(&d, &["checkout", "-q", "--detach", "HEAD~1"]);
+    let mut c = r.collector();
+    c.git_budget = Duration::from_secs(2);
+    let t = std::time::Instant::now();
+    let got = collect(&mut c, &d);
+    let took = t.elapsed();
+    // one git note, no moved-back line, no item, and last-seen stays put
+    assert_eq!(got.notes, vec![Note::GitTimedOut, Note::NoGithubRemote]);
+    assert_eq!(got.items.len(), 0);
+    assert_eq!(mark_at(&got, T0 + 60), None);
+    assert!(took < Duration::from_secs(10), "the collect took {took:?}");
+    eprintln!("the-slow-move-back-left-the-git-note");
+}
+
+/// The child half of the exit-128 row below: a HEAD on another line than the
+/// last-seen sha, under [`BACK_GIT`] in mode `fails` (#2267).
+#[test]
+fn moved_back_fails_child() {
+    if std::env::var_os("CHANGES_BACK_SLOW").is_none_or(|m| m != "fails") {
+        return;
+    }
+    let from = std::env::var_os("CHANGES_BACK_FROM").expect("CHANGES_BACK_FROM");
+    let r = Rig::new("backfails");
+    let d = r.repo("r", false);
+    git(&d, &["checkout", "-q", "-b", "feat"]);
+    let feat = commit(&d, "on feat");
+    r.seen(&d, &feat, T0);
+    std::fs::write(&from, &feat).unwrap();
+    git(&d, &["checkout", "-q", "main"]);
+    commit(&d, "on main");
+    let got = collect(&mut r.collector(), &d);
+    // a failed check is no answer: nothing listed, nothing counted, no note
+    assert_eq!((got.items.len(), got.notes.clone()), (0, vec![Note::NoGithubRemote]));
+    eprintln!("the-failed-check-listed-nothing");
+}
+
+/// A git that, by CHANGES_BACK_SLOW, sleeps on moved_back's rev-list --count
+/// (`count`), or sleeps on (`ancestor`) or exits 128 from (`fails`) its
+/// merge-base --is-ancestor: the one whose last word is the last-seen sha,
+/// which the child writes to CHANGES_BACK_FROM. Then the real git at `{}`.
+const BACK_GIT: &str = "#!/bin/sh\nfor a; do last=$a; done\nfor a; do\n  case \"$CHANGES_BACK_SLOW $a\" in\n  \
+     'count --count') exec sleep 20 ;;\n  \
+     'ancestor --is-ancestor') [ \"$last\" = \"$(cat \"$CHANGES_BACK_FROM\" 2>/dev/null)\" ] && exec sleep 20 ;;\n  \
+     'fails --is-ancestor') [ \"$last\" = \"$(cat \"$CHANGES_BACK_FROM\" 2>/dev/null)\" ] && exit 128 ;;\n  \
+     esac\ndone\nexec '{}' \"$@\"\n";
+
+/// Runs `child` under [`BACK_GIT`] in `mode` and wants its `marker` line.
+fn moved_back_under(mode: &str, child: &str, marker: &str) {
+    let tag = format!("cockpit-changes-backslow-{mode}-{}", std::process::id());
+    let s = Scratch::fresh(std::env::temp_dir().join(tag));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let real = std::env::split_paths(&path).map(|d| d.join("git")).find(|g| g.is_file());
+    let real = real.expect("a git on PATH");
+    write_exec(&s.join("git"), &BACK_GIT.replace("{}", &real.display().to_string()));
+    let first = std::iter::once(s.to_path_buf()).chain(std::env::split_paths(&path));
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", child, "--nocapture"])
+        .env("PATH", std::env::join_paths(first).unwrap())
+        .env("CHANGES_BACK_SLOW", mode)
+        .env("CHANGES_BACK_FROM", s.join("from"))
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    assert!(said.lines().any(|l| l == marker), "{said}");
+}
+
+fn moved_back_slow(mode: &str) {
+    moved_back_under(mode, "moved_back_slow_child", "the-slow-move-back-left-the-git-note");
+}
+
+/// #2267: the count of a moved-back HEAD past the git budget leaves the line
+/// out and says git took too long.
+#[test]
+fn a_moved_back_count_past_the_budget_leaves_the_git_note() {
+    moved_back_slow("count");
+}
+
+/// #2267: the moved-back check itself past the git budget ends the listing
+/// with one git note, never a second from a log run after the budget.
+#[test]
+fn a_moved_back_check_past_the_budget_leaves_one_git_note() {
+    moved_back_slow("ancestor");
+}
+
+/// #2267: the moved-back check failing (exit 128) is no answer, so a HEAD on
+/// another line is not listed as if git had said it diverged.
+#[test]
+fn a_moved_back_check_that_fails_lists_nothing() {
+    moved_back_under("fails", "moved_back_fails_child", "the-failed-check-listed-nothing");
 }
 
 #[test]

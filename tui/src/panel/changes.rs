@@ -98,6 +98,12 @@ pub enum Note {
     GhFailed,
     /// A detached HEAD: no branch to ask CI about.
     NoBranch,
+    /// HEAD is `n` commits behind the last-seen sha `from` (its first 12 hex
+    /// digits), which a ref still holds: a checkout back, no rewrite (#2267).
+    MovedBack {
+        n: u64,
+        from: String,
+    },
     /// This repo was refreshed under [`REFRESH_SECS`] ago with another last-seen time.
     Floor {
         again_in: u64,
@@ -123,6 +129,10 @@ impl std::fmt::Display for Note {
             Note::GhUnreadable => gh(f, "gh printed something unreadable"),
             Note::GhFailed => gh(f, "gh failed"),
             Note::NoBranch => f.write_str("GitHub: HEAD is detached, CI left out"),
+            Note::MovedBack { n, from } => {
+                let s = if *n == 1 { "" } else { "s" };
+                write!(f, "HEAD moved back {n} commit{s} from {from}")
+            }
             Note::Floor { again_in } => {
                 write!(f, "GitHub: checked under {REFRESH_SECS} s ago, again in {again_in} s")
             }
@@ -547,7 +557,11 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
                 let one = ["--count=1", "--format=%(objectname)"];
                 let args = [&["for-each-ref"][..], &one, &["--contains", &s.head]].concat();
                 match capture::wait(capture::spawn_git(top, &[], &args), end) {
-                    Ran::Ok(refs) if !refs.trim().is_empty() => {}
+                    Ran::Ok(refs) if !refs.trim().is_empty() => {
+                        if moved_back(&mut c.notes, top, &s.head, &head, end) {
+                            return;
+                        }
+                    }
                     Ran::TimedOut => return c.notes.push(Note::GitTimedOut),
                     // none holds it, or git does not know the sha
                     _ => {
@@ -607,6 +621,41 @@ fn commits(c: &mut Changes, top: &str, end: Instant) {
         // a treeless clone, say: the line is left out, as a failed log leaves its commits
         Ran::Failed(_) => {}
     }
+}
+
+/// A HEAD that is an ancestor of the last-seen sha `from`: no commit is new,
+/// so one [`Note::MovedBack`] counts the commits it went back, and `true` ends
+/// the listing. `false` for a HEAD on another line, whose own commits are
+/// listed, git having answered no (exit 1). A check or count that runs past
+/// the budget leaves the git note; one that fails otherwise leaves nothing,
+/// as a failed log does, and ends the listing too (#2267). It takes the notes
+/// alone, as `from` borrows the last-seen record.
+fn moved_back(notes: &mut Vec<Note>, top: &str, from: &str, head: &str, end: Instant) -> bool {
+    let args = ["merge-base", "--is-ancestor", head, from];
+    match capture::wait(capture::spawn_git(top, &[], &args), end) {
+        Ran::Ok(_) => {}
+        Ran::TimedOut => {
+            notes.push(Note::GitTimedOut);
+            return true;
+        }
+        // 1 is git's "no"; any other failure is no answer, so nothing is listed
+        Ran::Failed(Some(1)) => return false,
+        Ran::Failed(_) => return true,
+    }
+    let range = format!("{head}..{from}");
+    match capture::wait(capture::spawn_git(top, &[], &["rev-list", "--count", &range]), end) {
+        Ran::Ok(out) => {
+            if let Ok(n) = out.trim().parse() {
+                notes.push(Note::MovedBack {
+                    n,
+                    from: from[..12].to_string(),
+                });
+            }
+        }
+        Ran::TimedOut => notes.push(Note::GitTimedOut),
+        Ran::Failed(_) => {}
+    }
+    true
 }
 
 /// The top-level entries in `log -z --name-only --format=%x00` output: an
