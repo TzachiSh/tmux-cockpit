@@ -94,7 +94,13 @@ async function tell($, pane, option, words) {
 // masked: `text` through $.session.redact, or `fixed`, a text of the mod's own with no why in it,
 // when redact rejects (it "rejects, as does one that could not be masked": API types,
 // session.redact).
-const masked = ($, text, fixed) => $.session.redact(text).catch(() => fixed)
+async function masked($, text, fixed) {
+  try {
+    return await $.session.redact(text)
+  } catch {
+    return fixed
+  }
+}
 
 // The mark at the session's start: the mod is loaded. register.js's one session.start hook awaits
 // it.
