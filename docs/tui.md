@@ -2146,6 +2146,12 @@ Explain draws it (#935, "Explain shows it" below).
   no branch, tag, remote-tracking ref or stash holds any more (a force-push or
   a reset whose old commits nothing else keeps, a deleted branch), or that is
   not in the repo, gives one item instead: `history rewritten since <time>`.
+  A git call here that fails other than by the time limit (an exit that is no
+  answer of git's, or git never starting) lists nothing and adds the note
+  `git: failed, commits left out` (#2271). The first check also fails for a
+  sha git does not have, so then `git cat-file -e` asks, and a missing sha
+  gives the rewrite item. A count that fails with the commits past the cap
+  adds the same note.
 - **Folders.** One line under the commits names the top-level folders and
   root files the listed commits touched, `in: tui/, docs/, README.md` (#1612).
   It comes from `git log --no-renames --root --name-only` over those commits, a
@@ -2157,7 +2163,8 @@ Explain draws it (#935, "Explain shows it" below).
   `in, for the 20 listed: ...`. A folder call past the time limit leaves the
   commits as they are, drops the line and adds the note `git: took too long,
   folders left out`, which does not stop the list being marked seen. One that
-  fails (a treeless partial clone, say) leaves the line out quietly.
+  fails (a treeless partial clone, say) drops the line the same way, with the
+  note `git: failed, folders left out`.
 - **GitHub.** With `origin` on github.com: `gh pr list` and `gh issue list`,
   searched for `updated:>=<last seen>`, and `gh run list` for the branch's
   latest run, each with `-R github.com/<owner>/<repo>` and started from `/`, so
@@ -2213,7 +2220,7 @@ Explain shows it (`panel::look`):
   help overlay, which are drawn in its place. A failed or cancelled Explain leaves it
   as it was, and a second question shows the same list with no new git or gh
   call. It takes the head and the time the collect started. With commits left
-  out (git took too long) nothing is written. After a passing GitHub failure (a
+  out (git took too long or failed) nothing is written. After a passing GitHub failure (a
   timeout, gh failing, the floor, the search limit) the head moves and the
   time stays, so the next look searches GitHub from where the user last saw it.
 - **Limits.** The panel holds one `Collector` for its life, so the 60 s floor
@@ -2231,7 +2238,7 @@ Explain shows it (`panel::look`):
   again lists its commit again. A HEAD on another line, neither behind nor
   ahead of last-seen (the check exits 1), gets no such line: its own commits are
   listed. A check that fails any other way, or a count that fails, lists
-  nothing and says nothing, as a failed log does.
+  nothing and adds `git: failed, commits left out`, and last-seen stays.
 
 ### The panel on a small screen
 
