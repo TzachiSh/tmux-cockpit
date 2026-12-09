@@ -7699,7 +7699,34 @@ mod tests {
     /// failure names a case by its line, as `load` does (#834).
     #[test]
     fn the_shipped_explain_cases_load_as_held_out_explain_cases() {
-        held_out_explain_file(EXPLAIN_HELD, 29);
+        held_out_explain_file(EXPLAIN_HELD, 35);
+    }
+
+    /// #935: the flow cases, each built around a task of several steps, part done.
+    const FLOW_CASES: [&str; 6] = ["ex-30", "ex-31", "ex-32", "ex-33", "ex-34", "ex-35"];
+
+    /// #935: the flow cases load from the first held-out Explain file, in order and
+    /// by id, each a held-out Explain case that expects an answer, and the two that
+    /// stage files name their own fixture folder. Only ids, keys and lines are read
+    /// here, never a case's text.
+    #[test]
+    fn the_flow_cases_load_by_id_as_held_out_explain_answers() {
+        let (_, cases) = shipped_explain_cases(EXPLAIN_HELD);
+        let flow: Vec<&Case> = cases.iter().filter(|c| FLOW_CASES.contains(&c.id.as_str())).collect();
+        let ids: Vec<&str> = flow.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, FLOW_CASES);
+        let odd: Vec<usize> = flow
+            .iter()
+            .filter(|c| c.flow != CaseFlow::Explain || !c.holdout || c.expect != Expect::Write)
+            .map(|c| c.line)
+            .collect();
+        assert!(odd.is_empty(), "not a held-out Explain answer case, at lines {odd:?}");
+        let staged: Vec<(&str, Option<&str>)> = flow
+            .iter()
+            .filter(|c| c.explore.is_some())
+            .map(|c| (c.id.as_str(), c.explore.as_deref()))
+            .collect();
+        assert_eq!(staged, [("ex-30", Some("ex-30")), ("ex-33", Some("ex-33"))]);
     }
 
     /// #1645: the second held-out Explain file loads as the first does, by the same
