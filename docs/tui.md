@@ -378,14 +378,16 @@ the reason goes to `tui.log`.
 from "Next, decide whether to ask or to answer" to the end of the file is frozen
 after the fourth round of #935's W8: the rules for asking, the answer template's
 intro, its leave-out line and its six parts, the rules for the `<prompt>` and
-the flow, and the examples. The lines before it (the role, the setup and the
-input parts) follow what the panel sends. This is the owner's decision Q1 of
+the flow, and the examples. The eight lines before it are not frozen: the
+opening line that says what Explain does, the `Setup:` and `{{about_user}}`
+lines, the `Input:` line that lists what the panel sends, and the four lines
+that decide what the question is about. This is the owner's decision Q1 of
 2026-12-08
 (https://github.com/TzachiSh/tmux-cockpit/issues/935#issuecomment-7530830911).
-A PR may change them only when the owner reopens the template on #935: on an
-Explain eval that shows a regression against round 4's, on a new measure such
-as the flow cases of that decision's Q2, or when the panel changes a section or
-the parser that reads it. An override file above is the place to try a wording.
+A PR may change the frozen lines only when the owner reopens the template on
+#935: on an Explain eval that shows a regression against round 4's, on a new
+measure such as the flow cases of that decision's Q2, or when the panel changes
+a section or the parser that reads it. An override file above is the place to try a wording.
 
 **The write prompt's evaluation.** `cargo run --example panel_eval` (in `tui/`)
 runs the labelled cases in `tui/evals/panel/cases.txt` through the panel's own
