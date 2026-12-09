@@ -3372,12 +3372,28 @@ fn cost_line(costs: &[Option<f64>], wrapped: bool) -> Option<String> {
     Some(line)
 }
 
-/// Where the write prompt came from: each override file the panel reads, or the
-/// binary. An override that cannot be read is named: the panel sends the shipped text.
-fn prompt_source(base: &Path) -> String {
+/// The override files a call of `flow` can read, as the panel's prompts group them
+/// ([`prompts::WRITE_FILES`], [`prompts::EXPLAIN_FILES`]).
+fn prompt_files(flow: CaseFlow) -> &'static [&'static str] {
+    match flow {
+        CaseFlow::Write => prompts::WRITE_FILES,
+        CaseFlow::Explain => prompts::EXPLAIN_FILES,
+    }
+}
+
+/// Where a run's prompts came from (#1721): each override file under `base` that a call
+/// of one of `flows` can read ([`prompt_files`]), or the binary. An override that
+/// cannot be read is named: the panel sends the shipped text.
+fn prompt_source(base: &Path, flows: &[CaseFlow]) -> String {
+    let mut stems: Vec<&str> = vec![];
+    for s in flows.iter().flat_map(|f| prompt_files(*f)) {
+        if !stems.contains(s) {
+            stems.push(s);
+        }
+    }
     let mut from = vec![];
-    for name in ["write.txt", "write.examples.txt"] {
-        let p = base.join("tmux-cockpit/prompts").join(name);
+    for name in stems {
+        let p = base.join("tmux-cockpit/prompts").join(format!("{name}.txt"));
         match std::fs::read_to_string(&p) {
             Ok(_) => from.push(p.display().to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -3396,11 +3412,13 @@ fn routed(router: Option<&(PathBuf, String)>, system: String, files: String) -> 
     }
 }
 
-/// Where a run's system prompt came from: the `--router-prompt` file, or [`prompt_source`].
-fn prompt_from(o: &Opts) -> String {
+/// Where a run's system prompt came from: the `--router-prompt` file, or
+/// [`prompt_source`] for the flows `cases` hold.
+fn prompt_from(o: &Opts, cases: &[Case]) -> String {
+    let flows: Vec<CaseFlow> = cases.iter().map(|c| c.flow).collect();
     match &o.router {
         Some((p, _)) => format!("{} (--router-prompt)", p.display()),
-        None => config_home().map_or_else(|| "shipped".into(), |c| prompt_source(&c)),
+        None => config_home().map_or_else(|| "shipped".into(), |c| prompt_source(&c, &flows)),
     }
 }
 
@@ -3893,7 +3911,7 @@ fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64]
     }
     let hs: Vec<String> = hashes.iter().map(|h| format!("{h:016x}")).collect();
     println!();
-    println!("system prompt   {} ({})", hs.join(" "), prompt_from(o));
+    println!("system prompt   {} ({})", hs.join(" "), prompt_from(o, cases));
     // a plain run's summary is as before; a run that sends a guess source says so (#1387)
     if o.work_source != Source::Session {
         println!("work source     {} (--pane-cwd-source)", o.work_source.as_str());
@@ -4342,15 +4360,51 @@ mod tests {
     fn the_prompt_source_names_each_override_and_an_unreadable_one() {
         let d = config("src");
         let p = d.join("tmux-cockpit/prompts");
-        assert_eq!(prompt_source(&d), "shipped");
+        let src = |d: &Path| prompt_source(d, &[CaseFlow::Write]);
+        assert_eq!(src(&d), "shipped");
+        // #1721: an Explain override is no write call's
+        std::fs::write(p.join("explain.txt"), "x").unwrap();
+        assert_eq!(src(&d), "shipped");
         std::fs::write(p.join("write.examples.txt"), "x").unwrap();
-        let s = prompt_source(&d);
-        assert!(s.contains("write.examples.txt") && !s.contains("unreadable"), "{s}");
+        let s = src(&d);
+        assert!(
+            s.contains("write.examples.txt") && !s.contains("unreadable") && !s.contains("explain"),
+            "{s}"
+        );
         std::fs::create_dir(p.join("write.txt")).unwrap();
-        assert!(prompt_source(&d).contains("unreadable"), "{}", prompt_source(&d));
+        assert!(src(&d).contains("unreadable"), "{}", src(&d));
         std::fs::remove_dir(p.join("write.txt")).unwrap();
         std::fs::write(p.join("write.txt"), [0xff, 0xfe]).unwrap();
-        assert!(prompt_source(&d).contains("unreadable"), "{}", prompt_source(&d));
+        assert!(src(&d).contains("unreadable"), "{}", src(&d));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// #1721: a write run's source names the explore section's override, which an
+    /// explore-first write reads ([`prompts::write_explore_noted`]).
+    #[test]
+    fn the_prompt_source_names_the_write_explore_override_for_a_write_run() {
+        let d = config("src-write-explore");
+        let p = d.join("tmux-cockpit/prompts");
+        std::fs::write(p.join("write.explore.txt"), "x").unwrap();
+        assert_eq!(
+            prompt_source(&d, &[CaseFlow::Write]),
+            p.join("write.explore.txt").display().to_string()
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// #1721: an Explain run's source names the Explain overrides, the template's and
+    /// the reading section's, and a write run's names neither.
+    #[test]
+    fn the_prompt_source_names_the_explain_overrides_for_an_explain_run() {
+        let d = config("src-explain");
+        let p = d.join("tmux-cockpit/prompts");
+        for f in ["explain.txt", "explain.explore.txt"] {
+            std::fs::write(p.join(f), "x").unwrap();
+        }
+        let want = format!("{}, {}", p.join("explain.txt").display(), p.join("explain.explore.txt").display());
+        assert_eq!(prompt_source(&d, &[CaseFlow::Explain]), want);
+        assert_eq!(prompt_source(&d, &[CaseFlow::Write]), "shipped");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -4501,8 +4555,13 @@ mod tests {
         let p = d.0.join("router.txt");
         std::fs::write(&p, "route it").unwrap();
         let want = format!("{} (--router-prompt)", p.display());
-        assert_eq!(prompt_from(&router_opts(&p).unwrap()), want);
-        assert_eq!(prompt_from(&opts(args("")).unwrap()), prompt_source(&config_home().unwrap()));
+        let write = parse_cases(ONE).unwrap();
+        assert_eq!(prompt_from(&router_opts(&p).unwrap(), &write), want);
+        let all = [CaseFlow::Write];
+        assert_eq!(
+            prompt_from(&opts(args("")).unwrap(), &write),
+            prompt_source(&config_home().unwrap(), &all)
+        );
     }
 
     // --- #1387: --pane-cwd-source, its options ---
@@ -5127,8 +5186,8 @@ mod tests {
     fn the_explain_rows_prompt_hash_is_the_calls_own() {
         pinned_config();
         let c = &parse_cases(EXPLAIN).unwrap()[0];
-        let template = prompts::load("explain", prompts::EXPLAIN).0;
-        let section = prompts::load("explain.explore", prompts::EXPLAIN_EXPLORE).0;
+        let template = prompts::load(prompts::EXPLAIN_STEM, prompts::EXPLAIN).0;
+        let section = prompts::load(prompts::EXPLAIN_EXPLORE_STEM, prompts::EXPLAIN_EXPLORE).0;
         assert_eq!(
             panel_call(c, "/r", false, Source::Session).3,
             prompts::files_hash(&[template.as_str(), section.as_str()])
@@ -10692,6 +10751,26 @@ esac
             let want = "\nmermaid         none 20% (1/5)  drawn 20% (1/5)  dropped 40% (2/5)  not_drawn 20% (1/5)\n";
             assert!(out.contains(want), "{out}");
             assert_eq!(row_by_id(&rows, "xp-mm3")["mermaid"], json!("not_drawn"), "{rows}");
+        }
+
+        /// #1721: a run of an Explain case under an `explain.txt` override names it on
+        /// the summary's system prompt line, and not a write override beside it.
+        #[test]
+        fn a_run_of_an_explain_case_names_its_explain_override() {
+            let cfg = scratch("xp-1721-cfg");
+            let p = cfg.0.join("tmux-cockpit/prompts");
+            std::fs::create_dir_all(&p).unwrap();
+            for f in ["explain.txt", "write.txt"] {
+                std::fs::write(p.join(f), "qz-stand-in").unwrap();
+            }
+            let case = "=== xp-src\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\n\
+                        expect: write\nholdout: yes\n--- request\nwhat now\n";
+            let env = [("XDG_CONFIG_HOME", cfg.0.as_os_str())];
+            let (code, out, err, _) = rig_run_env("xp-1721", case, MERMAID_CLAUDE, &[], &env);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let line = out.lines().find(|l| l.starts_with("system prompt   ")).unwrap_or_default();
+            let named = p.join("explain.txt").display().to_string();
+            assert!(line.contains(&named) && !line.contains("write.txt"), "{line}");
         }
 
         // ------------------------------------------- #2298: what a drawn flow marks

@@ -399,7 +399,10 @@ calls `claude` once per case, so it is run by hand and never from `make test`;
 `cargo test` runs those checks too. To compare a prompt edit, put it in the
 override file above and run again: the rig reads the overrides, and its unit
 tests under `cargo test` do not (#1088). The
-summary prints a hash of the system prompt it sent, and a pass count per case
+summary prints a hash of the system prompt it sent, with each override file a
+call of the run's cases can read (#1721): `write.txt`, `write.examples.txt`
+and `write.explore.txt` for a write case, `explain.txt` and
+`explain.explore.txt` for an Explain case, or `shipped` with none. It also prints a pass count per case
 over the runs (3 by default: one run is not enough to judge a change). It also
 prints asking as FPR (asked on a write case) and FNR (no question on an ask
 case), with either cases in neither; `pass^k`, the share of cases that passed
@@ -565,8 +568,8 @@ whether one has a step the drawing marks as the user's (a step with a status
 that is neither done nor claimed, the first such one), and `flow_need` whether
 one holds a `NEED FROM YOU` note (#2298). Both are null with no flow, and with
 any flow that fails to parse. A held-out row keeps both, and the summary's
-`flow marks` line gives each one's share of the answers that have them. It is a
-measure too. A row whose case gives a `--- changes` section adds
+`flow marks` line gives each one's share of the answers whose flows all parse.
+It is a measure too. A row whose case gives a `--- changes` section adds
 `grounding` (#1613): `none` when the answer and its `<prompt>` cite no sha and no
 `#N`, `grounded` when each one is in the list, else `ungrounded`. A sha is a word
 of 7 to 40 lowercase hex digits with a digit and a letter in it. One of 7 to 11
