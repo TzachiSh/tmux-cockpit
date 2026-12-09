@@ -527,8 +527,8 @@ option, never the account or the why:
 - An exit but 0: `... was not written on %N: agent-state account-mod exited
   <code>: <the first line of stderr>`, or "nothing on stderr". agent-state's
   account-mod writes only its fixed usage line or tmux's error there.
-- A line that `$.session.redact` rejects: `... was not written on %N: the line
-  that says why could not be masked`, with no stderr in it.
+- A line that `$.session.redact` rejects: `... was not written on %N: its why
+  could not be masked`, with no stderr in it.
 
 `register.js` does not catch what `accountStart` rejects with, so Claude Code
 reports that hook's failure by name (API types, the events' hook failures).
@@ -547,7 +547,8 @@ transcript's lines go there too (API types, UiLogSink).
 
 The token lives in the module's memory for one request. It never goes in a tmux
 option, an argument, the environment, a file or a log. The deny and each why go
-through `$.session.redact` first. The account's name goes to agent-state as the
+through `$.session.redact` first. A why that redact rejects is replaced by `its
+why could not be masked`, in the deny and in the `refused` mark alike. The account's name goes to agent-state as the
 bill names it, unredacted: agent-state takes only letters, digits, `_` and `-`,
 a name holds no secret, and a redacted name would no longer match its account.
 

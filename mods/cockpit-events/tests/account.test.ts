@@ -239,8 +239,17 @@ test('a mark whose line redact rejects is said with a fixed line, and no stderr'
   async ($, on) => {
     const w = world($, on, { state: 'fail', redact: 'throw' })
     await w.started()
-    const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: the line that says why could not be masked`
+    const text = `cockpit: the account mod's loaded mark, @cockpit_bill_mod, was not written on ${w.pane}: its why could not be masked`
     expect(w.logs).toEqual([{ text, to: 'transcript' }])
+  })
+
+test('a refusal whose why redact rejects is denied and marked with a fixed why',
+  async ($, on) => {
+    const w = world($, on, { file: 'regular file|644|1000|108|42|1700000000', redact: 'throw' })
+    const why = 'its why could not be masked'
+    expect(await w.ask()).toEqual({ denied: refused(why) })
+    expect(w.sent).toEqual([])
+    expect(w.told).toEqual([w.mark('refused', '2', why)])
   })
 
 test('an on mark whose agent-state cannot be run is said on the transcript, and the request stands',

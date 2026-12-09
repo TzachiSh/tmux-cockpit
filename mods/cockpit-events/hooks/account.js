@@ -28,11 +28,12 @@ const RUN_MS = 1500
 // The option each mark of account-mod writes.
 const OPTION = { mod: '@cockpit_bill_mod', said: '@cockpit_bill_said' }
 const NO_PANE = 'cockpit: the account mod wrote no loaded mark: TMUX_PANE is not set'
-// What a mark's line says in place of its why: for a run of agent-state that rejects (refused by a
-// hook, not started, or still running at RUN_MS: API types, $.process.run), and for a line
-// $.session.redact rejects.
+// What a mark's line says in place of its why for a run of agent-state that rejects (refused by a
+// hook, not started, or still running at RUN_MS: API types, $.process.run).
 const REJECTED = 'agent-state account-mod was refused, did not start or timed out'
-const NO_MASK = 'the line that says why could not be masked'
+// What a mark's line, a deny and a refused mark say in place of a why that $.session.redact
+// rejected.
+const NO_MASK = 'its why could not be masked'
 // $.store key: each token file refused after a send, by its path and stat line, with why. The
 // store is the login's config folder's, and a token file that changes is a new key.
 const MARKS_KEY = 'account.refused'
@@ -65,7 +66,7 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 // said with its code and the first line of stderr, through $.session.redact. A run that rejects is
 // said with REJECTED alone: the types give a rejection no shape, only a message, and a hook's deny
 // is any text (process.run, ValueOrDeny), so it could hold the argv and its account. A line that
-// redact rejects is said as NO_MASK. The line names the mark's first word and its option, never
+// redact rejects says NO_MASK in place of its why (masked). The line names the mark's first word and its option, never
 // the account or the why.
 async function tell($, pane, option, words) {
   const at = `${pane} ${option}`
@@ -87,8 +88,13 @@ async function tell($, pane, option, words) {
   const lead = `cockpit: the account mod's ${words[0]} mark, ${OPTION[option]}, was not written on ${pane}:`
   const to = failing.has(key) ? 'debug' : 'transcript'
   failing.add(key)
-  $.ui.log(await $.session.redact(`${lead} ${why}`).catch(() => `${lead} ${NO_MASK}`), { to })
+  $.ui.log(await masked($, `${lead} ${why}`, `${lead} ${NO_MASK}`), { to })
 }
+
+// masked: `text` through $.session.redact, or `fixed`, a text of the mod's own with no why in it,
+// when redact rejects (it "rejects, as does one that could not be masked": API types,
+// session.redact).
+const masked = ($, text, fixed) => $.session.redact(text).catch(() => fixed)
 
 // The mark at the session's start: the mod is loaded. register.js's one session.start hook awaits
 // it.
@@ -104,8 +110,9 @@ export async function accountStart($) {
 // refuse: the deny for a request on `name`'s token, told to the cockpit first. `done` says what
 // went out: nothing, or for a refusal off the answer, the one request it answered.
 async function refuse($, pane, name, why, done = 'Nothing was sent') {
-  const text = await $.session.redact(`cockpit: ${name}'s token was refused: ${why}. ${done}.`)
-  await tell($, pane, 'said', ['refused', name, await $.session.redact(why)])
+  const deny = w => `cockpit: ${name}'s token was refused: ${w}. ${done}.`
+  const text = await masked($, deny(why), deny(NO_MASK))
+  await tell($, pane, 'said', ['refused', name, await masked($, why, NO_MASK)])
   return { deny: text }
 }
 
