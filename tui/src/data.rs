@@ -1449,6 +1449,9 @@ const FIELDS: &str = concat!(
     // #1691: 28 the folder the session started in, which agent-state session writes with a new
     // id and at each launch of claude (#2077). Last, so no reader of 14 to 27 moves.
     "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_resume_dir}}}}",
+    // #1817: 29 the account the account mod bills the pane's model requests to, which
+    // `accounts switch` writes. Last, so no reader of 14 to 28 moves.
+    "\u{1f}#{s/\n/ /:#{s/\t/ /:#{s/\u{1f}/ /:#{@cockpit_bill}}}}",
 );
 
 /// How many fields FIELDS has: tmux prints every one, so a row with fewer is no row of this
@@ -1676,8 +1679,9 @@ fn row_options(f: &[&str]) -> Candidates {
 /// record, not the default. A claude started where an older one ended is named by the ended
 /// session's account until its SessionStart hook records its own dir. A claude behind a wrapper,
 /// whose pane runs a shell, is named none while @panestate is unset. The fetch reads it to draw
-/// it, and [`account_at`] for the hook (#1603).
-fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
+/// it, and [`account_at`] for the hook (#1603), each through [`account_of`], which puts the
+/// account mod's bill in its place (#1817).
+fn login_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
     // true: the row passed row_pane, whose test is the rule's @panestate, command or tree (#2050)
     let live = session_runs(f[3], f[4], true, &unsentinel(f[7]));
     if unsentinel(f[4]).is_empty() && !live {
@@ -1685,6 +1689,22 @@ fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<Str
     } else {
         accounts::name_of(listed, f[22], cfg_unseen(f[23]))
     }
+}
+
+/// #1817: the account that pays for a pane's model requests, off a FIELDS row: the bill
+/// @cockpit_bill (29), which `accounts switch` writes for the account mod, else the login account
+/// [`login_of`] names. [`billed`] decides. The switch, auto mode and the closing edge read it.
+fn account_of(f: &[&str], listed: &[(String, std::path::PathBuf)]) -> Option<String> {
+    login_of(f, listed).and_then(|login| billed(login, &unsentinel(f[29]), listed))
+}
+
+/// #1817: `login` for a pane with no bill, else the bill `bill` when it names an account of
+/// `listed`. A bill that names none is `None`: the board cannot tell which account pays.
+fn billed(login: String, bill: &str, listed: &[(String, std::path::PathBuf)]) -> Option<String> {
+    if bill.is_empty() {
+        return Some(login);
+    }
+    listed.iter().any(|(n, _)| n == bill).then(|| bill.to_string())
 }
 
 /// Whether `mark`, the hooks' @cockpit_cfg_unseen (FIELDS' 23), says they saw no config dir, so
@@ -2196,12 +2216,23 @@ pub fn account_at(pane: &str) -> Option<String> {
     account_of(&f.iter().map(String::as_str).collect::<Vec<_>>(), &accounts::listed())
 }
 
+/// #1817: [`account_at`] for `acct-note`, which files the status line's reading under the pane's
+/// account, and `None` for a pane with a bill (@cockpit_bill, 29). No run has shown whose allowance
+/// the status line reports once the account mod sends the pane's model requests on another
+/// account's token, so it files none rather than one under the wrong account.
+pub fn note_account_at(pane: &str) -> Option<String> {
+    let (_, f) = one_row(pane)?;
+    let f: Vec<&str> = f.iter().map(String::as_str).collect();
+    unsentinel(f[29]).is_empty().then(|| account_of(&f, &accounts::listed())).flatten()
+}
+
 /// #1604: the pane options the hooks write about the claude a pane runs, which a restart of the
 /// pane ends: its state with the text, ask, wait and allowance that go with it and its context
 /// fill, the config dir its hooks saw and their mark that they saw none, its session's id,
 /// transcript and start folder, its subagent count, its foreground and agent-view marks, the review
 /// marks of its Stop, and the session's name its status line wrote (`@cockpit_title`, #2091), which
-/// the tile shows in place of the folder's name. The folder the pane works in, `@cockpit_dir`,
+/// the tile shows in place of the folder's name, and the account mod's bill, its token file, its
+/// mark and what it said (#1817). The folder the pane works in, `@cockpit_dir`,
 /// `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`, is not here: it outlives the
 /// claude, and the new one starts in it. Nor are agent-poll's job binding, which is not about the
 /// pane's own claude, and the names and baskets a person or the plugin set.
@@ -2224,6 +2255,10 @@ pub(crate) const CLAUDE_RECORD: &[&str] = &[
     "@cockpit_review_spool",
     "@cockpit_review_err",
     "@cockpit_title",
+    "@cockpit_bill",
+    "@cockpit_bill_file",
+    "@cockpit_bill_mod",
+    "@cockpit_bill_said",
 ];
 
 /// #1604: tmux's arguments that unset each of [`CLAUDE_RECORD`] on `pane`, each command after a
@@ -2240,12 +2275,13 @@ pub(crate) fn forget_claude(pane: &str) -> Vec<String> {
 
 /// `accounts switch`'s read of one pane (#1725): its agent off [`one_row`], with the subagents
 /// the fetch fills ([`fill_subs`], #1984) under `listed`'s transcript roots, and the account
-/// [`account_of`] names for it in `listed`. `None` for a pane that is not there or not an agent's.
-pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>)> {
+/// [`account_of`] names for it in `listed`, then its login account ([`login_of`], #1817). `None` for
+/// a pane that is not there or not an agent's.
+pub(crate) fn agent_at(pane: &str, listed: &[(String, std::path::PathBuf)]) -> Option<(Pane, Option<String>, Option<String>)> {
     let (mut p, f) = one_row(pane)?;
     let f: Vec<&str> = f.iter().map(String::as_str).collect();
     fill_subs(&mut p, &f, &transcript::roots(listed));
-    Some((p, account_of(&f, listed)))
+    Some((p, account_of(&f, listed), login_of(&f, listed)))
 }
 
 /// #1815: the agent panes the board names account `name` for ([`account_of`]) and whose agent
@@ -3234,6 +3270,32 @@ mod tests {
         let after = forgotten(&f);
         let after: Vec<&str> = after.iter().map(String::as_str).collect();
         assert_eq!(account_of(&after, &listed), None, "none once forgotten");
+    }
+
+    /// #1817: a pane whose bill names an account is named by the bill, the account that pays, and
+    /// its login stays what its hooks saw. Once forgotten, the bill goes with the claude.
+    #[test]
+    fn a_bill_names_the_account_that_pays() {
+        let listed = vec![
+            ("main".to_string(), std::path::PathBuf::from("/h/.claude")),
+            ("2".to_string(), "/h/.claude-2".into()),
+        ];
+        let mut f = vec!["-"; FIELDS_N];
+        (f[3], f[4], f[23]) = ("claude", "done", "1");
+        assert_eq!(account_of(&f, &listed).as_deref(), Some(accounts::UNSEEN), "no bill: the login");
+        f[29] = "2";
+        assert_eq!(account_of(&f, &listed).as_deref(), Some("2"), "the bill");
+        assert_eq!(login_of(&f, &listed).as_deref(), Some(accounts::UNSEEN), "the login stays");
+        let after = forgotten(&f);
+        assert_eq!(after[29], "", "the bill is forgotten with the claude");
+    }
+
+    /// #1817: a bill that names no account names none, as the board cannot tell which one pays.
+    #[test]
+    fn a_bill_that_names_no_account_names_none() {
+        let listed = vec![("main".to_string(), std::path::PathBuf::from("/h/.claude"))];
+        assert_eq!(billed("main".into(), "", &listed).as_deref(), Some("main"));
+        assert_eq!(billed("main".into(), "9", &listed), None);
     }
 
     /// #1691: an argv is Claude Code's only when the job's comm is, by Claude Code's own rule. It is

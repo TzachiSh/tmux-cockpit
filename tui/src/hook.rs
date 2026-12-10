@@ -251,7 +251,7 @@ fn edge(c: Call) -> Result<(), String> {
             let mut edge = None;
             files(&env, |root, now| {
                 let kept = |n: &str| crate::data::accounts::reading(root, n);
-                let note = plan::note(&payload, now, &crate::data::account_at, &kept);
+                let note = plan::note(&payload, now, &crate::data::note_account_at, &kept);
                 let op = note.map(|n| {
                     edge = n.edge;
                     n.op
@@ -286,7 +286,8 @@ fn auto_edge(pane: &str, name: &str) -> Result<(), String> {
 
 /// The writes `ops` plans from the state folder and the clock, made in the hook's folders. No
 /// state folder, or a clock before 1970, writes nothing. `acct-note` also asks tmux for the
-/// pane's account, by the board's rule ([`crate::data::account_at`]), and then reads that
+/// pane's account, by the board's rule ([`crate::data::note_account_at`], none for a pane the
+/// account mod bills to another account, #1817), and then reads that
 /// account's file: one it cannot read keeps it from writing. The state folder before it is two
 /// variables read, no file. An `ops` that fails writes nothing, and its error is the verb's: a sub
 /// verb's read of `@cockpit_trace` and the plugins' switches (#2119).

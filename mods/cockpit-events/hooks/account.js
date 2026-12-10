@@ -1,14 +1,15 @@
 // The account mod (#1817, docs/mod.md "Account switch"): it sends this pane's model requests on
 // the setup-token of the account the cockpit bills the pane to, so a switch of account keeps the
 // same claude. The account and its token file are the pane's @cockpit_bill and @cockpit_bill_file,
-// which #1817's accounts switch is to write, and this module reads them, with one tmux call, at
+// which `cockpit-tui accounts switch` writes, and this module reads them, with one tmux call, at
 // each model request. With no bill the request goes on to the engine as it came. The owner
 // allowed the token file, and A's identity on B's requests, on 2026-12-08:
 // https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223
 //
 // What it saw goes to the cockpit through agent-state's account-mod, on this pane alone: loaded at
 // the session's start, on <account> after a request went out on a token, and refused <account>
-// <why> when it refused one.
+// <why> when it refused one. A bill that names no account gets no mark: agent-state refuses that
+// name and writes nothing.
 //
 // The token is read from its file for one request and lives in this module's memory for that
 // request alone: it never goes in a tmux option, an argument, the environment, a file or a log.
@@ -66,8 +67,8 @@ const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 // said with its code and the first line of stderr, through $.session.redact. A run that rejects is
 // said with REJECTED alone: the types give a rejection no shape, only a message, and a hook's deny
 // is any text (process.run, ValueOrDeny), so it could hold the argv and its account. A line that
-// redact rejects says NO_MASK in place of its why (masked). The line names the mark's first word and its option, never
-// the account or the why.
+// redact rejects says NO_MASK in place of its why (masked). The line names the mark's first word
+// and its option, never the account or the why.
 async function tell($, pane, option, words) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
@@ -113,12 +114,14 @@ export async function accountStart($) {
   await tell($, pane, 'mod', ['loaded'])
 }
 
-// refuse: the deny for a request on `name`'s token, told to the cockpit first. `done` says what
-// went out: nothing, or for a refusal off the answer, the one request it answered.
+// refuse: the deny for a request on `name`'s token, told to the cockpit first when `name` is an
+// account. `done` says what went out: nothing, or for a refusal off the answer, the one request
+// it answered.
 async function refuse($, pane, name, why, done = 'Nothing was sent') {
   const deny = w => `cockpit: ${name}'s token was refused: ${w}. ${done}.`
   const text = await masked($, deny(why), deny(NO_MASK))
-  await tell($, pane, 'said', ['refused', name, await masked($, why, NO_MASK)])
+  if (ACCOUNT.test(name))
+    await tell($, pane, 'said', ['refused', name, await masked($, why, NO_MASK)])
   return { deny: text }
 }
 

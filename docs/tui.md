@@ -222,7 +222,7 @@ In the tiles (`v`):
 | `a` | answer a `▲` agent, ask any other; the footer says which. Phase 1 jumps on a `▲` and notes it on the rest; phase 2 opens the reply overlay |
 | `x` | kill the agent's pane, after a confirm (`kill %N`); the window's other panes stay. On an ended agent it closes the pane left behind |
 | `o` | on an ended agent whose `@cockpit_session` is a session id: `claude --resume <id>` in a new pane beside it, in the folder its session started in, `@cockpit_resume_dir`, under the account it ran under, `@cockpit_cfg` (`resume %N`, #1746). A resume that ends with a non-zero status or a signal keeps its pane, with its words and a cockpit line at the bottom, until a key closes it (#1737). Not offered anywhere else, nor on a pane still bound to a background job (#448) |
-| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running (#1984): restart it in the same pane under the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`. A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
+| `m` | on a claude whose hooks say its turn is over, `done` or `error`, with no background subagent of it running (#1984): move it to the next open account of `@cockpit_pool` (`switch %N`), which `cockpit-board` hands to `cockpit-tui accounts switch`: through the account mod when its claude has it loaded, else by a restart in the same pane (#1817). A refusal comes back as a `✕` note with the switch's reason. Not offered anywhere else (#1725) |
 | `?` | the keys: full-popup, one column, generated from the key table itself, with a legend of the tile glyphs. `↑↓` `j` `k` `PgUp` `PgDn` scroll it; any other key closes it |
 | `v` | the list |
 | `^L` | refetch and redraw now |
@@ -3304,10 +3304,12 @@ note.
   to read, `@cockpit_subs` above 0. The switch fills both from its read of the pane as the fetch
   does, through `data::fill_subs`. The hook's `account_at` reads neither.
 - `cockpit-board`'s `switch` arm runs `cockpit-tui accounts switch %N`. The board comes back on
-  the pane, which keeps its id, with `✓ cockpit: <label> restarts under the next open account`,
-  or with `✕ cockpit: not switched: <reason>`, which stays until a key. The reason is the last
-  line the switch wrote on stderr, with the pane's label in place of its `%N` (#1407). A line on
-  stderr after a restart, such as why no trust was copied, goes to the log.
+  the pane, which keeps its id, with a `✓` note from the last line the switch wrote on stderr,
+  with the pane's label in place of its `%N`: `✓ cockpit: <label> is billed to <b> through the
+  account mod`, or `✓ cockpit: <label> restarts under the next open account: <why>` after a
+  restart (#1817). A refusal comes back as `✕ cockpit: not switched: <reason>`, which stays until
+  a key, the reason that same last line (#1407). The log takes `switched %N (<label>): <line>`, and
+  a line on stderr before the last, such as why no trust was copied, goes to the log too.
 - `--json` and `--rows` are unchanged.
 
 ### Contract changes for the account switch (#1725, for #61)
@@ -3329,8 +3331,8 @@ note.
   hit a limit leaves. Each refusal exits 1 with the reason on stderr and restarts nothing. It
   refuses a pane that is not there or runs no claude, and one running a turn, waiting for an
   answer, or with no state from its hooks yet. It refuses a done or error one whose background
-  subagents still run (`<pane> has background subagents still running, which a restart would
-  end: switch it once they are done`, #1984), and one whose subagent files it cannot all read: a
+  subagents still run (`<pane> has background subagents still running: switch it once they
+  are done`, #1984), and one whose subagent files it cannot all read: a
   hook log or `.live` that is there and cannot be read, the `subagents/` folder it cannot list,
   a meta file it cannot look up, open or read, or one that is no meta, and a transcript it cannot
   look up or that is not a regular file (#2026). It refuses one whose `@cockpit_subs` is set and
@@ -3345,19 +3347,64 @@ note.
   each with how long it stays closed, and when a reading cannot be read or is no reading. It
   refuses a folder that is gone or can't be entered (`<pane> was not restarted under <name>:
   <dir> is gone`), a `COCKPIT_CLAUDE` that `run_under` refuses, and a respawn tmux refuses.
-  It prints nothing when the pane restarts.
+  When the pane restarts it prints `%N restarts under <b>, not through the account mod: <why>`
+  as its last line on stderr (#1817, below).
 - In the call that restarts the pane, after `respawn-pane`, the switch unsets each pane option the
   hooks wrote about the claude it ends, `data::CLAUDE_RECORD` through `data::forget_claude`
   (#1604): `@panestate`, `@panestate_msg`, `@panestate_ask`, `@panestate_since`,
   `@panestate_rl`, `@panestate_ctx`, `@cockpit_cfg`, `@cockpit_cfg_unseen`, `@cockpit_session`,
   `@cockpit_transcript`, `@cockpit_resume_dir`, `@cockpit_subs`, `@cockpit_fg`,
-  `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_review_err` and
-  `@cockpit_title`, the session's name that cockpit's status line writes (#2091).
+  `@cockpit_agentview`, `@cockpit_review`, `@cockpit_review_spool`, `@cockpit_review_err`,
+  `@cockpit_title`, the session's name that cockpit's status line writes (#2091), and the account
+  mod's `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and `@cockpit_bill_said`
+  (#1817).
   tmux stops a command list at a command that fails, so a respawn it refuses unsets nothing. The
   folder's options, `@cockpit_dir`, `@cockpit_cwd`, `@cockpit_folder` and `@cockpit_dir_before`,
   stay: the new claude starts in that folder. Until the new claude's hooks run, the tile shows no
   state and names no account, and a layout save records no config dir for the pane. The tile names
   the new account once that claude's hooks set `@cockpit_cfg`.
+
+### Contract changes for the switch through the account mod (#1817)
+
+- After its gates and its pick, `accounts switch %N` reads `%N`'s `@cockpit_bill_mod` and
+  `@cockpit_bill_said` in one tmux call, and `fleet::switch_way` decides. A `said` that starts
+  with `refused ` restarts, with the reason `the account mod refused <bill>'s token: <why>`. One
+  that names no reason, which agent-state never writes, refuses the switch: `%N's
+  @cockpit_bill_said reads "refused <bill>", a refusal that names no reason`. Else
+  `loaded` hands the pane to the mod: a pick that is the pane's login account unsets
+  `@cockpit_bill`, `@cockpit_bill_file` and `@cockpit_bill_said` and says `%N is billed to its
+  login account <b> again`. Any other pick sets `@cockpit_bill <b>` and `@cockpit_bill_file
+  <path>`, the path by `accounts_token::path_for`, unsets `@cockpit_bill_said`, and says `%N is
+  billed to <b> through the account mod`. Both run as one tmux call and restart nothing.
+  `loaded` with any other pick whose token file `path_for` names is not a file
+  (`Path::is_file`, the token never read) restarts, with the reason `<b> has no setup-token file
+  at <path>` (`fleet::token_kept`), as the mod would refuse the bill at the pane's next prompt.
+  No mark restarts with the reason `its claude has not loaded the account mod`. The restart is
+  the fallback the owner allowed
+  (https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223, answer 3). A
+  read tmux does not answer refuses the switch.
+- The bill and the marks go with the claude they were written for. agent-state's `off` at a
+  SessionEnd unsets `@cockpit_bill`, `@cockpit_bill_file`, `@cockpit_bill_mod` and
+  `@cockpit_bill_said` for every reason but `clear` and `resume`, after which the same claude goes
+  on. A loaded mark left behind would hand a new claude without the mod to the mod's way, a bill
+  nothing reads. The switch's restart unsets them too. A claude that ends with no SessionEnd,
+  killed or crashed, leaves them until one of those runs. In that gap a new claude without the
+  mod in that pane is taken as loaded: a switch says `%N is billed to <b> through the account
+  mod`, while the pane's requests stay on its login, until its next restart or session end.
+- The pane's account, for the switch's pick, `account_at` and auto mode, is its bill when
+  `@cockpit_bill` names a listed account, else its login. A bill that names no account names
+  none.
+- `agent-state account-mod %N loaded` sets `@cockpit_bill_mod`, and `account-mod %N on
+  <account>` and `account-mod %N refused <account> <why>` set `@cockpit_bill_said` to the words
+  after the pane, on that pane alone. A pane that is not `%<digits>`, an account outside letters,
+  digits, `_` and `-`, a why with a control character, or any other word prints the usage on
+  stderr, exits 1 and writes nothing.
+- `acct-note` files no reading for a pane with `@cockpit_bill` set
+  (`data::note_account_at`), as no run has shown whose allowance the status line reports then.
+- Auto mode's client line gains `, restarted: <why>` when the move took the restart. The
+  switch's own line, `%N restarts under <b>, ...` or `%N is billed to <b> ...`, goes to stderr by
+  hand only: auto mode logs the move's line alone, so its log names the restart's why once.
+- FIELDS gains field 29, `@cockpit_bill`. `--json` and `--rows` are unchanged.
 
 ### Contract changes for auto mode (#1604, for #61)
 
@@ -3819,7 +3866,8 @@ runs Claude Code and holds a session id in `@cockpit_session` (field 7, #2013): 
 unsets `@panestate` for `off`, `interrupted` and `input-ended` while the claude runs on, and a
 pane whose claude ended keeps the id while it runs another agent. Only the fetch sets
 it. The tile's bottom border draws it first, and the rows' hash takes it. `--json` and `--rows`
-do not carry it.
+do not carry it. A pane billed to another account through the account mod (#1817), its
+`@cockpit_bill` (field 29), names the bill.
 
 **`--json`**: an array of objects with exactly these 16 keys, in this order:
 
@@ -4150,7 +4198,8 @@ the binary prints `<verb> <target>` and a wrapper runs it. These verbs act on tm
 themselves, through the one write path (`data::tmux_write`, or `tmux_write_said` for tmux's
 words): `cockpit-tui branch` goes to a worktree's pane or opens a window there (#303),
 `cockpit-tui accounts start` opens a window running claude under an account (#1724),
-`accounts switch` restarts a pane's claude under the next open account (#1725),
+`accounts switch` moves a pane's claude to the next open account, through the account mod or by
+a restart (#1725, #1817),
 `accounts add` opens one that logs a new account in (#1815),
 and `cockpit-tui layout restore` makes a save's
 sessions, windows and panes (#1691), as its report needs each step's outcome

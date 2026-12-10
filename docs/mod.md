@@ -468,7 +468,7 @@ were read.
 `hooks/account.js` (#1817) sends a claude's model requests on another account
 with no restart. It reads the account from the pane's `@cockpit_bill` and the
 path of its setup-token file from `@cockpit_bill_file` (docs/configuration.md,
-An account's setup-token), which #1817's account switch is to write. The mod's
+An account's setup-token), which `cockpit-tui accounts switch` writes. The mod's
 `http.fetch` hook reads both with one tmux call at each engine request that is
 exactly `POST /v1/messages`. `/v1/messages/count_tokens` and every other request
 stay on the session's own login, and a model request on a pane with no bill
@@ -507,7 +507,8 @@ What the mod saw goes to the cockpit through `agent-state account-mod <pane>`,
 awaited with a 1500 ms bound, on its own pane alone: `loaded` at the session's
 start into `@cockpit_bill_mod`, and into `@cockpit_bill_said` `on <account>`
 after a request went out on a token and `refused <account> <why>` when it
-refused one.
+refused one. A bill that names no account is refused with no mark, since
+agent-state takes no such name and writes nothing.
 
 A mark that agent-state did not write is said on the transcript through
 `$.ui.log`. The API types of Claude Code 2.1.339 give that line as one "drawn
@@ -526,7 +527,8 @@ option, never the account or the why:
   exit.
 - An exit but 0: `... was not written on %N: agent-state account-mod exited
   <code>: <the first line of stderr>`, or "nothing on stderr". agent-state's
-  account-mod writes only its fixed usage line or tmux's error there.
+  account-mod writes only its fixed usage line, tmux's error, or bash's own
+  error when its source of `lib/pane.sh` fails.
 - A line that `$.session.redact` rejects: `... was not written on %N: its why
   could not be masked`, with no stderr in it.
 
@@ -548,9 +550,10 @@ transcript's lines go there too (API types, UiLogSink).
 The token lives in the module's memory for one request. It never goes in a tmux
 option, an argument, the environment, a file or a log. The deny and each why go
 through `$.session.redact` first. A why that redact rejects is replaced by `its
-why could not be masked`, in the deny and in the `refused` mark alike. The account's name goes to agent-state as the
-bill names it, unredacted: agent-state takes only letters, digits, `_` and `-`,
-a name holds no secret, and a redacted name would no longer match its account.
+why could not be masked`, in the deny and in the `refused` mark alike. The
+account's name goes to agent-state as the bill names it, unredacted:
+agent-state takes only letters, digits, `_` and `-`, a name holds no secret,
+and a redacted name would no longer match its account.
 
 ## How it runs
 

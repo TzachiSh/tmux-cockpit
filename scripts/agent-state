@@ -661,10 +661,12 @@ if [ "$state" = off ] || [ "$state" = interrupted ]; then
     # count (#313) and @cockpit_bg (#1561): SessionStart's off is a new process, which runs
     # none. Not at idle: the lead idles while its subagents work, and a report-back's
     # UserPromptSubmit leaves the others.
-    # The rest of the record stays (#2073). After a SessionEnd that ends claude, the pane has no
-    # @panestate and runs no agent, so the board makes no row of it (tui/src/data.rs row_pane). The
-    # next session's hooks write it again: its session hook reads @cockpit_session to tell a
-    # relaunch of that id (#2077) and writes @cockpit_transcript and @cockpit_resume_dir, unmark
+    # The rest of the record stays (#2073), but for the account mod's bill and marks, which a
+    # SessionEnd that ends claude unsets (below, #1817). After a SessionEnd that ends claude, the
+    # pane has no @panestate and runs no agent, so the board makes no row of it (tui/src/data.rs
+    # row_pane). The next session's hooks write it again: its session hook reads
+    # @cockpit_session to tell a relaunch of that id (#2077) and writes @cockpit_transcript and
+    # @cockpit_resume_dir, unmark
     # writes @cockpit_cfg (which agent-poll reads meanwhile, #194) and @cockpit_cfg_unseen, and its
     # status line writes @panestate_ctx, @panestate_rl and @cockpit_title (#2091). #1312 keeps
     # @cockpit_review_err. data::CLAUDE_RECORD is the restart's list. A forget
@@ -816,6 +818,15 @@ if [ -n "$ended" ]; then
         esac
         unmark+=(set-option -pqu -t "$pane" @cockpit_cwd ';'
             set-option -pqu -t "$pane" @cockpit_dir_before ';')
+        # The account mod's bill and marks go with the claude that ends (#1817). No hook of the next
+        # claude writes @cockpit_bill, @cockpit_bill_file or @cockpit_bill_said again, and only a
+        # claude with the mod writes @cockpit_bill_mod. A loaded mark left behind would bill a new
+        # claude without the mod, which then sends on its login. A claude that ends with no
+        # SessionEnd, killed or crashed, leaves them: the switch's restart unsets them too.
+        unmark+=(set-option -pqu -t "$pane" @cockpit_bill ';'
+            set-option -pqu -t "$pane" @cockpit_bill_file ';'
+            set-option -pqu -t "$pane" @cockpit_bill_mod ';'
+            set-option -pqu -t "$pane" @cockpit_bill_said ';')
         ;;
     esac
 fi

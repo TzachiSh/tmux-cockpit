@@ -105,11 +105,22 @@ email is drawn on screen, and nothing logs it.
      pane runs claude directly, as an `accounts start` window does, so whatever ran in that pane
      before ends with the restart, a shell included. `cockpit-tui accounts switch %N` does it,
      and the board's `m` runs it on the selected agent.
+   - **4d, #1817: the switch through the account mod.** A pane whose claude has the account mod
+     loaded keeps its claude and its conversation: the switch writes the next open account and its
+     token file into the pane's `@cockpit_bill` and `@cockpit_bill_file`, and the mod sends the
+     pane's model requests on that account's setup-token. A pick that is the pane's own login
+     account clears the bill. The restart of 4c stays as the fallback, which the owner allowed on
+     2026-12-08: "The restart switch stays as the fallback when the mod is off or a token is dead"
+     (https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223, answer 3). It
+     is taken in three cases, each named in the switch's words: the claude has not loaded the
+     mod, the account has no setup-token file, which the mod would refuse at the next prompt, and
+     the mod refused the bill's token.
 5. **PR 5, #1604: auto mode,** off by default, in two parts. The owner took the cooldown out of
    its scope on 2026-12-04 (#1604).
    - **5a: `@cockpit_switch auto`.** At each turn end of a pane's own claude, done or error, the
      pane moves as the switch key moves it, when its own account is closed by its kept reading
-     (the owner's decision of 2026-12-03, #1604). `cockpit-tui accounts auto %N` does it.
+     (the owner's decision of 2026-12-03, #1604). `cockpit-tui accounts auto %N` does it, through
+     the mod or by the restart, as 4d says.
    - **5b: the closing edge.** A pane that is already idle when its account closes moves when a
      status line's reading first closes that account (#1604). `cockpit-tui accounts auto-all
      <account>` runs the per-pane move on each pane the board names the account for.
@@ -145,6 +156,9 @@ email is drawn on screen, and nothing logs it.
 - **"Most room first" order.** A 5-hour window starts at the first message, so spreading
   work over all accounts starts every clock at once. Filling one account before the next
   keeps the resets apart (CLIProxyAPI `sdk/cliproxy/auth/selector.go:92-95`).
+- **A switch that only restarts.** It ends the conversation, and a turn in flight with it, at
+  each switch. The account mod keeps both, and the restart is kept only for a pane the mod
+  cannot take (4d).
 - **Switching a busy agent.** Restarting a running or asking pane loses the turn in flight,
   so no mode does it.
 - **Out of scope:** logging in for the owner, moving a conversation between the work account
