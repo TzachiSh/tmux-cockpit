@@ -2564,7 +2564,8 @@ fn accounts_switch_refuses_what_it_cannot_move() {
 fn session_calls_no_tmux_for_a_pane_that_is_no_pane_id() {
     use std::os::unix::fs::PermissionsExt;
     let f = fixture("session-pane");
-    let (log, stub) = (f.0.join("calls"), f.0.join("tmux"));
+    // not named tmux: under TMUX the test guard refuses a program named tmux with no -L or -S
+    let (log, stub) = (f.0.join("calls"), f.0.join("tmux-log"));
     std::fs::write(&stub, format!("#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\n", log.display())).unwrap();
     std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
     let pay = r#"{"session_id":"11111111-2222-4333-8444-555555555555"}"#;
