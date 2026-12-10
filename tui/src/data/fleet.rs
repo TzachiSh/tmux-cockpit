@@ -11,8 +11,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub const PARALLEL: usize = 8;
 
 /// `loc_of`'s `repo⑂branch[ · wt name]`, the `±` string and the repo root;
-/// all empty outside a repo.
+/// all empty outside a repo. A folder whose git dirs do not resolve has an empty
+/// loc and root, and [`UNRESOLVED`] for its `±` string (#2094).
 pub type Facts = (String, String, String);
+
+/// The `±` string, and the stat the row shows, of a folder in a repo whose git
+/// dir or common dir, as rev-parse printed them, does not resolve (#2094): one
+/// removed after rev-parse answered, say. Which repo the folder is in, and
+/// whether it is a linked worktree, then are not known, so the row names no
+/// repo and no branch, and no diff scan runs for it.
+pub const UNRESOLVED: &str = "unresolved";
 
 /// What one scan found, and how many diff scans it took to find it.
 pub struct Scan {
@@ -50,7 +58,12 @@ pub fn scan(paths: &[String]) -> Scan {
     uniq.sort();
     uniq.dedup();
     let probes = par_map(&uniq, |p| probe(p));
-    let mut roots: Vec<(&str, &str)> = probes.iter().flatten().map(|(r, g, _)| (r.as_str(), g.as_str())).collect();
+    let mut roots: Vec<(&str, &str)> = probes
+        .iter()
+        .flatten()
+        .filter(|(.., loc)| loc.is_some())
+        .map(|(r, g, _)| (r.as_str(), g.as_str()))
+        .collect();
     roots.sort();
     roots.dedup_by_key(|r| r.0);
     let stats = par_map(&roots, |(r, g)| tree_stat(r, g, None).map(|s| s.3).unwrap_or_default());
@@ -60,7 +73,8 @@ pub fn scan(paths: &[String]) -> Scan {
         .zip(&probes)
         .map(|(p, probe)| {
             let f = match probe {
-                Some((root, _, loc)) => (loc.clone(), by_root[&root[..]].clone(), root.clone()),
+                Some((root, _, Some(loc))) => (loc.clone(), by_root[&root[..]].clone(), root.clone()),
+                Some((.., None)) => (String::new(), UNRESOLVED.into(), String::new()),
                 None => Facts::default(),
             };
             (p.clone(), f)
@@ -69,8 +83,12 @@ pub fn scan(paths: &[String]) -> Scan {
     Scan { facts, stats: roots.len() }
 }
 
-/// root, git dir, common dir, HEAD and branch: one fork per path
-pub(crate) fn probe(p: &str) -> Option<(String, String, String)> {
+/// `(root, git dir, loc)` for one absolute path, from one rev-parse fork: the
+/// git dir as rev-parse printed it, and the row's `loc` ([`loc_of`]). The loc is
+/// `None` when the git dir or the common dir does not resolve ([`real`]), as the
+/// repo and the worktree are not known then (#2094). `None` for a relative path
+/// or outside a repo.
+pub(crate) fn probe(p: &str) -> Option<(String, String, Option<String>)> {
     // #452: a relative path, or none, would describe the board's own tree
     if !Path::new(p).is_absolute() {
         return None;
@@ -90,14 +108,19 @@ pub(crate) fn probe(p: &str) -> Option<(String, String, String)> {
         ],
     );
     let [root, gd, common, head, sha] = parse(&out)?;
-    let (git_dir, common) = (real(p, &gd), real(p, &common));
-    let loc = loc_of(&root, &git_dir, &common, &head, &sha);
+    let loc = real(p, &gd)
+        .zip(real(p, &common))
+        .map(|(git_dir, common)| loc_of(&root, &git_dir, &common, &head, &sha));
     Some((root, gd, loc))
 }
 
-/// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`, or
-/// `?N new` when untracked files are all there is. `pm` is `Pane.pm`.
+/// The diff stat as the row shows it: `+a -d`, `clean`, `no repo`,
+/// [`UNRESOLVED`], or `?N new` when untracked files are all there is. `pm` is
+/// `Pane.pm`.
 pub fn stat_text(loc: &str, pm: &str) -> String {
+    if pm == UNRESOLVED {
+        return UNRESOLVED.into();
+    }
     if loc.is_empty() {
         return "no repo".into();
     }
@@ -130,10 +153,9 @@ fn parse(out: &str) -> Option<[String; 5]> {
 
 /// `d` as an absolute path with no symlinks, read relative to `dir`: rev-parse
 /// prints the common dir relative to the directory it ran in (`../.git` from a
-/// subdirectory). Empty when it does not exist.
-fn real(dir: &str, d: &str) -> String {
-    let r = std::fs::canonicalize(Path::new(dir).join(d));
-    r.map(|r| r.display().to_string()).unwrap_or_default()
+/// subdirectory). None when it does not resolve.
+fn real(dir: &str, d: &str) -> Option<String> {
+    std::fs::canonicalize(Path::new(dir).join(d)).ok().map(|r| r.display().to_string())
 }
 
 fn base(p: &str) -> &str {
@@ -152,7 +174,7 @@ pub fn loc_of(top: &str, gitdir: &str, common: &str, head: &str, sha: &str) -> S
         ("HEAD", s) if !s.is_empty() => format!("@{s}"),
         (h, _) => h.to_string(),
     };
-    if gitdir.is_empty() || common.is_empty() || gitdir == common {
+    if gitdir == common {
         return format!("{}⑂{at}", base(top));
     }
     let repo = match common.trim_end_matches('/').strip_suffix("/.git") {
@@ -205,6 +227,7 @@ mod tests {
         assert_eq!(t("r⑂main", "+0 -0  ?2 new"), "?2 new");
         assert_eq!(t("r⑂main", "+4 -0  ?3 new"), "+4 -0 ?3 new");
         assert_eq!(t("r⑂main", ""), "?");
+        assert_eq!(t("", UNRESOLVED), "unresolved", "#2094: no loc, and not no repo");
     }
 
     #[test]
@@ -283,7 +306,7 @@ mod tests {
         let want = std::fs::canonicalize(d.join(".git")).unwrap().display().to_string();
         let got = (real(&sub, "../.git"), real(&sub, &want), real(&sub, "../nope"));
         std::fs::remove_dir_all(&d).unwrap();
-        assert_eq!(got, (want.clone(), want, String::new()));
+        assert_eq!(got, (Some(want.clone()), Some(want), None));
     }
 
     #[test]
