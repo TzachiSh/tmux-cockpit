@@ -242,8 +242,9 @@ pub(crate) fn hook_count(pane: &str, raw: &str) -> u32 {
 }
 
 /// How the reader words a file it could not read, `cannot read <path>: <error>`, as the store
-/// words one (#1946, #1954).
-fn cannot_read(p: &Path, e: std::io::Error) -> String {
+/// words one (#1946, #1954). The hook trace's reader words its files so too
+/// ([`crate::hook::trace_main`], #2119).
+pub(crate) fn cannot_read(p: &Path, e: std::io::Error) -> String {
     format!("cannot read {}: {e}", crate::store::shown(p))
 }
 
@@ -528,8 +529,9 @@ pub fn main(args: &[String]) -> i32 {
 /// Whether `p` is there as a regular file, off one stat and without opening it: a missing one is
 /// `Ok(false)`. Anything else, a FIFO or a folder, is the `Err`, since opening a FIFO waits for a
 /// writer, and so is a stat that fails, in [`cannot_read`]'s words. The rule of a hook log or
-/// `.live` for [`lines_of`] and for the doctor's [`reconcile`] (#2038).
-fn regular(p: &Path) -> Result<bool, String> {
+/// `.live` for [`lines_of`] and for the doctor's [`reconcile`] (#2038), and of a trace file for
+/// `cockpit-tui trace` ([`crate::hook::trace_main`], #2119).
+pub(crate) fn regular(p: &Path) -> Result<bool, String> {
     match std::fs::metadata(p) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(cannot_read(p, e)),
