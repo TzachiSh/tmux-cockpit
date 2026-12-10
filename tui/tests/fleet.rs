@@ -1,5 +1,7 @@
 //! data/fleet.rs against scratch repos: the facts a list row draws, and the
 //! rule that two panes on one root cost one diff scan.
+mod fake;
+
 use cockpit_tui::data::fleet::{scan, stat_text};
 use std::path::PathBuf;
 use std::process::Command;
@@ -186,4 +188,83 @@ fn a_relative_path_gets_no_facts() {
     // the test runs inside a checkout, so "." would describe it
     let s = scan(&[".".to_string()]);
     assert_eq!((s.facts["."].clone(), s.stats), (Default::default(), 0));
+}
+
+/// #2094: a rig for the board binary, as tests/locate.rs builds one: a stub tmux that lists
+/// one claude pane working in `w`, and a stub git that answers the fleet probe's one
+/// rev-parse with a git dir and a common dir that do not exist, as after a worktree's
+/// removal between rev-parse and the board's read of them. Every other git call fails.
+struct Unresolved(fake::Scratch);
+
+/// [`Unresolved`] in a fresh folder named for `tag`.
+fn unresolved(tag: &str) -> Unresolved {
+    let d = fake::Scratch::fresh(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("fleet-{tag}-{}", std::process::id())));
+    std::fs::create_dir_all(d.join("bin")).unwrap();
+    std::fs::create_dir_all(d.join("w")).unwrap();
+    let s = d.display();
+    let w = format!("{s}/w");
+    let row = fake::board_row(&["%1", "w:0", "win", "claude", "running", "-", "-", "s1", &w, "100", "-", "-", "@1"]);
+    std::fs::write(d.join("rows"), row + "\n").unwrap();
+    fake::stub_tmux(
+        &d.join("bin/tmux"),
+        &format!(
+            "case \"$1\" in\n\
+             list-panes) cat '{s}/rows' ;;\n\
+             display-message) grep -a \"^$4$(printf '\\037')\" '{s}/rows' ;;\n\
+             show-option) case \"$3\" in -t) ;; *) printf '|claude|' ;; esac ;;\n\
+             esac\n"
+        ),
+    );
+    fake::write_exec(
+        &d.join("bin/git"),
+        &format!(
+            "#!/bin/sh\ncase \" $* \" in *' --absolute-git-dir '*) ;; *) exit 1 ;; esac\n\
+             printf '%s\\n' '{w}' '{s}/gone/.git/worktrees/w' '{s}/gone/.git' \
+             1b94824e58760c4d8308732ec959978728b96452 main\n"
+        ),
+    );
+    fake::write_exec(&d.join("bin/claude"), "#!/bin/sh\nprintf '[]'\n");
+    fake::write_exec(&d.join("bin/ps"), "#!/bin/sh\n");
+    Unresolved(d)
+}
+
+impl Unresolved {
+    /// The board binary's stdout for `args`, under the rig's tmux, git and HOME.
+    fn run(&self, args: &[&str]) -> String {
+        let s = self.0.display();
+        let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
+            .args(args)
+            .env("PATH", format!("{s}/bin:{}", std::env::var("PATH").unwrap_or_default()))
+            .env("COCKPIT_TMUX", format!("{s}/bin/tmux"))
+            .env("HOME", s.to_string())
+            .env("COCKPIT_READONLY", "1")
+            .env("XDG_STATE_HOME", format!("{s}/state"))
+            .env("COCKPIT_PROC_DIR", format!("{s}/proc"))
+            .env_remove("XDG_CACHE_HOME")
+            .output()
+            .unwrap();
+        assert_eq!(o.status.code(), Some(0), "{args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+}
+
+/// #2094: a folder whose git dirs do not resolve names no repo and no branch. `--json`
+/// gives it an empty `loc` and the stat word `unresolved` as its `diff`, never the
+/// folder's own name as a main checkout.
+#[test]
+fn json_gives_a_folder_whose_git_dirs_do_not_resolve_no_loc_and_unresolved() {
+    let r = unresolved("json");
+    let v: serde_json::Value = serde_json::from_str(&r.run(&["--json"])).unwrap();
+    let p = v.as_array().unwrap().iter().find(|o| o["id"] == "%1").expect("the pane");
+    assert_eq!((p["loc"].as_str(), p["diff"].as_str()), (Some(""), Some("unresolved")), "{p}");
+}
+
+/// #2094: `--rows` carries the same two fields, the loc and the diff, last on the line.
+#[test]
+fn rows_give_a_folder_whose_git_dirs_do_not_resolve_no_loc_and_unresolved() {
+    let r = unresolved("rows");
+    let out = r.run(&["--rows"]);
+    let line = out.lines().find(|l| l.split('\t').nth(1) == Some("%1")).expect("the pane's line");
+    let f: Vec<&str> = line.split('\t').collect();
+    assert_eq!(&f[6..], ["", "unresolved"], "{line:?}");
 }

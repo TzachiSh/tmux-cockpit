@@ -3832,7 +3832,8 @@ session, path, dir, job
 `name` field, which `--json` does not carry. `title` is the pane's label: the
 agent's name in the tab's own format, its session name else its folder's (#2116), else
 the window name, then `(no title)`. `since` is seconds or `null`. `diff` is the `±`
-string. `state` is one of `needs-input | running | done | error | ""`.
+string, or `unresolved` with an empty `loc` (#2094, below). `state` is one of
+`needs-input | running | done | error | ""`.
 Pretty-printed, one object per agent pane, never a non-agent pane.
 
 **`--rows`**: tab-separated, 8 fields, no header:
@@ -4756,7 +4757,8 @@ the store and the exit codes.
 and the branch. The stat is `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
 count nowhere (#454); `?N new` alone when only untracked files changed, `clean`,
-or `no repo`. `prefix r`'s review still diffs untracked files in full. The branch
+`no repo`, or `unresolved`. `prefix r`'s review still diffs untracked files in
+full. The branch
 (`⑂name`, or `⑂@<short sha>` on a detached HEAD). The review mark stays in the
 row's leading column. A cell that does not fit is dropped with every cell to its
 right; the cells take at most a third of the width the name and message share,
@@ -4768,6 +4770,12 @@ worktree name is cut (to at least one character) and then dropped, and the
 branch goes last. `--rows` and `--json` carry the same string as `loc`:
 `repo⑂branch`, plus ` · wt <name>` in a linked worktree, `@<short sha>` for
 the branch when HEAD is detached.
+
+A folder in a repo whose git dir or common dir, as `rev-parse` printed them, does
+not resolve reads `unresolved` (#2094), as after a worktree removed between the
+two reads. Which repo it is in, and whether it is a linked worktree, are then not
+known, so the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and
+no diff scan runs for it. The next read of the folder, within 10 s, looks again.
 
 **Where the facts come from.** `data/fleet.rs`, on the fetch thread. One diff
 scan per distinct repo root however many panes share it, at most 8 git processes
