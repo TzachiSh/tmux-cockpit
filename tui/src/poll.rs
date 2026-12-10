@@ -175,10 +175,7 @@ fn usage(verb: &str) {
     out::err_line(format_args!("usage: cockpit-tui {verb}  ({gone})"));
 }
 const CLAIM: &str = "poll-claim <pid> <clash message>";
-const RELEASE: &str = "poll-release <pid> <clash message> <read error>";
-
-/// lib/hook.sh's POLL_ERR_UNSET.
-const POLL_ERR_UNSET: &str = "set-option -gu @cockpit_poll_err";
+const RELEASE: &str = "poll-release <pid>";
 
 /// COCKPIT_POLL_KEY: "" for the default dir, else the dir's cksum. None when it is not digits.
 fn poll_key() -> Option<String> {
@@ -203,13 +200,6 @@ fn slot(key: &str) -> String {
 /// A format that reads 1 while `slot` holds `pid`.
 fn holds(slot: &str, pid: &str) -> String {
     format!("#{{==:#{{{slot}}},{pid}}}")
-}
-
-/// lib/hook.sh's poll_err_back with a guard, as release needs it: the if-shell test that reads 1
-/// while @cockpit_poll_err holds exactly `msg` and `guard` reads 1. The server reads both in one
-/// command, so a message written since stays (#1978).
-fn err_back_test(msg: &str, guard: &str) -> String {
-    format!("#{{?{guard},#{{==:#{{@cockpit_poll_err}},{msg}}},0}}")
 }
 
 /// A tmux answer as $(...) reads it: no trailing newline, and empty when tmux failed.
@@ -263,12 +253,13 @@ pub fn claim_main(args: &[String]) -> i32 {
     i32::from(value(&["show-option", "-gqv", &slot]) != *pid)
 }
 
-/// `cockpit-tui poll-release <pid> <clash message> <read error>`: lets go of the slot, only while
-/// it holds `pid` (a later poller's stays). Harmless before a claim. agent-poll runs it from its
-/// traps, which ignore HUP, INT and TERM, and so does this process, which inherits that (#1411).
-/// 0, or 2 for an argument.
+/// `cockpit-tui poll-release <pid>`: drops the slot, only while it holds `pid` (a later poller's
+/// stays). Harmless before a claim. agent-poll runs it from its traps, which ignore HUP, INT and
+/// TERM, and so does this process, which inherits that (#1411). Its take-backs of
+/// @cockpit_poll_err come first, in agent-poll, while the slot is still its own. 0, or 2 for an
+/// argument.
 pub fn release_main(args: &[String]) -> i32 {
-    let ([pid, clash, lasterr], Some(key)) = (args, poll_key()) else {
+    let ([pid], Some(key)) = (args, poll_key()) else {
         usage(RELEASE);
         return 2;
     };
@@ -277,25 +268,11 @@ pub fn release_main(args: &[String]) -> i32 {
         return 2;
     }
     let slot = slot(&key);
-    let mine = holds(&slot, pid);
-    // A dir refused for sharing this key may take the slot now, so that message goes, but only
-    // while the slot is still ours: a poller refused at its claim keeps the message it wrote
-    // (#1978). First, as the drop below empties the slot.
-    if !key.is_empty() {
-        let msg = format!("{clash} {key}");
-        tmux_set(&["if-shell", "-F", &err_back_test(&msg, &mine), POLL_ERR_UNSET]);
-    }
-    // Its own read error goes with it, on the same terms (#2009): another poller that fails the
-    // same way puts it back at its next failing tick (#1997). A poller refused at its claim keeps
-    // the one it took on at its start.
-    if !lasterr.is_empty() {
-        tmux_set(&["if-shell", "-F", &err_back_test(lasterr, &mine), POLL_ERR_UNSET]);
-    }
     let mut drop = format!("set-option -gu {slot}");
     if !key.is_empty() {
         drop += &format!(" ; set-option -gu @cockpit_poll_dir_{key}");
     }
-    tmux_set(&["if-shell", "-F", &mine, &drop]);
+    tmux_set(&["if-shell", "-F", &holds(&slot, pid), &drop]);
     0
 }
 
@@ -330,7 +307,7 @@ pub fn wake_main(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{alive, digits, err_back_test, holds, jobs, slot};
+    use super::{alive, digits, holds, jobs, slot};
 
     fn run(json: &str, panes: &str) -> Option<Vec<String>> {
         jobs(json.as_bytes(), panes)
@@ -422,15 +399,11 @@ mod tests {
     }
 
     #[test]
-    fn a_slot_and_its_guards_are_the_formats_the_server_reads() {
+    fn a_slot_and_its_guard_are_the_formats_the_server_reads() {
         assert_eq!(slot(""), "@cockpit_poll_pid");
         assert_eq!(slot("123"), "@cockpit_poll_pid_123");
         assert_eq!(holds("@cockpit_poll_pid", "42"), "#{==:#{@cockpit_poll_pid},42}");
         assert_eq!(holds("@cockpit_poll_pid", ""), "#{==:#{@cockpit_poll_pid},}");
-        assert_eq!(
-            err_back_test("no claude on PATH", "#{==:#{@cockpit_poll_pid},42}"),
-            "#{?#{==:#{@cockpit_poll_pid},42},#{==:#{@cockpit_poll_err},no claude on PATH},0}"
-        );
         assert!(digits("") && digits("0123") && !digits("1x") && !digits("-1"));
     }
 

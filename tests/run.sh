@@ -26915,10 +26915,37 @@ is "#2255: ...and a dir poller with no pane of its dir takes it back at its star
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
+# #2255: a cockpit-tui whose poll-claim exits with neither 0 nor 1, as an older one does for a
+# verb it lacks: no poller starts, and it says why. The stand-in runs the real binary for every
+# other verb.
+WKC="cockpit-tui could not claim the slot for the poller"
+WKCB=$(mktmpd)
+printf '#!/bin/sh\n[ "$1" != poll-claim ] || exit 2\nexec %s "$@"\n' "$(tq "$COCKPIT_TUI_BIN")" \
+    > "$WKCB/cockpit-tui"
+chmod +x "$WKCB/cockpit-tui"
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" AV_JSON="$AVF/bind.json" \
+    "${AVDFL[@]}" COCKPIT_TUI_BIN="$WKCB/cockpit-tui" timeout 20 "$DIR/scripts/agent-poll" \
+    </dev/null >/dev/null 2>&1
+wkrc=$?
+is "#2255: a cockpit-tui whose poll-claim exits 2 starts no poller, and says why" "0||$WKC|1" \
+    "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid)|$(
+        av_tm show-option -gqv @cockpit_poll_err)|$(
+        wk_said "tmux-cockpit: the agent view cannot poll: $WKC")"
+# ...and a dir poller with no pane of its dir takes it back once it has its slot and wake, as
+# W15's does for E_WAKE: no tick of its takes a message back.
+av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg"
+wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
+av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
+is "#2255: ...and the next poller takes it back once it has its slot and wake" "|yes" \
+    "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
+wk_stop
+av_tm set-option -gu @cockpit_poll_dir_7
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
 unset -f wk_poke wk_ticks wk_mkfifo wk_said wk_start wk_stop
-unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0
+unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC
+unset WKCB
 fi
 
 echo "== hook: a worker's Stop wakes the poller through its FIFO (#2255) =="

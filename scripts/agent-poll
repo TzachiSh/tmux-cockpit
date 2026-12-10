@@ -99,12 +99,23 @@ timed_save() {
 # compare-and-set inside the tmux server: two pollers racing for it cannot both win. A poller also
 # rechecks the slot every tick (tick below), so a wrong answer from the claim's poll_alive twin
 # costs one tick. A dir refused for sharing its key is said in @cockpit_poll_err (KEY_CLASH, #194).
+# 0: the slot is ours. 1: it is not. Any other exit, as a binary older than the poller gives for a
+# verb it lacks, is E_CLAIM (below).
 claim() { "$COCKPIT_TUI_BIN" poll-claim "$$" "$KEY_CLASH"; }
-# Our own pid only (a later poller's stays), by `cockpit-tui poll-release`, which also takes back
-# the key clash and this poller's read error while the slot is still ours (#1978, #2009). A sleep
-# child still running goes with us.
+# Our own pid only (a later poller's stays), dropped by `cockpit-tui poll-release`, and a sleep
+# child still running goes with us. poll-release exits 0 once it has asked tmux, and a drop that
+# tmux refused leaves our pid in the slot: poll_alive reads it as no poller once we are gone, so
+# the next claim takes the slot over.
 release() {
-    "$COCKPIT_TUI_BIN" poll-release "$$" "$KEY_CLASH" "$lasterr"
+    # A dir refused for sharing this key (claim, start_poller) may take the slot now, so that
+    # message goes, but only while the slot is still ours: a poller refused at its claim keeps the
+    # message it wrote (#1978). First, as the drop below empties the slot.
+    [ -z "$KEY" ] || poll_err_back "$KEY_CLASH $KEY" "#{==:#{$SLOT},$$}"
+    # Its own read error goes with it, on the same terms (#2009): another poller that fails the
+    # same way puts it back at its next failing tick (#1997). A poller refused at its claim keeps
+    # the one it took on at its start.
+    [ -z "$lasterr" ] || poll_err_back "$lasterr" "#{==:#{$SLOT},$$}"
+    "$COCKPIT_TUI_BIN" poll-release "$$"
     [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
     # A signal between `sleep &` and `sleeper=$!` leaves the pid unsaved; the sleep is still a
     # live job of ours. A loop, not `kill $(jobs -p)`: with no job that would still run kill.
@@ -124,7 +135,8 @@ release() {
 # its path. The loop waits on it with the tick as the timeout. It is open read-write on fd 7, so
 # neither the open nor a poke waits for the other end. Made after the claim: a FIFO of this name
 # is then a dead poller's, and goes first, as does one whose server pid is not running.
-# Sets fifo; 1 when a step fails, and the poller does not start (E_WAKE).
+# Sets fifo; 1 when a step fails, poll-wake's non-zero exit among them, and the poller does not
+# start (E_WAKE).
 fifo=""
 wake_open() {
     local f
@@ -149,6 +161,7 @@ E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
 E_JSON="claude agents gave unreadable json" E_TUI="cockpit-tui could not read the jobs"
 E_CAP="tmux could not read the claude panes' screens"
 E_WAKE="no wake FIFO for the poller in the state folder"
+E_CLAIM="cockpit-tui could not claim the slot for the poller"
 poll_err() {                  # <reason> | ""
     if [ "$1" = "$lasterr" ]; then
         [ -n "$1" ] && poll_err_write "$1" &&
@@ -508,7 +521,7 @@ sleeper=""
 # A read error the option holds is one a poller before this one said: this one takes it on, and
 # a good read takes it back. Any other message is another writer's, with its own take-back (#1978).
 lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
-case "$lasterr" in "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE") ;;
+case "$lasterr" in "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE"|"$E_CLAIM") ;;
     *) lasterr="" ;;
 esac
 if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
@@ -521,12 +534,13 @@ if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
 # (#1411). A release whose tmux call hangs then ends by a HUP or TERM to that tmux client, or by
 # kill -9.
 cleanup_traps release
-claim || exit 0
+# A claim that could not run leaves the dir with no poller: it says so, as the wake below does.
+claim; case $? in 0) ;; 1) exit 0 ;; *) poll_err "$E_CLAIM"; lasterr=""; exit 0 ;; esac
 # A poller with no wake would read only every @cockpit_bg_poll seconds. It says so and does not
-# start, rather than poll on its tick alone (#2255). The message outlives it: the next poller
-# takes it on at its start (above), and takes it back once its own wake is made.
+# start, rather than poll on its tick alone (#2255). Each message outlives its poller: the next
+# one takes it on at its start (above), and takes it back once its own slot and wake are made.
 if ! wake_open; then poll_err "$E_WAKE"; lasterr=""; exit 0; fi
-[ "$lasterr" != "$E_WAKE" ] || poll_err ""
+case "$lasterr" in "$E_WAKE"|"$E_CLAIM") poll_err "" ;; esac
 while :; do
     tick || break
     interval; [ "$every" = off ] && break
