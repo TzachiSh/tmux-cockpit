@@ -359,6 +359,19 @@ server's `XDG_STATE_HOME`, so run trace with that `XDG_STATE_HOME`. A line that 
 of this version is skipped and counted on stderr. A session with no trace file prints nothing and
 says so on stderr. It writes nothing.
 
+`--otlp` prints the same lines as one line of OTLP JSON `TracesData`, the file exporter's format,
+with one span per call. It sends nothing anywhere and opens no port. The trace id is the session's
+UUID without its dashes. The span ids are derived from the line, not random: FNV-1a 64 over the line
+as the file holds it and how many earlier lines hold the same text. So two reads print the same ids,
+and so does a read after the file moves to `.1`, unless an identical line was in the `.1` that move
+dropped. No span sets the W3C Random trace flag. An OTel SDK generates random ids by default
+([ID Generators](https://opentelemetry.io/docs/specs/otel/trace/sdk/#id-generators)), and the API
+asks only that an id has a non-zero byte
+([SpanContext](https://opentelemetry.io/docs/specs/otel/trace/api/#spancontext)). A span starts at
+the line's second, so its start is to the second, and ends its microseconds later. A line whose
+time OTLP cannot hold, or whose id hashes to zero, makes no span and is counted on stderr. A session
+of all zeros is refused, as OTLP has no such trace id.
+
 ```sh
 cockpit-tui trace %3
 ```

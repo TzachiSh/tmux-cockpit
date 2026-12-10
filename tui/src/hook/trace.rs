@@ -5,13 +5,15 @@
 //! pane reads in its one tmux call, with the plugins' switches ([`super::dispatch::sub`]). A file
 //! past 1 MiB moves to `.1` ([`Dir::cap`]), and SessionEnd sweeps the files nobody wrote for 7
 //! days ([`sweep`]). `cockpit-tui trace` reads a session's lines back and writes nothing
-//! ([`main`]).
+//! ([`main`]), as text, as the file holds them, or as OTLP JSON ([`otlp`]).
 use super::dispatch::{Fault, Ran};
 use super::event::{Body, HookEvent};
 use super::plan::{Dir, Op};
 use super::plugin::{Scope, Switch};
+use crate::panel::prompts::{fnv, fnv_from};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -177,7 +179,8 @@ fn pane(p: &str) -> Option<&str> {
 }
 
 /// One line as the reader takes it ([`read`]): every key contracts/trace-line.schema.json names and
-/// no other. The session and the prompt are held only to keep that key set closed.
+/// no other. The session is held only to keep that key set closed: `--otlp` takes its trace id
+/// from the file's session, which is a UUID, while the key may hold 16 to 64 hex.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Line {
@@ -185,8 +188,7 @@ pub(crate) struct Line {
     at: String,
     #[serde(rename = "session")]
     _session: String,
-    #[serde(rename = "prompt_id")]
-    _prompt_id: Option<String>,
+    prompt_id: Option<String>,
     pane: Option<String>,
     event: String,
     tool: Option<String>,
@@ -302,7 +304,18 @@ fn entry_text(e: &Entry) -> String {
 }
 
 /// `cockpit-tui trace`'s usage line.
-const USAGE: &str = "usage: cockpit-tui trace [%N|<session-id>] [--json]";
+const USAGE: &str = "usage: cockpit-tui trace [%N|<session-id>] [--json|--otlp]";
+
+/// How `cockpit-tui trace` prints the lines it keeps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    /// One tab-separated line a call ([`text`]).
+    Text,
+    /// `--json`: each line as the file holds it.
+    Json,
+    /// `--otlp`: one OTLP JSON TracesData line for the whole read ([`otlp`]).
+    Otlp,
+}
 
 /// Whose trace `cockpit-tui trace` reads.
 enum Whose<'a> {
@@ -314,14 +327,15 @@ enum Whose<'a> {
     Session(&'a str),
 }
 
-/// `cockpit-tui trace [%N|<session-id>] [--json]` (#2119): the lines of a session, as text or as
-/// the file holds them. A pane, or with no argument the caller's, names the session it publishes
-/// in `@cockpit_session` ([`crate::msg::published`]). No trace file is exit 0 with a stderr
-/// line. Exit 2 for usage and 1 for a refusal, with why on stderr. It writes nothing.
+/// `cockpit-tui trace [%N|<session-id>] [--json|--otlp]` (#2119): the lines of a session, as text,
+/// as the file holds them, or as OTLP JSON. A pane, or with no argument the caller's, names the
+/// session it publishes in `@cockpit_session` ([`crate::msg::published`]). No trace file is exit 0
+/// with a stderr line. Exit 2 for usage and 1 for a refusal, with why on stderr. It writes nothing.
 pub fn main(args: &[String]) -> i32 {
-    let (json, rest) = match args {
-        [rest @ .., f] if f == "--json" => (true, rest),
-        rest => (false, rest),
+    let (format, rest) = match args {
+        [rest @ .., f] if f == "--json" => (Format::Json, rest),
+        [rest @ .., f] if f == "--otlp" => (Format::Otlp, rest),
+        rest => (Format::Text, rest),
     };
     let whose = match rest {
         [] => Whose::Caller,
@@ -332,7 +346,7 @@ pub fn main(args: &[String]) -> i32 {
             return 2;
         }
     };
-    match shown(&whose, json) {
+    match shown(&whose, format) {
         Ok(()) => 0,
         Err(why) => {
             crate::out::err_line(format_args!("cockpit-tui: trace: {why}"));
@@ -356,8 +370,12 @@ fn session(whose: &Whose) -> Result<String, String> {
 
 /// [`main`]'s work: the session's trace in the hook's `trace/` of the environment's state folder
 /// ([`crate::msg::state_root`]), printed, or why not.
-fn shown(whose: &Whose, json: bool) -> Result<(), String> {
+fn shown(whose: &Whose, format: Format) -> Result<(), String> {
     let id = session(whose)?;
+    let trace_id = crate::msg::hex_of(&id);
+    if format == Format::Otlp && trace_id.bytes().all(|b| b == b'0') {
+        return Err(format!("session {id} is all zero, which OTLP holds as no trace id"));
+    }
     let var = |k| std::env::var(k).ok();
     let dir = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?.join(DIR);
     let Some(r) = read(&dir, &id)? else {
@@ -365,11 +383,14 @@ fn shown(whose: &Whose, json: bool) -> Result<(), String> {
         crate::out::err_line(format_args!("cockpit-tui: trace: no trace for session {id}: {live} is not there"));
         return Ok(());
     };
-    for (l, raw) in &r.lines {
-        if json {
-            crate::out::line(raw);
-        } else {
-            crate::out::line(text(l));
+    let mut unheld = 0;
+    match format {
+        Format::Text => r.lines.iter().for_each(|(l, _)| crate::out::line(text(l))),
+        Format::Json => r.lines.iter().for_each(|(_, raw)| crate::out::line(raw)),
+        Format::Otlp => {
+            let (data, n) = otlp(&trace_id, &r);
+            data.into_iter().for_each(crate::out::line);
+            unheld = n;
         }
     }
     if r.skipped > 0 {
@@ -378,7 +399,88 @@ fn shown(whose: &Whose, json: bool) -> Result<(), String> {
             r.skipped
         ));
     }
+    if unheld > 0 {
+        crate::out::err_line(format_args!(
+            "cockpit-tui: trace: skipped {unheld} line(s) whose time or id OTLP cannot hold"
+        ));
+    }
     Ok(())
+}
+
+/// Hash `h` as a span id, 16 lowercase hex. None for zero, which OTLP holds as no span id
+/// (trace.proto's `span_id`), so the line makes no span and is counted on stderr.
+fn span_id(h: u64) -> Option<String> {
+    (h != 0).then(|| format!("{h:016x}"))
+}
+
+/// A line's start and end in UNIX nanoseconds: its `at` second, read by the crate's one ISO date
+/// parse ([`crate::data::transcript::epoch`]), then that plus its `us`. None for a time that
+/// does not parse, falls before 1970 or overflows u64 nanoseconds.
+fn nanos(l: &Line) -> Option<(u64, u64)> {
+    let secs = u64::try_from(crate::data::transcript::epoch(&l.at)?).ok()?;
+    let start = secs.checked_mul(1_000_000_000)?;
+    Some((start, start.checked_add(l.us.checked_mul(1000)?)?))
+}
+
+/// An OTLP attribute: `key` with the AnyValue `value`.
+fn kv(key: &str, value: Value) -> Value {
+    json!({"key": key, "value": value})
+}
+
+/// Line `l` as an OTLP span of trace `trace_id` with id `span_id` from `start` to `end`: a root of
+/// kind INTERNAL named by its event, with its keys as attributes, an int64 as a decimal string as
+/// OTLP JSON writes one. No `flags`, so the Random trace flag is clear: the ids are derived from
+/// the line, not random.
+fn span(trace_id: &str, span_id: &str, l: &Line, (start, end): (u64, u64)) -> Value {
+    let mut a = Vec::new();
+    for (k, v) in [
+        ("cockpit.tool", &l.tool),
+        ("cockpit.pane", &l.pane),
+        ("cockpit.prompt_id", &l.prompt_id),
+    ] {
+        if let Some(v) = v {
+            a.push(kv(k, json!({"stringValue": v})));
+        }
+    }
+    a.push(kv("cockpit.cut", json!({"boolValue": l.cut})));
+    a.push(kv("cockpit.tmux_calls", json!({"intValue": l.tmux_calls.to_string()})));
+    json!({
+        "traceId": trace_id,
+        "spanId": span_id,
+        "name": l.event,
+        "kind": 1,
+        "startTimeUnixNano": start.to_string(),
+        "endTimeUnixNano": end.to_string(),
+        "attributes": a,
+    })
+}
+
+/// Read `r` as one OTLP JSON TracesData line of trace `trace_id`, one span per kept line, and how
+/// many lines make no span. A span's id is derived, not random: [`fnv_from`] over the line as the
+/// file holds it, then over how many earlier lines of this read hold the same text, as 8
+/// little-endian bytes. So two reads print the same ids. The cap's move to `.1` keeps them too,
+/// unless an identical line was in the `.1` the cap dropped: that shifts the count of the lines
+/// after it. A line whose hash is zero ([`span_id`]) or whose time does not convert ([`nanos`])
+/// makes no span. None when no line makes one, as OTLP asks no sender for an empty envelope.
+fn otlp(trace_id: &str, r: &Read) -> (Option<String>, usize) {
+    let mut seen: HashMap<&str, u64> = HashMap::new();
+    let mut spans = Vec::new();
+    for (l, raw) in &r.lines {
+        let n = seen.entry(raw.as_str()).or_insert(0);
+        let id = span_id(fnv_from(fnv(raw), &n.to_le_bytes()));
+        *n += 1;
+        spans.extend(id.zip(nanos(l)).map(|(id, t)| span(trace_id, &id, l, t)));
+    }
+    let unheld = r.lines.len() - spans.len();
+    if spans.is_empty() {
+        return (None, unheld);
+    }
+    let service = kv("service.name", json!({"stringValue": "cockpit-tui"}));
+    let data = json!({"resourceSpans": [{
+        "resource": {"attributes": [service]},
+        "scopeSpans": [{"scope": {"name": "cockpit.hook"}, "spans": spans}],
+    }]});
+    (Some(data.to_string()), unheld)
 }
 
 #[cfg(test)]
@@ -688,5 +790,14 @@ pub(in crate::hook) mod tests {
         ] {
             assert!(parsed(&compact(file)).is_none(), "{file}");
         }
+    }
+
+    /// #2119: a hash of zero is no span id, as OTLP holds an all-zero id as none. Any other hash is
+    /// 16 lowercase hex.
+    #[test]
+    fn a_zero_hash_is_no_span_id() {
+        assert_eq!(span_id(0), None);
+        assert_eq!(span_id(1), Some("0000000000000001".into()));
+        assert_eq!(span_id(0xaf63_dc4c_8601_ec8c), Some("af63dc4c8601ec8c".into()));
     }
 }
