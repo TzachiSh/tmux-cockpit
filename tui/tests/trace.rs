@@ -472,7 +472,8 @@ fn otlp_a_fault_or_a_drop_is_an_error_status() {
 }
 
 /// #2119: each plugin is a span event at the span's start, in the line's order, with its name,
-/// time, folders, switch and fault, a panic's place in the `code.*` keys.
+/// time, folders, switch and fault, a panic's place in the `code.*` keys. A plugin with no switch
+/// or no fault writes no such key.
 #[test]
 fn otlp_each_plugin_is_an_event() {
     let f = fixture("otlp-events");
@@ -497,6 +498,10 @@ fn otlp_each_plugin_is_an_event() {
     assert_eq!(
         (attr(canary, "code.line.number"), attr(canary, "code.column.number")),
         (int("29"), int("9"))
+    );
+    assert_eq!(
+        (attr(canary, "cockpit.plugin.switch"), attr(log, "cockpit.fault.kind")),
+        (Value::Null, Value::Null)
     );
     assert_eq!(attr(log, "cockpit.plugin.switch"), st("observe"));
     assert_eq!(
@@ -542,17 +547,22 @@ fn otlp_a_plugin_time_past_i64_is_skipped_and_counted() {
 }
 
 /// #2119: a fault whose place is outside the schema's form keeps its span and its kind, writes no
-/// `code.*` key, and one stderr line counts the place.
+/// `code.*` key, and one stderr line counts the place. A fault with no place is not counted. A
+/// line that makes no span, here for a plugin time past i64::MAX, adds its refused place to no
+/// count: it is in the count of lines OTLP cannot hold alone.
 #[test]
 fn otlp_a_place_outside_the_schema_is_counted() {
     let f = fixture("otlp-place");
     let odd = FULL.replace("src/hook/plugins/canary.rs:29:9", "/zz/x.rs:1:1");
-    assert_ne!(odd, FULL);
-    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[odd, line(1)]);
+    let error = FULL.replace(r#"{"kind":"panic","at":"src/hook/plugins/canary.rs:29:9"}"#, r#"{"kind":"error"}"#);
+    let big = odd.replace(r#""us":38,"#, r#""us":9223372036854775808,"#);
+    assert!(odd != FULL && error != FULL && big != odd);
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[odd, line(1), error, big]);
+    let unheld = "cockpit-tui: trace: skipped 1 line(s) whose time or id OTLP cannot hold\n";
     let why = "cockpit-tui: trace: wrote 1 fault place(s) without code keys, as they are outside the schema's form\n";
     let (code, v, err) = otlp(&f, &[SID, "--otlp"]);
     let s = spans(&v);
-    assert_eq!((code, s.len(), err.as_str()), (Some(0), 2, why));
+    assert_eq!((code, s.len(), err), (Some(0), 3, format!("{unheld}{why}")));
     let canary = &s[0]["events"][0]["attributes"];
     assert_eq!(attr(canary, "cockpit.fault.kind"), serde_json::json!({"stringValue": "panic"}));
     for k in ["code.file.path", "code.line.number", "code.column.number"] {

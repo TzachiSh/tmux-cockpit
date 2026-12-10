@@ -138,7 +138,7 @@ fn entry(r: &Ran) -> Value {
     let fault = match &r.fault {
         None => return e,
         Some(Fault::Error) => json!({"kind": "error"}),
-        Some(Fault::Panic(at)) => match at.as_deref().and_then(place) {
+        Some(Fault::Panic(at)) => match at.as_deref().filter(|at| place(at).is_some()) {
             Some(at) => json!({"kind": "panic", "at": at}),
             None => json!({"kind": "panic"}),
         },
@@ -159,16 +159,17 @@ fn tool(name: &str) -> Option<&str> {
     built_in.then_some(name)
 }
 
-/// A panic's place, `file:line:col`, when its file is under the crate's `src/`, by the schema's
-/// `^src/[a-z0-9_/]{1,200}\.rs:[0-9]{1,9}:[0-9]{1,9}$`. None for any other place: a dependency's
-/// file is an absolute path, which would name the user's home folder.
-fn place(at: &str) -> Option<&str> {
+/// A panic's place `file:line:col` split into its file, line and column, when its file is under
+/// the crate's `src/`, by the schema's `^src/[a-z0-9_/]{1,200}\.rs:[0-9]{1,9}:[0-9]{1,9}$`. None
+/// for any other place: a dependency's file is an absolute path, which would name the user's home
+/// folder. The line and the column are 1 to 9 decimal digits, so each is an int64 as written.
+fn place(at: &str) -> Option<(&str, &str, &str)> {
     let mut parts = at.rsplitn(3, ':');
     let (col, row, file) = (parts.next()?, parts.next()?, parts.next()?);
     let path = file.strip_prefix("src/")?.strip_suffix(".rs")?;
     let number = |s: &str| (1..=9).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
     let named = (1..=200).contains(&path.len()) && path.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'/'));
-    (named && number(row) && number(col)).then_some(at)
+    (named && number(row) && number(col)).then_some((file, row, col))
 }
 
 /// The pane as a line writes it. `p` is [`super::env::Env::pane`]'s, which takes TMUX_PANE only
@@ -432,30 +433,23 @@ fn kv(key: &str, value: Value) -> Value {
     json!({"key": key, "value": value})
 }
 
-/// `v` as an OTLP int64 AnyValue, a decimal string as OTLP JSON writes 64-bit integers. None past
-/// i64::MAX.
-fn int(v: u64) -> Option<Value> {
-    Some(json!({"intValue": i64::try_from(v).ok()?.to_string()}))
-}
-
-/// A panic's place as `code.file.path`, `code.line.number` and `code.column.number`, when
-/// [`place`] keeps it, which holds the line and the column to 9 digits.
-fn code(at: &str) -> Option<(&str, u64, u64)> {
-    let mut parts = place(at)?.rsplitn(3, ':');
-    let (col, row, file) = (parts.next()?, parts.next()?, parts.next()?);
-    Some((file, row.parse().ok()?, col.parse().ok()?))
+/// `v`, a whole number in the int64 range written in decimal, as an OTLP int64 AnyValue: a decimal
+/// string, as OTLP JSON writes 64-bit integers. Each caller holds the range: an i64, a u32, or a
+/// line or column of [`place`]'s 1 to 9 digits.
+fn int(v: impl std::fmt::Display) -> Value {
+    json!({"intValue": v.to_string()})
 }
 
 /// Plugin entry `e` as a span event at `at`, the span's start, since a line holds no plugin's
 /// start: its name, time, folders, switch and fault, a panic's place in the `code.*` keys. A place
 /// outside the schema's form, which [`place`] refuses, writes no `code.*` key, the fault's kind is
 /// still written, and [`otlp`] counts the place on stderr ([`placeless`]). None when the plugin's
-/// time is past i64::MAX, which [`int`] refuses.
+/// time is past i64::MAX, which OTLP's int64 cannot hold.
 fn event(e: &Entry, at: u64) -> Option<Value> {
     let words = |v: &[String]| json!({"arrayValue": {"values": v.iter().map(|w| json!({"stringValue": w})).collect::<Vec<_>>()}});
     let mut a = vec![
         kv("cockpit.plugin.name", json!({"stringValue": e.name})),
-        kv("cockpit.plugin.us", int(e.us)?),
+        kv("cockpit.plugin.us", int(i64::try_from(e.us).ok()?)),
         kv("cockpit.plugin.effects", words(&e.effects)),
         kv("cockpit.plugin.dropped", words(&e.dropped)),
     ];
@@ -464,10 +458,10 @@ fn event(e: &Entry, at: u64) -> Option<Value> {
     }
     if let Some(f) = &e.fault {
         a.push(kv("cockpit.fault.kind", json!({"stringValue": f.kind})));
-        if let Some((file, row, col)) = f.at.as_deref().and_then(code) {
+        if let Some((file, row, col)) = f.at.as_deref().and_then(place) {
             a.push(kv("code.file.path", json!({"stringValue": file})));
-            a.push(kv("code.line.number", int(row)?));
-            a.push(kv("code.column.number", int(col)?));
+            a.push(kv("code.line.number", int(row)));
+            a.push(kv("code.column.number", int(col)));
         }
     }
     Some(json!({"timeUnixNano": at.to_string(), "name": "cockpit.plugin", "attributes": a}))
@@ -506,7 +500,7 @@ fn span(trace_id: &str, span_id: &str, l: &Line, (start, end): (u64, u64)) -> Op
         }
     }
     a.push(kv("cockpit.cut", json!({"boolValue": l.cut})));
-    a.push(kv("cockpit.tmux_calls", int(u64::from(l.tmux_calls))?));
+    a.push(kv("cockpit.tmux_calls", int(l.tmux_calls)));
     let events = l.plugins.iter().map(|e| event(e, start)).collect::<Option<Vec<_>>>()?;
     let mut s = json!({
         "traceId": trace_id,
@@ -557,10 +551,10 @@ fn otlp(trace_id: &str, r: &Read) -> (Option<String>, usize, usize) {
     (Some(data.to_string()), unheld, unplaced)
 }
 
-/// How many faults of line `l` have a place that [`code`] does not split, outside the schema's
-/// form, so their events write no `code.*` key.
+/// How many faults of line `l` have a place that [`place`] refuses, outside the schema's form, so
+/// their events write no `code.*` key. A fault with no place is not counted.
 fn placeless(l: &Line) -> usize {
-    let refused = |f: &Said| f.at.as_deref().is_some_and(|at| code(at).is_none());
+    let refused = |f: &Said| f.at.as_deref().is_some_and(|at| place(at).is_none());
     l.plugins.iter().filter_map(|e| e.fault.as_ref()).filter(|f| refused(f)).count()
 }
 
@@ -730,11 +724,11 @@ pub(in crate::hook) mod tests {
         }
     }
 
-    /// A panic's place is kept only under the crate's `src/`: a dependency's absolute path, or a
-    /// place of another shape, writes no `at`.
+    /// A panic's place is kept only under the crate's `src/`, split into its file, line and column:
+    /// a dependency's absolute path, or a place of another shape, writes no `at`.
     #[test]
     fn a_panic_outside_the_crates_src_keeps_no_place() {
-        assert_eq!(place(CANARY_AT), Some(CANARY_AT));
+        assert_eq!(place(CANARY_AT), Some(("src/hook/plugins/canary.rs", "29", "9")));
         for odd in [
             OUTSIDE,
             "src/hook/Canary.rs:29:9",
@@ -880,13 +874,5 @@ pub(in crate::hook) mod tests {
         assert_eq!(span_id(0), None);
         assert_eq!(span_id(1), Some("0000000000000001".into()));
         assert_eq!(span_id(0xaf63_dc4c_8601_ec8c), Some("af63dc4c8601ec8c".into()));
-    }
-
-    /// #2119: a panic's place splits into its file, line and column, and a place [`place`] does not
-    /// keep gives none.
-    #[test]
-    fn a_panic_place_splits_into_file_line_and_column() {
-        assert_eq!(code(CANARY_AT), Some(("src/hook/plugins/canary.rs", 29, 9)));
-        assert_eq!(code(OUTSIDE), None);
     }
 }
