@@ -26716,10 +26716,16 @@ is "a marker change is seen, and the pane follows it to the other job" "cc|gamma
 av_mk "" claude "$AVV" >/dev/null
 av_wait '[ "$(avj "$AVV")" = "|||" ]'
 is "the bind ends with the marker" "|||" "$(avj "$AVV")"
-# The tick that unbinds a pane whose marker went reads claude after the unbind, the panes having
-# changed: the count starts once that tick is over, at the next one.
+# The count starts at the tick after the one that unbinds the pane.
 av_after 1; n0=$(av_reads); av_after 4
 is "...and the reads stop with it" "$n0" "$(av_reads)"
+# A marker that goes binds nothing new, so claude is not read for it (#2273): a marker of no
+# job's session is read once when it shows, and not when it goes.
+av_mk s-zz claude "$AVV" >/dev/null
+av_wait "[ \$(av_reads) -gt $n0 ]"
+av_after 1; n0=$(av_reads)
+av_mk "" claude "$AVV" >/dev/null; av_after 3
+is "a pane whose marker goes, bound to no job, is not read for (#2273)" "$n0" "$(av_reads)"
 # A title binds nothing (#2255), so it is no part of what a change of the panes is: a title change
 # on a claude pane with no marker, nothing waiting, gives no read.
 n0=$(av_reads); av_tm select-pane -t "$AVV" -T "a new title"; av_after 3
@@ -26734,6 +26740,14 @@ av_wait '[ "$(avj "$AVMKS")" = "aa|alpha|running|" ]'
 is "a marker that shows with no title change is read on the next tick (#2255)" \
    "aa|alpha|running|" "$(avj "$AVMKS")"
 av_tm kill-pane -t "$AVMKS"
+# A claude pane that closes binds nothing new either (#2273): one whose marker names no job's
+# session is read once when it shows, and not when it closes.
+av_after 1; n0=$(av_reads); AVZ=$(av_mk s-zz)
+av_wait "[ \$(av_reads) -gt $n0 ]"
+av_after 1; n0=$(av_reads)
+av_tm kill-pane -t "$AVZ"; av_after 3
+is "a claude pane that closes is not read for (#2273)" "$n0" "$(av_reads)"
+unset AVZ
 # A read nobody waits on that fails is tried once per change of the panes, not every tick.
 pid_sig TERM "$AVTP" "$AVTPS" >/dev/null
 av_wait "av_gone $AVTP" || av_kill "$AVTP"; wait "$AVTP" 2>/dev/null
