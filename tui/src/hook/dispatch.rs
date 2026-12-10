@@ -15,17 +15,19 @@ use super::trace::{self, Call, Mode};
 use std::time::Instant;
 
 /// What one event's dispatch made: the writes the plugins returned within their grants, in plugin
-/// order, and one record for each plugin that ran, in the order it ran.
+/// order, and one record for each plugin that holds a grant for the event, in plugin order, an
+/// `off` one too.
 #[derive(Default)]
 pub struct Run {
     pub ops: Vec<Op>,
     pub ran: Vec<Ran>,
 }
 
-/// One plugin that ran ([`run`]): its name, the microseconds its `on` took, the folders of the
-/// writes its grant kept and of those it planned beyond its grant ([`folders`]), and its fault
-/// when its `on` failed or panicked. A record never holds both a drop and a fault, as only an `on`
-/// that returns its writes can plan one beyond its grant.
+/// One plugin's turn at an event ([`run`]): its name, the microseconds its `on` took, the folders
+/// of the writes its grant kept and of those it planned beyond its grant ([`folders`]), its fault
+/// when its `on` failed or panicked, and its switch. A record never holds both a drop and a fault,
+/// as only an `on` that returns its writes can plan one beyond its grant. An `off` plugin's record
+/// holds its name and switch alone, as it did not run.
 #[derive(Debug, PartialEq)]
 pub struct Ran {
     pub name: &'static str,
@@ -33,6 +35,7 @@ pub struct Ran {
     pub kept: Vec<Dir>,
     pub dropped: Vec<Dir>,
     pub fault: Option<Fault>,
+    pub switch: Switch,
 }
 
 /// How a plugin's `on` failed ([`crate::panics::in_plugin`]).
@@ -45,15 +48,26 @@ pub enum Fault {
 }
 
 /// `ev` through each of `plugins` that holds a grant for it, in their order, each as its switch in
-/// `switches` says. An `off` plugin does not run and has no record. An observed one runs under a
-/// grant of [`Cap::Observe`], which holds no write, so each write it plans is dropped and named.
+/// `switches` says. An `off` plugin does not run, and its record holds its name and switch alone.
+/// An observed one runs under a grant of [`Cap::Observe`], which holds no write, so each write it
+/// plans is dropped and named.
 fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch]) -> Run {
     let mut run = Run::default();
     for (p, s) in plugins.iter().zip(switches) {
         let Some(granted) = grant(*p, ev) else { continue };
         let observed;
         let g = match s {
-            Switch::Off => continue,
+            Switch::Off => {
+                run.ran.push(Ran {
+                    name: p.name(),
+                    us: 0,
+                    kept: Vec::new(),
+                    dropped: Vec::new(),
+                    fault: None,
+                    switch: Switch::Off,
+                });
+                continue;
+            }
             Switch::On => granted,
             Switch::Observe => {
                 observed = Grant {
@@ -82,6 +96,7 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch]) -
             kept,
             dropped,
             fault,
+            switch: *s,
         });
     }
     run
@@ -235,6 +250,7 @@ mod tests {
             kept: kept.to_vec(),
             dropped: vec![],
             fault: None,
+            switch: Switch::On,
         }
     }
 
@@ -321,6 +337,7 @@ mod tests {
             kept: vec![Dir::Subs],
             dropped: vec![Dir::Accounts],
             fault: None,
+            switch: Switch::On,
         };
         assert_eq!(ran, vec![record]);
     }
@@ -336,6 +353,7 @@ mod tests {
             kept: vec![],
             dropped: vec![],
             fault: Some(Fault::Error),
+            switch: Switch::On,
         };
         assert_eq!(ran, vec![failed, clean("next", &[Dir::Subs])]);
     }
@@ -399,7 +417,7 @@ mod tests {
     }
 
     /// #2119: a call with a fault leaves one trace line in `trace/<session_id>.jsonl`, beside the
-    /// writes the grants allow: an entry for each plugin that ran, in order, with the folders of
+    /// writes the grants allow: an entry for each plugin, in order, with the folders of
     /// its kept and dropped writes. The verb is done.
     #[test]
     fn a_plugins_fault_leaves_one_trace_line_after_the_others_write() {
@@ -408,7 +426,7 @@ mod tests {
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\nb"));
         let want = json!({
-            "schema_version": 1, "at": 0, "session": SESSION.replace('-', ""), "event": "SubagentStart",
+            "schema_version": 2, "at": 0, "session": SESSION.replace('-', ""), "event": "SubagentStart",
             "cut": false, "us": 0, "tmux_calls": 0,
             "plugins": [
                 {"name": "rogue", "us": 0, "effects": ["subs"], "dropped": ["accounts"]},
@@ -508,8 +526,8 @@ mod tests {
         assert!(!f.0.join("tmux-cockpit").exists());
     }
 
-    /// #2119: an `off` plugin does not run and leaves no record, and the plugin after it still
-    /// writes. With `on` the line lists that plugin alone.
+    /// #2119: an `off` plugin does not run, and the plugin after it still writes. With `on` the
+    /// line names the first plugin's switch, with no time, folder or fault, then the second's entry.
     #[test]
     fn an_off_plugin_does_not_run_and_the_next_still_writes() {
         let f = fixture("dispatch-switch-off");
@@ -517,19 +535,22 @@ mod tests {
         assert_eq!(paned(&f.0, &plugins, says(&["on", "off", ""])), Ok(()));
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a"));
-        let want = json!([{"name": "next", "us": 0, "effects": ["subs"], "dropped": []}]);
+        let want = json!([
+            {"name": "fails", "us": 0, "effects": [], "dropped": [], "switch": "off"},
+            {"name": "next", "us": 0, "effects": ["subs"], "dropped": []}
+        ]);
         assert_eq!(traced(&root)["plugins"], want);
     }
 
-    /// #2119: an observed plugin runs, and each write it plans is dropped and named. So under the
-    /// default `errors` its call leaves a line, and nothing is written in subs/.
+    /// #2119: an observed plugin runs, and each write it plans is dropped and named, beside its
+    /// switch. So under the default `errors` its call leaves a line, and nothing is written in subs/.
     #[test]
     fn an_observed_plugin_runs_and_its_writes_are_dropped_and_named() {
         let f = fixture("dispatch-switch-observe");
         assert_eq!(paned(&f.0, &[&P("next", START, a)], says(&["", "observe"])), Ok(()));
         let root = f.0.join("tmux-cockpit");
         assert!(!root.join("subs").exists());
-        let want = json!([{"name": "next", "us": 0, "effects": [], "dropped": ["subs"]}]);
+        let want = json!([{"name": "next", "us": 0, "effects": [], "dropped": ["subs"], "switch": "observe"}]);
         assert_eq!(traced(&root)["plugins"], want);
     }
 
@@ -707,6 +728,7 @@ mod tests {
             kept: vec![],
             dropped: vec![],
             fault: Some(Fault::Panic(None)),
+            switch: Switch::On,
         };
         assert_eq!(ran, vec![resumed, clean("next", &[Dir::Subs])]);
     }

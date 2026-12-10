@@ -1,8 +1,9 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
 //! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
 //! and keeps none of its writes. S1 holds only what subagent-log uses (AGENTS.md check 5).
-//! `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` runs it not, and `observe` runs
-//! it under [`Cap::Observe`], so none of its writes is kept (#2119).
+//! `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` does not run it, and `observe`
+//! runs it under [`Cap::Observe`], so none of its writes is kept (#2119). The trace line names
+//! either switch ([`super::trace`]).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
 use std::panic::RefUnwindSafe;
@@ -49,6 +50,22 @@ pub enum Switch {
     Observe,
 }
 
+impl Switch {
+    /// Every switch, in the order a value that names none lists them.
+    pub const ALL: [Switch; 3] = [Switch::On, Switch::Off, Switch::Observe];
+
+    /// The switch's word, the one place it is written: `@cockpit_plugin_<name>` takes it
+    /// ([`switch`]), and the trace line writes it. `on` too, though the line leaves an `on`
+    /// plugin's switch out.
+    pub fn name(self) -> &'static str {
+        match self {
+            Switch::On => "on",
+            Switch::Off => "off",
+            Switch::Observe => "observe",
+        }
+    }
+}
+
 /// The tmux option that switches the plugin `name`: the name as the trace writes it.
 pub fn option(name: &str) -> String {
     format!("@cockpit_plugin_{name}")
@@ -57,12 +74,13 @@ pub fn option(name: &str) -> String {
 /// The switch tmux's answer `said` names for the plugin `name`. Unset is `on`, the option's
 /// documented default (#2119). A value that names no switch is an error that says so.
 pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
-    match said {
-        "" | "on" => Ok(Switch::On),
-        "off" => Ok(Switch::Off),
-        "observe" => Ok(Switch::Observe),
-        v => Err(format!("{} is {v:?}: on, off or observe", option(name))),
+    if said.is_empty() {
+        return Ok(Switch::On);
     }
+    Switch::ALL.into_iter().find(|s| s.name() == said).ok_or_else(|| {
+        let [a, b, c] = Switch::ALL.map(Switch::name);
+        format!("{} is {said:?}: {a}, {b} or {c}", option(name))
+    })
 }
 
 /// What a plugin hands back for one event: the writes it plans in the hook's folders.

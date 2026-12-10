@@ -445,7 +445,7 @@ nothing: its trace line is the fault's one record. A call appends one JSON line 
 as `@cockpit_trace` asks: by default for a call with such a fault, with `on` for every call, with
 `off` never, so with `off` a fault leaves no sign (docs/configuration.md, Hook trace). The line
 holds the event, the session, each plugin
-that ran with its time and folders, and the fault's kind, never its text (#2119). In a tmux pane, a
+with its time, folders and switch, and the fault's kind, never its text (#2119). In a tmux pane, a
 `sub-*` verb whose server does not answer that read writes nothing, with the scrub off too. A
 trace file past 1 MiB moves to its name with `.1` added, and `sub-end` deletes the trace files
 unwritten for 7 days. With `@cockpit_plugin_subagent-log` `off` or `observe` the log is not

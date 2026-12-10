@@ -20906,13 +20906,15 @@ ss_new
 printf '%s\n' "$SSUSUB" |
     ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start >/dev/null 2>&1
 is "observe: no subagent log row, and the default trace names the dropped write (#2119)" \
-    "own/tmux-cockpit/trace/$SSU.jsonl " "$(ss_all)"
+    "own/tmux-cockpit/trace/$SSU.jsonl |1" \
+    "$(ss_all)|$(grep -cF '"dropped":["subs"],"switch":"observe"' \
+        "$SSD/own/tmux-cockpit/trace/$SSU.jsonl" 2>/dev/null)"
 "$TMUX_REAL" -L "$SS" set-option -g @cockpit_plugin_subagent-log loud
 ss_new
 SSRC=$(printf '%s\n' "$SSUSUB" |
     ss_hook srv 0 env XDG_STATE_HOME="$SSD/own" "$DIR/scripts/agent-state" sub-start 2>&1
     echo "rc=$?")
-is "a switch that names no mode: agent-state exits 0 and writes nothing (#2119)" \
+is "a switch set to no switch's name: agent-state exits 0 and writes nothing (#2119)" \
     "rc=0|" "$SSRC|$(ss_all)"
 "$TMUX_REAL" -L "$SS" set-option -gu @cockpit_plugin_subagent-log
 ss_new

@@ -264,7 +264,7 @@ fn a_sub_verb_reads_its_plugin_switches_in_the_one_call() {
 }
 
 /// #2119: an observed subagent-log runs and its row is dropped, and under the default `errors`
-/// the call's line names that drop.
+/// the call's line names that drop and the switch.
 #[test]
 fn an_observed_subagent_log_writes_nothing_and_the_default_trace_names_it() {
     let f = fixture("switch-observe");
@@ -282,14 +282,15 @@ fn an_observed_subagent_log_writes_nothing_and_the_default_trace_names_it() {
         &serde_json::json!("subagent-log"),
         &serde_json::json!([]),
         &serde_json::json!(["subs"]),
+        &serde_json::json!("observe"),
     );
-    assert_eq!((&got["name"], &got["effects"], &got["dropped"]), want, "{got}");
+    assert_eq!((&got["name"], &got["effects"], &got["dropped"], &got["switch"]), want, "{got}");
 }
 
-/// #2119, ruling 7: a switch that names no mode fails the sub verb with why, and no plugin runs,
-/// so nothing is written.
+/// #2119, ruling 7: a switch set to no switch's name fails the sub verb with why, and no plugin
+/// runs, so nothing is written.
 #[test]
-fn a_switch_that_names_no_mode_fails_the_sub_verb_and_runs_no_plugin() {
+fn a_switch_set_to_no_switchs_name_fails_the_sub_verb_and_runs_no_plugin() {
     let f = fixture("switch-bad");
     let rig = trace_rig(&f, ("STUB_SWITCH", "loud"));
     let env: Vec<(&str, &str)> = rig.iter().map(|(k, v)| (*k, v.as_str())).collect();
