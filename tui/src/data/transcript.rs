@@ -300,8 +300,9 @@ fn number(b: &[u8], i: &mut usize, from: i64, to: i64, n: usize) -> Option<i64> 
 }
 
 /// jq's `fromdateiso8601` after `sub("\\.[0-9]+"; "")`: strptime("%Y-%m-%dT%H:%M:%SZ")
-/// then timegm, which jq reports as an error when it returns -1.
-fn epoch(ts: &str) -> Option<i64> {
+/// then timegm, which jq reports as an error when it returns -1. `cockpit-tui trace --otlp` reads
+/// a trace line's second with it too ([`crate::hook::trace_main`]).
+pub(crate) fn epoch(ts: &str) -> Option<i64> {
     let b = ts.as_bytes();
     let cut = (0..b.len()).find(|&i| b[i] == b'.' && b.get(i + 1).is_some_and(u8::is_ascii_digit));
     let s: Vec<u8> = match cut {
