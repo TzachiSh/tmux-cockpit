@@ -113,15 +113,17 @@ claim() {
 # tmux refused leaves our pid in the slot: poll_alive reads it as no poller once we are gone, so
 # the next claim takes the slot over.
 release() {
+    # The slot still ours: the guard of the take-backs and of the drop (tmux's equality format).
+    local mine="#{==:#{$SLOT},$$}"
     # A dir refused for sharing this key (claim, start_poller) may take the slot now, so that
     # message goes, but only while the slot is still ours: a poller refused at its claim keeps the
     # message it wrote (#1978). First, as the drop below empties the slot.
-    [ -z "$KEY" ] || poll_err_back "$KEY_CLASH $KEY" "#{==:#{$SLOT},$$}"
+    [ -z "$KEY" ] || poll_err_back "$KEY_CLASH $KEY" "$mine"
     # Its own read error goes with it, on the same terms (#2009): another poller that fails the
     # same way puts it back at its next failing tick (#1997). A poller refused at its claim keeps
     # the one it took on at its start.
-    [ -z "$lasterr" ] || poll_err_back "$lasterr" "#{==:#{$SLOT},$$}"
-    "$COCKPIT_TUI_BIN" poll-release "$$" "$SLOT" ${KEY:+"$DIROPT"}
+    [ -z "$lasterr" ] || poll_err_back "$lasterr" "$mine"
+    "$COCKPIT_TUI_BIN" poll-release "$mine" "$SLOT" ${KEY:+"$DIROPT"}
     [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
     # A signal between `sleep &` and `sleeper=$!` leaves the pid unsaved; the sleep is still a
     # live job of ours. A loop, not `kill $(jobs -p)`: with no job that would still run kill.

@@ -175,7 +175,7 @@ fn usage(verb: &str) {
     out::err_line(format_args!("usage: cockpit-tui {verb}  ({gone})"));
 }
 const CLAIM: &str = "poll-claim <pid> <slot> [<dir option> <dir> <clash message>]";
-const RELEASE: &str = "poll-release <pid> <slot> [<dir option>]";
+const RELEASE: &str = "poll-release <guard> <slot> [<dir option>]";
 
 /// COCKPIT_POLL_KEY: "" for the default dir, else the dir's cksum. None when it is not digits.
 fn poll_key() -> Option<String> {
@@ -183,9 +183,11 @@ fn poll_key() -> Option<String> {
     (key.is_empty() || all_digits(&key)).then_some(key)
 }
 
-/// A format that reads 1 while `slot` holds `pid`.
-fn holds(slot: &str, pid: &str) -> String {
-    format!("#{{==:#{{{slot}}},{pid}}}")
+/// tmux's equality format: 1 while the option `option` holds `value`. The scripts write it
+/// inline (lib/hook.sh's dir slot guard among them); the claim builds it here only because its
+/// compare-and-set needs the value this process has just read.
+fn equals(option: &str, value: &str) -> String {
+    format!("#{{==:#{{{option}}},{value}}}")
 }
 
 /// Whether `pid` is a live poller: its /proc comm is [`POLLER`]. A pid published in a tmux option
@@ -245,25 +247,25 @@ fn claim(pid: &str, slot: &str, dir: Option<(&str, &str, &str)>) -> Result<bool,
         tmux_set(&["set-option", "-gu", slot]);
         cur.clear();
     }
-    tmux_set(&["if-shell", "-F", &holds(slot, &cur), &format!("set-option -g {slot} {pid}")]);
+    tmux_set(&["if-shell", "-F", &equals(slot, &cur), &format!("set-option -g {slot} {pid}")]);
     Ok(global_option(slot)? == pid)
 }
 
-/// `cockpit-tui poll-release <pid> <slot> [<dir option>]`: drops `slot`, and a dir's option,
-/// only while the slot holds `pid` (a later poller's stays). Harmless before a claim. agent-poll
-/// runs it from its traps, which ignore HUP, INT and TERM, and so does this process, which
-/// inherits that (#1411). Its take-backs of @cockpit_poll_err come first, in agent-poll, while the
-/// slot is still its own. 0, or 2 for an argument.
+/// `cockpit-tui poll-release <guard> <slot> [<dir option>]`: drops `slot`, and a dir's option,
+/// only while `guard` reads 1: agent-poll's "the slot is still ours", the format its take-backs
+/// of @cockpit_poll_err use first (a later poller's slot stays). Harmless before a claim.
+/// agent-poll runs it from its traps, which ignore HUP, INT and TERM, and so does this process,
+/// which inherits that (#1411). 0, or 2 for an argument.
 pub fn release_main(args: &[String]) -> i32 {
-    let (pid, slot, opt) = match args {
-        [pid, slot] => (pid, slot, None),
-        [pid, slot, opt] if !opt.is_empty() => (pid, slot, Some(opt)),
+    let (guard, slot, opt) = match args {
+        [guard, slot] => (guard, slot, None),
+        [guard, slot, opt] if !opt.is_empty() => (guard, slot, Some(opt)),
         _ => {
             usage(RELEASE);
             return 2;
         }
     };
-    if !all_digits(pid) || slot.is_empty() {
+    if guard.is_empty() || slot.is_empty() {
         usage(RELEASE);
         return 2;
     }
@@ -271,7 +273,7 @@ pub fn release_main(args: &[String]) -> i32 {
     if let Some(opt) = opt {
         drop += &format!(" ; set-option -gu {opt}");
     }
-    tmux_set(&["if-shell", "-F", &holds(slot, pid), &drop]);
+    tmux_set(&["if-shell", "-F", guard, &drop]);
     0
 }
 
@@ -307,7 +309,7 @@ pub fn wake_main(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{alive, holds, jobs};
+    use super::{alive, equals, jobs};
 
     fn run(json: &str, panes: &str) -> Option<Vec<String>> {
         jobs(json.as_bytes(), panes)
@@ -399,9 +401,9 @@ mod tests {
     }
 
     #[test]
-    fn a_slot_guard_is_the_format_the_server_reads() {
-        assert_eq!(holds("@cockpit_poll_pid", "42"), "#{==:#{@cockpit_poll_pid},42}");
-        assert_eq!(holds("@cockpit_poll_pid", ""), "#{==:#{@cockpit_poll_pid},}");
+    fn the_claims_guard_is_tmuxs_equality_format() {
+        assert_eq!(equals("@o", "42"), "#{==:#{@o},42}");
+        assert_eq!(equals("@o", ""), "#{==:#{@o},}");
     }
 
     #[test]
