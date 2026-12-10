@@ -445,6 +445,75 @@ fn otlp_identical_lines_get_distinct_span_ids() {
     assert_ne!(s[0]["spanId"], s[1]["spanId"]);
 }
 
+/// #2119: a fault makes the span's status an error that names the plugin and the kind, and so does
+/// a drop by a plugin that is not observed. An observed plugin's drop and a clean call leave the
+/// status unset.
+#[test]
+fn otlp_a_fault_or_a_drop_is_an_error_status() {
+    let f = fixture("otlp-status");
+    let dropped = FULL.replace(r#","switch":"observe""#, "");
+    let canary = r#"{"name":"canary","us":38,"effects":[],"dropped":[],"fault":{"kind":"panic","at":"src/hook/plugins/canary.rs:29:9"}},"#;
+    assert!(FULL.contains(canary));
+    let observed = FULL.replace(canary, "");
+    put(
+        &trace_dir(&f),
+        &format!("{SID}.jsonl"),
+        &[FULL.to_string(), dropped, observed, line(1)],
+    );
+    let (_, v, _) = otlp(&f, &[SID, "--otlp"]);
+    let s = spans(&v);
+    let status: Vec<&Value> = s.iter().map(|s| &s["status"]).collect();
+    assert_eq!(*status[0], serde_json::json!({"code": 2, "message": "canary panic"}));
+    assert_eq!(
+        *status[1],
+        serde_json::json!({"code": 2, "message": "canary panic, subagent-log dropped subs"})
+    );
+    assert_eq!((status[2], status[3]), (&Value::Null, &Value::Null));
+}
+
+/// #2119: each plugin is a span event at the span's start, in the line's order, with its name,
+/// time, folders, switch and fault, a panic's place in the `code.*` keys. A plugin with no switch
+/// or no fault writes no such key.
+#[test]
+fn otlp_each_plugin_is_an_event() {
+    let f = fixture("otlp-events");
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[FULL.to_string()]);
+    let (_, v, _) = otlp(&f, &[SID, "--otlp"]);
+    let s = &spans(&v)[0];
+    let ev = s["events"].as_array().unwrap();
+    assert_eq!(ev.len(), 2);
+    for e in ev {
+        assert_eq!(
+            (&e["name"], &e["timeUnixNano"]),
+            (&serde_json::json!("cockpit.plugin"), &s["startTimeUnixNano"])
+        );
+    }
+    let (canary, log) = (&ev[0]["attributes"], &ev[1]["attributes"]);
+    let st = |v: &str| serde_json::json!({"stringValue": v});
+    let int = |v: &str| serde_json::json!({"intValue": v});
+    assert_eq!(attr(canary, "cockpit.plugin.name"), st("canary"));
+    assert_eq!(attr(canary, "cockpit.plugin.us"), int("38"));
+    assert_eq!(attr(canary, "cockpit.fault.kind"), st("panic"));
+    assert_eq!(attr(canary, "code.file.path"), st("src/hook/plugins/canary.rs"));
+    assert_eq!(
+        (attr(canary, "code.line.number"), attr(canary, "code.column.number")),
+        (int("29"), int("9"))
+    );
+    assert_eq!(
+        (attr(canary, "cockpit.plugin.switch"), attr(log, "cockpit.fault.kind")),
+        (Value::Null, Value::Null)
+    );
+    assert_eq!(attr(log, "cockpit.plugin.switch"), st("observe"));
+    assert_eq!(
+        attr(log, "cockpit.plugin.dropped"),
+        serde_json::json!({"arrayValue": {"values": [st("subs")]}})
+    );
+    assert_eq!(
+        attr(log, "cockpit.plugin.effects"),
+        serde_json::json!({"arrayValue": {"values": []}})
+    );
+}
+
 /// #2119: a line whose time OTLP cannot hold, here before 1970, makes no span and is counted on a
 /// stderr line of its own, after the count of lines that are no trace line. A read with no span
 /// prints nothing on stdout.
@@ -460,6 +529,67 @@ fn otlp_an_unconvertible_time_is_skipped_and_counted() {
     assert_eq!((code, spans(&v).len(), err), (Some(0), 1, format!("{skipped}{unheld}")));
     put(&d, &format!("{SID}.jsonl"), &[old]);
     assert_eq!(trace(&f, &[SID, "--otlp"]), (Some(0), String::new(), unheld.to_string()));
+}
+
+/// #2119: a line with a plugin time past i64::MAX, which OTLP JSON's int64 cannot hold, makes no
+/// span and is counted on the stderr line of times OTLP cannot hold. The other lines' spans print.
+#[test]
+fn otlp_a_plugin_time_past_i64_is_skipped_and_counted() {
+    let f = fixture("otlp-big");
+    let big = line(1).replace(r#""us":4,"effects""#, r#""us":9223372036854775808,"effects""#);
+    assert_ne!(big, line(1));
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[big, line(2)]);
+    let unheld = "cockpit-tui: trace: skipped 1 line(s) whose time or id OTLP cannot hold\n";
+    let (code, v, err) = otlp(&f, &[SID, "--otlp"]);
+    let s = spans(&v);
+    assert_eq!((code, s.len(), err.as_str()), (Some(0), 1, unheld));
+    assert_eq!(s[0]["startTimeUnixNano"], "1796533502000000000");
+}
+
+/// #2119: a kept place whose line and column have leading zeros writes them as numbers, 7 and 9,
+/// in the code.* keys, and counts nothing on stderr.
+#[test]
+fn otlp_a_place_with_leading_zeros_writes_numbers() {
+    let f = fixture("otlp-zeros");
+    let zeros = FULL.replace("src/hook/plugins/canary.rs:29:9", "src/hook/plugins/canary.rs:007:09");
+    assert_ne!(zeros, FULL);
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[zeros]);
+    let (code, v, err) = otlp(&f, &[SID, "--otlp"]);
+    let canary = &spans(&v)[0]["events"][0]["attributes"];
+    let int = |v: &str| serde_json::json!({"intValue": v});
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert_eq!(
+        attr(canary, "code.file.path"),
+        serde_json::json!({"stringValue": "src/hook/plugins/canary.rs"})
+    );
+    assert_eq!(
+        (attr(canary, "code.line.number"), attr(canary, "code.column.number")),
+        (int("7"), int("9"))
+    );
+}
+
+/// #2119: a fault whose place is outside the schema's form keeps its span and its kind, writes no
+/// `code.*` key, and one stderr line counts the place. A fault with no place is not counted. A
+/// line that makes no span, here for a plugin time past i64::MAX, adds its refused place to no
+/// count: it is in the count of lines OTLP cannot hold alone.
+#[test]
+fn otlp_a_place_outside_the_schema_is_counted() {
+    let f = fixture("otlp-place");
+    let odd = FULL.replace("src/hook/plugins/canary.rs:29:9", "/zz/x.rs:1:1");
+    let error = FULL.replace(r#"{"kind":"panic","at":"src/hook/plugins/canary.rs:29:9"}"#, r#"{"kind":"error"}"#);
+    let big = odd.replace(r#""us":38,"#, r#""us":9223372036854775808,"#);
+    assert!(odd != FULL && error != FULL && big != odd);
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[odd, line(1), error, big]);
+    let unheld = "cockpit-tui: trace: skipped 1 line(s) whose time or id OTLP cannot hold\n";
+    let why = "cockpit-tui: trace: wrote 1 fault place(s) without code keys, as they are outside the schema's form\n";
+    let (code, v, err) = otlp(&f, &[SID, "--otlp"]);
+    let s = spans(&v);
+    assert_eq!((code, s.len(), err), (Some(0), 3, format!("{unheld}{why}")));
+    let canary = &s[0]["events"][0]["attributes"];
+    assert_eq!(attr(canary, "cockpit.fault.kind"), serde_json::json!({"stringValue": "panic"}));
+    for k in ["code.file.path", "code.line.number", "code.column.number"] {
+        assert_eq!(attr(canary, k), Value::Null, "{k}");
+    }
 }
 
 /// #2119: a session of all zeros is refused with `--otlp`, exit 1, as OTLP holds an all-zero
