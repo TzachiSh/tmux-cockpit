@@ -302,23 +302,37 @@ fn entry_text(e: &Entry) -> String {
 }
 
 /// `cockpit-tui trace`'s usage line.
-const USAGE: &str = "usage: cockpit-tui trace <session-id> [--json]";
+const USAGE: &str = "usage: cockpit-tui trace [%N|<session-id>] [--json]";
 
-/// `cockpit-tui trace <session-id> [--json]` (#2119): the lines of the session the hooks saved
-/// as [`crate::board::is_session_id`] takes it, as text or as the file holds them. No trace file
-/// is exit 0 with a stderr line. Exit 2 for usage and 1 for a refusal, with why on stderr. It
-/// writes nothing.
+/// Whose trace `cockpit-tui trace` reads.
+enum Whose<'a> {
+    /// No argument: the pane the caller runs in ([`crate::msg::in_pane`]).
+    Caller,
+    /// A pane id ([`crate::board::is_pane_id`]).
+    Pane(&'a str),
+    /// A session id as the hooks save it ([`crate::board::is_session_id`]), the trace file's name.
+    Session(&'a str),
+}
+
+/// `cockpit-tui trace [%N|<session-id>] [--json]` (#2119): the lines of a session, as text or as
+/// the file holds them. A pane, or with no argument the caller's, names the session it publishes
+/// in `@cockpit_session` ([`crate::msg::published`]). No trace file is exit 0 with a stderr
+/// line. Exit 2 for usage and 1 for a refusal, with why on stderr. It writes nothing.
 pub fn main(args: &[String]) -> i32 {
-    let (id, json) = match args {
-        [id] => (id.as_str(), false),
-        [id, f] if f == "--json" => (id.as_str(), true),
-        _ => ("", false),
+    let (json, rest) = match args {
+        [rest @ .., f] if f == "--json" => (true, rest),
+        rest => (false, rest),
     };
-    if !crate::board::is_session_id(id) {
-        crate::out::err_line(USAGE);
-        return 2;
-    }
-    match shown(id, json) {
+    let whose = match rest {
+        [] => Whose::Caller,
+        [a] if crate::board::is_pane_id(a) => Whose::Pane(a),
+        [a] if crate::board::is_session_id(a) => Whose::Session(a),
+        _ => {
+            crate::out::err_line(USAGE);
+            return 2;
+        }
+    };
+    match shown(&whose, json) {
         Ok(()) => 0,
         Err(why) => {
             crate::out::err_line(format_args!("cockpit-tui: trace: {why}"));
@@ -327,12 +341,27 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
+/// The session `whose` names: as given, or the one its pane publishes, read with one tmux call.
+fn session(whose: &Whose) -> Result<String, String> {
+    let pane = match whose {
+        Whose::Session(id) => return Ok(id.to_string()),
+        Whose::Pane(p) => p.to_string(),
+        Whose::Caller => {
+            let var = |k| std::env::var(k).ok();
+            crate::msg::in_pane(var("TMUX").as_deref(), var("TMUX_PANE").as_deref())?
+        }
+    };
+    let answer = crate::data::tmux_said(&["display-message", "-p", "-t", &pane, crate::msg::PANE_FMT]);
+    crate::msg::published(&pane, answer.ok().as_deref())
+}
+
 /// [`main`]'s work: the session's trace in the hook's `trace/` of the environment's state folder
 /// ([`crate::msg::state_root`]), printed, or why not.
-fn shown(id: &str, json: bool) -> Result<(), String> {
+fn shown(whose: &Whose, json: bool) -> Result<(), String> {
+    let id = session(whose)?;
     let var = |k| std::env::var(k).ok();
     let dir = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?.join(DIR);
-    let Some(r) = read(&dir, id)? else {
+    let Some(r) = read(&dir, &id)? else {
         let live = crate::store::shown(&dir.join(format!("{id}.jsonl")));
         crate::out::err_line(format_args!("cockpit-tui: trace: no trace for session {id}: {live} is not there"));
         return Ok(());

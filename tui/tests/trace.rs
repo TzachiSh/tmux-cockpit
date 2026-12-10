@@ -1,5 +1,8 @@
-//! `cockpit-tui trace` (#2119): a session's hook trace read back by its id, as text or, with
-//! `--json`, as the file holds it. Each row writes only under a fixture dir of its own.
+//! `cockpit-tui trace` (#2119): a session's hook trace read back, by session, by pane through its
+//! `@cockpit_session`, or for the caller's own pane, as text or, with `--json`, as the file holds
+//! it. Each row writes only under a fixture dir of its own, and the pane rows run a stub tmux.
+mod fake;
+
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -91,6 +94,22 @@ fn trace(f: &Fix, args: &[&str]) -> (Option<i32>, String, String) {
     said(command(f, args).output().unwrap())
 }
 
+/// [`trace`] with `env` set.
+fn trace_env(f: &Fix, args: &[&str], env: &[(&str, &str)]) -> (Option<i32>, String, String) {
+    said(command(f, args).envs(env.iter().copied()).output().unwrap())
+}
+
+/// A stub tmux whose pane %5 holds `sid` in `@cockpit_session`, as the reader's
+/// `display-message` asks: its path, for COCKPIT_TMUX.
+fn pane_rig(f: &Fix, sid: &str) -> String {
+    let stub = f.0.join("stub-tmux");
+    fake::stub_tmux(
+        &stub,
+        &format!("[ \"$1\" = display-message ] || exit 1\nprintf '%%5\\037{sid}\\n'\n"),
+    );
+    stub.display().to_string()
+}
+
 /// [`trace`] killed when it has not exited within 10 seconds, so a read that waits on a FIFO for
 /// a writer is a red row, with no status, and not a hung run. Its output must fit a pipe.
 fn bounded(f: &Fix, args: &[&str]) -> (Option<i32>, String, String) {
@@ -127,6 +146,50 @@ fn by_session_it_prints_the_capped_file_then_the_live_one() {
     put(&d, &format!("{SID}.jsonl"), &[line(3), FULL.to_string()]);
     let want = format!("{}{}{}{FULL_TEXT}", text(1), text(2), text(3));
     assert_eq!(trace(&f, &[SID]), (Some(0), want, String::new()));
+}
+
+/// #2119: a pane id reads the session the pane holds in `@cockpit_session`.
+#[test]
+fn by_pane_it_reads_the_session_the_pane_publishes() {
+    let f = fixture("pane");
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[line(1)]);
+    let stub = pane_rig(&f, SID);
+    let got = trace_env(&f, &["%5"], &[("COCKPIT_TMUX", &stub)]);
+    assert_eq!(got, (Some(0), text(1), String::new()));
+}
+
+/// #2119: with no argument it reads the session of the pane it runs in.
+#[test]
+fn with_no_argument_it_reads_the_callers_pane() {
+    let f = fixture("caller");
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[line(1)]);
+    let stub = pane_rig(&f, SID);
+    let env = [("COCKPIT_TMUX", stub.as_str()), ("TMUX", "/zz/default,1,0"), ("TMUX_PANE", "%5")];
+    assert_eq!(trace_env(&f, &[], &env), (Some(0), text(1), String::new()));
+}
+
+/// #2119: a pane that holds no session id is a refusal in msg's words, exit 1. A file named as an
+/// empty session would be is there, and it is not read.
+#[test]
+fn a_pane_that_publishes_no_session_exits_1_and_says_so() {
+    let f = fixture("no-session");
+    put(&trace_dir(&f), ".jsonl", &[line(1)]);
+    let stub = pane_rig(&f, "");
+    let why = "cockpit-tui: trace: pane %5 publishes no session in @cockpit_session\n";
+    let got = trace_env(&f, &["%5"], &[("COCKPIT_TMUX", &stub)]);
+    assert_eq!(got, (Some(1), String::new(), why.to_string()));
+}
+
+/// #2119: with no argument out of a tmux pane it is a refusal, exit 1, and no tmux is asked: the
+/// stub would answer for %5.
+#[test]
+fn outside_a_pane_with_no_argument_it_exits_1() {
+    let f = fixture("outside");
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[line(1)]);
+    let stub = pane_rig(&f, SID);
+    let why = "cockpit-tui: trace: not in a tmux pane: TMUX must be set and TMUX_PANE must be %N\n";
+    let got = trace_env(&f, &[], &[("COCKPIT_TMUX", &stub)]);
+    assert_eq!(got, (Some(1), String::new(), why.to_string()));
 }
 
 /// #2119: `--json` prints each kept line as the file holds it, its spaces too, and no skipped one.
@@ -200,18 +263,17 @@ fn the_reader_writes_nothing() {
     assert_eq!(listing(&d), before);
 }
 
-/// #2119: any other call is usage, exit 2, with nothing on stdout: a pane id, no argument, the
-/// 32 hex a line holds, and any other word.
+/// #2119: any other call is usage, exit 2, with nothing on stdout: the 32 hex a line holds, any
+/// other word, and a second argument that is not `--json`.
 #[test]
 fn another_argument_is_usage_2() {
     let f = fixture("usage");
-    let usage = "usage: cockpit-tui trace <session-id> [--json]\n";
+    let usage = "usage: cockpit-tui trace [%N|<session-id>] [--json]\n";
     for args in [
-        &[][..],
-        &["%5"][..],
         &[HEX][..],
         &["x"][..],
         &[SID, "extra"][..],
+        &["%5", "extra"][..],
         &["--json", SID][..],
     ] {
         assert_eq!(trace(&f, args), (Some(2), String::new(), usage.to_string()), "{args:?}");
