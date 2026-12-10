@@ -526,6 +526,21 @@ fn otlp_an_unconvertible_time_is_skipped_and_counted() {
     assert_eq!(trace(&f, &[SID, "--otlp"]), (Some(0), String::new(), unheld.to_string()));
 }
 
+/// #2119: a line with a plugin time past i64::MAX, which OTLP JSON's int64 cannot hold, makes no
+/// span and is counted on the stderr line of times OTLP cannot hold. The other lines' spans print.
+#[test]
+fn otlp_a_plugin_time_past_i64_is_skipped_and_counted() {
+    let f = fixture("otlp-big");
+    let big = line(1).replace(r#""us":4,"effects""#, r#""us":9223372036854775808,"effects""#);
+    assert_ne!(big, line(1));
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[big, line(2)]);
+    let unheld = "cockpit-tui: trace: skipped 1 line(s) whose time or id OTLP cannot hold\n";
+    let (code, v, err) = otlp(&f, &[SID, "--otlp"]);
+    let s = spans(&v);
+    assert_eq!((code, s.len(), err.as_str()), (Some(0), 1, unheld));
+    assert_eq!(s[0]["startTimeUnixNano"], "1796533502000000000");
+}
+
 /// #2119: a session of all zeros is refused with `--otlp`, exit 1, as OTLP holds an all-zero
 /// trace id as none. Text still prints it.
 #[test]

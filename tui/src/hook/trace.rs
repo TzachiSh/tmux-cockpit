@@ -442,7 +442,9 @@ fn code(at: &str) -> Option<(&str, u64, u64)> {
 }
 
 /// Plugin entry `e` as a span event at `at`, the span's start, since a line holds no plugin's
-/// start: its name, time, folders, switch and fault, a panic's place in the `code.*` keys.
+/// start: its name, time, folders, switch and fault, a panic's place in the `code.*` keys. A place
+/// outside the schema's form, which [`place`] refuses, writes no `code.*` key, and the fault's
+/// kind is still written. None when the plugin's time is past i64::MAX, which [`int`] refuses.
 fn event(e: &Entry, at: u64) -> Option<Value> {
     let words = |v: &[String]| json!({"arrayValue": {"values": v.iter().map(|w| json!({"stringValue": w})).collect::<Vec<_>>()}});
     let mut a = vec![
@@ -521,8 +523,9 @@ fn span(trace_id: &str, span_id: &str, l: &Line, (start, end): (u64, u64)) -> Op
 /// file holds it, then over how many earlier lines of this read hold the same text, as 8
 /// little-endian bytes. So two reads print the same ids. The cap's move to `.1` keeps them too,
 /// unless an identical line was in the `.1` the cap dropped: that shifts the count of the lines
-/// after it. A line whose hash is zero ([`span_id`]) or whose time does not convert ([`nanos`])
-/// makes no span. None when no line makes one, as OTLP asks no sender for an empty envelope.
+/// after it. A line whose hash is zero ([`span_id`]), whose time does not convert ([`nanos`]) or
+/// whose plugin's time is past i64::MAX ([`event`]) makes no span. None when no line makes one, as
+/// OTLP asks no sender for an empty envelope.
 fn otlp(trace_id: &str, r: &Read) -> (Option<String>, usize) {
     let mut seen: HashMap<&str, u64> = HashMap::new();
     let mut spans = Vec::new();
