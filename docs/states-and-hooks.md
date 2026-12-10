@@ -106,9 +106,11 @@ on every hook, so the message comes back each time until the install is fixed, a
 `done`, `off` and `wake` hook, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `review-gate` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
-`review-gate` and `agent-context`, the status line, say a lib that fails to load the same way
-(#2055). A `Stop` that cannot load `lib/xdg.sh` or `lib/hook.sh` exits at once and does nothing,
-and one that cannot load `lib/tui.sh` hands over no queued review and leaves the ◆ as it was.
+In a pane, `review-gate` and `agent-context`, the status line, say a lib that fails to load the
+same way (#2055). A `Stop` with no pane says it on stderr instead, as below, while
+`agent-state`'s `load_fault` still shows it on a client whenever `TMUX` is set. A `Stop` that
+cannot load `lib/xdg.sh` or `lib/hook.sh` exits at once and does nothing, and one that cannot load
+`lib/tui.sh` hands over no queued review and leaves the ◆ as it was.
 `agent-context` says it for `lib/hook.sh` and `lib/tui.sh`, and then draws no status line. The
 text goes to the client, never to stdout, which is the hook's JSON or the status line. Until the
 install is fixed, each fault comes back: `review-gate`'s on each `Stop` and `agent-context`'s on

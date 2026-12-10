@@ -2982,19 +2982,23 @@ cat > "$LVD/bin/tmux" <<LVEOF
 exec $(tq "$TMUX_REAL") "\$@"
 LVEOF
 chmod +x "$LVD/bin/tmux"
-lvr() {                       # <script> <payload> [args...]: one call outside tmux
-    local s=$1 p=$2; shift 2
+lvr() {                       # <script> <payload> [args...]: one call outside tmux; its rc
+    local s=$1 p=$2; shift 2      # and its output in LVD/out and LVD/err
     : > "$LVLOG"
     printf '%s\n' "$p" | env -u TMUX -u TMUX_PANE PATH="$LVD/bin:$PATH" \
         TMUX_TMPDIR="$LVD/tt" COCKPIT_TUI_BIN="$LVD/board" XDG_STATE_HOME="$LVD/state" \
-        "$s" "$@" >/dev/null 2>&1
+        "$s" "$@" > "$LVD/out" 2> "$LVD/err"
 }
 lvm() { "$TMUX_REAL" -S "$LVS" show-messages 2>/dev/null | grep -cF "$LVC message: tmux-cockpit:"; }
 LVSTOP='{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":false}'
 LVSUB='{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}'
-lvr "$LVD/noxdg/scripts/review-gate" "$LVSTOP"
+lvr "$LVD/noxdg/scripts/review-gate" "$LVSTOP"; lvrc=$?
 is "#2069: a Stop without lib/xdg.sh outside tmux shows nothing on the default server's client" \
     "|0" "$(cat "$LVLOG")|$(lvm)"
+# #2255: it has no pane, so it says the fault on stderr and exits 1, as the #2055 block's Stops.
+is "#2255: a Stop without lib/xdg.sh outside tmux exits 1, its line on stderr, stdout empty" \
+    "1|review-gate: lib/xdg.sh cannot load; this Stop handed over no queued review, left the ◆ as \
+it was and kept no rewake count|" "$lvrc|$(cat "$LVD/err")|$(cat "$LVD/out")"
 lvr "$LVD/notui/scripts/agent-state" "$LVSUB" sub-start
 is "#2069: sub-start without lib/tui.sh outside tmux shows nothing on the default server's client" \
     "|0" "$(cat "$LVLOG")|$(lvm)"
@@ -3017,7 +3021,7 @@ for _ in $(seq 1 50); do
     "$TMUX_REAL" -S "$LVS" list-sessions >/dev/null 2>&1 || break; sleep 0.1
 done
 rm -f "$LVS"
-unset -f lvr lvm; unset LV LVC LVLOG LVS LVP LVSTOP LVSUB lv_f lv_n
+unset -f lvr lvm; unset LV LVC LVLOG LVS LVP LVSTOP LVSUB lv_f lv_n lvrc
 fi
 unset LVD
 
