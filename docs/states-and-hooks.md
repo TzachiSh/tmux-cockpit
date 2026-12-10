@@ -787,9 +787,10 @@ poller's wake (below), a few milliseconds. `claude agents`, about 0.3 s,
 runs only when it can matter:
 
 - a marked agent view or a bound pane is waiting for a state;
-- the ids of the `claude` panes and the job markers on them differ from the last read, which
-  is when a new viewer, or a job's first marker, appears. A read nobody waits on that fails is
-  tried once per such change, not every tick.
+- a `claude` pane, or a job marker on one, shows that the last read did not see: a new viewer,
+  or a job's first marker. A pane that closed, or whose marker went, binds nothing new, so it is
+  not read for (#2273). A read nobody waits on that fails is tried once per such change, not
+  every tick.
 
 A box with no background job, or with `claude` panes whose markers do not change, pays those
 reads, one `capture-pane` call when it has `claude` panes, and nothing else. A read nobody

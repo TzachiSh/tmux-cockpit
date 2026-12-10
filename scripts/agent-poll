@@ -411,15 +411,33 @@ $S_CL
 EOT
 }
 
+# 0 when S_SIG holds a claude pane the last read did not see, or a marker it did not see on that
+# pane. A pane that closed, or whose marker went, binds nothing new: its unbind needs no read.
+sig_news() {
+    local id sid
+    while IFS=$T read -r id sid; do
+        [ -n "$id" ] || continue
+        case $'\n'"$lastsig" in
+            *$'\n'"$id$T$sid"$'\n'*) ;;
+            *$'\n'"$id$T"*) [ -z "$sid" ] || return 0 ;;
+            *) return 0 ;;
+        esac
+    done <<EOT
+$S_SIG
+EOT
+    return 1
+}
+
 # Should claude be read, and what does it say? Sets R_OUT to the jq output. 1: not now.
 # `claude agents` (about 0.3 s) runs only when it can matter: a marked agent view or a bound
-# pane waits on a state, or the claude panes' ids and markers differ from the last read (a new
-# viewer, or a job's first marker). A box with no background job, or no viewer, pays the scan
-# and nothing else.
+# pane waits on a state, or sig_news finds a claude pane or a marker the last read did not see
+# (a new viewer, or a job's first marker). A box with no background job, or no viewer, pays the
+# scan and nothing else.
 read_jobs() {
     local out rc
     [ -n "$S_SERIOUS" ] || [ "$S_SIG" != "$lastsig" ] || return 1
     [ -n "$S_SERIOUS" ] || [ -n "$S_SIG" ] || { lastsig=""; return 1; }
+    [ -n "$S_SERIOUS" ] || sig_news || { lastsig=$S_SIG; return 1; }
     # A read nobody waits on stays quiet when it cannot run, and is tried once per change of
     # the panes: a failing claude would otherwise be run again every tick, for nothing.
     [ -n "$S_SERIOUS" ] || lastsig=$S_SIG
