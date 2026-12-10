@@ -650,7 +650,10 @@ fn finish(child: &mut std::process::Child, out: Option<Vec<u8>>, in_time: bool) 
     stage(Stage::Reaping, child.id());
     // reaped on every path, a killed child too: one left unreaped stays a zombie in /proc
     let status = child.wait();
-    Answer { out, ok: in_time && status.is_ok_and(|s| s.success()) }
+    Answer {
+        out,
+        ok: in_time && status.is_ok_and(|s| s.success()),
+    }
 }
 
 fn lookup_output(child: &mut std::process::Child, deadline: Duration) -> Answer {
