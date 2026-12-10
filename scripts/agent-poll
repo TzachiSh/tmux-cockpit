@@ -549,8 +549,11 @@ tick() {
         [ -n "$S_PEND" ] || break
         sleep "$w"; scan_panes || return 1
     done
+    # A read error is said only while a pane waits on a read, a marked agent view or a bound pane
+    # (S_SERIOUS). So it goes at the first tick with none, whether that tick reads or not (#2272).
+    [ -n "$S_SERIOUS" ] || poll_err ""
     # A failed read keeps the last titles, and says so while a pane waits on it; the next good
-    # read takes it back (poll_err "" in apply_jobs).
+    # read takes it back (poll_err "" in apply_jobs), or the first tick with none waiting (above).
     if [ -n "$S_SKIP" ]; then
         NT=(); [ -n "$S_SERIOUS" ] && poll_err "$E_CAP"; return 0
     fi

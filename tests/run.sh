@@ -26846,9 +26846,10 @@ is "#2255: a poller sent TERM in its wait removes its FIFO and frees its slot" "
 # W12: a poller that took the slot over makes its FIFO under the same name, and the one before it
 # leaves that FIFO alone: release removes the name only while it is the FIFO on its own fd 7. Here
 # the name is made anew while the poller runs, then the poller gets TERM.
-wk_start() {                  # a poller on WKS, no trace; pid in WKQ, start in WKQS
+wk_start() {                  # wk_start [NAME=value...]: a poller on WKS, no trace; pid in WKQ,
+    # start in WKQS
     env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" \
-        AV_JSON="$AVF/bind.json" "${AVDFL[@]}" "$DIR/scripts/agent-poll" \
+        AV_JSON="$AVF/bind.json" "${AVDFL[@]}" "$@" "$DIR/scripts/agent-poll" \
         </dev/null >/dev/null 2>&1 &
     WKQ=$!; WKQS=$(pid_start "$WKQ")
 }
@@ -26891,7 +26892,8 @@ is "#2255: poke in tmux with no state folder exits 1 and says so on the client" 
    "$wkrc|$(wk_said 'tmux-cockpit: cockpit-tui poke: no state folder')"
 # W13, W14: a poller killed by SIGKILL leaves its FIFO, and its server runs on, so the sweep keeps
 # it. The next poller removes its own name before mkfifo, and starts. It takes back the E_WAKE W7
-# left once its FIFO is made. No pane matches the glob, so no read runs to take it back instead.
+# left once its FIFO is made. This default poller's first tick, with no pane waiting, would take
+# it back too (#2272), so W15 below pins the take-back at the start.
 av_tm set-option -g @cockpit_agents_glob '|none|'
 wk_mkfifo "$WK/$WKSP.0"
 WKE0=$(av_tm show-option -gqv @cockpit_poll_err)
@@ -26903,6 +26905,16 @@ is "#2255: a poller starts over a FIFO of its own name that a killed one left" "
 is "#2255: ...and takes back the E_WAKE the poller before it left" "$WKE|" \
     "$WKE0|$(av_tm show-option -gqv @cockpit_poll_err)"
 wk_stop
+# W15: a dir poller with no pane of its dir ends each tick at its idle count, before the tick's
+# take-back (#2272), so the one at its start is the only one it has while it runs.
+mkdir -p "$WKS/cfg"
+av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_poll_err "$WKE"
+wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
+av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
+is "#2255: ...and a dir poller with no pane of its dir takes it back at its start" "|yes" \
+    "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
+wk_stop
+av_tm set-option -gu @cockpit_poll_dir_7
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
 unset -f wk_poke wk_ticks wk_mkfifo wk_said wk_start wk_stop
@@ -27119,6 +27131,25 @@ unset -f av_said
 av_tm set-option -pu -t "$AVP" @cockpit_agentview
 is "no marked pane: a missing claude is not an error" "" "$(av_err "$AVE2" blocked.json)"
 is "...nor a missing jq" "" "$(av_err "$AVE1" blocked.json)"
+# #2272: a read error is said only while a pane waits on a read, as the marked agent view here. It
+# goes at the first tick where none waits, a tick whose read fails the same way too.
+av_tm set-option -p -t "$AVP" @cockpit_agentview 1
+AVH=$(av_err "$AVE3" garbage.json)
+av_tm set-option -pu -t "$AVP" @cockpit_agentview
+is "#2272: a held read error goes at the first tick where no pane waits on a read" \
+   "claude agents gave unreadable json|" "$AVH|$(av_err "$AVE3" garbage.json)"
+# A tmux whose capture-pane fails: the screens are not known, and the tick ends before its read.
+AVE4=$(mktmpd); av_path "$AVE4" jq claude; rm -f "$AVE4/tmux"
+printf '#!/bin/sh\ncase " $* " in *" capture-pane "*) exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$AVE4/tmux"
+chmod +x "$AVE4/tmux"
+av_tm set-option -p -t "$AVP" @cockpit_agentview 1
+AVH=$(av_err "$AVE4" blocked.json)
+av_tm set-option -pu -t "$AVP" @cockpit_agentview
+is "#2272: ...and so does a held screen-read error, on a tick that cannot read the screens" \
+   "tmux could not read the claude panes' screens|" "$AVH|$(av_err "$AVE4" blocked.json)"
+av_tm set-option -gu @cockpit_poll_err
+unset AVH AVE4
 "$TMUX_REAL" -L "$AVO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
 rm -rf "$AVOD"

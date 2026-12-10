@@ -832,7 +832,10 @@ cause end, and only while the option holds that exact text, so no writer takes b
   another writer's message (#1997). So a read error whose cause lasts comes back at the next
   failing tick when another poller takes the same text back, by a good read or by leaving, a dir
   poller that took on the default poller's at its start among them. One left by a poller killed
-  with no release stays until a poller started later takes it on and reads well.
+  with no release stays until a poller started later takes it on and reads well. A read error is
+  said only while a pane waits on a read, a marked agent view or a bound pane, so it also goes at
+  the first tick where none waits, whether that tick reads or not (#2272). One whose cause lasts
+  is said again when a pane waits once more.
 - `no wake FIFO for the poller in the state folder` stays when its poller leaves. The next poller
   takes it on at its start, and takes it back once it has made its own wake. One that fails the
   same way puts it back, not said again.
