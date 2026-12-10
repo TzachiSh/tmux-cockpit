@@ -275,7 +275,7 @@ pub(crate) fn sid_hex(id: &str) -> Option<String> {
 
 /// A session id with its dashes dropped. The caller has already checked `id` with
 /// [`crate::board::is_session_id`].
-fn hex_of(id: &str) -> String {
+pub(crate) fn hex_of(id: &str) -> String {
     id.replace('-', "")
 }
 
