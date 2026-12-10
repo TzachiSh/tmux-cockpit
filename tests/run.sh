@@ -26777,8 +26777,15 @@ av_wait "av_gone $WKP" || av_kill "$WKP"; wait "$WKP" 2>/dev/null
 is "#2255: a poller sent TERM in its wait removes its FIFO and frees its slot" "yes|no|" \
     "$WKHAD|$([ -e "$WK/$WKSP.0" ] && echo yes || echo no)|$(
         av_tm show-option -gqv @cockpit_poll_pid)"
-# W7, W8: no state folder (XDG_STATE_HOME unset, HOME not absolute). The poller does not start,
-# and leaves why in @cockpit_poll_err, which install.sh --check's poller row warns with (#1738).
+# A client, so a message has somewhere to show and lands in the server's message log.
+WKO="cockpit-wko-$$"; SOCKS="$SOCKS $WKO"; WKOD=$(mktmpd)
+"$TMUX_REAL" -L "$WKO" -f /dev/null new-session -d -s o -x 80 -y 24 -c "$WKOD" \
+    "TERM=xterm-256color exec $TMUX_REAL -L $AV attach -t t" >/dev/null 2>&1
+until_out '?*' "$TMUX_REAL" -L "$AV" list-clients -F '#{client_name}'
+wk_said() { av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -cF -- "$1"; }
+# W7 to W9: no state folder (XDG_STATE_HOME unset, HOME not absolute). The poller does not start,
+# and leaves why in @cockpit_poll_err, which install.sh --check's poller row warns with (#1738),
+# and says it once in a message.
 WKE="no wake FIFO for the poller in the state folder"
 av_tm set-option -gu @cockpit_poll_err
 env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVBIN:$PATH" \
@@ -26790,9 +26797,18 @@ is "#2255: a poller with no state folder does not start, and says why in @cockpi
 is "#2255: ...and install.sh --check's poller row warns with it" "1" \
    "$(env -u TMUX_PANE TMUX="$AVT" "$DIR/install.sh" --check 2>&1 </dev/null |
       grep -cE "\] poller +$WKE ")"
+is "#2255: ...and says it once in a message on the client" "1" \
+   "$(wk_said "tmux-cockpit: the agent view cannot poll: $WKE")"
+# W10: poke with no state folder, in tmux, says so on the client: tmux's hooks drop its output.
+env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel \
+    timeout 5 "$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
+wkrc=$?
+is "#2255: poke in tmux with no state folder exits 1 and says so on the client" "1|1" \
+   "$wkrc|$(wk_said 'tmux-cockpit: cockpit-tui poke: no state folder')"
+"$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
-unset -f wk_poke wk_ticks wk_mkfifo
-unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE wkrc n0
+unset -f wk_poke wk_ticks wk_mkfifo wk_said
+unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0
 fi
 
 echo "== agent-view: a poller that cannot read the sessions leaves the reason (#174) =="

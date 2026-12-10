@@ -326,7 +326,7 @@ fn poke_one(p: &Path) -> io::Result<()> {
 }
 
 /// `cockpit-tui poke`: 0 when every FIFO was poked or skipped, 1 with what failed on stderr, and
-/// in tmux the first failure on the client too.
+/// in tmux the first failure on the client too. No state folder is such a failure.
 pub fn poke_main(args: &[String]) -> i32 {
     if !args.is_empty() {
         crate::out::err_line("cockpit-tui poke: takes no argument");
@@ -334,11 +334,11 @@ pub fn poke_main(args: &[String]) -> i32 {
     }
     let state = std::env::var("XDG_STATE_HOME").ok();
     let home = std::env::var("HOME").ok();
-    let Some(d) = poller_dir(state.as_deref(), home.as_deref()) else {
-        crate::out::err_line("cockpit-tui poke: no state folder: neither XDG_STATE_HOME nor HOME is an absolute path");
-        return 1;
+    let r = match poller_dir(state.as_deref(), home.as_deref()) {
+        Some(d) => poke(&d),
+        None => Err("no state folder: neither XDG_STATE_HOME nor HOME is an absolute path".to_string()),
     };
-    match poke(&d) {
+    match r {
         Ok(()) => 0,
         Err(e) => {
             crate::out::err_line(format_args!("cockpit-tui poke: {e}"));

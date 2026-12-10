@@ -4202,11 +4202,12 @@ folder, holds it open read-write, and waits on it with its tick as the timeout.
 `cockpit-tui poke` opens each FIFO there `O_WRONLY | O_NONBLOCK | O_NOFOLLOW` and writes one
 byte, so it never waits. ENXIO (no reader), ENOENT (gone since the folder was read) and EAGAIN
 (a full pipe, whose reader has wakes waiting) are no-ops, an entry that is no FIFO is never
-opened, and a missing folder makes none. Any other failure exits 1 and says so on stderr, and
-in tmux on the client too. tmux runs it from `[11]` hooks on `pane-title-changed`,
-`after-split-window`, `after-new-window`, `pane-exited`, `window-layout-changed` and
-`after-resize-pane`, with its output dropped and `|| :`, as tmux shows a failed
-`run-shell`'s status in the pane. docs/states-and-hooks.md, "The wake", has the poller's side.
+opened, and a missing folder makes none. Any other failure, no state folder among them, exits 1
+and says so on stderr, and in tmux on the client too. tmux runs it from `[11]` hooks on
+`pane-title-changed`, `after-split-window`, `after-new-window`, `pane-exited`,
+`window-layout-changed` and `after-resize-pane`, with its output dropped and `|| :`, as tmux
+shows a failed `run-shell`'s status in the pane. docs/states-and-hooks.md, "The wake", has the
+poller's side.
 
 ### The VS16 backend shim
 
