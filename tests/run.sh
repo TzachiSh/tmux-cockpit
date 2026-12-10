@@ -26832,9 +26832,10 @@ is "#2255: a poller sent TERM in its wait removes its FIFO and frees its slot" "
 # W12: a poller that took the slot over makes its FIFO under the same name, and the one before it
 # leaves that FIFO alone: release removes the name only while it is the FIFO on its own fd 7. Here
 # the name is made anew while the poller runs, then the poller gets TERM.
-wk_start() {                  # a poller on WKS, no trace; pid in WKQ, start in WKQS
+wk_start() {                  # wk_start [NAME=value...]: a poller on WKS, no trace; pid in WKQ,
+    # start in WKQS
     env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" \
-        AV_JSON="$AVF/bind.json" "${AVDFL[@]}" "$DIR/scripts/agent-poll" \
+        AV_JSON="$AVF/bind.json" "${AVDFL[@]}" "$@" "$DIR/scripts/agent-poll" \
         </dev/null >/dev/null 2>&1 &
     WKQ=$!; WKQS=$(pid_start "$WKQ")
 }
@@ -26877,7 +26878,8 @@ is "#2255: poke in tmux with no state folder exits 1 and says so on the client" 
    "$wkrc|$(wk_said 'tmux-cockpit: cockpit-tui poke: no state folder')"
 # W13, W14: a poller killed by SIGKILL leaves its FIFO, and its server runs on, so the sweep keeps
 # it. The next poller removes its own name before mkfifo, and starts. It takes back the E_WAKE W7
-# left once its FIFO is made. No pane matches the glob, so no read runs to take it back instead.
+# left once its FIFO is made. This default poller's first tick, with no pane waiting, would take
+# it back too (#2272), so W15 below pins the take-back at the start.
 av_tm set-option -g @cockpit_agents_glob '|none|'
 wk_mkfifo "$WK/$WKSP.0"
 WKE0=$(av_tm show-option -gqv @cockpit_poll_err)
@@ -26889,6 +26891,16 @@ is "#2255: a poller starts over a FIFO of its own name that a killed one left" "
 is "#2255: ...and takes back the E_WAKE the poller before it left" "$WKE|" \
     "$WKE0|$(av_tm show-option -gqv @cockpit_poll_err)"
 wk_stop
+# W15: a dir poller with no pane of its dir ends each tick at its idle count, before the tick's
+# take-back (#2272), so the one at its start is the only one it has while it runs.
+mkdir -p "$WKS/cfg"
+av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_poll_err "$WKE"
+wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
+av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
+is "#2255: ...and a dir poller with no pane of its dir takes it back at its start" "|yes" \
+    "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
+wk_stop
+av_tm set-option -gu @cockpit_poll_dir_7
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
 unset -f wk_poke wk_ticks wk_mkfifo wk_said wk_start wk_stop
