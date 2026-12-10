@@ -15993,7 +15993,7 @@ else
         case $xt_s in HUP) xt_w=-1 ;; *) xt_w=-15 ;; esac
         if ! command -v python3 >/dev/null 2>&1; then skip_ "$xt_n (no python3)"
         else rm -f "$XT/done"; is "$xt_n" "held|$xt_w||unset" "$(XT_BIN=$COCKPIT_TUI_BIN \
-            xt_py "$xt_s" 'tmux -u show-option -gqv @cockpit_poll_pid' agent-poll)|$(cat \
+            xt_py "$xt_s" 'tmux -u show-options -gq -F *@cockpit_poll_pid' agent-poll)|$(cat \
             "$XT/done" 2>/dev/null)"
         fi
     done
@@ -26942,6 +26942,11 @@ is "#2255: ...and the next poller takes it back once it has its slot and wake" "
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
+# #2255: a claim whose tmux read fails exits 3, which agent-poll says as E_CLAIM. It does not read
+# the failure as an empty dir option, another dir's, and write the key clash.
+wkrc=$(COCKPIT_TMUX=false "$COCKPIT_TUI_BIN" poll-claim 1 @cockpit_poll_pid_7 \
+    @cockpit_poll_dir_7 "$WKS/cfg" "x 7" </dev/null >/dev/null 2>&1; echo $?)
+is "#2255: a poll-claim whose tmux read fails exits 3, not refused as a key clash" "3" "$wkrc"
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
 unset -f wk_poke wk_ticks wk_mkfifo wk_said wk_start wk_stop

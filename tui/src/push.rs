@@ -5,6 +5,7 @@
 //! option with `run-shell -C`, inside the tmux call it already makes. No pid is
 //! ever signalled: a stale entry costs one `wait-for -S` on a channel nobody
 //! waits on, and the next board to start drops it.
+use crate::data::agents::all_digits;
 use crate::data::{log, readonly, tmux, tmux_argv, tmux_set};
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
@@ -333,7 +334,6 @@ pub fn wake_make(dir: &Path, server: &str, key: &str) -> Result<PathBuf, String>
         .mode(0o700)
         .create(dir)
         .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     for entry in fs::read_dir(dir)
         .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
         .flatten()
@@ -343,7 +343,7 @@ pub fn wake_make(dir: &Path, server: &str, key: &str) -> Result<PathBuf, String>
             continue;
         };
         let fifo = entry.file_type().is_ok_and(|t| t.is_fifo());
-        if digits(pid) && digits(k) && fifo && !Path::new("/proc").join(pid).is_dir() {
+        if all_digits(pid) && all_digits(k) && fifo && !Path::new("/proc").join(pid).is_dir() {
             let _ = fs::remove_file(entry.path());
         }
     }

@@ -5,8 +5,8 @@
 //! deadline, and prints what each pane whose screen shows a job marker binds. The bind rule: the
 //! marker names one background job by its sessionId, and nothing else binds.
 
-use crate::data::agents::claude_agents;
-use crate::data::{tmux, tmux_set};
+use crate::data::agents::{all_digits, claude_agents};
+use crate::data::{global_option, tmux, tmux_set};
 use crate::out;
 use serde_json::Value;
 use std::fs;
@@ -174,27 +174,13 @@ fn usage(verb: &str) {
     let gone = "agent-poll's; #2255 PR 3b-1b removes it";
     out::err_line(format_args!("usage: cockpit-tui {verb}  ({gone})"));
 }
-const CLAIM: &str = "poll-claim <pid> <clash message>";
-const RELEASE: &str = "poll-release <pid>";
+const CLAIM: &str = "poll-claim <pid> <slot> [<dir option> <dir> <clash message>]";
+const RELEASE: &str = "poll-release <pid> <slot> [<dir option>]";
 
 /// COCKPIT_POLL_KEY: "" for the default dir, else the dir's cksum. None when it is not digits.
 fn poll_key() -> Option<String> {
     let key = std::env::var("COCKPIT_POLL_KEY").unwrap_or_default();
-    digits(&key).then_some(key)
-}
-
-/// Only ASCII digits, "" included.
-fn digits(s: &str) -> bool {
-    s.bytes().all(|b| b.is_ascii_digit())
-}
-
-/// The slot of the dir whose key is `key`.
-fn slot(key: &str) -> String {
-    if key.is_empty() {
-        "@cockpit_poll_pid".into()
-    } else {
-        format!("@cockpit_poll_pid_{key}")
-    }
+    (key.is_empty() || all_digits(&key)).then_some(key)
 }
 
 /// A format that reads 1 while `slot` holds `pid`.
@@ -202,77 +188,90 @@ fn holds(slot: &str, pid: &str) -> String {
     format!("#{{==:#{{{slot}}},{pid}}}")
 }
 
-/// A tmux answer as $(...) reads it: no trailing newline, and empty when tmux failed.
-fn value(args: &[&str]) -> String {
-    tmux(args).map(|s| s.trim_end_matches('\n').to_string()).unwrap_or_default()
-}
-
 /// Whether `pid` is a live poller: its /proc comm is [`POLLER`]. A pid published in a tmux option
 /// outlives its process and the kernel hands the number on (AGENTS.md).
 fn alive(pid: &str) -> bool {
     let comm = format!("/proc/{pid}/comm");
-    !pid.is_empty() && digits(pid) && fs::read(comm).is_ok_and(|c| c.trim_ascii_end() == POLLER)
+    all_digits(pid) && fs::read(comm).is_ok_and(|c| c.trim_ascii_end() == POLLER)
 }
 
-/// `cockpit-tui poll-claim <pid> <clash message>`: takes the slot for `pid`, agent-poll's own,
-/// by a compare-and-set inside the tmux server, which runs one command at a time: taken only if it
-/// still holds what was read, nothing or a dead poller's pid, so two pollers racing for it cannot
-/// both win. agent-poll rechecks it every tick, so a wrong answer from [`alive`] costs one tick.
-/// 0 when the slot is `pid`'s, 1 when not, 2 for an argument. `clash message` is lib/hook.sh's
-/// KEY_CLASH.
+/// `cockpit-tui poll-claim <pid> <slot> [<dir option> <dir> <clash message>]`: takes `slot` for
+/// `pid`, agent-poll's own, by a compare-and-set inside the tmux server, which runs one command
+/// at a time: taken only if it still holds what was read, nothing or a dead poller's pid, so two
+/// pollers racing for it cannot both win. agent-poll rechecks it every tick, so a wrong answer
+/// from [`alive`] costs one tick. agent-poll names the slot and a dir's option: those names are
+/// its rule. A dir poller's slot is its dir's alone: while `dir option` names another dir, the
+/// claim writes `clash message` to @cockpit_poll_err and is refused (#194). 0 when the slot is
+/// `pid`'s, 1 when not, 2 for an argument, 3 with why on stderr when a tmux read fails.
 pub fn claim_main(args: &[String]) -> i32 {
-    let ([pid, clash], Some(key)) = (args, poll_key()) else {
-        usage(CLAIM);
-        return 2;
+    let (pid, slot, dir) = match args {
+        [pid, slot] => (pid, slot, None),
+        [pid, slot, opt, dir, clash] if !opt.is_empty() => {
+            let d = (opt.as_str(), dir.as_str(), clash.as_str());
+            (pid, slot, Some(d))
+        }
+        _ => {
+            usage(CLAIM);
+            return 2;
+        }
     };
-    if pid.is_empty() || !digits(pid) {
+    if !all_digits(pid) || slot.is_empty() {
         usage(CLAIM);
         return 2;
     }
-    let slot = slot(&key);
-    // A dir's slot is that dir's alone: two dirs on one cksum never share it (#194).
-    if !key.is_empty() {
-        let mine = std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(|d| d.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        if value(&["show-option", "-gqv", &format!("@cockpit_poll_dir_{key}")]) != mine {
-            tmux_set(&["set-option", "-g", "@cockpit_poll_err", &format!("{clash} {key}")]);
-            return 1;
+    match claim(pid, slot, dir) {
+        Ok(won) => i32::from(!won),
+        Err(e) => {
+            out::err_line(format_args!("cockpit-tui poll-claim: {e}"));
+            3
         }
     }
-    let mut cur = value(&["show-option", "-gqv", &slot]);
-    if !cur.is_empty() && cur != *pid && alive(&cur) {
-        return 1;
-    }
-    // Not a pid: clear it, then compete for the empty slot like everyone else.
-    if !digits(&cur) {
-        tmux_set(&["set-option", "-gu", &slot]);
-        cur.clear();
-    }
-    tmux_set(&["if-shell", "-F", &holds(&slot, &cur), &format!("set-option -g {slot} {pid}")]);
-    i32::from(value(&["show-option", "-gqv", &slot]) != *pid)
 }
 
-/// `cockpit-tui poll-release <pid>`: drops the slot, only while it holds `pid` (a later poller's
-/// stays). Harmless before a claim. agent-poll runs it from its traps, which ignore HUP, INT and
-/// TERM, and so does this process, which inherits that (#1411). Its take-backs of
-/// @cockpit_poll_err come first, in agent-poll, while the slot is still its own. 0, or 2 for an
-/// argument.
+/// The claim of [`claim_main`]: whether `slot` is `pid`'s, or why a tmux read failed.
+fn claim(pid: &str, slot: &str, dir: Option<(&str, &str, &str)>) -> Result<bool, String> {
+    if let Some((opt, mine, clash)) = dir
+        && global_option(opt)? != mine
+    {
+        tmux_set(&["set-option", "-g", "@cockpit_poll_err", clash]);
+        return Ok(false);
+    }
+    let mut cur = global_option(slot)?;
+    if !cur.is_empty() && cur != pid && alive(&cur) {
+        return Ok(false);
+    }
+    // Not a pid: clear it, then compete for the empty slot like everyone else.
+    if !cur.is_empty() && !all_digits(&cur) {
+        tmux_set(&["set-option", "-gu", slot]);
+        cur.clear();
+    }
+    tmux_set(&["if-shell", "-F", &holds(slot, &cur), &format!("set-option -g {slot} {pid}")]);
+    Ok(global_option(slot)? == pid)
+}
+
+/// `cockpit-tui poll-release <pid> <slot> [<dir option>]`: drops `slot`, and a dir's option,
+/// only while the slot holds `pid` (a later poller's stays). Harmless before a claim. agent-poll
+/// runs it from its traps, which ignore HUP, INT and TERM, and so does this process, which
+/// inherits that (#1411). Its take-backs of @cockpit_poll_err come first, in agent-poll, while the
+/// slot is still its own. 0, or 2 for an argument.
 pub fn release_main(args: &[String]) -> i32 {
-    let ([pid], Some(key)) = (args, poll_key()) else {
-        usage(RELEASE);
-        return 2;
+    let (pid, slot, opt) = match args {
+        [pid, slot] => (pid, slot, None),
+        [pid, slot, opt] if !opt.is_empty() => (pid, slot, Some(opt)),
+        _ => {
+            usage(RELEASE);
+            return 2;
+        }
     };
-    if pid.is_empty() || !digits(pid) {
+    if !all_digits(pid) || slot.is_empty() {
         usage(RELEASE);
         return 2;
     }
-    let slot = slot(&key);
     let mut drop = format!("set-option -gu {slot}");
-    if !key.is_empty() {
-        drop += &format!(" ; set-option -gu @cockpit_poll_dir_{key}");
+    if let Some(opt) = opt {
+        drop += &format!(" ; set-option -gu {opt}");
     }
-    tmux_set(&["if-shell", "-F", &holds(&slot, pid), &drop]);
+    tmux_set(&["if-shell", "-F", &holds(slot, pid), &drop]);
     0
 }
 
@@ -287,11 +286,12 @@ pub fn wake_main(args: &[String]) -> i32 {
     let state = std::env::var("XDG_STATE_HOME").ok();
     let home = std::env::var("HOME").ok();
     let made = crate::msg::state_root(state.as_deref(), home.as_deref()).and_then(|root| {
-        let server = value(&["display-message", "-p", "#{pid}"]);
-        if server.is_empty() || !digits(&server) {
+        let server = tmux(&["display-message", "-p", "#{pid}"]).unwrap_or_default();
+        let server = server.trim_end_matches('\n');
+        if !all_digits(server) {
             return Err("no tmux server pid".to_string());
         }
-        crate::push::wake_make(&root.join("wake"), &server, &key)
+        crate::push::wake_make(&root.join("wake"), server, &key)
     });
     match made {
         Ok(f) => {
@@ -307,7 +307,7 @@ pub fn wake_main(args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{alive, digits, holds, jobs, slot};
+    use super::{alive, holds, jobs};
 
     fn run(json: &str, panes: &str) -> Option<Vec<String>> {
         jobs(json.as_bytes(), panes)
@@ -399,12 +399,9 @@ mod tests {
     }
 
     #[test]
-    fn a_slot_and_its_guard_are_the_formats_the_server_reads() {
-        assert_eq!(slot(""), "@cockpit_poll_pid");
-        assert_eq!(slot("123"), "@cockpit_poll_pid_123");
+    fn a_slot_guard_is_the_format_the_server_reads() {
         assert_eq!(holds("@cockpit_poll_pid", "42"), "#{==:#{@cockpit_poll_pid},42}");
         assert_eq!(holds("@cockpit_poll_pid", ""), "#{==:#{@cockpit_poll_pid},}");
-        assert!(digits("") && digits("0123") && !digits("1x") && !digits("-1"));
     }
 
     #[test]

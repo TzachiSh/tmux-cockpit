@@ -46,6 +46,7 @@ here=${d%/*}
 KEY=${COCKPIT_POLL_KEY:-}
 case "$KEY" in *[!0-9]*) exit 0 ;; esac
 SLOT=@cockpit_poll_pid${KEY:+_$KEY}
+DIROPT=${KEY:+@cockpit_poll_dir_$KEY}  # a dir's: the dir its slot is for (lib/hook.sh)
 MYDIR=${CLAUDE_CONFIG_DIR:-}
 idle=0                        # ticks in a row with no pane of this dir; a dir poller leaves at 3
 # The timed layout save (#1691 task 6) is the default poller's alone, as a dir poller comes and
@@ -99,9 +100,14 @@ timed_save() {
 # compare-and-set inside the tmux server: two pollers racing for it cannot both win. A poller also
 # rechecks the slot every tick (tick below), so a wrong answer from the claim's poll_alive twin
 # costs one tick. A dir refused for sharing its key is said in @cockpit_poll_err (KEY_CLASH, #194).
-# 0: the slot is ours. 1: it is not. Any other exit, as a binary older than the poller gives for a
-# verb it lacks, is E_CLAIM (below).
-claim() { "$COCKPIT_TUI_BIN" poll-claim "$$" "$KEY_CLASH"; }
+# The slot's name and a dir's option, dir and message go as arguments: the rule that names them
+# is ours. 0: the slot is ours. 1: it is not. Any other exit, as a binary older than the poller
+# gives for a verb it lacks, or a tmux read that failed, is E_CLAIM (below).
+claim() {
+    if [ -z "$KEY" ]; then "$COCKPIT_TUI_BIN" poll-claim "$$" "$SLOT"
+    else "$COCKPIT_TUI_BIN" poll-claim "$$" "$SLOT" "$DIROPT" "$MYDIR" "$KEY_CLASH $KEY"
+    fi
+}
 # Our own pid only (a later poller's stays), dropped by `cockpit-tui poll-release`, and a sleep
 # child still running goes with us. poll-release exits 0 once it has asked tmux, and a drop that
 # tmux refused leaves our pid in the slot: poll_alive reads it as no poller once we are gone, so
@@ -115,7 +121,7 @@ release() {
     # same way puts it back at its next failing tick (#1997). A poller refused at its claim keeps
     # the one it took on at its start.
     [ -z "$lasterr" ] || poll_err_back "$lasterr" "#{==:#{$SLOT},$$}"
-    "$COCKPIT_TUI_BIN" poll-release "$$"
+    "$COCKPIT_TUI_BIN" poll-release "$$" "$SLOT" ${KEY:+"$DIROPT"}
     [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
     # A signal between `sleep &` and `sleeper=$!` leaves the pid unsaved; the sleep is still a
     # live job of ours. A loop, not `kill $(jobs -p)`: with no job that would still run kill.
