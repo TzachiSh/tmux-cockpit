@@ -9,7 +9,7 @@ use crate::data::{log, readonly, tmux, tmux_argv, tmux_set};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -271,16 +271,12 @@ impl Drop for Push {
 }
 
 // The poller's wake (#2255, docs/tui.md "Push wakeups"). `scripts/agent-poll` makes one FIFO in
-// [`poller_dir`], `<server pid>.<key or 0>`, and waits on it with its tick as the timeout;
-// `cockpit-tui poke` writes one byte to each, and is the one writer. A FIFO and not a tmux
-// channel: an agent-view worker's hook may not touch tmux (#174), and its poke comes next.
+// `wake` under [`crate::msg::state_root`], `<server pid>.<key or 0>`, and waits on it with its
+// tick as the timeout; `cockpit-tui poke` writes one byte to each, and is the one writer. A FIFO
+// and not a tmux channel: an agent-view worker's hook may not touch tmux (#174), and its poke
+// comes next.
 // O_NONBLOCK, so a poke never waits: ENXIO (no reader), ENOENT (gone since the folder was read)
 // and EAGAIN (a full pipe, whose reader has wakes waiting) are no-ops.
-
-/// The poller's wake folder, `tmux-cockpit/wake` in the state folder, or None with no state folder.
-pub fn poller_dir(state_home: Option<&str>, home: Option<&str>) -> Option<PathBuf> {
-    Some(crate::store::state_root(state_home, home)?.join("wake"))
-}
 
 /// One byte to each FIFO in `dir`. A missing folder is a no-op. Err holds one line per FIFO that
 /// failed for any reason but the three no-ops.
@@ -334,10 +330,7 @@ pub fn poke_main(args: &[String]) -> i32 {
     }
     let state = std::env::var("XDG_STATE_HOME").ok();
     let home = std::env::var("HOME").ok();
-    let r = match poller_dir(state.as_deref(), home.as_deref()) {
-        Some(d) => poke(&d),
-        None => Err("no state folder: neither XDG_STATE_HOME nor HOME is an absolute path".to_string()),
-    };
+    let r = crate::msg::state_root(state.as_deref(), home.as_deref()).and_then(|root| poke(&root.join("wake")));
     match r {
         Ok(()) => 0,
         Err(e) => {
@@ -359,6 +352,7 @@ mod tests {
     use std::fs::File;
     use std::io::Read;
     use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("cockpit-wake-{name}-{}", std::process::id()));
