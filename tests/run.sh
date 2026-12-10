@@ -31117,6 +31117,8 @@ mkdir -p "$SSROOT/-p"
 SSU1=11111111-2222-4333-8444-555555555555; SSU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 for u in $SSU1 $SSU2; do : > "$SSROOT/-p/$u.jsonl"; done
 SSP=$(tmux new-window -d -P -F '#{pane_id}' 'exec -a claude sleep 600')
+# The suite's server in TMUX: the hook writes on the pane in TMUX_PANE only in a tmux pane (#2069).
+SSTM="$SOCKDIR/$SUITE_SOCK,0,0"
 ss_opt() { tmux show-option -pqv -t "$SSP" "@cockpit_$1"; }
 ss_clear() { tmux set-option -pu -t "$SSP" @cockpit_session
     tmux set-option -pu -t "$SSP" @cockpit_transcript
@@ -31125,7 +31127,8 @@ ss_clear() { tmux set-option -pu -t "$SSP" @cockpit_session
 ss() {
     printf '{"session_id":"%s","transcript_path":"%s","hook_event_name":"UserPromptSubmit"%s}\n' \
         "$1" "$2" "${3:-}" \
-        | env -u CLAUDE_CONFIG_DIR HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"; }
+        | env -u CLAUDE_CONFIG_DIR HOME="$SSH" TMUX="$SSTM" \
+            "$DIR/scripts/agent-state" session "$SSP"; }
 ss $SSU1 "$SSROOT/-p/$SSU1.jsonl"
 is "a valid payload saves the session id" "$SSU1" "$(ss_opt session)"
 is "and the transcript path" "$SSROOT/-p/$SSU1.jsonl" "$(ss_opt transcript)"
@@ -31176,9 +31179,10 @@ is "agent-state session and lib/claudedir.sh take each case of transcript-rule.t
 is "no command in a #(...) path ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
 ss_clear
 printf '{"transcript_path":"%s"}\n' "$SSROOT/-p/$SSU1.jsonl" |
-    env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+    env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a payload with no session_id saves no session" "" "$(ss_opt session)"
-printf '{"session_id":"%s"}\n' "$SSU1" | env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+printf '{"session_id":"%s"}\n' "$SSU1" |
+    env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a payload with no transcript_path saves the session alone" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
@@ -31220,10 +31224,10 @@ SSBIG="$SSD/big.json"; {
     printf '{"session_id":"%s","transcript_path":"%s","prompt":"' $SSU1 "$SSROOT/-p/$SSU1.jsonl"
     head -c 500000 /dev/zero | tr '\0' x; printf '"}\n'; } > "$SSBIG"
 # The hook reads 4096 bytes and leaves: GNU cat, SIGPIPE ignored, reports the rest (#1137).
-cat "$SSBIG" 2>/dev/null | env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+cat "$SSBIG" 2>/dev/null | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a 500 KB prompt after the ids: both still found" "$SSU1 $SSROOT/-p/$SSU1.jsonl" \
     "$(ss_opt session) $(ss_opt transcript)"
-ss_unread() { { env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"; wc -c
+ss_unread() { { env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"; wc -c
     } < "$1" | tail -n 1 | tr -d ' '
 }
 ss_want=$(( $(wc -c < "$SSBIG") - 4096 ))
@@ -31248,7 +31252,7 @@ ss_edge() {                   # <closing-quote byte> <pad char bytes: 1|2|3|4>
     pad=$(for _ in $(seq 1 $(( n / $2 ))); do printf '%s' "$mid"; done; \
         for _ in $(seq 1 $(( n % $2 ))); do printf x; done)
     printf '%s%s%s"}\n' "$pre" "$pad" "$sfx" |
-        env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+        env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 }
 for w in 1 2 3 4; do
     ss_clear; ss_edge 4096 $w
@@ -31261,28 +31265,30 @@ done
 ss_clear
 { printf '{"prompt":"'; head -c 5000 /dev/zero | tr '\0' x
     printf '","session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.jsonl"; } \
-    | env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+    | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "ids past the 4 KB cap are skipped: nothing is saved" "" "$(ss_opt session)$(ss_opt transcript)"
 { printf '{"session_id":"%s","transcript_path":"%s' $SSU1 "$SSROOT/-p/"
     head -c 5000 /dev/zero | tr '\0' x; printf '"}\n'; } \
-    | env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+    | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a transcript_path cut by the cap is not a value: the session alone is saved" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
 SSCFG="$SSD/cfg"; mkdir -p "$SSCFG/projects/-p"; : > "$SSCFG/projects/-p/$SSU2.jsonl"
 printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU2 "$SSCFG/projects/-p/$SSU2.jsonl" \
-    | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+    | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" TMUX="$SSTM" \
+        "$DIR/scripts/agent-state" session "$SSP"
 is "CLAUDE_CONFIG_DIR's projects dir is the tree when set" "$SSCFG/projects/-p/$SSU2.jsonl" \
     "$(ss_opt transcript)"
 ss_clear
 printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.jsonl" \
-    | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+    | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" TMUX="$SSTM" \
+        "$DIR/scripts/agent-state" session "$SSP"
 is "and ~/.claude/projects is then outside it" "" "$(ss_opt transcript)"
 ss_clear
 # #1624: the hook takes the board's rule for the config dir (#1623), so CLAUDE_CONFIG_DIR needs
 # no HOME.
 printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU2 "$SSCFG/projects/-p/$SSU2.jsonl" \
-    | env -u HOME CLAUDE_CONFIG_DIR="$SSCFG" "$DIR/scripts/agent-state" session "$SSP"
+    | env -u HOME CLAUDE_CONFIG_DIR="$SSCFG" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "CLAUDE_CONFIG_DIR set and no HOME: the transcript under its projects dir is saved (#1624)" \
     "$SSU2 $SSCFG/projects/-p/$SSU2.jsonl" "$(ss_opt session) $(ss_opt transcript)"
 ss_clear
@@ -31295,7 +31301,7 @@ ss_clear
 # runs from: a clean tree leaves the ◆ off, and an untracked file sets it.
 ss_stop() {                   # <session_id> [pane]: one Stop payload through review-gate, on $SSP
     printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' "$1" |
-        env HOME="$SSH" TMUX_PANE="${2:-$SSP}" XDG_STATE_HOME="$SSD/rg" \
+        env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="${2:-$SSP}" XDG_STATE_HOME="$SSD/rg" \
         "$DIR/scripts/review-gate" >/dev/null 2>&1
 }
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
@@ -31392,11 +31398,18 @@ ss_clear
 for o in dir cwd resume_dir dir_before; do tmux set-option -pu -t "$SSP" "@cockpit_$o"; done
 printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","%s":"Stop","%s":false}\n' \
     $SSU2 "$SSROOT/-p/$SSU2.jsonl" "$SSD" hook_event_name stop_hook_active |
-    env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
-    >/dev/null 2>&1
+    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/review-gate" >/dev/null 2>&1
 is "review-gate's Stop saves the id alone: no folder, record or transcript (#1624)" \
     "$SSU2|||||" "$(for o in session transcript dir cwd resume_dir dir_before; do
         printf '%s|' "$(ss_opt "$o")"; done | sed 's/|$//')"
+ss_clear
+# #2069: a Stop with the pane in TMUX_PANE and no TMUX, as outside tmux, saves no id.
+printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' $SSU2 |
+    env -u TMUX HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/review-gate" >/dev/null 2>&1
+is "review-gate's Stop with TMUX_PANE and no TMUX saves no session id (#2069)" "" \
+    "$(ss_opt session)"
 ss_clear
 tmux set-option -p -t "$SSP" @cockpit_transcript "#(touch $SSD/F)"
 is "set-option -p stores #(...) literally, without running it" "#(touch $SSD/F) none" \
@@ -31718,6 +31731,7 @@ elif [ -n "${CLAUDE_CONFIG_DIR:-}" ] || [ -z "$SCREAL" ] || [ "${HOME%/}" = "${S
 else
 SCD=$(mktmpd); SCH="$SCD/h"; mkdir -p "$SCH" "$SCD/a" "$SCD/b" "$SCD/w" "$SCD/cut" "$SCD/semi;"
 SCU1=11111111-2222-4333-8444-555555555555; SCU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+SCTM="$SOCKDIR/$SUITE_SOCK,0,0"   # TMUX: the hook writes only in a tmux pane (#2069)
 SCHASH="$SCD/x#(touch $SCD/F)"; SCTAB=$(printf '%s/t\tab' "$SCD"); SCSOH="$SCD/"$'\001'x
 SCDEL="$SCD/"$'\177'x
 mkdir -p "$SCHASH" "$SCTAB" "$SCSOH" "$SCDEL" "$SCD/b\\s"; : > "$SCD/file"
@@ -31728,7 +31742,8 @@ sc_clear() { local o; for o in dir cwd session transcript dir_before; do
 }
 # Run from $SCD, so the relative row names a directory that exists from where the hook runs.
 sc_raw() { ( cd "$SCD" &&
-        env -u CLAUDE_CONFIG_DIR HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
+        env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX="$SCTM" \
+            "$DIR/scripts/agent-state" session "$SCP" )
 }
 sc() {                        # <cwd> [session id]  one UserPromptSubmit through the hook
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
@@ -31793,6 +31808,11 @@ is "no pane: exit 0, nothing printed" "0:" \
 is "a pane that is gone: exit 0, nothing printed" "0:" \
    "$(printf '{"cwd":"%s"}\n' "$SCD/a" | "$DIR/scripts/agent-state" session %999999 2>&1; \
        echo "$?:")"
+sc_clear
+printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" | ( cd "$SCD" &&
+    env -u CLAUDE_CONFIG_DIR -u TMUX HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
+is "a pane in TMUX_PANE with no TMUX, as outside tmux: nothing saved (#2069)" "|" \
+    "$(sc_dir)|$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
 sc_clear; sc "$SCD/a"
 is "the pane's state is untouched" "" "$(tmux show-option -pqv -t "$SCP" @panestate)"
 is "tmux-review --dir follows the saved tree" "$SCD/a" \
@@ -31951,7 +31971,7 @@ sc_calls() {                  # <cwd>: how many tmux calls one prompt there make
     : > "$SCN/calls"
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
         "$SCU1" "$1" | ( cd "$SCD" && COCKPIT_TMUX="$SCN/tmux" env -u CLAUDE_CONFIG_DIR \
-            HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
+            HOME="$SCH" TMUX="$SCTM" "$DIR/scripts/agent-state" session "$SCP" )
     wc -l < "$SCN/calls" | tr -d ' '
 }
 sc_clear; sc "$SCD/a"
@@ -31973,7 +31993,7 @@ for k in 1 2 3; do
     sc_clear; sc_hand "$SCD/w"
     printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" |
         ( cd "$SCD" && PATH="$SCKD:$PATH" SC_CUT=$k env -u CLAUDE_CONFIG_DIR \
-            HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
+            HOME="$SCH" TMUX="$SCTM" "$DIR/scripts/agent-state" session "$SCP" )
     sc "$SCD/a"; sc_end
     is "a read cut after field $k records nothing, and the next hook records the hand-set dir" \
         "$SCD/w::" "$(sc_all)"

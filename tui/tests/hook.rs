@@ -2573,7 +2573,11 @@ fn session_calls_no_tmux_for_a_pane_that_is_no_pane_id() {
             &f.0,
             "session",
             pay,
-            &[("TMUX_PANE", pane), ("COCKPIT_TMUX", stub.to_str().unwrap())],
+            &[
+                ("TMUX", "/zz/default,1,0"),
+                ("TMUX_PANE", pane),
+                ("COCKPIT_TMUX", stub.to_str().unwrap()),
+            ],
         )
     };
     for pane in ["main", "%", "%1x", ""] {
@@ -2619,6 +2623,7 @@ fn a_resume_of_the_id_the_pane_holds_saves_its_start_folder_on_a_real_tmux() {
     let via = format!("tmux -L {sock}");
     // a COCKPIT_READONLY of the caller's would refuse the writes
     let env = [
+        ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", pane.as_str()),
         ("COCKPIT_TMUX", via.as_str()),
         ("COCKPIT_READONLY", ""),
@@ -2673,6 +2678,7 @@ fn the_session_verb_publishes_the_folder_the_rule_picks_on_a_real_tmux() {
     let via = format!("tmux -L {sock}");
     // a COCKPIT_READONLY of the caller's would refuse the writes
     let env = [
+        ("TMUX", "/zz/default,1,0"),
         ("TMUX_PANE", pane.as_str()),
         ("COCKPIT_TMUX", via.as_str()),
         ("COCKPIT_READONLY", ""),
