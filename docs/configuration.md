@@ -363,7 +363,8 @@ says so on stderr. It writes nothing.
 with one span per call. It sends nothing anywhere and opens no port. The trace id is the session's
 UUID without its dashes. The span ids are derived from the line, not random: FNV-1a 64 over the line
 as the file holds it and how many earlier lines hold the same text. So two reads print the same ids,
-and no span sets the W3C Random trace flag. An OTel SDK generates random ids by default
+and so does a read after the file moves to `.1`, unless an identical line was in the `.1` that move
+dropped. No span sets the W3C Random trace flag. An OTel SDK generates random ids by default
 ([ID Generators](https://opentelemetry.io/docs/specs/otel/trace/sdk/#id-generators)), and the API
 asks only that an id has a non-zero byte
 ([SpanContext](https://opentelemetry.io/docs/specs/otel/trace/api/#spancontext)). A span starts at

@@ -10,6 +10,7 @@ use super::dispatch::{Fault, Ran};
 use super::event::{Body, HookEvent};
 use super::plan::{Dir, Op};
 use super::plugin::{Scope, Switch};
+use crate::panel::prompts::{fnv, fnv_from};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -327,9 +328,9 @@ enum Whose<'a> {
 }
 
 /// `cockpit-tui trace [%N|<session-id>] [--json|--otlp]` (#2119): the lines of a session, as text,
-/// as the file holds them, or as OTLP JSON. A pane, or with no argument the caller's, names the session it publishes
-/// in `@cockpit_session` ([`crate::msg::published`]). No trace file is exit 0 with a stderr
-/// line. Exit 2 for usage and 1 for a refusal, with why on stderr. It writes nothing.
+/// as the file holds them, or as OTLP JSON. A pane, or with no argument the caller's, names the
+/// session it publishes in `@cockpit_session` ([`crate::msg::published`]). No trace file is exit 0
+/// with a stderr line. Exit 2 for usage and 1 for a refusal, with why on stderr. It writes nothing.
 pub fn main(args: &[String]) -> i32 {
     let (format, rest) = match args {
         [rest @ .., f] if f == "--json" => (Format::Json, rest),
@@ -406,15 +407,6 @@ fn shown(whose: &Whose, format: Format) -> Result<(), String> {
     Ok(())
 }
 
-/// FNV-1a 64's offset basis.
-const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
-
-/// FNV-1a 64 of `bytes`, from the hash `h`. A fixed algorithm, so every build prints the same
-/// span ids: std's `DefaultHasher` may change between Rust releases.
-fn fnv(h: u64, bytes: &[u8]) -> u64 {
-    bytes.iter().fold(h, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
-}
-
 /// Hash `h` as a span id, 16 lowercase hex. None for zero, which OTLP holds as no span id
 /// (trace.proto's `span_id`), so the line makes no span and is counted on stderr.
 fn span_id(h: u64) -> Option<String> {
@@ -464,17 +456,18 @@ fn span(trace_id: &str, span_id: &str, l: &Line, (start, end): (u64, u64)) -> Va
 }
 
 /// Read `r` as one OTLP JSON TracesData line of trace `trace_id`, one span per kept line, and how
-/// many lines make no span. A span's id is derived, not random: FNV-1a 64 over the line as the
+/// many lines make no span. A span's id is derived, not random: [`fnv_from`] over the line as the
 /// file holds it, then over how many earlier lines of this read hold the same text, as 8
-/// little-endian bytes. So two reads print the same ids, and the cap's move to `.1` keeps them. A
-/// line whose hash is zero ([`span_id`]) or whose time does not convert ([`nanos`]) makes no span.
-/// None when no line makes one, as OTLP asks no sender for an empty envelope.
+/// little-endian bytes. So two reads print the same ids. The cap's move to `.1` keeps them too,
+/// unless an identical line was in the `.1` the cap dropped: that shifts the count of the lines
+/// after it. A line whose hash is zero ([`span_id`]) or whose time does not convert ([`nanos`])
+/// makes no span. None when no line makes one, as OTLP asks no sender for an empty envelope.
 fn otlp(trace_id: &str, r: &Read) -> (Option<String>, usize) {
     let mut seen: HashMap<&str, u64> = HashMap::new();
     let mut spans = Vec::new();
     for (l, raw) in &r.lines {
         let n = seen.entry(raw.as_str()).or_insert(0);
-        let id = span_id(fnv(fnv(FNV_BASIS, raw.as_bytes()), &n.to_le_bytes()));
+        let id = span_id(fnv_from(fnv(raw), &n.to_le_bytes()));
         *n += 1;
         spans.extend(id.zip(nanos(l)).map(|(id, t)| span(trace_id, &id, l, t)));
     }
@@ -797,14 +790,6 @@ pub(in crate::hook) mod tests {
         ] {
             assert!(parsed(&compact(file)).is_none(), "{file}");
         }
-    }
-
-    /// #2119: span ids are FNV-1a 64, a fixed algorithm, by its published test vectors: the empty
-    /// input is the offset basis and `a` is af63dc4c8601ec8c.
-    #[test]
-    fn span_ids_hash_with_fnv_1a_64() {
-        assert_eq!(fnv(FNV_BASIS, b""), FNV_BASIS);
-        assert_eq!(fnv(FNV_BASIS, b"a"), 0xaf63_dc4c_8601_ec8c);
     }
 
     /// #2119: a hash of zero is no span id, as OTLP holds an all-zero id as none. Any other hash is

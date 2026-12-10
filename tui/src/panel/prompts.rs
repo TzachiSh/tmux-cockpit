@@ -67,11 +67,19 @@ pub fn load(name: &str, shipped: &str) -> (String, Option<String>) {
     (text.trim_end_matches('\n').to_string(), note)
 }
 
+/// FNV-1a 64's offset basis, the hash of no bytes.
+pub const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+
 /// FNV-1a: stable across Rust releases, unlike `DefaultHasher`, so hashes from
 /// two toolchains compare.
 pub fn fnv(s: &str) -> u64 {
-    s.bytes()
-        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    fnv_from(FNV_BASIS, s.as_bytes())
+}
+
+/// FNV-1a 64 of `bytes` from the hash `h`: [`FNV_BASIS`] to start, or an earlier hash to go
+/// on with it. The crate's one FNV-1a.
+pub fn fnv_from(h: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(h, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// The hash of prompt texts as [`load`] returned them, in the order given:

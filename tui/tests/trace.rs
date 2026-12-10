@@ -1,6 +1,7 @@
 //! `cockpit-tui trace` (#2119): a session's hook trace read back, by session, by pane through its
 //! `@cockpit_session`, or for the caller's own pane, as text, with `--json` as the file holds
-//! it, or with `--otlp` as OTLP JSON. Each row writes only under a fixture dir of its own, and the pane rows run a stub tmux.
+//! it, or with `--otlp` as OTLP JSON. Each row writes only under a fixture dir of its own, and the
+//! pane rows run a stub tmux.
 mod fake;
 
 use serde_json::Value;
@@ -14,6 +15,8 @@ use std::time::{Duration, Instant};
 const SID: &str = "aaaaaaaa-1111-4222-8333-444444444444";
 /// [`SID`] as a line writes it.
 const HEX: &str = "aaaaaaaa111142228333444444444444";
+/// A prompt id as a line writes it.
+const PROMPT: &str = "550e8400e29b41d4a716446655440000";
 
 /// A fixture dir, removed when the test ends, pass or fail.
 struct Fix(PathBuf);
@@ -347,25 +350,37 @@ fn a_fifo_or_a_folder_at_a_trace_path_exits_1_unread() {
     std::fs::create_dir(&capped).unwrap();
     assert_eq!(bounded(&f, &[SID]), (Some(1), String::new(), why(&capped)));
 }
+
 /// #2119: `--otlp` prints one OTLP JSON TracesData line for the read, the `.1` file first: one
 /// span per call, each a root of kind INTERNAL named by its event, in the session's trace with a
-/// span id of 16 lowercase hex of its own. The resource is cockpit-tui. No span sets the W3C
-/// Random trace flag (0x02), as the ids are derived from the line.
+/// span id of 16 lowercase hex of its own. The resource is cockpit-tui and the scope cockpit.hook.
+/// A line's prompt is the cockpit.prompt_id attribute. No span sets the W3C Random trace flag
+/// (0x02), as the ids are derived from the line.
 #[test]
 fn otlp_prints_one_traces_data_with_one_span_per_call() {
     let f = fixture("otlp");
     let d = trace_dir(&f);
+    let prompted = line(2).replace(r#""pane""#, &format!(r#""prompt_id":"{PROMPT}","pane""#));
     put(&d, &format!("{SID}.jsonl.1"), &[line(1)]);
-    put(&d, &format!("{SID}.jsonl"), &[line(2), FULL.to_string()]);
+    put(&d, &format!("{SID}.jsonl"), &[prompted, FULL.to_string()]);
     let (code, v, err) = otlp(&f, &[SID, "--otlp"]);
     assert_eq!((code, err.as_str()), (Some(0), ""));
     assert_eq!(
         attr(&v["resourceSpans"][0]["resource"]["attributes"], "service.name"),
         serde_json::json!({"stringValue": "cockpit-tui"})
     );
+    assert_eq!(v["resourceSpans"][0]["scopeSpans"][0]["scope"]["name"], "cockpit.hook");
     let s = spans(&v);
     let names: Vec<&str> = s.iter().map(|s| s["name"].as_str().unwrap()).collect();
     assert_eq!(names, ["SubagentStart", "SubagentStart", "PostToolUse"]);
+    let prompt = serde_json::json!({"stringValue": PROMPT});
+    assert_eq!(
+        (
+            attr(&s[0]["attributes"], "cockpit.prompt_id"),
+            attr(&s[1]["attributes"], "cockpit.prompt_id")
+        ),
+        (Value::Null, prompt)
+    );
     let mut ids: Vec<&str> = s.iter().map(|s| s["spanId"].as_str().unwrap()).collect();
     for (s, id) in s.iter().zip(&ids) {
         assert_eq!((s["traceId"].as_str(), s["kind"].as_u64()), (Some(HEX), Some(1)), "{s}");
