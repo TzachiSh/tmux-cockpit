@@ -167,7 +167,9 @@ wake_open() {
     done
     f=$dir/$pid.${KEY:-0}
     rm -f -- "$f" && mkfifo -m 600 -- "$f" 2>/dev/null || return 1
-    exec 7<>"$f" 2>/dev/null || { rm -f -- "$f"; return 1; }
+    # In braces: a redirection on a bare exec stays on the shell, and 2>/dev/null there would
+    # drop the poller's stderr for good.
+    { exec 7<>"$f"; } 2>/dev/null || { rm -f -- "$f"; return 1; }
     fifo=$f
 }
 
