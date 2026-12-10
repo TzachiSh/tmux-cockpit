@@ -162,7 +162,7 @@ pub fn jobs(json: &[u8], panes: &str) -> Option<Vec<String>> {
 // verbs are interim, with agent-poll their one caller: #2255 PR 3b-1b moves the poller's loop
 // into cockpit-tui and removes them.
 
-/// What /proc/<pid>/comm reads for a live poller: scripts/agent-poll runs by its own path
+/// What `/proc/<pid>/comm` reads for a live poller: scripts/agent-poll runs by its own path
 /// (#!/bin/bash), so the kernel names the process after it. lib/hook.sh's poll_alive is the
 /// same check for the sweeps. AGENTS.md:115-119 asks a reader of the slot to call poll_alive
 /// rather than write a copy, and names this one as its twin: the claim runs here, in the binary,
