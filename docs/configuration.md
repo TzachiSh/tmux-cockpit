@@ -350,14 +350,18 @@ nothing is written, and `hook_run` shows why on the hook's client while the serv
 A trace file past 1 MiB moves to its name with `.1` added, so one older file is kept beside it.
 When a session ends, the hook deletes the trace files nobody wrote for 7 days, whatever the mode.
 
-`cockpit-tui trace <session-id>` prints a session's lines, the `.1` file first, one call a line: its
-time, pane, event, tool, whether the payload was cut, its microseconds and tmux calls, then each
-plugin with its time, switch, folders and fault. `--json` prints the lines as the file holds them.
-The id is the one a pane's `@cockpit_session` holds. It reads its own environment's
-`XDG_STATE_HOME`. A hook under the env scrub writes to the tmux server's `XDG_STATE_HOME`, so run
-trace with that `XDG_STATE_HOME`. A line that is no trace line of this version is skipped and
-counted on stderr. A session with no trace file prints nothing and says so on stderr. It writes
-nothing.
+`cockpit-tui trace` prints a session's lines, the `.1` file first, one call a line: its time, pane,
+event, tool, whether the payload was cut, its microseconds and tmux calls, then each plugin with
+its time, switch, folders and fault. `--json` prints the lines as the file holds them. It takes a
+session id, a pane id, whose `@cockpit_session` names the session, or nothing for the pane it runs
+in. It reads its own environment's `XDG_STATE_HOME`. A hook under the env scrub writes to the tmux
+server's `XDG_STATE_HOME`, so run trace with that `XDG_STATE_HOME`. A line that is no trace line
+of this version is skipped and counted on stderr. A session with no trace file prints nothing and
+says so on stderr. It writes nothing.
+
+```sh
+cockpit-tui trace %3
+```
 
 ## Plugin switches
 

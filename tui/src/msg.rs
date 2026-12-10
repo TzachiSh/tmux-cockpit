@@ -234,8 +234,7 @@ fn who_line(sid: &str, branch: &str, dir: &str) -> String {
 /// `given` must be.
 fn caller(w: &dyn World, given: &str) -> Result<String, String> {
     let pane = in_pane(w.var("TMUX").as_deref(), w.var("TMUX_PANE").as_deref())?;
-    let answer = w.tmux(&["display-message", "-p", "-t", &pane, PANE_FMT]);
-    let me = session_of(&pane, answer.as_deref())?;
+    let me = hex_of(&published(&pane, |a| w.tmux(a))?);
     if given != me {
         return Err(format!("--session is not the session of pane {pane}"));
     }
@@ -251,18 +250,15 @@ pub(crate) fn in_pane(tmux: Option<&str>, pane: Option<&str>) -> Result<String, 
     }
 }
 
-/// The session `pane` publishes, from tmux's answer to [`PANE_FMT`], as every contract id is
-/// written: [`published`]'s id through [`hex_of`].
-fn session_of(pane: &str, answer: Option<&str>) -> Result<String, String> {
-    published(pane, answer).map(|id| hex_of(&id))
-}
-
-/// The session id `pane` holds in `@cockpit_session`, from tmux's answer to [`PANE_FMT`], as the
-/// hooks save it: the UUID [`crate::board::is_session_id`] takes. `None` is a tmux that failed,
-/// which is a refusal of its own, never "no session".
-fn published(pane: &str, answer: Option<&str>) -> Result<String, String> {
+/// The session id `pane` holds in `@cockpit_session`, as the hooks save it: the UUID
+/// [`crate::board::is_session_id`] takes. It is the read of a pane's session for [`caller`] and for
+/// `cockpit-tui trace` ([`crate::hook::trace_main`], #2119), one display-message of [`PANE_FMT`]
+/// through `tmux`. `tmux` answers `None` when tmux failed, which is a refusal of its own, never "no
+/// session".
+pub(crate) fn published(pane: &str, tmux: impl FnOnce(&[&str]) -> Option<String>) -> Result<String, String> {
+    let answer = tmux(&["display-message", "-p", "-t", pane, PANE_FMT]);
     let a = answer.ok_or_else(|| format!("cannot read pane {pane}: tmux failed"))?;
-    let value = crate::data::pane_answer(pane, a).ok_or_else(|| format!("pane {pane} is not a pane of this tmux server"))?;
+    let value = crate::data::pane_answer(pane, &a).ok_or_else(|| format!("pane {pane} is not a pane of this tmux server"))?;
     let found = crate::board::is_session_id(&value).then_some(value);
     found.ok_or_else(|| format!("pane {pane} publishes no session in @cockpit_session"))
 }
@@ -916,21 +912,19 @@ mod tests {
     }
 
     #[test]
-    fn session_of_reads_the_pane_id_and_its_session() {
-        assert_eq!(session_of("%1", Some(format!("%1\u{1f}{UA}\n").as_str())), Ok(HA.to_string()));
-        assert_eq!(session_of("%1", Some(format!("%1\u{1f}{UA}").as_str())), Ok(HA.to_string()));
+    fn published_reads_the_pane_id_and_its_session() {
+        let read = |answer: Option<&str>| published("%1", |_| answer.map(str::to_string));
+        assert_eq!(read(Some(format!("%1\u{1f}{UA}\n").as_str())), Ok(UA.to_string()));
+        assert_eq!(read(Some(format!("%1\u{1f}{UA}").as_str())), Ok(UA.to_string()));
         let tmux = Err("cannot read pane %1: tmux failed".to_string());
-        assert_eq!(session_of("%1", None), tmux);
+        assert_eq!(read(None), tmux);
         let gone = Err("pane %1 is not a pane of this tmux server".to_string());
-        assert_eq!(session_of("%1", Some("\u{1f}\n")), gone);
-        assert_eq!(session_of("%1", Some(format!("%2\u{1f}{UA}\n").as_str())), gone);
-        assert_eq!(
-            session_of("%1", Some("%1\n")),
-            Err("pane %1 publishes no session in @cockpit_session".into())
-        );
+        assert_eq!(read(Some("\u{1f}\n")), gone);
+        assert_eq!(read(Some(format!("%2\u{1f}{UA}\n").as_str())), gone);
+        assert_eq!(read(Some("%1\n")), Err("pane %1 publishes no session in @cockpit_session".into()));
         let none = Err("pane %1 publishes no session in @cockpit_session".to_string());
-        assert_eq!(session_of("%1", Some("%1\u{1f}\n")), none);
-        assert_eq!(session_of("%1", Some("%1\u{1f}not-a-uuid\n")), none);
+        assert_eq!(read(Some("%1\u{1f}\n")), none);
+        assert_eq!(read(Some("%1\u{1f}not-a-uuid\n")), none);
     }
 
     #[test]
