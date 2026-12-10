@@ -34,5 +34,13 @@
   "invalid-no-session.json": {
     "keyword": "required",
     "at": "$"
+  },
+  "invalid-switch-on.json": {
+    "keyword": "enum",
+    "at": "$.plugins[0].switch"
+  },
+  "invalid-switch-off-ran.json": {
+    "keyword": "maxItems",
+    "at": "$.plugins[0].effects"
   }
 }

@@ -42,7 +42,7 @@
       "minimum": 0
     },
     "plugins": {
-      "description": "One entry per plugin that ran, in the order it ran.",
+      "description": "One entry per plugin that holds a grant for the event, a plugin switched off too, in plugin order.",
       "type": "array",
       "items": { "$ref": "#/$defs/plugin" }
     }
@@ -76,15 +76,28 @@
           "uniqueItems": true
         },
         "dropped": {
-          "description": "The folders of the writes beyond the plugin's grant, each once, then board when its wake was beyond it.",
+          "description": "The folders of the writes beyond the plugin's grant, each once, then board when its wake was beyond it. An observed plugin's grant holds no write and no wake.",
           "type": "array",
           "items": { "$ref": "#/$defs/effect" },
           "uniqueItems": true
         },
+        "switch": {
+          "description": "The plugin's switch, @cockpit_plugin_<name>, when it is not on. With off the plugin did not run: us is 0, effects and dropped are empty, and there is no fault. With observe each folder it planned a write in is in dropped. Absent for on.",
+          "enum": ["off", "observe"]
+        },
         "fault": { "$ref": "#/$defs/fault" }
       },
       "required": ["name", "us", "effects", "dropped"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": { "properties": { "switch": { "const": "off" } }, "required": ["switch"] },
+      "then": {
+        "properties": {
+          "us": { "const": 0 },
+          "effects": { "maxItems": 0 },
+          "dropped": { "maxItems": 0 },
+          "fault": false
+        }
+      }
     },
     "fault": {
       "description": "How the plugin failed: the kind, and for a panic under cockpit-tui's src/ its place. Never its text.",

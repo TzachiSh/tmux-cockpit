@@ -360,10 +360,11 @@ and `wake`, which wakes the board's poller when a session stops (#2255, docs/sta
 - `on`, the default: the plugin runs.
 - `off`: the plugin does not run, so the board gets no subagent rows. At a session's end it
   deletes nothing either: the session's log stays, and so do the logs and lists nobody wrote for
-  7 days, as that sweep is the plugin's. The trace's own sweep still runs.
+  7 days, as that sweep is the plugin's. The trace's own sweep still runs. With `@cockpit_trace`
+  `on`, each call's line names the plugin as `off`.
 - `observe`: the plugin runs and none of its writes is made, and no wake. Under the default
-  `@cockpit_trace` each call where it planned one leaves a trace line that names the dropped
-  folders, and `board` for the wake.
+  `@cockpit_trace` each call where it planned one leaves a trace line that names the plugin as
+  `observe`, the dropped folders, and `board` for the wake.
 
 ```tmux
 set -g @cockpit_plugin_subagent-log observe

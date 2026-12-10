@@ -294,7 +294,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
 | `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/` (#2119): `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none. A sub verb in a tmux pane reads it with the plugin switches in one tmux call at each call, so a change needs no reload. Outside tmux it is `errors`. Any other value, or a tmux that does not answer the read, fails the call with exit 1, and no plugin runs (docs/configuration.md, Hook trace) |
-| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log` (#2119) or `wake` (#2255): `on` runs it, `off` runs it not, `observe` runs it and drops each write it plans, which the trace line names. Read with `@cockpit_trace` in its one tmux call. Outside tmux it is `on`. Any other value fails the call with exit 1, and no plugin runs (docs/configuration.md, Plugin switches) |
+| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log` (#2119) or `wake` (#2255): `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans and its wake. The trace line names `off` and `observe`. Read with `@cockpit_trace` in its one tmux call. Outside tmux it is `on`. Any other value fails the call with exit 1, and no plugin runs (docs/configuration.md, Plugin switches) |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`; an entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
 | `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the popup as `COCKPIT_PANEL_MODE`; any other word shows a message and binds `auto` |
@@ -3170,12 +3170,14 @@ note.
   `errors`, or a switch other than `on`, `off` and `observe`, fails the call with exit 1 and why on
   stderr: no plugin runs and nothing is written. Outside a pane it makes no tmux call, the mode is
   `errors` and every switch `on`.
-- An `off` plugin does not run, so the line has no entry for it. An observed one runs under a
-  grant that holds no write and no wake, so each folder it planned is in its `dropped`, then
-  `board` for a wake it asked (#2255), and under `errors` its call leaves a line. The ABI
-  stays 6: the scripts call nothing new.
-- The line's `schema_version` is 2, as `board` is new in `effects` and `dropped` (#2255). Lines
-  of version 1 never name it, and no shipped reader reads them.
+- An `off` plugin does not run. Its entry in the line holds `"switch": "off"`, `us` 0, empty
+  `effects` and `dropped`, and no fault. An observed one runs under a grant that holds no write
+  and no wake, so each folder it planned is in its `dropped`, then `board` for a wake it asked
+  (#2255). Its entry holds `"switch": "observe"`, and under `errors` its call leaves a line. An
+  `on` plugin's entry has no `switch`. The ABI stays 6: the scripts call nothing new.
+- The line's `schema_version` is 2, as the `switch` key (#2119) and `board` in `effects` and
+  `dropped` (#2255) are new. Lines of version 1, without either, were written by 0.8.5-rc.3,
+  and no shipped reader reads them.
 - The line is one JSON object by `contracts/trace-line.schema.json`: ids, names, counts and times.
   It never holds a prompt, a tool's input or response, or an error's or panic's text. The session
   and the prompt are 32 hex, every MCP tool is `mcp`, and a panic's place is kept only under the
