@@ -445,6 +445,70 @@ fn otlp_identical_lines_get_distinct_span_ids() {
     assert_ne!(s[0]["spanId"], s[1]["spanId"]);
 }
 
+/// #2119: a fault makes the span's status an error that names the plugin and the kind, and so does
+/// a drop by a plugin that is not observed. An observed plugin's drop and a clean call leave the
+/// status unset.
+#[test]
+fn otlp_a_fault_or_a_drop_is_an_error_status() {
+    let f = fixture("otlp-status");
+    let dropped = FULL.replace(r#","switch":"observe""#, "");
+    let canary = r#"{"name":"canary","us":38,"effects":[],"dropped":[],"fault":{"kind":"panic","at":"src/hook/plugins/canary.rs:29:9"}},"#;
+    assert!(FULL.contains(canary));
+    let observed = FULL.replace(canary, "");
+    put(
+        &trace_dir(&f),
+        &format!("{SID}.jsonl"),
+        &[FULL.to_string(), dropped, observed, line(1)],
+    );
+    let (_, v, _) = otlp(&f, &[SID, "--otlp"]);
+    let s = spans(&v);
+    let status: Vec<&Value> = s.iter().map(|s| &s["status"]).collect();
+    assert_eq!(*status[0], serde_json::json!({"code": 2, "message": "canary panic"}));
+    assert_eq!(
+        *status[1],
+        serde_json::json!({"code": 2, "message": "canary panic, subagent-log dropped subs"})
+    );
+    assert_eq!((status[2], status[3]), (&Value::Null, &Value::Null));
+}
+
+/// #2119: each plugin is a span event at the span's start, in the line's order, with its name,
+/// time, folders, switch and fault, a panic's place in the `code.*` keys.
+#[test]
+fn otlp_each_plugin_is_an_event() {
+    let f = fixture("otlp-events");
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[FULL.to_string()]);
+    let (_, v, _) = otlp(&f, &[SID, "--otlp"]);
+    let s = &spans(&v)[0];
+    let ev = s["events"].as_array().unwrap();
+    assert_eq!(ev.len(), 2);
+    for e in ev {
+        assert_eq!(
+            (&e["name"], &e["timeUnixNano"]),
+            (&serde_json::json!("cockpit.plugin"), &s["startTimeUnixNano"])
+        );
+    }
+    let (canary, log) = (&ev[0]["attributes"], &ev[1]["attributes"]);
+    let st = |v: &str| serde_json::json!({"stringValue": v});
+    let int = |v: &str| serde_json::json!({"intValue": v});
+    assert_eq!(attr(canary, "cockpit.plugin.name"), st("canary"));
+    assert_eq!(attr(canary, "cockpit.plugin.us"), int("38"));
+    assert_eq!(attr(canary, "cockpit.fault.kind"), st("panic"));
+    assert_eq!(attr(canary, "code.file.path"), st("src/hook/plugins/canary.rs"));
+    assert_eq!(
+        (attr(canary, "code.line.number"), attr(canary, "code.column.number")),
+        (int("29"), int("9"))
+    );
+    assert_eq!(attr(log, "cockpit.plugin.switch"), st("observe"));
+    assert_eq!(
+        attr(log, "cockpit.plugin.dropped"),
+        serde_json::json!({"arrayValue": {"values": [st("subs")]}})
+    );
+    assert_eq!(
+        attr(log, "cockpit.plugin.effects"),
+        serde_json::json!({"arrayValue": {"values": []}})
+    );
+}
+
 /// #2119: a line whose time OTLP cannot hold, here before 1970, makes no span and is counted on a
 /// stderr line of its own, after the count of lines that are no trace line. A read with no span
 /// prints nothing on stdout.

@@ -427,11 +427,66 @@ fn kv(key: &str, value: Value) -> Value {
     json!({"key": key, "value": value})
 }
 
+/// `v` as an OTLP int64 AnyValue, a decimal string as OTLP JSON writes 64-bit integers. None past
+/// i64::MAX.
+fn int(v: u64) -> Option<Value> {
+    Some(json!({"intValue": i64::try_from(v).ok()?.to_string()}))
+}
+
+/// A panic's place as `code.file.path`, `code.line.number` and `code.column.number`, when
+/// [`place`] keeps it, which holds the line and the column to 9 digits.
+fn code(at: &str) -> Option<(&str, u64, u64)> {
+    let mut parts = place(at)?.rsplitn(3, ':');
+    let (col, row, file) = (parts.next()?, parts.next()?, parts.next()?);
+    Some((file, row.parse().ok()?, col.parse().ok()?))
+}
+
+/// Plugin entry `e` as a span event at `at`, the span's start, since a line holds no plugin's
+/// start: its name, time, folders, switch and fault, a panic's place in the `code.*` keys.
+fn event(e: &Entry, at: u64) -> Option<Value> {
+    let words = |v: &[String]| json!({"arrayValue": {"values": v.iter().map(|w| json!({"stringValue": w})).collect::<Vec<_>>()}});
+    let mut a = vec![
+        kv("cockpit.plugin.name", json!({"stringValue": e.name})),
+        kv("cockpit.plugin.us", int(e.us)?),
+        kv("cockpit.plugin.effects", words(&e.effects)),
+        kv("cockpit.plugin.dropped", words(&e.dropped)),
+    ];
+    if let Some(sw) = &e.switch {
+        a.push(kv("cockpit.plugin.switch", json!({"stringValue": sw})));
+    }
+    if let Some(f) = &e.fault {
+        a.push(kv("cockpit.fault.kind", json!({"stringValue": f.kind})));
+        if let Some((file, row, col)) = f.at.as_deref().and_then(code) {
+            a.push(kv("code.file.path", json!({"stringValue": file})));
+            a.push(kv("code.line.number", int(row)?));
+            a.push(kv("code.column.number", int(col)?));
+        }
+    }
+    Some(json!({"timeUnixNano": at.to_string(), "name": "cockpit.plugin", "attributes": a}))
+}
+
+/// The error message of line `l`, or None when its status is unset: each fault as `<name> <kind>`
+/// and each drop as `<name> dropped <folders>`, joined by `, `. An observed plugin's drops are
+/// its switch at work, not a fault, so they set none.
+fn status(l: &Line) -> Option<String> {
+    let said: Vec<String> = l
+        .plugins
+        .iter()
+        .flat_map(|e| {
+            let fault = e.fault.as_ref().map(|f| format!("{} {}", e.name, f.kind));
+            let observed = e.switch.as_deref() == Some(Switch::Observe.name());
+            let drop = (!e.dropped.is_empty() && !observed).then(|| format!("{} dropped {}", e.name, e.dropped.join(",")));
+            fault.into_iter().chain(drop)
+        })
+        .collect();
+    (!said.is_empty()).then(|| said.join(", "))
+}
+
 /// Line `l` as an OTLP span of trace `trace_id` with id `span_id` from `start` to `end`: a root of
-/// kind INTERNAL named by its event, with its keys as attributes, an int64 as a decimal string as
-/// OTLP JSON writes one. No `flags`, so the Random trace flag is clear: the ids are derived from
-/// the line, not random.
-fn span(trace_id: &str, span_id: &str, l: &Line, (start, end): (u64, u64)) -> Value {
+/// kind INTERNAL named by its event, its keys as attributes, a [`event`] per plugin, and an error
+/// status when [`status`] gives one. No `flags`, so the Random trace flag is clear: the ids are
+/// derived from the line, not random. None when a plugin's time is past i64.
+fn span(trace_id: &str, span_id: &str, l: &Line, (start, end): (u64, u64)) -> Option<Value> {
     let mut a = Vec::new();
     for (k, v) in [
         ("cockpit.tool", &l.tool),
@@ -443,8 +498,9 @@ fn span(trace_id: &str, span_id: &str, l: &Line, (start, end): (u64, u64)) -> Va
         }
     }
     a.push(kv("cockpit.cut", json!({"boolValue": l.cut})));
-    a.push(kv("cockpit.tmux_calls", json!({"intValue": l.tmux_calls.to_string()})));
-    json!({
+    a.push(kv("cockpit.tmux_calls", int(u64::from(l.tmux_calls))?));
+    let events = l.plugins.iter().map(|e| event(e, start)).collect::<Option<Vec<_>>>()?;
+    let mut s = json!({
         "traceId": trace_id,
         "spanId": span_id,
         "name": l.event,
@@ -452,7 +508,12 @@ fn span(trace_id: &str, span_id: &str, l: &Line, (start, end): (u64, u64)) -> Va
         "startTimeUnixNano": start.to_string(),
         "endTimeUnixNano": end.to_string(),
         "attributes": a,
-    })
+        "events": events,
+    });
+    if let Some(m) = status(l) {
+        s["status"] = json!({"code": 2, "message": m});
+    }
+    Some(s)
 }
 
 /// Read `r` as one OTLP JSON TracesData line of trace `trace_id`, one span per kept line, and how
@@ -469,7 +530,7 @@ fn otlp(trace_id: &str, r: &Read) -> (Option<String>, usize) {
         let n = seen.entry(raw.as_str()).or_insert(0);
         let id = span_id(fnv_from(fnv(raw), &n.to_le_bytes()));
         *n += 1;
-        spans.extend(id.zip(nanos(l)).map(|(id, t)| span(trace_id, &id, l, t)));
+        spans.extend(id.zip(nanos(l)).and_then(|(id, t)| span(trace_id, &id, l, t)));
     }
     let unheld = r.lines.len() - spans.len();
     if spans.is_empty() {
@@ -799,5 +860,13 @@ pub(in crate::hook) mod tests {
         assert_eq!(span_id(0), None);
         assert_eq!(span_id(1), Some("0000000000000001".into()));
         assert_eq!(span_id(0xaf63_dc4c_8601_ec8c), Some("af63dc4c8601ec8c".into()));
+    }
+
+    /// #2119: a panic's place splits into its file, line and column, and a place [`place`] does not
+    /// keep gives none.
+    #[test]
+    fn a_panic_place_splits_into_file_line_and_column() {
+        assert_eq!(code(CANARY_AT), Some(("src/hook/plugins/canary.rs", 29, 9)));
+        assert_eq!(code(OUTSIDE), None);
     }
 }

@@ -368,9 +368,10 @@ dropped. No span sets the W3C Random trace flag. An OTel SDK generates random id
 ([ID Generators](https://opentelemetry.io/docs/specs/otel/trace/sdk/#id-generators)), and the API
 asks only that an id has a non-zero byte
 ([SpanContext](https://opentelemetry.io/docs/specs/otel/trace/api/#spancontext)). A span starts at
-the line's second, so its start is to the second, and ends its microseconds later. A line whose
-time OTLP cannot hold, or whose id hashes to zero, makes no span and is counted on stderr. A session
-of all zeros is refused, as OTLP has no such trace id.
+the line's second, so its start is to the second, and ends its microseconds later. Each plugin is a
+span event. A fault, or a drop by a plugin that is not observed, makes the span's status an error. A
+line whose time OTLP cannot hold, or whose id hashes to zero, makes no span and is counted on stderr.
+A session of all zeros is refused, as OTLP has no such trace id.
 
 ```sh
 cockpit-tui trace %3
