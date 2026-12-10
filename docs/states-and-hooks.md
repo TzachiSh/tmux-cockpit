@@ -642,6 +642,24 @@ read job state from outside, and writes each pane through `agent-state poll`. A 
 `state` maps `blocked` to `needs-input` (the ask is `<name> needs you`), `failed` to
 `error`, `working` to `running`, `done` to `done`; anything else is idle.
 
+**The worker's wake (#2255).** A job's turn ends with `Stop` in its worker, whose
+`sub-reconcile` runs the `wake` plugin with no tmux call: out of a pane the hook reads no option.
+The plugin pokes each poller's FIFO in `tmux-cockpit/wake/` under the worker's state folder
+(docs/tui.md, "The poller's wake"), so the poller reads the job at once and not at its next tick.
+
+- A job's start and its prompt still wait for the tick. `SessionStart` and `UserPromptSubmit`
+  do not go through the dispatcher yet, and the plugin gains those grants when they do. See the
+  note on #2112: https://github.com/TzachiSh/tmux-cockpit/issues/2112#issuecomment-7573574620
+- A poke that fails is the call's error, but in a worker it shows nowhere, as with every
+  `sub-*` verb there: `hook_run` shows a fault only in tmux, and agent-state exits 0.
+- A pane's `Stop` pokes too. It costs one more poller tick in that 250 ms window: one
+  `tmux list-panes` and the screen read. The `claude agents --json` read runs only when the
+  panes changed or a bound pane waits.
+- With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, a worker's wake is not measured.
+- A worker whose `XDG_STATE_HOME` differs from the tmux server's pokes a folder no poller
+  waits on, and nothing detects it. A worker can't learn the server's folder without tmux, so
+  detecting it would need the guess already ruled out, and the tick still reads the job.
+
 **The job marker (#2255).** A worker's status line carries its job: `scripts/agent-context`
 prints the `·` as an OSC 8 link to `cockpit-job:<session_id>`, only for an id that is
 `[A-Za-z0-9_-]{1,64}` whole (`scripts/lib/job.sh`). agent-context takes a run for a

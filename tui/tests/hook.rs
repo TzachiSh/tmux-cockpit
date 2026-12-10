@@ -210,7 +210,10 @@ fn a_sub_verb_in_a_pane_reads_cockpit_trace_once_and_on_leaves_a_line_each_call(
         assert_eq!(verb_on(&state, "sub-start", &p, &env), (Some(0), String::new()), "{id}");
     }
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
-    assert_eq!(calls, "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log\n".repeat(2));
+    assert_eq!(
+        calls,
+        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_wake\n".repeat(2)
+    );
     let trace = std::fs::read_to_string(state.join(format!("tmux-cockpit/trace/{sid}.jsonl"))).unwrap_or_default();
     let lines: Vec<serde_json::Value> = trace.lines().map(|l| serde_json::from_str(l).expect("a JSON line")).collect();
     assert_eq!(lines.len(), 2, "{trace}");
@@ -234,7 +237,7 @@ fn a_sub_verb_whose_trace_read_fails_or_names_no_mode_runs_no_plugin_and_exits_1
     for (stub, why) in [
         (
             ("STUB_FAIL", "1"),
-            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log: no server running on /zz",
+            "tmux gave no @cockpit_trace, @cockpit_plugin_subagent-log, @cockpit_plugin_wake: no server running on /zz",
         ),
         (("STUB_TRACE", "loud"), r#"@cockpit_trace is "loud": off, on or errors"#),
     ] {
@@ -259,7 +262,10 @@ fn a_sub_verb_reads_its_plugin_switches_in_the_one_call() {
         assert_eq!(verb_on(&state, "sub-start", &p, &env), (Some(0), String::new()), "{id}");
     }
     let calls = std::fs::read_to_string(f.0.join("calls")).unwrap_or_default();
-    assert_eq!(calls, "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log\n".repeat(2));
+    assert_eq!(
+        calls,
+        "show-options -gq @cockpit_trace @cockpit_plugin_subagent-log @cockpit_plugin_wake\n".repeat(2)
+    );
     assert!(!state.join("tmux-cockpit/subs").exists(), "subagent-log ran");
 }
 
@@ -301,6 +307,26 @@ fn a_switch_that_names_no_mode_fails_the_sub_verb_and_runs_no_plugin() {
         (Some(1), String::new(), format!("{why}\n"))
     );
     assert!(!state.exists(), "no plugin ran");
+}
+
+/// #2255: sub-reconcile's wake pokes each FIFO in `wake/` after the writes, and a poke that fails
+/// exits 1 with its words on stderr. The subagent log row it comes after is written.
+#[test]
+fn a_stop_whose_poke_fails_exits_1_with_why() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture("wake-fails");
+    let (state, sid) = (f.0.join("state"), "aaaaaaaa-1111-4222-8333-444444444444");
+    let root = state.join("tmux-cockpit");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(root.join("wake"), "").unwrap();
+    let why = format!(
+        "cockpit-tui: hook: cannot read {}: Not a directory (os error 20)\n",
+        root.join("wake").display()
+    );
+    let p = format!(r#"{{"session_id":"{sid}"}}"#);
+    assert_eq!(verb_said(&state, "sub-reconcile", &p, &[]), (Some(1), String::new(), why));
+    assert!(root.join(format!("subs/{sid}.log")).exists(), "the log row");
 }
 
 #[test]
