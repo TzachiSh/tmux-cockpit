@@ -13,6 +13,8 @@
 # the life of the server: nothing a background job does may touch tmux (#174), so no hook could
 # start it when a job appears. A tick is a list-panes; claude is read only when it can matter.
 #   usage: agent-poll [--once]    --once: one poll, no publishing, then exit (the tests).
+#          agent-poll start|tick <poller pid>|tick once|fail claim|wake|release <poller pid>
+#                                 the poller's steps, which it runs itself (step below, #2255).
 # Every @cockpit_bg_poll seconds (default 10; "off" never starts), and 250 ms after a poke, which
 # tmux's hooks send (wake_open below, #2255). It leaves when the server
 # goes and on every signal; a failed or missing claude writes nothing and the poller
@@ -51,9 +53,8 @@ MYDIR=${CLAUDE_CONFIG_DIR:-}
 idle=0                        # ticks in a row with no pane of this dir; a dir poller leaves at 3
 # The timed layout save (#1691 task 6) is the default poller's alone, as a dir poller comes and
 # goes, and runs only with a cockpit-tui that meets TUI_MIN, lib/tui.sh's tui_check, asked once
-# here (#1899).
+# a poller, by its start step (#1899).
 timer=""
-[ -n "$KEY" ] || ! tui_check >/dev/null || timer=1
 US=$'\037'
 
 # One tmux read a tick, for all it needs. Sets every, the seconds to the next tick or "off"
@@ -108,22 +109,9 @@ claim() {
     else "$COCKPIT_TUI_BIN" poll-claim "$$" "$SLOT" "$DIROPT" "$MYDIR" "$KEY_CLASH $KEY"
     fi
 }
-# Our own pid only (a later poller's stays), dropped by `cockpit-tui poll-release`, and a sleep
-# child still running goes with us. poll-release exits 0 once it has asked tmux, and a drop that
-# tmux refused leaves our pid in the slot: poll_alive reads it as no poller once we are gone, so
-# the next claim takes the slot over.
+# The release step for our pid, and a sleep child still running goes with us.
 release() {
-    # The slot still ours: the guard of the take-backs and of the drop (tmux's equality format).
-    local mine="#{==:#{$SLOT},$$}"
-    # A dir refused for sharing this key (claim, start_poller) may take the slot now, so that
-    # message goes, but only while the slot is still ours: a poller refused at its claim keeps the
-    # message it wrote (#1978). First, as the drop below empties the slot.
-    [ -z "$KEY" ] || poll_err_back "$KEY_CLASH $KEY" "$mine"
-    # Its own read error goes with it, on the same terms (#2009): another poller that fails the
-    # same way puts it back at its next failing tick (#1997). A poller refused at its claim keeps
-    # the one it took on at its start.
-    [ -z "$lasterr" ] || poll_err_back "$lasterr" "$mine"
-    "$COCKPIT_TUI_BIN" poll-release "$mine" "$SLOT" ${KEY:+"$DIROPT"}
+    step release "$$"
     [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
     # A signal between `sleep &` and `sleeper=$!` leaves the pid unsaved; the sleep is still a
     # live job of ours. A loop, not `kill $(jobs -p)`: with no job that would still run kill.
@@ -221,8 +209,9 @@ unbind() {                    # <pane> <marked: 1|""> <fg mark|""> <@panestate> 
     "$here/agent-state" poll off "$1" >/dev/null 2>&1
 }
 
-# What one tick works from, set by scan_panes and read_jobs.
-lastsig=""
+# What one tick works from, set by scan_panes and read_jobs. lastsig, LT, idle, timer and lasterr
+# come from the last step, through state_in; ME is the poller's pid, or once.
+lastsig="" lasterr="" ME=""
 S_LIVE="" S_BOUND="" S_CAND="" S_SIG="" S_ROWS=$'\n' S_SERIOUS="" S_OWN="" S_CL="" S_SKIP=""
 S_PEND=""
 # Each claude pane's title at the last tick (LT) and at this one (NT): the retry's trigger.
@@ -491,7 +480,7 @@ EOT
 tick() {
     scan_panes || return 1
     # Someone else holds the slot (it was taken over): leave it to them.
-    [ "$once" = 1 ] || [ "$S_OWN" = "$$" ] || return 1
+    [ "$ME" = once ] || [ "$S_OWN" = "$ME" ] || return 1
     # A dir poller with no pane of its dir for three ticks in a row leaves: a count, not a clock.
     # The default one stays, as nothing a job does could start it again (#194).
     if [ -n "$KEY" ] && [ -z "$S_MINE" ]; then
@@ -524,34 +513,142 @@ tick() {
     return 0
 }
 
-interval; [ "$every" = off ] && exit 0
-sleeper=""
-# A read error the option holds is one a poller before this one said: this one takes it on, and
-# a good read takes it back. Any other message is another writer's, with its own take-back (#1978).
-lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
-case "$lasterr" in "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE"|"$E_CLAIM") ;;
-    *) lasterr="" ;;
+# The state between steps, one record a line: its name, a tab, then its fields. Each title is the
+# last field of its record: tmux escapes a tab in it. state_in reads what the last step printed,
+# on stdin.
+state_in() {
+    local k a b
+    while IFS=$T read -r k a b; do
+        case $k in
+            lasterr) lasterr=$a ;;
+            idle) idle=${a:-0} ;;
+            timer) timer=$a ;;
+            sig) lastsig="$lastsig$a$T$b"$'\n' ;;
+            title) LT[$a]=$b ;;
+        esac
+    done
+}
+# What the next step works from, on stdout, with every and due (interval) for the poller's wait
+# and timed save.
+state_out() {
+    local k l
+    printf 'every\t%s\ndue\t%s\nlasterr\t%s\nidle\t%s\ntimer\t%s\n' "${every-}" "${due-}" \
+        "$lasterr" "$idle" "$timer"
+    while IFS= read -r l; do
+        [ -z "$l" ] || printf 'sig\t%s\n' "$l"
+    done <<EOT
+$lastsig
+EOT
+    for k in "${!LT[@]}"; do printf 'title\t%s\t%s\n' "$k" "${LT[$k]}"; done
+}
+
+# The poller's steps (#2255), each run by the poller below as a child of its own (step): start,
+# tick, fail and release. tick exits 1 when the poller is to stop: no server, the slot another
+# poller's, or a dir poller with no pane of its dir for three ticks.
+case ${1:-} in
+start)
+    # The timed save's check, once a poller (#1899).
+    [ -n "$KEY" ] || ! tui_check >/dev/null || timer=1
+    interval
+    # A read error the option holds is one a poller before this one said: this one takes it on,
+    # and a good read takes it back. Any other message is another writer's, with its own
+    # take-back (#1978).
+    if [ "$every" != off ]; then
+        lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
+        case "$lasterr" in
+            "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE"|"$E_CLAIM") ;;
+            *) lasterr="" ;;
+        esac
+    fi
+    state_out
+    exit 0
+    ;;
+tick)                         # <poller pid>|once
+    ME=${2:-}
+    state_in
+    # The poller has its slot and wake now: an E_CLAIM or E_WAKE taken on at start goes, before
+    # this tick's binds.
+    if [ "$ME" != once ]; then
+        case "$lasterr" in "$E_WAKE"|"$E_CLAIM") poll_err "" ;; esac
+    fi
+    rc=1
+    if tick; then rc=0; [ "$ME" = once ] || interval; fi
+    state_out
+    exit "$rc"
+    ;;
+fail)                         # claim|wake
+    # A poller with no slot it could claim, or no wake, would leave the dir with no poller, or
+    # read only every @cockpit_bg_poll seconds. It says so and does not start, rather than poll
+    # on its tick alone. The message outlives it: the next poller takes it on at its start, and
+    # takes it back once its own slot and wake are made.
+    state_in
+    case ${2:-} in claim) poll_err "$E_CLAIM" ;; wake) poll_err "$E_WAKE" ;; *) exit 2 ;; esac
+    lasterr=""
+    state_out
+    exit 0
+    ;;
+release)                      # <poller pid>
+    # Our own pid only (a later poller's stays), dropped by cockpit-tui poll-release. A dir
+    # refused for sharing this key (claim, start_poller) may take the slot now, so that message
+    # goes, but only while the slot is still ours: a poller refused at its claim keeps the message
+    # it wrote (#1978). First, as the drop below empties the slot. Its own read error goes with
+    # it, on the same terms (#2009): another poller that fails the same way puts it back at its
+    # next failing tick (#1997). A poller refused at its claim keeps the one it took on at its
+    # start. poll-release exits 0 once it has asked tmux, and a drop that tmux refused leaves our
+    # pid in the slot: poll_alive reads it as no poller once we are gone, so the next claim takes
+    # the slot over.
+    state_in
+    case ${2:-} in ''|*[!0-9]*) exit 2 ;; esac
+    # The slot still ours: the guard of the take-backs and of the drop (tmux's equality format).
+    mine="#{==:#{$SLOT},$2}"
+    [ -z "$KEY" ] || poll_err_back "$KEY_CLASH $KEY" "$mine"
+    [ -z "$lasterr" ] || poll_err_back "$lasterr" "$mine"
+    "$COCKPIT_TUI_BIN" poll-release "$mine" "$SLOT" ${KEY:+"$DIROPT"}
+    exit 0
+    ;;
 esac
-if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
+
+# The poller: it runs each step as a child, on the state the last one printed, and keeps what
+# that one prints in st. bash runs the step, not its path: a step is no poller, and does not
+# carry the poller's name. Without fd 7: the wake is the poller's alone. Sets every and due from
+# the record.
+self=$d
+st=""
+step() {                      # <step> [<arg>]
+    local rc k a
+    st=$("$BASH" "$self" "$@" <<<"$st" 7<&-); rc=$?
+    every="" due=""
+    while IFS=$T read -r k a; do
+        case $k in every) every=$a ;; due) due=$a ;; esac
+    done <<EOT
+$st
+EOT
+    return "$rc"
+}
+
+step start; [ "$every" = off ] && exit 0
+sleeper=""
+if [ "$once" = 1 ]; then
+    # One tick and the save the start's read found due, as the loop's first tick would.
+    d0=$due
+    step tick once && { due=$d0; timed_save; }
+    exit 0
+fi
 
 # Every exit path lets go of the slot: the script calls cleanup_traps, whose EXIT trap runs
 # release, and HUP, INT and TERM end the script by that signal once release has run (#2219). In
 # place before the claim: a HUP just after it publishes our pid would otherwise leave that pid
 # behind. release only unsets a slot that holds our own pid, so running before any claim is
 # harmless. Each trap ignores HUP, INT and TERM first, so a signal cannot cut release short
-# (#1411). A release whose tmux call hangs then ends by a HUP or TERM to that tmux client, or by
-# kill -9.
+# (#1411): the release step inherits that. A release whose tmux call hangs then ends by a HUP or
+# TERM to that tmux client, or by kill -9.
 cleanup_traps release
 # A claim that could not run leaves the dir with no poller: it says so, as the wake below does.
-claim; case $? in 0) ;; 1) exit 0 ;; *) poll_err "$E_CLAIM"; lasterr=""; exit 0 ;; esac
-# A poller with no wake would read only every @cockpit_bg_poll seconds. It says so and does not
-# start, rather than poll on its tick alone (#2255). Each message outlives its poller: the next
-# one takes it on at its start (above), and takes it back once its own slot and wake are made.
-if ! wake_open; then poll_err "$E_WAKE"; lasterr=""; exit 0; fi
-case "$lasterr" in "$E_WAKE"|"$E_CLAIM") poll_err "" ;; esac
+claim; case $? in 0) ;; 1) exit 0 ;; *) step fail claim; exit 0 ;; esac
+if ! wake_open; then step fail wake; exit 0; fi
 while :; do
-    tick || break
-    interval; [ "$every" = off ] && break
+    step tick "$$" || break
+    [ "$every" = off ] && break
     timed_save
     # Until a poke or the tick. A signal ends the read at once, and the trap runs. After a poke,
     # 250 ms for the rest of a burst, then what came in meanwhile is read: one tick for all of it.
