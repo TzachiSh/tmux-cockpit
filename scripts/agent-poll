@@ -435,8 +435,6 @@ EOT
 # scan and nothing else.
 read_jobs() {
     local out rc
-    [ -n "$S_SERIOUS" ] || [ "$S_SIG" != "$lastsig" ] || return 1
-    [ -n "$S_SERIOUS" ] || [ -n "$S_SIG" ] || { lastsig=""; return 1; }
     [ -n "$S_SERIOUS" ] || sig_news || { lastsig=$S_SIG; return 1; }
     # A read nobody waits on stays quiet when it cannot run, and is tried once per change of
     # the panes: a failing claude would otherwise be run again every tick, for nothing.

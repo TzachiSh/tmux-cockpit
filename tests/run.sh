@@ -26740,6 +26740,14 @@ av_wait '[ "$(avj "$AVMKS")" = "aa|alpha|running|" ]'
 is "a marker that shows with no title change is read on the next tick (#2255)" \
    "aa|alpha|running|" "$(avj "$AVMKS")"
 av_tm kill-pane -t "$AVMKS"
+# A claude pane that closes binds nothing new either (#2273): one whose marker names no job's
+# session is read once when it shows, and not when it closes.
+av_after 1; n0=$(av_reads); AVZ=$(av_mk s-zz)
+av_wait "[ \$(av_reads) -gt $n0 ]"
+av_after 1; n0=$(av_reads)
+av_tm kill-pane -t "$AVZ"; av_after 3
+is "a claude pane that closes is not read for (#2273)" "$n0" "$(av_reads)"
+unset AVZ
 # A read nobody waits on that fails is tried once per change of the panes, not every tick.
 pid_sig TERM "$AVTP" "$AVTPS" >/dev/null
 av_wait "av_gone $AVTP" || av_kill "$AVTP"; wait "$AVTP" 2>/dev/null
