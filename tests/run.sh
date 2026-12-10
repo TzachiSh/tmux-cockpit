@@ -24352,12 +24352,15 @@ echo "== accounts switch hands a pane with the account mod to the mod (#1817) ==
 # with no reading, so 2 is next. A second switch picks main, its own login, and drops the bill. A
 # token the mod refused restarts the pane, naming the refusal. The restart forgets
 # what the mod wrote with the claude it ends, and so does a SessionEnd that ends claude, so a new
-# claude without the mod restarts. No token file is made: the switch only names it.
+# claude without the mod restarts. Account 2's token file is a fake, as the switch only checks that
+# it is a file. A pick with no token file restarts, naming the file.
 if need_tmux "accounts switch through the account mod"; then :; else
 AMS="cockpit-ams-$$"; SOCKS="$SOCKS $AMS"
 amsd=$(cd -P "$(mktmpd)" && pwd); amsh="$amsd/h"
 mkdir -p "$amsh/.claude" "$amsh/.claude-2" "$amsh/.claude-3"
 (umask 077; mkdir -p "$amsd/state/tmux-cockpit/accounts")
+amstok="$amsd/cfg/tmux-cockpit/tokens/2"
+(umask 077; mkdir -p "${amstok%/*}" && printf 'sk-ant-oat01-fake\n' > "$amstok")
 printf '%s\n' '#!/bin/sh' 'printf "%s|\n" "${CLAUDE_CONFIG_DIR-}" > "$AMSOUT"' \
     'exec tail --pid="$AMSPID" -f "$SUITE_IDLE"' > "$amsd/zzclaude"
 chmod +x "$amsd/zzclaude"
@@ -24408,6 +24411,17 @@ is "a pane whose mod refused the token restarts under the next open account, and
     "$(ams_run "$amsp")"
 is "the restart forgets the bill, its file, the mod's mark and what the mod said (#1817)" \
     "|||" "$(ams_bill)"
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
+    >/dev/null
+# With no token file for 2 the mod would refuse the bill at the next prompt, and lose it: the
+# switch restarts and names the file.
+mv "$amstok" "$amstok.off"
+ams_done loaded
+is "a pane whose next account has no token file restarts, and stderr names the file (#1817)" \
+    "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2 has no setup-token file at $amstok;|||" \
+    "$(ams_run "$amsp");$(ams_bill)"
+mv "$amstok.off" "$amstok"
 "$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null

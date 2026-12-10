@@ -441,11 +441,12 @@ fn accounts_start(name: &str, pane: &str) -> Result<(), String> {
 ///
 /// #1817: a claude whose account mod is loaded is not restarted. [`switch_way`] decides from the
 /// pane's `@cockpit_bill_mod` and `@cockpit_bill_said`, which the mod writes through agent-state's
-/// `account-mod`. The switch writes the next account and its token file
-/// ([`path_for`](accounts_token::path_for)) into `@cockpit_bill` and `@cockpit_bill_file`, and
-/// the mod sends the pane's model requests on that token. A pick that is the pane's own login
-/// account unsets them. Otherwise it restarts as above, the one fallback the owner allowed: "The
-/// restart switch stays as the fallback when the mod is off or a token is dead"
+/// `account-mod`, and [`token_kept`] restarts a pick that has no token file. The switch writes
+/// the next account and its token file ([`path_for`](accounts_token::path_for)) into
+/// `@cockpit_bill` and `@cockpit_bill_file`, and the mod sends the pane's model requests on that
+/// token. A pick that is the pane's own login account unsets them. Otherwise it restarts as above,
+/// the one fallback the owner allowed: "The restart switch stays as the fallback when the mod is
+/// off or a token is dead"
 /// (<https://github.com/TzachiSh/tmux-cockpit/issues/1599#issuecomment-7511011223>, answer 3).
 /// Each way returns one line in `said` that says what it did, and the restart's line says why. The
 /// switch by hand says it on stderr. Auto mode does not log it, as its own line names the move and
@@ -508,7 +509,8 @@ fn accounts_switch(pane: &str, note: &dyn Fn(&str)) -> Result<Moved, String> {
         .split_once('\u{1f}')
         .ok_or_else(|| format!("tmux did not say whether {pane}'s claude has the account mod"))?;
     let bill = ["@cockpit_bill", "@cockpit_bill_file", "@cockpit_bill_said"];
-    let why = match switch_way(&next, login.as_deref(), mark, said).map_err(|e| format!("{pane}'s {e}"))? {
+    let way = switch_way(&next, login.as_deref(), mark, said).map_err(|e| format!("{pane}'s {e}"))?;
+    let why = match token_kept(way, &next)? {
         Way::Mod => {
             let file = accounts_token::path_for(&next)?;
             let file = file.to_str().ok_or_else(|| format!("{}: not UTF-8", file.display()))?;
@@ -592,6 +594,23 @@ enum Way {
     Clear,
     /// The restart, with why the account mod cannot take the switch.
     Restart(String),
+}
+
+/// #1817: `way`, but a [`Way::Mod`] onto `next` restarts when `next` has no token file at
+/// [`path_for`](accounts_token::path_for), as the account mod would refuse the bill at the pane's
+/// next prompt and that prompt would be lost. The check is
+/// [`Path::is_file`](std::path::Path::is_file) alone: the switch never reads a token. Err when no
+/// config folder names the path.
+fn token_kept(way: Way, next: &str) -> Result<Way, String> {
+    if way != Way::Mod {
+        return Ok(way);
+    }
+    let file = accounts_token::path_for(next)?;
+    if file.is_file() {
+        return Ok(Way::Mod);
+    }
+    let shown = crate::store::shown(&file);
+    Ok(Way::Restart(format!("{next} has no setup-token file at {shown}")))
 }
 
 /// #1817: the way a switch to `next` goes for a pane whose login account is `login`, off what
