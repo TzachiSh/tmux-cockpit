@@ -4124,8 +4124,8 @@ workspace, no crate split.
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
-| `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake` (#2255) |
-| `poll` | `cockpit-tui poll-jobs`, agent-poll's read of the background jobs: `claude agents --json --all` through `data::agents`' runner under a 5 s deadline, the worst state of all and the one job each pane's marker names; exit 3 for no claude, 4 for a failed or late read, 5 for an answer that is no array (#2255) |
+| `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake`, which `wake_make` makes (#2255) |
+| `poll` | `cockpit-tui poll-jobs`, agent-poll's read of the background jobs: `claude agents --json --all` through `data::agents`' runner under a 5 s deadline, the worst state of all and the one job each pane's marker names; exit 3 for no claude, 4 for a failed or late read, 5 for an answer that is no array (#2255). And agent-poll's slot and wake, until #2255 PR 3b-1b removes them: `poll-claim`, the slot's compare-and-set with its own copy of `poll_alive`; `poll-release`, the slot's drop with its two take-backs; `poll-wake`, the FIFO made and its path printed |
 | `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a sub verb in a tmux pane reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
@@ -4205,8 +4205,9 @@ entries of the exact form `cockpit-board-<digits>` are read.
 
 `scripts/agent-poll` is woken through a FIFO, not a tmux channel: an agent-view worker's hook
 may not touch tmux (#174), and the worker's poke comes next (#2255).
-Each poller makes `<server pid>.<key or 0>` (mode 600) in `tmux-cockpit/wake` in the state
-folder, holds it open read-write, and waits on it with its tick as the timeout.
+Each poller has `cockpit-tui poll-wake` make `<server pid>.<key or 0>` (mode 600) in
+`tmux-cockpit/wake` in the state folder, holds it open read-write, and waits on it with its tick
+as the timeout.
 `cockpit-tui poke` opens each FIFO there `O_WRONLY | O_NONBLOCK | O_NOFOLLOW` and writes one
 byte, so it never waits. ENXIO (no reader), ENOENT (gone since the folder was read) and EAGAIN
 (a full pipe, whose reader has wakes waiting) are no-ops, an entry that is no FIFO is never

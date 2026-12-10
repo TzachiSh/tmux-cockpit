@@ -15940,8 +15940,9 @@ else
             "held|0|" 'rm -rf *' cockpit-panel -p %1
         xt_is "$xt_s" "cockpit-board: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "held|0|" 'rm -rf *' cockpit-board -p %1 -c c0
-        xt_is "$xt_s" "agent-poll: a $xt_s to the group cannot cut its EXIT trap's release short" \
-            "held|0|unset" 'tmux if-shell *set-option -gu*' agent-poll
+        XT_BIN=$COCKPIT_TUI_BIN xt_is "$xt_s" \
+            "agent-poll: a $xt_s to the group cannot cut its EXIT trap's release short" \
+            "held|0|unset" 'tmux -u if-shell *set-option -gu*' agent-poll
         XT_BIN=$XT/p/bin/cockpit-tui \
             xt_is "$xt_s" "tui-fetch: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "held|0|" 'rm -rf *' tui-fetch
@@ -15991,8 +15992,9 @@ else
         xt_n+=" after release"
         case $xt_s in HUP) xt_w=-1 ;; *) xt_w=-15 ;; esac
         if ! command -v python3 >/dev/null 2>&1; then skip_ "$xt_n (no python3)"
-        else rm -f "$XT/done"; is "$xt_n" "held|$xt_w||unset" "$(xt_py "$xt_s" \
-            'tmux show-option -gqv @cockpit_poll_pid' agent-poll)|$(cat "$XT/done" 2>/dev/null)"
+        else rm -f "$XT/done"; is "$xt_n" "held|$xt_w||unset" "$(XT_BIN=$COCKPIT_TUI_BIN \
+            xt_py "$xt_s" 'tmux -u show-option -gqv @cockpit_poll_pid' agent-poll)|$(cat \
+            "$XT/done" 2>/dev/null)"
         fi
     done
     # A HUP while mktemp's answer is held inside own_tmpdir or own_tmpfile, before the script's
@@ -26562,10 +26564,9 @@ av_wait "av_gone ${AVSC:-0}" && AVLEFT=yes || AVLEFT=no
 is "...and did not outlive it" "yes" "$AVLEFT"
 av_tm set-option -g @cockpit_bg_poll 1
 # A HUP that lands right after the claim has published the pid must not leave it there: the
-# traps are in place before the claim. The DEBUG trap sends it at the claim's read-back, the
-# first command after the set: its text names the slot as $SLOT since #194.
-AVHUP='case "$BASH_COMMAND" in "[ \"\$(tmux show-option -gqv \"\$SLOT\""*)'
-AVHUP="$AVHUP kill -HUP \$\$ ;; esac"
+# traps are in place before the claim. The DEBUG trap sends it at wake_open, the first command
+# after the claim, which cockpit-tui poll-claim makes (#2255).
+AVHUP='case "$BASH_COMMAND" in wake_open) kill -HUP $$ ;; esac'
 av_tm set-option -g @cockpit_bg_poll 3600
 av_tm set-option -gu @cockpit_poll_pid
 "${AVDFL[@]}" -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVF/done.json" \

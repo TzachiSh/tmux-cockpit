@@ -39,8 +39,6 @@ here=${d%/*}
 . "$here/lib/tmpdir.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/job.sh
 . "$here/lib/job.sh" 2>/dev/null || exit 0
-# shellcheck source=lib/xdg.sh
-. "$here/lib/xdg.sh" 2>/dev/null || exit 0
 
 # One poller per Claude config dir (#194). COCKPIT_POLL_KEY is the dir's cksum, empty for the
 # default dir: this poller's slot, @cockpit_poll_pid or @cockpit_poll_pid_<key>, and the panes it
@@ -97,40 +95,16 @@ timed_save() {
     return 0
 }
 
-# One slot per server. The claim is a compare-and-set inside the tmux server, which runs one
-# command at a time: the slot is taken only if it still holds what was read, whether that was
-# nothing or a dead poller's pid, so two pollers racing for it cannot both win. A poller also
-# rechecks the slot every tick (tick below), so a wrong answer from poll_alive costs one tick.
-claim() {
-    local cur have
-    # A dir's slot is that dir's alone: two dirs on one cksum never share it (#194).
-    if [ -n "$KEY" ]; then
-        have=$(tmux show-option -gqv "@cockpit_poll_dir_$KEY" 2>/dev/null)
-        if [ "$have" != "$MYDIR" ]; then
-            tmux set-option -g @cockpit_poll_err "$KEY_CLASH $KEY" 2>/dev/null
-            return 1
-        fi
-    fi
-    cur=$(tmux show-option -gqv "$SLOT" 2>/dev/null)
-    if [ -n "$cur" ] && [ "$cur" != "$$" ] && poll_alive "$cur"; then return 1; fi
-    # Not a pid: clear it, then compete for the empty slot like everyone else.
-    case "$cur" in *[!0-9]*) tmux set-option -gu "$SLOT" 2>/dev/null; cur="" ;; esac
-    tmux if-shell -F "#{==:#{$SLOT},$cur}" "set-option -g $SLOT $$" 2>/dev/null
-    [ "$(tmux show-option -gqv "$SLOT" 2>/dev/null)" = "$$" ]
-}
-# Our own pid only (a later poller's stays), and a sleep child still running goes with us.
+# One slot per server and config dir, taken by `cockpit-tui poll-claim` (tui/src/poll.rs), a
+# compare-and-set inside the tmux server: two pollers racing for it cannot both win. A poller also
+# rechecks the slot every tick (tick below), so a wrong answer from the claim's poll_alive twin
+# costs one tick. A dir refused for sharing its key is said in @cockpit_poll_err (KEY_CLASH, #194).
+claim() { "$COCKPIT_TUI_BIN" poll-claim "$$" "$KEY_CLASH"; }
+# Our own pid only (a later poller's stays), by `cockpit-tui poll-release`, which also takes back
+# the key clash and this poller's read error while the slot is still ours (#1978, #2009). A sleep
+# child still running goes with us.
 release() {
-    local drop="set-option -gu $SLOT"
-    [ -z "$KEY" ] || drop="$drop ; set-option -gu @cockpit_poll_dir_$KEY"
-    # A dir refused for sharing this key (claim, start_poller) may take the slot now, so that
-    # message goes, but only while the slot is still ours: a poller refused at its claim keeps the
-    # message it wrote (#1978). First, as the drop below empties the slot.
-    [ -z "$KEY" ] || poll_err_back "$KEY_CLASH $KEY" "#{==:#{$SLOT},$$}"
-    # Its own read error goes with it, on the same terms (#2009): another poller that fails the
-    # same way puts it back at its next failing tick (#1997). A poller refused at its claim keeps
-    # the one it took on at its start.
-    [ -z "$lasterr" ] || poll_err_back "$lasterr" "#{==:#{$SLOT},$$}"
-    tmux if-shell -F "#{==:#{$SLOT},$$}" "$drop" 2>/dev/null
+    "$COCKPIT_TUI_BIN" poll-release "$$" "$KEY_CLASH" "$lasterr"
     [ -n "$sleeper" ] && kill "$sleeper" 2>/dev/null
     # A signal between `sleep &` and `sleeper=$!` leaves the pid unsaved; the sleep is still a
     # live job of ours. A loop, not `kill $(jobs -p)`: with no job that would still run kill.
@@ -146,25 +120,15 @@ release() {
 
 # The wake (#2255): a FIFO of this poller's in the state folder's tmux-cockpit/wake, named
 # <server pid>.<KEY or 0>, which `cockpit-tui poke` writes one byte to (tmux's hooks in
-# cockpit.tmux, [11]). The loop waits on it with the tick as the timeout. It is open read-write on
-# fd 7, so neither the open nor a poke waits for the other end. Made after the claim: a FIFO of
-# this name is then a dead poller's, and goes first, as does one whose server pid is not running.
+# cockpit.tmux, [11]). `cockpit-tui poll-wake` makes it (tui/src/push.rs's wake_make) and prints
+# its path. The loop waits on it with the tick as the timeout. It is open read-write on fd 7, so
+# neither the open nor a poke waits for the other end. Made after the claim: a FIFO of this name
+# is then a dead poller's, and goes first, as does one whose server pid is not running.
 # Sets fifo; 1 when a step fails, and the poller does not start (E_WAKE).
 fifo=""
 wake_open() {
-    local dir pid f n
-    state_home || return 1
-    dir=$REPLY/tmux-cockpit/wake
-    pid=$(tmux display-message -p '#{pid}' 2>/dev/null)
-    case $pid in '' | *[!0-9]*) return 1 ;; esac
-    (umask 077 && mkdir -p -- "$dir") 2>/dev/null || return 1
-    for f in "$dir"/*; do
-        n=${f##*/}
-        case $n in *[!0-9.]* | *.*.*) continue ;; [0-9]*.[0-9]*) ;; *) continue ;; esac
-        [ -p "$f" ] && [ ! -d "/proc/${n%%.*}" ] && rm -f -- "$f"
-    done
-    f=$dir/$pid.${KEY:-0}
-    rm -f -- "$f" && mkfifo -m 600 -- "$f" 2>/dev/null || return 1
+    local f
+    f=$("$COCKPIT_TUI_BIN" poll-wake 2>/dev/null) || return 1
     # In braces: a redirection on a bare exec stays on the shell, and 2>/dev/null there would
     # drop the poller's stderr for good.
     { exec 7<>"$f"; } 2>/dev/null || { rm -f -- "$f"; return 1; }
