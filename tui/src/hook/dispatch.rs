@@ -417,7 +417,7 @@ mod tests {
     }
 
     /// #2119: a call with a fault leaves one trace line in `trace/<session_id>.jsonl`, beside the
-    /// writes the grants allow: an entry for each plugin that ran, in order, with the folders of
+    /// writes the grants allow: an entry for each plugin, in order, with the folders of
     /// its kept and dropped writes. The verb is done.
     #[test]
     fn a_plugins_fault_leaves_one_trace_line_after_the_others_write() {

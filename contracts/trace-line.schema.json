@@ -88,7 +88,16 @@
         "fault": { "$ref": "#/$defs/fault" }
       },
       "required": ["name", "us", "effects", "dropped"],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "if": { "properties": { "switch": { "const": "off" } }, "required": ["switch"] },
+      "then": {
+        "properties": {
+          "us": { "const": 0 },
+          "effects": { "maxItems": 0 },
+          "dropped": { "maxItems": 0 },
+          "fault": false
+        }
+      }
     },
     "fault": {
       "description": "How the plugin failed: the kind, and for a panic under cockpit-tui's src/ its place. Never its text.",

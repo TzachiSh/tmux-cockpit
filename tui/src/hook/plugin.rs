@@ -50,6 +50,18 @@ pub enum Switch {
     Observe,
 }
 
+impl Switch {
+    /// The switch's word, as `@cockpit_plugin_<name>` takes it ([`switch`]) and the trace line
+    /// writes it. `on` too, though the line leaves an `on` plugin's switch out.
+    pub fn name(self) -> &'static str {
+        match self {
+            Switch::On => "on",
+            Switch::Off => "off",
+            Switch::Observe => "observe",
+        }
+    }
+}
+
 /// The tmux option that switches the plugin `name`: the name as the trace writes it.
 pub fn option(name: &str) -> String {
     format!("@cockpit_plugin_{name}")
@@ -108,6 +120,15 @@ mod tests {
         for (said, shown) in [("loud", r#""loud""#), ("off\u{1f}on", r#""off\u{1f}on""#)] {
             let why = format!("@cockpit_plugin_subagent-log is {shown}: on, off or observe");
             assert_eq!(switch(name, said), Err(why), "{said:?}");
+        }
+    }
+
+    /// #2119: each switch's name is the word the parser takes for it, so the trace line writes the
+    /// word `@cockpit_plugin_<name>` is set to.
+    #[test]
+    fn each_switchs_name_parses_back_to_that_switch() {
+        for s in [Switch::On, Switch::Off, Switch::Observe] {
+            assert_eq!(switch("subagent-log", s.name()), Ok(s), "{s:?}");
         }
     }
 }

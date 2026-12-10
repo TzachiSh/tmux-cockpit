@@ -127,13 +127,8 @@ fn line(c: &Call, ran: &[Ran]) -> Option<String> {
 fn entry(r: &Ran) -> Value {
     let names = |dirs: &[Dir]| dirs.iter().map(|d| d.name()).collect::<Vec<_>>();
     let mut e = json!({"name": r.name, "us": r.us, "effects": names(&r.kept), "dropped": names(&r.dropped)});
-    let switch = match r.switch {
-        Switch::On => None,
-        Switch::Off => Some("off"),
-        Switch::Observe => Some("observe"),
-    };
-    if let Some(s) = switch {
-        e["switch"] = json!(s);
+    if r.switch != Switch::On {
+        e["switch"] = json!(r.switch.name());
     }
     let fault = match &r.fault {
         None => return e,
