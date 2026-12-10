@@ -26933,8 +26933,9 @@ is "#2255: a cockpit-tui whose poll-claim exits 2 starts no poller, and says why
         av_tm show-option -gqv @cockpit_poll_err)|$(
         wk_said "tmux-cockpit: the agent view cannot poll: $WKC")"
 # ...and a dir poller with no pane of its dir takes it back once it has its slot and wake, as
-# W15's does for E_WAKE: no tick of its takes a message back.
-av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg"
+# W15's does for E_WAKE: no tick of its takes a message back. Set here, so the row does not lean
+# on the one above.
+av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_poll_err "$WKC"
 wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
 av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
 is "#2255: ...and the next poller takes it back once it has its slot and wake" "|yes" \
