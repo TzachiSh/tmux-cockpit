@@ -251,18 +251,32 @@ pub(crate) fn in_pane(tmux: Option<&str>, pane: Option<&str>) -> Result<String, 
     }
 }
 
-/// The session `pane` publishes, from tmux's answer to [`PANE_FMT`]. `None` is a tmux that
-/// failed, which is a refusal of its own, never "no session".
+/// The session `pane` publishes, from tmux's answer to [`PANE_FMT`], as every contract id is
+/// written: [`published`]'s id through [`hex_of`].
 fn session_of(pane: &str, answer: Option<&str>) -> Result<String, String> {
+    published(pane, answer).map(|id| hex_of(&id))
+}
+
+/// The session id `pane` holds in `@cockpit_session`, from tmux's answer to [`PANE_FMT`], as the
+/// hooks save it: the UUID [`crate::board::is_session_id`] takes. `None` is a tmux that failed,
+/// which is a refusal of its own, never "no session".
+fn published(pane: &str, answer: Option<&str>) -> Result<String, String> {
     let a = answer.ok_or_else(|| format!("cannot read pane {pane}: tmux failed"))?;
     let value = crate::data::pane_answer(pane, a).ok_or_else(|| format!("pane {pane} is not a pane of this tmux server"))?;
-    sid_hex(&value).ok_or_else(|| format!("pane {pane} publishes no session in @cockpit_session"))
+    let found = crate::board::is_session_id(&value).then_some(value);
+    found.ok_or_else(|| format!("pane {pane} publishes no session in @cockpit_session"))
 }
 
 /// A session id as every contract id is written: the one form the hooks save
 /// ([`crate::board::is_session_id`], #1589), its dashes dropped. `None` for any other value.
 pub(crate) fn sid_hex(id: &str) -> Option<String> {
-    crate::board::is_session_id(id).then(|| id.replace('-', ""))
+    crate::board::is_session_id(id).then(|| hex_of(id))
+}
+
+/// A session id with its dashes dropped. The caller has already checked `id` with
+/// [`crate::board::is_session_id`].
+fn hex_of(id: &str) -> String {
+    id.replace('-', "")
 }
 
 /// An id as the contracts write one: 16 to 64 lowercase hex (contracts/README.md).
