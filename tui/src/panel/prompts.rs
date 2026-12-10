@@ -14,6 +14,24 @@ pub const WRITE_EXPLORE: &str = include_str!("../../prompts/write.explore.txt");
 pub const EXPLAIN_EXPLORE: &str = include_str!("../../prompts/explain.explore.txt");
 pub const ASK_CODE: &str = include_str!("../../prompts/ask-code.txt");
 
+/// The write and Explain file stems [`load`] reads, under the config's prompts
+/// folder: their loaders below read these names, and [`WRITE_FILES`] and
+/// [`EXPLAIN_FILES`] group them by the call that reads them, so a report of
+/// overrides names what a call can read (#1721).
+pub const WRITE_STEM: &str = "write";
+pub const WRITE_EXAMPLES_STEM: &str = "write.examples";
+pub const WRITE_EXPLORE_STEM: &str = "write.explore";
+pub const EXPLAIN_STEM: &str = "explain";
+pub const EXPLAIN_EXPLORE_STEM: &str = "explain.explore";
+
+/// The files a write call can read: the template, the example pool and, for an
+/// explore-first write, the explore section ([`write_noted`], [`write_explore_noted`]).
+pub const WRITE_FILES: &[&str] = &[WRITE_STEM, WRITE_EXAMPLES_STEM, WRITE_EXPLORE_STEM];
+
+/// The files an Explain call can read: the template and, for a local Explain, the
+/// reading section ([`explain_noted`], [`explain_explore_noted`]).
+pub const EXPLAIN_FILES: &[&str] = &[EXPLAIN_STEM, EXPLAIN_EXPLORE_STEM];
+
 /// The core examples always go; the rest of the 9 come from `when`, then `fill`.
 const SENT: usize = 9;
 const EXTRA: usize = 2;
@@ -49,11 +67,19 @@ pub fn load(name: &str, shipped: &str) -> (String, Option<String>) {
     (text.trim_end_matches('\n').to_string(), note)
 }
 
+/// FNV-1a 64's offset basis, the hash of no bytes.
+pub const FNV_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+
 /// FNV-1a: stable across Rust releases, unlike `DefaultHasher`, so hashes from
 /// two toolchains compare.
 pub fn fnv(s: &str) -> u64 {
-    s.bytes()
-        .fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    fnv_from(FNV_BASIS, s.as_bytes())
+}
+
+/// FNV-1a 64 of `bytes` from the hash `h`: [`FNV_BASIS`] to start, or an earlier hash to go
+/// on with it. The crate's one FNV-1a.
+pub fn fnv_from(h: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(h, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
 }
 
 /// The hash of prompt texts as [`load`] returned them, in the order given:
@@ -71,8 +97,8 @@ pub fn write_noted(ctx: &Ctx) -> (String, Option<String>, String) {
 
 /// [`write_noted`], with the template and pool it rendered.
 fn write_loaded(ctx: &Ctx) -> (String, Option<String>, (String, String)) {
-    let (pool, n1) = load("write.examples", WRITE_EXAMPLES);
-    let (template, n2) = load("write", WRITE);
+    let (pool, n1) = load(WRITE_EXAMPLES_STEM, WRITE_EXAMPLES);
+    let (template, n2) = load(WRITE_STEM, WRITE);
     let notes: Vec<String> = n2.into_iter().chain(n1).collect();
     let note = (!notes.is_empty()).then(|| notes.join("; "));
     (render(&template, Some(&examples(&pool, ctx))), note, (template, pool))
@@ -83,7 +109,7 @@ fn write_loaded(ctx: &Ctx) -> (String, Option<String>, (String, String)) {
 /// hash covers the explore text too.
 pub fn write_explore_noted(ctx: &Ctx) -> (String, Option<String>, String) {
     let (write, note, (template, pool)) = write_loaded(ctx);
-    explored(write, note, &[&template, &pool], "write.explore", WRITE_EXPLORE)
+    explored(write, note, &[&template, &pool], WRITE_EXPLORE_STEM, WRITE_EXPLORE)
 }
 
 /// `prompt`, which `note` and the files `read` came with, then the explore section in
@@ -102,7 +128,7 @@ fn explored(prompt: String, note: Option<String>, read: &[&str], name: &str, shi
 /// The Explain prompt, a note when its override could not be read, and
 /// [`files_hash`] of the template this call read (#711, #1405).
 pub fn explain_noted() -> (String, Option<String>, String) {
-    let (t, note) = load("explain", EXPLAIN);
+    let (t, note) = load(EXPLAIN_STEM, EXPLAIN);
     let hash = files_hash(&[&t]);
     (render(&t, None), note, hash)
 }
@@ -111,8 +137,8 @@ pub fn explain_noted() -> (String, Option<String>, String) {
 /// (#1647). Its own file, `explain.explore.txt`, overrides it, and the hash covers
 /// it too (#1649).
 pub fn explain_explore_noted() -> (String, Option<String>, String) {
-    let (t, note) = load("explain", EXPLAIN);
-    explored(render(&t, None), note, &[&t], "explain.explore", EXPLAIN_EXPLORE)
+    let (t, note) = load(EXPLAIN_STEM, EXPLAIN);
+    explored(render(&t, None), note, &[&t], EXPLAIN_EXPLORE_STEM, EXPLAIN_EXPLORE)
 }
 
 pub fn fix_noted() -> (String, Option<String>) {

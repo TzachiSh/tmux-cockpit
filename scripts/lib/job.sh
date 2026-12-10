@@ -2,7 +2,7 @@
 # Sourced, never run. The job marker (#2255): the status line of an agent-view background worker
 # prints an OSC 8 link to cockpit-job:<session id> on one "·", and agent-poll binds the pane whose
 # screen shows it to the job with that sessionId. agent-context writes it and agent-poll reads it,
-# both through here, and agent-poll's jq takes SID_RE as an argument.
+# both through here.
 
 # A session id cockpit prints, records and binds by: it goes into a terminal and a path.
 SID_RE='[A-Za-z0-9_-]{1,64}'

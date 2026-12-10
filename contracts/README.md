@@ -15,7 +15,7 @@ Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
 | `agent-intent.schema.json` | an open decision, approval or claim, its words behind a ref |
 | `agent-message.schema.json` | one message between agents, its payload ids and refs only |
 | `agent-event.schema.json` | one event from an agent adapter to the core, a kind and ids only (docs/events.md) |
-| `trace-line.schema.json` | one line of a hook call's trace: the event, times, counts, and each plugin's folders and fault, no content (#2119) |
+| `trace-line.schema.json` | one line of a hook call's trace: the event, times, counts, and each plugin's folders or the board's wake, fault and switch, no content (#2119, #2255) |
 
 ## Rules
 
@@ -27,7 +27,7 @@ Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
   no subjects, no paths and no prompt content. Words an agent wants to share go
   in a private file, and the record carries a ref to it. Two exceptions:
   agent-event `agent` is the adapter's fixed name, a constant in that adapter's code, never derived from a session, project, path or user input.
-  trace-line's `event`, `tool`, and a plugin's `name`, `effects`, `dropped` and fault `kind`
+  trace-line's `event`, `tool`, and a plugin's `name`, `effects`, `dropped`, `switch` and fault `kind`
   hold names fixed in cockpit-tui's code or Claude Code's built-in tool names, and its fault
   `at` is a place in cockpit-tui's own source, `src/<file>.rs:<line>:<col>`, never a path on
   the user's machine.

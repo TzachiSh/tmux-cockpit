@@ -1,17 +1,31 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
 //! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
-//! and keeps none of its writes. S1 holds only what subagent-log uses (AGENTS.md check 5).
-//! `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` runs it not, and `observe` runs
-//! it under [`Cap::Observe`], so none of its writes is kept (#2119).
+//! and keeps none of its writes and no wake. The scopes are what subagent-log and wake use
+//! (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` does not
+//! run it, and `observe` runs it under [`Cap::Observe`], so none of its writes is kept and its
+//! wake is dropped (#2119, #2255). The trace line names either switch ([`super::trace`]).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
 use std::panic::RefUnwindSafe;
 
-/// Where a plugin may write.
+/// Where a plugin may write, and what a record keeps or drops ([`super::dispatch::Ran`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     /// One of the hook's folders in the state folder's `tmux-cockpit/`.
     Files(Dir),
+    /// The board's wake (#2112 goal 3): a byte to each poller's FIFO, through
+    /// [`crate::push::poke`] (#2255).
+    Board,
+}
+
+impl Scope {
+    /// Its name in the trace line: the folder's, or `board`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Scope::Files(d) => d.name(),
+            Scope::Board => "board",
+        }
+    }
 }
 
 /// One thing a plugin may do.
@@ -36,6 +50,11 @@ impl Grant {
     pub fn holds(&self, op: &Op) -> bool {
         self.caps.contains(&Cap::State(Scope::Files(op.dir())))
     }
+
+    /// Whether the grant's caps hold the board's wake.
+    pub fn wakes(&self) -> bool {
+        self.caps.contains(&Cap::State(Scope::Board))
+    }
 }
 
 /// What `@cockpit_plugin_<name>` sets for a plugin (#2119).
@@ -49,6 +68,22 @@ pub enum Switch {
     Observe,
 }
 
+impl Switch {
+    /// Every switch, in the order a value that names none lists them.
+    pub const ALL: [Switch; 3] = [Switch::On, Switch::Off, Switch::Observe];
+
+    /// The switch's word, the one place it is written: `@cockpit_plugin_<name>` takes it
+    /// ([`switch`]), and the trace line writes it. `on` too, though the line leaves an `on`
+    /// plugin's switch out.
+    pub fn name(self) -> &'static str {
+        match self {
+            Switch::On => "on",
+            Switch::Off => "off",
+            Switch::Observe => "observe",
+        }
+    }
+}
+
 /// The tmux option that switches the plugin `name`: the name as the trace writes it.
 pub fn option(name: &str) -> String {
     format!("@cockpit_plugin_{name}")
@@ -57,17 +92,21 @@ pub fn option(name: &str) -> String {
 /// The switch tmux's answer `said` names for the plugin `name`. Unset is `on`, the option's
 /// documented default (#2119). A value that names no switch is an error that says so.
 pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
-    match said {
-        "" | "on" => Ok(Switch::On),
-        "off" => Ok(Switch::Off),
-        "observe" => Ok(Switch::Observe),
-        v => Err(format!("{} is {v:?}: on, off or observe", option(name))),
+    if said.is_empty() {
+        return Ok(Switch::On);
     }
+    Switch::ALL.into_iter().find(|s| s.name() == said).ok_or_else(|| {
+        let [a, b, c] = Switch::ALL.map(Switch::name);
+        format!("{} is {said:?}: {a}, {b} or {c}", option(name))
+    })
 }
 
-/// What a plugin hands back for one event: the writes it plans in the hook's folders.
+/// What a plugin hands back for one event: the writes it plans in the hook's folders, and whether
+/// it asks the board's wake.
+#[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,
+    pub wake: bool,
 }
 
 /// What a plugin reads beside the payload: the unix second of the call.

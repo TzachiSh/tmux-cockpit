@@ -2,10 +2,9 @@
 # agent-poll: the state source for panes that show a background job (#174, #448). A job's
 # turn runs in a background worker that reports no state to the terminal showing it, so the
 # pane is written from `claude agents --json --all`:
-#   - a pane whose screen shows a job's marker, or else whose title names exactly one background
-#     job (the bind rule, bind_key in JQ_PROG below), shows that job's state, and carries
-#     @cockpit_job <id>, @cockpit_job_name <name> and @cockpit_job_session <the job's sessionId>
-#     while bound;
+#   - a pane whose screen shows a job's marker (lib/job.sh, the bind rule in tui/src/poll.rs) shows
+#     that job's state, and carries @cockpit_job <id>, @cockpit_job_name <name> and
+#     @cockpit_job_session <the job's sessionId> while bound;
 #   - any other pane marked @cockpit_agentview (by agent-state notify) shows the worst background
 #     session, blocked > failed > working > done; none or stopped is idle.
 # One poller per tmux server and Claude config dir (#194), its pid in the global
@@ -14,8 +13,9 @@
 # the life of the server: nothing a background job does may touch tmux (#174), so no hook could
 # start it when a job appears. A tick is a list-panes; claude is read only when it can matter.
 #   usage: agent-poll [--once]    --once: one poll, no publishing, then exit (the tests).
-# Every @cockpit_bg_poll seconds (default 10; "off" never starts). It leaves when the server
-# goes and on every signal; a failed or missing claude or jq writes nothing and the poller
+# Every @cockpit_bg_poll seconds (default 10; "off" never starts), and 250 ms after a poke, which
+# tmux's hooks send (wake_open below, #2255). It leaves when the server
+# goes and on every signal; a failed or missing claude writes nothing and the poller
 # waits for the next tick. Writes go through `agent-state poll`. The default poller also runs
 # the timed layout save, `cockpit-tui layout save --auto timer`, every @cockpit_layout_interval
 # minutes (#1691 task 6; interval and timed_save below).
@@ -33,14 +33,14 @@ here=${d%/*}
 . "$here/lib/fmt.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/cmdname.sh
 . "$here/lib/cmdname.sh" 2>/dev/null || exit 0
-# shellcheck source=lib/bound.sh
-. "$here/lib/bound.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/tui.sh
 . "$here/lib/tui.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/tmpdir.sh
 . "$here/lib/tmpdir.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/job.sh
 . "$here/lib/job.sh" 2>/dev/null || exit 0
+# shellcheck source=lib/xdg.sh
+. "$here/lib/xdg.sh" 2>/dev/null || exit 0
 
 # One poller per Claude config dir (#194). COCKPIT_POLL_KEY is the dir's cksum, empty for the
 # default dir: this poller's slot, @cockpit_poll_pid or @cockpit_poll_pid_<key>, and the panes it
@@ -135,11 +135,44 @@ release() {
     # A signal between `sleep &` and `sleeper=$!` leaves the pid unsaved; the sleep is still a
     # live job of ours. A loop, not `kill $(jobs -p)`: with no job that would still run kill.
     local j; for j in $(jobs -p); do kill "$j" 2>/dev/null; done
+    # The wake FIFO goes too, while it is still ours: a poller that took the slot over makes its
+    # own under the same name, and that one stays.
+    if [ -n "$fifo" ]; then
+        [ "$fifo" -ef /dev/fd/7 ] && rm -f -- "$fifo"
+        exec 7<&-
+    fi
     return 0
 }
 
+# The wake (#2255): a FIFO of this poller's in the state folder's tmux-cockpit/wake, named
+# <server pid>.<KEY or 0>, which `cockpit-tui poke` writes one byte to (tmux's hooks in
+# cockpit.tmux, [11]). The loop waits on it with the tick as the timeout. It is open read-write on
+# fd 7, so neither the open nor a poke waits for the other end. Made after the claim: a FIFO of
+# this name is then a dead poller's, and goes first, as does one whose server pid is not running.
+# Sets fifo; 1 when a step fails, and the poller does not start (E_WAKE).
+fifo=""
+wake_open() {
+    local dir pid f n
+    state_home || return 1
+    dir=$REPLY/tmux-cockpit/wake
+    pid=$(tmux display-message -p '#{pid}' 2>/dev/null)
+    case $pid in '' | *[!0-9]*) return 1 ;; esac
+    (umask 077 && mkdir -p -- "$dir") 2>/dev/null || return 1
+    for f in "$dir"/*; do
+        n=${f##*/}
+        case $n in *[!0-9.]* | *.*.*) continue ;; [0-9]*.[0-9]*) ;; *) continue ;; esac
+        [ -p "$f" ] && [ ! -d "/proc/${n%%.*}" ] && rm -f -- "$f"
+    done
+    f=$dir/$pid.${KEY:-0}
+    rm -f -- "$f" && mkfifo -m 600 -- "$f" 2>/dev/null || return 1
+    # In braces: a redirection on a bare exec stays on the shell, and 2>/dev/null there would
+    # drop the poller's stderr for good.
+    { exec 7<>"$f"; } 2>/dev/null || { rm -f -- "$f"; return 1; }
+    fifo=$f
+}
+
 # Why the last read failed, in @cockpit_poll_err, and said once in a message: without it a poller
-# that cannot run claude or jq is silent, and the stuck pane looks like #174 again. A good read
+# that cannot run claude is silent, and the stuck pane looks like #174 again. A good read
 # takes back the read error this poller holds in lasterr, and only that text: a message another
 # writer put there since stays (#1978). release takes it back as the poller leaves (#2009). One
 # killed with no release leaves it, and the next poller takes it on at its start (below), so it
@@ -148,9 +181,10 @@ release() {
 # it said nowhere while it lasts (#1997). Only into an empty slot, which the server tests in the
 # same command, so another writer's message stays. One call a tick, only while a read keeps
 # failing the same way.
-E_JQ="no jq on PATH" E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
-E_JSON="claude agents gave unreadable json"
+E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
+E_JSON="claude agents gave unreadable json" E_TUI="cockpit-tui could not read the jobs"
 E_CAP="tmux could not read the claude panes' screens"
+E_WAKE="no wake FIFO for the poller in the state folder"
 poll_err() {                  # <reason> | ""
     if [ "$1" = "$lasterr" ]; then
         [ -n "$1" ] && poll_err_write "$1" &&
@@ -167,60 +201,17 @@ poll_err() {                  # <reason> | ""
 # Fields of a pane row, each behind a "." so none is empty and `read` cannot fold the tabs
 # (a leading empty field would vanish). The title is last: tmux escapes a tab in it.
 T=$'\t'
-PANE_FMT=".#{pane_id}$T.#{pane_current_command}$T.#{allow-set-title}"
+PANE_FMT=".#{pane_id}$T.#{pane_current_command}"
 PANE_FMT="$PANE_FMT$T.#{?#{m/i:*|#{b:pane_current_command}|*,#{@cockpit_agents_glob}},1,0}"
 PANE_FMT="$PANE_FMT$T.#{@cockpit_agentview}$T.#{@cockpit_fg}"
 PANE_FMT="$PANE_FMT$T.#{@cockpit_job}$T.#{@cockpit_job_name}$T.#{@cockpit_job_state}"
 PANE_FMT="$PANE_FMT$T.#{@cockpit_job_session}"
 PANE_FMT="$PANE_FMT$T.#{@panestate}$T.#{$SLOT}$T.#{@cockpit_cfg}$T.#{pane_title}"
 
-# jq program. Input: claude's JSON. $panes: "<pane id> TAB <@cockpit_fg> TAB <marker's session
-# id> TAB <title>" lines of the panes that may be bound. Output, tab-separated: `W worst
-# blockedname` (today's worst of all), then per pane `M pane jobid state .sid name` (bound) or
-# `D pane` (its key names two or more jobs). sid is the job's sessionId when it is SID_RE whole
-# ($sid_re, lib/job.sh), else empty: the board reads the job's transcript by it, a path (#448).
-# The "." keeps an empty one a field. \A and \z, not ^ and $: jq's $ also matches before a final
-# newline, which would split the line.
-# The bind rule, bind_key, first rung that answers: 1. the job marker the pane's screen shows
-# names the job by its sessionId (#2255); 2. an agent view's own list title, which shows no
-# marker and which bind_panes blanks (list_title), binds nothing; 3. the title, minus an optional
-# leading "✳ " and with whitespace runs collapsed, equals one background job's name, collapsed
-# the same way (#448).
-# Done jobs count; a job without an id or a name does not. A pane with a foreground session's
-# mark (@cockpit_fg, the epoch second of its last hook state change) binds only to a job that
-# started after it: its own session, sent to the background with the left arrow. A startedAt
-# that is no number counts as the epoch.
-JQ_PROG='
-  def clean: tostring | gsub("[\u0000-\u001f\u007f]"; " ");
-  def norm: clean | [splits("\\s+")] | map(select(length > 0)) | join(" ");
-  def bind_key: if .sid != "" then {by: "sid", v: .sid}
-      elif .t == "" then empty
-      else {by: "name", v: .t} end;
-  if type != "array" then error("not an array") else . end
-  | [.[] | select(.kind == "background")] as $b
-  | [$b[] | select(.state == "blocked")] as $bl
-  | (if ($bl | length) > 0 then "blocked"
-     elif any($b[]; .state == "failed") then "failed"
-     elif any($b[]; .state == "working") then "working"
-     elif any($b[]; .state == "done") then "done"
-     else "idle" end) as $w
-  | [$b[] | select((.id | type) == "string" and (.id | length) > 0)
-     | {id: (.id | clean), state: ((.state // "none") | clean), name: ((.name // "") | norm),
-        sid: ((.sessionId // "") | tostring
-              | if test("\\A(" + $sid_re + ")\\z") then . else "" end),
-        at: (if (.startedAt | type) == "number" then .startedAt / 1000 else 0 end)}
-     | select(.name != "")] as $jobs
-  | [$panes | split("\n")[] | select(length > 0) | split("\t")
-     | {pane: .[0], fg: .[1], sid: .[2],
-        t: (.[3:] | join(" ") | if startswith("✳ ") then .[2:] else . end | norm)}
-     | bind_key as $k | .key = $k] as $ps
-  | "W\t\($w)\t" + (if $w == "blocked"
-        then (($bl[0].name // $bl[0].id // "session") | clean) else "" end),
-    ($ps[] | . as $p | [$jobs[] | select(.[$p.key.by] == $p.key.v)] as $m
-     | if ($m | length) == 1
-          and ($p.fg == "" or ($p.fg | test("^[0-9]{10,}$") and $m[0].at > ($p.fg | tonumber)))
-       then "M\t\($p.pane)\t\($m[0].id)\t\($m[0].state)\t.\($m[0].sid)\t\($m[0].name[0:120])"
-       elif ($m | length) > 1 and $p.fg == "" then "D\t\($p.pane)" else empty end)'
+# What read_jobs leaves in R_OUT, cockpit-tui poll-jobs' lines, tab-separated: `W worst
+# blockedname`, then per bound pane `M pane jobid state .sid name`. sid is the job's sessionId,
+# which is the marker's, so SID_RE whole (lib/job.sh): the board reads the job's transcript by it,
+# a path (#448). The "." keeps an empty one a field.
 
 # A job's state as the pane shows it. An unknown one (research preview) is idle.
 job_state() {                 # <claude state> -> the agent-state poll value
@@ -246,7 +237,7 @@ unbind() {                    # <pane> <marked: 1|""> <fg mark|""> <@panestate> 
 }
 
 # What one tick works from, set by scan_panes and read_jobs.
-lastsig="" watched=""
+lastsig=""
 S_LIVE="" S_BOUND="" S_CAND="" S_SIG="" S_ROWS=$'\n' S_SERIOUS="" S_OWN="" S_CL="" S_SKIP=""
 S_PEND=""
 # Each claude pane's title at the last tick (LT) and at this one (NT): the retry's trigger.
@@ -264,19 +255,19 @@ claude_cmd() {
 }
 
 # One list-panes. Fills the S_ variables: S_LIVE the marked agent panes, S_BOUND the panes that
-# carry a job and may keep it, S_CAND "pane TAB fg mark TAB marker TAB title" for the panes that
-# may be bound, S_SIG the claude panes' ids, markers and titles, S_ROWS one line per pane with
-# what it carries, S_SERIOUS set when a pane is waiting on a read, S_PEND the panes the tick
-# scans again. Panes that cannot hold what they carry are cleaned here. S_SKIP: the markers could
-# not be read, and this tick binds and unbinds nothing. 1: no server and no pane.
+# carry a job and may keep it, S_CAND "pane TAB marker" for the panes whose screen shows a
+# marker, S_SIG the claude panes' ids and markers, S_ROWS one line per pane with what it carries,
+# S_SERIOUS set when a pane is waiting on a read, S_PEND the panes the tick scans again. Panes
+# that cannot hold what they carry are cleaned here. S_SKIP: the markers could not be read, and
+# this tick binds and unbinds nothing. 1: no server and no pane.
 scan_panes() {
-    local rows id cmd allow glob view fg job jname jstate jsess pstate owner cfg title marked
-    local seen=0 job_kept="" fgc
+    local rows id cmd glob view fg job jname jstate jsess pstate owner cfg title marked
+    local seen=0 job_kept=""
     S_LIVE="" S_BOUND="" S_CAND="" S_SIG="" S_ROWS=$'\n' S_SERIOUS="" S_OWN="" S_MINE=""
     S_CL="" S_SKIP="" S_PEND=""
     # -f: cockpit's own popup is a pane on tmux next-3.9, and no agent (#1248)
     rows=$(tmux list-panes -a -f "$COCKPIT_NOT_POPUP" -F "$PANE_FMT" 2>/dev/null) || return 1
-    while IFS=$T read -r id cmd allow glob view fg job jname jstate jsess pstate owner cfg title
+    while IFS=$T read -r id cmd glob view fg job jname jstate jsess pstate owner cfg title
     do
         [ -n "$id" ] || continue
         seen=1
@@ -284,7 +275,7 @@ scan_panes() {
         # Another config dir's pane is another poller's: not read, cleaned or written here (#194).
         [ "${cfg#.}" = "$MYDIR" ] || continue
         S_MINE=1
-        id=${id#.}; cmd=${cmd#.}; allow=${allow#.}; glob=${glob#.}; view=${view#.}
+        id=${id#.}; cmd=${cmd#.}; glob=${glob#.}; view=${view#.}
         fg=${fg#.}; job=${job#.}; jname=${jname#.}; jstate=${jstate#.}; jsess=${jsess#.}
         pstate=${pstate#.}
         title=${title#.}
@@ -313,11 +304,7 @@ scan_panes() {
         # and its foreground mark is already gone above (#774). A version title set glob=1.
         # Whether it may be bound waits for its marker: bind_panes, after the loop.
         if [ "$glob" = 1 ] && claude_cmd "$cmd"; then
-            # A session waiting on the user fires no hook, so a ▲ that the poller hid would
-            # stay hidden: its mark compares as "never". (error is sticky and may bind.)
-            fgc=$fg; [ -z "$fg" ] || [ "$pstate" != needs-input ] || fgc=never
-            S_CL="$S_CL$id$T.$allow$T.$fgc$T.$job$T.$marked$T.$fg$T.$pstate$T.$jstate"
-            S_CL="$S_CL$T.$title"$'\n'
+            S_CL="$S_CL$id$T.$job$T.$marked$T.$fg$T.$pstate$T.$jstate$T.$title"$'\n'
             job_kept=1
         fi
         if [ -n "$job" ] && [ -z "$job_kept" ]; then
@@ -335,7 +322,7 @@ EOT
 
 # list_title <title>: 0 when it is agent view's own list title, "claude agents" or
 # "<anything> · claude agents", after the optional leading "✳ " and with control characters
-# as spaces and whitespace runs collapsed, the way JQ_PROG's norm reads a title.
+# as spaces and whitespace runs collapsed. Such a pane is not scanned again: no job draws on it.
 list_title() {
     local IFS=$' \t\n' w t=${1#"✳ "}
     read -r -a w <<<"${t//[[:cntrl:]]/ }"
@@ -344,17 +331,16 @@ list_title() {
 }
 
 # The claude panes of S_CL, with the job marker each one's screen shows: one capture-pane -e of
-# each in a single tmux call, a US line after each. A pane with a marker, or a title tmux lets
-# it set, may be bound (bind_key in JQ_PROG picks the rung): S_CAND, S_BOUND. Any other pane's
-# job goes. A failed call, as from a pane that closed since the list, sets S_SKIP, and S_SERIOUS
-# when one of them is bound: nothing is known of the screens.
+# each in a single tmux call, a US line after each. A pane with a marker may be bound: S_CAND,
+# S_BOUND. Any other pane's job goes. A failed call, as from a pane that closed since the list,
+# sets S_SKIP, and S_SERIOUS when one of them is bound: nothing is known of the screens.
 # A pane with no marker is scanned again (S_PEND, tick) when it is bound or its title moved
 # since the last tick, unless it is a foreground session's (@cockpit_fg) or shows agent view's
-# own list (list_title), which no job draws on: an attach draws the marker about 250 ms after
-# its title, and a re-layout hides it for about 450 ms (#2255). Its job waits for the last scan.
-# A list title is blanked before it is a candidate, so it binds nothing.
+# own list (list_title): an attach draws the marker about 250 ms after its title, and a
+# re-layout hides it for about 450 ms (#2255). Its job waits for the last scan. @cockpit_fg is
+# read only as set or unset.
 bind_panes() {
-    local call=() caps id allow fgc job marked fg pstate jstate title sid list
+    local call=() caps id job marked fg pstate jstate title sid
     [ -n "$S_CL" ] || return 0
     while IFS=$T read -r id _; do
         [ -n "$id" ] && call+=(capture-pane -p -e -t "$id" \; display-message -p "$US" \;)
@@ -364,32 +350,28 @@ EOT
     unset 'call[${#call[@]}-1]'
     if ! caps=$(tmux "${call[@]}" 2>/dev/null); then
         S_SKIP=1
-        while IFS=$T read -r id _ _ job _; do
+        while IFS=$T read -r id job _; do
             [ -z "${job#.}" ] || S_SERIOUS=1
         done <<EOT
 $S_CL
 EOT
         return 0
     fi
-    while IFS=$T read -r id allow fgc job marked fg pstate jstate title; do
+    while IFS=$T read -r id job marked fg pstate jstate title; do
         [ -n "$id" ] || continue
-        allow=${allow#.}; fgc=${fgc#.}; job=${job#.}; marked=${marked#.}; fg=${fg#.}
+        job=${job#.}; marked=${marked#.}; fg=${fg#.}
         pstate=${pstate#.}; jstate=${jstate#.}; title=${title#.}
         sid=""
         job_seen "${caps%%"$US"*}" && sid=$REPLY
         caps=${caps#*"$US"}
         NT[$id]=$title
-        list=""; list_title "$title" && list=1
-        if [ -z "$sid" ] && [ -z "$fg" ] && [ -z "$list" ] \
+        if [ -z "$sid" ] && [ -z "$fg" ] && ! list_title "$title" \
             && { [ -n "$job" ] || [ "${LT[$id]-}" != "$title" ]; }; then
             S_PEND="$S_PEND $id"
         fi
-        [ "$allow" = 1 ] || title=""
-        S_SIG="$S_SIG$id$T$sid$T$title"$'\n'
-        [ -z "$list" ] || title=""
-        if [ -n "$sid" ] || [ -n "$title" ]; then
-            S_CAND="$S_CAND$id$T$fgc$T$sid$T$title"$'\n'
-            case " $watched " in *" $id "*) S_SERIOUS=1 ;; esac
+        S_SIG="$S_SIG$id$T$sid"$'\n'
+        if [ -n "$sid" ]; then
+            S_CAND="$S_CAND$id$T$sid"$'\n'
             if [ -n "$job" ]; then S_BOUND="$S_BOUND $id"; S_SERIOUS=1; fi
         elif [ -n "$job" ]; then
             case " $S_PEND " in
@@ -402,34 +384,49 @@ $S_CL
 EOT
 }
 
-# Should claude be read, and what does it say? Sets R_OUT to the jq output. 1: not now.
+# 0 when S_SIG holds a claude pane the last read did not see, or a marker it did not see on that
+# pane. A pane that closed, or whose marker went, binds nothing new: its unbind needs no read.
+sig_news() {
+    local id sid
+    while IFS=$T read -r id sid; do
+        [ -n "$id" ] || continue
+        case $'\n'"$lastsig" in
+            *$'\n'"$id$T$sid"$'\n'*) ;;
+            *$'\n'"$id$T"*) [ -z "$sid" ] || return 0 ;;
+            *) return 0 ;;
+        esac
+    done <<EOT
+$S_SIG
+EOT
+    return 1
+}
+
+# Should claude be read, and what does it say? Sets R_OUT to cockpit-tui poll-jobs' lines. 1: not
+# now.
 # `claude agents` (about 0.3 s) runs only when it can matter: a marked agent view or a bound
-# pane waits on a state, a pane's title named two jobs and may now name one, or the claude
-# panes' ids and titles differ from the last read (a new viewer, or a job's first title). A
-# box with no background job, or no viewer, pays the scan and nothing else.
+# pane waits on a state, or sig_news finds a claude pane or a marker the last read did not see
+# (a new viewer, or a job's first marker). A box with no background job, or no viewer, pays the
+# scan and nothing else.
 read_jobs() {
-    local out rc
-    [ -n "$S_SERIOUS" ] || [ "$S_SIG" != "$lastsig" ] || return 1
-    [ -n "$S_SERIOUS" ] || [ -n "$S_SIG" ] || { lastsig=""; return 1; }
+    local rc
+    [ -n "$S_SERIOUS" ] || sig_news || { lastsig=$S_SIG; return 1; }
     # A read nobody waits on stays quiet when it cannot run, and is tried once per change of
     # the panes: a failing claude would otherwise be run again every tick, for nothing.
     [ -n "$S_SERIOUS" ] || lastsig=$S_SIG
-    if ! command -v jq >/dev/null 2>&1; then
-        [ -n "$S_SERIOUS" ] && poll_err "$E_JQ"; return 1
-    fi
-    if ! command -v claude >/dev/null 2>&1; then
-        [ -n "$S_SERIOUS" ] && poll_err "$E_CLAUDE"; return 1
-    fi
-    # Under timeout (#746). With none on PATH nothing runs, and a read a pane waits on says so
-    # (#2154).
-    out=$(bound 5 claude agents --json --all 2>/dev/null); rc=$?
-    [ "$rc" != 125 ] || { [ -n "$S_SERIOUS" ] && poll_err "$BOUND_MISS"; return 1; }
-    [ "$rc" = 0 ] || { [ -n "$S_SERIOUS" ] && poll_err "$E_FAIL"; return 1; }
-    # An unknown state (research preview) is in no bucket; anything but an array is an error,
-    # not "no sessions".
-    R_OUT=$(jq -r --arg panes "$S_CAND" --arg sid_re "$SID_RE" "$JQ_PROG" 2>/dev/null \
-        <<<"$out") || { [ -n "$S_SERIOUS" ] && poll_err "$E_JSON"; return 1; }
-    return 0
+    # cockpit-tui runs claude under its own 5 s deadline (#746) and applies the bind rule
+    # (tui/src/poll.rs, #2255). Its exit code says why a read failed: anything but an array is
+    # an error, not "no sessions". Any code it does not give, as an older binary's 2 for a verb
+    # it lacks, is E_TUI.
+    R_OUT=$("$COCKPIT_TUI_BIN" poll-jobs <<<"$S_CAND" 2>/dev/null); rc=$?
+    case $rc in
+        0) return 0 ;;
+        3) rc=$E_CLAUDE ;;
+        4) rc=$E_FAIL ;;
+        5) rc=$E_JSON ;;
+        *) rc=$E_TUI ;;
+    esac
+    [ -n "$S_SERIOUS" ] && poll_err "$rc"
+    return 1
 }
 
 # What a bound pane carries now, from S_ROWS: sets row_job, row_name, row_jstate, row_pstate,
@@ -447,14 +444,13 @@ pane_row() {                  # <pane>
 }
 
 # Write what R_OUT says: a bound pane its job's state, a marked one the worst of all. Bound
-# before and not now: the title moved on, or a second job took the name.
+# before and not now: the marker names a job claude no longer lists.
 apply_jobs() {
-    local tag a b c d e worst="" wname="" st new="" dups="" arg id bound_now="" sess
+    local tag a b c d e worst="" wname="" st new="" arg id bound_now="" sess
     local bpane bid bstate bsid bname
     while IFS=$T read -r tag a b c d e; do
         case "$tag" in
             W) worst=$a; wname=$b ;;
-            D) dups="$dups $a" ;;
             M) new="$new$a$T$b$T$c$T$d$T$e"$'\n' ;;
         esac
     done <<EOT
@@ -465,10 +461,10 @@ EOT
         *) [ -n "$S_SERIOUS" ] && poll_err "$E_JSON"; return 0 ;;
     esac
     poll_err ""
-    lastsig=$S_SIG; watched=$dups
+    lastsig=$S_SIG
     while IFS=$T read -r bpane bid bstate bsid bname; do
         [ -n "$bpane" ] || continue
-        bound_now="$bound_now $bpane"; watched="$watched $bpane"
+        bound_now="$bound_now $bpane"
         pane_row "$bpane"
         st=$(job_state "$bstate"); bsid=${bsid#.}
         # The job first: the state write below wakes every board (#502), and a board woken
@@ -519,14 +515,17 @@ tick() {
     fi
     idle=0
     # The retry (bind_panes): the bind is applied from the last scan, and a pane that showed no
-    # marker through all of them and may not be bound by its title loses its job.
+    # marker through all of them loses its job.
     local w k
     for w in 0.05 0.05 0.1 0.2 0.4; do
         [ -n "$S_PEND" ] || break
         sleep "$w"; scan_panes || return 1
     done
+    # A read error is said only while a pane waits on a read, a marked agent view or a bound pane
+    # (S_SERIOUS). So it goes at the first tick with none, whether that tick reads or not (#2272).
+    [ -n "$S_SERIOUS" ] || poll_err ""
     # A failed read keeps the last titles, and says so while a pane waits on it; the next good
-    # read takes it back (poll_err "" in apply_jobs).
+    # read takes it back (poll_err "" in apply_jobs), or the first tick with none waiting (above).
     if [ -n "$S_SKIP" ]; then
         NT=(); [ -n "$S_SERIOUS" ] && poll_err "$E_CAP"; return 0
     fi
@@ -545,7 +544,7 @@ sleeper=""
 # A read error the option holds is one a poller before this one said: this one takes it on, and
 # a good read takes it back. Any other message is another writer's, with its own take-back (#1978).
 lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
-case "$lasterr" in "$E_JQ"|"$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_CAP"|"$BOUND_MISS") ;;
+case "$lasterr" in "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE") ;;
     *) lasterr="" ;;
 esac
 if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
@@ -559,12 +558,21 @@ if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi
 # kill -9.
 cleanup_traps release
 claim || exit 0
+# A poller with no wake would read only every @cockpit_bg_poll seconds. It says so and does not
+# start, rather than poll on its tick alone (#2255). The message outlives it: the next poller
+# takes it on at its start (above), and takes it back once its own wake is made.
+if ! wake_open; then poll_err "$E_WAKE"; lasterr=""; exit 0; fi
+[ "$lasterr" != "$E_WAKE" ] || poll_err ""
 while :; do
     tick || break
     interval; [ "$every" = off ] && break
     timed_save
+    # Until a poke or the tick. A signal ends the read at once, and the trap runs. After a poke,
+    # 250 ms for the rest of a burst, then what came in meanwhile is read: one tick for all of it.
+    read -r -t "$every" -n 1 -u 7 _ || continue
     # A background sleep + wait, so a signal ends the poller now, not after the sleep.
-    sleep "$every" & sleeper=$!
+    sleep 0.25 & sleeper=$!
     wait "$sleeper" 2>/dev/null
     sleeper=""      # reaped: release must not signal a number the kernel may have reused
+    while read -r -t 0 -u 7; do read -r -t 0.01 -n 4096 -u 7 _; done
 done

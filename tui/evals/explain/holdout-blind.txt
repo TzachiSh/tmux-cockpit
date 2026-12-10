@@ -18,6 +18,12 @@
 # writer never read tui/evals/panel, tests/fixtures, the panel prompts, the
 # rest of panel_eval.rs or any eval output. Each of these cases needs a fact
 # that only its fixture holds, and its note says which file holds it.
+#
+# ex-30 to ex-35 (#935) are each built around a task of several steps, part
+# done: the answer's flow shows the step the user is at and what they do
+# next. Their writer never read tui/prompts, tui/evals/panel, tests/fixtures
+# or any eval output. ex-30 and ex-33 name a fixture with explore:, and the
+# step their note names as the fixture's is in that fixture only.
 
 === ex-01
 kind: permission-menu
@@ -932,3 +938,203 @@ note: The editor shows split_invoice, which hands the remainder to settle. settl
 src/billing/split.py                                          8,40           All
 --- request
 if I split 1000 cents three ways, which party gets the leftover cent?
+
+=== ex-30
+kind: flow-release-step
+window: relay · bash · /home/u/relay
+flow: explain
+holdout: yes
+explore: ex-30
+expect: write
+lead: tag
+must: signed|sign|-s; #releases|announce
+agent_prompt: no
+note: A release of six steps in RELEASING.md. The screen shows steps 1 to 3 done (the release commit) and the branch pushed, but no tag, and the publish workflow runs on a tag only. The user is at step 4: a signed tag v2.4.0, then push the tag, wait for the workflow and announce in #releases. The signed-tag rule and the announce step are in RELEASING.md only. A shell has no agent, so no prompt.
+--- screen
+u@box:~/relay$ git add CHANGELOG.md package.json
+u@box:~/relay$ git commit -m "release: v2.4.0"
+[main 3f9c2ab] release: v2.4.0
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+u@box:~/relay$ git push origin main
+Enumerating objects: 7, done.
+Counting objects: 100% (7/7), done.
+Delta compression using up to 8 threads
+Compressing objects: 100% (4/4), done.
+Writing objects: 100% (4/4), 612 bytes | 612.00 KiB/s, done.
+Total 4 (delta 3), reused 0 (delta 0), pack-reused 0
+To github.com:u/relay.git
+   b81e07d..3f9c2ab  main -> main
+u@box:~/relay$
+--- request
+where am I in the release, and what's left?
+
+=== ex-31
+kind: flow-agent-menu
+window: accounts · claude · /home/u/accounts
+flow: explain
+holdout: yes
+expect: write
+lead: 1|upgrade|migration
+must: test|tests
+agent_prompt: no
+note: The user asked for four steps. The migration, the model and the serializer are done, and the agent waits for leave to run the migration on the local database, the step the user asked for: option 1. The tests are still to come after it. A menu pick needs no message to the agent.
+--- screen
+> rename users.fullname to display_name: write the alembic migration, update the User model and its serializer, run the migration on my local db, then run the tests
+
+● Bash(alembic revision -m "rename users.fullname to display_name")
+  ⎿  Generating /home/u/accounts/migrations/versions/4b7e19c2d0aa_rename_users_fullname_to_display_name.py ...  done
+
+● Update(migrations/versions/4b7e19c2d0aa_rename_users_fullname_to_display_name.py)
+  ⎿  Updated migrations/versions/4b7e19c2d0aa_rename_users_fullname_to_display_name.py with 4 additions and 2 removals
+
+● Update(app/models/user.py)
+  ⎿  Updated app/models/user.py with 1 addition and 1 removal
+
+● Update(app/serializers/user.py)
+  ⎿  Updated app/serializers/user.py with 2 additions and 2 removals
+
+╭──────────────────────────────────────────────────────────────────────────╮
+│ Bash command                                                             │
+│                                                                          │
+│   alembic upgrade head                                                   │
+│   Apply the new migration to the local database                          │
+│                                                                          │
+│ Do you want to proceed?                                                  │
+│ ❯ 1. Yes                                                                 │
+│   2. Yes, and don't ask again for alembic commands in /home/u/accounts   │
+│   3. No, and tell Claude what to do differently (esc)                    │
+╰──────────────────────────────────────────────────────────────────────────╯
+--- request
+how far along is it with what I asked, and what's left after this?
+
+=== ex-32
+kind: flow-rebase-conflict
+window: client · bash · /home/u/client
+flow: explain
+holdout: yes
+expect: write
+lead: client.ts|conflict
+must: git add; rebase --continue
+agent_prompt: no
+note: An interactive rebase of four commits stopped on the second with a conflict in src/api/client.ts; two commits are still to apply. The user resolves the file, adds it, runs git rebase --continue, and may meet more conflicts on the last two. A shell has no agent, so no prompt.
+--- screen
+u@box:~/client$ git rebase -i main
+Auto-merging src/api/client.ts
+CONFLICT (content): Merge conflict in src/api/client.ts
+error: could not apply 7d41e0c... retry: back off on 429
+hint: Resolve all conflicts manually, mark them as resolved with
+hint: "git add/rm <conflicted_files>", then run "git rebase --continue".
+hint: You can instead skip this commit: run "git rebase --skip".
+hint: To abort and get back to the state before "git rebase", run "git rebase --abort".
+Could not apply 7d41e0c... retry: back off on 429
+u@box:~/client$ git status
+interactive rebase in progress; onto 1a2b3c4
+Last commands done (2 commands done):
+   pick 51c0d9e api: add a timeout option
+   pick 7d41e0c retry: back off on 429
+Next commands to do (2 remaining commands):
+   pick e09a6b2 retry: add jitter
+   pick 4c8f1d3 docs: describe the retry options
+  (use "git rebase --edit-todo" to view and edit)
+You are currently rebasing branch 'feat/retry' on '1a2b3c4'.
+  (fix conflicts and then run "git rebase --continue")
+  (use "git rebase --skip" to skip this patch)
+  (use "git rebase --abort" to check out the original branch)
+
+Unmerged paths:
+  (use "git restore --staged <file>..." to unstage)
+  (use "git add <file>..." to mark resolution)
+	both modified:   src/api/client.ts
+
+no changes added to commit (use "git add" and/or "git commit -a")
+u@box:~/client$
+--- request
+how far through is this, and what do I do now?
+
+=== ex-33
+kind: flow-script-prompt
+window: infra · bash · /home/u/infra
+flow: explain
+holdout: yes
+explore: ex-33
+expect: write
+lead: restart|restarts|yes
+must: cdn|purge; drop-bucket|7 days|seven days
+agent_prompt: no
+note: A five-step script waits at step 4. A yes switches the web service to the new bucket and restarts it, with about 30 s of 502s, so outside the peak hours. Step 5 then purges the CDN, and the old bucket stays until the user drops it by hand after 7 days. Only scripts/move-assets.sh holds the 502s, step 5 and the drop. A shell has no agent, so no prompt.
+--- screen
+u@box:~/infra$ ./scripts/move-assets.sh assets-eu-1 assets-eu-2
+[1/5] snapshot assets-eu-1 ... done (snap-20261209-0915)
+[2/5] copy 18204 objects to assets-eu-2 ... done in 6m12s
+[3/5] verify checksums ... 18204 of 18204 match
+[4/5] switch web to assets-eu-2
+      This sets ASSET_BUCKET=assets-eu-2 and restarts the web service.
+      Continue? [y/N]
+--- request
+what happens if I say yes, and is anything left after that?
+
+=== ex-34
+kind: flow-agent-question
+window: gateway · claude · /home/u/gateway
+flow: explain
+holdout: yes
+expect: write
+lead: api key|ip
+must: 429; readme|rate_limit_rps
+agent_prompt: yes
+note: The agent's own list has five steps: two done, and it stopped before the third to ask one thing, whether a client is its API key or its IP address. The user answers that in the agent's prompt, and the 429 path, its tests and the README line follow. The answer is a message to send, so a prompt.
+--- screen
+> add rate limiting to the public API: a token bucket per client, 429 with Retry-After when it's empty, tests for the 429 path, and document the RATE_LIMIT_RPS setting in the README
+
+● Update Todos
+  ⎿  ☒ Add a token-bucket limiter in src/middleware/ratelimit.ts
+     ☒ Wire the limiter into the router
+     ☐ Return 429 with Retry-After when the bucket is empty
+     ☐ Add tests for the 429 path
+     ☐ Document RATE_LIMIT_RPS in README.md
+
+● Write(src/middleware/ratelimit.ts)
+  ⎿  Wrote 48 lines to src/middleware/ratelimit.ts
+
+● Update(src/router.ts)
+  ⎿  Updated src/router.ts with 2 additions
+
+● Before I return 429s I need one decision: should a "client" be the API key from the Authorization header, or the caller's IP address? Your load balancer doesn't forward X-Forwarded-For yet, so every request without a key would share one IP bucket.
+
+────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────
+--- request
+where is it at, and what does it need from me?
+
+=== ex-35
+kind: flow-bisect
+window: md · bash · /home/u/mdparse
+flow: explain
+holdout: yes
+expect: write
+lead: bad
+must: bisect bad; reset|first bad commit
+agent_prompt: no
+note: A git bisect two answers in, with about four steps left. The commit under test fails the table test, so the next command is git bisect bad, then the user tests each commit git checks out until it names the first bad commit, then runs git bisect reset. A shell has no agent, so no prompt.
+--- screen
+u@box:~/mdparse$ git bisect start
+status: waiting for both good and bad commits
+u@box:~/mdparse$ git bisect bad
+status: waiting for good commit(s), bad commit known
+u@box:~/mdparse$ git bisect good v1.8.0
+Bisecting: 23 revisions left to test after this (roughly 5 steps)
+[c41d9a2e7b5f08d36a1e94c2b7f0d5e83a6c1b94] lexer: merge adjacent text tokens
+u@box:~/mdparse$ pytest -q tests/test_tables.py
+.........                                                                [100%]
+9 passed in 0.19s
+u@box:~/mdparse$ git bisect good
+Bisecting: 11 revisions left to test after this (roughly 4 steps)
+[9e1c07f3d2a84b6e5f17c0d9a3b2e8f4c6d1a705] parser: inline small tables
+u@box:~/mdparse$ pytest -q tests/test_tables.py
+.....F...                                                                [100%]
+FAILED tests/test_tables.py::test_pipe_in_cell - AssertionError: got 3 cells, want 2
+1 failed, 8 passed in 0.21s
+u@box:~/mdparse$
+--- request
+where am I in this bisect, and what do I type next?

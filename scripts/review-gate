@@ -5,9 +5,6 @@
 # Fail-open everywhere: a hook must never block the agent that fired it.
 set -u
 pane=${TMUX_PANE:-}
-# An agent-view background worker has no pane; its front end relays what matters (#174).
-# --concede is the agent's own call, not a hook, and still says it recorded nothing.
-[ "${1:-}" != --concede ] && [ -z "$pane" ] && [ "${CLAUDE_CODE_SESSION_KIND:-}" = bg ] && exit 0
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
 [ -L "$d" ] && d=$(n=0
     while [ -L "$d" ] && [ $((n += 1)) -le 40 ] && t=$(readlink "$d"); do
@@ -21,16 +18,26 @@ gate_fault() {
 }
 # What a Stop skips when lib/xdg.sh or lib/hook.sh cannot load: it exits at once.
 gate_skip="this Stop handed over no queued review, left the ◆ as it was and kept no rewake count"
+# gate_lost <file>: a Stop that cannot load lib/<file> says so and exits. In a pane, through
+# gate_fault, then exit 0. With no pane there is no client to show it on: an agent-view worker's
+# Stop (#174, #2255) or one run under tmux from no pane. It says it on stderr and exits 1, a
+# non-blocking error: the agent stops all the same, and its "hook failed" notice shows the line.
+# Exit 0 would hide the line and exit 2 would block the stop ("Exit code output",
+# https://code.claude.com/docs/en/hooks).
+gate_lost() {
+    [ -z "$pane" ] || { gate_fault "$1" "$gate_skip"; exit 0; }
+    echo "review-gate: lib/$1 cannot load; $gate_skip" >&2; exit 1
+}
 # The state folder (lib/xdg.sh, #1588), the tmux server's under Claude Code's env scrub
 # (lib/hook.sh's scrub_state, #1622). With none, --concede refuses, and a Stop keeps no rewake
 # count and reads no concession; the drain and the mark still run.
 # shellcheck source=lib/xdg.sh
 . "${d%/*}/lib/xdg.sh" 2>/dev/null || {
-    [ "${1:-}" = --concede ] || { gate_fault xdg.sh "$gate_skip"; exit 0; }
+    [ "${1:-}" = --concede ] || gate_lost xdg.sh
     echo "review-gate --concede: lib/xdg.sh cannot load; nothing recorded" >&2; exit 1; }
 # shellcheck source=lib/hook.sh
 . "${d%/*}/lib/hook.sh" 2>/dev/null || {
-    [ "${1:-}" = --concede ] || { gate_fault hook.sh "$gate_skip"; exit 0; }
+    [ "${1:-}" = --concede ] || gate_lost hook.sh
     echo "review-gate --concede: lib/hook.sh cannot load; nothing recorded" >&2; exit 1; }
 # The folder in state, or empty with the reason in nostate. Read once the pane is known: under
 # the scrub it asks tmux, and a call from no pane asks nothing.

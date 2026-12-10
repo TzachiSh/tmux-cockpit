@@ -286,16 +286,13 @@ fn clean(s: &str) -> (String, usize) {
     (text, hidden)
 }
 
-/// FNV-1a, 64 bits, of the canonical top-level path, as 16 hex digits: the
+/// [`super::prompts::fnv_from`] of the canonical top-level path, as 16 hex digits: the
 /// last-seen file's name. Stable across builds, which std's hasher is not.
 pub fn repo_key(top: &str) -> String {
     let path = std::fs::canonicalize(top)
         .map(PathBuf::into_os_string)
         .unwrap_or_else(|_| top.into());
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in path.as_encoded_bytes() {
-        h = (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3);
-    }
+    let h = super::prompts::fnv_from(super::prompts::FNV_BASIS, path.as_encoded_bytes());
     format!("{h:016x}")
 }
 

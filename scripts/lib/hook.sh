@@ -99,6 +99,13 @@ json_str() {                  # <key>
     esac
 }
 
+# Is this run an agent-view background worker's, a hook's or a status line's (#2255)? Claude Code
+# sets CLAUDE_JOB_DIR in a background session's status line and hook runs, with no TMUX_PANE, and
+# in no pane session's, none outside tmux and none under tmux with TMUX_PANE unset (#2255's
+# spikes, 2.1.340). A pane on a tmux server started from a worker's shell inherits CLAUDE_JOB_DIR,
+# so a run with a pane is a pane session's whatever CLAUDE_JOB_DIR says.
+job_worker() { [ -n "${CLAUDE_JOB_DIR-}" ] && [ -z "${TMUX_PANE-}" ]; }
+
 # Is <pid> a live agent-poll? A pid published in a tmux option outlives its process and the
 # kernel reuses the number, so the name is checked before anything trusts it (AGENTS.md).
 # agent-poll is run by its own path (#!/bin/bash), so the kernel names the process after it.

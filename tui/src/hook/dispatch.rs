@@ -1,6 +1,6 @@
 //! The dispatcher (#2112, #2119): one event through each plugin that holds a grant for it, in
 //! the compiled order of [`super::plugins::ALL`], but a plugin its switch turns `off`. A plugin's
-//! writes beyond its grant are dropped, all of an observed plugin's writes, and all of a plugin
+//! writes and wake beyond its grant are dropped, all of an observed plugin's, and all of a plugin
 //! whose `on` fails or panics. Each drop, failure and panic is one fault, and the plugins after it
 //! still run. `on` runs through [`crate::panics::in_plugin`], so its panic is caught, and a panic
 //! anywhere else still ends the process by SIGABRT. [`sub`] is a `sub-*` verb's work around it,
@@ -10,29 +10,33 @@
 use super::env::Env;
 use super::event::HookEvent;
 use super::plan::{Dir, Op};
-use super::plugin::{Cap, Ctx, Grant, Plugin, Switch};
+use super::plugin::{Cap, Ctx, Grant, Plugin, Scope, Switch};
 use super::trace::{self, Call, Mode};
 use std::time::Instant;
 
 /// What one event's dispatch made: the writes the plugins returned within their grants, in plugin
-/// order, and one record for each plugin that ran, in the order it ran.
+/// order, whether a grant kept a wake, and one record for each plugin that holds a grant for the
+/// event, in plugin order, an `off` one too.
 #[derive(Default)]
 pub struct Run {
     pub ops: Vec<Op>,
+    pub wake: bool,
     pub ran: Vec<Ran>,
 }
 
-/// One plugin that ran ([`run`]): its name, the microseconds its `on` took, the folders of the
-/// writes its grant kept and of those it planned beyond its grant ([`folders`]), and its fault
-/// when its `on` failed or panicked. A record never holds both a drop and a fault, as only an `on`
-/// that returns its writes can plan one beyond its grant.
+/// One plugin's turn at an event ([`run`]): its name, the microseconds its `on` took, what its
+/// grant kept and what it planned beyond its grant, folders and the wake ([`folders`]), its fault
+/// when its `on` failed or panicked, and its switch. A record never holds both a drop and a fault,
+/// as only an `on` that returns its writes can plan one beyond its grant. An `off` plugin's record
+/// holds its name and switch alone, as it did not run.
 #[derive(Debug, PartialEq)]
 pub struct Ran {
     pub name: &'static str,
     pub us: u64,
-    pub kept: Vec<Dir>,
-    pub dropped: Vec<Dir>,
+    pub kept: Vec<Scope>,
+    pub dropped: Vec<Scope>,
     pub fault: Option<Fault>,
+    pub switch: Switch,
 }
 
 /// How a plugin's `on` failed ([`crate::panics::in_plugin`]).
@@ -45,15 +49,26 @@ pub enum Fault {
 }
 
 /// `ev` through each of `plugins` that holds a grant for it, in their order, each as its switch in
-/// `switches` says. An `off` plugin does not run and has no record. An observed one runs under a
-/// grant of [`Cap::Observe`], which holds no write, so each write it plans is dropped and named.
+/// `switches` says. An `off` plugin does not run, and its record holds its name and switch alone.
+/// An observed one runs under a grant of [`Cap::Observe`], which holds no write, so each write it
+/// plans is dropped and named.
 fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch]) -> Run {
     let mut run = Run::default();
     for (p, s) in plugins.iter().zip(switches) {
         let Some(granted) = grant(*p, ev) else { continue };
         let observed;
         let g = match s {
-            Switch::Off => continue,
+            Switch::Off => {
+                run.ran.push(Ran {
+                    name: p.name(),
+                    us: 0,
+                    kept: Vec::new(),
+                    dropped: Vec::new(),
+                    fault: None,
+                    switch: Switch::Off,
+                });
+                continue;
+            }
             Switch::On => granted,
             Switch::Observe => {
                 observed = Grant {
@@ -69,9 +84,11 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch]) -
         let (kept, dropped, fault) = match done {
             Ok(Ok(fx)) => {
                 let (kept, beyond): (Vec<Op>, Vec<Op>) = fx.files.into_iter().partition(|op| g.holds(op));
-                let kept_in = folders(&kept);
+                let woke = fx.wake && g.wakes();
+                let kept_in = folders(&kept, woke);
                 run.ops.extend(kept);
-                (kept_in, folders(&beyond), None)
+                run.wake |= woke;
+                (kept_in, folders(&beyond, fx.wake && !woke), None)
             }
             Ok(Err(())) => (Vec::new(), Vec::new(), Some(Fault::Error)),
             Err(at) => (Vec::new(), Vec::new(), Some(Fault::Panic(at))),
@@ -82,14 +99,16 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch]) -
             kept,
             dropped,
             fault,
+            switch: *s,
         });
     }
     run
 }
 
-/// The folders `ops` write in, each once, in [`Dir::ALL`]'s order.
-fn folders(ops: &[Op]) -> Vec<Dir> {
-    Dir::ALL.into_iter().filter(|d| ops.iter().any(|op| op.dir() == *d)).collect()
+/// The folders `ops` write in, each once, in [`Dir::ALL`]'s order, then the board when `wake`.
+fn folders(ops: &[Op], wake: bool) -> Vec<Scope> {
+    let dirs = Dir::ALL.into_iter().filter(|d| ops.iter().any(|op| op.dir() == *d));
+    dirs.map(Scope::Files).chain(wake.then_some(Scope::Board)).collect()
 }
 
 /// The plugin's grant for `ev`: the first whose event is the payload's and whose matcher, if it
@@ -110,7 +129,9 @@ fn grant(p: &dyn Plugin, ev: &HookEvent) -> Option<&'static Grant> {
 /// and the verb is done (ruling 5 on #2119): with `off`, or a line that cannot be written, the
 /// fault leaves no sign. A read that fails, or names no mode or no switch, is the verb's error
 /// before any plugin runs, and nothing is written (ruling 7 on #2119). With no state folder nothing
-/// is read. `start` is when the call began, before its payload read, and `cut` is whether that read
+/// is read. When a grant kept a wake, the writes are followed by a poke of the board's FIFOs in the
+/// root's `wake/` ([`crate::push::poke`], #2255), and a poke that fails is the verb's error.
+/// `start` is when the call began, before its payload read, and `cut` is whether that read
 /// stopped at its bound.
 pub fn sub(
     env: &Env,
@@ -120,7 +141,8 @@ pub fn sub(
     cut: bool,
     read: impl FnOnce(&[&str]) -> Result<Vec<String>, String>,
 ) -> Result<(), String> {
-    super::files(env, |_, now| {
+    let mut wake = None;
+    super::files(env, |root, now| {
         let (mode, switches, tmux_calls) = if env.in_pane() {
             let (mode, switches) = settings(plugins, read)?;
             (mode, switches, 1)
@@ -138,8 +160,10 @@ pub fn sub(
         };
         r.ops.extend(trace::op(&call, &r.ran, mode));
         r.ops.extend(trace::sweep(ev, now));
+        wake = r.wake.then(|| root.join("wake"));
         Ok(r.ops)
-    })
+    })?;
+    wake.map_or(Ok(()), |dir| crate::push::poke(&dir))
 }
 
 /// The trace's mode and each of `plugins`' switches, in their order, as `read` answers for the
@@ -208,7 +232,7 @@ mod tests {
     }
 
     fn fx(files: Vec<Op>) -> Result<Effects, ()> {
-        Ok(Effects { files })
+        Ok(Effects { files, wake: false })
     }
 
     fn a() -> Result<Effects, ()> {
@@ -232,9 +256,10 @@ mod tests {
         Ran {
             name,
             us: 0,
-            kept: kept.to_vec(),
+            kept: kept.iter().copied().map(Scope::Files).collect(),
             dropped: vec![],
             fault: None,
+            switch: Switch::On,
         }
     }
 
@@ -318,9 +343,10 @@ mod tests {
         let record = Ran {
             name: "rogue",
             us: 0,
-            kept: vec![Dir::Subs],
-            dropped: vec![Dir::Accounts],
+            kept: vec![Scope::Files(Dir::Subs)],
+            dropped: vec![Scope::Files(Dir::Accounts)],
             fault: None,
+            switch: Switch::On,
         };
         assert_eq!(ran, vec![record]);
     }
@@ -336,6 +362,7 @@ mod tests {
             kept: vec![],
             dropped: vec![],
             fault: Some(Fault::Error),
+            switch: Switch::On,
         };
         assert_eq!(ran, vec![failed, clean("next", &[Dir::Subs])]);
     }
@@ -399,7 +426,7 @@ mod tests {
     }
 
     /// #2119: a call with a fault leaves one trace line in `trace/<session_id>.jsonl`, beside the
-    /// writes the grants allow: an entry for each plugin that ran, in order, with the folders of
+    /// writes the grants allow: an entry for each plugin, in order, with the folders of
     /// its kept and dropped writes. The verb is done.
     #[test]
     fn a_plugins_fault_leaves_one_trace_line_after_the_others_write() {
@@ -408,8 +435,8 @@ mod tests {
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\nb"));
         let want = json!({
-            "schema_version": 1, "at": 0, "session": SESSION.replace('-', ""), "event": "SubagentStart",
-            "cut": false, "us": 0, "tmux_calls": 0,
+            "schema_version": trace::VERSION, "at": 0, "session": crate::msg::hex_of(SESSION),
+            "event": "SubagentStart", "cut": false, "us": 0, "tmux_calls": 0,
             "plugins": [
                 {"name": "rogue", "us": 0, "effects": ["subs"], "dropped": ["accounts"]},
                 {"name": "next", "us": 0, "effects": ["subs"], "dropped": []}
@@ -454,7 +481,7 @@ mod tests {
         }
         let ran = ops(Verb::SubStart, S1, &[&P("two", START, two)]).1;
         let record = Ran {
-            dropped: vec![Dir::Writes, Dir::Accounts],
+            dropped: vec![Scope::Files(Dir::Writes), Scope::Files(Dir::Accounts)],
             ..clean("two", &[Dir::Subs])
         };
         assert_eq!(ran, vec![record]);
@@ -508,8 +535,8 @@ mod tests {
         assert!(!f.0.join("tmux-cockpit").exists());
     }
 
-    /// #2119: an `off` plugin does not run and leaves no record, and the plugin after it still
-    /// writes. With `on` the line lists that plugin alone.
+    /// #2119: an `off` plugin does not run, and the plugin after it still writes. With `on` the
+    /// line names the first plugin's switch, with no time, folder or fault, then the second's entry.
     #[test]
     fn an_off_plugin_does_not_run_and_the_next_still_writes() {
         let f = fixture("dispatch-switch-off");
@@ -517,19 +544,22 @@ mod tests {
         assert_eq!(paned(&f.0, &plugins, says(&["on", "off", ""])), Ok(()));
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a"));
-        let want = json!([{"name": "next", "us": 0, "effects": ["subs"], "dropped": []}]);
+        let want = json!([
+            {"name": "fails", "us": 0, "effects": [], "dropped": [], "switch": "off"},
+            {"name": "next", "us": 0, "effects": ["subs"], "dropped": []}
+        ]);
         assert_eq!(traced(&root)["plugins"], want);
     }
 
-    /// #2119: an observed plugin runs, and each write it plans is dropped and named. So under the
-    /// default `errors` its call leaves a line, and nothing is written in subs/.
+    /// #2119: an observed plugin runs, and each write it plans is dropped and named, beside its
+    /// switch. So under the default `errors` its call leaves a line, and nothing is written in subs/.
     #[test]
     fn an_observed_plugin_runs_and_its_writes_are_dropped_and_named() {
         let f = fixture("dispatch-switch-observe");
         assert_eq!(paned(&f.0, &[&P("next", START, a)], says(&["", "observe"])), Ok(()));
         let root = f.0.join("tmux-cockpit");
         assert!(!root.join("subs").exists());
-        let want = json!([{"name": "next", "us": 0, "effects": [], "dropped": ["subs"]}]);
+        let want = json!([{"name": "next", "us": 0, "effects": [], "dropped": ["subs"], "switch": "observe"}]);
         assert_eq!(traced(&root)["plugins"], want);
     }
 
@@ -707,7 +737,135 @@ mod tests {
             kept: vec![],
             dropped: vec![],
             fault: Some(Fault::Panic(None)),
+            switch: Switch::On,
         };
         assert_eq!(ran, vec![resumed, clean("next", &[Dir::Subs])]);
+    }
+
+    /// A grant of the board's wake on SubagentStart, the event [`subbed`] and [`paned`] send.
+    static WAKES: &[Grant] = &[Grant {
+        event: Event::SubagentStart,
+        matcher: None,
+        caps: &[Cap::State(Scope::Board)],
+    }];
+
+    fn wake() -> Result<Effects, ()> {
+        Ok(Effects { files: vec![], wake: true })
+    }
+
+    /// `ev` through `plugins` with each one's `switch`: whether a wake was kept, and the records
+    /// with each `on`'s time set to 0.
+    fn woke(verb: Verb, plugins: &[&dyn Plugin], switches: &[Switch]) -> (bool, Vec<Ran>) {
+        let ev = read(verb, S1.as_bytes()).expect("the payload types");
+        let r = run(&ev, &Ctx { now: 1_793_700_000 }, plugins, switches);
+        (r.wake, r.ran.into_iter().map(|r| Ran { us: 0, ..r }).collect())
+    }
+
+    /// The record of a plugin switched `on` that ran with no fault, which kept `kept` and dropped
+    /// `dropped`.
+    fn rec(name: &'static str, kept: &[Scope], dropped: &[Scope]) -> Ran {
+        Ran {
+            name,
+            us: 0,
+            kept: kept.to_vec(),
+            dropped: dropped.to_vec(),
+            fault: None,
+            switch: Switch::On,
+        }
+    }
+
+    /// #2255: a grant of the board keeps a plugin's wake, and a grant of folders alone drops it and
+    /// names it. An observed plugin's wake is dropped and named, and an `off` one asks none: its
+    /// record holds its switch alone.
+    #[test]
+    fn a_wake_is_kept_under_a_board_grant_and_dropped_and_named_beyond_one() {
+        let (wakes, files) = (P("wakes", WAKES, wake), P("files", START, wake));
+        assert_eq!(
+            woke(Verb::SubStart, &[&wakes], &[Switch::On]),
+            (true, vec![rec("wakes", &[Scope::Board], &[])])
+        );
+        assert_eq!(
+            woke(Verb::SubStart, &[&files], &[Switch::On]),
+            (false, vec![rec("files", &[], &[Scope::Board])])
+        );
+        let observed = woke(Verb::SubStart, &[&wakes], &[Switch::Observe]);
+        let dropped = Ran {
+            switch: Switch::Observe,
+            ..rec("wakes", &[], &[Scope::Board])
+        };
+        assert_eq!(observed, (false, vec![dropped]));
+        let off = Ran {
+            switch: Switch::Off,
+            ..rec("wakes", &[], &[])
+        };
+        assert_eq!(woke(Verb::SubStart, &[&wakes], &[Switch::Off]), (false, vec![off]));
+    }
+
+    /// #2255: the wake plugin asks the board's wake on Stop, sub-reconcile's event, and its grant
+    /// keeps it. No other sub verb runs it.
+    #[test]
+    fn the_wake_plugin_wakes_the_board_on_stop_alone() {
+        let all = crate::hook::plugins::ALL;
+        let on = vec![Switch::On; all.len()];
+        let (stop, ran) = woke(Verb::SubReconcile, all, &on);
+        assert!(stop, "{ran:?}");
+        assert!(ran.contains(&rec("wake", &[Scope::Board], &[])), "{ran:?}");
+        for verb in [Verb::SubStart, Verb::SubStop, Verb::SubIdle, Verb::SubEnd, Verb::SubTaskstop] {
+            let (got, ran) = woke(verb, all, &on);
+            assert!(!got && ran.iter().all(|r| r.name != "wake"), "{verb:?} {ran:?}");
+        }
+    }
+
+    /// A FIFO at `p`, opened for reading without waiting for a writer, as agent-poll holds one.
+    fn fifo(p: &Path) -> std::fs::File {
+        use std::os::unix::fs::OpenOptionsExt;
+        let c = std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).expect("no NUL in a temp path");
+        // SAFETY: mkfifo on a NUL-terminated path this test owns.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "{p:?}");
+        let mut o = std::fs::OpenOptions::new();
+        o.read(true).custom_flags(libc::O_NONBLOCK).open(p).expect("the FIFO opens")
+    }
+
+    /// #2255: a kept wake pokes each FIFO in the root's `wake/` once the writes are made, and an
+    /// observed one pokes none, though its call is done.
+    #[test]
+    fn a_kept_wake_pokes_the_fifos_in_wake_and_an_observed_one_does_not() {
+        use std::io::Read;
+        let f = fixture("dispatch-wake");
+        let dir = f.0.join("tmux-cockpit/wake");
+        own(&f.0.join("tmux-cockpit"));
+        own(&dir);
+        let mut reader = fifo(&dir.join("1.0"));
+        let mut b = [0u8; 8];
+        assert_eq!(subbed(&f.0, &[&P("start", START, a), &P("wakes", WAKES, wake)]), Ok(()));
+        assert!(f.0.join("tmux-cockpit/subs/s1.log").exists());
+        assert_eq!(reader.read(&mut b).expect("a byte"), 1);
+        assert_eq!(paned(&f.0, &[&P("wakes", WAKES, wake)], says(&["", "observe"])), Ok(()));
+        assert_eq!(reader.read(&mut b).expect("an end, no byte"), 0);
+    }
+
+    /// #2255: a wake whose poke fails is the verb's error, with the poke's words, and the writes
+    /// before it stay made.
+    #[test]
+    fn a_poke_that_fails_is_the_verbs_error() {
+        let f = fixture("dispatch-wake-fails");
+        let root = f.0.join("tmux-cockpit");
+        own(&root);
+        std::fs::write(root.join("wake"), "").expect("a file where the folder goes");
+        let got = subbed(&f.0, &[&P("start", START, a), &P("wakes", WAKES, wake)]);
+        let why = got.expect_err("the poke fails");
+        assert!(why.starts_with(&format!("cannot read {}: ", root.join("wake").display())), "{why}");
+        assert!(root.join("subs/s1.log").exists());
+    }
+
+    /// #2255: an observed wake is named `board` in its entry's dropped list, beside its switch.
+    #[test]
+    fn an_observed_wake_is_named_board_in_the_line() {
+        let f = fixture("dispatch-wake-observe");
+        assert_eq!(paned(&f.0, &[&P("wakes", WAKES, wake)], says(&["", "observe"])), Ok(()));
+        let mut entry = json!({"name": "wakes", "us": 0, "effects": [], "dropped": ["board"]});
+        entry["switch"] = json!("observe");
+        let want = json!([entry]);
+        assert_eq!(traced(&f.0.join("tmux-cockpit"))["plugins"], want);
     }
 }

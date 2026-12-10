@@ -294,7 +294,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
 | `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/` (#2119): `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none. A sub verb in a tmux pane reads it with the plugin switches in one tmux call at each call, so a change needs no reload. Outside tmux it is `errors`. Any other value, or a tmux that does not answer the read, fails the call with exit 1, and no plugin runs (docs/configuration.md, Hook trace) |
-| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log` (#2119): `on` runs it, `off` runs it not, `observe` runs it and drops each write it plans, which the trace line names. Read with `@cockpit_trace` in its one tmux call. Outside tmux it is `on`. Any other value fails the call with exit 1, and no plugin runs (docs/configuration.md, Plugin switches) |
+| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log` (#2119) or `wake` (#2255): `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans and its wake. The trace line names `off` and `observe`. Read with `@cockpit_trace` in its one tmux call. Outside tmux it is `on`. Any other value fails the call with exit 1, and no plugin runs (docs/configuration.md, Plugin switches) |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`; an entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
 | `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the popup as `COCKPIT_PANEL_MODE`; any other word shows a message and binds `auto` |
@@ -374,6 +374,21 @@ means the shipped prompt, and so does no config folder: `HOME` and
 be read (permissions, invalid UTF-8) also falls back to the shipped prompt, and
 the reason goes to `tui.log`.
 
+**The Explain template is frozen.** In `tui/prompts/explain.txt`, every line
+from "Next, decide whether to ask or to answer" to the end of the file is frozen
+after the fourth round of #935's W8: the rules for asking, the answer template's
+intro, its leave-out line and its six parts, the rules for the `<prompt>` and
+the flow, and the examples. The eight lines before it are not frozen: the
+opening line that says what Explain does, the `Setup:` and `{{about_user}}`
+lines, the `Input:` line that lists what the panel sends, and the four lines
+that decide what the question is about. This is the owner's decision Q1 of
+2026-12-08
+(https://github.com/TzachiSh/tmux-cockpit/issues/935#issuecomment-7530830911).
+A PR may change the frozen lines only when the owner reopens the template on
+#935: on an Explain eval that shows a regression against round 4's, on a new
+measure such as the flow cases of that decision's Q2, or when the panel changes
+a section or the parser that reads it. An override file above is the place to try a wording.
+
 **The write prompt's evaluation.** `cargo run --example panel_eval` (in `tui/`)
 runs the labelled cases in `tui/evals/panel/cases.txt` through the panel's own
 prompt, envelope, model route, `claude -p` call and reply parser. It prints, per
@@ -384,7 +399,10 @@ calls `claude` once per case, so it is run by hand and never from `make test`;
 `cargo test` runs those checks too. To compare a prompt edit, put it in the
 override file above and run again: the rig reads the overrides, and its unit
 tests under `cargo test` do not (#1088). The
-summary prints a hash of the system prompt it sent, and a pass count per case
+summary prints a hash of the system prompt it sent, with each override file a
+call of the run's cases can read (#1721): `write.txt`, `write.examples.txt`
+and `write.explore.txt` for a write case, `explain.txt` and
+`explain.explore.txt` for an Explain case, or `shipped` with none. It also prints a pass count per case
 over the runs (3 by default: one run is not enough to judge a change). It also
 prints asking as FPR (asked on a write case) and FNR (no question on an ask
 case), with either cases in neither; `pass^k`, the share of cases that passed
@@ -545,7 +563,13 @@ whether the answer's flow draws (#1570): `none` with no fence tagged `mermaid`,
 what its drawing leaves out, else `drawn`. A held-out row keeps all of them but
 `lead_missing`, which it counts in `lead_missing_n`. The summary's `mermaid`
 line gives each value's share of the Explain answers. It is a measure: no case
-passes or fails by it. A row whose case gives a `--- changes` section adds
+passes or fails by it. When every flow in an answer parses, `flow_here` says
+whether one has a step the drawing marks as the user's (a step with a status
+that is neither done nor claimed, the first such one), and `flow_need` whether
+one holds a `NEED FROM YOU` note (#2298). Both are null with no flow, and with
+any flow that fails to parse. A held-out row keeps both, and the summary's
+`flow marks` line gives each one's share of the answers whose flows all parse.
+It is a measure too. A row whose case gives a `--- changes` section adds
 `grounding` (#1613): `none` when the answer and its `<prompt>` cite no sha and no
 `#N`, `grounded` when each one is in the list, else `ungrounded`. A sha is a word
 of 7 to 40 lowercase hex digits with a digit and a letter in it. One of 7 to 11
@@ -1226,8 +1250,8 @@ the list for `v` to come back.
 
 **Background jobs (#448).** A pane that shows a background job (the agent view,
 `claude attach`) takes its state from the job, not from hooks: `scripts/agent-poll`
-binds it by the job marker on its screen (#2255), else when the pane's title names exactly one
-job, and records the job on the pane as `@cockpit_job` (id), `@cockpit_job_name` (name)
+binds it by the job marker on its screen (#2255), never by its title, and records the job on
+the pane as `@cockpit_job` (id), `@cockpit_job_name` (name)
 and `@cockpit_job_session` (the job's session id), all cleared when the bind ends. The
 board draws the name (#460). The viewer runs no hook, so the pane has no
 `@cockpit_session`: the board reads the job's session instead, and the row's dir, branch,
@@ -3146,9 +3170,14 @@ note.
   `errors`, or a switch other than `on`, `off` and `observe`, fails the call with exit 1 and why on
   stderr: no plugin runs and nothing is written. Outside a pane it makes no tmux call, the mode is
   `errors` and every switch `on`.
-- An `off` plugin does not run, so the line has no entry for it. An observed one runs under a
-  grant that holds no write, so each folder it planned is in its `dropped`, and under `errors` its
-  call leaves a line. The ABI stays 6: the scripts call nothing new.
+- An `off` plugin does not run. Its entry in the line holds `"switch": "off"`, `us` 0, empty
+  `effects` and `dropped`, and no fault. An observed one runs under a grant that holds no write
+  and no wake, so each folder it planned is in its `dropped`, then `board` for a wake it asked
+  (#2255). Its entry holds `"switch": "observe"`, and under `errors` its call leaves a line. An
+  `on` plugin's entry has no `switch`. The ABI stays 6: the scripts call nothing new.
+- The line's `schema_version` is 2, as the `switch` key (#2119) and `board` in `effects` and
+  `dropped` (#2255) are new. Lines of version 1, without either, were written by 0.8.5-rc.3,
+  and no shipped reader reads them.
 - The line is one JSON object by `contracts/trace-line.schema.json`: ids, names, counts and times.
   It never holds a prompt, a tool's input or response, or an error's or panic's text. The session
   and the prompt are 32 hex, every MCP tool is `mcp`, and a panic's place is kept only under the
@@ -3770,8 +3799,8 @@ session id is found is each one's own: `@cockpit_session`, else a bound viewer's
 and never for `workdir`.
 
 **`job` (#460):** `@cockpit_job_name`, the background job agent-poll bound this
-viewer pane to by its title (docs/states-and-hooks.md), with control and bidi
-characters dropped since it comes from a pane title; `""` when unbound. The board
+viewer pane to by its job marker (docs/states-and-hooks.md), with control and bidi
+characters dropped since a job's name is untrusted; `""` when unbound. The board
 draws `→ <job>` (`-> <job>` in ASCII) in place of the title on the row, the tile
 and the pane header, so a bind to the wrong job is plain to see, and find (`/`)
 reads it. In place of the title, not beside it: the name column has no room for
@@ -3848,7 +3877,8 @@ session, path, dir, job
 `name` field, which `--json` does not carry. `title` is the pane's label: the
 agent's name in the tab's own format, its session name else its folder's (#2116), else
 the window name, then `(no title)`. `since` is seconds or `null`. `diff` is the `±`
-string. `state` is one of `needs-input | running | done | error | ""`.
+string, or `unresolved` with an empty `loc` (#2094, below). `state` is one of
+`needs-input | running | done | error | ""`.
 Pretty-printed, one object per agent pane, never a non-agent pane.
 
 **`--rows`**: tab-separated, 8 fields, no header:
@@ -3945,12 +3975,15 @@ pane are different facts and a blank tile tells you which one it is.
 **CLI:** `-h` or `--help` prints the usage:
 
 ```
-cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | --rows | --json | --version | -h
+cockpit-tui board [--select %N] [--note <file>] | pick | files <dir> [--select <name>] [--hidden] [--ignored] [--filter <text>] | branch [-C <dir>] | info [--text|--json] %N | workdir [--source] %N | workdir --set <dir> %N | pane <name> | label %N | accounts [pick | start <name> %N | switch %N | auto %N [limit] | auto-all <name> | add %N | added <dir> [<dev>:<ino>] | dirs | token <name>] | sessions [--needs] [--current $N] | layouts [--resurrect continuum|resurrect] | panel %N [--resume <state> --last ok|failed:<why>|hidden | --ask <file> <a> <b>] | view [--line N] [--] <file> | basket add %N <file> | ask-rules check|accept | msg send --launcher <path> --session <id> <to> <summary-file> <body-file> | msg read --session <id> <msg_id> | msg who | layout save | layout list | layout plan <save>|latest | layout restore <save>|latest | resume running <id> | resume live | resume command <id> <folder> <pane> | subs reconcile | poke | poll-jobs | trace [%N|<session-id>] [--json|--otlp] | --rows | --json | --version | -h
 ```
 
 `info %N` is the info screen, `info --text %N` its rows as text, and
 `info --json %N` the work dir as JSON (see "The info screen (#252)" below);
 `workdir %N` prints the board's dir for one pane, and `label %N` how a message names it.
+`trace` prints one session's hook trace (#2119): by session id, by pane through its
+`@cockpit_session`, or with no argument for the pane it runs in, as text or with `--json` as the
+lines themselves (docs/configuration.md, "Hook trace").
 There is no `fleet` or `ask`
 subcommand (an unknown word exits 2 with the usage): the board reaches those
 through the action file and the shell scripts. An argument that is not UTF-8 is refused before
@@ -4138,8 +4171,9 @@ workspace, no crate split.
 | `chrome` | what the board and the panel share: the footer's hint fit, the full-popup `?` help and its scroll, the floor card, and the question view with its option tiles (#1516) |
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
-| `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log plugin, keeping only the writes its grant allows and appending a line to `trace/` as `@cockpit_trace` asks, which a sub verb in a tmux pane reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
+| `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake` (#2255) |
+| `poll` | `cockpit-tui poll-jobs`, agent-poll's read of the background jobs: `claude agents --json --all` through `data::agents`' runner under a 5 s deadline, the worst state of all and the one job each pane's marker names; exit 3 for no claude, 4 for a failed or late read, 5 for an answer that is no array (#2255) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a sub verb in a tmux pane reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921); and `cockpit-tui trace`, the trace's reader, which writes nothing and with `--otlp` prints OTLP JSON (`hook::trace`, #2119) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
@@ -4214,6 +4248,30 @@ bit on a channel nobody waits on. The next board's start drops every entry
 whose pid is not a running cockpit-tui (read from `/proc/<pid>/comm`), and
 sends that channel one last `-S`, which releases a waiter left behind. Only
 entries of the exact form `cockpit-board-<digits>` are read.
+
+#### The poller's wake
+
+`scripts/agent-poll` is woken through a FIFO, not a tmux channel: an agent-view worker's hook
+may not touch tmux (#174), and the worker's poke comes next (#2255).
+Each poller makes `<server pid>.<key or 0>` (mode 600) in `tmux-cockpit/wake` in the state
+folder, holds it open read-write, and waits on it with its tick as the timeout.
+`cockpit-tui poke` opens each FIFO there `O_WRONLY | O_NONBLOCK | O_NOFOLLOW` and writes one
+byte, so it never waits. ENXIO (no reader), ENOENT (gone since the folder was read) and EAGAIN
+(a full pipe, whose reader has wakes waiting) are no-ops, an entry that is no FIFO is never
+opened, and a missing folder makes none. Any other failure, no state folder among them, exits 1
+and says so on stderr, and in tmux on the client too. tmux runs it from `[11]` hooks on
+`pane-title-changed`, `after-split-window`, `after-new-window`, `pane-exited`,
+`window-layout-changed` and `after-resize-pane`, with its output dropped and `|| :`, as tmux
+shows a failed `run-shell`'s status in the pane. docs/states-and-hooks.md, "The wake", has the
+poller's side.
+
+The hook pokes too: the `wake` plugin (`hook/plugins/wake.rs`) holds the board's wake on
+`Stop`, `Cap::State(Scope::Board)`, and asks for it on each one. After the call's writes the
+dispatcher pokes `wake/` in the hook's state folder, as `cockpit-tui poke` does
+(`push::poke`), so the poller reads a job's ended turn without waiting for its tick. A poke
+that fails is the `sub-reconcile` call's error, exit 1. A wake beyond a plugin's grant, or an
+observed plugin's, is dropped and named `board` in the trace line. docs/states-and-hooks.md,
+"Agent view and background jobs", has the worker's side.
 
 ### The VS16 backend shim
 
@@ -4745,7 +4803,8 @@ the store and the exit codes.
 and the branch. The stat is `+a -d`, the lines added and deleted in tracked files
 (a staged new file is tracked), then `?N new` for untracked files, whose lines
 count nowhere (#454); `?N new` alone when only untracked files changed, `clean`,
-or `no repo`. `prefix r`'s review still diffs untracked files in full. The branch
+`no repo`, or `unresolved`. `prefix r`'s review still diffs untracked files in
+full. The branch
 (`⑂name`, or `⑂@<short sha>` on a detached HEAD). The review mark stays in the
 row's leading column. A cell that does not fit is dropped with every cell to its
 right; the cells take at most a third of the width the name and message share,
@@ -4757,6 +4816,12 @@ worktree name is cut (to at least one character) and then dropped, and the
 branch goes last. `--rows` and `--json` carry the same string as `loc`:
 `repo⑂branch`, plus ` · wt <name>` in a linked worktree, `@<short sha>` for
 the branch when HEAD is detached.
+
+A folder in a repo whose git dir or common dir, as `rev-parse` printed them, does
+not resolve reads `unresolved` (#2094), as after a worktree removed between the
+two reads. Which repo it is in, and whether it is a linked worktree, are then not
+known, so the row has no branch cell, `loc` is empty, `diff` is `unresolved`, and
+no diff scan runs for it. The next read of the folder, within 10 s, looks again.
 
 **Where the facts come from.** `data/fleet.rs`, on the fetch thread. One diff
 scan per distinct repo root however many panes share it, at most 8 git processes

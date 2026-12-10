@@ -127,6 +127,14 @@ tmux set-option -g @cockpit_state_cmd "$(shq "$DIR/scripts/agent-state")"
 for h in window-linked window-unlinked pane-exited after-kill-pane session-closed; do
     tmux set-hook -g "${h}[9]" 'set-option -gF @cockpit_sweep_seq "#{e|+:#{@cockpit_sweep_seq},1}" ; run-shell -b "exec #{@cockpit_state_cmd} sweep #{@cockpit_sweep_seq}"'
 done
+# The poller's wake (#2255): a title that moves, a pane or window that comes or goes, a layout
+# change or a resize can change what a background job's pane shows, so agent-poll reads now, not
+# at its tick. `cockpit-tui poke` never waits, and says a fault itself; tmux would show its exit
+# status in the pane, hence `|| :`. Index 11: the hooks above hold [8] to [10].
+for h in pane-title-changed after-split-window after-new-window pane-exited \
+         window-layout-changed after-resize-pane; do
+    tmux set-hook -g "${h}[11]" 'run-shell -b "#{@cockpit_tui_cmd} poke >/dev/null 2>&1 || :"'
+done
 # The gauge follows the active pane, so a focus change can move the session's gauge
 # cells (@cockpit_ctx_all, the tab budget). No shell: agent-state's own format, in the shape
 # of its put (#713): tmux 3.7+ cuts a format past 100 ms to "", so the test reads 1 only for

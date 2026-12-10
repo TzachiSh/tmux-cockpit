@@ -58,7 +58,10 @@
 //! reads one at a time with `--cases`. An Explain case's `--- changes` section is the
 //! what-changed list its App carries (#1613), and its row says whether the answer
 //! cites only that list. Every Explain answer's row names the W8 template's sections
-//! it holds, in reply order, and the summary gives each one's share (#935).
+//! it holds, in reply order, and the summary gives each one's share (#935). An
+//! answer whose flows all parse says whether one marks the user's step and whether
+//! one says what the user must do, and the summary gives both shares of those
+//! answers (#2298). An answer with any flow that fails to parse is not scored.
 //!
 //! Each call is hermetic by default (#598): `claude --setting-sources ""`, so
 //! no user, project or local settings load, and with them no CLAUDE.md, no
@@ -1055,6 +1058,9 @@ struct Grade {
     ready_wrong: bool,
     /// For an Explain answer (#1570): whether its flow draws, one of [`MERMAID`].
     mermaid: Option<&'static str>,
+    /// For an Explain answer whose flows all draw (#2298): whether one marks the
+    /// user's step and whether one says what the user must do ([`flow_marks`]).
+    flow_marks: Option<Marks>,
     /// For an Explain answer whose case lists what changed (#1613): whether it
     /// cites only listed items, one of [`GROUNDING`].
     grounding: Option<&'static str>,
@@ -1075,12 +1081,7 @@ const MERMAID: [&str; 4] = ["none", "drawn", "dropped", "not_drawn"];
 /// `not_drawn` when any of them fails [`flow::parse`], `dropped` when one's
 /// ledger names what its drawing leaves out, else `drawn`.
 fn mermaid_draws(answer: &str) -> &'static str {
-    let lines: Vec<&str> = answer.lines().collect();
-    let flows: Vec<_> = highlight::split(&lines)
-        .iter()
-        .filter_map(|p| highlight::flow_body(p, &lines))
-        .map(|body| flow::parse(&body))
-        .collect();
+    let flows = flows(answer);
     if flows.is_empty() {
         "none"
     } else if flows.iter().any(Result::is_err) {
@@ -1090,6 +1091,42 @@ fn mermaid_draws(answer: &str) -> &'static str {
     } else {
         "drawn"
     }
+}
+
+/// Each flow in an Explain answer, parsed: every fence that draws as one
+/// ([`highlight::flow_body`], the one rule for which fence is a flow), through
+/// [`flow::parse`], in reply order. [`mermaid_draws`] and [`flow_marks`] read it.
+fn flows(answer: &str) -> Vec<Result<flow::Flow, String>> {
+    let lines: Vec<&str> = answer.lines().collect();
+    highlight::split(&lines)
+        .iter()
+        .filter_map(|p| highlight::flow_body(p, &lines))
+        .map(|body| flow::parse(&body))
+        .collect()
+}
+
+/// What an Explain answer's flows mark (#2298), read through [`flow::Flow`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Marks {
+    /// A flow has a step the drawing marks as the user's: [`flow::Flow::current`].
+    here: bool,
+    /// A flow holds a NEED FROM YOU note: [`flow::Flow::need`].
+    need: bool,
+}
+
+/// What an Explain answer's flows mark (#2298): `None` with no flow, and with any
+/// flow that fails [`flow::parse`], so an answer is scored only when all its flows
+/// draw; else whether any of them marks the user's step and whether any says
+/// what the user must do.
+fn flow_marks(answer: &str) -> Option<Marks> {
+    let flows: Vec<flow::Flow> = flows(answer).into_iter().collect::<Result<_, _>>().ok()?;
+    if flows.is_empty() {
+        return None;
+    }
+    Some(Marks {
+        here: flows.iter().any(|f| f.current().is_some()),
+        need: flows.iter().any(|f| !f.need.is_empty()),
+    })
 }
 
 /// Whether an Explain answer cites only what its case's list holds (#1613), as its
@@ -1180,6 +1217,7 @@ fn grade(c: &Case, raw: &str) -> Grade {
         g.ready = Some(ready.is_some());
         g.ready_wrong = c.agent_prompt.is_some_and(|want| want != ready.is_some());
         g.mermaid = Some(mermaid_draws(answer));
+        g.flow_marks = flow_marks(answer);
         g.sections = Some(sections::found(answer, ready.is_some()));
         g.options_shape = sections::options_shape(answer);
         // the answer as shown, its `<prompt>` included, against the case's list only
@@ -1605,7 +1643,7 @@ fn show_case<T>(held: bool, full: impl FnOnce() -> T, blind: impl FnOnce() -> T)
 /// The `--out` fields a held-out case's row keeps (#792): none holds its
 /// phrases. Every other field, one added later included, is null on that row:
 /// the reply holds a passing case's must phrases, and the reads its searches.
-const HELD_FIELDS: [&str; 43] = [
+const HELD_FIELDS: [&str; 45] = [
     "id",
     "expect",
     "run",
@@ -1641,6 +1679,9 @@ const HELD_FIELDS: [&str; 43] = [
     "lead_missing_n",
     // #1570: one of the four words of [`MERMAID`], never the reply's text
     "mermaid",
+    // #2298: booleans read from the parsed flows, never their text
+    "flow_here",
+    "flow_need",
     // #1613: one of the three words of [`GROUNDING`], never a sha or #N it cites
     "grounding",
     // #935 W8: names of [`sections::NAMES`] and booleans, never the reply's text
@@ -1853,6 +1894,8 @@ impl Ended<'_> {
             row["ready_wrong"] = g.map(|g| g.ready_wrong).into();
             row["lead_missing"] = g.map(|g| g.lead_missing.clone()).into();
             row["mermaid"] = g.and_then(|g| g.mermaid).into();
+            row["flow_here"] = g.and_then(|g| g.flow_marks).map(|m| m.here).into();
+            row["flow_need"] = g.and_then(|g| g.flow_marks).map(|m| m.need).into();
             let found = g.and_then(|g| g.sections.clone());
             row["sections_in_order"] = found.as_deref().map(sections::in_order).into();
             row["sections_found"] = found.into();
@@ -3329,12 +3372,28 @@ fn cost_line(costs: &[Option<f64>], wrapped: bool) -> Option<String> {
     Some(line)
 }
 
-/// Where the write prompt came from: each override file the panel reads, or the
-/// binary. An override that cannot be read is named: the panel sends the shipped text.
-fn prompt_source(base: &Path) -> String {
+/// The override files a call of `flow` can read, as the panel's prompts group them
+/// ([`prompts::WRITE_FILES`], [`prompts::EXPLAIN_FILES`]).
+fn prompt_files(flow: CaseFlow) -> &'static [&'static str] {
+    match flow {
+        CaseFlow::Write => prompts::WRITE_FILES,
+        CaseFlow::Explain => prompts::EXPLAIN_FILES,
+    }
+}
+
+/// Where a run's prompts came from (#1721): each override file under `base` that a call
+/// of one of `flows` can read ([`prompt_files`]), or the binary. An override that
+/// cannot be read is named: the panel sends the shipped text.
+fn prompt_source(base: &Path, flows: &[CaseFlow]) -> String {
+    let mut stems: Vec<&str> = vec![];
+    for s in flows.iter().flat_map(|f| prompt_files(*f)) {
+        if !stems.contains(s) {
+            stems.push(s);
+        }
+    }
     let mut from = vec![];
-    for name in ["write.txt", "write.examples.txt"] {
-        let p = base.join("tmux-cockpit/prompts").join(name);
+    for name in stems {
+        let p = base.join("tmux-cockpit/prompts").join(format!("{name}.txt"));
         match std::fs::read_to_string(&p) {
             Ok(_) => from.push(p.display().to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -3353,11 +3412,13 @@ fn routed(router: Option<&(PathBuf, String)>, system: String, files: String) -> 
     }
 }
 
-/// Where a run's system prompt came from: the `--router-prompt` file, or [`prompt_source`].
-fn prompt_from(o: &Opts) -> String {
+/// Where a run's system prompt came from: the `--router-prompt` file, or
+/// [`prompt_source`] for the flows `cases` hold.
+fn prompt_from(o: &Opts, cases: &[Case]) -> String {
+    let flows: Vec<CaseFlow> = cases.iter().map(|c| c.flow).collect();
     match &o.router {
         Some((p, _)) => format!("{} (--router-prompt)", p.display()),
-        None => config_home().map_or_else(|| "shipped".into(), |c| prompt_source(&c)),
+        None => config_home().map_or_else(|| "shipped".into(), |c| prompt_source(&c, &flows)),
     }
 }
 
@@ -3407,10 +3468,7 @@ fn calibrate(file: &Path, o: &Opts) -> Result<(), String> {
 fn purpose_calibrate(file: &Path, o: &Opts) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
     let rows = purpose::read_fixture(&text)?;
-    let claude = std::env::var("COCKPIT_CLAUDE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or("claude".into());
+    let claude = cockpit_tui::panel::request::claude_path();
     let ledger = ledger_path(o)?;
     let mut cache = purpose::Cache::open(&ledger.with_file_name("purpose-cache.tsv"));
     let qs: Vec<String> = rows.iter().map(|(q, _)| q.clone()).collect();
@@ -3547,10 +3605,7 @@ fn overlap_check(o: &Opts, root: &Path) -> Result<i32, String> {
         Some((from, to)) => overlap::new_lines(&read(from)?, &read(to)?),
         None => overlap::added_lines(&prompt_diff(root, &o.base)?),
     };
-    let claude = std::env::var("COCKPIT_CLAUDE")
-        .ok()
-        .filter(|v| !v.is_empty())
-        .unwrap_or("claude".into());
+    let claude = cockpit_tui::panel::request::claude_path();
     let ledger = ledger_path(o)?;
     if cases.is_empty() && !lines.is_empty() {
         return Err(format!("{} changed lines and no held-out case to check them against", lines.len()));
@@ -3795,6 +3850,18 @@ fn share_line(done: &[(usize, u128, Option<Grade>)], words: &[&str], pick: fn(&G
     Some(words.iter().map(share).collect::<Vec<_>>().join("  "))
 }
 
+/// The summary's `flow marks` line (#2298): of the answers whose flows all draw,
+/// the share that marks the user's step and the share that says what the user must
+/// do; `None` for a run with none, whose summary is as before.
+fn marks_line(done: &[(usize, u128, Option<Grade>)]) -> Option<String> {
+    let got: Vec<Marks> = done.iter().filter_map(|(_, _, g)| g.as_ref()?.flow_marks).collect();
+    if got.is_empty() {
+        return None;
+    }
+    let share = |f: fn(&Marks) -> bool| pct(Of(got.iter().filter(|&m| f(m)).count(), got.len()));
+    Some(format!("here {}  need {}", share(|m| m.here), share(|m| m.need)))
+}
+
 /// The summary's `sections` line (#935 W8): each template section's share of the
 /// Explain answers, the share in order, and the share of Options blocks of the
 /// template's shape, then the answers and the asking replies; `None` for a run with
@@ -3844,7 +3911,7 @@ fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64]
     }
     let hs: Vec<String> = hashes.iter().map(|h| format!("{h:016x}")).collect();
     println!();
-    println!("system prompt   {} ({})", hs.join(" "), prompt_from(o));
+    println!("system prompt   {} ({})", hs.join(" "), prompt_from(o, cases));
     // a plain run's summary is as before; a run that sends a guess source says so (#1387)
     if o.work_source != Source::Session {
         println!("work source     {} (--pane-cwd-source)", o.work_source.as_str());
@@ -3865,6 +3932,9 @@ fn summary(cases: &[Case], done: &[(usize, u128, Option<Grade>)], hashes: &[u64]
     println!("facts present   {}", pct(t.facts));
     if let Some(l) = share_line(done, &MERMAID, |g| g.mermaid) {
         println!("mermaid         {l}");
+    }
+    if let Some(l) = marks_line(done) {
+        println!("flow marks      {l}");
     }
     if let Some(l) = share_line(done, &GROUNDING, |g| g.grounding) {
         println!("grounding       {l}");
@@ -4290,15 +4360,51 @@ mod tests {
     fn the_prompt_source_names_each_override_and_an_unreadable_one() {
         let d = config("src");
         let p = d.join("tmux-cockpit/prompts");
-        assert_eq!(prompt_source(&d), "shipped");
+        let src = |d: &Path| prompt_source(d, &[CaseFlow::Write]);
+        assert_eq!(src(&d), "shipped");
+        // #1721: an Explain override is no write call's
+        std::fs::write(p.join("explain.txt"), "x").unwrap();
+        assert_eq!(src(&d), "shipped");
         std::fs::write(p.join("write.examples.txt"), "x").unwrap();
-        let s = prompt_source(&d);
-        assert!(s.contains("write.examples.txt") && !s.contains("unreadable"), "{s}");
+        let s = src(&d);
+        assert!(
+            s.contains("write.examples.txt") && !s.contains("unreadable") && !s.contains("explain"),
+            "{s}"
+        );
         std::fs::create_dir(p.join("write.txt")).unwrap();
-        assert!(prompt_source(&d).contains("unreadable"), "{}", prompt_source(&d));
+        assert!(src(&d).contains("unreadable"), "{}", src(&d));
         std::fs::remove_dir(p.join("write.txt")).unwrap();
         std::fs::write(p.join("write.txt"), [0xff, 0xfe]).unwrap();
-        assert!(prompt_source(&d).contains("unreadable"), "{}", prompt_source(&d));
+        assert!(src(&d).contains("unreadable"), "{}", src(&d));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// #1721: a write run's source names the explore section's override, which an
+    /// explore-first write reads ([`prompts::write_explore_noted`]).
+    #[test]
+    fn the_prompt_source_names_the_write_explore_override_for_a_write_run() {
+        let d = config("src-write-explore");
+        let p = d.join("tmux-cockpit/prompts");
+        std::fs::write(p.join("write.explore.txt"), "x").unwrap();
+        assert_eq!(
+            prompt_source(&d, &[CaseFlow::Write]),
+            p.join("write.explore.txt").display().to_string()
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// #1721: an Explain run's source names the Explain overrides, the template's and
+    /// the reading section's, and a write run's names neither.
+    #[test]
+    fn the_prompt_source_names_the_explain_overrides_for_an_explain_run() {
+        let d = config("src-explain");
+        let p = d.join("tmux-cockpit/prompts");
+        for f in ["explain.txt", "explain.explore.txt"] {
+            std::fs::write(p.join(f), "x").unwrap();
+        }
+        let want = format!("{}, {}", p.join("explain.txt").display(), p.join("explain.explore.txt").display());
+        assert_eq!(prompt_source(&d, &[CaseFlow::Explain]), want);
+        assert_eq!(prompt_source(&d, &[CaseFlow::Write]), "shipped");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -4449,8 +4555,13 @@ mod tests {
         let p = d.0.join("router.txt");
         std::fs::write(&p, "route it").unwrap();
         let want = format!("{} (--router-prompt)", p.display());
-        assert_eq!(prompt_from(&router_opts(&p).unwrap()), want);
-        assert_eq!(prompt_from(&opts(args("")).unwrap()), prompt_source(&config_home().unwrap()));
+        let write = parse_cases(ONE).unwrap();
+        assert_eq!(prompt_from(&router_opts(&p).unwrap(), &write), want);
+        let all = [CaseFlow::Write];
+        assert_eq!(
+            prompt_from(&opts(args("")).unwrap(), &write),
+            prompt_source(&config_home().unwrap(), &all)
+        );
     }
 
     // --- #1387: --pane-cwd-source, its options ---
@@ -5075,8 +5186,8 @@ mod tests {
     fn the_explain_rows_prompt_hash_is_the_calls_own() {
         pinned_config();
         let c = &parse_cases(EXPLAIN).unwrap()[0];
-        let template = prompts::load("explain", prompts::EXPLAIN).0;
-        let section = prompts::load("explain.explore", prompts::EXPLAIN_EXPLORE).0;
+        let template = prompts::load(prompts::EXPLAIN_STEM, prompts::EXPLAIN).0;
+        let section = prompts::load(prompts::EXPLAIN_EXPLORE_STEM, prompts::EXPLAIN_EXPLORE).0;
         assert_eq!(
             panel_call(c, "/r", false, Source::Session).3,
             prompts::files_hash(&[template.as_str(), section.as_str()])
@@ -7704,7 +7815,34 @@ mod tests {
     /// failure names a case by its line, as `load` does (#834).
     #[test]
     fn the_shipped_explain_cases_load_as_held_out_explain_cases() {
-        held_out_explain_file(EXPLAIN_HELD, 29);
+        held_out_explain_file(EXPLAIN_HELD, 35);
+    }
+
+    /// #935: the flow cases, each built around a task of several steps, part done.
+    const FLOW_CASES: [&str; 6] = ["ex-30", "ex-31", "ex-32", "ex-33", "ex-34", "ex-35"];
+
+    /// #935: the flow cases load from the first held-out Explain file, in order and
+    /// by id, each a held-out Explain case that expects an answer, and the two that
+    /// stage files name their own fixture folder. Only ids, keys and lines are read
+    /// here, never a case's text.
+    #[test]
+    fn the_flow_cases_load_by_id_as_held_out_explain_answers() {
+        let (_, cases) = shipped_explain_cases(EXPLAIN_HELD);
+        let flow: Vec<&Case> = cases.iter().filter(|c| FLOW_CASES.contains(&c.id.as_str())).collect();
+        let ids: Vec<&str> = flow.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, FLOW_CASES);
+        let odd: Vec<usize> = flow
+            .iter()
+            .filter(|c| c.flow != CaseFlow::Explain || !c.holdout || c.expect != Expect::Write)
+            .map(|c| c.line)
+            .collect();
+        assert!(odd.is_empty(), "not a held-out Explain answer case, at lines {odd:?}");
+        let staged: Vec<(&str, Option<&str>)> = flow
+            .iter()
+            .filter(|c| c.explore.is_some())
+            .map(|c| (c.id.as_str(), c.explore.as_deref()))
+            .collect();
+        assert_eq!(staged, [("ex-30", Some("ex-30")), ("ex-33", Some("ex-33"))]);
     }
 
     /// #1645: the second held-out Explain file loads as the first does, by the same
@@ -8473,6 +8611,41 @@ esac
             .env("PANEL_EVAL_OVERLAP_ROOT", env!("CARGO_MANIFEST_DIR"))
             .env("TMPDIR", p("tmp"));
         c
+    }
+
+    /// #1806: the eval takes the claude to run from the board's one rule,
+    /// `cockpit_tui::panel::request::claude_path`, and never reads the variable on its
+    /// own. A line of the example's sources may name the variable only to set or remove
+    /// it for a child: a line that holds `.env(` or `env_remove(`. The sources are
+    /// panel_eval.rs and each module it declares under `panel_eval/`, and the row checks
+    /// those declarations against its list, so a new module cannot slip past it.
+    #[test]
+    fn no_example_reads_cockpit_claude_itself() {
+        let needle = concat!("COCKPIT", "_CLAUDE");
+        let files = [
+            ("panel_eval.rs", include_str!("panel_eval.rs")),
+            ("panel_eval/due.rs", include_str!("panel_eval/due.rs")),
+            ("panel_eval/judge.rs", include_str!("panel_eval/judge.rs")),
+            ("panel_eval/overlap.rs", include_str!("panel_eval/overlap.rs")),
+            ("panel_eval/purpose.rs", include_str!("panel_eval/purpose.rs")),
+            ("panel_eval/quality.rs", include_str!("panel_eval/quality.rs")),
+            ("panel_eval/sections.rs", include_str!("panel_eval/sections.rs")),
+        ];
+        let declared: Vec<&str> = files[0]
+            .1
+            .lines()
+            .filter_map(|l| l.strip_prefix("#[path = \"")?.strip_suffix("\"]"))
+            .filter(|p| p.starts_with("panel_eval/"))
+            .collect();
+        let listed: Vec<&str> = files[1..].iter().map(|(name, _)| *name).collect();
+        assert_eq!(declared, listed, "each module under panel_eval/ is in this row's list");
+        let reads: Vec<String> = files
+            .iter()
+            .flat_map(|(name, src)| src.lines().enumerate().map(move |(i, l)| (name, i + 1, l)))
+            .filter(|(_, _, l)| l.contains(needle) && !l.contains(".env(") && !l.contains("env_remove("))
+            .map(|(name, n, l)| format!("{name}:{n}: {}", l.trim()))
+            .collect();
+        assert_eq!(reads, Vec::<String>::new());
     }
 
     /// Not a test of its own: the child [`overlap_run`] starts.
@@ -9267,7 +9440,7 @@ esac
         const ECHOER: &str = "#!/bin/sh\ngrep -o 'fix that qz-echo' | head -n 1 >&2\nexit 1\n";
 
         /// A stand-in claude that answers an error result quoting its request's phrase.
-        const ERROR_RESULT: &str = "#!/bin/sh\nq=$(grep -o 'fix that qz-echo' | head -n 1)\n\
+        const CLAUDE_ERROR_RESULT: &str = "#!/bin/sh\nq=$(grep -o 'fix that qz-echo' | head -n 1)\n\
             printf '{\"type\":\"result\",\"is_error\":true,\"result\":\"%s\"}\\n' \"$q\"\n";
 
         /// Case `id` of `cases` answered with `reply`, graded.
@@ -9486,7 +9659,7 @@ esac
             let cases = parse_cases(QUIET).unwrap();
             let c = cases.iter().find(|c| c.id == "held-q").unwrap();
             let input = [judge_input(c, "<prompt>x</prompt>", None)];
-            let judged = judge::judge_all(&fake(&dir.0, ERROR_RESULT), "haiku", &input, 1, &dir.0);
+            let judged = judge::judge_all(&fake(&dir.0, CLAUDE_ERROR_RESULT), "haiku", &input, 1, &dir.0);
             assert_eq!(judged[0].verdict.clone().unwrap_err(), "an error result");
         }
 
@@ -10578,6 +10751,130 @@ esac
             let want = "\nmermaid         none 20% (1/5)  drawn 20% (1/5)  dropped 40% (2/5)  not_drawn 20% (1/5)\n";
             assert!(out.contains(want), "{out}");
             assert_eq!(row_by_id(&rows, "xp-mm3")["mermaid"], json!("not_drawn"), "{rows}");
+        }
+
+        /// #1721: a run of an Explain case under an `explain.txt` override names it on
+        /// the summary's system prompt line, and not a write override beside it.
+        #[test]
+        fn a_run_of_an_explain_case_names_its_explain_override() {
+            let cfg = scratch("xp-1721-cfg");
+            let p = cfg.0.join("tmux-cockpit/prompts");
+            std::fs::create_dir_all(&p).unwrap();
+            for f in ["explain.txt", "write.txt"] {
+                std::fs::write(p.join(f), "qz-stand-in").unwrap();
+            }
+            let case = "=== xp-src\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\n\
+                        expect: write\nholdout: yes\n--- request\nwhat now\n";
+            let env = [("XDG_CONFIG_HOME", cfg.0.as_os_str())];
+            let (code, out, err, _) = rig_run_env("xp-1721", case, MERMAID_CLAUDE, &[], &env);
+            assert_eq!(code, Some(0), "{out}{err}");
+            let line = out.lines().find(|l| l.starts_with("system prompt   ")).unwrap_or_default();
+            let named = p.join("explain.txt").display().to_string();
+            assert!(line.contains(&named) && !line.contains("write.txt"), "{line}");
+        }
+
+        // ------------------------------------------- #2298: what a drawn flow marks
+
+        /// Stand-in flow bodies: a done step cites `#12`, so it is done, not claimed.
+        const DONE: &str = "sequenceDiagram\nA->>B: go\n%% status: done #12";
+        const NEED: &str = "Note over A: NEED FROM YOU: tap 2";
+
+        /// The `flow_here` and `flow_need` fields of the tune and the held-out row
+        /// for `reply`, which must agree: they hold no case text.
+        fn marks_of(reply: &str) -> (Option<Value>, Option<Value>) {
+            let cases = parse_cases(EXPLAIN_QUIET).unwrap();
+            let tune = row_of(&ended(&cases, "xp-tune", reply));
+            let held = row_of(&ended(&cases, "xp-held", reply));
+            for k in ["flow_here", "flow_need"] {
+                assert_eq!(held.get(k), tune.get(k), "{k} {reply:?}: {held}");
+            }
+            (tune.get("flow_here").cloned(), tune.get("flow_need").cloned())
+        }
+
+        /// #2298: a flow whose running step is the user's and that holds a NEED FROM
+        /// YOU note marks both.
+        #[test]
+        fn a_flow_with_a_current_step_and_a_need_marks_both() {
+            let body = format!("{DONE}\nB->>A: wait\n%% status: running\n{NEED}");
+            let got = marks_of(&with_fences("mermaid", &[body.as_str()]));
+            assert_eq!(got, (Some(json!(true)), Some(json!(true))));
+        }
+
+        /// #2298: a flow whose steps all carry a status, every one done, with no need
+        /// marks neither: a status alone is no current step.
+        #[test]
+        fn a_flow_with_every_step_done_and_no_need_marks_neither() {
+            let body = format!("{DONE}\nB->>A: back\n%% status: done #13");
+            let got = marks_of(&with_fences("mermaid", &[body.as_str()]));
+            assert_eq!(got, (Some(json!(false)), Some(json!(false))));
+        }
+
+        /// #2298: a flow with a running step and no need marks the step alone.
+        #[test]
+        fn a_flow_with_a_current_step_alone_marks_here_only() {
+            let body = format!("{DONE}\nB->>A: wait\n%% status: running");
+            let got = marks_of(&with_fences("mermaid", &[body.as_str()]));
+            assert_eq!(got, (Some(json!(true)), Some(json!(false))));
+        }
+
+        /// #2298: a flow whose steps are all done and that holds a need marks the need
+        /// alone.
+        #[test]
+        fn a_flow_with_a_need_alone_marks_need_only() {
+            let body = format!("{DONE}\n{NEED}");
+            let got = marks_of(&with_fences("mermaid", &[body.as_str()]));
+            assert_eq!(got, (Some(json!(false)), Some(json!(true))));
+        }
+
+        /// #2298: an Explain answer with no flow, a fence of another tag or one flow
+        /// that fails to parse has both fields, null.
+        #[test]
+        fn an_answer_without_a_drawn_flow_has_null_flow_marks() {
+            let bad = "sequenceDiagram\nA->>B: x\nfrobnicate A";
+            for reply in ["It waits.".to_string(), with_fences("sh", &[DONE]), with_fences("mermaid", &[bad])] {
+                assert_eq!(marks_of(&reply), (Some(Value::Null), Some(Value::Null)), "{reply:?}");
+            }
+        }
+
+        /// #2298: an answer is scored only when all its flows draw: a flow that marks
+        /// both beside one that fails to parse leaves both fields null.
+        #[test]
+        fn a_flow_beside_one_that_fails_to_parse_has_null_flow_marks() {
+            let both = format!("{DONE}\nB->>A: wait\n%% status: running\n{NEED}");
+            let bad = "sequenceDiagram\nA->>B: x\nfrobnicate A";
+            let got = marks_of(&with_fences("mermaid", &[both.as_str(), bad]));
+            assert_eq!(got, (Some(Value::Null), Some(Value::Null)));
+        }
+
+        /// A stand-in claude whose Explain answer's flow turns on its request's word.
+        const MARKS_CLAUDE: &str = r#"#!/bin/sh
+[ "$1" = --version ] && { echo 9.9.9; exit 0; }
+ans() { printf '{"type":"result","is_error":false,"result":"%s"}\n' "$1"; }
+case "$(cat)" in
+*zq-both*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: go\n%% status: done #12\nB->>A: wait\n%% status: running\nNote over A: NEED FROM YOU: tap 2\n```\n' ;;
+*zq-here*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: go\n%% status: done #12\nB->>A: wait\n%% status: running\n```\n' ;;
+*zq-need*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: go\n%% status: done #12\nNote over A: NEED FROM YOU: tap 2\n```\n' ;;
+*zq-neither*) ans 'It waits.\n\n```mermaid\nsequenceDiagram\nA->>B: go\n%% status: done #12\n```\n' ;;
+*) ans 'It waits.\n' ;;
+esac
+"#;
+
+        /// #2298: a run's summary gives, of the answers whose flows draw, the share
+        /// that marks the user's step and the share that holds a need.
+        #[test]
+        fn a_run_summary_gives_the_flow_marks_of_the_drawn_flows() {
+            let case = |id: &str, word: &str| {
+                format!(
+                    "=== {id}\nkind: menu\nwindow: claude · claude · /home/u\nflow: explain\n\
+                     expect: write\nholdout: yes\n--- request\nwhat now {word}\n"
+                )
+            };
+            let words = ["zq-none", "zq-both", "zq-here", "zq-need", "zq-neither"];
+            let cases: String = words.iter().enumerate().map(|(i, w)| case(&format!("xp-fm{i}"), w)).collect();
+            let (code, out, err, rows) = rig_run_with("xp-marks", &cases, MARKS_CLAUDE, &[]);
+            assert_eq!(code, Some(0), "{out}{err}");
+            assert!(out.contains("\nflow marks      here 50% (2/4)  need 50% (2/4)\n"), "{out}");
+            assert_eq!(row_by_id(&rows, "xp-fm1")["flow_need"], json!(true), "{rows}");
         }
 
         // ------------------------------------------- #1613: whether an answer cites the list

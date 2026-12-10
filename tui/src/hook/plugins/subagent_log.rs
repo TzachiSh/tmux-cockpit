@@ -34,7 +34,10 @@ impl Plugin for SubagentLog {
     }
 
     fn on(&self, ev: &HookEvent, cx: &Ctx) -> Result<Effects, ()> {
-        Ok(Effects { files: plan(ev, cx.now) })
+        Ok(Effects {
+            files: plan(ev, cx.now),
+            ..Effects::default()
+        })
     }
 }
 

@@ -318,11 +318,10 @@ The hooks and the state each one writes: [states-and-hooks.md](states-and-hooks.
   `revdiff`. Other versions may use a different package path; see revdiff's
   README.
 - Claude Code (or any agent that can run a command on lifecycle events).
-- coreutils' `timeout` bounds the hook's payload reads, the agent-view poller's `claude agents`,
-  the board's `workdir` call, the `--version` that `tui_check` asks it (#2152) and the one
-  tui-fetch asks a release binary before it installs it (#2166). With no
-  `timeout` on PATH none of them runs (#2154). The hooks, the load, the doctor, tui-fetch and
-  the scripts behind the keys say `no timeout on PATH`, and so does the poller when a marked pane
-  waits on its read. The poller's other reads and its own `--version` for the timed saves stay
-  quiet.
+- coreutils' `timeout` bounds the hook's payload reads, the board's `workdir` call, the
+  `--version` that `tui_check` asks it (#2152) and the one tui-fetch asks a release binary before
+  it installs it (#2166). With no `timeout` on PATH none of them runs (#2154). The hooks, the
+  load, the doctor, tui-fetch and the scripts behind the keys say `no timeout on PATH`. The
+  poller's own `--version` for the timed saves stays quiet. Its `claude agents` read is
+  cockpit-tui's, under a deadline of its own, and needs no `timeout` (#2255).
 - A Nerd Font is *not* required. The markers are plain Unicode geometry.

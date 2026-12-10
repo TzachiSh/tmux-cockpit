@@ -106,20 +106,28 @@ on every hook, so the message comes back each time until the install is fixed, a
 `done`, `off` and `wake` hook, and a broken `lib/hook.sh` is said by `sub-reconcile` at each turn's
 end. `review-gate` shows a ◆ it cannot update through `hook_fault` too, held until a key.
 
-`review-gate` and `agent-context`, the status line, say a lib that fails to load the same way
-(#2055). A `Stop` that cannot load `lib/xdg.sh` or `lib/hook.sh` exits at once and does nothing,
-and one that cannot load `lib/tui.sh` hands over no queued review and leaves the ◆ as it was.
+In a pane, `review-gate` and `agent-context`, the status line, say a lib that fails to load the
+same way (#2055). A `Stop` with no pane says it on stderr instead, as below, while
+`agent-state`'s `load_fault` still shows it on a client whenever `TMUX` is set. A `Stop` that
+cannot load `lib/xdg.sh` or `lib/hook.sh` exits at once and does nothing, and one that cannot load
+`lib/tui.sh` hands over no queued review and leaves the ◆ as it was.
 `agent-context` says it for `lib/hook.sh` and `lib/tui.sh`, and then draws no status line. The
 text goes to the client, never to stdout, which is the hook's JSON or the status line. Until the
 install is fixed, each fault comes back: `review-gate`'s on each `Stop` and `agent-context`'s on
 each render. The fault loads `lib/fmt.sh` itself, so a fault without it stays unsaid.
+A `Stop` with no pane that cannot load `lib/xdg.sh` or `lib/hook.sh` has no client to show it
+on. That is an agent-view worker's `Stop`, one run under tmux from no pane, or one outside tmux
+(#2255). It writes one line to stderr and exits 1, with or without `lib/fmt.sh`. Claude Code
+takes that as a non-blocking error: the agent still stops, and the hook's "hook failed" notice
+shows the line. Exit 0 would hide it, and exit 2 would block the stop.
 `review-gate --concede` is the agent's own call: it keeps its stderr line and exits 1.
 
-A hook that runs outside tmux, with no `TMUX`, shows a fault nowhere (#2069). A fault matters
-only to a pane cockpit tracks, and such a hook has none and no client, while a bare `tmux` would
-show it on the default server's client. Claude Code shows no stderr of a hook that exits 0, so
-the fault stays unsaid. Under Claude Code's env scrub `TMUX` stays, since the scrub's state read
-asks the server through it (#1622), so a hook in tmux still shows its fault.
+A hook that runs outside tmux, with no `TMUX`, shows a fault on no tmux client (#2069). A fault
+matters only to a pane cockpit tracks, and such a hook has none and no client, while a bare
+`tmux` would show it on the default server's client. Claude Code shows no stderr of a hook that
+exits 0, so the fault stays unsaid, apart from `review-gate`'s lib fault above. Under Claude
+Code's env scrub `TMUX` stays, since the scrub's state read asks the server through it (#1622),
+so a hook in tmux still shows its fault.
 
 A `Stop` hook does not fire on a user interrupt (Esc), so a review queued for an
 interrupted agent waits for the end of that agent's next turn — nothing hands it
@@ -437,7 +445,7 @@ nothing: its trace line is the fault's one record. A call appends one JSON line 
 as `@cockpit_trace` asks: by default for a call with such a fault, with `on` for every call, with
 `off` never, so with `off` a fault leaves no sign (docs/configuration.md, Hook trace). The line
 holds the event, the session, each plugin
-that ran with its time and folders, and the fault's kind, never its text (#2119). In a tmux pane, a
+with its time, folders and switch, and the fault's kind, never its text (#2119). In a tmux pane, a
 `sub-*` verb whose server does not answer that read writes nothing, with the scrub off too. A
 trace file past 1 MiB moves to its name with `.1` added, and `sub-end` deletes the trace files
 unwritten for 7 days. With `@cockpit_plugin_subagent-log` `off` or `observe` the log is not
@@ -621,9 +629,11 @@ concession.
 ## Agent view and background jobs
 
 A pane that shows a background job, in the agent view or by `claude attach`, fires no
-hook of its own. The job's turn runs in a worker (`CLAUDE_CODE_SESSION_KIND=bg`) that
-has no `TMUX_PANE`, and the viewer relays only `agent_needs_input` and
-`agent_completed`. A worker's hook exits 0 without touching tmux: the worker's
+hook of its own. The job's turn runs in a worker that has no `TMUX_PANE`. Its process
+carries `CLAUDE_CODE_SESSION_KIND=bg`, but its status line run does not see that variable
+(#2255). The viewer relays only `agent_needs_input` and
+`agent_completed`. A worker's hook touches no tmux, and exits 0 unless `review-gate` cannot load
+its libs (above): the worker's
 parent chain ends at a supervisor shared by every job, so a walk to a pane would
 write to whichever viewer started the supervisor. That stays.
 
@@ -632,15 +642,39 @@ read job state from outside, and writes each pane through `agent-state poll`. A 
 `state` maps `blocked` to `needs-input` (the ask is `<name> needs you`), `failed` to
 `error`, `working` to `running`, `done` to `done`; anything else is idle.
 
+**The worker's wake (#2255).** A job's turn ends with `Stop` in its worker, whose
+`sub-reconcile` runs the `wake` plugin with no tmux call: out of a pane the hook reads no option.
+The plugin pokes each poller's FIFO in `tmux-cockpit/wake/` under the worker's state folder
+(docs/tui.md, "The poller's wake"), so the poller reads the job at once and not at its next tick.
+
+- A job's start and its prompt still wait for the tick. `SessionStart` and `UserPromptSubmit`
+  do not go through the dispatcher yet, and the plugin gains those grants when they do. See the
+  note on #2112: https://github.com/TzachiSh/tmux-cockpit/issues/2112#issuecomment-7573574620
+- A poke that fails is the call's error, but in a worker it shows nowhere, as with every
+  `sub-*` verb there: `hook_run` shows a fault only in tmux, and agent-state exits 0.
+- A pane's `Stop` pokes too. It costs one more poller tick in that 250 ms window: one
+  `tmux list-panes` and the screen read. The `claude agents --json` read runs only when the
+  panes changed or a bound pane waits.
+- With `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` on, a worker's wake is not measured.
+- A worker whose `XDG_STATE_HOME` differs from the tmux server's pokes a folder no poller
+  waits on, and nothing detects it. A worker can't learn the server's folder without tmux, so
+  detecting it would need the guess already ruled out, and the tick still reads the job.
+
 **The job marker (#2255).** A worker's status line carries its job: `scripts/agent-context`
 prints the `·` as an OSC 8 link to `cockpit-job:<session_id>`, only for an id that is
-`[A-Za-z0-9_-]{1,64}` whole (`scripts/lib/job.sh`), and a foreground session prints none. The
+`[A-Za-z0-9_-]{1,64}` whole (`scripts/lib/job.sh`). agent-context takes a run for a
+worker's when `CLAUDE_JOB_DIR` is set and `TMUX_PANE` is not. A spike on Claude Code 2.1.340
+(#2255) found `CLAUDE_JOB_DIR` set, with `TMUX_PANE` unset, in the status line run of a
+`claude --bg` job, of one shown by `claude attach`, of one sent from agent view and of a
+spare, and unset in a pane's session, in a session outside tmux and in one under tmux with
+`TMUX_PANE` unset. A pane on a tmux server started from a worker's shell inherits
+`CLAUDE_JOB_DIR`, so a run with a pane is a pane session's. A run that is not a worker's
+prints no marker, and one with no pane prints nothing, as before. The
 pane that shows the job draws that line, and `capture-pane -p -e` gives the link back. Each tick
 the poller reads every claude pane's screen in one tmux call and takes the last marker on it.
-`bind_key` in `scripts/agent-poll` owns the order: a pane with a marker binds the job whose
-`sessionId` it names, whatever its title says; else an agent view's own list title binds
-nothing; else the title rule below. A tick whose read fails binds and unbinds nothing, and says
-so in `@cockpit_poll_err` while a pane waits on it. Claude
+A pane with a marker binds the job whose `sessionId` it names, and nothing else binds: a
+pane's title never does. A tick whose read fails binds and unbinds nothing, and says so in
+`@cockpit_poll_err` while a pane waits on it. Claude
 Code draws the link only for a terminal it thinks takes hyperlinks: spike 7518814753 kept it
 with `TERM_PROGRAM` and `COLORTERM` style variables or `FORCE_HYPERLINK=1`, and lost it with
 `TERM=tmux-256color` alone. For a pane whose terminal variables are bare, set
@@ -654,7 +688,7 @@ title changed since the last tick, is scanned again at 50, 100, 200, 400 and 800
 tick, unless it carries `@cockpit_fg` or shows agent view's own list. The bind is applied from
 the last scan.
 
-**The bind rule (#448).** A pane with no marker is bound to job J only when all of these hold:
+**The bind rule (#448).** A pane is bound to job J only when both of these hold:
 
 1. `pane_current_command` is `claude`, in any case (`Claude` and `CLAUDE` too, as the
    agents glob matches since #508), or the native install's version-shaped title such as
@@ -663,55 +697,36 @@ the last scan.
    title is an agent whatever `@cockpit_agents_glob` says, as on the board, so its
    foreground and agent-view marks stay. A plain `claude` pane must also be in the
    agents glob: with a glob that leaves claude out it is no agent and is never bound
-   (#774). A shell after Ctrl+Z or `kill -9` keeps the viewer's last title and is
+   (#774). A shell after Ctrl+Z or `kill -9` keeps the viewer's last screen and is
    never bound.
-2. The title, with one optional leading `✳ ` taken off and whitespace runs collapsed,
-   is not empty and equals J's `name` collapsed the same way. Exact, whole string, case
-   sensitive. Attaching from the agent view sets the bare name, so the glyph is optional.
-3. Exactly one `kind == "background"` row with an `id` carries that name. Done rows
-   count, interactive sessions and rows without an id do not. Two jobs can share a
-   name; claude itself will not attach by it then.
-4. The title is not an agent view's own (`claude agents`, `N awaiting input · claude
-   agents`), and `allow-set-title` is on for P: with it off, the title goes stale for good.
+2. Its screen shows a job marker, and exactly one `kind == "background"` row with an `id`
+   and a name carries the `sessionId` it names. Done rows count, interactive sessions do not.
 
 A bound pane shows J's state, and carries `@cockpit_job` (the id), `@cockpit_job_name`
-(the name) and `@cockpit_job_session` (J's `sessionId`, recorded only when it is
-`[A-Za-z0-9_-]{1,64}`, since the board builds a path from it). The viewer fires no hook, so
+(the name) and `@cockpit_job_session` (J's `sessionId`, the marker's, so `[A-Za-z0-9_-]{1,64}`
+whole, since the board builds a path from it). The viewer fires no hook, so
 the pane has no `@cockpit_session`; the board reads J's session in its place and shows J's
 transcript: its work dir, branch, doing line and subagents (#448). The state stays the
 poller's: the transcript never sets it on a bound pane. The board draws the name,
 `→ <name>`, in place of the pane's title, and the info screen and `--json` carry it
 (#460). All three are cleared, with `@cockpit_job_state` (what the poller last wrote), as
-soon as the rule stops holding: the marker or the title changed, the pane left `claude`, or a
-second job took the name. The state is taken back only if `@panestate` still holds what the poller
+soon as the rule stops holding: the marker changed or went, the pane left `claude`, or claude
+no longer lists J. The state is taken back only if `@panestate` still holds what the poller
 wrote, and never on a pane a foreground session owns. A pane marked `@cockpit_agentview`
 that is not bound shows the worst state of all background jobs (blocked, then failed,
 working, done), as before. An unmarked pane that is not bound is not the poller's.
 
-**Residual false bind.** The title is set when the viewer's session emits one, not
-on every frame, and a `claude attach Y` on an idle job may emit none. A pane that ran
-`claude attach X` and then runs a live `claude attach Y` shows X's title until Y emits
-one, so it is bound to X, with X's state. The pane command is `claude`, so the rule
-cannot tell. A second signal, `@cockpit_job` set by a cockpit-run attach, would close it (#461).
-A pane whose screen shows the job marker has no such residual: the marker binds it.
-
-**A foreground session is not bound to a job of its own name.** A hook of a pane's own
-session (one with `TMUX_PANE`) sets `@cockpit_fg` on the pane, to the epoch second of the
-session's last state change, and clears any bind the pane had. The poller binds such a pane
-only to a job that started *after* that second, and then drops the mark. So a session whose
-title equals another job's name keeps the state its hooks write, while a session sent to
-the background with the left arrow, which stays in the same process with no `SessionEnd`
-(measured on claude 2.1.318: the job's `startedAt` is the moment of the keypress), binds to
-its own job. `/bg` instead ends the foreground process, so `SessionEnd` fires; and
-`SessionEnd`'s `agent-state off` removes the mark, as does the agent view's relayed
-notification, and the poller does when the pane stops running an agent. A mark with no
-usable epoch (no builtin clock in the hook's bash, or an older value) never binds, and neither
-does the mark of a pane at `needs-input`: a session waiting on the user fires no hook, so a ▲
-the poller hid would stay hidden. (`error` is sticky past `Stop`, and still binds.) The left
-arrow pressed at a permission prompt still works: the relayed `agent_needs_input` clears the mark.
-Residual: an idle foreground session whose title equals a job that started after its last
-state change binds until its next hook, which clears the bind; a job started during a long
-turn counts the same way.
+**A foreground session is never bound.** A hook of a pane's own session (one with
+`TMUX_PANE`) sets `@cockpit_fg` on the pane and clears any bind the pane had. Its own status
+line prints no marker, so nothing binds it, whatever its title says. The poller reads
+`@cockpit_fg` only as set or unset: such a pane is not scanned again for a marker, and keeps
+the state its hooks write when a bind ends. The hook writes the epoch second of the
+session's last state change, and nothing reads that value. A session sent to the background
+with the left arrow stays in the same process with no `SessionEnd`. Its worker's status
+line, with the job's marker, is the pane's from then on, so the pane binds to its own job and
+the poller drops the mark. `/bg` instead ends the foreground process, so `SessionEnd` fires,
+and its `agent-state off` removes the mark, as do the agent view's relayed notification and
+the poller once the pane stops running an agent.
 
 **Start and stop.** One poller runs per server, its pid in `@cockpit_poll_pid`. It
 starts from `agent-state sweep`: the config load runs one, and so does every window or
@@ -767,34 +782,41 @@ the scrub on under GitHub Actions unless it is `0`, `false`, `no` or `off`, and 
 says nothing there. To keep a custom dir, set
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=0` or leave it unset.
 
-Each tick is two tmux reads (the interval option and `list-panes -a`) and a sleep, a few
-milliseconds. `claude agents`, about 0.3 s,
+Each tick is two tmux reads (the interval option and `list-panes -a`) and a wait on the
+poller's wake (below), a few milliseconds. `claude agents`, about 0.3 s,
 runs only when it can matter:
 
 - a marked agent view or a bound pane is waiting for a state;
-- a pane's title named two jobs, and may now name one (the other was removed);
-- the ids and titles of the `claude` panes differ from the last read, which is when a
-  new viewer, or a job's first title, appears. A read nobody waits on that fails is tried
-  once per such change, not every tick.
+- a `claude` pane, or a job marker on one, shows that the last read did not see: a new viewer,
+  or a job's first marker. A pane that closed, or whose marker went, binds nothing new, so it is
+  not read for (#2273). A read nobody waits on that fails is tried once per such change, not
+  every tick.
 
-A box with no background job, or with `claude` panes whose titles do not change,
-pays the two reads and nothing else. A read nobody waits on that cannot run, with no
-`claude`, `jq` or `timeout` on the server's PATH, says nothing; one a marked pane waits on is
-said once in `@cockpit_poll_err`. `install.sh --check` warns with it on its `poller` row while
-it is set, and points here (#1738).
+A box with no background job, or with `claude` panes whose markers do not change, pays those
+reads, one `capture-pane` call when it has `claude` panes, and nothing else. The read is
+`cockpit-tui poll-jobs` (tui/src/poll.rs): it runs `claude agents --json --all` under its own
+5 s deadline and applies the bind rule, so the poller needs no `jq` and no `timeout` (#2255). A
+read nobody waits on that cannot run, with no `claude` on the server's PATH, says nothing; one a
+marked pane waits on is said once in `@cockpit_poll_err`. `install.sh --check` warns with it on
+its `poller` row while it is set, and points here (#1738).
 
 **What `@cockpit_poll_err` holds.** One message at a time, from these writers:
 
-- `no jq on PATH`, `no claude on PATH`, `no timeout on PATH`: a read a pane waits on (the list
-  above) found no `jq`, no `claude` or no `timeout` (#2154) on the tmux server's PATH. The poller
-  also says it once in a message.
+- `no claude on PATH`: a read a pane waits on (the list above) found no `claude` on the tmux
+  server's PATH. The poller also says it once in a message.
 - `claude agents failed`: `claude agents --json --all` failed or ran past 5 s, on a read a pane
   waits on. The poller also says it once in a message.
 - `claude agents gave unreadable json`: its output was not a list the poller could read. The
   poller also says it once in a message.
+- `cockpit-tui could not read the jobs`: `cockpit-tui poll-jobs` exited with a code it never
+  gives for a read, as a binary older than the poller does for a verb it lacks (#2255). Run
+  `make tui`. The poller also says it once in a message.
 - `tmux could not read the claude panes' screens`: the one `capture-pane` call that reads the
   job markers failed while a pane waited on it (#2255). That tick binds and unbinds nothing, and the
   next good read takes it back. The poller also says it once in a message.
+- `no wake FIFO for the poller in the state folder`: a poller could not make its wake (below):
+  no state folder, or the FIFO could not be made or opened. It does not start, and says so once
+  in a message (#2255).
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
   poller (above). A poller refused at its start writes it, and so does a hook that would start one.
 - `a config dir with a control character is not used: ...`: a hook saw such a dir and left its
@@ -813,7 +835,13 @@ cause end, and only while the option holds that exact text, so no writer takes b
   another writer's message (#1997). So a read error whose cause lasts comes back at the next
   failing tick when another poller takes the same text back, by a good read or by leaving, a dir
   poller that took on the default poller's at its start among them. One left by a poller killed
-  with no release stays until a poller started later takes it on and reads well.
+  with no release stays until a poller started later takes it on and reads well. A read error is
+  said only while a pane waits on a read, a marked agent view or a bound pane, so it also goes at
+  the first tick where none waits, whether that tick reads or not (#2272). One whose cause lasts
+  is said again when a pane waits once more.
+- `no wake FIFO for the poller in the state folder` stays when its poller leaves. The next poller
+  takes it on at its start, and takes it back once it has made its own wake. One that fails the
+  same way puts it back, not said again.
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
   the refused dir may then take the slot. A refused poller keeps the one it wrote.
 - The control character's message goes at the first sweep that finds no pane marked
@@ -828,7 +856,19 @@ cause end, and only while the option holds that exact text, so no writer takes b
 Each also goes when the server ends, or by hand with `tmux set -gu @cockpit_poll_err`. A read error
 whose cause lasts comes back at its poller's next failing tick.
 
-Lag is up to one tick, 10 s by default: a job that blocks shows on its pane at the next one.
+**The wake.** The poller waits on a FIFO of its own, `<server pid>.<key or 0>` in
+`tmux-cockpit/wake` in the state folder, with its tick as the timeout (#2255). `cockpit-tui
+poke` writes one byte to each FIFO there, and tmux runs it from `[11]` hooks on
+`pane-title-changed`, `after-split-window`, `after-new-window`, `pane-exited`,
+`window-layout-changed` and `after-resize-pane`. A poke wakes the poller, which waits 250 ms
+for the rest of a burst, reads what came in meanwhile, and runs one tick: at most four ticks a
+second, however many pokes. A poller removes its FIFO on every exit, signals included, and one
+starting removes a FIFO of its own name and any whose server pid is not running. A poller that
+cannot make its FIFO does not start, rather than read on its tick alone, and says so in
+`@cockpit_poll_err` (above).
+
+Lag is up to one tick, 10 s by default, for a change no hook pokes: a job that blocks shows on
+its pane at the next one.
 
 ## Auto mode at a turn's end
 
@@ -894,8 +934,8 @@ mode with the same function, `switch_mode`.
     clears them (`:569`).
   - `scripts/agent-state:647-649`, the unmark guards: a cut leaves the agent view mark, or
     `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd (`:646`) it keeps
-    `@cockpit_fg`, which only the poller's job binding reads (`scripts/agent-poll:301`).
-    The poller drops it once the pane runs no agent (`scripts/agent-poll:289-291`), and the
+    `@cockpit_fg`, which the poller reads only as set or unset (`scripts/agent-poll:358`).
+    The poller drops it once the pane runs no agent (`scripts/agent-poll:288-290`), and the
     next session's start writes a new one (`scripts/agent-state:629`).
   - `scripts/agent-poll:113` and `:128`, the poller slot's claim and release: a cut skips the
     claim, leaves a dead pid that the next claim clears, or takes or drops a live poller's
@@ -943,8 +983,8 @@ mode with the same function, `switch_mode`.
   - `scripts/agent-state:248` and `:250`, in `subs_build`: a cut drops the fleet sums until
     the pane's next Stop.
   - `scripts/agent-state:641-643`, the fg mark's list: a cut after the mark keeps the pane's
-    job bind. The poller binds such a pane only to a job that started after the mark
-    (`scripts/agent-poll:209`), so its next tick takes the bind off.
+    job bind. A foreground session's screen shows no job marker, so the poller's next tick
+    takes the bind off.
   - `scripts/agent-poll:128` and `:396`, the slot's release and a job's bind: the next claim
     clears a dead pid, and the next tick compares the bind and sets it again.
   - `scripts/lib/hook.sh:308` and `:339`: the next sweep or hook runs them again.

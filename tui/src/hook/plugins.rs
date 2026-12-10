@@ -6,10 +6,12 @@
 #[cfg(feature = "hook-canary")]
 mod canary;
 mod subagent_log;
+mod wake;
 
 /// Every plugin, in the order each event runs them.
 pub static ALL: &[&dyn super::plugin::Plugin] = &[
     #[cfg(feature = "hook-canary")]
     &canary::Canary,
     &subagent_log::SubagentLog,
+    &wake::Wake,
 ];

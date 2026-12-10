@@ -364,17 +364,50 @@ nothing is written, and `hook_run` shows why on the hook's client while the serv
 A trace file past 1 MiB moves to its name with `.1` added, so one older file is kept beside it.
 When a session ends, the hook deletes the trace files nobody wrote for 7 days, whatever the mode.
 
+`cockpit-tui trace` prints a session's lines, the `.1` file first, one call a line: its time, pane,
+event, tool, whether the payload was cut, its microseconds and tmux calls, then each plugin with
+its time, switch, folders and fault. `--json` prints the lines as the file holds them. It takes a
+session id, a pane id, whose `@cockpit_session` names the session, or nothing for the pane it runs
+in. It reads its own environment's `XDG_STATE_HOME`. A hook under the env scrub writes to the tmux
+server's `XDG_STATE_HOME`, so run trace with that `XDG_STATE_HOME`. A line that is no trace line
+of this version is skipped and counted on stderr. A session with no trace file prints nothing and
+says so on stderr. It writes nothing.
+
+`--otlp` prints the same lines as one line of OTLP JSON `TracesData`, the file exporter's format,
+with one span per call. It sends nothing anywhere and opens no port. The trace id is the session's
+UUID without its dashes. The span ids are derived from the line, not random: FNV-1a 64 over the line
+as the file holds it and how many earlier lines hold the same text. So two reads print the same ids,
+and so does a read after the file moves to `.1`, unless an identical line was in the `.1` that move
+dropped. No span sets the W3C Random trace flag. An OTel SDK generates random ids by default
+([ID Generators](https://opentelemetry.io/docs/specs/otel/trace/sdk/#id-generators)), and the API
+asks only that an id has a non-zero byte
+([SpanContext](https://opentelemetry.io/docs/specs/otel/trace/api/#spancontext)). A span starts at
+the line's second, so its start is to the second, and ends its microseconds later. Each plugin is a
+span event. A panic's place goes in the `code.*` keys. A place outside the schema's form writes no
+`code.*` key, the fault's kind is still written, and one stderr line counts those places. A fault,
+or a drop by a plugin that is not observed, makes the span's status an error. A line whose time OTLP
+cannot hold, a plugin's time past the int64 range included, or whose id hashes to zero, makes no
+span and is counted on stderr. A session of all zeros is refused, as OTLP has no such trace id.
+
+```sh
+cockpit-tui trace %3
+```
+
 ## Plugin switches
 
-`@cockpit_plugin_<name>` switches one plugin of the subagent hooks (#2119). The one plugin is
-`subagent-log`, which writes the subagent log (docs/states-and-hooks.md, "Subagent event log").
+`@cockpit_plugin_<name>` switches one plugin of the subagent hooks (#2119). There are two:
+`subagent-log`, which writes the subagent log (docs/states-and-hooks.md, "Subagent event log"),
+and `wake`, which wakes the board's poller when a session stops (#2255, docs/states-and-hooks.md,
+"Agent view and background jobs").
 
 - `on`, the default: the plugin runs.
 - `off`: the plugin does not run, so the board gets no subagent rows. At a session's end it
   deletes nothing either: the session's log stays, and so do the logs and lists nobody wrote for
-  7 days, as that sweep is the plugin's. The trace's own sweep still runs.
-- `observe`: the plugin runs and none of its writes is made. Under the default `@cockpit_trace`
-  each call where it planned a write leaves a trace line that names the dropped folders.
+  7 days, as that sweep is the plugin's. The trace's own sweep still runs. With `@cockpit_trace`
+  `on`, each call's line names the plugin as `off`.
+- `observe`: the plugin runs and none of its writes is made, and no wake. Under the default
+  `@cockpit_trace` each call where it planned one leaves a trace line that names the plugin as
+  `observe`, the dropped folders, and `board` for the wake.
 
 ```tmux
 set -g @cockpit_plugin_subagent-log observe

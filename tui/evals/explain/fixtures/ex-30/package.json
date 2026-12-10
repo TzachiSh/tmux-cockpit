@@ -1,0 +1,11 @@
+{
+  "name": "relay",
+  "version": "2.4.0",
+  "description": "Forward webhooks to local services",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "vitest run"
+  },
+  "license": "MIT"
+}
