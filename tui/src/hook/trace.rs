@@ -176,9 +176,8 @@ fn pane(p: &str) -> Option<&str> {
     (p.len() <= 1 + PANE_DIGITS).then_some(p)
 }
 
-/// One line as the reader takes it ([`read`]): every key contracts/trace-line.schema.json names,
-/// and no other, so a line with a key the schema does not hold is no trace line. The session and
-/// the prompt are held only to keep the key set closed: a file is one session's already.
+/// One line as the reader takes it ([`read`]): every key contracts/trace-line.schema.json names and
+/// no other. The session and the prompt are held only to keep that key set closed.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Line {
@@ -218,42 +217,35 @@ struct Said {
 }
 
 /// One session's trace as [`read`] found it: each kept line beside its text as the file holds it,
-/// oldest first, and how many lines it skipped. `cockpit-tui trace` prints it as text or as the
-/// lines themselves, and a later printer takes the same.
+/// oldest first, and how many lines it skipped, for each printer of `cockpit-tui trace`.
+#[derive(Default)]
 pub(crate) struct Read {
     pub lines: Vec<(Line, String)>,
     pub skipped: usize,
 }
 
-/// `text` as a kept line: one that parses into a [`Line`] of this schema's [`VERSION`]. Any other
-/// line, one that is no JSON, of another version or with a key the schema does not hold, is
-/// `None`, as contracts/README.md says a reader takes a wrong-version payload: no value, no repair
-/// and no failure.
+/// `text` as a kept line, a [`Line`] of this schema's [`VERSION`]. Any other line is `None`: no
+/// value, no repair and no failure, as contracts/README.md has a reader take a wrong payload.
 fn parsed(text: &str) -> Option<Line> {
     serde_json::from_str::<Line>(text).ok().filter(|l| l.schema_version == VERSION)
 }
 
-/// Session `id`'s trace in `dir`, the hook's `trace/`, read and never written: the capped
-/// `<id>.jsonl.1` first, then `<id>.jsonl`, so the lines come oldest first. The folder is held to
-/// the store's private-folder rule first ([`crate::store::present_dir`]), and each file to the
-/// hook files' rule ([`crate::data::subagents::regular`]). `None` when neither file is there,
-/// a missing folder too. A refusal, a file that is no regular file and a read that fails are the
-/// `Err`.
+/// Session `id`'s trace in `dir`, the hook's `trace/`, never written: `<id>.jsonl.1`, then
+/// `<id>.jsonl`, oldest first. The folder is held to [`crate::store::present_dir`] and each file to
+/// [`crate::data::subagents::regular`]. `None` when neither file is there, a missing folder too. A
+/// refusal, a file that is no regular file and a failed read are the `Err`.
 pub(crate) fn read(dir: &Path, id: &str) -> Result<Option<Read>, String> {
     if !crate::store::present_dir(dir, crate::store::euid())? {
         return Ok(None);
     }
-    let mut found = None::<Read>;
+    let mut found: Option<Read> = None;
     for name in [format!("{id}.jsonl.1"), format!("{id}.jsonl")] {
         let path = dir.join(name);
         if !crate::data::subagents::regular(&path)? {
             continue;
         }
         let bytes = std::fs::read(&path).map_err(|e| crate::data::subagents::cannot_read(&path, e))?;
-        let r = found.get_or_insert(Read {
-            lines: Vec::new(),
-            skipped: 0,
-        });
+        let r = found.get_or_insert_with(Read::default);
         let body = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
         for raw in body.split(|b| *b == b'\n').filter(|_| !body.is_empty()) {
             match std::str::from_utf8(raw).ok().and_then(|t| parsed(t).map(|l| (l, t))) {
@@ -265,10 +257,10 @@ pub(crate) fn read(dir: &Path, id: &str) -> Result<Option<Read>, String> {
     Ok(found)
 }
 
-/// A kept line as `cockpit-tui trace` prints it, tab-separated: the second, the pane or `-`, the
-/// event, the tool or `-`, `cut` or `-`, the call's time, its tmux calls, then each plugin's
-/// entry ([`entry_text`]) joined by `; `. Each field goes through [`crate::pick::clean`], so a
-/// hand-edited file cannot start another field or line.
+/// A kept line as `cockpit-tui trace` prints it, tab-separated: the second, the pane, the event,
+/// the tool, `cut`, the call's time, its tmux calls and each plugin's [`entry_text`] joined by
+/// `; `, `-` for one not there. Each field goes through [`crate::pick::clean`], so none starts
+/// another.
 fn text(l: &Line) -> String {
     let c = crate::pick::clean;
     let or_dash = |v: &Option<String>| v.as_deref().map_or_else(|| "-".to_string(), c);
@@ -310,38 +302,23 @@ fn entry_text(e: &Entry) -> String {
 }
 
 /// `cockpit-tui trace`'s usage line.
-const USAGE: &str = "usage: cockpit-tui trace [%N|<session-id>] [--json]";
+const USAGE: &str = "usage: cockpit-tui trace <session-id> [--json]";
 
-/// Whose trace `cockpit-tui trace` reads.
-enum Whose<'a> {
-    /// No argument: the pane the caller runs in ([`crate::msg::in_pane`]).
-    Caller,
-    /// A pane id ([`crate::board::is_pane_id`]).
-    Pane(&'a str),
-    /// A session id as the hooks save it ([`crate::board::is_session_id`]), the trace file's name.
-    Session(&'a str),
-}
-
-/// `cockpit-tui trace [%N|<session-id>] [--json]` (#2119): a session's trace lines, as text or,
-/// with `--json`, as the file holds them, one per line. A pane, or with no argument the caller's,
-/// names the session it publishes in `@cockpit_session` ([`crate::msg::published`]). A session
-/// with no trace file exits 0, says so on stderr and prints nothing. Skipped lines are counted on
-/// stderr. Exit 2 for usage, and 1 with why on stderr for a refusal. It writes nothing.
+/// `cockpit-tui trace <session-id> [--json]` (#2119): the lines of the session the hooks saved
+/// as [`crate::board::is_session_id`] takes it, as text or as the file holds them. No trace file
+/// is exit 0 with a stderr line. Exit 2 for usage and 1 for a refusal, with why on stderr. It
+/// writes nothing.
 pub fn main(args: &[String]) -> i32 {
-    let (json, rest) = match args {
-        [rest @ .., f] if f == "--json" => (true, rest),
-        rest => (false, rest),
+    let (id, json) = match args {
+        [id] => (id.as_str(), false),
+        [id, f] if f == "--json" => (id.as_str(), true),
+        _ => ("", false),
     };
-    let whose = match rest {
-        [] => Whose::Caller,
-        [a] if crate::board::is_pane_id(a) => Whose::Pane(a),
-        [a] if crate::board::is_session_id(a) => Whose::Session(a),
-        _ => {
-            crate::out::err_line(USAGE);
-            return 2;
-        }
-    };
-    match shown(&whose, json) {
+    if !crate::board::is_session_id(id) {
+        crate::out::err_line(USAGE);
+        return 2;
+    }
+    match shown(id, json) {
         Ok(()) => 0,
         Err(why) => {
             crate::out::err_line(format_args!("cockpit-tui: trace: {why}"));
@@ -350,27 +327,12 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
-/// The session `whose` names: as given, or the one its pane publishes, read with one tmux call.
-fn session(whose: &Whose) -> Result<String, String> {
-    let pane = match whose {
-        Whose::Session(id) => return Ok(id.to_string()),
-        Whose::Pane(p) => p.to_string(),
-        Whose::Caller => {
-            let var = |k| std::env::var(k).ok();
-            crate::msg::in_pane(var("TMUX").as_deref(), var("TMUX_PANE").as_deref())?
-        }
-    };
-    let answer = crate::data::tmux_said(&["display-message", "-p", "-t", &pane, crate::msg::PANE_FMT]);
-    crate::msg::published(&pane, answer.ok().as_deref())
-}
-
 /// [`main`]'s work: the session's trace in the hook's `trace/` of the environment's state folder
 /// ([`crate::msg::state_root`]), printed, or why not.
-fn shown(whose: &Whose, json: bool) -> Result<(), String> {
-    let id = session(whose)?;
+fn shown(id: &str, json: bool) -> Result<(), String> {
     let var = |k| std::env::var(k).ok();
     let dir = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?.join(DIR);
-    let Some(r) = read(&dir, &id)? else {
+    let Some(r) = read(&dir, id)? else {
         let live = crate::store::shown(&dir.join(format!("{id}.jsonl")));
         crate::out::err_line(format_args!("cockpit-tui: trace: no trace for session {id}: {live} is not there"));
         return Ok(());
