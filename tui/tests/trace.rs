@@ -546,6 +546,28 @@ fn otlp_a_plugin_time_past_i64_is_skipped_and_counted() {
     assert_eq!(s[0]["startTimeUnixNano"], "1796533502000000000");
 }
 
+/// #2119: a kept place whose line and column have leading zeros writes them as numbers, 7 and 9,
+/// in the code.* keys, and counts nothing on stderr.
+#[test]
+fn otlp_a_place_with_leading_zeros_writes_numbers() {
+    let f = fixture("otlp-zeros");
+    let zeros = FULL.replace("src/hook/plugins/canary.rs:29:9", "src/hook/plugins/canary.rs:007:09");
+    assert_ne!(zeros, FULL);
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[zeros]);
+    let (code, v, err) = otlp(&f, &[SID, "--otlp"]);
+    let canary = &spans(&v)[0]["events"][0]["attributes"];
+    let int = |v: &str| serde_json::json!({"intValue": v});
+    assert_eq!((code, err.as_str()), (Some(0), ""));
+    assert_eq!(
+        attr(canary, "code.file.path"),
+        serde_json::json!({"stringValue": "src/hook/plugins/canary.rs"})
+    );
+    assert_eq!(
+        (attr(canary, "code.line.number"), attr(canary, "code.column.number")),
+        (int("7"), int("9"))
+    );
+}
+
 /// #2119: a fault whose place is outside the schema's form keeps its span and its kind, writes no
 /// `code.*` key, and one stderr line counts the place. A fault with no place is not counted. A
 /// line that makes no span, here for a plugin time past i64::MAX, adds its refused place to no

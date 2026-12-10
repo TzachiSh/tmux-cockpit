@@ -162,14 +162,15 @@ fn tool(name: &str) -> Option<&str> {
 /// A panic's place `file:line:col` split into its file, line and column, when its file is under
 /// the crate's `src/`, by the schema's `^src/[a-z0-9_/]{1,200}\.rs:[0-9]{1,9}:[0-9]{1,9}$`. None
 /// for any other place: a dependency's file is an absolute path, which would name the user's home
-/// folder. The line and the column are 1 to 9 decimal digits, so each is an int64 as written.
-fn place(at: &str) -> Option<(&str, &str, &str)> {
+/// folder. The line and the column are 1 to 9 decimal digits, read as numbers, so leading zeros go.
+fn place(at: &str) -> Option<(&str, u32, u32)> {
     let mut parts = at.rsplitn(3, ':');
     let (col, row, file) = (parts.next()?, parts.next()?, parts.next()?);
     let path = file.strip_prefix("src/")?.strip_suffix(".rs")?;
-    let number = |s: &str| (1..=9).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    let digits = |s: &str| (1..=9).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    let value = |s: &str| s.bytes().fold(0, |n, b| n * 10 + u32::from(b - b'0'));
     let named = (1..=200).contains(&path.len()) && path.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'/'));
-    (named && number(row) && number(col)).then_some((file, row, col))
+    (named && digits(row) && digits(col)).then(|| (file, value(row), value(col)))
 }
 
 /// The pane as a line writes it. `p` is [`super::env::Env::pane`]'s, which takes TMUX_PANE only
@@ -434,8 +435,8 @@ fn kv(key: &str, value: Value) -> Value {
 }
 
 /// `v`, a whole number in the int64 range written in decimal, as an OTLP int64 AnyValue: a decimal
-/// string, as OTLP JSON writes 64-bit integers. Each caller holds the range: an i64, a u32, or a
-/// line or column of [`place`]'s 1 to 9 digits.
+/// string, as OTLP JSON writes 64-bit integers. Each caller holds the range: an i64, or a u32 such
+/// as tmux_calls or a line or column of [`place`].
 fn int(v: impl std::fmt::Display) -> Value {
     json!({"intValue": v.to_string()})
 }
@@ -724,11 +725,13 @@ pub(in crate::hook) mod tests {
         }
     }
 
-    /// A panic's place is kept only under the crate's `src/`, split into its file, line and column:
-    /// a dependency's absolute path, or a place of another shape, writes no `at`.
+    /// A panic's place is kept only under the crate's `src/`, split into its file, line and column,
+    /// read as numbers with no leading zeros: a dependency's absolute path, or a place of another
+    /// shape, writes no `at`.
     #[test]
     fn a_panic_outside_the_crates_src_keeps_no_place() {
-        assert_eq!(place(CANARY_AT), Some(("src/hook/plugins/canary.rs", "29", "9")));
+        assert_eq!(place(CANARY_AT), Some(("src/hook/plugins/canary.rs", 29, 9)));
+        assert_eq!(place("src/x.rs:007:09"), Some(("src/x.rs", 7, 9)));
         for odd in [
             OUTSIDE,
             "src/hook/Canary.rs:29:9",
