@@ -26564,9 +26564,11 @@ is "...and it holds the slot" "$AVL" "$(av_pub)"
 # Its sleep child goes with it.
 # The sleep itself, in one look: a first look that found a tick's short-lived child and a second
 # that found nothing left AVCH empty, and `av_gone` then died on its missing pid.
-# Each look pokes first, so the poller is in that sleep most of the time.
+# Each look pokes first, so the poller is in that sleep most of the time. Only that sleep counts,
+# by its argv, 3600 through AVSLD's shim (at master, the tick's own 3600): the first tick's
+# retry sleeps, 0.05 to 0.4, are children named sleep too, and end by themselves.
 av_wait '"$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1
-    AVCH=$(pgrep -xP "$AVL" sleep | head -1); [ -n "$AVCH" ]'
+    AVCH=$(pgrep -P "$AVL" -f "^[^ ]*sleep 3600\$" | head -1); [ -n "$AVCH" ]'
 AVCHS=$(pid_kid "$AVCH" "$AVL")   # read while the poller is its parent (#1227)
 pid_sig TERM "$AVL" "$AVLS" >/dev/null; av_reap "$AVL"
 av_wait "av_gone $AVCH" && AVLEFT=yes || AVLEFT=no
