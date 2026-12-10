@@ -25759,24 +25759,23 @@ av_once blocked.json >/dev/null; av_once blocked.json >/dev/null
 : > "$AVSETS"; av_once blocked.json >/dev/null
 is "a poll that changes nothing writes nothing" "0" "$(wc -l < "$AVSETS" | tr -d ' ')"
 av_tm set-hook -gu after-set-option
-# Without jq, without claude: no write, and no error.
-AVMIN=$(mktmpd); AVMIN2=$(mktmpd); AVMIN3=$(mktmpd)
-for c in env bash timeout sleep cat; do
-    for m in "$AVMIN" "$AVMIN2" "$AVMIN3"; do ln -s "$(command -v $c)" "$m/$c"; done
+# Without claude: no write, and no error. The read is cockpit-tui poll-jobs' (#2255), so a PATH
+# with claude and no jq or timeout writes. Its claude prints the answer and needs nothing more.
+AVMIN=$(mktmpd); AVMIN3=$(mktmpd)
+for c in env bash sleep cat; do
+    for m in "$AVMIN" "$AVMIN3"; do ln -s "$(command -v $c)" "$m/$c"; done
 done
-for m in "$AVMIN" "$AVMIN2" "$AVMIN3"; do ln -s "$TMUX_REAL" "$m/tmux"; done
-ln -s "$(command -v jq)" "$AVMIN/jq"; ln -s "$(command -v jq)" "$AVMIN3/jq"
-ln -s "$AVF/claude" "$AVMIN/claude"; ln -s "$AVF/claude" "$AVMIN2/claude"
+for m in "$AVMIN" "$AVMIN3"; do ln -s "$TMUX_REAL" "$m/tmux"; done
+printf '#!/bin/sh\nexec cat "$AV_JSON"\n' > "$AVMIN/claude"; chmod +x "$AVMIN/claude"
 av_tm set-option -p -t "$AVP" @panestate running
 av_min() {                    # av_min <PATH dir>: a poll with only that PATH -> "<rc> <state>"
     env -u TMUX_PANE TMUX="$AVT" PATH="$1" AV_JSON="$AVF/blocked.json" \
         "$DIR/scripts/agent-poll" --once </dev/null >/dev/null 2>&1
     printf '%s %s' "$?" "$(avo @panestate)"
 }
-is "no jq on PATH: exit 0, no write" "0 running" "$(av_min "$AVMIN2")"
 is "no claude on PATH: exit 0, no write" "0 running" "$(av_min "$AVMIN3")"
-is "with jq and claude both on the minimal PATH the poll does write" "0 needs-input" \
-   "$(av_min "$AVMIN")"
+is "#2255: with claude and no jq or timeout on the minimal PATH the poll does write" \
+   "0 needs-input" "$(av_min "$AVMIN")"
 av_tm kill-server >/dev/null 2>&1
 fi
 
@@ -26958,18 +26957,16 @@ av_setup
 if need_tmux "agent-view poll_err"; then :; else
 av_srv err
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
-av_path() {                   # av_path <dir> <jq|no> <claude|no>: a PATH of just what it needs
+av_path() {                   # av_path <dir> <claude|no>: a PATH of just what it needs
     local c
     # mkdir, mkfifo and rm make the poller's wake (#2255)
     for c in env bash timeout sleep cat mkdir mkfifo rm; do ln -s "$(command -v $c)" "$1/$c"; done
     ln -s "$TMUX_REAL" "$1/tmux"
-    [ "$2" = jq ] && ln -s "$(command -v jq)" "$1/jq"
-    [ "$3" = claude ] && ln -s "$AVF/claude" "$1/claude"
+    [ "$2" = claude ] && ln -s "$AVF/claude" "$1/claude"
     return 0
 }
-AVE1=$(mktmpd); av_path "$AVE1" no claude
-AVE2=$(mktmpd); av_path "$AVE2" jq no
-AVE3=$(mktmpd); av_path "$AVE3" jq claude
+AVE2=$(mktmpd); av_path "$AVE2" no
+AVE3=$(mktmpd); av_path "$AVE3" claude
 # A client, so a message has somewhere to show and lands in the log.
 AVO="cockpit-avo-$$"; SOCKS="$SOCKS $AVO"; AVOD=$(mktmpd)
 "$TMUX_REAL" -L "$AVO" -f /dev/null new-session -d -s o -x 80 -y 24 -c "$AVOD" \
@@ -26981,25 +26978,43 @@ av_err() {                    # av_err <PATH dir> <fixture> [env...] -> @cockpit
         "$DIR/scripts/agent-poll" --once </dev/null >/dev/null 2>&1
     av_tm show-option -gqv @cockpit_poll_err
 }
-is "no jq: the reason is recorded" "no jq on PATH" "$(av_err "$AVE1" blocked.json)"
+is "no claude: the reason is recorded" "no claude on PATH" "$(av_err "$AVE2" blocked.json)"
 # The record has a reader: a new reason is said once in the message log (#296).
 av_said() { av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c "cannot poll: $1"; }
-is "and is said in a message" "1" "$(av_said 'no jq on PATH')"
-av_err "$AVE1" blocked.json >/dev/null
-is "and a poll failing the same way says nothing more" "1" "$(av_said 'no jq on PATH')"
-is "no claude: the reason is recorded" "no claude on PATH" "$(av_err "$AVE2" blocked.json)"
+is "and is said in a message" "1" "$(av_said 'no claude on PATH')"
+av_err "$AVE2" blocked.json >/dev/null
+is "and a poll failing the same way says nothing more" "1" "$(av_said 'no claude on PATH')"
 is "claude failing: the reason is recorded" "claude agents failed" \
    "$(av_err "$AVE3" blocked.json AV_RC=1)"
 is "unreadable json: the reason is recorded" "claude agents gave unreadable json" \
    "$(av_err "$AVE3" garbage.json)"
+# #2255: the read is claude agents --json --all, and it takes the list only from a claude that
+# exits 0. This claude prints the list for those arguments alone, then exits AV5_RC.
+AVE5=$(mktmpd); av_path "$AVE5" no
+printf '#!/bin/sh\n[ "$*" = "agents --json --all" ] || exit 1\ncat "$AV_JSON"\nexit "$AV5_RC"\n' \
+    > "$AVE5/claude"
+chmod +x "$AVE5/claude"
+is "#2255: a read asks claude agents --json --all, and a list with exit 0 is a good read" "" \
+   "$(av_err "$AVE5" blocked.json AV5_RC=0)"
+is "#2255: ...and a claude that prints the list and exits 1 failed" "claude agents failed" \
+   "$(av_err "$AVE5" blocked.json AV5_RC=1)"
+unset AVE5
+# #2255: a cockpit-tui that exits with a code poll-jobs never gives, as an older one does for a
+# verb it lacks, is a read error of its own.
+AVTB=$(mktmpd); printf '#!/bin/sh\nexit 2\n' > "$AVTB/cockpit-tui"; chmod +x "$AVTB/cockpit-tui"
+is "#2255: a cockpit-tui with no poll-jobs: the reason is recorded" \
+   "cockpit-tui could not read the jobs" \
+   "$(av_err "$AVE3" blocked.json COCKPIT_TUI_BIN="$AVTB/cockpit-tui")"
+unset AVTB
 is "a good tick clears it" "" "$(av_err "$AVE3" blocked.json)"
 is "and says nothing" "0" \
    "$(av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c 'cannot poll: $')"
-# #2154: no timeout on PATH is a read error too. One a poller killed with no release left is taken
-# on by the next poller, and its good read takes it back.
+# #2255: no writer at this head puts "no timeout on PATH" in @cockpit_poll_err. The text is an
+# older poller's read error, which this poller does not take back, so a good read leaves it.
 av_tm set-option -g @cockpit_poll_err "no timeout on PATH"
-is "#2154: a good read takes back the no-timeout read error a poller before it left" "" \
-   "$(av_err "$AVE3" blocked.json)"
+is "#2255: a good read leaves a no-timeout message, which is no poller's read error" \
+   "no timeout on PATH" "$(av_err "$AVE3" blocked.json)"
+av_tm set-option -gu @cockpit_poll_err
 # #1978: a hook's message for a pane whose dir is not known, the control character's and the
 # scrub's, stays while a pane holds its cause's mark in @cockpit_cfg_unseen, bad or 1 (#1996),
 # through a poller's good read, and goes at the first sweep after the last such pane.
@@ -27130,7 +27145,6 @@ unset -f av_said
 # tool; with a marked agent view waiting, it is said (above).
 av_tm set-option -pu -t "$AVP" @cockpit_agentview
 is "no marked pane: a missing claude is not an error" "" "$(av_err "$AVE2" blocked.json)"
-is "...nor a missing jq" "" "$(av_err "$AVE1" blocked.json)"
 # #2272: a read error is said only while a pane waits on a read, as the marked agent view here. It
 # goes at the first tick where none waits, a tick whose read fails the same way too.
 av_tm set-option -p -t "$AVP" @cockpit_agentview 1
@@ -27139,7 +27153,7 @@ av_tm set-option -pu -t "$AVP" @cockpit_agentview
 is "#2272: a held read error goes at the first tick where no pane waits on a read" \
    "claude agents gave unreadable json|" "$AVH|$(av_err "$AVE3" garbage.json)"
 # A tmux whose capture-pane fails: the screens are not known, and the tick ends before its read.
-AVE4=$(mktmpd); av_path "$AVE4" jq claude; rm -f "$AVE4/tmux"
+AVE4=$(mktmpd); av_path "$AVE4" claude; rm -f "$AVE4/tmux"
 printf '#!/bin/sh\ncase " $* " in *" capture-pane "*) exit 1 ;; esac\nexec %s "$@"\n' \
     "$(tq "$TMUX_REAL")" > "$AVE4/tmux"
 chmod +x "$AVE4/tmux"
@@ -37376,16 +37390,18 @@ unset gs_f gs_n
 fi
 
 echo "== the bounded reads end by their bounds, and with no timeout on PATH run nothing and say so (#746, #2154) =="
-# agent-state's Stop payload (10 s), workdir_ask (3 s) and agent-poll's claude agents (5 s) run
-# under timeout (#746). On the suite's PATH the stdin read gets a writer that sends neither a
-# newline nor EOF, and the two commands a fake that never answers: each must end at its bound, and
-# rc 124 from the outer cap is a read with no bound. $NT/bin holds every command but timeout, where
-# bound runs nothing (#2154): each site here says so in its own words, agent-poll as a marked pane
-# waits on its read, and ends at once, and the board and claude log each call, so one that ran
-# anyway shows. A 125 that timeout passes on from its command is no missing timeout: bound gives
-# it back as 1. Every run starts at once, each capped from outside. A log path comes in by an
-# environment variable, so no script the block writes holds a path (#893). The subagent hooks'
-# payload is cockpit-tui's own read, bounded with no timeout (#1621): the sub-* block holds it.
+# agent-state's Stop payload (10 s) and workdir_ask (3 s) run under timeout (#746), and
+# agent-poll's claude agents read is cockpit-tui poll-jobs', under its own 5 s deadline (#2255). On
+# the suite's PATH the stdin read gets a writer that sends neither a newline nor EOF, and the two
+# commands a fake that never answers: each must end at its bound, and rc 124 from the outer cap is
+# a read with no bound. $NT/bin holds every command but timeout, where bound runs nothing (#2154):
+# each site here says so in its own words and ends at once, and the board and claude log each call,
+# so one that ran anyway shows. agent-poll, as a marked pane waits on its read, still reads claude
+# there and ends it by its own deadline. A 125 that timeout passes on from its command is no
+# missing timeout: bound gives it back as 1. Every run starts at once, each capped from outside. A
+# log path comes in by an environment variable, so no script the block writes holds a path (#893).
+# The subagent hooks' payload is cockpit-tui's own read, bounded with no timeout (#1621): the
+# sub-* block holds it.
 if need_tmux "bounds with no timeout on PATH"; then :; else
 NT=$(mktmpd); mkdir -p "$NT/bin" "$NT/fake" "$NT/w" "$NT/state"
 IFS=: read -ra nt_path <<< "$PATH"
@@ -37477,8 +37493,9 @@ is "workdir_ask with no timeout on PATH gives 3 and nothing, and tui_refusal 4's
 is "agent-state's Stop with no timeout on PATH ends at once and says it read no payload" "0|1" \
    "$(cat "$NT/nstop.rc")|$(grep -cxF "display-message -d 0 -l tmux-cockpit: agent-state done: $(
        )$nt_bm, so the Stop payload was not read" "$NT/nstop.tlog")"
-is "agent-poll with no timeout on PATH ends at once, says so and runs no claude" "0|1|0" \
-   "$(cat "$NT/npoll.rc")|$(grep -cxF "set-option -g @cockpit_poll_err $nt_bm" "$NT/npoll.tlog")|$(
+is "#2255: agent-poll with no timeout on PATH still reads claude, ends it at 5 s and says so" \
+   "0|1|1" "$(cat "$NT/npoll.rc")|$(
+       grep -cxF 'set-option -g @cockpit_poll_err claude agents failed' "$NT/npoll.tlog")|$(
        wc -l < "$NT/npoll.clog")"
 is "review-gate's Stop with no timeout on PATH ends at once, and the ◆'s reason says so" "0|1" \
    "$(cat "$NT/nrg.rc")|$(grep -cxF "set-option -p -t $NTQ @cockpit_review_err the Stop payload $(

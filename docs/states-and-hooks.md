@@ -793,21 +793,24 @@ runs only when it can matter:
   every tick.
 
 A box with no background job, or with `claude` panes whose markers do not change, pays those
-reads, one `capture-pane` call when it has `claude` panes, and nothing else. A read nobody
-waits on that cannot run, with no
-`claude`, `jq` or `timeout` on the server's PATH, says nothing; one a marked pane waits on is
-said once in `@cockpit_poll_err`. `install.sh --check` warns with it on its `poller` row while
-it is set, and points here (#1738).
+reads, one `capture-pane` call when it has `claude` panes, and nothing else. The read is
+`cockpit-tui poll-jobs` (tui/src/poll.rs): it runs `claude agents --json --all` under its own
+5 s deadline and applies the bind rule, so the poller needs no `jq` and no `timeout` (#2255). A
+read nobody waits on that cannot run, with no `claude` on the server's PATH, says nothing; one a
+marked pane waits on is said once in `@cockpit_poll_err`. `install.sh --check` warns with it on
+its `poller` row while it is set, and points here (#1738).
 
 **What `@cockpit_poll_err` holds.** One message at a time, from these writers:
 
-- `no jq on PATH`, `no claude on PATH`, `no timeout on PATH`: a read a pane waits on (the list
-  above) found no `jq`, no `claude` or no `timeout` (#2154) on the tmux server's PATH. The poller
-  also says it once in a message.
+- `no claude on PATH`: a read a pane waits on (the list above) found no `claude` on the tmux
+  server's PATH. The poller also says it once in a message.
 - `claude agents failed`: `claude agents --json --all` failed or ran past 5 s, on a read a pane
   waits on. The poller also says it once in a message.
 - `claude agents gave unreadable json`: its output was not a list the poller could read. The
   poller also says it once in a message.
+- `cockpit-tui could not read the jobs`: `cockpit-tui poll-jobs` exited with a code it never
+  gives for a read, as a binary older than the poller does for a verb it lacks (#2255). Run
+  `make tui`. The poller also says it once in a message.
 - `tmux could not read the claude panes' screens`: the one `capture-pane` call that reads the
   job markers failed while a pane waited on it (#2255). That tick binds and unbinds nothing, and the
   next good read takes it back. The poller also says it once in a message.
