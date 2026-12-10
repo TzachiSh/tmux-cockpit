@@ -164,9 +164,9 @@ pub fn jobs(json: &[u8], panes: &str) -> Option<Vec<String>> {
 
 /// What /proc/<pid>/comm reads for a live poller: scripts/agent-poll runs by its own path
 /// (#!/bin/bash), so the kernel names the process after it. lib/hook.sh's poll_alive is the
-/// same check for the sweeps. AGENTS.md:115-117 asks a reader of the slot to call poll_alive
-/// rather than write a copy. This is a copy because the claim runs here, in the binary, which
-/// cannot call a shell function: keep the two in step.
+/// same check for the sweeps. AGENTS.md:115-119 asks a reader of the slot to call poll_alive
+/// rather than write a copy, and names this one as its twin: the claim runs here, in the binary,
+/// which cannot call a shell function. Keep the two in step.
 const POLLER: &[u8] = b"agent-poll";
 
 /// The three verbs' usage lines, each with the PR that removes it.
