@@ -26778,6 +26778,14 @@ WKYES=no; for _ in $(seq 1 50); do
 done
 is "#2255: a title change wakes the poller: a tick within 5 s, with @cockpit_bg_poll 30" \
     "yes" "$WKYES"
+# W11: a burst of pokes leaves several bytes in the FIFO. After the first come the 250 ms and the
+# drain, which reads the rest: one tick for the burst, not one a byte. One write, under timeout;
+# the poller holds the FIFO open, so the open does not wait.
+sleep 0.5; n0=$(wk_ticks)
+timeout 5 sh -c 'printf xxxxx > "$1"' sh "$WK/$WKSP.0"
+av_wait '[ "$(wk_ticks)" -gt "$n0" ]'; sleep 3
+is "#2255: five bytes in the FIFO at once make one tick, the rest drained" "1" \
+    "$(($(wk_ticks) - n0))"
 # W4: TERM in the wait, the FIFO there before it.
 WKHAD=$([ -p "$WK/$WKSP.0" ] && echo yes || echo no)
 pid_sig TERM "$WKP" "$WKPS" >/dev/null
@@ -26785,6 +26793,24 @@ av_wait "av_gone $WKP" || av_kill "$WKP"; wait "$WKP" 2>/dev/null
 is "#2255: a poller sent TERM in its wait removes its FIFO and frees its slot" "yes|no|" \
     "$WKHAD|$([ -e "$WK/$WKSP.0" ] && echo yes || echo no)|$(
         av_tm show-option -gqv @cockpit_poll_pid)"
+# W12: a poller that took the slot over makes its FIFO under the same name, and the one before it
+# leaves that FIFO alone: release removes the name only while it is the FIFO on its own fd 7. Here
+# the name is made anew while the poller runs, then the poller gets TERM.
+wk_start() {                  # a poller on WKS, no trace; pid in WKQ, start in WKQS
+    env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" \
+        AV_JSON="$AVF/bind.json" "${AVDFL[@]}" "$DIR/scripts/agent-poll" \
+        </dev/null >/dev/null 2>&1 &
+    WKQ=$!; WKQS=$(pid_start "$WKQ")
+}
+wk_stop() { pid_sig TERM "$WKQ" "$WKQS" >/dev/null; av_wait "av_gone $WKQ" || av_kill "$WKQ"
+    wait "$WKQ" 2>/dev/null; }
+wk_start
+av_wait '[ "$WK/$WKSP.0" -ef "/proc/$WKQ/fd/7" ]'
+rm -f -- "$WK/$WKSP.0"; wk_mkfifo "$WK/$WKSP.0"
+wk_stop
+is "#2255: a poller that leaves keeps a FIFO of its name it does not hold" "yes" \
+    "$([ -p "$WK/$WKSP.0" ] && echo yes || echo no)"
+rm -f -- "$WK/$WKSP.0"
 # A client, so a message has somewhere to show and lands in the server's message log.
 WKO="cockpit-wko-$$"; SOCKS="$SOCKS $WKO"; WKOD=$(mktmpd)
 "$TMUX_REAL" -L "$WKO" -f /dev/null new-session -d -s o -x 80 -y 24 -c "$WKOD" \
@@ -26813,10 +26839,24 @@ env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel \
 wkrc=$?
 is "#2255: poke in tmux with no state folder exits 1 and says so on the client" "1|1" \
    "$wkrc|$(wk_said 'tmux-cockpit: cockpit-tui poke: no state folder')"
+# W13, W14: a poller killed by SIGKILL leaves its FIFO, and its server runs on, so the sweep keeps
+# it. The next poller removes its own name before mkfifo, and starts. It takes back the E_WAKE W7
+# left once its FIFO is made. No pane matches the glob, so no read runs to take it back instead.
+av_tm set-option -g @cockpit_agents_glob '|none|'
+wk_mkfifo "$WK/$WKSP.0"
+WKE0=$(av_tm show-option -gqv @cockpit_poll_err)
+wk_start
+av_wait '{ [ "$WK/$WKSP.0" -ef "/proc/$WKQ/fd/7" ] &&
+    [ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ]; } || av_gone "$WKQ"'
+is "#2255: a poller starts over a FIFO of its own name that a killed one left" "yes" \
+    "$([ "$WK/$WKSP.0" -ef "/proc/$WKQ/fd/7" ] && echo yes || echo no)"
+is "#2255: ...and takes back the E_WAKE the poller before it left" "$WKE|" \
+    "$WKE0|$(av_tm show-option -gqv @cockpit_poll_err)"
+wk_stop
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
-unset -f wk_poke wk_ticks wk_mkfifo wk_said
-unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0
+unset -f wk_poke wk_ticks wk_mkfifo wk_said wk_start wk_stop
+unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0
 fi
 
 echo "== agent-view: a poller that cannot read the sessions leaves the reason (#174) =="
