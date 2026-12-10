@@ -3174,6 +3174,8 @@ note.
   grant that holds no write and no wake, so each folder it planned is in its `dropped`, then
   `board` for a wake it asked (#2255), and under `errors` its call leaves a line. The ABI
   stays 6: the scripts call nothing new.
+- The line's `schema_version` is 2, as `board` is new in `effects` and `dropped` (#2255). Lines
+  of version 1 never name it, and no shipped reader reads them.
 - The line is one JSON object by `contracts/trace-line.schema.json`: ids, names, counts and times.
   It never holds a prompt, a tool's input or response, or an error's or panic's text. The session
   and the prompt are 32 hex, every MCP tool is `mcp`, and a panic's place is kept only under the

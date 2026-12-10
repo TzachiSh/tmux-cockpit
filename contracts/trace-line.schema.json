@@ -5,7 +5,7 @@
   "description": "One line of a hook call's trace, one JSON object per line in trace/<session_id>.jsonl (#2119). Ids, names, counts and times only: no prompt, no tool input or response, no error or panic text.",
   "type": "object",
   "properties": {
-    "schema_version": { "const": 1 },
+    "schema_version": { "const": 2 },
     "at": {
       "description": "The call's second.",
       "$ref": "#/$defs/utc"

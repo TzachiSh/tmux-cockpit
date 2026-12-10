@@ -43,7 +43,7 @@ start_row() { cut -f2,3 "$1/tmux-cockpit/subs/$sid.log" 2> /dev/null | tr '\t' '
 # the canary's panic with its place in src/, then the subagent log's subs/ write, with no pane,
 # prompt or tool, and no tmux call (#2119).
 trace() { cat "$1/tmux-cockpit/trace/$sid.jsonl" 2> /dev/null; }
-tre='^\{"schema_version":1,"at":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",'
+tre='^\{"schema_version":2,"at":"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z",'
 tre+='"session":"'"${sid//-/}"'","event":"SubagentStart","cut":false,"us":[0-9]+,'
 tre+='"tmux_calls":0,"plugins":\[\{"name":"canary","us":[0-9]+,"effects":\[\],"dropped":\[\],'
 tre+='"fault":\{"kind":"panic","at":"src/hook/plugins/canary\.rs:[0-9]+:[0-9]+"\}\},'

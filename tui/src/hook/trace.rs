@@ -15,7 +15,7 @@ use std::time::Duration;
 /// The trace's folder in `tmux-cockpit/`.
 pub const DIR: &str = "trace";
 /// The contract's version, each line's `schema_version`.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// The longest built-in tool name a line writes: the schema's `[A-Z][A-Za-z]{0,63}`.
 const TOOL_MAX: usize = 64;
 /// The most digits a line's pane holds: the schema's `^%[0-9]{1,10}$`.
