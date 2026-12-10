@@ -2,7 +2,7 @@
 # agent-poll: the state source for panes that show a background job (#174, #448). A job's
 # turn runs in a background worker that reports no state to the terminal showing it, so the
 # pane is written from `claude agents --json --all`:
-#   - a pane whose screen shows a job's marker (lib/job.sh, the bind rule in JQ_PROG below) shows
+#   - a pane whose screen shows a job's marker (lib/job.sh, the bind rule in tui/src/poll.rs) shows
 #     that job's state, and carries @cockpit_job <id>, @cockpit_job_name <name> and
 #     @cockpit_job_session <the job's sessionId> while bound;
 #   - any other pane marked @cockpit_agentview (by agent-state notify) shows the worst background
@@ -15,7 +15,7 @@
 #   usage: agent-poll [--once]    --once: one poll, no publishing, then exit (the tests).
 # Every @cockpit_bg_poll seconds (default 10; "off" never starts), and 250 ms after a poke, which
 # tmux's hooks send (wake_open below, #2255). It leaves when the server
-# goes and on every signal; a failed or missing claude or jq writes nothing and the poller
+# goes and on every signal; a failed or missing claude writes nothing and the poller
 # waits for the next tick. Writes go through `agent-state poll`. The default poller also runs
 # the timed layout save, `cockpit-tui layout save --auto timer`, every @cockpit_layout_interval
 # minutes (#1691 task 6; interval and timed_save below).
@@ -33,8 +33,6 @@ here=${d%/*}
 . "$here/lib/fmt.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/cmdname.sh
 . "$here/lib/cmdname.sh" 2>/dev/null || exit 0
-# shellcheck source=lib/bound.sh
-. "$here/lib/bound.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/tui.sh
 . "$here/lib/tui.sh" 2>/dev/null || exit 0
 # shellcheck source=lib/tmpdir.sh
@@ -174,7 +172,7 @@ wake_open() {
 }
 
 # Why the last read failed, in @cockpit_poll_err, and said once in a message: without it a poller
-# that cannot run claude or jq is silent, and the stuck pane looks like #174 again. A good read
+# that cannot run claude is silent, and the stuck pane looks like #174 again. A good read
 # takes back the read error this poller holds in lasterr, and only that text: a message another
 # writer put there since stays (#1978). release takes it back as the poller leaves (#2009). One
 # killed with no release leaves it, and the next poller takes it on at its start (below), so it
@@ -183,8 +181,8 @@ wake_open() {
 # it said nowhere while it lasts (#1997). Only into an empty slot, which the server tests in the
 # same command, so another writer's message stays. One call a tick, only while a read keeps
 # failing the same way.
-E_JQ="no jq on PATH" E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
-E_JSON="claude agents gave unreadable json"
+E_CLAUDE="no claude on PATH" E_FAIL="claude agents failed"
+E_JSON="claude agents gave unreadable json" E_TUI="cockpit-tui could not read the jobs"
 E_CAP="tmux could not read the claude panes' screens"
 E_WAKE="no wake FIFO for the poller in the state folder"
 poll_err() {                  # <reason> | ""
@@ -210,35 +208,10 @@ PANE_FMT="$PANE_FMT$T.#{@cockpit_job}$T.#{@cockpit_job_name}$T.#{@cockpit_job_st
 PANE_FMT="$PANE_FMT$T.#{@cockpit_job_session}"
 PANE_FMT="$PANE_FMT$T.#{@panestate}$T.#{$SLOT}$T.#{@cockpit_cfg}$T.#{pane_title}"
 
-# jq program. Input: claude's JSON. $panes: "<pane id> TAB <marker's session id>" lines of the
-# panes whose screen shows a marker. Output, tab-separated: `W worst blockedname` (today's worst
-# of all), then per pane `M pane jobid state .sid name`. sid is the job's sessionId, which is
-# the marker's, so SID_RE whole (lib/job.sh): the board reads the job's transcript by it, a path
-# (#448). The "." keeps an empty one a field.
-# The bind rule (#2255): the job marker a pane's screen shows names one background job by its
-# sessionId, and nothing else binds. Done jobs count; a job without an id or a name does not.
-JQ_PROG='
-  def clean: tostring | gsub("[\u0000-\u001f\u007f]"; " ");
-  def norm: clean | [splits("\\s+")] | map(select(length > 0)) | join(" ");
-  if type != "array" then error("not an array") else . end
-  | [.[] | select(.kind == "background")] as $b
-  | [$b[] | select(.state == "blocked")] as $bl
-  | (if ($bl | length) > 0 then "blocked"
-     elif any($b[]; .state == "failed") then "failed"
-     elif any($b[]; .state == "working") then "working"
-     elif any($b[]; .state == "done") then "done"
-     else "idle" end) as $w
-  | [$b[] | select((.id | type) == "string" and (.id | length) > 0)
-     | {id: (.id | clean), state: ((.state // "none") | clean), name: ((.name // "") | norm),
-        sid: ((.sessionId // "") | tostring)}
-     | select(.name != "")] as $jobs
-  | [$panes | split("\n")[] | select(length > 0) | split("\t") | {pane: .[0], sid: .[1]}] as $ps
-  | "W\t\($w)\t" + (if $w == "blocked"
-        then (($bl[0].name // $bl[0].id // "session") | clean) else "" end),
-    ($ps[] | . as $p | [$jobs[] | select(.sid == $p.sid)] as $m
-     | if ($m | length) == 1
-       then "M\t\($p.pane)\t\($m[0].id)\t\($m[0].state)\t.\($m[0].sid)\t\($m[0].name[0:120])"
-       else empty end)'
+# What read_jobs leaves in R_OUT, cockpit-tui poll-jobs' lines, tab-separated: `W worst
+# blockedname`, then per bound pane `M pane jobid state .sid name`. sid is the job's sessionId,
+# which is the marker's, so SID_RE whole (lib/job.sh): the board reads the job's transcript by it,
+# a path (#448). The "." keeps an empty one a field.
 
 # A job's state as the pane shows it. An unknown one (research preview) is idle.
 job_state() {                 # <claude state> -> the agent-state poll value
@@ -428,33 +401,32 @@ EOT
     return 1
 }
 
-# Should claude be read, and what does it say? Sets R_OUT to the jq output. 1: not now.
+# Should claude be read, and what does it say? Sets R_OUT to cockpit-tui poll-jobs' lines. 1: not
+# now.
 # `claude agents` (about 0.3 s) runs only when it can matter: a marked agent view or a bound
 # pane waits on a state, or sig_news finds a claude pane or a marker the last read did not see
 # (a new viewer, or a job's first marker). A box with no background job, or no viewer, pays the
 # scan and nothing else.
 read_jobs() {
-    local out rc
+    local rc
     [ -n "$S_SERIOUS" ] || sig_news || { lastsig=$S_SIG; return 1; }
     # A read nobody waits on stays quiet when it cannot run, and is tried once per change of
     # the panes: a failing claude would otherwise be run again every tick, for nothing.
     [ -n "$S_SERIOUS" ] || lastsig=$S_SIG
-    if ! command -v jq >/dev/null 2>&1; then
-        [ -n "$S_SERIOUS" ] && poll_err "$E_JQ"; return 1
-    fi
-    if ! command -v claude >/dev/null 2>&1; then
-        [ -n "$S_SERIOUS" ] && poll_err "$E_CLAUDE"; return 1
-    fi
-    # Under timeout (#746). With none on PATH nothing runs, and a read a pane waits on says so
-    # (#2154).
-    out=$(bound 5 claude agents --json --all 2>/dev/null); rc=$?
-    [ "$rc" != 125 ] || { [ -n "$S_SERIOUS" ] && poll_err "$BOUND_MISS"; return 1; }
-    [ "$rc" = 0 ] || { [ -n "$S_SERIOUS" ] && poll_err "$E_FAIL"; return 1; }
-    # An unknown state (research preview) is in no bucket; anything but an array is an error,
-    # not "no sessions".
-    R_OUT=$(jq -r --arg panes "$S_CAND" "$JQ_PROG" 2>/dev/null \
-        <<<"$out") || { [ -n "$S_SERIOUS" ] && poll_err "$E_JSON"; return 1; }
-    return 0
+    # cockpit-tui runs claude under its own 5 s deadline (#746) and applies the bind rule
+    # (tui/src/poll.rs, #2255). Its exit code says why a read failed: anything but an array is
+    # an error, not "no sessions". Any code it does not give, as an older binary's 2 for a verb
+    # it lacks, is E_TUI.
+    R_OUT=$("$COCKPIT_TUI_BIN" poll-jobs <<<"$S_CAND" 2>/dev/null); rc=$?
+    case $rc in
+        0) return 0 ;;
+        3) rc=$E_CLAUDE ;;
+        4) rc=$E_FAIL ;;
+        5) rc=$E_JSON ;;
+        *) rc=$E_TUI ;;
+    esac
+    [ -n "$S_SERIOUS" ] && poll_err "$rc"
+    return 1
 }
 
 # What a bound pane carries now, from S_ROWS: sets row_job, row_name, row_jstate, row_pstate,
@@ -572,7 +544,7 @@ sleeper=""
 # A read error the option holds is one a poller before this one said: this one takes it on, and
 # a good read takes it back. Any other message is another writer's, with its own take-back (#1978).
 lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
-case "$lasterr" in "$E_JQ"|"$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_CAP"|"$E_WAKE"|"$BOUND_MISS") ;;
+case "$lasterr" in "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE") ;;
     *) lasterr="" ;;
 esac
 if [ "$once" = 1 ]; then tick && timed_save; exit 0; fi

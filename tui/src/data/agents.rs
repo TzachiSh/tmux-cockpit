@@ -515,7 +515,8 @@ fn parse(out: &[u8]) -> Option<Vec<(String, Entry)>> {
 
 fn ask(gen_id: u64, path: Option<&Path>, asked: HashSet<String>) {
     let t0 = Instant::now();
-    let out = claude_agents_json(AGENTS_DEADLINE);
+    // the board reads any output, whatever claude's exit
+    let out = claude_agents(false, AGENTS_DEADLINE).ok().and_then(|a| a.out);
     let root = proc_root();
     let answered = out.as_deref().and_then(parse).is_some();
     let doc = {
@@ -564,14 +565,26 @@ fn ask(gen_id: u64, path: Option<&Path>, asked: HashSet<String>) {
     }
 }
 
-/// `claude agents --json`'s stdout, or `None` on a spawn failure or when it
-/// has not closed by the deadline.
-fn claude_agents_json(deadline: Duration) -> Option<Vec<u8>> {
+/// What one `claude agents` call gave: its stdout, `None` when it had not closed by the
+/// deadline, and `ok` when claude exited 0 before the deadline. The board reads the output
+/// either way, and the poller's read takes it only when `ok` (tui/src/poll.rs, #2255).
+pub(crate) struct Answer {
+    pub(crate) out: Option<Vec<u8>>,
+    pub(crate) ok: bool,
+}
+
+/// `claude agents --json`, with `--all` when `all`: the board's lookup and the poller's
+/// read (#2255) share this one runner. Err on a spawn failure, `NotFound` when no claude is on
+/// PATH.
+pub(crate) fn claude_agents(all: bool, deadline: Duration) -> std::io::Result<Answer> {
     use std::os::unix::process::CommandExt;
     use std::process::Stdio;
     let mut cmd = Command::new("claude");
-    cmd.args(["agents", "--json"])
-        .stdin(Stdio::null())
+    cmd.args(["agents", "--json"]);
+    if all {
+        cmd.arg("--all");
+    }
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         // its own group, so the kill takes anything it forked that holds stdout
@@ -596,12 +609,12 @@ fn claude_agents_json(deadline: Duration) -> Option<Vec<u8>> {
     let mut child = {
         let _spawning = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
         stage(Stage::Forking, 0);
-        let child = cmd.spawn().ok()?;
+        let child = cmd.spawn()?;
         stage(Stage::Spawned, child.id());
         CHILD.store(child.id(), Ordering::Relaxed);
         child
     };
-    lookup_output(&mut child, deadline)
+    Ok(lookup_output(&mut child, deadline))
 }
 
 /// Whether the child has exited, seen without reaping it: its pid stays ours.
@@ -621,8 +634,9 @@ fn exited(child: &std::process::Child) -> bool {
 /// just before mostly hits an unreaped child. Practically never a reused pid,
 /// not never: its load and its killpg are two steps on the main thread, and a
 /// preemption between them that outlasts this reap and a pid reuse would still
-/// hit a stranger (#607, #619). push.rs's waiter has the same bound.
-fn finish(child: &mut std::process::Child, out: Option<Vec<u8>>) -> Option<Vec<u8>> {
+/// hit a stranger (#607, #619). push.rs's waiter has the same bound. `in_time`: the child
+/// exited before the deadline, so its exit status is its own and not the kill's.
+fn finish(child: &mut std::process::Child, out: Option<Vec<u8>>, in_time: bool) -> Answer {
     let (pid, flags) = (child.id() as libc::id_t, libc::WEXITED | libc::WNOWAIT);
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     // SAFETY: waitid writes only into `info`.
@@ -634,15 +648,15 @@ fn finish(child: &mut std::process::Child, out: Option<Vec<u8>>) -> Option<Vec<u
     *RECENT.lock().unwrap_or_else(|e| e.into_inner()) = Some((child.id(), Instant::now()));
     CHILD.store(0, Ordering::Relaxed);
     stage(Stage::Reaping, child.id());
-    let _ = child.wait();
-    out
+    let ok = in_time && child.wait().is_ok_and(|s| s.success());
+    Answer { out, ok }
 }
 
-fn lookup_output(child: &mut std::process::Child, deadline: Duration) -> Option<Vec<u8>> {
+fn lookup_output(child: &mut std::process::Child, deadline: Duration) -> Answer {
     let Some(mut stdout) = child.stdout.take() else {
         // SAFETY: killpg takes a plain integer and touches no memory; not reaped yet.
         unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
-        return finish(child, None);
+        return finish(child, None, false);
     };
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -655,12 +669,12 @@ fn lookup_output(child: &mut std::process::Child, deadline: Duration) -> Option<
     // stdout closed is not exited: wait out what is left of the deadline
     while out.is_some() && Instant::now() < end {
         if exited(child) {
-            return finish(child, out);
+            return finish(child, out, true);
         }
         std::thread::sleep(Duration::from_millis(10));
     }
     // Not reaped yet, so the pid and its group are still this child's.
     // SAFETY: killpg takes a plain integer and touches no memory.
     unsafe { libc::killpg(child.id() as libc::pid_t, libc::SIGKILL) };
-    finish(child, out)
+    finish(child, out, false)
 }
