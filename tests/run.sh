@@ -26895,6 +26895,38 @@ unset -f wk_poke wk_ticks wk_mkfifo wk_said wk_start wk_stop
 unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0
 fi
 
+echo "== hook: a worker's Stop wakes the poller through its FIFO (#2255) =="
+# An agent-view worker's turn ends with Stop, whose agent-state sub-reconcile runs the wake plugin.
+# Out of a pane the hook reads no option, so it makes no tmux call (the av_bg shim logs any), and
+# it pokes each FIFO in wake/ of its state folder once its writes are made. fd 8 holds the FIFO
+# open read-write, as agent-poll's fd 7 does, so a byte waits there to be counted.
+av_setup
+HW=$(mktmpd); HWF="$HW/tmux-cockpit/wake/1.0"
+mkdir -p "${HWF%/*}" && mkfifo -m 600 "$HWF"
+exec 8<>"$HWF"
+hw_hook() {                   # <verb> <state folder>: a worker's hook, "<rc> <tmux calls>"
+    : > "$AVLOG"
+    printf '%s\n' '{"session_id":"s1"}' |
+        env -u TMUX -u TMUX_PANE -u CLAUDE_CODE_SUBPROCESS_ENV_SCRUB \
+            CLAUDE_JOB_DIR="$AVREC/job" PATH="$AVREC:$PATH" XDG_STATE_HOME="$2" \
+            "$DIR/scripts/agent-state" "$1" >/dev/null 2>&1
+    printf '%s %s' "$?" "$(wc -l < "$AVLOG" | tr -d ' ')"
+}
+hw_bytes() { timeout 1 cat <&8 | wc -c | tr -d ' '; }   # what waits in the FIFO, in 1 s
+is "#2255: a worker's Stop exits 0, makes no tmux call and puts one byte in the FIFO" \
+    "0 0|1" "$(hw_hook sub-reconcile "$HW")|$(hw_bytes)"
+is "#2255: a worker's SubagentStart puts none" "0 0|0" "$(hw_hook sub-start "$HW")|$(hw_bytes)"
+# A wake/ that is a file fails the poke: the verb exits 1 (tui/tests/hook.rs), and in a worker
+# that shows nowhere, as with every sub verb there. agent-state still exits 0, and the log row
+# the poke comes after is written.
+HWX=$(mktmpd); mkdir -m 700 "$HWX/tmux-cockpit"; : > "$HWX/tmux-cockpit/wake"
+is "#2255: a worker's Stop whose poke fails exits 0, makes no tmux call and keeps its log row" \
+    "0 0|yes" "$(hw_hook sub-reconcile "$HWX")|$(
+        [ -f "$HWX/tmux-cockpit/subs/s1.log" ] && echo yes || echo no)"
+exec 8<&-
+unset -f hw_hook hw_bytes
+unset HW HWF HWX
+
 echo "== agent-view: a poller that cannot read the sessions leaves the reason (#174) =="
 av_setup
 if need_tmux "agent-view poll_err"; then :; else

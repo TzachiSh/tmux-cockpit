@@ -15,7 +15,7 @@ Nothing reads these schemas at run time. The Rust side is `tui/src/store.rs`, a
 | `agent-intent.schema.json` | an open decision, approval or claim, its words behind a ref |
 | `agent-message.schema.json` | one message between agents, its payload ids and refs only |
 | `agent-event.schema.json` | one event from an agent adapter to the core, a kind and ids only (docs/events.md) |
-| `trace-line.schema.json` | one line of a hook call's trace: the event, times, counts, and each plugin's folders, fault and switch, no content (#2119) |
+| `trace-line.schema.json` | one line of a hook call's trace: the event, times, counts, and each plugin's folders or the board's wake, fault and switch, no content (#2119, #2255) |
 
 ## Rules
 

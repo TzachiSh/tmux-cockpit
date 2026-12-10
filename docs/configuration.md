@@ -352,17 +352,19 @@ When a session ends, the hook deletes the trace files nobody wrote for 7 days, w
 
 ## Plugin switches
 
-`@cockpit_plugin_<name>` switches one plugin of the subagent hooks (#2119). The one plugin is
-`subagent-log`, which writes the subagent log (docs/states-and-hooks.md, "Subagent event log").
+`@cockpit_plugin_<name>` switches one plugin of the subagent hooks (#2119). There are two:
+`subagent-log`, which writes the subagent log (docs/states-and-hooks.md, "Subagent event log"),
+and `wake`, which wakes the board's poller when a session stops (#2255, docs/states-and-hooks.md,
+"Agent view and background jobs").
 
 - `on`, the default: the plugin runs.
 - `off`: the plugin does not run, so the board gets no subagent rows. At a session's end it
   deletes nothing either: the session's log stays, and so do the logs and lists nobody wrote for
   7 days, as that sweep is the plugin's. The trace's own sweep still runs. With `@cockpit_trace`
   `on`, each call's line names the plugin as `off`.
-- `observe`: the plugin runs and none of its writes is made. Under the default `@cockpit_trace`
-  each call where it planned a write leaves a trace line that names the plugin as `observe` and
-  the dropped folders.
+- `observe`: the plugin runs and none of its writes is made, and no wake. Under the default
+  `@cockpit_trace` each call where it planned one leaves a trace line that names the plugin as
+  `observe`, the dropped folders, and `board` for the wake.
 
 ```tmux
 set -g @cockpit_plugin_subagent-log observe

@@ -294,7 +294,7 @@ Set these before the plugin's `run-shell` line, like every other cockpit option.
 | `@cockpit_tui_fetch` | `off` | `on` runs `scripts/tui-fetch` in the background on every config load (start, `prefix R`, tpm's `prefix U`). Off, nothing is ever fetched from the config load path, and `scripts/tui-fetch` by hand is the way in |
 | `@cockpit_tui_version` | unset | pins the release tag `scripts/tui-fetch` fetches, read as written: `cockpit-tui-v<ver>`. The lowest pin it takes is `TUI_TAG`, `cockpit-tui-v` and `TUI_MIN` from `scripts/lib/tui.sh`. A pin below `TUI_MIN` is refused: tui-fetch says so, names `TUI_TAG`, and fetches nothing |
 | `@cockpit_trace` | `errors` | which hook calls leave a line in `trace/<session_id>.jsonl` under the state folder's `tmux-cockpit/` (#2119): `errors` a call whose plugin failed, panicked or planned a write beyond its grant, `on` every call, `off` none. A sub verb in a tmux pane reads it with the plugin switches in one tmux call at each call, so a change needs no reload. Outside tmux it is `errors`. Any other value, or a tmux that does not answer the read, fails the call with exit 1, and no plugin runs (docs/configuration.md, Hook trace) |
-| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log` (#2119): `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans. The trace line names `off` and `observe`. Read with `@cockpit_trace` in its one tmux call. Outside tmux it is `on`. Any other value fails the call with exit 1, and no plugin runs (docs/configuration.md, Plugin switches) |
+| `@cockpit_plugin_<name>` | `on` | switches one hook plugin, `subagent-log` (#2119) or `wake` (#2255): `on` runs it, `off` does not run it, `observe` runs it and drops each write it plans and its wake. The trace line names `off` and `observe`. Read with `@cockpit_trace` in its one tmux call. Outside tmux it is `on`. Any other value fails the call with exit 1, and no plugin runs (docs/configuration.md, Plugin switches) |
 | `@cockpit_board_wake` | (state) | read-only: one `wait-for -S cockpit-board-<pid> ; ` per running board, the command that wakes it. Appended at start, removed on `q`; an entry a signal or a crash leaves is dropped by the next board's start |
 | `@cockpit_panel_key` | `f` | binds the panel (`cockpit-tui panel %N` through `scripts/cockpit-panel`) to a prefix key. `off` leaves stock `find-window` on `f` |
 | `@cockpit_panel_mode` | `auto` | `pc`, `tablet` or `auto`: how the panel is shown. `auto` is tablet under Termux (`TERMUX_VERSION` set, or `PREFIX` under `com.termux`), pc elsewhere. Read at load and handed to the popup as `COCKPIT_PANEL_MODE`; any other word shows a message and binds `auto` |
@@ -3171,12 +3171,13 @@ note.
   stderr: no plugin runs and nothing is written. Outside a pane it makes no tmux call, the mode is
   `errors` and every switch `on`.
 - An `off` plugin does not run. Its entry in the line holds `"switch": "off"`, `us` 0, empty
-  `effects` and `dropped`, and no fault. An observed one runs under a grant that holds no write,
-  so each folder it planned is in its `dropped`, its entry holds `"switch": "observe"`, and under
-  `errors` its call leaves a line. An `on` plugin's entry has no `switch`. The ABI stays 6: the
-  scripts call nothing new.
-- The line's `schema_version` is 2, as the `switch` key is new. Lines of version 1, without
-  `switch`, were written by 0.8.5-rc.3, and no shipped reader reads them.
+  `effects` and `dropped`, and no fault. An observed one runs under a grant that holds no write
+  and no wake, so each folder it planned is in its `dropped`, then `board` for a wake it asked
+  (#2255). Its entry holds `"switch": "observe"`, and under `errors` its call leaves a line. An
+  `on` plugin's entry has no `switch`. The ABI stays 6: the scripts call nothing new.
+- The line's `schema_version` is 2, as the `switch` key (#2119) and `board` in `effects` and
+  `dropped` (#2255) are new. Lines of version 1, without either, were written by 0.8.5-rc.3,
+  and no shipped reader reads them.
 - The line is one JSON object by `contracts/trace-line.schema.json`: ids, names, counts and times.
   It never holds a prompt, a tool's input or response, or an error's or panic's text. The session
   and the prompt are 32 hex, every MCP tool is `mcp`, and a panic's place is kept only under the
@@ -4122,7 +4123,7 @@ workspace, no crate split.
 | `fleet` | the headless `--rows` / `--json` formatters and the list widths, and the `accounts` verbs, with `fleet::accounts_pick`, the accounts picker on `pick`'s screen, and `fleet::accounts_token`, which keeps an account's pasted setup-token (#1817) |
 | `theme` | the `@thm_*` colour roles and the glyph tiers |
 | `push` | `@cockpit_board_wake`, the `tmux wait-for` waiter, the exit-path cleanup, and the board's SIGHUP and SIGTERM handler, whose `restore_now()` hands the terminal back with async-signal-safe calls only; and `cockpit-tui poke`, the poller's wake: one byte to each FIFO in `tmux-cockpit/wake` (#2255) |
-| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log plugin, keeping only the writes its grant allows and appending a line to `trace/` as `@cockpit_trace` asks, which a sub verb in a tmux pane reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
+| `hook` | the Claude Code hooks' verbs (epic #1618): `cockpit-tui hook --abi` and the closed exit set, 0, 1, 3 or 4, never 2. Its verbs are agent-state's six `sub-*`: `sub-start`, `sub-stop`, `sub-idle`, `sub-end`, `sub-taskstop` and `sub-reconcile` (#1621), which the dispatcher (`hook::dispatch`) hands to the subagent-log and wake plugins, keeping only the writes and the wake their grants allow and appending a line to `trace/` as `@cockpit_trace` asks, which a sub verb in a tmux pane reads with each plugin's `@cockpit_plugin_<name>` switch in one tmux call (`hook::trace`, `hook::plugin`, #2119), and agent-context's `acct-note`, which keeps each account's newest reading in `accounts/` (#1603), the session's pane options: agent-state's `session` and review-gate's `session-id` (#1624), and `launch`, which agent-state, review-gate and agent-context run before they write on the pane, and whose answer every verb but `acct-note` asks first (#1992); and `refused_dir`, the first of its folders the store refuses, which the board puts on its footer (#1921) |
 | `info` | the pane info screen (`cockpit-tui info %N`, the board's `i` overlay) and `data::info`, its facts: git root, review base, the transcript rows |
 | `mdview` | the `cockpit-tui view` viewer (#283, #365): loading with its cap, the find, the keys and its screen on `pick`'s /dev/tty; `mdview::render` lays markdown out as rows, `mdview::code` any other text file as numbered highlighted rows, both pure |
 | `pick` | the `cockpit-tui pick` list: row parsing, the case-insensitive filter, selection, click and wheel, and its screen; draws on /dev/tty |
@@ -4212,6 +4213,14 @@ and says so on stderr, and in tmux on the client too. tmux runs it from `[11]` h
 `window-layout-changed` and `after-resize-pane`, with its output dropped and `|| :`, as tmux
 shows a failed `run-shell`'s status in the pane. docs/states-and-hooks.md, "The wake", has the
 poller's side.
+
+The hook pokes too: the `wake` plugin (`hook/plugins/wake.rs`) holds the board's wake on
+`Stop`, `Cap::State(Scope::Board)`, and asks for it on each one. After the call's writes the
+dispatcher pokes `wake/` in the hook's state folder, as `cockpit-tui poke` does
+(`push::poke`), so the poller reads a job's ended turn without waiting for its tick. A poke
+that fails is the `sub-reconcile` call's error, exit 1. A wake beyond a plugin's grant, or an
+observed plugin's, is dropped and named `board` in the trace line. docs/states-and-hooks.md,
+"Agent view and background jobs", has the worker's side.
 
 ### The VS16 backend shim
 

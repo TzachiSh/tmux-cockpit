@@ -1,18 +1,31 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
 //! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
-//! and keeps none of its writes. S1 holds only what subagent-log uses (AGENTS.md check 5).
-//! `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` does not run it, and `observe`
-//! runs it under [`Cap::Observe`], so none of its writes is kept (#2119). The trace line names
-//! either switch ([`super::trace`]).
+//! and keeps none of its writes and no wake. The scopes are what subagent-log and wake use
+//! (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` does not
+//! run it, and `observe` runs it under [`Cap::Observe`], so none of its writes is kept and its
+//! wake is dropped (#2119, #2255). The trace line names either switch ([`super::trace`]).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
 use std::panic::RefUnwindSafe;
 
-/// Where a plugin may write.
+/// Where a plugin may write, and what a record keeps or drops ([`super::dispatch::Ran`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     /// One of the hook's folders in the state folder's `tmux-cockpit/`.
     Files(Dir),
+    /// The board's wake (#2112 goal 3): a byte to each poller's FIFO, through
+    /// [`crate::push::poke`] (#2255).
+    Board,
+}
+
+impl Scope {
+    /// Its name in the trace line: the folder's, or `board`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Scope::Files(d) => d.name(),
+            Scope::Board => "board",
+        }
+    }
 }
 
 /// One thing a plugin may do.
@@ -36,6 +49,11 @@ impl Grant {
     /// Whether the grant's caps hold `op`: its folder is one they name.
     pub fn holds(&self, op: &Op) -> bool {
         self.caps.contains(&Cap::State(Scope::Files(op.dir())))
+    }
+
+    /// Whether the grant's caps hold the board's wake.
+    pub fn wakes(&self) -> bool {
+        self.caps.contains(&Cap::State(Scope::Board))
     }
 }
 
@@ -83,9 +101,12 @@ pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
     })
 }
 
-/// What a plugin hands back for one event: the writes it plans in the hook's folders.
+/// What a plugin hands back for one event: the writes it plans in the hook's folders, and whether
+/// it asks the board's wake.
+#[derive(Default)]
 pub struct Effects {
     pub files: Vec<Op>,
+    pub wake: bool,
 }
 
 /// What a plugin reads beside the payload: the unix second of the call.

@@ -8,7 +8,7 @@
 use super::dispatch::{Fault, Ran};
 use super::event::{Body, HookEvent};
 use super::plan::{Dir, Op};
-use super::plugin::Switch;
+use super::plugin::{Scope, Switch};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
@@ -121,11 +121,11 @@ fn line(c: &Call, ran: &[Ran]) -> Option<String> {
     Some(Value::Object(l).to_string())
 }
 
-/// The entry of record `r`: its name, its `on`'s time, the folders of the writes it kept and of
-/// those dropped, its switch when it is `off` or `observe`, and its fault's kind, with a panic's
-/// place when [`place`] keeps it. Never the fault's text.
+/// The entry of record `r`: its name, its `on`'s time, what it kept and what was dropped (the
+/// folders of its writes, and the board's wake), its switch when it is `off` or `observe`, and
+/// its fault's kind, with a panic's place when [`place`] keeps it. Never the fault's text.
 fn entry(r: &Ran) -> Value {
-    let names = |dirs: &[Dir]| dirs.iter().map(|d| d.name()).collect::<Vec<_>>();
+    let names = |fx: &[Scope]| fx.iter().map(|e| e.name()).collect::<Vec<_>>();
     let mut e = json!({"name": r.name, "us": r.us, "effects": names(&r.kept), "dropped": names(&r.dropped)});
     if r.switch != Switch::On {
         e["switch"] = json!(r.switch.name());
@@ -194,8 +194,8 @@ pub(in crate::hook) mod tests {
         Ran {
             name,
             us,
-            kept: kept.to_vec(),
-            dropped: dropped.to_vec(),
+            kept: kept.iter().copied().map(Scope::Files).collect(),
+            dropped: dropped.iter().copied().map(Scope::Files).collect(),
             fault,
             switch: Switch::On,
         }
@@ -237,6 +237,10 @@ pub(in crate::hook) mod tests {
         let panic = |at: &str| [ran("canary", 38, &[], &[], Some(Fault::Panic(Some(at.into())))), log(4)];
         let dropped = ran("subagent-log", 61, &[Dir::Subs, Dir::Writes], &[Dir::Accounts], None);
         let failed = ran("subagent-log", 3, &[], &[], Some(Fault::Error));
+        let woke = Ran {
+            kept: vec![Scope::Board],
+            ..ran("wake", 1, &[], &[], None)
+        };
         let (stop, mcp) = (tool("TaskStop"), tool("mcp__memory__create_entities"));
         let off = Ran {
             switch: Switch::Off,
@@ -270,6 +274,10 @@ pub(in crate::hook) mod tests {
             (
                 include_str!("../../../contracts/examples/trace-line/valid-taskstop.json"),
                 built(Verb::SubTaskstop, &stop, Some("%5"), (false, 1990, 1), &[log(5)]),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-stop-wake.json"),
+                built(Verb::SubReconcile, &said, Some("%5"), (false, 2050, 1), &[log(4), woke]),
             ),
             (
                 include_str!("../../../contracts/examples/trace-line/valid-mcp.json"),
@@ -376,16 +384,21 @@ pub(in crate::hook) mod tests {
 
     /// The longest line the bounds allow is under PIPE_BUF, 4096 bytes, so it lands whole beside
     /// another hook's (apply's append): an entry for each plugin in [`crate::hook::plugins::ALL`]
-    /// and one for the canary, which the default build leaves out, with every field at its bound and
-    /// the longer switch, `observe`.
+    /// and one for the canary, which the default build leaves out, with every field at its bound:
+    /// each folder and the board both kept and dropped, and the longer switch, `observe`.
     /// A tool name or a pane past its bound writes no key.
     #[test]
     fn the_longest_line_the_bounds_allow_is_under_4096_bytes() {
         let at = format!("src/{}.rs:999999999:999999999", "a".repeat(200));
         let name = "abcdefghijklmnopqrstuvwxyz-01234";
-        let record = |_| Ran {
-            switch: Switch::Observe,
-            ..ran(name, u64::MAX, &Dir::ALL, &Dir::ALL, Some(Fault::Panic(Some(at.clone()))))
+        let record = |_| {
+            let mut r = Ran {
+                switch: Switch::Observe,
+                ..ran(name, u64::MAX, &Dir::ALL, &Dir::ALL, Some(Fault::Panic(Some(at.clone()))))
+            };
+            r.kept.push(Scope::Board);
+            r.dropped.push(Scope::Board);
+            r
         };
         let records: Vec<Ran> = (0..=crate::hook::plugins::ALL.len()).map(record).collect();
         let longest = |tool: &str, pane: &str| {
