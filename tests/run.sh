@@ -24422,7 +24422,10 @@ is "a pane whose next account has no token file restarts, and stderr names the f
     "cockpit-tui: accounts: $amsp restarts under 2, not through the account mod: 2 has no setup-token file at $amstok;|||" \
     "$(ams_run "$amsp");$(ams_bill)"
 mv "$amstok.off" "$amstok"
-"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" >/dev/null 2>&1
+# The rows after it start with no bill, whatever this switch wrote.
+"$TMUX_REAL" -L "$AMS" respawn-pane -k -t "$amsp" -c "$amsd" "$SUITE_PANE" \; \
+    set -pqu -t "$amsp" @cockpit_bill \; set -pqu -t "$amsp" @cockpit_bill_file \; \
+    set -pqu -t "$amsp" @cockpit_bill_said >/dev/null 2>&1
 until_out claude "$TMUX_REAL" -L "$AMS" display-message -p -t "$amsp" '#{pane_current_command}' \
     >/dev/null
 amspid=$(ams_pid)
