@@ -1,8 +1,10 @@
 //! `cockpit-tui trace` (#2119): a session's hook trace read back by its id, as text or, with
 //! `--json`, as the file holds it. Each row writes only under a fixture dir of its own.
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 /// The session every row reads, as the hooks save it.
 const SID: &str = "aaaaaaaa-1111-4222-8333-444444444444";
@@ -62,24 +64,43 @@ fn put(dir: &Path, name: &str, lines: &[String]) {
     std::fs::write(dir.join(name), lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
 }
 
-/// `cockpit-tui trace <args>` with the fixture's state folder, out of any tmux pane: its exit
-/// status, stdout and stderr.
-fn trace(f: &Fix, args: &[&str]) -> (Option<i32>, String, String) {
-    let o = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"))
-        .arg("trace")
+/// `cockpit-tui trace <args>` with the fixture's state folder, out of any tmux pane.
+fn command(f: &Fix, args: &[&str]) -> Command {
+    let mut c = Command::new(env!("CARGO_BIN_EXE_cockpit-tui"));
+    c.arg("trace")
         .args(args)
         .env("XDG_STATE_HOME", state(f))
         .env_remove("TMUX")
         .env_remove("TMUX_PANE")
         .env_remove("COCKPIT_TMUX")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+        .stdin(Stdio::null());
+    c
+}
+
+/// A run's exit status, stdout and stderr.
+fn said(o: std::process::Output) -> (Option<i32>, String, String) {
     (
         o.status.code(),
         String::from_utf8_lossy(&o.stdout).into_owned(),
         String::from_utf8_lossy(&o.stderr).into_owned(),
     )
+}
+
+/// [`command`] run to its end: its exit status, stdout and stderr.
+fn trace(f: &Fix, args: &[&str]) -> (Option<i32>, String, String) {
+    said(command(f, args).output().unwrap())
+}
+
+/// [`trace`] killed when it has not exited within 10 seconds, so a read that waits on a FIFO for
+/// a writer is a red row, with no status, and not a hung run. Its output must fit a pipe.
+fn bounded(f: &Fix, args: &[&str]) -> (Option<i32>, String, String) {
+    let mut c = command(f, args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let start = Instant::now();
+    while c.try_wait().unwrap().is_none() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = c.kill();
+    said(c.wait_with_output().unwrap())
 }
 
 /// The names, sizes and modification times in `dir`, sorted.
@@ -195,4 +216,37 @@ fn another_argument_is_usage_2() {
     ] {
         assert_eq!(trace(&f, args), (Some(2), String::new(), usage.to_string()), "{args:?}");
     }
+}
+
+/// #2119: the text printer cleans each field as `pick::clean` does: an escape sequence loses its
+/// ESC and a BEL goes, a tab is a space and a bidi mark goes. Here in the pane, the tool, a
+/// plugin's name and its fault's place.
+#[test]
+fn text_cleans_an_escape_a_tab_and_a_bidi_mark_in_each_field() {
+    let f = fixture("clean");
+    let raw = r#"{"schema_version":2,"at":"2026-12-06T05:05:07Z","session":"aaaaaaaa111142228333444444444444","pane":"%5\u001b[2J\t\u202ex","event":"PostToolUse","tool":"Task\u001b]0;t\u0007\t\u202eStop","cut":false,"us":7,"tmux_calls":0,"plugins":[{"name":"can\u001b[31m\t\u202eary","us":3,"effects":[],"dropped":[],"fault":{"kind":"panic","at":"src/x.rs\u001b[0m\t\u202e:1:2"}}]}"#;
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[raw.to_string()]);
+    let want =
+        "2026-12-06T05:05:07Z\t%5[2J x\tPostToolUse\tTask]0;t Stop\t-\t7us\ttmux 0\tcan[31m ary 3us fault panic at src/x.rs[0m :1:2\n";
+    assert_eq!(trace(&f, &[SID]), (Some(0), want.to_string(), String::new()));
+}
+
+/// #2119: a trace path that is there and is no regular file is refused without opening it, exit 1
+/// in the reader's words, with nothing printed: a FIFO at the live file, which a read would wait
+/// on for a writer ([`bounded`] ends such a run), and a folder at the `.1` file.
+#[test]
+fn a_fifo_or_a_folder_at_a_trace_path_exits_1_unread() {
+    let f = fixture("special");
+    let d = trace_dir(&f);
+    let why = |p: &Path| format!("cockpit-tui: trace: cannot read {}: not a regular file\n", p.display());
+    let live = d.join(format!("{SID}.jsonl"));
+    let fifo = std::ffi::CString::new(live.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path and a mode; mkfifo reads nothing else.
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    assert_eq!(bounded(&f, &[SID]), (Some(1), String::new(), why(&live)));
+    std::fs::remove_file(&live).unwrap();
+    put(&d, &format!("{SID}.jsonl"), &[line(1)]);
+    let capped = d.join(format!("{SID}.jsonl.1"));
+    std::fs::create_dir(&capped).unwrap();
+    assert_eq!(bounded(&f, &[SID]), (Some(1), String::new(), why(&capped)));
 }
