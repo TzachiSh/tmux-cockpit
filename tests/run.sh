@@ -26777,9 +26777,22 @@ av_wait "av_gone $WKP" || av_kill "$WKP"; wait "$WKP" 2>/dev/null
 is "#2255: a poller sent TERM in its wait removes its FIFO and frees its slot" "yes|no|" \
     "$WKHAD|$([ -e "$WK/$WKSP.0" ] && echo yes || echo no)|$(
         av_tm show-option -gqv @cockpit_poll_pid)"
+# W7, W8: no state folder (XDG_STATE_HOME unset, HOME not absolute). The poller does not start,
+# and leaves why in @cockpit_poll_err, which install.sh --check's poller row warns with (#1738).
+WKE="no wake FIFO for the poller in the state folder"
+av_tm set-option -gu @cockpit_poll_err
+env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVBIN:$PATH" \
+    AV_JSON="$AVF/bind.json" timeout 20 "$DIR/scripts/agent-poll" </dev/null >/dev/null 2>&1
+wkrc=$?
+is "#2255: a poller with no state folder does not start, and says why in @cockpit_poll_err" \
+    "0||$WKE" "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid)|$(
+        av_tm show-option -gqv @cockpit_poll_err)"
+is "#2255: ...and install.sh --check's poller row warns with it" "1" \
+   "$(env -u TMUX_PANE TMUX="$AVT" "$DIR/install.sh" --check 2>&1 </dev/null |
+      grep -cE "\] poller +$WKE ")"
 av_tm kill-server >/dev/null 2>&1
 unset -f wk_poke wk_ticks wk_mkfifo
-unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD wkrc n0
+unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE wkrc n0
 fi
 
 echo "== agent-view: a poller that cannot read the sessions leaves the reason (#174) =="
