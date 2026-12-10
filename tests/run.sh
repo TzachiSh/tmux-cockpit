@@ -26506,11 +26506,18 @@ av_tm set-option -g @cockpit_bg_poll 1
 # kill below that cleans up after a sleep that did outlive it (#1227).
 # Under a folder whose name holds $ and ': the trap's text quotes the path (#1227).
 AVSP="$AVREC/a\$x'b"; mkdir -p "$AVSP"; AVSP="$AVSP/sleep.pid"; rm -f "$AVSP"
+# The 250 ms is an hour in this row and the "no child behind" row: a sleep shim first on PATH
+# makes 0.25 into 3600. A sleep that ended by itself inside av_wait's 30 s would leave the rows
+# green with release's kills gone (review-2312).
+AVSLD="$AVREC/longsleep"; mkdir -p "$AVSLD"
+printf '#!/bin/sh\n[ "$1" = 0.25 ] && set -- 3600\nexec %s "$@"\n' "$(tq "$(command -v sleep)")" \
+    > "$AVSLD/sleep"
+chmod +x "$AVSLD/sleep"
 AVST='[ "$BASH_COMMAND" = "sleeper=\$!" ] && { echo "$! $(sed "s/.*) //" /proc/$!/stat'
 AVST="$AVST | cut -d' ' -f20)\" > $(tq "$AVSP"); kill -TERM \$\$; }"
 av_tm set-option -g @cockpit_bg_poll 3600
 av_tm set-option -gu @cockpit_poll_pid
-env -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVF/done.json" \
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVSLD:$AVBIN:$PATH" AV_JSON="$AVF/done.json" \
     bash -c 'set -T; trap "$1" DEBUG; . "$0"' "$DIR/scripts/agent-poll" "$AVST" \
     </dev/null >/dev/null 2>&1 &
 AVA=$!
@@ -26542,10 +26549,11 @@ is "...and the slot it had just taken is empty again" "" "$(av_pub)"
 av_tm set-option -g @cockpit_bg_poll 1
 # Two starts at once: one poller is left, and it holds the slot. From here the tick is an
 # hour, so only a signal can end a poller and only release can end its sleep, the 250 ms after
-# a poke (#2255).
+# a poke (#2255), an hour too through AVSLD's shim.
 av_tm set-option -g @cockpit_bg_poll 3600
 av_tm set-option -gu @cockpit_poll_pid
-av_startx; AVA=$AVPID AVAS=$AVPS; av_startx; AVB=$AVPID AVBS=$AVPS
+av_startx PATH="$AVSLD:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
+av_startx PATH="$AVSLD:$AVBIN:$PATH"; AVB=$AVPID AVBS=$AVPS
 av_alive_count() {
     local n=0; av_gone "$AVA" || n=$((n + 1)); av_gone "$AVB" || n=$((n + 1)); echo "$n"
 }
