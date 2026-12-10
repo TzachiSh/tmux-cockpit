@@ -666,7 +666,8 @@ fn accounts_auto_all(name: &str) -> Result<(), String> {
 /// One that does not close the account stays with nothing logged, but with `limit`, the turn's
 /// StopFailure said `rate_limit`, it logs what the reading said: no run has shown whether the
 /// reading reaches 100% before a turn fails on the limit. A move is logged and shown on tmux's
-/// client as `cockpit: <label> moved from <a> to <b>: <a> closed <d>`, each `#` doubled for tmux
+/// client as `cockpit: <label> moved from <a> to <b>: <a> closed <d>`, with `, restarted: <why>`
+/// after it when the move took the restart, each `#` doubled for tmux
 /// ([`shown_text`](crate::pick::shown_text)), and why it copied no trust is logged. A refusal logs
 /// the switch's reason. Neither is an error.
 fn auto_pane(pane: &str, limit: bool) -> Result<(), String> {
