@@ -51,8 +51,12 @@ pub enum Switch {
 }
 
 impl Switch {
-    /// The switch's word, as `@cockpit_plugin_<name>` takes it ([`switch`]) and the trace line
-    /// writes it. `on` too, though the line leaves an `on` plugin's switch out.
+    /// Every switch, in the order a value that names none lists them.
+    pub const ALL: [Switch; 3] = [Switch::On, Switch::Off, Switch::Observe];
+
+    /// The switch's word, the one place it is written: `@cockpit_plugin_<name>` takes it
+    /// ([`switch`]), and the trace line writes it. `on` too, though the line leaves an `on`
+    /// plugin's switch out.
     pub fn name(self) -> &'static str {
         match self {
             Switch::On => "on",
@@ -70,12 +74,13 @@ pub fn option(name: &str) -> String {
 /// The switch tmux's answer `said` names for the plugin `name`. Unset is `on`, the option's
 /// documented default (#2119). A value that names no switch is an error that says so.
 pub fn switch(name: &str, said: &str) -> Result<Switch, String> {
-    match said {
-        "" | "on" => Ok(Switch::On),
-        "off" => Ok(Switch::Off),
-        "observe" => Ok(Switch::Observe),
-        v => Err(format!("{} is {v:?}: on, off or observe", option(name))),
+    if said.is_empty() {
+        return Ok(Switch::On);
     }
+    Switch::ALL.into_iter().find(|s| s.name() == said).ok_or_else(|| {
+        let [a, b, c] = Switch::ALL.map(Switch::name);
+        format!("{} is {said:?}: {a}, {b} or {c}", option(name))
+    })
 }
 
 /// What a plugin hands back for one event: the writes it plans in the hook's folders.
@@ -120,15 +125,6 @@ mod tests {
         for (said, shown) in [("loud", r#""loud""#), ("off\u{1f}on", r#""off\u{1f}on""#)] {
             let why = format!("@cockpit_plugin_subagent-log is {shown}: on, off or observe");
             assert_eq!(switch(name, said), Err(why), "{said:?}");
-        }
-    }
-
-    /// #2119: each switch's name is the word the parser takes for it, so the trace line writes the
-    /// word `@cockpit_plugin_<name>` is set to.
-    #[test]
-    fn each_switchs_name_parses_back_to_that_switch() {
-        for s in [Switch::On, Switch::Off, Switch::Observe] {
-            assert_eq!(switch("subagent-log", s.name()), Ok(s), "{s:?}");
         }
     }
 }
