@@ -251,12 +251,24 @@ pub(crate) fn in_pane(tmux: Option<&str>, pane: Option<&str>) -> Result<String, 
     }
 }
 
-/// The session `pane` publishes, from tmux's answer to [`PANE_FMT`]. `None` is a tmux that
-/// failed, which is a refusal of its own, never "no session".
+/// The session `pane` publishes, from tmux's answer to [`PANE_FMT`], as every contract id is
+/// written: [`published`]'s id through [`sid_hex`].
 fn session_of(pane: &str, answer: Option<&str>) -> Result<String, String> {
+    sid_hex(&published(pane, answer)?).ok_or_else(|| no_session(pane))
+}
+
+/// The session id `pane` holds in `@cockpit_session`, from tmux's answer to [`PANE_FMT`], as the
+/// hooks save it: the UUID [`crate::board::is_session_id`] takes. `None` is a tmux that failed,
+/// which is a refusal of its own, never "no session".
+fn published(pane: &str, answer: Option<&str>) -> Result<String, String> {
     let a = answer.ok_or_else(|| format!("cannot read pane {pane}: tmux failed"))?;
     let value = crate::data::pane_answer(pane, a).ok_or_else(|| format!("pane {pane} is not a pane of this tmux server"))?;
-    sid_hex(&value).ok_or_else(|| format!("pane {pane} publishes no session in @cockpit_session"))
+    crate::board::is_session_id(&value).then_some(value).ok_or_else(|| no_session(pane))
+}
+
+/// The refusal for a pane that holds no session id in `@cockpit_session`.
+fn no_session(pane: &str) -> String {
+    format!("pane {pane} publishes no session in @cockpit_session")
 }
 
 /// A session id as every contract id is written: the one form the hooks save
