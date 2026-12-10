@@ -251,10 +251,10 @@ pub(crate) fn in_pane(tmux: Option<&str>, pane: Option<&str>) -> Result<String, 
 }
 
 /// The session id `pane` holds in `@cockpit_session`, as the hooks save it: the UUID
-/// [`crate::board::is_session_id`] takes. It is the one read of a pane's session, one
-/// display-message of [`PANE_FMT`] through `tmux`, for [`caller`] and for `cockpit-tui trace`
-/// ([`crate::hook::trace_main`], #2119). `tmux` answers `None` when tmux failed, which is a
-/// refusal of its own, never "no session".
+/// [`crate::board::is_session_id`] takes. It is the read of a pane's session for [`caller`] and for
+/// `cockpit-tui trace` ([`crate::hook::trace_main`], #2119), one display-message of [`PANE_FMT`]
+/// through `tmux`. `tmux` answers `None` when tmux failed, which is a refusal of its own, never "no
+/// session".
 pub(crate) fn published(pane: &str, tmux: impl FnOnce(&[&str]) -> Option<String>) -> Result<String, String> {
     let answer = tmux(&["display-message", "-p", "-t", pane, PANE_FMT]);
     let a = answer.ok_or_else(|| format!("cannot read pane {pane}: tmux failed"))?;
