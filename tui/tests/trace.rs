@@ -541,6 +541,25 @@ fn otlp_a_plugin_time_past_i64_is_skipped_and_counted() {
     assert_eq!(s[0]["startTimeUnixNano"], "1796533502000000000");
 }
 
+/// #2119: a fault whose place is outside the schema's form keeps its span and its kind, writes no
+/// `code.*` key, and one stderr line counts the place.
+#[test]
+fn otlp_a_place_outside_the_schema_is_counted() {
+    let f = fixture("otlp-place");
+    let odd = FULL.replace("src/hook/plugins/canary.rs:29:9", "/zz/x.rs:1:1");
+    assert_ne!(odd, FULL);
+    put(&trace_dir(&f), &format!("{SID}.jsonl"), &[odd, line(1)]);
+    let why = "cockpit-tui: trace: wrote 1 fault place(s) without code keys, as they are outside the schema's form\n";
+    let (code, v, err) = otlp(&f, &[SID, "--otlp"]);
+    let s = spans(&v);
+    assert_eq!((code, s.len(), err.as_str()), (Some(0), 2, why));
+    let canary = &s[0]["events"][0]["attributes"];
+    assert_eq!(attr(canary, "cockpit.fault.kind"), serde_json::json!({"stringValue": "panic"}));
+    for k in ["code.file.path", "code.line.number", "code.column.number"] {
+        assert_eq!(attr(canary, k), Value::Null, "{k}");
+    }
+}
+
 /// #2119: a session of all zeros is refused with `--otlp`, exit 1, as OTLP holds an all-zero
 /// trace id as none. Text still prints it.
 #[test]

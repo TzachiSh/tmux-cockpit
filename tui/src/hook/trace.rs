@@ -383,14 +383,14 @@ fn shown(whose: &Whose, format: Format) -> Result<(), String> {
         crate::out::err_line(format_args!("cockpit-tui: trace: no trace for session {id}: {live} is not there"));
         return Ok(());
     };
-    let mut unheld = 0;
+    let (mut unheld, mut unplaced) = (0, 0);
     match format {
         Format::Text => r.lines.iter().for_each(|(l, _)| crate::out::line(text(l))),
         Format::Json => r.lines.iter().for_each(|(_, raw)| crate::out::line(raw)),
         Format::Otlp => {
-            let (data, n) = otlp(&trace_id, &r);
+            let (data, n, p) = otlp(&trace_id, &r);
             data.into_iter().for_each(crate::out::line);
-            unheld = n;
+            (unheld, unplaced) = (n, p);
         }
     }
     if r.skipped > 0 {
@@ -402,6 +402,11 @@ fn shown(whose: &Whose, format: Format) -> Result<(), String> {
     if unheld > 0 {
         crate::out::err_line(format_args!(
             "cockpit-tui: trace: skipped {unheld} line(s) whose time or id OTLP cannot hold"
+        ));
+    }
+    if unplaced > 0 {
+        crate::out::err_line(format_args!(
+            "cockpit-tui: trace: wrote {unplaced} fault place(s) without code keys, as they are outside the schema's form"
         ));
     }
     Ok(())
@@ -443,8 +448,9 @@ fn code(at: &str) -> Option<(&str, u64, u64)> {
 
 /// Plugin entry `e` as a span event at `at`, the span's start, since a line holds no plugin's
 /// start: its name, time, folders, switch and fault, a panic's place in the `code.*` keys. A place
-/// outside the schema's form, which [`place`] refuses, writes no `code.*` key, and the fault's
-/// kind is still written. None when the plugin's time is past i64::MAX, which [`int`] refuses.
+/// outside the schema's form, which [`place`] refuses, writes no `code.*` key, the fault's kind is
+/// still written, and [`otlp`] counts the place on stderr ([`placeless`]). None when the plugin's
+/// time is past i64::MAX, which [`int`] refuses.
 fn event(e: &Entry, at: u64) -> Option<Value> {
     let words = |v: &[String]| json!({"arrayValue": {"values": v.iter().map(|w| json!({"stringValue": w})).collect::<Vec<_>>()}});
     let mut a = vec![
@@ -518,33 +524,44 @@ fn span(trace_id: &str, span_id: &str, l: &Line, (start, end): (u64, u64)) -> Op
     Some(s)
 }
 
-/// Read `r` as one OTLP JSON TracesData line of trace `trace_id`, one span per kept line, and how
-/// many lines make no span. A span's id is derived, not random: [`fnv_from`] over the line as the
+/// Read `r` as one OTLP JSON TracesData line of trace `trace_id`, one span per kept line, how
+/// many lines make no span, and how many faults of the spans have a place written without code keys
+/// ([`placeless`]). A span's id is derived, not random: [`fnv_from`] over the line as the
 /// file holds it, then over how many earlier lines of this read hold the same text, as 8
 /// little-endian bytes. So two reads print the same ids. The cap's move to `.1` keeps them too,
 /// unless an identical line was in the `.1` the cap dropped: that shifts the count of the lines
 /// after it. A line whose hash is zero ([`span_id`]), whose time does not convert ([`nanos`]) or
 /// whose plugin's time is past i64::MAX ([`event`]) makes no span. None when no line makes one, as
 /// OTLP asks no sender for an empty envelope.
-fn otlp(trace_id: &str, r: &Read) -> (Option<String>, usize) {
+fn otlp(trace_id: &str, r: &Read) -> (Option<String>, usize, usize) {
     let mut seen: HashMap<&str, u64> = HashMap::new();
     let mut spans = Vec::new();
+    let mut unplaced = 0;
     for (l, raw) in &r.lines {
         let n = seen.entry(raw.as_str()).or_insert(0);
         let id = span_id(fnv_from(fnv(raw), &n.to_le_bytes()));
         *n += 1;
-        spans.extend(id.zip(nanos(l)).and_then(|(id, t)| span(trace_id, &id, l, t)));
+        let made = id.zip(nanos(l)).and_then(|(id, t)| span(trace_id, &id, l, t));
+        unplaced += made.as_ref().map_or(0, |_| placeless(l));
+        spans.extend(made);
     }
     let unheld = r.lines.len() - spans.len();
     if spans.is_empty() {
-        return (None, unheld);
+        return (None, unheld, unplaced);
     }
     let service = kv("service.name", json!({"stringValue": "cockpit-tui"}));
     let data = json!({"resourceSpans": [{
         "resource": {"attributes": [service]},
         "scopeSpans": [{"scope": {"name": "cockpit.hook"}, "spans": spans}],
     }]});
-    (Some(data.to_string()), unheld)
+    (Some(data.to_string()), unheld, unplaced)
+}
+
+/// How many faults of line `l` have a place that [`code`] does not split, outside the schema's
+/// form, so their events write no `code.*` key.
+fn placeless(l: &Line) -> usize {
+    let refused = |f: &Said| f.at.as_deref().is_some_and(|at| code(at).is_none());
+    l.plugins.iter().filter_map(|e| e.fault.as_ref()).filter(|f| refused(f)).count()
 }
 
 #[cfg(test)]
