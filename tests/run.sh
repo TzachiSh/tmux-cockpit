@@ -2884,6 +2884,28 @@ is "#2055: --concede without lib/hook.sh says it on stderr only, with no client 
 lgr "$LGD/noxdg.fmt/scripts" review-gate "$LGSTOP"; lgrc=$?
 is "#2055: a Stop without lib/xdg.sh and lib/fmt.sh says nothing and exits 0" \
     "0||0" "$lgrc|$(cat "$LGLOG")|$(lgb)"
+# #2255: a Stop with no pane has no client to show a lib fault on: an agent-view worker's
+# (CLAUDE_JOB_DIR set, no TMUX_PANE) or one run under tmux from no pane. It says it in one stderr
+# line and exits 1, Claude Code's non-blocking error, and calls no tmux. The worker rows set
+# CLAUDE_CODE_SESSION_KIND=bg, which hooks never see: the old test on it ended them saying nothing.
+lgw() {                       # <dir> [NAME=value...]: one Stop with TMUX set and no TMUX_PANE
+    local s=$1; shift
+    : > "$LGLOG"
+    printf '%s\n' "$LGSTOP" | env -u TMUX_PANE -u CLAUDE_JOB_DIR -u CLAUDE_CODE_SESSION_KIND \
+        PATH="$LGD:$PATH" TMUX="$SOCKDIR/$LG,0,0" COCKPIT_TUI_BIN="$LGD/board" \
+        XDG_STATE_HOME="$LGD/state" "$@" "$s/review-gate" > "$LGD/out" 2> "$LGD/err"
+}
+LGJ=(CLAUDE_JOB_DIR="$LGD/job" CLAUDE_CODE_SESSION_KIND=bg)
+for lg_c in xdg hook xdg.fmt; do
+    lgw "$LGD/no$lg_c/scripts" "${LGJ[@]}"; lgrc=$?
+    is "#2255: a worker's Stop without lib/${lg_c//./.sh and lib/}.sh says so on stderr and exits 1" \
+        "1|review-gate: lib/${lg_c%%.*}.sh cannot load; $LGS||0" \
+        "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
+done
+lgw "$LGD/noxdg/scripts"; lgrc=$?
+is "#2255: a Stop under tmux from no pane without lib/xdg.sh says so on stderr and exits 1" \
+    "1|review-gate: lib/xdg.sh cannot load; $LGS||0" \
+    "$lgrc|$(cat "$LGD/err")|$(cat "$LGLOG")|$(lgb)"
 LGH="the context gauge, the allowance and the title are not read, and the status line is empty"
 LGPAY='{"model":{"display_name":"M"},"context_window":{"used_percentage":42},'
 LGPAY=$LGPAY'"rate_limits":{"five_hour":{"used_percentage":10,"resets_at":1999999999}}}'
@@ -2921,7 +2943,7 @@ is "#2091: agent-context whose board fails hook launch writes nothing and draws 
         "$TMUX_REAL" -L "$LG" show -pqv -t "$LGP" @panestate_ctx)|$(
         "$TMUX_REAL" -L "$LG" show -pqv -t "$LGP" @cockpit_title)"
 "$TMUX_REAL" -L "$LG" kill-server >/dev/null 2>&1
-unset -f lgr lgb lgn; unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY lg_c lg_f lgrc
+unset -f lgr lgw lgb lgn; unset LG LGD LGLOG LGP LGM LGC LGS LGH LGSTOP LGPAY LGJ lg_c lg_f lgrc
 fi
 
 echo "== a hook outside tmux shows its fault on no client of the default server (#2069) =="
@@ -2960,29 +2982,35 @@ cat > "$LVD/bin/tmux" <<LVEOF
 exec $(tq "$TMUX_REAL") "\$@"
 LVEOF
 chmod +x "$LVD/bin/tmux"
-lvr() {                       # <script> <payload> [args...]: one call outside tmux
-    local s=$1 p=$2; shift 2
+lvr() {                       # <script> <payload> [args...]: one call outside tmux; its rc
+    local s=$1 p=$2; shift 2      # and its output in LVD/out and LVD/err
     : > "$LVLOG"
     printf '%s\n' "$p" | env -u TMUX -u TMUX_PANE PATH="$LVD/bin:$PATH" \
         TMUX_TMPDIR="$LVD/tt" COCKPIT_TUI_BIN="$LVD/board" XDG_STATE_HOME="$LVD/state" \
-        "$s" "$@" >/dev/null 2>&1
+        "$s" "$@" > "$LVD/out" 2> "$LVD/err"
 }
 lvm() { "$TMUX_REAL" -S "$LVS" show-messages 2>/dev/null | grep -cF "$LVC message: tmux-cockpit:"; }
 LVSTOP='{"session_id":"s1","transcript_path":"","hook_event_name":"Stop","stop_hook_active":false}'
 LVSUB='{"session_id":"s1","agent_id":"a1","hook_event_name":"SubagentStart"}'
-lvr "$LVD/noxdg/scripts/review-gate" "$LVSTOP"
+lvr "$LVD/noxdg/scripts/review-gate" "$LVSTOP"; lvrc=$?
 is "#2069: a Stop without lib/xdg.sh outside tmux shows nothing on the default server's client" \
     "|0" "$(cat "$LVLOG")|$(lvm)"
+# #2255: it has no pane, so it says the fault on stderr and exits 1, as the #2055 block's Stops.
+is "#2255: a Stop without lib/xdg.sh outside tmux exits 1, its line on stderr, stdout empty" \
+    "1|review-gate: lib/xdg.sh cannot load; this Stop handed over no queued review, left the ◆ as \
+it was and kept no rewake count|" "$lvrc|$(cat "$LVD/err")|$(cat "$LVD/out")"
 lvr "$LVD/notui/scripts/agent-state" "$LVSUB" sub-start
 is "#2069: sub-start without lib/tui.sh outside tmux shows nothing on the default server's client" \
     "|0" "$(cat "$LVLOG")|$(lvm)"
 lvr "$DIR/scripts/agent-state" "$LVSUB" sub-start
 is "#2069: sub-start whose board fails outside tmux shows nothing on the default server's client" \
     "|0" "$(cat "$LVLOG")|$(lvm)"
-# Under tmux, with TMUX naming that server, the same Stop shows its fault there: the two
-# observers above see a message when one is sent.
+# Under tmux, with TMUX naming that server and TMUX_PANE a pane of it, the same Stop shows its
+# fault there: the two observers above see a message when one is sent. With no pane it would say
+# it on stderr (#2255, the #2055 block).
 lv_n=$(lvm); : > "$LVLOG"
-printf '%s\n' "$LVSTOP" | env -u TMUX_PANE PATH="$LVD/bin:$PATH" TMUX="$LVS,0,0" \
+LVP=$("$TMUX_REAL" -S "$LVS" list-panes -t t -F '#{pane_id}')
+printf '%s\n' "$LVSTOP" | env PATH="$LVD/bin:$PATH" TMUX="$LVS,0,0" TMUX_PANE="$LVP" \
     TMUX_TMPDIR="$LVD/tt" XDG_STATE_HOME="$LVD/state" "$LVD/noxdg/scripts/review-gate" \
     >/dev/null 2>&1
 is "#2069: the same Stop under tmux still shows its fault there" "1|$((lv_n + 1))" \
@@ -2993,7 +3021,7 @@ for _ in $(seq 1 50); do
     "$TMUX_REAL" -S "$LVS" list-sessions >/dev/null 2>&1 || break; sleep 0.1
 done
 rm -f "$LVS"
-unset -f lvr lvm; unset LV LVC LVLOG LVS LVSTOP LVSUB lv_f lv_n
+unset -f lvr lvm; unset LV LVC LVLOG LVS LVP LVSTOP LVSUB lv_f lv_n lvrc
 fi
 unset LVD
 
