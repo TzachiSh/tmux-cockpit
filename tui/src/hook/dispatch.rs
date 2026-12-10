@@ -10,7 +10,7 @@
 use super::env::Env;
 use super::event::HookEvent;
 use super::plan::{Dir, Op};
-use super::plugin::{Cap, Ctx, Effect, Grant, Plugin, Switch};
+use super::plugin::{Cap, Ctx, Grant, Plugin, Scope, Switch};
 use super::trace::{self, Call, Mode};
 use std::time::Instant;
 
@@ -32,8 +32,8 @@ pub struct Run {
 pub struct Ran {
     pub name: &'static str,
     pub us: u64,
-    pub kept: Vec<Effect>,
-    pub dropped: Vec<Effect>,
+    pub kept: Vec<Scope>,
+    pub dropped: Vec<Scope>,
     pub fault: Option<Fault>,
 }
 
@@ -92,9 +92,9 @@ fn run(ev: &HookEvent, cx: &Ctx, plugins: &[&dyn Plugin], switches: &[Switch]) -
 }
 
 /// The folders `ops` write in, each once, in [`Dir::ALL`]'s order, then the board when `wake`.
-fn folders(ops: &[Op], wake: bool) -> Vec<Effect> {
+fn folders(ops: &[Op], wake: bool) -> Vec<Scope> {
     let dirs = Dir::ALL.into_iter().filter(|d| ops.iter().any(|op| op.dir() == *d));
-    dirs.map(Effect::Dir).chain(wake.then_some(Effect::Board)).collect()
+    dirs.map(Scope::Files).chain(wake.then_some(Scope::Board)).collect()
 }
 
 /// The plugin's grant for `ev`: the first whose event is the payload's and whose matcher, if it
@@ -242,7 +242,7 @@ mod tests {
         Ran {
             name,
             us: 0,
-            kept: kept.iter().copied().map(Effect::Dir).collect(),
+            kept: kept.iter().copied().map(Scope::Files).collect(),
             dropped: vec![],
             fault: None,
         }
@@ -328,8 +328,8 @@ mod tests {
         let record = Ran {
             name: "rogue",
             us: 0,
-            kept: vec![Effect::Dir(Dir::Subs)],
-            dropped: vec![Effect::Dir(Dir::Accounts)],
+            kept: vec![Scope::Files(Dir::Subs)],
+            dropped: vec![Scope::Files(Dir::Accounts)],
             fault: None,
         };
         assert_eq!(ran, vec![record]);
@@ -464,7 +464,7 @@ mod tests {
         }
         let ran = ops(Verb::SubStart, S1, &[&P("two", START, two)]).1;
         let record = Ran {
-            dropped: vec![Effect::Dir(Dir::Writes), Effect::Dir(Dir::Accounts)],
+            dropped: vec![Scope::Files(Dir::Writes), Scope::Files(Dir::Accounts)],
             ..clean("two", &[Dir::Subs])
         };
         assert_eq!(ran, vec![record]);
@@ -741,7 +741,7 @@ mod tests {
     }
 
     /// The record of a plugin that ran with no fault, which kept `kept` and dropped `dropped`.
-    fn rec(name: &'static str, kept: &[Effect], dropped: &[Effect]) -> Ran {
+    fn rec(name: &'static str, kept: &[Scope], dropped: &[Scope]) -> Ran {
         Ran {
             name,
             us: 0,
@@ -758,14 +758,14 @@ mod tests {
         let (wakes, files) = (P("wakes", WAKES, wake), P("files", START, wake));
         assert_eq!(
             woke(Verb::SubStart, &[&wakes], &[Switch::On]),
-            (true, vec![rec("wakes", &[Effect::Board], &[])])
+            (true, vec![rec("wakes", &[Scope::Board], &[])])
         );
         assert_eq!(
             woke(Verb::SubStart, &[&files], &[Switch::On]),
-            (false, vec![rec("files", &[], &[Effect::Board])])
+            (false, vec![rec("files", &[], &[Scope::Board])])
         );
         let observed = woke(Verb::SubStart, &[&wakes], &[Switch::Observe]);
-        assert_eq!(observed, (false, vec![rec("wakes", &[], &[Effect::Board])]));
+        assert_eq!(observed, (false, vec![rec("wakes", &[], &[Scope::Board])]));
         assert_eq!(woke(Verb::SubStart, &[&wakes], &[Switch::Off]), (false, vec![]));
     }
 
@@ -777,7 +777,7 @@ mod tests {
         let on = vec![Switch::On; all.len()];
         let (stop, ran) = woke(Verb::SubReconcile, all, &on);
         assert!(stop, "{ran:?}");
-        assert!(ran.contains(&rec("wake", &[Effect::Board], &[])), "{ran:?}");
+        assert!(ran.contains(&rec("wake", &[Scope::Board], &[])), "{ran:?}");
         for verb in [Verb::SubStart, Verb::SubStop, Verb::SubIdle, Verb::SubEnd, Verb::SubTaskstop] {
             let (got, ran) = woke(verb, all, &on);
             assert!(!got && ran.iter().all(|r| r.name != "wake"), "{verb:?} {ran:?}");

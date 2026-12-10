@@ -1,13 +1,14 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
 //! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
-//! and keeps none of its writes. The scopes are what subagent-log and wake use (AGENTS.md check 5).
-//! `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` runs it not, and `observe` runs
-//! it under [`Cap::Observe`], so none of its writes is kept (#2119).
+//! and keeps none of its writes and no wake. The scopes are what subagent-log and wake use
+//! (AGENTS.md check 5). `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` runs it
+//! not, and `observe` runs it under [`Cap::Observe`], so none of its writes is kept and its wake
+//! is dropped (#2119, #2255).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
 use std::panic::RefUnwindSafe;
 
-/// Where a plugin may write.
+/// Where a plugin may write, and what a record keeps or drops ([`super::dispatch::Ran`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
     /// One of the hook's folders in the state folder's `tmux-cockpit/`.
@@ -17,20 +18,12 @@ pub enum Scope {
     Board,
 }
 
-/// What a plugin's effect touches, as its record and the trace line name it: one of the hook's
-/// folders, or the board's wake.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Effect {
-    Dir(Dir),
-    Board,
-}
-
-impl Effect {
+impl Scope {
     /// Its name in the trace line: the folder's, or `board`.
     pub fn name(self) -> &'static str {
         match self {
-            Effect::Dir(d) => d.name(),
-            Effect::Board => "board",
+            Scope::Files(d) => d.name(),
+            Scope::Board => "board",
         }
     }
 }

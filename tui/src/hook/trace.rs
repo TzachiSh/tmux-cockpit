@@ -8,7 +8,7 @@
 use super::dispatch::{Fault, Ran};
 use super::event::{Body, HookEvent};
 use super::plan::{Dir, Op};
-use super::plugin::Effect;
+use super::plugin::Scope;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
@@ -125,7 +125,7 @@ fn line(c: &Call, ran: &[Ran]) -> Option<String> {
 /// folders of its writes, and the board's wake), and its fault's kind, with a panic's place when
 /// [`place`] keeps it. Never the fault's text.
 fn entry(r: &Ran) -> Value {
-    let names = |fx: &[Effect]| fx.iter().map(|e| e.name()).collect::<Vec<_>>();
+    let names = |fx: &[Scope]| fx.iter().map(|e| e.name()).collect::<Vec<_>>();
     let mut e = json!({"name": r.name, "us": r.us, "effects": names(&r.kept), "dropped": names(&r.dropped)});
     let fault = match &r.fault {
         None => return e,
@@ -191,8 +191,8 @@ pub(in crate::hook) mod tests {
         Ran {
             name,
             us,
-            kept: kept.iter().copied().map(Effect::Dir).collect(),
-            dropped: dropped.iter().copied().map(Effect::Dir).collect(),
+            kept: kept.iter().copied().map(Scope::Files).collect(),
+            dropped: dropped.iter().copied().map(Scope::Files).collect(),
             fault,
         }
     }
@@ -234,7 +234,7 @@ pub(in crate::hook) mod tests {
         let dropped = ran("subagent-log", 61, &[Dir::Subs, Dir::Writes], &[Dir::Accounts], None);
         let failed = ran("subagent-log", 3, &[], &[], Some(Fault::Error));
         let woke = Ran {
-            kept: vec![Effect::Board],
+            kept: vec![Scope::Board],
             ..ran("wake", 1, &[], &[], None)
         };
         let (stop, mcp) = (tool("TaskStop"), tool("mcp__memory__create_entities"));
@@ -353,8 +353,8 @@ pub(in crate::hook) mod tests {
         let name = "abcdefghijklmnopqrstuvwxyz-01234";
         let record = |_| {
             let mut r = ran(name, u64::MAX, &Dir::ALL, &Dir::ALL, Some(Fault::Panic(Some(at.clone()))));
-            r.kept.push(Effect::Board);
-            r.dropped.push(Effect::Board);
+            r.kept.push(Scope::Board);
+            r.dropped.push(Scope::Board);
             r
         };
         let records: Vec<Ran> = (0..=crate::hook::plugins::ALL.len()).map(record).collect();
