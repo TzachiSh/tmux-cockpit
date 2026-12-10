@@ -5,11 +5,12 @@
 //! option with `run-shell -C`, inside the tmux call it already makes. No pid is
 //! ever signalled: a stale entry costs one `wait-for -S` on a channel nobody
 //! waits on, and the next board to start drops it.
+use crate::data::agents::all_digits;
 use crate::data::{log, readonly, tmux, tmux_argv, tmux_set};
-use std::fs::{self, OpenOptions};
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
-use std::path::Path;
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -270,11 +271,11 @@ impl Drop for Push {
     }
 }
 
-// The poller's wake (#2255, docs/tui.md "Push wakeups"). `scripts/agent-poll` makes one FIFO in
-// `wake` under [`crate::msg::state_root`], `<server pid>.<key or 0>`, and waits on it with its
-// tick as the timeout; `cockpit-tui poke` writes one byte to each, and is the one writer. A FIFO
-// and not a tmux channel: an agent-view worker's hook may not touch tmux (#174), and its poke
-// comes next.
+// The poller's wake (#2255, docs/tui.md "Push wakeups"). `scripts/agent-poll` has one FIFO made
+// in `wake` under [`crate::msg::state_root`], `<server pid>.<key or 0>` ([`wake_make`]), and
+// waits on it with its tick as the timeout; `cockpit-tui poke` writes one byte to each, and is the
+// one writer. A FIFO and not a tmux channel: an agent-view worker's hook may not touch tmux
+// (#174), and its poke comes next.
 // O_NONBLOCK, so a poke never waits: ENXIO (no reader), ENOENT (gone since the folder was read)
 // and EAGAIN (a full pipe, whose reader has wakes waiting) are no-ops.
 
@@ -319,6 +320,45 @@ fn poke_one(p: &Path) -> io::Result<()> {
         Err(e) if matches!(e.raw_os_error(), Some(libc::ENXIO | libc::ENOENT | libc::EAGAIN)) => Ok(()),
         r => r,
     }
+}
+
+/// The poller's own wake FIFO in `dir`, `wake` under [`crate::msg::state_root`]:
+/// `<server>.<key>`, the key 0 for the default dir. agent-poll has it made after its claim
+/// (`cockpit-tui poll-wake`), so a FIFO of this name is then a dead poller's and goes first, as
+/// does one whose server pid is not running. Its path, or why a step failed: the poller then
+/// does not start (agent-poll's E_WAKE).
+/// The folder is made private, as the FIFOs in it are.
+pub fn wake_make(dir: &Path, server: &str, key: &str) -> Result<PathBuf, String> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    for entry in fs::read_dir(dir)
+        .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
+        .flatten()
+    {
+        let name = entry.file_name();
+        let Some((pid, k)) = name.to_str().and_then(|n| n.split_once('.')) else {
+            continue;
+        };
+        let fifo = entry.file_type().is_ok_and(|t| t.is_fifo());
+        if all_digits(pid) && all_digits(k) && fifo && !Path::new("/proc").join(pid).is_dir() {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+    let f = dir.join(format!("{server}.{}", if key.is_empty() { "0" } else { key }));
+    if let Err(e) = fs::remove_file(&f)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(format!("cannot remove {}: {e}", f.display()));
+    }
+    let c = std::ffi::CString::new(f.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    // SAFETY: mkfifo on a NUL-terminated path.
+    if unsafe { libc::mkfifo(c.as_ptr(), 0o600) } != 0 {
+        return Err(format!("cannot make {}: {}", f.display(), io::Error::last_os_error()));
+    }
+    Ok(f)
 }
 
 /// `cockpit-tui poke`: 0 when every FIFO was poked or skipped, 1 with what failed on stderr, and
@@ -442,6 +482,38 @@ mod tests {
             let e = poke(&d).unwrap_err();
             assert!(e.starts_with(&format!("cannot wake {}: ", f.display())), "{e}");
         }
+        fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_wake_is_made_private_over_its_own_name_and_a_dead_servers_fifo_goes() {
+        let d = tmp("make");
+        let w = d.join("a/wake");
+        let me = std::process::id().to_string();
+        fs::create_dir_all(&w).unwrap();
+        // a dead server's FIFO goes; a live one's, a file and a name of another shape stay
+        make_fifo(&w.join("99999999.0"));
+        make_fifo(&w.join(format!("{me}.7")));
+        fs::write(w.join("99999998.0"), "").unwrap();
+        make_fifo(&w.join("99999997.0.1"));
+        // a FIFO of its own name that a killed poller left is made anew
+        fs::write(w.join(format!("{me}.0")), "").unwrap();
+        let f = wake_make(&w, &me, "").unwrap();
+        assert_eq!(f, w.join(format!("{me}.0")));
+        let m = fs::metadata(&f).unwrap();
+        assert!(m.file_type().is_fifo());
+        assert_eq!(m.permissions().mode() & 0o777, 0o600);
+        assert!(!w.join("99999999.0").exists());
+        assert!(w.join(format!("{me}.7")).exists());
+        assert!(w.join("99999998.0").exists());
+        assert!(w.join("99999997.0.1").exists());
+        // a dir's key names its FIFO; a new folder is the owner's alone
+        let n = d.join("b/wake");
+        assert_eq!(wake_make(&n, &me, "42").unwrap(), n.join(format!("{me}.42")));
+        assert_eq!(fs::metadata(&n).unwrap().permissions().mode() & 0o777, 0o700);
+        // its own name as a folder cannot be removed: no wake
+        fs::create_dir_all(n.join(format!("{me}.9"))).unwrap();
+        assert!(wake_make(&n, &me, "9").unwrap_err().starts_with("cannot remove "));
         fs::remove_dir_all(&d).unwrap();
     }
 }

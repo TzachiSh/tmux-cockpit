@@ -5,9 +5,11 @@
 //! deadline, and prints what each pane whose screen shows a job marker binds. The bind rule: the
 //! marker names one background job by its sessionId, and nothing else binds.
 
-use crate::data::agents::claude_agents;
+use crate::data::agents::{all_digits, claude_agents};
+use crate::data::{global_option, tmux, tmux_set};
 use crate::out;
 use serde_json::Value;
+use std::fs;
 use std::io::{ErrorKind, Read};
 use std::time::Duration;
 
@@ -153,9 +155,161 @@ pub fn jobs(json: &[u8], panes: &str) -> Option<Vec<String>> {
     Some(lines)
 }
 
+// The poller's slot (#174, #194, #2219): one poller per tmux server and Claude config dir, its
+// pid in the global @cockpit_poll_pid, or @cockpit_poll_pid_<key> for a dir's (COCKPIT_POLL_KEY,
+// the dir's cksum). scripts/agent-poll takes it with `cockpit-tui poll-claim`, lets go of it
+// with `cockpit-tui poll-release` and makes its wake FIFO with `cockpit-tui poll-wake`. The three
+// verbs are interim, with agent-poll their one caller: #2255 PR 3b-1b moves the poller's loop
+// into cockpit-tui and removes them.
+
+/// What `/proc/<pid>/comm` reads for a live poller: scripts/agent-poll runs by its own path
+/// (#!/bin/bash), so the kernel names the process after it. lib/hook.sh's poll_alive is the
+/// same check for the sweeps. AGENTS.md:115-119 asks a reader of the slot to call poll_alive
+/// rather than write a copy, and names this one as its twin: the claim runs here, in the binary,
+/// which cannot call a shell function. Keep the two in step.
+const POLLER: &[u8] = b"agent-poll";
+
+/// The three verbs' usage lines, each with the PR that removes it.
+fn usage(verb: &str) {
+    let gone = "agent-poll's; #2255 PR 3b-1b removes it";
+    out::err_line(format_args!("usage: cockpit-tui {verb}  ({gone})"));
+}
+const CLAIM: &str = "poll-claim <pid> <slot> [<dir option> <dir> <clash message>]";
+const RELEASE: &str = "poll-release <guard> <slot> [<dir option>]";
+
+/// COCKPIT_POLL_KEY: "" for the default dir, else the dir's cksum. None when it is not digits.
+fn poll_key() -> Option<String> {
+    let key = std::env::var("COCKPIT_POLL_KEY").unwrap_or_default();
+    (key.is_empty() || all_digits(&key)).then_some(key)
+}
+
+/// tmux's equality format: 1 while the option `option` holds `value`. The scripts write it
+/// inline (lib/hook.sh's dir slot guard among them); the claim builds it here only because its
+/// compare-and-set needs the value this process has just read.
+fn equals(option: &str, value: &str) -> String {
+    format!("#{{==:#{{{option}}},{value}}}")
+}
+
+/// Whether `pid` is a live poller: its /proc comm is [`POLLER`]. A pid published in a tmux option
+/// outlives its process and the kernel hands the number on (AGENTS.md).
+fn alive(pid: &str) -> bool {
+    let comm = format!("/proc/{pid}/comm");
+    all_digits(pid) && fs::read(comm).is_ok_and(|c| c.trim_ascii_end() == POLLER)
+}
+
+/// `cockpit-tui poll-claim <pid> <slot> [<dir option> <dir> <clash message>]`: takes `slot` for
+/// `pid`, agent-poll's own, by a compare-and-set inside the tmux server, which runs one command
+/// at a time: taken only if it still holds what was read, nothing or a dead poller's pid, so two
+/// pollers racing for it cannot both win. agent-poll rechecks it every tick, so a wrong answer
+/// from [`alive`] costs one tick. agent-poll names the slot and a dir's option: those names are
+/// its rule. A dir poller's slot is its dir's alone: while `dir option` names another dir, the
+/// claim writes `clash message` to @cockpit_poll_err and is refused (#194). 0 when the slot is
+/// `pid`'s, 1 when not, 2 for an argument, 3 with why on stderr when a tmux read fails.
+pub fn claim_main(args: &[String]) -> i32 {
+    let (pid, slot, dir) = match args {
+        [pid, slot] => (pid, slot, None),
+        [pid, slot, opt, dir, clash] if !opt.is_empty() => {
+            let d = (opt.as_str(), dir.as_str(), clash.as_str());
+            (pid, slot, Some(d))
+        }
+        _ => {
+            usage(CLAIM);
+            return 2;
+        }
+    };
+    if !all_digits(pid) || slot.is_empty() {
+        usage(CLAIM);
+        return 2;
+    }
+    match claim(pid, slot, dir) {
+        Ok(won) => i32::from(!won),
+        Err(e) => {
+            out::err_line(format_args!("cockpit-tui poll-claim: {e}"));
+            3
+        }
+    }
+}
+
+/// The claim of [`claim_main`]: whether `slot` is `pid`'s, or why a tmux read failed.
+fn claim(pid: &str, slot: &str, dir: Option<(&str, &str, &str)>) -> Result<bool, String> {
+    if let Some((opt, mine, clash)) = dir
+        && global_option(opt)? != mine
+    {
+        tmux_set(&["set-option", "-g", "@cockpit_poll_err", clash]);
+        return Ok(false);
+    }
+    let mut cur = global_option(slot)?;
+    if !cur.is_empty() && cur != pid && alive(&cur) {
+        return Ok(false);
+    }
+    // Not a pid: clear it, then compete for the empty slot like everyone else.
+    if !cur.is_empty() && !all_digits(&cur) {
+        tmux_set(&["set-option", "-gu", slot]);
+        cur.clear();
+    }
+    tmux_set(&["if-shell", "-F", &equals(slot, &cur), &format!("set-option -g {slot} {pid}")]);
+    Ok(global_option(slot)? == pid)
+}
+
+/// `cockpit-tui poll-release <guard> <slot> [<dir option>]`: drops `slot`, and a dir's option,
+/// only while `guard` reads 1: agent-poll's "the slot is still ours", the format its take-backs
+/// of @cockpit_poll_err use first (a later poller's slot stays). Harmless before a claim.
+/// agent-poll runs it from its traps, which ignore HUP, INT and TERM, and so does this process,
+/// which inherits that (#1411). 0, or 2 for an argument.
+pub fn release_main(args: &[String]) -> i32 {
+    let (guard, slot, opt) = match args {
+        [guard, slot] => (guard, slot, None),
+        [guard, slot, opt] if !opt.is_empty() => (guard, slot, Some(opt)),
+        _ => {
+            usage(RELEASE);
+            return 2;
+        }
+    };
+    if guard.is_empty() || slot.is_empty() {
+        usage(RELEASE);
+        return 2;
+    }
+    let mut drop = format!("set-option -gu {slot}");
+    if let Some(opt) = opt {
+        drop += &format!(" ; set-option -gu {opt}");
+    }
+    tmux_set(&["if-shell", "-F", guard, &drop]);
+    0
+}
+
+/// `cockpit-tui poll-wake`: makes agent-poll's wake FIFO ([`crate::push::wake_make`]) for this
+/// server and COCKPIT_POLL_KEY, and prints its path; agent-poll opens it. 1 with why on stderr,
+/// 2 for an argument.
+pub fn wake_main(args: &[String]) -> i32 {
+    let (true, Some(key)) = (args.is_empty(), poll_key()) else {
+        usage("poll-wake");
+        return 2;
+    };
+    let state = std::env::var("XDG_STATE_HOME").ok();
+    let home = std::env::var("HOME").ok();
+    let made = crate::msg::state_root(state.as_deref(), home.as_deref()).and_then(|root| {
+        let server = tmux(&["display-message", "-p", "#{pid}"]).unwrap_or_default();
+        let server = server.trim_end_matches('\n');
+        if !all_digits(server) {
+            return Err("no tmux server pid".to_string());
+        }
+        crate::push::wake_make(&root.join("wake"), server, &key)
+    });
+    match made {
+        Ok(f) => {
+            out::line(f.display());
+            0
+        }
+        Err(e) => {
+            out::err_line(format_args!("cockpit-tui poll-wake: {e}"));
+            1
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::jobs;
+    use super::{alive, equals, jobs};
 
     fn run(json: &str, panes: &str) -> Option<Vec<String>> {
         jobs(json.as_bytes(), panes)
@@ -244,5 +398,38 @@ mod tests {
             assert_eq!(run(bad, ""), None, "{bad}");
         }
         assert!(run("[null]", "").is_some());
+    }
+
+    #[test]
+    fn the_claims_guard_is_tmuxs_equality_format() {
+        assert_eq!(equals("@o", "42"), "#{==:#{@o},42}");
+        assert_eq!(equals("@o", ""), "#{==:#{@o},}");
+    }
+
+    #[test]
+    fn a_live_poller_is_a_pid_whose_comm_is_agent_poll() {
+        assert!(!alive(""));
+        assert!(!alive("1x"));
+        assert!(!alive("../self"));
+        // This test's own process runs, under the test binary's name.
+        assert!(!alive(&std::process::id().to_string()));
+        // The kernel names a process after the file it ran: a sleep run through a link named
+        // agent-poll is a live poller by its comm.
+        let d = std::env::temp_dir().join(format!("cockpit-alive-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let sleep = ["/bin/sleep", "/usr/bin/sleep"]
+            .into_iter()
+            .find(|p| std::path::Path::new(p).exists())
+            .unwrap();
+        std::os::unix::fs::symlink(sleep, d.join("agent-poll")).unwrap();
+        let mut child = std::process::Command::new(d.join("agent-poll")).arg("30").spawn().unwrap();
+        let pid = child.id().to_string();
+        let live = alive(&pid);
+        child.kill().unwrap();
+        child.wait().unwrap();
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(live);
+        assert!(!alive(&pid));
     }
 }
