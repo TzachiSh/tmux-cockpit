@@ -27105,6 +27105,25 @@ unset -f av_said
 av_tm set-option -pu -t "$AVP" @cockpit_agentview
 is "no marked pane: a missing claude is not an error" "" "$(av_err "$AVE2" blocked.json)"
 is "...nor a missing jq" "" "$(av_err "$AVE1" blocked.json)"
+# #2272: a read error is said only while a pane waits on a read, as the marked agent view here. It
+# goes at the first tick where none waits, a tick whose read fails the same way too.
+av_tm set-option -p -t "$AVP" @cockpit_agentview 1
+AVH=$(av_err "$AVE3" garbage.json)
+av_tm set-option -pu -t "$AVP" @cockpit_agentview
+is "#2272: a held read error goes at the first tick where no pane waits on a read" \
+   "claude agents gave unreadable json|" "$AVH|$(av_err "$AVE3" garbage.json)"
+# A tmux whose capture-pane fails: the screens are not known, and the tick ends before its read.
+AVE4=$(mktmpd); av_path "$AVE4" jq claude; rm -f "$AVE4/tmux"
+printf '#!/bin/sh\ncase " $* " in *" capture-pane "*) exit 1 ;; esac\nexec %s "$@"\n' \
+    "$(tq "$TMUX_REAL")" > "$AVE4/tmux"
+chmod +x "$AVE4/tmux"
+av_tm set-option -p -t "$AVP" @cockpit_agentview 1
+AVH=$(av_err "$AVE4" blocked.json)
+av_tm set-option -pu -t "$AVP" @cockpit_agentview
+is "#2272: ...and so does a held screen-read error, on a tick that cannot read the screens" \
+   "tmux could not read the claude panes' screens|" "$AVH|$(av_err "$AVE4" blocked.json)"
+av_tm set-option -gu @cockpit_poll_err
+unset AVH AVE4
 "$TMUX_REAL" -L "$AVO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
 rm -rf "$AVOD"
