@@ -27009,8 +27009,8 @@ unset AVTB
 is "a good tick clears it" "" "$(av_err "$AVE3" blocked.json)"
 is "and says nothing" "0" \
    "$(av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -c 'cannot poll: $')"
-# #2255: the poller's read needs no timeout, so a no-timeout message is another writer's, the
-# hooks' or the load's, and a good read leaves it.
+# #2255: no writer at this head puts "no timeout on PATH" in @cockpit_poll_err. The text is an
+# older poller's read error, which this poller does not take back, so a good read leaves it.
 av_tm set-option -g @cockpit_poll_err "no timeout on PATH"
 is "#2255: a good read leaves a no-timeout message, which is no poller's read error" \
    "no timeout on PATH" "$(av_err "$AVE3" blocked.json)"
