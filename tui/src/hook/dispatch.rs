@@ -418,8 +418,8 @@ mod tests {
         let root = f.0.join("tmux-cockpit");
         assert_eq!(std::fs::read_to_string(root.join("subs/s1.log")).ok().as_deref(), Some("a\nb"));
         let want = json!({
-            "schema_version": 1, "at": 0, "session": SESSION.replace('-', ""), "event": "SubagentStart",
-            "cut": false, "us": 0, "tmux_calls": 0,
+            "schema_version": trace::VERSION, "at": 0, "session": SESSION.replace('-', ""),
+            "event": "SubagentStart", "cut": false, "us": 0, "tmux_calls": 0,
             "plugins": [
                 {"name": "rogue", "us": 0, "effects": ["subs"], "dropped": ["accounts"]},
                 {"name": "next", "us": 0, "effects": ["subs"], "dropped": []}
