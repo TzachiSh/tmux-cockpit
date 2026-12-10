@@ -341,7 +341,7 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
-/// The session `whose` names: as given, or the one its pane publishes, read with one tmux call.
+/// The session `whose` names: as given, or the one its pane publishes ([`crate::msg::published`]).
 fn session(whose: &Whose) -> Result<String, String> {
     let pane = match whose {
         Whose::Session(id) => return Ok(id.to_string()),
@@ -351,8 +351,7 @@ fn session(whose: &Whose) -> Result<String, String> {
             crate::msg::in_pane(var("TMUX").as_deref(), var("TMUX_PANE").as_deref())?
         }
     };
-    let answer = crate::data::tmux_said(&["display-message", "-p", "-t", &pane, crate::msg::PANE_FMT]);
-    crate::msg::published(&pane, answer.ok().as_deref())
+    crate::msg::published(&pane, |a| crate::data::tmux_said(a).ok())
 }
 
 /// [`main`]'s work: the session's trace in the hook's `trace/` of the environment's state folder
