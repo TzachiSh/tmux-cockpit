@@ -156,6 +156,13 @@ pub fn refused_dir(root: &std::path::Path) -> Option<String> {
         .find_map(|d| crate::store::present_dir(&root.join(d.name()), me).err())
 }
 
+/// `cockpit-tui trace [%N|<session-id>] [--json]`, the hook trace's reader ([`trace::main`],
+/// #2119). It is a top-level verb, not a hook verb: no script calls it, so the [`ABI`] is
+/// unchanged.
+pub fn trace_main(args: &[String]) -> i32 {
+    trace::main(args)
+}
+
 /// `cockpit-tui hook <args>`, writing to stdout.
 pub fn main(args: &[String]) -> i32 {
     run(args, &mut std::io::stdout().lock()).code()

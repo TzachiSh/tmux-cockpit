@@ -4,12 +4,15 @@
 //! panic text. Which calls write one is `@cockpit_trace`'s [`Mode`], which a sub verb in a tmux
 //! pane reads in its one tmux call, with the plugins' switches ([`super::dispatch::sub`]). A file
 //! past 1 MiB moves to `.1` ([`Dir::cap`]), and SessionEnd sweeps the files nobody wrote for 7
-//! days ([`sweep`]).
+//! days ([`sweep`]). `cockpit-tui trace` reads a session's lines back and writes nothing
+//! ([`main`]).
 use super::dispatch::{Fault, Ran};
 use super::event::{Body, HookEvent};
 use super::plan::{Dir, Op};
 use super::plugin::{Scope, Switch};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::path::Path;
 use std::time::Duration;
 
 /// The trace's folder in `tmux-cockpit/`.
@@ -171,6 +174,221 @@ fn place(at: &str) -> Option<&str> {
 /// schema bounds the digits at 10, so a longer one writes no key.
 fn pane(p: &str) -> Option<&str> {
     (p.len() <= 1 + PANE_DIGITS).then_some(p)
+}
+
+/// One line as the reader takes it ([`read`]): every key contracts/trace-line.schema.json names,
+/// and no other, so a line with a key the schema does not hold is no trace line. The session and
+/// the prompt are held only to keep the key set closed: a file is one session's already.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Line {
+    schema_version: u32,
+    at: String,
+    #[serde(rename = "session")]
+    _session: String,
+    #[serde(rename = "prompt_id")]
+    _prompt_id: Option<String>,
+    pane: Option<String>,
+    event: String,
+    tool: Option<String>,
+    cut: bool,
+    us: u64,
+    tmux_calls: u32,
+    plugins: Vec<Entry>,
+}
+
+/// One plugin's entry in a [`Line`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Entry {
+    name: String,
+    us: u64,
+    effects: Vec<String>,
+    dropped: Vec<String>,
+    switch: Option<String>,
+    fault: Option<Said>,
+}
+
+/// An entry's fault as the line says it: its kind, and a panic's place.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Said {
+    kind: String,
+    at: Option<String>,
+}
+
+/// One session's trace as [`read`] found it: each kept line beside its text as the file holds it,
+/// oldest first, and how many lines it skipped. `cockpit-tui trace` prints it as text or as the
+/// lines themselves, and a later printer takes the same.
+pub(crate) struct Read {
+    pub lines: Vec<(Line, String)>,
+    pub skipped: usize,
+}
+
+/// `text` as a kept line: one that parses into a [`Line`] of this schema's [`VERSION`]. Any other
+/// line, one that is no JSON, of another version or with a key the schema does not hold, is
+/// `None`, as contracts/README.md says a reader takes a wrong-version payload: no value, no repair
+/// and no failure.
+fn parsed(text: &str) -> Option<Line> {
+    serde_json::from_str::<Line>(text).ok().filter(|l| l.schema_version == VERSION)
+}
+
+/// Session `id`'s trace in `dir`, the hook's `trace/`, read and never written: the capped
+/// `<id>.jsonl.1` first, then `<id>.jsonl`, so the lines come oldest first. The folder is held to
+/// the store's private-folder rule first ([`crate::store::present_dir`]), and each file to the
+/// hook files' rule ([`crate::data::subagents::regular`]). `None` when neither file is there,
+/// a missing folder too. A refusal, a file that is no regular file and a read that fails are the
+/// `Err`.
+pub(crate) fn read(dir: &Path, id: &str) -> Result<Option<Read>, String> {
+    if !crate::store::present_dir(dir, crate::store::euid())? {
+        return Ok(None);
+    }
+    let mut found = None::<Read>;
+    for name in [format!("{id}.jsonl.1"), format!("{id}.jsonl")] {
+        let path = dir.join(name);
+        if !crate::data::subagents::regular(&path)? {
+            continue;
+        }
+        let bytes = std::fs::read(&path).map_err(|e| crate::data::subagents::cannot_read(&path, e))?;
+        let r = found.get_or_insert(Read {
+            lines: Vec::new(),
+            skipped: 0,
+        });
+        let body = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+        for raw in body.split(|b| *b == b'\n').filter(|_| !body.is_empty()) {
+            match std::str::from_utf8(raw).ok().and_then(|t| parsed(t).map(|l| (l, t))) {
+                Some((l, t)) => r.lines.push((l, t.to_string())),
+                None => r.skipped += 1,
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// A kept line as `cockpit-tui trace` prints it, tab-separated: the second, the pane or `-`, the
+/// event, the tool or `-`, `cut` or `-`, the call's time, its tmux calls, then each plugin's
+/// entry ([`entry_text`]) joined by `; `. Each field goes through [`crate::pick::clean`], so a
+/// hand-edited file cannot start another field or line.
+fn text(l: &Line) -> String {
+    let c = crate::pick::clean;
+    let or_dash = |v: &Option<String>| v.as_deref().map_or_else(|| "-".to_string(), c);
+    let plugins: Vec<String> = l.plugins.iter().map(entry_text).collect();
+    let cut = if l.cut { "cut" } else { "-" };
+    format!(
+        "{}\t{}\t{}\t{}\t{cut}\t{}us\ttmux {}\t{}",
+        c(&l.at),
+        or_dash(&l.pane),
+        c(&l.event),
+        or_dash(&l.tool),
+        l.us,
+        l.tmux_calls,
+        plugins.join("; ")
+    )
+}
+
+/// One plugin's entry as [`text`] prints it: `<name> <us>us`, then `[<switch>]`, `kept` and
+/// `dropped` with their folders when there are any, and `fault <kind>` with ` at <place>`.
+fn entry_text(e: &Entry) -> String {
+    let c = crate::pick::clean;
+    let mut s = format!("{} {}us", c(&e.name), e.us);
+    if let Some(sw) = &e.switch {
+        s += &format!(" [{}]", c(sw));
+    }
+    if !e.effects.is_empty() {
+        s += &format!(" kept {}", c(&e.effects.join(",")));
+    }
+    if !e.dropped.is_empty() {
+        s += &format!(" dropped {}", c(&e.dropped.join(",")));
+    }
+    if let Some(f) = &e.fault {
+        s += &format!(" fault {}", c(&f.kind));
+        if let Some(at) = &f.at {
+            s += &format!(" at {}", c(at));
+        }
+    }
+    s
+}
+
+/// `cockpit-tui trace`'s usage line.
+const USAGE: &str = "usage: cockpit-tui trace [%N|<session-id>] [--json]";
+
+/// Whose trace `cockpit-tui trace` reads.
+enum Whose<'a> {
+    /// No argument: the pane the caller runs in ([`crate::msg::in_pane`]).
+    Caller,
+    /// A pane id ([`crate::board::is_pane_id`]).
+    Pane(&'a str),
+    /// A session id as the hooks save it ([`crate::board::is_session_id`]), the trace file's name.
+    Session(&'a str),
+}
+
+/// `cockpit-tui trace [%N|<session-id>] [--json]` (#2119): a session's trace lines, as text or,
+/// with `--json`, as the file holds them, one per line. A pane, or with no argument the caller's,
+/// names the session it publishes in `@cockpit_session` ([`crate::msg::published`]). A session
+/// with no trace file exits 0, says so on stderr and prints nothing. Skipped lines are counted on
+/// stderr. Exit 2 for usage, and 1 with why on stderr for a refusal. It writes nothing.
+pub fn main(args: &[String]) -> i32 {
+    let (json, rest) = match args {
+        [rest @ .., f] if f == "--json" => (true, rest),
+        rest => (false, rest),
+    };
+    let whose = match rest {
+        [] => Whose::Caller,
+        [a] if crate::board::is_pane_id(a) => Whose::Pane(a),
+        [a] if crate::board::is_session_id(a) => Whose::Session(a),
+        _ => {
+            crate::out::err_line(USAGE);
+            return 2;
+        }
+    };
+    match shown(&whose, json) {
+        Ok(()) => 0,
+        Err(why) => {
+            crate::out::err_line(format_args!("cockpit-tui: trace: {why}"));
+            1
+        }
+    }
+}
+
+/// The session `whose` names: as given, or the one its pane publishes, read with one tmux call.
+fn session(whose: &Whose) -> Result<String, String> {
+    let pane = match whose {
+        Whose::Session(id) => return Ok(id.to_string()),
+        Whose::Pane(p) => p.to_string(),
+        Whose::Caller => {
+            let var = |k| std::env::var(k).ok();
+            crate::msg::in_pane(var("TMUX").as_deref(), var("TMUX_PANE").as_deref())?
+        }
+    };
+    let answer = crate::data::tmux_said(&["display-message", "-p", "-t", &pane, crate::msg::PANE_FMT]);
+    crate::msg::published(&pane, answer.ok().as_deref())
+}
+
+/// [`main`]'s work: the session's trace in the hook's `trace/` of the environment's state folder
+/// ([`crate::msg::state_root`]), printed, or why not.
+fn shown(whose: &Whose, json: bool) -> Result<(), String> {
+    let id = session(whose)?;
+    let var = |k| std::env::var(k).ok();
+    let dir = crate::msg::state_root(var("XDG_STATE_HOME").as_deref(), var("HOME").as_deref())?.join(DIR);
+    let Some(r) = read(&dir, &id)? else {
+        let live = crate::store::shown(&dir.join(format!("{id}.jsonl")));
+        crate::out::err_line(format_args!("cockpit-tui: trace: no trace for session {id}: {live} is not there"));
+        return Ok(());
+    };
+    for (l, raw) in &r.lines {
+        if json {
+            crate::out::line(raw);
+        } else {
+            crate::out::line(text(l));
+        }
+    }
+    if r.skipped > 0 {
+        crate::out::err_line(format_args!(
+            "cockpit-tui: trace: skipped {} line(s) that are no trace line of schema_version {VERSION}",
+            r.skipped
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -368,7 +586,7 @@ pub(in crate::hook) mod tests {
             ran("fails", 1, &[], &[], Some(Fault::Error)),
             ran("panics", 1, &[], &[], Some(Fault::Panic(Some("/zzmark/src/x.rs:1:1".into())))),
         ];
-        let session = SESSION.replace('-', "");
+        let session = crate::msg::hex_of(SESSION);
         for verb in [
             Verb::SubStart,
             Verb::SubStop,
@@ -452,6 +670,33 @@ pub(in crate::hook) mod tests {
         let wrote = |records: &[Ran], mode| op(&call(&ev, None, (false, 1, 1)), records, mode).is_some();
         for (mode, want) in [(Mode::On, [true, true]), (Mode::Errors, [false, true]), (Mode::Off, [false, false])] {
             assert_eq!([wrote(&clean, mode), wrote(&failed, mode)], want, "{mode:?}");
+        }
+    }
+
+    /// #2119: the reader keeps each valid example, and skips a line of another schema_version
+    /// (invalid-version-1.json) and one with a key the schema does not hold (invalid-tool-input.json,
+    /// whose `tool_input` the closed key set refuses).
+    #[test]
+    fn the_reader_keeps_each_valid_example_and_skips_another_version_or_key() {
+        for file in [
+            include_str!("../../../contracts/examples/trace-line/valid-clean.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-dropped.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-error.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-mcp.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-panic-no-at.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-panic.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-stop-wake.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-switch-observe.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-switch-off.json"),
+            include_str!("../../../contracts/examples/trace-line/valid-taskstop.json"),
+        ] {
+            assert!(parsed(&compact(file)).is_some(), "{file}");
+        }
+        for file in [
+            include_str!("../../../contracts/examples/trace-line/invalid-version-1.json"),
+            include_str!("../../../contracts/examples/trace-line/invalid-tool-input.json"),
+        ] {
+            assert!(parsed(&compact(file)).is_none(), "{file}");
         }
     }
 }

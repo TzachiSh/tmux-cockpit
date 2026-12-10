@@ -25,7 +25,7 @@ const SUMMARY_MAX: usize = 200;
 const SUMMARY_READ: u64 = 202;
 /// The calling pane's id and session in one display-message: a pane that is not there
 /// answers with no id, or with another one.
-const PANE_FMT: &str = "#{pane_id}\u{1f}#{@cockpit_session}";
+pub(crate) const PANE_FMT: &str = "#{pane_id}\u{1f}#{@cockpit_session}";
 /// The read of a folder's branch: a detached HEAD exits 1 and says nothing.
 const BRANCH: [&str; 4] = ["symbolic-ref", "--quiet", "--short", "HEAD"];
 /// What who prints in place of a branch. A ref name holds no space (git check-ref-format), so
@@ -259,8 +259,9 @@ fn session_of(pane: &str, answer: Option<&str>) -> Result<String, String> {
 
 /// The session id `pane` holds in `@cockpit_session`, from tmux's answer to [`PANE_FMT`], as the
 /// hooks save it: the UUID [`crate::board::is_session_id`] takes. `None` is a tmux that failed,
-/// which is a refusal of its own, never "no session".
-fn published(pane: &str, answer: Option<&str>) -> Result<String, String> {
+/// which is a refusal of its own, never "no session". `cockpit-tui trace` reads a pane's session
+/// through it too ([`crate::hook::trace_main`], #2119).
+pub(crate) fn published(pane: &str, answer: Option<&str>) -> Result<String, String> {
     let a = answer.ok_or_else(|| format!("cannot read pane {pane}: tmux failed"))?;
     let value = crate::data::pane_answer(pane, a).ok_or_else(|| format!("pane {pane} is not a pane of this tmux server"))?;
     let found = crate::board::is_session_id(&value).then_some(value);
@@ -275,7 +276,7 @@ pub(crate) fn sid_hex(id: &str) -> Option<String> {
 
 /// A session id with its dashes dropped. The caller has already checked `id` with
 /// [`crate::board::is_session_id`].
-fn hex_of(id: &str) -> String {
+pub(crate) fn hex_of(id: &str) -> String {
     id.replace('-', "")
 }
 
