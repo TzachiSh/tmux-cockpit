@@ -15940,8 +15940,9 @@ else
             "held|0|" 'rm -rf *' cockpit-panel -p %1
         xt_is "$xt_s" "cockpit-board: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "held|0|" 'rm -rf *' cockpit-board -p %1 -c c0
-        xt_is "$xt_s" "agent-poll: a $xt_s to the group cannot cut its EXIT trap's release short" \
-            "held|0|unset" 'tmux if-shell *set-option -gu*' agent-poll
+        XT_BIN=$COCKPIT_TUI_BIN xt_is "$xt_s" \
+            "agent-poll: a $xt_s to the group cannot cut its EXIT trap's release short" \
+            "held|0|unset" 'tmux -u if-shell *set-option -gu*' agent-poll
         XT_BIN=$XT/p/bin/cockpit-tui \
             xt_is "$xt_s" "tui-fetch: a $xt_s to the group cannot stop its EXIT trap's rm" \
             "held|0|" 'rm -rf *' tui-fetch
@@ -15991,8 +15992,9 @@ else
         xt_n+=" after release"
         case $xt_s in HUP) xt_w=-1 ;; *) xt_w=-15 ;; esac
         if ! command -v python3 >/dev/null 2>&1; then skip_ "$xt_n (no python3)"
-        else rm -f "$XT/done"; is "$xt_n" "held|$xt_w||unset" "$(xt_py "$xt_s" \
-            'tmux show-option -gqv @cockpit_poll_pid' agent-poll)|$(cat "$XT/done" 2>/dev/null)"
+        else rm -f "$XT/done"; is "$xt_n" "held|$xt_w||unset" "$(XT_BIN=$COCKPIT_TUI_BIN \
+            xt_py "$xt_s" 'tmux -u show-options -gq -F *@cockpit_poll_pid' agent-poll)|$(cat \
+            "$XT/done" 2>/dev/null)"
         fi
     done
     # A HUP while mktemp's answer is held inside own_tmpdir or own_tmpfile, before the script's
@@ -26562,10 +26564,9 @@ av_wait "av_gone ${AVSC:-0}" && AVLEFT=yes || AVLEFT=no
 is "...and did not outlive it" "yes" "$AVLEFT"
 av_tm set-option -g @cockpit_bg_poll 1
 # A HUP that lands right after the claim has published the pid must not leave it there: the
-# traps are in place before the claim. The DEBUG trap sends it at the claim's read-back, the
-# first command after the set: its text names the slot as $SLOT since #194.
-AVHUP='case "$BASH_COMMAND" in "[ \"\$(tmux show-option -gqv \"\$SLOT\""*)'
-AVHUP="$AVHUP kill -HUP \$\$ ;; esac"
+# traps are in place before the claim. The DEBUG trap sends it at wake_open, the first command
+# after the claim, which cockpit-tui poll-claim makes (#2255).
+AVHUP='case "$BASH_COMMAND" in wake_open) kill -HUP $$ ;; esac'
 av_tm set-option -g @cockpit_bg_poll 3600
 av_tm set-option -gu @cockpit_poll_pid
 "${AVDFL[@]}" -u TMUX_PANE TMUX="$AVT" PATH="$AVBIN:$PATH" AV_JSON="$AVF/done.json" \
@@ -26914,10 +26915,43 @@ is "#2255: ...and a dir poller with no pane of its dir takes it back at its star
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
+# #2255: a cockpit-tui whose poll-claim exits with neither 0 nor 1, as an older one does for a
+# verb it lacks: no poller starts, and it says why. The stand-in runs the real binary for every
+# other verb.
+WKC="cockpit-tui could not claim the slot for the poller"
+WKCB=$(mktmpd)
+printf '#!/bin/sh\n[ "$1" != poll-claim ] || exit 2\nexec %s "$@"\n' "$(tq "$COCKPIT_TUI_BIN")" \
+    > "$WKCB/cockpit-tui"
+chmod +x "$WKCB/cockpit-tui"
+av_tm set-option -gu @cockpit_poll_err \; set-option -gu @cockpit_poll_pid
+env -u TMUX_PANE TMUX="$AVT" XDG_STATE_HOME="$WKS" PATH="$AVBIN:$PATH" AV_JSON="$AVF/bind.json" \
+    "${AVDFL[@]}" COCKPIT_TUI_BIN="$WKCB/cockpit-tui" timeout 20 "$DIR/scripts/agent-poll" \
+    </dev/null >/dev/null 2>&1
+wkrc=$?
+is "#2255: a cockpit-tui whose poll-claim exits 2 starts no poller, and says why" "0||$WKC|1" \
+    "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid)|$(
+        av_tm show-option -gqv @cockpit_poll_err)|$(
+        wk_said "tmux-cockpit: the agent view cannot poll: $WKC")"
+# ...and a dir poller with no pane of its dir takes it back once it has its slot and wake, as
+# W15's does for E_WAKE: no tick of its takes a message back. Set here, so the row does not lean
+# on the one above.
+av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_poll_err "$WKC"
+wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
+av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
+is "#2255: ...and the next poller takes it back once it has its slot and wake" "|yes" \
+    "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
+wk_stop
+av_tm set-option -gu @cockpit_poll_dir_7
+# #2255: a claim whose tmux read fails exits 3, which agent-poll says as E_CLAIM. It does not read
+# the failure as an empty dir option, another dir's, and write the key clash.
+wkrc=$(COCKPIT_TMUX=false "$COCKPIT_TUI_BIN" poll-claim 1 @cockpit_poll_pid_7 \
+    @cockpit_poll_dir_7 "$WKS/cfg" "x 7" </dev/null >/dev/null 2>&1; echo $?)
+is "#2255: a poll-claim whose tmux read fails exits 3, not refused as a key clash" "3" "$wkrc"
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
 unset -f wk_poke wk_ticks wk_mkfifo wk_said wk_start wk_stop
-unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0
+unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC
+unset WKCB
 fi
 
 echo "== hook: a worker's Stop wakes the poller through its FIFO (#2255) =="
