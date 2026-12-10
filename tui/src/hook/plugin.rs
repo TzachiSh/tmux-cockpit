@@ -1,8 +1,9 @@
 //! What a plugin may do on each event, and what it hands the dispatcher ([`super::dispatch`]),
 //! by #2112's contract. A plugin observes by default: a grant whose caps name no scope lets it run
 //! and keeps none of its writes. S1 holds only what subagent-log uses (AGENTS.md check 5).
-//! `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` runs it not, and `observe` runs
-//! it under [`Cap::Observe`], so none of its writes is kept (#2119).
+//! `@cockpit_plugin_<name>` switches a plugin ([`Switch`]): `off` does not run it, and `observe`
+//! runs it under [`Cap::Observe`], so none of its writes is kept (#2119). The trace line names
+//! either switch ([`super::trace`]).
 use super::event::{Event, HookEvent};
 use super::plan::{Dir, Op};
 use std::panic::RefUnwindSafe;

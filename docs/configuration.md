@@ -358,9 +358,11 @@ When a session ends, the hook deletes the trace files nobody wrote for 7 days, w
 - `on`, the default: the plugin runs.
 - `off`: the plugin does not run, so the board gets no subagent rows. At a session's end it
   deletes nothing either: the session's log stays, and so do the logs and lists nobody wrote for
-  7 days, as that sweep is the plugin's. The trace's own sweep still runs.
+  7 days, as that sweep is the plugin's. The trace's own sweep still runs. With `@cockpit_trace`
+  `on`, each call's line names the plugin as `off`.
 - `observe`: the plugin runs and none of its writes is made. Under the default `@cockpit_trace`
-  each call where it planned a write leaves a trace line that names the dropped folders.
+  each call where it planned a write leaves a trace line that names the plugin as `observe` and
+  the dropped folders.
 
 ```tmux
 set -g @cockpit_plugin_subagent-log observe

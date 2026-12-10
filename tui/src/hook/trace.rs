@@ -8,13 +8,14 @@
 use super::dispatch::{Fault, Ran};
 use super::event::{Body, HookEvent};
 use super::plan::{Dir, Op};
+use super::plugin::Switch;
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
 /// The trace's folder in `tmux-cockpit/`.
 pub const DIR: &str = "trace";
 /// The contract's version, each line's `schema_version`.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 /// The longest built-in tool name a line writes: the schema's `[A-Z][A-Za-z]{0,63}`.
 const TOOL_MAX: usize = 64;
 /// The most digits a line's pane holds: the schema's `^%[0-9]{1,10}$`.
@@ -121,11 +122,19 @@ fn line(c: &Call, ran: &[Ran]) -> Option<String> {
 }
 
 /// The entry of record `r`: its name, its `on`'s time, the folders of the writes it kept and of
-/// those dropped, and its fault's kind, with a panic's place when [`place`] keeps it. Never the
-/// fault's text.
+/// those dropped, its switch when it is `off` or `observe`, and its fault's kind, with a panic's
+/// place when [`place`] keeps it. Never the fault's text.
 fn entry(r: &Ran) -> Value {
     let names = |dirs: &[Dir]| dirs.iter().map(|d| d.name()).collect::<Vec<_>>();
     let mut e = json!({"name": r.name, "us": r.us, "effects": names(&r.kept), "dropped": names(&r.dropped)});
+    let switch = match r.switch {
+        Switch::On => None,
+        Switch::Off => Some("off"),
+        Switch::Observe => Some("observe"),
+    };
+    if let Some(s) = switch {
+        e["switch"] = json!(s);
+    }
     let fault = match &r.fault {
         None => return e,
         Some(Fault::Error) => json!({"kind": "error"}),
@@ -193,6 +202,7 @@ pub(in crate::hook) mod tests {
             kept: kept.to_vec(),
             dropped: dropped.to_vec(),
             fault,
+            switch: Switch::On,
         }
     }
 
@@ -233,6 +243,14 @@ pub(in crate::hook) mod tests {
         let dropped = ran("subagent-log", 61, &[Dir::Subs, Dir::Writes], &[Dir::Accounts], None);
         let failed = ran("subagent-log", 3, &[], &[], Some(Fault::Error));
         let (stop, mcp) = (tool("TaskStop"), tool("mcp__memory__create_entities"));
+        let off = Ran {
+            switch: Switch::Off,
+            ..ran("subagent-log", 0, &[], &[], None)
+        };
+        let observed = Ran {
+            switch: Switch::Observe,
+            ..ran("subagent-log", 4, &[], &[Dir::Subs], None)
+        };
         let cases = [
             (
                 include_str!("../../../contracts/examples/trace-line/valid-clean.json"),
@@ -262,6 +280,14 @@ pub(in crate::hook) mod tests {
                 include_str!("../../../contracts/examples/trace-line/valid-mcp.json"),
                 built(Verb::SubTaskstop, &mcp, Some("%5"), (false, 1990, 1), &[log(5)]),
             ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-switch-off.json"),
+                built(Verb::SubStart, &said, Some("%5"), (false, 2140, 1), &[off]),
+            ),
+            (
+                include_str!("../../../contracts/examples/trace-line/valid-switch-observe.json"),
+                built(Verb::SubStart, &said, Some("%5"), (false, 2140, 1), &[observed]),
+            ),
         ];
         for (file, got) in cases {
             assert_eq!(got, Some(compact(file)));
@@ -273,6 +299,26 @@ pub(in crate::hook) mod tests {
     fn the_line_names_the_schemas_version() {
         let schema: Value = serde_json::from_str(include_str!("../../../contracts/trace-line.schema.json")).expect("the schema is JSON");
         assert_eq!(schema["properties"]["schema_version"]["const"], json!(VERSION));
+    }
+
+    /// #2119: an `off` plugin's entry names its switch with no time, folder or fault, an observed
+    /// one's names it beside its drops, and an `on` one's names none.
+    #[test]
+    fn an_off_or_observed_plugins_entry_names_its_switch() {
+        let off = Ran {
+            switch: Switch::Off,
+            ..ran("subagent-log", 0, &[], &[], None)
+        };
+        let off_want = json!({"name": "subagent-log", "us": 0, "effects": [], "dropped": [], "switch": "off"});
+        assert_eq!(entry(&off), off_want);
+        let observed = Ran {
+            switch: Switch::Observe,
+            ..ran("subagent-log", 6, &[], &[Dir::Subs], None)
+        };
+        let observed_want = json!({"name": "subagent-log", "us": 6, "effects": [], "dropped": ["subs"], "switch": "observe"});
+        assert_eq!(entry(&observed), observed_want);
+        let on = entry(&ran("subagent-log", 4, &[Dir::Subs], &[], None));
+        assert_eq!(on, json!({"name": "subagent-log", "us": 4, "effects": ["subs"], "dropped": []}));
     }
 
     /// #2183: every MCP tool is `mcp`, a built-in's name is kept as sent, and any other name writes
@@ -335,13 +381,17 @@ pub(in crate::hook) mod tests {
 
     /// The longest line the bounds allow is under PIPE_BUF, 4096 bytes, so it lands whole beside
     /// another hook's (apply's append): an entry for each plugin in [`crate::hook::plugins::ALL`]
-    /// and one for the canary, which the default build leaves out, with every field at its bound.
+    /// and one for the canary, which the default build leaves out, with every field at its bound and
+    /// the longer switch, `observe`.
     /// A tool name or a pane past its bound writes no key.
     #[test]
     fn the_longest_line_the_bounds_allow_is_under_4096_bytes() {
         let at = format!("src/{}.rs:999999999:999999999", "a".repeat(200));
         let name = "abcdefghijklmnopqrstuvwxyz-01234";
-        let record = |_| ran(name, u64::MAX, &Dir::ALL, &Dir::ALL, Some(Fault::Panic(Some(at.clone()))));
+        let record = |_| Ran {
+            switch: Switch::Observe,
+            ..ran(name, u64::MAX, &Dir::ALL, &Dir::ALL, Some(Fault::Panic(Some(at.clone()))))
+        };
         let records: Vec<Ran> = (0..=crate::hook::plugins::ALL.len()).map(record).collect();
         let longest = |tool: &str, pane: &str| {
             let p = format!(r#"{{"session_id":"{SESSION}","prompt_id":"{PROMPT}","tool_name":"{tool}"}}"#);
