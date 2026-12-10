@@ -26781,11 +26781,15 @@ is "#2255: a title change wakes the poller: a tick within 5 s, with @cockpit_bg_
 # W11: a burst of pokes leaves several bytes in the FIFO. After the first come the 250 ms and the
 # drain, which reads the rest: one tick for the burst, not one a byte. One write, under timeout;
 # the poller holds the FIFO open, so the open does not wait.
+# The first tick within 5 s, as W1's: the tick is 30 s, so a later one could be the timer's.
 sleep 0.5; n0=$(wk_ticks)
 timeout 5 sh -c 'printf xxxxx > "$1"' sh "$WK/$WKSP.0"
-av_wait '[ "$(wk_ticks)" -gt "$n0" ]'; sleep 3
-is "#2255: five bytes in the FIFO at once make one tick, the rest drained" "1" \
-    "$(($(wk_ticks) - n0))"
+WKYES=no; for _ in $(seq 1 50); do
+    [ "$(wk_ticks)" -gt "$n0" ] && { WKYES=yes; break; }; sleep 0.1
+done
+sleep 3
+is "#2255: five bytes in the FIFO at once make one tick, the rest drained" "yes|1" \
+    "$WKYES|$(($(wk_ticks) - n0))"
 # W4: TERM in the wait, the FIFO there before it.
 WKHAD=$([ -p "$WK/$WKSP.0" ] && echo yes || echo no)
 pid_sig TERM "$WKP" "$WKPS" >/dev/null
@@ -26805,11 +26809,11 @@ wk_start() {                  # a poller on WKS, no trace; pid in WKQ, start in 
 wk_stop() { pid_sig TERM "$WKQ" "$WKQS" >/dev/null; av_wait "av_gone $WKQ" || av_kill "$WKQ"
     wait "$WKQ" 2>/dev/null; }
 wk_start
-av_wait '[ "$WK/$WKSP.0" -ef "/proc/$WKQ/fd/7" ]'
+av_wait '[ "$WK/$WKSP.0" -ef "/proc/$WKQ/fd/7" ]' && WKHAD=yes || WKHAD=no
 rm -f -- "$WK/$WKSP.0"; wk_mkfifo "$WK/$WKSP.0"
 wk_stop
-is "#2255: a poller that leaves keeps a FIFO of its name it does not hold" "yes" \
-    "$([ -p "$WK/$WKSP.0" ] && echo yes || echo no)"
+is "#2255: a poller that leaves keeps a FIFO of its name it does not hold" "yes|yes" \
+    "$WKHAD|$([ -p "$WK/$WKSP.0" ] && echo yes || echo no)"
 rm -f -- "$WK/$WKSP.0"
 # A client, so a message has somewhere to show and lands in the server's message log.
 WKO="cockpit-wko-$$"; SOCKS="$SOCKS $WKO"; WKOD=$(mktmpd)
