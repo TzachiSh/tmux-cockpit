@@ -948,7 +948,7 @@ mode with the same function, `switch_mode`.
     `@cockpit_fg`, which the poller reads only as set or unset (`scripts/agent-poll:132`).
     The poller drops it once the pane runs no agent (`scripts/agent-poll:226`), and the
     next session's start writes a new one (`scripts/agent-state:629`).
-  - `tui/src/poll.rs:353` and `scripts/agent-poll:567`, the poller slot's claim and release: a
+  - `tui/src/poll.rs:358` and `scripts/agent-poll:567`, the poller slot's claim and release: a
     cut skips the claim, leaves a dead pid that the next claim clears, or takes or drops a live
     poller's slot. That poller exits at its next tick (`scripts/agent-poll:436`), and the next
     hook starts one if none runs.
