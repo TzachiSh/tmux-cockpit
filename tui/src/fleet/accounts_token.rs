@@ -366,7 +366,12 @@ mod tests {
         assert_eq!(kept(&link), Err("it is a symbolic link".to_string()));
         std::fs::write(&file, "").unwrap();
         assert_eq!(kept(&file), Err("the file is empty".to_string()));
-        for p in [dir.join("4"), PathBuf::from("tokens/2"), dir.join("a\tb")] {
+        // a relative path, here one to cargo test's own manifest, and a path with a control
+        // character, here to a private file, are refused before they are looked at
+        let tab = dir.join("a\tb");
+        std::fs::write(&tab, "x\n").unwrap();
+        set(&tab, 0o600);
+        for p in [dir.join("4"), PathBuf::from("./Cargo.toml"), tab] {
             assert_eq!(kept(&p), Err(MISSING.to_string()), "{}", p.display());
         }
         std::fs::remove_dir_all(&root).unwrap();
