@@ -25698,7 +25698,8 @@ printf '%s\n' "\$*" >> $(tq "$AVREC/slept")
 AVSLEOF
     chmod +x "$AVSLP/sleep"
     # A tmux first on PATH for a poller whose ticks a row counts: it logs each call in AV_TICKLOG,
-    # and av_tickn counts the interval read in it, one at the start and one after each tick.
+    # and av_tickn counts poll.rs's interval read in it (interval_read), one as the poller starts
+    # and one after each tick.
     mkdir -p "$AVREC/tick"
     cat > "$AVREC/tick/tmux" <<AVTKEOF
 #!/bin/sh
@@ -25718,7 +25719,8 @@ exec -a "$3" sleep 300
 AVNPEOF
 }
 
-av_tickn() { grep -c '^display-message -p %s.#{@cockpit_bg_poll}' "$1"; }   # <log>: ticks + 1
+# av_tickn <log>: ticks + 1. The read sits anywhere in the logged argv: cockpit-tui puts -u first.
+av_tickn() { grep -cE '(^| )display-message -p %s.#\{@cockpit_bg_poll\}' "$1"; }
 av_wait() {                   # av_wait '<test command>': polls it up to 30s, the box may be loaded
     local i; for i in $(seq 1 300); do eval "$1" && return 0; sleep 0.1; done; return 1
 }
@@ -26766,11 +26768,12 @@ is "a tick a signal ends alone: the poller takes back its read error, then says 
     "yes|0|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
 # A start a signal ends alone gives no state either (#2255): none yet names E_STEP, so the poller
 # takes the norec records from the scan's fail step, writes E_STEP into the empty option, says it,
-# and leaves with 0, its slot never taken. A tmux first on PATH holds the start's read of
-# @cockpit_bg_poll, and the TERM goes to the start alone, the poller's one child.
+# and leaves with 0, its slot never taken. A tmux first on PATH holds the start's first read, of
+# @cockpit_poll_err (the poller's own interval read, made before start, names no such option), and
+# the TERM goes to the start alone, the poller's one child.
 AVSS="$AVREC/slowstart"; mkdir -p "$AVSS"; rm -f "$AVSS/held"
 AVSH=$(tq "$AVSS/held")
-printf '#!/bin/sh\ncase "$*" in *@cockpit_bg_poll*) [ -e %s ] || { : > %s; sleep 3; } ;; esac\n' \
+printf '#!/bin/sh\ncase "$*" in *@cockpit_poll_err*) [ -e %s ] || { : > %s; sleep 3; } ;; esac\n' \
     "$AVSH" "$AVSH" > "$AVSS/tmux"
 printf 'exec %s "$@"\n' "$(tq "$TMUX_REAL")" >> "$AVSS/tmux"
 chmod +x "$AVSS/tmux"
