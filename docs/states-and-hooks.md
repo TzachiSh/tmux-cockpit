@@ -1114,11 +1114,13 @@ missing, stale or on another hook ABI gets an empty status line, with no context
 title, until the binary is fixed, and `hook_run` says why on the client at each render in tmux. A
 wrapped one still shows the user's own line (#2115). The hooks stop the same way.
 
-The ids come from the payload's first 4 KB, read across lines up to the newline after
-`session_id`, `transcript_path` and `cwd`: `UserPromptSubmit` carries the whole prompt.
-`review-gate` reads the `Stop` payload's whole line with `head`, for the `background_tasks`
-after the final message, and takes its ids from the first 4 KB of it (#315). Claude sends the
-ids first; one past the cap, or cut by it, is skipped and the old value stays. The hook checks
+`hook session` reads the payload up to the close of its JSON value, on one line or several, and
+256 KB at most, as every typed verb reads one (#2340, #2112). `UserPromptSubmit` carries the
+whole prompt. `review-gate` reads the `Stop` payload's whole line with `head`, for the
+`background_tasks` after the final message, and `hook session-id` takes the id from the first
+4 KB of it, read across lines up to the newline after `session_id`, `transcript_path` and
+`cwd` (#315). Claude sends the ids first. One past a cap, or cut by it, is skipped and the old
+value stays. The hook checks
 the path against the projects tree of the `CLAUDE_CONFIG_DIR` claude runs with, else
 `~/.claude` under its HOME, by the reader's rule (#1623). With `CLAUDE_CONFIG_DIR` set the hook
 needs no HOME (#1624). The reader
@@ -1163,7 +1165,7 @@ dir equals `@cockpit_cwd`. A hook whose read of these options was cut short (#70
 of them, and the next hook does.
 
 A value is refused, and the old option kept, when it is not a whole JSON string (a payload cut
-by the 4 KB cap, or by a writer that died), not absolute, holds a control character or a
+by the 256 KB cap, or by a writer that died), not absolute, holds a control character or a
 backslash, or names no directory. `#` is allowed: a directory may be named `x#y`, and
 `set-option -p` stores `#(...)` as written. tmux reads an argument's trailing `;` as a command
 separator, so a directory ending in `;` is passed as `\;`.

@@ -10,13 +10,13 @@
 use super::event::{Body, HookEvent};
 use std::path::Path;
 
-/// The payload bytes the edge reads for `session` and `session-id` ([`super::input::read`]'s
-/// bound): a key past them is not seen, and its old value stays (#308). UserPromptSubmit carries
-/// the whole prompt, so the ids come first in what Claude Code sends.
+/// The payload bytes the edge reads for `session-id` ([`super::input::read`]'s bound): a key
+/// past them is not seen, and its old value stays (#308). `session` reads up to
+/// [`super::input::MAX`], as every typed verb does.
 pub const CAP: usize = 4096;
 
-/// Ends the read at a newline once the payload holds all three keys, as agent-state's `have_ids`
-/// did: a payload over several lines is read on until they are in, within [`CAP`].
+/// Ends `session-id`'s read at a newline once the payload holds all three keys, as agent-state's
+/// `have_ids` did: a payload over several lines is read on until they are in, within [`CAP`].
 pub fn ids_in(p: &[u8]) -> bool {
     ["\"session_id\"", "\"transcript_path\"", "\"cwd\""]
         .iter()
@@ -248,7 +248,8 @@ mod tests {
         seen(&super::super::event::session(p.as_bytes()).expect("the payload types"), config)
     }
 
-    /// What the edge reads: the payload's first [`CAP`] bytes, up to the newline after the ids.
+    /// What the edge reads for `session-id`: the payload's first [`CAP`] bytes, up to the newline
+    /// after the ids.
     fn capped(p: Vec<u8>) -> Vec<u8> {
         super::super::input::read(
             std::io::Cursor::new(p),

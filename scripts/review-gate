@@ -103,7 +103,7 @@ here=$(cd -P "$(dirname "$d")" && pwd)
 # on PATH, is named in the reason (#2154).
 read_stop 2; stop_rc=$?
 if [ "$stop_rc" = 0 ]; then subs_count; else HELD=""; fi
-# The fields come from its first 4 KB, as agent-state session reads its ids (#308, #315): an id
+# The fields come from its first 4 KB, as hook session-id reads its id (#308, #315): an id
 # past the cap is not seen, and the glob below never walks a long final message.
 # The Stop example puts the fields used here before last_assistant_message. Common fields it
 # does not place (scratchpad_dir and others) may come earlier: if the stop_hook_active token
