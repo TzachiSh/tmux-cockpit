@@ -233,9 +233,8 @@ pub fn poll_main(args: &[String]) -> i32 {
     }
     // SAFETY: PR_SET_NAME reads a NUL-terminated name, cut at 16 bytes with the NUL.
     unsafe { libc::prctl(libc::PR_SET_NAME, NAME.as_ptr() as libc::c_ulong, 0, 0, 0) };
-    // @cockpit_bg_poll off starts no poller. The timed save is the default poller's alone, as a dir
-    // poller comes and goes.
-    let (every, due) = read_interval(&interval_read(), key.is_empty());
+    // @cockpit_bg_poll off starts no poller. The read after each tick decides the timed save.
+    let every = read_interval(&interval_read(), false).0;
     if every.is_none() {
         return 0;
     }
@@ -266,14 +265,13 @@ pub fn poll_main(args: &[String]) -> i32 {
         key,
         state,
         every,
-        due,
         wake: None,
         norec: false,
     };
     if once {
         if p.step(&["tick", "once"]) == Some(0) {
-            p.interval();
-            p.timed_save();
+            let due = p.interval();
+            p.timed_save(due);
         }
         p.norec_say();
         return 0;
@@ -495,10 +493,8 @@ struct Poller {
     key: String,
     /// The scan's state, from its last run that ended by itself.
     state: String,
-    /// The seconds to the next tick, None for off, and whether the timed save is due, from the
-    /// last [`INTERVAL`] read.
+    /// The seconds to the next tick, None for off, from the last [`INTERVAL`] read.
     every: Option<u64>,
-    due: bool,
     /// The wake FIFO and its fd, once made.
     wake: Option<(PathBuf, File)>,
     /// A step gave no state: it printed no record, or a signal ended it alone.
@@ -544,12 +540,12 @@ impl Poller {
                 Some(0) => {}
                 Some(_) | None => return,
             }
-            self.interval();
+            let due = self.interval();
             // off ends it
             let Some(every) = self.every else {
                 return;
             };
-            self.timed_save();
+            self.timed_save(due);
             if !self.wait(Duration::from_secs(every)) {
                 return;
             }
@@ -586,16 +582,19 @@ impl Poller {
         }
     }
 
-    /// The [`INTERVAL`] read after a tick: every and due.
-    fn interval(&mut self) {
-        (self.every, self.due) = read_interval(&interval_read(), self.key.is_empty());
+    /// The [`INTERVAL`] read after a tick: every, and whether the timed save is due. The timed save
+    /// is the default poller's alone, as a dir poller comes and goes.
+    fn interval(&mut self) -> bool {
+        let (every, due) = read_interval(&interval_read(), self.key.is_empty());
+        self.every = every;
+        due
     }
 
-    /// The timed layout save (#1691 task 6), when the last [`INTERVAL`] read found it due. This
-    /// binary records what came of it, a skip or a failure too, so the next one is a whole
-    /// interval later.
-    fn timed_save(&self) {
-        if !self.due {
+    /// The timed layout save (#1691 task 6), when the [`INTERVAL`] read after the tick found it
+    /// `due`. This binary records what came of it, a skip or a failure too, so the next one is a
+    /// whole interval later.
+    fn timed_save(&self, due: bool) {
+        if !due {
             return;
         }
         let run = std::env::current_exe().and_then(|exe| {

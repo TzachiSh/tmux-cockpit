@@ -9776,6 +9776,8 @@ lt_tm set -g @cockpit_layout_interval 2
 lt_ago 130
 lt_saved "@cockpit_layout_interval 2: a record 130 s old, a tick saves"
 lt_tm set -gu @cockpit_layout_interval
+# No record: the default poller would save on this tick (the first row), so a save here is seen.
+lt_tm set -gu @cockpit_layout_last
 lt_none "a dir poller (COCKPIT_POLL_KEY set) never saves" COCKPIT_POLL_KEY=1 \
     CLAUDE_CONFIG_DIR="$LTD/cfg"
 # The poller that stays: its first tick saves too.
