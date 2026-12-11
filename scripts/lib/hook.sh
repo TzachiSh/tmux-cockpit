@@ -233,15 +233,29 @@ scrub_note() {
 # here, the sweeps' and a relayed notification's, so COCKPIT_NO_AUTOSTART in the caller's
 # environment stops each of them (#1111). run-shell runs the command with /bin/sh, which sets
 # the variables and then execs `cockpit-tui poll` (lib/tui.sh's COCKPIT_TUI_BIN) by its path,
-# which runs the scripts folder's agent-poll each tick. A binary without the verb exits 2, and
-# run-shell says so. Never env: env reads a word that holds = before its command as a setting,
-# and the install path may hold one (#1762). The export is written out, as POSIX leaves it
-# unspecified whether an assignment before exec is exported.
+# which runs the scripts folder's agent-poll each tick. Never env: env reads a word that holds =
+# before its command as a setting, and the install path may hold one (#1762). The export is
+# written out, as POSIX leaves it unspecified whether an assignment before exec is exported.
 start_poller() {              # <scripts dir> [<config dir>]
-    local cmd poll key have dir=${2:-}
+    local cmd poll key have err rc=1 dir=${2:-}
     [ -z "${COCKPIT_NO_AUTOSTART:-}" ] || return 0
     # shellcheck source=tui.sh
     . "${BASH_SOURCE[0]%/*}/tui.sh" 2>/dev/null || return 0
+    # A cockpit-tui that is missing (tui_state) or has no poll verb starts nothing: run-shell -b
+    # would show its exit 127 or 2 as "returned" on a pane in view mode, on every sweep that finds
+    # no live poller. "poll" with no argument is a usage exit 2 that starts nothing, and tui_stale
+    # reads an older board's "unknown screen poll" in it. agent-poll's fail claim says E_CLAIM, as
+    # a claim that fails does. Its lasterr is the option's text, so a second sweep, which finds
+    # E_CLAIM there, says nothing, and the next poller that starts takes it back.
+    if tui_state; then
+        err=$("$COCKPIT_TUI_BIN" poll 2>&1 >/dev/null)
+        tui_stale "$?" /dev/stdin <<< "$err" || rc=0
+    fi
+    if [ "$rc" != 0 ]; then
+        printf 'lasterr\t%s\n' "$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)" |
+            "$1/agent-poll" fail claim >/dev/null 2>&1
+        return 0
+    fi
     poll="$(shq "$COCKPIT_TUI_BIN") poll $(shq "$1")"
     if [ -z "$dir" ]; then
         cmd="unset CLAUDE_CONFIG_DIR; exec $poll"

@@ -27199,9 +27199,38 @@ is "#2255: ...and the next poller takes back the E_STEP a poller before it left"
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
+# #2255: a cockpit-tui with no poll verb (0.8.4 meets TUI_MIN), or none at its path, starts no
+# poller from start_poller: run-shell -b would show its exit 2 or 127 as "returned" on a pane in
+# view mode, on every sweep that finds no live poller. It says E_CLAIM, as a claim that fails
+# does, and two sweeps say it once. The stand-in runs the real binary for every verb but poll.
+printf '#!/bin/sh\n[ "$1" != poll ] || { echo "cockpit-tui: unknown screen poll" >&2; exit 2; }\n' \
+    > "$WKS/old-tui"
+printf 'exec %s "$@"\n' "$(tq "$COCKPIT_TUI_BIN")" >> "$WKS/old-tui"
+chmod +x "$WKS/old-tui"
+wk_nopoll() {                 # <cockpit-tui path>: err|modes|returned|messages
+    local n0
+    av_tm set-option -gu @cockpit_poll_err
+    n0=$(wk_said "tmux-cockpit: the agent view cannot poll: $WKC")
+    for _ in 1 2; do
+        env -u TMUX_PANE -u COCKPIT_NO_AUTOSTART TMUX="$AVT" COCKPIT_TUI_BIN="$1" \
+            bash -c '. "$1/scripts/lib/hook.sh"; start_poller "$1/scripts"' _ "$DIR" \
+                </dev/null >/dev/null 2>&1
+    done
+    for _ in 1 2 3; do av_tm display-message -p '#{pid}' >/dev/null 2>&1; done
+    printf '%s|%s|%s|%s' "$(av_tm show-option -gqv @cockpit_poll_err)" "$(
+        av_tm list-panes -a -F '#{pane_in_mode}' | sort -u | paste -sd,)" "$(
+        for p in $(av_tm list-panes -a -F '#{pane_id}'); do av_tm capture-pane -p -M -t "$p"
+        done | grep -c returned)" "$(($(
+        wk_said "tmux-cockpit: the agent view cannot poll: $WKC") - n0))"
+}
+is "#2255: a cockpit-tui with no poll verb starts no poller, and two sweeps say why once" \
+    "$WKC|0|0|1" "$(wk_nopoll "$WKS/old-tui")"
+is "#2255: ...and so does a cockpit-tui path with no binary at it" \
+    "$WKC|0|0|1" "$(wk_nopoll "$WKS/none")"
+av_tm set-option -gu @cockpit_poll_err
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
-unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop
+unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop wk_nopoll
 unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC WKSRV
 fi
 
