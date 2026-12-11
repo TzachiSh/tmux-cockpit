@@ -27092,6 +27092,14 @@ WKO="cockpit-wko-$$"; SOCKS="$SOCKS $WKO"; WKOD=$(mktmpd)
     "TERM=xterm-256color exec $TMUX_REAL -L $AV attach -t t" >/dev/null 2>&1
 until_out '?*' "$TMUX_REAL" -L "$AV" list-clients -F '#{client_name}'
 wk_said() { av_tm show-messages 2>/dev/null | grep -v ' command: ' | grep -cF -- "$1"; }
+# Takes every pane out of a mode, so a row that checks the panes judges only its own jobs: a job
+# of a row before it that put its "returned" on a pane in view mode is gone from the screen.
+wk_unmode() {
+    local p
+    for p in $(av_tm list-panes -a -F '#{?pane_in_mode,#{pane_id},}'); do
+        av_tm send-keys -X -t "$p" cancel >/dev/null 2>&1
+    done
+}
 # W7 to W9: no state folder (XDG_STATE_HOME unset, HOME not absolute). The poller does not start,
 # and leaves why in @cockpit_poll_err, which install.sh --check's poller row warns with (#1738),
 # and says it once in a message.
@@ -27135,6 +27143,7 @@ is "#2255: a poller run-shell -b starts with no state folder puts no pane in a m
         av_tm list-panes -a -F '#{pane_in_mode}' | sort -u | paste -sd,)|$(
         for p in $(av_tm list-panes -a -F '#{pane_id}'); do av_tm capture-pane -p -M -t "$p"
         done | grep -c returned)"
+wk_unmode
 av_tm set-environment -g HOME "$HOME" \; set-environment -gu AV_JSON
 [ -z "${XDG_STATE_HOME+x}" ] || av_tm set-environment -g XDG_STATE_HOME "$XDG_STATE_HOME"
 # W13, W14: a poller killed by SIGKILL leaves its FIFO, and its server runs on, so the sweep keeps
@@ -27209,6 +27218,7 @@ printf 'exec %s "$@"\n' "$(tq "$COCKPIT_TUI_BIN")" >> "$WKS/old-tui"
 chmod +x "$WKS/old-tui"
 wk_nopoll() {                 # <cockpit-tui path>: err|modes|returned|messages
     local n0
+    wk_unmode
     av_tm set-option -gu @cockpit_poll_err
     n0=$(wk_said "tmux-cockpit: the agent view cannot poll: $WKC")
     for _ in 1 2; do
@@ -27230,7 +27240,7 @@ is "#2255: ...and so does a cockpit-tui path with no binary at it" \
 av_tm set-option -gu @cockpit_poll_err
 "$TMUX_REAL" -L "$WKO" kill-server >/dev/null 2>&1
 av_tm kill-server >/dev/null 2>&1
-unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop wk_nopoll
+unset -f wk_poke wk_ticks wk_holds wk_mkfifo wk_said wk_start wk_stop wk_nopoll wk_unmode
 unset WKS WK WKTR WKSP WK2 WK3 WK6 WKP WKPS WKYES WKHAD WKE WKO WKOD wkrc n0 WKQ WKQS WKE0 WKC WKSRV
 fi
 
