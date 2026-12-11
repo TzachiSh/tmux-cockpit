@@ -512,28 +512,33 @@ after a request went out on a token and `refused <account> <why>` when it
 refused one. A bill that names no account is refused with no mark, since
 agent-state takes no such name and writes nothing.
 
-The `loaded` mark is written before that request goes on, so it is in place
-before the first turn ends, whichever turn-end hook reads it first: auto mode's
-Stop hook reads it there. It is written once, and again after a `held`. The mod
-also keeps, per pane, whether its hook has got an engine request since the
-session's start. At a main turn's end (`turn.complete` with no `agentId`) on a
-pane that has got none, a turn the model answered (`TurnCompleteReason`
-`answer`, API types) writes `held`, from `accountTurn` alone, and agent-state
-then also unsets the pane's `@cockpit_bill`, `@cockpit_bill_file` and
-`@cockpit_bill_said`. A bill it drops is said on the transcript: `cockpit: %N's
-bill to <account> was dropped: Claude Code's built-in guard keeps the account
-mod off this pane's model requests, so they go on its login.` A read of the pane
-or the bill that fails there writes no mark and says `cockpit: the account mod
-wrote no mark at this turn's end: its read of the pane or the bill failed`, on
-the transcript once, then in the debug log. A turn that was interrupted, refused
-or ended on an error may have sent no request, and writes nothing. An answered
-turn may send none too: a `turn.step` hook can answer without the model (API
-types, `TurnCompleteFields.usage`), and no doc says whether a local command such
-as `/cost` ends a turn. So one engine request in the session keeps the pane
-`loaded`: such a turn after it writes nothing, and before it the claude has sent
-nothing, so the restart a `held` brings loses no conversation. `held` is the
-built-in guard's mark: where Claude Code's built-in guard loads, only its
-organization's mods get the engine's own requests
+The `loaded` write starts at the session's first engine request, and no request
+waits for it: the request goes on beside it. The main turn's end awaits it in
+`accountTurn` before anything else, so the mod's own turn end never reads past
+it. Auto mode's Stop hook reads the mark at that end too, and nothing orders it
+against the mod's `turn.complete`: the mark is in place for it when the write,
+bounded at 1500 ms, ends while the model answers that first request. The write
+runs once a session, so an agent-state that fails is said once and holds up no
+request. A `held` comes only before that first request, which then writes
+`loaded`. The mod also keeps, per pane, whether its hook has got an engine
+request since the session's start. At a main turn's end (`turn.complete` with no
+`agentId`) on a pane that has got none, a turn the model answered
+(`TurnCompleteReason` `answer`, API types) writes `held`, from `accountTurn`
+alone, and agent-state then also unsets the pane's `@cockpit_bill`,
+`@cockpit_bill_file` and `@cockpit_bill_said`. A bill it drops is said on the
+transcript: `cockpit: %N's bill to <account> was dropped: Claude Code's built-in
+guard keeps the account mod off this pane's model requests, so they go on its
+login.` A read of the pane or the bill that fails there writes no mark and says
+`cockpit: the account mod wrote no mark at this turn's end: its read of the pane
+or the bill failed`, on the transcript once, then in the debug log. A turn that
+was interrupted, refused or ended on an error may have sent no request, and
+writes nothing. An answered turn may send none too: a `turn.step` hook can
+answer without the model (API types, `TurnCompleteFields.usage`), and no doc
+says whether a local command such as `/cost` ends a turn. So one engine request
+in the session keeps the pane `loaded`: such a turn after it writes nothing, and
+before it the claude has sent nothing, so the restart a `held` brings loses no
+conversation. `held` is the built-in guard's mark: where Claude Code's built-in
+guard loads, only its organization's mods get the engine's own requests
 (code.claude.com/docs/en/plugins/mods/reference.md, "Fields on Claude Code's own
 http.fetch requests"), so this mod's bill would change nothing. `turn.complete`
 still reaches the mod there: #2331 records a run with the guard seated, whose
@@ -599,8 +604,9 @@ and a redacted name would no longer match its account.
   `send.js`. `wakes.js` adds the wake limit's other hooks, on `session.receive`,
   `prompt.submit`, `session.load` and `session.end`, and keeps its queue
   in a module variable. The start hook also awaits `account.js`'s start, which
-  starts its count again, and `account.js` adds the account mod's `http.fetch`
-  hook. `send.js` adds the send tool's hook on `tool.run`,
+  forgets the pane's engine requests and marks nothing, and `account.js` adds
+  the account mod's `http.fetch` hook. `send.js` adds the send tool's hook on
+  `tool.run`,
   matched on that tool's name alone: Claude Code's API types say a hook that may
   match a tool turns off for that tool the move to the background and its live
   output.

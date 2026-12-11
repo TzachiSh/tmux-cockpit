@@ -29,8 +29,8 @@ export const register = on => {
   // The mod's one session.start hook: a second one with no matcher is refused at load, "a repeat
   // throws" (API types, On). The session's wake count starts in the queue and nothing waits for it
   // (wakes.js). The send tool is registered before the start goes on, as the API types'
-  // example does, so it is listed by turn one (send.js). The account mod starts its count and
-  // marks nothing (account.js).
+  // example does, so it is listed by turn one (send.js). The account mod forgets the pane's engine
+  // requests and marks nothing (account.js).
   on('session.start', async ($, e, next) => {
     void countAtStart($)
     await sendTool($, MSG)

@@ -8,9 +8,9 @@
 //
 // What it saw goes to the cockpit through agent-state's account-mod, on this pane alone: loaded at
 // the first engine request this hook gets, held at the end of a main turn the model answered when
-// it has got none since the session started (#2331), on <account> after a request went out on a token, and refused <account>
-// <why> when it refused one. A bill that names no account gets no mark: agent-state refuses that
-// name and writes nothing.
+// it has got none since the session started (#2331), on <account> after a request went out on a
+// token, and refused <account> <why> when it refused one. A bill that names no account gets no
+// mark: agent-state refuses that name and writes nothing.
 //
 // The token is read from its file for one request and lives in this module's memory for that
 // request alone: it never goes in a tmux option, an argument, the environment, a file or a log.
@@ -46,6 +46,8 @@ let uid // this user's id, read once per load
 const told = new Map() // `<pane> <option>` -> the last word account-mod wrote there
 // The panes whose hook got an engine request since their session started.
 const fetched = new Set()
+// pane -> the loaded write that pane's first engine request of its session started (engine)
+const loading = new Map()
 const failing = new Set() // `<pane> <word>`: a mark said on the transcript, not written since
 
 // pathOf: a URL's path, '' for no URL.
@@ -63,17 +65,18 @@ function hostOf(url) {
 // firstParty: the URL is https://api.anthropic.com itself: no port, no user part, no other host.
 const firstParty = url => /^https:\/\/api\.anthropic\.com(\/|$)/.test(url)
 
-// tell: agent-state account-mod for `pane`, unless that option already holds the word. Awaited
-// and bounded, so the mark lands before the turn-end hooks read it. A run that fails is told
-// again next time, and each failure is said through $.ui.log, a line "drawn like a system notice",
-// dim and not sent to the model, which the debug log has too (API types of Claude Code 2.1.339,
-// $.ui.log). On the transcript once per pane and mark word, until a write of that word succeeds,
-// and in the debug log alone each time after, "nothing on screen" (UiLogSink). An exit but 0 is
-// said with its code and the first line of stderr, through $.session.redact. A run that rejects is
-// said with REJECTED alone: the types give a rejection no shape, only a message, and a hook's deny
-// is any text (process.run, ValueOrDeny), so it could hold the argv and its account. A line that
-// redact rejects says NO_MASK in place of its why (masked). The line names the mark's first word
-// and its option, never the account or the why. True when this call wrote the word.
+// tell: agent-state account-mod for `pane`, unless that option already holds the word. Bounded, and
+// awaited before the turn-end hooks read the mark: loaded by accountTurn, the others by the
+// request. A run that fails is told again at the next call, and loaded is called once a session
+// (engine). Each failure is said through $.ui.log, a line "drawn like a system notice", dim and not
+// sent to the model, which the debug log has too (API types of Claude Code 2.1.339, $.ui.log). On
+// the transcript once per pane and mark word, until a write of that word succeeds, and in the debug
+// log alone each time after, "nothing on screen" (UiLogSink). An exit but 0 is said with its code
+// and the first line of stderr, through $.session.redact. A run that rejects is said with REJECTED
+// alone: the types give a rejection no shape, only a message, and a hook's deny is any text
+// (process.run, ValueOrDeny), so it could hold the argv and its account. A line that redact rejects
+// says NO_MASK in place of its why (masked). The line names the mark's first word and its option,
+// never the account or the why. True when this call wrote the word.
 async function tell($, pane, option, words) {
   const at = `${pane} ${option}`
   const word = words.join(' ')
@@ -142,6 +145,7 @@ export async function accountTurn($, e) {
   try {
     const pane = await $.env.get('TMUX_PANE')
     if (!pane) return
+    await loading.get(pane)
     if (fetched.has(pane) || e.reason !== 'answer') return
     const { name } = await billOf($, pane)
     if (!(await tell($, pane, 'mod', ['held'])) || name === '') return
@@ -265,11 +269,12 @@ async function billOf($, pane) {
 async function engine($, e, next) {
   const method = (e.init?.method ?? 'GET').toUpperCase()
   const pane = await $.env.get('TMUX_PANE')
-  // loaded at the first engine request, awaited, so it is in place before that turn ends and a
-  // turn-end hook reads it (#2331). tell writes it once, and again after a held.
-  if (pane) {
+  // loaded, started at the session's first engine request, so it is in place before that turn
+  // ends and a turn-end hook reads it (#2331). No request waits for it: accountTurn awaits it. It
+  // runs once a session, so an agent-state that fails is said once and holds up no request.
+  if (pane && !fetched.has(pane)) {
     fetched.add(pane)
-    await tell($, pane, 'mod', ['loaded'])
+    loading.set(pane, tell($, pane, 'mod', ['loaded']))
   }
   // /v1/messages/count_tokens and every other request stay on the login (#1817 rig, check 3).
   if (method !== 'POST' || pathOf(e.url) !== MODEL_PATH || !pane) return next(e)
