@@ -27102,7 +27102,7 @@ env -u TMUX_PANE -u XDG_STATE_HOME TMUX="$AVT" HOME=rel PATH="$AVBIN:$PATH" \
         </dev/null >/dev/null 2>&1
 wkrc=$?
 is "#2255: a poller with no state folder does not start, and says why in @cockpit_poll_err" \
-    "0||$WKE" "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid)|$(
+    "1||$WKE" "$wkrc|$(av_tm show-option -gqv @cockpit_poll_pid)|$(
         av_tm show-option -gqv @cockpit_poll_err)"
 is "#2255: ...and install.sh --check's poller row warns with it" "1" \
    "$(env -u TMUX_PANE TMUX="$AVT" "$DIR/install.sh" --check 2>&1 </dev/null |
