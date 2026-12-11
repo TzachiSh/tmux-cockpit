@@ -1155,7 +1155,8 @@ fn a_session_resumed_under_the_id_its_pane_held_is_saved_with_its_folder_and_com
         .args(["hook", "--abi", &ABI.to_string(), "session"])
         .env("COCKPIT_TMUX", format!("tmux -L {}", r.sock))
         .env("TMUX_PANE", &claude)
-        .env_remove("TMUX")
+        // a pane's TMUX, which the verb needs to write (#2069): COCKPIT_TMUX's -L picks the server
+        .env("TMUX", "/zz/default,1,0")
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("COCKPIT_READONLY")
         .stdin(Stdio::piped())

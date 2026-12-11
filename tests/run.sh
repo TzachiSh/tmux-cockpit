@@ -3982,7 +3982,7 @@ is "a Stop with a 10 KB final message still saves the session id and flags ◆" 
 is "and still counts the rewake" "1" "$(cat "$RGILOOP" 2>/dev/null)"
 printf 'a\n' > "$RGDIR/f"; rg_run "$RGPAY"
 # A #707 cut empties every expansion after it, the \037s kept. This tmux keeps the first
-# RG_CUT fields of hook session-id's display-message read, whose fourth and last is its
+# RG_CUT fields of hook session-id's display-message read, whose fifth and last is its
 # whole-read test (#1624): a read not whole saves no session, so it drops no transcript either.
 RGIKD=$(mktmpd)
 cat > "$RGIKD/tmux" <<RGIKEOF
@@ -3993,7 +3993,7 @@ case "\$*" in *display-message*cockpit_session*) ;; *) exec "$SHIM/tmux" "\$@" ;
         { for (i = k + 1; i <= NF; i++) \$i = ""; print }'
 RGIKEOF
 chmod +x "$RGIKD/tmux"
-for rgi_k in 1 2 3; do
+for rgi_k in 1 2 3 4; do
     rgi_set "$RGIU1" T1; rgi_pay "$RGIU2"
     RG_PRE="PATH=$(printf '%q' "$RGIKD"):\$PATH RG_CUT=$rgi_k " rg_run "$RGIF"
     is "a Stop whose read is cut after field $rgi_k saves no session, keeps the transcript" \
@@ -26747,6 +26747,40 @@ AVN=$(polls_on "$AV" /proc/[0-9]*)
 pid_sig TERM "$AVA" "$AVAS" >/dev/null
 av_reap "$AVA" || :
 is "while a tick waits on tmux, the poller is still one cockpit-poll process" "1" "$AVN"
+# A step that a signal ends alone gives no state (#2255): the poller says so and leaves, with 1, a
+# step's fault. Its release still works from the last whole state, here the start's, which took on
+# a read error from the option, so release takes that error back and the poller's own message goes
+# into the empty option. The same shim holds the tick's first list-panes, and the TERM goes to the
+# step alone, the poller's one child.
+AVES="a step of the poller gave no state"
+rm -f "$AVSLOW/held"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -g @cockpit_poll_err "claude agents failed"
+av_startx PATH="$AVSLOW:$AVBIN:$PATH"; AVA=$AVPID AVAS=$AVPS
+av_wait '[ -e "$AVSLOW/held" ]'
+AVCH=$(pgrep -P "$AVA" | head -1); AVCHS=$(pid_kid "$AVCH" "$AVA")
+pid_sig TERM "$AVCH" "$AVCHS" >/dev/null
+av_wait "av_gone $AVA" && AVLEFT=yes || { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "a tick a signal ends alone: the poller takes back its read error, then says so" \
+    "yes|1|$AVES|" "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)|$(av_pub)"
+# A step that cannot load the libraries gives no state either (#2255): the poller says so and
+# leaves. A copy of scripts/ loses lib/job.sh after the first tick, and a poke asks for the next.
+# Its release step cannot load them either, so the slot keeps the dead pid, which the next claim
+# clears. The message still goes: the last whole state names it.
+AVCP=$(mktmpd); cp -R "$DIR/scripts" "$AVCP/"; AVCT="$AVREC/norec.tick"; : > "$AVCT"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err
+env -u TMUX_PANE TMUX="$AVT" PATH="$AVREC/tick:$AVBIN:$PATH" AV_TICKLOG="$AVCT" \
+    AV_JSON="$AVF/done.json" "$COCKPIT_TUI_BIN" poll "$AVCP/scripts" </dev/null >/dev/null 2>&1 &
+AVA=$!
+av_wait '[ "$(av_pub)" = "$AVA" ] && [ "$(av_tickn "$AVCT")" -ge 2 ] &&
+    ! pgrep -P "$AVA" >/dev/null'
+rm -f "$AVCP/scripts/lib/job.sh"
+av_wait '"$COCKPIT_TUI_BIN" poke </dev/null >/dev/null 2>&1; av_gone "$AVA"' && AVLEFT=yes ||
+    { AVLEFT=no; av_kill "$AVA" 2>/dev/null; }
+wait "$AVA" 2>/dev/null; AVRC=$?
+is "a step that cannot load the libraries ends the poller, which says so" "yes|1|$AVES" \
+    "$AVLEFT|$AVRC|$(av_tm show-option -gqv @cockpit_poll_err)"
+av_tm set-option -gu @cockpit_poll_pid \; set-option -gu @cockpit_poll_err
 # Two starts at once: one poller is left, and it holds the slot.
 av_tm set-option -gu @cockpit_poll_pid
 av_startx; AVA=$AVPID AVAS=$AVPS
@@ -26887,6 +26921,13 @@ is "a pane whose marker goes, bound to no job, is not read for (#2273)" "$n0" "$
 n0=$(av_reads); av_tm select-pane -t "$AVV" -T "a new title"; av_after 3
 is "a title change on a pane with no marker, nothing waiting, is not read for (#2255)" "$n0" \
    "$(av_reads)"
+# A title is the retry's trigger only when it moved since the last tick, which each tick hands to
+# the next in its title records (#2255): with the title unchanged, a tick lists the panes once and
+# scans none again. Counted over three ticks: a tick under way when the count starts adds one.
+av_after 1; AVK0=$(av_ticks); AVL0=$(grep -c '^list-panes -a -f ' "$AVTRACE"); av_after 3
+AVDT=$(( $(av_ticks) - AVK0 )); AVDL=$(( $(grep -c '^list-panes -a -f ' "$AVTRACE") - AVL0 ))
+is "a claude pane with no marker and the same title is listed once a tick, not scanned again" \
+   "yes" "$([ "$AVDL" -le $((AVDT + 1)) ] && echo yes || echo "no: $AVDL lists in $AVDT ticks")"
 # A marker is part of what a change of the panes is (#2255): a pane that binds nothing, read once,
 # is read again when a marker shows on its screen, its title unchanged.
 AVMKS=$(av_mk ""); av_tm select-pane -t "$AVMKS" -T "nothing"
@@ -27100,6 +27141,17 @@ av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_pol
 wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
 av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
 is "#2255: ...and the next poller takes it back once it has its slot and wake" "|yes" \
+    "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
+wk_stop
+av_tm set-option -gu @cockpit_poll_dir_7
+# ...and so is an E_STEP, which a poller leaves when a step of its gave no state: the next
+# poller takes it on at its start and takes it back once its steps run. A dir poller with no pane
+# of its dir, as above, so that no read of its takes the message back.
+WKST="a step of the poller gave no state"
+av_tm set-option -g @cockpit_poll_dir_7 "$WKS/cfg" \; set-option -g @cockpit_poll_err "$WKST"
+wk_start COCKPIT_POLL_KEY=7 CLAUDE_CONFIG_DIR="$WKS/cfg"
+av_wait '[ -z "$(av_tm show-option -gqv @cockpit_poll_err)" ] || av_gone "$WKQ"'
+is "#2255: ...and the next poller takes back the E_STEP a poller before it left" "|yes" \
     "$(av_tm show-option -gqv @cockpit_poll_err)|$(av_gone "$WKQ" && echo no || echo yes)"
 wk_stop
 av_tm set-option -gu @cockpit_poll_dir_7
@@ -31292,6 +31344,8 @@ mkdir -p "$SSROOT/-p"
 SSU1=11111111-2222-4333-8444-555555555555; SSU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
 for u in $SSU1 $SSU2; do : > "$SSROOT/-p/$u.jsonl"; done
 SSP=$(tmux new-window -d -P -F '#{pane_id}' 'exec -a claude sleep 600')
+# The suite's server in TMUX: the hook writes on the pane in TMUX_PANE only in a tmux pane (#2069).
+SSTM="$SOCKDIR/$SUITE_SOCK,0,0"
 ss_opt() { tmux show-option -pqv -t "$SSP" "@cockpit_$1"; }
 ss_clear() { tmux set-option -pu -t "$SSP" @cockpit_session
     tmux set-option -pu -t "$SSP" @cockpit_transcript
@@ -31300,7 +31354,8 @@ ss_clear() { tmux set-option -pu -t "$SSP" @cockpit_session
 ss() {
     printf '{"session_id":"%s","transcript_path":"%s","hook_event_name":"UserPromptSubmit"%s}\n' \
         "$1" "$2" "${3:-}" \
-        | env -u CLAUDE_CONFIG_DIR HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"; }
+        | env -u CLAUDE_CONFIG_DIR HOME="$SSH" TMUX="$SSTM" \
+            "$DIR/scripts/agent-state" session "$SSP"; }
 ss $SSU1 "$SSROOT/-p/$SSU1.jsonl"
 is "a valid payload saves the session id" "$SSU1" "$(ss_opt session)"
 is "and the transcript path" "$SSROOT/-p/$SSU1.jsonl" "$(ss_opt transcript)"
@@ -31351,9 +31406,10 @@ is "agent-state session and lib/claudedir.sh take each case of transcript-rule.t
 is "no command in a #(...) path ran" "none" "$([ -e "$SSD/F" ] && echo ran || echo none)"
 ss_clear
 printf '{"transcript_path":"%s"}\n' "$SSROOT/-p/$SSU1.jsonl" |
-    env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+    env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a payload with no session_id saves no session" "" "$(ss_opt session)"
-printf '{"session_id":"%s"}\n' "$SSU1" | env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+printf '{"session_id":"%s"}\n' "$SSU1" |
+    env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a payload with no transcript_path saves the session alone" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
@@ -31395,10 +31451,10 @@ SSBIG="$SSD/big.json"; {
     printf '{"session_id":"%s","transcript_path":"%s","prompt":"' $SSU1 "$SSROOT/-p/$SSU1.jsonl"
     head -c 500000 /dev/zero | tr '\0' x; printf '"}\n'; } > "$SSBIG"
 # The hook reads 4096 bytes and leaves: GNU cat, SIGPIPE ignored, reports the rest (#1137).
-cat "$SSBIG" 2>/dev/null | env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+cat "$SSBIG" 2>/dev/null | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a 500 KB prompt after the ids: both still found" "$SSU1 $SSROOT/-p/$SSU1.jsonl" \
     "$(ss_opt session) $(ss_opt transcript)"
-ss_unread() { { env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"; wc -c
+ss_unread() { { env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"; wc -c
     } < "$1" | tail -n 1 | tr -d ' '
 }
 ss_want=$(( $(wc -c < "$SSBIG") - 4096 ))
@@ -31423,7 +31479,7 @@ ss_edge() {                   # <closing-quote byte> <pad char bytes: 1|2|3|4>
     pad=$(for _ in $(seq 1 $(( n / $2 ))); do printf '%s' "$mid"; done; \
         for _ in $(seq 1 $(( n % $2 ))); do printf x; done)
     printf '%s%s%s"}\n' "$pre" "$pad" "$sfx" |
-        env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+        env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 }
 for w in 1 2 3 4; do
     ss_clear; ss_edge 4096 $w
@@ -31436,28 +31492,30 @@ done
 ss_clear
 { printf '{"prompt":"'; head -c 5000 /dev/zero | tr '\0' x
     printf '","session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.jsonl"; } \
-    | env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+    | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "ids past the 4 KB cap are skipped: nothing is saved" "" "$(ss_opt session)$(ss_opt transcript)"
 { printf '{"session_id":"%s","transcript_path":"%s' $SSU1 "$SSROOT/-p/"
     head -c 5000 /dev/zero | tr '\0' x; printf '"}\n'; } \
-    | env HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+    | env HOME="$SSH" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "a transcript_path cut by the cap is not a value: the session alone is saved" "$SSU1 ." \
     "$(ss_opt session) .$(ss_opt transcript)"
 ss_clear
 SSCFG="$SSD/cfg"; mkdir -p "$SSCFG/projects/-p"; : > "$SSCFG/projects/-p/$SSU2.jsonl"
 printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU2 "$SSCFG/projects/-p/$SSU2.jsonl" \
-    | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+    | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" TMUX="$SSTM" \
+        "$DIR/scripts/agent-state" session "$SSP"
 is "CLAUDE_CONFIG_DIR's projects dir is the tree when set" "$SSCFG/projects/-p/$SSU2.jsonl" \
     "$(ss_opt transcript)"
 ss_clear
 printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU1 "$SSROOT/-p/$SSU1.jsonl" \
-    | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" "$DIR/scripts/agent-state" session "$SSP"
+    | env CLAUDE_CONFIG_DIR="$SSCFG" HOME="$SSH" TMUX="$SSTM" \
+        "$DIR/scripts/agent-state" session "$SSP"
 is "and ~/.claude/projects is then outside it" "" "$(ss_opt transcript)"
 ss_clear
 # #1624: the hook takes the board's rule for the config dir (#1623), so CLAUDE_CONFIG_DIR needs
 # no HOME.
 printf '{"session_id":"%s","transcript_path":"%s"}\n' $SSU2 "$SSCFG/projects/-p/$SSU2.jsonl" \
-    | env -u HOME CLAUDE_CONFIG_DIR="$SSCFG" "$DIR/scripts/agent-state" session "$SSP"
+    | env -u HOME CLAUDE_CONFIG_DIR="$SSCFG" TMUX="$SSTM" "$DIR/scripts/agent-state" session "$SSP"
 is "CLAUDE_CONFIG_DIR set and no HOME: the transcript under its projects dir is saved (#1624)" \
     "$SSU2 $SSCFG/projects/-p/$SSU2.jsonl" "$(ss_opt session) $(ss_opt transcript)"
 ss_clear
@@ -31470,7 +31528,7 @@ ss_clear
 # runs from: a clean tree leaves the ◆ off, and an untracked file sets it.
 ss_stop() {                   # <session_id> [pane]: one Stop payload through review-gate, on $SSP
     printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' "$1" |
-        env HOME="$SSH" TMUX_PANE="${2:-$SSP}" XDG_STATE_HOME="$SSD/rg" \
+        env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="${2:-$SSP}" XDG_STATE_HOME="$SSD/rg" \
         "$DIR/scripts/review-gate" >/dev/null 2>&1
 }
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "cockpit-tui 9.9.9"; exit 0; }\n'\
@@ -31567,11 +31625,18 @@ ss_clear
 for o in dir cwd resume_dir dir_before; do tmux set-option -pu -t "$SSP" "@cockpit_$o"; done
 printf '{"session_id":"%s","transcript_path":"%s","cwd":"%s","%s":"Stop","%s":false}\n' \
     $SSU2 "$SSROOT/-p/$SSU2.jsonl" "$SSD" hook_event_name stop_hook_active |
-    env HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" "$DIR/scripts/review-gate" \
-    >/dev/null 2>&1
+    env HOME="$SSH" TMUX="$SSTM" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/review-gate" >/dev/null 2>&1
 is "review-gate's Stop saves the id alone: no folder, record or transcript (#1624)" \
     "$SSU2|||||" "$(for o in session transcript dir cwd resume_dir dir_before; do
         printf '%s|' "$(ss_opt "$o")"; done | sed 's/|$//')"
+ss_clear
+# #2069: a Stop with the pane in TMUX_PANE and no TMUX, as outside tmux, saves no id.
+printf '{"session_id":"%s","hook_event_name":"Stop","stop_hook_active":false}\n' $SSU2 |
+    env -u TMUX HOME="$SSH" TMUX_PANE="$SSP" XDG_STATE_HOME="$SSD/rg" \
+    "$DIR/scripts/review-gate" >/dev/null 2>&1
+is "review-gate's Stop with TMUX_PANE and no TMUX saves no session id (#2069)" "" \
+    "$(ss_opt session)"
 ss_clear
 tmux set-option -p -t "$SSP" @cockpit_transcript "#(touch $SSD/F)"
 is "set-option -p stores #(...) literally, without running it" "#(touch $SSD/F) none" \
@@ -31893,6 +31958,7 @@ elif [ -n "${CLAUDE_CONFIG_DIR:-}" ] || [ -z "$SCREAL" ] || [ "${HOME%/}" = "${S
 else
 SCD=$(mktmpd); SCH="$SCD/h"; mkdir -p "$SCH" "$SCD/a" "$SCD/b" "$SCD/w" "$SCD/cut" "$SCD/semi;"
 SCU1=11111111-2222-4333-8444-555555555555; SCU2=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+SCTM="$SOCKDIR/$SUITE_SOCK,0,0"   # TMUX: the hook writes only in a tmux pane (#2069)
 SCHASH="$SCD/x#(touch $SCD/F)"; SCTAB=$(printf '%s/t\tab' "$SCD"); SCSOH="$SCD/"$'\001'x
 SCDEL="$SCD/"$'\177'x
 mkdir -p "$SCHASH" "$SCTAB" "$SCSOH" "$SCDEL" "$SCD/b\\s"; : > "$SCD/file"
@@ -31903,7 +31969,8 @@ sc_clear() { local o; for o in dir cwd session transcript dir_before; do
 }
 # Run from $SCD, so the relative row names a directory that exists from where the hook runs.
 sc_raw() { ( cd "$SCD" &&
-        env -u CLAUDE_CONFIG_DIR HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
+        env -u CLAUDE_CONFIG_DIR HOME="$SCH" TMUX="$SCTM" \
+            "$DIR/scripts/agent-state" session "$SCP" )
 }
 sc() {                        # <cwd> [session id]  one UserPromptSubmit through the hook
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
@@ -31963,11 +32030,31 @@ sc_clear
 is "no payload: exit 0, nothing printed, nothing saved" "0:." \
     "$(sc_raw < /dev/null 2>&1; echo "$?:.$(sc_dir)")"
 is "no pane: exit 0, nothing printed" "0:" \
-   "$(printf '{"cwd":"%s"}\n' "$SCD/a" | env -u TMUX_PANE "$DIR/scripts/agent-state" session 2>&1; \
-       echo "$?:")"
-is "a pane that is gone: exit 0, nothing printed" "0:" \
-   "$(printf '{"cwd":"%s"}\n' "$SCD/a" | "$DIR/scripts/agent-state" session %999999 2>&1; \
-       echo "$?:")"
+   "$(printf '{"cwd":"%s"}\n' "$SCD/a" | env -u TMUX_PANE TMUX="$SCTM" \
+       "$DIR/scripts/agent-state" session 2>&1; echo "$?:")"
+# #2336: tmux answers display-message for a pane it cannot find as for no pane, so the hook's read
+# carries the pane's id. A gone pane costs that one read and no write: each call is logged here.
+# The payload's new session id would plan the layout bump's run-shell too, were the read taken.
+SCG=$(mktmpd); : > "$SCG/calls"
+cat > "$SCG/tmux" <<SCGEOF
+#!/bin/sh
+printf '%s\n' "\$*" >> "$SCG/calls"
+exec "$SHIM/tmux" "\$@"
+SCGEOF
+chmod +x "$SCG/tmux"
+sc_o=$(printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU2" "$SCD/a" |
+    COCKPIT_TMUX="$SCG/tmux" TMUX="$SCTM" \
+    "$DIR/scripts/agent-state" session %999999 2>&1; echo "$?:")
+is "a pane that is gone: exit 0, nothing printed, one read of it and no write (#2336)" \
+    "0:|1|1|0|0" "$sc_o|$(wc -l < "$SCG/calls" | tr -d ' ')|$(
+        grep -c -F 'display-message -p -t %999999 ' "$SCG/calls")|$(
+        grep -c -F 'set-option' "$SCG/calls")|$(grep -c -F 'run-shell' "$SCG/calls")"
+rm -rf "$SCG"; unset sc_o
+sc_clear
+printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" | ( cd "$SCD" &&
+    env -u CLAUDE_CONFIG_DIR -u TMUX HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
+is "a pane in TMUX_PANE with no TMUX, as outside tmux: nothing saved (#2069)" "|" \
+    "$(sc_dir)|$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
 sc_clear; sc "$SCD/a"
 is "the pane's state is untouched" "" "$(tmux show-option -pqv -t "$SCP" @panestate)"
 is "tmux-review --dir follows the saved tree" "$SCD/a" \
@@ -32126,7 +32213,7 @@ sc_calls() {                  # <cwd>: how many tmux calls one prompt there make
     : > "$SCN/calls"
     printf '{"session_id":"%s","cwd":"%s","hook_event_name":"UserPromptSubmit","prompt":"hi"}\n' \
         "$SCU1" "$1" | ( cd "$SCD" && COCKPIT_TMUX="$SCN/tmux" env -u CLAUDE_CONFIG_DIR \
-            HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
+            HOME="$SCH" TMUX="$SCTM" "$DIR/scripts/agent-state" session "$SCP" )
     wc -l < "$SCN/calls" | tr -d ' '
 }
 sc_clear; sc "$SCD/a"
@@ -32134,7 +32221,8 @@ is "#2116: a prompt makes one tmux call where it was and three where it moved, a
     "$(sc_calls "$SCD/a") $(sc_calls "$SCD/b")"
 # A #707 cut empties every expansion after it, the literal \037s kept. This tmux keeps the
 # first SC_CUT fields of the hook's one display-message read and empties the rest. A read
-# not whole writes nothing; the next whole hook records the hand-set dir.
+# not whole writes nothing, read right after it: a later whole hook would write the same options
+# either way. Then the next whole hook records the hand-set dir.
 SCKD=$(mktmpd)
 cat > "$SCKD/tmux" <<SCKEOF
 #!/bin/sh
@@ -32144,15 +32232,17 @@ case "\$*" in *display-message*cockpit_dir_before*) ;; *) exec "$SHIM/tmux" "\$@
         { for (i = k + 1; i <= NF; i++) \$i = ""; print }'
 SCKEOF
 chmod +x "$SCKD/tmux"
-for k in 1 2 3; do
+for k in 1 2 3 4; do
     sc_clear; sc_hand "$SCD/w"
     printf '{"session_id":"%s","cwd":"%s"}\n' "$SCU1" "$SCD/a" |
         ( cd "$SCD" && PATH="$SCKD:$PATH" SC_CUT=$k env -u CLAUDE_CONFIG_DIR \
-            HOME="$SCH" "$DIR/scripts/agent-state" session "$SCP" )
+            HOME="$SCH" TMUX="$SCTM" "$DIR/scripts/agent-state" session "$SCP" )
+    sc_cut_got="$(sc_all)|$(tmux show-option -pqv -t "$SCP" @cockpit_session)"
     sc "$SCD/a"; sc_end
     is "a read cut after field $k records nothing, and the next hook records the hand-set dir" \
-        "$SCD/w::" "$(sc_all)"
+        "$SCD/w::||$SCD/w::" "$sc_cut_got|$(sc_all)"
 done
+unset sc_cut_got
 rm -rf "$SCKD"
 is "SessionEnd on a gone pane: exit 0, nothing printed" "0:" \
     "$(printf '{"hook_event_name":"SessionEnd","reason":"other"}\n' |

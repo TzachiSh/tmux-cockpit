@@ -244,11 +244,13 @@ pub fn poll_main(args: &[String]) -> i32 {
         key,
         state,
         wake: None,
+        norec: false,
     };
     if once {
         if p.step(&["tick", "once"]) == Some(0) {
             p.timed_save();
         }
+        p.norec_say();
         return 0;
     }
     // Before the claim: a signal just after it publishes the pid must still end in release.
@@ -264,6 +266,7 @@ pub fn poll_main(args: &[String]) -> i32 {
     }
     let rc = p.run();
     p.release();
+    p.norec_say();
     let sig = STOP.load(Ordering::SeqCst);
     if sig == 0 {
         return rc;
@@ -419,6 +422,8 @@ struct Poller {
     state: String,
     /// The wake FIFO and its fd, once made.
     wake: Option<(PathBuf, File)>,
+    /// A step gave no state: it printed no record, or a signal ended it alone.
+    norec: bool,
 }
 
 impl Poller {
@@ -473,10 +478,17 @@ impl Poller {
         0
     }
 
-    /// One scan run on this poller's state, which a run that ends by itself with 0 or 1 replaces.
-    /// Its exit code, or None with why said when it did not run or exited otherwise.
+    /// One scan run on this poller's state, which a run that ends by itself with 0 or 1 and a state
+    /// record replaces. Its exit code, or None with why said when it did not run or exited
+    /// otherwise. A run that printed no record, as one that could not load the libraries, or that
+    /// a signal ended alone, gave no state: norec, which [`Self::norec_say`] says once released.
     fn step(&mut self, args: &[&str]) -> Option<i32> {
         match run_scan(&self.scan, args, &self.state) {
+            Ok((rc, out)) if !out.starts_with("every\t") => {
+                said(format_args!("{} {} exited {rc} with no state", self.scan.display(), args.join(" ")));
+                self.norec = true;
+                None
+            }
             Ok((rc @ (0 | 1), out)) => {
                 self.state = out;
                 Some(rc)
@@ -489,6 +501,7 @@ impl Poller {
                 // A tick a signal ended is no failure: the poller stops by that signal.
                 if !stopped() {
                     said(e);
+                    self.norec = true;
                 }
                 None
             }
@@ -552,6 +565,24 @@ impl Poller {
         {
             let _ = fs::remove_file(&path);
         }
+    }
+
+    /// After a step that gave no state, once released: what the norec records of the last whole
+    /// state give, E_STEP written only into an empty @cockpit_poll_err and said once in a message.
+    /// The release has taken back that state's read error first. The scan names the message, the
+    /// empty slot's test and the write, so a scan that can no longer load its libraries still has
+    /// them said.
+    fn norec_say(&self) {
+        if !self.norec {
+            return;
+        }
+        let f = |n| field(&self.state, n).filter(|v| !v.is_empty());
+        let (Some(empty), Some(set), Some(say)) = (f("norec_if"), f("norec_set"), f("norec_say")) else {
+            said("a step gave no state, and the last state names no message for it");
+            return;
+        };
+        tmux_set(&["if-shell", "-F", empty, set]);
+        tmux_set(&["display-message", "-l", &crate::pick::shown_text(say)]);
     }
 }
 

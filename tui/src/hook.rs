@@ -229,8 +229,9 @@ fn ends(done: Result<(), String>) -> Exit {
 /// A verb at the edge, once `gate` let it run: stdin and the environment read once, then its
 /// work. `launch` has none and reads no stdin: its answer is the gate's. `session` and
 /// `session-id` read and write the pane's options ([`session::run`]), with no state folder and
-/// no clock. The others plan their writes and make them in the hook's folders ([`files`]). A sub
-/// verb's trace line counts its time from the edge's start, so the payload read is in it.
+/// no clock, and only in a tmux pane ([`env::Env::tmux_pane`]): a hook outside tmux reaches no
+/// server (#2069). The others plan their writes and make them in the hook's folders ([`files`]).
+/// A sub verb's trace line counts its time from the edge's start, so the payload read is in it.
 fn edge(c: Call) -> Result<(), String> {
     let start = Instant::now();
     let (max, done): (usize, input::Done) = match c {
@@ -241,7 +242,7 @@ fn edge(c: Call) -> Result<(), String> {
     let payload = input::read(input::stdin(), input::WAIT, max, done);
     let env = env::read();
     match c {
-        Call::Session | Call::SessionId => session::run(&payload, env.pane(), env.config(), c == Call::Session),
+        Call::Session | Call::SessionId => session::run(&payload, env.tmux_pane(), env.config(), c == Call::Session),
         Call::Sub(v) => {
             let ev = event::read(v, &payload).map_err(|e| format!("the payload does not type: {e}"))?;
             ev.agrees()?;

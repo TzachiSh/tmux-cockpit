@@ -820,6 +820,9 @@ its `poller` row while it is set, and points here (#1738).
 - `cockpit-tui could not claim the slot for the poller`: a tmux read in the poller's claim
   failed (#2255). The poller does not start, says so once in a message, and gives tmux's words on
   stderr.
+- `a step of the poller gave no state`: a step of the poller, one run of `scripts/agent-poll`,
+  printed no state: it could not load the libraries, or a signal ended it alone (#2255). The
+  poller leaves after its release, and says so once in a message, only into an empty option.
 - `config dirs share a poller key: <n>`: two config dirs give one cksum, so the second gets no
   poller (above). A poller refused at its start writes it, and so does a hook that would start one.
 - `a config dir with a control character is not used: ...`: a hook saw such a dir and left its
@@ -846,6 +849,8 @@ cause end, and only while the option holds that exact text, so no writer takes b
   the poller` stay when their poller leaves. The next poller takes either on at its start, and
   takes it back once it has its own slot and wake. One that fails the same way puts it back, not
   said again.
+- `a step of the poller gave no state` stays when its poller leaves. The next poller takes it on
+  at its start, and its first tick takes it back.
 - `config dirs share a poller key: <n>` goes when the dir poller that holds key `<n>` leaves, as
   the refused dir may then take the slot. A refused poller keeps the one it wrote.
 - The control character's message goes at the first sweep that finds no pane marked
@@ -938,19 +943,19 @@ mode with the same function, `switch_mode`.
     clears them (`:569`).
   - `scripts/agent-state:647-649`, the unmark guards: a cut leaves the agent view mark, or
     `@cockpit_fg` unwritten, until the pane's next hook. At SessionEnd (`:646`) it keeps
-    `@cockpit_fg`, which the poller reads only as set or unset (`scripts/agent-poll:126`).
-    The poller drops it once the pane runs no agent (`scripts/agent-poll:220`), and the
+    `@cockpit_fg`, which the poller reads only as set or unset (`scripts/agent-poll:131`).
+    The poller drops it once the pane runs no agent (`scripts/agent-poll:225`), and the
     next session's start writes a new one (`scripts/agent-state:629`).
-  - `tui/src/poll.rs:341` and `scripts/agent-poll:550`, the poller slot's claim and release: a
+  - `tui/src/poll.rs:344` and `scripts/agent-poll:560`, the poller slot's claim and release: a
     cut skips the claim, leaves a dead pid that the next claim clears, or takes or drops a live
-    poller's slot. That poller exits at its next tick (`scripts/agent-poll:430`), and the next
+    poller's slot. That poller exits at its next tick (`scripts/agent-poll:435`), and the next
     hook starts one if none runs.
   - `scripts/lib/hook.sh:319`, the stale poller sweep, and `:207` and `:197`, `POLL_ERR_EMPTY`
     and `poll_err_is`, the empty slot's test and the compare of every take-back of
     `@cockpit_poll_err`: a cut skips an unset that the next sweep makes, or a scrub message that
     the next hook writes, or takes back another message in `@cockpit_poll_err` that its writer
     sets again. A read error taken back so comes back at its poller's next failing tick, through
-    its put-back (`scripts/agent-poll:111`), which a cut skips until the tick after.
+    its put-back (`scripts/agent-poll:116`), which a cut skips until the tick after.
   - `scripts/lib/review-deliver.sh:181`, paste or queue: a cut reads false, so the review is
     queued, as its notice says, and lands when the agent stops.
   - `cockpit.tmux:517`, the fullscreen key, and `:690-693`, the status bar clicks: a cut
@@ -989,7 +994,7 @@ mode with the same function, `switch_mode`.
   - `scripts/agent-state:641-643`, the fg mark's list: a cut after the mark keeps the pane's
     job bind. A foreground session's screen shows no job marker, so the poller's next tick
     takes the bind off.
-  - `scripts/agent-poll:550` and `:401`, the slot's release and a job's bind:
+  - `scripts/agent-poll:560` and `:406`, the slot's release and a job's bind:
     the next claim clears a dead pid, and the next tick compares the bind and sets it again.
   - `scripts/lib/hook.sh:319` and `:344`: the next sweep or hook runs them again.
   - `scripts/lib/basket.sh:23`: a cut keeps the basket, as a cut compare does.
@@ -1022,9 +1027,12 @@ mode with the same function, `switch_mode`.
 `agent-state session` runs at `SessionStart` (`startup|resume|clear|fork`: each can start a
 new `session_id`; not `compact`, which keeps it), at `UserPromptSubmit` and at `CwdChanged`. It changes no
 state. cockpit-tui's hook does the work (`hook session`, `tui/src/hook/session.rs`, #1624), which
-`agent-state` calls through `hook_run` with the pane in `TMUX_PANE`. It reads these fields of the
-hook payload and writes them with `set-option -p`, which does
-not expand formats:
+`agent-state` calls through `hook_run` with the pane in `TMUX_PANE`. It writes on that pane only
+when `TMUX` is set too, as in a tmux pane, so a hook outside tmux reaches no server (#2069). Its
+one read of the pane's options carries the pane's own id, and it writes only when that id is the
+pane asked for: tmux answers that read for a pane it cannot find as for no pane, so a pane that is
+gone costs the read and no write (#2336). It reads these fields of the hook payload and writes
+them with `set-option -p`, which does not expand formats:
 
 | option | from | saved when |
 |--------|------|------------|
@@ -1056,8 +1064,8 @@ projects tree, then `@cockpit_session`, then `claude agents --json`. `last_assis
 is never stored: free text in an option is the #289 hazard. `Stop` still refreshes
 `@cockpit_session` through `review-gate`, with the same UUID test and transcript drop
 (#315): it pipes the payload's first 4 KB to `hook session-id`, which reads the pane's
-options for itself and saves only when that read is whole (#707). An id with a control byte
-inside is refused there as on `session` (#1624).
+options for itself and saves only when that read is whole (#707) and of that pane (#2336). An
+id with a control byte inside is refused there as on `session` (#1624).
 
 A `claude -p` that a pane's claude runs, from its Bash tool or a `!` line, inherits the pane's
 `TMUX_PANE`, and its hooks run as an interactive session's do: `claude -p` loads them "as an

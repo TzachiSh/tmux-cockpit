@@ -23,6 +23,8 @@
 # 1 when the poller is to stop: no server, the slot another poller's, or a dir poller with no pane
 # of its dir for three ticks. fail says why the poller does not start (E_CLAIM, E_WAKE). release
 # takes back this poller's messages and drops its slot. Any other exit is a fault the poller says.
+# A step that prints no state is a fault too, one the poller also writes and says as the norec
+# records of the last whole state give them (E_STEP, state_out).
 set -u
 
 d=${BASH_SOURCE[0]}; case $d in (*/*) ;; (*) d=./$d ;; esac
@@ -105,6 +107,9 @@ E_JSON="claude agents gave unreadable json" E_TUI="cockpit-tui could not read th
 E_CAP="tmux could not read the claude panes' screens"
 E_WAKE="no wake FIFO for the poller in the state folder"
 E_CLAIM="cockpit-tui could not claim the slot for the poller"
+E_STEP="a step of the poller gave no state"
+# The words before each one in its message.
+E_SAY="tmux-cockpit: the agent view cannot poll:"
 poll_err() {                  # <reason> | ""
     if [ "$1" = "$lasterr" ]; then
         [ -n "$1" ] && poll_err_write "$1" &&
@@ -113,7 +118,7 @@ poll_err() {                  # <reason> | ""
     fi
     if [ -n "$1" ]; then
         tmux set-option -g @cockpit_poll_err "$1" 2>/dev/null
-        dmsg "tmux-cockpit: the agent view cannot poll: $1" 2>/dev/null
+        dmsg "$E_SAY $1" 2>/dev/null
     else poll_err_back "$lasterr"; fi
     lasterr=$1
 }
@@ -476,13 +481,18 @@ state_in() {
     done
 }
 # The state for the next step, on stdout: every and due (interval) for the poller's wait and
-# timed save, and the slot, a dir's option, its dir and clash message for its claim.
+# timed save, the slot, a dir's option, its dir and clash message for its claim, and norec: what
+# the poller writes and says after a step that gives no state, E_STEP only into an empty
+# @cockpit_poll_err, as dmsg says it.
 state_out() {
     local k l
     printf 'every\t%s\ndue\t%s\nlasterr\t%s\nidle\t%s\ntimer\t%s\n' "${every-}" "${due-}" \
         "$lasterr" "$idle" "$timer"
     printf 'slot\t%s\ndiropt\t%s\ndir\t%s\nclash\t%s\n' "$SLOT" "$DIROPT" "$MYDIR" \
         "${KEY:+$KEY_CLASH $KEY}"
+    poll_err_write "$E_STEP"
+    printf 'norec_if\t%s\nnorec_set\t%s\nnorec_say\t%s\n' "$POLL_ERR_EMPTY" "$REPLY" \
+        "$E_SAY $E_STEP"
     while IFS= read -r l; do
         [ -z "$l" ] || printf 'sig\t%s\n' "$l"
     done <<EOT
@@ -502,7 +512,7 @@ start)
     if [ "$every" != off ]; then
         lasterr=$(tmux show-option -gqv @cockpit_poll_err 2>/dev/null)
         case "$lasterr" in
-            "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE"|"$E_CLAIM") ;;
+            "$E_CLAUDE"|"$E_FAIL"|"$E_JSON"|"$E_TUI"|"$E_CAP"|"$E_WAKE"|"$E_CLAIM"|"$E_STEP") ;;
             *) lasterr="" ;;
         esac
     fi
@@ -512,10 +522,10 @@ start)
 tick)                         # <poller pid>|once
     ME=${2:-}
     state_in
-    # The poller has its slot and wake now: an E_CLAIM or E_WAKE taken on at start goes, before
-    # this tick's binds.
+    # The poller has its slot and wake now, and its steps run: an E_CLAIM, E_WAKE or E_STEP taken
+    # on at start goes, before this tick's binds.
     if [ "$ME" != once ]; then
-        case "$lasterr" in "$E_WAKE"|"$E_CLAIM") poll_err "" ;; esac
+        case "$lasterr" in "$E_WAKE"|"$E_CLAIM"|"$E_STEP") poll_err "" ;; esac
     fi
     rc=1
     if tick; then rc=0; interval; fi
