@@ -115,9 +115,8 @@ command line or start time where the name is not enough. The rule holds for
 any option added later. `@cockpit_poll_pid` and each `@cockpit_poll_pid_<key>`
 are checked by name in `poll_alive` (`scripts/lib/hook.sh`): code that reads
 such a pid calls it rather than writing a new copy. Its one twin is `alive` in
-`tui/src/poll.rs`, because the poller, `cockpit-tui poll`, runs the claim in
-Rust, which cannot call a shell function. The poller names itself
-`cockpit-poll`. `poll_alive`'s check has this shape:
+`tui/src/poll.rs`, because `cockpit-tui poll` runs the claim in Rust,
+which cannot call a shell function. `poll_alive`'s check has this shape:
 
 ```sh
 case $pid in ''|*[!0-9]*) false ;; *)
