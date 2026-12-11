@@ -121,8 +121,9 @@ async function masked($, text, fixed) {
 }
 
 // The session's start: no mark yet, as the mod is loaded only for the requests its hook gets
-// (engine). The pane's engine requests and its last mod mark start again. register.js's one
-// session.start hook awaits it.
+// (engine). The pane's engine requests, its loaded write and its last mod mark start again: a
+// write of the last session left in place would be awaited, and tried again, at this session's
+// first turn end. register.js's one session.start hook awaits it.
 export async function accountStart($) {
   const pane = await $.env.get('TMUX_PANE')
   // Outside tmux no switch can reach the claude, so the debug log alone, "nothing on screen" (API
@@ -130,6 +131,7 @@ export async function accountStart($) {
   if (!pane) return $.ui.log(NO_PANE, { to: 'debug' })
   told.delete(`${pane} mod`)
   fetched.delete(pane)
+  loading.delete(pane)
 }
 
 // The end of a main-loop turn, from register.js's turn.complete hook (#2331): held when the model
